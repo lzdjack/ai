@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ApolloState } from './apollo/index.ts';
+import type { JiraState } from './jira/index.ts';
 
 export type GitlabRole = 'maintainer' | 'developer';
 
@@ -64,6 +65,7 @@ export interface SimState {
   };
   /** 旧状态文件没有这一项，第一次用到时补上 */
   apollo?: ApolloState;
+  jira?: JiraState;
 }
 
 const empty = (): SimState => ({
