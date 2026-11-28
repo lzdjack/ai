@@ -21,6 +21,10 @@ export const CORE_PERMISSIONS = [
   'core:tickets:cancel',
   'core:tickets:complete',
   'core:releases:run',
+  /** 操作记录: read the recorded changes of what one can see (06 §2.11) */
+  'core:ops_log:read',
+  /** restore a recorded change; the target's own manage permission is needed as well */
+  'core:ops_log:restore',
 ] as const;
 export type CorePermission = (typeof CORE_PERMISSIONS)[number];
 /** every core permission, present and future */
@@ -58,6 +62,8 @@ export const BUILTIN_ROLES: BuiltinRole[] = [
       'core:tickets:create',
       'core:tickets:cancel',
       'core:releases:run',
+      'core:ops_log:read',
+      'core:ops_log:restore',
     ],
   },
   {
@@ -73,6 +79,8 @@ export const BUILTIN_ROLES: BuiltinRole[] = [
       'core:tickets:cancel',
       'core:tickets:complete',
       'core:releases:run',
+      'core:ops_log:read',
+      'core:ops_log:restore',
     ],
   },
   {
@@ -84,6 +92,7 @@ export const BUILTIN_ROLES: BuiltinRole[] = [
       'core:tickets:create',
       'core:tickets:review',
       'core:tickets:complete',
+      'core:ops_log:read',
     ],
   },
   { key: 'external_collab', is_owner: false, permissions: ['core:tickets:view'] },

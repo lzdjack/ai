@@ -53,6 +53,9 @@ export const ConfigSchema = Type.Object({
   CC_OTP_PEPPER: Secret,
   CC_AUTH_RATE_LIMIT_PER_HOUR: Type.Integer({ minimum: 1, default: 10 }),
   CC_PUBLIC_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  // 操作记录（06 §2.11）：删除的配置多少天内能恢复、操作记录保留多少天
+  CC_RECYCLE_KEEP_DAYS: Type.Integer({ minimum: 1, default: 30 }),
+  CC_OPLOG_KEEP_DAYS: Type.Integer({ minimum: 1, default: 180 }),
   // 连接器插件（06 §12）：按模块名加载，逗号分隔；一期内置 GitLab
   CC_CONNECTOR_PLUGINS: Type.String({
     default:

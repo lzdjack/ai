@@ -628,4 +628,182 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       expect(plan.plan.nodes[0].config.targets).toHaveLength(2);
     });
   });
+
+  describe('操作记录与回滚（P9a）', () => {
+    type Item = { id: string; entity_type: string; restorable: boolean; block: string | null };
+    const logs = async (q = '', token = owner) => {
+      const r = await call('GET', `${ws()}/operation-logs${q}`, token);
+      return r.body as { items: Item[]; deleted_count: number; recycle_keep_days: number };
+    };
+    const preview = async (id: string) =>
+      (await call('GET', `${ws()}/operation-logs/${id}/restore-preview`, owner)).body as {
+        changes: { field: string; restored: unknown; current: unknown }[];
+        steps: { code: string }[];
+        warnings: string[];
+        state_digest: string;
+      };
+    const restore = async (id: string, digest: string, key?: string, token = owner) => {
+      const res = await server.inject({
+        method: 'POST',
+        url: `${ws()}/operation-logs/${id}/restore`,
+        payload: { state_digest: digest },
+        headers: { authorization: `Bearer ${token}`, ...(key ? { 'idempotency-key': key } : {}) },
+      });
+      return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+    };
+    const newConnector = async (name: string) =>
+      (
+        await call('POST', `${ws()}/connectors`, owner, {
+          plugin_id: 'connector-fake',
+          name,
+          config: {},
+          credential: { token: TOKEN },
+        })
+      ).body.id as string;
+    const listed = async () =>
+      ((await call('GET', `${ws()}/connectors`, owner)).body.items as { id: string }[]).map(
+        (c) => c.id,
+      );
+
+    it('误删连接器：记下谁删、为什么，进「已删除 · 可恢复」；预览后恢复，同一键重放不重写，别人再恢复被拒', async () => {
+      const c = await newConnector('误删的');
+      const del = await call(
+        'DELETE',
+        `${ws()}/connectors/${c}?reason=${encodeURI('手滑')}`,
+        owner,
+      );
+      expect(del.status).toBe(200);
+      const eventId = del.body.event_id as string;
+      const row = (
+        await su.query(
+          'select deleted_at, deleted_by, delete_reason, delete_batch_id from connectors where id = $1',
+          [c],
+        )
+      ).rows[0];
+      expect(row).toMatchObject({ deleted_by: A.userId, delete_reason: '手滑' });
+      expect(row.deleted_at && row.delete_batch_id).toBeTruthy();
+      expect(await listed()).not.toContain(c);
+
+      const bin = await logs('?segment=deleted');
+      expect(bin.items.find((x) => x.id === eventId)).toMatchObject({
+        entity_type: 'connectors',
+        restorable: true,
+        block: null,
+      });
+      expect(bin.deleted_count).toBeGreaterThanOrEqual(1);
+      expect(bin.recycle_keep_days).toBe(30);
+      // a member reads the log but cannot restore
+      expect((await logs('?segment=deleted', member)).items.map((x) => x.id)).toContain(eventId);
+
+      const pv = await preview(eventId);
+      expect(pv.steps).toEqual([{ code: 'undelete' }]);
+      expect(pv.changes[0]).toMatchObject({ field: 'deleted_at', restored: null });
+      expect(pv.state_digest).toHaveLength(64);
+      expect((await restore(eventId, pv.state_digest, 'k-member', member)).status).toBe(403);
+      expect((await restore(eventId, pv.state_digest)).body.code).toBe(
+        'oplog.idempotency_key_required',
+      );
+      const stale = await restore(eventId, '0'.repeat(64), 'k1');
+      expect([stale.status, stale.body.code]).toEqual([409, 'oplog.state_stale']);
+
+      const ok = await restore(eventId, pv.state_digest, 'k1');
+      expect(ok.status).toBe(200);
+      expect(ok.body).toMatchObject({ entity_type: 'connectors', entity_id: c });
+      expect(await listed()).toContain(c);
+      expect(
+        (await su.query('select deleted_by, delete_batch_id from connectors where id = $1', [c]))
+          .rows[0],
+      ).toEqual({ deleted_by: null, delete_batch_id: null });
+      const again = await restore(eventId, pv.state_digest, 'k1');
+      expect(again.body.event_id).toBe(ok.body.event_id);
+      const other = await restore(eventId, pv.state_digest, 'k2');
+      expect([other.status, other.body.code]).toEqual([409, 'oplog.already_reverted']);
+      const all = await logs();
+      expect(all.items.find((x) => x.id === eventId)).toMatchObject({
+        restorable: false,
+        block: 'already_restored',
+      });
+      expect((await logs('?segment=deleted')).items.map((x) => x.id)).not.toContain(eventId);
+      const restores = await su.query(
+        'select count(*)::int as n from operation_reverts where target_event_id = $1',
+        [eventId],
+      );
+      expect(restores.rows[0].n).toBe(1);
+      await call('DELETE', `${ws()}/connectors/${c}`, owner);
+    });
+
+    it('凭据泄露：删除时销毁密文，恢复回来是停用的空壳、要重新填', async () => {
+      const c = await newConnector('泄露的');
+      const del = await call('DELETE', `${ws()}/connectors/${c}?purge_secret=true`, owner);
+      const secret = (
+        await su.query(
+          'select s.ciphertext, s.wrapped_dek, s.rotation_state from secret_items s join connectors c on c.secret_id = s.id where c.id = $1',
+          [c],
+        )
+      ).rows[0];
+      expect(secret).toEqual({
+        ciphertext: null,
+        wrapped_dek: null,
+        rotation_state: 'revoked_purged',
+      });
+      const eventId = del.body.event_id as string;
+      const pv = await preview(eventId);
+      expect(pv.warnings).toEqual(['secret_purged']);
+      expect(pv.steps.map((x) => x.code)).toEqual(['undelete', 'needs_reauth']);
+      expect((await restore(eventId, pv.state_digest, 'k-purged')).status).toBe(200);
+      expect(
+        (await su.query('select status, deleted_at from connectors where id = $1', [c])).rows[0],
+      ).toEqual({ status: 'disabled', deleted_at: null });
+      // what stays in the log never carries the secret
+      const ev = await su.query(
+        "select before_snapshot, after_snapshot from events where entity_type = 'secret_items'",
+      );
+      expect(JSON.stringify(ev.rows)).not.toMatch(/"ciphertext":"[^[]/);
+      await call('DELETE', `${ws()}/connectors/${c}`, owner);
+    });
+
+    it('改坏配置：仓库的人工覆盖能写回改之前；工单只留记录、不能倒流', async () => {
+      const bad = await call('PATCH', `${ws()}/repos/${web}`, owner, {
+        settings: { build_command: 'pnpm run broken' },
+      });
+      expect(bad.body).toMatchObject({ manual_overrides: ['build_command'] });
+      const change = (await logs()).items.find(
+        (x) => x.entity_type === 'repo_targets' && x.restorable,
+      ) as Item & { revert_mode: string; changed_fields: string[] };
+      expect(change).toMatchObject({ revert_mode: 'restore_before' });
+      expect(change.changed_fields).toContain('manual_overrides');
+      const pv = await preview(change.id);
+      expect(pv.changes).toEqual([
+        {
+          field: 'manual_overrides',
+          restored: {},
+          current: { build_command: 'pnpm run broken' },
+        },
+      ]);
+      expect((await restore(change.id, pv.state_digest, 'k-repo')).status).toBe(200);
+      const repo = (await call('GET', `${ws()}/repos`, owner)).body.items as {
+        id: string;
+        manual_overrides: string[];
+        settings: { build_command: string };
+      }[];
+      expect(repo.find((r) => r.id === web)).toMatchObject({
+        manual_overrides: [],
+        settings: { build_command: 'pnpm build' },
+      });
+
+      const tk = await call('POST', `${ws()}/projects/${project}/tickets`, owner, {
+        title: '列表页白屏',
+        body: '打开就白屏',
+      });
+      expect(tk.status).toBe(201);
+      const mine = (await logs()).items.filter((x) =>
+        ['tickets', 'rounds', 'reviews', 'release_tasks'].includes(x.entity_type),
+      );
+      expect(mine.length).toBeGreaterThan(0);
+      expect(mine.every((x) => !x.restorable && x.block === 'record_only')).toBe(true);
+      const tpv = await preview(mine[0]!.id);
+      const refused = await restore(mine[0]!.id, tpv.state_digest, 'k-ticket');
+      expect([refused.status, refused.body.code]).toEqual([409, 'oplog.not_restorable']);
+    });
+  });
 });

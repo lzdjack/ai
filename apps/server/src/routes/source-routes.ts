@@ -7,6 +7,7 @@ import {
   CreateEnvironmentRequest,
   CreateTicketRequest,
   CreateConnectorRequest,
+  DeleteConfigQuery,
   ReviewRequest,
   UpdateConnectorRequest,
   UpdateEnvAccountRequest,
@@ -113,10 +114,14 @@ export function sourceRoutes(
       return src.updateConnector(db, s, user(req), ws, id, body);
     },
   );
-  app.delete('/v1/workspaces/:ws/connectors/:id', { schema: { params: Item } }, async (req) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    return src.deleteConnector(db, user(req), ws, id);
-  });
+  app.delete(
+    '/v1/workspaces/:ws/connectors/:id',
+    { schema: { params: Item, querystring: DeleteConfigQuery } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return src.deleteConnector(db, user(req), ws, id, req.query as DeleteConfigQuery);
+    },
+  );
   app.get(
     '/v1/workspaces/:ws/connectors/:id/remote-repos',
     { schema: { params: Item, querystring: RemoteQuery } },
@@ -245,10 +250,11 @@ export function sourceRoutes(
   );
   app.delete(
     '/v1/workspaces/:ws/projects/:id/env-accounts/:account',
-    { schema: { params: AccountItem } },
+    { schema: { params: AccountItem, querystring: DeleteConfigQuery } },
     async (req) => {
       const { ws, id, account } = p<Static<typeof AccountItem>>(req);
-      return acc.deleteEnvAccount(db, user(req), ws, id, account);
+      const q = req.query as DeleteConfigQuery;
+      return acc.deleteEnvAccount(db, user(req), ws, id, account, q);
     },
   );
   app.post(

@@ -11,6 +11,8 @@ import { accountRoutes } from './routes/account-routes.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
+import { oplogRoutes } from './routes/oplog-routes.ts';
+import type { OplogSettings } from './service/oplog-service.ts';
 import { workflowRoutes } from './routes/workflow-routes.ts';
 import { runnerRoutes } from './routes/runner-routes.ts';
 import { sourceRoutes } from './routes/source-routes.ts';
@@ -36,6 +38,8 @@ export function buildApp(o: {
   evidenceDir?: string;
   /** where craft build artifacts are kept (main: <CC_DATA_DIR>/artifacts) */
   artifactDir?: string;
+  /** recycle and log retention (main: CC_RECYCLE_KEEP_DAYS, CC_OPLOG_KEEP_DAYS) */
+  oplog?: OplogSettings;
   logger?: boolean;
 }) {
   const evidenceDir = o.evidenceDir ?? path.join(os.tmpdir(), 'cc-evidence');
@@ -84,6 +88,7 @@ export function buildApp(o: {
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts);
+  oplogRoutes(app, o.db, o.accounts, o.oplog);
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

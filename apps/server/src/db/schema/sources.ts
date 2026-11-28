@@ -13,7 +13,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { runnerKeys, runners } from './runner.ts';
-import { enumCheck, projectTable, users, workspaceTable } from './tenant.ts';
+import { enumCheck, projectTable, users, workspaceTable, deletion } from './tenant.ts';
 
 const ts = () => timestamp({ withTimezone: true });
 
@@ -102,6 +102,7 @@ export const secretDeliveries = workspaceTable(
 export const connectors = workspaceTable(
   'connectors',
   {
+    ...deletion(),
     name: text().notNull(),
     pluginId: text().notNull(),
     category: text().notNull(),
@@ -145,6 +146,7 @@ export const connectors = workspaceTable(
 export const repos = workspaceTable(
   'repos',
   {
+    ...deletion(),
     sourceType: text().notNull().default('connector'),
     connectorId: uuid(),
     remoteRepoId: text(),
@@ -177,6 +179,7 @@ export const repos = workspaceTable(
 export const repoTargets = projectTable(
   'repo_targets',
   {
+    ...deletion(),
     repoId: uuid().notNull(),
     packageDir: text().notNull().default('.'),
     /** the environment branch merged into before releasing to test (06 §2.4); null: single trunk */

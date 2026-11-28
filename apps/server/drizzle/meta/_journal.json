@@ -113,6 +113,13 @@
       "when": 1795891310034,
       "tag": "0015_bundles",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795893026316,
+      "tag": "0016_soft_delete",
+      "breakpoints": true
     }
   ]
 }

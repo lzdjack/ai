@@ -235,3 +235,24 @@ export const auditProbe = workspaceTable(
   (t) => [index('audit_probe_tx_idx').on(t.txid)],
   { audit: false, appendOnly: true, definerAccess: true },
 );
+
+/**
+ * One restore of one recorded change (06 §2.11): the unique key on the target event stops the same
+ * change being restored twice, also by two people at once. `events` itself is never updated.
+ */
+export const operationReverts = workspaceTable(
+  'operation_reverts',
+  {
+    targetEventId: uuid().notNull(),
+    /** the restore's own event */
+    revertEventId: uuid().notNull(),
+    revertedBy: uuid().references(() => users.id),
+    /** the client's Idempotency-Key: the same key gets the same answer */
+    idempotencyKey: text().notNull(),
+  },
+  (t) => [
+    uniqueIndex('operation_reverts_target_key').on(t.workspaceId, t.targetEventId),
+    unique('operation_reverts_revert_key').on(t.revertEventId),
+  ],
+  { audit: false, appendOnly: true },
+);

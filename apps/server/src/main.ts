@@ -20,6 +20,7 @@ if (role === 'app' || role === 'all') {
     runner: { leaseSeconds: c.CC_RUNNER_LEASE_SECONDS, pollMs: c.CC_RUNNER_POLL_MS },
     accounts: accountSettings(c),
     sources,
+    oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
   });

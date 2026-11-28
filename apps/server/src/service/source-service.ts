@@ -2,8 +2,11 @@
 // Credentials go through the plugin in memory and are stored sealed (secrets.ts); responses only ever
 // carry a hint. New repositories are read-only until someone makes them writable, which puts them in a
 // project (1:1 by default) and probes them.
+import crypto from 'node:crypto';
 import {
   type ConnectorUsage,
+  type DeleteConfigQuery,
+  type DeleteResult,
   type CreateConnectorRequest,
   type UpdateConnectorRequest,
   type RepoRow,
@@ -24,11 +27,12 @@ import {
   repos,
   secretItems,
 } from '../db/schema/index.ts';
-import { insertRow, updateRow } from '../db/write.ts';
+import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { deleteEventOf, purgeSecret } from './oplog-service.ts';
 import { codeSourceOf, connectorOf, type ConnectorRegistry } from './plugins.ts';
 import { probeRepo } from './probe.ts';
 import { openSecret, sealSecret } from './secrets.ts';
@@ -246,22 +250,34 @@ export async function updateConnector(
 
 /**
  * Soft delete (06 §2.11), refused with connector.in_use like disabling; people's own accounts kept
- * under it go with it.
+ * under it go with it in one batch, and come back with it. With purge_secret (the credential leaked)
+ * the secrets are destroyed now; a restore then brings back a disabled shell to re-enter.
  */
-export function deleteConnector(db: Db, userId: string, ws: string, id: string) {
+export function deleteConnector(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+  q: DeleteConfigQuery = {},
+): Promise<DeleteResult> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, 'core:connectors:manage');
-    await sharedConnector(tx, id);
+    const c = await sharedConnector(tx, id);
     const usage = await usageOf(tx, id);
     if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
+    const batchId = crypto.randomUUID();
+    const reason = q.reason?.trim() || null;
     for (const p of await tx
-      .select({ id: connectors.id })
+      .select({ id: connectors.id, secretId: connectors.secretId })
       .from(connectors)
-      .where(and(eq(connectors.parentConnectorId, id), isNull(connectors.deletedAt))))
-      await updateRow(tx, ctx, connectors, p.id, { deletedAt: sql`now()` } as never);
-    await updateRow(tx, ctx, connectors, id, { deletedAt: sql`now()` } as never);
+      .where(and(eq(connectors.parentConnectorId, id), isNull(connectors.deletedAt)))) {
+      if (q.purge_secret) await purgeSecret(tx, ctx, p.secretId);
+      await softDelete(tx, ctx, connectors, p.id, { reason, batchId });
+    }
+    if (q.purge_secret) await purgeSecret(tx, ctx, c.secretId);
+    await softDelete(tx, ctx, connectors, id, { reason, batchId });
     forgetRemote(ws, id);
-    return { ok: true };
+    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
   });
 }
 

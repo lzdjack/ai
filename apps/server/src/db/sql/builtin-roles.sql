@@ -5,9 +5,9 @@ returns text[] language sql immutable strict parallel safe as $$
   select case when not p_builtin then p_stored else
     case p_key
       when 'ws_owner' then array['core:*']::text[]
-      when 'ws_admin' then array['core:workspace:manage', 'core:members:view', 'core:members:invite', 'core:members:manage', 'core:roles:manage', 'core:connectors:manage', 'core:projects:create', 'core:projects:manage', 'core:projects:view_all', 'core:tickets:view', 'core:tickets:create', 'core:tickets:cancel', 'core:releases:run']::text[]
-      when 'proj_lead' then array['core:members:view', 'core:members:invite', 'core:projects:manage', 'core:tickets:view', 'core:tickets:create', 'core:tickets:review', 'core:tickets:cancel', 'core:tickets:complete', 'core:releases:run']::text[]
-      when 'member' then array['core:members:view', 'core:tickets:view', 'core:tickets:create', 'core:tickets:review', 'core:tickets:complete']::text[]
+      when 'ws_admin' then array['core:workspace:manage', 'core:members:view', 'core:members:invite', 'core:members:manage', 'core:roles:manage', 'core:connectors:manage', 'core:projects:create', 'core:projects:manage', 'core:projects:view_all', 'core:tickets:view', 'core:tickets:create', 'core:tickets:cancel', 'core:releases:run', 'core:ops_log:read', 'core:ops_log:restore']::text[]
+      when 'proj_lead' then array['core:members:view', 'core:members:invite', 'core:projects:manage', 'core:tickets:view', 'core:tickets:create', 'core:tickets:review', 'core:tickets:cancel', 'core:tickets:complete', 'core:releases:run', 'core:ops_log:read', 'core:ops_log:restore']::text[]
+      when 'member' then array['core:members:view', 'core:tickets:view', 'core:tickets:create', 'core:tickets:review', 'core:tickets:complete', 'core:ops_log:read']::text[]
       when 'external_collab' then array['core:tickets:view']::text[]
       else '{}'::text[]
     end || array(select k from unnest(p_stored) k where k not like 'core:%')
