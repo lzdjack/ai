@@ -50,6 +50,46 @@ export const DELIVERY_STEPS: Record<ReleaseStage, readonly (readonly string[])[]
   ],
 };
 
+/**
+ * A cross-repo bundle's delivery node key carries its release unit: `<step>@<repo id>` (06 §7.4.3).
+ * The step part is what the single-repo key would be; steps done once for the whole bundle (notify,
+ * retest, the main and production requests) keep the plain key.
+ */
+export const deliveryStepKey = (key: string) => key.split('@')[0]!;
+
+/**
+ * What a release unit of a bundle does (00 §5.2): changed business code and is released; changed a
+ * library the others link to, which is merged and built into them; or changed nothing but links to
+ * a changed library, so it is built and released again.
+ */
+export type BundleUnitRole = 'changed' | 'library' | 'rebuild';
+
+export interface BundleUnitView {
+  repo_id: string;
+  repo: string;
+  role: BundleUnitRole;
+  /** repos of the bundle this one links to; it is released only after them */
+  after: string[];
+  /** the unit's release task in this environment; null for a library (nothing to release) */
+  release_task_id: string | null;
+  /** where the unit stands: pending (waits for an earlier unit) / running / waiting_human / done / failed */
+  status: 'pending' | 'running' | 'waiting_human' | 'done' | 'failed' | 'cancelled';
+  /** failed / waiting units hold the units after them: the first unfinished one it waits for */
+  waiting_for: string | null;
+  version: string | null;
+  /** the version live in the environment before this bundle (from release_tasks) */
+  live_version: string | null;
+}
+
+export interface BundleView {
+  id: string;
+  no: string;
+  environment_id: string;
+  units: BundleUnitView[];
+  /** the whole-package notice went out (every unit released and verified) */
+  notify_sent_at: string | null;
+}
+
 /** 「发布到测试环境」(05 step 5): the latest approved round of the ticket goes to the test environment. */
 export const StartTestReleaseRequest = Type.Object({
   round_no: Type.Integer({ minimum: 1 }),
@@ -188,6 +228,8 @@ export interface DeliveryNodeView {
   finished_at: string | null;
   /** failed: the reason; "interrupted" when the executor died with an outside change in flight */
   error: string | null;
+  /** a bundle's per-unit node: the unit's repo path; null for steps of the whole delivery */
+  repo: string | null;
 }
 
 export interface MergeRequestView {
@@ -307,6 +349,8 @@ export interface DeliveryView {
   } | null;
   /** who retests: the flow's tester, or before it starts the default (the reporter) */
   tester_id: string | null;
+  /** a cross-repo delivery: its bundles (test, then production), each with its units in order */
+  bundles: BundleView[];
   /** display names of everyone the view refers to */
   people: Record<string, string>;
 }

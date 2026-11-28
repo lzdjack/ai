@@ -39,18 +39,26 @@ export function releaseBuild(o: ReleaseBuildOptions): StepHandler {
   return async (step, signal): Promise<StepResult> => {
     const target = String(step.config.target_repo);
     const ref = String(step.config.ref);
+    // a bundle builds against its upstream units' merged changes (06 §7.4.3)
+    const refs = (step.config.repo_refs ?? {}) as Record<string, string>;
     const spec = step.repos.find((r) => r.name === target);
     if (!spec) return { outcome: 'failed', output: {}, error: `repo ${target} not in step` };
     const dir = path.join(o.workRoot, `build-${step.node_run_id}-${step.fence}`);
     const workDir = path.join(dir, 'work');
     try {
       fs.mkdirSync(workDir, { recursive: true });
-      // the target at the release branch; the repos it links to at their default branch
+      // the target at the release branch; the repos it links to at their default branch, or a
+      // bundle's units at the branch their changes were merged to
       for (const r of step.repos)
-        await clone(r.clone_url, r.name === target ? ref : r.ref, path.join(workDir, r.name), {
-          ...(await o.gitAuth(step, r)),
-          signal,
-        });
+        await clone(
+          r.clone_url,
+          r.name === target ? ref : (refs[r.name] ?? r.ref),
+          path.join(workDir, r.name),
+          {
+            ...(await o.gitAuth(step, r)),
+            signal,
+          },
+        );
       const commit = (await git(path.join(workDir, target), ['rev-parse', 'HEAD'])).trim();
       const deps = await installRoundDeps({
         image: o.image,

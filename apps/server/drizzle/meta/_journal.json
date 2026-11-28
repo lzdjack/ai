@@ -106,6 +106,13 @@
       "when": 1795888083874,
       "tag": "0014_skill_mounts",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795891310034,
+      "tag": "0015_bundles",
+      "breakpoints": true
     }
   ]
 }

@@ -556,7 +556,6 @@
   "notify.delivery_failed.title": "{no} 发布流程有一步失败，等你处理",
   "error.delivery.not_approved": "这一轮还没审核通过，不能发布",
   "error.delivery.already_running": "这张单已经在发布了",
-  "error.delivery.multi_repo_not_supported": "这一轮改了多个仓库，暂不支持一起发布",
   "error.delivery.no_release_config": "项目还没有配置发布，先到「设置 → 项目」补上发布参数",
   "error.release_config.target_invalid": "发布目标还有必填项没填好",
   "error.release_config.policy_invalid": "「谁来做」里有一项选得不对，请重新选择",
