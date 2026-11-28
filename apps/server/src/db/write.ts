@@ -260,7 +260,6 @@ export async function createWorkspace(
       key: r.key,
       isBuiltin: true,
       isOwner: r.is_owner,
-      permissions: r.permissions,
     });
     if (r.is_owner) owner = row.id;
   }

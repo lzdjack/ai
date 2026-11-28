@@ -21,7 +21,7 @@ export const GENERATORS = [
   {
     name: 'RLS 与权限 SQL',
     run: () => sh('.', bin('tsx'), ['apps/server/src/db/gen-security.ts']),
-    outputs: ['apps/server/src/db/sql/security.sql'],
+    outputs: ['apps/server/src/db/sql/security.sql', 'apps/server/src/db/sql/builtin-roles.sql'],
   },
 ];
 

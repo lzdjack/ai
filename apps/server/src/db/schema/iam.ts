@@ -95,6 +95,10 @@ export const roles = workspaceTable(
     name: text(),
     isBuiltin: boolean().notNull().default(false),
     isOwner: boolean().notNull().default(false),
+    /**
+     * custom role: every key it grants; built-in role: only keys granted on top of its definition
+     * (plugin keys). Read it through app_role_permissions (iam-service rolePermissions), never directly.
+     */
     permissions: text()
       .array()
       .notNull()
