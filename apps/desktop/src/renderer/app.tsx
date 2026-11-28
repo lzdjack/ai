@@ -356,6 +356,7 @@ function LiveApp({
     decision: 'approve' | 'reject';
     comment?: string;
     reject_category?: string;
+    restart_from?: string;
   }) => {
     if (!detail || !current?.delivery) return;
     const d = await calls.review(detail.id, {
@@ -510,12 +511,14 @@ function LiveApp({
           ticketNo={detail.no}
           round={current.round_no}
           sha={current.delivery.repos[0]?.head_sha.slice(0, 7) ?? ''}
+          restart={detail.restart}
           onClose={() => setDialog(null)}
           onSubmit={async (v) => {
             await review({
               decision: 'reject',
               comment: v.comment,
               ...(v.category ? { reject_category: v.category } : {}),
+              ...(v.restart_from ? { restart_from: v.restart_from } : {}),
             });
             setDialog(null);
           }}
