@@ -128,7 +128,12 @@ export function ConnectorDrawer(p: {
   const [check, setCheck] = useState<VerifyResult | null>(null);
   const [busy, setBusy] = useState<'verify' | 'save' | 'status' | 'delete' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const kind = plugin?.category === 'ticket_source' ? 'ticket' : 'code';
+  const kind =
+    plugin?.category === 'ticket_source'
+      ? 'ticket'
+      : plugin?.category === 'release'
+        ? 'release'
+        : 'code';
   const label = (key: string, f: FieldSchema) => {
     const k = `plugin.${pluginId}.${key}`;
     const v = t(k);
@@ -267,7 +272,9 @@ export function ConnectorDrawer(p: {
           {edit ? t('ob.cd.title.edit') : t(`ob.cd.title.${kind}`)}
         </div>
       }
-      sub={edit ? t('ob.cd.sub.edit') : t('ob.cd.sub')}
+      sub={
+        edit ? t('ob.cd.sub.edit') : kind === 'release' ? t('ob.cd.sub.release') : t('ob.cd.sub')
+      }
       onClose={p.onClose}
       footer={
         edit ? (
@@ -421,11 +428,14 @@ function VerifyBox({ r }: { r: VerifyResult }) {
           ) : null}
         </Ok>
       ) : null}
-      <Ok warn={r.has_merge_perm === true}>
-        {r.has_merge_perm
-          ? t('ob.cd.v.merge_warn')
-          : t('ob.cd.v.least', { n: r.visible_repo_count ?? 0 })}
-      </Ok>
+      {/* a platform without repositories (a release one) says nothing about merging */}
+      {r.has_merge_perm === null && r.visible_repo_count === null ? null : (
+        <Ok warn={r.has_merge_perm === true}>
+          {r.has_merge_perm
+            ? t('ob.cd.v.merge_warn')
+            : t('ob.cd.v.least', { n: r.visible_repo_count ?? 0 })}
+        </Ok>
+      )}
     </div>
   );
 }

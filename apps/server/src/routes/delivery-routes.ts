@@ -3,6 +3,7 @@
 import {
   DeliveryQuery,
   MergeReviewRequest,
+  ReleaseConfigRequest,
   RetestRequest,
   RetryDeliveryRequest,
   SavePersonalAccountRequest,
@@ -16,6 +17,7 @@ import { verifyAccessToken } from '../service/auth-crypto.ts';
 import * as dl from '../service/delivery-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { listPersonalAccounts, savePersonalAccount } from '../service/personal-accounts.ts';
+import { releaseSettings, saveReleaseConfig } from '../service/release-config-service.ts';
 import { releaseList } from '../service/release-list-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
@@ -24,13 +26,6 @@ const Item = Type.Object({
   ws: Type.String({ format: 'uuid' }),
   id: Type.String({ format: 'uuid' }),
 });
-const ReleaseConfigRequest = Type.Object({
-  repo_id: Type.String({ format: 'uuid' }),
-  provider_connector_id: Type.String({ format: 'uuid' }),
-  target_ref: Type.Record(Type.String(), Type.Unknown()),
-  test_branch: Type.Union([Type.String({ minLength: 1, maxLength: 200 }), Type.Null()]),
-});
-
 export function deliveryRoutes(
   app: FastifyInstance,
   db: Db,
@@ -111,18 +106,20 @@ export function deliveryRoutes(
       );
     },
   );
-  app.put(
-    '/v1/workspaces/:ws/projects/:id/release-config',
-    { schema: { params: Item, body: ReleaseConfigRequest } },
-    async (req) => {
-      const { ws, id } = item(req);
-      return dl.saveReleaseConfig(
-        db,
-        user(req),
-        ws,
-        id,
-        req.body as Static<typeof ReleaseConfigRequest>,
-      );
-    },
-  );
+  const RC = '/v1/workspaces/:ws/projects/:id/release-config';
+  app.get(RC, { schema: { params: Item } }, async (req) => {
+    const { ws, id } = item(req);
+    return releaseSettings(db, user(req), ws, id);
+  });
+  app.put(RC, { schema: { params: Item, body: ReleaseConfigRequest } }, async (req) => {
+    const { ws, id } = item(req);
+    return saveReleaseConfig(
+      db,
+      s.connectors,
+      user(req),
+      ws,
+      id,
+      req.body as Static<typeof ReleaseConfigRequest>,
+    );
+  });
 }

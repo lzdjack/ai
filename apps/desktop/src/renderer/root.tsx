@@ -1,11 +1,11 @@
 // Signed out: sign-in / sign-up (01 §9). Signed in to a workspace with no repository yet: the first-run
 // wizard (01 §11), which can be left for later ("稍后再填") and reopened with ?onboard=1. Otherwise the
-// workbench (01 §3).
+// workbench (01 §3). 设置 → 项目 reopens the wizard at a step and comes back to itself when it is done.
 import type { Me } from '@cloudcraft/core-protocol';
 import { AuthScreen, OnboardingScreen } from '@cloudcraft/workbench-ui';
 import { useEffect, useMemo, useState } from 'react';
 import { api, onboardingCalls } from './api.ts';
-import { App } from './app.tsx';
+import { App, type AppEntry } from './app.tsx';
 
 const laterKey = (ws: string) => `cc.onboarding.later.${ws}`;
 
@@ -20,6 +20,9 @@ function leftForLater(ws: string) {
 export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   const [me, setMe] = useState<Me | null | 'loading'>(api.hasSession() ? 'loading' : null);
   const [wizard, setWizard] = useState<boolean | null>(null);
+  /** opened from 设置 → 项目: the step to show, and where to come back to */
+  const [reopen, setReopen] = useState<{ step: number; back: AppEntry } | null>(null);
+  const [entry, setEntry] = useState<AppEntry | undefined>(undefined);
   useEffect(() => {
     if (me === 'loading') api.me().then(setMe, () => setMe(null));
   }, [me]);
@@ -59,7 +62,10 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     return (
       <OnboardingScreen
         calls={calls}
+        initialStep={reopen?.step}
         onDone={() => {
+          if (reopen) setEntry(reopen.back);
+          setReopen(null);
           try {
             localStorage.setItem(laterKey(ws), '1');
           } catch {
@@ -69,5 +75,15 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
         }}
       />
     );
-  return <App forcedTheme={forcedTheme} me={me} />;
+  return (
+    <App
+      forcedTheme={forcedTheme}
+      me={me}
+      entry={entry}
+      onOpenWizard={(step, projectId) => {
+        setReopen({ step, back: { dock: 'settings', projectId } });
+        setWizard(true);
+      }}
+    />
+  );
 }

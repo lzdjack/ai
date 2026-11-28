@@ -9,6 +9,7 @@ import {
   RocketIcon,
   ScrollArea,
   Seg,
+  WarnIcon,
   useT,
   type Translate,
 } from '@cloudcraft/ui-kit';
@@ -284,7 +285,8 @@ export function ReleaseDetailHead(p: {
 }
 
 /** 01 §10.10「发布 · 还没有发布」: before the first approved round. */
-export function ReleaseEmpty(): ReactNode {
+/** onConfigure: a project's release parameters are not filled yet; 「去配置」 opens its settings. */
+export function ReleaseEmpty(p: { onConfigure?: () => void }): ReactNode {
   const t = useT();
   return (
     <main className="glass panel col grow wb-main wb-rel-empty">
@@ -304,6 +306,18 @@ export function ReleaseEmpty(): ReactNode {
             </span>
           ))}
         </div>
+        {p.onConfigure ? (
+          <div className="row g10 wb-rel-todo">
+            <WarnIcon width={15} height={15} style={{ color: 'var(--ink-orange)', flex: 'none' }} />
+            <div className="col grow" style={{ minWidth: 0 }}>
+              <span className="f13 w6">{t('rel.empty.todo')}</span>
+              <span className="f12 t2">{t('rel.empty.todo.sub')}</span>
+            </div>
+            <button type="button" className="cc-btn cc-btn-xs cc-btn-glass" onClick={p.onConfigure}>
+              {t('rel.empty.todo.go')}
+            </button>
+          </div>
+        ) : null}
       </div>
     </main>
   );

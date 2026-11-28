@@ -94,6 +94,58 @@ export interface ActorPolicyView {
   users?: string[];
 }
 
+export const ActorPolicy = Type.Object({
+  type: Type.Union([
+    Type.Literal('assignee'),
+    Type.Literal('anyone'),
+    Type.Literal('users'),
+    Type.Literal('reporter'),
+  ]),
+  users: Type.Optional(Type.Array(Type.String({ format: 'uuid' }), { maxItems: 50 })),
+});
+
+/**
+ * 设置 → 项目 → 发布配置 (01 PC-设置-项目-发布配置), one repository of the project. `target_ref` is
+ * what the release connector's `targetSchema` asks for, plus `env_map` (project env_code → the
+ * provider's environment). Policies left out keep what is stored (or the defaults).
+ */
+export const ReleaseConfigRequest = Type.Object({
+  repo_id: Type.String({ format: 'uuid' }),
+  provider_connector_id: Type.String({ format: 'uuid' }),
+  target_ref: Type.Record(Type.String(), Type.Unknown()),
+  test_branch: Type.Union([Type.String({ minLength: 1, maxLength: 200 }), Type.Null()]),
+  test_reviewers: Type.Optional(ActorPolicy),
+  main_reviewers: Type.Optional(ActorPolicy),
+  test_deployers: Type.Optional(ActorPolicy),
+  prod_deployers: Type.Optional(ActorPolicy),
+  /** who retests by default (one person: the reporter, an assignee or the named person) */
+  retest_policy: Type.Optional(ActorPolicy),
+});
+export type ReleaseConfigRequest = Static<typeof ReleaseConfigRequest>;
+
+/** GET …/projects/:id/release-config: the project's modifiable repositories and their settings. */
+export interface ReleaseSettingsView {
+  items: {
+    repo_id: string;
+    repo_path: string;
+    connector_name: string | null;
+    main_branch: string;
+    test_branch: string | null;
+    config: {
+      id: string;
+      provider_connector_id: string;
+      target_ref: Record<string, unknown>;
+      test_reviewers: ActorPolicyView;
+      main_reviewers: ActorPolicyView;
+      test_deployers: ActorPolicyView;
+      prod_deployers: ActorPolicyView;
+      retest_policy: ActorPolicyView;
+    } | null;
+  }[];
+  /** the caller may change them (core:projects:manage) */
+  can_manage: boolean;
+}
+
 export interface PersonalAccountRow {
   connector_id: string;
   connector_name: string;

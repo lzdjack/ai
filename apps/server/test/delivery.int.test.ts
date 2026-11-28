@@ -13,11 +13,13 @@ import {
   type MergeRequestInfo,
   type ReleaseList,
   type ReleaseProviderConnector,
+  type ReleaseSettingsView,
   type StepAssignment,
   type StepSecrets,
 } from '@cloudcraft/core-protocol';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import pg from 'pg';
+import { Type } from 'typebox';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
@@ -110,6 +112,10 @@ const release: ReleaseProviderConnector = {
     configSchema: {} as never,
     authSchema: {} as never,
     personalAuthSchema: {} as never,
+    targetSchema: Type.Object({
+      app_id: Type.String({ minLength: 1 }),
+      cluster: Type.Optional(Type.String({ minLength: 1, default: 'default' })),
+    }),
   },
   verify: async () => ({
     ok: true,
@@ -821,5 +827,96 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       [1, 'review_rejected'],
       [2, 'before'],
     ]);
+  });
+});
+
+describe('发布配置（P6d）：「设置 → 项目」里读写，插件字段和「谁来做」都校验', () => {
+  it('读出项目里可修改仓库的发布配置；写入时校验发布目标、连接器和策略；复测默认人跟着策略走', async () => {
+    const url = `${ws()}/projects/${A.projectId}/release-config`;
+    const read = async (auth?: string) =>
+      (await call('GET', url, undefined, auth)).body as unknown as ReleaseSettingsView;
+    let g = await read();
+    expect(g.can_manage).toBe(true);
+    const item = g.items.find((x) => x.repo_id === repoId)!;
+    // saved before P6d without policies: the defaults; the plugin's defaults were filled in
+    expect(item).toMatchObject({
+      test_branch: 'test',
+      config: {
+        provider_connector_id: relConn,
+        target_ref: {
+          app_id: 'demo-web',
+          cluster: 'default',
+          env_map: { test: 'TEST', prod: 'PRO' },
+        },
+        test_reviewers: { type: 'assignee' },
+        main_reviewers: { type: 'assignee' },
+        test_deployers: { type: 'assignee' },
+        prod_deployers: { type: 'anyone' },
+        retest_policy: { type: 'reporter' },
+      },
+    });
+    const base = {
+      repo_id: repoId,
+      provider_connector_id: relConn,
+      target_ref: item.config!.target_ref,
+      test_branch: 'test',
+    };
+    const put = (body: Record<string, unknown>, auth?: string) =>
+      call('PUT', url, { ...base, ...body }, auth);
+
+    // the release connector's own fields, and the env map next to them
+    expect((await put({ target_ref: { env_map: { test: 'TEST' } } })).body).toMatchObject({
+      code: 'release_config.target_invalid',
+      data: { fields: ['app_id'] },
+    });
+    expect(
+      (await put({ target_ref: { ...base.target_ref, env_map: { test: ' ' } } })).body.code,
+    ).toBe('release_config.target_invalid');
+    // a code connector is not a release platform
+    expect((await put({ provider_connector_id: codeConn })).body.code).toBe(
+      'connector.not_release_provider',
+    );
+    // retest picks one person; named people must be in the workspace
+    expect((await put({ retest_policy: { type: 'anyone' } })).body.code).toBe(
+      'release_config.policy_invalid',
+    );
+    expect(
+      (await put({ main_reviewers: { type: 'users', users: [crypto.randomUUID()] } })).body.code,
+    ).toBe('release_config.policy_invalid');
+    expect((await put({ main_reviewers: { type: 'users', users: [] } })).body.code).toBe(
+      'release_config.policy_invalid',
+    );
+
+    // a plain member reads (to see why a release is not possible) but cannot change
+    const memberAuth = await invitedMember('rc-member', [A.projectId]);
+    const memberId = (await call('GET', '/v1/me', undefined, memberAuth)).body.id as string;
+    expect((await read(memberAuth)).can_manage).toBe(false);
+    expect((await put({}, memberAuth)).status).toBe(403);
+
+    // the member retests by default; the owner reviews the merge back to main
+    const { id } = await approvedTicket('导出按钮在窄屏下换行');
+    expect((await view(id)).tester_id).toBe(A.userId);
+    const saved = await put({
+      retest_policy: { type: 'users', users: [memberId] },
+      main_reviewers: { type: 'users', users: [A.userId] },
+    });
+    expect(saved.status).toBe(200);
+    expect((await view(id)).tester_id).toBe(memberId);
+    g = await read();
+    expect(g.items.find((x) => x.repo_id === repoId)!.config).toMatchObject({
+      main_reviewers: { type: 'users', users: [A.userId] },
+      retest_policy: { type: 'users', users: [memberId] },
+      // left out: kept
+      prod_deployers: { type: 'anyone' },
+    });
+    // back to the defaults for whatever runs next
+    expect(
+      (
+        await put({
+          retest_policy: { type: 'reporter' },
+          main_reviewers: { type: 'assignee' },
+        })
+      ).status,
+    ).toBe(200);
   });
 });

@@ -71,6 +71,10 @@ export function StepEnvironments(p: {
   }, []);
 
   const ids = p.projects.map((x) => x.id).join(',');
+  // opened straight at this step (from 设置 → 项目) the projects arrive after the first render
+  useEffect(() => {
+    if (!ids.split(',').includes(project)) setProject(ids.split(',')[0] ?? '');
+  }, [ids, project]);
   useEffect(() => {
     let on = true;
     void Promise.all(

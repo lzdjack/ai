@@ -48,10 +48,15 @@ import {
 
 export type { BuildState, OnboardingCalls } from './onboarding-parts.tsx';
 
-export function OnboardingScreen(p: { calls: OnboardingCalls; onDone: () => void }) {
+/** initialStep: reopened from 设置 → 项目 at the step its row changes (0–3). */
+export function OnboardingScreen(p: {
+  calls: OnboardingCalls;
+  onDone: () => void;
+  initialStep?: number;
+}) {
   const t = useT();
   const { calls } = p;
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(p.initialStep ?? 0);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [connectors, setConnectors] = useState<ConnectorRow[]>([]);
   const [repos, setRepos] = useState<RepoRow[]>([]);

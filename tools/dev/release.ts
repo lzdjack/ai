@@ -2,7 +2,7 @@
 // 这个账号第一个空间里的 demo 项目（没有就接上模拟 GitLab、挑 demo-lib / demo-web）、测试和正式环境
 // （模拟服务的两个环境站点）、发布连接器（模拟 Apollo + OSS）、demo-web 的发布设置（测试分支 test）。
 // 个人账号不在这里配：第一次点发布 / 合入时页面会弹窗要，下面打印模拟服务里能用的账号。
-// 「设置 → 项目」的发布设置页面做出来之前用这个脚本。可重复执行。
+// 页面上也能配（「设置 → 项目 → 发布配置」，P6d）；这个脚本留着一键配好走查环境。可重复执行。
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import pg from 'pg';

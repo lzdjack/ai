@@ -27,6 +27,8 @@ export function ReleasePage(p: {
   onChanged: () => void;
   /** 「进入工单 ›」: the ticket's own release tab */
   onOpenTicket: (ticketId: string) => void;
+  /** a project's release parameters are not filled: 「去配置」 opens its settings */
+  onConfigure?: () => void;
 }) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(p.ws), [p.ws]);
@@ -85,7 +87,11 @@ export function ReleasePage(p: {
     return (
       <>
         {list_}
-        {p.list ? <ReleaseEmpty /> : <main className="glass panel col grow wb-main" />}
+        {p.list ? (
+          <ReleaseEmpty onConfigure={p.onConfigure} />
+        ) : (
+          <main className="glass panel col grow wb-main" />
+        )}
       </>
     );
   if (!row || !release.vm || !detail)

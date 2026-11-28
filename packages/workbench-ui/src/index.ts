@@ -11,3 +11,5 @@ export * from './ticket-map.ts';
 export * from './release-map.ts';
 export * from './release-view.tsx';
 export * from './release-list.tsx';
+export * from './release-config.tsx';
+export * from './settings.tsx';

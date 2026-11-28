@@ -968,6 +968,92 @@ def p_settings():
     return left + main + right
 
 
+def p_relconfig():
+    """设置 · 项目 · 点「发布配置 → 去配置」打开的抽屉（P6d）。按仓库配：用哪个发布连接器、
+    发布目标（字段由发布插件声明，按插件渲染）、项目环境对应发布平台的哪个环境、测试分支、谁来审 / 发 / 复测。"""
+    base = p_settings()
+    def sel(v, mono=False, w=None, tone=""):
+        st = f"width:{w}px;flex:none;" if w else ""
+        return f'<div class="dsel{" mono" if mono else ""}" style="{st}{tone}"><span class="grow ell">{v}</span>{I("chevd",13,style="color:var(--text-3)")}</div>'
+    def inp(v, mono=True):
+        return f'<div class="dinp{" mono" if mono else ""}" style="flex:1"><span class="grow ell">{v}</span></div>'
+    def fld(label, body):
+        return f'<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:76px;flex:none">{label}</span>{body}</div>'
+    def env(name, url, branch, target):
+        return f'''<div class="row g8" style="height:42px;padding:0 4px 0 10px;border-radius:12px;background:var(--glass-2)">
+      <span class="f13 w6" style="width:60px;flex:none">{name}</span>
+      <span class="mono f12 t3 grow ell">{url}</span>
+      {branch}{I("arrowr",13,style="color:var(--text-3);flex:none")}{sel(target, True, 112)}</div>'''
+    def who(label, v):
+        return f'''<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:76px;flex:none">{label}</span>{sel(v)}</div>'''
+    drw = f'''<style>
+.flab{{font-size:12.5px;font-weight:700;color:var(--text-2);margin-bottom:6px;display:flex;align-items:center;gap:6px}}
+.dinp{{height:var(--ctl-md);border-radius:var(--r-md);background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;padding:0 12px;font-size:13px;color:var(--text);min-width:0}}
+.dsel{{height:var(--ctl-md);border-radius:var(--r-md);background:var(--glass-2);border:1px solid var(--border-ctl);box-shadow:var(--shadow-ctl);display:flex;align-items:center;gap:8px;padding:0 12px;font-size:13px;font-weight:600;color:var(--text);min-width:0;flex:1}}
+.tsec{{border-radius:15px;padding:12px 14px;background:var(--fill);display:flex;flex-direction:column;gap:10px}}
+.tsec-h{{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--text)}}
+.tsec-h em{{font-style:normal;font-size:11px;font-weight:400;color:var(--text-3)}}
+.aid2{{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:5px;font-size:10.5px;font-weight:600;color:var(--ink-purple);background:color-mix(in srgb,var(--purple) 13%,transparent)}}
+</style>
+<div class="cc-scrim"></div>
+<div class="cc-drawer" style="width:640px">
+  <div class="cc-drawer-hd">
+    <span class="ic-box" style="width:38px;height:38px;background:linear-gradient(155deg,#5AA0FF,#1F6FFF)">{I("rocket",17)}</span>
+    <div class="grow" style="min-width:0">
+      <div class="row g8"><span style="font-size:17px;font-weight:800">发布配置</span><span class="tag tg-n">只影响发布</span></div>
+      <div class="f12 t3 ell" style="margin-top:2px">项目 OKR · 每个可修改的仓库各配一份 · 不影响 Bot 修代码</div>
+    </div>
+    <span class="cc-close">{I("x",16,2.2)}</span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:10px">
+    <div class="row g8">
+      <span class="f12 t3">仓库</span>
+      {sel('<span class="mono">tita-okr-web</span><span class="f12 t3" style="font-weight:400;margin-left:8px">公司 GitLab · 可修改</span>')}
+      <span class="tag tg-o" style="height:22px">还没配</span>
+    </div>
+
+    <div class="tsec">
+      <div class="tsec-h"><span>发布到哪里</span><em>用哪个发布平台、发到平台里的哪个应用</em></div>
+      <div class="row g10">
+        <div class="grow">{fld("发布连接器", sel('tita · Apollo <span class="f12 t3" style="font-weight:400">公司共用</span>'))}</div>
+        <div class="row g6 f12" style="width:160px;flex:none;color:var(--ink-green);font-weight:600"><span class="dot" style="width:7px;height:7px;color:var(--green)"></span>已连通 · 10:31 试过</div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
+        {fld("应用 ID", inp("tita-okr-web"))}
+        {fld("配置项", inp("okr-web"))}
+        {fld("产物存放位置", inp("ux"))}
+        {fld("产物路径前缀", inp("okr-web/release/"))}
+      </div>
+      <div class="row g6 f12 t3">{I("settings",13)}<span class="grow">集群 default · 命名空间 application（按「tita · Apollo」的默认值）</span><span class="lnk">展开更多 ›</span></div>
+    </div>
+
+    <div class="tsec">
+      <div class="tsec-h"><span>环境与分支</span><em>环境 · 从哪个分支打包 → 发到平台的哪个环境</em><span class="grow"></span><span class="lnk f12" style="font-weight:600">管理环境 ›</span></div>
+      {env("测试环境", "test.tita.work/okr", sel("dev-okr", True, 150), "TEST")}
+      {env("联调环境", "joint.tita.work/okr", '<span class="f12 t3" style="width:150px;flex:none;padding-left:12px">—</span>', '<span class="t3" style="font-weight:400">不发布</span>')}
+      {env("正式环境", "www.tita.com/okr", '<div class="dinp mono" style="width:150px;flex:none"><span class="grow ell">master</span><span class="f11 t3" style="font-family:inherit">主分支</span></div>', "PRO")}
+    </div>
+
+    <div class="tsec">
+      <div class="tsec-h"><span>谁来做</span><em>审核通过 → 合入测试分支 → 发测试 → 复测 → 合回主分支 → 发正式</em></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
+      {who("合入测试分支", "工单的修复人（默认）")}
+      {who("发测试环境", "工单的修复人（默认）")}
+      {who("复测", "提单人（默认）")}
+      {who("合回主分支", "指定的人 · 林某")}
+      {who("发正式环境", "有发布权限的人（默认）")}
+      </div>
+    </div>
+  </div>
+  <div class="cc-drawer-ft">
+    <span class="row g6 f12 t3 grow" style="min-width:0">{I("lock",13,style="flex:none")}<span class="ell">合入、发布都用本人自己的账号，第一次操作时由本人填写</span></span>
+    <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button>
+    <button class="cc-btn cc-btn-lg cc-btn-pri">{I("check",14,2.6)}保存</button>
+  </div>
+</div>'''
+    return base + '<!--OVERLAY-->' + drw
+
+
 
 # =====================================================================
 # 12. 设置 · 全局 AI（管理员接一次，所有项目共用）
@@ -2480,6 +2566,7 @@ PAGES = {
     "skhistory": ("Skills · 版本历史", "sk", p_skhistory()),
     "skimport": ("Skills · 导入", "sk", p_skimport()),
     "settings": ("设置 · 项目", "set", p_settings()),
+    "relconfig": ("设置 · 项目 · 发布配置", "set", p_relconfig()),
     "aiset": ("设置 · 全局 AI", "set", p_aiset()),
     "runners": ("设置 · 执行器", "set", p_runners()),
     "connectors": ("设置 · 连接器", "set", p_connectors()),
