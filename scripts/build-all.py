@@ -113,6 +113,7 @@ RENDERS = [
     ("v5/pc-member-edit.html", "", "pages/PC-组织-添加编辑成员"),
     ("v5/pc-org-defaults.html", "", "pages/PC-组织-部门默认设置"),
     ("v5/pc-settings.html", "", "pages/PC-设置"),
+    ("v5/pc-relconfig.html", "", "pages/PC-设置-项目-发布配置"),
     ("v5/pc-aiset.html", "", "pages/PC-设置-全局AI"),
     ("v5/pc-members.html", "", "pages/PC-设置-成员与身份"),
     ("v5/pc-myacct.html", "", "pages/PC-设置-我的账号"),
