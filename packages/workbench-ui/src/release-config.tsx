@@ -30,8 +30,9 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { ConnectorDrawer, Drawer } from './onboarding-drawers.tsx';
 import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
+import type { OpLogCalls } from './oplog.tsx';
 
-export interface SettingsCalls extends OnboardingCalls {
+export interface SettingsCalls extends OnboardingCalls, OpLogCalls {
   releaseSettings(projectId: string): Promise<ReleaseSettingsView>;
   saveReleaseConfig(projectId: string, body: ReleaseConfigRequest): Promise<unknown>;
   /** people of the workspace, for "指定的人"; empty when the caller may not list members */

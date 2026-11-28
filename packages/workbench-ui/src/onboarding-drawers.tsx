@@ -70,6 +70,8 @@ export function Drawer(p: {
   children: ReactNode;
   gap?: number;
   z?: number;
+  /** the body lays out its own scrolling columns (no outer scroll) */
+  bare?: boolean;
 }) {
   const t = useT();
   return (
@@ -93,11 +95,17 @@ export function Drawer(p: {
             <CloseIcon />
           </button>
         </div>
-        <ScrollArea style={{ flex: 1, minHeight: 0 }}>
-          <div className="cc-drawer-bd" style={{ gap: p.gap ?? 14, overflow: 'visible' }}>
+        {p.bare ? (
+          <div className="cc-drawer-bd" style={{ gap: p.gap ?? 14 }}>
             {p.children}
           </div>
-        </ScrollArea>
+        ) : (
+          <ScrollArea style={{ flex: 1, minHeight: 0 }}>
+            <div className="cc-drawer-bd" style={{ gap: p.gap ?? 14, overflow: 'visible' }}>
+              {p.children}
+            </div>
+          </ScrollArea>
+        )}
         <div className="cc-drawer-ft">{p.footer}</div>
       </div>
     </>
@@ -117,7 +125,8 @@ export function ConnectorDrawer(p: {
   z?: number;
   onClose: () => void;
   onSaved: (c: ConnectorRow) => void;
-  onDeleted?: (id: string) => void;
+  /** eventId: the delete's record, for the 5-second undo */
+  onDeleted?: (id: string, eventId: string) => void;
 }) {
   const t = useT();
   const edit = p.connector;
@@ -230,8 +239,8 @@ export function ConnectorDrawer(p: {
     setBusy('delete');
     setError(null);
     try {
-      await p.calls.deleteConnector(edit.id);
-      p.onDeleted?.(edit.id);
+      const r = await p.calls.deleteConnector(edit.id);
+      p.onDeleted?.(edit.id, r.event_id);
     } catch (e) {
       setError(inUseText(t, e));
       setBusy(null);
