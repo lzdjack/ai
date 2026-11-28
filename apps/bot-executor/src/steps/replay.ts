@@ -21,7 +21,7 @@ import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { ensureImage, runContainer, startContainer } from '../sandbox/docker.ts';
 import type { GitAuth } from '../runner/credentials.ts';
 import { git } from './git.ts';
-import { isTestConfig, type Workspaces } from './workspace.ts';
+import { isTestConfig, type Workspaces, type WorkspaceState } from './workspace.ts';
 
 export interface ReplayOptions {
   image: string;
@@ -48,9 +48,14 @@ export function replayStep(o: ReplayOptions): StepHandler {
       output,
       error,
     });
-    // the delivery lives in the workspace the AI node left on this executor
-    if (!ws?.state.delivery || !ws.state.changes) return fail('workspace_lost: no delivery here');
-    const { delivery, changes } = ws.state;
+    // the delivery lives in the workspace the AI node left on this executor — or, when this round
+    // keeps an earlier round's AI step (skipped_inherited), comes with the step; its commits are on
+    // the branch this round prepared from
+    const kept = (step.config as { inherited?: Pick<WorkspaceState, 'delivery' | 'changes'> })
+      .inherited;
+    const delivery = ws?.state.delivery ?? kept?.delivery;
+    const changes = ws?.state.changes ?? kept?.changes;
+    if (!ws || !delivery || !changes) return fail('workspace_lost: no delivery here');
     const spec = new Map<string, RepoSpec>(ws.repos.map((r) => [r.name, r]));
     const browser = (delivery as { browser_repro?: BrowserRepro }).browser_repro;
     const target = browser ? spec.get(browser.repo) : undefined;

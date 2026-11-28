@@ -729,12 +729,12 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
     expect(refused.status).toBe(422);
     expect(refused.body.code).toBe('workflow.invalid');
 
-    // each preset becomes the draft; the two the delivery segment runs today are clean
+    // each preset becomes the draft, and every one is clean
     let rev = withBad.rev;
     for (const [preset, codes] of [
       ['backend_unit', []],
-      ['single_trunk', ['delivery_shape_unsupported']],
-      ['high_compliance', ['delivery_shape_unsupported']],
+      ['single_trunk', []],
+      ['high_compliance', []],
       ['standard_frontend', []],
     ] as const) {
       const r = (await call('POST', `${wfUrl()}/preset`, { preset_key: preset, rev }))

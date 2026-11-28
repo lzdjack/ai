@@ -45,6 +45,27 @@ export const REJECT_CATEGORIES = [
 ] as const;
 export type RejectCategory = (typeof REJECT_CATEGORIES)[number];
 
+/** A node key of the workflow template (06 §5.1a restart choices). */
+export const RestartFrom = Type.String({ pattern: '^[a-z][a-z0-9_]{0,39}$' });
+
+/** One entry of the "all nodes" dropdown when sending back (01 PC-打回原因, 06 §5.1a). */
+export interface RestartOption {
+  key: string;
+  title: string;
+  phase: 'execution' | 'delivery';
+  node_kind: string;
+  /**
+   * may be picked here: an execution node starts the next round from it; a delivery node before the
+   * step being decided reruns in place (no new round)
+   */
+  selectable: boolean;
+}
+export interface RestartChoices {
+  nodes: RestartOption[];
+  /** the template's default (retry_routing), preselected */
+  default: string | null;
+}
+
 /**
  * Approve or send back the current round (06 §3.1 "待我审核 → 审核通过 / 打回重修"). The round and
  * its delivery_digest + review_rev must be the latest, otherwise 409 (the bot delivered again).
@@ -64,6 +85,11 @@ export const ReviewRequest = Type.Object({
       Type.Literal('approach_rejected'),
     ]),
   ),
+  /**
+   * sending back: the node the next round starts from (06 §5.1a, the "all nodes" dropdown); the
+   * template's retry_routing.on_review_reject when left out
+   */
+  restart_from: Type.Optional(RestartFrom),
   /** code position the comment is about */
   location: Type.Optional(
     Type.Object({
@@ -181,6 +207,8 @@ export interface TicketDetail {
   missing_fixer: boolean;
   /** who fixes it (ticket_assignees) */
   assignees: { user_id: string; display_name: string }[];
+  /** where sending back the round under review may start again; null when nothing is in review */
+  restart: RestartChoices | null;
   rounds: {
     round_no: number;
     started_at: string;

@@ -185,11 +185,18 @@ export function releaseVM(
   const toEnvMr = d.merge_requests.filter((m) => m.direction === 'to_env').at(-1);
   const toMainMr = d.merge_requests.filter((m) => m.direction === 'to_main').at(-1);
 
+  // the template may leave steps out (06 §5.1a): a single trunk has no test stage, no merge-back ask
+  const inPlan = (k: string) => node(k) !== undefined && node(k)!.status !== 'skipped';
+  const hasTest = !d.flow || inPlan('test_build');
   const mainStarted = node('main_request')?.status === 'done';
-  const stage: ReleaseVM['stage'] = o.stage ?? (mainStarted ? 'production' : 'test');
+  const stage: ReleaseVM['stage'] = o.stage ?? (mainStarted || !hasTest ? 'production' : 'test');
   const groups = DELIVERY_STEPS[stage].map((g) => [...g]);
   // retest passed and the merge back not asked for yet: the production release waits on that
-  const awaitingMain = stage === 'production' && d.flow?.status === 'running' && !mainStarted;
+  const awaitingMain =
+    stage === 'production' &&
+    d.flow?.status === 'running' &&
+    inPlan('main_request') &&
+    !mainStarted;
   const cancelled = d.flow?.status === 'cancelled';
   const task = stage === 'test' ? testTask : prodTask;
   const mr = stage === 'test' ? toEnvMr : toMainMr;

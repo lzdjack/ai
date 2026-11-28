@@ -2,6 +2,7 @@
 // release to test, retest, merge back to main, release to production. One delivery flow per approved
 // round; its node runs are the progress, merge_requests / release_tasks / test_records the records.
 import { Type, type Static } from 'typebox';
+import { RestartFrom, type RestartChoices } from './api-tickets.ts';
 
 /** release_tasks.status (06 §3.3) */
 export const RELEASE_STATUSES = [
@@ -65,6 +66,8 @@ export const MergeReviewRequest = Type.Object({
   /** the source head the reviewer saw; a newer push makes this 409 (06 §6.3) */
   expected_head_sha: Type.String({ pattern: '^[0-9a-f]{40}$' }),
   comment: Type.Optional(Type.String({ maxLength: 5000 })),
+  /** sending back: where to start again (DeliveryView.restart); default retry_routing.on_review_reject */
+  restart_from: Type.Optional(RestartFrom),
 });
 export type MergeReviewRequest = Static<typeof MergeReviewRequest>;
 
@@ -73,8 +76,19 @@ export const RetestRequest = Type.Object({
   decision: Type.Union([Type.Literal('pass'), Type.Literal('reject')]),
   release_task_id: Type.String({ format: 'uuid' }),
   comment: Type.Optional(Type.String({ maxLength: 5000 })),
+  /** sending back: where to start again (DeliveryView.restart); default retry_routing.on_retest_fail */
+  restart_from: Type.Optional(RestartFrom),
 });
 export type RetestRequest = Static<typeof RetestRequest>;
+
+/** A person in charge approves the release before the steps after it (high-compliance preset). */
+export const ApprovalRequest = Type.Object({
+  decision: Type.Union([Type.Literal('approve'), Type.Literal('reject')]),
+  comment: Type.Optional(Type.String({ maxLength: 5000 })),
+  /** sending back: where to start again (DeliveryView.restart); default retry_routing.on_retest_fail */
+  restart_from: Type.Optional(RestartFrom),
+});
+export type ApprovalRequest = Static<typeof ApprovalRequest>;
 
 /** 「从这一步重试」(06 §3.3): the failed step runs again with the account of whoever clicked. */
 export const RetryDeliveryRequest = Type.Object({
@@ -163,8 +177,12 @@ export interface DeliveryNodeView {
   /** open / review / merge / request (cr_merge, release_deploy) or the craft slot */
   step: string;
   /** environment the node is about (test / production stage) */
-  stage: 'test' | 'retest' | 'main' | 'production';
-  status: 'pending' | 'running' | 'waiting_human' | 'done' | 'failed' | 'cancelled';
+  stage: 'test' | 'retest' | 'main' | 'production' | 'approval';
+  /** the step of the workflow template this node belongs to */
+  template_key: string | null;
+  /** the step's title in the template version */
+  title: string | null;
+  status: 'pending' | 'running' | 'waiting_human' | 'done' | 'failed' | 'cancelled' | 'skipped';
   attempt_no: number;
   started_at: string | null;
   finished_at: string | null;
@@ -253,8 +271,12 @@ export interface DeliveryView {
     retest: boolean;
     request_main: boolean;
     release_prod: boolean;
+    /** an approval step waits on the caller */
+    approve: boolean;
     retry: string | null;
   };
+  /** where sending back the waiting step may start again; null when nothing waits on a decision */
+  restart: RestartChoices | null;
   /** personal accounts the next action needs but the caller has not set up (connector ids) */
   missing_accounts: string[];
   /**

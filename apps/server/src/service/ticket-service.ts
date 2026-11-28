@@ -15,10 +15,14 @@ import {
   type DeliveryCard,
   type DeliveryRepoFacts,
   type IntakeItem,
+  isCodeReview,
+  type RestartChoices,
   type ReviewRequest,
   type RiskLevel,
   type RiskRules,
   type TicketDetail,
+  workflowChain,
+  type WorkflowGraph,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
@@ -55,8 +59,13 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, notify, permissionsOf } from './iam-service.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
-import { compileRound } from './workflow-compile.ts';
-import { currentWorkflow } from './workflow-service.ts';
+import {
+  compileRound,
+  restartChoices,
+  roundConditions,
+  type InheritedRun,
+} from './workflow-compile.ts';
+import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -129,6 +138,8 @@ async function startRound(
     branch?: string;
     /** a round queued earlier (waiting_onboard) starts now instead of a new one */
     queuedRoundId?: string;
+    /** sent back to this step: the steps before it keep the earlier round's results (06 §5.1a) */
+    restart?: { from: string; round: typeof rounds.$inferSelect };
   },
 ) {
   // the ticket's mapped environment (06 §4.3), else the project's first test environment
@@ -157,6 +168,16 @@ async function startRound(
       });
   const plan = compileRound(workflow.graph, {
     repos: o.repoSpecs,
+    conditions: roundConditions(o.repoSpecs, o.ticket, o.cause),
+    ...(o.restart && workflow.graph.upstream_evidence_policy !== 'fresh_run'
+      ? {
+          inherit: {
+            from: o.restart.from,
+            round_no: o.restart.round.roundNo,
+            runs: await finishedRuns(tx, o.restart.round.flowInstanceId),
+          },
+        }
+      : {}),
     branch: o.branch ?? `fix/${o.project.slug}/${ticketNo(o.ticket.seqNo)}`,
     fresh: o.cause === 'new',
     material: {
@@ -178,6 +199,25 @@ async function startRound(
   } as never);
   await updateRow(tx, ctx, rounds, round.id, { flowInstanceId: flowId } as never);
   return flowId;
+}
+
+/** The latest finished run of each step of a flow: what a later round may keep (skipped_inherited). */
+async function finishedRuns(tx: Tx, flowId: string | null) {
+  if (!flowId) return {};
+  const runs = await tx
+    .select()
+    .from(nodeRuns)
+    .where(eq(nodeRuns.flowInstanceId, flowId))
+    .orderBy(asc(nodeRuns.attemptNo));
+  const out: Record<string, InheritedRun> = {};
+  const last = new Map(runs.map((r) => [r.nodeKey, r]));
+  for (const [key, r] of last)
+    if (r.status === 'done' || r.status === 'skipped_inherited')
+      out[key] = {
+        id: r.id,
+        output: (r.structuredOutput as Record<string, unknown> | null) ?? null,
+      };
+  return out;
 }
 
 export function createTicket(
@@ -602,11 +642,21 @@ export function ticketDetail(
             return { key: n.key, title: n.title ?? null, status: last?.status ?? 'pending' };
           });
       };
+      // in review: the steps the reviewer may send the ticket back to (06 §5.1a)
+      const latest = rs[rs.length - 1];
+      const restart =
+        t.status === 'in_review' && latest?.workflowTemplateVersionId
+          ? restartChoices(
+              await graphOfVersion(tx, latest.workflowTemplateVersionId),
+              'code_review',
+            )
+          : null;
       return {
         id: t.id,
         no: ticketNo(t.seqNo),
         title: t.title,
         body: t.body,
+        restart,
         priority: t.priority,
         status: t.status as TicketDetail['status'],
         project_id: t.projectId,
@@ -687,6 +737,12 @@ export function reviewTicket(
     const comment = req.comment?.trim() ?? '';
     if (req.decision === 'reject' && !comment) throw new ApiFailure(400, 'review.comment_required');
     const approve = req.decision === 'approve';
+    const graph = round.workflowTemplateVersionId
+      ? await graphOfVersion(tx, round.workflowTemplateVersionId)
+      : null;
+    const restartFrom = approve
+      ? null
+      : pickRestart(graph && restartChoices(graph, 'code_review'), req.restart_from);
     try {
       await insertRow(tx, ctx, reviews, {
         projectId: t.projectId,
@@ -728,12 +784,17 @@ export function reviewTicket(
         cause: 'code_rejected',
         comment,
         roundId: round.id,
+        restartFrom,
         category: req.reject_category ?? null,
         location: req.location ?? null,
       });
       return null;
     }
-    const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'approved' } as never);
+    // nothing after the review in this version: the ticket is done once approved (06 §5.1a item 1)
+    const empty = graph && !hasDelivery(graph);
+    const fresh = await updateRow(tx, ctx, tickets, t.id, {
+      status: empty ? 'done' : 'approved',
+    } as never);
     await publish(tx, ctx, {
       entity: 'ticket',
       entityId: fresh.id,
@@ -745,6 +806,22 @@ export function reviewTicket(
     return null;
   }).then(() => ticketDetail(db, userId, ws, id));
 }
+
+/**
+ * Where a send-back starts again: the node picked in the dropdown when it may be picked there, else
+ * the template's default (06 §5.1a). 422 for a node that cannot be picked.
+ */
+export function pickRestart(choices: RestartChoices | null, picked: string | undefined) {
+  if (picked === undefined) return choices?.default ?? null;
+  if (!choices?.nodes.some((n) => n.key === picked && n.selectable))
+    throw new ApiFailure(422, 'review.restart_invalid', { node_key: picked });
+  return picked;
+}
+
+const hasDelivery = (g: WorkflowGraph) => {
+  const chain = workflowChain(g);
+  return !chain || chain.findIndex(isCodeReview) < chain.length - 1;
+};
 
 /**
  * 打回重修 (06 §3.1): the next round starts at once on the branch the sent-back round delivered, with
@@ -760,6 +837,8 @@ export async function restartRound(
     roundId: string;
     category?: string | null;
     location?: ReviewRequest['location'] | null;
+    /** the execution step the next round starts from; null: from the start */
+    restartFrom?: string | null;
   },
 ) {
   const [round] = await tx.select().from(rounds).where(eq(rounds.id, o.roundId));
@@ -783,6 +862,7 @@ export async function restartRound(
       category: o.category ?? (o.cause === 'code_rejected' ? null : o.cause),
       location: o.location ?? null,
     },
+    ...(o.restartFrom && round ? { restart: { from: o.restartFrom, round } } : {}),
   });
   await publish(tx, ctx, {
     entity: 'ticket',
@@ -926,7 +1006,12 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
     const ai = plan.nodes.filter((n) => n.node_kind === 'ai_agent').map((n) => n.key);
     const fix = ai
       .reverse()
-      .map((k) => runs.find((r) => r.nodeKey === k && r.status === 'done'))
+      // a step kept from the earlier round carries its result (skipped_inherited)
+      .map((k) =>
+        runs.find(
+          (r) => r.nodeKey === k && (r.status === 'done' || r.status === 'skipped_inherited'),
+        ),
+      )
       .find(Boolean)!;
     const verify = runs.find((r) => r.id === item!.payload.verify_node_run_id)!;
     const fo = (fix.structuredOutput ?? {}) as Record<string, unknown>;
