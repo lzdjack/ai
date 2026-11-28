@@ -8,6 +8,8 @@
     "@cloudcraft/bot-executor": "workspace:*",
     "@cloudcraft/browser-sandbox": "workspace:*",
     "@cloudcraft/config": "workspace:*",
+    "@cloudcraft/connector-jira": "workspace:*",
+    "@cloudcraft/connector-tita": "workspace:*",
     "@cloudcraft/core-protocol": "workspace:*",
     "@cloudcraft/llm-proxy": "workspace:*",
     "@cloudcraft/server": "workspace:*",
