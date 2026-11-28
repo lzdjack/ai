@@ -10,6 +10,7 @@ import type {
   ProjectRow,
   ReleaseSettingsView,
   RepoRow,
+  WorkflowTemplateView,
 } from '@cloudcraft/core-protocol';
 import {
   BellIcon,
@@ -71,6 +72,8 @@ export function SettingsProjects(p: {
   calls: SettingsCalls;
   initialProject?: string;
   onOpenWizard: (step: WizardStep, projectId: string | null) => void;
+  /** opens 流程模板 for the project (P8c) */
+  onOpenWorkflow?: (projectId: string, projectName: string) => void;
   nav?: SettingsNav;
 }) {
   const t = useT();
@@ -84,6 +87,7 @@ export function SettingsProjects(p: {
   const [selected, setSelected] = useState<string | null>(p.initialProject ?? null);
   const [accounts, setAccounts] = useState<EnvAccountRow[] | null>(null);
   const [release, setRelease] = useState<ReleaseSettingsView | null>(null);
+  const [flow, setFlow] = useState<WorkflowTemplateView | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -119,8 +123,10 @@ export function SettingsProjects(p: {
   useEffect(() => {
     setAccounts(null);
     setRelease(null);
+    setFlow(null);
     if (!selected) return;
     calls.envAccounts(selected).then(setAccounts, () => setAccounts([]));
+    calls.workflow(selected).then(setFlow, () => setFlow(null));
     loadRelease(selected).catch((e: Error) => setError(e.message));
   }, [calls, selected, loadRelease]);
 
@@ -435,8 +441,28 @@ export function SettingsProjects(p: {
                 st="ok"
                 title={t('set.flow.title')}
                 who={t('set.who.pm')}
-                detail={t('set.flow.detail')}
-                right={done(t('set.flow.right'))}
+                detail={
+                  flow ? t('set.flow.detail', { name: flow.name, n: flow.graph.nodes.length }) : ''
+                }
+                right={
+                  flow ? (
+                    <>
+                      <span className="f12 t3">
+                        {t('set.flow.right', { n: flow.current.version_no })}
+                      </span>
+                      {p.onOpenWorkflow && project ? (
+                        <button
+                          type="button"
+                          className="ob-lnk f12"
+                          style={{ marginLeft: 12 }}
+                          onClick={() => p.onOpenWorkflow!(project.id, project.name)}
+                        >
+                          {t(flow.can_edit ? 'set.edit' : 'set.flow.view')}
+                        </button>
+                      ) : null}
+                    </>
+                  ) : null
+                }
               />
               <Row
                 st={release && relItems.length && !relTodo ? 'ok' : 'wn'}

@@ -1,0 +1,463 @@
+/* 设置 → 项目 → 流程模板 (P8c; design PC-设置-项目-流程模板, 01 §12.6).
+   Values from scripts/gen-audit-gaps.py build_project_workflow: .fc / .wnd / .fh / .ftb / .fplus /
+   .fpn / .fadd / .fai / .fctl / .wfm. The canvas library only brings its base layout rules. */
+@import '@xyflow/react/dist/base.css';
+
+.wf-page {
+  --edge: color-mix(in srgb, var(--text) 38%, transparent);
+}
+.wf-head {
+  padding: 14px 22px 12px;
+  border-bottom: 1px solid var(--hair);
+}
+.wf-head h1 {
+  font-size: 19px;
+  font-weight: 700;
+}
+.wf-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-blue);
+  font-weight: 600;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.wf-tag {
+  height: 22px;
+  font-size: 11.5px;
+  padding: 0 8px;
+  gap: 4px;
+}
+.wf-body {
+  padding: 12px 16px 16px;
+  min-height: 0;
+}
+
+/* canvas */
+.wf-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: 16px;
+  border: 1px solid var(--hair);
+  overflow: hidden;
+  background:
+    radial-gradient(color-mix(in srgb, var(--text) 15%, transparent) 1.1px, transparent 1.2px) 0 0 /
+      20px 20px,
+    var(--well);
+}
+.wf-canvas .react-flow {
+  background: transparent;
+}
+.wf-canvas .react-flow__pane {
+  cursor: default;
+}
+.wf-canvas .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+
+/* node card */
+.wf-node {
+  position: relative;
+  width: 230px;
+  height: 116px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 11px 13px 12px;
+  border-radius: 16px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  box-shadow:
+    0 1px 2px rgba(15, 30, 70, 0.06),
+    0 8px 20px -10px rgba(15, 30, 70, 0.22);
+  color: var(--text);
+}
+html.dark .wf-node {
+  box-shadow: 0 10px 24px -12px rgba(0, 0, 0, 0.7);
+}
+.wf-node.on {
+  border-color: var(--focus-ring);
+  box-shadow:
+    0 0 0 3px var(--focus-halo),
+    0 12px 26px -12px rgba(15, 30, 70, 0.3);
+}
+.wf-node.has-issue {
+  border-color: color-mix(in srgb, var(--red) 55%, transparent);
+}
+.wf-node .cc-tag {
+  height: 19px;
+  font-size: 10.5px;
+  padding: 0 7px;
+  white-space: nowrap;
+  flex: none;
+}
+.wf-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.wf-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: #fff;
+}
+.wf-ic.k-sys {
+  background: linear-gradient(155deg, #a3acbb, #69717f);
+}
+.wf-ic.k-ai {
+  background: linear-gradient(155deg, #c58bff, #6a3df0);
+}
+.wf-ic.k-ver {
+  background: linear-gradient(155deg, #4fd6e6, #16a3c0);
+}
+.wf-ic.k-rev {
+  background: linear-gradient(155deg, #ffc15a, #f08a00);
+}
+.wf-ic.k-test {
+  background: linear-gradient(155deg, #5aa0ff, #1f6fff);
+}
+.wf-ic.k-rel {
+  background: linear-gradient(155deg, #5edb7a, #28b04f);
+}
+.wf-ic.is-plain {
+  background: var(--glass-2);
+  border: 1px solid var(--hair);
+  color: var(--text-2);
+}
+.wf-node .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 50%;
+  background: var(--glass-2);
+  border: 2px solid var(--edge);
+}
+.wf-node .react-flow__handle.is-idle {
+  opacity: 0;
+}
+.wf-node.on .react-flow__handle {
+  border-color: var(--focus-ring);
+}
+
+/* selected node's toolbar */
+.wf-tb {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--glass-elev);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-ctl);
+}
+.wf-tb button {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.wf-tb button:hover {
+  background: var(--hover-tint);
+}
+.wf-tb button.is-danger {
+  color: var(--ink-red);
+}
+
+/* edges */
+.wf-canvas .react-flow__edge-path {
+  stroke: var(--edge);
+  stroke-width: 1.8;
+}
+.wf-canvas .react-flow__edge.is-on .react-flow__edge-path {
+  stroke: var(--focus-ring);
+  stroke-width: 2.4;
+}
+.wf-canvas .react-flow__edge.is-back .react-flow__edge-path {
+  stroke: var(--orange);
+  stroke-width: 1.9;
+  stroke-dasharray: 6 4;
+}
+.wf-plus {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: var(--btn-pri-bg);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+  border: 0;
+  cursor: pointer;
+  pointer-events: all;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.wf-plus:hover,
+.wf-plus.is-shown {
+  opacity: 1;
+}
+.wf-plus.open {
+  opacity: 1;
+  transform: rotate(45deg);
+  box-shadow: 0 0 0 4px var(--focus-halo);
+}
+.wf-back-label {
+  position: absolute;
+  height: 22px;
+  font-size: 11px;
+  background: var(--glass-elev);
+  box-shadow: var(--shadow-ctl);
+  pointer-events: none;
+}
+
+/* insert menu */
+.wf-add {
+  position: absolute;
+  width: 208px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--glass-elev);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-dialog);
+  z-index: 6;
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+.wf-add-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 46px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.wf-add-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.wf-add-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* floating panels: legend, controls, minimap, issues */
+.wf-pn {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 13px;
+  background: var(--glass-elev);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-ctl);
+  z-index: 5;
+}
+.wf-pn button.wf-lnk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.wf-ctl {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  overflow: hidden;
+  background: var(--glass-elev);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-ctl);
+  z-index: 5;
+}
+.wf-ctl button {
+  width: 32px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.wf-ctl button + button {
+  border-top: 1px solid var(--hair);
+}
+.wf-ctl button.on {
+  color: var(--ink-blue);
+}
+.wf-zoom {
+  position: absolute;
+  left: 58px;
+  bottom: 18px;
+  z-index: 5;
+}
+.wf-canvas .react-flow__minimap {
+  margin: 0;
+  right: 14px;
+  bottom: 14px;
+  padding: 7px;
+  border-radius: 13px;
+  background: var(--glass-elev);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-ctl);
+}
+.wf-canvas .react-flow__minimap svg {
+  display: block;
+  border-radius: 8px;
+  background: var(--well);
+}
+.wf-canvas .react-flow__minimap-node {
+  fill: color-mix(in srgb, var(--text) 24%, transparent);
+  stroke: none;
+}
+.wf-canvas .react-flow__minimap-node.on {
+  fill: var(--btn-pri-bg);
+}
+.wf-canvas .react-flow__minimap-mask {
+  fill: color-mix(in srgb, var(--blue) 6%, transparent);
+  stroke: var(--focus-ring);
+  stroke-width: 1.5;
+}
+.wf-issues {
+  left: 14px;
+  top: 14px;
+  max-width: 360px;
+  padding: 8px 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.wf-viewing {
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  padding: 6px 8px 6px 12px;
+  gap: 10px;
+}
+
+/* right panel */
+.wf-side {
+  width: 328px;
+  flex: none;
+  border-radius: 24px;
+  overflow: hidden;
+}
+.wf-side-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 100%;
+}
+.wf-title-input {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  outline: none;
+}
+.wf-title-input:focus {
+  box-shadow: 0 0 0 2px var(--focus-halo);
+}
+.wfm {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.wf-well {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+.wf-tools .cc-tag {
+  height: 22px;
+  cursor: pointer;
+  border: 0;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.wf-tools .cc-tag:disabled {
+  cursor: default;
+}
+.wf-note {
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  line-height: 1.5;
+  align-items: flex-start;
+}
+.wf-pop {
+  right: 0;
+  left: auto;
+  min-width: 240px;
+}
+.wf-phase-sel {
+  width: 92px;
+  flex: none;
+  height: var(--ctl-xs);
+}
+.wf-sel {
+  position: relative;
+}
+.wf-side .cc-seg {
+  display: flex;
+  width: 100%;
+}
+.wf-side .cc-seg > * {
+  flex: 1;
+}
+.wf-ms {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}

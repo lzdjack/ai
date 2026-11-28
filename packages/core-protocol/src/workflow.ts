@@ -152,6 +152,16 @@ export const WorkflowGraph = Type.Object(
 );
 export type WorkflowGraph = Static<typeof WorkflowGraph>;
 
+/** Card size on the template canvas (01 §12.6); layout and edge sides are worked out from it. */
+export const WORKFLOW_NODE_SIZE = { width: 230, height: 116 } as const;
+
+/** Snake layout as the canvas draws it: three per row, every other row right to left (01 §12.6). */
+export function snakePosition(i: number): { x: number; y: number } {
+  const row = Math.floor(i / 3);
+  const col = row % 2 === 0 ? i % 3 : 2 - (i % 3);
+  return { x: col * 280, y: row * 356 };
+}
+
 export interface WorkflowIssue {
   /** i18n key suffix: workflow.issue.<code> */
   code: string;

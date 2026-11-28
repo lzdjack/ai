@@ -1,0 +1,475 @@
+// The side panel of the flow template editor (01 §12.6): the selected step's settings. Only what
+// the engine runs is offered (06 §5.1a); the rest of a step's config is kept as it is.
+import { useState, type ReactNode } from 'react';
+import {
+  AI_STEP_TOOLS,
+  VERIFY_CHECKS,
+  WORKFLOW_PHASES,
+  isCodeReview,
+  isProdRelease,
+  isTestRelease,
+  type WorkflowGraph,
+  type WorkflowNode,
+} from '@cloudcraft/core-protocol';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  LockIcon,
+  ScrollArea,
+  Seg,
+  useT,
+} from '@cloudcraft/ui-kit';
+import { KindIcon, PHASE_DOT } from './workflow-node.tsx';
+import { chainOrder, gateNode, patchNode, setGateFail } from './workflow-graph.ts';
+
+interface Choice {
+  key: string | null;
+  label: ReactNode;
+}
+
+/** A select over a short list (cc-select + cc-menu). */
+function Pick(p: {
+  value: string | null;
+  choices: Choice[];
+  onChange: (k: string | null) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const cur = p.choices.find((c) => c.key === p.value) ?? p.choices[0];
+  return (
+    <div className="wf-sel">
+      <button
+        type="button"
+        className={`cc-select cc-select-sm ${p.className ?? ''}${open ? ' is-open' : ''}`}
+        style={p.className ? undefined : { width: '100%' }}
+        aria-expanded={open}
+        disabled={p.disabled}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="cc-sel-val row g6">{cur?.label}</span>
+        <span className="cc-sel-sp" />
+        <span className="cc-sel-caret">
+          <ChevronDownIcon width={11} height={11} />
+        </span>
+      </button>
+      {open ? (
+        <>
+          <div className="ik-popscrim" onClick={() => setOpen(false)} />
+          <div className="cc-menu ik-pop" role="listbox" style={{ left: 0, minWidth: '100%' }}>
+            {p.choices.map((c) => (
+              <button
+                key={c.key ?? ''}
+                type="button"
+                role="option"
+                aria-selected={c.key === p.value}
+                className={`cc-menu-item${c.key === p.value ? ' is-selected' : ''}`}
+                onClick={() => {
+                  p.onChange(c.key);
+                  setOpen(false);
+                }}
+              >
+                <span className="cc-mi-ck">
+                  {c.key === p.value ? <CheckIcon width={11} height={11} /> : null}
+                </span>
+                <span className="grow ell row g6">{c.label}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function Switch(p: { on: boolean; onChange: (on: boolean) => void; disabled: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={p.on}
+      disabled={p.disabled}
+      className={`cc-switch${p.on ? ' on' : ''}`}
+      onClick={() => p.onChange(!p.on)}
+    />
+  );
+}
+
+function SwitchRow(p: {
+  title: string;
+  sub: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="row g10 wf-well">
+      <div className="col grow" style={{ minWidth: 0 }}>
+        <span className="f13 w6">{p.title}</span>
+        <span className="f11 t3">{p.sub}</span>
+      </div>
+      <Switch on={p.on} onChange={p.onChange} disabled={p.disabled} />
+    </div>
+  );
+}
+
+function Field(p: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="cc-field">
+      <div className="cc-field-hd">
+        <span>{p.title}</span>
+        {p.hint ? <span className="cc-field-hint">{p.hint}</span> : null}
+      </div>
+      {p.children}
+    </div>
+  );
+}
+
+/** Milestones on the progress bar: chips, or one line split by commas while editing. */
+function Milestones(p: { items: string[]; editable: boolean; onChange: (xs: string[]) => void }) {
+  const t = useT();
+  const [text, setText] = useState<string | null>(null);
+  if (text !== null)
+    return (
+      <label className="cc-input cc-input-sm">
+        <input
+          autoFocus
+          value={text}
+          placeholder={t('wfe.p.milestones_ph')}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => {
+            p.onChange(
+              text
+                .split(/[,\uFF0C\u3001]/)
+                .map((s) => s.trim())
+                .filter(Boolean),
+            );
+            setText(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+        />
+      </label>
+    );
+  return (
+    <button
+      type="button"
+      className="row g6 wf-ms"
+      style={{ flexWrap: 'wrap' }}
+      disabled={!p.editable}
+      onClick={() => setText(p.items.join(t('wfe.p.milestones_sep')))}
+    >
+      {p.items.length ? (
+        p.items.map((m, i) => (
+          <span key={i} className="row g6">
+            <span className="row g4">
+              <span className="wfm">{i + 1}</span>
+              <span className="f12 w6">{m}</span>
+            </span>
+            {i < p.items.length - 1 ? (
+              <span className="t3 row">
+                <ChevronRightIcon width={11} height={11} />
+              </span>
+            ) : null}
+          </span>
+        ))
+      ) : (
+        <span className="f12 t3">{t('wfe.p.milestones_ph')}</span>
+      )}
+    </button>
+  );
+}
+
+/** Toggle tags (tools, checks). */
+function Toggles(p: {
+  all: readonly string[];
+  on: string[];
+  label: (k: string) => string;
+  tone: (k: string) => string;
+  editable: boolean;
+  onChange: (xs: string[]) => void;
+}) {
+  return (
+    <div className="row g6 wf-tools" style={{ flexWrap: 'wrap' }}>
+      {p.all.map((k) => {
+        const on = p.on.includes(k);
+        return (
+          <button
+            key={k}
+            type="button"
+            aria-pressed={on}
+            disabled={!p.editable}
+            className={`cc-tag ${on ? p.tone(k) : 'cc-tag-n'}`}
+            onClick={() =>
+              p.onChange(
+                on ? p.on.filter((x) => x !== k) : p.all.filter((x) => x === k || p.on.includes(x)),
+              )
+            }
+          >
+            {p.label(k)}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function NodePanel(p: {
+  graph: WorkflowGraph;
+  node: WorkflowNode | null;
+  editable: boolean;
+  /** the version in use; rounds already running keep it */
+  versionNo: number;
+  onChange: (g: WorkflowGraph) => void;
+}) {
+  const t = useT();
+  const { graph: g, node: n, editable } = p;
+  const chain = chainOrder(g);
+  const idx = (k: string) => chain.findIndex((x) => x.key === k) + 1;
+  const patch = (x: Partial<WorkflowNode>) => n && p.onChange(patchNode(g, n.key, x));
+  const conf = (x: Record<string, unknown>) => n && patch({ config: { ...n.config, ...x } });
+  const routing = (k: 'on_review_reject' | 'on_retest_fail', v: string | null) =>
+    p.onChange({ ...g, retry_routing: { ...g.retry_routing, [k]: v } });
+
+  const review = chain.findIndex(isCodeReview);
+  const exec = chain.slice(0, review < 0 ? chain.length : review);
+  const opt = (x: WorkflowNode): Choice => ({ key: x.key, label: `#${idx(x.key)} · ${x.title}` });
+  const none: Choice = { key: null, label: t('wfe.p.back_none') };
+
+  const body = (): ReactNode => {
+    if (!n) return null;
+    const c = n.config;
+    switch (n.node_kind) {
+      case 'ai_agent': {
+        const tools = (c.allowed_tools as string[] | undefined) ?? [];
+        return (
+          <>
+            <Field title={t('wfe.p.milestones')} hint={t('wfe.p.milestones_hint')}>
+              <Milestones
+                items={(c.milestones as string[] | undefined) ?? []}
+                editable={editable}
+                onChange={(xs) => conf({ milestones: xs })}
+              />
+            </Field>
+            <SwitchRow
+              title={t('wfe.p.repro')}
+              sub={t('wfe.p.repro_sub')}
+              on={c.require_repro !== false}
+              disabled={!editable}
+              onChange={(on) => conf({ require_repro: on })}
+            />
+            <Field title={t('wfe.p.instructions')}>
+              <textarea
+                className="cc-textarea f12"
+                rows={3}
+                maxLength={2000}
+                readOnly={!editable}
+                value={n.skill_bindings.node_instructions}
+                placeholder={t('wfe.p.instructions_ph')}
+                style={{ minHeight: 54, fontSize: 12, lineHeight: 1.55 }}
+                onChange={(e) =>
+                  patch({
+                    skill_bindings: { ...n.skill_bindings, node_instructions: e.target.value },
+                  })
+                }
+              />
+            </Field>
+            <Field title={t('wfe.p.tools')} hint={t('wfe.p.tools_hint')}>
+              <Toggles
+                all={AI_STEP_TOOLS}
+                on={tools}
+                label={(k) => t(`wfe.tool.${k}`)}
+                tone={(k) => (k === 'submit_delivery' ? 'cc-tag-g' : 'cc-tag-b')}
+                editable={editable}
+                onChange={(xs) => conf({ allowed_tools: xs })}
+              />
+            </Field>
+            <Field title={t('wfe.p.stage')}>
+              <Seg
+                size="xs"
+                items={(['ai_phase', 'isolated_checkpoint'] as const).map((k) => ({
+                  key: k,
+                  label: t(`wfe.stage.${k}`),
+                }))}
+                value={n.stage_mode ?? 'ai_phase'}
+                onChange={(k) => editable && patch({ stage_mode: k })}
+              />
+            </Field>
+          </>
+        );
+      }
+      case 'deterministic_verify': {
+        const isGate = gateNode(g)?.key === n.key;
+        return (
+          <>
+            <Field title={t('wfe.p.checks')}>
+              <Toggles
+                all={VERIFY_CHECKS}
+                on={(c.checks as string[] | undefined) ?? []}
+                label={(k) => t(`wfe.check.${k}`)}
+                tone={() => 'cc-tag-b'}
+                editable={editable}
+                onChange={(xs) => conf({ checks: xs })}
+              />
+            </Field>
+            <Field title={t('wfe.p.gate')}>
+              <Seg
+                size="xs"
+                items={(['hard', 'soft'] as const).map((k) => ({
+                  key: k,
+                  label: t(`wfe.gate.${k}`),
+                }))}
+                value={c.gate === 'soft' ? 'soft' : 'hard'}
+                onChange={(k) => editable && conf({ gate: k })}
+              />
+            </Field>
+            {isGate ? (
+              <Field title={t('wfe.p.back_gate')}>
+                <Pick
+                  value={g.retry_routing.on_gate_fail}
+                  choices={[none, ...exec.filter((x) => x.node_kind === 'ai_agent').map(opt)]}
+                  disabled={!editable}
+                  onChange={(k) => p.onChange(setGateFail(g, k))}
+                />
+              </Field>
+            ) : null}
+          </>
+        );
+      }
+      case 'human_gate':
+        return isCodeReview(n) ? (
+          <Field title={t('wfe.p.back_review')} hint={t('wfe.p.back_hint')}>
+            <Pick
+              value={g.retry_routing.on_review_reject}
+              choices={[none, ...exec.map(opt)]}
+              disabled={!editable}
+              onChange={(k) => routing('on_review_reject', k)}
+            />
+          </Field>
+        ) : null;
+      case 'release_deploy':
+        if (isTestRelease(n)) {
+          const at = chain.indexOf(n);
+          const back = chain.filter(
+            (x, i) => i < review || (i > review && i <= at && x.node_kind !== 'human_gate'),
+          );
+          return (
+            <>
+              <SwitchRow
+                title={t('wfe.p.retest')}
+                sub={t('wfe.p.retest_sub')}
+                on={!!c.retest}
+                disabled={!editable}
+                onChange={(on) => conf({ retest: on })}
+              />
+              {c.retest ? (
+                <Field title={t('wfe.p.back_retest')} hint={t('wfe.p.back_hint')}>
+                  <Pick
+                    value={g.retry_routing.on_retest_fail}
+                    choices={[none, ...back.map(opt)]}
+                    disabled={!editable}
+                    onChange={(k) => routing('on_retest_fail', k)}
+                  />
+                </Field>
+              ) : null}
+            </>
+          );
+        }
+        return isProdRelease(n) ? (
+          <SwitchRow
+            title={t('wfe.p.merge_main')}
+            sub={t('wfe.p.merge_main_sub')}
+            on={!!c.merge_main}
+            disabled={!editable}
+            onChange={(on) => conf({ merge_main: on })}
+          />
+        ) : null;
+      case 'plugin_step':
+        return <div className="f12 t3">{t('wfe.p.plugin_none')}</div>;
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <aside className="glass panel col wf-side">
+      <ScrollArea className="grow" style={{ minHeight: 0 }}>
+        <div className="wf-side-body">
+          {!editable ? (
+            <div className="row g8 f11 t2 wf-note">
+              <LockIcon
+                width={13}
+                height={13}
+                style={{ color: 'var(--text-3)', flex: 'none', marginTop: 2 }}
+              />
+              <span>{t('wfe.p.readonly')}</span>
+            </div>
+          ) : null}
+          {n ? (
+            <>
+              <div className="row g10">
+                <KindIcon node={n} size={38} radius={11} icon={18} />
+                <div className="col grow" style={{ minWidth: 0 }}>
+                  <div className="row g4 f16 w7" style={{ minWidth: 0 }}>
+                    <span style={{ flex: 'none' }}>#{idx(n.key)} ·</span>
+                    <input
+                      className="wf-title-input"
+                      value={n.title}
+                      maxLength={40}
+                      readOnly={!editable}
+                      onChange={(e) => patch({ title: e.target.value })}
+                      onBlur={(e) =>
+                        !e.target.value.trim() && patch({ title: t(`wfe.kind.${n.node_kind}`) })
+                      }
+                    />
+                  </div>
+                  <span className="f12 t3">{t(`wfe.kind.${n.node_kind}`)}</span>
+                </div>
+                <Pick
+                  className="wf-phase-sel"
+                  value={n.phase}
+                  disabled={!editable}
+                  choices={WORKFLOW_PHASES.map((ph) => ({
+                    key: ph,
+                    label: (
+                      <>
+                        <i className="wf-dot" style={{ background: PHASE_DOT[ph] }} />
+                        {t(`wfe.phase.${ph}`)}
+                      </>
+                    ),
+                  }))}
+                  onChange={(k) => k && patch({ phase: k as WorkflowNode['phase'] })}
+                />
+              </div>
+              {body()}
+              <Field title={t('wfe.p.desc')}>
+                <label className="cc-input cc-input-sm">
+                  <input
+                    value={n.description}
+                    maxLength={120}
+                    readOnly={!editable}
+                    onChange={(e) => patch({ description: e.target.value })}
+                  />
+                </label>
+              </Field>
+            </>
+          ) : (
+            <div className="f12 t3">{t('wfe.p.empty')}</div>
+          )}
+          <span className="grow" />
+          <div className="row g8 f11 t2 wf-note">
+            <ClockIcon
+              width={13}
+              height={13}
+              style={{ color: 'var(--text-3)', flex: 'none', marginTop: 2 }}
+            />
+            <span>{t('wfe.p.note', { n: p.versionNo })}</span>
+          </div>
+        </div>
+      </ScrollArea>
+    </aside>
+  );
+}
