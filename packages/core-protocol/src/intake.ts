@@ -47,6 +47,15 @@ export interface IntakeSnapshot {
   attachments: { name: string; url: string; size: number | null }[];
 }
 
+/**
+ * How the connector drawer renders a field of manifest.triggerSchema (`{ [TRIGGER_WIDGET]: ... }` on
+ * the property). Without it: a string is a text box, a union of literals a dropdown.
+ * - remote-projects: an array of keys picked from listRemoteProjects
+ * - query: the hand-written platform query that replaces the generated one (shown in the query bar)
+ */
+export const TRIGGER_WIDGET = 'x-cc-widget';
+export type TriggerWidget = 'remote-projects' | 'query';
+
 export interface IntakeCondition {
   id: string;
   /** values of manifest.triggerSchema */

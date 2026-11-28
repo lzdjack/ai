@@ -33,6 +33,7 @@ import {
   environments,
   evidences,
   flowInstances,
+  identityIssues,
   nodeRuns,
   projects,
   repos,
@@ -116,6 +117,25 @@ export const ticketSummary = (t: typeof tickets.$inferSelect) => ({
   priority: t.priority,
   current_round: t.currentRound,
 });
+const sourceOf = (t: typeof tickets.$inferSelect) =>
+  t.connectorId
+    ? { connector_id: t.connectorId, external_key: t.externalKey, url: t.sourceUrl }
+    : null;
+
+/** Tickets with an open identity issue (06 §4.4): collected without every fixer found. */
+async function missingFixers(tx: Tx, ticketId?: string) {
+  const rows = await tx
+    .selectDistinct({ id: identityIssues.ticketId })
+    .from(identityIssues)
+    .where(
+      and(
+        eq(identityIssues.status, 'open'),
+        isNull(identityIssues.deletedAt),
+        ticketId ? eq(identityIssues.ticketId, ticketId) : undefined,
+      ),
+    );
+  return new Set(rows.map((r) => r.id));
+}
 
 /** The report as the AI node reads it: body, then the repro steps the person listed. */
 function reportOf(t: typeof tickets.$inferSelect) {
@@ -497,6 +517,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
         ).map((x) => x.id),
       );
       const waiting = await waitingOnMe(tx, userId, mine);
+      const missing = await missingFixers(tx);
       return {
         items: rows.map((r) => ({
           ...ticketSummary(r.t),
@@ -504,6 +525,8 @@ export function listTickets(db: Db, userId: string, ws: string) {
           help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
           is_assignee: mine.has(r.t.id),
           waiting_on_me: waiting.get(r.t.id) ?? null,
+          source: sourceOf(r.t),
+          missing_fixer: missing.has(r.t.id),
           updated_at: r.t.updatedAt.toISOString(),
         })),
         next_cursor: null,
@@ -583,10 +606,13 @@ export function ticketDetail(
           .innerJoin(rounds, eq(rounds.id, reviews.roundId))
           .where(eq(rounds.ticketId, id))
       ).map((x) => x.rv);
-      const [mine] = await tx
-        .select({ id: ticketAssignees.id })
+      const assignees = await tx
+        .select({ user_id: ticketAssignees.userId, display_name: users.displayName })
         .from(ticketAssignees)
-        .where(and(eq(ticketAssignees.ticketId, id), eq(ticketAssignees.userId, userId)));
+        .innerJoin(users, eq(users.id, ticketAssignees.userId))
+        .where(eq(ticketAssignees.ticketId, id))
+        .orderBy(asc(ticketAssignees.createdAt));
+      const missing = await missingFixers(tx, id);
       return {
         id: t.id,
         no: ticketNo(t.seqNo),
@@ -597,7 +623,10 @@ export function ticketDetail(
         project_id: t.projectId,
         current_round: t.currentRound,
         rev: t.rev,
-        is_assignee: !!mine,
+        is_assignee: assignees.some((a) => a.user_id === userId),
+        source: sourceOf(t),
+        missing_fixer: missing.has(id),
+        assignees,
         rounds: rs.map((r) => {
           const rv = rvs.find((x) => x.roundId === r.id);
           return {
