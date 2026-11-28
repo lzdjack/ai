@@ -12,6 +12,7 @@ import type {
   TicketSourceConnector,
   VerifyResult,
 } from '@cloudcraft/core-protocol';
+import { TRIGGER_WIDGET } from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
 
 interface Person {
@@ -189,10 +190,10 @@ const connector: TicketSourceConnector = {
     authSchema: Type.Object({ token: Type.String({ minLength: 8 }) }),
     // status / issue type values are each company's own (06 §15 item 3): no defaults written here
     triggerSchema: Type.Object({
-      projects: Type.Array(Type.String(), { minItems: 1 }),
+      projects: Type.Array(Type.String(), { minItems: 1, [TRIGGER_WIDGET]: 'remote-projects' }),
       status: Type.String({ minLength: 1 }),
       issue_type: Type.String({ default: '' }),
-      jql: Type.String({ default: '' }),
+      jql: Type.String({ default: '', [TRIGGER_WIDGET]: 'query' }),
       fixer_field: Type.Union([Type.Literal('assignee'), Type.Literal('reporter')], {
         default: 'assignee',
       }),

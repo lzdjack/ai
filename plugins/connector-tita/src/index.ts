@@ -16,6 +16,7 @@ import type {
   TicketSourceConnector,
   VerifyResult,
 } from '@cloudcraft/core-protocol';
+import { TRIGGER_WIDGET } from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
 
 interface Person {
@@ -151,7 +152,7 @@ const connector: TicketSourceConnector = {
     authSchema: Type.Object({ token: Type.String({ minLength: 8 }) }),
     // node names are each company's own workflow (06 §15 item 2): no defaults written here
     triggerSchema: Type.Object({
-      products: Type.Array(Type.String(), { minItems: 1 }),
+      products: Type.Array(Type.String(), { minItems: 1, [TRIGGER_WIDGET]: 'remote-projects' }),
       node: Type.String({ minLength: 1 }),
       tester_field: Type.Union([Type.Literal('reporter'), Type.Literal('none')], {
         default: 'reporter',

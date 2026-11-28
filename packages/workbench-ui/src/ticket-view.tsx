@@ -7,6 +7,7 @@ import {
   Button,
   CheckBoldIcon,
   CheckIcon,
+  LinkIcon,
   PaperclipIcon,
   Pill,
   PlayIcon,
@@ -14,8 +15,10 @@ import {
   SparkleOutlineIcon,
   Tabs,
   UndoIcon,
+  UsersIcon,
   useT,
 } from '@cloudcraft/ui-kit';
+import type { FixerWay } from './fixer-dialog.tsx';
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { DeliveryVM, EvidenceShotVM, FlowItemVM, TicketDetailVM } from './types.ts';
 
@@ -109,11 +112,63 @@ interface ReviewActions {
   onApprove?: () => void;
   onReject?: () => void;
   busy?: boolean;
+  /** 缺修复人: open the dialog at one of its ways */
+  onFixer?: (way: FixerWay) => void;
 }
 
 function Flow({ item, actions }: { item: FlowItemVM; actions: ReviewActions }) {
   const t = useT();
   if (item.kind === 'divider') return <div className="wb-divider">{item.text}</div>;
+  if (item.kind === 'nofixer')
+    return (
+      <div className="row g10" style={{ alignItems: 'flex-start' }}>
+        <span className="wb-botav">
+          <BotIcon width={16} height={16} />
+        </span>
+        <div className="card grow wb-nofixer">
+          <div className="row g8">
+            <span className="wb-icbox is-red" style={{ width: 26, height: 26, borderRadius: 8 }}>
+              <UsersIcon width={14} height={14} strokeWidth={2.2} />
+            </span>
+            <span className="f15 w7 grow">{t('wb.nofixer.title')}</span>
+            <span className="f12 t3">{t('wb.nofixer.who')}</span>
+          </div>
+          <div className="f13 t2" style={{ marginTop: 8, lineHeight: 1.65 }}>
+            {item.body}
+          </div>
+          {actions.onFixer ? (
+            <div className="row g8" style={{ marginTop: 14 }}>
+              {item.hasOwner ? (
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-sm cc-btn-pri"
+                  onClick={() => actions.onFixer!('bind')}
+                >
+                  <LinkIcon width={13} height={13} />
+                  {t('wb.nofixer.bind')}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-glass"
+                onClick={() => actions.onFixer!('temp')}
+              >
+                {t('wb.nofixer.temp')}
+              </button>
+              <span className="grow" />
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-ghost"
+                style={{ color: 'var(--ink-red)' }}
+                onClick={() => actions.onFixer!('cancel')}
+              >
+                {t('wb.nofixer.cancel')}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
   if (item.kind === 'user')
     return (
       <div className="col" style={{ alignItems: 'flex-end', gap: 4 }}>
@@ -192,11 +247,30 @@ export function TicketView(
     <main className="glass panel col grow wb-main">
       <header className="wb-head">
         <div className="row g12">
-          {k.source ? <span className="appic ic-tita">{k.source.code}</span> : null}
+          {k.source ? (
+            k.source.icon ? (
+              <span className="appic ob-mark">
+                <img src={`data:image/svg+xml;utf8,${encodeURIComponent(k.source.icon)}`} alt="" />
+              </span>
+            ) : (
+              <span className="appic" style={{ background: 'var(--btn-pri-bg)' }}>
+                {k.source.code}
+              </span>
+            )
+          ) : null}
           <div className="col grow" style={{ minWidth: 0 }}>
             <h1 className="ell">{k.title}</h1>
             <div className="f12 t3" style={{ marginTop: 2 }}>
               {k.id} · <span style={{ color: 'var(--ink-red)' }}>{k.priority}</span> · {k.metaAfter}
+              {k.fixerPending ? (
+                <>
+                  {' · '}
+                  {t('wb.rail.fixer')}{' '}
+                  <span style={{ color: 'var(--ink-red)', fontWeight: 700 }}>
+                    {t('wb.rail.pending')}
+                  </span>
+                </>
+              ) : null}
             </div>
           </div>
           <Pill tone={k.state.tone}>{k.state.text}</Pill>
@@ -214,8 +288,10 @@ export function TicketView(
             ]}
           />
           <span className="grow" />
-          {k.source ? (
-            <span className="f12 wb-link">{t('wb.open_source', { source: k.source.name })}</span>
+          {k.source?.url ? (
+            <a className="f12 wb-link" href={k.source.url} target="_blank" rel="noreferrer">
+              {t('wb.open_source', { source: k.source.platform })}
+            </a>
           ) : null}
         </div>
       </header>
@@ -229,7 +305,12 @@ export function TicketView(
                 <Flow
                   key={i}
                   item={f}
-                  actions={{ onApprove: p.onApprove, onReject: p.onReject, busy: p.busy }}
+                  actions={{
+                    onApprove: p.onApprove,
+                    onReject: p.onReject,
+                    busy: p.busy,
+                    onFixer: p.onFixer,
+                  }}
                 />
               ))}
               <div ref={end} />

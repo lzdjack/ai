@@ -13,3 +13,7 @@ export * from './release-view.tsx';
 export * from './release-list.tsx';
 export * from './release-config.tsx';
 export * from './settings.tsx';
+export * from './intake-parts.tsx';
+export * from './intake-sources.tsx';
+export * from './fixer-dialog.tsx';
+export * from './intake-members.tsx';

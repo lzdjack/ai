@@ -137,6 +137,14 @@ export interface DeliveryCard {
 }
 
 /** GET /v1/workspaces/:ws/tickets item (newest change first). */
+/** Where a collected ticket came from (06 §4.3); manual tickets have none. */
+export interface TicketSource {
+  connector_id: string;
+  /** what people call it there (OKR-412) */
+  external_key: string | null;
+  url: string | null;
+}
+
 export interface TicketSummary {
   id: string;
   no: string;
@@ -151,6 +159,9 @@ export interface TicketSummary {
   is_assignee: boolean;
   /** a delivery step waits on the caller as tester or MR reviewer (also "我的", 05 steps 6, 9, 10) */
   waiting_on_me: 'retest' | 'merge_review' | null;
+  source: TicketSource | null;
+  /** collected without every fixer found: an identity issue is open (06 §4.4, 01 §10.16) */
+  missing_fixer: boolean;
   updated_at: string;
 }
 
@@ -166,6 +177,10 @@ export interface TicketDetail {
   rev: number;
   /** the caller is one of the ticket's assignees (only they review, 05 step 4) */
   is_assignee: boolean;
+  source: TicketSource | null;
+  missing_fixer: boolean;
+  /** who fixes it (ticket_assignees) */
+  assignees: { user_id: string; display_name: string }[];
   rounds: {
     round_no: number;
     started_at: string;

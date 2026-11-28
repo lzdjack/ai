@@ -3,6 +3,7 @@
 import type {
   DeliveryCard,
   EnvironmentRow,
+  IdentityIssueRow,
   TicketDetail,
   TicketStatus,
   TicketSummary,
@@ -66,31 +67,45 @@ const firstLine = (s: string) => {
   return l.length > 80 ? `${l.slice(0, 80)}…` : l;
 };
 
+/** Connector names for the source pills, and whether a connector's pill is drawn outlined. */
+export type SourceNames = Record<string, { name: string; outline: boolean }>;
+
 export function groupTickets(
   items: TicketSummary[],
   scope: 'mine' | 'all',
   t: Translate,
+  sources: SourceNames = {},
 ): { groups: TicketGroupVM[]; total: number } {
-  // "我的": assigned to me, or a delivery step waits on me as tester or MR reviewer
+  // "我的": assigned to me, or a delivery step waits on me as tester or MR reviewer; a collected ticket
+  // with no fixer yet has nobody else to wait on, so it shows to whoever can see it
   const shown = items.filter(
     (x) =>
-      (scope === 'all' || x.is_assignee || !!x.waiting_on_me) &&
+      (scope === 'all' || x.is_assignee || !!x.waiting_on_me || x.missing_fixer) &&
       (scope === 'all' || x.status !== 'done'),
   );
   const by = new Map<TicketGroupKey, TicketRowVM[]>();
   for (const x of shown) {
-    const key = x.waiting_on_me ? 'waiting_you' : (GROUP[x.status] ?? 'queued');
+    const nofixer = x.missing_fixer && x.status !== 'done';
+    const key = nofixer
+      ? 'need_action'
+      : x.waiting_on_me
+        ? 'waiting_you'
+        : (GROUP[x.status] ?? 'queued');
+    const src = x.source ? sources[x.source.connector_id] : undefined;
     const row: TicketRowVM = {
       id: x.id,
       title: x.title,
       reporter: { name: x.reporter_name ?? x.no, label: (x.reporter_name ?? x.no).slice(0, 2) },
-      status: x.waiting_on_me ? 'orange' : (TONE[x.status] ?? 'gray'),
-      note: x.waiting_on_me
-        ? `${x.no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
-        : x.status === 'needs_help' && x.help_reason
-          ? `${x.no} · ${firstLine(x.help_reason)}`
-          : `${x.no} · ${t(`wb.status.${x.status}`, { round: x.current_round })}`,
-      ...(x.status === 'needs_help' ? { noteTone: 'red' as const } : {}),
+      status: nofixer ? 'red' : x.waiting_on_me ? 'orange' : (TONE[x.status] ?? 'gray'),
+      ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
+      note: nofixer
+        ? t('wb.list.nofixer')
+        : x.waiting_on_me
+          ? `${x.no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
+          : x.status === 'needs_help' && x.help_reason
+            ? `${x.no} · ${firstLine(x.help_reason)}`
+            : `${x.no} · ${t(`wb.status.${x.status}`, { round: x.current_round })}`,
+      ...(x.status === 'needs_help' || nofixer ? { noteTone: 'red' as const } : {}),
       time: shortTime(x.updated_at, t),
     };
     by.set(key, [...(by.get(key) ?? []), row]);
@@ -145,9 +160,17 @@ export function ticketVM(
     env: EnvironmentRow | null;
     images: Record<string, string>;
     t: Translate;
+    /** a collected ticket: its connector name, the plugin's platform name and icon */
+    source?: { name: string; platform: string; icon?: string };
+    /** the open 缺修复人 issue of the ticket, if any */
+    issue?: IdentityIssueRow | null;
   },
 ): TicketDetailVM {
   const { t } = o;
+  const nofixer = d.missing_fixer && d.status !== 'done';
+  const owner = o.issue?.external_id
+    ? { name: o.issue.external_display ?? o.issue.external_id, id: o.issue.external_id }
+    : null;
   const flow: FlowItemVM[] = [];
   const last = d.rounds[d.rounds.length - 1];
   d.rounds.forEach((r, i) => {
@@ -193,11 +216,35 @@ export function ticketVM(
         text: t('wb.flow.approved', { at: shortTime(r.review.at, t) }),
       });
   });
+  // 缺修复人 belongs to the moment the report came in: before the rounds (01 §10.16)
+  if (nofixer) {
+    const platform = o.source?.platform ?? '';
+    flow.unshift(
+      ...(o.source && o.issue
+        ? [
+            {
+              kind: 'divider' as const,
+              text: t('wb.flow.collected', {
+                at: shortTime(o.issue.created_at, t),
+                source: o.source.name,
+              }),
+            },
+          ]
+        : []),
+      {
+        kind: 'nofixer',
+        hasOwner: !!owner,
+        body: owner
+          ? t('wb.nofixer.body', { platform, name: owner.name, id: owner.id })
+          : t('wb.nofixer.body_nobody', { platform }),
+      },
+    );
+  }
   const card = last?.delivery ?? null;
   const timeline: TicketDetailVM['rail']['timeline'] = [
     {
       tone: 'green',
-      title: t('wb.rail.created'),
+      title: o.source ? t('wb.rail.collected', { source: o.source.name }) : t('wb.rail.created'),
       sub: d.rounds[0] ? shortTime(d.rounds[0].started_at, t) : '',
     },
     ...d.rounds.flatMap((r) => {
@@ -216,17 +263,43 @@ export function ticketVM(
       tone: TONE[d.status],
       title: t(`wb.rail.now.${d.status}`, { round: last.round_no }),
       sub: card ? shortTime(card.delivered_at, t) : shortTime(last.started_at, t),
+      current: !nofixer,
+    });
+  if (nofixer)
+    timeline.push({
+      tone: 'red',
+      title: t('wb.rail.wait_fixer'),
+      sub: t('wb.rail.wait_fixer.sub'),
       current: true,
     });
+  const fixers = d.assignees.map((a) => a.display_name).join(t('ob.list_sep'));
   return {
     id: d.no,
+    ...(d.source && o.source
+      ? {
+          source: {
+            code: (d.source.external_key ?? o.source.platform).slice(0, 4).toUpperCase(),
+            name: o.source.name,
+            platform: o.source.platform,
+            ...(o.source.icon ? { icon: o.source.icon } : {}),
+            ...(d.source.url ? { url: d.source.url } : {}),
+          },
+        }
+      : {}),
+    ...(nofixer ? { fixerPending: true } : {}),
     title: d.title,
     priority: d.priority,
-    metaAfter: t('wb.meta.manual', { project: o.projectName }),
-    state: {
-      tone: TONE[d.status],
-      text: t(`wb.status.${d.status}`, { round: d.current_round }),
-    },
+    metaAfter: !d.source
+      ? t('wb.meta.manual', { project: o.projectName })
+      : fixers && !nofixer
+        ? t('wb.meta.collected', { project: o.projectName, fixers })
+        : o.projectName,
+    state: nofixer
+      ? { tone: 'red', text: t('wb.nofixer.state') }
+      : {
+          tone: TONE[d.status],
+          text: t(`wb.status.${d.status}`, { round: d.current_round }),
+        },
     counts: {
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
       evidence: card?.screenshots.length ?? 0,
@@ -234,6 +307,21 @@ export function ticketVM(
     extraTabs: [{ key: 'release', label: t('wb.tab.release') }],
     flow,
     rail: {
+      ...(d.source
+        ? {
+            who: {
+              fixer: nofixer ? null : fixers || null,
+              ...(nofixer
+                ? {
+                    owner: owner
+                      ? `${owner.name} · ${owner.id} · ${t('wb.rail.unlinked')}`
+                      : t('wb.rail.nobody'),
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      ...(nofixer ? { fixerTip: true } : {}),
       timeline,
       env: {
         test: o.env ? o.env.entry_url.replace(/^https?:\/\//, '') : t('wb.rail.none'),
@@ -245,6 +333,7 @@ export function ticketVM(
         ...(d.status === 'approved' || d.status === 'done'
           ? { codeReview: t('wb.rail.code_review_passed') }
           : {}),
+        // 去原平台确认 is not wired yet: its buttons stay hidden
         noSource: true,
         release: t(d.status === 'approved' ? 'wb.rail.release_ready' : 'wb.rail.not_started'),
         platform: t('wb.rail.platform_none'),

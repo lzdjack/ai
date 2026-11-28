@@ -29,6 +29,20 @@
   color: var(--text);
   flex: none;
 }
+.set-nb {
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.set-nb:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.set-nb:not(:disabled):not(.is-on):hover {
+  background: var(--hover-tint);
+}
 .set-sn.is-on {
   background: linear-gradient(180deg, var(--btn-pri-bg), var(--btn-pri-active));
   color: #fff;

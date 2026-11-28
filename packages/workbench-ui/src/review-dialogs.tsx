@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 
-function Dialog(p: {
+export function Dialog(p: {
   width: number;
   icon: ReactNode;
   iconClass: string;

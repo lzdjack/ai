@@ -81,6 +81,8 @@ RENDERS = [
     ("v5/pc-working.html", "", "pages/PC-工单-修复中"),
     ("v5/pc-tkrelease.html", "", "pages/PC-工单-发布"),
     ("v5/pc-confirm.html", "", "pages/PC-工单-待原平台确认"),
+    ("v5/pc-nofixer.html", "", "pages/PC-工单-缺修复人"),
+    ("v5/pc-fixerpick.html", "", "pages/PC-补上修复人"),
     ("v5/join-existing-pc.html", "", "pages/PC-已注册成员确认加入"),
     ("v5/runner-pro-pc.html", "", "pages/PC-开通云端托管Pro"),
     ("v5/pc-newticket.html", "", "pages/PC-手动新建工单"),

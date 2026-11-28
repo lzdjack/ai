@@ -10,8 +10,12 @@ import type {
   PluginInfo,
   ProjectRow,
   RemoteBranch,
+  RemoteProject,
   RemoteRepo,
   RepoRow,
+  SaveTriggerRequest,
+  TriggerPreview,
+  TriggerRow,
   UpdateConnectorRequest,
   UpdateEnvAccountRequest,
   UpdateRepoRequest,
@@ -71,6 +75,13 @@ export interface OnboardingCalls {
   healthCheck(): Promise<HealthCheckResponse>;
   trialBuild(projectId: string): Promise<{ flow_id: string }>;
   flow(id: string): Promise<FlowStatus>;
+  /** a ticket source's rules, one per project (06 §4.1, connector drawer section 2) */
+  triggers(connectorId: string): Promise<TriggerRow[]>;
+  saveTrigger(connectorId: string, body: SaveTriggerRequest): Promise<TriggerRow>;
+  deleteTrigger(id: string): Promise<unknown>;
+  /** 试采: runs the query, creates nothing */
+  previewTrigger(connectorId: string, condition: Record<string, unknown>): Promise<TriggerPreview>;
+  remoteProjects(connectorId: string): Promise<RemoteProject[]>;
 }
 
 /** A trial build started from the wizard (tune drawer or step 4), polled until it ends. */
