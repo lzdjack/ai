@@ -34,6 +34,7 @@ import {
   TicketList,
   TicketRail,
   TicketView,
+  WorkflowEditor,
   groupTickets,
   ticketVM,
   type NewTicketProject,
@@ -198,6 +199,8 @@ function LiveApp({
   const [busy, setBusy] = useState(false);
   const [dock, setDock] = useState<DockKind>(entry?.dock ?? 'chat');
   const [settingsProject, setSettingsProject] = useState<string | null>(entry?.projectId ?? null);
+  // 设置 → 项目 → 流程模板 open for this project
+  const [workflowOf, setWorkflowOf] = useState<{ id: string; name: string } | null>(null);
   const [releases, setReleases] = useState<ReleaseList | null>(null);
   const delivery = useMemo(() => deliveryCalls(ws), [ws]);
   const settings = useMemo(() => settingsCalls(ws), [ws]);
@@ -394,8 +397,27 @@ function LiveApp({
     chatBadge: waiting || undefined,
     releaseBadge: releaseWaiting || undefined,
     active: dock,
-    onDock: setDock,
+    onDock: (d: DockKind) => {
+      setWorkflowOf(null);
+      setDock(d);
+    },
   };
+
+  if (dock === 'settings' && workflowOf)
+    return (
+      <Shell {...shell}>
+        <WorkflowEditor
+          key={workflowOf.id}
+          calls={settings}
+          projectId={workflowOf.id}
+          projectName={workflowOf.name}
+          onBack={() => {
+            setSettingsProject(workflowOf.id);
+            setWorkflowOf(null);
+          }}
+        />
+      </Shell>
+    );
 
   if (dock === 'settings') {
     const nav = {
@@ -429,6 +451,7 @@ function LiveApp({
             calls={settings}
             initialProject={settingsProject ?? undefined}
             onOpenWizard={onOpenWizard}
+            onOpenWorkflow={(id, name) => setWorkflowOf({ id, name })}
             nav={nav}
           />
         )}

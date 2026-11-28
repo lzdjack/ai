@@ -11,6 +11,11 @@ import type {
   ReleaseConfigRequest,
   ReleaseSettingsView,
   RemoteBranch,
+  WorkflowGraph,
+  WorkflowPreset,
+  WorkflowTemplateView,
+  WorkflowVersionDetail,
+  WorkflowVersionList,
 } from '@cloudcraft/core-protocol';
 import {
   ArrowRightIcon,
@@ -30,6 +35,26 @@ export interface SettingsCalls extends OnboardingCalls {
   saveReleaseConfig(projectId: string, body: ReleaseConfigRequest): Promise<unknown>;
   /** people of the workspace, for "指定的人"; empty when the caller may not list members */
   members(): Promise<{ id: string; name: string }[]>;
+  /** 设置 → 项目 → 流程模板 (P8c, 06 §5.1a) */
+  workflow(projectId: string): Promise<WorkflowTemplateView>;
+  saveWorkflowDraft(
+    projectId: string,
+    graph: WorkflowGraph,
+    rev: number,
+  ): Promise<WorkflowTemplateView>;
+  useWorkflowPreset(
+    projectId: string,
+    preset: WorkflowPreset,
+    rev: number,
+  ): Promise<WorkflowTemplateView>;
+  publishWorkflow(projectId: string, rev: number, note?: string): Promise<WorkflowTemplateView>;
+  workflowVersions(projectId: string): Promise<WorkflowVersionList>;
+  workflowVersion(projectId: string, versionId: string): Promise<WorkflowVersionDetail>;
+  activateWorkflowVersion(
+    projectId: string,
+    versionId: string,
+    rev: number,
+  ): Promise<WorkflowTemplateView>;
 }
 
 type Item = ReleaseSettingsView['items'][number];

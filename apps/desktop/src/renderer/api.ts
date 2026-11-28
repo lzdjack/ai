@@ -36,6 +36,9 @@ import type {
   TicketSummary,
   TokenPair,
   VerifyResult,
+  WorkflowTemplateView,
+  WorkflowVersionDetail,
+  WorkflowVersionList,
 } from '@cloudcraft/core-protocol';
 import type { IntakeCalls, OnboardingCalls, SettingsCalls } from '@cloudcraft/workbench-ui';
 
@@ -317,11 +320,23 @@ export function deliveryCalls(ws: string) {
 /** 设置 → 项目 (P6d): the wizard's calls plus a project's release settings (06 §7.1). */
 export function settingsCalls(ws: string): SettingsCalls {
   const w = `/v1/workspaces/${ws}`;
+  const wf = (id: string) => `${w}/projects/${id}/workflow`;
   return {
     ...onboardingCalls(ws),
     releaseSettings: (id) => call<ReleaseSettingsView>('GET', `${w}/projects/${id}/release-config`),
     saveReleaseConfig: (id, body: ReleaseConfigRequest) =>
       call<unknown>('PUT', `${w}/projects/${id}/release-config`, body),
     members: deliveryCalls(ws).members,
+    workflow: (id) => call<WorkflowTemplateView>('GET', wf(id)),
+    saveWorkflowDraft: (id, graph, rev) =>
+      call<WorkflowTemplateView>('PUT', `${wf(id)}/draft`, { graph, rev }),
+    useWorkflowPreset: (id, preset_key, rev) =>
+      call<WorkflowTemplateView>('POST', `${wf(id)}/preset`, { preset_key, rev }),
+    publishWorkflow: (id, rev, note) =>
+      call<WorkflowTemplateView>('POST', `${wf(id)}/publish`, note ? { rev, note } : { rev }),
+    workflowVersions: (id) => call<WorkflowVersionList>('GET', `${wf(id)}/versions`),
+    workflowVersion: (id, vid) => call<WorkflowVersionDetail>('GET', `${wf(id)}/versions/${vid}`),
+    activateWorkflowVersion: (id, vid, rev) =>
+      call<WorkflowTemplateView>('POST', `${wf(id)}/versions/${vid}/activate`, { rev }),
   };
 }

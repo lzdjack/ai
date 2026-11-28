@@ -633,3 +633,40 @@ export const WarnIcon = line(
     <path d="M12 9v4M12 17h.01" />
   </>,
 );
+
+// Flow template editor (reference/src/v5/icons.js: history, expand, clock, review, git).
+export const HistoryIcon = line(
+  13,
+  2.2,
+  <>
+    <path d="M3 3v5h5" />
+    <path d="M3.05 13A9 9 0 106 5.3L3 8" />
+    <path d="M12 7v5l4 2" />
+  </>,
+);
+export const ExpandIcon = line(13, 2.2, <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />);
+export const ClockIcon = line(
+  13,
+  2.2,
+  <>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 6v6l4 2" />
+  </>,
+);
+export const ReviewIcon = line(
+  14,
+  2.2,
+  <>
+    <path d="M9 11l3 3L22 4" />
+    <path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" />
+  </>,
+);
+export const GitIcon = line(
+  14,
+  2.2,
+  <>
+    <circle cx="18" cy="18" r="3" />
+    <circle cx="6" cy="6" r="3" />
+    <path d="M6 21V9a9 9 0 009 9" />
+  </>,
+);
