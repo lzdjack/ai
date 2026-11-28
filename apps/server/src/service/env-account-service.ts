@@ -11,6 +11,8 @@ import {
   type EnvLoginTarget,
   type HealthCheckResponse,
   type UpdateEnvAccountRequest,
+  type DeleteConfigQuery,
+  type DeleteResult,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
@@ -23,11 +25,12 @@ import {
   repoTargets,
   secretItems,
 } from '../db/schema/index.ts';
-import { insertRow, updateRow } from '../db/write.ts';
+import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
+import { activeUseOf, deleteEventOf, purgeSecret } from './oplog-service.ts';
 import { sealSecret } from './secrets.ts';
 import { need, projectRepoSpecs, repoRows, type SourceSettings } from './source-service.ts';
 
@@ -248,14 +251,19 @@ export function updateEnvAccount(
   });
 }
 
-/** Soft delete (06 §2.11): the account can come back; its secret stays sealed until purged. */
+/**
+ * Soft delete (06 §2.11): the account can come back; its secret stays sealed until purged. Refused
+ * with oplog.entity_in_use while a release on its environment is under way; with purge_secret (the
+ * password leaked) the secret is destroyed now and a restore brings back an account to re-enter.
+ */
 export function deleteEnvAccount(
   db: Db,
   userId: string,
   ws: string,
   projectId: string,
   id: string,
-) {
+  q: DeleteConfigQuery = {},
+): Promise<DeleteResult> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, MANAGE);
     const [a] = await tx
@@ -263,8 +271,11 @@ export function deleteEnvAccount(
       .from(envAccounts)
       .where(and(eq(envAccounts.id, id), eq(envAccounts.projectId, projectId)));
     if (!a || a.deletedAt) throw new ApiFailure(404, 'env_account.not_found');
-    await updateRow(tx, ctx, envAccounts, id, { deletedAt: sql`now()` } as never);
-    return { ok: true };
+    const busy = await activeUseOf(tx, 'env_accounts', a);
+    if (busy) throw new ApiFailure(409, 'oplog.entity_in_use', { releases: busy });
+    if (q.purge_secret) await purgeSecret(tx, ctx, a.secretId);
+    await softDelete(tx, ctx, envAccounts, id, { reason: q.reason?.trim() || null });
+    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
   });
 }
 

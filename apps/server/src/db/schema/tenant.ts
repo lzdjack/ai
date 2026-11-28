@@ -140,6 +140,16 @@ registerTenantTable('workspaces', 'workspace', { definerAccess: true }, 'id');
 
 // ---------- helper ----------
 
+/**
+ * Who deleted a configuration row, why, and which delete took it (a parent's delete gives its live
+ * children the same batch, so restoring the parent brings back only those; 06 §2.11 track A).
+ */
+export const deletion = () => ({
+  deletedBy: uuid().references(() => users.id),
+  deleteReason: text(),
+  deleteBatchId: uuid(),
+});
+
 const tail = () => ({ ...audited(), deletedAt: ts() });
 const wsBase = () => ({
   id: uuid().primaryKey().defaultRandom(),
@@ -173,6 +183,7 @@ export function workspaceTable<
 export const projects = workspaceTable(
   'projects',
   {
+    ...deletion(),
     name: text().notNull(),
     slug: text().notNull(),
     status: text().notNull().default('active'),

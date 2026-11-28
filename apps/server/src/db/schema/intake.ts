@@ -17,7 +17,7 @@ import {
   UNMATCHED_STATUSES,
 } from '@cloudcraft/core-protocol';
 import { connectors, secretItems } from './sources.ts';
-import { enumCheck, projectTable, users, workspaceTable } from './tenant.ts';
+import { enumCheck, projectTable, users, workspaceTable, deletion } from './tenant.ts';
 import { tickets } from './tickets.ts';
 
 const ts = () => timestamp({ withTimezone: true });
@@ -30,6 +30,7 @@ const ts = () => timestamp({ withTimezone: true });
 export const triggers = projectTable(
   'triggers',
   {
+    ...deletion(),
     connectorId: uuid().notNull(),
     mode: text().notNull().default('poll'),
     webhookSecretId: uuid(),

@@ -31,6 +31,8 @@ import {
   type TriggerPreview,
   type TriggerRow,
   type UnmatchedItemRow,
+  type DeleteConfigQuery,
+  type DeleteResult,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
@@ -53,6 +55,7 @@ import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { deleteEventOf } from './oplog-service.ts';
 import { ticketSourceOf } from './plugins.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
 import {
@@ -205,11 +208,18 @@ export function saveTrigger(
   });
 }
 
-export function deleteTrigger(db: Db, userId: string, ws: string, triggerId: string) {
+/** Soft delete (06 §2.11); a restore collects from then on, never the reports it missed. */
+export function deleteTrigger(
+  db: Db,
+  userId: string,
+  ws: string,
+  triggerId: string,
+  q: DeleteConfigQuery = {},
+): Promise<DeleteResult> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, 'core:projects:manage');
-    await softDelete(tx, ctx, triggers, triggerId);
-    return { ok: true };
+    await softDelete(tx, ctx, triggers, triggerId, { reason: q.reason?.trim() || null });
+    return { ok: true as const, event_id: await deleteEventOf(tx, triggerId) };
   });
 }
 

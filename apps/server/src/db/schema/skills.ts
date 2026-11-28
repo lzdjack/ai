@@ -19,11 +19,12 @@ import {
   SKILL_STATUSES,
   SKILL_TRUST_TIERS,
 } from '@cloudcraft/core-protocol';
-import { enumCheck, projectTable, projects, users, workspaceTable } from './tenant.ts';
+import { enumCheck, projectTable, projects, users, workspaceTable, deletion } from './tenant.ts';
 
 export const skills = workspaceTable(
   'skills',
   {
+    ...deletion(),
     /** null: the workspace's; set: that project's own rule */
     projectId: uuid(),
     /** a department's defaults (P1), reserved for departments (07 §9 P10) */

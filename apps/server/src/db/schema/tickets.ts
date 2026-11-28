@@ -13,7 +13,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { enumCheck, projectTable, users } from './tenant.ts';
+import { enumCheck, projectTable, users, deletion } from './tenant.ts';
 import { repos, secretItems } from './sources.ts';
 import {
   DATA_PERMISSIONS,
@@ -26,6 +26,7 @@ import {
 export const environments = projectTable(
   'environments',
   {
+    ...deletion(),
     envCode: text().notNull(),
     envTier: text().notNull(),
     name: text().notNull(),
@@ -48,6 +49,7 @@ export const environments = projectTable(
 export const envAccounts = projectTable(
   'env_accounts',
   {
+    ...deletion(),
     environmentId: uuid().notNull(),
     roleName: text().notNull(),
     /** null for a cookie until the Bot recognises who it is */

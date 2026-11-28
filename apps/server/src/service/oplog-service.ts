@@ -1,0 +1,627 @@
+// 操作记录与数据回滚 (docs/06 §2.11). The list reads `events` (RLS keeps out what the reader cannot see
+// any more); a restore goes back through write.ts, so it is itself a recorded change, and a row in
+// operation_reverts stops the same change being restored twice. What can be restored is decided by
+// db/revert-policy.ts and the current state of the target, never by the client.
+import crypto from 'node:crypto';
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNotNull,
+  lt,
+  ne,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
+import { toSnakeCase } from 'drizzle-orm/casing';
+import type { PgTable } from 'drizzle-orm/pg-core';
+import {
+  grants,
+  type OpLogItem,
+  type OpLogList,
+  type OpLogQuery,
+  type RestoreBlock,
+  type RestorePreview,
+  type RestoreResult,
+  type RestoreStep,
+} from '@cloudcraft/core-protocol';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import { events } from '../db/events.ts';
+import { RESTORE_FIELDS, SOFT_DELETABLE, VERSION_FIELDS } from '../db/revert-policy.ts';
+import {
+  connectors,
+  envAccounts,
+  environments,
+  operationReverts,
+  projectSkills,
+  projects,
+  releaseConfigs,
+  repoTargets,
+  repos,
+  secretItems,
+  skillVersions,
+  skills,
+  triggers,
+  users,
+  workflowTemplateVersions,
+  workflowTemplates,
+} from '../db/schema/index.ts';
+import { restore, updateRow, type TenantTable } from '../db/write.ts';
+import { ApiFailure, pgCode } from './errors.ts';
+import { inWorkspace, permissionsOf } from './iam-service.ts';
+
+export interface OplogSettings {
+  /** a delete can be restored for this many days */
+  recycleDays: number;
+  /** changes are listed for this many days */
+  keepDays: number;
+}
+export const OPLOG_DEFAULTS: OplogSettings = { recycleDays: 30, keepDays: 180 };
+
+const READ = 'core:ops_log:read';
+const RESTORE = 'core:ops_log:restore';
+
+type Row = Record<string, unknown>;
+type Ev = typeof events.$inferSelect;
+
+/** Every table a recorded change can be restored on, by entity_type (= table name). */
+const TABLES: Record<string, TenantTable> = {
+  projects,
+  repos,
+  repo_targets: repoTargets,
+  environments,
+  env_accounts: envAccounts,
+  connectors,
+  triggers,
+  workflow_templates: workflowTemplates,
+  skills,
+  project_skills: projectSkills,
+  release_configs: releaseConfigs,
+};
+
+/** The permission that edits the target; a restore needs it on top of ops_log:restore. */
+const MANAGE: Record<string, string> = { connectors: 'core:connectors:manage' };
+const manageOf = (type: string) => MANAGE[type] ?? 'core:projects:manage';
+
+/** 高危 entities an assistant may never restore by itself (06 §2.11, item 3). */
+const L2 = new Set(['connectors', 'env_accounts', 'triggers', 'workflow_templates']);
+
+/** What a row belongs to; a deleted parent must come back first. */
+const PARENTS: Record<string, (r: Row) => Array<[string, unknown]>> = {
+  connectors: (r) => [['connectors', r.parentConnectorId]],
+  repos: (r) => [['connectors', r.connectorId]],
+  repo_targets: (r) => [
+    ['repos', r.repoId],
+    ['projects', r.projectId],
+  ],
+  environments: (r) => [['projects', r.projectId]],
+  env_accounts: (r) => [['environments', r.environmentId]],
+  triggers: (r) => [
+    ['connectors', r.connectorId],
+    ['projects', r.projectId],
+  ],
+  workflow_templates: (r) => [['projects', r.projectId]],
+  skills: (r) => [['projects', r.projectId]],
+  project_skills: (r) => [
+    ['skills', r.skillId],
+    ['projects', r.projectId],
+  ],
+  release_configs: (r) => [
+    ['repo_targets', r.repoTargetId],
+    ['connectors', r.providerConnectorId],
+  ],
+};
+
+/** column name → property name, the reverse of write.ts snapshot() */
+function propsOf(table: PgTable): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const [prop, col] of Object.entries(getTableColumns(table)))
+    m.set(col.keyAsName ? toSnakeCase(col.name) : col.name, prop);
+  return m;
+}
+
+const asJson = (v: unknown) => JSON.parse(JSON.stringify(v ?? null)) as unknown;
+
+async function rowOf(tx: Tx, type: string, id: unknown): Promise<Row | null> {
+  const table = TABLES[type];
+  if (!table || typeof id !== 'string') return null;
+  const [r] = (await tx
+    .select()
+    .from(table as PgTable)
+    .where(eq(table.id, id))) as Row[];
+  return r ?? null;
+}
+
+async function deletedParent(tx: Tx, type: string, row: Row): Promise<boolean> {
+  for (const [t, id] of PARENTS[type]?.(row) ?? []) {
+    if (!id) continue;
+    const p = await rowOf(tx, t, id);
+    if (p?.deletedAt) return true;
+  }
+  return false;
+}
+
+async function reverted(tx: Tx, eventId: string) {
+  const [r] = await tx
+    .select()
+    .from(operationReverts)
+    .where(eq(operationReverts.targetEventId, eventId));
+  return r ?? null;
+}
+
+/** A later restore or delete of the same row: this delete is no longer the one that holds it. */
+async function laterOf(tx: Tx, ev: Ev, kinds: string[]) {
+  const [r] = await tx
+    .select({ id: events.id })
+    .from(events)
+    .where(
+      and(
+        eq(events.entityId, ev.entityId),
+        gt(events.seq, ev.seq!),
+        inArray(events.actionKind, kinds),
+      ),
+    )
+    .limit(1);
+  return !!r;
+}
+
+/** The fields a version_pointer / restore_before writes back for this change. */
+function fieldsOf(ev: Ev): string[] {
+  const allowed =
+    ev.revertMode === 'version_pointer'
+      ? VERSION_FIELDS[ev.entityType]
+      : ev.revertMode === 'restore_before'
+        ? RESTORE_FIELDS[ev.entityType]
+        : undefined;
+  return (allowed ?? []).filter((f) => ev.changedFields?.includes(f));
+}
+
+interface Assessment {
+  block: RestoreBlock | null;
+  current: Row | null;
+}
+
+async function assess(tx: Tx, ev: Ev, s: OplogSettings): Promise<Assessment> {
+  const none = (block: RestoreBlock, current: Row | null = null) => ({ block, current });
+  if (!TABLES[ev.entityType]) return none('record_only');
+  if (await reverted(tx, ev.id)) return none('already_restored');
+  const current = await rowOf(tx, ev.entityType, ev.entityId);
+  if (ev.revertMode === 'soft_undelete') {
+    if (ev.actionKind !== 'soft_delete') return none('record_only');
+    if (!current?.deletedAt || (await laterOf(tx, ev, ['restore', 'soft_delete'])))
+      return none('not_deleted', current);
+    if (Date.now() - ev.createdAt.getTime() > s.recycleDays * 86_400_000)
+      return none('expired', current);
+    if (await deletedParent(tx, ev.entityType, current)) return none('parent_deleted', current);
+    return { block: null, current };
+  }
+  const fields = fieldsOf(ev);
+  if (!fields.length || !current) return none('record_only', current);
+  if (current.deletedAt) return none('target_deleted', current);
+  const before = (ev.beforeSnapshot ?? {}) as Row;
+  const props = propsOf(TABLES[ev.entityType]!);
+  if (ev.revertMode === 'version_pointer') {
+    for (const f of fields.filter((x) => x.endsWith('version_id'))) {
+      const id = before[f];
+      if (id && !(await versionExists(tx, ev.entityType, id as string)))
+        return none('version_missing', current);
+    }
+  }
+  const same = fields.every(
+    (f) => JSON.stringify(asJson(current[props.get(f)!])) === JSON.stringify(asJson(before[f])),
+  );
+  return same ? none('no_change', current) : { block: null, current };
+}
+
+async function versionExists(tx: Tx, type: string, id: string) {
+  const t = type === 'project_skills' ? skillVersions : workflowTemplateVersions;
+  const [r] = await tx.select({ id: t.id }).from(t).where(eq(t.id, id));
+  return !!r;
+}
+
+function itemOf(ev: Ev, actor: string | null, a: Assessment, batchSize: number): OpLogItem {
+  return {
+    id: ev.id,
+    seq: ev.seq!,
+    action: ev.actionKind,
+    entity_type: ev.entityType,
+    entity_id: ev.entityId,
+    entity_display: ev.entityDisplay,
+    project_id: ev.projectId,
+    actor: ev.actorUserId && actor ? { id: ev.actorUserId, name: actor } : null,
+    client_source: ev.clientSource,
+    created_at: ev.createdAt.toISOString(),
+    changed_fields: ev.changedFields ?? [],
+    revert_mode: ev.revertMode as OpLogItem['revert_mode'],
+    restorable: a.block === null,
+    block: a.block,
+    batch_size: batchSize,
+  };
+}
+
+async function batchSize(tx: Tx, ev: Ev) {
+  if (!ev.batchOpId) return 1;
+  const [{ n }] = (await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(events)
+    .where(and(eq(events.batchOpId, ev.batchOpId), eq(events.actionKind, 'soft_delete')))) as [
+    { n: number },
+  ];
+  return n;
+}
+
+async function need(tx: Tx, userId: string, ...keys: string[]) {
+  const perms = await permissionsOf(tx, userId);
+  for (const k of keys)
+    if (!grants(perms, k)) throw new ApiFailure(403, 'auth.forbidden', { permission: k });
+}
+
+const visible = (s: OplogSettings): SQL[] => [
+  // security_audit events need their own permission, which no built-in role has yet
+  eq(events.eventCategory, 'workflow'),
+  gt(events.createdAt, sql`now() - make_interval(days => ${s.keepDays})`),
+];
+
+/** 操作记录 list: everything, or the deletes that can still be restored. */
+export function listOperationLogs(
+  db: Db,
+  s: OplogSettings,
+  userId: string,
+  ws: string,
+  q: OpLogQuery,
+): Promise<OpLogList> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId, READ);
+    const limit = q.limit ?? 30;
+    const where = visible(s);
+    if (q.project_id) where.push(eq(events.projectId, q.project_id));
+    if (q.client_source) where.push(eq(events.clientSource, q.client_source));
+    const deletes = [
+      ...visible(s),
+      eq(events.actionKind, 'soft_delete'),
+      inArray(events.entityType, [...SOFT_DELETABLE]),
+      gt(events.createdAt, sql`now() - make_interval(days => ${s.recycleDays})`),
+      sql`not exists (select 1 from operation_reverts r where r.target_event_id = ${events.id})`,
+    ];
+    if (q.segment === 'deleted') where.push(...deletes.slice(2));
+    if (q.cursor) where.push(lt(events.seq, Number(q.cursor)));
+    const page = await tx
+      .select({ e: events, actor: users.displayName })
+      .from(events)
+      .leftJoin(users, eq(users.id, events.actorUserId))
+      .where(and(...where))
+      .orderBy(desc(events.seq))
+      // the deleted list drops deletes that are back already, so it reads further
+      .limit(q.segment === 'deleted' ? 200 : limit + 1);
+    const items: OpLogItem[] = [];
+    for (const { e, actor } of page) {
+      const a = await assess(tx, e, s);
+      if (q.segment === 'deleted' && a.block !== null && a.block !== 'parent_deleted') continue;
+      items.push(itemOf(e, actor, a, await batchSize(tx, e)));
+    }
+    const shown = items.slice(0, limit);
+    const candidates = await tx
+      .select()
+      .from(events)
+      .where(and(...deletes))
+      .orderBy(desc(events.seq))
+      .limit(200);
+    let deleted = 0;
+    for (const e of candidates) if ((await assess(tx, e, s)).block === null) deleted++;
+    const more = items.length > limit;
+    return {
+      items: shown,
+      next_cursor: more ? String(shown.at(-1)!.seq) : null,
+      has_more: more,
+      deleted_count: deleted,
+      recycle_keep_days: s.recycleDays,
+      keep_days: s.keepDays,
+    };
+  });
+}
+
+async function eventOf(tx: Tx, s: OplogSettings, id: string) {
+  const [r] = await tx
+    .select({ e: events, actor: users.displayName })
+    .from(events)
+    .leftJoin(users, eq(users.id, events.actorUserId))
+    .where(and(eq(events.id, id), ...visible(s)));
+  if (!r) throw new ApiFailure(404, 'oplog.not_found');
+  return r;
+}
+
+/** Live rows deleted together with `row` (same batch), which come back with it. */
+async function batchRows(tx: Tx, type: string, row: Row) {
+  const out: Array<{ type: string; row: Row }> = [];
+  const batch = row.deleteBatchId as string | null;
+  if (!batch) return out;
+  for (const t of SOFT_DELETABLE) {
+    const table = TABLES[t]!;
+    const cols = getTableColumns(table) as Record<string, never>;
+    const rows = (await tx
+      .select()
+      .from(table as PgTable)
+      .where(
+        and(
+          eq(cols.deleteBatchId!, batch),
+          isNotNull(table.deletedAt),
+          t === type ? ne(table.id, row.id as string) : undefined,
+        ),
+      )) as Row[];
+    out.push(...rows.map((r) => ({ type: t, row: r })));
+  }
+  return out;
+}
+
+async function secretState(tx: Tx, row: Row): Promise<string | null> {
+  if (typeof row.secretId !== 'string') return null;
+  const [r] = await tx
+    .select({ state: secretItems.rotationState })
+    .from(secretItems)
+    .where(eq(secretItems.id, row.secretId));
+  return r?.state ?? null;
+}
+
+class DryRun extends Error {}
+
+interface Plan {
+  ev: Ev;
+  actor: string | null;
+  a: Assessment;
+  children: Array<{ type: string; row: Row }>;
+  secret: string | null;
+}
+
+async function planOf(tx: Tx, s: OplogSettings, id: string): Promise<Plan> {
+  const { e: ev, actor } = await eventOf(tx, s, id);
+  const a = await assess(tx, ev, s);
+  const children =
+    a.block === null && ev.revertMode === 'soft_undelete' && a.current
+      ? await batchRows(tx, ev.entityType, a.current)
+      : [];
+  const secret = a.current ? await secretState(tx, a.current) : null;
+  return { ev, actor, a, children, secret };
+}
+
+/** Writes the restore; also run inside a rolled-back savepoint to find conflicts for the preview. */
+async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
+  const { ev } = p;
+  const table = TABLES[ev.entityType]!;
+  const current = p.a.current!;
+  if (ev.revertMode === 'soft_undelete') {
+    const patch = undeletePatch(ev.entityType, p.secret);
+    const batch = (current.deleteBatchId as string | null) ?? null;
+    await restore(tx, ctx, table, ev.entityId, { revertOf: ev.id, batchId: batch, patch });
+    for (const c of p.children)
+      await restore(tx, ctx, TABLES[c.type]!, c.row.id as string, {
+        batchId: batch,
+        revertOf: ev.id,
+        patch: undeletePatch(c.type, await secretState(tx, c.row)),
+      });
+    return p.children.length;
+  }
+  const props = propsOf(table);
+  const before = (ev.beforeSnapshot ?? {}) as Row;
+  const patch: Row = {};
+  for (const f of fieldsOf(ev)) {
+    const prop = props.get(f);
+    if (!prop) throw new ApiFailure(422, 'oplog.snapshot_incompatible', { field: f });
+    patch[prop] = before[f];
+  }
+  await updateRow(tx, ctx, table, ev.entityId, patch as never, {
+    action: ev.revertMode === 'version_pointer' ? 'version_switch' : 'revert_patch',
+    revertMode: 'non_revertible',
+    revertOf: ev.id,
+  });
+  return 0;
+}
+
+/**
+ * What else changes when a deleted row comes back: a connector whose secret is not clean stays
+ * disabled until someone re-enters it; a trigger collects from now on, never the reports it missed.
+ */
+function undeletePatch(type: string, secret: string | null): Row {
+  if (type === 'connectors' && secret && secret !== 'clean') return { status: 'disabled' };
+  if (type === 'triggers') return { collectSince: sql`now()` };
+  return {};
+}
+
+async function conflicts(tx: Tx, ctx: ActorCtx, p: Plan): Promise<boolean> {
+  try {
+    await tx.transaction(async (sp) => {
+      await apply(sp, ctx, p);
+      throw new DryRun();
+    });
+  } catch (e) {
+    if (e instanceof DryRun) return false;
+    if (pgCode(e) === '23505') return true;
+    throw e;
+  }
+  return false;
+}
+
+async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> {
+  const { ev, a } = p;
+  const changes: RestorePreview['changes'] = [];
+  const steps: RestoreStep[] = [];
+  const warnings: RestorePreview['warnings'] = [];
+  let conflict = false;
+  if (a.current) {
+    const props = propsOf(TABLES[ev.entityType]!);
+    const snap = (r: Row, f: string) => asJson(r[props.get(f)!]);
+    if (ev.revertMode === 'soft_undelete') {
+      changes.push({ field: 'deleted_at', restored: null, current: snap(a.current, 'deleted_at') });
+      steps.push({ code: 'undelete' });
+      if (p.children.length) steps.push({ code: 'children', data: { n: p.children.length } });
+      if (ev.entityType === 'triggers') steps.push({ code: 'collect_from_now' });
+      if (p.secret === 'revoked_purged') {
+        warnings.push('secret_purged');
+        steps.push({ code: 'needs_reauth' });
+      } else if (ev.entityType === 'connectors' && p.secret && p.secret !== 'clean')
+        steps.push({ code: 'disabled_until_checked' });
+    } else {
+      const before = (ev.beforeSnapshot ?? {}) as Row;
+      for (const f of fieldsOf(ev))
+        changes.push({ field: f, restored: before[f] ?? null, current: snap(a.current, f) });
+      steps.push(
+        ev.revertMode === 'version_pointer'
+          ? { code: 'switch_version' }
+          : { code: 'write_back', data: { n: changes.length } },
+      );
+      if (await laterOf(tx, ev, ['update', 'version_switch', 'revert_patch']))
+        warnings.push('later_changes');
+    }
+    if (a.block === null) conflict = await conflicts(tx, ctx, p);
+    if (conflict) warnings.push('key_conflict');
+  }
+  const digest = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        event: ev.id,
+        block: a.block,
+        rev: a.current?.rev ?? null,
+        row: asJson(a.current),
+        children: p.children.map((c) => [c.row.id, c.row.rev]),
+        secret: p.secret,
+        conflict,
+      }),
+    )
+    .digest('hex');
+  return {
+    event: itemOf(ev, p.actor, a, await batchSize(tx, ev)),
+    changes,
+    steps,
+    warnings,
+    state_digest: digest,
+  };
+}
+
+export function restorePreview(
+  db: Db,
+  s: OplogSettings,
+  userId: string,
+  ws: string,
+  eventId: string,
+): Promise<RestorePreview> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await need(tx, userId, READ);
+    return preview(tx, ctx, await planOf(tx, s, eventId));
+  });
+}
+
+/**
+ * 恢复此条记录. The digest must be the preview's (nothing changed since it was shown); the same
+ * Idempotency-Key gets the same answer; anyone else restoring the same change gets
+ * oplog.already_reverted.
+ */
+export function restoreOperation(
+  db: Db,
+  s: OplogSettings,
+  userId: string,
+  ws: string,
+  eventId: string,
+  digest: string,
+  key: string,
+): Promise<RestoreResult> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await need(tx, userId, READ, RESTORE);
+    const done = await reverted(tx, eventId);
+    if (done) {
+      if (done.idempotencyKey !== key || done.revertedBy !== userId)
+        throw new ApiFailure(409, 'oplog.already_reverted');
+      const { e } = await eventOf(tx, s, eventId);
+      return {
+        event_id: done.revertEventId,
+        entity_type: e.entityType,
+        entity_id: e.entityId,
+        restored_children: 0,
+      };
+    }
+    const p = await planOf(tx, s, eventId);
+    const { ev, a } = p;
+    if (TABLES[ev.entityType]) await need(tx, userId, manageOf(ev.entityType));
+    // a person's own connection is theirs alone
+    if (a.current?.scope === 'user' && a.current.ownerUserId !== userId)
+      throw new ApiFailure(403, 'auth.forbidden', { permission: 'personal_exec' });
+    if (
+      L2.has(ev.entityType) &&
+      (ctx.clientSource === 'global_ai' || ctx.clientSource === 'ticket_ai')
+    )
+      throw new ApiFailure(403, 'oplog.ai_forbidden');
+    if ((await preview(tx, ctx, p)).state_digest !== digest)
+      throw new ApiFailure(409, 'oplog.state_stale');
+    if (a.block !== null) throw new ApiFailure(409, 'oplog.not_restorable', { block: a.block });
+    let children: number;
+    try {
+      children = await apply(tx, ctx, p);
+    } catch (e) {
+      if (pgCode(e) === '23505') throw new ApiFailure(409, 'oplog.key_conflict');
+      throw e;
+    }
+    const [own] = await tx
+      .select({ id: events.id })
+      .from(events)
+      .where(and(eq(events.revertOfEventId, ev.id), eq(events.entityId, ev.entityId)))
+      .orderBy(desc(events.seq))
+      .limit(1);
+    try {
+      await tx.transaction((sp) =>
+        sp.insert(operationReverts).values({
+          workspaceId: ctx.workspaceId,
+          targetEventId: ev.id,
+          revertEventId: own!.id,
+          revertedBy: userId,
+          idempotencyKey: key,
+        }),
+      );
+    } catch (e) {
+      if (pgCode(e) === '23505') throw new ApiFailure(409, 'oplog.already_reverted');
+      throw e;
+    }
+    return {
+      event_id: own!.id,
+      entity_type: ev.entityType,
+      entity_id: ev.entityId,
+      restored_children: children,
+    };
+  });
+}
+
+/** The delete just written for `entityId` in this transaction, for the 5-second undo. */
+export async function deleteEventOf(tx: Tx, entityId: string): Promise<string> {
+  const [r] = await tx
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.entityId, entityId), eq(events.actionKind, 'soft_delete')))
+    .orderBy(desc(events.seq))
+    .limit(1);
+  return r!.id;
+}
+
+/** Track C: the secret leaked, so it is destroyed now and can never come back (06 §2.11). */
+export async function purgeSecret(tx: Tx, ctx: ActorCtx, secretId: string | null) {
+  if (!secretId) return;
+  await updateRow(
+    tx,
+    ctx,
+    secretItems,
+    secretId,
+    { ciphertext: null, wrappedDek: null, rotationState: 'revoked_purged' } as never,
+    { revertMode: 'non_revertible' },
+  );
+}
+
+/** Live work on a configuration row: deleting it now would pull the rug from under it. */
+export async function activeUseOf(tx: Tx, type: string, row: Row): Promise<number> {
+  if (type !== 'env_accounts' && type !== 'environments') return 0;
+  const env = type === 'environments' ? row.id : row.environmentId;
+  const r = await tx.execute<{ n: number }>(sql`
+    select count(*)::int as n from release_tasks
+    where environment_id = ${env as string} and deleted_at is null
+      and status in ('waiting_lock', 'waiting_human', 'running', 'paused')`);
+  return r.rows[0]?.n ?? 0;
+}

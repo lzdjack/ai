@@ -7,6 +7,7 @@ import { toSnakeCase } from 'drizzle-orm/casing';
 import type { PgColumn, PgInsertValue, PgTable, PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { ActorCtx, Tx } from './client.ts';
 import { events, type ActionKind, type RevertMode } from './events.ts';
+import { updateRevertMode } from './revert-policy.ts';
 import { BUILTIN_ROLES } from '@cloudcraft/core-protocol';
 import { roleBindings, roles, workspaceMembers, workspaces } from './schema/index.ts';
 
@@ -30,9 +31,15 @@ export class RevConflictError extends Error {
   }
 }
 
-const SECRET_KEY = /password|secret|token|api_?key|hash|credential|private_?key/i;
+const SECRET_KEY =
+  /password|secret|token|api_?key|hash|credential|private_?key|ciphertext|wrapped_?dek/i;
+// a password inside a URL (https://user:pass@host) or a token in its query (06 §2.11 item 2)
+const URL_USERINFO = /(\/\/)[^/@\s:]+:[^/@\s]+@/g;
+const URL_TOKEN = /([?&](?:access_token|private_token|token|api_key|key)=)[^&#\s]+/gi;
 
 export function redact(value: unknown): unknown {
+  if (typeof value === 'string')
+    return value.replace(URL_USERINFO, '$1[redacted]@').replace(URL_TOKEN, '$1[redacted]');
   if (Array.isArray(value)) return value.map(redact);
   if (value && typeof value === 'object' && !(value instanceof Date)) {
     return Object.fromEntries(
@@ -64,35 +71,46 @@ export interface EventSpec {
   after?: Row | null;
   revertMode?: RevertMode;
   category?: 'workflow' | 'security_audit';
+  /** the recorded change this one restores (06 §2.11) */
+  revertOf?: string | null;
+  /** one delete or restore that took several rows */
+  batchOpId?: string | null;
 }
 
-export async function recordEvent(tx: Tx, ctx: ActorCtx, e: EventSpec): Promise<void> {
+const changedFields = (before: Row, after: Row) =>
+  Object.keys({ ...before, ...after }).filter(
+    (k) => !IGNORED_FIELDS.has(k) && JSON.stringify(before[k]) !== JSON.stringify(after[k]),
+  );
+
+/** Writes one event and returns its id. */
+export async function recordEvent(tx: Tx, ctx: ActorCtx, e: EventSpec): Promise<string> {
   const before = e.before ? (redact(e.before) as Row) : null;
   const after = e.after ? (redact(e.after) as Row) : null;
-  const changed =
-    before && after
-      ? Object.keys({ ...before, ...after }).filter(
-          (k) => !IGNORED_FIELDS.has(k) && JSON.stringify(before[k]) !== JSON.stringify(after[k]),
-        )
-      : null;
-  await tx.insert(events).values({
-    workspaceId: ctx.workspaceId,
-    eventCategory: e.category ?? 'workflow',
-    actionKind: e.action,
-    entityType: e.entityType,
-    entityId: e.entityId,
-    entityDisplay: e.display ?? null,
-    scopeType: e.projectId ? 'project' : 'workspace',
-    scopeId: e.projectId ?? ctx.workspaceId,
-    projectId: e.projectId ?? null,
-    actorUserId: ctx.actorUserId,
-    clientSource: ctx.clientSource,
-    beforeSnapshot: before,
-    afterSnapshot: after,
-    changedFields: changed,
-    revertMode: e.revertMode ?? 'non_revertible',
-    requestId: ctx.requestId ?? null,
-  });
+  const changed = before && after ? changedFields(before, after) : null;
+  const [row] = await tx
+    .insert(events)
+    .values({
+      workspaceId: ctx.workspaceId,
+      eventCategory: e.category ?? 'workflow',
+      actionKind: e.action,
+      entityType: e.entityType,
+      entityId: e.entityId,
+      entityDisplay: e.display ?? null,
+      scopeType: e.projectId ? 'project' : 'workspace',
+      scopeId: e.projectId ?? ctx.workspaceId,
+      projectId: e.projectId ?? null,
+      actorUserId: ctx.actorUserId,
+      clientSource: ctx.clientSource,
+      beforeSnapshot: before,
+      afterSnapshot: after,
+      changedFields: changed,
+      revertMode: e.revertMode ?? 'non_revertible',
+      revertOfEventId: e.revertOf ?? null,
+      batchOpId: e.batchOpId ?? null,
+      requestId: ctx.requestId ?? null,
+    })
+    .returning({ id: events.id });
+  return row!.id;
 }
 
 const displayOf = (row: Row) =>
@@ -133,7 +151,10 @@ export interface UpdateOptions {
   /** optimistic concurrency: fail with RevConflictError if the row moved on */
   expectedRev?: number;
   action?: ActionKind;
+  /** default: what revert-policy.ts allows for this table and these fields */
   revertMode?: RevertMode;
+  revertOf?: string | null;
+  batchOpId?: string | null;
 }
 
 export async function updateRow<T extends TenantTable>(
@@ -159,27 +180,49 @@ export async function updateRow<T extends TenantTable>(
     .where(eq(table.id, id))
     .returning()) as Row[];
   const after = rows[0]!;
+  const b = snapshot(table, before);
+  const a = snapshot(table, after);
   await recordEvent(tx, ctx, {
     action: opts.action ?? 'update',
     ...eventFor(table, after),
-    before: snapshot(table, before),
-    after: snapshot(table, after),
-    revertMode: opts.revertMode ?? 'restore_before',
+    before: b,
+    after: a,
+    revertMode: opts.revertMode ?? updateRevertMode(getTableName(table), changedFields(b, a)),
+    revertOf: opts.revertOf,
+    batchOpId: opts.batchOpId,
   });
   return after as InferSelectModel<T>;
 }
+
+export interface DeleteOptions {
+  expectedRev?: number;
+  reason?: string | null;
+  /** shared by a parent's delete and its live children (06 §2.11 track A) */
+  batchId?: string | null;
+}
+
+/** Tables with deleted_by / delete_reason / delete_batch_id (revert-policy.ts SOFT_DELETABLE). */
+const tracksDeletion = (table: PgTable) => 'deleteBatchId' in getTableColumns(table);
 
 export function softDelete<T extends TenantTable>(
   tx: Tx,
   ctx: ActorCtx,
   table: T,
   id: string,
-  expectedRev?: number,
+  o: DeleteOptions = {},
 ) {
-  return updateRow(tx, ctx, table, id, { deletedAt: sql`now()` } as never, {
-    expectedRev,
+  const who = tracksDeletion(table)
+    ? {
+        deletedBy: ctx.actorUserId,
+        deleteReason: o.reason ?? null,
+        deleteBatchId: o.batchId ?? null,
+      }
+    : {};
+  return updateRow(tx, ctx, table, id, { deletedAt: sql`now()`, ...who } as never, {
+    expectedRev: o.expectedRev,
     action: 'soft_delete',
     revertMode: 'soft_undelete',
+    batchOpId: o.batchId,
   });
 }
 
@@ -188,12 +231,16 @@ export function restore<T extends TenantTable>(
   ctx: ActorCtx,
   table: T,
   id: string,
-  expectedRev?: number,
+  o: { revertOf?: string; batchId?: string | null; patch?: Row } = {},
 ) {
-  return updateRow(tx, ctx, table, id, { deletedAt: null } as never, {
-    expectedRev,
+  const who = tracksDeletion(table)
+    ? { deletedBy: null, deleteReason: null, deleteBatchId: null }
+    : {};
+  return updateRow(tx, ctx, table, id, { ...o.patch, deletedAt: null, ...who } as never, {
     action: 'restore',
-    revertMode: 'soft_undelete',
+    revertMode: 'non_revertible',
+    revertOf: o.revertOf,
+    batchOpId: o.batchId,
   });
 }
 

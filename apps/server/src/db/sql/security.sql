@@ -184,6 +184,17 @@ drop trigger if exists cc_append_only on notifications;
 drop trigger if exists cc_audit_probe on notifications;
 create trigger cc_audit_probe after insert or update or delete on notifications for each row execute function cc_audit_probe('workspace_id');
 
+-- operation_reverts (workspace, append-only)
+alter table operation_reverts enable row level security;
+alter table operation_reverts force row level security;
+drop policy if exists cc_tenant on operation_reverts;
+create policy cc_tenant on operation_reverts using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on operation_reverts;
+drop trigger if exists cc_append_only on operation_reverts;
+revoke update, delete, truncate on operation_reverts from cc_app;
+create trigger cc_append_only before update or delete on operation_reverts for each row execute function cc_reject_change();
+drop trigger if exists cc_audit_probe on operation_reverts;
+
 -- outbox (workspace)
 alter table outbox enable row level security;
 alter table outbox force row level security;

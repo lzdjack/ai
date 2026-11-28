@@ -6,6 +6,7 @@ import {
   ResolveIdentityIssueRequest,
   ResolveUnmatchedRequest,
   SaveTriggerRequest,
+  DeleteConfigQuery,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -42,8 +43,11 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
     async (req) =>
       ik.saveTrigger(db, s, user(req), p<ItemP>(req).ws, p<ItemP>(req).id, req.body as never),
   );
-  app.delete('/v1/workspaces/:ws/triggers/:id', { schema: { params: Item } }, async (req) =>
-    ik.deleteTrigger(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id),
+  app.delete(
+    '/v1/workspaces/:ws/triggers/:id',
+    { schema: { params: Item, querystring: DeleteConfigQuery } },
+    async (req) =>
+      ik.deleteTrigger(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id, req.query as never),
   );
   app.post(
     '/v1/workspaces/:ws/connectors/:id/triggers/preview',

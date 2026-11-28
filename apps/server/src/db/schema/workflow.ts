@@ -16,11 +16,12 @@ import {
   WORKFLOW_NODE_KINDS,
   WORKFLOW_PHASES,
 } from '@cloudcraft/core-protocol';
-import { enumCheck, projectTable, users } from './tenant.ts';
+import { enumCheck, projectTable, users, deletion } from './tenant.ts';
 
 export const workflowTemplates = projectTable(
   'workflow_templates',
   {
+    ...deletion(),
     name: text().notNull(),
     /** the version new rounds bind (06 §5.9: edits reach the next round only) */
     currentVersionId: uuid(),
