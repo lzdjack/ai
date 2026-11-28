@@ -21,6 +21,7 @@ import {
 import {
   NewTicketDialog,
   RejectDialog,
+  SettingsProjects,
   TicketList,
   TicketRail,
   TicketView,
@@ -30,9 +31,10 @@ import {
   type TicketDetailVM,
   type TicketGroupVM,
   type TicketTab,
+  type WizardStep,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { deliveryCalls, onboardingCalls, ticketCalls } from './api.ts';
+import { deliveryCalls, onboardingCalls, settingsCalls, ticketCalls } from './api.ts';
 import { aboutTicket, aboutTickets, useLive } from './live.ts';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
@@ -138,13 +140,34 @@ function DemoApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
   );
 }
 
-export function App({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
-  if (new URLSearchParams(location.search).get('demo') === '1')
-    return <DemoApp forcedTheme={forcedTheme} me={me} />;
-  return <LiveApp forcedTheme={forcedTheme} me={me} />;
+/** Where the app opens: back in 设置 → 项目 after the wizard was opened from there. */
+export interface AppEntry {
+  dock: DockKind;
+  projectId?: string | null;
 }
 
-function LiveApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
+export function App(p: {
+  forcedTheme: boolean;
+  me: Me;
+  entry?: AppEntry;
+  onOpenWizard: (step: WizardStep, projectId: string | null) => void;
+}) {
+  if (new URLSearchParams(location.search).get('demo') === '1')
+    return <DemoApp forcedTheme={p.forcedTheme} me={p.me} />;
+  return <LiveApp {...p} />;
+}
+
+function LiveApp({
+  forcedTheme,
+  me,
+  entry,
+  onOpenWizard,
+}: {
+  forcedTheme: boolean;
+  me: Me;
+  entry?: AppEntry;
+  onOpenWizard: (step: WizardStep, projectId: string | null) => void;
+}) {
   const t = useT();
   const ws = me.workspaces[0]!.id;
   const calls = useMemo(() => ticketCalls(ws), [ws]);
@@ -159,9 +182,13 @@ function LiveApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
   const [tab, setTab] = useState<TicketTab>('chat');
   const [dialog, setDialog] = useState<'reject' | 'new' | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dock, setDock] = useState<DockKind>('chat');
+  const [dock, setDock] = useState<DockKind>(entry?.dock ?? 'chat');
+  const [settingsProject, setSettingsProject] = useState<string | null>(entry?.projectId ?? null);
   const [releases, setReleases] = useState<ReleaseList | null>(null);
   const delivery = useMemo(() => deliveryCalls(ws), [ws]);
+  const settings = useMemo(() => settingsCalls(ws), [ws]);
+  // a project whose modifiable repositories still lack release parameters (Dock 发布's empty state)
+  const [releaseTodo, setReleaseTodo] = useState<string | null>(null);
 
   const live = useLive(ws);
   // an answer for a ticket that is no longer open is dropped
@@ -205,6 +232,21 @@ function LiveApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
       );
     });
   }, [setup]);
+  // on the release dock: the first ready project whose release parameters are not all filled
+  useEffect(() => {
+    if (dock !== 'release') return;
+    let live = true;
+    void (async () => {
+      for (const x of projects.filter((v) => v.ready)) {
+        const r = await settings.releaseSettings(x.id).catch(() => null);
+        if (r?.items.some((i) => !i.config)) return live && setReleaseTodo(x.id);
+      }
+      if (live) setReleaseTodo(null);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [dock, projects, settings]);
   // evidence images of the open ticket, fetched once each
   useEffect(() => {
     const ids = (detail?.rounds ?? [])
@@ -271,6 +313,18 @@ function LiveApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
     onDock: setDock,
   };
 
+  if (dock === 'settings')
+    return (
+      <Shell {...shell}>
+        <SettingsProjects
+          key={settingsProject ?? ''}
+          calls={settings}
+          initialProject={settingsProject ?? undefined}
+          onOpenWizard={onOpenWizard}
+        />
+      </Shell>
+    );
+
   if (dock === 'release')
     return (
       <Shell {...shell}>
@@ -279,6 +333,14 @@ function LiveApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
           me={me}
           live={live}
           list={releases}
+          onConfigure={
+            releaseTodo
+              ? () => {
+                  setSettingsProject(releaseTodo);
+                  setDock('settings');
+                }
+              : undefined
+          }
           onChanged={() => {
             void loadReleases();
             void loadList();

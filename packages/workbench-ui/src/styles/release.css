@@ -377,3 +377,10 @@
   color: var(--text-2);
   white-space: nowrap;
 }
+/* 空状态里的「本项目发布参数还没填」（定稿图 PC-空状态 · 发布） */
+.wb-rel-todo {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--orange) 13%, transparent);
+}

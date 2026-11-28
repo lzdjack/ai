@@ -1,0 +1,257 @@
+/* 设置 → 项目（01 §10；定稿图 PC-设置、PC-设置-项目-发布配置）。
+   数值取自 reference/src/v5/pc.css 的 .sn / .snav / .g10h / .pdt / .pq / .pqr / .ck / .sum / .ring2 / .card。 */
+
+/* —— 左栏：固定 8 项 + 项目列表 —— */
+.set-left {
+  width: 240px;
+  flex: none;
+  padding: 16px 4px 10px;
+  border-radius: 24px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.set-left-h {
+  padding: 0 14px 6px;
+}
+.set-left > .set-sn {
+  margin: 0 8px;
+}
+.set-sn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 11px;
+  font-size: 13.5px;
+  color: var(--text);
+  flex: none;
+}
+.set-sn.is-on {
+  background: linear-gradient(180deg, var(--btn-pri-bg), var(--btn-pri-active));
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--btn-pri-bg) 88%, transparent);
+}
+.set-sn em {
+  font-style: normal;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.set-sn.is-on em {
+  color: inherit;
+}
+.set-si {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  flex: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.set-si.is-ai {
+  background: linear-gradient(160deg, #c58bff, #6a3df0);
+}
+.set-si.is-executors {
+  background: linear-gradient(155deg, #34d399, #059669);
+}
+.set-si.is-connectors {
+  background: linear-gradient(160deg, #38bdf8, #2563eb);
+}
+.set-si.is-projects {
+  background: linear-gradient(160deg, #5aa0ff, #1f6fff);
+}
+.set-si.is-sources {
+  background: linear-gradient(160deg, #4fd6e6, #16a3c0);
+}
+.set-si.is-members {
+  background: linear-gradient(160deg, #5edb7a, #28b04f);
+}
+.set-si.is-accounts {
+  background: linear-gradient(160deg, #ffc15a, #f08a00);
+}
+.set-si.is-notify {
+  background: linear-gradient(160deg, #ff8a7a, #e0281e);
+}
+.set-g10h {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 14px 10px 6px 14px;
+  letter-spacing: 0.3px;
+}
+.set-snav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px 8px;
+}
+.set-pj {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.set-pj.is-sel {
+  background: var(--glass-2);
+  font-weight: 600;
+  box-shadow: 0 0 0 0.5px var(--hair);
+}
+.set-pdt {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  margin: 0 4px 0 6px;
+}
+
+/* —— 主栏：概况 + 分组的配置行 —— */
+.set-body {
+  padding: 10px 22px 22px;
+}
+.set-sum {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 18px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--orange) 9%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--orange) 25%, transparent);
+}
+.set-sum.is-ok {
+  background: color-mix(in srgb, var(--green) 9%, var(--glass-2));
+  border-color: color-mix(in srgb, var(--green) 25%, transparent);
+}
+.set-ring {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  flex: none;
+}
+.set-ring b {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 800;
+}
+.set-card {
+  border-radius: 18px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  padding: 2px 16px 0;
+}
+.set-card-h {
+  padding: 6px 0 2px;
+}
+.set-pq {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.set-pqr {
+  flex: none;
+  align-self: center;
+  margin-left: 12px;
+  display: flex;
+  align-items: center;
+}
+.set-ck {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  flex: none;
+  font-size: 12px;
+  font-weight: 800;
+}
+.set-ck.is-ok {
+  background: var(--btn-ok-bg);
+}
+.set-ck.is-no {
+  background: var(--btn-danger-bg);
+}
+.set-ck.is-wn {
+  background: var(--btn-warn-bg);
+}
+
+/* —— 发布配置抽屉 —— */
+.set-dic {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: linear-gradient(155deg, #5aa0ff, #1f6fff);
+}
+.set-em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-3);
+  min-width: 0;
+}
+.set-flab {
+  width: 76px;
+  flex: none;
+}
+.set-grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+}
+.set-cstate {
+  width: 160px;
+  flex: none;
+  font-weight: 600;
+}
+.set-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.set-env {
+  height: 42px;
+  padding: 0 4px 0 10px;
+  border-radius: 12px;
+  background: var(--glass-2);
+}
+.set-env-n {
+  width: 60px;
+  flex: none;
+}
+.set-env-b {
+  width: 150px;
+  flex: none;
+}
+.set-env-none {
+  padding-left: 12px;
+}
+.set-env-t {
+  width: 112px;
+  flex: none;
+}
+.ob-dinp.set-bad {
+  border-color: color-mix(in srgb, var(--red) 60%, transparent);
+}

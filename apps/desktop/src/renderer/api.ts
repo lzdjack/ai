@@ -17,6 +17,8 @@ import type {
   Me,
   PluginInfo,
   ProjectRow,
+  ReleaseConfigRequest,
+  ReleaseSettingsView,
   RemoteRepo,
   RepoRow,
   ReviewRequest,
@@ -25,7 +27,7 @@ import type {
   TokenPair,
   VerifyResult,
 } from '@cloudcraft/core-protocol';
-import type { OnboardingCalls } from '@cloudcraft/workbench-ui';
+import type { OnboardingCalls, SettingsCalls } from '@cloudcraft/workbench-ui';
 
 const KEY = 'cc.session';
 
@@ -257,5 +259,17 @@ export function deliveryCalls(ws: string) {
         (r) => r.items.map((m) => ({ id: m.user_id, name: m.display_name })),
         () => [] as { id: string; name: string }[],
       ),
+  };
+}
+
+/** 设置 → 项目 (P6d): the wizard's calls plus a project's release settings (06 §7.1). */
+export function settingsCalls(ws: string): SettingsCalls {
+  const w = `/v1/workspaces/${ws}`;
+  return {
+    ...onboardingCalls(ws),
+    releaseSettings: (id) => call<ReleaseSettingsView>('GET', `${w}/projects/${id}/release-config`),
+    saveReleaseConfig: (id, body: ReleaseConfigRequest) =>
+      call<unknown>('PUT', `${w}/projects/${id}/release-config`, body),
+    members: deliveryCalls(ws).members,
   };
 }
