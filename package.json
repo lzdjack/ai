@@ -33,6 +33,7 @@
     "accounts:try": "tsx tools/accounts/try.ts",
     "repos:try": "tsx tools/runner/repos.ts",
     "tickets:try": "tsx tools/runner/tickets.ts",
+    "intake:try": "tsx tools/runner/intake.ts",
     "release:try": "tsx tools/runner/release.ts",
     "llm-proxy": "node --import tsx apps/llm-proxy/src/main.ts",
     "dev": "turbo run dev"
