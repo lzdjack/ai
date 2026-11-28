@@ -6,6 +6,7 @@ import { DELIVERY_STEPS } from '@cloudcraft/core-protocol';
 import {
   Avatar,
   BoxIcon,
+  LayersIcon,
   RocketIcon,
   ScrollArea,
   Seg,
@@ -69,7 +70,9 @@ export function releaseRowVM(
     extra: Partial<ReleaseRowVM> = {},
   ): ReleaseRowVM => ({
     key: x.key,
-    title: t('rel.list.row', { no: x.ticket_no, env }),
+    title: x.bundle_no
+      ? t('bundle.list_title', { title: x.ticket_title })
+      : t('rel.list.row', { no: x.ticket_no, env }),
     person: who(x.person_id ?? x.assignee_id),
     status,
     note,
@@ -238,11 +241,18 @@ export function ReleaseDetailHead(p: {
 }) {
   const t = useT();
   const { vm } = p;
+  // a bundle (design PC-大包明细) names the package, its number and its own standing
+  const b = vm.bundle;
+  const pill = b?.pill ?? vm.pill;
   return (
     <header className="wb-head">
       <div className="row g12">
-        <span className={`wb-icbox wb-rel-icon ${vm.stage === 'test' ? 'is-orange' : 'is-blue'}`}>
-          {vm.stage === 'test' ? (
+        <span
+          className={`wb-icbox wb-rel-icon ${b || vm.stage === 'test' ? 'is-orange' : 'is-blue'}`}
+        >
+          {b ? (
+            <LayersIcon width={20} height={20} />
+          ) : vm.stage === 'test' ? (
             <BoxIcon width={20} height={20} />
           ) : (
             <RocketIcon width={20} height={20} />
@@ -250,17 +260,17 @@ export function ReleaseDetailHead(p: {
         </span>
         <div className="col grow" style={{ minWidth: 0 }}>
           <h1 className="ell">
-            {p.ticketNo} {vm.title}
+            {b ? t('bundle.title', { title: p.ticketTitle }) : `${p.ticketNo} ${vm.title}`}
           </h1>
-          <div className="f12 t3" style={{ marginTop: 2 }}>
-            {vm.meta}
+          <div className="f12 t3 ell" style={{ marginTop: 2 }}>
+            {b?.meta ?? vm.meta}
           </div>
         </div>
         <span
-          className={`pill p-${vm.pill.tone}${vm.pill.tone === 'teal' ? ' wb-rel-pill is-teal' : ''}`}
+          className={`pill p-${pill.tone}${pill.tone === 'teal' ? ' wb-rel-pill is-teal' : ''}`}
           style={{ flex: 'none' }}
         >
-          {vm.pill.text}
+          {pill.text}
         </span>
       </div>
       <div className="row g10 wb-rel-ticket">

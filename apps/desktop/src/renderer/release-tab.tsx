@@ -12,10 +12,12 @@ import type {
 import { useT } from '@cloudcraft/ui-kit';
 import {
   AccountDialog,
+  BundlePanel,
   RejectDialog,
   ReleasePanel,
   ReleaseRail,
   releaseVM,
+  SideCard,
   type ReleaseActions,
   type ReleaseVM,
 } from '@cloudcraft/workbench-ui';
@@ -231,9 +233,15 @@ export function useReleaseTab(o: {
       ) : null}
     </>
   );
+  // the Dock opens a bundle on its own page (design PC-大包明细): the action card sits beside it
+  const bundlePage = o.bare && vm.bundle;
   return {
-    panel: <ReleasePanel vm={vm} a={a} bare={o.bare} />,
-    rail: <ReleaseRail vm={vm} a={a} />,
+    panel: bundlePage ? (
+      <BundlePanel vm={vm} a={a} side={<SideCard vm={vm} a={a} />} />
+    ) : (
+      <ReleasePanel vm={vm} a={a} bare={o.bare} />
+    ),
+    rail: bundlePage ? null : <ReleaseRail vm={vm} a={a} />,
     dialogs,
     vm,
   };

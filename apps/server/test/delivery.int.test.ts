@@ -1328,6 +1328,8 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     expect(v.bundles[0]!.units.map((u) => u.status)).toEqual(['failed', 'pending']);
     expect(v.nodes.find((n) => n.key === `test_mr_open@${appId}`)?.status).toBe('pending');
     expect((await releaseRows(id))[0]?.[1]).toBe('failed');
+    // the Dock list names the package
+    expect((await releaseList(id)).map((x) => x.bundle_no)).toEqual([v.bundles[0]!.no]);
 
     // retried: the library merges, then the app's MR opens
     expect(

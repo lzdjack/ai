@@ -389,6 +389,8 @@ export interface ReleaseRow {
   environment_name: string | null;
   repo: string | null;
   version: string | null;
+  /** a cross-repo bundle in this environment (B-<n>); the row then names the package */
+  bundle_no: string | null;
   /** the list's groups (docs/02): in progress, waiting for the caller, finished */
   group: 'running' | 'waiting' | 'done';
   state: ReleaseRowState;

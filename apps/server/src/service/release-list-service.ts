@@ -12,6 +12,7 @@ import {
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
 import {
+  bundles,
   environments,
   flowInstances,
   mergeRequests,
@@ -215,6 +216,16 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
               ),
             )
         : [];
+      const bundleRows = flowIds.length
+        ? await tx
+            .select({
+              flowId: bundles.flowInstanceId,
+              envId: bundles.environmentId,
+              seqNo: bundles.seqNo,
+            })
+            .from(bundles)
+            .where(and(inArray(bundles.flowInstanceId, flowIds), isNull(bundles.deletedAt)))
+        : [];
       const projectIds = [...new Set([...flows, ...notStarted].map((x) => x.t.projectId))];
       const configs = projectIds.length
         ? await tx
@@ -314,6 +325,10 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             environment_name: task?.env ?? envs.find((e) => e.id === node.env_id)?.name ?? null,
             repo: task?.repo ?? null,
             version: task?.rt.version ?? null,
+            bundle_no: (() => {
+              const b = bundleRows.find((x) => x.flowId === f.id && x.envId === node.env_id);
+              return b ? `B-${b.seqNo}` : null;
+            })(),
             group: FINISHED.includes(s.state) ? 'done' : waiting ? 'waiting' : 'running',
             state: s.state,
             step: s.step,
@@ -350,6 +365,7 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             null,
           repo: null,
           version: null,
+          bundle_no: null,
           group: waiting ? 'waiting' : 'running',
           state: 'before',
           step: null,
