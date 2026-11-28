@@ -958,7 +958,7 @@ async function settle(
   resolution: 'identity' | 'temp_override',
 ) {
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, issue.ticketId));
-  await tx
+  const [added] = await tx
     .insert(ticketAssignees)
     .values({
       workspaceId: ctx.workspaceId,
@@ -967,14 +967,17 @@ async function settle(
       userId,
       source,
     })
-    .onConflictDoNothing();
-  await recordEvent(tx, ctx, {
-    action: 'bind_change',
-    entityType: 'ticket_assignees',
-    entityId: issue.ticketId,
-    projectId: issue.projectId,
-    after: { user_id: userId, source },
-  });
+    .onConflictDoNothing()
+    .returning({ id: ticketAssignees.id });
+  // the event names the row written, so the leak probe on ticket_assignees finds it (06 §2.1)
+  if (added)
+    await recordEvent(tx, ctx, {
+      action: 'bind_change',
+      entityType: 'ticket_assignees',
+      entityId: added.id,
+      projectId: issue.projectId,
+      after: { ticket_id: issue.ticketId, user_id: userId, source },
+    });
   await notifyNewTicket(tx, ctx, t!, userId);
   await updateRow(tx, ctx, identityIssues, issue.id, {
     status: 'resolved',
