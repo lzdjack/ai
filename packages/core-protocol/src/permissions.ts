@@ -33,7 +33,12 @@ export interface BuiltinRole {
   permissions: string[];
 }
 
-/** Seeded into every workspace (06 §13.4 step 2); teams clone and adjust them, they stay as defaults. */
+/**
+ * Seeded into every workspace (06 §13.4 step 2); teams clone and adjust them, they stay as defaults.
+ * Their core keys take effect from this list at run time (the generated SQL function
+ * app_role_permissions), so a key added here reaches workspaces created earlier; the stored row only
+ * keeps keys granted on top (plugin keys).
+ */
 export const BUILTIN_ROLES: BuiltinRole[] = [
   { key: 'ws_owner', is_owner: true, permissions: [ALL_CORE] },
   {

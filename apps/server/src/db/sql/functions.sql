@@ -27,12 +27,14 @@ end $$;
 
 -- Projects the user may see in the workspace (06 §2.3): every live project when a workspace-wide
 -- allow binding grants core:* or core:projects:view_all, otherwise the projects bound to the user;
--- a deny binding on a project hides it either way (Deny-Overrides).
+-- a deny binding on a project hides it either way (Deny-Overrides). Role permissions go through
+-- app_role_permissions (generated builtin-roles.sql), so built-in roles follow the code.
 create or replace function app_resolve_visibility(p_user uuid, p_workspace uuid) returns uuid[]
 language sql stable security definer set search_path = public, pg_temp as $$
   with b as (
     select b.scope_type, b.scope_id, b.effect,
-           coalesce(r.permissions, array[b.permission_key]) as perms
+           coalesce(app_role_permissions(r.is_builtin, r.key, r.permissions),
+                    array[b.permission_key]) as perms
     from role_bindings b
     left join roles r on r.id = b.role_id and r.workspace_id = b.workspace_id and r.deleted_at is null
     where b.workspace_id = p_workspace and b.user_id = p_user and b.deleted_at is null

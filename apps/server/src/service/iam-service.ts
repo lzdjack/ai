@@ -50,13 +50,18 @@ export async function inWorkspace<T>(
   }
 }
 
+/** What a role row grants: built-in roles follow BUILTIN_ROLES (app_role_permissions, 06 §2.3). */
+export const rolePermissions = sql<
+  string[]
+>`app_role_permissions(${roles.isBuiltin}, ${roles.key}, ${roles.permissions})`;
+
 /** Workspace-wide permissions of the acting user: allowed keys minus denied ones. */
 export async function permissionsOf(tx: Tx, userId: string): Promise<Set<string>> {
   const rows = await tx
     .select({
       effect: roleBindings.effect,
       key: roleBindings.permissionKey,
-      perms: roles.permissions,
+      perms: rolePermissions,
     })
     .from(roleBindings)
     .leftJoin(roles, and(eq(roles.id, roleBindings.roleId), isNull(roles.deletedAt)))
@@ -160,7 +165,7 @@ export function createInvitation(
     const perms = await permissionsOf(tx, userId);
     require(perms, 'core:members:invite');
     const [role] = await tx
-      .select()
+      .select({ id: roles.id, isOwner: roles.isOwner, permissions: rolePermissions })
       .from(roles)
       .where(and(eq(roles.key, req.role_key), isNull(roles.deletedAt)));
     if (!role) throw new ApiFailure(400, 'invitation.role_unknown');
@@ -337,7 +342,7 @@ async function managers(tx: Tx, except: string): Promise<string[]> {
         eq(roleBindings.scopeType, 'workspace'),
         eq(roleBindings.effect, 'allow'),
         isNull(roleBindings.deletedAt),
-        sql`${roles.permissions} && array['core:*', 'core:members:manage']`,
+        sql`${rolePermissions} && array['core:*', 'core:members:manage']`,
       ),
     );
   return rows.map((r) => r.userId).filter((u) => u !== except);

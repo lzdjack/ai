@@ -82,7 +82,6 @@ async function ensureDemoRoles(db: Db) {
               key: r.key,
               isBuiltin: true,
               isOwner: r.is_owner,
-              permissions: r.permissions,
             }),
           );
       roles = roles.filter((r) => r.isBuiltin);

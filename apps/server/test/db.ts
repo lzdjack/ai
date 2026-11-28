@@ -5,7 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '@cloudcraft/config';
 import pg from 'pg';
-import { FUNCTIONS_SQL, MIGRATIONS_DIR, SECURITY_SQL, migrateDatabase } from '../src/db/migrate.ts';
+import {
+  BUILTIN_ROLES_SQL,
+  FUNCTIONS_SQL,
+  MIGRATIONS_DIR,
+  SECURITY_SQL,
+  migrateDatabase,
+} from '../src/db/migrate.ts';
 
 const c = loadConfig();
 const url = (user: string, password: string, db: string) =>
@@ -26,6 +32,7 @@ function templateName(): string {
     ...fs
       .readdirSync(MIGRATIONS_DIR, { recursive: true, encoding: 'utf8' })
       .map((f) => path.join(MIGRATIONS_DIR, f)),
+    BUILTIN_ROLES_SQL,
     FUNCTIONS_SQL,
     SECURITY_SQL,
   ].sort();
