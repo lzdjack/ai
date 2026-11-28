@@ -538,3 +538,229 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     expect((await su.query('select count(*)::int as n from reviews')).rows[0].n).toBe(2);
   });
 });
+
+describe('流程模板（P8a）：改模板只影响下一轮', () => {
+  type Graph = {
+    nodes: {
+      key: string;
+      title: string;
+      node_kind: string;
+      config: Record<string, unknown>;
+      skill_bindings: { node_instructions: string };
+    }[];
+    edges: { from: string; to: string; kind: string }[];
+  };
+  type Wf = {
+    current: { id: string; version_no: number };
+    graph: Graph;
+    draft: Graph | null;
+    draft_issues: { code: string }[];
+    rev: number;
+    tickets_on_older: number;
+    can_edit: boolean;
+  };
+  const wfUrl = () => `${ws()}/projects/${A.projectId}/workflow`;
+  const boundVersion = async (ticketId: string, roundNo: number) =>
+    (
+      await su.query(
+        `select r.workflow_template_version_id as v, f.workflow_template_version_id as fv
+           from rounds r join flow_instances f on f.id = r.flow_instance_id
+          where r.ticket_id = $1 and r.round_no = $2`,
+        [ticketId, roundNo],
+      )
+    ).rows[0] as { v: string; fv: string };
+  const deliver = (branch: string) => {
+    const head = sha();
+    return {
+      fix: {
+        delivery: {
+          root_cause: 'x',
+          summary: 'y',
+          verification: 'z',
+          repro_tests: ['demo-web/a.test.ts'],
+        },
+        changes: [
+          {
+            repo: 'demo-web',
+            base_sha: sha(),
+            head_sha: head,
+            files: ['M a.ts'],
+            added: 1,
+            deleted: 0,
+          },
+        ],
+        touched_tests: [],
+      },
+      verify: () => {
+        heads.set(`21:${branch}`, head);
+        return {
+          verdict: { repro_fails_before: true, repro_passes_after: true },
+          pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+          digests: {},
+        };
+      },
+    };
+  };
+
+  it('发布 v2 后进行中的单继续用 v1，打回后的下一轮和新单用 v2；切回 v1 后新单又用 v1；结构不对不能发布；没有管理权限不能改', async () => {
+    const w1 = (await call('GET', wfUrl())).body as unknown as Wf;
+    expect(w1.current.version_no).toBe(1);
+    expect(w1.graph.nodes.map((n) => n.key)).toEqual([
+      'prepare',
+      'fix',
+      'verify',
+      'review',
+      'test_release',
+      'prod_release',
+    ]);
+    expect(w1.graph.edges).toContainEqual({
+      from: 'verify',
+      to: 'fix',
+      kind: 'on_fail',
+      condition: null,
+    });
+    expect(w1).toMatchObject({ draft: null, can_edit: true });
+
+    // T1 starts on v1
+    const t1 = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: 'wf one',
+      body: 'x',
+    });
+    const id1 = t1.body.id as string;
+    const branch1 = `fix/main/${t1.body.no as string}`;
+    expect(await boundVersion(id1, 1)).toEqual({ v: w1.current.id, fv: w1.current.id });
+
+    // a draft: the AI step gets a new title and extra instructions
+    const g2 = structuredClone(w1.graph);
+    const fixNode = g2.nodes.find((n) => n.key === 'fix')!;
+    fixNode.title = 'AI 修复（先写测试）';
+    fixNode.skill_bindings.node_instructions = '先写复现测试再改代码';
+    expect((await call('PUT', `${wfUrl()}/draft`, { graph: g2, rev: w1.rev - 1 })).body.code).toBe(
+      'workflow.stale',
+    );
+    const saved = (await call('PUT', `${wfUrl()}/draft`, { graph: g2, rev: w1.rev }))
+      .body as unknown as Wf;
+    expect(saved.draft?.nodes[1]!.title).toBe('AI 修复（先写测试）');
+    expect(saved.draft_issues).toEqual([]);
+    expect(saved.current.version_no).toBe(1);
+
+    // someone without project management may read but not edit
+    const member = (
+      await su.query<{ id: string }>(
+        `insert into users (email, display_name) values ('wf-member@test.local', 'm') returning id`,
+      )
+    ).rows[0]!.id;
+    await su.query(`insert into workspace_members (workspace_id, user_id) values ($1, $2)`, [
+      A.workspaceId,
+      member,
+    ]);
+    await su.query(
+      `insert into role_bindings (workspace_id, user_id, role_id, scope_type, scope_id)
+       select $1, $2, id, 'project', $3 from roles where workspace_id = $1 and key = 'member'`,
+      [A.workspaceId, member, A.projectId],
+    );
+    const memberAuth = `Bearer ${signAccessToken(settings, member)}`;
+    const asMember = await call('GET', wfUrl(), undefined, memberAuth);
+    expect(asMember.status).toBe(200);
+    expect(asMember.body.can_edit).toBe(false);
+    expect((await call('POST', `${wfUrl()}/publish`, { rev: saved.rev }, memberAuth)).status).toBe(
+      403,
+    );
+
+    const w2 = (await call('POST', `${wfUrl()}/publish`, { rev: saved.rev, note: '先写测试' }))
+      .body as unknown as Wf;
+    expect(w2.current.version_no).toBe(2);
+    expect(w2.draft).toBeNull();
+    expect(w2.tickets_on_older).toBeGreaterThanOrEqual(1);
+
+    // T1's round 1 still runs v1: no extra instructions
+    const seen1 = await playRound(t1.body.flow_id as string, deliver(branch1));
+    expect(seen1.map((s) => s.node_key)).toEqual(['prepare', 'fix', 'verify']);
+    expect(seen1[1]!.config.instructions).toBeUndefined();
+    const d = await waitStatus(id1, 'in_review');
+    const card = (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery;
+
+    // sent back: round 2 binds v2
+    const rejected = await call('POST', `${ws()}/tickets/${id1}/review`, {
+      round_no: 1,
+      delivery_digest: card.delivery_digest,
+      review_rev: 0,
+      decision: 'reject',
+      comment: '还是不对',
+    });
+    expect(rejected.status).toBe(200);
+    expect(await boundVersion(id1, 2)).toEqual({ v: w2.current.id, fv: w2.current.id });
+    const flow2 = (rejected.body.rounds as { flow_id: string }[])[1]!.flow_id;
+    const seen2 = await playRound(flow2, deliver(branch1));
+    expect(seen2[1]!.config.instructions).toBe('先写复现测试再改代码');
+    await waitStatus(id1, 'in_review');
+
+    // a new ticket binds v2 as well
+    const t2 = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: 'wf two',
+      body: 'x',
+    });
+    expect((await boundVersion(t2.body.id as string, 1)).v).toBe(w2.current.id);
+    const plan2 = (
+      await su.query(`select plan from flow_instances where id = $1`, [t2.body.flow_id])
+    ).rows[0].plan as { nodes: { key: string; title: string }[] };
+    expect(plan2.nodes.map((n) => [n.key, n.title])).toEqual([
+      ['prepare', '准备环境'],
+      ['fix', 'AI 修复（先写测试）'],
+      ['verify', '修后检查'],
+      ['review', '代码审查'],
+    ]);
+    const detail2 = await call('GET', `${ws()}/tickets/${t2.body.id as string}`);
+    expect(
+      (detail2.body.rounds as { steps: { title: string }[] }[])[0]!.steps.map((x) => x.title),
+    ).toEqual(['准备环境', 'AI 修复（先写测试）', '修后检查']);
+
+    // structure errors block publishing: no code review, an AI step that cannot submit
+    const bad = structuredClone(w2.graph);
+    bad.nodes.find((n) => n.key === 'fix')!.config.allowed_tools = ['read_code'];
+    bad.nodes = bad.nodes.filter((n) => n.key !== 'review');
+    bad.edges = bad.edges
+      .filter((e) => e.to !== 'review' && e.from !== 'review')
+      .concat({ from: 'verify', to: 'test_release', kind: 'next', condition: null } as never);
+    const withBad = (await call('PUT', `${wfUrl()}/draft`, { graph: bad, rev: w2.rev }))
+      .body as unknown as Wf;
+    expect(withBad.draft_issues.map((i) => i.code)).toEqual(['no_code_review']);
+    const refused = await call('POST', `${wfUrl()}/publish`, { rev: withBad.rev });
+    expect(refused.status).toBe(422);
+    expect(refused.body.code).toBe('workflow.invalid');
+
+    // each preset becomes the draft; the two the delivery segment runs today are clean
+    let rev = withBad.rev;
+    for (const [preset, codes] of [
+      ['backend_unit', []],
+      ['single_trunk', ['delivery_shape_unsupported']],
+      ['high_compliance', ['delivery_shape_unsupported']],
+      ['standard_frontend', []],
+    ] as const) {
+      const r = (await call('POST', `${wfUrl()}/preset`, { preset_key: preset, rev }))
+        .body as unknown as Wf;
+      expect(r.draft_issues.map((i) => i.code)).toEqual(codes);
+      rev = r.rev;
+    }
+
+    // back to v1 by pointer: new tickets bind v1 again, the draft stays
+    const versions = (await call('GET', `${wfUrl()}/versions`)).body.items as {
+      id: string;
+      version_no: number;
+    }[];
+    expect(versions.map((v) => v.version_no)).toEqual([2, 1]);
+    const back = (await call('POST', `${wfUrl()}/versions/${w1.current.id}/activate`, { rev }))
+      .body as unknown as Wf;
+    expect(back.current.version_no).toBe(1);
+    expect(back.draft).not.toBeNull();
+    const t3 = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: 'wf three',
+      body: 'x',
+    });
+    expect((await boundVersion(t3.body.id as string, 1)).v).toBe(w1.current.id);
+    const events = await su.query(
+      `select count(*)::int as n from events where entity_type = 'workflow_templates' and action_kind = 'version_switch'`,
+    );
+    expect(events.rows[0].n).toBe(1);
+  });
+});

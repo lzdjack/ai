@@ -19,6 +19,8 @@ export interface PlanNode {
   kind: NodeKind;
   /** workflow node kind (06 §2.4); decides who runs an auto node, see flow.ts workKindFor */
   node_kind?: string;
+  /** the node's title in the template version, for progress bars */
+  title?: string;
   /** node config frozen from the template version (tools, commands, gate switches) */
   config?: Record<string, unknown>;
   /** one node run per repo in `plan.repos` (06 §2.4 fanout_mode = per_repo) */

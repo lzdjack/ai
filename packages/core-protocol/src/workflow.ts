@@ -1,0 +1,327 @@
+// Workflow templates (docs/06 §2.4, §5.1, §5.1a): a project's flow as a graph of nodes and edges,
+// edited as a draft and published as immutable versions. A round binds the version current when it
+// starts; the delivery of an approved round goes on with that same version (06 §5.1a, D1).
+import { Type, type Static } from 'typebox';
+
+export const WORKFLOW_NODE_KINDS = [
+  'host_prepare',
+  'ai_agent',
+  'deterministic_verify',
+  'human_gate',
+  'cr_merge',
+  'release_deploy',
+  'plugin_step',
+] as const;
+export type WorkflowNodeKind = (typeof WORKFLOW_NODE_KINDS)[number];
+
+export const WORKFLOW_PHASES = ['execution', 'delivery'] as const;
+export const WORKFLOW_EDGE_KINDS = ['next', 'on_fail', 'rework'] as const;
+export const WORKFLOW_PRESETS = [
+  'standard_frontend',
+  'backend_unit',
+  'single_trunk',
+  'high_compliance',
+] as const;
+export type WorkflowPreset = (typeof WORKFLOW_PRESETS)[number];
+
+/**
+ * What an AI step may do, as the node editor shows it. `submit_delivery` is the host tool that ends
+ * the step (mcp-tool-host); the others are the engine's own tools, gated by the host per node.
+ */
+export const AI_STEP_TOOLS = [
+  'read_code',
+  'browser',
+  'save_evidence',
+  'edit_code',
+  'submit_delivery',
+] as const;
+
+/** Checks a machine-check node runs (06 §5.1 deterministic_verify). */
+export const VERIFY_CHECKS = ['build', 'typecheck', 'unit', 'replay'] as const;
+
+/** Facts a condition may test, known when the round's plan is compiled (06 §5.1a item 2). */
+export const RUN_WHEN_FIELDS = [
+  'repo.verify_strategy',
+  'ticket.source_type',
+  'ticket.priority',
+  'round.cause',
+] as const;
+
+/** A safe rule list instead of code (06 §5.1a item 2: no eval). */
+export const RunWhen = Type.Object(
+  {
+    match: Type.Union([Type.Literal('all'), Type.Literal('any')]),
+    rules: Type.Array(
+      Type.Object(
+        {
+          field: Type.Enum(RUN_WHEN_FIELDS),
+          op: Type.Enum(['eq', 'neq', 'in', 'not_in']),
+          value: Type.Union([Type.String(), Type.Array(Type.String())]),
+        },
+        { additionalProperties: false },
+      ),
+      { maxItems: 20 },
+    ),
+  },
+  { additionalProperties: false },
+);
+export type RunWhen = Static<typeof RunWhen>;
+
+const Key = Type.String({ pattern: '^[a-z][a-z0-9_]{0,39}$' });
+
+export const WorkflowNode = Type.Object(
+  {
+    key: Key,
+    title: Type.String({ minLength: 1, maxLength: 40 }),
+    description: Type.String({ maxLength: 120 }),
+    phase: Type.Enum(WORKFLOW_PHASES),
+    node_kind: Type.Enum(WORKFLOW_NODE_KINDS),
+    /** ai_agent only: go on in the same session as the step before, or start apart (06 §5.1) */
+    stage_mode: Type.Union([
+      Type.Literal('ai_phase'),
+      Type.Literal('isolated_checkpoint'),
+      Type.Null(),
+    ]),
+    fanout_mode: Type.Union([Type.Literal('per_ticket'), Type.Literal('per_repo')]),
+    /**
+     * By kind — ai_agent: milestones, require_repro, allowed_tools; deterministic_verify: checks,
+     * gate (hard / soft); human_gate: gate (code_review / approval); release_deploy: stage
+     * (test / production), retest, merge_main; cr_merge: direction; plugin_step: plugin_id, step_id.
+     */
+    config: Type.Record(Type.String(), Type.Unknown()),
+    skill_bindings: Type.Object(
+      {
+        skill_ids: Type.Array(Type.String(), { maxItems: 20 }),
+        override_mode: Type.Union([Type.Literal('merge'), Type.Literal('override')]),
+        node_instructions: Type.String({ maxLength: 2000 }),
+      },
+      { additionalProperties: false },
+    ),
+    retry_policy: Type.Object(
+      {
+        max_attempts: Type.Integer({ minimum: 1, maximum: 5 }),
+        heartbeat_timeout_sec: Type.Optional(Type.Integer({ minimum: 30, maximum: 7200 })),
+      },
+      { additionalProperties: false },
+    ),
+    run_when: Type.Union([RunWhen, Type.Null()]),
+    /** where the canvas draws it */
+    position: Type.Object({ x: Type.Number(), y: Type.Number() }, { additionalProperties: false }),
+  },
+  { additionalProperties: false },
+);
+export type WorkflowNode = Static<typeof WorkflowNode>;
+
+export const WorkflowEdge = Type.Object(
+  {
+    from: Key,
+    to: Key,
+    /** only rework / on_fail edges may go back (06 §2.4) */
+    kind: Type.Enum(WORKFLOW_EDGE_KINDS),
+    condition: Type.Union([RunWhen, Type.Null()]),
+  },
+  { additionalProperties: false },
+);
+export type WorkflowEdge = Static<typeof WorkflowEdge>;
+
+/** Default start nodes when going back (06 §5.1a); people may pick any node in the dropdown. */
+export const RetryRouting = Type.Object(
+  {
+    on_gate_fail: Type.Union([Key, Type.Null()]),
+    on_review_reject: Type.Union([Key, Type.Null()]),
+    on_retest_fail: Type.Union([Key, Type.Null()]),
+    on_crash_resume: Type.Union([Type.Literal('resume'), Type.Literal('verify_only')]),
+    on_human_takeover_submit: Type.Union([Key, Type.Null()]),
+  },
+  { additionalProperties: false },
+);
+export type RetryRouting = Static<typeof RetryRouting>;
+
+export const WorkflowGraph = Type.Object(
+  {
+    nodes: Type.Array(WorkflowNode, { minItems: 1, maxItems: 40 }),
+    edges: Type.Array(WorkflowEdge, { maxItems: 120 }),
+    retry_routing: RetryRouting,
+    upstream_evidence_policy: Type.Union([
+      Type.Literal('carry_forward_if_git_unchanged'),
+      Type.Literal('always_carry_forward'),
+      Type.Literal('fresh_run'),
+    ]),
+  },
+  { additionalProperties: false },
+);
+export type WorkflowGraph = Static<typeof WorkflowGraph>;
+
+export interface WorkflowIssue {
+  /** i18n key suffix: workflow.issue.<code> */
+  code: string;
+  node_key?: string;
+}
+
+/** the code-review gate ends a round; what follows it is the delivery of the approved round */
+export const isCodeReview = (n: WorkflowNode) =>
+  n.node_kind === 'human_gate' && n.config.gate === 'code_review';
+
+/** The nodes along `next` edges from the start, or null when they do not form one chain. */
+export function workflowChain(g: WorkflowGraph): WorkflowNode[] | null {
+  const next = g.edges.filter((e) => e.kind === 'next');
+  const into = new Set(next.map((e) => e.to));
+  const starts = g.nodes.filter((n) => !into.has(n.key));
+  if (starts.length !== 1) return null;
+  const chain: WorkflowNode[] = [];
+  const seen = new Set<string>();
+  for (let n: WorkflowNode | undefined = starts[0]; n;) {
+    if (seen.has(n.key)) return null;
+    seen.add(n.key);
+    chain.push(n);
+    const out = next.filter((e) => e.from === n!.key);
+    if (out.length > 1) return null;
+    n = out[0] && g.nodes.find((x) => x.key === out[0]!.to);
+  }
+  return chain.length === g.nodes.length ? chain : null;
+}
+
+/**
+ * The structural hard errors that block publishing (06 §5.1a item 1). Everything else is a choice
+ * the team may make.
+ */
+export function validateWorkflow(
+  g: WorkflowGraph,
+  o: { plugins: ReadonlySet<string> },
+): WorkflowIssue[] {
+  const issues: WorkflowIssue[] = [];
+  const keys = new Set<string>();
+  for (const n of g.nodes) {
+    if (keys.has(n.key)) issues.push({ code: 'duplicate_key', node_key: n.key });
+    keys.add(n.key);
+    if (n.stage_mode !== null && n.node_kind !== 'ai_agent')
+      issues.push({ code: 'stage_mode_not_ai', node_key: n.key });
+    if (n.node_kind === 'ai_agent' && n.stage_mode === null)
+      issues.push({ code: 'stage_mode_missing', node_key: n.key });
+    if (n.node_kind === 'plugin_step' && !o.plugins.has(String(n.config.plugin_id ?? '')))
+      issues.push({ code: 'plugin_missing', node_key: n.key });
+  }
+  for (const e of g.edges)
+    if (!keys.has(e.from) || !keys.has(e.to)) issues.push({ code: 'edge_dangling' });
+  for (const [k, v] of Object.entries(g.retry_routing))
+    if (k !== 'on_crash_resume' && v !== null && !keys.has(v as string))
+      issues.push({ code: 'routing_dangling', node_key: v as string });
+  if (issues.length) return issues;
+
+  const chain = workflowChain(g);
+  if (!chain) return [{ code: 'not_a_chain' }];
+  const review = chain.findIndex(isCodeReview);
+  if (review < 0) return [{ code: 'no_code_review' }];
+  const exec = chain.slice(0, review);
+  const delivery = chain.slice(review + 1);
+  if (exec[0]?.node_kind !== 'host_prepare') issues.push({ code: 'first_not_prepare' });
+  if (exec.filter((n) => n.node_kind === 'host_prepare').length > 1)
+    issues.push({ code: 'prepare_twice' });
+  for (const n of exec)
+    if (n.phase !== 'execution') issues.push({ code: 'phase_order', node_key: n.key });
+  for (const n of [chain[review]!, ...delivery])
+    if (n.phase !== 'delivery') issues.push({ code: 'phase_order', node_key: n.key });
+  for (const n of exec)
+    if (!['host_prepare', 'ai_agent', 'deterministic_verify'].includes(n.node_kind))
+      issues.push({ code: 'kind_not_in_execution', node_key: n.key });
+  // an AI step ends by submitting what it did; no other finishing tool exists yet
+  for (const n of exec)
+    if (
+      n.node_kind === 'ai_agent' &&
+      !(n.config.allowed_tools as string[] | undefined)?.includes('submit_delivery')
+    )
+      issues.push({ code: 'ai_cannot_submit', node_key: n.key });
+  const lastAi = exec.map((n) => n.node_kind).lastIndexOf('ai_agent');
+  if (lastAi < 0) issues.push({ code: 'no_ai_step' });
+  else {
+    // the host replays the delivery right before review (06 §5.7)
+    if (exec.length - 1 === lastAi || exec[exec.length - 1]!.node_kind !== 'deterministic_verify')
+      issues.push({ code: 'no_verify_before_review' });
+  }
+  // the delivery steps the core runs so far: test (with retest) then main + production (06 §3.3)
+  const shape = delivery.map((n) =>
+    n.node_kind === 'release_deploy'
+      ? `${n.config.stage}:${n.config.stage === 'test' ? Boolean(n.config.retest) : Boolean(n.config.merge_main)}`
+      : n.node_kind,
+  );
+  if (shape.join(',') !== 'test:true,production:true')
+    issues.push({ code: 'delivery_shape_unsupported' });
+  // going back after a failed gate, a review or a retest starts again in the execution segment
+  const r = g.retry_routing;
+  for (const v of [r.on_gate_fail, r.on_review_reject, r.on_retest_fail])
+    if (v !== null && !exec.some((n) => n.key === v))
+      issues.push({ code: 'routing_not_execution', node_key: v });
+  return issues;
+}
+
+// ---------- API ----------
+
+export const WorkflowVersionView = Type.Object({
+  id: Type.String(),
+  version_no: Type.Integer(),
+  published_at: Type.String(),
+  published_by: Type.Union([Type.String(), Type.Null()]),
+  note: Type.Union([Type.String(), Type.Null()]),
+  preset_key: Type.Union([Type.String(), Type.Null()]),
+});
+export type WorkflowVersionView = Static<typeof WorkflowVersionView>;
+
+export const WorkflowTemplateView = Type.Object({
+  id: Type.String(),
+  project_id: Type.String(),
+  name: Type.String(),
+  /** the version new rounds bind */
+  current: WorkflowVersionView,
+  graph: WorkflowGraph,
+  /** unpublished edits, null when none */
+  draft: Type.Union([WorkflowGraph, Type.Null()]),
+  draft_issues: Type.Array(
+    Type.Object({ code: Type.String(), node_key: Type.Optional(Type.String()) }),
+  ),
+  /** optimistic lock for draft edits */
+  rev: Type.Integer(),
+  /** open tickets whose current round runs an older version (they keep it to the end) */
+  tickets_on_older: Type.Integer(),
+  can_edit: Type.Boolean(),
+});
+export type WorkflowTemplateView = Static<typeof WorkflowTemplateView>;
+
+export const SaveWorkflowDraftRequest = Type.Object(
+  { graph: WorkflowGraph, rev: Type.Integer() },
+  { additionalProperties: false },
+);
+export type SaveWorkflowDraftRequest = Static<typeof SaveWorkflowDraftRequest>;
+
+export const PublishWorkflowRequest = Type.Object(
+  { rev: Type.Integer(), note: Type.Optional(Type.String({ maxLength: 200 })) },
+  { additionalProperties: false },
+);
+export type PublishWorkflowRequest = Static<typeof PublishWorkflowRequest>;
+
+export const UseWorkflowPresetRequest = Type.Object(
+  {
+    preset_key: Type.Enum(WORKFLOW_PRESETS),
+    rev: Type.Integer(),
+  },
+  { additionalProperties: false },
+);
+export type UseWorkflowPresetRequest = Static<typeof UseWorkflowPresetRequest>;
+
+export const ActivateWorkflowVersionRequest = Type.Object(
+  { rev: Type.Integer() },
+  { additionalProperties: false },
+);
+export type ActivateWorkflowVersionRequest = Static<typeof ActivateWorkflowVersionRequest>;
+
+export const WorkflowVersionList = Type.Object({
+  items: Type.Array(WorkflowVersionView),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+});
+export type WorkflowVersionList = Static<typeof WorkflowVersionList>;
+
+export const WorkflowVersionDetail = Type.Object({
+  version: WorkflowVersionView,
+  graph: WorkflowGraph,
+});
+export type WorkflowVersionDetail = Static<typeof WorkflowVersionDetail>;

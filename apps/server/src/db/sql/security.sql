@@ -396,6 +396,46 @@ create policy cc_definer on work_items to cc_migrator using (true) with check (t
 drop trigger if exists cc_append_only on work_items;
 drop trigger if exists cc_audit_probe on work_items;
 
+-- workflow_edges (project, audit)
+alter table workflow_edges enable row level security;
+alter table workflow_edges force row level security;
+drop policy if exists cc_tenant on workflow_edges;
+create policy cc_tenant on workflow_edges using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on workflow_edges;
+drop trigger if exists cc_append_only on workflow_edges;
+drop trigger if exists cc_audit_probe on workflow_edges;
+create trigger cc_audit_probe after insert or update or delete on workflow_edges for each row execute function cc_audit_probe('workspace_id');
+
+-- workflow_nodes (project, audit)
+alter table workflow_nodes enable row level security;
+alter table workflow_nodes force row level security;
+drop policy if exists cc_tenant on workflow_nodes;
+create policy cc_tenant on workflow_nodes using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on workflow_nodes;
+drop trigger if exists cc_append_only on workflow_nodes;
+drop trigger if exists cc_audit_probe on workflow_nodes;
+create trigger cc_audit_probe after insert or update or delete on workflow_nodes for each row execute function cc_audit_probe('workspace_id');
+
+-- workflow_template_versions (project, audit)
+alter table workflow_template_versions enable row level security;
+alter table workflow_template_versions force row level security;
+drop policy if exists cc_tenant on workflow_template_versions;
+create policy cc_tenant on workflow_template_versions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on workflow_template_versions;
+drop trigger if exists cc_append_only on workflow_template_versions;
+drop trigger if exists cc_audit_probe on workflow_template_versions;
+create trigger cc_audit_probe after insert or update or delete on workflow_template_versions for each row execute function cc_audit_probe('workspace_id');
+
+-- workflow_templates (project, audit)
+alter table workflow_templates enable row level security;
+alter table workflow_templates force row level security;
+drop policy if exists cc_tenant on workflow_templates;
+create policy cc_tenant on workflow_templates using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on workflow_templates;
+drop trigger if exists cc_append_only on workflow_templates;
+drop trigger if exists cc_audit_probe on workflow_templates;
+create trigger cc_audit_probe after insert or update or delete on workflow_templates for each row execute function cc_audit_probe('workspace_id');
+
 -- workspace_counters (workspace)
 alter table workspace_counters enable row level security;
 alter table workspace_counters force row level security;

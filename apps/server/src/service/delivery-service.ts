@@ -1,7 +1,8 @@
 // The delivery segment of a ticket (docs/06 §3.3, §2.6, §6.3–§6.5, §7.1–§7.4; 05 steps 5–12).
 //
-// 「发布到测试环境」 starts one delivery flow for the approved round. Its frozen plan is the built-in
-// template's delivery segment, one node per step so every step has its own node run, its own
+// 「发布到测试环境」 starts one delivery flow for the approved round. Its frozen plan is the delivery
+// segment of the workflow version the round bound (「发测试与复测 → 合主干与发正式」, the one shape
+// publishing accepts so far), one node per step so every step has its own node run, its own
 // executor and its own retry (06 §3.3 table, compiled):
 //
 //   test:   MR open (cc-sys) → MR review (person) → merge (release executor, reviewer's account)
@@ -406,7 +407,12 @@ export function startTestRelease(
       kind: 'delivery',
       plan,
     });
-    await updateRow(tx, ctx, flowInstances, flowId, { ticketId: t.id, roundId: round.id } as never);
+    // the delivery goes on with the version the approved round bound (06 §5.1a D1)
+    await updateRow(tx, ctx, flowInstances, flowId, {
+      ticketId: t.id,
+      roundId: round.id,
+      workflowTemplateVersionId: round.workflowTemplateVersionId,
+    } as never);
     await updateRow(tx, ctx, releaseTasks, task.id, { flowInstanceId: flowId } as never);
     await touchTicket(tx, ctx, t);
     return { flow_id: flowId, release_task_id: task.id, release_no: releaseNo(task.seqNo) };
