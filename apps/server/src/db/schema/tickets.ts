@@ -155,6 +155,8 @@ export const rounds = projectTable(
     executorType: text().notNull().default('bot'),
     fenceToken: integer().notNull().default(1),
     flowInstanceId: uuid(),
+    /** the workflow version this round runs, its delivery included (06 §5.1a D1) */
+    workflowTemplateVersionId: uuid(),
     queueReason: text(),
     /** why the round needs help (machine gate, fact mismatch, engine stop …) */
     helpReason: text(),

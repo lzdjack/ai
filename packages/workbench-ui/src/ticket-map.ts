@@ -197,7 +197,10 @@ export function ticketVM(
       r === last && d.status === 'in_review' && d.is_assignee && r.status === 'delivered';
     flow.push({
       kind: 'bot',
-      steps: [t('wb.step.prepare'), t('wb.step.fix'), t('wb.step.verify')],
+      // the round's own steps as its workflow version names them (rounds before templates: none)
+      steps: r.steps.length
+        ? r.steps.map((s) => s.title ?? t(`wb.step.${s.key}`))
+        : [t('wb.step.prepare'), t('wb.step.fix'), t('wb.step.verify')],
       minutes: r.delivery ? minutesBetween(r.started_at, r.delivery.delivered_at) : 0,
       ...(delivered
         ? { delivery: deliveryVM(r.delivery!, prev?.review ?? null, o.images, t) }

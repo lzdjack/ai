@@ -20,7 +20,7 @@ import {
   type RiskRules,
   type TicketDetail,
 } from '@cloudcraft/core-protocol';
-import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   SNAPSHOT_READ,
   withLeaseTx,
@@ -46,7 +46,7 @@ import {
   verifyRuns,
 } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
-import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
+import type { Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { nextTicketNo } from '../repo/ticket-repo.ts';
@@ -55,6 +55,8 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, notify, permissionsOf } from './iam-service.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
+import { compileRound } from './workflow-compile.ts';
+import { currentWorkflow } from './workflow-service.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -69,42 +71,6 @@ interface Material {
     comment: string;
     category: string | null;
     location: ReviewRequest['location'] | null;
-  };
-}
-
-/** The built-in template (06 §5.1 presets), compiled into the round's frozen plan. */
-function compilePlan(o: {
-  repos: Plan['repos'];
-  branch: string;
-  material: Material;
-  envUrl: string | null;
-  /** first round: start a new branch (a free name if this one is taken), never continue one */
-  fresh: boolean;
-}): Plan {
-  return {
-    plan_schema_version: PLAN_SCHEMA_VERSION,
-    repos: o.repos,
-    nodes: [
-      {
-        key: 'prepare',
-        kind: 'auto',
-        node_kind: 'host_prepare',
-        config: { branch: o.branch, ...(o.fresh ? { fresh: true } : {}) },
-      },
-      {
-        key: 'fix',
-        kind: 'auto',
-        node_kind: 'ai_agent',
-        config: { branch: o.branch, material: o.material },
-      },
-      {
-        key: 'verify',
-        kind: 'auto',
-        node_kind: 'deterministic_verify',
-        config: { action: 'replay', ...(o.envUrl ? { env_url: o.envUrl } : {}) },
-      },
-      { key: 'review', kind: 'human', node_kind: 'human_gate' },
-    ],
   };
 }
 
@@ -144,9 +110,10 @@ function reportOf(t: typeof tickets.$inferSelect) {
 }
 
 /**
- * Round <roundNo> of a ticket, dispatched at once: its plan compiled from the built-in template with
- * the project's repos and test environment of this moment (06 §3.1: a new round binds the newest
- * template), on the ticket's fix/ branch — round 2 on continues from what round 1 pushed.
+ * Round <roundNo> of a ticket, dispatched at once: its plan compiled from the project's current
+ * workflow version with the project's repos and test environment of this moment (06 §3.1, §5.9: a
+ * new round binds the newest version and keeps it, delivery included), on the ticket's fix/ branch
+ * — round 2 on continues from what round 1 pushed.
  */
 async function startRound(
   tx: Tx,
@@ -173,10 +140,12 @@ async function startRound(
   const env =
     envs.find((e) => o.ticket.reproEnvCode && e.envCode === o.ticket.reproEnvCode) ??
     envs.find((e) => e.envTier === 'test_gate');
+  const workflow = await currentWorkflow(tx, ctx, o.project.id);
   const round = o.queuedRoundId
     ? await updateRow(tx, ctx, rounds, o.queuedRoundId, {
         status: 'fixing',
         queueReason: null,
+        workflowTemplateVersionId: workflow.versionId,
       } as never)
     : await insertRow(tx, ctx, rounds, {
         projectId: o.project.id,
@@ -184,8 +153,9 @@ async function startRound(
         roundNo: o.roundNo,
         cause: o.cause,
         status: 'fixing',
+        workflowTemplateVersionId: workflow.versionId,
       });
-  const plan = compilePlan({
+  const plan = compileRound(workflow.graph, {
     repos: o.repoSpecs,
     branch: o.branch ?? `fix/${o.project.slug}/${ticketNo(o.ticket.seqNo)}`,
     fresh: o.cause === 'new',
@@ -204,6 +174,7 @@ async function startRound(
   await updateRow(tx, ctx, flowInstances, flowId, {
     ticketId: o.ticket.id,
     roundId: round.id,
+    workflowTemplateVersionId: workflow.versionId,
   } as never);
   await updateRow(tx, ctx, rounds, round.id, { flowInstanceId: flowId } as never);
   return flowId;
@@ -613,6 +584,24 @@ export function ticketDetail(
         .where(eq(ticketAssignees.ticketId, id))
         .orderBy(asc(ticketAssignees.createdAt));
       const missing = await missingFixers(tx, id);
+      const flowIds = rs.flatMap((r) => (r.flowInstanceId ? [r.flowInstanceId] : []));
+      const flows = flowIds.length
+        ? await tx.select().from(flowInstances).where(inArray(flowInstances.id, flowIds))
+        : [];
+      const runs = flowIds.length
+        ? await tx.select().from(nodeRuns).where(inArray(nodeRuns.flowInstanceId, flowIds))
+        : [];
+      const stepsOf = (flowId: string | null) => {
+        const plan = flows.find((f) => f.id === flowId)?.plan as Plan | undefined;
+        return (plan?.nodes ?? [])
+          .filter((n) => n.kind === 'auto')
+          .map((n) => {
+            const last = runs
+              .filter((x) => x.flowInstanceId === flowId && x.nodeKey === n.key)
+              .sort((a, b) => b.attemptNo - a.attemptNo)[0];
+            return { key: n.key, title: n.title ?? null, status: last?.status ?? 'pending' };
+          });
+      };
       return {
         id: t.id,
         no: ticketNo(t.seqNo),
@@ -636,6 +625,7 @@ export function ticketDetail(
             status: r.status as TicketDetail['rounds'][number]['status'],
             reason: r.helpReason,
             flow_id: r.flowInstanceId,
+            steps: stepsOf(r.flowInstanceId),
             review_rev: r.reviewRev,
             delivery: (r.deliveryPayload as DeliveryCard | null) ?? null,
             review: rv
@@ -931,7 +921,13 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
       .from(nodeRuns)
       .where(eq(nodeRuns.flowInstanceId, flow!.id))
       .orderBy(desc(nodeRuns.attemptNo));
-    const fix = runs.find((r) => r.nodeKey === 'fix' && r.status === 'done')!;
+    // the last AI step that finished holds what was delivered (runs are newest attempt first)
+    const plan = flow!.plan as Plan;
+    const ai = plan.nodes.filter((n) => n.node_kind === 'ai_agent').map((n) => n.key);
+    const fix = ai
+      .reverse()
+      .map((k) => runs.find((r) => r.nodeKey === k && r.status === 'done'))
+      .find(Boolean)!;
     const verify = runs.find((r) => r.id === item!.payload.verify_node_run_id)!;
     const fo = (fix.structuredOutput ?? {}) as Record<string, unknown>;
     const vo = (verify.structuredOutput ?? {}) as Record<string, unknown>;
@@ -945,7 +941,6 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
       deleted?: number;
     }[];
     const pushed = (vo.pushed ?? []) as { repo: string; branch: string; head_sha: string }[];
-    const plan = flow!.plan as Plan;
     const repoFacts: DeliveryRepoFacts[] = changes.map((c) => ({
       repo: c.repo,
       branch: pushed.find((p) => p.repo === c.repo)?.branch ?? '',

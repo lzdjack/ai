@@ -189,6 +189,8 @@ export interface TicketDetail {
     status: RoundStatus;
     reason: string | null;
     flow_id: string | null;
+    /** the round's automatic steps as its workflow version names them, with the latest attempt */
+    steps: { key: string; title: string | null; status: string }[];
     review_rev: number;
     delivery: DeliveryCard | null;
     review: {
