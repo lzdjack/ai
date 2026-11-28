@@ -3,25 +3,17 @@
 // reading, reproducing, locating and changing code are milestones on its progress bar.
 // Titles are data once a project uses a preset (people rename them), so they are written in the
 // workspace's language when the preset is copied.
-import type {
-  WorkflowEdge,
-  WorkflowGraph,
-  WorkflowNode,
-  WorkflowPreset,
+import {
+  snakePosition,
+  type WorkflowEdge,
+  type WorkflowGraph,
+  type WorkflowNode,
+  type WorkflowPreset,
 } from '@cloudcraft/core-protocol';
 import { tr } from './i18n.ts';
 
 type NodeSpec = Pick<WorkflowNode, 'key' | 'phase' | 'node_kind'> &
   Partial<Omit<WorkflowNode, 'key' | 'phase' | 'node_kind'>> & { text?: string };
-
-// snake layout as the canvas draws it: three per row, the second row right to left (01 §12.6)
-const COL = 470;
-const ROW = 600;
-const at = (i: number) => {
-  const row = Math.floor(i / 3);
-  const col = row % 2 === 0 ? i % 3 : 2 - (i % 3);
-  return { x: col * COL, y: row * ROW };
-};
 
 function node(s: NodeSpec, i: number): WorkflowNode {
   const text = s.text ?? s.key;
@@ -42,7 +34,7 @@ function node(s: NodeSpec, i: number): WorkflowNode {
     // steps with outside effects run once and wait for a person (06 §2.4 retry_policy)
     retry_policy: s.retry_policy ?? { max_attempts: 1 },
     run_when: s.run_when ?? null,
-    position: s.position ?? at(i),
+    position: s.position ?? snakePosition(i),
   };
 }
 
