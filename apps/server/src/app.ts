@@ -9,6 +9,7 @@ import { LeaseLostError, RunnerAuthError, type Db } from './db/client.ts';
 import { NotFoundError, RevConflictError } from './db/write.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
+import { intakeRoutes } from './routes/intake-routes.ts';
 import { runnerRoutes } from './routes/runner-routes.ts';
 import { sourceRoutes } from './routes/source-routes.ts';
 import type { SourceSettings } from './service/source-service.ts';
@@ -78,6 +79,7 @@ export function buildApp(o: {
   accountRoutes(app, o.db, o.accounts);
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
+  intakeRoutes(app, o.db, o.accounts, o.sources);
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

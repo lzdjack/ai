@@ -1,0 +1,515 @@
+// Scenario test of intake (docs/06 §4; 07 P7): a ticket-source plugin in memory, the real collection
+// loop in cc-sys. One run through: collected → skipped as the same hand-over → 原单有更新 → handed
+// over again while open → handed over again after closing → several projects / entered and left →
+// nobody found and the three ways out → a dead credential and a flaky platform.
+import type {
+  CodeSourceConnector,
+  CollectStatus,
+  IdentityIssueRow,
+  IntakeItem,
+  RecentIntake,
+  TicketSourceConnector,
+} from '@cloudcraft/core-protocol';
+import pg from 'pg';
+import { Type } from 'typebox';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.ts';
+import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
+import { projects } from '../src/db/schema/index.ts';
+import { insertRow } from '../src/db/write.ts';
+import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { startSysLoop, type SysLoop } from '../src/sys.ts';
+import { createTestDb, type TestDb } from './db.ts';
+import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+
+const code: CodeSourceConnector = {
+  manifest: {
+    id: 'connector-fake',
+    name: 'Fake',
+    category: 'code_source',
+    configSchema: {} as never,
+    authSchema: {} as never,
+  },
+  verify: async () => ({
+    ok: true,
+    latency_ms: 1,
+    identity: '@bot',
+    scopes: [],
+    has_merge_perm: false,
+    visible_repo_count: 1,
+  }),
+  listRepos: async () => ({ items: [], has_more: false }),
+  getRepo: async (_c, _k, id) => ({
+    remote_id: id,
+    path: 'demo/demo-web',
+    name: 'demo-web',
+    description: null,
+    default_branch: 'main',
+    clone_url: 'http://git.test/demo/demo-web.git',
+    web_url: null,
+  }),
+  readFile: async (_c, _k, _id, p) =>
+    p === 'package.json' ? JSON.stringify({ scripts: { build: 'vite build' } }) : null,
+  listBranches: async () => [],
+  branchHead: async () => null,
+  gitAuth: () => ({ header: 'Authorization', value: 'Bearer x' }),
+  openMergeRequest: () => Promise.reject(new Error('not used')),
+  getMergeRequest: () => Promise.reject(new Error('not used')),
+  mergeMergeRequest: () => Promise.reject(new Error('not used')),
+  isAncestor: () => Promise.resolve(false),
+};
+
+/** the platform: reports carry tags; a condition { tag } matches the reports with that tag */
+type Report = Omit<IntakeItem, 'matched'> & { tags: string[] };
+const platform: { reports: Report[]; fail: string | null; calls: number } = {
+  reports: [],
+  fail: null,
+  calls: 0,
+};
+const source: TicketSourceConnector = {
+  manifest: {
+    id: 'connector-fake-src',
+    name: 'Fake tickets',
+    category: 'ticket_source',
+    configSchema: {} as never,
+    authSchema: {} as never,
+    triggerSchema: Type.Object({ tag: Type.String({ minLength: 1 }) }),
+  },
+  verify: code.verify,
+  listRemoteProjects: async () => [{ key: 'DEMO', name: 'Demo' }],
+  queryText: (c) => `tag = ${String(c.tag)}`,
+  collect: async (_c, _k, q) => {
+    platform.calls += 1;
+    if (platform.fail) throw new Error(platform.fail);
+    const items = platform.reports
+      .map(({ tags, ...r }) => ({
+        ...structuredClone(r),
+        matched: q.conditions
+          .filter((c) => tags.includes(String(c.condition.tag)))
+          .map((c) => c.id),
+      }))
+      .filter((i) => i.matched.length);
+    return { items: items.slice(0, q.limit), total: items.length };
+  },
+};
+
+let n = 0;
+function report(o: Partial<Report> & { tags: string[] }): Report {
+  n += 1;
+  return {
+    external_id: `ext-${n}`,
+    key: `DEMO-${n}`,
+    url: `http://jira.test/browse/DEMO-${n}`,
+    title: `Report ${n}`,
+    delivery_key: `h-${n}`,
+    entered_at: new Date().toISOString(),
+    still_in_target: true,
+    priority_raw: 'Highest',
+    env_raw: null,
+    fixers: [],
+    testers: [],
+    snapshot: {
+      body: `body ${n}`,
+      environment: null,
+      affected_version: null,
+      comments: [],
+      attachments: [],
+    },
+    ...o,
+  };
+}
+
+let t: TestDb;
+let db: Db;
+let su: pg.Client;
+let A: Space;
+let sys: SysLoop;
+let server: ReturnType<typeof buildApp>;
+let owner = '';
+let src = '';
+let project2 = '';
+const { settings } = testAccounts();
+const sources = testSources(
+  new Map<string, CodeSourceConnector | TicketSourceConnector>([
+    ['connector-fake', code],
+    ['connector-fake-src', source],
+  ]),
+);
+
+async function call(method: string, url: string, payload?: unknown) {
+  const res = await server.inject({
+    method: method as 'GET',
+    url,
+    payload: payload as object,
+    headers: { authorization: `Bearer ${owner}` },
+  });
+  return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+}
+const ws = () => `/v1/workspaces/${A.workspaceId}`;
+
+async function status(): Promise<CollectStatus> {
+  return ((await call('GET', `${ws()}/intake/sources`)).body.items as CollectStatus[]).find(
+    (x) => x.connector_id === src,
+  )!;
+}
+
+/** asks for a pull now and waits until it finished */
+async function collect(): Promise<CollectStatus> {
+  const before = (await status()).last_run?.started_at ?? '';
+  await call('POST', `${ws()}/connectors/${src}/collect`);
+  for (let i = 0; i < 200; i += 1) {
+    const s = await status();
+    if (s.last_run && s.last_run.started_at !== before && s.last_run.finished_at) return s;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('collection did not run');
+}
+const recent = async () =>
+  (await call('GET', `${ws()}/intake/recent`)).body.items as RecentIntake[];
+const ticketsOf = async (externalId: string) =>
+  (
+    await su.query(
+      `select id, project_id, status, close_reason, delivery_key, priority, title, created_by
+       from tickets where external_id = $1 order by created_at`,
+      [externalId],
+    )
+  ).rows as {
+    id: string;
+    project_id: string;
+    status: string;
+    close_reason: string | null;
+    delivery_key: string;
+    priority: string;
+    title: string;
+    created_by: string | null;
+  }[];
+const assignees = async (ticketId: string) =>
+  (await su.query('select user_id, source from ticket_assignees where ticket_id = $1', [ticketId]))
+    .rows as { user_id: string; source: string }[];
+const issues = async () =>
+  (await call('GET', `${ws()}/identity-issues`)).body.items as IdentityIssueRow[];
+
+beforeAll(async () => {
+  t = await createTestDb();
+  db = createDb(t.appUrl, { max: 8 });
+  su = new pg.Client({ connectionString: t.superUrl });
+  await su.connect();
+  A = await seedSpace(db, 'ik-a');
+  server = buildApp({ db, runner: { leaseSeconds: 30, pollMs: 100 }, accounts: settings, sources });
+  sys = startSysLoop(db, {
+    reapIntervalMs: 60_000,
+    streamIntervalMs: 50,
+    collectIntervalMs: 50,
+    sources,
+  });
+  owner = signAccessToken(settings, A.userId);
+
+  // project 1 can be fixed in (a writable repo, a test environment); project 2 is not ready yet
+  const conn = await call('POST', `${ws()}/connectors`, {
+    plugin_id: 'connector-fake',
+    name: 'GL',
+    config: {},
+    credential: { token: 'glpat-intake-0001' },
+  });
+  const att = await call('POST', `${ws()}/repos/batch-attach`, {
+    connector_id: conn.body.id,
+    remote_ids: ['21'],
+  });
+  const repo = (att.body.items as { id: string }[])[0]!;
+  await call('PATCH', `${ws()}/repos/${repo.id}`, {
+    access_mode: 'read_write',
+    project_id: A.projectId,
+  });
+  await call('POST', `${ws()}/projects/${A.projectId}/environments`, {
+    env_code: 'test',
+    name: 'Test',
+    env_tier: 'test_gate',
+    entry_url: 'http://env.test/',
+  });
+  project2 = await withWorkspaceTx(
+    db,
+    { userId: A.userId, workspaceId: A.workspaceId },
+    async (tx, ctx) => (await insertRow(tx, ctx, projects, { name: 'second', slug: 'second' })).id,
+  );
+  const s = await call('POST', `${ws()}/connectors`, {
+    plugin_id: 'connector-fake-src',
+    name: 'Jira',
+    config: {},
+    credential: { token: 'jira-pat-intake-0001' },
+  });
+  src = s.body.id as string;
+});
+afterAll(async () => {
+  await sys?.stop();
+  await server?.close();
+  await su?.end();
+  await db?.close();
+  await t?.drop();
+});
+
+describe('intake (06 §4)', () => {
+  it('collects, dedups, finds people and settles who is missing', async () => {
+    // the owner is lin on the platform
+    const bound = await call('POST', `${ws()}/identities`, {
+      user_id: A.userId,
+      connector_id: src,
+      external_id: 'u-lin',
+      external_display: 'Lin',
+    });
+    expect(bound.status).toBe(200);
+
+    // a wrong condition is refused; preview creates nothing
+    expect(
+      (
+        await call('PUT', `${ws()}/connectors/${src}/triggers`, {
+          project_id: A.projectId,
+          condition: {},
+        })
+      ).body.code,
+    ).toBe('trigger.condition_invalid');
+    const old = report({ tags: ['a'], entered_at: new Date(Date.now() - 3600_000).toISOString() });
+    platform.reports.push(old);
+    const pv = await call('POST', `${ws()}/connectors/${src}/triggers/preview`, {
+      condition: { tag: 'a' },
+    });
+    expect(pv.body).toMatchObject({ total: 1, query_text: 'tag = a' });
+    expect(
+      (
+        await su.query('select count(*)::int as n from tickets where source_type = $1', [
+          'connector',
+        ])
+      ).rows[0].n,
+    ).toBe(0);
+
+    const saved = await call('PUT', `${ws()}/connectors/${src}/triggers`, {
+      project_id: A.projectId,
+      condition: { tag: 'a' },
+      retry_count: 1,
+      priority_mapping: { default: 'P2', values: { Highest: 'P0' } },
+    });
+    expect(saved.status).toBe(200);
+
+    const mine = report({
+      tags: ['a'],
+      fixers: [{ external_id: 'u-lin', display: 'Lin' }],
+      testers: [{ external_id: 'u-lin', display: 'Lin' }],
+    });
+    const ghost = report({
+      tags: ['a'],
+      fixers: [{ external_id: 'u-ghost', display: 'Ghost' }],
+      priority_raw: 'Low',
+    });
+    platform.reports.push(mine, ghost);
+    let s = await collect();
+    expect(s.last_run).toMatchObject({ ok: true, created: 2 });
+
+    // reports from before the trigger was saved are never taken in
+    expect(await ticketsOf(old.external_id)).toHaveLength(0);
+    const [tMine] = await ticketsOf(mine.external_id);
+    expect(tMine).toMatchObject({ status: 'fixing', priority: 'P0', created_by: A.userId });
+    expect(await assignees(tMine!.id)).toEqual([{ user_id: A.userId, source: 'auto' }]);
+    const note = await su.query(
+      `select title from notifications where user_id = $1 and event_type = 'ticket_assigned' and ref_id = $2`,
+      [A.userId, tMine!.id],
+    );
+    expect(note.rows[0].title).toContain(mine.key);
+    const [tGhost] = await ticketsOf(ghost.external_id);
+    expect(tGhost).toMatchObject({ priority: 'P2', created_by: null });
+    expect(await assignees(tGhost!.id)).toEqual([]);
+    const r1 = await recent();
+    expect(r1.find((x) => x.key === mine.key)).toMatchObject({
+      result: 'created',
+      missing_people: false,
+    });
+    expect(r1.find((x) => x.key === ghost.key)).toMatchObject({
+      result: 'created',
+      missing_people: true,
+    });
+    const open = (await issues()).find((i) => i.ticket_id === tGhost!.id)!;
+    expect(open).toMatchObject({ external_id: 'u-ghost', status: 'open' });
+
+    // the same hand-over again: skipped, nothing new
+    s = await collect();
+    expect(s.last_run?.created).toBe(0);
+    expect(await ticketsOf(mine.external_id)).toHaveLength(1);
+    expect((await recent()).filter((x) => x.key === mine.key).map((x) => x.result)).toContain(
+      'duplicate',
+    );
+
+    // 原单有更新: the same ticket, the new report
+    mine.snapshot.body = 'body changed';
+    await collect();
+    expect((await recent())[0]).toMatchObject({ key: mine.key, result: 'updated' });
+    expect(
+      (await su.query('select body from tickets where id = $1', [tMine!.id])).rows[0].body,
+    ).toBe('body changed');
+
+    // handed over again while still open: the same ticket goes on, with the new delivery key
+    mine.delivery_key = 'h-again';
+    await collect();
+    expect((await recent()).find((x) => x.key === mine.key)).toMatchObject({
+      result: 'reentered',
+      ticket_id: tMine!.id,
+    });
+    expect((await ticketsOf(mine.external_id)).map((x) => x.delivery_key)).toEqual(['h-again']);
+
+    // handed over again after the ticket closed: a new ticket
+    await su.query(`update tickets set status = 'done' where id = $1`, [tMine!.id]);
+    mine.delivery_key = 'h-third';
+    await collect();
+    expect(await ticketsOf(mine.external_id)).toHaveLength(2);
+    // 「第 2 次交给 AI」: the new ticket knows the earlier one, and which trigger took it in
+    const again = await su.query(
+      `select reopen_seq, trigger_id from tickets where external_id = $1 order by created_at`,
+      [mine.external_id],
+    );
+    expect(again.rows.map((r) => r.reopen_seq)).toEqual([0, 1]);
+    expect(again.rows[1].trigger_id).toBe(saved.body.id);
+
+    // way out ①: binding ghost settles the issue; ghost's member becomes the fixer and is told
+    const resolved = await call('POST', `${ws()}/identity-issues/${open.id}/resolve`, {
+      action: 'bind',
+      user_id: A.userId,
+    });
+    expect(resolved.body).toMatchObject({ status: 'resolved', resolution: 'identity' });
+    expect(await assignees(tGhost!.id)).toEqual([{ user_id: A.userId, source: 'auto' }]);
+    expect(
+      (await su.query(`select count(*)::int as n from identities where external_id = 'u-ghost'`))
+        .rows[0].n,
+    ).toBe(1);
+
+    // nobody named: way out ② (this ticket only) leaves identities alone
+    const nobody = report({ tags: ['a'] });
+    const nobody2 = report({ tags: ['a'] });
+    platform.reports.push(nobody, nobody2);
+    await collect();
+    const [tNobody] = await ticketsOf(nobody.external_id);
+    const [tNobody2] = await ticketsOf(nobody2.external_id);
+    const i1 = (await issues()).find((i) => i.ticket_id === tNobody!.id)!;
+    expect(i1.external_id).toBeNull();
+    expect(
+      (
+        await call('POST', `${ws()}/identity-issues/${i1.id}/resolve`, {
+          action: 'bind',
+          user_id: A.userId,
+        })
+      ).body.code,
+    ).toBe('identity_issue.nobody_to_bind');
+    await call('POST', `${ws()}/identity-issues/${i1.id}/resolve`, {
+      action: 'temp_override',
+      user_id: A.userId,
+    });
+    expect(await assignees(tNobody!.id)).toEqual([{ user_id: A.userId, source: 'temp_override' }]);
+
+    // way out ③: give the ticket back — its round stops, the ticket closes as cancelled
+    const i2 = (await issues()).find((i) => i.ticket_id === tNobody2!.id)!;
+    const cancelled = await call('POST', `${ws()}/identity-issues/${i2.id}/resolve`, {
+      action: 'cancel',
+    });
+    expect(cancelled.body).toMatchObject({ status: 'cancelled', resolution: 'cancelled' });
+    expect((await ticketsOf(nobody2.external_id))[0]).toMatchObject({
+      status: 'done',
+      close_reason: 'cancelled',
+    });
+    expect(
+      (await su.query(`select status from rounds where ticket_id = $1`, [tNobody2!.id])).rows[0]
+        .status,
+    ).toBe('stopped');
+  });
+
+  it('sends what no single project takes to the unmatched list, and assigns it later', async () => {
+    await call('PUT', `${ws()}/connectors/${src}/triggers`, {
+      project_id: project2,
+      condition: { tag: 'b' },
+      retry_count: 1,
+    });
+    const both = report({ tags: ['a', 'b'] });
+    const gone = report({ tags: ['a'], still_in_target: false });
+    platform.reports.push(both, gone);
+    await collect();
+    expect(await ticketsOf(both.external_id)).toHaveLength(0);
+    expect(await ticketsOf(gone.external_id)).toHaveLength(0);
+    const list = (await call('GET', `${ws()}/intake/unmatched`)).body.items as {
+      id: string;
+      key: string;
+      status: string;
+      candidate_project_ids: string[];
+    }[];
+    const multi = list.find((x) => x.key === both.key)!;
+    expect(multi.status).toBe('multi_matched');
+    expect(multi.candidate_project_ids.sort()).toEqual([A.projectId, project2].sort());
+    expect(list.find((x) => x.key === gone.key)?.status).toBe('skipped_transient');
+
+    // collected again: still one row each
+    await collect();
+    expect(((await call('GET', `${ws()}/intake/unmatched`)).body.items as unknown[]).length).toBe(
+      list.length,
+    );
+
+    // 去指定项目: project 2 has no repository yet, so round 1 waits for it
+    const assigned = await call('POST', `${ws()}/intake/unmatched/${multi.id}/resolve`, {
+      action: 'assign',
+      project_id: project2,
+    });
+    expect(assigned.body).toMatchObject({ status: 'resolved' });
+    const [tb] = await ticketsOf(both.external_id);
+    expect(tb).toMatchObject({ project_id: project2, status: 'pending' });
+    expect(
+      (await su.query(`select status, queue_reason from rounds where ticket_id = $1`, [tb!.id]))
+        .rows[0],
+    ).toEqual({ status: 'queued', queue_reason: 'waiting_onboard' });
+    // and the report collected again is nothing new
+    await collect();
+    expect(await ticketsOf(both.external_id)).toHaveLength(1);
+
+    const archived = list.find((x) => x.key === gone.key)!;
+    expect(
+      (await call('POST', `${ws()}/intake/unmatched/${archived.id}/resolve`, { action: 'archive' }))
+        .body,
+    ).toMatchObject({ status: 'archived' });
+  });
+
+  it('stops retrying a dead credential, retries a flaky platform, and catches up afterwards', async () => {
+    platform.fail = '401 token expired';
+    let calls = platform.calls;
+    let s = await collect();
+    expect(s.last_run).toMatchObject({ ok: false, attempts: 1, error: '401 token expired' });
+    expect(s.auth_failed).toBe(true);
+    expect(platform.calls - calls).toBe(1);
+
+    platform.fail = '500 boom';
+    calls = platform.calls;
+    s = await collect();
+    // retry_count 1 on both triggers (the pull retries as often as the most patient one): two attempts
+    expect(s.last_run).toMatchObject({ ok: false, attempts: 2 });
+    expect(s.auth_failed).toBe(false);
+    expect(platform.calls - calls).toBe(2);
+
+    // what came in meanwhile is collected once it works again
+    const meanwhile = report({ tags: ['a'] });
+    platform.reports.push(meanwhile);
+    platform.fail = null;
+    s = await collect();
+    expect(s.last_run?.ok).toBe(true);
+    expect(s.stale).toBe(false);
+    expect(await ticketsOf(meanwhile.external_id)).toHaveLength(1);
+  });
+
+  it('keeps another workspace out', async () => {
+    const B = await seedSpace(db, 'ik-b');
+    const other = signAccessToken(settings, B.userId);
+    const res = await server.inject({
+      method: 'GET',
+      url: `${ws()}/intake/recent`,
+      headers: { authorization: `Bearer ${other}` },
+    });
+    // not a member: the workspace does not exist for them
+    expect(res.statusCode).toBe(404);
+    const mineFromB = await server.inject({
+      method: 'GET',
+      url: `/v1/workspaces/${B.workspaceId}/identity-issues`,
+      headers: { authorization: `Bearer ${other}` },
+    });
+    expect(mineFromB.json().items).toEqual([]);
+  });
+});

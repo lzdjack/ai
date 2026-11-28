@@ -71,6 +71,20 @@
       "when": 1795846265179,
       "tag": "0009_env_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795870874351,
+      "tag": "0010_intake",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795871778260,
+      "tag": "0011_intake_reopen",
+      "breakpoints": true
     }
   ]
 }
