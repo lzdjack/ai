@@ -24,7 +24,7 @@ export const BOT_STEP = 'bot_step';
 export const RELEASE_STEP = 'release_step';
 
 /** Node kinds that run in the code sandbox of a Bot executor (06 §5.1). */
-const BOT_NODE_KINDS = new Set(['host_prepare', 'ai_agent', 'deterministic_verify']);
+export const BOT_NODE_KINDS = new Set(['host_prepare', 'ai_agent', 'deterministic_verify']);
 /** craft slots the release executor runs; build runs in a build sandbox, notify in cc-sys */
 const RELEASE_SLOTS = new Set(['publish', 'release', 'verify']);
 

@@ -1,0 +1,74 @@
+// Operations baseline (docs/06 §13.5): the workspace's health numbers with their alert thresholds,
+// and the executors with drain_mode, which an admin turns on before upgrading or restarting one.
+import { Type, type Static } from 'typebox';
+
+/** What each metric measures (i18n ops.metric.*); thresholds come from the server's config. */
+export const OPS_METRICS = [
+  /** steps waiting for an executor, and how long the oldest one has waited */
+  'queue_length',
+  'queue_oldest_wait',
+  /** how long a round's execution nodes took, last 24 hours (average) */
+  'round_duration',
+  /** machine checks that failed, last 24 hours */
+  'check_failure_rate',
+  /** host replays that passed, last 24 hours */
+  'replay_pass_rate',
+  /** the longest time since a collecting connector last succeeded */
+  'collect_age',
+  /** how long the oldest change has waited for the change stream */
+  'stream_lag',
+  /** the data directory's free space and the host's free memory */
+  'disk_free',
+  'memory_free',
+] as const;
+export type OpsMetricKey = (typeof OPS_METRICS)[number];
+
+export const OpsMetric = Type.Object({
+  key: Type.Enum(OPS_METRICS),
+  /** null: nothing to measure yet (no rounds, no collecting connector …) */
+  value: Type.Union([Type.Number(), Type.Null()]),
+  unit: Type.Union([
+    Type.Literal('count'),
+    Type.Literal('seconds'),
+    Type.Literal('ratio'),
+    Type.Literal('bytes'),
+  ]),
+  /** alert above it (below it for pass rate and free space); null: no alert for this metric */
+  threshold: Type.Union([Type.Number(), Type.Null()]),
+  over: Type.Boolean(),
+});
+export type OpsMetric = Static<typeof OpsMetric>;
+
+export const OpsMetrics = Type.Object({
+  items: Type.Array(OpsMetric),
+  measured_at: Type.String({ format: 'date-time' }),
+});
+export type OpsMetrics = Static<typeof OpsMetrics>;
+
+export const RunnerSummary = Type.Object({
+  id: Type.String({ format: 'uuid' }),
+  name: Type.String(),
+  roles: Type.Array(Type.String()),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('online'), Type.Literal('revoked')]),
+  /** online: a heartbeat within the last minute */
+  online: Type.Boolean(),
+  drain_mode: Type.Boolean(),
+  /** steps it holds a live lease on; 0 while draining means it can be restarted */
+  running_steps: Type.Integer(),
+  last_heartbeat_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
+  rev: Type.Integer(),
+});
+export type RunnerSummary = Static<typeof RunnerSummary>;
+
+export const RunnerList = Type.Object({
+  items: Type.Array(RunnerSummary),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+});
+export type RunnerList = Static<typeof RunnerList>;
+
+export const SetRunnerDrainRequest = Type.Object(
+  { drain_mode: Type.Boolean() },
+  { additionalProperties: false },
+);
+export type SetRunnerDrainRequest = Static<typeof SetRunnerDrainRequest>;

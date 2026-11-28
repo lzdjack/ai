@@ -114,3 +114,27 @@ export async function lockHeldLease(
     w.item.fence === l.fence;
   return ok ? w.item : null;
 }
+
+/** The workspace's executors (not revoked first, newest first) with their live leases counted. */
+export async function listRunnerRows(tx: Tx) {
+  const r = await tx.execute<{
+    id: string;
+    name: string;
+    runner_roles: string[];
+    status: 'pending' | 'online' | 'revoked';
+    drain_mode: boolean;
+    last_heartbeat_at: Date | null;
+    online: boolean;
+    running_steps: number;
+    rev: number;
+  }>(sql`
+    select r.id, r.name, r.runner_roles, r.status, r.drain_mode, r.last_heartbeat_at, r.rev,
+           coalesce(r.last_heartbeat_at > now() - interval '1 minute', false) as online,
+           (select count(*)::int from work_items w
+             where w.status = 'leased' and w.lease_expires_at > now()
+               and w.lease_owner = ${leaseOwner('')} || r.id::text) as running_steps
+      from runners r
+     where r.deleted_at is null
+     order by r.status = 'revoked', r.created_at desc`);
+  return r.rows;
+}

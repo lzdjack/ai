@@ -56,6 +56,23 @@ export const ConfigSchema = Type.Object({
   // 操作记录（06 §2.11）：删除的配置多少天内能恢复、操作记录保留多少天
   CC_RECYCLE_KEEP_DAYS: Type.Integer({ minimum: 1, default: 30 }),
   CC_OPLOG_KEEP_DAYS: Type.Integer({ minimum: 1, default: 180 }),
+  // 备份（06 §13.5）：数据库和文件放 CC_BACKUP_DIR，密钥单独放 CC_BACKUP_KEYS_DIR（不和数据库放一起）；
+  // 不填时都在数据目录下。各留最近几份
+  CC_BACKUP_DIR: Type.Optional(Type.String({ minLength: 1 })),
+  CC_BACKUP_KEYS_DIR: Type.Optional(Type.String({ minLength: 1 })),
+  CC_BACKUP_KEEP: Type.Integer({ minimum: 1, default: 7 }),
+  // 运维告警（06 §13.5）：多久检查一次，各项超过多少就发给空间管理员；比例项至少要有几个样本才判断。
+  // 采集静默的阈值跟着每个采集规则自己的「静默多久提醒」走，不在这里
+  CC_OPS_WATCH_MINUTES: Type.Integer({ minimum: 1, default: 5 }),
+  CC_OPS_QUEUE_MAX: Type.Integer({ minimum: 1, default: 20 }),
+  CC_OPS_QUEUE_WAIT_MAX_SECONDS: Type.Integer({ minimum: 1, default: 600 }),
+  CC_OPS_ROUND_MAX_SECONDS: Type.Integer({ minimum: 1, default: 1800 }),
+  CC_OPS_CHECK_FAILURE_MAX: Type.Number({ minimum: 0, maximum: 1, default: 0.5 }),
+  CC_OPS_REPLAY_PASS_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.5 }),
+  CC_OPS_MIN_SAMPLES: Type.Integer({ minimum: 1, default: 5 }),
+  CC_OPS_STREAM_LAG_MAX_SECONDS: Type.Integer({ minimum: 1, default: 30 }),
+  CC_OPS_DISK_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.1 }),
+  CC_OPS_MEMORY_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.02 }),
   // 连接器插件（06 §12）：按模块名加载，逗号分隔；一期内置 GitLab
   CC_CONNECTOR_PLUGINS: Type.String({
     default:

@@ -292,6 +292,24 @@ begin
   returning w.workspace_id, w.id, w.lease_token, w.fence;
 end $$;
 
+-- ops watch (06 §13.5): one queued item per workspace, so every workspace gets measured; new
+-- workspaces and ones whose item went missing are picked up here. Returns how many were queued.
+create or replace function sys_ensure_ops_watch(p_kind text) returns int
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  n int;
+begin
+  insert into work_items (workspace_id, kind, singleton_key, payload, run_after)
+  select w.id, p_kind, p_kind, '{}'::jsonb, now()
+    from workspaces w
+   where not exists (
+     select 1 from work_items i
+      where i.workspace_id = w.id and i.singleton_key = p_kind and i.status in ('queued', 'leased'))
+  on conflict do nothing;
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
 -- Start of a system transaction for a claimed item: the lease decides the workspace.
 create or replace function app_enter_lease(p_item uuid, p_token uuid) returns uuid
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -343,11 +361,13 @@ revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
 revoke all on function app_accept_invitation(uuid, text) from public;
 revoke all on function sys_assign_stream_seq(int) from public;
+revoke all on function sys_ensure_ops_watch(text) from public;
 grant execute on function app_preview_invitation(text) to cc_app;
 revoke all on function app_my_workspaces(uuid) from public;
 grant execute on function app_my_workspaces(uuid) to cc_app;
 grant execute on function app_accept_invitation(uuid, text) to cc_app;
 grant execute on function sys_assign_stream_seq(int) to cc_app;
+grant execute on function sys_ensure_ops_watch(text) to cc_app;
 grant execute on function app_enter(uuid, uuid) to cc_app;
 grant execute on function app_create_workspace(uuid, text, text, text) to cc_app;
 grant execute on function app_enroll_runner(text) to cc_app;

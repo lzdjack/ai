@@ -138,7 +138,7 @@ export async function heartbeatAndPoll(
     const runner = await getRunner(tx, auth.runnerId);
     const assigned: StepAssignment[] = [];
     if (!runner.drainMode) assigned.push(...(await claimSteps(tx, ctx, s, runner, req.free_slots)));
-    return { lost, assigned, poll_ms: s.pollMs };
+    return { lost, assigned, poll_ms: s.pollMs, ...(runner.drainMode ? { drain_mode: true } : {}) };
   });
 }
 

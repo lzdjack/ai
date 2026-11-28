@@ -1,7 +1,8 @@
 // cc-sys background loop (docs/06 §1.2, §2.12). E1: lease_reaper on a timer; P2: the change-stream
 // relay (numbers committed changes per workspace, then NOTIFYs cc_change for the WebSocket hubs);
 // P4: round deliveries (fact check against the code platform, then the delivery card); P6: the
-// delivery segment's cc-sys steps (open MRs, notify) and interrupted release steps; P7: ticket collection.
+// delivery segment's cc-sys steps (open MRs, notify) and interrupted release steps; P7: ticket collection;
+// Q1: the ops watch (health numbers past their thresholds go to workspace admins).
 // Dispatch, collection, outbox delivery and the other system tasks join this loop with their own steps.
 import os from 'node:os';
 import type { Db } from './db/client.ts';
@@ -10,6 +11,7 @@ import { assignStreamSeq } from './repo/account-repo.ts';
 import type { SourceSettings } from './service/source-service.ts';
 import { runDeliveryNodes } from './service/delivery-service.ts';
 import { runCollections } from './service/intake-service.ts';
+import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
 import { deliveryStepInterrupted } from './service/release-step-service.ts';
 import { deliverRounds } from './service/ticket-service.ts';
 
@@ -26,6 +28,10 @@ export function startSysLoop(
     collectIntervalMs?: number;
     /** needed to check deliveries against the code platforms (round_deliver) */
     sources?: SourceSettings;
+    /** health numbers and their alerts (06 §13.5); without it nothing is watched */
+    ops?: OpsSettings;
+    /** how often cc-sys looks for due ops watch items (each workspace has its own period) */
+    opsIntervalMs?: number;
     onError?: (e: unknown) => void;
   },
 ): SysLoop {
@@ -58,6 +64,20 @@ export function startSysLoop(
         );
       }, o.collectIntervalMs ?? 5000)
     : null;
+  // ops watch (06 §13.5): every workspace has one watch item; a new workspace gets one within a minute
+  let watching: Promise<unknown> = Promise.resolve();
+  const watch = o.ops
+    ? setInterval(() => {
+        watching = watching.then(async () => {
+          try {
+            await ensureOpsWatch(db);
+            await runOpsWatch(db, o.ops!, owner);
+          } catch (e) {
+            o.onError?.(e);
+          }
+        });
+      }, o.opsIntervalMs ?? 60_000)
+    : null;
   let relaying: Promise<unknown> = Promise.resolve();
   const relay = setInterval(() => {
     relaying = relaying.then(async () => {
@@ -75,7 +95,9 @@ export function startSysLoop(
       clearInterval(relay);
       if (deliver) clearInterval(deliver);
       if (collect) clearInterval(collect);
+      if (watch) clearInterval(watch);
       await running;
+      await watching;
       await collecting;
       await relaying;
       await delivering;
