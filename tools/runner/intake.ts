@@ -1,10 +1,13 @@
-// pnpm intake:try —— P7a 验收（docs/07 P7，06 §4）：真实的模拟 Jira + connector-jira + cc-sys 采集。
+// pnpm intake:try —— P7a / P7b 验收（docs/07 P7，06 §4）：真实的模拟 Jira / Tita + 连接器 + cc-sys 采集。
 //   1. 演示团队的项目（复用 tickets:try 的那个）；接入模拟 Jira（已接过就复用），林某（lin.mou）关联到团队所有者
 //   2. 试采预览：只查不建单
 //   3. 保存触发条件（DEMO 项目、状态「AI修复」、类型 Bug），在模拟 Jira 建两张单并转到「AI修复」：
 //      一张经办人林某（找得到人），一张经办人周某（没关联，进待处理）；点「立即采集」，两张都进工作台
 //   4. 再采一次：同一次交付跳过，不重复建单
-//   5. 不点立即采集，再建一张：等定时采集（默认每 2 分钟）收进来，记录从建单到出现的时间
+//   5. Tita：同一项目再接模拟 Tita（租户 t-demo），条件「前端线上问题」流转到「AI干活」节点。一张工单两个
+//      负责人（林某关联了、周某没关联）：收进来记给团队所有者，周某进待处理；只在「人工处理」节点的不收；
+//      流出节点再流回来：新的节点实例，原单没结所以沿用原单（不重复建单）
+//   6. 不点立即采集，在 Jira 再建一张：等定时采集（默认每 2 分钟）收进来，记录从建单到出现的时间
 // 只建单、不派执行器（修单见 tickets:try）。需要 pnpm dev:up；模拟服务在跑时要是带 Jira 的新代码。
 import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, schema, signAccessToken } from '@cloudcraft/server';
@@ -18,6 +21,7 @@ import { fail, sec, startHarness, waitFor } from './harness.ts';
 type Json = Record<string, unknown>;
 const c = loadConfig();
 const JIRA_TOKEN = 'jira-pat-bot-0001';
+const TITA_TOKEN = 'tita-tenant-demo-0001';
 const CONDITION = { projects: ['DEMO'], status: 'AI修复', issue_type: 'Bug' };
 
 await seedDemoRepos(c);
@@ -42,7 +46,7 @@ await withSim(c, async (simBase) => {
     if (!res.ok) throw new Error(`${method} ${p} → ${res.status} ${JSON.stringify(json)}`);
     return json;
   };
-  const jira = async (p: string, body: unknown) =>
+  const simPost = async (p: string, body: unknown) =>
     (await (
       await fetch(`${simBase}${p}`, {
         method: 'POST',
@@ -110,7 +114,7 @@ await withSim(c, async (simBase) => {
       priority_mapping: { default: 'P2', values: { Highest: 'P0', High: 'P1' } },
       env_field_mapping: { default: 'test', values: {} },
     });
-    const a = await jira('/__sim/jira/issues', {
+    const a = await simPost('/__sim/jira/issues', {
       project: 'DEMO',
       summary: '列表筛选后分页没有回到第一页',
       description: '在列表页按状态筛选后，分页仍停在第 3 页。',
@@ -119,7 +123,7 @@ await withSim(c, async (simBase) => {
       reporter: 'wang.mou',
       status: 'AI修复',
     });
-    const b = await jira('/__sim/jira/issues', {
+    const b = await simPost('/__sim/jira/issues', {
       project: 'DEMO',
       summary: '导出按钮在暗色模式下看不清',
       assignee: 'zhou.mou',
@@ -178,8 +182,93 @@ await withSim(c, async (simBase) => {
     console.log('· 再采一次：同一次交付跳过，没有重复建单');
     ok.push('重复采集不重复建单');
 
-    // 5. the scheduled pull, no button
-    const c3 = await jira('/__sim/jira/issues', {
+    // 5. Tita on the same project
+    const tconn =
+      conns.find(
+        (x) => x.plugin_id === 'connector-tita' && (x.config as Json).base_url === simBase,
+      ) ??
+      (await call('POST', `${ws}/connectors`, {
+        plugin_id: 'connector-tita',
+        name: '模拟 Tita',
+        config: { base_url: simBase, tenant_id: 't-demo' },
+        credential: { token: TITA_TOKEN },
+      }));
+    const tsrc = tconn.id as string;
+    await call('POST', `${ws}/identities`, {
+      user_id: h.team.user,
+      connector_id: tsrc,
+      external_id: 'u-1001',
+      external_display: '林某',
+    }).catch(() => null);
+    await call('PUT', `${ws}/connectors/${tsrc}/triggers`, {
+      project_id: project,
+      condition: { products: ['p-web'], node: 'AI干活' },
+      priority_mapping: { default: 'P2', values: { 紧急: 'P0', 高: 'P1' } },
+    });
+    const titaNew = (body: Json) => simPost('/__sim/tita/work-orders', body) as Promise<Json>;
+    const to = await titaNew({
+      product_id: 'p-web',
+      title: '工单详情页附件预览空白',
+      content: '点附件缩略图，预览弹层一片空白。',
+      priority: '高',
+      reporter: 'u-1003',
+      node: 'AI干活',
+      owners: ['u-1001', 'u-1002'],
+    });
+    const other = await titaNew({ product_id: 'p-web', title: '只在人工处理', node: '人工处理' });
+    const tSources = async () =>
+      ((await call('GET', `${ws}/intake/sources`)).items as Json[]).find(
+        (x) => x.connector_id === tsrc,
+      )!;
+    const collectTita = async () => {
+      const prev = ((await tSources()).last_run as Json | null)?.started_at ?? '';
+      await call('POST', `${ws}/connectors/${tsrc}/collect`);
+      await waitFor(
+        'Tita 采集',
+        async () => {
+          const r = (await tSources()).last_run as Json | null;
+          return !!r && r.started_at !== prev && !!r.finished_at && r;
+        },
+        60_000,
+      );
+    };
+    await collectTita();
+    const [tt] = await ticketOf(String(to.no));
+    if (!tt) fail('Tita 工单没进工作台');
+    if ((await ticketOf(String(other.no))).length) fail('只在「人工处理」的 Tita 工单被收了');
+    const tAssigned = await h.asOwner((tx) =>
+      tx
+        .select({ user_id: schema.ticketAssignees.userId })
+        .from(schema.ticketAssignees)
+        .where(eq(schema.ticketAssignees.ticketId, tt!.id)),
+    );
+    const tIssues = ((await call('GET', `${ws}/identity-issues`)).items as Json[]).filter(
+      (i) => i.ticket_id === tt!.id,
+    );
+    if (
+      tAssigned.map((x) => x.user_id).join() !== h.team.user ||
+      tIssues[0]?.external_id !== 'u-1002'
+    )
+      fail('Tita 两个负责人没有分成「记给所有者」和「周某待处理」');
+    console.log(
+      `· Tita：${String(to.no)} → M-${tt!.seq_no}，林某记给团队所有者，周某进待处理；只在「人工处理」的单没收`,
+    );
+    await simPost(`/__sim/tita/work-orders/${String(to.no)}/node`, {
+      node: '人工处理',
+      owners: ['u-1001'],
+    });
+    await simPost(`/__sim/tita/work-orders/${String(to.no)}/node`, {
+      node: 'AI干活',
+      owners: ['u-1001'],
+    });
+    await collectTita();
+    const again = await ticketOf(String(to.no));
+    if (again.length !== 1 || again[0]!.id !== tt!.id) fail('Tita 工单重新流回节点后建了新单');
+    console.log('· Tita：流出节点再流回来（新的节点实例），原单没结，沿用原单');
+    ok.push('Tita 按节点收单、节点实例去重');
+
+    // 6. the scheduled pull, no button
+    const c3 = await simPost('/__sim/jira/issues', {
       project: 'DEMO',
       summary: '保存草稿后标题被清空',
       assignee: 'lin.mou',
