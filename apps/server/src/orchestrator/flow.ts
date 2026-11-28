@@ -111,6 +111,11 @@ async function signal(
   for (const c of commands) {
     switch (c.type) {
       case 'open_node': {
+        // a skipped node is closed as it opens; an inherited one carries the earlier round's output
+        // so whatever reads this flow's results finds it here (06 §5.1a skipped_inherited)
+        const from = c.skip?.from_node_run_id
+          ? (await tx.select().from(nodeRuns).where(eq(nodeRuns.id, c.skip.from_node_run_id)))[0]
+          : undefined;
         const run = await insertRow(tx, ctx, nodeRuns, {
           projectId: flow.projectId,
           flowInstanceId,
@@ -120,6 +125,13 @@ async function signal(
           repoId: c.repoId,
           status: c.status,
           startedAt: sql`now()`,
+          ...(c.skip
+            ? {
+                skipReason: c.skip.reason,
+                finishedAt: sql`now()`,
+                ...(from ? { structuredOutput: from.structuredOutput } : {}),
+              }
+            : {}),
         });
         opened.set(runKey(c), run.id);
         await publishNodeRun(tx, ctx, flow.ticketId, run);
