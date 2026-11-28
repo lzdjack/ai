@@ -20,6 +20,7 @@
 // and starts the next round on the same fix/ branch; sending a retest or approval back to the test
 // release rebuilds it in place, in the same round.
 import {
+  deliveryStepKey,
   grants,
   isApproval,
   isCodeReview,
@@ -29,6 +30,8 @@ import {
   runWhenMatches,
   workflowChain,
   type ApprovalRequest,
+  type BundleUnitRole,
+  type BundleView,
   type DeliveryNodeView,
   type DeliveryView,
   type MergeReviewRequest,
@@ -48,6 +51,7 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
+  bundles,
   environments,
   flowInstances,
   mergeRequests,
@@ -80,14 +84,17 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, notify, permissionsOf } from './iam-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
-import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
+import { opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
 import { pickRestart, restartRound, ticketNo, ticketSummary } from './ticket-service.ts';
 import { restartChoices, roundConditions, type RestartAt } from './workflow-compile.ts';
 import { graphOfVersion } from './workflow-service.ts';
 
 export type Stage = 'test' | 'retest' | 'main' | 'production' | 'approval';
 
-/** What a delivery node's frozen config holds (one target repo in M1; bundles come later, 06 §7.4.3). */
+/**
+ * What a delivery node's frozen config holds: the repo it is about — the target, or in a cross-repo
+ * bundle the unit (06 §7.4.3) — and the stage's environment.
+ */
 export interface DeliveryNodeConfig {
   stage: Stage;
   step?: 'open' | 'review' | 'merge' | 'request' | 'approve';
@@ -103,7 +110,26 @@ export interface DeliveryNodeConfig {
   tester_id?: string;
   /** approval: who may let it go on (06 §2.4 actor policy); default anyone who may release */
   approvers?: ActorPolicy;
+  /** a bundle's per-unit node: what the unit does */
+  unit?: BundleUnitRole;
+  /** a bundle's MR to the test environment: the unit's test branch */
+  target_branch?: string;
 }
+
+/** A release unit of a cross-repo bundle as compiled into the plan (dependency order). */
+export interface DeliveryUnit {
+  repo_id: string;
+  repo: string;
+  role: BundleUnitRole;
+  /** units of the bundle it links to (directly or not): released before it */
+  after: string[];
+  /** the unit's own release settings; a library has none and uses the bundle's */
+  release_config_id: string | null;
+  test_branch: string;
+}
+
+/** A unit's node key (`<step>@<repo id>`); steps of the whole delivery keep the plain key. */
+const unitKey = (step: string, u?: DeliveryUnit) => (u ? `${step}@${u.repo_id}` : step);
 
 export const cfgOf = (n: PlanNode | undefined) =>
   (n?.config ?? {}) as unknown as DeliveryNodeConfig;
@@ -123,7 +149,14 @@ export function compileDelivery(o: {
   testEnvId: string | null;
   prodEnvId: string | null;
   testerId: string | null;
+  /** a cross-repo bundle: every unit runs its own MR and release steps, upstream first */
+  units?: DeliveryUnit[];
 }): Plan {
+  // one repo: one set of nodes with no unit; a bundle: MRs of the changed units, then releases of
+  // the released ones, each unit after the ones it links to (06 §7.4.3: upstream failed, downstream
+  // never starts — the flow holds on the failed unit)
+  const merging = o.units ? o.units.filter((u) => u.role !== 'rebuild') : [undefined];
+  const releasing = o.units ? o.units.filter((u) => u.role !== 'library') : [undefined];
   const chain = workflowChain(o.graph) ?? [];
   const steps = chain.slice(chain.findIndex(isCodeReview) + 1);
   const nodes: PlanNode[] = [];
@@ -138,6 +171,7 @@ export function compileDelivery(o: {
       kind: 'auto' | 'human',
       nodeKind: string,
       c: Partial<DeliveryNodeConfig> & { stage: Stage },
+      u?: DeliveryUnit,
     ): PlanNode => ({
       key,
       kind,
@@ -152,21 +186,41 @@ export function compileDelivery(o: {
               ? null
               : o.testEnvId,
         template_key: s.key,
+        ...(u
+          ? {
+              repo_id: u.repo_id,
+              unit: u.role,
+              ...(u.release_config_id ? { release_config_id: u.release_config_id } : {}),
+            }
+          : {}),
         ...c,
       },
       // every automatic step waits for a person when it fails (06 §3.3)
       ...(kind === 'auto' ? { hold_on_fail: true } : {}),
       ...(skip ? { skip } : {}),
     });
-    const mr = (prefix: string, stage: Stage, direction: 'to_env' | 'to_main') => [
-      node(`${prefix}_mr_open`, 'auto', 'cr_merge', { stage, step: 'open', direction }),
-      node(`${prefix}_mr_review`, 'human', 'cr_merge', { stage, step: 'review', direction }),
-      node(`${prefix}_mr_merge`, 'auto', 'cr_merge', { stage, step: 'merge', direction }),
+    const mr = (prefix: string, stage: Stage, direction: 'to_env' | 'to_main') =>
+      merging.flatMap((u) => {
+        const c = {
+          stage,
+          direction,
+          ...(u && direction === 'to_env' ? { target_branch: u.test_branch } : {}),
+        };
+        return [
+          node(unitKey(`${prefix}_mr_open`, u), 'auto', 'cr_merge', { ...c, step: 'open' }, u),
+          node(unitKey(`${prefix}_mr_review`, u), 'human', 'cr_merge', { ...c, step: 'review' }, u),
+          node(unitKey(`${prefix}_mr_merge`, u), 'auto', 'cr_merge', { ...c, step: 'merge' }, u),
+        ];
+      });
+    // the notice goes out once, for the whole bundle
+    const release = (prefix: string, stage: Stage) => [
+      ...releasing.flatMap((u) =>
+        RELEASE_SLOTS.filter((slot) => slot !== 'notify').map((slot) =>
+          node(unitKey(`${prefix}_${slot}`, u), 'auto', 'release_deploy', { stage, slot }, u),
+        ),
+      ),
+      node(`${prefix}_notify`, 'auto', 'release_deploy', { stage, slot: 'notify' }),
     ];
-    const release = (prefix: string, stage: Stage) =>
-      RELEASE_SLOTS.map((slot) =>
-        node(`${prefix}_${slot}`, 'auto', 'release_deploy', { stage, slot }),
-      );
     if (isTestRelease(s)) {
       nodes.push(...mr('test', 'test', 'to_env'), ...release('test', 'test'));
       if (s.config.retest)
@@ -201,15 +255,24 @@ export function compileDelivery(o: {
   return { plan_schema_version: PLAN_SCHEMA_VERSION, repos: o.repos, nodes };
 }
 
-/** The plan runs this node (it is there and not skipped). */
-const inPlan = (plan: Plan, key: string) => plan.nodes.some((n) => n.key === key && !n.skip);
+/** The plan runs this step, for some unit (it is there and not skipped). */
+const inPlan = (plan: Plan, step: string) =>
+  plan.nodes.some((n) => deliveryStepKey(n.key) === step && !n.skip);
+
+/** The first node of this step (a bundle's first unit). */
+const firstOf = (plan: Plan, step: string) =>
+  plan.nodes.find((n) => deliveryStepKey(n.key) === step);
+
+const isBundle = (plan: Plan) => plan.nodes.some((n) => n.key.includes('@'));
+
+const bundleNo = (seq: number) => `B-${seq}`;
 
 const releaseNo = (seq: number) => `R-${seq}`;
 
-async function nextReleaseNo(tx: Tx, workspaceId: string): Promise<number> {
+async function nextReleaseNo(tx: Tx, workspaceId: string, counter = 'release'): Promise<number> {
   const r = await tx.execute<{ n: number }>(sql`
     insert into workspace_counters (workspace_id, counter_type, next_val)
-    values (${workspaceId}::uuid, 'release', 2)
+    values (${workspaceId}::uuid, ${counter}, 2)
     on conflict (workspace_id, counter_type) do update set next_val = workspace_counters.next_val + 1
     returning (next_val - 1)::int as n`);
   return r.rows[0]!.n;
@@ -363,15 +426,103 @@ async function assigneesOf(tx: Tx, ticketId: string) {
 }
 
 /** The release task of a flow and stage (test / production). */
-export async function stageTask(tx: Tx, flowId: string, envId: string | null) {
+export async function stageTask(tx: Tx, flowId: string, envId: string | null, repoId?: string) {
   if (!envId) return null;
   const [rt] = await tx
     .select()
     .from(releaseTasks)
-    .where(and(eq(releaseTasks.flowInstanceId, flowId), eq(releaseTasks.environmentId, envId)))
+    .where(
+      and(
+        eq(releaseTasks.flowInstanceId, flowId),
+        eq(releaseTasks.environmentId, envId),
+        ...(repoId ? [eq(releaseTasks.repoId, repoId)] : []),
+      ),
+    )
     .orderBy(desc(releaseTasks.createdAt))
     .limit(1);
   return rt ?? null;
+}
+
+/** The bundle record of a cross-repo delivery in one environment; null for one repo. */
+async function bundleOf(tx: Tx, flowId: string, envId: string | null) {
+  if (!envId) return null;
+  const [b] = await tx
+    .select()
+    .from(bundles)
+    .where(
+      and(
+        eq(bundles.flowInstanceId, flowId),
+        eq(bundles.environmentId, envId),
+        isNull(bundles.deletedAt),
+      ),
+    );
+  return b ?? null;
+}
+
+/** The latest release task of each repo the flow releases to this environment (a bundle has several). */
+export async function stageTasks(tx: Tx, flowId: string, envId: string | null) {
+  if (!envId) return [];
+  const all = await tx
+    .select()
+    .from(releaseTasks)
+    .where(and(eq(releaseTasks.flowInstanceId, flowId), eq(releaseTasks.environmentId, envId)))
+    .orderBy(desc(releaseTasks.createdAt));
+  return all.filter((rt, i) => all.findIndex((x) => x.repoId === rt.repoId) === i);
+}
+
+/**
+ * The release units of an approved round (06 §7.4.3; 00 §5.2), in dependency order: each changed
+ * repo, and each repo with release settings that links to a changed one (it is built and released
+ * again). A changed repo without release settings is a library: merged, and built into the repos
+ * that link to it. One changed repo that nothing links to is no bundle (null).
+ */
+async function bundleUnits(
+  tx: Tx,
+  projectId: string,
+  changed: Map<string, string>,
+): Promise<{ units: DeliveryUnit[] | null; specs: Plan['repos'] }> {
+  const { specs, links } = await projectRepoGraph(tx, projectId);
+  const targets = await tx
+    .select({ t: repoTargets, rc: releaseConfigs, path: repos.path })
+    .from(repoTargets)
+    .innerJoin(repos, eq(repos.id, repoTargets.repoId))
+    .leftJoin(
+      releaseConfigs,
+      and(eq(releaseConfigs.repoTargetId, repoTargets.id), isNull(releaseConfigs.deletedAt)),
+    )
+    .where(and(eq(repoTargets.projectId, projectId), isNull(repoTargets.deletedAt)));
+  const of = (id: string) => targets.find((x) => x.t.repoId === id);
+  // everything a repo links to, directly or not
+  const reach = (id: string, seen = new Set<string>()): Set<string> => {
+    for (const d of links[id] ?? []) if (!seen.has(d)) reach(d, seen.add(d));
+    return seen;
+  };
+  const picked = specs.filter(
+    (r) => changed.has(r.id) || (!!of(r.id)?.rc && [...reach(r.id)].some((d) => changed.has(d))),
+  );
+  if (picked.length === 1 && of(picked[0]!.id)?.rc) return { units: null, specs };
+  const units = picked.map((r): DeliveryUnit => {
+    const x = of(r.id);
+    const after = [...reach(r.id)].filter((d) => picked.some((p) => p.id === d));
+    const linkedBy = picked.some((p) => reach(p.id).has(r.id));
+    const role: BundleUnitRole = !changed.has(r.id) ? 'rebuild' : x?.rc ? 'changed' : 'library';
+    // a changed repo that is neither released nor built into a released one cannot be delivered
+    if (role === 'library' && !linkedBy)
+      throw new ApiFailure(409, 'delivery.no_release_config', { repo: x?.path ?? r.name });
+    return {
+      repo_id: r.id,
+      repo: x?.path ?? r.name,
+      role,
+      after,
+      release_config_id: x?.rc?.id ?? null,
+      test_branch: x?.t.testBranch ?? '',
+    };
+  });
+  // a library has no test branch of its own in the release settings: the bundle's one by name
+  const main = units.findLast((u) => u.release_config_id);
+  if (!main) throw new ApiFailure(409, 'delivery.no_release_config');
+  for (const u of units) u.test_branch ||= main.test_branch;
+  return { units, specs };
 }
 
 // ---------- 5 发起发测试 ----------
@@ -405,16 +556,22 @@ export function startTestRelease(
       .from(roundRepoSlices)
       .innerJoin(repos, eq(repos.id, roundRepoSlices.repoId))
       .where(eq(roundRepoSlices.roundId, round.id));
-    // M1 delivers one target; a change across repos is a bundle (06 §7.4 item 3, not yet)
-    if (slices.length !== 1) throw new ApiFailure(409, 'delivery.multi_repo_not_supported');
-    const slice = slices[0]!;
+    if (!slices.length) throw new ApiFailure(409, 'delivery.no_release_config');
+    const { units, specs: repoSpecs } = await bundleUnits(
+      tx,
+      t.projectId,
+      new Map(slices.map((x) => [x.r.id, x.s.headSha])),
+    );
+    // one target: the repo released; a bundle: the last released unit's settings decide who may
+    // start it and who reviews and retests (a library has none of its own)
+    const mainId = units ? units.findLast((u) => u.release_config_id)!.repo_id : slices[0]!.r.id;
     const [target] = await tx
       .select()
       .from(repoTargets)
       .where(
         and(
           eq(repoTargets.projectId, t.projectId),
-          eq(repoTargets.repoId, slice.r.id),
+          eq(repoTargets.repoId, mainId),
           isNull(repoTargets.deletedAt),
         ),
       );
@@ -438,28 +595,30 @@ export function startTestRelease(
       ? envs.find((e) => e.id === req.environment_id && e.envTier === 'test_gate')
       : envs.find((e) => e.envTier === 'test_gate');
     const prodEnv = envs.find((e) => e.envTier === 'production') ?? null;
-    const repoSpecs = await projectRepoSpecs(tx, t.projectId);
     const testerId = req.tester_id ?? (await defaultTester(tx, rc.retestPolicy, t)) ?? userId;
     const plan = compileDelivery({
       graph,
       conditions: roundConditions(repoSpecs, t, round.cause),
       repos: repoSpecs,
-      base: { repo_id: slice.r.id, release_config_id: rc.id },
+      base: { repo_id: mainId, release_config_id: rc.id },
       testEnvId: testEnv?.id ?? null,
       prodEnvId: prodEnv?.id ?? null,
       testerId,
+      ...(units ? { units } : {}),
     });
     // what this template's delivery needs (06 §5.1a: no test stage, no retest, a single trunk)
     const test = inPlan(plan, 'test_build');
     if (!plan.nodes.some((n) => !n.skip)) throw new ApiFailure(409, 'delivery.no_steps');
-    if (test && !target.testBranch) throw new ApiFailure(409, 'delivery.no_test_branch');
+    if (test && (!target.testBranch || units?.some((u) => !u.test_branch)))
+      throw new ApiFailure(409, 'delivery.no_test_branch');
+    const providers = await providersOf(tx, plan);
     if (test && !testEnv) throw new ApiFailure(409, 'delivery.no_test_environment');
     if (inPlan(plan, 'prod_build') && !prodEnv)
       throw new ApiFailure(409, 'delivery.no_production_environment');
     if (!(await allowed(tx, userId, starters(rc, test), t, 'core:releases:run')))
       throw new ApiFailure(403, 'delivery.not_allowed');
     // the release runs with the clicker's own account on the provider (06 §7.4 item 1)
-    if (test) await needAccount(tx, userId, [rc.providerConnectorId]);
+    if (test) await needAccount(tx, userId, providers);
 
     const flowId = await pgOrchestrator.startFlow(tx, ctx, {
       projectId: t.projectId,
@@ -472,30 +631,13 @@ export function startTestRelease(
       roundId: round.id,
       workflowTemplateVersionId: round.workflowTemplateVersionId,
     } as never);
-    const task = test
-      ? await insertRow(tx, ctx, releaseTasks, {
-          projectId: t.projectId,
-          seqNo: await nextReleaseNo(tx, ctx.workspaceId),
-          ticketId: t.id,
-          roundId: round.id,
-          repoId: slice.r.id,
-          repoTargetId: target.id,
-          environmentId: testEnv!.id,
-          flowInstanceId: flowId,
-          targetRef: rc.targetRef,
-          sourceBranch: target.testBranch!,
-          testedFixHeadSha: slice.s.headSha,
-          // waits for the MR review first; takes the serial lock only when it builds (06 §7.3)
-          status: 'waiting_human',
-          triggeredBy: userId,
-        })
+    const tasks = test
+      ? await openStageTasks(tx, ctx, t, flow, userId, 'test')
       : // straight to main (single trunk): the production task starts with the delivery
         inPlan(plan, 'prod_build') && !inPlan(plan, 'main_request')
-        ? await openProdTask(tx, ctx, t, flow, userId, {
-            repoTargetId: target.id,
-            testedFixHeadSha: slice.s.headSha,
-          })
-        : null;
+        ? await openStageTasks(tx, ctx, t, flow, userId, 'production')
+        : [];
+    const task = tasks[0];
     await touchTicket(tx, ctx, t);
     return {
       flow_id: flowId,
@@ -508,34 +650,112 @@ export function startTestRelease(
 const starters = (rc: typeof releaseConfigs.$inferSelect, test: boolean): ActorPolicy =>
   (test ? rc.envDeployerRules.test_gate : undefined) ?? { type: 'assignee' };
 
-/** 正式发布任务 (05 step 10): rebuilt on main later, waits for the merge and the release click. */
-async function openProdTask(
+/**
+ * The release tasks of one stage (发测试 05 step 5, 正式发布任务 step 10): one per repo the stage
+ * builds — a bundle's released units — each waiting for its MR or the release click, with the fix/
+ * head that was reviewed. A bundle also gets its record for that environment (06 §2.6 bundles).
+ */
+async function openStageTasks(
   tx: Tx,
   ctx: ActorCtx,
   t: typeof tickets.$inferSelect,
   flow: typeof flowInstances.$inferSelect,
   userId: string,
-  from: { repoTargetId: string | null; testedFixHeadSha: string | null },
+  stage: 'test' | 'production',
 ) {
-  const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'prod_request'));
-  if (!c.env_id) throw new ApiFailure(409, 'delivery.no_production_environment');
-  const rc = await releaseConfig(tx, c.release_config_id);
-  const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
-  return insertRow(tx, ctx, releaseTasks, {
-    projectId: t.projectId,
-    seqNo: await nextReleaseNo(tx, ctx.workspaceId),
-    ticketId: t.id,
-    roundId: flow.roundId!,
-    repoId: c.repo_id,
-    repoTargetId: from.repoTargetId,
-    environmentId: c.env_id,
-    flowInstanceId: flow.id,
-    targetRef: rc.targetRef,
-    sourceBranch: repo!.defaultBranch,
-    testedFixHeadSha: from.testedFixHeadSha,
-    status: 'waiting_human',
-    triggeredBy: userId,
-  });
+  const plan = flow.plan as Plan;
+  const builds = plan.nodes.filter(
+    (n) => deliveryStepKey(n.key) === (stage === 'test' ? 'test_build' : 'prod_build'),
+  );
+  const envId = cfgOf(builds[0]).env_id;
+  if (!envId)
+    throw new ApiFailure(
+      409,
+      stage === 'test' ? 'delivery.no_test_environment' : 'delivery.no_production_environment',
+    );
+  const slices = await tx
+    .select()
+    .from(roundRepoSlices)
+    .where(eq(roundRepoSlices.roundId, flow.roundId!));
+  const tasks = [];
+  for (const b of builds) {
+    const c = cfgOf(b);
+    const rc = await releaseConfig(tx, c.release_config_id);
+    const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
+    const [target] = await tx
+      .select()
+      .from(repoTargets)
+      .where(and(eq(repoTargets.id, rc.repoTargetId)));
+    tasks.push(
+      await insertRow(tx, ctx, releaseTasks, {
+        projectId: t.projectId,
+        seqNo: await nextReleaseNo(tx, ctx.workspaceId),
+        ticketId: t.id,
+        roundId: flow.roundId!,
+        repoId: c.repo_id,
+        repoTargetId: target?.id ?? null,
+        environmentId: envId,
+        flowInstanceId: flow.id,
+        targetRef: rc.targetRef,
+        sourceBranch: stage === 'test' ? target!.testBranch! : repo!.defaultBranch,
+        // a repo released again only for what it links to has no reviewed fix of its own
+        testedFixHeadSha: slices.find((x) => x.repoId === c.repo_id)?.headSha ?? null,
+        // waits for the MR review or the release click; takes the serial lock when it builds (06 §7.3)
+        status: 'waiting_human',
+        triggeredBy: userId,
+      }),
+    );
+  }
+  if (isBundle(plan)) {
+    const seen = new Map<string, DeliveryUnit>();
+    for (const n of plan.nodes) {
+      const c = cfgOf(n);
+      if (!c.unit || seen.has(c.repo_id)) continue;
+      const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
+      seen.set(c.repo_id, {
+        repo_id: c.repo_id,
+        repo: repo?.path ?? '',
+        role: c.unit,
+        after: [],
+        release_config_id: null,
+        test_branch: c.target_branch ?? '',
+      });
+    }
+    const { links } = await projectRepoGraph(tx, flow.projectId);
+    const reach = (id: string, acc = new Set<string>()): Set<string> => {
+      for (const d of links[id] ?? []) if (!acc.has(d)) reach(d, acc.add(d));
+      return acc;
+    };
+    await insertRow(tx, ctx, bundles, {
+      projectId: flow.projectId,
+      seqNo: await nextReleaseNo(tx, ctx.workspaceId, 'bundle'),
+      ticketId: t.id,
+      flowInstanceId: flow.id,
+      environmentId: envId,
+      snapshotManifest: [...seen.values()].map((u) => ({
+        repo_id: u.repo_id,
+        repo: u.repo,
+        role: u.role,
+        after: [...reach(u.repo_id)].filter((d) => seen.has(d)),
+        ...(u.test_branch ? { test_branch: u.test_branch } : {}),
+      })),
+    });
+  }
+  return tasks;
+}
+
+/** The release connectors of every repo the delivery releases (each needs the clicker's account). */
+async function providersOf(tx: Tx, plan: Plan) {
+  const ids = [
+    ...new Set(
+      plan.nodes
+        .filter((n) => cfgOf(n).slot === 'build' && !n.skip)
+        .map((n) => cfgOf(n).release_config_id),
+    ),
+  ];
+  const out = new Set<string>();
+  for (const id of ids) out.add((await releaseConfig(tx, id)).providerConnectorId);
+  return [...out];
 }
 
 // ---------- 6 / 10 MR 审核 ----------
@@ -551,7 +771,7 @@ export function reviewMerge(
     const t = await lockedTicket(tx, ticketId);
     const flow = await latestFlow(tx, t.id);
     if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
-    const gate = await waitingNode(tx, flow.id, (k) => k.endsWith('_mr_review'));
+    const gate = await waitingNode(tx, flow.id, (k) => deliveryStepKey(k).endsWith('_mr_review'));
     if (!gate) throw new ApiFailure(409, 'merge.not_waiting');
     const node = (flow.plan as Plan).nodes.find((n) => n.key === gate.nodeKey)!;
     const c = cfgOf(node);
@@ -561,6 +781,7 @@ export function reviewMerge(
       .where(
         and(
           eq(mergeRequests.flowInstanceId, flow.id),
+          eq(mergeRequests.repoId, c.repo_id),
           eq(mergeRequests.direction, c.direction!),
           eq(mergeRequests.state, 'open'),
         ),
@@ -610,7 +831,7 @@ async function choicesOf(tx: Tx, flow: typeof flowInstances.$inferSelect, at: Re
   if (!flow.workflowTemplateVersionId) return null;
   const graph = await graphOfVersion(tx, flow.workflowTemplateVersionId);
   const plan = flow.plan as Plan;
-  const test = plan.nodes.find((n) => n.key === 'test_build');
+  const test = firstOf(plan, 'test_build');
   const built = test
     ? await tx
         .select({ id: nodeRuns.id })
@@ -644,7 +865,7 @@ async function sendBack(
   restartFrom: string | null,
 ) {
   const plan = flow.plan as Plan;
-  const test = plan.nodes.find((n) => n.key === 'test_build');
+  const test = firstOf(plan, 'test_build');
   if (test && restartFrom === cfgOf(test).template_key) return rerunTest(tx, ctx, t, flow, test);
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'cancel' });
   const tasks = await tx
@@ -673,26 +894,32 @@ async function rerunTest(
   flow: typeof flowInstances.$inferSelect,
   build: PlanNode,
 ) {
-  const old = await stageTask(tx, flow.id, cfgOf(build).env_id);
-  if (!old) throw new ApiFailure(409, 'delivery.not_running');
-  if (['waiting_human', 'waiting_lock', 'failed', 'running'].includes(old.status))
-    await updateRow(tx, ctx, releaseTasks, old.id, { status: 'cancelled' } as never);
-  await insertRow(tx, ctx, releaseTasks, {
-    projectId: t.projectId,
-    seqNo: await nextReleaseNo(tx, ctx.workspaceId),
-    ticketId: t.id,
-    roundId: old.roundId,
-    repoId: old.repoId,
-    repoTargetId: old.repoTargetId,
-    environmentId: old.environmentId,
-    flowInstanceId: flow.id,
-    targetRef: old.targetRef,
-    sourceBranch: old.sourceBranch,
-    testedFixHeadSha: old.testedFixHeadSha,
-    // the step takes the serial lock again when it runs (06 §7.3)
-    status: 'waiting_lock',
-    triggeredBy: old.triggeredBy,
-  });
+  const envId = cfgOf(build).env_id;
+  const olds = await stageTasks(tx, flow.id, envId);
+  if (!olds.length) throw new ApiFailure(409, 'delivery.not_running');
+  // a bundle releases every unit again, upstream first, and sends one notice once all are live
+  for (const old of olds) {
+    if (['waiting_human', 'waiting_lock', 'failed', 'running'].includes(old.status))
+      await updateRow(tx, ctx, releaseTasks, old.id, { status: 'cancelled' } as never);
+    await insertRow(tx, ctx, releaseTasks, {
+      projectId: t.projectId,
+      seqNo: await nextReleaseNo(tx, ctx.workspaceId),
+      ticketId: t.id,
+      roundId: old.roundId,
+      repoId: old.repoId,
+      repoTargetId: old.repoTargetId,
+      environmentId: old.environmentId,
+      flowInstanceId: flow.id,
+      targetRef: old.targetRef,
+      sourceBranch: old.sourceBranch,
+      testedFixHeadSha: old.testedFixHeadSha,
+      // the step takes the serial lock again when it runs (06 §7.3)
+      status: 'waiting_lock',
+      triggeredBy: old.triggeredBy,
+    });
+  }
+  const b = await bundleOf(tx, flow.id, envId);
+  if (b) await updateRow(tx, ctx, bundles, b.id, { notifySentAt: null } as never);
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: build.key });
   await touchTicket(tx, ctx, t);
 }
@@ -706,27 +933,32 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
     if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
     const gate = await waitingNode(tx, flow.id, (k) => k === 'retest');
     if (!gate) throw new ApiFailure(409, 'retest.not_waiting');
-    const [rec] = await tx
-      .select()
+    // the records waiting on this retest: one per released repo, decided together — a bundle is
+    // tested as the combination of its versions (00 §5.2)
+    const pending = await tx
+      .select({ rec: testRecords, rt: releaseTasks })
       .from(testRecords)
-      .where(
-        and(eq(testRecords.releaseTaskId, req.release_task_id), eq(testRecords.result, 'pending')),
-      );
-    if (!rec) throw new ApiFailure(409, 'retest.not_waiting');
+      .innerJoin(releaseTasks, eq(releaseTasks.id, testRecords.releaseTaskId))
+      .where(and(eq(releaseTasks.flowInstanceId, flow.id), eq(testRecords.result, 'pending')));
+    const asked = pending.find((x) => x.rt.id === req.release_task_id);
+    if (!asked) throw new ApiFailure(409, 'retest.not_waiting');
     // only this version's tester (05 step 9)
-    if (rec.testerId !== userId) throw new ApiFailure(403, 'retest.not_tester');
-    const [rt] = await tx.select().from(releaseTasks).where(eq(releaseTasks.id, rec.releaseTaskId));
-    if (rt?.flowInstanceId !== flow.id) throw new ApiFailure(409, 'retest.not_waiting');
+    if (asked.rec.testerId !== userId) throw new ApiFailure(403, 'retest.not_tester');
     // a version that was overwritten by another release cannot be passed (06 §3.3)
-    if (rt.status === 'superseded') throw new ApiFailure(409, 'retest.superseded');
+    if (pending.some((x) => x.rt.status === 'superseded'))
+      throw new ApiFailure(409, 'retest.superseded');
+    const rt = { ...asked.rt, version: pending.map((x) => x.rt.version ?? '').join(' · ') };
+    const rec = asked.rec;
     const comment = req.comment?.trim() ?? '';
     if (req.decision === 'pass') {
-      await updateRow(tx, ctx, testRecords, rec.id, {
-        result: 'passed',
-        comment: comment || null,
-        decidedAt: sql`now()`,
-      } as never);
-      await updateRow(tx, ctx, releaseTasks, rt.id, { status: 'effective' } as never);
+      for (const x of pending) {
+        await updateRow(tx, ctx, testRecords, x.rec.id, {
+          result: 'passed',
+          comment: comment || null,
+          decidedAt: sql`now()`,
+        } as never);
+        await updateRow(tx, ctx, releaseTasks, x.rt.id, { status: 'effective' } as never);
+      }
       await pgOrchestrator.signal(tx, ctx, flow.id, {
         type: 'node_finished',
         nodeRunId: gate.id,
@@ -746,12 +978,14 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
     }
     if (!comment) throw new ApiFailure(400, 'review.comment_required');
     const restartFrom = pickRestart(await choicesOf(tx, flow, 'retest'), req.restart_from);
-    await updateRow(tx, ctx, testRecords, rec.id, {
-      result: 'rejected',
-      comment,
-      decidedAt: sql`now()`,
-    } as never);
-    await updateRow(tx, ctx, releaseTasks, rt.id, { status: 'retest_rejected' } as never);
+    for (const x of pending) {
+      await updateRow(tx, ctx, testRecords, x.rec.id, {
+        result: 'rejected',
+        comment,
+        decidedAt: sql`now()`,
+      } as never);
+      await updateRow(tx, ctx, releaseTasks, x.rt.id, { status: 'retest_rejected' } as never);
+    }
     await sendBack(tx, ctx, t, flow, 'test_rejected', comment, restartFrom);
     return { ok: true };
   });
@@ -810,17 +1044,9 @@ export function requestMainMerge(db: Db, userId: string, ws: string, ticketId: s
     // the assignee asks for it, never automatic (05 step 10)
     if (!(await allowed(tx, userId, { type: 'assignee' }, t, 'core:tickets:review')))
       throw new ApiFailure(403, 'delivery.not_allowed');
-    const testTask = await stageTask(
-      tx,
-      flow.id,
-      cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'test_build')).env_id,
-    );
     // 正式发布任务从这一步开始 (05 step 10), when the template releases to production at all
     if (inPlan(flow.plan as Plan, 'prod_build'))
-      await openProdTask(tx, ctx, t, flow, userId, {
-        repoTargetId: testTask?.repoTargetId ?? null,
-        testedFixHeadSha: testTask?.testedFixHeadSha ?? null,
-      });
+      await openStageTasks(tx, ctx, t, flow, userId, 'production');
     await pgOrchestrator.signal(tx, ctx, flow.id, {
       type: 'node_finished',
       nodeRunId: gate.id,
@@ -846,7 +1072,7 @@ async function prodGates(tx: Tx, flow: typeof flowInstances.$inferSelect) {
     .innerJoin(releaseTasks, eq(releaseTasks.id, testRecords.releaseTaskId))
     .where(and(eq(releaseTasks.flowInstanceId, flow.id), eq(testRecords.result, 'passed')));
   const merged = await tx
-    .select({ id: mergeRequests.id })
+    .select({ repoId: mergeRequests.repoId })
     .from(mergeRequests)
     .where(
       and(
@@ -855,10 +1081,14 @@ async function prodGates(tx: Tx, flow: typeof flowInstances.$inferSelect) {
         eq(mergeRequests.state, 'merged'),
       ),
     );
+  // every repo with an MR back to main (a bundle's changed units) has it merged
+  const toMerge = plan.nodes
+    .filter((n) => deliveryStepKey(n.key) === 'main_mr_merge' && !n.skip)
+    .map((n) => cfgOf(n).repo_id);
   return {
     code_review: rv?.result === 'approved',
     retest: !inPlan(plan, 'retest') || passed.length > 0,
-    main_merged: !inPlan(plan, 'main_mr_merge') || merged.length > 0,
+    main_merged: toMerge.every((id) => merged.some((m) => m.repoId === id)),
   };
 }
 
@@ -884,10 +1114,11 @@ export function releaseProd(db: Db, userId: string, ws: string, ticketId: string
       ))
     )
       throw new ApiFailure(403, 'delivery.not_allowed');
-    await needAccount(tx, userId, [rc.providerConnectorId]);
-    const task = await stageTask(tx, flow.id, c.env_id);
-    if (!task) throw new ApiFailure(409, 'delivery.prod_not_ready');
-    await updateRow(tx, ctx, releaseTasks, task.id, { triggeredBy: userId } as never);
+    await needAccount(tx, userId, await providersOf(tx, flow.plan as Plan));
+    const tasks = await stageTasks(tx, flow.id, c.env_id);
+    if (!tasks.length) throw new ApiFailure(409, 'delivery.prod_not_ready');
+    for (const task of tasks)
+      await updateRow(tx, ctx, releaseTasks, task.id, { triggeredBy: userId } as never);
     await pgOrchestrator.signal(tx, ctx, flow.id, {
       type: 'node_finished',
       nodeRunId: gate.id,
@@ -933,6 +1164,7 @@ export function retryDelivery(
         .where(
           and(
             eq(mergeRequests.flowInstanceId, flow.id),
+            eq(mergeRequests.repoId, c.repo_id),
             eq(mergeRequests.direction, c.direction!),
             eq(mergeRequests.state, 'open'),
           ),
@@ -952,8 +1184,12 @@ export function retryDelivery(
         throw new ApiFailure(403, 'delivery.not_allowed');
       if (c.slot !== 'build' && c.slot !== 'notify')
         await needAccount(tx, userId, [rc.providerConnectorId]);
-      const task = await stageTask(tx, flow.id, c.env_id);
-      if (task)
+      // the unit retried (a bundle's units before it stay as they are, those after it have not run)
+      const tasks =
+        c.slot === 'notify'
+          ? await stageTasks(tx, flow.id, c.env_id)
+          : [await stageTask(tx, flow.id, c.env_id, c.repo_id)].filter((x) => !!x);
+      for (const task of tasks)
         await updateRow(tx, ctx, releaseTasks, task.id, {
           triggeredBy: userId,
           // the step takes the serial lock again when it runs (06 §7.3)
@@ -1060,11 +1296,14 @@ async function openMr(
       .select()
       .from(repoTargets)
       .where(and(eq(repoTargets.repoId, c.repo_id), eq(repoTargets.projectId, flow.projectId)));
-    const prod = c.direction === 'to_main' ? await stageTask(tx, flow.id, c.env_id) : null;
+    const prod =
+      c.direction === 'to_main' ? await stageTask(tx, flow.id, c.env_id, c.repo_id) : null;
     return { t: t!, slice: slice!, repo: repo!, target: target!, prod };
   });
   const targetBranch =
-    c.direction === 'to_main' ? info.repo.defaultBranch : (info.target.testBranch ?? '');
+    c.direction === 'to_main'
+      ? info.repo.defaultBranch
+      : (c.target_branch ?? info.target.testBranch ?? '');
   const o = await withLeaseTx(db, lease, (tx) => opened(tx, sources, info.repo.connectorId!));
   const remote = info.repo.remoteRepoId!;
   // 合回主分支前防绕测 (06 §6.4): the fix/ head is still what was reviewed and retested
@@ -1134,58 +1373,66 @@ async function notifyStep(
 ) {
   const c = cfgOf(node);
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
-  const task = await stageTask(tx, flow.id, c.env_id);
+  // one notice for every repo the stage released: a bundle's goes out once all units are live
+  const tasks = await stageTasks(tx, flow.id, c.env_id);
+  const task = tasks[0];
   if (!task) return finish(tx, ctx, lease, p, 'failed', 'release task missing');
   const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, p.node_run_id));
-  await insertRow(tx, ctx, releaseSteps, {
-    projectId: flow.projectId,
-    releaseTaskId: task.id,
-    nodeRunId: p.node_run_id,
-    slot: 'notify',
-    status: 'succeeded',
-    attempt: run!.attemptNo,
-    finishedAt: sql`now()`,
-  });
+  for (const x of tasks)
+    await insertRow(tx, ctx, releaseSteps, {
+      projectId: flow.projectId,
+      releaseTaskId: x.id,
+      nodeRunId: p.node_run_id,
+      slot: 'notify',
+      status: 'succeeded',
+      attempt: run!.attemptNo,
+      finishedAt: sql`now()`,
+    });
   const [env] = await tx.select().from(environments).where(eq(environments.id, task.environmentId));
   const no = ticketNo(t!.seqNo);
+  const version = tasks.map((x) => x.version ?? '').join(' · ');
   const testerId =
     cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'retest')).tester_id ?? t!.createdBy!;
+  const live = async (status: string) => {
+    for (const x of tasks) await updateRow(tx, ctx, releaseTasks, x.id, { status } as never);
+  };
   if (c.stage === 'test' && !inPlan(flow.plan as Plan, 'retest')) {
     // the template has no retest: the test version is simply live (06 §5.1a)
-    await updateRow(tx, ctx, releaseTasks, task.id, { status: 'effective' } as never);
+    await live('effective');
     await notifyAll(tx, ctx, await assigneesOf(tx, t!.id), {
       event: 'released_to_test',
       key: `released_to_test:${task.id}`,
       ticket: t!,
-      title: tr('notify.released_test.title', { no, version: task.version ?? '' }),
+      title: tr('notify.released_test.title', { no, version }),
       body: tr('notify.retest_ready.body', { title: t!.title, url: env?.entryUrl ?? '' }),
     });
   } else if (c.stage === 'test') {
-    await insertRow(tx, ctx, testRecords, {
-      projectId: flow.projectId,
-      releaseTaskId: task.id,
-      version: task.version,
-      testerId,
-    });
-    await updateRow(tx, ctx, releaseTasks, task.id, {
-      status: 'effective_pending_retest',
-    } as never);
+    for (const x of tasks)
+      await insertRow(tx, ctx, testRecords, {
+        projectId: flow.projectId,
+        releaseTaskId: x.id,
+        version: x.version,
+        testerId,
+      });
+    await live('effective_pending_retest');
     await notifyAll(tx, ctx, [testerId], {
       event: 'retest_ready',
       key: `retest_ready:${task.id}`,
       ticket: t!,
-      title: tr('notify.retest_ready.title', { no, version: task.version ?? '' }),
+      title: tr('notify.retest_ready.title', { no, version }),
       body: tr('notify.retest_ready.body', { title: t!.title, url: env?.entryUrl ?? '' }),
     });
   } else {
-    await updateRow(tx, ctx, releaseTasks, task.id, { status: 'effective' } as never);
+    await live('effective');
     await notifyAll(tx, ctx, [...(await assigneesOf(tx, t!.id)), testerId], {
       event: 'released_to_production',
       key: `released_to_production:${task.id}`,
       ticket: t!,
-      title: tr('notify.released.title', { no, version: task.version ?? '' }),
+      title: tr('notify.released.title', { no, version }),
     });
   }
+  const b = await bundleOf(tx, flow.id, c.env_id);
+  if (b) await updateRow(tx, ctx, bundles, b.id, { notifySentAt: sql`now()` } as never);
   await finish(tx, ctx, lease, p, 'done');
   await touchTicket(tx, ctx, t!);
 }
@@ -1207,7 +1454,12 @@ export async function stepFailed(
   const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, nodeRunId));
   const node = (flow.plan as Plan).nodes.find((n) => n.key === run?.nodeKey);
   const c = cfgOf(node);
-  const task = await stageTask(tx, flow.id, c.stage === 'retest' ? null : c.env_id);
+  const task = await stageTask(
+    tx,
+    flow.id,
+    c.stage === 'retest' ? null : c.env_id,
+    c.slot === 'notify' ? undefined : c.repo_id,
+  );
   if (task && !['effective', 'cancelled', 'retest_rejected'].includes(task.status))
     await updateRow(tx, ctx, releaseTasks, task.id, {
       status: error.startsWith('superseded') ? 'superseded' : 'failed',
@@ -1363,6 +1615,7 @@ export function deliveryView(
         environments: facts.environments,
         config: facts.config,
         tester_id: await defaultTester(tx, facts.rc?.retestPolicy, t),
+        bundles: [],
         people: {},
       };
       // what 「发布到测试环境」 would need (computed, 06 §3.3 「发布前」 is not stored)
@@ -1398,9 +1651,22 @@ export function deliveryView(
         .orderBy(asc(nodeRuns.createdAt));
       const latest = (key: string) =>
         runs.filter((r) => r.nodeKey === key).sort((a, b) => b.attemptNo - a.attemptNo)[0];
+      const unitRepos = new Map(
+        (
+          await tx
+            .select({ id: repos.id, path: repos.path })
+            .from(repos)
+            .where(
+              inArray(repos.id, [
+                ...new Set(plan.nodes.map((n) => cfgOf(n).repo_id).filter(Boolean)),
+              ]),
+            )
+        ).map((r) => [r.id, r.path]),
+      );
       const nodes: DeliveryNodeView[] = plan.nodes.map((n) => {
         const r = latest(n.key);
         return {
+          repo: cfgOf(n).unit ? (unitRepos.get(cfgOf(n).repo_id) ?? null) : null,
           key: n.key,
           node_kind: n.node_kind ?? '',
           step: STEP_OF(n),
@@ -1430,7 +1696,7 @@ export function deliveryView(
       const gates = await prodGates(tx, flow);
       const failed = running ? nodes.find((n) => n.status === 'failed') : undefined;
       const reviewing = nodes.find(
-        (n) => n.status === 'waiting_human' && n.key.endsWith('_mr_review'),
+        (n) => n.status === 'waiting_human' && deliveryStepKey(n.key).endsWith('_mr_review'),
       );
       const pendingRec = history.records.find((x) => x.result === 'pending');
       const testerId = cfgOf(plan.nodes.find((n) => n.key === 'retest')).tester_id ?? t.createdBy;
@@ -1492,7 +1758,8 @@ export function deliveryView(
       )
         missing.push(rc.providerConnectorId);
       if (can.review_mr) {
-        const [repo] = await tx.select().from(repos).where(eq(repos.id, c0.repo_id));
+        const unit = cfgOf(plan.nodes.find((n) => n.key === reviewing!.key)).repo_id;
+        const [repo] = await tx.select().from(repos).where(eq(repos.id, unit));
         if (repo?.connectorId && !(await personalAccountOf(tx, repo.connectorId, userId)))
           missing.push(repo.connectorId);
       }
@@ -1525,6 +1792,7 @@ export function deliveryView(
         environments: facts.environments,
         config: facts.config,
         tester_id: testerId,
+        bundles: await bundleViews(tx, flow, plan, runs),
         people: await peopleOf(tx, [
           ...facts.userIds,
           testerId,
@@ -1536,6 +1804,90 @@ export function deliveryView(
     },
     SNAPSHOT_READ,
   );
+}
+
+/**
+ * The bundles of a cross-repo delivery (大包明细, 00 §5.2): each unit's standing from the latest runs
+ * of its own nodes in that stage, its release task, and what was live before it.
+ */
+async function bundleViews(
+  tx: Tx,
+  flow: typeof flowInstances.$inferSelect,
+  plan: Plan,
+  runs: (typeof nodeRuns.$inferSelect)[],
+): Promise<BundleView[]> {
+  const rows = await tx
+    .select({ b: bundles, env: environments })
+    .from(bundles)
+    .innerJoin(environments, eq(environments.id, bundles.environmentId))
+    .where(and(eq(bundles.flowInstanceId, flow.id), isNull(bundles.deletedAt)))
+    .orderBy(asc(bundles.createdAt));
+  const out: BundleView[] = [];
+  for (const { b, env } of rows) {
+    const units = b.snapshotManifest as {
+      repo_id: string;
+      repo: string;
+      role: BundleUnitRole;
+      after: string[];
+    }[];
+    const stages: Stage[] = env.envTier === 'production' ? ['main', 'production'] : ['test'];
+    const tasks = await stageTasks(tx, flow.id, env.id);
+    const live = await tx
+      .select({
+        repoId: releaseTasks.repoId,
+        version: releaseTasks.version,
+        flow: releaseTasks.flowInstanceId,
+      })
+      .from(releaseTasks)
+      .where(
+        and(
+          eq(releaseTasks.environmentId, env.id),
+          inArray(releaseTasks.status, ['effective', 'effective_pending_retest']),
+        ),
+      )
+      .orderBy(desc(releaseTasks.updatedAt));
+    const standing = (repoId: string): BundleView['units'][number]['status'] => {
+      const keys = plan.nodes
+        .filter((n) => n.key.endsWith(`@${repoId}`) && stages.includes(cfgOf(n).stage) && !n.skip)
+        .map((n) => n.key);
+      const st = keys.map(
+        (k) =>
+          runs.filter((r) => r.nodeKey === k).sort((x, y) => y.attemptNo - x.attemptNo)[0]
+            ?.status ?? 'pending',
+      );
+      for (const s of ['failed', 'waiting_human', 'running', 'cancelled'] as const)
+        if (st.includes(s)) return s;
+      if (st.every((s) => s === 'done' || s.startsWith('skipped'))) return 'done';
+      return st.some((s) => s !== 'pending') ? 'running' : 'pending';
+    };
+    const status = new Map(units.map((u) => [u.repo_id, standing(u.repo_id)]));
+    out.push({
+      id: b.id,
+      no: bundleNo(b.seqNo),
+      environment_id: env.id,
+      notify_sent_at: b.notifySentAt?.toISOString() ?? null,
+      units: units.map((u) => {
+        const task = tasks.find((x) => x.repoId === u.repo_id);
+        const st = status.get(u.repo_id)!;
+        const blocker = units.find(
+          (x) => u.after.includes(x.repo_id) && status.get(x.repo_id) !== 'done',
+        );
+        return {
+          repo_id: u.repo_id,
+          repo: u.repo,
+          role: u.role,
+          after: u.after,
+          release_task_id: task?.id ?? null,
+          status: st,
+          waiting_for: st === 'pending' ? (blocker?.repo ?? null) : null,
+          version: task?.version ?? null,
+          live_version:
+            live.find((x) => x.repoId === u.repo_id && x.flow !== flow.id)?.version ?? null,
+        };
+      }),
+    });
+  }
+  return out;
 }
 
 /**

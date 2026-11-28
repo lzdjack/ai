@@ -583,6 +583,17 @@ export function probe(db: Db, s: SourceSettings, userId: string, ws: string, id:
  * comes first), with each repo's credential referenced, not included.
  */
 export async function projectRepoSpecs(tx: Tx, projectId: string): Promise<RepoSpec[]> {
+  return (await projectRepoGraph(tx, projectId)).specs;
+}
+
+/**
+ * The same, with what each repo links to (repo id → ids of the project's repos it links to, from
+ * the probe's link_deps): a cross-repo bundle releases a repo only after the ones it links to.
+ */
+export async function projectRepoGraph(
+  tx: Tx,
+  projectId: string,
+): Promise<{ specs: RepoSpec[]; links: Record<string, string[]> }> {
   const rows = await tx
     .select({ r: repos, t: repoTargets, c: connectors })
     .from(repoTargets)
@@ -622,7 +633,11 @@ export async function projectRepoSpecs(tx: Tx, projectId: string): Promise<RepoS
     const i = left.findIndex((x) => x.deps.every((d) => !left.some((y) => y.spec.name === d)));
     ordered.push(left.splice(i < 0 ? 0 : i, 1)[0]!.spec);
   }
-  return ordered;
+  const idOf = new Map(specs.map((x) => [x.spec.name, x.spec.id]));
+  const links = Object.fromEntries(
+    specs.map((x) => [x.spec.id, x.deps.flatMap((d) => idOf.get(d) ?? [])]),
+  );
+  return { specs: ordered, links };
 }
 
 /** Projects the user can see (role_bindings decide, 06 §2.3), for the wizard and the tune drawer. */

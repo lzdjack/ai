@@ -23,6 +23,8 @@ import { Type } from 'typebox';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
+import { projects } from '../src/db/schema/index.ts';
+import { insertRow } from '../src/db/write.ts';
 import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { deliveryStepInterrupted } from '../src/service/release-step-service.ts';
@@ -35,7 +37,25 @@ const sha = () => crypto.randomBytes(20).toString('hex');
 
 // ---- the code platform: branch heads, MRs, ancestry (remote id 31) ----
 const heads = new Map<string, string>();
-const mrs = new Map<string, MergeRequestInfo & { source: string; target: string }>();
+const mrs = new Map<
+  string,
+  MergeRequestInfo & { source: string; target: string; remote: string }
+>();
+/** repos other than demo-web (remote 31): a library and an app linking to it (P8e bundles) */
+const remoteRepos: Record<string, { name: string; pkg: Record<string, unknown> }> = {
+  '41': {
+    name: 'demo-lib',
+    pkg: { scripts: { build: 'tsc' }, devDependencies: { typescript: '6' } },
+  },
+  '42': {
+    name: 'demo-app',
+    pkg: {
+      scripts: { build: 'vite build' },
+      dependencies: { react: '19', '@demo/lib': 'link:../demo-lib' },
+      devDependencies: { vite: '8', vitest: '5', typescript: '6' },
+    },
+  },
+};
 /** commits known to contain another (descendant → ancestors) */
 const ancestry = new Map<string, Set<string>>();
 const merged: { iid: string; token: string; expected: string }[] = [];
@@ -57,22 +77,27 @@ const code: CodeSourceConnector = {
     visible_repo_count: 1,
   }),
   listRepos: async () => ({ items: [], has_more: false }),
-  getRepo: async (_c, _k, id) => ({
-    remote_id: id,
-    path: 'demo/demo-web',
-    name: 'demo-web',
-    description: null,
-    default_branch: 'main',
-    clone_url: 'http://git.test/demo/demo-web.git',
-    web_url: null,
-  }),
-  readFile: async (_c, _k, _id, p) =>
+  getRepo: async (_c, _k, id) => {
+    const name = remoteRepos[id]?.name ?? 'demo-web';
+    return {
+      remote_id: id,
+      path: `demo/${name}`,
+      name,
+      description: null,
+      default_branch: 'main',
+      clone_url: `http://git.test/demo/${name}.git`,
+      web_url: null,
+    };
+  },
+  readFile: async (_c, _k, id, p) =>
     ({
-      'package.json': JSON.stringify({
-        scripts: { build: 'vite build' },
-        dependencies: { react: '19' },
-        devDependencies: { vite: '8', vitest: '5', typescript: '6' },
-      }),
+      'package.json': JSON.stringify(
+        remoteRepos[id]?.pkg ?? {
+          scripts: { build: 'vite build' },
+          dependencies: { react: '19' },
+          devDependencies: { vite: '8', vitest: '5', typescript: '6' },
+        },
+      ),
       'pnpm-lock.yaml': 'x',
       'tsconfig.json': '{}',
       'index.html': '<div id="root"></div>',
@@ -82,7 +107,8 @@ const code: CodeSourceConnector = {
   gitAuth: () => ({ header: 'Authorization', value: 'Bearer x' }),
   openMergeRequest: async (_c, _k, id, mr) => {
     const open = [...mrs.values()].find(
-      (m) => m.state === 'open' && m.source === mr.source && m.target === mr.target,
+      (m) =>
+        m.state === 'open' && m.remote === id && m.source === mr.source && m.target === mr.target,
     );
     if (open) return { ...open, head_sha: heads.get(`${id}:${mr.source}`) ?? null };
     const iid = String(mrs.size + 1);
@@ -94,6 +120,7 @@ const code: CodeSourceConnector = {
       web_url: `http://git.test/mr/${iid}`,
       source: mr.source,
       target: mr.target,
+      remote: id,
     };
     mrs.set(iid, m);
     return m;
@@ -428,15 +455,15 @@ async function playMerge(flowId: string, branchHead: (target: string) => void) {
   ancestry.set(mergeSha, new Set([String(s.config.expected_sha)]));
   Object.assign(mr, { state: 'merged', merge_sha: mergeSha, head_sha: null });
   branchHead(mr.target);
-  heads.set(`31:${mr.target}`, mergeSha);
+  heads.set(`${mr.remote}:${mr.target}`, mergeSha);
   await complete(relAuth, s, { merge_sha: mergeSha });
   return mergeSha;
 }
 
 /** build (Bot executor) → publish → release → verify (release executor), all succeeding. */
-async function playRelease(flowId: string, ref: string, mergeSha: string) {
+async function playRelease(flowId: string, ref: string, mergeSha: string, target = 'demo-web') {
   const build = await take(botAuth, flowId);
-  expect(build.config).toMatchObject({ action: 'build', ref, target_repo: 'demo-web' });
+  expect(build.config).toMatchObject({ action: 'build', ref, target_repo: target });
   // the build sandbox gets no account: step secrets are for the release executor only
   expect((await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(build), botAuth)).status).toBe(
     403,
@@ -479,7 +506,7 @@ async function playRelease(flowId: string, ref: string, mergeSha: string) {
     relKey,
     (await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(rel), relAuth)).body as never,
   ) as unknown as StepSecrets;
-  return { rel, secrets, version, commit };
+  return { build, rel, secrets, version, commit };
 }
 
 describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → 合回主分支 → 发正式', () => {
@@ -1155,5 +1182,246 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect((await decide({ decision: 'approve' })).status).toBe(200);
     await waitNode(id, 'main_request', 'waiting_human');
     expect((await decide({ decision: 'approve' })).body.code).toBe('approval.not_waiting');
+  }, 60_000);
+});
+
+describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下游不放', () => {
+  let P2 = '';
+  let libId = '';
+  let appId = '';
+  const REMOTE: Record<string, string> = { 'demo-lib': '41', 'demo-app': '42' };
+
+  beforeAll(async () => {
+    P2 = (
+      await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, (tx, ctx) =>
+        insertRow(tx, ctx, projects, { name: 'bundle project', slug: 'bundle' }),
+      )
+    ).id;
+    const att = await call('POST', `${ws()}/repos/batch-attach`, {
+      connector_id: codeConn,
+      remote_ids: ['41', '42'],
+    });
+    const items = att.body.items as { id: string; path: string }[];
+    libId = items.find((x) => x.path === 'demo/demo-lib')!.id;
+    appId = items.find((x) => x.path === 'demo/demo-app')!.id;
+    for (const id of [libId, appId])
+      await call('PATCH', `${ws()}/repos/${id}`, { access_mode: 'read_write', project_id: P2 });
+    for (const [code_, tier] of [
+      ['test', 'test_gate'],
+      ['prod', 'production'],
+    ])
+      await call('POST', `${ws()}/projects/${P2}/environments`, {
+        env_code: code_,
+        name: code_,
+        env_tier: tier,
+        entry_url: `http://${code_}.bundle.test/`,
+      });
+    // only the app is released; the library is built into it (no release settings of its own)
+    const rc = await call('PUT', `${ws()}/projects/${P2}/release-config`, {
+      repo_id: appId,
+      provider_connector_id: relConn,
+      target_ref: { app_id: 'demo-app', env_map: { test: 'TEST', prod: 'PRO' } },
+      test_branch: 'test',
+    });
+    expect(rc.status).toBe(200);
+    await call('PUT', `${ws()}/me/accounts/${relConn}`, {
+      credential: { username: 'lin.x', password: 'right' },
+    });
+    await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
+  });
+
+  /** An approved ticket of the bundle project whose round changed these repos on fix/. */
+  async function approvedBundle(title: string, changed: string[]) {
+    const created = await call('POST', `${ws()}/projects/${P2}/tickets`, { title, body: 'x' });
+    expect(created.status).toBe(201);
+    const id = created.body.id as string;
+    const branch = `fix/main/${created.body.no as string}`;
+    const head: Record<string, string> = Object.fromEntries(changed.map((r) => [r, sha()]));
+    let step: StepAssignment | undefined = await take(botAuth, created.body.flow_id as string);
+    while (step) {
+      const output =
+        step.node_key === 'fix'
+          ? {
+              delivery: { root_cause: 'r', summary: 's', verification: 'v' },
+              changes: changed.map((repo) => ({
+                repo,
+                base_sha: sha(),
+                head_sha: head[repo],
+                files: ['M a.ts'],
+                added: 1,
+                deleted: 0,
+              })),
+              touched_tests: [],
+            }
+          : step.node_key === 'verify'
+            ? (changed.forEach((repo) => heads.set(`${REMOTE[repo]}:${branch}`, head[repo]!)),
+              {
+                verdict: { repro_fails_before: true, repro_passes_after: true },
+                pushed: changed.map((repo) => ({ repo, branch, head_sha: head[repo] })),
+              })
+            : {};
+      const r = await call(
+        'POST',
+        RUNNER_PATHS.completeRoundStep,
+        { ...lease(step), outcome: 'done', output, take_next: true },
+        botAuth,
+      );
+      step = r.body.next as StepAssignment | undefined;
+    }
+    await approve(id, 1);
+    return { id, branch, head };
+  }
+
+  const review = (id: string, head: string) =>
+    call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
+      decision: 'approve',
+      expected_head_sha: head,
+    });
+
+  /** release → verify (release executor) after playRelease's build and publish. */
+  async function releaseAndVerify(flowId: string, p: Awaited<ReturnType<typeof playRelease>>) {
+    await complete(relAuth, p.rel, { revision: '21', command: 'tita release' });
+    const vs = await take(relAuth, flowId);
+    expect(vs.config).toMatchObject({ action: 'verify', expect_commit: p.commit });
+    await complete(relAuth, vs, { version: p.version, commit: p.commit, revision: '21' });
+  }
+
+  it('组件库和子项目都改了：组件库先合入，合入失败时子项目不放；重试后子项目带着组件库的测试分支打包，整包一次通知，复测、合回主分支、发正式', async () => {
+    const { id, branch, head } = await approvedBundle('撤回的单显示成已拒绝', [
+      'demo-lib',
+      'demo-app',
+    ]);
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(r.status).toBe(200);
+    const flowId = r.body.flow_id as string;
+
+    // the bundle: the library first, the app after it; only the app has a release task
+    let v = await waitNode(id, `test_mr_review@${libId}`, 'waiting_human');
+    expect(v.bundles).toHaveLength(1);
+    expect(v.bundles[0]!.no).toMatch(/^B-\d+$/);
+    expect(v.bundles[0]!.units.map((u) => [u.repo, u.role, u.after])).toEqual([
+      ['demo/demo-lib', 'library', []],
+      ['demo/demo-app', 'changed', [libId]],
+    ]);
+    expect(v.release_tasks.filter((x) => x.flow_id === flowId).map((x) => x.repo)).toEqual([
+      'demo/demo-app',
+    ]);
+    expect(v.merge_requests.map((m) => [m.repo, m.target_branch, m.head_sha])).toEqual([
+      ['demo/demo-lib', 'test', head['demo-lib']],
+    ]);
+    expect(v.bundles[0]!.units.map((u) => [u.status, u.waiting_for])).toEqual([
+      ['waiting_human', null],
+      ['pending', 'demo/demo-lib'],
+    ]);
+    expect(v.nodes.find((n) => n.key === `test_mr_open@${appId}`)).toMatchObject({
+      status: 'pending',
+      repo: 'demo/demo-app',
+    });
+
+    // the library's merge fails: the flow holds on it and the app never starts
+    expect((await review(id, head['demo-lib']!)).status).toBe(200);
+    const s = await take(relAuth, flowId);
+    expect(s.config).toMatchObject({ action: 'merge' });
+    await complete(relAuth, s, {}, 'merge conflict on test');
+    v = await waitNode(id, `test_mr_merge@${libId}`, 'failed');
+    expect(v.can.retry).toBe(`test_mr_merge@${libId}`);
+    expect(v.bundles[0]!.units.map((u) => u.status)).toEqual(['failed', 'pending']);
+    expect(v.nodes.find((n) => n.key === `test_mr_open@${appId}`)?.status).toBe('pending');
+    expect((await releaseRows(id))[0]?.[1]).toBe('failed');
+
+    // retried: the library merges, then the app's MR opens
+    expect(
+      (
+        await call('POST', `${ws()}/tickets/${id}/delivery/retry`, {
+          node_key: `test_mr_merge@${libId}`,
+        })
+      ).status,
+    ).toBe(200);
+    await playMerge(flowId, () => {});
+    v = await waitNode(id, `test_mr_review@${appId}`, 'waiting_human');
+    expect(v.merge_requests.map((m) => [m.repo, m.state])).toEqual([
+      ['demo/demo-lib', 'merged'],
+      ['demo/demo-app', 'open'],
+    ]);
+    expect((await review(id, head['demo-app']!)).status).toBe(200);
+    const appMerge = await playMerge(flowId, () => {});
+
+    // the app builds on its test branch with the library at the branch it was merged to
+    const p = await playRelease(flowId, 'test', appMerge, 'demo-app');
+    expect(p.build.config.repo_refs).toEqual({ 'demo-lib': 'test' });
+    await releaseAndVerify(flowId, p);
+
+    // one notice for the whole bundle, then the retest
+    v = await waitNode(id, 'retest', 'waiting_human');
+    expect(v.bundles[0]!.notify_sent_at).toBeTruthy();
+    expect(v.bundles[0]!.units.map((u) => [u.status, u.version])).toEqual([
+      ['done', null],
+      ['done', p.version],
+    ]);
+    const rec = v.test_records.find((x) => x.result === 'pending')!;
+    expect(
+      (
+        await call('POST', `${ws()}/tickets/${id}/delivery/retest`, {
+          decision: 'pass',
+          release_task_id: rec.release_task_id,
+        })
+      ).status,
+    ).toBe(200);
+
+    // merging back: each changed repo has its MR to main, the library first
+    await waitNode(id, 'main_request', 'waiting_human');
+    expect((await call('POST', `${ws()}/tickets/${id}/delivery/main`)).status).toBe(200);
+    v = await waitNode(id, `main_mr_review@${libId}`, 'waiting_human');
+    expect(v.bundles.map((b) => b.units.map((u) => u.role))).toEqual([
+      ['library', 'changed'],
+      ['library', 'changed'],
+    ]);
+    expect((await review(id, head['demo-lib']!)).status).toBe(200);
+    await playMerge(flowId, () => {});
+    v = await waitNode(id, `main_mr_review@${appId}`, 'waiting_human');
+    // one repo merged back is not enough to release production
+    expect(v.prod_gates.main_merged).toBe(false);
+    expect((await review(id, head['demo-app']!)).status).toBe(200);
+    const mainMerge = await playMerge(flowId, () => {});
+    v = await waitNode(id, 'prod_request', 'waiting_human');
+    expect(v.prod_gates).toEqual({ code_review: true, retest: true, main_merged: true });
+
+    // production: the app is rebuilt on main, every repo at main
+    expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
+    const q = await playRelease(flowId, 'main', mainMerge, 'demo-app');
+    expect(q.build.config.repo_refs).toBeUndefined();
+    await releaseAndVerify(flowId, q);
+    v = await waitNode(id, 'prod_notify', 'done');
+    expect(v.bundles[1]!.notify_sent_at).toBeTruthy();
+    expect(
+      v.release_tasks
+        .filter((x) => x.flow_id === flowId)
+        .map((x) => [x.environment.tier, x.repo, x.status]),
+    ).toEqual([
+      ['test_gate', 'demo/demo-app', 'effective'],
+      ['production', 'demo/demo-app', 'effective'],
+    ]);
+    expect(branch).toMatch(/^fix\//);
+  }, 60_000);
+
+  it('只改了组件库：链接它的子项目不改代码也重新打包发布，它自己没有合入也照样放行', async () => {
+    const { id, head } = await approvedBundle('状态标签颜色不对', ['demo-lib']);
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(r.status).toBe(200);
+    const flowId = r.body.flow_id as string;
+    let v = await waitNode(id, `test_mr_review@${libId}`, 'waiting_human');
+    expect(v.bundles[0]!.units.map((u) => [u.repo, u.role])).toEqual([
+      ['demo/demo-lib', 'library'],
+      ['demo/demo-app', 'rebuild'],
+    ]);
+    // the app has no MR of its own
+    expect(v.nodes.some((n) => n.key === `test_mr_open@${appId}`)).toBe(false);
+    expect((await review(id, head['demo-lib']!)).status).toBe(200);
+    const libMerge = await playMerge(flowId, () => {});
+    const p = await playRelease(flowId, 'test', libMerge, 'demo-app');
+    expect(p.build.config.repo_refs).toEqual({ 'demo-lib': 'test' });
+    await releaseAndVerify(flowId, p);
+    v = await waitNode(id, 'retest', 'waiting_human');
+    expect(v.bundles[0]!.units.map((u) => u.status)).toEqual(['done', 'done']);
   }, 60_000);
 });

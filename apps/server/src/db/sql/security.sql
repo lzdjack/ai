@@ -15,6 +15,16 @@ revoke update, delete, truncate on audit_probe from cc_app;
 create trigger cc_append_only before update or delete on audit_probe for each row execute function cc_reject_change();
 drop trigger if exists cc_audit_probe on audit_probe;
 
+-- bundles (project, audit)
+alter table bundles enable row level security;
+alter table bundles force row level security;
+drop policy if exists cc_tenant on bundles;
+create policy cc_tenant on bundles using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on bundles;
+drop trigger if exists cc_append_only on bundles;
+drop trigger if exists cc_audit_probe on bundles;
+create trigger cc_audit_probe after insert or update or delete on bundles for each row execute function cc_audit_probe('workspace_id');
+
 -- change_stream (mixed, definer)
 alter table change_stream enable row level security;
 alter table change_stream force row level security;

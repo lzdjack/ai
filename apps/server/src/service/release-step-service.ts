@@ -88,6 +88,26 @@ async function takeLock(tx: Tx, ctx: ActorCtx, task: typeof releaseTasks.$inferS
   return true;
 }
 
+/**
+ * A bundle's build in the test environment: the repos it links to that are units of the bundle are
+ * checked out at their test branch, where their reviewed changes were just merged (06 §7.4.3); the
+ * others stay at their default branch. Production builds take every repo's main.
+ */
+async function linkedRefs(tx: Tx, flow: Flow, c: ReturnType<typeof cfgOf>) {
+  if (!c.unit || c.stage !== 'test') return {};
+  const plan = flow.plan as Plan;
+  const refs: Record<string, string> = {};
+  for (const n of plan.nodes) {
+    const u = cfgOf(n);
+    if (!u.unit || u.repo_id === c.repo_id || u.stage !== 'test') continue;
+    const name = plan.repos?.find((r) => r.id === u.repo_id)?.name;
+    const branch =
+      u.target_branch ?? (await stageTask(tx, flow.id, c.env_id, u.repo_id))?.sourceBranch;
+    if (name && branch) refs[name] = branch;
+  }
+  return Object.keys(refs).length ? { repo_refs: refs } : {};
+}
+
 /** Puts a just-claimed item back in the queue for a while (lock busy). */
 async function defer(tx: Tx, workItemId: string, seconds: number) {
   await tx
@@ -128,6 +148,7 @@ export async function prepareDeliveryStep(
       .where(
         and(
           eq(mergeRequests.flowInstanceId, flow.id),
+          eq(mergeRequests.repoId, c.repo_id),
           eq(mergeRequests.direction, c.direction!),
           inArray(mergeRequests.state, ['open', 'merged']),
         ),
@@ -143,7 +164,7 @@ export async function prepareDeliveryStep(
     };
     effectKey = `merge:${mr.id}`;
   } else {
-    const task = await stageTask(tx, flow.id, c.env_id);
+    const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);
     if (!task) throw new ApiFailure(409, 'release.task_missing');
     if (!(await takeLock(tx, ctx, task))) {
       await defer(tx, workItemId, 10);
@@ -169,7 +190,8 @@ export async function prepareDeliveryStep(
       // where the target lives on the provider (release_configs.target_ref), not a secret
       target: task.targetRef,
     };
-    if (c.slot === 'build') extra = { ...base, ref: task.sourceBranch };
+    if (c.slot === 'build')
+      extra = { ...base, ref: task.sourceBranch, ...(await linkedRefs(tx, flow, c)) };
     else if (c.slot === 'publish') {
       extra = {
         ...base,
@@ -284,6 +306,7 @@ export async function deliveryStepFinished(
       .where(
         and(
           eq(mergeRequests.flowInstanceId, flow.id),
+          eq(mergeRequests.repoId, c.repo_id),
           eq(mergeRequests.direction, c.direction!),
           eq(mergeRequests.state, 'open'),
         ),
@@ -295,7 +318,7 @@ export async function deliveryStepFinished(
       } as never);
     return;
   }
-  const task = await stageTask(tx, flow.id, c.env_id);
+  const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);
   if (!task) return;
   if (c.slot === 'publish')
     await updateRow(tx, ctx, releaseTasks, task.id, { artifactLocation: output.location } as never);
@@ -359,7 +382,11 @@ export async function fetchStepSecrets(
         .select()
         .from(mergeRequests)
         .where(
-          and(eq(mergeRequests.flowInstanceId, flow.id), eq(mergeRequests.direction, c.direction!)),
+          and(
+            eq(mergeRequests.flowInstanceId, flow.id),
+            eq(mergeRequests.repoId, c.repo_id),
+            eq(mergeRequests.direction, c.direction!),
+          ),
         );
       const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
       connectorId = repo!.connectorId!;
@@ -369,7 +396,7 @@ export async function fetchStepSecrets(
         await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, c.release_config_id))
       )[0]!;
       connectorId = rc.providerConnectorId;
-      userId = (await stageTask(tx, flow.id, c.env_id))?.triggeredBy ?? null;
+      userId = (await stageTask(tx, flow.id, c.env_id, c.repo_id))?.triggeredBy ?? null;
     }
     const shared = await openConnector(tx, s, connectorId);
     const personal = userId ? await openPersonal(tx, s, connectorId, userId) : null;
@@ -443,30 +470,40 @@ export async function uploadArtifact(
       .where(
         and(
           eq(mergeRequests.flowInstanceId, flow.id),
+          eq(mergeRequests.repoId, c.repo_id),
           eq(mergeRequests.direction, c.stage === 'production' ? 'to_main' : 'to_env'),
           eq(mergeRequests.state, 'merged'),
         ),
       );
     const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
     const o = await opened(tx, s, repo!.connectorId!);
-    return { ws: item.workspaceId, mergeSha: mr?.mergeSha ?? null, o, remote: repo!.remoteRepoId! };
+    return {
+      ws: item.workspaceId,
+      mergeSha: mr?.mergeSha ?? null,
+      // a bundle's repo released again for what it links to has no change of its own to contain
+      rebuild: c.unit === 'rebuild',
+      o,
+      remote: repo!.remoteRepoId!,
+    };
   });
-  if (!pre.mergeSha) throw new ApiFailure(409, 'artifact.not_merged');
-  // network between the two transactions
-  const ok = await pre.o.plugin.isAncestor(
-    pre.o.config,
-    pre.o.credential,
-    pre.remote,
-    pre.mergeSha,
-    req.commit,
-  );
-  if (!ok) throw new ApiFailure(409, 'artifact.unreviewed_commit');
+  if (!pre.rebuild) {
+    if (!pre.mergeSha) throw new ApiFailure(409, 'artifact.not_merged');
+    // network between the two transactions
+    const ok = await pre.o.plugin.isAncestor(
+      pre.o.config,
+      pre.o.credential,
+      pre.remote,
+      pre.mergeSha,
+      req.commit,
+    );
+    if (!ok) throw new ApiFailure(409, 'artifact.unreviewed_commit');
+  }
   const dir = path.join(artifactDir, pre.ws);
   fs.mkdirSync(dir, { recursive: true });
   for (const f of files) fs.writeFileSync(path.join(dir, f.sha256), f.data);
   return withRunnerTx(db, auth, async (tx, ctx) => {
     const { flow, c } = await heldDeliveryStep(tx, auth.runnerId, req);
-    const task = await stageTask(tx, flow.id, c.env_id);
+    const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);
     await updateRow(tx, ctx, releaseTasks, task!.id, {
       version: req.version,
       buildCommit: req.commit,
@@ -485,7 +522,7 @@ export async function fetchArtifact(
 ) {
   return withRunnerTx(db, auth, async (tx) => {
     const { item, flow, c } = await heldDeliveryStep(tx, auth.runnerId, req);
-    const task = await stageTask(tx, flow.id, c.env_id);
+    const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);
     const manifest = (task?.artifactManifest ?? []) as { sha256: string }[];
     if (!manifest.some((f) => f.sha256 === req.sha256))
       throw new ApiFailure(404, 'artifact.not_found');

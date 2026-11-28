@@ -167,6 +167,43 @@ export const releaseTasks = projectTable(
   ],
 );
 
+/**
+ * A cross-repo bundle (06 §2.6 bundles, §7.4.3; 00 §5.2): the release units one delivery stage takes
+ * to one environment, in dependency order. Run by the delivery flow (a unit's steps are its nodes);
+ * each unit that is released has its own release task in that environment. Where a unit stands is
+ * computed from node runs and release tasks, never stored here.
+ */
+export const bundles = projectTable(
+  'bundles',
+  {
+    /** B-<seq_no>, from workspace_counters */
+    seqNo: integer().notNull(),
+    ticketId: uuid().notNull(),
+    flowInstanceId: uuid().notNull(),
+    environmentId: uuid().notNull(),
+    /** the units as decided at the start: [{repo_id, repo, role, after[]}] */
+    snapshotManifest: jsonb().notNull(),
+    /** the whole-package notice went out */
+    notifySentAt: ts(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'bundles_ticket_fk',
+      columns: [t.workspaceId, t.ticketId],
+      foreignColumns: [tickets.workspaceId, tickets.id],
+    }),
+    foreignKey({
+      name: 'bundles_env_fk',
+      columns: [t.workspaceId, t.environmentId],
+      foreignColumns: [environments.workspaceId, environments.id],
+    }),
+    uniqueIndex('bundles_seq_key').on(t.workspaceId, t.seqNo),
+    uniqueIndex('bundles_flow_env_key')
+      .on(t.flowInstanceId, t.environmentId)
+      .where(sql`deleted_at is null`),
+  ],
+);
+
 /** One craft command of a release (06 §2.6). */
 export const releaseSteps = projectTable(
   'release_steps',

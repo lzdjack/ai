@@ -3,6 +3,7 @@
 // computed on each read from the flow's node runs, MRs, release tasks and test records.
 import {
   DELIVERY_STEPS,
+  deliveryStepKey,
   type ReleaseList,
   type ReleaseRow,
   type ReleaseRowState,
@@ -64,7 +65,7 @@ function standing(o: {
   taskStatus: string | null;
 }): Facts {
   const groups = DELIVERY_STEPS[o.stage];
-  const has = (k: string) => o.plan.nodes.some((n) => n.key === k && !n.skip);
+  const has = (k: string) => o.plan.nodes.some((n) => deliveryStepKey(n.key) === k && !n.skip);
   const status = (k: string) => {
     if (!has(k)) return 'done';
     const s = o.runs.get(k)?.status ?? 'pending';
@@ -94,6 +95,44 @@ function standing(o: {
   const next = done.indexOf(false);
   // every step of the test stage passed and the retest gate is about to open
   return at('releasing', next < 0 ? groups.length - 1 : next);
+}
+
+const ORDER = ['failed', 'waiting_human', 'running', 'pending', 'cancelled'];
+
+/**
+ * The latest run of each step. A cross-repo bundle runs a step once per unit (`<step>@<repo>`): the
+ * step stands where its least advanced unit does — failed or waiting first, done only when every
+ * unit is (06 §7.4.3).
+ */
+function stepRuns(plan: Plan, runs: (Run & { nodeKey: string })[]) {
+  const latest = new Map<string, Run>();
+  for (const r of runs)
+    if (r.attemptNo >= (latest.get(r.nodeKey)?.attemptNo ?? 0)) latest.set(r.nodeKey, r);
+  const out = new Map<string, Run>();
+  for (const n of plan.nodes) {
+    const step = deliveryStepKey(n.key);
+    if (step === n.key) {
+      const r = latest.get(n.key);
+      if (r) out.set(step, r);
+      continue;
+    }
+    const r: Run = latest.get(n.key) ?? {
+      status: 'pending',
+      attemptNo: 0,
+      startedAt: null,
+      finishedAt: null,
+    };
+    const was = out.get(step);
+    if (!was) out.set(step, r);
+    else {
+      const rank = (x: Run) => {
+        const i = ORDER.indexOf(x.status);
+        return i < 0 ? ORDER.length : i;
+      };
+      out.set(step, rank(r) < rank(was) ? r : was);
+    }
+  }
+  return out;
 }
 
 const FINISHED: ReleaseRowState[] = [
@@ -203,14 +242,15 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
       });
 
       for (const { f, t, roundNo } of flows) {
-        const latest = new Map<string, Run>();
-        for (const r of runs)
-          if (r.flowInstanceId === f.id && r.attemptNo >= (latest.get(r.nodeKey)?.attemptNo ?? 0))
-            latest.set(r.nodeKey, r);
         const plan = f.plan as Plan;
+        const latest = stepRuns(
+          plan,
+          runs.filter((r) => r.flowInstanceId === f.id),
+        );
         const assigned = assigneesOf(t.id).includes(userId);
         const testerId = cfgOf(plan.nodes.find((n) => n.key === 'retest')).tester_id ?? null;
-        const configOf = (key: string) => cfgOf(plan.nodes.find((n) => n.key === key));
+        const configOf = (key: string) =>
+          cfgOf(plan.nodes.find((n) => deliveryStepKey(n.key) === key));
         const taskIn = (envId: string | null) =>
           tasks.filter((x) => x.rt.flowInstanceId === f.id && x.rt.environmentId === envId).at(-1);
         const testTask = taskIn(configOf('test_build').env_id);
