@@ -1,0 +1,424 @@
+// 模拟 Jira（07 §5.1）。依据：Jira Server / Data Center REST API v2
+//   https://docs.atlassian.com/software/jira/docs/api/REST/9.12.0/ 。只做收单连接器用到的子集：
+//   当前账号、项目列表、JQL 搜索（带变更历史）、单个工单、状态流转；控制台另有建单、改状态、加用户。
+// 假设（06 §15 第 3 项未实测）：认证用个人访问令牌（Authorization: Bearer <PAT>，Jira 8.14 起支持）；
+//   工作流不限制流转（任意状态之间都能转）；状态、类型、优先级取值是种子数据里的这几种。
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { Type, type Static } from 'typebox';
+import type { StateStore } from '../state.ts';
+import { JqlError, matches, parseJql } from './jql.ts';
+
+export interface JiraUser {
+  /** Server 的 key（稳定、改名不变），连接器拿它当外部身份 */
+  key: string;
+  name: string;
+  displayName: string;
+  emailAddress: string;
+  /** 有令牌的是接入账号 */
+  token: string | null;
+}
+
+export interface JiraProject {
+  id: string;
+  key: string;
+  name: string;
+}
+
+export interface JiraHistory {
+  id: string;
+  author: string;
+  created: string;
+  items: { field: string; fromString: string | null; toString: string | null }[];
+}
+
+export interface JiraIssue {
+  id: string;
+  key: string;
+  project: string;
+  summary: string;
+  description: string;
+  issuetype: string;
+  status: string;
+  priority: string;
+  assignee: string | null;
+  reporter: string | null;
+  environment: string | null;
+  versions: string[];
+  comments: { id: string; author: string; body: string; created: string }[];
+  attachments: { id: string; filename: string; size: number }[];
+  created: string;
+  updated: string;
+  histories: JiraHistory[];
+}
+
+export interface JiraState {
+  seq: number;
+  users: JiraUser[];
+  projects: JiraProject[];
+  issues: JiraIssue[];
+}
+
+export const emptyJira = (): JiraState => ({ seq: 10000, users: [], projects: [], issues: [] });
+
+export const STATUSES = ['待处理', 'AI修复', '处理中', '已解决', '已关闭'];
+export const ISSUE_TYPES = ['Bug', '任务'];
+export const PRIORITIES = ['Highest', 'High', 'Medium', 'Low'];
+
+export const JiraIssueInput = Type.Object({
+  project: Type.String(),
+  summary: Type.String({ minLength: 1 }),
+  description: Type.Optional(Type.String()),
+  issuetype: Type.Optional(Type.String()),
+  priority: Type.Optional(Type.String()),
+  assignee: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  reporter: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  environment: Type.Optional(Type.String()),
+  status: Type.Optional(Type.String()),
+});
+
+export const JiraUserInput = Type.Object({
+  key: Type.String({ pattern: '^[a-z0-9][a-z0-9_.-]*$' }),
+  displayName: Type.String(),
+  token: Type.Optional(Type.String()),
+});
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly messages: string[],
+  ) {
+    super(messages.join('; '));
+  }
+}
+
+const now = () => new Date().toISOString();
+
+type Req = FastifyRequest<{
+  Params: Record<string, string>;
+  Querystring: Record<string, string | undefined>;
+  Body: Record<string, unknown> | undefined;
+}>;
+
+export class JiraSim {
+  constructor(private readonly store: StateStore) {}
+
+  private get s(): JiraState {
+    this.store.data.jira ??= emptyJira();
+    return this.store.data.jira;
+  }
+
+  private id(): string {
+    this.s.seq += 1;
+    return String(this.s.seq);
+  }
+
+  /** 接入账号 bot-jira（令牌固定，给开发和测试用）、几个经办人和两个项目 */
+  seed(): void {
+    if (this.s.users.length) return;
+    const u = (key: string, displayName: string, token: string | null = null): JiraUser => ({
+      key,
+      name: key,
+      displayName,
+      emailAddress: `${key}@example.test`,
+      token,
+    });
+    this.s.users.push(
+      u('bot-jira', '收单机器人', 'jira-pat-bot-0001'),
+      u('lin.mou', '林某'),
+      u('zhou.mou', '周某'),
+      u('wang.mou', '王某'),
+      u('li.na', '李娜'),
+    );
+    this.s.projects.push(
+      { id: this.id(), key: 'DEMO', name: '演示前端' },
+      { id: this.id(), key: 'API', name: '演示接口' },
+      { id: this.id(), key: 'OPS', name: '运维' },
+    );
+    this.store.save();
+  }
+
+  private auth(req: FastifyRequest): JiraUser {
+    const h = req.headers.authorization ?? '';
+    const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    const user = token ? this.s.users.find((x) => x.token === token) : undefined;
+    if (!user) throw new HttpError(401, ['You are not authenticated. Authentication required.']);
+    return user;
+  }
+
+  private person(key: string | null) {
+    const u = key ? this.s.users.find((x) => x.key === key) : undefined;
+    return u
+      ? { key: u.key, name: u.name, displayName: u.displayName, emailAddress: u.emailAddress }
+      : null;
+  }
+
+  private issueJson(i: JiraIssue, base: string, expandChangelog: boolean) {
+    const project = this.s.projects.find((p) => p.key === i.project)!;
+    return {
+      id: i.id,
+      key: i.key,
+      self: `${base}/rest/api/2/issue/${i.id}`,
+      fields: {
+        summary: i.summary,
+        description: i.description,
+        issuetype: { name: i.issuetype },
+        status: { name: i.status },
+        priority: { name: i.priority },
+        assignee: this.person(i.assignee),
+        reporter: this.person(i.reporter),
+        environment: i.environment,
+        versions: i.versions.map((name) => ({ name })),
+        project: { id: project.id, key: project.key, name: project.name },
+        comment: {
+          comments: i.comments.map((c) => ({
+            id: c.id,
+            author: this.person(c.author),
+            body: c.body,
+            created: c.created,
+          })),
+          total: i.comments.length,
+        },
+        attachment: i.attachments.map((a) => ({
+          id: a.id,
+          filename: a.filename,
+          size: a.size,
+          content: `${base}/secure/attachment/${a.id}/${encodeURIComponent(a.filename)}`,
+        })),
+        created: i.created,
+        updated: i.updated,
+      },
+      ...(expandChangelog
+        ? {
+            changelog: {
+              startAt: 0,
+              maxResults: i.histories.length,
+              total: i.histories.length,
+              histories: i.histories.map((h) => ({
+                id: h.id,
+                author: this.person(h.author),
+                created: h.created,
+                items: h.items,
+              })),
+            },
+          }
+        : {}),
+    };
+  }
+
+  private find(idOrKey: string): JiraIssue {
+    const i = this.s.issues.find((x) => x.id === idOrKey || x.key === idOrKey);
+    if (!i) throw new HttpError(404, ['Issue Does Not Exist']);
+    return i;
+  }
+
+  /** 建单（控制台用）；带 status 时先建在「待处理」再流转过去，留下变更历史 */
+  create(input: Static<typeof JiraIssueInput>, author = 'bot-jira'): JiraIssue {
+    const project = this.s.projects.find((p) => p.key === input.project);
+    if (!project) throw new HttpError(400, [`project ${input.project} 不存在`]);
+    const seq = this.s.issues.filter((x) => x.project === project.key).length + 1;
+    const at = now();
+    const issue: JiraIssue = {
+      id: this.id(),
+      key: `${project.key}-${seq}`,
+      project: project.key,
+      summary: input.summary,
+      description: input.description ?? '',
+      issuetype: input.issuetype ?? 'Bug',
+      status: STATUSES[0]!,
+      priority: input.priority ?? 'Medium',
+      assignee: input.assignee ?? null,
+      reporter: input.reporter ?? null,
+      environment: input.environment ?? null,
+      versions: [],
+      comments: [],
+      attachments: [],
+      created: at,
+      updated: at,
+      histories: [],
+    };
+    this.s.issues.push(issue);
+    if (input.status && input.status !== issue.status) this.transition(issue, input.status, author);
+    this.store.save();
+    return issue;
+  }
+
+  transition(issue: JiraIssue, to: string, author = 'bot-jira'): void {
+    if (!STATUSES.includes(to)) throw new HttpError(400, [`状态 ${to} 不存在`]);
+    if (issue.status === to) return;
+    const at = now();
+    issue.histories.push({
+      id: this.id(),
+      author,
+      created: at,
+      items: [{ field: 'status', fromString: issue.status, toString: to }],
+    });
+    issue.status = to;
+    issue.updated = at;
+    this.store.save();
+  }
+
+  private search(q: Record<string, string | undefined>, base: string) {
+    let tree;
+    try {
+      tree = parseJql(q.jql ?? '');
+    } catch (e) {
+      throw new HttpError(400, [(e as Error).message]);
+    }
+    const startAt = Number(q.startAt ?? 0);
+    const maxResults = Math.min(Number(q.maxResults ?? 50), 100);
+    let hits: JiraIssue[];
+    try {
+      hits = this.s.issues.filter((i) =>
+        matches(tree, {
+          key: i.key,
+          project: i.project,
+          status: i.status,
+          issuetype: i.issuetype,
+          priority: i.priority,
+          assignee: i.assignee,
+          reporter: i.reporter,
+          updated: i.updated,
+          created: i.created,
+          statusChanges: i.histories.flatMap((h) =>
+            h.items
+              .filter((x) => x.field === 'status' && x.toString)
+              .map((x) => ({ to: x.toString!, at: h.created })),
+          ),
+        }),
+      );
+    } catch (e) {
+      if (e instanceof JqlError) throw new HttpError(400, [e.message]);
+      throw e;
+    }
+    hits.sort((a, b) => Number(b.id) - Number(a.id));
+    const expand = (q.expand ?? '').split(',').includes('changelog');
+    return {
+      startAt,
+      maxResults,
+      total: hits.length,
+      issues: hits.slice(startAt, startAt + maxResults).map((i) => this.issueJson(i, base, expand)),
+    };
+  }
+
+  register(app: FastifyInstance): void {
+    const base = (req: FastifyRequest) => `${req.protocol}://${req.headers.host}`;
+    const handle =
+      (fn: (req: Req, reply: FastifyReply) => unknown) =>
+      async (req: FastifyRequest, reply: FastifyReply): Promise<unknown> => {
+        try {
+          return await fn(req as Req, reply);
+        } catch (e) {
+          if (e instanceof HttpError)
+            return reply.code(e.status).send({ errorMessages: e.messages, errors: {} });
+          throw e;
+        }
+      };
+
+    app.get(
+      '/rest/api/2/myself',
+      handle((req) => this.person(this.auth(req).key)),
+    );
+    app.get(
+      '/rest/api/2/project',
+      handle((req) => {
+        this.auth(req);
+        return this.s.projects.map((p) => ({ id: p.id, key: p.key, name: p.name }));
+      }),
+    );
+    app.get(
+      '/rest/api/2/search',
+      handle((req) => {
+        this.auth(req);
+        return this.search(req.query, base(req));
+      }),
+    );
+    app.get(
+      '/rest/api/2/issue/:id',
+      handle((req) => {
+        this.auth(req);
+        const expand = (req.query.expand ?? '').split(',').includes('changelog');
+        return this.issueJson(this.find(req.params.id!), base(req), expand);
+      }),
+    );
+    app.get(
+      '/rest/api/2/issue/:id/transitions',
+      handle((req) => {
+        this.auth(req);
+        const i = this.find(req.params.id!);
+        return {
+          transitions: STATUSES.filter((x) => x !== i.status).map((name) => ({
+            id: String(STATUSES.indexOf(name) + 1),
+            name,
+            to: { name },
+          })),
+        };
+      }),
+    );
+    app.post(
+      '/rest/api/2/issue/:id/transitions',
+      handle((req, reply) => {
+        const user = this.auth(req);
+        const i = this.find(req.params.id!);
+        const id = Number((req.body as { transition?: { id?: string } })?.transition?.id);
+        const to = STATUSES[id - 1];
+        if (!to) throw new HttpError(400, ['transition 不存在']);
+        this.transition(i, to, user.key);
+        // 真实 Jira 流转成功返回 204、没有报文
+        return reply.code(204).send();
+      }),
+    );
+
+    // 控制台（07 §5.3）：建单、改状态、改字段、加用户
+    app.get('/__sim/jira', async () => ({
+      ...this.s,
+      users: this.s.users.map((u) => ({ ...u, token: u.token ? '••••' : null })),
+      statuses: STATUSES,
+      issue_types: ISSUE_TYPES,
+      priorities: PRIORITIES,
+    }));
+    app.post(
+      '/__sim/jira/issues',
+      { schema: { body: JiraIssueInput } },
+      handle((req) => this.issueJson(this.create(req.body as never), base(req), true)),
+    );
+    app.post(
+      '/__sim/jira/issues/:key/status',
+      handle((req) => {
+        const i = this.find(req.params.key!);
+        this.transition(i, String((req.body as { status?: string })?.status ?? ''));
+        return this.issueJson(i, base(req), true);
+      }),
+    );
+    app.patch(
+      '/__sim/jira/issues/:key',
+      handle((req) => {
+        const i = this.find(req.params.key!);
+        const b = (req.body ?? {}) as Partial<JiraIssue>;
+        for (const k of ['summary', 'description', 'priority', 'assignee', 'environment'] as const)
+          if (k in b) (i as unknown as Record<string, unknown>)[k] = b[k];
+        i.updated = now();
+        this.store.save();
+        return this.issueJson(i, base(req), true);
+      }),
+    );
+    app.post(
+      '/__sim/jira/users',
+      { schema: { body: JiraUserInput } },
+      handle((req) => {
+        const b = req.body as Static<typeof JiraUserInput>;
+        if (this.s.users.some((u) => u.key === b.key))
+          throw new HttpError(409, [`用户 ${b.key} 已存在`]);
+        const u: JiraUser = {
+          key: b.key,
+          name: b.key,
+          displayName: b.displayName,
+          emailAddress: `${b.key}@example.test`,
+          token: b.token ?? null,
+        };
+        this.s.users.push(u);
+        this.store.save();
+        return this.person(u.key);
+      }),
+    );
+  }
+}

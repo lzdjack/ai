@@ -87,6 +87,18 @@ export const tickets = projectTable(
     connectorId: uuid(),
     externalId: text(),
     deliveryKey: text().notNull().default(''),
+    /** collected tickets (06 §4.3): what people call it on the source (OKR-412), its link, and the
+     * report as collected — untrusted material, compared by hash on later collections */
+    externalKey: text(),
+    sourceUrl: text(),
+    sourceSnapshot: jsonb(),
+    snapshotHash: text(),
+    /** the environment rounds reproduce on (06 §4.3 env_field_mapping); null: the first test one */
+    reproEnvCode: text(),
+    /** the trigger that collected it, and how many earlier tickets the same report already had
+     * (06 §4.2: handed over again after closing → 「第 N 次交给 AI」, N = reopen_seq + 1) */
+    triggerId: uuid(),
+    reopenSeq: integer().notNull().default(0),
     /** M-<seq_no>, from workspace_counters */
     seqNo: integer(),
     title: text().notNull(),

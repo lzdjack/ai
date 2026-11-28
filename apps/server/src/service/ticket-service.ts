@@ -14,6 +14,7 @@ import {
   type CreateTicketRequest,
   type DeliveryCard,
   type DeliveryRepoFacts,
+  type IntakeItem,
   type ReviewRequest,
   type RiskLevel,
   type RiskRules,
@@ -139,26 +140,31 @@ async function startRound(
     review?: Material['review'];
     /** later rounds: the branch the earlier one pushed (it may carry a -2 suffix) */
     branch?: string;
+    /** a round queued earlier (waiting_onboard) starts now instead of a new one */
+    queuedRoundId?: string;
   },
 ) {
-  const [env] = await tx
+  // the ticket's mapped environment (06 §4.3), else the project's first test environment
+  const envs = await tx
     .select()
     .from(environments)
-    .where(
-      and(
-        eq(environments.projectId, o.project.id),
-        eq(environments.envTier, 'test_gate'),
-        isNull(environments.deletedAt),
-      ),
-    )
+    .where(and(eq(environments.projectId, o.project.id), isNull(environments.deletedAt)))
     .orderBy(asc(environments.sortOrder));
-  const round = await insertRow(tx, ctx, rounds, {
-    projectId: o.project.id,
-    ticketId: o.ticket.id,
-    roundNo: o.roundNo,
-    cause: o.cause,
-    status: 'fixing',
-  });
+  const env =
+    envs.find((e) => o.ticket.reproEnvCode && e.envCode === o.ticket.reproEnvCode) ??
+    envs.find((e) => e.envTier === 'test_gate');
+  const round = o.queuedRoundId
+    ? await updateRow(tx, ctx, rounds, o.queuedRoundId, {
+        status: 'fixing',
+        queueReason: null,
+      } as never)
+    : await insertRow(tx, ctx, rounds, {
+        projectId: o.project.id,
+        ticketId: o.ticket.id,
+        roundNo: o.roundNo,
+        cause: o.cause,
+        status: 'fixing',
+      });
   const plan = compilePlan({
     repos: o.repoSpecs,
     branch: o.branch ?? `fix/${o.project.slug}/${ticketNo(o.ticket.seqNo)}`,
@@ -230,6 +236,191 @@ export function createTicket(
     });
     return { ...ticketSummary(ticket), flow_id: flowId };
   });
+}
+
+/** What the intake decided for a collected report (06 §4.3, §4.4); the ticket is made from it. */
+export interface CollectedTicket {
+  projectId: string;
+  connectorId: string;
+  triggerId: string | null;
+  /** earlier tickets of the same report (all closed) */
+  reopenSeq: number;
+  item: IntakeItem;
+  priority: string;
+  envCode: string | null;
+  /** fixers found through identities (06 §4.4) */
+  assignees: string[];
+  /** the first tester found: the default retester (05 step 9 uses the reporter) */
+  reporterId: string | null;
+}
+
+/**
+ * A collected report becomes a ticket with round 1 (06 §4.3–§4.5). The project not ready yet (no
+ * repository): round 1 waits as queued(waiting_onboard) and starts once it is (startWaitingRounds).
+ * Fixers get 「接到新单」.
+ */
+export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedTicket) {
+  const [project] = await tx.select().from(projects).where(eq(projects.id, c.projectId));
+  if (!project || project.deletedAt) throw new ApiFailure(404, 'project.not_found');
+  const repoSpecs = await projectRepoSpecs(tx, project.id);
+  const waiting = repoSpecs.length === 0;
+  const seq = await nextTicketNo(tx, ctx.workspaceId);
+  const ticket = await insertRow(tx, ctx, tickets, {
+    projectId: project.id,
+    sourceType: 'connector',
+    connectorId: c.connectorId,
+    triggerId: c.triggerId,
+    reopenSeq: c.reopenSeq,
+    externalId: c.item.external_id,
+    deliveryKey: c.item.delivery_key,
+    externalKey: c.item.key,
+    sourceUrl: c.item.url,
+    sourceSnapshot: c.item.snapshot,
+    snapshotHash: snapshotHash(c.item),
+    reproEnvCode: c.envCode,
+    seqNo: seq,
+    title: c.item.title.slice(0, 120),
+    body: c.item.snapshot.body,
+    priority: c.priority,
+    status: waiting ? 'pending' : 'fixing',
+    currentRound: 1,
+    createdBy: c.reporterId,
+  });
+  for (const userId of c.assignees)
+    await insertRow(tx, ctx, ticketAssignees, {
+      projectId: project.id,
+      ticketId: ticket.id,
+      userId,
+      source: 'auto',
+    });
+  let flowId: string | null = null;
+  if (waiting)
+    await insertRow(tx, ctx, rounds, {
+      projectId: project.id,
+      ticketId: ticket.id,
+      roundNo: 1,
+      cause: 'new',
+      status: 'queued',
+      queueReason: 'waiting_onboard',
+    });
+  else flowId = await startRound(tx, ctx, { ticket, project, repoSpecs, roundNo: 1, cause: 'new' });
+  for (const userId of c.assignees) await notifyNewTicket(tx, ctx, ticket, userId);
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: ticket.id,
+    op: 'upsert',
+    rev: ticket.rev,
+    projectId: project.id,
+    row: ticketSummary(ticket),
+  });
+  return { ticket, waiting, flowId };
+}
+
+/** 「接到新单」 for one fixer; once per ticket and person, however often it is resolved again. */
+export function notifyNewTicket(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: typeof tickets.$inferSelect,
+  userId: string,
+) {
+  return notify(tx, ctx, userId, {
+    eventType: 'ticket_assigned',
+    dedupeKey: `ticket_assigned:${t.id}`,
+    refType: 'ticket',
+    refId: t.id,
+    title: tr('notify.ticket_assigned.title', {
+      no: t.externalKey ?? ticketNo(t.seqNo),
+      title: t.title,
+    }),
+  });
+}
+
+/** Fingerprint of a report as collected: a change means 「原单有更新」 (06 §4.3). */
+export function snapshotHash(item: IntakeItem) {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ title: item.title, snapshot: item.snapshot }))
+    .digest('hex');
+}
+
+/**
+ * Rounds queued while their project was not ready (06 §4.5): the ones whose project now has a
+ * repository start, in the order they came in. Runs in a workspace transaction.
+ */
+export async function startWaitingRounds(tx: Tx, ctx: ActorCtx) {
+  const waiting = await tx
+    .select({ round: rounds, ticket: tickets, project: projects })
+    .from(rounds)
+    .innerJoin(tickets, eq(tickets.id, rounds.ticketId))
+    .innerJoin(projects, eq(projects.id, rounds.projectId))
+    .where(
+      and(
+        eq(rounds.status, 'queued'),
+        eq(rounds.queueReason, 'waiting_onboard'),
+        isNull(rounds.deletedAt),
+        isNull(projects.deletedAt),
+      ),
+    )
+    .orderBy(asc(rounds.createdAt));
+  let started = 0;
+  for (const w of waiting) {
+    const repoSpecs = await projectRepoSpecs(tx, w.project.id);
+    if (!repoSpecs.length) continue;
+    const ticket = await updateRow(tx, ctx, tickets, w.ticket.id, { status: 'fixing' } as never);
+    await startRound(tx, ctx, {
+      ticket,
+      project: w.project,
+      repoSpecs,
+      roundNo: w.round.roundNo,
+      cause: 'new',
+      queuedRoundId: w.round.id,
+    });
+    await publish(tx, ctx, {
+      entity: 'ticket',
+      entityId: ticket.id,
+      op: 'upsert',
+      rev: ticket.rev,
+      projectId: ticket.projectId,
+      row: ticketSummary(ticket),
+    });
+    started += 1;
+  }
+  return started;
+}
+
+/**
+ * Gives a ticket back (06 §4.4 way out ③, core:tickets:cancel): its running round stops, the
+ * ticket closes as cancelled.
+ */
+export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inferSelect) {
+  const active = await tx
+    .select()
+    .from(rounds)
+    .where(
+      and(
+        eq(rounds.ticketId, t.id),
+        sql`${rounds.status} in ('queued', 'fixing', 'needs_help')`,
+        isNull(rounds.deletedAt),
+      ),
+    );
+  for (const r of active) {
+    if (r.flowInstanceId)
+      await pgOrchestrator.signal(tx, ctx, r.flowInstanceId, { type: 'cancel' });
+    await updateRow(tx, ctx, rounds, r.id, { status: 'stopped' } as never);
+  }
+  const closed = await updateRow(tx, ctx, tickets, t.id, {
+    status: 'done',
+    closeReason: 'cancelled',
+  } as never);
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: closed.id,
+    op: 'upsert',
+    rev: closed.rev,
+    projectId: closed.projectId,
+    row: ticketSummary(closed),
+  });
+  return closed;
 }
 
 export function createEnvironment(

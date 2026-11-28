@@ -60,6 +60,7 @@ export function listPlugins(s: SourceSettings, category?: string) {
       auth_schema: m.authSchema,
       personal_auth_schema: m.personalAuthSchema ?? null,
       target_schema: m.targetSchema ?? null,
+      trigger_schema: 'triggerSchema' in m ? (m.triggerSchema as never) : null,
     }));
 }
 

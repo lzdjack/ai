@@ -32,6 +32,7 @@ function moduleOf(url: string): SimModule | null {
   if (url.startsWith('/api/v4/') || /^\/[^/]+\/.+\.git\//.test(url)) return 'gitlab';
   if (/^\/(signin|user|apps\/|envs\/)/.test(url)) return 'apollo';
   if (url.startsWith('/oss/')) return 'craft';
+  if (url.startsWith('/rest/api/2/')) return 'jira';
   return null;
 }
 
@@ -97,19 +98,21 @@ export class Faults {
   }
 
   private apply(f: Fault, req: FastifyRequest, reply: FastifyReply): void {
-    // 报文按 GitLab 的格式；其他模块接入时按各自系统的格式补分支
+    // 报文按 GitLab 的格式；Jira 用它自己的 { errorMessages } 格式
+    const body = (message: string) =>
+      f.module === 'jira' ? { errorMessages: [message], errors: {} } : { message };
     switch (f.kind) {
       case 'rate_limit':
         void reply
           .code(429)
           .header('Retry-After', String(f.retry_after_s ?? 30))
-          .send({ message: 'Retry later' });
+          .send(body('Retry later'));
         return;
       case 'unauthorized':
-        void reply.code(401).send({ message: '401 Unauthorized' });
+        void reply.code(401).send(body('401 Unauthorized'));
         return;
       case 'server_error':
-        void reply.code(500).send({ message: '500 Internal Server Error' });
+        void reply.code(500).send(body('500 Internal Server Error'));
         return;
       case 'timeout': {
         reply.hijack();

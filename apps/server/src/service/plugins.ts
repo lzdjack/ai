@@ -1,12 +1,14 @@
 // Built-in plugin provider for connectors (docs/06 §12, §13): loaded by module name from config, never
 // imported statically by core code. M1 ships connector-gitlab (code source) and connector-tita-apollo
-// (release provider); the market adds more later. Plugins are told apart by manifest.category only.
+// (release provider), P7 connector-jira (ticket source); the market adds more later. Plugins are told apart by manifest.category only.
 import {
   isCodeSource,
   isReleaseProvider,
+  isTicketSource,
   type CodeSourceConnector,
   type ConnectorPlugin,
   type ReleaseProviderConnector,
+  type TicketSourceConnector,
 } from '@cloudcraft/core-protocol';
 import { ApiFailure } from './errors.ts';
 
@@ -44,5 +46,12 @@ export function releaseProviderOf(
   const p = connectorOf(reg, pluginId);
   if (!isReleaseProvider(p))
     throw new ApiFailure(400, 'connector.not_release_provider', { plugin_id: pluginId });
+  return p;
+}
+
+export function ticketSourceOf(reg: ConnectorRegistry, pluginId: string): TicketSourceConnector {
+  const p = connectorOf(reg, pluginId);
+  if (!isTicketSource(p))
+    throw new ApiFailure(400, 'connector.not_ticket_source', { plugin_id: pluginId });
   return p;
 }

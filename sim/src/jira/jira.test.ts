@@ -1,0 +1,117 @@
+// 模拟 Jira 场景测试：令牌认证、JQL 子集（含 CHANGED TO … AFTER）、变更历史、流转、故障注入的报文格式。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildSim } from '../index.ts';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-sim-jira-'));
+let app: Awaited<ReturnType<typeof buildSim>>;
+let base = '';
+const auth = { Authorization: 'Bearer jira-pat-bot-0001' };
+
+async function req(
+  method: string,
+  url: string,
+  body?: unknown,
+  headers: Record<string, string> = auth,
+) {
+  const res = await fetch(`${base}${url}`, {
+    method,
+    headers: { ...headers, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  return { status: res.status, body: text ? JSON.parse(text) : null };
+}
+const search = async (jql: string) =>
+  (await req('GET', `/rest/api/2/search?jql=${encodeURIComponent(jql)}&expand=changelog`)).body as {
+    total: number;
+    issues: {
+      key: string;
+      changelog: { histories: { id: string; items: { toString: string }[] }[] };
+    }[];
+  };
+const minute = (d: Date) => {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}/${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+};
+
+beforeAll(async () => {
+  app = await buildSim({ dataDir: tmp });
+  await app.listen({ port: 0, host: '127.0.0.1' });
+  base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+});
+afterAll(async () => {
+  await app.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+describe('模拟 Jira', () => {
+  it('令牌认证、项目列表', async () => {
+    expect((await req('GET', '/rest/api/2/myself', undefined, {})).status).toBe(401);
+    expect((await req('GET', '/rest/api/2/myself')).body.name).toBe('bot-jira');
+    const projects = (await req('GET', '/rest/api/2/project')).body as { key: string }[];
+    expect(projects.map((p) => p.key)).toContain('DEMO');
+  });
+
+  it('JQL 按状态收单，变更历史给出交付标识，进出过目标状态的单能查出来', async () => {
+    const before = new Date(Date.now() - 60_000);
+    const a = (
+      await req('POST', '/__sim/jira/issues', {
+        project: 'DEMO',
+        summary: '按钮点了没反应',
+        assignee: 'lin.mou',
+        reporter: 'wang.mou',
+        status: 'AI修复',
+      })
+    ).body as { key: string };
+    const b = (await req('POST', '/__sim/jira/issues', { project: 'API', summary: '接口超时' }))
+      .body as {
+      key: string;
+    };
+    const now = await search('project in (DEMO, API) AND status = "AI修复" AND issuetype = "Bug"');
+    expect(now.issues.map((i) => i.key)).toEqual([a.key]);
+    const h = now.issues[0]!.changelog.histories.at(-1)!;
+    expect(h.items[0]!.toString).toBe('AI修复');
+
+    // 进了又出：当前状态查不到，CHANGED TO … AFTER 查得到
+    await req('POST', `/__sim/jira/issues/${b.key}/status`, { status: 'AI修复' });
+    await req('POST', `/__sim/jira/issues/${b.key}/status`, { status: '处理中' });
+    const gone = await search(
+      `project = API AND status CHANGED TO "AI修复" AFTER "${minute(before)}" AND status != "AI修复"`,
+    );
+    expect(gone.issues.map((i) => i.key)).toEqual([b.key]);
+    expect((await search(`updated >= "${minute(new Date(Date.now() + 120_000))}"`)).total).toBe(0);
+    expect(
+      (await req('GET', `/rest/api/2/search?jql=${encodeURIComponent('foo ~ bar')}`)).status,
+    ).toBe(400);
+
+    // 再次交给 AI：新的一条变更历史
+    await req('POST', `/__sim/jira/issues/${b.key}/status`, { status: 'AI修复' });
+    const again = await search(`key = ${b.key}`);
+    expect(
+      again.issues[0]!.changelog.histories.filter((x) => x.items[0]!.toString === 'AI修复'),
+    ).toHaveLength(2);
+  });
+
+  it('流转接口与故障注入用 Jira 的报文格式', async () => {
+    const i = (await req('POST', '/__sim/jira/issues', { project: 'DEMO', summary: 'x' })).body as {
+      key: string;
+    };
+    const tr = (await req('GET', `/rest/api/2/issue/${i.key}/transitions`)).body as {
+      transitions: { id: string; name: string }[];
+    };
+    const ai = tr.transitions.find((x) => x.name === 'AI修复')!;
+    expect(
+      (await req('POST', `/rest/api/2/issue/${i.key}/transitions`, { transition: { id: ai.id } }))
+        .status,
+    ).toBe(204);
+    expect((await req('GET', `/rest/api/2/issue/${i.key}`)).body.fields.status.name).toBe('AI修复');
+
+    await req('POST', '/__sim/faults', { module: 'jira', kind: 'unauthorized', times: 1 });
+    const r = await req('GET', '/rest/api/2/myself');
+    expect(r).toEqual({ status: 401, body: { errorMessages: ['401 Unauthorized'], errors: {} } });
+  });
+});

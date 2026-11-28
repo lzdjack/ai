@@ -1,0 +1,198 @@
+// pnpm intake:try —— P7a 验收（docs/07 P7，06 §4）：真实的模拟 Jira + connector-jira + cc-sys 采集。
+//   1. 演示团队的项目（复用 tickets:try 的那个）；接入模拟 Jira（已接过就复用），林某（lin.mou）关联到团队所有者
+//   2. 试采预览：只查不建单
+//   3. 保存触发条件（DEMO 项目、状态「AI修复」、类型 Bug），在模拟 Jira 建两张单并转到「AI修复」：
+//      一张经办人林某（找得到人），一张经办人周某（没关联，进待处理）；点「立即采集」，两张都进工作台
+//   4. 再采一次：同一次交付跳过，不重复建单
+//   5. 不点立即采集，再建一张：等定时采集（默认每 2 分钟）收进来，记录从建单到出现的时间
+// 只建单、不派执行器（修单见 tickets:try）。需要 pnpm dev:up；模拟服务在跑时要是带 Jira 的新代码。
+import { loadConfig } from '@cloudcraft/config';
+import { accountSettings, schema, signAccessToken } from '@cloudcraft/server';
+import { and, count, eq, isNull } from 'drizzle-orm';
+import { deployDemoEnv } from '../fixtures/env.ts';
+import { withSim } from '../fixtures/lib.ts';
+import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
+import { setupDemoProject } from './demo-project.ts';
+import { fail, sec, startHarness, waitFor } from './harness.ts';
+
+type Json = Record<string, unknown>;
+const c = loadConfig();
+const JIRA_TOKEN = 'jira-pat-bot-0001';
+const CONDITION = { projects: ['DEMO'], status: 'AI修复', issue_type: 'Bug' };
+
+await seedDemoRepos(c);
+const env = await deployDemoEnv(c);
+await withSim(c, async (simBase) => {
+  const jiraUp = await fetch(`${simBase}/__sim/jira`)
+    .then((r) => r.ok)
+    .catch(() => false);
+  if (!jiraUp) fail('模拟服务里没有 Jira：用新代码重启模拟服务（cd sim && npx tsx src/main.ts）');
+  const h = await startHarness(c, { leaseSeconds: 30 });
+  const token = signAccessToken(accountSettings(c), h.team.user);
+  const call = async (method: string, p: string, body?: unknown) => {
+    const res = await fetch(`${h.server}${p}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body ? { 'content-type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const json = (await res.json().catch(() => ({}))) as Json;
+    if (!res.ok) throw new Error(`${method} ${p} → ${res.status} ${JSON.stringify(json)}`);
+    return json;
+  };
+  const jira = async (p: string, body: unknown) =>
+    (await (
+      await fetch(`${simBase}${p}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    ).json()) as { key: string };
+  const ws = `/v1/workspaces/${h.team.ws}`;
+  // reads go through the owner's workspace context (row-level security)
+  const T = schema.tickets;
+  const ticketOf = (key: string) =>
+    h.asOwner((tx) =>
+      tx
+        .select({ id: T.id, status: T.status, seq_no: T.seqNo })
+        .from(T)
+        .where(and(eq(T.externalKey, key), isNull(T.deletedAt))),
+    );
+  const ticketCount = async () =>
+    (await h.asOwner((tx) => tx.select({ n: count() }).from(T)))[0]!.n;
+  const ok: string[] = [];
+  try {
+    // 1. project, Jira connector, lin.mou = the owner
+    const { project } = await setupDemoProject({
+      call,
+      ws,
+      simBase,
+      botToken: await botToken(simBase),
+      testEnvUrl: env.url,
+    });
+    const conns = (await call('GET', `${ws}/connectors`)).items as Json[];
+    const conn =
+      conns.find(
+        (x) => x.plugin_id === 'connector-jira' && (x.config as Json).base_url === simBase,
+      ) ??
+      (await call('POST', `${ws}/connectors`, {
+        plugin_id: 'connector-jira',
+        name: '模拟 Jira',
+        config: { base_url: simBase },
+        credential: { token: JIRA_TOKEN },
+      }));
+    const src = conn.id as string;
+    await call('POST', `${ws}/identities`, {
+      user_id: h.team.user,
+      connector_id: src,
+      external_id: 'lin.mou',
+      external_display: '林某',
+    }).catch(() => null);
+    const remote = (await call('GET', `${ws}/connectors/${src}/remote-projects`)).items as Json[];
+    console.log(`· 模拟 Jira 已接入，看得到 ${remote.length} 个项目；林某已关联到团队所有者`);
+
+    // 2. preview creates nothing
+    const before = await ticketCount();
+    const pv = await call('POST', `${ws}/connectors/${src}/triggers/preview`, {
+      condition: CONDITION,
+    });
+    const after = await ticketCount();
+    if (before !== after) fail('试采预览建了单');
+    console.log(`· 试采预览：命中 ${String(pv.total)} 张（${String(pv.query_text)}），没有建单`);
+    ok.push('试采预览只查不建单');
+
+    // 3. trigger, two reports, collect now
+    await call('PUT', `${ws}/connectors/${src}/triggers`, {
+      project_id: project,
+      condition: CONDITION,
+      priority_mapping: { default: 'P2', values: { Highest: 'P0', High: 'P1' } },
+      env_field_mapping: { default: 'test', values: {} },
+    });
+    const a = await jira('/__sim/jira/issues', {
+      project: 'DEMO',
+      summary: '列表筛选后分页没有回到第一页',
+      description: '在列表页按状态筛选后，分页仍停在第 3 页。',
+      priority: 'High',
+      assignee: 'lin.mou',
+      reporter: 'wang.mou',
+      status: 'AI修复',
+    });
+    const b = await jira('/__sim/jira/issues', {
+      project: 'DEMO',
+      summary: '导出按钮在暗色模式下看不清',
+      assignee: 'zhou.mou',
+      reporter: 'li.na',
+      status: 'AI修复',
+    });
+    const t0 = Date.now();
+    await call('POST', `${ws}/connectors/${src}/collect`);
+    const [ta] = await waitFor(
+      '第一张单进工作台',
+      async () => {
+        const r = await ticketOf(a.key);
+        return r.length ? r : null;
+      },
+      60_000,
+    );
+    const [tb] = await waitFor(
+      '第二张单进工作台',
+      async () => {
+        const r = await ticketOf(b.key);
+        return r.length ? r : null;
+      },
+      60_000,
+    );
+    console.log(
+      `· 立即采集：${a.key} → M-${ta!.seq_no}（${ta!.status}），${b.key} → M-${tb!.seq_no}，用时 ${sec(Date.now() - t0)}`,
+    );
+    const issues = (await call('GET', `${ws}/identity-issues`)).items as Json[];
+    const missing = issues.find((i) => i.ticket_id === tb!.id);
+    if (!missing || missing.external_id !== 'zhou.mou') fail('周某没有进待处理');
+    const A = schema.ticketAssignees;
+    const assigned = await h.asOwner((tx) =>
+      tx.select({ user_id: A.userId }).from(A).where(eq(A.ticketId, ta!.id)),
+    );
+    if (assigned[0]?.user_id !== h.team.user) fail('林某的单没有记给团队所有者');
+    console.log('· 找人：林某的单记给了团队所有者并通知；周某没关联，进了「成员与身份」待处理');
+    ok.push('收单、找人、缺人进待处理');
+
+    // 4. collect again: same hand-over skipped
+    const sources = async () =>
+      ((await call('GET', `${ws}/intake/sources`)).items as Json[]).find(
+        (x) => x.connector_id === src,
+      )!;
+    const lastAt = ((await sources()).last_run as Json).started_at;
+    await call('POST', `${ws}/connectors/${src}/collect`);
+    await waitFor(
+      '再采一次',
+      async () => {
+        const r = (await sources()).last_run as Json | null;
+        return !!r && r.started_at !== lastAt && !!r.finished_at;
+      },
+      60_000,
+    );
+    if ((await ticketOf(a.key)).length !== 1 || (await ticketOf(b.key)).length !== 1)
+      fail('重复采集建了重复的单');
+    console.log('· 再采一次：同一次交付跳过，没有重复建单');
+    ok.push('重复采集不重复建单');
+
+    // 5. the scheduled pull, no button
+    const c3 = await jira('/__sim/jira/issues', {
+      project: 'DEMO',
+      summary: '保存草稿后标题被清空',
+      assignee: 'lin.mou',
+      status: 'AI修复',
+    });
+    const t1 = Date.now();
+    console.log(`· 建了 ${c3.key}，等定时采集（每 2 分钟一次）…`);
+    await waitFor('定时采集收进来', async () => (await ticketOf(c3.key)).length > 0, 5 * 60_000);
+    console.log(`· 定时采集：${c3.key} 在建单后 ${sec(Date.now() - t1)} 出现在工作台`);
+    ok.push('5 分钟内出现在工作台');
+
+    console.log(`\n通过：${ok.join('；')}`);
+  } finally {
+    await h.close();
+  }
+});
