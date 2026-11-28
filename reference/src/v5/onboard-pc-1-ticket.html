@@ -254,28 +254,22 @@ html.dark .tsec2{background:rgba(255,255,255,.038)}
     <span class="ic3" style="background:linear-gradient(155deg,#4FA3FF,#1D6FE0)">J</span>
     <div class="grow" style="min-width:0">
       <div class="row g8"><span style="font-size:17px;font-weight:800">编辑工单连接器 · 公司 Jira</span><span class="cc-tag cc-tag-n">公司共用</span><span class="cc-tag cc-tag-g">鉴权通过</span></div>
-      <div class="f11 t3" style="margin-top:2px">工单源还可以设置收单条件并试采预览 · 令牌留空表示不修改</div>
+      <div class="f11 t3" style="margin-top:2px">按项目设置收哪些单，保存前可以先试采</div>
     </div>
     <span class="cc-close"><i data-i="x" data-s="16" data-w="2.2"></i></span>
   </div>
 
   <div class="cc-drawer-bd" style="gap:11px;padding:14px 22px">
     <div class="tsec2">
-      <div class="tsec2-h"><span>1. 平台连接与只读鉴权</span><span class="f11 t3" style="font-weight:400">平台类型锁定只读</span><span class="okpill" style="margin-left:auto;font-size:11.5px"><i data-i="check" data-s="12" data-w="3"></i>bot-jira · 只读 6 项目 · 210ms</span></div>
+      <div class="tsec2-h"><span>1. 平台连接与只读鉴权</span><span class="okpill" style="margin-left:auto;font-size:11.5px"><i data-i="check" data-s="12" data-w="3"></i>bot-jira · 只读 6 个 Jira 项目 · 210ms</span></div>
       <div class="row g10">
         <div class="grow" style="min-width:0">
           <div class="flab2">Jira 服务地址</div>
           <div class="cc-input"><i data-i="globe" data-s="14" style="color:var(--text-3)"></i><span class="mono ell">https://jira.tita.cloud</span></div>
         </div>
-        <div style="width:208px;flex:none">
-          <div class="flab2">认证方式</div>
-          <div class="cc-select"><span class="cc-sel-val">PAT 访问令牌</span><span class="cc-sel-sp"></span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></div>
-        </div>
-      </div>
-      <div class="row g10">
-        <div class="grow" style="min-width:0">
-          <div class="flab2">只读采集令牌<span>编辑态不回传明文，留空保存沿用原密文</span></div>
-          <div class="cc-input"><i data-i="lock" data-s="13" style="color:var(--text-3)"></i><span class="mono grow t2">•••••••••••••••••• 8k2m</span><span class="f11 t3">已加密</span></div>
+        <div style="width:212px;flex:none">
+          <div class="flab2">只读令牌<span>留空不修改</span></div>
+          <div class="cc-input"><i data-i="lock" data-s="13" style="color:var(--text-3)"></i><span class="mono grow t2 ell">•••••••• 8k2m</span><span class="cc-tag cc-tag-n">PAT</span></div>
         </div>
         <div style="align-self:flex-end">
           <button class="cc-btn cc-btn-glass" style="height:36px"><i data-i="zap" data-s="13" style="color:var(--ink-blue)"></i>测试连接</button>
@@ -284,21 +278,31 @@ html.dark .tsec2{background:rgba(255,255,255,.038)}
     </div>
 
     <div class="tsec2">
-      <div class="tsec2-h"><span>2. 自动收单触发条件（Trigger）</span><span class="f11 t3" style="font-weight:400">决定哪些单自动流进云匠</span>
+      <div class="tsec2-h"><span>2. 收单规则</span><span class="f11 t3" style="font-weight:400">每个项目一条 · 命中的单收进对应项目</span>
         <div class="cc-seg cc-seg-sm" style="margin-left:auto;flex:none"><span class="on">轮询 · 每 2 分钟</span><span>Webhook</span></div>
       </div>
-      <div>
-        <div class="flab2">监听的 Jira 项目<span>实时拉自当前账号可见的 6 个项目，免手敲 Key</span></div>
-        <div class="mtags">
-          <span class="mchip">OKR · 目标管理 ×</span>
-          <span class="mchip">APR · 审批 ×</span>
-          <span class="mchip">KQ · 考勤 ×</span>
-          <span class="f11 lnk w6" style="margin-left:auto;white-space:nowrap">+ 添加项目</span>
+      <div class="row g8">
+        <div class="cc-tabs" style="height:var(--ctl-sm)"><button class="cc-tab is-active">OKR</button><button class="cc-tab">审批</button><button class="cc-tab">考勤</button></div>
+        <span class="f11 lnk w6" style="white-space:nowrap">+ 再收进一个项目</span>
+        <span class="grow"></span>
+        <span class="f11 t3" style="white-space:nowrap">删除这条规则</span>
+      </div>
+      <div class="row g10">
+        <div style="width:150px;flex:none">
+          <div class="flab2">收进云匠项目</div>
+          <div class="cc-select"><i data-i="layers" data-s="13" style="color:var(--ink-blue)"></i><span class="cc-sel-val">OKR</span><span class="cc-sel-sp"></span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></div>
+        </div>
+        <div class="grow" style="min-width:0">
+          <div class="flab2">监听的 Jira 项目<span>拉自这个账号能看到的项目</span></div>
+          <div class="mtags">
+            <span class="mchip">OKR · 目标管理 ×</span>
+            <span class="f11 lnk w6" style="margin-left:auto;white-space:nowrap">+ 添加</span>
+          </div>
         </div>
       </div>
       <div class="row g10">
         <div class="grow" style="min-width:0">
-          <div class="flab2">触发状态（命中即收单）</div>
+          <div class="flab2">进入这个状态就收</div>
           <div class="cc-select"><span style="width:7px;height:7px;border-radius:50%;background:var(--blue);flex:none"></span><span class="cc-sel-val">AI修复</span><span class="cc-sel-sp"></span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></div>
         </div>
         <div class="grow" style="min-width:0">
@@ -310,18 +314,32 @@ html.dark .tsec2{background:rgba(255,255,255,.038)}
           <div class="cc-select"><span style="width:7px;height:7px;border-radius:50%;background:var(--green);flex:none"></span><span class="cc-sel-val">测试环境</span><span class="cc-sel-sp"></span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></div>
         </div>
       </div>
+      <div class="row g10">
+        <div class="grow" style="min-width:0">
+          <div class="flab2">修复人取</div>
+          <div class="cc-select"><span class="cc-sel-val">经办人</span><span class="cc-sel-sp"></span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></div>
+        </div>
+        <div class="grow" style="min-width:0">
+          <div class="flab2">复测人取<span>发测试前可换</span></div>
+          <div class="cc-select"><span class="cc-sel-val">提单人</span><span class="cc-sel-sp"></span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></div>
+        </div>
+        <div class="grow" style="min-width:0">
+          <div class="flab2">优先级对照</div>
+          <div class="cc-select"><span class="cc-sel-val ell">Highest → P0 等 4 项</span><span class="cc-sel-sp"></span><span class="cc-sel-caret"><i data-i="chevd" data-s="13"></i></span></div>
+        </div>
+      </div>
       <div class="jqlbar">
         <span class="cc-tag cc-tag-p">生成 JQL</span>
-        <span class="mono t2 ell grow">project in (OKR, APR, KQ) AND status = "AI修复" AND issuetype = Bug</span>
+        <span class="mono t2 ell grow">project = OKR AND status = "AI修复" AND issuetype = Bug</span>
         <span class="f11 lnk w6" style="white-space:nowrap">切手写 JQL</span>
       </div>
-      <div class="f11 t3">角色映射：真人修复人 = <b style="color:var(--text-2)">Jira 经办人</b> · 复测人 = <b style="color:var(--text-2)">提单人（发测试前可换）</b></div>
+      <div class="f11 t3">从保存这一刻起收单，现在已经停在「AI修复」的旧单不会一下子涌进来。</div>
     </div>
 
     <div class="drybox">
       <div class="row g8">
-        <span class="okpill" style="font-size:12.5px"><i data-i="check" data-s="13" data-w="3"></i>试采预览命中 2 张待修 Bug</span>
-        <span class="f11 t3">仅预演不建单 · 防误配把历史旧单全灌进来</span>
+        <span class="okpill" style="font-size:12.5px"><i data-i="check" data-s="13" data-w="3"></i>试采：OKR 这条命中 3 张</span>
+        <span class="f11 t3">只预览，不建单</span>
         <span class="f11 lnk w6" style="margin-left:auto">重新试采</span>
       </div>
       <div class="dryit">
@@ -332,8 +350,14 @@ html.dark .tsec2{background:rgba(255,255,255,.038)}
       <div class="dryit">
         <span class="sc10 sc-j">OKR-418</span>
         <span class="w6 grow ell">目标导入后日期偏移一天</span>
-        <span class="f11 t3">经办人 周某 · 提单人 李娜</span>
+        <span class="f11 t3">经办人 陈晨 · 提单人 李娜</span>
       </div>
+      <div class="dryit">
+        <span class="sc10 sc-j">OKR-3320</span>
+        <span class="w6 grow ell">目标对齐后父目标不更新</span>
+        <span class="f11 t3">经办人 周伟 · 提单人 王某</span>
+      </div>
+      <div class="f11 t3" style="line-height:1.5">经办人在云匠里找不到对应成员时照常建单，标「缺修复人」；去「成员与身份」关联一次，以后都认得。</div>
     </div>
   </div>
 
@@ -342,6 +366,6 @@ html.dark .tsec2{background:rgba(255,255,255,.038)}
     <span class="grow"></span>
     <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button>
     <button class="cc-btn cc-btn-lg cc-btn-glass"><i data-i="search" data-s="14"></i>试采预览</button>
-    <button class="cc-btn cc-btn-lg cc-btn-pri">保存鉴权与触发条件</button>
+    <button class="cc-btn cc-btn-lg cc-btn-pri">保存鉴权与收单规则</button>
   </div>
 </div></div><script src="icons.js"></script></body></html>

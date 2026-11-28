@@ -887,7 +887,7 @@ SET_NAV = [("spark", "linear-gradient(160deg,#C58BFF,#6A3DF0)", "全局 AI", "")
            ("server", "linear-gradient(155deg,#34D399,#059669)", "执行器", "2"),
            ("link", "linear-gradient(160deg,#38BDF8,#2563EB)", "连接器", "5"),
            ("layers", "linear-gradient(160deg,#5AA0FF,#1F6FFF)", "项目", "4"),
-           ("inbox", "linear-gradient(160deg,#4FD6E6,#16A3C0)", "来源采集", "!"), ("users", "linear-gradient(160deg,#5EDB7A,#28B04F)", "成员与身份", "1"),
+           ("inbox", "linear-gradient(160deg,#4FD6E6,#16A3C0)", "来源采集", "!"), ("users", "linear-gradient(160deg,#5EDB7A,#28B04F)", "成员与身份", "2"),
            ("key", "linear-gradient(160deg,#FFC15A,#F08A00)", "我的账号", ""), ("bell", "linear-gradient(160deg,#FF8A7A,#E0281E)", "通知", "")]
 
 
@@ -1131,35 +1131,36 @@ def p_source():
   <div class="log t2" style="margin-top:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--red) 7%,transparent)"><div class="ln"><span class="ts">15:02:11</span>GET /openapi/workorder/list → <b style="color:var(--ink-red)">401</b></div><div class="ln"><span class="ts"></span>{{"code":40101,"msg":"token expired"}}</div></div>
   <div class="row g8" style="margin-top:10px"><span class="f12 t3 grow">接入令牌过期了</span><button class="btn2 sm a-sec" style="background:var(--fill)">立即重试</button><button class="btn2 sm a-pri">更新令牌</button></div></div>'''
     rows = [("15:00", "j", "OKR-412", "对齐视图里子目标重复显示", "OKR", "o", "已收 · 等开工准备", ""),
-            ("14:58", "j", "OKR-3320", "目标对齐后父目标不更新", "OKR", "r", "没收成 · 确定不了真人修复人", "去处理 ›"),
+            ("14:58", "j", "OKR-3320", "目标对齐后父目标不更新", "OKR", "o", "已建任务 · 缺修复人", "去关联 ›"),
+            ("14:52", "j", "KQ-131", "请假审批通过后余额没扣", "—", "r", "没收成 · 考勤、人事都命中", "指定项目 ›"),
             ("14:40", "t", "TK-20871", "发起审批时点击分组，界面卡住", "审批", "n", "重复 · 同一次交付，已跳过", ""),
             ("14:32", "t", "TK-20880", "补卡后考勤统计没更新", "考勤", "g", "已建任务 · 通知了周某", ""),
-            ("14:10", "j", "KQ-118", "排班导入后日期错一天", "考勤", "g", "已建任务 · 通知了李娜", ""),
-            ("13:52", "t", "TK-20862", "按部门筛选后列表没有变化", "考勤", "g", "已建任务 · 通知了林某", ""),
-            ("13:30", "j", "APR-77", "审批流转后抄送人收不到", "审批", "g", "已建任务 · 通知了陈晨", "")]
+            ("14:20", "j", "APR-71", "审批人离职后待办没有转交", "审批", "b", "原单重新交给 AI · 沿用原任务", ""),
+            ("14:10", "j", "KQ-118", "排班导入后日期错一天", "考勤", "g", "已建任务 · 第 2 次交给 AI", ""),
+            ("13:52", "t", "TK-20862", "按部门筛选后列表没有变化", "考勤", "g", "已建任务 · 通知了林某", "")]
     tb = "".join(f'''<tr><td class="mono f12 t3">{t}</td><td><span class="sc10 sc-{s}">{"Jira" if s=="j" else "Tita"}</span></td><td><span class="mono f12 w6">{n}</span> <span class="t2">{ti}</span></td><td class="t2">{pj}</td><td><span class="tag tg-{c}">{r}</span></td><td class="lnk w6" style="text-align:right">{a}</td></tr>''' for t, s, n, ti, pj, c, r, a in rows)
     main = f'''<main class="glass pn grow" style="min-width:0">
-<header class="thead"><div class="row g10"><div class="col grow"><h1>来源采集</h1><div class="f12 t3" style="margin-top:2px">单子有没有收进来 · 管理员维护 · 各项目收哪些单在「项目 → 工单来源」里设</div></div>
+<header class="thead"><div class="row g10"><div class="col grow"><h1>来源采集</h1><div class="f12 t3" style="margin-top:2px">单子有没有收进来 · 各项目收哪些单在连接器的「收单规则」里设</div></div>
   <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「今天 Tita 漏收了吗？」</span></div></header>
 <div class="col g14 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
   <div class="row g14" style="align-items:stretch">{jira}{tita}</div>
-  <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:6px"><span class="sec grow">最近收单</span><span class="cc-seg cc-seg-xs"><span class="on">全部</span><span>没收成 1</span><span>重复跳过</span></span></div>
-    <style>.tbl.sr td{{padding:8px 10px;white-space:nowrap}}</style><table class="tbl sr"><thead><tr><th style="width:8%">时间</th><th style="width:7%">来源</th><th>工单</th><th style="width:8%">项目</th><th style="width:26%">结果</th><th style="width:9%"></th></tr></thead><tbody>{tb}</tbody></table>
-    <div class="f12 t3" style="padding:8px 0;border-top:1px solid var(--hair)">同一来源、同一工单的同一次交付只建一项任务；打回后沿用原任务。</div></div>
+  <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:6px"><span class="sec grow">最近收单</span><span class="cc-seg cc-seg-xs"><span class="on">全部</span><span>需处理 2</span><span>重复跳过</span></span></div>
+    <style>.tbl.sr td{{padding:8px 10px;white-space:nowrap}}</style><table class="tbl sr"><thead><tr><th style="width:8%">时间</th><th style="width:7%">来源</th><th>工单</th><th style="width:7%">项目</th><th style="width:27%">结果</th><th style="width:10%"></th></tr></thead><tbody>{tb}</tbody></table>
+    <div class="f12 t3" style="padding:8px 0;border-top:1px solid var(--hair)">同一来源、同一工单的同一次交付只建一项任务；找不到修复人的单照常建，等人关联。</div></div>
 </div>
 </main>'''
     def cond(p, j, t, c="t2"):
         return f'<div class="col g4" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="row"><span class="f13 w6 grow">{p}</span><span class="f12 lnk">改 ›</span></div><span class="f12 {c}">{j}</span><span class="f12 {c}">{t}</span></div>'
     right = aside(
         f'''<div class="card" style="padding:12px 14px"><div class="mini">今天</div>
-  <div class="row g8" style="margin-top:8px"><div class="col grow"><span style="font-size:24px;line-height:1.2" class="w7">12</span><span class="f11 t3">收到</span></div><div class="col grow"><span class="w7" style="font-size:24px;line-height:1.2;color:var(--ink-green)">9</span><span class="f11 t3">建了任务</span></div><div class="col grow"><span style="font-size:24px;line-height:1.2" class="w7 t3">2</span><span class="f11 t3">重复</span></div><div class="col grow"><span class="w7" style="font-size:24px;line-height:1.2;color:var(--ink-red)">1</span><span class="f11 t3">没收成</span></div></div></div>''',
+  <div class="row g8" style="margin-top:8px"><div class="col grow"><span style="font-size:24px;line-height:1.2" class="w7">12</span><span class="f11 t3">收到</span></div><div class="col grow"><span class="w7" style="font-size:24px;line-height:1.2;color:var(--ink-green)">10</span><span class="f11 t3">建了任务</span></div><div class="col grow"><span style="font-size:24px;line-height:1.2" class="w7 t3">1</span><span class="f11 t3">重复</span></div><div class="col grow"><span class="w7" style="font-size:24px;line-height:1.2;color:var(--ink-orange)">2</span><span class="f11 t3">需处理</span></div></div></div>''',
         f'''<div class="card" style="padding:12px 14px 4px"><div class="mini">各项目收哪些单</div>
   {cond("审批", "Jira APR「AI修复」→ 测试环境", "Tita 审批「AI干活」→ 正式环境")}
   {cond("考勤", "Jira KQ「AI修复」→ 测试环境", "Tita 考勤「AI干活」→ 正式环境")}
   {cond("OKR", "Jira OKR「AI修复」→ 测试环境", "Tita OKR「AI干活」→ 正式环境")}
-  {cond("OKR", "还没配置", "收到的单先放进「需要处理」", "t3")}</div>''',
+  {cond("人事", "Jira KQ「AI修复」→ 测试环境", "Tita 没有设置")}</div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">断了会丢单吗</div>
-  <div class="f12 t2" style="margin-top:6px;line-height:1.6">不会。恢复后从上次成功的时间点补收，已有的任务不会重复建。</div></div>''')
+  <div class="f12 t2" style="margin-top:6px;line-height:1.6">不会。恢复后从上次成功的时间点补收，已有的任务不会重复建；断开期间进来又出去的单放进「需处理」。</div></div>''')
     return set_left("来源采集") + main + right
 
 
@@ -1169,13 +1170,13 @@ def p_source():
 def p_members():
     def av(n, g):
         return f'<span class="av" style="width:24px;height:24px;font-size:10px;background:linear-gradient(150deg,{g})">{n}</span>'
-    M = [("林某", "#FFC9A8,#F08F7A", "lin@company.com", '<span class="tag tg-n" style="height:19px;font-size:10.5px">继承全空间</span>', "lin / 林某", '<span class="tag tg-b" style="height:19px;font-size:10.5px">管理员</span>', "g", "正常", False),
-         ("张某", "#8FD8C9,#3FAE9A", "zhang@company.com", '<span class="tag tg-n" style="height:19px;font-size:10.5px">继承部门</span>', "zhang / 张某", '<span class="tag tg-p" style="height:19px;font-size:10.5px">负责人 · OKR</span>', "g", "正常", False),
-         ("周某", "#B5E3A0,#5FB84A", "zhou@company.com", '<span class="tag tg-n" style="height:19px;font-size:10.5px">继承 + 个人PAT</span>', 'zhou / <span style="color:var(--ink-orange)">未关联</span>', '<span class="f11 t3">成员</span>', "g", "正常", False),
-         ("陈晨", "#FFD27F,#F0A23C", "chen@company.com", '<span class="tag tg-g" style="height:19px;font-size:10.5px">免配置审单</span>', "chen / 陈晨", '<span class="f11 t3">成员</span>', "g", "正常", False),
-         ("宋工", "#A5B4FC,#6366F1", "song@vendor.io", '<span class="tag tg-o" style="height:19px;font-size:10.5px">外部协作者</span>', "song / —", '<span class="tag tg-o" style="height:19px;font-size:10.5px">仅授权单</span>', "g", "正常", False),
-         ("赵磊", "#C8CCD4,#8A909B", "zhao@company.com", '<span class="tag tg-n" style="height:19px;font-size:10.5px">继承部门</span>', "zhao / 赵磊", '<span class="f11 t3">成员</span>', "n", "已停用", True)]
-    tb = "".join(f'''<tr{" style=\"opacity:.6\"" if dis else ""}><td><div class="row g6">{av(n,g)}<span class="w6">{n}</span></div></td><td class="mono f11 t2">{em}</td><td>{mode}</td><td class="f11 t2">{jt}</td><td>{role}</td><td><span class="tag tg-{c}" style="height:19px;font-size:10.5px">{s}</span></td></tr>''' for n, g, em, mode, jt, role, c, s, dis in M)
+    M = [("林某", "#FFC9A8,#F08F7A", "lin@company.com", '<span class="tag tg-n" style="height:19px;font-size:10.5px">继承全空间</span>', "lin", "u_1001", '<span class="tag tg-b" style="height:19px;font-size:10.5px">管理员</span>', "g", "正常", False),
+         ("张某", "#8FD8C9,#3FAE9A", "zhang@company.com", '<span class="tag tg-n" style="height:19px;font-size:10.5px">继承部门</span>', "zhang", "u_1002", '<span class="tag tg-p" style="height:19px;font-size:10.5px">负责人 · OKR</span>', "g", "正常", False),
+         ("周某", "#B5E3A0,#5FB84A", "zhou@company.com", '<span class="tag tg-n" style="height:19px;font-size:10.5px">继承 + 个人PAT</span>', '<span style="color:var(--ink-orange)">未关联</span>', "u_1007", '<span class="f11 t3">成员</span>', "g", "正常", False),
+         ("陈晨", "#FFD27F,#F0A23C", "chen@company.com", '<span class="tag tg-g" style="height:19px;font-size:10.5px">免配置审单</span>', "chen", "—", '<span class="f11 t3">成员</span>', "g", "正常", False),
+         ("宋工", "#A5B4FC,#6366F1", "song@vendor.io", '<span class="tag tg-o" style="height:19px;font-size:10.5px">外部协作者</span>', "—", "—", '<span class="tag tg-o" style="height:19px;font-size:10.5px">仅授权单</span>', "g", "正常", False),
+         ("赵磊", "#C8CCD4,#8A909B", "zhao@company.com", '<span class="tag tg-n" style="height:19px;font-size:10.5px">继承部门</span>', "zhao", "u_1011", '<span class="f11 t3">成员</span>', "n", "已停用", True)]
+    tb = "".join(f'''<tr{" style=\"opacity:.6\"" if dis else ""}><td><div class="row g6">{av(n,g)}<span class="w6">{n}</span></div></td><td class="mono f11 t2">{em}</td><td>{mode}</td><td class="mono f11 t2">{jt}</td><td class="mono f11 t2">{tt}</td><td>{role}</td><td><span class="tag tg-{c}" style="height:19px;font-size:10.5px">{s}</span></td></tr>''' for n, g, em, mode, jt, tt, role, c, s, dis in M)
     css = '''<style>
 .org-wrap{display:flex;flex:1;min-height:0}
 .org-tree{width:192px;flex:none;border-right:1px solid var(--hair);padding:12px 9px;display:flex;flex-direction:column;gap:3px;background:color-mix(in srgb,var(--text) 1.8%,transparent)}
@@ -1215,10 +1216,12 @@ def p_members():
     </div>
   </div>
   <div class="org-main">
-    <div class="row g10" data-pin="pend-issue" style="padding:8px 12px;border-radius:12px;background:color-mix(in srgb,var(--orange) 10%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 38%,transparent)">
-      <span class="ck" style="background:var(--btn-warn-bg);width:18px;height:18px;font-size:11px;font-weight:800">!</span>
-      <span class="f12 grow ell"><b style="color:var(--text)">OKR-3320 待确认归属：</b>Jira 经办人「张伟 (<span class="mono">zw01</span>)」匹配到人事产研 / 销售产研两位同名成员</span>
-      <span class="f12 lnk w6" style="flex:none">选人确认 ›</span>
+    <div class="card" data-pin="pend-issue" style="padding:9px 12px 6px;box-shadow:0 0 0 1.5px color-mix(in srgb,var(--orange) 45%,transparent)">
+      <div class="row g8" style="margin-bottom:4px"><span class="ck" style="background:var(--btn-warn-bg);width:18px;height:18px;font-size:11px;font-weight:800">!</span><span class="f13 w7">收进来的单缺修复人</span><span class="tag tg-o" style="height:19px;font-size:10.5px">2</span><span class="f11 t3 grow">单已经建好，补上人就会通知他</span></div>
+      <div class="row g8" style="padding:6px 0;border-top:1px solid var(--hair)"><span class="sc10 sc-j">Jira</span><span class="mono f12 w6">OKR-3320</span><span class="f12 t2 ell grow" style="min-width:0">经办人 周伟（<span class="mono">zw01</span>）没关联成员</span>
+        <button class="cc-btn cc-btn-xs cc-btn-pri">关联到成员</button><button class="cc-btn cc-btn-xs cc-btn-glass">只这张单指定</button><button class="cc-btn cc-btn-xs cc-btn-ghost" style="color:var(--ink-red)">退回</button></div>
+      <div class="row g8" style="padding:6px 0;border-top:1px solid var(--hair)"><span class="sc10 sc-t">Tita</span><span class="mono f12 w6">TK-20877</span><span class="f12 t2 ell grow" style="min-width:0">原单节点没有负责人</span>
+        <button class="cc-btn cc-btn-xs cc-btn-glass">只这张单指定</button><button class="cc-btn cc-btn-xs cc-btn-ghost" style="color:var(--ink-red)">退回</button></div>
     </div>
     <div class="inherit-box" data-pin="dept-defaults">
       <div class="row g8">
@@ -1245,7 +1248,7 @@ def p_members():
     </div>
     <div class="card" style="padding:10px 14px 4px;flex:1;min-height:0;display:flex;flex-direction:column">
       <div class="row g8" style="margin-bottom:5px"><span class="sec grow">OKR 产研 · 成员（6）</span><span class="cc-seg cc-seg-xs"><span class="on">全部 6</span><span>免配置 4</span><span>受限协作 1</span><span>已停用 1</span></span></div>
-      <table class="tbl mb2"><thead><tr><th>成员</th><th>登录邮箱</th><th>配置 / 类型</th><th>外部工单身份</th><th>角色</th><th>状态</th></tr></thead><tbody>{tb}</tbody></table>
+      <table class="tbl mb2"><thead><tr><th>成员</th><th>登录邮箱</th><th>配置 / 类型</th><th>Jira 身份</th><th>Tita 身份</th><th>角色</th><th>状态</th></tr></thead><tbody>{tb}</tbody></table>
       <span class="grow"></span>
       <div class="row g8 f12" data-pin="handoff-row" style="padding:7px 0;border-top:1px solid var(--hair)"><span class="ck" style="background:var(--btn-warn-bg);width:16px;height:16px;font-size:10px;font-weight:800">!</span><span class="t2 grow">赵磊已停用，还有 1 张单等他审核，指定新负责人后同事务移交并吊销会话</span><span class="lnk w6">停用与待办交接 ›</span></div>
     </div>
@@ -1684,6 +1687,83 @@ def p_confirm():
   <div class="f12 t2" style="line-height:1.7">记下你和确认时间。<br>之后再被采集也不会重开一轮。<br>Tita 打不开时，待办一直保留。</div></div>''')
     return ticket_list("20790") + main + right
 
+
+
+# ---------- 收单 · 缺修复人（06 §4.4）：工单页 + 补修复人弹窗 ----------
+def _nofixer_main():
+    head = ticket_head("对话", title="目标对齐后父目标不更新", tid="OKR-3320", src="JIRA",
+                       meta='OKR-3320 · <span style="color:var(--ink-orange)">P2</span> · OKR · 修复人 <span style="color:var(--ink-red);font-weight:700">待指定</span> · 测试人 王某 · 执行 Bot-02',
+                       pill=("p-red", "需要处理 · 缺修复人")).replace("代码改动 <b>3</b>", "代码改动").replace("证据 <b>4</b>", "证据")
+    XS = 'class="cc-btn cc-btn-sm'
+    return f'''<main class="glass pn grow" style="min-width:0">
+{head}
+<div class="col g12 grow" style="padding:12px 26px 6px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 56px);mask-image:linear-gradient(180deg,transparent 0,#000 56px)">
+  <div class="card flat" style="padding:12px 16px;margin-left:40px">
+    <div class="row g8"><span class="sc10 sc-j">Jira</span><span class="f13 w7 grow">原单 · 问题描述</span><span class="f12 t3">提单人 王某 · 今天 14:50</span></div>
+    <div class="f13 t2" style="margin-top:6px;line-height:1.6">把子目标对齐到新的父目标后，父目标的进度和子目标列表都没变，要刷新两次才更新。</div>
+  </div>
+  <div class="divd">14:58 从 Jira 收进来 · OKR 项目的收单规则</div>
+  <div class="row g10" style="align-items:flex-start"><span class="botav">{I("bot",16)}</span>
+    <div class="card grow" style="padding:16px 18px;border-radius:20px;box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 40%,transparent),0 14px 30px -18px rgba(255,59,48,.45)">
+      <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-danger-bg)">{I("users",14,2.2)}</span><span class="f15 w7 grow">这张单还没有修复人</span><span class="f12 t3">管理员和项目负责人都能处理</span></div>
+      <div class="f13 t2" style="margin-top:8px;line-height:1.65">Jira 经办人 <b style="color:var(--text)">周伟</b>（<span class="mono">zw01</span>）在云匠里还没关联成员，接单通知暂时没人收到。Bot 先照常修，审核要等修复人补上。</div>
+      <div class="row g8" style="margin-top:14px"><button {XS} cc-btn-pri">{I("link",13)}关联到成员</button><button {XS} cc-btn-glass">只这张单指定</button><span class="grow"></span><button {XS} cc-btn-ghost" style="color:var(--ink-red)">退回，不修了</button></div>
+    </div></div>
+  <div class="row g10" style="align-items:flex-start"><span class="botav">{I("bot",16)}</span>
+    <div class="card row g12 grow" style="padding:11px 14px;min-width:0"><span class="f14 w7">第 1 轮</span><span class="f12 t2 grow ell">Bot-02 复现中 · 用测试环境 OKR 管理员账号</span><span class="pill p-teal" style="height:22px">修复中</span></div></div>
+</div>
+{composer("OKR-3320")}
+</main>'''
+
+
+def _nofixer_right():
+    return aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">谁来处理</div>
+  <div class="kv2"><span class="t2">修复人</span><span class="f12" style="color:var(--ink-red)">待指定</span></div>
+  <div class="kv2"><span class="t2">原单经办人</span><span class="f12">周伟 · <span class="mono">zw01</span> · 没关联</span></div>
+  <div class="kv2"><span class="t2">测试人</span><span class="f12">王某（提单人）</span></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">经过</div>
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--green)"></span><i></i></div><div style="padding-bottom:8px"><div class="f13 w6">从 Jira 收单</div><div class="f12 t3">14:58 · OKR「AI修复」</div></div></div>
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--teal)"></span><i></i></div><div style="padding-bottom:8px"><div class="f13 w6">第 1 轮开始 · Bot-02</div><div class="f12 t3">14:58</div></div></div>
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--red)"></span></div><div><div class="f13 w6" style="color:var(--ink-red)">等补上修复人</div><div class="f12 t3">补上后通知他接单</div></div></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">以后怎么少遇到</div>
+  <div class="f12 t2" style="line-height:1.65">在「成员与身份」给每个人填上 Jira、Tita 身份，收单时就能直接找到人。</div></div>''')
+
+
+def p_nofixer():
+    return ticket_list("3320") + _nofixer_main() + _nofixer_right()
+
+
+def p_fixerpick():
+    def opt(on, title, desc, extra="", danger=False):
+        bd = "color-mix(in srgb,var(--blue) 55%,transparent)" if on else "var(--hair)"
+        bg = "color-mix(in srgb,var(--blue) 7%,var(--glass-2))" if on else "var(--glass-2)"
+        tc = ' style="color:var(--ink-red)"' if danger else ""
+        return f'''<div class="col g8" style="padding:11px 13px;border-radius:14px;border:1.5px solid {bd};background:{bg}">
+    <div class="row g10"><span class="cc-radio{" is-checked" if on else ""}"></span><span class="f13 w7"{tc}>{title}</span><span class="f12 t3 grow ell">{desc}</span></div>{extra}</div>'''
+    def mem(n, g, em, dept, tag="", on=False):
+        st = "background:color-mix(in srgb,var(--blue) 12%,transparent)" if on else ""
+        ck = f'<span style="color:var(--ink-blue)">{I("check",13,2.6)}</span>' if on else ""
+        return f'''<div class="row g8" style="padding:6px 8px;border-radius:9px;{st}"><span class="av" style="width:24px;height:24px;font-size:10px;background:linear-gradient(150deg,{g})">{n}</span><span class="f12 w6">{n}</span><span class="mono f11 t3">{em}</span><span class="f11 t3">{dept}</span>{tag}<span class="grow"></span>{ck}</div>'''
+    picker = f'''<div class="col g4" style="margin-left:28px">
+      <div class="cc-input" style="height:var(--ctl-sm)">{I("search",13,style="color:var(--text-3)")}<span class="f12 t3">搜索成员姓名或邮箱</span></div>
+      <div class="f11 t3" style="padding:4px 2px 0">还没关联 Jira 身份的成员</div>
+      {mem("周某", "#B5E3A0,#5FB84A", "zhou@company.com", "OKR 产研", '<span class="tag tg-o" style="height:18px;font-size:10px">Jira 未关联</span>', True)}
+      <div class="f11 t3" style="padding:4px 2px 0">其他成员</div>
+      {mem("林某", "#FFC9A8,#F08F7A", "lin@company.com", "OKR 产研")}
+      {mem("陈晨", "#FFD27F,#F0A23C", "chen@company.com", "OKR 产研")}
+    </div>'''
+    dlg = f'''<div class="scrim"></div>
+<div class="dlg" style="left:50%;top:50%;width:650px;transform:translate(-50%,-50%);padding:20px 22px">
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#FF8A7A,#E0281E)">{I("users",16,2.2)}</span><div class="col grow"><span class="f18 w7">补上修复人</span><span class="f12 t3">OKR-3320 · Jira 经办人 周伟（<span class="mono">zw01</span>）在云匠里还没关联成员</span></div><span class="cc-close">{I("x",16,2.2)}</span></div>
+  <div class="col g8" style="margin-top:14px">
+    {opt(True, "关联到成员", "以后 Jira 上 zw01 的单都直接交给这位成员", picker)}
+    {opt(False, "只这张单指定", "不改关联，下次 zw01 的单还会来问")}
+    {opt(False, "退回，不修了", "这张单关掉，Bot 停下；要有取消工单的权限", danger=True)}
+  </div>
+  <div class="row g10" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--hair)"><span class="f12 t3 grow">确认后补上修复人周某并通知他接单；可在「成员与身份」解除关联</span><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri" style="padding:0 18px">{I("check",14,2.6)}关联并通知</span></div>
+</div>'''
+    return ticket_list("3320") + _nofixer_main() + _nofixer_right() + '<!--OVERLAY-->' + dlg
 
 # ---------- 9 → 10 复测通过 · 等修复人点「合回主分支」 ----------
 def p_pubpassed():
@@ -2583,5 +2663,7 @@ PAGES = {
     "acctneed": ("工单 · 第一次发布配账号", "chat", p_acctneed()),
     "mrmain": ("发布 · 合回主分支 MR 审核", "pub", p_mrmain()),
     "confirm": ("工单 · 待原平台确认", "chat", p_confirm()),
+    "nofixer": ("工单 · 缺修复人", "chat", p_nofixer()),
+    "fixerpick": ("补上修复人", "chat", p_fixerpick()),
     "pubpassed": ("工单 · 发布 · 复测通过", "chat", p_pubpassed()),
 }
