@@ -2,6 +2,7 @@
 // its platform; the core never branches on which platform it is. Credentials reach a connector in
 // memory for one call and are stored only as envelopes (06 §2.10).
 import { Type, type Static, type TSchema } from 'typebox';
+import type { TicketSourceConnector } from './intake.ts';
 
 export type ConnectorCategory = 'code_source' | 'ticket_source' | 'release' | 'notify';
 
@@ -221,11 +222,14 @@ export interface ReleaseProviderConnector {
 }
 
 /** Any installed connector plugin, told apart by manifest.category. */
-export type ConnectorPlugin = CodeSourceConnector | ReleaseProviderConnector;
+export type ConnectorPlugin =
+  CodeSourceConnector | ReleaseProviderConnector | TicketSourceConnector;
 export const isCodeSource = (p: ConnectorPlugin): p is CodeSourceConnector =>
   p.manifest.category === 'code_source';
 export const isReleaseProvider = (p: ConnectorPlugin): p is ReleaseProviderConnector =>
   p.manifest.category === 'release';
+export const isTicketSource = (p: ConnectorPlugin): p is TicketSourceConnector =>
+  p.manifest.category === 'ticket_source';
 
 // ---------- API ----------
 
@@ -347,6 +351,8 @@ export interface PluginInfo {
   auth_schema: TSchema;
   personal_auth_schema: TSchema | null;
   target_schema: TSchema | null;
+  /** ticket sources: JSON Schema of one trigger's condition */
+  trigger_schema: TSchema | null;
 }
 
 export interface ProjectRow {

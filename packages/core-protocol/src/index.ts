@@ -8,4 +8,5 @@ export * from './api-tickets.ts';
 export * from './permissions.ts';
 export * from './browser-repro.ts';
 export * from './connectors.ts';
+export * from './intake.ts';
 export * from './runner-transport.ts';
