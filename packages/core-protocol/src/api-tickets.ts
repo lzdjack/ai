@@ -1,5 +1,6 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
+import type { UsedSkill } from './skills.ts';
 
 export const TICKET_STATUSES = [
   'pending',
@@ -160,6 +161,8 @@ export interface DeliveryCard {
   risk_reasons: string[];
   delivery_digest: string;
   model: string | null;
+  /** the Skills the round's AI steps used (06 §5.9); cards delivered before P8d have none */
+  skills?: UsedSkill[];
 }
 
 /** GET /v1/workspaces/:ws/tickets item (newest change first). */

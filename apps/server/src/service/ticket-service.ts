@@ -23,6 +23,7 @@ import {
   type TicketDetail,
   workflowChain,
   type WorkflowGraph,
+  type UsedSkill,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
@@ -58,6 +59,7 @@ import { publish } from './changes.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, notify, permissionsOf } from './iam-service.ts';
+import { roundSkills } from './skill-service.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import {
   compileRound,
@@ -152,11 +154,14 @@ async function startRound(
     envs.find((e) => o.ticket.reproEnvCode && e.envCode === o.ticket.reproEnvCode) ??
     envs.find((e) => e.envTier === 'test_gate');
   const workflow = await currentWorkflow(tx, ctx, o.project.id);
+  // the Skill versions of this moment, frozen for the round: edits reach the next one (06 §5.9)
+  const skills = await roundSkills(tx, ctx, o.project.id, workflow.graph);
   const round = o.queuedRoundId
     ? await updateRow(tx, ctx, rounds, o.queuedRoundId, {
         status: 'fixing',
         queueReason: null,
         workflowTemplateVersionId: workflow.versionId,
+        skillsSnapshot: skills.snapshot,
       } as never)
     : await insertRow(tx, ctx, rounds, {
         projectId: o.project.id,
@@ -165,8 +170,10 @@ async function startRound(
         cause: o.cause,
         status: 'fixing',
         workflowTemplateVersionId: workflow.versionId,
+        skillsSnapshot: skills.snapshot,
       });
   const plan = compileRound(workflow.graph, {
+    skills: skills.byNode,
     repos: o.repoSpecs,
     conditions: roundConditions(o.repoSpecs, o.ticket, o.cause),
     ...(o.restart && workflow.graph.upstream_evidence_policy !== 'fresh_run'
@@ -1093,6 +1100,7 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
         ],
         touched_tests: (fo.touched_tests as string[]) ?? [],
         model: typeof fo.model === 'string' ? fo.model : null,
+        skills: roundUsedSkills(plan, runs),
       },
     };
   });
@@ -1129,6 +1137,19 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
       fence: lease.fence,
     });
   });
+}
+
+/** What the round's AI steps used, each version once (the latest finished run of each step). */
+function roundUsedSkills(plan: Plan, runs: (typeof nodeRuns.$inferSelect)[]): UsedSkill[] {
+  const seen = new Map<string, UsedSkill>();
+  for (const k of plan.nodes.filter((n) => n.node_kind === 'ai_agent').map((n) => n.key)) {
+    const run = runs.find(
+      (r) => r.nodeKey === k && (r.status === 'done' || r.status === 'skipped_inherited'),
+    );
+    for (const u of (run?.usedSkillVersions ?? []) as UsedSkill[])
+      if (!seen.has(u.version_id)) seen.set(u.version_id, u);
+  }
+  return [...seen.values()];
 }
 
 async function recordDelivery(

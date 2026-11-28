@@ -35,6 +35,7 @@ import {
   WORKFLOW_NODE_SIZE,
   WORKFLOW_PRESETS,
   validateWorkflow,
+  type ProjectSkillView,
   type WorkflowGraph,
   type WorkflowIssue,
   type WorkflowNode,
@@ -444,6 +445,7 @@ function Editor(p: WorkflowEditorProps) {
   const [menu, setMenu] = useState<'preset' | 'history' | null>(null);
   const [versions, setVersions] = useState<WorkflowVersionView[] | null>(null);
   const [viewing, setViewing] = useState<{ no: number; graph: WorkflowGraph } | null>(null);
+  const [skills, setSkills] = useState<ProjectSkillView[] | null>(null);
 
   // saves run one after another, each with the rev the last one returned
   const rev = useRef(0);
@@ -477,6 +479,13 @@ function Editor(p: WorkflowEditorProps) {
   useEffect(() => {
     void load();
   }, [load]);
+  // what a step may mount; without it the panel still shows the mounts, by id only
+  useEffect(() => {
+    p.calls.projectSkills(p.projectId).then(
+      (l) => setSkills(l.items),
+      () => setSkills([]),
+    );
+  }, [p.calls, p.projectId]);
   // the next version number comes after the newest one, not after the one in use (切回 an older one)
   const currentId = view?.current.id;
   useEffect(() => {
@@ -886,6 +895,7 @@ function Editor(p: WorkflowEditorProps) {
         node={selected}
         editable={editable}
         versionNo={view.current.version_no}
+        skills={skills}
         onChange={edit}
       />
     </>

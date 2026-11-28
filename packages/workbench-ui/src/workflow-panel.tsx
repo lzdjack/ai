@@ -8,6 +8,8 @@ import {
   isCodeReview,
   isProdRelease,
   isTestRelease,
+  type ProjectSkillView,
+  type SkillMount,
   type WorkflowGraph,
   type WorkflowNode,
 } from '@cloudcraft/core-protocol';
@@ -217,12 +219,130 @@ function Toggles(p: {
   );
 }
 
+/**
+ * The Skills a step mounts (06 §5.9 P3): ticked rows, each adding to the outer ones or replacing the
+ * one with its name. A row unticked here stays in the list until another step is picked, so it can be
+ * ticked again; 「+ 选 Skill」 mounts one more.
+ */
+function StepSkills(p: {
+  mounts: SkillMount[];
+  /** the project's Skills; null while loading */
+  pool: ProjectSkillView[] | null;
+  editable: boolean;
+  onChange: (xs: SkillMount[]) => void;
+}) {
+  const t = useT();
+  const [off, setOff] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
+  const byId = new Map((p.pool ?? []).map((s) => [s.id, s]));
+  const listed = new Set([...p.mounts.map((m) => m.skill_id), ...off]);
+  const rest = (p.pool ?? []).filter((s) => !listed.has(s.id));
+  const mount = (id: string) => {
+    setOff(off.filter((x) => x !== id));
+    p.onChange([...p.mounts, { skill_id: id, mode: 'merge' }]);
+  };
+  const row = (id: string, m: SkillMount | null) => {
+    const s = byId.get(id);
+    return (
+      <div key={id} className={`row g8 f12 wf-skill${m ? '' : ' t3'}`}>
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={!!m}
+          disabled={!p.editable}
+          className={`cc-checkbox${m ? ' is-checked' : ''}${p.editable ? '' : ' is-disabled'}`}
+          onClick={() => {
+            if (!m) return mount(id);
+            setOff([...off, id]);
+            p.onChange(p.mounts.filter((x) => x.skill_id !== id));
+          }}
+        >
+          {m ? <CheckIcon width={11} height={11} /> : null}
+        </button>
+        <span className={`grow ell${m ? ' w6' : ''}`}>
+          {s ? `${s.name} v${s.version.version_no}` : t('wfe.p.skills_gone')}
+        </span>
+        {m ? (
+          <button
+            type="button"
+            disabled={!p.editable}
+            className={`cc-tag ${m.mode === 'override' ? 'cc-tag-p' : 'cc-tag-n'}`}
+            title={t('wfe.p.skills_mode_tip')}
+            onClick={() =>
+              p.onChange(
+                p.mounts.map((x) =>
+                  x.skill_id === id
+                    ? { ...x, mode: x.mode === 'override' ? 'merge' : 'override' }
+                    : x,
+                ),
+              )
+            }
+          >
+            {t(`wfe.p.skills_${m.mode}`)}
+          </button>
+        ) : null}
+        <span className="f11 t3 mono">
+          {!m ? t('wfe.p.skills_off') : s ? `${s.version.token_estimate}t` : ''}
+        </span>
+      </div>
+    );
+  };
+  const rows = [
+    ...p.mounts.map((m) => row(m.skill_id, m)),
+    ...off.filter((id) => byId.has(id)).map((id) => row(id, null)),
+  ];
+  return (
+    <div className="cc-field">
+      <div className="cc-field-hd">
+        <span>{t('wfe.p.skills')}</span>
+        {p.editable && rest.length ? (
+          <span className="wf-sel">
+            <button type="button" className="ob-lnk f12 w6" onClick={() => setOpen(!open)}>
+              {t('wfe.p.skills_add')}
+            </button>
+            {open ? (
+              <>
+                <div className="ik-popscrim" onClick={() => setOpen(false)} />
+                <div className="cc-menu ik-pop wf-pop" role="menu">
+                  {rest.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="menuitem"
+                      className="cc-menu-item"
+                      onClick={() => {
+                        mount(s.id);
+                        setOpen(false);
+                      }}
+                    >
+                      <span className="grow ell">{`${s.name} v${s.version.version_no}`}</span>
+                      <span className="f11 t3 mono">{`${s.version.token_estimate}t`}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+          </span>
+        ) : null}
+      </div>
+      <div className="col g4 wf-skills">
+        {rows.length ? rows : <span className="f12 t3">{t('wfe.p.skills_empty')}</span>}
+      </div>
+      <div className="f11 t3" style={{ lineHeight: 1.5 }}>
+        {t('wfe.p.skills_hint')}
+      </div>
+    </div>
+  );
+}
+
 export function NodePanel(p: {
   graph: WorkflowGraph;
   node: WorkflowNode | null;
   editable: boolean;
   /** the version in use; rounds already running keep it */
   versionNo: number;
+  /** the project's Skills a step may mount; null while loading */
+  skills: ProjectSkillView[] | null;
   onChange: (g: WorkflowGraph) => void;
 }) {
   const t = useT();
@@ -260,6 +380,13 @@ export function NodePanel(p: {
               on={c.require_repro !== false}
               disabled={!editable}
               onChange={(on) => conf({ require_repro: on })}
+            />
+            <StepSkills
+              key={n.key}
+              mounts={n.skill_bindings.skills}
+              pool={p.skills}
+              editable={editable}
+              onChange={(xs) => patch({ skill_bindings: { ...n.skill_bindings, skills: xs } })}
             />
             <Field title={t('wfe.p.instructions')}>
               <textarea

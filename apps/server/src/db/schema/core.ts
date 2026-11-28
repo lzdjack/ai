@@ -103,6 +103,8 @@ export const nodeRuns = projectTable(
     /** the runner that holds / held this run (06 §2.5 executor_id) */
     executorId: uuid(),
     structuredOutput: jsonb(),
+    /** the Skill versions this run loaded or read (06 §5.9), shown on the delivery card */
+    usedSkillVersions: jsonb().notNull().default([]),
     errorRaw: text(),
     startedAt: ts(),
     finishedAt: ts(),

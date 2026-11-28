@@ -157,6 +157,8 @@ export const rounds = projectTable(
     flowInstanceId: uuid(),
     /** the workflow version this round runs, its delivery included (06 §5.1a D1) */
     workflowTemplateVersionId: uuid(),
+    /** the Skill versions each AI step of this round loads, frozen at its start (06 §5.9) */
+    skillsSnapshot: jsonb().notNull().default({}),
     queueReason: text(),
     /** why the round needs help (machine gate, fact mismatch, engine stop …) */
     helpReason: text(),

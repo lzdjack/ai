@@ -10,6 +10,7 @@ import { NotFoundError, RevConflictError } from './db/write.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
+import { skillRoutes } from './routes/skill-routes.ts';
 import { workflowRoutes } from './routes/workflow-routes.ts';
 import { runnerRoutes } from './routes/runner-routes.ts';
 import { sourceRoutes } from './routes/source-routes.ts';
@@ -82,6 +83,7 @@ export function buildApp(o: {
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
+  skillRoutes(app, o.db, o.accounts);
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

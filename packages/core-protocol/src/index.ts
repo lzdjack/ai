@@ -11,3 +11,4 @@ export * from './connectors.ts';
 export * from './intake.ts';
 export * from './runner-transport.ts';
 export * from './workflow.ts';
+export * from './skills.ts';

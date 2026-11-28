@@ -72,7 +72,7 @@ export function insertNode(
     phase: before.phase,
     node_kind: kind,
     fanout_mode: 'per_ticket',
-    skill_bindings: { skill_ids: [], override_mode: 'merge', node_instructions: '' },
+    skill_bindings: { skills: [], node_instructions: '' },
     run_when: null,
     position: before.position,
     ...defaults(kind),

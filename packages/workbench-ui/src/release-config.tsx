@@ -8,6 +8,7 @@ import type {
   ConnectorRow,
   EnvironmentRow,
   PluginInfo,
+  ProjectSkillList,
   ReleaseConfigRequest,
   ReleaseSettingsView,
   RemoteBranch,
@@ -55,6 +56,8 @@ export interface SettingsCalls extends OnboardingCalls {
     versionId: string,
     rev: number,
   ): Promise<WorkflowTemplateView>;
+  /** the Skills a step of this project may mount (P8d, 06 §5.9) */
+  projectSkills(projectId: string): Promise<ProjectSkillList>;
 }
 
 type Item = ReleaseSettingsView['items'][number];

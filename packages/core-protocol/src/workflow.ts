@@ -2,6 +2,7 @@
 // edited as a draft and published as immutable versions. A round binds the version current when it
 // starts; the delivery of an approved round goes on with that same version (06 §5.1a, D1).
 import { Type, type Static } from 'typebox';
+import { SkillMount } from './skills.ts';
 
 export const WORKFLOW_NODE_KINDS = [
   'host_prepare',
@@ -91,8 +92,8 @@ export const WorkflowNode = Type.Object(
     config: Type.Record(Type.String(), Type.Unknown()),
     skill_bindings: Type.Object(
       {
-        skill_ids: Type.Array(Type.String(), { maxItems: 20 }),
-        override_mode: Type.Union([Type.Literal('merge'), Type.Literal('override')]),
+        /** P3 of 06 §5.9: loaded in this step only */
+        skills: Type.Array(SkillMount, { maxItems: 20 }),
         node_instructions: Type.String({ maxLength: 2000 }),
       },
       { additionalProperties: false },

@@ -183,6 +183,16 @@ drop policy if exists cc_definer on outbox;
 drop trigger if exists cc_append_only on outbox;
 drop trigger if exists cc_audit_probe on outbox;
 
+-- project_skills (project, audit)
+alter table project_skills enable row level security;
+alter table project_skills force row level security;
+drop policy if exists cc_tenant on project_skills;
+create policy cc_tenant on project_skills using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on project_skills;
+drop trigger if exists cc_append_only on project_skills;
+drop trigger if exists cc_audit_probe on project_skills;
+create trigger cc_audit_probe after insert or update or delete on project_skills for each row execute function cc_audit_probe('workspace_id');
+
 -- projects (workspace, audit, definer)
 alter table projects enable row level security;
 alter table projects force row level security;
@@ -335,6 +345,26 @@ drop policy if exists cc_definer on secret_items;
 drop trigger if exists cc_append_only on secret_items;
 drop trigger if exists cc_audit_probe on secret_items;
 create trigger cc_audit_probe after insert or update or delete on secret_items for each row execute function cc_audit_probe('workspace_id');
+
+-- skill_versions (mixed, audit)
+alter table skill_versions enable row level security;
+alter table skill_versions force row level security;
+drop policy if exists cc_tenant on skill_versions;
+create policy cc_tenant on skill_versions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
+drop policy if exists cc_definer on skill_versions;
+drop trigger if exists cc_append_only on skill_versions;
+drop trigger if exists cc_audit_probe on skill_versions;
+create trigger cc_audit_probe after insert or update or delete on skill_versions for each row execute function cc_audit_probe('workspace_id');
+
+-- skills (mixed, audit)
+alter table skills enable row level security;
+alter table skills force row level security;
+drop policy if exists cc_tenant on skills;
+create policy cc_tenant on skills using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
+drop policy if exists cc_definer on skills;
+drop trigger if exists cc_append_only on skills;
+drop trigger if exists cc_audit_probe on skills;
+create trigger cc_audit_probe after insert or update or delete on skills for each row execute function cc_audit_probe('workspace_id');
 
 -- test_records (project, audit)
 alter table test_records enable row level security;
