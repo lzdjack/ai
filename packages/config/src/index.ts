@@ -56,7 +56,7 @@ export const ConfigSchema = Type.Object({
   // 连接器插件（06 §12）：按模块名加载，逗号分隔；一期内置 GitLab
   CC_CONNECTOR_PLUGINS: Type.String({
     default:
-      '@cloudcraft/connector-gitlab,@cloudcraft/connector-tita-apollo,@cloudcraft/connector-jira',
+      '@cloudcraft/connector-gitlab,@cloudcraft/connector-tita-apollo,@cloudcraft/connector-jira,@cloudcraft/connector-tita',
   }),
 });
 

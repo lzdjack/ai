@@ -297,6 +297,9 @@ importers:
       '@cloudcraft/connector-jira':
         specifier: workspace:*
         version: link:../../plugins/connector-jira
+      '@cloudcraft/connector-tita':
+        specifier: workspace:*
+        version: link:../../plugins/connector-tita
       '@cloudcraft/connector-tita-apollo':
         specifier: workspace:*
         version: link:../../plugins/connector-tita-apollo
@@ -431,7 +434,14 @@ importers:
         specifier: 1.4.7
         version: 1.4.7
 
-  plugins/connector-tita: {}
+  plugins/connector-tita:
+    dependencies:
+      '@cloudcraft/core-protocol':
+        specifier: workspace:*
+        version: link:../../packages/core-protocol
+      typebox:
+        specifier: 1.4.7
+        version: 1.4.7
 
   plugins/connector-tita-apollo:
     dependencies:
@@ -475,6 +485,12 @@ importers:
       '@cloudcraft/config':
         specifier: workspace:*
         version: link:../packages/config
+      '@cloudcraft/connector-jira':
+        specifier: workspace:*
+        version: link:../plugins/connector-jira
+      '@cloudcraft/connector-tita':
+        specifier: workspace:*
+        version: link:../plugins/connector-tita
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../packages/core-protocol
