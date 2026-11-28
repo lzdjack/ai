@@ -205,19 +205,23 @@ export function useReleaseTab(o: {
           ticketNo={o.detail.no}
           round={round}
           sha={sha?.slice(0, 7) ?? ''}
+          restart={view.restart}
           onClose={() => setReject(null)}
           onSubmit={async (v) => {
+            const from = v.restart_from ? { restart_from: v.restart_from } : {};
             if (reject.kind === 'mr')
               await calls.reviewMerge(id, {
                 decision: 'reject',
                 expected_head_sha: vm.reviewHead ?? '',
                 comment: v.comment,
+                ...from,
               });
             else
               await calls.retest(id, {
                 decision: 'reject',
                 release_task_id: reject.task,
                 comment: v.comment,
+                ...from,
               });
             setReject(null);
             await load();

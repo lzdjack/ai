@@ -50,16 +50,26 @@ interface Facts {
   stepsDone: number;
 }
 
-/** Where a stage stands, from the latest run of each of its nodes. */
+/**
+ * Where a stage stands, from the latest run of each of its nodes. The template may leave steps out
+ * or skip them by condition (06 §5.1a): those count as done, and a test stage without a retest is
+ * done once it is released.
+ */
 function standing(o: {
   stage: ReleaseStage;
   flowStatus: string;
+  plan: Plan;
   runs: Map<string, Run>;
   rejectedMr: boolean;
   taskStatus: string | null;
 }): Facts {
   const groups = DELIVERY_STEPS[o.stage];
-  const status = (k: string) => o.runs.get(k)?.status ?? 'pending';
+  const has = (k: string) => o.plan.nodes.some((n) => n.key === k && !n.skip);
+  const status = (k: string) => {
+    if (!has(k)) return 'done';
+    const s = o.runs.get(k)?.status ?? 'pending';
+    return s === 'skipped' || s === 'skipped_inherited' ? 'done' : s;
+  };
   const done = groups.map((ks) => ks.every((k) => status(k) === 'done'));
   const at = (state: ReleaseRowState, step: number | null = null): Facts => ({
     state,
@@ -67,8 +77,9 @@ function standing(o: {
     stepsDone: done.filter(Boolean).length,
   });
   // a stage that got as far as its goal stays that way, whatever happens to the flow later
-  if (o.stage === 'test' && status('retest') === 'done') return at('retest_passed');
-  if (o.stage === 'production' && done.every(Boolean)) return at('effective');
+  if (o.stage === 'test' && has('retest') && status('retest') === 'done')
+    return at('retest_passed');
+  if ((o.stage === 'production' || !has('retest')) && done.every(Boolean)) return at('effective');
   if (o.taskStatus === 'retest_rejected') return at('retest_rejected');
   if (o.flowStatus !== 'running') return at(o.rejectedMr ? 'review_rejected' : 'cancelled');
   const failed = groups.findIndex((ks) => ks.some((k) => status(k) === 'failed'));
@@ -218,6 +229,7 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
           const s = standing({
             stage,
             flowStatus: f.status,
+            plan,
             runs: latest,
             rejectedMr: rejected.some(
               (m) => m.flowId === f.id && m.direction === (stage === 'test' ? 'to_env' : 'to_main'),

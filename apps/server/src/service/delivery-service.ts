@@ -1,29 +1,42 @@
 // The delivery segment of a ticket (docs/06 §3.3, §2.6, §6.3–§6.5, §7.1–§7.4; 05 steps 5–12).
 //
 // 「发布到测试环境」 starts one delivery flow for the approved round. Its frozen plan is the delivery
-// segment of the workflow version the round bound (「发测试与复测 → 合主干与发正式」, the one shape
-// publishing accepts so far), one node per step so every step has its own node run, its own
-// executor and its own retry (06 §3.3 table, compiled):
+// segment of the workflow version the round bound, step by step in the template's order, one node
+// per piece of work so every piece has its own node run, its own executor and its own retry
+// (06 §3.3 table, §5.1a, compiled):
 //
-//   test:   MR open (cc-sys) → MR review (person) → merge (release executor, reviewer's account)
-//           → build (build sandbox) → publish → release → verify (release executor, clicker's
-//           account) → notify (cc-sys)
-//   retest: the tester passes or sends back
-//   main:   the assignee asks to merge back → MR open → review → merge
-//   prod:   a production releaser clicks (three gates computed now) → build on main → publish →
-//           release → verify → notify
+//   test release:  MR open (cc-sys) → MR review (person) → merge (release executor, reviewer's
+//                  account) → build (build sandbox) → publish → release → verify (release executor,
+//                  clicker's account) → notify (cc-sys) → retest, when the step asks for one
+//   merge to main: the assignee asks to merge back (only after a test release) → MR open → review
+//                  → merge; a production step with merge_main brings its own
+//   approval:      a person in charge lets it go on or sends it back
+//   production:    a production releaser clicks (gates computed now) → build on main → publish →
+//                  release → verify → notify
 //
-// Steps with outside effects never retry by themselves: a failure holds the flow until a person
-// clicks 「从这一步重试」 (advance() hold_on_fail), and the retry reads back first.
-// Sending back (MR or retest) cancels the flow and starts the next round on the same fix/ branch.
+// A step whose condition does not hold is compiled as skipped. Steps with outside effects never
+// retry by themselves: a failure holds the flow until a person clicks 「从这一步重试」 (advance()
+// hold_on_fail), and the retry reads back first. Sending back to an execution step cancels the flow
+// and starts the next round on the same fix/ branch; sending a retest or approval back to the test
+// release rebuilds it in place, in the same round.
 import {
   grants,
+  isApproval,
+  isCodeReview,
+  isMainMerge,
+  isProdRelease,
+  isTestRelease,
+  runWhenMatches,
+  workflowChain,
+  type ApprovalRequest,
   type DeliveryNodeView,
   type DeliveryView,
   type MergeReviewRequest,
   type RetestRequest,
   type RetryDeliveryRequest,
+  type RunWhenFacts,
   type StartTestReleaseRequest,
+  type WorkflowGraph,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
@@ -54,7 +67,12 @@ import {
   type ActorPolicy,
 } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
-import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
+import {
+  PLAN_SCHEMA_VERSION,
+  type Plan,
+  type PlanNode,
+  type PlanSkip,
+} from '../orchestrator/advance.ts';
 import { RUN_NODE, pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
@@ -63,14 +81,18 @@ import { tr } from './i18n.ts';
 import { inWorkspace, notify, permissionsOf } from './iam-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
-import { restartRound, ticketNo, ticketSummary } from './ticket-service.ts';
+import { pickRestart, restartRound, ticketNo, ticketSummary } from './ticket-service.ts';
+import { restartChoices, roundConditions, type RestartAt } from './workflow-compile.ts';
+import { graphOfVersion } from './workflow-service.ts';
 
-export type Stage = 'test' | 'retest' | 'main' | 'production';
+export type Stage = 'test' | 'retest' | 'main' | 'production' | 'approval';
 
 /** What a delivery node's frozen config holds (one target repo in M1; bundles come later, 06 §7.4.3). */
 export interface DeliveryNodeConfig {
   stage: Stage;
-  step?: 'open' | 'review' | 'merge' | 'request';
+  step?: 'open' | 'review' | 'merge' | 'request' | 'approve';
+  /** the step of the workflow template the node belongs to */
+  template_key: string;
   slot?: 'build' | 'publish' | 'release' | 'verify' | 'notify';
   /** cr_merge direction */
   direction?: 'to_env' | 'to_main';
@@ -79,6 +101,8 @@ export interface DeliveryNodeConfig {
   env_id: string | null;
   release_config_id: string;
   tester_id?: string;
+  /** approval: who may let it go on (06 §2.4 actor policy); default anyone who may release */
+  approvers?: ActorPolicy;
 }
 
 export const cfgOf = (n: PlanNode | undefined) =>
@@ -86,53 +110,99 @@ export const cfgOf = (n: PlanNode | undefined) =>
 
 const RELEASE_SLOTS = ['build', 'publish', 'release', 'verify', 'notify'] as const;
 
-function compileDelivery(o: {
+/**
+ * The delivery segment of the round's workflow version as a plan (06 §5.1a item 1): the steps after
+ * the code review in order, each spelled out into the nodes it runs. A step whose condition does not
+ * hold keeps its nodes, compiled as skipped.
+ */
+export function compileDelivery(o: {
+  graph: WorkflowGraph;
+  conditions: RunWhenFacts;
   repos: Plan['repos'];
-  base: Omit<DeliveryNodeConfig, 'stage' | 'env_id'>;
-  testEnvId: string;
+  base: Omit<DeliveryNodeConfig, 'stage' | 'env_id' | 'template_key'>;
+  testEnvId: string | null;
   prodEnvId: string | null;
-  testerId: string;
+  testerId: string | null;
 }): Plan {
-  const node = (
-    key: string,
-    kind: 'auto' | 'human',
-    nodeKind: string,
-    c: Partial<DeliveryNodeConfig> & { stage: Stage },
-  ): PlanNode => ({
-    key,
-    kind,
-    node_kind: nodeKind,
-    config: {
-      ...o.base,
-      env_id: c.stage === 'production' || c.stage === 'main' ? o.prodEnvId : o.testEnvId,
-      ...c,
-    },
-    // every automatic step waits for a person when it fails (06 §3.3)
-    ...(kind === 'auto' ? { hold_on_fail: true } : {}),
-  });
-  const mr = (prefix: string, stage: Stage, direction: 'to_env' | 'to_main') => [
-    node(`${prefix}_mr_open`, 'auto', 'cr_merge', { stage, step: 'open', direction }),
-    node(`${prefix}_mr_review`, 'human', 'cr_merge', { stage, step: 'review', direction }),
-    node(`${prefix}_mr_merge`, 'auto', 'cr_merge', { stage, step: 'merge', direction }),
-  ];
-  const release = (prefix: string, stage: Stage) =>
-    RELEASE_SLOTS.map((slot) =>
-      node(`${prefix}_${slot}`, 'auto', 'release_deploy', { stage, slot }),
-    );
-  return {
-    plan_schema_version: PLAN_SCHEMA_VERSION,
-    repos: o.repos,
-    nodes: [
-      ...mr('test', 'test', 'to_env'),
-      ...release('test', 'test'),
-      node('retest', 'human', 'human_gate', { stage: 'retest', tester_id: o.testerId }),
-      node('main_request', 'human', 'cr_merge', { stage: 'main', step: 'request' }),
-      ...mr('main', 'main', 'to_main'),
-      node('prod_request', 'human', 'release_deploy', { stage: 'production', step: 'request' }),
-      ...release('prod', 'production'),
-    ],
-  };
+  const chain = workflowChain(o.graph) ?? [];
+  const steps = chain.slice(chain.findIndex(isCodeReview) + 1);
+  const nodes: PlanNode[] = [];
+  // the assignee asks for the merge back only once a test release has run (05 step 10)
+  let tested = false;
+  for (const s of steps) {
+    const skip: PlanSkip | undefined = runWhenMatches(s.run_when, o.conditions)
+      ? undefined
+      : { status: 'skipped', reason: 'run_when' };
+    const node = (
+      key: string,
+      kind: 'auto' | 'human',
+      nodeKind: string,
+      c: Partial<DeliveryNodeConfig> & { stage: Stage },
+    ): PlanNode => ({
+      key,
+      kind,
+      node_kind: nodeKind,
+      title: s.title,
+      config: {
+        ...o.base,
+        env_id:
+          c.stage === 'production' || c.stage === 'main'
+            ? o.prodEnvId
+            : c.stage === 'approval'
+              ? null
+              : o.testEnvId,
+        template_key: s.key,
+        ...c,
+      },
+      // every automatic step waits for a person when it fails (06 §3.3)
+      ...(kind === 'auto' ? { hold_on_fail: true } : {}),
+      ...(skip ? { skip } : {}),
+    });
+    const mr = (prefix: string, stage: Stage, direction: 'to_env' | 'to_main') => [
+      node(`${prefix}_mr_open`, 'auto', 'cr_merge', { stage, step: 'open', direction }),
+      node(`${prefix}_mr_review`, 'human', 'cr_merge', { stage, step: 'review', direction }),
+      node(`${prefix}_mr_merge`, 'auto', 'cr_merge', { stage, step: 'merge', direction }),
+    ];
+    const release = (prefix: string, stage: Stage) =>
+      RELEASE_SLOTS.map((slot) =>
+        node(`${prefix}_${slot}`, 'auto', 'release_deploy', { stage, slot }),
+      );
+    if (isTestRelease(s)) {
+      nodes.push(...mr('test', 'test', 'to_env'), ...release('test', 'test'));
+      if (s.config.retest)
+        nodes.push(
+          node('retest', 'human', 'human_gate', {
+            stage: 'retest',
+            ...(o.testerId ? { tester_id: o.testerId } : {}),
+          }),
+        );
+      tested ||= !skip;
+    } else if (isApproval(s)) {
+      nodes.push(
+        node(`gate_${s.key}`, 'human', 'human_gate', {
+          stage: 'approval',
+          step: 'approve',
+          approvers: (s.config.approvers as ActorPolicy | undefined) ?? { type: 'anyone' },
+        }),
+      );
+    } else {
+      if (isMainMerge(s) || (isProdRelease(s) && s.config.merge_main)) {
+        if (tested)
+          nodes.push(node('main_request', 'human', 'cr_merge', { stage: 'main', step: 'request' }));
+        nodes.push(...mr('main', 'main', 'to_main'));
+      }
+      if (isProdRelease(s))
+        nodes.push(
+          node('prod_request', 'human', 'release_deploy', { stage: 'production', step: 'request' }),
+          ...release('prod', 'production'),
+        );
+    }
+  }
+  return { plan_schema_version: PLAN_SCHEMA_VERSION, repos: o.repos, nodes };
 }
+
+/** The plan runs this node (it is there and not skipped). */
+const inPlan = (plan: Plan, key: string) => plan.nodes.some((n) => n.key === key && !n.skip);
 
 const releaseNo = (seq: number) => `R-${seq}`;
 
@@ -355,7 +425,10 @@ export function startTestRelease(
           .where(and(eq(releaseConfigs.repoTargetId, target.id), isNull(releaseConfigs.deletedAt)))
       : [];
     if (!target || !rc) throw new ApiFailure(409, 'delivery.no_release_config');
-    if (!target.testBranch) throw new ApiFailure(409, 'delivery.no_test_branch');
+    const graph = round.workflowTemplateVersionId
+      ? await graphOfVersion(tx, round.workflowTemplateVersionId)
+      : null;
+    if (!graph) throw new ApiFailure(409, 'delivery.no_steps');
     const envs = await tx
       .select()
       .from(environments)
@@ -364,58 +437,104 @@ export function startTestRelease(
     const testEnv = req.environment_id
       ? envs.find((e) => e.id === req.environment_id && e.envTier === 'test_gate')
       : envs.find((e) => e.envTier === 'test_gate');
-    if (!testEnv) throw new ApiFailure(409, 'delivery.no_test_environment');
     const prodEnv = envs.find((e) => e.envTier === 'production') ?? null;
-    if (
-      !(await allowed(
-        tx,
-        userId,
-        rc.envDeployerRules.test_gate ?? { type: 'assignee' },
-        t,
-        'core:releases:run',
-      ))
-    )
-      throw new ApiFailure(403, 'delivery.not_allowed');
-    // the release runs with the clicker's own account on the provider (06 §7.4 item 1)
-    await needAccount(tx, userId, [rc.providerConnectorId]);
+    const repoSpecs = await projectRepoSpecs(tx, t.projectId);
     const testerId = req.tester_id ?? (await defaultTester(tx, rc.retestPolicy, t)) ?? userId;
-
     const plan = compileDelivery({
-      repos: await projectRepoSpecs(tx, t.projectId),
+      graph,
+      conditions: roundConditions(repoSpecs, t, round.cause),
+      repos: repoSpecs,
       base: { repo_id: slice.r.id, release_config_id: rc.id },
-      testEnvId: testEnv.id,
+      testEnvId: testEnv?.id ?? null,
       prodEnvId: prodEnv?.id ?? null,
       testerId,
     });
-    const task = await insertRow(tx, ctx, releaseTasks, {
-      projectId: t.projectId,
-      seqNo: await nextReleaseNo(tx, ctx.workspaceId),
-      ticketId: t.id,
-      roundId: round.id,
-      repoId: slice.r.id,
-      repoTargetId: target.id,
-      environmentId: testEnv.id,
-      targetRef: rc.targetRef,
-      sourceBranch: target.testBranch,
-      testedFixHeadSha: slice.s.headSha,
-      // waits for the MR review first; takes the serial lock only when it builds (06 §7.3)
-      status: 'waiting_human',
-      triggeredBy: userId,
-    });
+    // what this template's delivery needs (06 §5.1a: no test stage, no retest, a single trunk)
+    const test = inPlan(plan, 'test_build');
+    if (!plan.nodes.some((n) => !n.skip)) throw new ApiFailure(409, 'delivery.no_steps');
+    if (test && !target.testBranch) throw new ApiFailure(409, 'delivery.no_test_branch');
+    if (test && !testEnv) throw new ApiFailure(409, 'delivery.no_test_environment');
+    if (inPlan(plan, 'prod_build') && !prodEnv)
+      throw new ApiFailure(409, 'delivery.no_production_environment');
+    if (!(await allowed(tx, userId, starters(rc, test), t, 'core:releases:run')))
+      throw new ApiFailure(403, 'delivery.not_allowed');
+    // the release runs with the clicker's own account on the provider (06 §7.4 item 1)
+    if (test) await needAccount(tx, userId, [rc.providerConnectorId]);
+
     const flowId = await pgOrchestrator.startFlow(tx, ctx, {
       projectId: t.projectId,
       kind: 'delivery',
       plan,
     });
     // the delivery goes on with the version the approved round bound (06 §5.1a D1)
-    await updateRow(tx, ctx, flowInstances, flowId, {
+    const flow = await updateRow(tx, ctx, flowInstances, flowId, {
       ticketId: t.id,
       roundId: round.id,
       workflowTemplateVersionId: round.workflowTemplateVersionId,
     } as never);
-    await updateRow(tx, ctx, releaseTasks, task.id, { flowInstanceId: flowId } as never);
+    const task = test
+      ? await insertRow(tx, ctx, releaseTasks, {
+          projectId: t.projectId,
+          seqNo: await nextReleaseNo(tx, ctx.workspaceId),
+          ticketId: t.id,
+          roundId: round.id,
+          repoId: slice.r.id,
+          repoTargetId: target.id,
+          environmentId: testEnv!.id,
+          flowInstanceId: flowId,
+          targetRef: rc.targetRef,
+          sourceBranch: target.testBranch!,
+          testedFixHeadSha: slice.s.headSha,
+          // waits for the MR review first; takes the serial lock only when it builds (06 §7.3)
+          status: 'waiting_human',
+          triggeredBy: userId,
+        })
+      : // straight to main (single trunk): the production task starts with the delivery
+        inPlan(plan, 'prod_build') && !inPlan(plan, 'main_request')
+        ? await openProdTask(tx, ctx, t, flow, userId, {
+            repoTargetId: target.id,
+            testedFixHeadSha: slice.s.headSha,
+          })
+        : null;
     await touchTicket(tx, ctx, t);
-    return { flow_id: flowId, release_task_id: task.id, release_no: releaseNo(task.seqNo) };
+    return {
+      flow_id: flowId,
+      ...(task ? { release_task_id: task.id, release_no: releaseNo(task.seqNo) } : {}),
+    };
+  });
+}
+
+/** Who may start the delivery: the test environment's deployers, or the assignee with no test stage. */
+const starters = (rc: typeof releaseConfigs.$inferSelect, test: boolean): ActorPolicy =>
+  (test ? rc.envDeployerRules.test_gate : undefined) ?? { type: 'assignee' };
+
+/** 正式发布任务 (05 step 10): rebuilt on main later, waits for the merge and the release click. */
+async function openProdTask(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: typeof tickets.$inferSelect,
+  flow: typeof flowInstances.$inferSelect,
+  userId: string,
+  from: { repoTargetId: string | null; testedFixHeadSha: string | null },
+) {
+  const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'prod_request'));
+  if (!c.env_id) throw new ApiFailure(409, 'delivery.no_production_environment');
+  const rc = await releaseConfig(tx, c.release_config_id);
+  const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
+  return insertRow(tx, ctx, releaseTasks, {
+    projectId: t.projectId,
+    seqNo: await nextReleaseNo(tx, ctx.workspaceId),
+    ticketId: t.id,
+    roundId: flow.roundId!,
+    repoId: c.repo_id,
+    repoTargetId: from.repoTargetId,
+    environmentId: c.env_id,
+    flowInstanceId: flow.id,
+    targetRef: rc.targetRef,
+    sourceBranch: repo!.defaultBranch,
+    testedFixHeadSha: from.testedFixHeadSha,
+    status: 'waiting_human',
+    triggeredBy: userId,
   });
 }
 
@@ -472,19 +591,48 @@ export function reviewMerge(
       return { ok: true };
     }
     if (!comment) throw new ApiFailure(400, 'review.comment_required');
+    const restartFrom = pickRestart(await choicesOf(tx, flow, 'merge_review'), req.restart_from);
     await updateRow(tx, ctx, mergeRequests, mr.id, {
       reviewerId: userId,
       state: 'rejected',
       comment,
     } as never);
-    await sendBack(tx, ctx, t, flow, 'mr_rejected', comment);
+    await sendBack(tx, ctx, t, flow, 'mr_rejected', comment, restartFrom);
     return { ok: true };
   });
 }
 
 /**
- * MR or retest sent back (06 §3.1 审核通过 → 打回重修): the flow ends, unstarted release tasks are
- * cancelled, and the next round starts on the same fix/ branch with the comment.
+ * Where a decision waiting in this delivery may send it back (06 §5.1a): an execution step (a new
+ * round), or — from a retest or an approval — the test release that already ran (in place).
+ */
+async function choicesOf(tx: Tx, flow: typeof flowInstances.$inferSelect, at: RestartAt) {
+  if (!flow.workflowTemplateVersionId) return null;
+  const graph = await graphOfVersion(tx, flow.workflowTemplateVersionId);
+  const plan = flow.plan as Plan;
+  const test = plan.nodes.find((n) => n.key === 'test_build');
+  const built = test
+    ? await tx
+        .select({ id: nodeRuns.id })
+        .from(nodeRuns)
+        .where(
+          and(
+            eq(nodeRuns.flowInstanceId, flow.id),
+            eq(nodeRuns.nodeKey, test.key),
+            eq(nodeRuns.status, 'done'),
+          ),
+        )
+        .limit(1)
+    : [];
+  const rerunnable = new Set(built.length ? [cfgOf(test).template_key] : []);
+  return restartChoices(graph, at, rerunnable);
+}
+
+/**
+ * MR, retest or approval sent back (06 §3.1 审核通过 → 打回重修, §5.1a). To an execution step: the
+ * flow ends, unstarted release tasks are cancelled, and the next round starts on the same fix/
+ * branch with the comment, keeping the steps before the chosen one. To the test release: it is
+ * built and released again in this flow, the round stays approved.
  */
 async function sendBack(
   tx: Tx,
@@ -493,7 +641,11 @@ async function sendBack(
   flow: typeof flowInstances.$inferSelect,
   cause: 'mr_rejected' | 'test_rejected',
   comment: string,
+  restartFrom: string | null,
 ) {
+  const plan = flow.plan as Plan;
+  const test = plan.nodes.find((n) => n.key === 'test_build');
+  if (test && restartFrom === cfgOf(test).template_key) return rerunTest(tx, ctx, t, flow, test);
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'cancel' });
   const tasks = await tx
     .select()
@@ -506,7 +658,43 @@ async function sendBack(
     );
   for (const rt of tasks)
     await updateRow(tx, ctx, releaseTasks, rt.id, { status: 'cancelled' } as never);
-  await restartRound(tx, ctx, t, { cause, comment, roundId: flow.roundId! });
+  await restartRound(tx, ctx, t, { cause, comment, roundId: flow.roundId!, restartFrom });
+}
+
+/**
+ * 过审后选「发测试」(06 §5.1a): the same tested fix is built, released and handed to the tester
+ * again as a new release task of this flow; no new round. The version sent back stays where it is
+ * until the new one replaces it.
+ */
+async function rerunTest(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: typeof tickets.$inferSelect,
+  flow: typeof flowInstances.$inferSelect,
+  build: PlanNode,
+) {
+  const old = await stageTask(tx, flow.id, cfgOf(build).env_id);
+  if (!old) throw new ApiFailure(409, 'delivery.not_running');
+  if (['waiting_human', 'waiting_lock', 'failed', 'running'].includes(old.status))
+    await updateRow(tx, ctx, releaseTasks, old.id, { status: 'cancelled' } as never);
+  await insertRow(tx, ctx, releaseTasks, {
+    projectId: t.projectId,
+    seqNo: await nextReleaseNo(tx, ctx.workspaceId),
+    ticketId: t.id,
+    roundId: old.roundId,
+    repoId: old.repoId,
+    repoTargetId: old.repoTargetId,
+    environmentId: old.environmentId,
+    flowInstanceId: flow.id,
+    targetRef: old.targetRef,
+    sourceBranch: old.sourceBranch,
+    testedFixHeadSha: old.testedFixHeadSha,
+    // the step takes the serial lock again when it runs (06 §7.3)
+    status: 'waiting_lock',
+    triggeredBy: old.triggeredBy,
+  });
+  await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: build.key });
+  await touchTicket(tx, ctx, t);
 }
 
 // ---------- 9 复测 ----------
@@ -557,16 +745,58 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
       return { ok: true };
     }
     if (!comment) throw new ApiFailure(400, 'review.comment_required');
+    const restartFrom = pickRestart(await choicesOf(tx, flow, 'retest'), req.restart_from);
     await updateRow(tx, ctx, testRecords, rec.id, {
       result: 'rejected',
       comment,
       decidedAt: sql`now()`,
     } as never);
     await updateRow(tx, ctx, releaseTasks, rt.id, { status: 'retest_rejected' } as never);
-    await sendBack(tx, ctx, t, flow, 'test_rejected', comment);
+    await sendBack(tx, ctx, t, flow, 'test_rejected', comment, restartFrom);
     return { ok: true };
   });
 }
+
+// ---------- 人工确认（高合规） ----------
+
+/**
+ * A person in charge lets the delivery go on, or sends it back with a comment (06 §5.1a, preset
+ * high_compliance). Sending back works as a failed retest does.
+ */
+export function approveDelivery(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  req: ApprovalRequest,
+) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const t = await lockedTicket(tx, ticketId);
+    const flow = await latestFlow(tx, t.id);
+    if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
+    const gate = await waitingNode(tx, flow.id, isApprovalKey);
+    if (!gate) throw new ApiFailure(409, 'approval.not_waiting');
+    const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === gate.nodeKey));
+    if (!(await allowed(tx, userId, c.approvers ?? { type: 'anyone' }, t, 'core:releases:run')))
+      throw new ApiFailure(403, 'approval.not_allowed');
+    if (req.decision === 'approve') {
+      await pgOrchestrator.signal(tx, ctx, flow.id, {
+        type: 'node_finished',
+        nodeRunId: gate.id,
+        outcome: 'done',
+      });
+      await touchTicket(tx, ctx, t);
+      return { ok: true };
+    }
+    const comment = req.comment?.trim() ?? '';
+    if (!comment) throw new ApiFailure(400, 'review.comment_required');
+    const restartFrom = pickRestart(await choicesOf(tx, flow, 'approval'), req.restart_from);
+    await sendBack(tx, ctx, t, flow, 'test_rejected', comment, restartFrom);
+    return { ok: true };
+  });
+}
+
+const isApprovalKey = (k: string) => k.startsWith('gate_');
 
 // ---------- 10 合回主分支（修复人点） ----------
 
@@ -580,32 +810,17 @@ export function requestMainMerge(db: Db, userId: string, ws: string, ticketId: s
     // the assignee asks for it, never automatic (05 step 10)
     if (!(await allowed(tx, userId, { type: 'assignee' }, t, 'core:tickets:review')))
       throw new ApiFailure(403, 'delivery.not_allowed');
-    const node = (flow.plan as Plan).nodes.find((n) => n.key === 'prod_request')!;
-    const c = cfgOf(node);
-    if (!c.env_id) throw new ApiFailure(409, 'delivery.no_production_environment');
     const testTask = await stageTask(
       tx,
       flow.id,
       cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'test_build')).env_id,
     );
-    const rc = await releaseConfig(tx, c.release_config_id);
-    const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
-    // 正式发布任务从这一步开始 (05 step 10): rebuilt on main later, waits for the MR first
-    await insertRow(tx, ctx, releaseTasks, {
-      projectId: t.projectId,
-      seqNo: await nextReleaseNo(tx, ctx.workspaceId),
-      ticketId: t.id,
-      roundId: flow.roundId!,
-      repoId: c.repo_id,
-      repoTargetId: testTask?.repoTargetId ?? null,
-      environmentId: c.env_id,
-      flowInstanceId: flow.id,
-      targetRef: rc.targetRef,
-      sourceBranch: repo!.defaultBranch,
-      testedFixHeadSha: testTask?.testedFixHeadSha ?? null,
-      status: 'waiting_human',
-      triggeredBy: userId,
-    });
+    // 正式发布任务从这一步开始 (05 step 10), when the template releases to production at all
+    if (inPlan(flow.plan as Plan, 'prod_build'))
+      await openProdTask(tx, ctx, t, flow, userId, {
+        repoTargetId: testTask?.repoTargetId ?? null,
+        testedFixHeadSha: testTask?.testedFixHeadSha ?? null,
+      });
     await pgOrchestrator.signal(tx, ctx, flow.id, {
       type: 'node_finished',
       nodeRunId: gate.id,
@@ -618,8 +833,12 @@ export function requestMainMerge(db: Db, userId: string, ws: string, ticketId: s
 
 // ---------- 11 发布到正式环境 ----------
 
-/** 发正式的三项前置 (06 §2.6), computed from reviews, test_records and merge_requests every time. */
+/**
+ * 发正式的前置 (06 §2.6), computed from reviews, test_records and merge_requests every time. A gate
+ * the template has no step for (no retest, no merge to main) does not hold production back.
+ */
 async function prodGates(tx: Tx, flow: typeof flowInstances.$inferSelect) {
+  const plan = flow.plan as Plan;
   const [rv] = await tx.select().from(reviews).where(eq(reviews.roundId, flow.roundId!));
   const passed = await tx
     .select({ id: testRecords.id })
@@ -638,8 +857,8 @@ async function prodGates(tx: Tx, flow: typeof flowInstances.$inferSelect) {
     );
   return {
     code_review: rv?.result === 'approved',
-    retest: passed.length > 0,
-    main_merged: merged.length > 0,
+    retest: !inPlan(plan, 'retest') || passed.length > 0,
+    main_merged: !inPlan(plan, 'main_mr_merge') || merged.length > 0,
   };
 }
 
@@ -931,7 +1150,17 @@ async function notifyStep(
   const no = ticketNo(t!.seqNo);
   const testerId =
     cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'retest')).tester_id ?? t!.createdBy!;
-  if (c.stage === 'test') {
+  if (c.stage === 'test' && !inPlan(flow.plan as Plan, 'retest')) {
+    // the template has no retest: the test version is simply live (06 §5.1a)
+    await updateRow(tx, ctx, releaseTasks, task.id, { status: 'effective' } as never);
+    await notifyAll(tx, ctx, await assigneesOf(tx, t!.id), {
+      event: 'released_to_test',
+      key: `released_to_test:${task.id}`,
+      ticket: t!,
+      title: tr('notify.released_test.title', { no, version: task.version ?? '' }),
+      body: tr('notify.retest_ready.body', { title: t!.title, url: env?.entryUrl ?? '' }),
+    });
+  } else if (c.stage === 'test') {
     await insertRow(tx, ctx, testRecords, {
       projectId: flow.projectId,
       releaseTaskId: task.id,
@@ -1006,6 +1235,17 @@ const STEP_OF = (n: PlanNode) => {
   const c = cfgOf(n);
   return c.slot ?? c.step ?? (n.node_kind === 'human_gate' ? 'retest' : '');
 };
+
+/** The template of the round has a test release (who may start the delivery depends on it). */
+async function roundTests(tx: Tx, t: typeof tickets.$inferSelect) {
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  if (!round?.workflowTemplateVersionId) return true;
+  const chain = workflowChain(await graphOfVersion(tx, round.workflowTemplateVersionId)) ?? [];
+  return chain.some(isTestRelease);
+}
 
 /** Every release task and test record of the ticket, whichever round they came from. */
 async function releaseHistory(tx: Tx, ticketId: string) {
@@ -1115,8 +1355,10 @@ export function deliveryView(
           retest: false,
           request_main: false,
           release_prod: false,
+          approve: false,
           retry: null,
         },
+        restart: null,
         missing_accounts: [],
         environments: facts.environments,
         config: facts.config,
@@ -1130,12 +1372,13 @@ export function deliveryView(
         (roundNo === undefined || roundNo === t.currentRound) &&
         latestOne?.status !== 'running';
       if (startable && facts.rc) {
-        if (!(await personalAccountOf(tx, facts.rc.providerConnectorId, userId)))
+        const test = await roundTests(tx, t);
+        if (test && !(await personalAccountOf(tx, facts.rc.providerConnectorId, userId)))
           missing.push(facts.rc.providerConnectorId);
         empty.can.start_test = await allowed(
           tx,
           userId,
-          facts.rc.envDeployerRules.test_gate ?? { type: 'assignee' },
+          starters(facts.rc, test),
           t,
           'core:releases:run',
         );
@@ -1162,7 +1405,11 @@ export function deliveryView(
           node_kind: n.node_kind ?? '',
           step: STEP_OF(n),
           stage: cfgOf(n).stage,
-          status: (r?.status ?? 'pending') as DeliveryNodeView['status'],
+          template_key: cfgOf(n).template_key ?? null,
+          title: n.title ?? null,
+          status: (r?.status === 'skipped_inherited'
+            ? 'skipped'
+            : (r?.status ?? 'pending')) as DeliveryNodeView['status'],
           attempt_no: r?.attemptNo ?? 0,
           started_at: r?.startedAt?.toISOString() ?? null,
           finished_at: r?.finishedAt?.toISOString() ?? null,
@@ -1217,8 +1464,27 @@ export function deliveryView(
             t,
             'core:releases:run',
           )),
+        approve:
+          waiting(isApprovalKey) &&
+          (await allowed(
+            tx,
+            userId,
+            cfgOf(plan.nodes.find((n) => isApprovalKey(n.key) && waiting((k) => k === n.key)))
+              .approvers ?? { type: 'anyone' },
+            t,
+            'core:releases:run',
+          )),
         retry: failed?.key ?? null,
       };
+      // the decision waiting here and where sending it back may start again (06 §5.1a)
+      const at: RestartAt | null = reviewing
+        ? 'merge_review'
+        : waiting((k) => k === 'retest')
+          ? 'retest'
+          : waiting(isApprovalKey)
+            ? 'approval'
+            : null;
+      const restart = at ? await choicesOf(tx, flow, at) : null;
       if (
         rc &&
         (can.release_prod || failed) &&
@@ -1254,6 +1520,7 @@ export function deliveryView(
         test_records: history.records,
         prod_gates: gates,
         can: { ...can, start_test: empty.can.start_test },
+        restart,
         missing_accounts: [...new Set(missing)],
         environments: facts.environments,
         config: facts.config,

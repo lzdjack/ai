@@ -1,6 +1,15 @@
 // Dialogs over the workbench (01 §3.4, §10.15; designs PC-打回原因, PC-手动新建工单): send a round
 // back with the reason the bot will read, and create a manual ticket that goes to the bot at once.
-import { BotIcon, ChevronDownIcon, CloseIcon, PlusIcon, UndoIcon, useT } from '@cloudcraft/ui-kit';
+import type { RestartChoices, RestartOption } from '@cloudcraft/core-protocol';
+import {
+  BotIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  PlusIcon,
+  UndoIcon,
+  useT,
+} from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
@@ -52,11 +61,20 @@ export function RejectDialog(p: {
   ticketNo: string;
   round: number;
   sha: string;
+  /** the "all nodes" dropdown: where the ticket starts again; absent → the template's default */
+  restart?: RestartChoices | null;
   onClose: () => void;
-  onSubmit: (v: { comment: string; category?: (typeof REJECT_CHIPS)[number] }) => Promise<void>;
+  onSubmit: (v: {
+    comment: string;
+    category?: (typeof REJECT_CHIPS)[number];
+    restart_from?: string;
+  }) => Promise<void>;
 }) {
   const t = useT();
   const [comment, setComment] = useState('');
+  const [from, setFrom] = useState<string | null>(p.restart?.default ?? null);
+  const nodes = p.restart?.nodes ?? [];
+  const picked = nodes.find((n) => n.key === from);
   const [category, setCategory] = useState<(typeof REJECT_CHIPS)[number] | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +82,11 @@ export function RejectDialog(p: {
     setBusy(true);
     setError(null);
     try {
-      await p.onSubmit({ comment: comment.trim(), ...(category ? { category } : {}) });
+      await p.onSubmit({
+        comment: comment.trim(),
+        ...(category ? { category } : {}),
+        ...(from ? { restart_from: from } : {}),
+      });
     } catch (e) {
       setError(errText(e));
       setBusy(false);
@@ -85,7 +107,19 @@ export function RejectDialog(p: {
       onClose={p.onClose}
       footer={
         <>
-          <span className="f12 t3 grow">{t('wb.reject.summary', { round: p.round + 1 })}</span>
+          <span className="f12 t3 grow">
+            {picked
+              ? t(
+                  picked.phase === 'delivery'
+                    ? 'wb.reject.summary_rerun'
+                    : 'wb.reject.summary_from',
+                  {
+                    node: `${nodes.indexOf(picked) + 1} · ${picked.title}`,
+                    round: p.round + 1,
+                  },
+                )
+              : t('wb.reject.summary', { round: p.round + 1 })}
+          </span>
           <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
             {t('ob.cancel')}
           </button>
@@ -130,8 +164,105 @@ export function RejectDialog(p: {
           </button>
         ))}
       </div>
+      {nodes.length ? (
+        <RestartPicker
+          nodes={nodes}
+          value={from}
+          recommended={p.restart?.default ?? null}
+          onChange={setFrom}
+        />
+      ) : null}
       {error ? <div className="wb-err">{error}</div> : null}
     </Dialog>
+  );
+}
+
+/** What each step is, as the dropdown tags it (01 PC-打回原因). */
+const stepTag = (n: RestartOption) =>
+  n.phase === 'delivery' || n.node_kind === 'human_gate'
+    ? 'wb.reject.tag.delivery'
+    : n.node_kind === 'ai_agent'
+      ? 'wb.reject.tag.ai'
+      : n.node_kind === 'deterministic_verify'
+        ? 'wb.reject.tag.gate'
+        : null;
+
+/** Every step of the template, 1 → N; the ones that cannot be picked here are greyed out. */
+function RestartPicker(p: {
+  nodes: RestartOption[];
+  value: string | null;
+  recommended: string | null;
+  onChange: (key: string) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const label = (n: RestartOption) => `${p.nodes.indexOf(n) + 1} · ${n.title}`;
+  const cur = p.nodes.find((n) => n.key === p.value);
+  return (
+    <>
+      <div className="row g6" style={{ marginTop: 16 }}>
+        <span className="wb-flabel" style={{ margin: 0 }}>
+          {t('wb.reject.restart')}
+        </span>
+        <span className="grow" />
+        <span className="f11 t3">{t('wb.reject.restart_all')}</span>
+      </div>
+      <div style={{ position: 'relative', marginTop: 7 }}>
+        <button
+          type="button"
+          className={`cc-select cc-select-sm${open ? ' is-open' : ''}`}
+          style={{ width: '100%' }}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="cc-sel-val">{cur ? label(cur) : ''}</span>
+          {cur && cur.key === p.recommended ? (
+            <span className="cc-tag cc-tag-b">{t('wb.reject.default')}</span>
+          ) : null}
+          <span className="cc-sel-sp" />
+          <span className="cc-sel-caret">
+            <ChevronDownIcon width={12} height={12} />
+          </span>
+        </button>
+        {open ? (
+          <>
+            <div className="ik-popscrim" onClick={() => setOpen(false)} />
+            <div className="cc-menu ik-pop" role="listbox" style={{ left: 0, right: 0 }}>
+              {p.nodes.map((n) => {
+                const tag = n.key === p.recommended ? 'wb.reject.recommended' : stepTag(n);
+                return (
+                  <button
+                    key={n.key}
+                    type="button"
+                    role="option"
+                    aria-selected={n.key === p.value}
+                    disabled={!n.selectable}
+                    aria-disabled={!n.selectable}
+                    className={`cc-menu-item${n.key === p.value ? ' is-selected' : ''}`}
+                    onClick={() => {
+                      p.onChange(n.key);
+                      setOpen(false);
+                    }}
+                  >
+                    <span className="cc-mi-ck">
+                      {n.key === p.value ? <CheckIcon width={11} height={11} /> : null}
+                    </span>
+                    <span className="grow ell">{label(n)}</span>
+                    {tag ? (
+                      <span
+                        className={`cc-tag ${n.key === p.recommended ? 'cc-tag-b' : 'cc-tag-n'}`}
+                      >
+                        {t(tag)}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : null}
+      </div>
+    </>
   );
 }
 

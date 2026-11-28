@@ -238,20 +238,91 @@ export function validateWorkflow(
     if (exec.length - 1 === lastAi || exec[exec.length - 1]!.node_kind !== 'deterministic_verify')
       issues.push({ code: 'no_verify_before_review' });
   }
-  // the delivery steps the core runs so far: test (with retest) then main + production (06 §3.3)
-  const shape = delivery.map((n) =>
-    n.node_kind === 'release_deploy'
-      ? `${n.config.stage}:${n.config.stage === 'test' ? Boolean(n.config.retest) : Boolean(n.config.merge_main)}`
-      : n.node_kind,
-  );
-  if (shape.join(',') !== 'test:true,production:true')
-    issues.push({ code: 'delivery_shape_unsupported' });
-  // going back after a failed gate, a review or a retest starts again in the execution segment
+  issues.push(...deliveryIssues(delivery));
+  // conditions skip steps that are a choice; the round always prepares, replays and is reviewed
+  const fixed = new Set([exec[0]?.key, exec[exec.length - 1]?.key, chain[review]!.key]);
+  for (const n of chain)
+    if (n.run_when && (fixed.has(n.key) || n.node_kind === 'cr_merge'))
+      issues.push({ code: 'run_when_not_allowed', node_key: n.key });
+  const ais = exec.filter((n) => n.node_kind === 'ai_agent');
+  if (ais.length && ais.every((n) => n.run_when)) issues.push({ code: 'ai_all_conditional' });
+  // where going back starts by default (06 §5.1a): a failed check goes back to an AI step before
+  // it, a code review to the execution segment; a retest may also rerun a delivery step before it
   const r = g.retry_routing;
-  for (const v of [r.on_gate_fail, r.on_review_reject, r.on_retest_fail])
+  if (r.on_gate_fail !== null && !ais.some((n) => n.key === r.on_gate_fail))
+    issues.push({ code: 'routing_not_ai', node_key: r.on_gate_fail });
+  for (const v of [r.on_review_reject, r.on_human_takeover_submit])
     if (v !== null && !exec.some((n) => n.key === v))
       issues.push({ code: 'routing_not_execution', node_key: v });
+  if (r.on_retest_fail !== null) {
+    const test = delivery.findIndex((n) => isTestRelease(n));
+    const at = delivery.findIndex((n) => n.key === r.on_retest_fail);
+    const ok =
+      exec.some((n) => n.key === r.on_retest_fail) ||
+      (at >= 0 && at <= test && delivery[at]!.node_kind !== 'human_gate');
+    if (!ok) issues.push({ code: 'routing_invalid', node_key: r.on_retest_fail });
+  }
   return issues;
+}
+
+export const isTestRelease = (n: WorkflowNode) =>
+  n.node_kind === 'release_deploy' && n.config.stage === 'test';
+export const isProdRelease = (n: WorkflowNode) =>
+  n.node_kind === 'release_deploy' && n.config.stage === 'production';
+export const isMainMerge = (n: WorkflowNode) =>
+  n.node_kind === 'cr_merge' && n.config.direction === 'to_main';
+export const isApproval = (n: WorkflowNode) =>
+  n.node_kind === 'human_gate' && n.config.gate === 'approval';
+
+/**
+ * The delivery steps the core runs (06 §3.3, §5.1a item 1): at most one test release (with or
+ * without a retest), one merge to main, one production release, and approvals anywhere. Production
+ * comes last and runs a main that has the fix: merged by itself (`merge_main`) or by the merge step
+ * before it. An empty delivery is allowed: the ticket is done once approved.
+ */
+function deliveryIssues(delivery: WorkflowNode[]): WorkflowIssue[] {
+  const issues: WorkflowIssue[] = [];
+  for (const n of delivery)
+    if (!isTestRelease(n) && !isProdRelease(n) && !isMainMerge(n) && !isApproval(n))
+      issues.push({ code: 'kind_not_in_delivery', node_key: n.key });
+  if (issues.length) return issues;
+  const tests = delivery.filter(isTestRelease);
+  const prods = delivery.filter(isProdRelease);
+  const mains = delivery.filter(isMainMerge);
+  for (const xs of [tests, prods, mains])
+    if (xs.length > 1) issues.push({ code: 'delivery_step_twice', node_key: xs[1]!.key });
+  if (issues.length) return issues;
+  const at = (n: WorkflowNode | undefined) => (n ? delivery.indexOf(n) : -1);
+  const [test, prod, main] = [tests[0], prods[0], mains[0]];
+  if (prod && delivery.slice(at(prod) + 1).some((n) => !isApproval(n)))
+    issues.push({ code: 'production_not_last', node_key: prod.key });
+  if (test && ((main && at(main) < at(test)) || (prod && at(prod) < at(test))))
+    issues.push({ code: 'delivery_order', node_key: test.key });
+  if (prod?.config.merge_main && main)
+    issues.push({ code: 'main_merged_twice', node_key: main.key });
+  if (prod && !prod.config.merge_main && !main)
+    issues.push({ code: 'production_without_main', node_key: prod.key });
+  return issues;
+}
+
+/** Facts a round's conditions are tested against (RUN_WHEN_FIELDS). Repos: any of the round's. */
+export interface RunWhenFacts {
+  'repo.verify_strategy': string[];
+  'ticket.source_type': string;
+  'ticket.priority': string;
+  'round.cause': string;
+}
+
+/** Whether a step runs (06 §5.1a item 2): a rule list, never code. No condition runs it. */
+export function runWhenMatches(rw: RunWhen | null, f: RunWhenFacts): boolean {
+  if (!rw || !rw.rules.length) return true;
+  const test = (r: RunWhen['rules'][number]) => {
+    const have = ([] as string[]).concat(f[r.field]);
+    const want = ([] as string[]).concat(r.value);
+    const hit = have.some((h) => want.includes(h));
+    return r.op === 'eq' || r.op === 'in' ? hit : !hit;
+  };
+  return rw.match === 'all' ? rw.rules.every(test) : rw.rules.some(test);
 }
 
 // ---------- API ----------

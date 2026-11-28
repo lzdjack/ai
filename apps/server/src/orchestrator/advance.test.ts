@@ -53,6 +53,7 @@ const planArb = fc
         partial: fc.boolean(),
         onFail: fc.option(fc.record({ back: fc.nat(5), max: fc.integer({ min: 1, max: 3 }) })),
         hold: fc.boolean(),
+        skip: fc.constantFrom(null, null, 'skipped' as const, 'skipped_inherited' as const),
       }),
       { minLength: 1, maxLength: 5 },
     ),
@@ -67,6 +68,7 @@ const planArb = fc
       ...(n.perRepo ? { per_repo: true } : {}),
       ...(n.partial ? { join: 'allow_partial_continue' as const } : {}),
       ...(n.hold ? { hold_on_fail: true } : {}),
+      ...(n.skip ? { skip: { status: n.skip, reason: 'run_when' } } : {}),
       // on_fail may only point back (or to itself): only rework edges form cycles
       ...(n.onFail
         ? { on_fail: { rework_to: `n${n.onFail.back % (i + 1)}`, max_attempts: n.onFail.max } }
@@ -137,7 +139,7 @@ describe('advance() 推进函数', () => {
             attempts.set(k, [...(attempts.get(k) ?? []), r.attemptNo]);
           }
           for (const a of attempts.values()) expect(a).toEqual(a.map((_, i) => i + 1));
-          // every opened auto run got exactly one work item
+          // every opened auto run got exactly one work item; a skipped one is closed, with none
           for (const c of commands.filter((c) => c.type === 'open_node'))
             expect(
               commands.filter(
@@ -147,7 +149,20 @@ describe('advance() 推进函数', () => {
                   w.attemptNo === c.attemptNo &&
                   w.repoId === c.repoId,
               ),
-            ).toHaveLength(c.nodeKind === 'auto' ? 1 : 0);
+            ).toHaveLength(c.nodeKind === 'auto' && !c.skip ? 1 : 0);
+          // a skipped node is passed over unless the flow is sent back to it, by a person or by
+          // the failing node's on_fail (an inherited AI step runs again when the check fails)
+          const routedTo =
+            signal.type === 'rework'
+              ? signal.toNodeKey
+              : signal.type === 'node_finished'
+                ? plan.nodes.find(
+                    (x) => x.key === flow.nodeRuns.find((r) => r.id === signal.nodeRunId)?.nodeKey,
+                  )?.on_fail?.rework_to
+                : undefined;
+          for (const c of commands)
+            if (c.type === 'open_node' && plan.nodes.find((x) => x.key === c.nodeKey)?.skip)
+              expect(!!c.skip || routedTo === c.nodeKey).toBe(true);
           // an interruption never routes on by itself: a person decides
           if (signal.type === 'node_finished' && signal.outcome === 'interrupted')
             expect(commands.filter((c) => c.type !== 'close_node')).toEqual([]);
@@ -176,14 +191,16 @@ describe('advance() 推进函数', () => {
             const run = flow.nodeRuns.find((r) => r.id === signal.nodeRunId)!;
             expect(plan.nodes.find((x) => x.key === run.nodeKey)?.hold_on_fail).toBeFalsy();
           }
-          // done means the last node's latest attempt joined successfully
+          // done means the last node's latest attempt joined successfully (or was passed over)
           if (flow.status === 'done') {
             const last = plan.nodes.at(-1)!;
             const runs = flow.nodeRuns.filter((r) => r.nodeKey === last.key);
             const latest = runs.filter(
               (r) => r.attemptNo === Math.max(...runs.map((x) => x.attemptNo)),
             );
-            const ok = latest.filter((r) => r.status === 'done').length;
+            const ok = latest.filter(
+              (r) => r.status === 'done' || r.status.startsWith('skipped'),
+            ).length;
             expect(ok === latest.length || (last.join === 'allow_partial_continue' && ok > 0)).toBe(
               true,
             );
@@ -264,5 +281,62 @@ describe('advance() 推进函数', () => {
     finish('fix', 2, null, 'done');
     for (const repo of ['a', 'b', 'c']) finish('build', 2, repo, 'done');
     expect(flow.nodeRuns.filter(isActive).map((r) => r.nodeKey)).toEqual(['review']);
+  });
+
+  it('跳过的步骤：沿用上一轮的直接记成已跳过、往下走；打回到它时照常重跑', () => {
+    const plan: Plan = {
+      plan_schema_version: PLAN_SCHEMA_VERSION,
+      nodes: [
+        { key: 'prepare', kind: 'auto' },
+        {
+          key: 'fix',
+          kind: 'auto',
+          skip: { status: 'skipped_inherited', reason: 'round:1', from_node_run_id: 'old' },
+        },
+        { key: 'lint', kind: 'auto', skip: { status: 'skipped', reason: 'run_when' } },
+        { key: 'verify', kind: 'auto', on_fail: { rework_to: 'fix', max_attempts: 2 } },
+        { key: 'review', kind: 'human' },
+      ],
+    };
+    let n = 0;
+    let flow: FlowView = { status: 'running', plan, nodeRuns: [] };
+    const step = (s: Signal) => {
+      const c = advance(flow, s);
+      flow = apply(flow, c, () => `r${++n}`);
+      return c;
+    };
+    const latest = () => flow.nodeRuns.map((r) => [r.nodeKey, r.attemptNo, r.status]);
+    step({ type: 'start' });
+    const finish = (key: string, outcome: 'done' | 'failed') =>
+      step({
+        type: 'node_finished',
+        nodeRunId: flow.nodeRuns.filter((r) => r.nodeKey === key && isActive(r)).at(-1)!.id,
+        outcome,
+      });
+    const c = finish('prepare', 'done');
+    // both skipped rows open closed, with the run they inherit from; only verify gets work
+    expect(c.filter((x) => x.type === 'open_node').map((x) => x.skip?.from_node_run_id)).toEqual([
+      'old',
+      undefined,
+      undefined,
+    ]);
+    expect(c.filter((x) => x.type === 'enqueue_work').map((x) => x.nodeKey)).toEqual(['verify']);
+    // the check fails: on_fail goes back to the inherited fix, which now runs; lint stays skipped
+    finish('verify', 'failed');
+    finish('fix', 'done');
+    expect(latest()).toEqual([
+      ['prepare', 1, 'done'],
+      ['fix', 1, 'skipped_inherited'],
+      ['lint', 1, 'skipped'],
+      ['verify', 1, 'failed'],
+      ['fix', 2, 'done'],
+      ['lint', 2, 'skipped'],
+      ['verify', 2, 'running'],
+    ]);
+    // a person sends it back to the skipped lint: it runs this time
+    step({ type: 'rework', toNodeKey: 'lint' });
+    expect(flow.nodeRuns.filter(isActive).map((r) => [r.nodeKey, r.attemptNo])).toEqual([
+      ['lint', 3],
+    ]);
   });
 });

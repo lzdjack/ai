@@ -1,7 +1,15 @@
 // Compiles a workflow version into the frozen plan of one flow (docs/06 §3.6, §5.1). Pure: the
 // round's facts (branch, material, environment) come in, a Plan comes out. The code-review gate ends
 // a round; what follows it is the delivery of the approved round (delivery-service).
-import { isCodeReview, workflowChain, type WorkflowGraph } from '@cloudcraft/core-protocol';
+import {
+  isCodeReview,
+  isTestRelease,
+  runWhenMatches,
+  workflowChain,
+  type RestartChoices,
+  type RunWhenFacts,
+  type WorkflowGraph,
+} from '@cloudcraft/core-protocol';
 import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
 
 /** Host tools among a node's tools; the engine's own tools are gated by the host per node. */
@@ -14,14 +22,66 @@ export interface RoundFacts {
   fresh: boolean;
   material: Record<string, unknown>;
   envUrl: string | null;
+  /** what the steps' conditions test (06 §5.1a run_when) */
+  conditions: RunWhenFacts;
+  /**
+   * sent back to a later step (06 §5.1a): the steps before `from` keep what the earlier round got
+   * (skipped_inherited), except preparing, which always runs on the new round's workspace
+   */
+  inherit?: { from: string; round_no: number; runs: Record<string, InheritedRun> };
 }
+
+/** An earlier round's finished run of a step: its id and what it returned. */
+export interface InheritedRun {
+  id: string;
+  output: Record<string, unknown> | null;
+}
+
+/** What a round's conditions test (RunWhenFacts): its repos, ticket and why it started. */
+export const roundConditions = (
+  repos: Plan['repos'],
+  ticket: { sourceType: string; priority: string },
+  cause: string,
+): RunWhenFacts => ({
+  'repo.verify_strategy': (repos ?? []).map((r) => r.verify_strategy ?? 'test_suite'),
+  'ticket.source_type': ticket.sourceType,
+  'ticket.priority': ticket.priority,
+  'round.cause': cause,
+});
 
 /** The execution segment of the version: prepare … AI … machine check, then the code review. */
 export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
   const chain = workflowChain(g)!;
   const review = chain.findIndex(isCodeReview);
-  const nodes = chain.slice(0, review + 1).map((n): PlanNode => {
-    const base = { key: n.key, node_kind: n.node_kind, title: n.title };
+  const exec = chain.slice(0, review);
+  const from = f.inherit ? exec.findIndex((n) => n.key === f.inherit!.from) : -1;
+  // what each step does this round: run, keep the earlier round's result, or skip by condition
+  const skips = exec.map((n, i): PlanNode['skip'] => {
+    const earlier = f.inherit?.runs[n.key];
+    if (i > 0 && i < from && earlier)
+      return {
+        status: 'skipped_inherited',
+        reason: `round:${f.inherit!.round_no}`,
+        from_node_run_id: earlier.id,
+      };
+    if (!runWhenMatches(n.run_when, f.conditions)) return { status: 'skipped', reason: 'run_when' };
+    return undefined;
+  });
+  // the replay checks what the last AI step to have run delivered; kept from the earlier round,
+  // it is not in the new workspace, so it goes along with the step (06 §5.7)
+  const lastAi = exec
+    .map((n, i) => ({ n, skip: skips[i] }))
+    .filter((x) => x.n.node_kind === 'ai_agent' && x.skip?.status !== 'skipped')
+    .at(-1);
+  const kept =
+    lastAi?.skip?.status === 'skipped_inherited' ? f.inherit!.runs[lastAi.n.key]!.output : null;
+  const nodes = chain.slice(0, review + 1).map((n, i): PlanNode => {
+    const base = {
+      key: n.key,
+      node_kind: n.node_kind,
+      title: n.title,
+      ...(skips[i] ? { skip: skips[i] } : {}),
+    };
     switch (n.node_kind) {
       case 'host_prepare':
         return {
@@ -56,6 +116,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             checks: n.config.checks ?? [],
             gate: n.config.gate ?? 'hard',
             ...(f.envUrl ? { env_url: f.envUrl } : {}),
+            ...(kept ? { inherited: { delivery: kept.delivery, changes: kept.changes } } : {}),
           },
         };
       default:
@@ -63,4 +124,38 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
     }
   });
   return { plan_schema_version: PLAN_SCHEMA_VERSION, repos: f.repos, nodes };
+}
+
+/** The decision a send-back comes from: the code review, an MR review, a retest or an approval. */
+export type RestartAt = 'code_review' | 'merge_review' | 'retest' | 'approval';
+
+/**
+ * The "all nodes" dropdown when sending back (06 §5.1a, 01 PC-打回原因): every node of the
+ * version, 1 → N. Any execution step may be picked (the next round starts from it); after a
+ * retest or an approval also the test release that ran before it (rerun in place, no new round).
+ * Preselected: retry_routing, or the first AI step when that cannot be picked here.
+ */
+export function restartChoices(
+  g: WorkflowGraph,
+  at: RestartAt,
+  /** delivery steps (template keys) that ran before the decision and may run again in place */
+  rerunnable: ReadonlySet<string> = new Set(),
+): RestartChoices {
+  const chain = workflowChain(g) ?? g.nodes;
+  const review = chain.findIndex(isCodeReview);
+  const inPlace = at === 'retest' || at === 'approval';
+  const nodes = chain.map((n, i) => ({
+    key: n.key,
+    title: n.title,
+    phase: n.phase,
+    node_kind: n.node_kind,
+    selectable:
+      (review < 0 || i < review) && n.phase === 'execution'
+        ? true
+        : inPlace && isTestRelease(n) && rerunnable.has(n.key),
+  }));
+  const want = inPlace ? g.retry_routing.on_retest_fail : g.retry_routing.on_review_reject;
+  const ok = (k: string | null) => !!k && nodes.some((n) => n.key === k && n.selectable);
+  const firstAi = chain.find((n) => n.node_kind === 'ai_agent')?.key ?? null;
+  return { nodes, default: ok(want) ? want : ok(firstAi) ? firstAi : null };
 }

@@ -7,6 +7,9 @@
 // (`on_fail`, compiled from retry_routing.on_gate_fail). People can send the flow back to any node
 // (`rework`, the "all nodes" dropdown of §5.1a). A hold_on_fail node that failed waits for a person
 // like an interruption does. Every retry appends attempt_no + 1 rows.
+// A node compiled with `skip` is passed over: it gets a closed `skipped` row (its condition did not
+// hold) or `skipped_inherited` row (a later round started after it and keeps the earlier round's
+// result), and the next node opens. Sending the flow back to a skipped node runs it.
 
 import type { RepoSpec } from '@cloudcraft/core-protocol';
 
@@ -35,6 +38,16 @@ export interface PlanNode {
    * publish, release) are retried by people, never automatically (06 §3.3).
    */
   hold_on_fail?: boolean;
+  /** passed over when reached (06 §5.1a run_when, skipped_inherited); a rework to it runs it */
+  skip?: PlanSkip;
+}
+
+export interface PlanSkip {
+  status: 'skipped' | 'skipped_inherited';
+  /** run_when, or the round the result is inherited from */
+  reason: string;
+  /** skipped_inherited: the earlier node run whose result stands */
+  from_node_run_id?: string;
 }
 
 /** A repo of the round as frozen into the plan: where to clone it and how to build it. No secrets. */
@@ -48,7 +61,8 @@ export interface Plan {
 }
 
 export type FlowStatus = 'running' | 'done' | 'failed' | 'cancelled';
-export type NodeStatus = 'running' | 'waiting_human' | 'done' | 'failed' | 'cancelled';
+export type NodeStatus =
+  'running' | 'waiting_human' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'skipped_inherited';
 
 export interface NodeRunView {
   id: string;
@@ -85,7 +99,9 @@ export type Command =
       nodeKind: NodeKind;
       attemptNo: number;
       repoId: string | null;
-      status: 'running' | 'waiting_human';
+      status: 'running' | 'waiting_human' | 'skipped' | 'skipped_inherited';
+      /** skipped rows: why, and the run whose result is inherited */
+      skip?: PlanSkip;
     }
   /** work for the node run opened by the preceding open_node with the same key, attempt and repo */
   | { type: 'enqueue_work'; nodeKey: string; attemptNo: number; repoId: string | null }
@@ -102,33 +118,63 @@ export const INTERRUPTED = 'interrupted';
 const ACTIVE = new Set(['running', 'waiting_human']);
 export const isActive = (r: { status: string }) => ACTIVE.has(r.status);
 
-function open(plan: Plan, node: PlanNode, attemptNo: number): Command[] {
+/** Opens a node attempt, one run per repo when it fans out; a skipped one is opened closed. */
+function open(plan: Plan, node: PlanNode, attemptNo: number, skip?: PlanSkip): Command[] {
   const repos: (string | null)[] =
     node.per_repo && plan.repos?.length ? plan.repos.map((r) => r.id) : [null];
-  return repos.flatMap((repoId): Command[] => [
-    {
-      type: 'open_node',
-      nodeKey: node.key,
-      nodeKind: node.kind,
-      attemptNo,
-      repoId,
-      status: node.kind === 'human' ? 'waiting_human' : 'running',
-    },
-    // human nodes only wait for a signal; auto nodes need someone to run them
-    ...(node.kind === 'auto'
-      ? [{ type: 'enqueue_work' as const, nodeKey: node.key, attemptNo, repoId }]
-      : []),
-  ]);
+  return repos.flatMap((repoId): Command[] =>
+    skip
+      ? [
+          {
+            type: 'open_node',
+            nodeKey: node.key,
+            nodeKind: node.kind,
+            attemptNo,
+            repoId,
+            status: skip.status,
+            skip,
+          },
+        ]
+      : [
+          {
+            type: 'open_node',
+            nodeKey: node.key,
+            nodeKind: node.kind,
+            attemptNo,
+            repoId,
+            status: node.kind === 'human' ? 'waiting_human' : 'running',
+          },
+          // human nodes only wait for a signal; auto nodes need someone to run them
+          ...(node.kind === 'auto'
+            ? [{ type: 'enqueue_work' as const, nodeKey: node.key, attemptNo, repoId }]
+            : []),
+        ],
+  );
 }
 
 const lastAttempt = (runs: NodeRunView[], key: string) =>
   Math.max(0, ...runs.filter((r) => r.nodeKey === key).map((r) => r.attemptNo));
 
-function openNext(flow: FlowView, after: PlanNode, cmds: Command[]): Command[] {
+/**
+ * Opens the node at `index`, passing over skipped nodes after it (or the flow is done). `run` makes
+ * the first node run even if it is compiled to be skipped: a person or a route chose it.
+ */
+function enter(flow: FlowView, index: number, cmds: Command[], run = false): Command[] {
   const { nodes } = flow.plan;
-  const next = nodes[nodes.findIndex((n) => n.key === after.key) + 1];
-  if (!next) return [...cmds, { type: 'finish_flow', status: 'done' }];
-  return [...cmds, ...open(flow.plan, next, lastAttempt(flow.nodeRuns, next.key) + 1)];
+  const out = [...cmds];
+  for (let i = index; ; i++) {
+    const n = nodes[i];
+    if (!n) return [...out, { type: 'finish_flow', status: 'done' }];
+    const attemptNo = lastAttempt(flow.nodeRuns, n.key) + 1;
+    if (!n.skip || (run && i === index)) return [...out, ...open(flow.plan, n, attemptNo)];
+    out.push(...open(flow.plan, n, attemptNo, n.skip));
+  }
+}
+
+const indexOf = (flow: FlowView, key: string) => flow.plan.nodes.findIndex((n) => n.key === key);
+
+function openNext(flow: FlowView, after: PlanNode, cmds: Command[]): Command[] {
+  return enter(flow, indexOf(flow, after.key) + 1, cmds);
 }
 
 function rework(flow: FlowView, to: PlanNode, cmds: Command[]): Command[] {
@@ -136,7 +182,7 @@ function rework(flow: FlowView, to: PlanNode, cmds: Command[]): Command[] {
   const cancel = flow.nodeRuns
     .filter((r) => isActive(r) && !closed.has(r.id))
     .map((r): Command => ({ type: 'close_node', nodeRunId: r.id, status: 'cancelled' }));
-  return [...cmds, ...cancel, ...open(flow.plan, to, lastAttempt(flow.nodeRuns, to.key) + 1)];
+  return enter(flow, indexOf(flow, to.key), [...cmds, ...cancel], true);
 }
 
 function nodeFinished(flow: FlowView, s: Extract<Signal, { type: 'node_finished' }>): Command[] {
@@ -175,9 +221,7 @@ export function advance(flow: FlowView, signal: Signal): Command[] {
   switch (signal.type) {
     case 'start': {
       if (flow.nodeRuns.length > 0) return [];
-      return nodes.length === 0
-        ? [{ type: 'finish_flow', status: 'done' }]
-        : open(flow.plan, nodes[0]!, 1);
+      return enter(flow, 0, []);
     }
 
     case 'node_finished':

@@ -310,9 +310,11 @@ async function waitNode(ticketId: string, key: string, status: string) {
   throw new Error(`${key} never ${status}: ${JSON.stringify((await view(ticketId)).nodes)}`);
 }
 
-/** Plays the Bot executor through a round from this step: the delivered commit lands on fix/. */
-async function finishRound(first: StepAssignment, branch: string) {
-  const head = sha();
+/**
+ * Plays the Bot executor through a round from this step: the delivered commit lands on fix/. A round
+ * that keeps the earlier round's AI step pushes the commit already on the branch (`head`).
+ */
+async function finishRound(first: StepAssignment, branch: string, head = sha()) {
   let step: StepAssignment | undefined = first;
   while (step) {
     const output =
@@ -919,4 +921,239 @@ describe('发布配置（P6d）：「设置 → 项目」里读写，插件字�
       ).status,
     ).toBe(200);
   });
+});
+
+describe('回退与条件（P8b）：打回选节点、过审后原地重跑、交付段按模板裁剪', () => {
+  const wfUrl = () => `${ws()}/projects/${A.projectId}/workflow`;
+  /** Publishes a preset as the project's workflow: tickets created from now on run it. */
+  async function usePreset(preset: string) {
+    const w = (await call('GET', wfUrl())).body as { rev: number };
+    const d = (await call('POST', `${wfUrl()}/preset`, { preset_key: preset, rev: w.rev }))
+      .body as { rev: number; draft_issues: unknown[] };
+    expect(d.draft_issues).toEqual([]);
+    expect((await call('POST', `${wfUrl()}/publish`, { rev: d.rev })).status).toBe(200);
+  }
+  /** The latest run of each step of a flow: key → status. */
+  async function stepStatus(flowId: string) {
+    const r = await su.query<{ node_key: string; status: string }>(
+      `select node_key, status from node_runs where flow_instance_id = $1 order by attempt_no`,
+      [flowId],
+    );
+    return Object.fromEntries(r.rows.map((x) => [x.node_key, x.status]));
+  }
+  async function detail(id: string, status?: string) {
+    for (let i = 0; i < 100; i++) {
+      const d = (await call('GET', `${ws()}/tickets/${id}`)).body;
+      if (!status || d.status === status) return d;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`never ${status}`);
+  }
+  const selectable = (r: { nodes: { key: string; selectable: boolean }[] } | null | undefined) =>
+    r?.nodes.filter((n) => n.selectable).map((n) => n.key);
+  /** The test branch build → publish → release → verify, all succeeding. */
+  async function shipTest(flowId: string, testMerge: string) {
+    const p = await playRelease(flowId, 'test', testMerge);
+    await complete(relAuth, p.rel, { revision: '21' });
+    const vs = await take(relAuth, flowId);
+    await complete(relAuth, vs, { version: p.version, commit: p.commit, revision: '21' });
+    return p.version;
+  }
+  /** Starts the release and merges the fix branch into the test branch. */
+  async function toTestBranch(id: string, head: string) {
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(r.status).toBe(200);
+    const flowId = r.body.flow_id as string;
+    await waitNode(id, 'test_mr_review', 'waiting_human');
+    const ok = await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
+      decision: 'approve',
+      expected_head_sha: head,
+    });
+    expect(ok.status).toBe(200);
+    return { flowId, testMerge: await playMerge(flowId, () => {}) };
+  }
+
+  beforeAll(async () => {
+    // the releases below run with the owner's own accounts
+    await call('PUT', `${ws()}/me/accounts/${relConn}`, {
+      credential: { username: 'lin.x', password: 'right' },
+    });
+    await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
+  });
+
+  it('代码审查打回选「修后检查」：第 2 轮只重跑准备和检查，AI 修复沿用第 1 轮的交付', async () => {
+    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '筛选条件刷新后丢了',
+      body: 'x',
+    });
+    const id = created.body.id as string;
+    const branch = `fix/main/${created.body.no as string}`;
+    const head = await finishRound(await take(botAuth, created.body.flow_id as string), branch);
+    const d = await detail(id, 'in_review');
+    // the dropdown lists every step; the fix steps may be picked, retry_routing preselects one
+    const restart = d.restart as { default: string; nodes: { key: string; selectable: boolean }[] };
+    expect(restart.nodes.map((n) => n.key)).toEqual([
+      'prepare',
+      'fix',
+      'verify',
+      'review',
+      'test_release',
+      'prod_release',
+    ]);
+    expect(selectable(restart)).toEqual(['prepare', 'fix', 'verify']);
+    expect(restart.default).toBe('fix');
+    const r1 = (d.rounds as { delivery: { delivery_digest: string } }[])[0]!;
+    const reject = (restart_from: string) =>
+      call('POST', `${ws()}/tickets/${id}/review`, {
+        decision: 'reject',
+        round_no: 1,
+        delivery_digest: r1.delivery.delivery_digest,
+        review_rev: 0,
+        comment: '验证没覆盖刷新后的场景',
+        restart_from,
+      });
+    expect((await reject('test_release')).body.code).toBe('review.restart_invalid');
+    expect((await reject('verify')).status).toBe(200);
+
+    const d2 = await detail(id);
+    expect(d2).toMatchObject({ status: 'fixing', current_round: 2 });
+    const r2 = (d2.rounds as { cause: string; flow_id: string }[])[1]!;
+    expect(r2.cause).toBe('code_rejected');
+    const prep = await take(botAuth, r2.flow_id);
+    expect(prep.node_key).toBe('prepare');
+    const after = await call(
+      'POST',
+      RUNNER_PATHS.completeRoundStep,
+      { ...lease(prep), outcome: 'done', output: {}, take_next: true },
+      botAuth,
+    );
+    // the AI step is not run again: the check replays what round 1 delivered
+    const check =
+      (after.body.next as StepAssignment | undefined) ?? (await take(botAuth, r2.flow_id));
+    expect(check.node_key).toBe('verify');
+    expect(check.config.inherited).toMatchObject({ delivery: { root_cause: 'r' } });
+    // round 2 prepared from fix/, which already has round 1's commit: the check pushes that head
+    await finishRound(check, branch, head);
+    expect(await stepStatus(r2.flow_id)).toMatchObject({
+      prepare: 'done',
+      fix: 'skipped_inherited',
+      verify: 'done',
+    });
+    // round 2 is reviewed with the delivery it kept
+    await approve(id, 2);
+    expect((await detail(id)).status).toBe('approved');
+  }, 60_000);
+
+  it('复测不通过选「发测试」：不开新一轮，同一流程重新构建发布，再等复测', async () => {
+    const { id, head } = await approvedTicket('导入后列表不刷新');
+    const { flowId, testMerge } = await toTestBranch(id, head);
+    await shipTest(flowId, testMerge);
+    let v = await waitNode(id, 'retest', 'waiting_human');
+    // after the release the test release that ran may also be picked: rerun in place
+    expect(selectable(v.restart)).toEqual(['prepare', 'fix', 'verify', 'test_release']);
+    expect(v.restart?.default).toBe('fix');
+    const first = v.release_tasks.at(-1)!;
+    const back = await call('POST', `${ws()}/tickets/${id}/delivery/retest`, {
+      decision: 'reject',
+      release_task_id: first.id,
+      comment: '测试环境还是旧的缓存',
+      restart_from: 'test_release',
+    });
+    expect(back.status).toBe(200);
+    expect(await detail(id)).toMatchObject({ status: 'approved', current_round: 1 });
+
+    const again = await shipTest(flowId, testMerge);
+    v = await waitNode(id, 'retest', 'waiting_human');
+    expect(v.flow).toMatchObject({ id: flowId, status: 'running' });
+    expect(v.release_tasks.map((x) => [x.status, x.version])).toEqual([
+      ['retest_rejected', first.version],
+      ['effective_pending_retest', again],
+    ]);
+    expect(v.test_records.map((x) => x.result).sort()).toEqual(['pending', 'rejected']);
+    expect(await releaseRows(id)).toEqual([['test', 'pending_retest', 'waiting', true]]);
+    const pass = await call('POST', `${ws()}/tickets/${id}/delivery/retest`, {
+      decision: 'pass',
+      release_task_id: v.release_tasks.at(-1)!.id,
+    });
+    expect(pass.status).toBe(200);
+    await waitNode(id, 'main_request', 'waiting_human');
+  }, 60_000);
+
+  it('极简单主干：不发测试、不复测，修复分支一个 MR 合进主干，再发到正式环境', async () => {
+    await usePreset('single_trunk');
+    const { id, head } = await approvedTicket('首页标题有错别字');
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(r.status).toBe(200);
+    const flowId = r.body.flow_id as string;
+    let v = await waitNode(id, 'main_mr_review', 'waiting_human');
+    expect(v.nodes.map((n) => n.key)).toEqual([
+      'main_mr_open',
+      'main_mr_review',
+      'main_mr_merge',
+      'prod_request',
+      'prod_build',
+      'prod_publish',
+      'prod_release',
+      'prod_verify',
+      'prod_notify',
+    ]);
+    expect(v.merge_requests[0]).toMatchObject({
+      direction: 'to_main',
+      source_branch: `fix/main/${(await detail(id)).no as string}`,
+      target_branch: 'main',
+      head_sha: head,
+    });
+    expect((await releaseRows(id)).map((x) => x.slice(0, 2))).toEqual([
+      ['production', 'merge_review'],
+    ]);
+    const ok = await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
+      decision: 'approve',
+      expected_head_sha: head,
+    });
+    expect(ok.status).toBe(200);
+    const mainMerge = await playMerge(flowId, () => {});
+    v = await waitNode(id, 'prod_request', 'waiting_human');
+    // no retest step in the template: that gate is not one
+    expect(v.prod_gates).toEqual({ code_review: true, retest: true, main_merged: true });
+    expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
+    const p = await playRelease(flowId, 'main', mainMerge);
+    expect(p.rel.config).toMatchObject({ action: 'release', provider_env: 'PRO' });
+    await complete(relAuth, p.rel, { revision: '31' });
+    const vs = await take(relAuth, flowId);
+    await complete(relAuth, vs, { version: p.version, commit: p.commit, revision: '31' });
+    for (let i = 0; i < 100 && (await view(id)).flow?.status !== 'done'; i++)
+      await new Promise((res) => setTimeout(res, 50));
+    v = await view(id);
+    expect(v.flow?.status).toBe('done');
+    expect(v.release_tasks.map((x) => [x.environment.tier, x.status])).toEqual([
+      ['production', 'effective'],
+    ]);
+    expect(await releaseRows(id)).toEqual([['production', 'effective', 'done', true]]);
+  }, 60_000);
+
+  it('高合规：复测通过后等人工确认，确认了才去合主干；打回要写原因', async () => {
+    await usePreset('high_compliance');
+    const { id, head } = await approvedTicket('审批人看不到附件');
+    const { flowId, testMerge } = await toTestBranch(id, head);
+    await shipTest(flowId, testMerge);
+    let v = await waitNode(id, 'retest', 'waiting_human');
+    const pass = await call('POST', `${ws()}/tickets/${id}/delivery/retest`, {
+      decision: 'pass',
+      release_task_id: v.release_tasks.at(-1)!.id,
+    });
+    expect(pass.status).toBe(200);
+    v = await waitNode(id, 'gate_approval', 'waiting_human');
+    expect(v.nodes.find((n) => n.key === 'gate_approval')).toMatchObject({
+      stage: 'approval',
+      template_key: 'approval',
+    });
+    expect(v.can.approve).toBe(true);
+    expect(selectable(v.restart)).toEqual(['prepare', 'fix', 'verify', 'test_release']);
+    const decide = (body: Record<string, unknown>) =>
+      call('POST', `${ws()}/tickets/${id}/delivery/approval`, body);
+    expect((await decide({ decision: 'reject' })).body.code).toBe('review.comment_required');
+    expect((await decide({ decision: 'approve' })).status).toBe(200);
+    await waitNode(id, 'main_request', 'waiting_human');
+    expect((await decide({ decision: 'approve' })).body.code).toBe('approval.not_waiting');
+  }, 60_000);
 });

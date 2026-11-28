@@ -1,6 +1,7 @@
 // /v1 routes of the delivery segment (docs/06 §3.3; 05 steps 5–12), personal accounts (设置 → 我的账号)
 // and a project's release settings (06 §2.4 release_configs).
 import {
+  ApprovalRequest,
   DeliveryQuery,
   MergeReviewRequest,
   ReleaseConfigRequest,
@@ -74,6 +75,10 @@ export function deliveryRoutes(
   app.post(`${T}/retest`, { schema: { params: Item, body: RetestRequest } }, async (req) => {
     const { ws, id } = item(req);
     return dl.retest(db, user(req), ws, id, req.body as Static<typeof RetestRequest>);
+  });
+  app.post(`${T}/approval`, { schema: { params: Item, body: ApprovalRequest } }, async (req) => {
+    const { ws, id } = item(req);
+    return dl.approveDelivery(db, user(req), ws, id, req.body as Static<typeof ApprovalRequest>);
   });
   app.post(`${T}/main`, { schema: { params: Item } }, async (req) => {
     const { ws, id } = item(req);
