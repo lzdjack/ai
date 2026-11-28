@@ -25,6 +25,7 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
+import { BundleGraph } from './bundle-view.tsx';
 import type { ReleaseVM, StepTone, TagTone } from './release-map.ts';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
@@ -84,7 +85,7 @@ export interface ReleaseActions {
   onAccount: (which: 'provider' | 'code') => void;
 }
 
-function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
+export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   const t = useT();
   const s = vm.side;
   if (s.kind === 'review')
@@ -357,6 +358,15 @@ export function ReleasePanel({
             </div>
           ))}
         </Card>
+        {vm.bundle ? (
+          <Card style={{ padding: '12px 16px 14px' }}>
+            <div className="row g8" style={{ marginBottom: 10 }}>
+              <span className="wb-sec grow">{t('bundle.graph')}</span>
+              <span className="f12 t3 ell">{vm.bundle.meta}</span>
+            </div>
+            <BundleGraph b={vm.bundle} />
+          </Card>
+        ) : null}
         <Card className="wb-pipe" style={{ padding: '16px 10px 12px' }}>
           {vm.steps.map((s, i) => (
             <div key={i} className={`wb-pst${s.tone === 'ok' ? ' is-done' : ''}`}>

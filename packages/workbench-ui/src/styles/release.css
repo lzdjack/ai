@@ -384,3 +384,102 @@
   border-radius: 12px;
   background: color-mix(in srgb, var(--orange) 13%, transparent);
 }
+
+/* 跨仓大包（PC-大包明细） */
+.wb-bgraph-wrap {
+  overflow-x: auto;
+  padding: 4px 2px;
+}
+.wb-bgraph {
+  position: relative;
+  margin: 0 auto;
+}
+.wb-bgraph-svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.wb-bedge {
+  fill: none;
+  stroke-width: 2;
+}
+.wb-bedge.is-ok {
+  stroke: var(--green);
+}
+.wb-bedge.is-err {
+  stroke: var(--red);
+  stroke-dasharray: 5 5;
+}
+.wb-bedge.is-wait {
+  stroke: color-mix(in srgb, var(--text-3) 55%, transparent);
+  stroke-dasharray: 5 5;
+}
+.wb-bedge-head.is-ok {
+  fill: var(--green);
+}
+.wb-bedge-head.is-err {
+  fill: var(--red);
+}
+.wb-bedge-head.is-wait {
+  fill: color-mix(in srgb, var(--text-3) 55%, transparent);
+}
+.wb-bu {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  padding: 12px 14px;
+  box-shadow: 0 10px 24px -16px rgba(20, 40, 100, 0.45);
+}
+.wb-bu.is-err {
+  box-shadow:
+    0 0 0 2px var(--red),
+    0 10px 24px -14px color-mix(in srgb, var(--red) 70%, transparent);
+}
+.wb-bu.is-wait {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--text-3) 50%, transparent);
+  background: var(--glass);
+}
+.wb-bu-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  flex: none;
+}
+.wb-bu-ic.is-lib {
+  background: linear-gradient(160deg, #c58bff, #6a3df0);
+}
+.wb-bu-ic.is-app {
+  background: linear-gradient(160deg, #5aa0ff, #1f6fff);
+}
+.wb-bu-line {
+  margin-top: 5px;
+}
+.wb-bu-ck {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  background: var(--fill);
+}
+.wb-bu-ck.is-ok {
+  background: var(--btn-ok-bg);
+}
+.wb-bu-ck.is-err {
+  background: var(--btn-danger-bg);
+}
+.wb-bu-ck.is-run {
+  background: var(--btn-run-bg);
+}

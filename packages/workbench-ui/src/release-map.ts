@@ -3,6 +3,7 @@
 // records on every read; nothing here decides what the caller may do — `can` does.
 import {
   DELIVERY_STEPS,
+  deliveryStepKey,
   type ActorPolicyView,
   type DeliveryNodeView,
   type DeliveryView,
@@ -85,10 +86,46 @@ export interface ReleaseVM {
     highlightProd: boolean;
     log: { ts: string; text: string }[];
   };
+  /** a cross-repo bundle in this environment (06 §7.4 item 3): its units in dependency order */
+  bundle: BundleVM | null;
   /** node key to retry from */
   retryKey: string | null;
   /** the MR the caller reviews (its head is what they approve) */
   reviewHead: string | null;
+}
+
+export interface BundleUnitVM {
+  id: string;
+  /** the repo's short name (path without the group) */
+  name: string;
+  repo: string;
+  kind: string;
+  /** library: the branch it merges to; others: live → new version */
+  ver: { from: string; to: string; strong: boolean } | { text: string };
+  tag: { tone: TagTone; text: string };
+  tone: 'ok' | 'err' | 'wait' | 'run';
+  lines: { tone: 'ok' | 'err' | 'run' | 'off'; text: string }[];
+  /** dependency depth (0: links to nothing in the bundle) and place in that column */
+  col: number;
+  row: number;
+  /** ids of the units it links to */
+  after: string[];
+}
+export interface BundleVM {
+  no: string;
+  meta: string;
+  pill: { tone: TagTone; text: string };
+  units: BundleUnitVM[];
+  /** the unit that failed and the step, for the failure title and the retry button */
+  failed: { title: string; retry: string; note: string } | null;
+  notify: { sent: boolean; text: string; versions: string };
+  open: {
+    name: string;
+    repo: string;
+    from: string;
+    to: string;
+    tag: { tone: TagTone; text: string };
+  }[];
 }
 
 const hm = (iso: string | null) => {
@@ -111,6 +148,16 @@ function took(t: Translate, a: string | null, b: string | null) {
   const s = Math.max(1, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 1000));
   return s < 60 ? t('rel.took_s', { s }) : t('rel.took_ms', { m: Math.floor(s / 60), s: s % 60 });
 }
+
+const NODE_ORDER: DeliveryNodeView['status'][] = [
+  'failed',
+  'waiting_human',
+  'running',
+  'pending',
+  'cancelled',
+  'done',
+  'skipped',
+];
 
 function groupTone(nodes: DeliveryNodeView[]): StepTone {
   if (nodes.some((n) => n.status === 'failed')) return 'err';
@@ -155,8 +202,12 @@ export function releaseVM(
   const name = (id: string | null | undefined) =>
     id ? (id === o.me ? t('rel.you') : (d.people[id] ?? t('rel.someone'))) : t('rel.someone');
   const plain = (id: string | null | undefined) => (id ? (d.people[id] ?? '') : '');
-  const node = (k: string) => d.nodes.find((n) => n.key === k);
-  const nodesOf = (ks: string[]) => ks.map(node).filter((n): n is DeliveryNodeView => !!n);
+  // a bundle runs each step once per unit (`test_build@<repo>`): a step stands where its least
+  // finished unit stands
+  const byStep = (k: string) => d.nodes.filter((n) => deliveryStepKey(n.key) === k);
+  const node = (k: string) =>
+    byStep(k).sort((a, b) => NODE_ORDER.indexOf(a.status) - NODE_ORDER.indexOf(b.status))[0];
+  const nodesOf = (ks: string[]) => ks.flatMap(byStep);
   const testEnv = d.environments.find((e) => e.tier === 'test_gate');
   const prodEnv = d.environments.find((e) => e.tier === 'production');
   const cfg = d.config;
@@ -204,7 +255,10 @@ export function releaseVM(
   const other = stage === 'test' ? prodEnv : testEnv;
   // only this stage's failure: the other environment's card is not where it is retried
   const failed = d.nodes.find(
-    (n) => n.status === 'failed' && d.flow?.status === 'running' && groups.flat().includes(n.key),
+    (n) =>
+      n.status === 'failed' &&
+      d.flow?.status === 'running' &&
+      groups.flat().includes(deliveryStepKey(n.key)),
   );
   const stepOf = (slot: ReleaseStepView['slot']) =>
     task?.steps.filter((s) => s.slot === slot).at(-1) ?? null;
@@ -480,7 +534,10 @@ export function releaseVM(
 
   // —— left card ——
   let pkg: ReleaseVM['pkg'];
-  const failedTask = failed ? task : null;
+  const failedTask = failed
+    ? (flowTasks.filter((x) => x.environment.id === env?.id && x.repo === failed.repo).at(-1) ??
+      task)
+    : null;
   const failedRunStep =
     failed && failedTask ? failedTask.steps.find((s) => s.status === 'failed') : null;
   if (failed) {
@@ -814,6 +871,19 @@ export function releaseVM(
     log,
   };
 
+  const bundle = bundleVM(d, {
+    t,
+    stage,
+    env,
+    envName,
+    branch: stage === 'test' ? (cfg?.test_branch ?? '') : (cfg?.main_branch ?? ''),
+    tasks: flowTasks,
+    ticketNo: o.ticket.no,
+    round,
+    who: name,
+    tester: plain(d.tester_id),
+  });
+
   return {
     stage,
     title,
@@ -826,7 +896,196 @@ export function releaseVM(
     side,
     table,
     rail,
+    bundle,
     retryKey: failed ? d.can.retry : null,
     reviewHead: d.can.review_mr ? (mr?.head_sha ?? null) : null,
+  };
+}
+
+/** The bundle of the shown environment (06 §7.4 item 3); null when this delivery is a single repo. */
+function bundleVM(
+  d: DeliveryView,
+  o: {
+    t: Translate;
+    stage: 'test' | 'production';
+    env: DeliveryView['environments'][number] | undefined;
+    envName: string;
+    branch: string;
+    tasks: ReleaseTaskView[];
+    ticketNo: string;
+    round: number;
+    who: (id: string | null | undefined) => string;
+    tester: string;
+  },
+): BundleVM | null {
+  const { t } = o;
+  const b = [...d.bundles].reverse().find((x) => x.environment_id === o.env?.id);
+  if (!b) return null;
+  const mrp = o.stage === 'test' ? 'test' : 'main';
+  const p = o.stage === 'test' ? 'test' : 'prod';
+  const short = (repo: string) => repo.split('/').pop() ?? repo;
+  const unitNodes = (id: string, steps: string[]) =>
+    steps.flatMap((s) => d.nodes.filter((n) => n.key === `${s}@${id}`));
+  const lineTone = (ns: DeliveryNodeView[]): BundleUnitVM['lines'][number]['tone'] => {
+    const g = groupTone(ns);
+    return g === 'ok' ? 'ok' : g === 'err' ? 'err' : g === 'run' || g === 'you' ? 'run' : 'off';
+  };
+  const lineText = (tone: string, key: string, v: Record<string, string> = {}) =>
+    t(`bundle.line.${key}.${tone}`, v);
+
+  // depth: the longest chain of units it links to
+  const depth = new Map<string, number>();
+  const depthOf = (id: string): number => {
+    if (depth.has(id)) return depth.get(id)!;
+    depth.set(id, 0);
+    const u = b.units.find((x) => x.repo_id === id);
+    const n = Math.max(-1, ...(u?.after ?? []).map(depthOf)) + 1;
+    depth.set(id, n);
+    return n;
+  };
+  const rows = new Map<number, number>();
+  const tagOf = (u: (typeof b.units)[number]): BundleUnitVM['tag'] =>
+    u.status === 'done'
+      ? { tone: 'green', text: t('bundle.tag.done') }
+      : u.status === 'failed'
+        ? { tone: 'red', text: t('bundle.tag.failed') }
+        : u.status === 'waiting_human'
+          ? { tone: 'orange', text: t('bundle.tag.waiting_human') }
+          : u.status === 'running'
+            ? { tone: 'blue', text: t('bundle.tag.running') }
+            : u.status === 'cancelled'
+              ? { tone: 'gray', text: t('bundle.tag.cancelled') }
+              : u.waiting_for
+                ? {
+                    tone: 'gray',
+                    text: t('bundle.tag.waiting_for', { name: short(u.waiting_for) }),
+                  }
+                : { tone: 'gray', text: t('bundle.tag.pending') };
+  const verOf = (u: (typeof b.units)[number]): BundleUnitVM['ver'] =>
+    u.role === 'library'
+      ? { text: t('bundle.ver.merge_to', { branch: o.branch }) }
+      : {
+          from: u.live_version ?? t('rel.env.none'),
+          to: u.version ?? t('rel.env.after_build'),
+          strong: !!u.version,
+        };
+
+  const units: BundleUnitVM[] = b.units.map((u) => {
+    const col = depthOf(u.repo_id);
+    const row = rows.get(col) ?? 0;
+    rows.set(col, row + 1);
+    const lines: BundleUnitVM['lines'] = [];
+    if (u.role !== 'rebuild') {
+      const ns = unitNodes(u.repo_id, [`${mrp}_mr_open`, `${mrp}_mr_review`, `${mrp}_mr_merge`]);
+      const tone = lineTone(ns);
+      lines.push({ tone, text: lineText(tone, 'merge', { branch: o.branch }) });
+    }
+    if (u.role === 'library') {
+      const users = b.units.filter((x) => x.after.includes(u.repo_id)).map((x) => short(x.repo));
+      lines.push({
+        tone: u.status === 'done' ? 'ok' : 'off',
+        text: t('bundle.line.into', { names: users.join(t('bundle.sep')) }),
+      });
+    } else {
+      const build = unitNodes(u.repo_id, [`${p}_build`, `${p}_publish`]);
+      const bt = lineTone(build);
+      lines.push({ tone: bt, text: lineText(bt, 'build', { version: u.version ?? '' }) });
+      const rel = unitNodes(u.repo_id, [`${p}_release`, `${p}_verify`]);
+      const rt = lineTone(rel);
+      lines.push({ tone: rt, text: lineText(rt, 'release') });
+    }
+    return {
+      id: u.repo_id,
+      name: short(u.repo),
+      repo: u.repo,
+      kind: t(`bundle.role.${u.role}`),
+      ver: verOf(u),
+      tag: tagOf(u),
+      tone:
+        u.status === 'done'
+          ? 'ok'
+          : u.status === 'failed'
+            ? 'err'
+            : u.status === 'pending' || u.status === 'cancelled'
+              ? 'wait'
+              : 'run',
+      lines,
+      col,
+      row,
+      after: u.after,
+    };
+  });
+
+  const bad = b.units.find((u) => u.status === 'failed');
+  const failedNode = bad
+    ? d.nodes.find((n) => n.status === 'failed' && n.key.endsWith(`@${bad.repo_id}`))
+    : undefined;
+  const stepName = failedNode ? t(`bundle.step.${failedNode.step}`) : '';
+  const failed = bad
+    ? {
+        title: t('bundle.failed', { name: short(bad.repo), step: stepName }),
+        retry: t('bundle.retry', { name: short(bad.repo), step: stepName }),
+        note: t('bundle.retry_note', { name: short(bad.repo) }),
+      }
+    : null;
+  const pill: BundleVM['pill'] = bad
+    ? {
+        tone: 'red',
+        text: b.units.some((u) => u.status === 'done')
+          ? t('bundle.pill.partial', { name: short(bad.repo), step: stepName })
+          : t('bundle.pill.failed', { name: short(bad.repo), step: stepName }),
+      }
+    : b.notify_sent_at
+      ? { tone: 'green', text: t('bundle.pill.done') }
+      : {
+          tone: 'teal',
+          text: t('bundle.pill.running', {
+            n: b.units.filter((u) => u.status === 'done').length,
+            total: b.units.length,
+          }),
+        };
+
+  const versions = b.units
+    .filter((u) => u.role !== 'library')
+    .map((u) => `${short(u.repo)} ${u.version ?? '—'}`)
+    .join(' · ');
+  const first = o.tasks.find((x) => b.units.some((u) => u.release_task_id === x.id));
+  return {
+    no: b.no,
+    meta: [
+      b.no,
+      t('bundle.meta.from', { no: o.ticketNo, round: o.round }),
+      o.envName,
+      ...(first
+        ? [t('bundle.meta.by', { who: o.who(first.triggered_by), at: hm(first.created_at) })]
+        : []),
+      t('bundle.meta.by_links'),
+    ].join(' · '),
+    pill,
+    units,
+    failed,
+    notify: b.notify_sent_at
+      ? {
+          sent: true,
+          text: t(o.stage === 'test' ? 'bundle.notify.sent_tester' : 'bundle.notify.sent', {
+            who: o.tester,
+            at: hm(b.notify_sent_at),
+          }),
+          versions: t('bundle.notify.versions_sent', { list: versions }),
+        }
+      : {
+          sent: false,
+          text: t('bundle.notify.wait'),
+          versions: t('bundle.notify.versions', { list: versions }),
+        },
+    open: units
+      .filter((u) => u.tone !== 'ok')
+      .map((u) => ({
+        name: u.name,
+        repo: u.repo,
+        from: 'from' in u.ver ? u.ver.from : '—',
+        to: 'from' in u.ver ? u.ver.to : t('bundle.ver.merge_only'),
+        tag: u.tag,
+      })),
   };
 }
