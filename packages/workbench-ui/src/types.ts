@@ -73,11 +73,16 @@ export type FlowItemVM =
       minutes: number;
       delivery?: DeliveryVM;
       review?: { sha: string };
-    };
+    }
+  /** a collected report whose assignee matches no member (06 §4.4): the three ways out */
+  | { kind: 'nofixer'; body: string; hasOwner: boolean };
 
 export interface TicketDetailVM {
   id: string;
-  source?: { code: string; name: string };
+  /** a collected ticket: its connector, plugin icon and the report on the platform */
+  source?: { code: string; name: string; platform: string; icon?: string; url?: string };
+  /** collected without a fixer found: the meta line says 修复人 待指定 */
+  fixerPending?: boolean;
   title: string;
   /** meta line before the priority, the priority, and after it */
   priority: string;
@@ -88,6 +93,10 @@ export interface TicketDetailVM {
   extraTabs: { key: string; label: string }[];
   flow: FlowItemVM[];
   rail: {
+    /** collected tickets: who handles it (fixer, the report's owner on the platform) */
+    who?: { fixer: string | null; owner?: string };
+    /** no fixer yet: the hint card on matching members takes the place of environments / progress */
+    fixerTip?: boolean;
     timeline: { tone: StatusTone; title: string; sub: string; current?: boolean }[];
     env: { test: string; testNote?: string; prod: string; tester: string };
     progress: {

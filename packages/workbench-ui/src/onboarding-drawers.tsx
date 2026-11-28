@@ -28,7 +28,7 @@ import {
   SparkleOutlineIcon,
   useT,
 } from '@cloudcraft/ui-kit';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   Mark,
   errText,
@@ -37,6 +37,7 @@ import {
   type BuildState,
   type OnboardingCalls,
 } from './onboarding-parts.tsx';
+import { useTriggerRules } from './trigger-rules.tsx';
 
 interface FieldSchema {
   type?: string;
@@ -50,6 +51,13 @@ const fieldsOf = (schema: unknown) =>
       string,
       FieldSchema
     >,
+  );
+
+const stringsOf = (o: unknown): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries((o ?? {}) as Record<string, unknown>).filter(
+      ([, v]) => typeof v === 'string',
+    ) as [string, string][],
   );
 
 export function Drawer(p: {
@@ -104,6 +112,8 @@ export function ConnectorDrawer(p: {
   plugins: PluginInfo[];
   initialPlugin?: string;
   connector?: ConnectorRow;
+  /** editing a ticket source: open the rule of this project (or a new one for it) */
+  focusProject?: string;
   z?: number;
   onClose: () => void;
   onSaved: (c: ConnectorRow) => void;
@@ -116,14 +126,7 @@ export function ConnectorDrawer(p: {
   );
   const plugin = p.plugins.find((x) => x.id === pluginId);
   const [name, setName] = useState(edit?.name ?? '');
-  const [config, setConfig] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      Object.entries(edit?.config ?? {}).filter(([, v]) => typeof v === 'string') as [
-        string,
-        string,
-      ][],
-    ),
-  );
+  const [config, setConfig] = useState<Record<string, string>>(() => stringsOf(edit?.config));
   const [cred, setCred] = useState<Record<string, string>>({});
   const [check, setCheck] = useState<VerifyResult | null>(null);
   const [busy, setBusy] = useState<'verify' | 'save' | 'status' | 'delete' | null>(null);
@@ -134,6 +137,15 @@ export function ConnectorDrawer(p: {
       : plugin?.category === 'release'
         ? 'release'
         : 'code';
+  // editing a ticket source adds its rules (design PC-步骤器-1-工单鉴权与触发条件)
+  const ticketEdit = !!edit && kind === 'ticket';
+  const rules = useTriggerRules({
+    calls: p.calls,
+    connector: ticketEdit ? edit : undefined,
+    plugin: ticketEdit ? plugin : undefined,
+    focusProject: p.focusProject,
+  });
+  const [manage, setManage] = useState(false);
   const label = (key: string, f: FieldSchema) => {
     const k = `plugin.${pluginId}.${key}`;
     const v = t(k);
@@ -175,6 +187,19 @@ export function ConnectorDrawer(p: {
         const credential = Object.fromEntries(
           Object.entries(trimmed(cred)).filter(([, v]) => v !== ''),
         );
+        if (ticketEdit) {
+          try {
+            await rules.save();
+          } catch {
+            // the rules section shows why
+            setBusy(null);
+            return;
+          }
+          const same =
+            !Object.keys(credential).length &&
+            JSON.stringify(trimmed(config)) === JSON.stringify(trimmed(stringsOf(edit.config)));
+          if (same) return p.onSaved(edit);
+        }
         const row = await p.calls.updateConnector(edit.id, {
           name: name.trim() || edit.name,
           config: trimmed(config),
@@ -263,6 +288,175 @@ export function ConnectorDrawer(p: {
       </div>
     </div>
   );
+  if (ticketEdit && plugin) {
+    const cfg = fieldsOf(plugin.config_schema);
+    const auth = fieldsOf(plugin.auth_schema);
+    const field = (key: string, f: FieldSchema, secret: boolean, style: CSSProperties) => (
+      <div key={key} style={{ minWidth: 0, ...style }}>
+        <div className="ik-flab">
+          {label(key, f)}
+          {secret ? <span>{t('ik.cd.keep')}</span> : null}
+        </div>
+        <label className="ob-dinp is-md">
+          {secret ? (
+            <LockIcon width={13} height={13} style={{ color: 'var(--text-3)' }} />
+          ) : f.pattern?.startsWith('^https?') ? (
+            <GlobeIcon width={14} height={14} style={{ color: 'var(--text-3)' }} />
+          ) : null}
+          <input
+            className="mono"
+            type={secret ? 'password' : 'text'}
+            autoComplete="off"
+            value={(secret ? cred : config)[key] ?? ''}
+            placeholder={secret ? edit!.credential_hint : undefined}
+            onChange={(e) => {
+              if (secret) setCred({ ...cred, [key]: e.target.value });
+              else setConfig({ ...config, [key]: e.target.value });
+              setCheck(null);
+            }}
+          />
+        </label>
+      </div>
+    );
+    return (
+      <Drawer
+        z={p.z}
+        icon={<Mark plugin={plugin} name={plugin.name} size={40} className="ob-ic3" />}
+        title={
+          <div className="row g8">
+            <span className="ell" style={{ fontSize: 17, fontWeight: 800 }}>
+              {t('ik.cd.title', { name: edit!.name })}
+            </span>
+            <span className="cc-tag cc-tag-n">{t('ik.cd.shared')}</span>
+            {edit!.status === 'enabled' ? (
+              <span className="cc-tag cc-tag-g">{t('ik.cd.verified')}</span>
+            ) : null}
+          </div>
+        }
+        sub={t('ik.cd.sub')}
+        gap={11}
+        onClose={p.onClose}
+        footer={
+          <>
+            <span style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="cc-btn cc-btn-ghost"
+                style={{ color: 'var(--ink-red)', padding: '0 8px' }}
+                disabled={!!busy}
+                aria-expanded={manage}
+                onClick={() => setManage(!manage)}
+              >
+                {t('ik.cd.manage')}
+              </button>
+              {manage ? (
+                <>
+                  <div className="ik-popscrim" onClick={() => setManage(false)} />
+                  <div
+                    className="cc-menu ik-pop"
+                    style={{ top: 'auto', bottom: 'calc(100% + 6px)', minWidth: 140 }}
+                  >
+                    <button
+                      type="button"
+                      className="cc-menu-item"
+                      onClick={() => {
+                        setManage(false);
+                        void setStatus(edit!.status === 'disabled' ? 'enabled' : 'disabled');
+                      }}
+                    >
+                      {edit!.status === 'disabled' ? t('ob.cd.enable') : t('ob.cd.disable')}
+                    </button>
+                    <button
+                      type="button"
+                      className="cc-menu-item"
+                      style={{ color: 'var(--ink-red)' }}
+                      onClick={() => {
+                        setManage(false);
+                        void remove();
+                      }}
+                    >
+                      {t('ob.cd.delete')}
+                    </button>
+                  </div>
+                </>
+              ) : null}
+            </span>
+            <span className="grow" />
+            <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
+              {t('ob.cancel')}
+            </button>
+            <button
+              type="button"
+              className="cc-btn cc-btn-lg cc-btn-glass"
+              disabled={!rules.canPreview || !!busy || !!rules.busy}
+              onClick={() => void rules.preview()}
+            >
+              <SearchIcon width={14} height={14} />
+              {t('ik.cd.preview')}
+            </button>
+            <button
+              type="button"
+              className="cc-btn cc-btn-lg cc-btn-pri"
+              disabled={!ready || !!busy || !!rules.busy || check?.ok === false}
+              onClick={save}
+            >
+              {busy === 'save' ? t('ob.cd.saving') : t('ik.cd.save')}
+            </button>
+          </>
+        }
+      >
+        <div className="ik-sec">
+          <div className="ik-sec-h">
+            <span>{t('ik.cd.s1')}</span>
+            {check?.ok ? (
+              <span className="ob-okpill" style={{ marginLeft: 'auto' }}>
+                <CheckIcon width={12} height={12} strokeWidth={3} />
+                {t('ik.cd.s1.ok', {
+                  identity: check.identity ?? '',
+                  n: check.visible_repo_count ?? 0,
+                  platform: plugin.name,
+                  ms: check.latency_ms,
+                })}
+              </span>
+            ) : check ? (
+              <span className="ob-badpill" style={{ marginLeft: 'auto', color: 'var(--ink-red)' }}>
+                {t('ik.cd.s1.bad', { ms: check.latency_ms })}
+              </span>
+            ) : null}
+          </div>
+          <div className="row g10">
+            {cfg.map(([k, f]) => field(k, f, false, { flex: 1 }))}
+            {auth.map(([k, f]) => field(k, f, true, { width: 212, flex: 'none' }))}
+            <div style={{ alignSelf: 'flex-end' }}>
+              <button
+                type="button"
+                className="cc-btn cc-btn-glass"
+                style={{ height: 'var(--ctl-md)' }}
+                disabled={!ready || !credFilled || !!busy}
+                title={credFilled ? undefined : t('ik.cd.test.hint')}
+                onClick={verify}
+              >
+                <BoltIcon width={13} height={13} style={{ color: 'var(--ink-blue)' }} />
+                {t('ik.cd.test')}
+              </button>
+            </div>
+          </div>
+          {check && !check.ok ? (
+            <div className="f12 t2 mono" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+              {check.error_raw}
+            </div>
+          ) : null}
+        </div>
+        {rules.section}
+        {rules.error ? <div className="ob-err">{rules.error}</div> : null}
+        {rules.dry}
+        {edit!.status === 'disabled' ? (
+          <div className="ob-vbox is-bad f12 t2">{t('ob.cd.disabled_note')}</div>
+        ) : null}
+        {error ? <div className="ob-err">{error}</div> : null}
+      </Drawer>
+    );
+  }
   return (
     <Drawer
       z={p.z}

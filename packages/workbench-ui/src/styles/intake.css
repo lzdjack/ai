@@ -1,0 +1,256 @@
+/* 收单相关界面（01 §10.6、§10.7、§10.16；定稿图 PC-步骤器-1-工单鉴权与触发条件 等）；数值取自 scripts/onboard_steps.py */
+
+/* —— 连接器抽屉的分节 —— */
+.ik-sec {
+  border-radius: 15px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  border: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+html.dark .ik-sec {
+  background: rgba(255, 255, 255, 0.038);
+}
+.ik-sec-h {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.ik-flab {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  margin-bottom: 5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ik-flab span {
+  font-weight: 400;
+}
+.ik-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.ik-grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px 10px;
+}
+.ik-selbtn {
+  width: 100%;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+.ik-mute:hover {
+  color: var(--ink-red);
+}
+
+/* 远端项目多选 */
+.ik-mtags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  height: var(--ctl-md);
+  padding: 0 9px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  border: 1px solid var(--hair);
+  min-width: 0;
+  overflow: visible;
+}
+.ik-mchip {
+  height: 22px;
+  padding: 0 4px 0 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--ink-blue);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.ik-mchip button {
+  display: inline-flex;
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: 2px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.ik-mchip button:hover {
+  opacity: 1;
+}
+
+/* 平台查询语句 */
+.ik-qbar {
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--fill);
+  border: 1px solid var(--hair);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+.ik-qinput {
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+/* 试采结果 */
+.ik-dry {
+  border-radius: 14px;
+  padding: 11px 13px;
+  background: color-mix(in srgb, var(--green) 8%, var(--fill));
+  border: 1px solid color-mix(in srgb, var(--green) 28%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ik-dryit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--glass-2);
+  font-size: 12px;
+  min-width: 0;
+}
+
+/* 下拉浮层 */
+.ik-popscrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-popover);
+}
+.ik-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: calc(var(--z-popover) + 1);
+}
+.ik-pop-note {
+  padding: 7px 10px;
+}
+
+/* —— 来源采集 · 最近收单 —— */
+/* the short columns take their content's width; the ticket column the rest, cut with … */
+.ik-tbl {
+  table-layout: auto;
+}
+.ik-tbl td {
+  padding: 8px 10px;
+}
+.ik-tbl .is-fit {
+  width: 1%;
+}
+.ik-tbl td.is-fill {
+  max-width: 0;
+  width: 100%;
+}
+
+/* —— 补上修复人 —— */
+.ik-way {
+  padding: 11px 13px;
+  border-radius: 14px;
+  border: 1.5px solid var(--hair);
+  background: var(--glass-2);
+}
+.ik-way.is-on {
+  border-color: color-mix(in srgb, var(--blue) 55%, transparent);
+  background: color-mix(in srgb, var(--blue) 7%, var(--glass-2));
+}
+.ik-way.is-off {
+  opacity: 0.5;
+}
+.ik-way-h {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.ik-way-h:disabled {
+  cursor: not-allowed;
+}
+.ik-mem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.ik-mem:hover {
+  background: var(--hover-tint);
+}
+.ik-mem.is-on {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+}
+
+/* —— 成员与身份 —— */
+.ik-warn {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--btn-warn-bg);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.ik-mtbl td {
+  padding: 6px 5px;
+  font-size: 12px;
+}
+.ik-mtbl th {
+  padding: 5px 5px 8px;
+}
+.ik-unb {
+  visibility: hidden;
+}
+.ik-mtbl tr:hover .ik-unb,
+.ik-unb:focus-visible {
+  visibility: visible;
+}
+
+/* —— 工单 · 缺修复人 —— */
+.wb-nofixer {
+  padding: 16px 18px;
+  border-radius: 20px;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--red) 40%, transparent),
+    0 14px 30px -18px color-mix(in srgb, var(--red) 45%, transparent);
+}

@@ -3,8 +3,13 @@
 // with the before / after screenshots, and the assignee approves or sends back from the review row.
 // ?demo=1 keeps U1's sample data of the approved design for side-by-side checks.
 import type {
+  ConnectorRow,
   EnvironmentRow,
+  IdentityIssueRow,
+  CollectStatus,
+  IdentityRow,
   Me,
+  PluginInfo,
   ReleaseList,
   TicketDetail,
   TicketSummary,
@@ -19,9 +24,13 @@ import {
   type StatusPillProps,
 } from '@cloudcraft/ui-kit';
 import {
+  FixerDialog,
+  IntakeMembers,
+  IntakeSources,
   NewTicketDialog,
   RejectDialog,
   SettingsProjects,
+  platformOf,
   TicketList,
   TicketRail,
   TicketView,
@@ -30,11 +39,16 @@ import {
   type NewTicketProject,
   type TicketDetailVM,
   type TicketGroupVM,
+  type FixerWay,
+  type Person,
+  type SettingsSection,
+  sourcePills,
+  type SourceNames,
   type TicketTab,
   type WizardStep,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { deliveryCalls, onboardingCalls, settingsCalls, ticketCalls } from './api.ts';
+import { deliveryCalls, intakeCalls, onboardingCalls, settingsCalls, ticketCalls } from './api.ts';
 import { aboutTicket, aboutTickets, useLive } from './live.ts';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
@@ -187,6 +201,22 @@ function LiveApp({
   const [releases, setReleases] = useState<ReleaseList | null>(null);
   const delivery = useMemo(() => deliveryCalls(ws), [ws]);
   const settings = useMemo(() => settingsCalls(ws), [ws]);
+  const intake = useMemo(() => intakeCalls(ws), [ws]);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('projects');
+  // bumped when a settings page resolved something: the menu badges are read again
+  const [navVersion, setNavVersion] = useState(0);
+  // connectors and plugins: the source pills of the list and the platform of a collected ticket
+  const [connectors, setConnectors] = useState<ConnectorRow[]>([]);
+  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  // the top bar's pill per ticket source, read again every minute
+  const [sources, setSources] = useState<CollectStatus[]>([]);
+  // 缺修复人 of the open ticket, and the people / identities its dialog picks from
+  const [fixerIssue, setFixerIssue] = useState<IdentityIssueRow | null>(null);
+  const [fixer, setFixer] = useState<{
+    way: FixerWay;
+    people: Person[];
+    identities: IdentityRow[];
+  } | null>(null);
   // a project whose modifiable repositories still lack release parameters (Dock 发布's empty state)
   const [releaseTodo, setReleaseTodo] = useState<string | null>(null);
 
@@ -209,7 +239,46 @@ function LiveApp({
     if (!selected) return setDetail(null);
     return live.follow(() => loadDetail(selected), aboutTicket(selected));
   }, [live, selected, loadDetail]);
-  const { groups, total } = useMemo(() => groupTickets(items, scope, t), [items, scope, t]);
+  useEffect(() => {
+    if (dock !== 'chat') return;
+    setup.connectors().then(setConnectors, () => {});
+    setup.plugins().then(setPlugins, () => {});
+  }, [setup, dock]);
+  useEffect(() => {
+    const read = () => intake.sources().then(setSources, () => {});
+    read();
+    const id = setInterval(read, 60_000);
+    return () => clearInterval(id);
+  }, [intake, navVersion]);
+  const sourceNames = useMemo(() => {
+    const out: SourceNames = {};
+    connectors
+      .filter((c) => c.category === 'ticket_source')
+      .forEach((c, i) => (out[c.id] = { name: c.name, outline: i % 2 === 0 }));
+    return out;
+  }, [connectors]);
+  const { groups, total } = useMemo(
+    () => groupTickets(items, scope, t, sourceNames),
+    [items, scope, t, sourceNames],
+  );
+  // the open 缺修复人 issue of the ticket on screen
+  const missingFixer = detail?.missing_fixer ? detail.id : null;
+  useEffect(() => {
+    setFixerIssue(null);
+    if (!missingFixer) return;
+    intake.issues().then(
+      (xs) =>
+        setFixerIssue(xs.find((x) => x.ticket_id === missingFixer && x.status === 'open') ?? null),
+      () => {},
+    );
+  }, [intake, missingFixer, detail?.rev]);
+  const openFixer = async (way: FixerWay) => {
+    const [people, identities] = await Promise.all([
+      intake.people().catch(() => []),
+      intake.identities().catch(() => []),
+    ]);
+    setFixer({ way, people, identities });
+  };
   // open the first ticket of the list
   useEffect(() => {
     const first = groups[0]?.items[0]?.id ?? null;
@@ -260,12 +329,26 @@ function LiveApp({
       );
   }, [detail, images, calls]);
 
+  const sourceConnector = detail?.source
+    ? connectors.find((c) => c.id === detail.source!.connector_id)
+    : undefined;
+  const sourcePlugin = plugins.find((x) => x.id === sourceConnector?.plugin_id);
   const vm = detail
     ? ticketVM(detail, {
         projectName: projects.find((p) => p.id === detail.project_id)?.name ?? '',
         env: envs[detail.project_id] ?? null,
         images,
         t,
+        ...(sourceConnector
+          ? {
+              source: {
+                name: sourceConnector.name,
+                platform: platformOf(sourceConnector, plugins),
+                ...(sourcePlugin?.icon ? { icon: sourcePlugin.icon } : {}),
+              },
+            }
+          : {}),
+        issue: fixerIssue,
       })
     : null;
   const current = detail?.rounds[detail.rounds.length - 1];
@@ -306,24 +389,51 @@ function LiveApp({
   const shell = {
     me,
     forcedTheme,
-    status: [],
+    status: sourcePills(t, sources),
     chatBadge: waiting || undefined,
     releaseBadge: releaseWaiting || undefined,
     active: dock,
     onDock: setDock,
   };
 
-  if (dock === 'settings')
+  if (dock === 'settings') {
+    const nav = {
+      active: settingsSection,
+      onNav: setSettingsSection,
+      intake,
+      version: navVersion,
+    };
+    const changed = () => setNavVersion((v) => v + 1);
     return (
       <Shell {...shell}>
-        <SettingsProjects
-          key={settingsProject ?? ''}
-          calls={settings}
-          initialProject={settingsProject ?? undefined}
-          onOpenWizard={onOpenWizard}
-        />
+        {settingsSection === 'sources' ? (
+          <IntakeSources
+            calls={settings}
+            intake={intake}
+            nav={nav}
+            onAddSource={() => onOpenWizard(0, null)}
+            onChanged={changed}
+          />
+        ) : settingsSection === 'members' ? (
+          <IntakeMembers
+            calls={settings}
+            intake={intake}
+            nav={nav}
+            meId={me.id}
+            onChanged={changed}
+          />
+        ) : (
+          <SettingsProjects
+            key={settingsProject ?? ''}
+            calls={settings}
+            initialProject={settingsProject ?? undefined}
+            onOpenWizard={onOpenWizard}
+            nav={nav}
+          />
+        )}
       </Shell>
     );
+  }
 
   if (dock === 'release')
     return (
@@ -382,6 +492,7 @@ function LiveApp({
               }
             }}
             onReject={() => setDialog('reject')}
+            onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             release={release.panel}
           />
           {onRelease ? release.rail : <TicketRail rail={vm.rail} />}
@@ -411,6 +522,23 @@ function LiveApp({
         />
       ) : null}
       {release.dialogs}
+      {fixer && fixerIssue ? (
+        <FixerDialog
+          issue={fixerIssue}
+          platform={platformOf(sourceConnector, plugins)}
+          people={fixer.people}
+          identities={fixer.identities}
+          me={fixer.people.find((x) => x.id === me.id)}
+          initial={fixer.way}
+          onClose={() => setFixer(null)}
+          onResolve={async (body) => {
+            await intake.resolveIssue(fixerIssue.id, body);
+            setFixer(null);
+            void loadList();
+            if (selected) void loadDetail(selected);
+          }}
+        />
+      ) : null}
       {dialog === 'new' ? (
         <NewTicketDialog
           projects={projects}

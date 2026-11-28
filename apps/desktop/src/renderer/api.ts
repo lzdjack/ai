@@ -2,7 +2,17 @@
 // refresh token. In the browser the tokens live in localStorage ("remember me") or sessionStorage;
 // U2 moves them to Electron safeStorage through HostPlatformAdapter.secureStorage.
 import type {
+  CollectStatus,
   ConnectorRow,
+  IdentityIssueRow,
+  IdentityRow,
+  RecentIntake,
+  RemoteProject,
+  ResolveIdentityIssueRequest,
+  ResolveUnmatchedRequest,
+  TriggerPreview,
+  TriggerRow,
+  UnmatchedItemRow,
   EnvAccountRow,
   HealthCheckResponse,
   RemoteBranch,
@@ -27,7 +37,7 @@ import type {
   TokenPair,
   VerifyResult,
 } from '@cloudcraft/core-protocol';
-import type { OnboardingCalls, SettingsCalls } from '@cloudcraft/workbench-ui';
+import type { IntakeCalls, OnboardingCalls, SettingsCalls } from '@cloudcraft/workbench-ui';
 
 const KEY = 'cc.session';
 
@@ -207,6 +217,48 @@ export function onboardingCalls(ws: string): OnboardingCalls {
     healthCheck: () => call<HealthCheckResponse>('POST', `${w}/onboarding/health-check`),
     trialBuild: (id) => call<{ flow_id: string }>('POST', `${w}/projects/${id}/trial-build`),
     flow: (id) => call<FlowStatus>('GET', `${w}/flows/${id}`),
+    triggers: (id) =>
+      call<Page<TriggerRow>>('GET', `${w}/connectors/${id}/triggers`).then((r) => r.items),
+    saveTrigger: (id, body) => call<TriggerRow>('PUT', `${w}/connectors/${id}/triggers`, body),
+    deleteTrigger: (id) => call<unknown>('DELETE', `${w}/triggers/${id}`),
+    previewTrigger: (id, condition) =>
+      call<TriggerPreview>('POST', `${w}/connectors/${id}/triggers/preview`, { condition }),
+    remoteProjects: (id) =>
+      call<Page<RemoteProject>>('GET', `${w}/connectors/${id}/remote-projects`).then(
+        (r) => r.items,
+      ),
+  };
+}
+
+/** 设置 → 来源采集 / 成员与身份 and a ticket's missing fixer (06 §4.4–§4.5). */
+export function intakeCalls(ws: string): IntakeCalls {
+  const w = `/v1/workspaces/${ws}`;
+  return {
+    sources: () =>
+      call<{ items: CollectStatus[] }>('GET', `${w}/intake/sources`).then((r) => r.items),
+    recent: () => call<Page<RecentIntake>>('GET', `${w}/intake/recent`).then((r) => r.items),
+    unmatched: () =>
+      call<Page<UnmatchedItemRow>>('GET', `${w}/intake/unmatched`).then((r) => r.items),
+    resolveUnmatched: (id, body: ResolveUnmatchedRequest) =>
+      call<unknown>('POST', `${w}/intake/unmatched/${id}/resolve`, body),
+    collect: (id) => call<unknown>('POST', `${w}/connectors/${id}/collect`),
+    identities: () => call<Page<IdentityRow>>('GET', `${w}/identities`).then((r) => r.items),
+    unbind: (id) => call<unknown>('DELETE', `${w}/identities/${id}`),
+    issues: () => call<Page<IdentityIssueRow>>('GET', `${w}/identity-issues`).then((r) => r.items),
+    resolveIssue: (id, body: ResolveIdentityIssueRequest) =>
+      call<unknown>('POST', `${w}/identity-issues/${id}/resolve`, body),
+    people: () =>
+      call<Page<{ user_id: string; display_name: string; email: string; roles: string[] }>>(
+        'GET',
+        `${w}/members`,
+      ).then((r) =>
+        r.items.map((m) => ({
+          id: m.user_id,
+          name: m.display_name,
+          email: m.email,
+          roles: m.roles,
+        })),
+      ),
   };
 }
 
