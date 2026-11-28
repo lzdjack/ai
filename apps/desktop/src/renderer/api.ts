@@ -26,6 +26,7 @@ import type {
   FlowStatus,
   Me,
   PluginInfo,
+  ProjectSkillList,
   ProjectRow,
   ReleaseConfigRequest,
   ReleaseSettingsView,
@@ -338,5 +339,6 @@ export function settingsCalls(ws: string): SettingsCalls {
     workflowVersion: (id, vid) => call<WorkflowVersionDetail>('GET', `${wf(id)}/versions/${vid}`),
     activateWorkflowVersion: (id, vid, rev) =>
       call<WorkflowTemplateView>('POST', `${wf(id)}/versions/${vid}/activate`, { rev }),
+    projectSkills: (id) => call<ProjectSkillList>('GET', `${w}/projects/${id}/skills`),
   };
 }

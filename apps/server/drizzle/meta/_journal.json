@@ -92,6 +92,20 @@
       "when": 1795880854254,
       "tag": "0012_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795888078757,
+      "tag": "0013_skills",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795888083874,
+      "tag": "0014_skill_mounts",
+      "breakpoints": true
     }
   ]
 }

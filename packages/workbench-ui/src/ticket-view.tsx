@@ -97,12 +97,13 @@ function Delivery({ d }: { d: DeliveryVM }) {
           <span className="wb-del">−{d.files.del}</span>
         </span>
         <span className="f12 t3">{d.mr}</span>
-        <span className="grow" />
-        {d.skills.map((s) => (
-          <span key={s} className="cc-pill">
-            {s}
-          </span>
-        ))}
+        <div className="wb-delivery-skills">
+          {d.skills.map((s) => (
+            <span key={s} className="cc-pill">
+              {s}
+            </span>
+          ))}
+        </div>
       </div>
     </div>
   );

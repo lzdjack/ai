@@ -129,7 +129,12 @@ async function signal(
             ? {
                 skipReason: c.skip.reason,
                 finishedAt: sql`now()`,
-                ...(from ? { structuredOutput: from.structuredOutput } : {}),
+                ...(from
+                  ? {
+                      structuredOutput: from.structuredOutput,
+                      usedSkillVersions: from.usedSkillVersions,
+                    }
+                  : {}),
               }
             : {}),
         });

@@ -7,6 +7,7 @@ import {
   runWhenMatches,
   workflowChain,
   type RestartChoices,
+  type NodeSkills,
   type RunWhenFacts,
   type WorkflowGraph,
 } from '@cloudcraft/core-protocol';
@@ -29,6 +30,8 @@ export interface RoundFacts {
    * (skipped_inherited), except preparing, which always runs on the new round's workspace
    */
   inherit?: { from: string; round_no: number; runs: Record<string, InheritedRun> };
+  /** the Skills each AI step loads, by node key (06 §5.9, skill-service) */
+  skills: Record<string, NodeSkills>;
 }
 
 /** An earlier round's finished run of a step: its id and what it returned. */
@@ -92,6 +95,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
       case 'ai_agent': {
         const tools = (n.config.allowed_tools as string[] | undefined) ?? [];
         const instructions = n.skill_bindings.node_instructions.trim();
+        const skills = f.skills[n.key];
         return {
           ...base,
           kind: 'auto',
@@ -103,6 +107,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             require_repro: n.config.require_repro !== false,
             allowed_tools: tools.filter((t) => HOST_TOOLS.has(t)),
             ...(instructions ? { instructions } : {}),
+            ...(skills && (skills.rules.length || skills.catalog.length) ? { skills } : {}),
           },
         };
       }

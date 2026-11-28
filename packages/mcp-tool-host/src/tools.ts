@@ -14,6 +14,7 @@ import {
 import { Type, type Static } from 'typebox';
 
 export const SUBMIT_DELIVERY = 'submit_delivery';
+export const READ_SKILL = 'read_skill';
 
 export const SubmitDeliveryParams = Type.Object({
   root_cause: Type.String({
@@ -61,6 +62,8 @@ export interface ToolRound {
   repos: string[];
   /** repositories whose fix is also replayed in a browser (verify_strategy browser_dist_replace) */
   browserRepos?: string[];
+  /** Skills the step may read on demand (docs/06 §5.9): `ref` is the version id */
+  skills?: { ref: string; name: string; summary: string; body: string }[];
 }
 
 export type ToolResult = { ok: true; text: string; record?: unknown } | { ok: false; text: string };
@@ -130,9 +133,45 @@ const submitDelivery: HostTool = {
   },
 };
 
+export const ReadSkillParams = Type.Object({
+  skill: Type.String({
+    minLength: 1,
+    maxLength: 200,
+    description: 'The name of a Skill from the list in your instructions.',
+  }),
+});
+
+// on-demand Skills (06 §5.9): the step reads the full text only when it needs it; the host records
+// which ones it read, for the delivery card
+const readSkill: HostTool = {
+  decl: {
+    name: READ_SKILL,
+    label: 'Read skill',
+    description:
+      'Read the full text of one of the Skills listed in your instructions. ' +
+      'Read a Skill only when the task needs it.',
+    parameters: ReadSkillParams,
+  },
+  once: false,
+  handle(params: Static<typeof ReadSkillParams>, round) {
+    const want = params.skill.trim();
+    const all = round.skills ?? [];
+    const hit = all.find((s) => s.ref === want || s.name === want);
+    if (!hit)
+      return {
+        ok: false,
+        text: all.length
+          ? `No such skill. Available: ${all.map((s) => s.name).join(', ')}`
+          : 'No skills are available for this step.',
+      };
+    return { ok: true, text: hit.body, record: hit.ref };
+  },
+};
+
 /** Every host tool by name; a node's allowed_tools picks from these. */
 export const HOST_TOOLS: Record<string, HostTool> = {
   [SUBMIT_DELIVERY]: submitDelivery as HostTool,
+  [READ_SKILL]: readSkill as HostTool,
 };
 
 /** Tools that end an AI node; without a call to one of them the run did not finish. */

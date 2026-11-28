@@ -105,6 +105,13 @@ export function NodeCard(p: { node: WorkflowNode; idx: number }) {
         <span className="f12 t3 ell">{n.description}</span>
       </div>
       <div className="row g4" style={{ overflow: 'hidden' }}>
+        {n.skill_bindings.skills.length ? (
+          <span className="cc-tag cc-tag-p">
+            {n.skill_bindings.skills.length === 1
+              ? t('wfe.tag.skill')
+              : t('wfe.tag.skills', { n: n.skill_bindings.skills.length })}
+          </span>
+        ) : null}
         {cardTags(n).map((g) => (
           <span key={g.key} className={`cc-tag cc-tag-${g.tone}`}>
             {t(g.key)}

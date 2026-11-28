@@ -149,7 +149,11 @@ function deliveryVM(
     checks: c.checks.map((k) => ({ label: t(`wb.check.${k.key}`), untested: !k.ok })),
     files,
     mr: c.repos.map((r) => `${r.branch} · ${r.head_sha.slice(0, 7)}`).join(t('ob.list_sep')),
-    skills: [t('wb.delivery.risk', { level: c.risk_level })],
+    // the Skills the round's AI steps used (cards delivered before P8d have none), then the risk
+    skills: [
+      ...(c.skills ?? []).map((k) => t('wb.delivery.skill', { name: k.name, no: k.version_no })),
+      t('wb.delivery.risk', { level: c.risk_level }),
+    ],
   };
 }
 

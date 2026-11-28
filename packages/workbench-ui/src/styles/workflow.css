@@ -413,6 +413,31 @@ html.dark .wf-node {
   background: var(--well);
   border: 1px solid var(--hair);
 }
+.wf-skills {
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+.wf-skill {
+  min-height: 26px;
+}
+.wf-skill .cc-checkbox {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+.wf-skill .cc-tag {
+  height: 18px;
+  font: inherit;
+  font-size: 10.5px;
+  padding: 0 6px;
+  border: 0;
+  cursor: pointer;
+}
+.wf-skill .cc-tag:disabled {
+  cursor: default;
+}
 .wf-tools .cc-tag {
   height: 22px;
   cursor: pointer;

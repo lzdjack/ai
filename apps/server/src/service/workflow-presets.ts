@@ -26,11 +26,7 @@ function node(s: NodeSpec, i: number): WorkflowNode {
     stage_mode: s.stage_mode ?? (s.node_kind === 'ai_agent' ? 'ai_phase' : null),
     fanout_mode: s.fanout_mode ?? 'per_ticket',
     config: s.config ?? {},
-    skill_bindings: s.skill_bindings ?? {
-      skill_ids: [],
-      override_mode: 'merge',
-      node_instructions: '',
-    },
+    skill_bindings: s.skill_bindings ?? { skills: [], node_instructions: '' },
     // steps with outside effects run once and wait for a person (06 §2.4 retry_policy)
     retry_policy: s.retry_policy ?? { max_attempts: 1 },
     run_when: s.run_when ?? null,

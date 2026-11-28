@@ -12,6 +12,7 @@ import {
   type HeartbeatResponse,
   type RegisterRunnerRequest,
   type RegisterRunnerResponse,
+  type SkillsSnapshot,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
 import { and, eq, sql } from 'drizzle-orm';
@@ -26,6 +27,7 @@ import {
 import {
   connectors,
   nodeRuns,
+  rounds,
   runnerKeys,
   runners,
   secretDeliveries,
@@ -36,6 +38,7 @@ import { ENV_LOGIN, envLoginRefs, loginFinished } from './env-account-service.ts
 import { codeSourceOf } from './plugins.ts';
 import { openSecret, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
+import { usedSkills } from './skill-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import {
   deliveryStepFinished,
@@ -220,8 +223,17 @@ export async function completeRoundStep(
     const item = await lockHeldLease(tx, auth.runnerId, req);
     if (!item) throw new LeaseLostError();
     const p = item.payload as { flow_instance_id: string; node_run_id: string };
+    // the Skills the step used: what the round loaded into it, plus what it read on demand (06 §5.9)
+    const [step] = await tx
+      .select({ key: nodeRuns.nodeKey, snapshot: rounds.skillsSnapshot })
+      .from(nodeRuns)
+      .leftJoin(rounds, eq(rounds.flowInstanceId, nodeRuns.flowInstanceId))
+      .where(eq(nodeRuns.id, p.node_run_id));
+    const snapshot = step?.snapshot as SkillsSnapshot | null | undefined;
+    const used = step ? usedSkills(snapshot?.[step.key], req.output.skills_read) : [];
     await updateRow(tx, ctx, nodeRuns, p.node_run_id, {
       structuredOutput: req.output,
+      ...(used.length ? { usedSkillVersions: used } : {}),
       ...(req.error ? { errorRaw: req.error } : {}),
     });
     await completeWork(tx, {

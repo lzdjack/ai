@@ -154,7 +154,10 @@ afterAll(async () => {
   await t?.drop();
 });
 
-/** The executor: takes the ticket's first step, then each next one through take_next. */
+/**
+ * The executor: takes the ticket's first step, then each next one through take_next. It asks for
+ * several steps at once, since tickets other tests left unplayed are queued ahead of this one.
+ */
 async function playRound(
   flowId: string,
   outputs: {
@@ -163,7 +166,7 @@ async function playRound(
   },
 ) {
   const hb = (
-    await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, runnerAuth)
+    await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 8, leases: [] }, runnerAuth)
   ).body as unknown as HeartbeatResponse;
   let step: StepAssignment | undefined = hb.assigned.find((s) => s.flow_instance_id === flowId);
   const seen: StepAssignment[] = [];
@@ -539,6 +542,40 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
   });
 });
 
+/** A clean delivery of one AI step and its replay, for the template rounds below. */
+const deliver = (branch: string) => {
+  const head = sha();
+  return {
+    fix: {
+      delivery: {
+        root_cause: 'x',
+        summary: 'y',
+        verification: 'z',
+        repro_tests: ['demo-web/a.test.ts'],
+      },
+      changes: [
+        {
+          repo: 'demo-web',
+          base_sha: sha(),
+          head_sha: head,
+          files: ['M a.ts'],
+          added: 1,
+          deleted: 0,
+        },
+      ],
+      touched_tests: [],
+    },
+    verify: () => {
+      heads.set(`21:${branch}`, head);
+      return {
+        verdict: { repro_fails_before: true, repro_passes_after: true },
+        pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+        digests: {},
+      };
+    },
+  };
+};
+
 describe('流程模板（P8a）：改模板只影响下一轮', () => {
   type Graph = {
     nodes: {
@@ -569,39 +606,6 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
         [ticketId, roundNo],
       )
     ).rows[0] as { v: string; fv: string };
-  const deliver = (branch: string) => {
-    const head = sha();
-    return {
-      fix: {
-        delivery: {
-          root_cause: 'x',
-          summary: 'y',
-          verification: 'z',
-          repro_tests: ['demo-web/a.test.ts'],
-        },
-        changes: [
-          {
-            repo: 'demo-web',
-            base_sha: sha(),
-            head_sha: head,
-            files: ['M a.ts'],
-            added: 1,
-            deleted: 0,
-          },
-        ],
-        touched_tests: [],
-      },
-      verify: () => {
-        heads.set(`21:${branch}`, head);
-        return {
-          verdict: { repro_fails_before: true, repro_passes_after: true },
-          pushed: [{ repo: 'demo-web', branch, head_sha: head }],
-          digests: {},
-        };
-      },
-    };
-  };
-
   it('发布 v2 后进行中的单继续用 v1，打回后的下一轮和新单用 v2；切回 v1 后新单又用 v1；结构不对不能发布；没有管理权限不能改', async () => {
     const w1 = (await call('GET', wfUrl())).body as unknown as Wf;
     expect(w1.current.version_no).toBe(1);
@@ -762,5 +766,153 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
       `select count(*)::int as n from events where entity_type = 'workflow_templates' and action_kind = 'version_switch'`,
     );
     expect(events.rows[0].n).toBe(1);
+  });
+});
+
+describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Skill 只影响下一轮', () => {
+  type Skill = {
+    id: string;
+    skill_key: string;
+    name: string;
+    provenance: string;
+    applies: boolean;
+    editable: boolean;
+    latest: { id: string; version_no: number };
+  };
+  type NodeSkills = {
+    rules: { ref: string; name: string; layer: string; body: string }[];
+    catalog: { ref: string; name: string; summary: string }[];
+  };
+  type Used = { name: string; version_no: number };
+  const skillsUrl = () => `${ws()}/projects/${A.projectId}/skills`;
+  const wfUrl = () => `${ws()}/projects/${A.projectId}/workflow`;
+  const cardSkills = (d: Record<string, unknown>, i: number) =>
+    ((d.rounds as { delivery: DeliveryCard }[])[i]!.delivery.skills as Used[]).map((u) => [
+      u.name,
+      u.version_no,
+    ]);
+
+  it('平台内置 4 个、项目规则和启用到项目的 Skill 按层叠加，节点挂的只进那一步；挂了不可用的 Skill 不能发布；本轮进行中改 Skill 不影响本轮，下一轮用新版；交付卡列出用到的 Skills', async () => {
+    const builtins = (await call('GET', skillsUrl())).body.items as Skill[];
+    expect(builtins.map((s) => [s.skill_key, s.provenance, s.applies, s.editable])).toEqual([
+      ['api-regression', 'official', false, false],
+      ['component-upgrade', 'official', false, false],
+      ['minimal-fix', 'official', true, false],
+      ['page-regression', 'official', false, false],
+    ]);
+    const page = builtins.find((s) => s.skill_key === 'page-regression')!;
+    const official = await call('POST', `${ws()}/skills/${page.id}/versions`, { body: 'x' });
+    expect(official.body.code).toBe('skill.official_read_only');
+
+    // a project rule (P2, always on) and a workspace Skill turned on for the project (on demand)
+    const rule = await call('POST', `${ws()}/skills`, {
+      name: '接口兼容',
+      kind: 'coding',
+      project_id: A.projectId,
+      load_mode: 'always_on',
+      body: '返回值保留旧字段（第 1 版）',
+    });
+    expect(rule.status).toBe(201);
+    const sort = await call('POST', `${ws()}/skills`, {
+      name: '排序口径',
+      kind: 'coding',
+      load_mode: 'on_demand',
+      body: '列表按提交时间倒序',
+      summary: '列表排序规则',
+    });
+    expect(
+      (
+        await call('POST', `${ws()}/skills`, {
+          name: '排序口径',
+          kind: 'coding',
+          load_mode: 'on_demand',
+          body: 'x',
+        })
+      ).body.code,
+    ).toBe('skill.key_taken');
+    const on = await call('PUT', `${skillsUrl()}/${sort.body.id as string}`, { enabled: true });
+    expect(on.body).toMatchObject({ applies: true, pinned_version_id: null });
+    expect(
+      (await call('PUT', `${skillsUrl()}/${rule.body.id as string}`, { enabled: false })).body.code,
+    ).toBe('skill.project_owned');
+
+    // the AI step mounts the page regression; a Skill that does not exist blocks publishing
+    const w = (await call('GET', wfUrl())).body as unknown as {
+      graph: { nodes: { key: string; skill_bindings: { skills: unknown[] } }[] };
+      rev: number;
+    };
+    const g = structuredClone(w.graph);
+    const fixNode = g.nodes.find((n) => n.key === 'fix')!;
+    fixNode.skill_bindings.skills = [
+      { skill_id: page.id, mode: 'merge' },
+      { skill_id: crypto.randomUUID(), mode: 'merge' },
+    ];
+    const bad = (await call('PUT', `${wfUrl()}/draft`, { graph: g, rev: w.rev })).body;
+    expect(bad.draft_issues).toEqual([{ code: 'skill_unavailable', node_key: 'fix' }]);
+    expect((await call('POST', `${wfUrl()}/publish`, { rev: bad.rev })).status).toBe(422);
+    fixNode.skill_bindings.skills = [{ skill_id: page.id, mode: 'merge' }];
+    const good = (await call('PUT', `${wfUrl()}/draft`, { graph: g, rev: bad.rev })).body;
+    expect(good.draft_issues).toEqual([]);
+    expect((await call('POST', `${wfUrl()}/publish`, { rev: good.rev })).status).toBe(200);
+
+    // round 1 freezes the versions as it starts; editing the rule now reaches round 2 only
+    const t = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: 'skills',
+      body: 'x',
+    });
+    const id = t.body.id as string;
+    const branch = `fix/main/${t.body.no as string}`;
+    const v2 = await call('POST', `${ws()}/skills/${rule.body.id as string}/versions`, {
+      body: '返回值保留旧字段（第 2 版）',
+      note: '补充分页字段',
+    });
+    expect(v2.status).toBe(201);
+    expect((v2.body.versions as { version_no: number }[]).map((v) => v.version_no)).toEqual([2, 1]);
+
+    const r1 = deliver(branch);
+    const seen1 = await playRound(t.body.flow_id as string, {
+      ...r1,
+      // what the step read on demand; a ref the round did not hand it does not count
+      fix: { ...r1.fix, skills_read: [(sort.body.latest as { id: string }).id, 'not-a-ref'] },
+    });
+    const s1 = seen1[1]!.config.skills as NodeSkills;
+    expect(s1.rules.map((r) => [r.name, r.layer])).toEqual([
+      ['页面交互回归', 'node'],
+      ['接口兼容', 'project'],
+      ['最小改动修复', 'workspace'],
+    ]);
+    expect(s1.rules[1]!.body).toBe('返回值保留旧字段（第 1 版）');
+    expect(s1.catalog.map((c) => [c.name, c.summary])).toEqual([['排序口径', '列表排序规则']]);
+    expect(seen1[0]!.config.skills).toBeUndefined();
+    expect(seen1[2]!.config.skills).toBeUndefined();
+    let d = await waitStatus(id, 'in_review');
+    expect(cardSkills(d, 0)).toEqual([
+      ['页面交互回归', 1],
+      ['接口兼容', 1],
+      ['排序口径', 1],
+      ['最小改动修复', 1],
+    ]);
+
+    const card = (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery;
+    const rejected = await call('POST', `${ws()}/tickets/${id}/review`, {
+      round_no: 1,
+      delivery_digest: card.delivery_digest,
+      review_rev: 0,
+      decision: 'reject',
+      comment: '再看看',
+    });
+    expect(rejected.status).toBe(200);
+    const flow2 = (rejected.body.rounds as { flow_id: string }[])[1]!.flow_id;
+    const seen2 = await playRound(flow2, deliver(branch));
+    expect((seen2[1]!.config.skills as NodeSkills).rules[1]!.body).toBe(
+      '返回值保留旧字段（第 2 版）',
+    );
+    d = await waitStatus(id, 'in_review');
+    // nothing read on demand this time
+    expect(cardSkills(d, 1)).toEqual([
+      ['页面交互回归', 1],
+      ['接口兼容', 2],
+      ['最小改动修复', 1],
+    ]);
   });
 });
