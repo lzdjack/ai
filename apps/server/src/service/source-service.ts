@@ -59,6 +59,7 @@ export function listPlugins(s: SourceSettings, category?: string) {
       config_schema: m.configSchema,
       auth_schema: m.authSchema,
       personal_auth_schema: m.personalAuthSchema ?? null,
+      target_schema: m.targetSchema ?? null,
     }));
 }
 

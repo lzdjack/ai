@@ -95,6 +95,16 @@ const connector: ReleaseProviderConnector = {
       username: Type.String({ minLength: 1 }),
       password: Type.String({ minLength: 1 }),
     }),
+    targetSchema: Type.Object({
+      app_id: Type.String({ minLength: 1, maxLength: 100 }),
+      config_key: Type.String({ minLength: 1, maxLength: 200 }),
+      oss_bucket: Type.String({ minLength: 1, maxLength: 100 }),
+      oss_prefix: Type.String({ minLength: 1, maxLength: 300 }),
+      cluster: Type.Optional(Type.String({ minLength: 1, maxLength: 100, default: 'default' })),
+      namespace: Type.Optional(
+        Type.String({ minLength: 1, maxLength: 100, default: 'application' }),
+      ),
+    }),
   },
 
   async verify(config) {

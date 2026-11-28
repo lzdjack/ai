@@ -38,7 +38,6 @@ import {
   flowInstances,
   mergeRequests,
   nodeRuns,
-  projects,
   releaseConfigs,
   releaseSteps,
   releaseTasks,
@@ -58,7 +57,7 @@ import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/a
 import { RUN_NODE, pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
-import { ApiFailure, pgCode } from './errors.ts';
+import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, notify, permissionsOf } from './iam-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
@@ -214,6 +213,25 @@ export async function allowed(
   return !!a;
 }
 
+/** Who retests when nobody is picked (release_configs.retest_policy): one person, never "anyone". */
+async function defaultTester(
+  tx: Tx,
+  policy: ActorPolicy | undefined,
+  ticket: typeof tickets.$inferSelect,
+): Promise<string | null> {
+  if (policy?.type === 'users' && policy.users?.[0]) return policy.users[0];
+  if (policy?.type === 'assignee') {
+    const [a] = await tx
+      .select({ userId: ticketAssignees.userId })
+      .from(ticketAssignees)
+      .where(eq(ticketAssignees.ticketId, ticket.id))
+      .orderBy(asc(ticketAssignees.createdAt))
+      .limit(1);
+    if (a) return a.userId;
+  }
+  return ticket.createdBy;
+}
+
 async function releaseConfig(tx: Tx, id: string) {
   const [rc] = await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, id));
   if (!rc) throw new ApiFailure(409, 'delivery.no_release_config');
@@ -359,7 +377,7 @@ export function startTestRelease(
       throw new ApiFailure(403, 'delivery.not_allowed');
     // the release runs with the clicker's own account on the provider (06 §7.4 item 1)
     await needAccount(tx, userId, [rc.providerConnectorId]);
-    const testerId = req.tester_id ?? t.createdBy ?? userId;
+    const testerId = req.tester_id ?? (await defaultTester(tx, rc.retestPolicy, t)) ?? userId;
 
     const plan = compileDelivery({
       repos: await projectRepoSpecs(tx, t.projectId),
@@ -1096,7 +1114,7 @@ export function deliveryView(
         missing_accounts: [],
         environments: facts.environments,
         config: facts.config,
-        tester_id: t.createdBy,
+        tester_id: await defaultTester(tx, facts.rc?.retestPolicy, t),
         people: {},
       };
       // what 「发布到测试环境」 would need (computed, 06 §3.3 「发布前」 is not stored)
@@ -1326,58 +1344,4 @@ async function peopleOf(tx: Tx, ids: (string | null | undefined)[]) {
     .from(users)
     .where(inArray(users.id, want));
   return Object.fromEntries(rows.map((r) => [r.id, r.name]));
-}
-
-/** Release settings of a project's targets (set up by people with core:projects:manage). */
-export function saveReleaseConfig(
-  db: Db,
-  userId: string,
-  ws: string,
-  projectId: string,
-  req: {
-    repo_id: string;
-    provider_connector_id: string;
-    target_ref: Record<string, unknown>;
-    test_branch: string | null;
-  },
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId), 'core:projects:manage'))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
-    const [project] = await tx.select().from(projects).where(eq(projects.id, projectId));
-    if (!project) throw new ApiFailure(404, 'project.not_found');
-    const [target] = await tx
-      .select()
-      .from(repoTargets)
-      .where(
-        and(
-          eq(repoTargets.projectId, projectId),
-          eq(repoTargets.repoId, req.repo_id),
-          isNull(repoTargets.deletedAt),
-        ),
-      );
-    if (!target) throw new ApiFailure(404, 'repo.not_found');
-    await updateRow(tx, ctx, repoTargets, target.id, { testBranch: req.test_branch } as never);
-    const [old] = await tx
-      .select()
-      .from(releaseConfigs)
-      .where(and(eq(releaseConfigs.repoTargetId, target.id), isNull(releaseConfigs.deletedAt)));
-    try {
-      const rc = old
-        ? await updateRow(tx, ctx, releaseConfigs, old.id, {
-            providerConnectorId: req.provider_connector_id,
-            targetRef: req.target_ref,
-          } as never)
-        : await insertRow(tx, ctx, releaseConfigs, {
-            projectId,
-            repoTargetId: target.id,
-            providerConnectorId: req.provider_connector_id,
-            targetRef: req.target_ref,
-          });
-      return { id: rc.id, repo_target_id: target.id };
-    } catch (e) {
-      if (pgCode(e) === '23503') throw new ApiFailure(404, 'connector.not_found');
-      throw e;
-    }
-  });
 }

@@ -1,0 +1,226 @@
+// 设置 → 项目 → 发布配置 (docs/06 §2.4 release_configs, §7.1; 01 PC-设置-项目-发布配置): per modifiable
+// repository of a project, which release connector, where the repository lives on that platform
+// (the connector's targetSchema, plus env_map), the test branch and who does each delivery step.
+import {
+  grants,
+  type ActorPolicyView,
+  type ReleaseConfigRequest,
+  type ReleaseSettingsView,
+} from '@cloudcraft/core-protocol';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { Value } from 'typebox/value';
+import type { Db, Tx } from '../db/client.ts';
+import {
+  connectors,
+  projects,
+  releaseConfigs,
+  repoTargets,
+  repos,
+  workspaceMembers,
+  type ActorPolicy,
+} from '../db/schema/index.ts';
+import { insertRow, updateRow } from '../db/write.ts';
+import { ApiFailure, pgCode } from './errors.ts';
+import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { releaseProviderOf, type ConnectorRegistry } from './plugins.ts';
+
+const MANAGE = 'core:projects:manage';
+/** the column defaults of release_configs (06 §2.4), shown before anything is saved */
+const DEFAULTS = {
+  test_reviewers: { type: 'assignee' },
+  main_reviewers: { type: 'assignee' },
+  test_deployers: { type: 'assignee' },
+  prod_deployers: { type: 'anyone' },
+  retest_policy: { type: 'reporter' },
+} as const satisfies Record<string, ActorPolicyView>;
+
+export function releaseSettings(
+  db: Db,
+  userId: string,
+  ws: string,
+  projectId: string,
+): Promise<ReleaseSettingsView> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const [project] = await tx.select().from(projects).where(eq(projects.id, projectId));
+    if (!project) throw new ApiFailure(404, 'project.not_found');
+    const rows = await tx
+      .select({ t: repoTargets, r: repos, c: connectors })
+      .from(repoTargets)
+      .innerJoin(repos, eq(repos.id, repoTargets.repoId))
+      .leftJoin(connectors, eq(connectors.id, repos.connectorId))
+      .where(
+        and(
+          eq(repoTargets.projectId, projectId),
+          isNull(repoTargets.deletedAt),
+          isNull(repos.deletedAt),
+          eq(repos.accessMode, 'read_write'),
+        ),
+      )
+      .orderBy(asc(repos.path));
+    const configs = rows.length
+      ? await tx
+          .select()
+          .from(releaseConfigs)
+          .where(
+            and(
+              inArray(
+                releaseConfigs.repoTargetId,
+                rows.map((x) => x.t.id),
+              ),
+              isNull(releaseConfigs.deletedAt),
+            ),
+          )
+      : [];
+    return {
+      items: rows.map(({ t, r, c }) => {
+        const rc = configs.find((x) => x.repoTargetId === t.id);
+        return {
+          repo_id: r.id,
+          repo_path: r.path,
+          connector_name: c?.name ?? null,
+          main_branch: r.defaultBranch,
+          test_branch: t.testBranch,
+          config: rc
+            ? {
+                id: rc.id,
+                provider_connector_id: rc.providerConnectorId,
+                target_ref: rc.targetRef as Record<string, unknown>,
+                test_reviewers: rc.testBranchReviewers,
+                main_reviewers: rc.mainBranchReviewers,
+                test_deployers: rc.envDeployerRules.test_gate ?? DEFAULTS.test_deployers,
+                prod_deployers: rc.envDeployerRules.production ?? DEFAULTS.prod_deployers,
+                retest_policy: rc.retestPolicy,
+              }
+            : null,
+        };
+      }),
+      can_manage: grants(await permissionsOf(tx, userId), MANAGE),
+    };
+  });
+}
+
+/** A policy names people of this workspace; the retest one picks a single person, so no "anyone". */
+async function checkPolicy(tx: Tx, field: string, p: ActorPolicy | undefined) {
+  if (!p) return;
+  if (field === 'retest_policy' && p.type === 'anyone')
+    throw new ApiFailure(400, 'release_config.policy_invalid', { field });
+  if (p.type !== 'users') return;
+  const ids = [...new Set(p.users ?? [])];
+  if (!ids.length) throw new ApiFailure(400, 'release_config.policy_invalid', { field });
+  const found = await tx
+    .select({ id: workspaceMembers.userId })
+    .from(workspaceMembers)
+    .where(inArray(workspaceMembers.userId, ids));
+  if (found.length !== ids.length)
+    throw new ApiFailure(400, 'release_config.policy_invalid', { field });
+}
+
+/** env_map is project env_code → the provider's environment code. */
+function checkEnvMap(v: unknown) {
+  if (v === undefined) return;
+  const ok =
+    !!v &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
+    Object.entries(v).every(
+      ([k, x]) => k.length <= 50 && typeof x === 'string' && x.trim().length > 0 && x.length <= 50,
+    );
+  if (!ok) throw new ApiFailure(400, 'release_config.target_invalid', { fields: ['env_map'] });
+}
+
+export function saveReleaseConfig(
+  db: Db,
+  reg: ConnectorRegistry,
+  userId: string,
+  ws: string,
+  projectId: string,
+  req: ReleaseConfigRequest,
+) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    if (!grants(await permissionsOf(tx, userId), MANAGE))
+      throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
+    const [project] = await tx.select().from(projects).where(eq(projects.id, projectId));
+    if (!project) throw new ApiFailure(404, 'project.not_found');
+    const [target] = await tx
+      .select()
+      .from(repoTargets)
+      .where(
+        and(
+          eq(repoTargets.projectId, projectId),
+          eq(repoTargets.repoId, req.repo_id),
+          isNull(repoTargets.deletedAt),
+        ),
+      );
+    if (!target) throw new ApiFailure(404, 'repo.not_found');
+    const [conn] = await tx
+      .select()
+      .from(connectors)
+      .where(and(eq(connectors.id, req.provider_connector_id), isNull(connectors.deletedAt)));
+    if (!conn) throw new ApiFailure(404, 'connector.not_found');
+    if (conn.status !== 'enabled') throw new ApiFailure(409, 'connector.disabled');
+    const plugin = releaseProviderOf(reg, conn.pluginId);
+    // the connector's own fields are checked against its schema, its defaults filled in
+    const { env_map: envMap, ...own } = req.target_ref;
+    checkEnvMap(envMap);
+    let fields: Record<string, unknown> = own;
+    if (plugin.manifest.targetSchema) {
+      fields = Value.Default(plugin.manifest.targetSchema, structuredClone(own)) as Record<
+        string,
+        unknown
+      >;
+      // the fields to point at: the one an error is under, or the required ones that are missing
+      const bad = [...Value.Errors(plugin.manifest.targetSchema, fields)].flatMap((e) => {
+        const at = e.instancePath.split('/')[1];
+        if (at) return [at];
+        const req = (e.params as { requiredProperties?: string[] }).requiredProperties;
+        return req ?? [];
+      });
+      if (bad.length)
+        throw new ApiFailure(400, 'release_config.target_invalid', { fields: [...new Set(bad)] });
+    }
+    const targetRef = envMap === undefined ? fields : { ...fields, env_map: envMap };
+    for (const f of [
+      'test_reviewers',
+      'main_reviewers',
+      'test_deployers',
+      'prod_deployers',
+      'retest_policy',
+    ] as const)
+      await checkPolicy(tx, f, req[f]);
+
+    await updateRow(tx, ctx, repoTargets, target.id, { testBranch: req.test_branch } as never);
+    const [old] = await tx
+      .select()
+      .from(releaseConfigs)
+      .where(and(eq(releaseConfigs.repoTargetId, target.id), isNull(releaseConfigs.deletedAt)));
+    const deployers = {
+      ...(old?.envDeployerRules ?? {
+        test_gate: DEFAULTS.test_deployers,
+        production: DEFAULTS.prod_deployers,
+      }),
+      ...(req.test_deployers ? { test_gate: req.test_deployers } : {}),
+      ...(req.prod_deployers ? { production: req.prod_deployers } : {}),
+    };
+    const values = {
+      providerConnectorId: conn.id,
+      targetRef,
+      envDeployerRules: deployers,
+      ...(req.test_reviewers ? { testBranchReviewers: req.test_reviewers } : {}),
+      ...(req.main_reviewers ? { mainBranchReviewers: req.main_reviewers } : {}),
+      ...(req.retest_policy ? { retestPolicy: req.retest_policy } : {}),
+    };
+    try {
+      const rc = old
+        ? await updateRow(tx, ctx, releaseConfigs, old.id, values as never)
+        : await insertRow(tx, ctx, releaseConfigs, {
+            projectId,
+            repoTargetId: target.id,
+            ...values,
+          });
+      return { id: rc.id, repo_target_id: target.id };
+    } catch (e) {
+      if (pgCode(e) === '23503') throw new ApiFailure(404, 'connector.not_found');
+      throw e;
+    }
+  });
+}

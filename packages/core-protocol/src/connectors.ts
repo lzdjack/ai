@@ -21,6 +21,12 @@ export interface ConnectorManifest {
    * Stored under the shared connector, usable only by that person, never inherited.
    */
   personalAuthSchema?: TSchema;
+  /**
+   * Release connectors: JSON Schema of where one repository lives on this platform (app id, artifact
+   * location…), rendered in 设置 → 项目 → 发布配置; `default`s fill what people leave alone. Stored
+   * as release_configs.target_ref next to the core's `env_map`.
+   */
+  targetSchema?: TSchema;
 }
 
 export interface VerifyResult {
@@ -340,6 +346,7 @@ export interface PluginInfo {
   config_schema: TSchema;
   auth_schema: TSchema;
   personal_auth_schema: TSchema | null;
+  target_schema: TSchema | null;
 }
 
 export interface ProjectRow {
