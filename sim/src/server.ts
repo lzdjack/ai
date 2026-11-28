@@ -7,6 +7,7 @@ import { EnvSites, type LiveRelease } from './envsite/index.ts';
 import { Faults } from './faults.ts';
 import { GitlabSim } from './gitlab/index.ts';
 import { JiraSim } from './jira/index.ts';
+import { TitaSim } from './tita/index.ts';
 import { OssSim } from './oss/index.ts';
 import { StateStore } from './state.ts';
 
@@ -45,6 +46,8 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   apollo.seedUsers();
   const jira = new JiraSim(store);
   jira.seed();
+  const tita = new TitaSim(store);
+  tita.seed();
   const oss = new OssSim(path.join(opts.dataDir, 'sim', 'oss'));
 
   const envs = new EnvSites(path.join(opts.dataDir, 'sim', 'envs'), (name) =>
@@ -56,6 +59,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   gitlab.register(app);
   apollo.register(app);
   jira.register(app);
+  tita.register(app);
   oss.register(app);
   envs.register(app);
 

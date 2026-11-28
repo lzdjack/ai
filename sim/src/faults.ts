@@ -33,6 +33,7 @@ function moduleOf(url: string): SimModule | null {
   if (/^\/(signin|user|apps\/|envs\/)/.test(url)) return 'apollo';
   if (url.startsWith('/oss/')) return 'craft';
   if (url.startsWith('/rest/api/2/')) return 'jira';
+  if (url.startsWith('/open-api/v1/')) return 'tita';
   return null;
 }
 
@@ -98,9 +99,13 @@ export class Faults {
   }
 
   private apply(f: Fault, req: FastifyRequest, reply: FastifyReply): void {
-    // 报文按 GitLab 的格式；Jira 用它自己的 { errorMessages } 格式
+    // 报文按 GitLab 的格式；Jira 用它自己的 { errorMessages } 格式，Tita 带 code
     const body = (message: string) =>
-      f.module === 'jira' ? { errorMessages: [message], errors: {} } : { message };
+      f.module === 'jira'
+        ? { errorMessages: [message], errors: {} }
+        : f.module === 'tita'
+          ? { code: 'sim_fault', message }
+          : { message };
     switch (f.kind) {
       case 'rate_limit':
         void reply
