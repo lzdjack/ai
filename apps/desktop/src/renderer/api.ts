@@ -34,6 +34,8 @@ import type {
   RemoteRepo,
   RepoRow,
   ReviewRequest,
+  RoundRecord,
+  SetReviewMark,
   TicketDetail,
   TicketSummary,
   TokenPair,
@@ -365,6 +367,22 @@ export function notifyCalls(ws: string): NotifyCalls {
 
 export function ticketCalls(ws: string) {
   const w = `/v1/workspaces/${ws}`;
+  // evidence files never change: each is fetched once
+  const files = new Map<string, Promise<unknown>>();
+  const once = <T>(id: string, read: (r: Response) => Promise<T>): Promise<T> => {
+    const got = files.get(id) as Promise<T> | undefined;
+    if (got) return got;
+    const p = (async () => {
+      let r = await raw('GET', `${w}/evidence/${id}`);
+      if (r.status === 401 && session && (await refresh()))
+        r = await raw('GET', `${w}/evidence/${id}`);
+      if (!r.ok) throw new ApiError(r.status, 'evidence.not_found', r.statusText);
+      return read(r);
+    })();
+    p.catch(() => files.delete(id));
+    files.set(id, p);
+    return p;
+  };
   return {
     list: () => call<Page<TicketSummary>>('GET', `${w}/tickets`).then((r) => r.items),
     detail: (id: string) => call<TicketDetail>('GET', `${w}/tickets/${id}`),
@@ -372,14 +390,13 @@ export function ticketCalls(ws: string) {
       call<TicketDetail>('POST', `${w}/tickets/${id}/review`, body),
     create: (projectId: string, body: { title: string; body: string; priority: string }) =>
       call<TicketSummary>('POST', `${w}/projects/${projectId}/tickets`, body),
+    /** what a round left for its reviewer: changes, evidence, logs, the caller's marks */
+    round: (id: string, no: number) => call<RoundRecord>('GET', `${w}/tickets/${id}/rounds/${no}`),
+    mark: (id: string, no: number, body: SetReviewMark) =>
+      call<unknown>('PUT', `${w}/tickets/${id}/rounds/${no}/marks`, body),
     /** an evidence image as an object URL (the request carries the session's token) */
-    async evidence(id: string): Promise<string> {
-      let r = await raw('GET', `${w}/evidence/${id}`);
-      if (r.status === 401 && session && (await refresh()))
-        r = await raw('GET', `${w}/evidence/${id}`);
-      if (!r.ok) throw new ApiError(r.status, 'evidence.not_found', r.statusText);
-      return URL.createObjectURL(await r.blob());
-    },
+    image: (id: string) => once(id, async (r) => URL.createObjectURL(await r.blob())),
+    json: <T>(id: string) => once(id, (r) => r.json() as Promise<T>),
   };
 }
 export type TicketCalls = ReturnType<typeof ticketCalls>;

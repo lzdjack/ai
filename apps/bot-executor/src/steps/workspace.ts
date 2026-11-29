@@ -11,6 +11,7 @@ import type { GitAuth } from '../runner/credentials.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
 import type { Mount } from '../sandbox/docker.ts';
 import { BOT_AUTHOR, clone, git } from './git.ts';
+import { SECTION_BYTES } from './step-log.ts';
 
 export interface RepoChange {
   repo: string;
@@ -48,7 +49,14 @@ export interface WorkspaceOptions {
   labels?: Record<string, string>;
 }
 
-export class WorkspaceError extends Error {}
+export class WorkspaceError extends Error {
+  /** the whole output of what failed; the message only carries its end */
+  readonly output: string;
+  constructor(message: string, output = '') {
+    super(message);
+    this.output = output;
+  }
+}
 
 /** E2 names the branch after the flow; P4 switches to fix/<slug>/<no> from the ticket. */
 export const branchFor = (flowId: string) => `fix/${flowId.slice(0, 8)}`;
@@ -145,7 +153,10 @@ export class Workspaces {
     timings.push(...deps.steps);
     if (!deps.ok) {
       fs.rmSync(dir, { recursive: true, force: true });
-      throw new WorkspaceError(`${deps.label}: ${deps.result.output.slice(-2000)}`);
+      throw new WorkspaceError(
+        `${deps.label}: ${deps.result.output.slice(-2000)}`,
+        deps.result.output.slice(-SECTION_BYTES),
+      );
     }
     // keep node_modules and caches out of the change set
     for (const r of step.repos)

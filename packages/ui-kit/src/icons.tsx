@@ -680,3 +680,22 @@ export const MonitorIcon = line(
     <path d="M8 21h8M12 17v4" />
   </>,
 );
+export const CodeIcon = line(13, 1.8, <path d="M16 18l6-6-6-6M8 6l-6 6 6 6" />);
+export const TerminalIcon = line(13, 1.8, <path d="M4 17l6-5-6-5M12 19h8" />);
+export const DownloadIcon = line(
+  13,
+  1.8,
+  <>
+    <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+    <path d="M7 10l5 5 5-5M12 15V3" />
+  </>,
+);
+export const ImageIcon = line(
+  13,
+  1.8,
+  <>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <circle cx="8.5" cy="8.5" r="1.5" />
+    <path d="M21 15l-5-5L5 21" />
+  </>,
+);

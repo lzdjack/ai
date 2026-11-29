@@ -22,11 +22,14 @@ import type { FixerWay } from './fixer-dialog.tsx';
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { DeliveryVM, EvidenceShotVM, FlowItemVM, TicketDetailVM } from './types.ts';
 
-function Shot(p: { shot: EvidenceShotVM; after: boolean }) {
+function Shot(p: { shot: EvidenceShotVM; after: boolean; onOpen?: () => void }) {
   const t = useT();
   return (
     <div className="col g6 wb-shot-col">
-      <div className={`shot wb-shot${p.after ? ' is-after' : ''}`}>
+      <div
+        className={`shot wb-shot${p.after ? ' is-after' : ''}${p.onOpen ? ' is-link' : ''}`}
+        onClick={p.onOpen}
+      >
         {p.shot.image ? <img src={p.shot.image} alt="" /> : null}
         <span className={`wb-shot-tag${p.after ? ' is-ok' : ''}`}>
           {p.shot.duration
@@ -46,15 +49,19 @@ function Shot(p: { shot: EvidenceShotVM; after: boolean }) {
         {p.shot.seen ? (
           t('wb.delivery.seen')
         ) : (
-          <span className="wb-link">{t('wb.delivery.unseen')}</span>
+          <button type="button" className="wb-link rv-plain" onClick={p.onOpen}>
+            {t('wb.delivery.unseen')}
+          </button>
         )}
       </span>
     </div>
   );
 }
 
-function Delivery({ d }: { d: DeliveryVM }) {
+function Delivery({ d, onOpen }: { d: DeliveryVM; onOpen: ReviewActions['onOpenRound'] }) {
   const t = useT();
+  const open = (what: 'code' | 'prev' | 'evidence') =>
+    onOpen ? () => onOpen(d.round, what) : undefined;
   return (
     <div className="card wb-delivery">
       <div className="row g8">
@@ -72,13 +79,15 @@ function Delivery({ d }: { d: DeliveryVM }) {
             <b>{t('wb.delivery.response')}</b>
             {d.response}{' '}
             {d.responseHandled ? <span className="wb-ok">{t('wb.delivery.handled')}</span> : null}
-            <span className="wb-link wb-gap">{t('wb.delivery.diff_from_last')}</span>
+            <button type="button" className="wb-link wb-gap rv-plain" onClick={open('prev')}>
+              {t('wb.delivery.diff_from_last')}
+            </button>
           </>
         ) : null}
       </div>
       <div className="row g14" style={{ marginTop: 12, alignItems: 'stretch' }}>
-        <Shot shot={d.before} after={false} />
-        <Shot shot={d.after} after />
+        <Shot shot={d.before} after={false} onOpen={open('evidence')} />
+        <Shot shot={d.after} after onOpen={open('evidence')} />
         <div className="col g6 grow" style={{ minWidth: 0 }}>
           <span className="f11 t3 ell">{d.verifiedOn}</span>
           {d.checks.map((c) => (
@@ -91,11 +100,11 @@ function Delivery({ d }: { d: DeliveryVM }) {
       </div>
       <div className="row g10 wb-delivery-foot">
         <BranchIcon style={{ color: 'var(--text-3)' }} />
-        <span className="f13">
+        <button type="button" className="f13 rv-plain" onClick={open('code')}>
           {t('wb.delivery.files', { n: d.files.count })}{' '}
           <span className="wb-add">+{d.files.add}</span>{' '}
           <span className="wb-del">−{d.files.del}</span>
-        </span>
+        </button>
         <span className="f12 t3">{d.mr}</span>
         <div className="wb-delivery-skills">
           {d.skills.map((s) => (
@@ -115,6 +124,8 @@ interface ReviewActions {
   busy?: boolean;
   /** 缺修复人: open the dialog at one of its ways */
   onFixer?: (way: FixerWay) => void;
+  /** from a delivery card to the round's change or screenshots */
+  onOpenRound?: (round: number, what: 'code' | 'prev' | 'evidence') => void;
 }
 
 function Flow({ item, actions }: { item: FlowItemVM; actions: ReviewActions }) {
@@ -195,7 +206,7 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: ReviewActions }) {
           <span className="grow" />
           <span className="f12 t3">{t('wb.flow.took', { min: item.minutes })}</span>
         </div>
-        {item.delivery ? <Delivery d={item.delivery} /> : null}
+        {item.delivery ? <Delivery d={item.delivery} onOpen={actions.onOpenRound} /> : null}
         {item.review ? (
           <div className="row g10">
             <span className="f12 t3">
@@ -232,8 +243,8 @@ export function TicketView(
     ticket: TicketDetailVM;
     tab: TicketTab;
     onTab: (t: TicketTab) => void;
-    /** the release tab's content (release-view.tsx), shown in place of the conversation */
-    release?: ReactNode;
+    /** the open tab's content, shown in place of the conversation */
+    panel?: ReactNode;
   } & ReviewActions,
 ) {
   const t = useT();
@@ -296,8 +307,8 @@ export function TicketView(
           ) : null}
         </div>
       </header>
-      {p.tab === 'release' && p.release ? (
-        p.release
+      {p.panel ? (
+        p.panel
       ) : (
         <>
           <ScrollArea className="grow wb-flow-scroll" style={{ minHeight: 0 }}>
@@ -311,6 +322,7 @@ export function TicketView(
                     onReject: p.onReject,
                     busy: p.busy,
                     onFixer: p.onFixer,
+                    onOpenRound: p.onOpenRound,
                   }}
                 />
               ))}

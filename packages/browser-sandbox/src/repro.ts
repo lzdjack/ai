@@ -70,7 +70,7 @@ export function redactUrl(raw: string): string {
     return raw.slice(0, 200);
   }
 }
-const redactText = (s: string) =>
+export const redactText = (s: string) =>
   s.replace(/(cookie|authorization|token|set-cookie)(["']?\s*[:=]\s*)[^\s,;"']+/gi, '$1$2***');
 
 const MIME: Record<string, string> = {

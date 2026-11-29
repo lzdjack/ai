@@ -86,6 +86,9 @@ async function catalog(): Promise<{ tenant: CatalogTable[]; others: string[] }> 
 function valueFor(table: CatalogTable, col: Column, space: Space): string | null {
   if (col.name === table.wsColumn) return space.workspaceId;
   if (col.name === 'project_id') return space.projectId;
+  // rows of one user (registered with ownerColumn) belong to the space's user, or nobody reads them
+  if (col.name === TENANT_TABLES.find((x) => x.name === table.name)?.ownerColumn)
+    return space.userId;
   const allowed = table.checks
     .find((d) => d.includes(`(${col.name} = ANY`) || d.includes(`((${col.name})::text = ANY`))
     ?.match(/'([^']+)'/)?.[1];

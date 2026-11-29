@@ -1,0 +1,132 @@
+import type { RoundImage, RoundRecord, StepLogSection } from '@cloudcraft/core-protocol';
+import { createTranslate } from '@cloudcraft/ui-kit';
+import { describe, expect, it } from 'vitest';
+import zh from '../../../i18n/zh-CN.json';
+import { imagePairs, keyLines, openingStep, reasonText, verifyRows } from './round-map.ts';
+
+const t = createTranslate(zh, 'zh-CN');
+const image = (name: string): RoundImage => ({
+  evidence_id: name,
+  name,
+  sha256: name,
+  side: name.startsWith('base-') ? 'before' : 'after',
+  captured_at: null,
+  purged: false,
+});
+const record = (over: Partial<RoundRecord>): RoundRecord => ({
+  round_no: 1,
+  prev_round_no: null,
+  delivered_at: '2026-11-29T00:00:00Z',
+  repos: [],
+  images: [],
+  browser: null,
+  tests: [],
+  checks: [],
+  steps: [],
+  seen: [],
+  ...over,
+});
+const section = (o: Partial<StepLogSection>): StepLogSection => ({
+  kind: 'head-tests',
+  lines: [],
+  omitted: 0,
+  ...o,
+});
+
+describe('证据与日志的内容', () => {
+  it('没有执行的步骤不算通过；修前就通过的复现测试也不算通过', () => {
+    const rows = verifyRows(
+      record({
+        browser: {
+          repo: 'web',
+          env_url: 'https://test.example.test',
+          steps: [
+            {
+              plan: { goto: '/list' },
+              before: { ok: true, error: null, actual: null },
+              after: null,
+            },
+            {
+              plan: { expect_text: '张三', in: { role: 'list', name: '成员' } },
+              before: { ok: false, error: 'not found', actual: '加载中' },
+              after: { ok: true, error: null, actual: null },
+            },
+          ],
+        },
+        tests: [
+          { path: 'web/a.test.ts', before: 1, after: 0 },
+          { path: 'web/b.test.ts', before: 0, after: 0 },
+          { path: 'web/c.test.ts', before: null, after: 0 },
+        ],
+        checks: [
+          { key: 'repro_passes_after', ok: true },
+          { key: 'typecheck', ok: false },
+        ],
+      }),
+      t,
+    );
+    expect(rows.map((r) => r.verdict)).toEqual([
+      'untested',
+      'pass',
+      'pass',
+      'fail',
+      'untested',
+      'fail',
+    ]);
+    expect(rows[1]!.plan).toBe('「成员」上出现「张三」');
+    expect(rows[1]!.actual).toBe('修前：实际是「加载中」；修后：符合');
+  });
+
+  it('同名截图修前修后配成一对，缺一侧留空', () => {
+    const ps = imagePairs(
+      ['base-list', 'base-menu', 'base-failed', 'head-list', 'head-final'].map(image),
+      t,
+    );
+    expect(ps.map((p) => [p.label, p.before?.name ?? null, p.after?.name ?? null])).toEqual([
+      ['list', 'base-list', 'head-list'],
+      ['menu', 'base-menu', null],
+      ['最后画面', 'base-failed', 'head-final'],
+    ]);
+  });
+
+  it('没通过的检查用中文列出来；别的报错原样显示', () => {
+    expect(
+      reasonText('replay failed: head-build-demo-web, head-tests-web, browser_fails_before', t),
+    ).toBe('没通过的检查：修后构建 · demo-web、既有测试 · web、修前浏览器复现失败');
+    expect(reasonText('stopped: timeout', t)).toBe('stopped: timeout');
+  });
+
+  it('日志先打开出错的一步；没有出错就看正在跑的，都完成看最后一步', () => {
+    const s = (key: string, status: string) => ({
+      key,
+      title: null,
+      node_kind: '',
+      status,
+      attempts: [],
+    });
+    expect(openingStep([s('a', 'done'), s('b', 'failed'), s('c', 'pending')])).toBe('b');
+    expect(openingStep([s('a', 'done'), s('b', 'running')])).toBe('b');
+    expect(openingStep([s('a', 'done'), s('b', 'skipped_inherited'), s('c', 'pending')])).toBe('b');
+    expect(openingStep([])).toBeNull();
+  });
+
+  it('黑底块只放没过的段，从第一处报错附近开始；都过了放最后一段的结尾', () => {
+    const lines = Array.from({ length: 100 }, (_, i) => ({
+      text: `l${i}`,
+      ...(i === 50 ? { level: 'error' as const } : {}),
+    }));
+    const bad = keyLines([
+      section({ kind: 'deps', ok: true, lines }),
+      section({ ok: false, lines }),
+    ]);
+    expect(bad).toHaveLength(1);
+    expect(bad[0]!.lines[0]!.text).toBe('l47');
+    expect(bad[0]!.hidden).toBe(60);
+    const ok = keyLines([
+      section({ ok: true, lines: lines.map((l) => ({ text: l.text })) }),
+      section({ kind: 'container' }),
+    ]);
+    expect(ok[0]!.section.kind).toBe('head-tests');
+    expect(ok[0]!.lines.at(-1)!.text).toBe('l99');
+  });
+});

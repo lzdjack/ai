@@ -27,6 +27,7 @@ import {
   type StatusPillProps,
 } from '@cloudcraft/ui-kit';
 import {
+  type CodeLocation,
   FixerDialog,
   IntakeMembers,
   IntakeSources,
@@ -49,6 +50,7 @@ import {
   type TicketGroupVM,
   type FixerWay,
   type Person,
+  type RejectDraft,
   type SettingsSection,
   sourcePills,
   type SourceNames,
@@ -70,6 +72,7 @@ import { onLink } from './links.ts';
 import { aboutNotices, aboutOrg, aboutTicket, aboutTickets, useLive } from './live.ts';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
+import { useReviewTabs } from './review-tab.tsx';
 import after from './demo/evidence-after.png';
 import before from './demo/evidence-before.png';
 import demo from './demo/workbench.json';
@@ -224,6 +227,8 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow | null>>({});
   const [tab, setTab] = useState<TicketTab>('chat');
   const [dialog, setDialog] = useState<'reject' | 'new' | null>(null);
+  // what the send-back dialog opens with
+  const [draft, setDraft] = useState<RejectDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [dock, setDock] = useState<DockKind>(entry?.dock ?? 'chat');
   const [settingsProject, setSettingsProject] = useState<string | null>(entry?.projectId ?? null);
@@ -396,11 +401,55 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       .map((s) => s.evidence_id)
       .filter((x): x is string => !!x && !images[x]);
     for (const id of ids)
-      calls.evidence(id).then(
+      calls.image(id).then(
         (url) => setImages((m) => ({ ...m, [id]: url })),
         () => {},
       );
   }, [detail, images, calls]);
+
+  const current = detail?.rounds[detail.rounds.length - 1];
+  const review = async (body: {
+    decision: 'approve' | 'reject';
+    comment?: string;
+    reject_category?: string;
+    restart_from?: string;
+    location?: Omit<CodeLocation, 'status'>;
+  }) => {
+    if (!detail || !current?.delivery) return;
+    const d = await calls.review(detail.id, {
+      ...body,
+      round_no: current.round_no,
+      delivery_digest: current.delivery.delivery_digest,
+      review_rev: current.review_rev,
+    } as Parameters<typeof calls.review>[1]);
+    setDetail(d);
+    void loadList();
+  };
+  const approve = async () => {
+    setBusy(true);
+    try {
+      await review({ decision: 'approve' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reviewTabs = useReviewTabs({
+    calls,
+    detail,
+    tab,
+    onTab: setTab,
+    canReview:
+      !!detail?.is_assignee &&
+      detail.status === 'in_review' &&
+      current?.status === 'delivered' &&
+      !!current.delivery,
+    busy,
+    onApprove: () => void approve(),
+    onReject: (text) => {
+      if (text) setDraft({ comment: text });
+      setDialog('reject');
+    },
+  });
 
   const sourceConnector = detail?.source
     ? connectors.find((c) => c.id === detail.source!.connector_id)
@@ -412,6 +461,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
         env: envs[detail.project_id] ?? null,
         images,
         t,
+        seen: reviewTabs.seen,
         ...(sourceConnector
           ? {
               source: {
@@ -424,23 +474,6 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
         issue: fixerIssue,
       })
     : null;
-  const current = detail?.rounds[detail.rounds.length - 1];
-  const review = async (body: {
-    decision: 'approve' | 'reject';
-    comment?: string;
-    reject_category?: string;
-    restart_from?: string;
-  }) => {
-    if (!detail || !current?.delivery) return;
-    const d = await calls.review(detail.id, {
-      ...body,
-      round_no: current.round_no,
-      delivery_digest: current.delivery.delivery_digest,
-      review_rev: current.review_rev,
-    } as Parameters<typeof calls.review>[1]);
-    setDetail(d);
-    void loadList();
-  };
   const waiting = items.filter(
     (x) =>
       (x.is_assignee && (x.status === 'in_review' || x.status === 'needs_help')) ||
@@ -597,19 +630,13 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
             tab={tab}
             onTab={setTab}
             busy={busy}
-            onApprove={async () => {
-              setBusy(true);
-              try {
-                await review({ decision: 'approve' });
-              } finally {
-                setBusy(false);
-              }
-            }}
+            onApprove={() => void approve()}
             onReject={() => setDialog('reject')}
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
-            release={release.panel}
+            onOpenRound={reviewTabs.openRound}
+            panel={tab === 'release' ? release.panel : reviewTabs.panel}
           />
-          {onRelease ? release.rail : <TicketRail rail={vm.rail} />}
+          {onRelease ? release.rail : reviewTabs.panel ? null : <TicketRail rail={vm.rail} />}
         </>
       ) : (
         <main className="glass panel col grow wb-main wb-empty">
@@ -625,19 +652,44 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
           round={current.round_no}
           sha={current.delivery.repos[0]?.head_sha.slice(0, 7) ?? ''}
           restart={detail.restart}
-          onClose={() => setDialog(null)}
+          draft={draft}
+          location={reviewTabs.attached}
+          onLocationRemove={() => reviewTabs.setAttached(null)}
+          onLocationChange={(d) => {
+            setDraft(d);
+            setDialog(null);
+            setTab('code');
+          }}
+          onClose={() => {
+            setDraft(null);
+            setDialog(null);
+          }}
           onSubmit={async (v) => {
+            const at = reviewTabs.attached;
             await review({
               decision: 'reject',
               comment: v.comment,
               ...(v.category ? { reject_category: v.category } : {}),
               ...(v.restart_from ? { restart_from: v.restart_from } : {}),
+              ...(at
+                ? {
+                    location: {
+                      repo: at.repo,
+                      path: at.path,
+                      ...(at.line ? { line: at.line } : {}),
+                      ...(at.text ? { text: at.text } : {}),
+                    },
+                  }
+                : {}),
             });
+            reviewTabs.setAttached(null);
+            setDraft(null);
             setDialog(null);
           }}
         />
       ) : null}
       {release.dialogs}
+      {reviewTabs.dialog}
       {fixer && fixerIssue ? (
         <FixerDialog
           issue={fixerIssue}

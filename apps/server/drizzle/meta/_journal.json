@@ -141,6 +141,13 @@
       "when": 1795940348432,
       "tag": "0019_notify_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795949204701,
+      "tag": "0020_review_marks",
+      "breakpoints": true
     }
   ]
 }

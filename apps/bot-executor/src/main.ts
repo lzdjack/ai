@@ -1,9 +1,16 @@
 // Bot executor process (docs/06 §1.2, §5.3a): `pnpm runner`. Enrolls once with a one-time token,
 // then heartbeats cc-app, takes sandbox steps and writes back. No database access, no release
 // credentials. Configured from its own environment, not the server's .env.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  EVIDENCE_TYPES,
+  STEP_LOG_NAME,
+  type StepAssignment,
+  type UploadEvidenceRequest,
+} from '@cloudcraft/core-protocol';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
 import { proxyClient } from './agent/proxy-client.ts';
@@ -18,6 +25,7 @@ import { fixStep } from './steps/fix.ts';
 import { prepareStep } from './steps/prepare.ts';
 import { releaseBuild } from './steps/release-build.ts';
 import { replayStep } from './steps/replay.ts';
+import { packLog } from './steps/step-log.ts';
 import { trialBuild } from './steps/trial-build.ts';
 import { Workspaces } from './steps/workspace.ts';
 
@@ -81,6 +89,22 @@ const gitAuth = gitAuthSource({
   fallbackToken: env.CC_RUNNER_GIT_TOKEN,
 });
 const workspaces = new Workspaces({ image: image.tag, root: workRoot, cacheRoot, gitAuth, labels });
+const uploadEvidence = async (
+  step: StepAssignment,
+  name: string,
+  contentType: string,
+  data: Buffer,
+) => {
+  await transport.uploadEvidence(creds, {
+    work_item_id: step.work_item_id,
+    lease_token: step.lease_token,
+    fence: step.fence,
+    name,
+    sha256: crypto.createHash('sha256').update(data).digest('hex'),
+    content_type: contentType as UploadEvidenceRequest['content_type'],
+    data_base64: data.toString('base64'),
+  });
+};
 const handlers: Record<string, StepHandler> = {
   trial_build: trialBuild({
     image: image.tag,
@@ -122,17 +146,7 @@ const handlers: Record<string, StepHandler> = {
     workspaces,
     gitAuth,
     labels,
-    uploadEvidence: async (step, name, file, sha256) => {
-      await transport.uploadEvidence(creds, {
-        work_item_id: step.work_item_id,
-        lease_token: step.lease_token,
-        fence: step.fence,
-        name,
-        sha256,
-        content_type: 'image/png',
-        data_base64: fs.readFileSync(file).toString('base64'),
-      });
-    },
+    uploadEvidence,
   }),
 };
 /** By node kind; a deterministic_verify node names its check in config.action. */
@@ -148,6 +162,8 @@ const loop = startRunnerLoop({
   creds,
   slots: env.CC_RUNNER_SLOTS,
   handlerFor,
+  uploadLog: (step, sections) =>
+    uploadEvidence(step, STEP_LOG_NAME, EVIDENCE_TYPES.log, packLog(sections)),
   onSegmentEnd: (step) => workspaces.release(step.flow_instance_id),
   log,
 });

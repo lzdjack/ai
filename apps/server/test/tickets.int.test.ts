@@ -3,10 +3,14 @@
 // cc-sys check the facts against the code platform, and read the delivery card. No Docker, no model.
 import crypto from 'node:crypto';
 import {
+  EVIDENCE_TYPES,
   RUNNER_PATHS,
+  STEP_LOG_NAME,
+  diffName,
   type CodeSourceConnector,
   type DeliveryCard,
   type HeartbeatResponse,
+  type RoundRecord,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
 import pg from 'pg';
@@ -399,6 +403,7 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     const branch = `fix/main/${created.body.no as string}`;
     const png = Buffer.from('89504e470d0a1a0a-not-really-a-png');
     const pngSha = crypto.createHash('sha256').update(png).digest('hex');
+    const diffData = Buffer.from('{"schema":1,"files":[]}');
     const round = (head: string) => ({
       fix: {
         model: 'gpt-x',
@@ -418,21 +423,28 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
       verify: async (s: StepAssignment) => {
         heads.set(`21:${branch}`, head);
         // the executor uploads the screenshot under the step's lease before it writes back
-        const up = await call(
-          'POST',
-          RUNNER_PATHS.uploadEvidence,
-          {
-            work_item_id: s.work_item_id,
-            lease_token: s.lease_token,
-            fence: s.fence,
-            name: 'head-after',
-            sha256: pngSha,
-            content_type: 'image/png',
-            data_base64: png.toString('base64'),
-          },
-          runnerAuth,
-        );
-        expect(up.status).toBe(200);
+        const send = (name: string, type: string, data: Buffer) =>
+          call(
+            'POST',
+            RUNNER_PATHS.uploadEvidence,
+            {
+              work_item_id: s.work_item_id,
+              lease_token: s.lease_token,
+              fence: s.fence,
+              name,
+              sha256: crypto.createHash('sha256').update(data).digest('hex'),
+              content_type: type,
+              data_base64: data.toString('base64'),
+            },
+            runnerAuth,
+          );
+        for (const [name, type, data] of [
+          ['head-after', EVIDENCE_TYPES.screenshot, png],
+          [diffName('base', 0), EVIDENCE_TYPES.diff, diffData],
+          [STEP_LOG_NAME, EVIDENCE_TYPES.log, Buffer.from('{"schema":1,"sections":[]}')],
+        ] as const)
+          expect((await send(name, type, data)).status).toBe(200);
+        expect((await send('x', 'text/html', png)).status).toBe(400);
         return {
           verdict: {
             repro_fails_before: true,
@@ -446,7 +458,8 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
         };
       },
     });
-    await playRound(created.body.flow_id as string, round(sha()));
+    const head1 = sha();
+    await playRound(created.body.flow_id as string, round(head1));
     let d = await waitStatus(id, 'in_review');
     type Round = {
       round_no: number;
@@ -475,6 +488,39 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
       headers: { authorization: `Bearer ${signAccessToken(settings, B.userId)}` },
     });
     expect(fromB.statusCode).toBe(404);
+
+    // what the round left: the change snapshot, the step logs, the caller's own ticks
+    const record = (no: number, auth?: string) =>
+      call('GET', `${ws()}/tickets/${id}/rounds/${no}`, undefined, auth);
+    const r1 = (await record(1)).body as unknown as RoundRecord;
+    expect(r1.repos).toMatchObject([
+      { repo: 'demo-web', head_sha: head1, prev_sha: null, prev_diff: null },
+    ]);
+    const diff = await server.inject({
+      method: 'GET',
+      url: `${ws()}/evidence/${r1.repos[0]!.base_diff}`,
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect(diff.rawPayload.equals(diffData)).toBe(true);
+    expect(r1.images).toMatchObject([{ name: 'head-after', side: 'after' }]);
+    expect(r1.steps.map((x) => [x.key, x.attempts.length, !!x.attempts[0]?.log_id])).toEqual([
+      ['prepare', 1, false],
+      ['fix', 1, false],
+      ['verify', 1, true],
+    ]);
+    const mark = (seen: boolean) =>
+      call('PUT', `${ws()}/tickets/${id}/rounds/1/marks`, {
+        kind: 'file',
+        key: 'demo-web/src/export.ts',
+        seen,
+      });
+    await mark(true);
+    await mark(true);
+    expect((await record(1)).body.seen).toEqual(['file:demo-web/src/export.ts']);
+    expect((await record(1, otherAuth)).body.seen).toEqual([]);
+    await mark(false);
+    expect((await record(1)).body.seen).toEqual([]);
+    expect((await record(9)).body.code).toBe('round.not_found');
 
     const review = (body: Record<string, unknown>, auth?: string) =>
       call('POST', `${ws()}/tickets/${id}/review`, body, auth);
@@ -541,6 +587,12 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
       location: { repo: 'demo-web', path: 'src/export.ts', line: 12 },
     });
     d = await waitStatus(id, 'in_review');
+    // the replay is told where round 1 ended, for the "against the last round" snapshot
+    expect(seen[2]!.config.prev_heads).toEqual({ 'demo-web': head1 });
+    expect((await record(2)).body).toMatchObject({
+      prev_round_no: 1,
+      repos: [{ prev_sha: head1 }],
+    });
     const card2 = (d.rounds as Round[])[1]!.delivery;
     expect(card2.risk_level).toBe('L1');
 

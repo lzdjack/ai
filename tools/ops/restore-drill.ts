@@ -11,6 +11,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { evidenceFileName } from '@cloudcraft/core-protocol';
 import { openSecret } from '@cloudcraft/server';
 import { ROOT, loadConfigOrExit } from '../dev/lib.ts';
 import {
@@ -100,16 +101,19 @@ try {
     `文件：${Object.keys(manifest.files).length} 个校验一致`,
     `文件缺失或内容不对：${bad.length} 个（例如 ${bad[0]?.[0]}）`,
   );
-  const evidence = await q.query<{ ws: string; sha256: string }>(
-    `select workspace_id as ws, sha256 from evidences where deleted_at is null`,
+  const evidence = await q.query<{ ws: string; sha256: string; content_type: string }>(
+    `select workspace_id as ws, sha256, content_type from evidences where deleted_at is null`,
   );
   const missing = evidence.rows.filter(
-    (e) => !fs.existsSync(path.join(drillFiles, 'evidence', e.ws, `${e.sha256}.png`)),
+    (e) =>
+      !fs.existsSync(
+        path.join(drillFiles, 'evidence', e.ws, evidenceFileName(e.sha256, e.content_type)),
+      ),
   );
   check(
     missing.length === 0,
-    `证据：${evidence.rows.length} 张截图都在`,
-    `证据截图缺 ${missing.length} 张`,
+    `证据：${evidence.rows.length} 个文件都在`,
+    `证据文件缺 ${missing.length} 个`,
   );
 
   // 3. 凭据用单独备份的密钥解得开

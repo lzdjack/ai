@@ -24,6 +24,8 @@ import type { ProxyClient } from '../agent/proxy-client.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { startContainer } from '../sandbox/docker.ts';
 import { openRoundNetwork } from '../sandbox/relay.ts';
+import { prepareLog } from './prepare.ts';
+import { agentSection, textSection } from './step-log.ts';
 import { commitChanges, touchedTests, WorkspaceError, type Workspaces } from './workspace.ts';
 
 export interface FixOptions {
@@ -167,7 +169,13 @@ export function fixStep(o: FixOptions): StepHandler {
     try {
       prepared = await o.workspaces.ensure(step, signal);
     } catch (e) {
-      if (e instanceof WorkspaceError) return { outcome: 'failed', output: {}, error: e.message };
+      if (e instanceof WorkspaceError)
+        return {
+          outcome: 'failed',
+          output: {},
+          error: e.message,
+          log: [textSection({ kind: 'prepare', ok: false }, e.output || e.message)],
+        };
       throw e;
     }
     const { ws } = prepared;
@@ -206,9 +214,8 @@ export function fixStep(o: FixOptions): StepHandler {
     const stateDir = path.join(ws.dir, 'engine', `${step.node_key}-${step.attempt_no}`);
     const resume = fs.existsSync(stateDir);
     fs.mkdirSync(stateDir, { recursive: true });
-    const trajectory = fs.createWriteStream(path.join(stateDir, 'trajectory.jsonl'), {
-      flags: 'a',
-    });
+    const trajectoryFile = path.join(stateDir, 'trajectory.jsonl');
+    const trajectory = fs.createWriteStream(trajectoryFile, { flags: 'a' });
     const sandbox: AgentSandbox = {
       start(s) {
         const c = startContainer({
@@ -256,7 +263,7 @@ export function fixStep(o: FixOptions): StepHandler {
       usage = await o.proxy.closeRound(token).catch(() => null);
       net.close();
       host.server.close();
-      trajectory.end();
+      await new Promise<void>((r) => trajectory.end(r));
     }
     if (signal.aborted) return { outcome: 'failed', output: {}, error: 'aborted' };
 
@@ -270,6 +277,10 @@ export function fixStep(o: FixOptions): StepHandler {
     const ok = drive.stop_reason === 'delivered' && changes.length > 0;
     return {
       outcome: ok ? 'done' : 'failed',
+      log: [
+        ...(prepared.timings.length ? [prepareLog(prepared.timings)] : []),
+        { ...agentSection(fs.readFileSync(trajectoryFile, 'utf8')), ok },
+      ],
       output: {
         engine: { id: o.runtime.manifest.id, version: o.runtime.manifest.version },
         model: info.model,
