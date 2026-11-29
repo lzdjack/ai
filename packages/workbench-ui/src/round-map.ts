@@ -19,8 +19,12 @@ export function imageLabel(x: Pick<RoundImage, 'name'>, t: Translate) {
   return name === 'failed' || name === 'final' ? t('rv.shot.end') : name;
 }
 
+/** The error of an attempt that stopped to ask people (the server's orchestrator, 06 §5.6). */
+export const ASKED_ERROR = 'asked';
+
 /** What a failed step reports, in words: the replay lists the checks that did not hold. */
 export function reasonText(error: string, t: Translate): string {
+  if (error === ASKED_ERROR) return t('rv.log.asked');
   const files = /^stopped for people: (\d+) files changed, at most (\d+)/.exec(error);
   if (files) return t('rv.log.too_many_files', { n: files[1]!, max: files[2]! });
   const people = /^stopped for people: ([\s\S]+)/.exec(error);
