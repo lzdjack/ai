@@ -23,8 +23,8 @@ import {
   type StopForPeople,
   type SubmitDelivery,
 } from '@cloudcraft/mcp-tool-host';
-import { driveAgent, type DriveLimits } from '../agent/driver.ts';
-import type { ProxyClient, SealedGateway } from '../agent/proxy-client.ts';
+import { driveAgent, type DriveLimits, type DriveResult } from '../agent/driver.ts';
+import type { ProxyClient, RoundUsage, SealedGateway } from '../agent/proxy-client.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { startContainer } from '../sandbox/docker.ts';
 import { openRoundNetwork } from '../sandbox/relay.ts';
@@ -78,6 +78,8 @@ interface FixConfig {
   shared_prompt?: string;
   /** when to stop and leave it to people (全局 AI 「什么时候停下来找人」) */
   stop?: { max_files?: number; when?: string[] };
+  /** start over in a clean workspace (06 §5.8) */
+  fresh_workspace?: boolean;
 }
 
 const q = (s: string) => `\`${s}\``;
@@ -207,11 +209,23 @@ ${strip(r.comment)}${where}
 Address every point of the review, keep what was right, and deliver again.`;
 }
 
+/**
+ * The engine ended without a delivery because the model did not answer: an engine whose last requests
+ * fail ends its run like one that has nothing more to say, only the model proxy knows the difference
+ * (no usage: the proxy itself went away).
+ */
+const modelUnreachable = (
+  stop: DriveResult['stop_reason'],
+  usage: Pick<RoundUsage, 'last_failed'> | null,
+) => stop === 'no_delivery' && (usage === null || usage.last_failed === true);
+
 export function fixStep(o: FixOptions): StepHandler {
   return async (step, signal): Promise<StepResult> => {
     const cfg = step.config as FixConfig;
     let prepared;
     try {
+      // run again by itself: what the failed attempt committed halfway must not be in this one's delivery
+      if (cfg.fresh_workspace) o.workspaces.release(step.flow_instance_id);
       prepared = await o.workspaces.ensure(step, signal);
     } catch (e) {
       if (e instanceof WorkspaceError)
@@ -219,6 +233,7 @@ export function fixStep(o: FixOptions): StepHandler {
           outcome: 'failed',
           output: {},
           error: e.message,
+          retryable: true,
           log: [textSection({ kind: 'prepare', ok: false }, e.output || e.message)],
         };
       throw e;
@@ -331,6 +346,7 @@ export function fixStep(o: FixOptions): StepHandler {
     const tooMany = cfg.stop?.max_files !== undefined && files > cfg.stop.max_files;
     // a question waits for a person; the step runs again with the answer (06 §5.6)
     const asking = !!question && !delivery && !asked;
+    const unreachable = modelUnreachable(drive.stop_reason, usage);
     const why = asking
       ? null
       : asked
@@ -340,9 +356,11 @@ export function fixStep(o: FixOptions): StepHandler {
           : changes.length === 0 && drive.stop_reason === 'delivered'
             ? 'delivered without changing any file'
             : drive.stop_reason !== 'delivered'
-              ? `stopped: ${drive.stop_reason}${drive.error ? ` (${drive.error})` : ''}`
+              ? `stopped: ${unreachable ? 'model_unreachable' : drive.stop_reason}${drive.error ? ` (${drive.error})` : ''}`
               : null;
     const ok = why === null;
+    const retryable =
+      !asking && !asked && !tooMany && (unreachable || drive.stop_reason === 'engine_crashed');
     return {
       outcome: asking ? 'asked' : ok ? 'done' : 'failed',
       log: [
@@ -367,7 +385,7 @@ export function fixStep(o: FixOptions): StepHandler {
         usage,
         timings: prepared.timings,
       },
-      ...(why === null ? {} : { error: why }),
+      ...(why === null ? {} : { error: why, ...(retryable ? { retryable } : {}) }),
     };
   };
 }

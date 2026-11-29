@@ -1,4 +1,5 @@
 import type {
+  CompleteStepRequest,
   HeartbeatRequest,
   HeartbeatResponse,
   StepAssignment,
@@ -30,21 +31,23 @@ function fakeTransport(
 ) {
   const heartbeats: HeartbeatRequest[] = [];
   const completed: string[] = [];
+  const written: CompleteStepRequest[] = [];
   const transport = {
     registerRunner: () => Promise.reject(new Error('not used')),
     heartbeatAndPoll: async (_c: unknown, req: HeartbeatRequest) => {
       heartbeats.push(req);
       return { lost: [], assigned: [], poll_ms: 10, ...responses.shift() };
     },
-    completeRoundStep: async (_c: unknown, req: { work_item_id: string; take_next?: boolean }) => {
+    completeRoundStep: async (_c: unknown, req: CompleteStepRequest) => {
       if (refuse.has(req.work_item_id))
         throw new RunnerApiError(409, 'runner.lease_lost', 'lease lost');
       completed.push(req.work_item_id);
+      written.push(req);
       const n = req.take_next ? next.get(req.work_item_id) : undefined;
       return { accepted: true, ...(n ? { next: n } : {}) };
     },
   } as unknown as RunnerTransport;
-  return { transport, heartbeats, completed };
+  return { transport, heartbeats, completed, written };
 }
 
 const until = async (fn: () => boolean) => {
@@ -129,5 +132,38 @@ describe('执行器主循环', () => {
     // while the segment ran, every heartbeat saw the slot taken
     const during = fake.heartbeats.slice(1, -1);
     expect(during.every((h) => h.free_slots === 0)).toBe(true);
+  });
+
+  it('步骤抛异常算没跑成、标可重跑；步骤自己说的原样写回；中止的不写回', async () => {
+    const fake = fakeTransport([
+      { assigned: ['throws', 'verdict', 'unknown', 'gone'].map(step) },
+      { lost: ['gone'] },
+    ]);
+    const loop = startRunnerLoop({
+      transport: fake.transport,
+      creds: { runnerId: 'r', secret: 's' },
+      slots: 4,
+      handlerFor: (s) =>
+        s.work_item_id === 'unknown'
+          ? null
+          : async (x, signal) => {
+              if (x.work_item_id === 'throws') throw new Error('docker is not running');
+              if (x.work_item_id === 'verdict')
+                return { outcome: 'failed', output: {}, error: 'replay failed: tests' };
+              await new Promise((_, reject) =>
+                signal.addEventListener('abort', () => reject(new Error('aborted'))),
+              );
+              return { outcome: 'done', output: {} };
+            },
+    });
+    await until(() => fake.written.length === 3 && fake.heartbeats.length > 3);
+    await loop.stop();
+    expect(
+      Object.fromEntries(fake.written.map((w) => [w.work_item_id, [w.error, w.retryable]])),
+    ).toEqual({
+      throws: ['docker is not running', true],
+      verdict: ['replay failed: tests', undefined],
+      unknown: ['no handler for deterministic_verify', undefined],
+    });
   });
 });

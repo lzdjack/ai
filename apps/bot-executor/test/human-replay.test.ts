@@ -88,3 +88,21 @@ it('人工交付：分支没有改动、提交后又推过都不收；改动和�
   ]);
   expect(touchedTests(changes, [])).toEqual(['M demo/a.test.ts']);
 });
+
+it('代码目录不在了：没法检查，标可重跑；分支上的结论不标', async () => {
+  const gone = await replayStep({ image: 'none', workspaces, gitAuth: async () => ({}) as never })(
+    {
+      flow_instance_id: '0f0f0f0f-0000-4000-8000-000000000002',
+      node_key: 'verify',
+      attempt_no: 1,
+      config: { action: 'replay' },
+      repos: [spec],
+    } as unknown as StepAssignment,
+    new AbortController().signal,
+  );
+  expect(gone).toMatchObject({ outcome: 'failed', retryable: true });
+  expect(gone.error).toMatch(/^workspace_lost/);
+  const moved = await replay({ demo: 'f'.repeat(40) });
+  expect(moved.error).toBe('human.head_moved:demo');
+  expect(moved.retryable).toBeUndefined();
+});

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { BROWSER_IMAGE, runBrowserRepro, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
 import {
   EVIDENCE_TYPES,
+  WORKSPACE_LOST,
   diffName,
   evidenceName,
   invariantsHold,
@@ -79,11 +80,13 @@ export function replayStep(o: ReplayOptions): StepHandler {
       error: string,
       output: Record<string, unknown> = {},
       log: StepLogSection[] = [],
+      retryable = false,
     ): StepResult => ({
       outcome: 'failed',
       output,
       error,
       log,
+      ...(retryable ? { retryable } : {}),
     });
     // the delivery lives in the workspace the AI node left on this executor — or, when this round
     // keeps an earlier round's AI step (skipped_inherited), comes with the step; its commits are on
@@ -96,7 +99,8 @@ export function replayStep(o: ReplayOptions): StepHandler {
     if (typeof own === 'string') return fail(own);
     const delivery: Delivered | undefined = human ?? ws?.state.delivery ?? kept?.delivery;
     const changes = own ?? ws?.state.changes ?? kept?.changes;
-    if (!ws || !delivery || !changes) return fail('workspace_lost: no delivery here');
+    if (!ws || !delivery || !changes)
+      return fail(`${WORKSPACE_LOST}: no delivery here`, {}, [], true);
     const spec = new Map<string, RepoSpec>(ws.repos.map((r) => [r.name, r]));
     const browser = (delivery as { browser_repro?: BrowserRepro }).browser_repro;
     const target = browser ? spec.get(browser.repo) : undefined;
@@ -359,6 +363,8 @@ export function replayStep(o: ReplayOptions): StepHandler {
           logs: Object.fromEntries(bad.map((k) => [k, logs[k]?.slice(-TAIL) ?? ''])),
         },
         log,
+        // the container broke before the checks could tell; one that ran out of time may be the fix's doing
+        !bad.length && !r.timedOut,
       );
     }
 
