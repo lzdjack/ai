@@ -13,6 +13,7 @@ import { intakeRoutes } from './routes/intake-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
 import { opsRoutes } from './routes/ops-routes.ts';
+import { notifyRoutes } from './routes/notify-routes.ts';
 import { OPS_DEFAULTS, type OpsSettings } from './service/ops-service.ts';
 import type { OplogSettings } from './service/oplog-service.ts';
 import { workflowRoutes } from './routes/workflow-routes.ts';
@@ -94,6 +95,7 @@ export function buildApp(o: {
   skillRoutes(app, o.db, o.accounts);
   oplogRoutes(app, o.db, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
+  notifyRoutes(app, o.db, o.accounts, o.sources);
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

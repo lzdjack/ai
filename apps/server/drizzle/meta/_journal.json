@@ -134,6 +134,13 @@
       "when": 1795926087022,
       "tag": "0018_org_units",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795940348432,
+      "tag": "0019_notify_settings",
+      "breakpoints": true
     }
   ]
 }

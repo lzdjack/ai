@@ -484,14 +484,30 @@ describe('intake (06 §4)', () => {
     expect(s.last_run).toMatchObject({ ok: false, attempts: 1, error: '401 token expired' });
     expect(s.auth_failed).toBe(true);
     expect(platform.calls - calls).toBe(1);
+    // whoever manages connectors is told once per streak, through do-not-disturb (06 §3.7 D10)
+    const authNotices = async () =>
+      (
+        await su.query(
+          `select user_id, severity, push from notifications where event_type = 'collect_auth_failed'`,
+        )
+      ).rows;
+    expect(await authNotices()).toEqual([{ user_id: A.userId, severity: 'critical', push: true }]);
+    await collect();
+    expect(await authNotices()).toHaveLength(1);
 
     platform.fail = '500 boom';
     calls = platform.calls;
+    const noticesBefore = (await su.query('select count(*)::int as n from notifications')).rows[0]
+      .n;
     s = await collect();
     // retry_count 1 on both triggers (the pull retries as often as the most patient one): two attempts
     expect(s.last_run).toMatchObject({ ok: false, attempts: 2 });
     expect(s.auth_failed).toBe(false);
     expect(platform.calls - calls).toBe(2);
+    // retries inside a run, and a run that failed for another reason, write no notice
+    expect((await su.query('select count(*)::int as n from notifications')).rows[0].n).toBe(
+      noticesBefore,
+    );
 
     // what came in meanwhile is collected once it works again
     const meanwhile = report({ tags: ['a'] });

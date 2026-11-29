@@ -309,18 +309,6 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     }),
   );
 
-  app.get('/v1/workspaces/:ws/notifications', { schema: { params: WsParams } }, async (req) =>
-    iam.listNotifications(db, user(req), (req.params as Static<typeof WsParams>).ws),
-  );
-  app.post(
-    '/v1/workspaces/:ws/notifications/:id/read',
-    { schema: { params: ItemParams } },
-    async (req) => {
-      const p = req.params as Static<typeof ItemParams>;
-      return iam.markNotificationRead(db, user(req), p.ws, p.id);
-    },
-  );
-
   // the WebSocket and its tickets share the hub, started with the server
   app.register(async (f) => {
     const hub = await startHub(db);

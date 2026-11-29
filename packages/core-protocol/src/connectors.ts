@@ -3,6 +3,7 @@
 // memory for one call and are stored only as envelopes (06 §2.10).
 import { Type, type Static, type TSchema } from 'typebox';
 import type { TicketSourceConnector } from './intake.ts';
+import type { PluginNotifyKind } from './notify.ts';
 
 export type ConnectorCategory = 'code_source' | 'ticket_source' | 'release' | 'notify';
 
@@ -28,6 +29,11 @@ export interface ConnectorManifest {
    * as release_configs.target_ref next to the core's `env_map`.
    */
   targetSchema?: TSchema;
+  /**
+   * Kinds of notices the plugin sends (06 §12): each becomes a row of 设置 → 通知 while one of its
+   * connectors is enabled. Existing kinds are never changed by installing a plugin.
+   */
+  notifyKinds?: PluginNotifyKind[];
 }
 
 export interface VerifyResult {

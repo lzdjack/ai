@@ -156,6 +156,13 @@ export const Notification = Type.Object({
   read_at: Type.Union([Type.String(), Type.Null()]),
   created_at: Type.String(),
   rev: Type.Integer(),
+  /** critical notices go through do-not-disturb (06 §3.7 D10) */
+  severity: Type.Union([Type.Literal('normal'), Type.Literal('critical')]),
+  /**
+   * pops up outside the app (a desktop notification): decided when written from the person's
+   * switches, do-not-disturb and bursts — the rest of a burst stays in the bell drawer
+   */
+  push: Type.Boolean(),
 });
 export type Notification = Static<typeof Notification>;
 

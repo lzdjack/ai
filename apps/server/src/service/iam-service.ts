@@ -9,15 +9,12 @@ import {
   type OrgUnitProjectGrant,
   type CreateInvitationRequest,
   type InvitationPreview,
-  type Notification,
   type WorkspaceDetail,
 } from '@cloudcraft/core-protocol';
-import crypto from 'node:crypto';
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import { withWorkspaceTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import {
-  notifications,
   orgUnitMembers,
   orgUnits,
   roleBindings,
@@ -37,6 +34,7 @@ import { invitationHash, newShortCode, randomToken } from './auth-crypto.ts';
 import { publish } from './changes.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
+import { notify } from './notify-service.ts';
 
 /** A user's transaction in a workspace; not being a member reads as "no such workspace". */
 export async function inWorkspace<T>(
@@ -444,97 +442,4 @@ export async function membersWith(tx: Tx, permission: string): Promise<string[]>
       ),
     );
   return rows.map((r) => r.userId);
-}
-
-// ---------- notifications ----------
-
-const toWire = (n: typeof notifications.$inferSelect): Notification => ({
-  id: n.id,
-  event_type: n.eventType,
-  title: n.title,
-  body: n.body,
-  link: n.link,
-  ref_type: n.refType,
-  ref_id: n.refId,
-  read_at: n.readAt?.toISOString() ?? null,
-  created_at: n.createdAt.toISOString(),
-  rev: n.rev,
-});
-
-/** One notification per (user, dedupe key); pushed to that user only. */
-export async function notify(
-  tx: Tx,
-  ctx: ActorCtx,
-  userId: string,
-  n: {
-    eventType: string;
-    dedupeKey: string;
-    title: string;
-    body?: string;
-    link?: string;
-    refType?: string;
-    refId?: string;
-  },
-) {
-  // the row may belong to someone else, whom RLS lets us write to but not read back: no RETURNING
-  const row = {
-    id: crypto.randomUUID(),
-    workspaceId: ctx.workspaceId,
-    userId,
-    eventType: n.eventType,
-    dedupeKey: n.dedupeKey,
-    title: n.title,
-    body: n.body ?? '',
-    link: n.link ?? null,
-    refType: n.refType ?? null,
-    refId: n.refId ?? null,
-    rule: 'core',
-    readAt: null,
-    rev: 0,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    deletedAt: null,
-  };
-  const r = await tx.insert(notifications).values(row).onConflictDoNothing();
-  if (!r.rowCount) return;
-  await recordWritten(tx, ctx, notifications, row);
-  await publish(tx, ctx, {
-    entity: 'notification',
-    entityId: row.id,
-    op: 'upsert',
-    rev: row.rev,
-    row: toWire(row) as unknown as Record<string, unknown>,
-    recipientUserId: userId,
-  });
-}
-
-export function listNotifications(db: Db, userId: string, wsId: string) {
-  return inWorkspace(db, userId, wsId, async (tx) => {
-    const rows = await tx
-      .select()
-      .from(notifications)
-      .where(isNull(notifications.deletedAt))
-      .orderBy(desc(notifications.createdAt))
-      .limit(100);
-    return { items: rows.map(toWire), next_cursor: null, has_more: false };
-  });
-}
-
-/** Read on one device: every other device of the user gets the change and drops its unread mark. */
-export function markNotificationRead(db: Db, userId: string, wsId: string, id: string) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    const [n] = await tx.select().from(notifications).where(eq(notifications.id, id));
-    if (!n) throw new ApiFailure(404, 'notification.not_found');
-    if (n.readAt) return toWire(n);
-    const row = await updateRow(tx, ctx, notifications, id, { readAt: sql`now()` } as never);
-    await publish(tx, ctx, {
-      entity: 'notification',
-      entityId: id,
-      op: 'upsert',
-      rev: row.rev,
-      row: toWire(row) as unknown as Record<string, unknown>,
-      recipientUserId: userId,
-    });
-    return toWire(row);
-  });
 }

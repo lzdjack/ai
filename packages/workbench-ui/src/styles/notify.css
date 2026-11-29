@@ -1,0 +1,152 @@
+/* 通知：顶栏铃铛的抽屉（定稿图 PC-插件运行态规范 第 3 格，scripts/gen-audit-gaps.py 的 .pop / .nt）
+   和「设置 → 通知」（定稿图 PC-设置-通知，scripts/pages_pc.py 的 p_notify）。 */
+
+/* —— 铃铛抽屉：400px，挂在铃铛下面右对齐 —— */
+.nt-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-popover);
+}
+.nt-drawer {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  width: 400px;
+  max-height: min(560px, calc(100vh - 110px));
+  z-index: calc(var(--z-popover) + 1);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px 8px;
+  border-radius: 16px;
+  background: var(--glass-elev);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-pop);
+  backdrop-filter: var(--blur-elev);
+  -webkit-backdrop-filter: var(--blur-elev);
+  text-align: left;
+}
+.nt-drawer-h {
+  padding: 0 4px 8px;
+}
+.nt-drawer-f {
+  padding: 8px 6px 2px;
+  border-top: 1px solid var(--hair);
+  margin-top: 4px;
+}
+.nt-row {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nt-row + .nt-row {
+  margin-top: 2px;
+}
+.nt-row:hover {
+  background: var(--hover-tint);
+}
+.nt-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+.nt-row.is-critical {
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+.nt-row.is-critical:hover {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+.nt-row.is-read .w7 {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.nt-unread {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ink-blue);
+}
+.nt-empty {
+  padding: 28px 12px;
+  text-align: center;
+}
+
+/* —— 设置 → 通知 —— */
+.nts-row {
+  padding: 7px 0;
+  border-top: 1px solid var(--hair);
+}
+.nts-name {
+  width: 170px;
+  flex: none;
+}
+.nts-col {
+  width: 110px;
+  flex: none;
+  display: flex;
+  justify-content: center;
+  text-align: center;
+}
+.nts-device {
+  padding: 10px 0;
+  border-top: 1px solid var(--hair);
+}
+.nts-dev-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: linear-gradient(160deg, #a9aeb8, #6e737d);
+}
+.nts-act {
+  width: 96px;
+  text-align: right;
+}
+.nts-dnd {
+  width: 300px;
+  flex: none;
+  padding: 12px 16px;
+}
+.nts-time {
+  width: 64px;
+  text-align: center;
+  height: var(--ctl-xs);
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 12.5px;
+  outline: none;
+}
+.nts-time:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.nts-time:disabled {
+  opacity: 0.48;
+}
+.nts-sample {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--glass-2);
+  box-shadow: 0 6px 18px -8px rgba(0, 0, 0, 0.25);
+}
+.nts-sample-ic {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  flex: none;
+  background: linear-gradient(160deg, #5b8cff, #6a3df0);
+}
