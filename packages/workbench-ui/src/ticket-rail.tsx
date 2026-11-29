@@ -15,12 +15,23 @@ const BUL: Record<string, string> = {
 export function TicketRail({
   rail,
   onComplete,
+  onPlatformConfirm,
 }: {
   rail: TicketDetailVM['rail'];
-  /** closes the approved ticket; confirmed: the caller saw that production is not live yet */
+  /** closes the approved ticket; confirmed: the caller saw what is not done yet and goes on */
   onComplete?: ((confirmed: boolean) => Promise<void>) | undefined;
+  /** 我已在原单确认 (05 step 13) */
+  onPlatformConfirm?: (() => Promise<void>) | undefined;
 }) {
   const t = useT();
+  const [confirming, setConfirming] = useState(false);
+  const confirm = () => {
+    if (!onPlatformConfirm || confirming) return;
+    setConfirming(true);
+    onPlatformConfirm()
+      .catch(() => {})
+      .finally(() => setConfirming(false));
+  };
   return (
     <aside className="glass panel col g12 wb-rail">
       {rail.completion && onComplete ? (
@@ -128,25 +139,49 @@ export function TicketRail({
             </div>
             <div className="wb-kv">
               <span className="t2">{t('wb.rail.platform')}</span>
-              <span className="f12 t3">{rail.progress.platform}</span>
+              <span
+                className={`f12${rail.progress.platformPending ? '' : ' t3'}`}
+                style={rail.progress.platformPending ? { color: 'var(--ink-purple)' } : undefined}
+              >
+                {rail.progress.platform}
+              </span>
             </div>
-            {rail.progress.noSource ? null : (
+            {rail.progress.confirm && onPlatformConfirm ? (
               <div className="row g8" style={{ padding: '8px 0 4px' }}>
-                <Button size="sm" className="grow" style={{ justifyContent: 'center' }}>
-                  {t('wb.rail.confirmed_on_source')}
-                </Button>
                 <Button
                   size="sm"
-                  style={{ padding: '0 10px' }}
-                  aria-label={t('wb.rail.open_source')}
+                  className="grow"
+                  style={{ justifyContent: 'center' }}
+                  disabled={confirming}
+                  onClick={confirm}
                 >
-                  <ExternalIcon />
+                  {t('wb.rail.confirmed_on_source')}
                 </Button>
+                {rail.progress.confirm.url ? (
+                  <a
+                    className="cc-btn cc-btn-sec cc-btn-sm"
+                    style={{ padding: '0 10px' }}
+                    href={rail.progress.confirm.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={t('wb.rail.open_source')}
+                  >
+                    <ExternalIcon />
+                  </a>
+                ) : null}
               </div>
-            )}
+            ) : null}
           </Card>
         </>
       )}
+      {rail.afterConfirm ? (
+        <Card style={{ padding: '12px 14px' }}>
+          <div className="wb-mini">{t('wb.rail.after_confirm')}</div>
+          <div className="f12 t2" style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}>
+            {t('wb.rail.after_confirm.body', { platform: rail.afterConfirm })}
+          </div>
+        </Card>
+      ) : null}
     </aside>
   );
 }
@@ -163,8 +198,9 @@ function CompleteCard({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const unconfirmed = facts.platformConfirmed === false;
   const go = async (confirmed: boolean) => {
-    if (!facts.prodLive && !confirmed) return setAsking(true);
+    if ((!facts.prodLive || unconfirmed) && !confirmed) return setAsking(true);
     setBusy(true);
     setFailed(null);
     try {
@@ -193,13 +229,40 @@ function CompleteCard({
           )}
         </span>
       </div>
+      {facts.platformConfirmed === undefined ? null : (
+        <div
+          className="row g8 f13"
+          style={{ padding: '6px 0', borderTop: '1px solid var(--hair)' }}
+        >
+          <span className={`wb-ck is-${facts.platformConfirmed ? 'ok' : 'off'}`}>
+            {facts.platformConfirmed ? <CheckIcon width={12} height={12} /> : null}
+          </span>
+          <span className="grow">{t('wb.rail.complete_platform')}</span>
+          <span
+            className={`f12${facts.platformConfirmed ? ' t3' : ''}`}
+            style={facts.platformConfirmed ? undefined : { color: 'var(--ink-purple)' }}
+          >
+            {t(
+              facts.platformConfirmed
+                ? 'wb.rail.complete_platform_done'
+                : 'wb.rail.complete_platform_waiting',
+            )}
+          </span>
+        </div>
+      )}
       {asking ? (
         <>
           <div
             className="f12"
             style={{ marginTop: 8, lineHeight: 1.5, color: 'var(--ink-orange)' }}
           >
-            {t('wb.rail.complete_remind')}
+            {t(
+              !facts.prodLive && unconfirmed
+                ? 'wb.rail.complete_remind_both'
+                : unconfirmed
+                  ? 'wb.rail.complete_remind_platform'
+                  : 'wb.rail.complete_remind',
+            )}
           </div>
           <div className="row g8" style={{ marginTop: 8 }}>
             <Button variant="pri" className="grow" disabled={busy} onClick={() => void go(true)}>

@@ -108,7 +108,9 @@ export type FlowItemVM =
       at: string;
     }
   /** a collected report whose assignee matches no member (06 §4.4): the three ways out */
-  | { kind: 'nofixer'; body: string; hasOwner: boolean };
+  | { kind: 'nofixer'; body: string; hasOwner: boolean }
+  /** 还差一件事：回原平台确认 (05 step 13); once confirmed it is a divider line instead */
+  | { kind: 'platform'; platform: string; url: string | null; canConfirm: boolean };
 
 export interface TicketDetailVM {
   id: string;
@@ -129,7 +131,12 @@ export interface TicketDetailVM {
   composer: { answering: string | null; busy: boolean };
   rail: {
     /** approved and the caller may close it: 「修复完成 · 由你点」 (05 step 14) */
-    completion?: { prodLive: boolean; releasing: boolean };
+    completion?: {
+      prodLive: boolean;
+      releasing: boolean;
+      /** left out: the ticket needs no confirmation on its source */
+      platformConfirmed?: boolean;
+    };
     /** collected tickets: who handles it (fixer, the report's owner on the platform) */
     who?: { fixer: string | null; owner?: string };
     /** no fixer yet: the hint card on matching members takes the place of environments / progress */
@@ -142,8 +149,12 @@ export interface TicketDetailVM {
       codeReview?: string;
       release: string;
       platform: string;
-      /** manual tickets have no source ticket to confirm on (01 §3.4) */
-      noSource?: boolean;
+      /** waiting for 我已在原单确认: purple, with the buttons when the caller is a fixer */
+      platformPending?: boolean;
+      /** the fixer may confirm here: the source link to open */
+      confirm?: { url: string | null };
     };
+    /** 确认之后: what confirming does, for a ticket with a 待原平台确认 (its platform) */
+    afterConfirm?: string;
   };
 }

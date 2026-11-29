@@ -724,3 +724,28 @@
 .wb-row-note {
   min-width: 0;
 }
+
+/* 还差一件事：回原平台确认 (design PC-工单-待原平台确认) */
+.wb-platform {
+  padding: 16px 18px;
+  border-radius: 20px;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--purple) 45%, transparent),
+    0 14px 30px -18px color-mix(in srgb, var(--purple) 50%, transparent);
+}
+.wb-icbox.is-purple {
+  background: var(--btn-purple-bg);
+}
+.wb-platform-no {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--purple) 14%, transparent);
+  color: var(--ink-purple);
+  font-size: 11px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}

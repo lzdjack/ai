@@ -91,14 +91,18 @@ export function groupTickets(
   for (const x of shown) {
     const nofixer = x.missing_fixer && x.status !== 'done';
     const asking = x.question_open && x.status === 'needs_help';
+    // approved and the source still waits for 我已在原单确认 (05 step 13)
+    const confirm = x.status === 'approved' && x.platform_pending;
+    const src = x.source ? sources[x.source.connector_id] : undefined;
     const key = nofixer
       ? 'need_action'
       : x.waiting_on_me
         ? 'waiting_you'
         : asking
           ? 'bot_asking'
-          : (GROUP[x.status] ?? 'queued');
-    const src = x.source ? sources[x.source.connector_id] : undefined;
+          : confirm
+            ? 'platform_confirm'
+            : (GROUP[x.status] ?? 'queued');
     const row: TicketRowVM = {
       id: x.id,
       title: x.title,
@@ -109,9 +113,11 @@ export function groupTickets(
         ? t('wb.list.nofixer')
         : x.waiting_on_me
           ? `${x.no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
-          : x.status === 'needs_help' && x.help_reason
-            ? `${x.no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
-            : `${x.no} · ${t(`wb.status.${x.status}`, { round: x.current_round })}`,
+          : confirm
+            ? t('wb.list.platform_pending', { platform: src?.name ?? '' })
+            : x.status === 'needs_help' && x.help_reason
+              ? `${x.no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
+              : `${x.no} · ${t(`wb.status.${x.status}`, { round: x.current_round })}`,
       ...(asking
         ? { noteTone: 'orange' as const }
         : x.status === 'needs_help' || nofixer
@@ -332,6 +338,26 @@ export function ticketVM(
         text: t('wb.flow.approved', { at: shortTime(r.review.at, t) }),
       });
   });
+  // 还差一件事：回原平台确认 — under the approved line, alongside the release (05 step 13)
+  const pc = d.platform_confirm;
+  if (pc)
+    flow.push(
+      pc.status === 'pending'
+        ? {
+            kind: 'platform',
+            platform: pc.platform,
+            url: d.source?.url ?? null,
+            canConfirm: d.is_assignee,
+          }
+        : {
+            kind: 'divider',
+            text: t('wb.platform.done', {
+              name: pc.confirmed_by_name ?? '',
+              platform: pc.platform,
+              at: pc.confirmed_at ? shortTime(pc.confirmed_at, t) : '',
+            }),
+          },
+    );
   // the ticket AI answers below everything else: the newest is at the bottom
   if (o.ai) flow.push(...aiFlow(o.ai, t));
   // 缺修复人 belongs to the moment the report came in: before the rounds (01 §10.16)
@@ -425,10 +451,12 @@ export function ticketVM(
       ? { tone: 'red', text: t('wb.nofixer.state') }
       : asking
         ? { tone: 'orange', text: t('wb.status.asking') }
-        : {
-            tone: TONE[d.status],
-            text: t(`wb.status.${d.status}`, { round: d.current_round }),
-          },
+        : d.status === 'approved' && pc?.status === 'pending'
+          ? { tone: 'green', text: t('wb.status.approved_platform') }
+          : {
+              tone: TONE[d.status],
+              text: t(`wb.status.${d.status}`, { round: d.current_round }),
+            },
     counts: {
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
       evidence: card?.screenshots.length ?? 0,
@@ -445,6 +473,9 @@ export function ticketVM(
             completion: {
               prodLive: d.completion.prod_live,
               releasing: d.completion.releasing,
+              ...(d.completion.platform_confirmed === null
+                ? {}
+                : { platformConfirmed: d.completion.platform_confirmed }),
             },
           }
         : {}),
@@ -474,11 +505,26 @@ export function ticketVM(
         ...(d.status === 'approved' || d.status === 'done'
           ? { codeReview: t('wb.rail.code_review_passed') }
           : {}),
-        // 去原平台确认 is not wired yet: its buttons stay hidden
-        noSource: true,
         release: t(d.status === 'approved' ? 'wb.rail.release_ready' : 'wb.rail.not_started'),
-        platform: t('wb.rail.platform_none'),
+        platform: !d.source
+          ? t('wb.rail.platform_none')
+          : pc?.status === 'pending'
+            ? t('wb.rail.platform_waiting')
+            : pc
+              ? t('wb.rail.platform_done', {
+                  at: pc.confirmed_at ? shortTime(pc.confirmed_at, t) : '',
+                })
+              : t(
+                  d.status === 'approved' || d.status === 'done'
+                    ? 'wb.rail.platform_not_needed'
+                    : 'wb.rail.not_started',
+                ),
+        ...(pc?.status === 'pending' ? { platformPending: true } : {}),
+        ...(pc?.status === 'pending' && d.is_assignee
+          ? { confirm: { url: d.source?.url ?? null } }
+          : {}),
       },
+      ...(pc ? { afterConfirm: pc.platform } : {}),
     },
   };
 }
