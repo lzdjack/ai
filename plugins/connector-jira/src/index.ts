@@ -159,6 +159,7 @@ function toItem(base: string, i: Issue, c: Cond, target: string, matched: string
     testers: pick(c.tester_field),
     snapshot: {
       body: f.description ?? '',
+      reporter: f.reporter?.displayName ?? f.reporter?.name ?? null,
       environment: f.environment ?? null,
       affected_version: f.versions?.map((v) => v.name).join(', ') || null,
       comments: (f.comment?.comments ?? []).map((x) => ({

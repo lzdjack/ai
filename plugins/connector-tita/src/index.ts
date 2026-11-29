@@ -122,6 +122,7 @@ function toItem(o: Order, c: Cond, n: NodeInstance, matched: string[]): IntakeIt
     testers: c.tester_field === 'reporter' ? people([o.reporter]) : [],
     snapshot: {
       body: o.content ?? '',
+      reporter: o.reporter?.name ?? null,
       environment: o.env ?? null,
       affected_version: o.version ?? null,
       comments: (o.comments ?? []).map((x) => ({

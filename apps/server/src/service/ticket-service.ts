@@ -21,6 +21,7 @@ import {
   type DiagnosisFacts,
   type DeliveryRepoFacts,
   type IntakeItem,
+  type IntakeSnapshot,
   helpReasonText,
   isCodeReview,
   type RestartChoices,
@@ -424,11 +425,16 @@ export function notifyNewTicket(
   });
 }
 
-/** Fingerprint of a report as collected: a change means 「原单有更新」 (06 §4.3). */
+/**
+ * Fingerprint of a report as collected: a change means 「原单有更新」 (06 §4.3). Who reported it is
+ * left out: it is only shown, and reports collected before it was kept must not all look changed.
+ */
 export function snapshotHash(item: IntakeItem) {
   return crypto
     .createHash('sha256')
-    .update(JSON.stringify({ title: item.title, snapshot: item.snapshot }))
+    .update(
+      JSON.stringify({ title: item.title, snapshot: { ...item.snapshot, reporter: undefined } }),
+    )
     .digest('hex');
 }
 
@@ -777,7 +783,10 @@ export function listTickets(db: Db, userId: string, ws: string) {
       return {
         items: rows.map((r) => ({
           ...ticketSummary(r.t),
-          reporter_name: r.reporter ?? null,
+          // collected: who reported it on the platform (created_by is the fixer found, 06 §4.4)
+          reporter_name: r.t.connectorId
+            ? ((r.t.sourceSnapshot as IntakeSnapshot | null)?.reporter ?? null)
+            : (r.reporter ?? null),
           executor: executorOf({ executorType: r.executorType ?? 'bot' }),
           help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
           question_open: asking.has(r.t.id),
