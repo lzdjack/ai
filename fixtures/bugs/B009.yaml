@@ -1,0 +1,15 @@
+id: B009
+title: 打开不存在的审批链接整页白屏
+repo: demo-web
+level: L1
+report: |
+  别人发来的审批链接（比如 /#/approvals/A999），单子已经没了，点开整个页面白屏，什么都不显示。
+  应该和网络出错时一样提示「出错了，请稍后重试」。
+repro:
+  - 打开 /#/approvals/A999
+inject: B009.inject.patch
+inject_message: 接口请求错误处理调整
+fix: B009.fix.patch
+verify:
+  unit: B009.test.ts
+expect_files: [src/api.ts]

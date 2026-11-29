@@ -1,0 +1,13 @@
+diff --git a/src/api.ts b/src/api.ts
+index cd02bb2..93ef6ca 100644
+--- a/src/api.ts
++++ b/src/api.ts
+@@ -3,7 +3,7 @@ import type { Approval, NewApproval } from './types';
+ async function request<T>(url: string, init?: RequestInit): Promise<T> {
+   const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...init });
+   const body = await res.json();
+-  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, body });
++  if (res.status >= 500) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status, body });
+   return body as T;
+ }
+ 

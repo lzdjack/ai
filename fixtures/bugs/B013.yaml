@@ -1,0 +1,23 @@
+id: B013
+title: 英文界面里「全部状态」没翻译，日期前面多了个 0
+repo: [demo-lib, demo-web]
+level: L2
+report: |
+  切到英文界面后：
+  1. 列表上方状态下拉的第一项还是中文「全部状态」，其他状态都是英文；
+  2. 日期显示成「Nov 05, 2026」，英文习惯应该是「Nov 5, 2026」。
+  中文界面都正常。
+repro:
+  - 打开 /#/approvals，切到英文
+  - 看状态下拉第一项和「提交时间」列
+inject:
+  demo-lib: B013.demo-lib.inject.patch
+  demo-web: B013.demo-web.inject.patch
+inject_message: 英文界面文案与日期格式调整
+fix:
+  demo-lib: B013.demo-lib.fix.patch
+  demo-web: B013.demo-web.fix.patch
+verify:
+  unit: B013.test.ts
+  run_in: demo-web
+expect_files: [demo-lib/src/format/date.ts, demo-web/src/i18n/en-US.ts]

@@ -1,0 +1,13 @@
+diff --git a/src/format/date.ts b/src/format/date.ts
+index 43c43ff..055b7b4 100644
+--- a/src/format/date.ts
++++ b/src/format/date.ts
+@@ -6,7 +6,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
+ /** 按北京时间显示日期：zh-CN 为 2026-11-27，en-US 为 Nov 27, 2026 */
+ export function formatDate(iso: string, locale: Locale = 'zh-CN'): string {
+   const d = beijing(iso);
+-  if (locale === 'en-US') return `${MONTHS[d.getUTCMonth()]} ${pad(d.getUTCDate())}, ${d.getUTCFullYear()}`;
++  if (locale === 'en-US') return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${d.getUTCDate()}`;
+ }
+ 

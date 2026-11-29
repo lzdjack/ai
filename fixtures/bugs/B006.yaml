@@ -1,0 +1,16 @@
+id: B006
+title: 下午提交的审批，提交时间显示成了凌晨
+repo: demo-lib
+level: L0
+report: |
+  李四下午 3 点 20 提交的报销，列表里提交时间显示「03:20」，看着像凌晨提交的。
+  上午提交的单时间是对的；中午 12 点提交的显示成「00:xx」。
+repro:
+  - 打开 /#/approvals
+  - 看下午提交的单的「提交时间」列
+inject: B006.inject.patch
+inject_message: 日期时间格式化整理
+fix: B006.fix.patch
+verify:
+  unit: B006.test.ts
+expect_files: [src/format/date.ts]

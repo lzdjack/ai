@@ -1,0 +1,16 @@
+id: B014
+title: 发起审批成功后点进去，看到的是另一张单
+repo: demo-web
+level: L1
+report: |
+  发起一笔「团建费用」的审批，提交成功后跳到详情，显示的却是「加班申请 #24」，是赵六的单。
+  回到列表能看到我刚发起的那张，但点进去还是赵六那张。
+repro:
+  - 打开 /#/approvals/new，填好表单提交
+  - 看跳转后的详情页
+inject: B014.inject.patch
+inject_message: 新建审批编号从当前条数生成
+fix: B014.fix.patch
+verify:
+  unit: B014.test.ts
+expect_files: [mock/api.ts]
