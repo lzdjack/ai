@@ -9,7 +9,7 @@ import {
   type RunnerList,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
@@ -300,7 +300,10 @@ describe('运维底线（Q1）', () => {
       Date.now(),
     );
     await asUser((tx) =>
-      tx.update(workItems).set({ runAfter: new Date() }).where(eq(workItems.kind, OPS_WATCH)),
+      tx
+        .update(workItems)
+        .set({ runAfter: sql`now()` })
+        .where(eq(workItems.kind, OPS_WATCH)),
     );
     await ensureOpsWatch(db);
     await runOpsWatch(db, OPS, 'test');
