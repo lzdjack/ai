@@ -1250,16 +1250,16 @@ export async function roundStepFinished(
     });
 }
 
-const FAILED_WORDS: Record<string, string | undefined> = {
-  [EXECUTOR_LOST]: 'notify.executor_lost',
-  'stopped: model_unreachable': 'notify.model_unreachable',
-  'stopped: engine_crashed': 'notify.engine_crashed',
-};
+const FAILED_WORDS: [RegExp, string][] = [
+  [new RegExp(`^${EXECUTOR_LOST}$`), 'notify.executor_lost'],
+  [/^stopped: model_unreachable\b/, 'notify.model_unreachable'],
+  [/^stopped: engine_crashed\b/, 'notify.engine_crashed'],
+];
 
 /** A stopped step in a notice: the reason in words where it has some, and the retries used up. */
 function failedBody(reason: string, retries: number) {
-  const known = FAILED_WORDS[reason];
-  const text = known ? tr(known) : reason;
+  const known = FAILED_WORDS.find(([re]) => re.test(reason));
+  const text = known ? tr(known[1]) : reason;
   return retries ? tr('notify.auto_retried', { n: retries, reason: text }) : text;
 }
 
