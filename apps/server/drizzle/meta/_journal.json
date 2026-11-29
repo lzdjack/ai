@@ -176,6 +176,13 @@
       "when": 1795963411779,
       "tag": "0024_round_retry_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795966772304,
+      "tag": "0025_platform_confirms",
+      "breakpoints": true
     }
   ]
 }

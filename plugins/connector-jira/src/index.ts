@@ -185,6 +185,8 @@ const connector: TicketSourceConnector = {
     id: 'connector-jira',
     name: 'Jira',
     category: 'ticket_source',
+    // a fixed ticket is closed on the platform by a person (06 §2.7)
+    capabilities: { requires_external_confirm: true },
     icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#2684FF"/><path d="M16.9 7.5h7.6v7.6l-3.8-3.8-7.6 7.6-3.8-3.8 7.6-7.6z" fill="#fff"/><path d="M15.1 24.5H7.5v-7.6l3.8 3.8 7.6-7.6 3.8 3.8-7.6 7.6z" fill="#fff" opacity=".7"/></svg>',
     configSchema: Type.Object({ base_url: Type.String({ pattern: '^https?://', minLength: 8 }) }),
     authSchema: Type.Object({ token: Type.String({ minLength: 8 }) }),

@@ -14,7 +14,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { enumCheck, projectTable, users, deletion } from './tenant.ts';
-import { repos, secretItems } from './sources.ts';
+import { connectors, repos, secretItems } from './sources.ts';
 import {
   DATA_PERMISSIONS,
   ENV_CREDENTIAL_TYPES,
@@ -371,5 +371,36 @@ export const evalCases = projectTable(
       'test_rejected',
       'mr_rejected',
     ]),
+  ],
+);
+
+/**
+ * A collected ticket that must also be closed on the platform it came from (06 §2.7, §3.4): made in
+ * the transaction that approves it, only when the source connector's plugin declares
+ * capabilities.requires_external_confirm. One per ticket; only the fixer's 「我已在原单确认」 confirms
+ * it — opening the link does not. Runs alongside the release and never blocks it.
+ */
+export const platformConfirms = projectTable(
+  'platform_confirms',
+  {
+    ticketId: uuid().notNull(),
+    connectorId: uuid().notNull(),
+    status: text().notNull().default('pending'),
+    confirmedBy: uuid().references(() => users.id),
+    confirmedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    foreignKey({
+      name: 'platform_confirms_ticket_fk',
+      columns: [t.workspaceId, t.ticketId],
+      foreignColumns: [tickets.workspaceId, tickets.id],
+    }),
+    foreignKey({
+      name: 'platform_confirms_connector_fk',
+      columns: [t.workspaceId, t.connectorId],
+      foreignColumns: [connectors.workspaceId, connectors.id],
+    }),
+    unique('platform_confirms_ticket_key').on(t.ticketId),
+    enumCheck('platform_confirms_status_check', 'status', ['pending', 'confirmed']),
   ],
 );

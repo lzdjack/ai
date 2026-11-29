@@ -144,6 +144,8 @@ const connector: TicketSourceConnector = {
     id: 'connector-tita',
     name: 'Tita',
     category: 'ticket_source',
+    // a fixed ticket is closed on the platform by a person (06 §2.7)
+    capabilities: { requires_external_confirm: true },
     icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#F05A28"/><path d="M9 10h14v3.2h-5.4V23h-3.2v-9.8H9z" fill="#fff"/></svg>',
     configSchema: Type.Object({
       base_url: Type.String({ pattern: '^https?://', minLength: 8 }),
