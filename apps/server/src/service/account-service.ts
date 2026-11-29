@@ -160,6 +160,8 @@ export async function register(
 ): Promise<{ tokens: TokenPair; user_id: string; workspace_id: string }> {
   const email = normEmail(req.email);
   await limit(db, s, 'register', [`ip:${ip}`, `email:${email}`]);
+  // checked before the code is used up, so a weak password can be fixed and resent with the same code
+  if (!isStrongPassword(req.password)) throw new ApiFailure(400, 'auth.password_weak');
   // a dead or someone else's invitation is refused before the code is used up and the account
   // exists, so a failed join never leaves an account without a workspace
   if (req.invitation) {
