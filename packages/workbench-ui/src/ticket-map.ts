@@ -1,15 +1,18 @@
 // From the ticket API (core-protocol DTOs) to the workbench view models (types.ts). Pure functions:
 // the app passes the translator and what it fetched (evidence images as object URLs).
 import type {
+  Citation,
   DeliveryCard,
   EnvironmentRow,
   IdentityIssueRow,
   TicketDetail,
   TicketStatus,
+  TicketAiThread,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import type {
+  CitationVM,
   DeliveryVM,
   FlowItemVM,
   StatusTone,
@@ -86,17 +89,20 @@ export function groupTickets(
   const by = new Map<TicketGroupKey, TicketRowVM[]>();
   for (const x of shown) {
     const nofixer = x.missing_fixer && x.status !== 'done';
+    const asking = x.question_open && x.status === 'needs_help';
     const key = nofixer
       ? 'need_action'
       : x.waiting_on_me
         ? 'waiting_you'
-        : (GROUP[x.status] ?? 'queued');
+        : asking
+          ? 'bot_asking'
+          : (GROUP[x.status] ?? 'queued');
     const src = x.source ? sources[x.source.connector_id] : undefined;
     const row: TicketRowVM = {
       id: x.id,
       title: x.title,
       reporter: { name: x.reporter_name ?? x.no, label: (x.reporter_name ?? x.no).slice(0, 2) },
-      status: nofixer ? 'red' : x.waiting_on_me ? 'orange' : (TONE[x.status] ?? 'gray'),
+      status: nofixer ? 'red' : x.waiting_on_me || asking ? 'orange' : (TONE[x.status] ?? 'gray'),
       ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
       note: nofixer
         ? t('wb.list.nofixer')
@@ -105,7 +111,11 @@ export function groupTickets(
           : x.status === 'needs_help' && x.help_reason
             ? `${x.no} · ${firstLine(x.help_reason)}`
             : `${x.no} · ${t(`wb.status.${x.status}`, { round: x.current_round })}`,
-      ...(x.status === 'needs_help' || nofixer ? { noteTone: 'red' as const } : {}),
+      ...(asking
+        ? { noteTone: 'orange' as const }
+        : x.status === 'needs_help' || nofixer
+          ? { noteTone: 'red' as const }
+          : {}),
       time: shortTime(x.updated_at, t),
     };
     by.set(key, [...(by.get(key) ?? []), row]);
@@ -161,6 +171,41 @@ function deliveryVM(
   };
 }
 
+const CITE_TAB: Partial<Record<Citation['kind'], CitationVM['to']>> = {
+  diff: 'code',
+  log: 'log',
+  evidence: 'evidence',
+};
+const AI_ERRORS = ['no_model', 'proxy_offline', 'model_failed', 'lost'];
+
+/** The caller's conversation with the ticket AI, as the bottom of the conversation. */
+function aiFlow(thread: TicketAiThread, t: Translate): FlowItemVM[] {
+  return thread.items.map((m): FlowItemVM => {
+    const text = m.blocks.map((b) => (b.block_type === 'text' ? b.text : '')).join('\n');
+    const at = shortTime(m.created_at, t);
+    if (m.role === 'user') return { kind: 'user', text, note: t('wb.ai.asked_note', { at }) };
+    const code = m.error?.replace(/^ticket_ai\./, '') ?? '';
+    return {
+      kind: 'ai',
+      state: m.status,
+      text:
+        m.status === 'failed'
+          ? t(`wb.ai.error.${AI_ERRORS.includes(code) ? code : 'failed'}`)
+          : text,
+      sources: m.blocks.flatMap((b) =>
+        b.block_type === 'citations'
+          ? b.items.map((c) => ({
+              label: c.label,
+              to: CITE_TAB[c.kind] ?? null,
+              round: c.round_no,
+            }))
+          : [],
+      ),
+      at,
+    };
+  });
+}
+
 export function ticketVM(
   d: TicketDetail,
   o: {
@@ -174,6 +219,8 @@ export function ticketVM(
     source?: { name: string; platform: string; icon?: string };
     /** the open 缺修复人 issue of the ticket, if any */
     issue?: IdentityIssueRow | null;
+    /** the caller's conversation with this ticket's AI */
+    ai?: TicketAiThread | null;
   },
 ): TicketDetailVM {
   const { t } = o;
@@ -183,6 +230,10 @@ export function ticketVM(
     : null;
   const flow: FlowItemVM[] = [];
   const last = d.rounds[d.rounds.length - 1];
+  const asking =
+    d.status === 'needs_help'
+      ? d.questions.find((q) => q.status === 'open' && q.round_no === last?.round_no)
+      : undefined;
   d.rounds.forEach((r, i) => {
     const prev = d.rounds[i - 1];
     flow.push({
@@ -203,6 +254,36 @@ export function ticketVM(
         }),
       });
     const delivered = !!r.delivery;
+    const questions = d.questions.filter((q) => q.round_no === r.round_no);
+    const question = (q: TicketDetail['questions'][number]): FlowItemVM[] => [
+      {
+        kind: 'question',
+        id: q.id,
+        title: q.title,
+        why: q.why,
+        tried: q.tried,
+        options: q.options,
+        by: q.step_title ? `Bot · ${q.step_title}` : 'Bot',
+        at: shortTime(q.asked_at, t),
+        open: q === asking,
+        canAnswer: q === asking && d.is_assignee,
+      },
+      ...(q.answer
+        ? [
+            {
+              kind: 'user' as const,
+              text: q.answer,
+              note: t('wb.question.answered_note', {
+                name: q.answered_by ?? '',
+                at: shortTime(q.answered_at ?? q.asked_at, t),
+              }),
+            },
+          ]
+        : []),
+    ];
+    // what was asked and answered comes before what the round went on to do
+    flow.push(...questions.filter((q) => q !== asking).flatMap(question));
+    const paused = !!asking && r === last;
     const reviewable =
       r === last && d.status === 'in_review' && d.is_assignee && r.status === 'delivered';
     flow.push({
@@ -212,6 +293,18 @@ export function ticketVM(
         ? r.steps.map((s) => s.title ?? t(`wb.step.${s.key}`))
         : [t('wb.step.prepare'), t('wb.step.fix'), t('wb.step.verify')],
       minutes: r.delivery ? minutesBetween(r.started_at, r.delivery.delivered_at) : 0,
+      ...(paused && r.steps.length
+        ? {
+            stepStates: r.steps.map((s) =>
+              s.status === 'failed'
+                ? ('warn' as const)
+                : s.status === 'done' || s.status.startsWith('skipped')
+                  ? ('done' as const)
+                  : ('todo' as const),
+            ),
+            note: t('wb.flow.paused'),
+          }
+        : {}),
       ...(delivered
         ? {
             delivery: deliveryVM(
@@ -225,8 +318,9 @@ export function ticketVM(
         : {}),
       ...(reviewable ? { review: { sha: r.delivery!.repos[0]?.head_sha.slice(0, 7) ?? '' } } : {}),
     });
+    if (paused) flow.push(...question(asking));
     // a stopped round: why, as a line under its steps (the steps row only shows what passed)
-    if (r.status === 'needs_help')
+    else if (r.status === 'needs_help')
       flow.push({
         kind: 'divider',
         text: t('wb.step.needs_help', { reason: firstLine(r.reason ?? '') }),
@@ -237,6 +331,8 @@ export function ticketVM(
         text: t('wb.flow.approved', { at: shortTime(r.review.at, t) }),
       });
   });
+  // the ticket AI answers below everything else: the newest is at the bottom
+  if (o.ai) flow.push(...aiFlow(o.ai, t));
   // 缺修复人 belongs to the moment the report came in: before the rounds (01 §10.16)
   if (nofixer) {
     const platform = o.source?.platform ?? '';
@@ -280,12 +376,21 @@ export function ticketVM(
     }),
   ];
   if (last && !last.review)
-    timeline.push({
-      tone: TONE[d.status],
-      title: t(`wb.rail.now.${d.status}`, { round: last.round_no }),
-      sub: card ? shortTime(card.delivered_at, t) : shortTime(last.started_at, t),
-      current: !nofixer,
-    });
+    timeline.push(
+      asking
+        ? {
+            tone: 'orange',
+            title: t('wb.rail.now.asking'),
+            sub: `${asking.title} · ${shortTime(asking.asked_at, t)}`,
+            current: !nofixer,
+          }
+        : {
+            tone: TONE[d.status],
+            title: t(`wb.rail.now.${d.status}`, { round: last.round_no }),
+            sub: card ? shortTime(card.delivered_at, t) : shortTime(last.started_at, t),
+            current: !nofixer,
+          },
+    );
   if (nofixer)
     timeline.push({
       tone: 'red',
@@ -317,16 +422,22 @@ export function ticketVM(
         : o.projectName,
     state: nofixer
       ? { tone: 'red', text: t('wb.nofixer.state') }
-      : {
-          tone: TONE[d.status],
-          text: t(`wb.status.${d.status}`, { round: d.current_round }),
-        },
+      : asking
+        ? { tone: 'orange', text: t('wb.status.asking') }
+        : {
+            tone: TONE[d.status],
+            text: t(`wb.status.${d.status}`, { round: d.current_round }),
+          },
     counts: {
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
       evidence: card?.screenshots.length ?? 0,
     },
     extraTabs: [{ key: 'release', label: t('wb.tab.release') }],
     flow,
+    composer: {
+      answering: asking && d.is_assignee ? asking.id : null,
+      busy: !!o.ai?.busy,
+    },
     rail: {
       ...(d.source
         ? {

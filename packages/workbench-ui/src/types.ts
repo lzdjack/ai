@@ -63,6 +63,13 @@ export interface DeliveryVM {
   skills: string[];
 }
 
+/** A source of the ticket AI's answer; `to` is the tab it opens, none for what is on this page. */
+export interface CitationVM {
+  label: string;
+  to: 'code' | 'log' | 'evidence' | null;
+  round: number | null;
+}
+
 export type FlowItemVM =
   | { kind: 'divider'; text: string }
   | { kind: 'user'; text: string; note: string }
@@ -73,6 +80,32 @@ export type FlowItemVM =
       minutes: number;
       delivery?: DeliveryVM;
       review?: { sha: string };
+      /** per step: done, stopped here (the Bot asked), not reached; all done when left out */
+      stepStates?: ('done' | 'warn' | 'todo')[];
+      /** in place of the time taken, e.g. 已暂停 · 等你回复 */
+      note?: string;
+    }
+  /** the Bot's question (01 §3.4 PC-Bot提问回复); quick answers only while it is open */
+  | {
+      kind: 'question';
+      id: string;
+      title: string;
+      why: string;
+      tried: string | null;
+      options: string[];
+      by: string;
+      at: string;
+      open: boolean;
+      /** an assignee may answer */
+      canAnswer: boolean;
+    }
+  /** the ticket AI's answer; pending while it is on its way */
+  | {
+      kind: 'ai';
+      state: 'committed' | 'pending' | 'failed';
+      text: string;
+      sources: CitationVM[];
+      at: string;
     }
   /** a collected report whose assignee matches no member (06 §4.4): the three ways out */
   | { kind: 'nofixer'; body: string; hasOwner: boolean };
@@ -92,6 +125,8 @@ export interface TicketDetailVM {
   /** extension tabs enabled for the project (e.g. release) */
   extraTabs: { key: string; label: string }[];
   flow: FlowItemVM[];
+  /** the bottom bar: answers the Bot's open question when the caller may, otherwise asks the AI */
+  composer: { answering: string | null; busy: boolean };
   rail: {
     /** collected tickets: who handles it (fixer, the report's owner on the platform) */
     who?: { fixer: string | null; owner?: string };

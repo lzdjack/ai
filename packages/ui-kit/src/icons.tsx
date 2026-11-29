@@ -178,6 +178,25 @@ export const SparkleOutlineIcon = (p: P) => (
   </svg>
 );
 
+/** a speech bubble with a question mark: the Bot asks (01 §3.4) */
+export const MessageQuestionIcon = (p: P) => (
+  <svg
+    width="15"
+    height="15"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    {...p}
+  >
+    <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />
+    <path d="M12 13h.01M10.3 7.8a1.8 1.8 0 113.2 1.2c-.6.5-1.5.9-1.5 1.8" />
+  </svg>
+);
+
 export const PaperclipIcon = (p: P) => (
   <svg
     width="17"

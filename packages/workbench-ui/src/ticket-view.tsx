@@ -1,5 +1,6 @@
 // Ticket conversation (01 §3.4): header, tabs, the rounds as a conversation with the Bot's steps and
-// delivery card, the review row, and the ticket AI composer at the bottom.
+// delivery card, the Bot's questions, the review row, and the ticket AI composer at the bottom — which
+// answers the Bot's open question when the caller may, and otherwise asks this ticket's AI.
 import {
   ArrowUpIcon,
   BotIcon,
@@ -8,6 +9,7 @@ import {
   CheckBoldIcon,
   CheckIcon,
   LinkIcon,
+  MessageQuestionIcon,
   PaperclipIcon,
   Pill,
   PlayIcon,
@@ -19,8 +21,14 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import type { FixerWay } from './fixer-dialog.tsx';
-import { useEffect, useRef, type ReactNode } from 'react';
-import type { DeliveryVM, EvidenceShotVM, FlowItemVM, TicketDetailVM } from './types.ts';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type {
+  CitationVM,
+  DeliveryVM,
+  EvidenceShotVM,
+  FlowItemVM,
+  TicketDetailVM,
+} from './types.ts';
 
 function Shot(p: { shot: EvidenceShotVM; after: boolean; onOpen?: () => void }) {
   const t = useT();
@@ -125,12 +133,140 @@ interface ReviewActions {
   /** 缺修复人: open the dialog at one of its ways */
   onFixer?: (way: FixerWay) => void;
   /** from a delivery card to the round's change or screenshots */
-  onOpenRound?: (round: number, what: 'code' | 'prev' | 'evidence') => void;
+  onOpenRound?: (round: number, what: 'code' | 'prev' | 'evidence' | 'log') => void;
+  /** answers the Bot's open question (a quick answer or what was typed) */
+  onAnswer?: (questionId: string, text: string) => Promise<void>;
+  /** asks this ticket's AI */
+  onAsk?: (text: string) => Promise<void>;
 }
 
-function Flow({ item, actions }: { item: FlowItemVM; actions: ReviewActions }) {
+function Question({
+  item,
+  actions,
+}: {
+  item: Extract<FlowItemVM, { kind: 'question' }>;
+  actions: ReviewActions & { sending: boolean; send: (run: () => Promise<void>) => void };
+}) {
+  const t = useT();
+  return (
+    <div className={`card wb-question${item.open ? ' is-open' : ''}`}>
+      <div className="row g8">
+        <span className="wb-icbox is-orange" style={{ width: 26, height: 26, borderRadius: 8 }}>
+          <MessageQuestionIcon />
+        </span>
+        <span className="f15 w7 grow">{item.title}</span>
+        <span className="f12 t3">
+          {item.by} · {item.at}
+        </span>
+      </div>
+      <div className="f13 t2 wb-question-body">{item.why}</div>
+      {item.tried ? (
+        <div className="f12 t3" style={{ marginTop: 6 }}>
+          {t('wb.question.tried', { text: item.tried })}
+        </div>
+      ) : null}
+      {item.canAnswer ? (
+        <>
+          <div className="f12 w6 t2" style={{ marginTop: 12 }}>
+            {t(item.options.length ? 'wb.question.pick' : 'wb.question.type')}
+          </div>
+          {item.options.length ? (
+            <div className="row g8 wrap" style={{ marginTop: 8 }}>
+              {item.options.map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  className="wb-qr"
+                  disabled={actions.sending}
+                  onClick={() =>
+                    actions.send(() => actions.onAnswer?.(item.id, o) ?? Promise.resolve())
+                  }
+                >
+                  {o}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </>
+      ) : item.open ? (
+        <div className="f12 t3" style={{ marginTop: 12 }}>
+          {t('wb.question.wait_assignee')}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function AiAnswer({
+  item,
+  onCite,
+}: {
+  item: Extract<FlowItemVM, { kind: 'ai' }>;
+  onCite: (c: CitationVM) => void;
+}) {
+  const t = useT();
+  return (
+    <div className="row g10" style={{ alignItems: 'flex-start' }}>
+      <span className="wb-aiav">
+        <SparkleOutlineIcon />
+      </span>
+      <div className="card grow wb-ai">
+        {item.state === 'pending' ? (
+          <span className="f13 t3">{t('wb.ai.thinking')}</span>
+        ) : (
+          <div className={`f13 wb-ai-text${item.state === 'failed' ? ' is-failed' : ''}`}>
+            {item.text}
+          </div>
+        )}
+        {item.sources.length ? (
+          <div className="row g6 wrap f12 t3 wb-ai-src">
+            <span>{t('wb.ai.sources')}</span>
+            {item.sources.map((c, i) =>
+              c.to ? (
+                <button
+                  key={i}
+                  type="button"
+                  className="wb-link rv-plain"
+                  onClick={() => onCite(c)}
+                >
+                  {c.label}
+                </button>
+              ) : (
+                <span key={i}>{c.label}</span>
+              ),
+            )}
+          </div>
+        ) : null}
+        <div className="f11 t3" style={{ marginTop: 6 }}>
+          {t('wb.ai.answered_note', { at: item.at })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Flow({
+  item,
+  actions,
+}: {
+  item: FlowItemVM;
+  actions: ReviewActions & { sending: boolean; send: (run: () => Promise<void>) => void };
+}) {
   const t = useT();
   if (item.kind === 'divider') return <div className="wb-divider">{item.text}</div>;
+  if (item.kind === 'question')
+    return (
+      <div style={{ marginLeft: 40 }}>
+        <Question item={item} actions={actions} />
+      </div>
+    );
+  if (item.kind === 'ai')
+    return (
+      <AiAnswer
+        item={item}
+        onCite={(c) => c.to && c.round !== null && actions.onOpenRound?.(c.round, c.to)}
+      />
+    );
   if (item.kind === 'nofixer')
     return (
       <div className="row g10" style={{ alignItems: 'flex-start' }}>
@@ -195,16 +331,22 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: ReviewActions }) {
       </span>
       <div className="col g10 grow" style={{ minWidth: 0 }}>
         <div className="row g14 wrap wb-steps">
-          {item.steps.map((s) => (
-            <span key={s} className="wb-step">
-              <span className="ck">
-                <CheckIcon />
+          {item.steps.map((s, i) => {
+            const st = item.stepStates?.[i] ?? 'done';
+            return (
+              <span
+                key={s}
+                className={`wb-step${st === 'warn' ? ' is-untested' : st === 'todo' ? ' is-todo' : ''}`}
+              >
+                <span className="ck">
+                  {st === 'done' ? <CheckIcon /> : st === 'warn' ? '!' : null}
+                </span>
+                {s}
               </span>
-              {s}
-            </span>
-          ))}
+            );
+          })}
           <span className="grow" />
-          <span className="f12 t3">{t('wb.flow.took', { min: item.minutes })}</span>
+          <span className="f12 t3">{item.note ?? t('wb.flow.took', { min: item.minutes })}</span>
         </div>
         {item.delivery ? <Delivery d={item.delivery} onOpen={actions.onOpenRound} /> : null}
         {item.review ? (
@@ -249,6 +391,29 @@ export function TicketView(
 ) {
   const t = useT();
   const k = p.ticket;
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  // a draft belongs to its ticket
+  useEffect(() => setText(''), [k.id]);
+  const send = (run: () => Promise<void>) => {
+    if (sending) return;
+    setSending(true);
+    run()
+      .then(() => setText(''))
+      .catch(() => {})
+      .finally(() => setSending(false));
+  };
+  const answering = k.composer.answering;
+  const blocked = sending || (!answering && k.composer.busy);
+  const submit = () => {
+    const v = text.trim();
+    if (!v || blocked) return;
+    send(() =>
+      answering
+        ? (p.onAnswer?.(answering, v) ?? Promise.resolve())
+        : (p.onAsk?.(v) ?? Promise.resolve()),
+    );
+  };
   // the newest round is at the bottom: open each ticket there
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -323,6 +488,9 @@ export function TicketView(
                     busy: p.busy,
                     onFixer: p.onFixer,
                     onOpenRound: p.onOpenRound,
+                    onAnswer: p.onAnswer,
+                    sending,
+                    send,
                   }}
                 />
               ))}
@@ -338,9 +506,32 @@ export function TicketView(
                 <span className="f13 w7">{t('wb.ai.label')}</span>
                 <span className="f12 t3 mono">{k.id}</span>
               </span>
-              <span className="f14 t3 grow ell">{t('wb.ai.placeholder')}</span>
+              <input
+                className="f14 grow wb-composer-input"
+                value={text}
+                maxLength={2000}
+                placeholder={t(
+                  answering
+                    ? 'wb.ai.placeholder_answer'
+                    : k.composer.busy
+                      ? 'wb.ai.placeholder_busy'
+                      : 'wb.ai.placeholder',
+                )}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  submit();
+                }}
+              />
               <PaperclipIcon style={{ color: 'var(--text-3)' }} />
-              <button type="button" className="wb-send" aria-label={t('wb.ai.send')}>
+              <button
+                type="button"
+                className="wb-send"
+                aria-label={t(answering ? 'wb.ai.send_answer' : 'wb.ai.send')}
+                disabled={blocked || !text.trim()}
+                onClick={submit}
+              >
                 <ArrowUpIcon />
               </button>
             </div>

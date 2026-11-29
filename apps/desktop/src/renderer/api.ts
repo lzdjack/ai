@@ -38,6 +38,8 @@ import type {
   ReviewRequest,
   RoundRecord,
   SetReviewMark,
+  AnswerQuestionRequest,
+  TicketAiThread,
   TicketDetail,
   TicketSummary,
   TokenPair,
@@ -437,6 +439,13 @@ export function ticketCalls(ws: string) {
     detail: (id: string) => call<TicketDetail>('GET', `${w}/tickets/${id}`),
     review: (id: string, body: ReviewRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/review`, body),
+    /** an assignee answers the Bot's open question; the step it came from runs again */
+    answer: (id: string, questionId: string, body: AnswerQuestionRequest) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/questions/${questionId}/answer`, body),
+    /** the caller's own conversation with this ticket's AI */
+    ai: (id: string) => call<TicketAiThread>('GET', `${w}/tickets/${id}/ai`),
+    ask: (id: string, text: string) =>
+      call<TicketAiThread>('POST', `${w}/tickets/${id}/ai`, { text }),
     create: (projectId: string, body: { title: string; body: string; priority: string }) =>
       call<TicketSummary>('POST', `${w}/projects/${projectId}/tickets`, body),
     /** what a round left for its reviewer: changes, evidence, logs, the caller's marks */
