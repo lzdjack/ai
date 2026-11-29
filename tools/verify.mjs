@@ -1,5 +1,6 @@
 // pnpm verify：唯一检查入口，本地即 CI（docs/07 §3.3）。
 // 全绿时每步只打一行；失败时打印该步输出的末尾并退出 1，省 token。
+import './node-version.mjs';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';

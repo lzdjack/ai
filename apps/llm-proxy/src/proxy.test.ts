@@ -55,6 +55,7 @@ describe('模型代理', () => {
     expect(proxy.usage('round-token')).toEqual({
       requests: 1,
       failed: 0,
+      last_failed: false,
       ms: expect.any(Number) as number,
       input: 120,
       output: 7,
@@ -64,6 +65,52 @@ describe('模型代理', () => {
     expect((await post('/llm/responses', 'round-token')).status).toBe(429);
     expect(proxy.closeRound('round-token')?.requests).toBe(1);
     expect((await post('/llm/responses', 'round-token')).status).toBe(401);
+    proxy.server.close();
+  });
+
+  it('最后一次请求模型有没有答上来：答了、被轮次上限拦下、请求本身被拒不算；报错、半路断、连不上算', async () => {
+    let answer: (res: http.ServerResponse) => void = (res) => res.end('{}');
+    const model = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => answer(res));
+    });
+    const proxy = createLlmProxy({
+      api: 'openai-responses',
+      baseUrl: `${await listen(model)}/v1/`,
+      apiKey: 'k',
+      model: 'm1',
+    });
+    const base = await listen(proxy.server);
+    proxy.openRound('t', { maxRequests: 6 });
+    const ask = async () => {
+      await fetch(`${base}/llm/responses`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer t' },
+        body: JSON.stringify({ model: 'm1', input: 'hi' }),
+      })
+        .then((r) => r.text())
+        .catch(() => {});
+      return proxy.usage('t')!.last_failed;
+    };
+    const status = (n: number) => (res: http.ServerResponse) => res.writeHead(n).end('{}');
+    expect(await ask()).toBe(false);
+    answer = status(503);
+    expect(await ask()).toBe(true);
+    answer = status(400);
+    expect(await ask()).toBe(false);
+    answer = (res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('data: {"type":"response.created"}\n\n');
+      setTimeout(() => res.destroy(), 20);
+    };
+    expect(await ask()).toBe(true);
+    answer = status(200);
+    expect(await ask()).toBe(false);
+    model.closeAllConnections();
+    await new Promise((r) => model.close(r));
+    expect(await ask()).toBe(true);
+    // the round's own limit: not the model's failure
+    expect(await ask()).toBe(false);
     proxy.server.close();
   });
 });

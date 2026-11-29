@@ -173,12 +173,24 @@ export const CompleteStepRequest = Type.Object({
   output: Type.Record(Type.String(), Type.Unknown()),
   error: Type.Optional(Type.String({ maxLength: 4000 })),
   /**
+   * With outcome failed: the step could not be run (the engine crashed, the model was not reachable,
+   * dependencies would not install), as opposed to what it found. The server may run it again by
+   * itself (06 §5.8); without it a failure waits for people.
+   */
+  retryable: Type.Optional(Type.Boolean()),
+  /**
    * The runner keeps the flow's workspace and wants the flow's next sandbox step, if the write-back
    * opened one: a segment of execution nodes stays on one runner (06 §2.12). False while draining.
    */
   take_next: Type.Optional(Type.Boolean()),
 });
 export type CompleteStepRequest = Static<typeof CompleteStepRequest>;
+
+/**
+ * How a step's error starts when the workspace earlier steps worked in is not on this executor any
+ * more: running the same step again would not find it either.
+ */
+export const WORKSPACE_LOST = 'workspace_lost';
 
 export const CompleteStepResponse = Type.Object({
   accepted: Type.Boolean(),

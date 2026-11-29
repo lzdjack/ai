@@ -1,0 +1,104 @@
+// 无代码结单（M1d）: what a concluded round and a ticket closed so look like in the conversation.
+import type { TicketDetail, TicketSummary } from '@cloudcraft/core-protocol';
+import { expect, it } from 'vitest';
+import { groupTickets, ticketVM } from './ticket-map.ts';
+
+const t = (k: string) => k;
+const detail = (over: Record<string, unknown>) =>
+  ({
+    no: 'M-1',
+    title: 't',
+    priority: 'P2',
+    status: 'in_review',
+    close_reason: null,
+    current_round: 1,
+    is_assignee: true,
+    missing_fixer: false,
+    source: null,
+    platform_confirm: null,
+    completion: null,
+    assignees: [],
+    questions: [],
+    rounds: [
+      {
+        round_no: 1,
+        status: 'delivered',
+        executor: 'bot',
+        started_at: '2026-11-29T01:00:00Z',
+        steps: [],
+        auto_retries: [],
+        takeover: null,
+        review: null,
+        delivery: {
+          round_no: 1,
+          delivered_at: '2026-11-29T01:10:00Z',
+          root_cause: 'r',
+          summary: 's',
+          verification: '',
+          repos: [],
+          repro: { tests: [], browser: false },
+          checks: [],
+          screenshots: [],
+          touched_tests: [],
+          risk_level: 'L1',
+          risk_reasons: ['no_code_fix'],
+          delivery_digest: 'x',
+          diagnosis: { category: 'config', attempts: ['a'], next_step: null, verified: false },
+        },
+      },
+    ],
+    ...over,
+  }) as unknown as TicketDetail;
+const vm = (d: TicketDetail) => ticketVM(d, { projectName: 'p', env: null, images: {}, t });
+
+it('诊断交付：对话里是诊断卡和确认结单，没有提交号；发布标签不出现', () => {
+  const x = vm(detail({}));
+  const bot = x.flow.find((f) => f.kind === 'bot')!;
+  expect(bot).toMatchObject({
+    review: { sha: null },
+    delivery: {
+      diagnosis: { category: 'wb.diagnosis.category.config', why: 's', verified: false },
+    },
+  });
+  expect(x.state.text).toBe('wb.status.in_review_no_code');
+  expect(x.extraTabs).toEqual([]);
+  expect(x.rail.progress).toMatchObject({
+    release: 'wb.rail.release_none',
+    codeReviewWaiting: false,
+  });
+  // sent back: the next round may still deliver a change
+  const round1 = detail({}).rounds[0]!;
+  const again = vm(
+    detail({
+      status: 'fixing',
+      rounds: [
+        { ...round1, review: { result: 'rejected', comment: 'c', at: round1.started_at } },
+        { ...round1, round_no: 2, status: 'fixing', delivery: null },
+      ],
+    }),
+  );
+  expect(again.extraTabs).toHaveLength(1);
+});
+
+it('确认结单后：详情和列表都写「无需改代码，已结单」，和普通的修复完成分得开', () => {
+  const x = vm(detail({ status: 'done', close_reason: 'no_code_fix' }));
+  expect(x.state.text).toBe('wb.status.done_no_code');
+  expect(x.extraTabs).toEqual([]);
+  expect(x.rail.completion).toBeUndefined();
+  const row = (close_reason: string) =>
+    ({
+      id: close_reason,
+      no: 'M-1',
+      title: 't',
+      status: 'done',
+      close_reason,
+      is_assignee: true,
+      updated_at: '2026-11-29T01:10:00Z',
+      current_round: 1,
+    }) as unknown as TicketSummary;
+  const notes = groupTickets([row('no_code_fix'), row('completed')], 'all', t).groups[0]!.items;
+  expect(notes.map((n) => n.note)).toEqual([
+    'M-1 · wb.status.done_no_code',
+    'M-1 · wb.status.done',
+  ]);
+});

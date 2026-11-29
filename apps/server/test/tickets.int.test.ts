@@ -22,10 +22,11 @@ import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { projects, tickets } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
+import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
-import { cancelTicket } from '../src/service/ticket-service.ts';
+import { cancelTicket, roundStepFinished } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -1790,5 +1791,363 @@ describe('我来接手（M1b）', () => {
     });
     expect((await done(prepare, {})).status).toBe(409);
     expect((await detail(tk.id)).rounds[0]!.status).toBe('stopped');
+  });
+});
+
+describe('修单失败自动重跑（M1c，06 §5.8）', () => {
+  type Detail = {
+    status: string;
+    rounds: {
+      status: string;
+      reason: string | null;
+      steps: { key: string; status: string }[];
+      auto_retries: { key: string; attempt_no: number; error: string | null }[];
+    }[];
+  };
+  const create = async (title: string) => {
+    const r = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' });
+    expect(r.status).toBe(201);
+    return r.body as unknown as { id: string; no: string; flow_id: string };
+  };
+  const detail = async (id: string) =>
+    (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as Detail;
+  const take = async (flowId: string) =>
+    (
+      (await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 8, leases: [] }, runnerAuth))
+        .body as unknown as HeartbeatResponse
+    ).assigned.find((s) => s.flow_instance_id === flowId);
+  const write = async (
+    s: StepAssignment,
+    o: { error?: string; retryable?: boolean; output?: Record<string, unknown> } = {},
+  ) => {
+    const r = await call(
+      'POST',
+      RUNNER_PATHS.completeRoundStep,
+      {
+        work_item_id: s.work_item_id,
+        lease_token: s.lease_token,
+        fence: s.fence,
+        outcome: o.error ? 'failed' : 'done',
+        output: o.output ?? {},
+        ...(o.error ? { error: o.error } : {}),
+        ...(o.retryable ? { retryable: true } : {}),
+        take_next: true,
+      },
+      runnerAuth,
+    );
+    return { status: r.status, next: r.body.next as StepAssignment | undefined };
+  };
+  const toFix = async (tk: { flow_id: string }) => (await write((await take(tk.flow_id))!)).next!;
+  const notices = async (ticketId: string) =>
+    (
+      await su.query<{ body: string }>(
+        `select body from notifications where user_id = $2 and dedupe_key like 'round_needs_help:%'
+           and ref_id = $1 order by created_at`,
+        [ticketId, A.userId],
+      )
+    ).rows.map((r) => r.body);
+  const down = { error: 'stopped: model_unreachable', retryable: true };
+  const setRetries = async (n: number) => {
+    const v = (await call('GET', `${ws()}/ai-settings`)).body as { rev: number; limits: object };
+    const r = await call('PATCH', `${ws()}/ai-settings`, {
+      rev: v.rev,
+      limits: { ...v.limits, auto_retry: n },
+    });
+    expect(r.status).toBe(200);
+  };
+
+  it('第一次没跑成自动重跑、不打扰人，再失败才需要协助、只通知一次；人点重试后又有一次', async () => {
+    const tk = await create('model down');
+    const fix1 = await toFix(tk);
+    expect(fix1.config.fresh_workspace).toBeUndefined();
+    // the slot goes on with the retry at once, in a clean workspace
+    const fix2 = (await write(fix1, down)).next!;
+    expect([fix2.node_key, fix2.attempt_no, fix2.config.fresh_workspace]).toEqual(['fix', 2, true]);
+    let d = await detail(tk.id);
+    expect(d.status).toBe('fixing');
+    expect(d.rounds[0]).toMatchObject({ status: 'fixing', reason: null });
+    expect(d.rounds[0]!.auto_retries).toMatchObject([
+      { key: 'fix', attempt_no: 1, error: 'stopped: model_unreachable' },
+    ]);
+    expect(await notices(tk.id)).toEqual([]);
+
+    expect((await write(fix2, down)).next).toBeUndefined();
+    d = await detail(tk.id);
+    expect(d.status).toBe('needs_help');
+    expect(d.rounds[0]!.reason).toBe('after 1 auto retries: stopped: model_unreachable');
+    expect(await notices(tk.id)).toEqual(['已自动重跑 1 次，仍失败：连不上模型服务']);
+    const record = (await call('GET', `${ws()}/tickets/${tk.id}/rounds/1`)).body as {
+      steps: { key: string; attempts: { attempt_no: number; auto_retry: boolean }[] }[];
+    };
+    expect(
+      record.steps.find((s) => s.key === 'fix')!.attempts.map((a) => [a.attempt_no, a.auto_retry]),
+    ).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+
+    expect((await call('POST', `${ws()}/tickets/${tk.id}/retry`, {})).status).toBe(200);
+    const fix3 = (await take(tk.flow_id))!;
+    expect([fix3.attempt_no, fix3.config.fresh_workspace]).toEqual([3, undefined]);
+    const fix4 = (await write(fix3, down)).next!;
+    expect(fix4.attempt_no).toBe(4);
+    expect((await detail(tk.id)).status).toBe('fixing');
+    // it works this time: the check follows with a budget of its own
+    const verify = (await write(fix4, { output: { changes: [] } })).next!;
+    expect([verify.node_key, verify.attempt_no]).toEqual(['verify', 1]);
+    const again = (
+      await write(verify, { error: 'replay failed: container error', retryable: true })
+    ).next!;
+    expect([again.node_key, again.attempt_no]).toEqual(['verify', 2]);
+  });
+
+  it('结论不通过不重跑；次数 0 直接停；改次数只影响下一轮', async () => {
+    const bad = await create('checks fail');
+    expect(
+      (await write(await toFix(bad), { error: 'delivered without changing any file' })).next,
+    ).toBeUndefined();
+    let d = await detail(bad.id);
+    expect([d.status, d.rounds[0]!.reason]).toEqual([
+      'needs_help',
+      'delivered without changing any file',
+    ]);
+    expect(d.rounds[0]!.auto_retries).toEqual([]);
+
+    const before = await toFix(await create('started before the change'));
+    await setRetries(0);
+    try {
+      const zero = await create('no retries');
+      expect((await write(await toFix(zero), down)).next).toBeUndefined();
+      d = await detail(zero.id);
+      expect([d.status, d.rounds[0]!.reason]).toEqual(['needs_help', 'stopped: model_unreachable']);
+      expect((await write(before, down)).next).toMatchObject({ attempt_no: 2 });
+    } finally {
+      await setRetries(1);
+    }
+  });
+
+  it('取消或接手之后的迟到写回被拒，不会重跑', async () => {
+    const taken = await create('taken over');
+    const fix = await toFix(taken);
+    expect((await call('POST', `${ws()}/tickets/${taken.id}/takeover`)).status).toBe(200);
+    expect((await write(fix, down)).status).toBe(409);
+    expect((await detail(taken.id)).rounds[0]!.auto_retries).toEqual([]);
+
+    const gone = await create('cancelled');
+    const prepare = (await take(gone.flow_id))!;
+    await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
+      const [row] = await tx.select().from(tickets).where(eq(tickets.id, gone.id));
+      await cancelTicket(tx, ctx, row!);
+    });
+    expect((await write(prepare, { error: 'pnpm install failed', retryable: true })).status).toBe(
+      409,
+    );
+    expect((await detail(gone.id)).rounds[0]!.status).toBe('stopped');
+  });
+
+  it('执行器一直掉线：租出 1 + 次数 回后需要协助，原因和通知写明已自动重跑', async () => {
+    const tk = await create('executor keeps dying');
+    const lose = async () => {
+      await su.query(
+        `update work_items set lease_expires_at = now() - interval '1 second'
+          where payload->>'flow_instance_id' = $1 and status = 'leased'`,
+        [tk.flow_id],
+      );
+      await reapExpiredLeases(db, {
+        owner: 'test',
+        onStepLost: (tx, ctx, flowId, nodeRunId, retries) =>
+          roundStepFinished(tx, ctx, flowId, nodeRunId, 'failed', { retries }),
+      });
+    };
+    const p1 = (await take(tk.flow_id))!;
+    await lose();
+    expect((await detail(tk.id)).status).toBe('fixing');
+    const p2 = (await take(tk.flow_id))!;
+    expect(p2.node_run_id).toBe(p1.node_run_id);
+    await lose();
+    const d = await detail(tk.id);
+    expect([d.status, d.rounds[0]!.reason]).toEqual([
+      'needs_help',
+      'after 1 auto retries: executor_lost',
+    ]);
+    expect(await notices(tk.id)).toEqual(['已自动重跑 1 次，仍失败：执行器掉线，这一步没跑完']);
+  });
+});
+
+describe('无代码结单（M1d，06 §3.1）', () => {
+  const concluded = (tests: string[]) => ({
+    fix: {
+      model: 'gpt-x',
+      diagnosis: {
+        category: 'config',
+        root_cause: '回调域名没加白名单',
+        summary: '代码按配置拦下，逻辑没有问题',
+        attempts: ['照原单提交：返回 403'],
+        next_step: '把域名加进白名单',
+        ...(tests.length ? { repro_tests: tests } : {}),
+      },
+      changes: tests.length
+        ? [
+            {
+              repo: 'demo-web',
+              base_sha: 'b'.repeat(40),
+              head_sha: sha(),
+              files: tests.map((x) => `A ${x}`),
+              added: 9,
+              deleted: 0,
+            },
+          ]
+        : [],
+      touched_tests: [],
+    },
+    verify: () => ({
+      network: 'none',
+      diagnosis: true,
+      verdict: tests.length ? { diagnosis_tests: true } : {},
+      digests: {},
+    }),
+  });
+  type Detail = {
+    status: string;
+    close_reason: string | null;
+    platform_confirm: unknown;
+    completion: { can: boolean } | null;
+    rounds: { flow_id: string; delivery: DeliveryCard }[];
+  };
+  const create = async (title: string) =>
+    (await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' }))
+      .body as unknown as { id: string; no: string; flow_id: string };
+  const review = (id: string, body: Record<string, unknown>, auth?: string) =>
+    call('POST', `${ws()}/tickets/${id}/review`, { review_rev: 0, ...body }, auth);
+  const left = async (id: string) =>
+    (
+      await su.query<{ kind: string }>(
+        `select kind from flow_instances where ticket_id = $1 and kind <> 'round'`,
+        [id],
+      )
+    ).rows.map((r) => r.kind);
+
+  it('诊断交付进待我审核 → 只有修复人能确认结单、过期的卡结不了 → 直接完成：没有代码改动记录、没有交付流程，发测试和修复完成都拒', async () => {
+    const tk = await create('callback refused');
+    await playRound(tk.flow_id, concluded(['src/callback.test.ts']));
+    const d = (await waitStatus(tk.id, 'in_review')) as unknown as Detail;
+    const card = d.rounds[0]!.delivery;
+    expect(card).toMatchObject({
+      root_cause: '回调域名没加白名单',
+      repos: [],
+      risk_level: 'L1',
+      risk_reasons: ['no_code_fix'],
+      diagnosis: {
+        category: 'config',
+        attempts: ['照原单提交：返回 403'],
+        next_step: '把域名加进白名单',
+        verified: true,
+      },
+    });
+    const told = await su.query<{ title: string }>(
+      `select title from notifications where ref_id = $1 and event_type = 'round_delivered'`,
+      [tk.id],
+    );
+    expect(told.rows.map((r) => r.title)).toEqual([
+      `${tk.no} 第 1 轮：Bot 认为不用改代码，等你确认`,
+    ]);
+
+    const other = (
+      await su.query<{ id: string }>(`select id from users where email = 'tk-other@test.local'`)
+    ).rows[0]!.id;
+    const ok = { round_no: 1, delivery_digest: card.delivery_digest, decision: 'approve' };
+    const auth = `Bearer ${signAccessToken(settings, other)}`;
+    expect((await review(tk.id, ok, auth)).body.code).toBe('review.not_assignee');
+    expect((await review(tk.id, { ...ok, delivery_digest: 'stale' })).body.code).toBe(
+      'review.stale',
+    );
+    const closed = await review(tk.id, ok);
+    expect(closed.status).toBe(200);
+    expect(closed.body).toMatchObject({
+      status: 'done',
+      close_reason: 'no_code_fix',
+      platform_confirm: null,
+      completion: null,
+    });
+    expect((await review(tk.id, ok)).status).toBe(409);
+    expect(await left(tk.id)).toEqual([]);
+    const listed = (await call('GET', `${ws()}/tickets`)).body.items as { id: string }[];
+    expect(listed.find((x) => x.id === tk.id)).toMatchObject({ close_reason: 'no_code_fix' });
+    const rows = await su.query(
+      `select r.delivery_mode, (select count(*)::int from round_repo_slices s where s.round_id = r.id) as slices,
+              (select count(*)::int from eval_cases e where e.round_id = r.id) as cases
+         from rounds r where r.ticket_id = $1`,
+      [tk.id],
+    );
+    expect(rows.rows).toEqual([{ delivery_mode: 'no_code_fix', slices: 0, cases: 0 }]);
+    for (const url of ['delivery/test', 'complete'])
+      expect((await call('POST', `${ws()}/tickets/${tk.id}/${url}`, { round_no: 1 })).status).toBe(
+        409,
+      );
+  });
+
+  it('没有测试的诊断标没经过复核；打回从 AI 步重跑，首轮没推过分支就从主分支起；下一轮交代码走原来的审核；再下一轮诊断后打回接着用那条分支', async () => {
+    const tk = await create('maybe not a bug');
+    const branch = `fix/main/${tk.no}`;
+    const send = (round_no: number, card: DeliveryCard, extra: Record<string, unknown> = {}) =>
+      review(tk.id, {
+        round_no,
+        delivery_digest: card.delivery_digest,
+        decision: 'reject',
+        comment: '换个账号再试',
+        ...extra,
+      });
+    const delivered = async () =>
+      ((await waitStatus(tk.id, 'in_review')) as unknown as Detail).rounds.at(-1)!.delivery;
+
+    await playRound(tk.flow_id, concluded([]));
+    const card1 = await delivered();
+    expect(card1.diagnosis?.verified).toBe(false);
+    // the check is picked, but there is no change to check again: the AI step runs
+    let next = (await send(1, card1, { restart_from: 'verify' })).body as unknown as Detail;
+    expect(next).toMatchObject({ status: 'fixing', close_reason: null });
+
+    const head = sha();
+    const seen = await playRound(next.rounds[1]!.flow_id, {
+      fix: {
+        delivery: { root_cause: 'r', summary: 's', verification: 'v' },
+        changes: [
+          {
+            repo: 'demo-web',
+            base_sha: 'b'.repeat(40),
+            head_sha: head,
+            files: ['M src/a.ts'],
+            added: 1,
+            deleted: 0,
+          },
+        ],
+        touched_tests: [],
+      },
+      verify: () => {
+        heads.set(`21:${branch}`, head);
+        return {
+          verdict: { repro_fails_before: true, repro_passes_after: true },
+          pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+          digests: {},
+        };
+      },
+    });
+    expect(seen.map((x) => x.node_key)).toEqual(['prepare', 'fix', 'verify']);
+    expect(seen[0]!.config).toMatchObject({ branch, fresh: true });
+    expect((seen[1]!.config.material as { review: unknown }).review).toMatchObject({
+      round_no: 1,
+      comment: '换个账号再试',
+    });
+    const card2 = await delivered();
+    expect([card2.diagnosis, card2.repos[0]!.head_sha]).toEqual([undefined, head]);
+
+    next = (await send(2, card2)).body as unknown as Detail;
+    await playRound(next.rounds[2]!.flow_id, concluded([]));
+    const card3 = await delivered();
+    expect(card3.repos).toEqual([]);
+    next = (await send(3, card3)).body as unknown as Detail;
+    const again = await playRound(next.rounds[3]!.flow_id, { fix: 'fail', verify: () => ({}) });
+    expect(again[0]!.config.branch).toBe(branch);
+    expect(again[0]!.config.fresh).toBeUndefined();
   });
 });

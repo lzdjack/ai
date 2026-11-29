@@ -1,5 +1,5 @@
-// A branch a person handed over (docs/06 §3.1 我来接手), as the replay reads it: real git repositories,
-// no container — the walk-through of the whole check needs one.
+// A branch a person handed over (docs/06 §3.1 我来接手) and a diagnosis (§5.7 no_code_fix), as the replay
+// reads them: real git repositories, no container — the walk-through of the whole check needs one.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { HumanDelivery, RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { replayStep } from '../src/steps/replay.ts';
-import { Workspaces, changesOf, touchedTests } from '../src/steps/workspace.ts';
+import { Workspaces, changesOf, diagnosisChanges, touchedTests } from '../src/steps/workspace.ts';
 
 const FLOW = '0f0f0f0f-0000-4000-8000-000000000001';
 let root = '';
@@ -87,4 +87,66 @@ it('人工交付：分支没有改动、提交后又推过都不收；改动和�
     },
   ]);
   expect(touchedTests(changes, [])).toEqual(['M demo/a.test.ts']);
+});
+
+it('代码目录不在了：没法检查，标可重跑；分支上的结论不标', async () => {
+  const gone = await replayStep({ image: 'none', workspaces, gitAuth: async () => ({}) as never })(
+    {
+      flow_instance_id: '0f0f0f0f-0000-4000-8000-000000000002',
+      node_key: 'verify',
+      attempt_no: 1,
+      config: { action: 'replay' },
+      repos: [spec],
+    } as unknown as StepAssignment,
+    new AbortController().signal,
+  );
+  expect(gone).toMatchObject({ outcome: 'failed', retryable: true });
+  expect(gone.error).toMatch(/^workspace_lost/);
+  const moved = await replay({ demo: 'f'.repeat(40) });
+  expect(moved.error).toBe('human.head_moved:demo');
+  expect(moved.retryable).toBeUndefined();
+});
+
+it('诊断结论：只许新增它带的测试文件；没带测试直接交给人定，不推分支', async () => {
+  const changes = [
+    {
+      repo: 'demo',
+      base_sha: 'b',
+      head_sha: 'h',
+      files: ['A x.test.ts', 'M a.ts', 'M a.test.ts'],
+      added: 1,
+      deleted: 1,
+    },
+  ];
+  expect(diagnosisChanges(changes, ['demo/x.test.ts', 'demo/a.test.ts'])).toEqual([
+    'demo/a.ts',
+    'demo/a.test.ts',
+  ]);
+  // an earlier round's change that was undone again: nothing is left of it
+  expect(diagnosisChanges([{ ...changes[0]!, files: [] }], [])).toEqual([]);
+
+  const ws = workspaces.get({ flow_instance_id: FLOW, repos: [spec] } as never)!;
+  ws.state.diagnosis = {
+    category: 'config',
+    root_cause: '回调域名没加白名单',
+    summary: '代码没有问题',
+    attempts: ['照原单点提交：返回 403'],
+  };
+  ws.save();
+  const step = {
+    flow_instance_id: FLOW,
+    node_key: 'verify',
+    attempt_no: 2,
+    config: { action: 'replay' },
+    repos: [spec],
+  } as unknown as StepAssignment;
+  const r = await replayStep({
+    image: 'none',
+    workspaces,
+    gitAuth: () => Promise.reject(new Error('pushes nothing')),
+  })(step, new AbortController().signal);
+  expect(r).toEqual({
+    outcome: 'done',
+    output: { network: 'none', diagnosis: true, verdict: {} },
+  });
 });

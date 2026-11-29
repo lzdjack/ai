@@ -152,6 +152,27 @@ export interface DeliveryRepoFacts {
   deleted: number;
 }
 
+/** Why a round needs no code change (06 §5.7 no_code_fix). */
+export const DIAGNOSIS_CATEGORIES = [
+  'data',
+  'config',
+  'third_party',
+  'by_design',
+  'not_reproduced',
+] as const;
+export type DiagnosisCategory = (typeof DIAGNOSIS_CATEGORIES)[number];
+
+/** A conclusion that no code has to change: the model's words, and what the host checked of them. */
+export interface DiagnosisFacts {
+  category: DiagnosisCategory;
+  /** what it tried, following the report, and what it saw */
+  attempts: string[];
+  /** what people should do now */
+  next_step: string | null;
+  /** the host ran its tests on the code as it is and they passed; false: it brought none */
+  verified: boolean;
+}
+
 /** The delivery card (01 §3.4): what the model said, next to what the host established. */
 export interface DeliveryCard {
   round_no: number;
@@ -177,6 +198,8 @@ export interface DeliveryCard {
   by?: string | null;
   /** the Skills the round's AI steps used (06 §5.9); cards delivered before P8d have none */
   skills?: UsedSkill[];
+  /** no code has to change (rounds.delivery_mode no_code_fix); absent: a code fix */
+  diagnosis?: DiagnosisFacts;
 }
 
 /** GET /v1/workspaces/:ws/tickets item (newest change first). */
@@ -193,6 +216,8 @@ export interface TicketSummary {
   no: string;
   title: string;
   status: TicketStatus;
+  /** why it is done: completed, cancelled, no_code_fix; null while it is open */
+  close_reason: string | null;
   priority: string;
   current_round: number;
   /** who works on the current round */
@@ -233,6 +258,7 @@ export interface TicketDetail {
   body: string;
   priority: string;
   status: TicketStatus;
+  close_reason: string | null;
   project_id: string;
   current_round: number;
   rev: number;
@@ -279,6 +305,15 @@ export interface TicketDetail {
     flow_id: string | null;
     /** the round's automatic steps as its workflow version names them, with the latest attempt */
     steps: { key: string; title: string | null; status: string }[];
+    /** steps that could not be run and were run again by themselves, oldest first (06 §5.8) */
+    auto_retries: {
+      key: string;
+      title: string | null;
+      /** the attempt that failed, and what it said */
+      attempt_no: number;
+      error: string | null;
+      at: string;
+    }[];
     review_rev: number;
     delivery: DeliveryCard | null;
     review: {

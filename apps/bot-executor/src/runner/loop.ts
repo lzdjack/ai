@@ -12,6 +12,8 @@ export interface StepResult {
   outcome: 'done' | 'failed' | 'asked';
   output: Record<string, unknown>;
   error?: string;
+  /** failed because it could not be run, not because of what it found (06 §5.8) */
+  retryable?: boolean;
   /** what the step printed, for people to read (06 §6.2); sent as a file, not with the result */
   log?: StepLogSection[];
 }
@@ -57,7 +59,12 @@ export function startRunnerLoop(o: {
         ? await handler(step, abort.signal)
         : { outcome: 'failed', output: {}, error: `no handler for ${step.node_kind}` };
     } catch (e) {
-      result = { outcome: 'failed', output: {}, error: (e as Error).message.slice(0, 4000) };
+      result = {
+        outcome: 'failed',
+        output: {},
+        error: (e as Error).message.slice(0, 4000),
+        retryable: true,
+      };
     }
     if (abort.signal.aborted) return null;
     const { log: stepLog, ...written } = result;

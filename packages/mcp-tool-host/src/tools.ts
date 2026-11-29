@@ -3,11 +3,13 @@
 // parameters, and facts the model claims (files must really exist). Facts such as changed files and
 // commit SHAs are never taken from the model; the executor reads them from git afterwards.
 // ask_user (P11c): the step stops and the flow waits for a person's answer (06 §5.6).
-// submit_diagnosis, report_progress and ack_supplement come with their cards and pages.
+// submit_diagnosis (M1d): no code has to change. report_progress and ack_supplement come with theirs.
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   BrowserRepro,
+  DIAGNOSIS_CATEGORIES,
+  type DiagnosisCategory,
   browserReproErrors,
   normalizeBrowserRepro,
   type HostToolDecl,
@@ -15,6 +17,7 @@ import {
 import { Type, type Static } from 'typebox';
 
 export const SUBMIT_DELIVERY = 'submit_delivery';
+export const SUBMIT_DIAGNOSIS = 'submit_diagnosis';
 export const READ_SKILL = 'read_skill';
 export const STOP_FOR_PEOPLE = 'stop_for_people';
 export const ASK_USER = 'ask_user';
@@ -136,6 +139,77 @@ const submitDelivery: HostTool = {
   },
 };
 
+export const SubmitDiagnosisParams = Type.Object({
+  category: Type.Unsafe<DiagnosisCategory>(
+    Type.Union(
+      DIAGNOSIS_CATEGORIES.map((c) => Type.Literal(c)),
+      {
+        description:
+          'data: wrong business data; config: wrong environment or settings; third_party: another ' +
+          'system; by_design: the code does what was asked for; not_reproduced: you followed the ' +
+          'report and could not make it happen.',
+      },
+    ),
+  ),
+  root_cause: Type.String({
+    minLength: 1,
+    maxLength: 2000,
+    description: 'Where the reported behavior comes from, or why nothing is wrong.',
+  }),
+  summary: Type.String({
+    minLength: 1,
+    maxLength: 3000,
+    description: 'Why no code has to change, with the code you read as the basis.',
+  }),
+  attempts: Type.Array(Type.String({ minLength: 4, maxLength: 1000 }), {
+    minItems: 1,
+    maxItems: 20,
+    description: 'Each step of the report you followed and what you saw.',
+  }),
+  repro_tests: Type.Optional(
+    Type.Array(Type.String({ minLength: 1, maxLength: 300 }), {
+      maxItems: 10,
+      description:
+        'Test files that assert the expected behavior of the report. The host runs them on the code ' +
+        'as it is: they must pass. Paths relative to /work, starting with the repository directory.',
+    }),
+  ),
+  next_step: Type.Optional(
+    Type.String({
+      maxLength: 1000,
+      description: 'What people should do now, e.g. which record or setting to correct.',
+    }),
+  ),
+});
+export type SubmitDiagnosis = Static<typeof SubmitDiagnosisParams>;
+
+// no code has to change (06 §5.7 no_code_fix): the reviewer closes the ticket or sends it back
+const submitDiagnosis: HostTool = {
+  decl: {
+    name: SUBMIT_DIAGNOSIS,
+    label: 'Submit diagnosis',
+    description:
+      'Call once instead of submit_delivery when no code has to change. Undo everything you changed ' +
+      'first, except new test files listed in repro_tests.',
+    parameters: SubmitDiagnosisParams,
+  },
+  once: true,
+  handle(params: SubmitDiagnosis, round) {
+    const files = (params.repro_tests ?? []).map((p) => [p, workFile(round, p)] as const);
+    const absent = files.filter(([, f]) => !f).map(([p]) => p);
+    if (absent.length)
+      return {
+        ok: false,
+        text: `test files not found in the repositories under /work: ${absent.join(', ')}`,
+      };
+    return {
+      ok: true,
+      text: 'Diagnosis received. People decide on it. You are done; stop here.',
+      record: { ...params, repro_tests: files.map(([, f]) => f!) },
+    };
+  },
+};
+
 export const ReadSkillParams = Type.Object({
   skill: Type.String({
     minLength: 1,
@@ -249,10 +323,14 @@ const askUser: HostTool = {
 /** Every host tool by name; a node's allowed_tools picks from these. */
 export const HOST_TOOLS: Record<string, HostTool> = {
   [SUBMIT_DELIVERY]: submitDelivery as HostTool,
+  [SUBMIT_DIAGNOSIS]: submitDiagnosis as HostTool,
   [READ_SKILL]: readSkill as HostTool,
   [STOP_FOR_PEOPLE]: stopForPeople as HostTool,
   [ASK_USER]: askUser as HostTool,
 };
 
-/** Tools that end an AI node; without a call to one of them the run did not finish. */
-export const FINISHING_TOOLS = [SUBMIT_DELIVERY];
+/**
+ * Tools that end an AI node; without a call to one of them the run did not finish, and the first one
+ * accepted is the result. A step that may deliver may also conclude that no code has to change.
+ */
+export const FINISHING_TOOLS = [SUBMIT_DELIVERY, SUBMIT_DIAGNOSIS];

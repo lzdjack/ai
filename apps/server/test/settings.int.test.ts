@@ -12,7 +12,7 @@ import {
   type RunnerSummary,
 } from '@cloudcraft/core-protocol';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
@@ -29,7 +29,7 @@ import {
 import { insertRow } from '../src/db/write.ts';
 import { PLAN_SCHEMA_VERSION } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
-import { aiStepConfig } from '../src/service/ai-settings-service.ts';
+import { aiStepConfig, autoRetryLimit } from '../src/service/ai-settings-service.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { ModelGateway, ModelProxy } from '../src/service/model-proxy.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -273,11 +273,18 @@ describe('设置 → 全局 AI', () => {
       prompt: '',
       browser_repro: true,
       stop_rules: [{ kind: 'same_error', count: 3 }],
-      limits: { timeout_minutes: 60, max_turns: 150, max_requests: 200, max_tokens: null },
+      limits: {
+        timeout_minutes: 60,
+        max_turns: 150,
+        max_requests: 200,
+        max_tokens: null,
+        auto_retry: 1,
+      },
       last_try: null,
       changes: [],
     });
     expect(await asUser((tx) => aiStepConfig(tx))).toEqual({});
+    expect(await asUser((tx) => autoRetryLimit(tx))).toBe(1);
     const seen = await call<AiSettingsView>('GET', `${ws()}/ai-settings`, { token: member });
     expect(seen.body.can_edit).toBe(false);
     for (const [method, url, body] of [
@@ -329,6 +336,22 @@ describe('设置 → 全局 AI', () => {
       browser_repro: false,
       stop: { max_files: 10, when: ['要改接口约定或数据库'] },
     });
+    // a page from before auto_retry saves without it: what is set stays (06 §5.8); the server keeps
+    // the count to itself
+    expect(r.body.limits.auto_retry).toBe(1);
+    const limits = { timeout_minutes: 30, max_turns: 100, max_requests: 120, max_tokens: 400_000 };
+    for (const n of [-1, 4, 1.5])
+      expect((await save(2, { limits: { ...limits, auto_retry: n } })).status).toBe(400);
+    expect((await save(2, { limits: { ...limits, auto_retry: 0 } })).body.limits.auto_retry).toBe(
+      0,
+    );
+    expect((await save(3, { limits })).body.limits.auto_retry).toBe(0);
+    expect(await asUser((tx) => autoRetryLimit(tx))).toBe(0);
+    expect(await asUser((tx) => aiStepConfig(tx))).not.toHaveProperty('limits.auto_retry');
+    // saved before there was an auto_retry
+    await asUser((tx) => tx.execute(sql`update ai_settings set limits = limits - 'auto_retry'`));
+    expect(await asUser((tx) => autoRetryLimit(tx))).toBe(1);
+    expect((await aiView()).limits.auto_retry).toBe(1);
     expect(r.body.changes.map((c) => c.fields.slice().sort())).toEqual([
       ['browser_repro', 'limits', 'stop_rules'],
       ['prompt'],

@@ -15,8 +15,10 @@ export const prepareLog = (timings: { label: string; ms: number }[]): StepLogSec
 export function prepareStep(workspaces: Workspaces): StepHandler {
   return async (step, signal) => {
     try {
-      // a person handed the branch over (06 §3.1 我来接手): the Bot's workspace here is not theirs
-      if (step.config.human === true) workspaces.release(step.flow_instance_id);
+      // a person handed the branch over (06 §3.1 我来接手): the Bot's workspace here is not theirs;
+      // run again by itself: nothing a failed attempt left behind (06 §5.8)
+      if (step.config.human === true || step.config.fresh_workspace === true)
+        workspaces.release(step.flow_instance_id);
       const { ws, timings } = await workspaces.ensure(step, signal);
       return {
         outcome: 'done',
@@ -29,6 +31,7 @@ export function prepareStep(workspaces: Workspaces): StepHandler {
           outcome: 'failed',
           output: {},
           error: e.message,
+          retryable: true,
           log: [textSection({ kind: 'prepare', ok: false }, e.output || e.message)],
         };
       throw e;

@@ -116,7 +116,13 @@ export function TicketCode(p: {
   const repo = tree.find((x) => x.repo === file?.repo) ?? tree[0];
   const seen = new Set(r.seen);
   const seenCount = files.filter((f) => seen.has(`file:${f.key}`)).length;
-  if (!r.repos.length) return <Nothing title={t('rv.code.none')} hint={t('rv.code.none_hint')} />;
+  if (!r.repos.length)
+    return (
+      <Nothing
+        title={t(r.delivered_at ? 'rv.code.concluded' : 'rv.code.none')}
+        hint={t(r.delivered_at ? 'rv.code.concluded_hint' : 'rv.code.none_hint')}
+      />
+    );
   return (
     <>
       <div className="row g10 rv-toolbar">

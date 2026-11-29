@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type { HostToolDecl } from '@cloudcraft/core-protocol';
 import Value from 'typebox/value';
-import { HOST_TOOLS, type ToolRound } from './tools.ts';
+import { FINISHING_TOOLS, HOST_TOOLS, type ToolRound } from './tools.ts';
 
 const MAX_BODY = 256 * 1024;
 
@@ -61,6 +61,9 @@ export function createToolHost(o: {
       if (size > MAX_BODY) return reply(413, 'parameters too large', name);
       if (tool.once && results.has(name))
         return reply(409, `${name} was already called for this round`, name);
+      const ended = FINISHING_TOOLS.find((t) => results.has(t));
+      if (ended && FINISHING_TOOLS.includes(name))
+        return reply(409, `this round already ended with ${ended}`, name);
       let params: unknown;
       try {
         params = JSON.parse(Buffer.concat(chunks).toString());

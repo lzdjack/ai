@@ -55,8 +55,7 @@ export async function startHub(db: Db): Promise<Hub> {
     for (const [u, a] of signedOutAt) if (a < oldest) signedOutAt.delete(u);
     signedOutAt.set(userId, at);
   };
-  for (const r of await recentPasswordResets(db.orm, ACCESS_TTL_SECONDS))
-    signOut(r.user_id, Number(r.at));
+  for (const r of await recentPasswordResets(db.orm, ACCESS_TTL_SECONDS)) signOut(r.user_id, r.at);
 
   const pump = (c: Conn) => {
     c.pumping = c.pumping.then(async () => {

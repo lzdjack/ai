@@ -10,6 +10,9 @@
 // A node compiled with `skip` is passed over: it gets a closed `skipped` row (its condition did not
 // hold) or `skipped_inherited` row (a later round started after it and keeps the earlier round's
 // result), and the next node opens. Sending the flow back to a skipped node runs it.
+// A step that could not be run (the executor says `retryable`, 06 §5.8) is run again by itself while its
+// auto retries last (`auto_retry`); auto_retry_no counts them and starts over when a person sends the
+// flow back.
 // An AI node that asked people (06 §5.6) closes like an interruption: the flow waits, and the answer
 // sends it back to that node (rework to itself).
 
@@ -40,6 +43,11 @@ export interface PlanNode {
    * publish, release) are retried by people, never automatically (06 §3.3).
    */
   hold_on_fail?: boolean;
+  /**
+   * how often the node is run again by itself when it could not be run (retryable), before
+   * on_fail / hold_on_fail apply (06 §5.8). Set on a round's sandbox steps; without it never.
+   */
+  auto_retry?: number;
   /** passed over when reached (06 §5.1a run_when, skipped_inherited); a rework to it runs it */
   skip?: PlanSkip;
 }
@@ -74,6 +82,8 @@ export interface NodeRunView {
   status: string;
   /** `interrupted` marks a run that died with an external side effect in flight */
   error?: string | null;
+  /** automatic retries up to this run since a person last sent the flow on */
+  autoRetryNo: number;
 }
 
 export interface FlowView {
@@ -88,12 +98,16 @@ export type Signal =
    * An executor or a person finished a node run. `interrupted`: the run died while an external
    * side effect was in flight (06 §3.6 item 5) — the run fails and the flow waits for a person to
    * retry or send it back, instead of routing automatically. `asked`: an AI node stopped with a
-   * question for people; it fails and the flow waits for the answer the same way.
+   * question for people; it fails and the flow waits for the answer the same way. `retryable`: it
+   * failed because it could not be run, not because of what it found; `workspaceLost`: what earlier
+   * steps left in the workspace is gone.
    */
   | {
       type: 'node_finished';
       nodeRunId: string;
       outcome: 'done' | 'failed' | 'interrupted' | 'asked';
+      retryable?: boolean;
+      workspaceLost?: boolean;
     }
   /** a person sends the flow back to any node of the plan (retrying a node is rework to itself) */
   | { type: 'rework'; toNodeKey: string }
@@ -107,6 +121,8 @@ export type Command =
       nodeKey: string;
       nodeKind: NodeKind;
       attemptNo: number;
+      /** above 0: opened by an automatic retry, or after one that went back further */
+      autoRetryNo: number;
       repoId: string | null;
       status: 'running' | 'waiting_human' | 'skipped' | 'skipped_inherited';
       /** skipped rows: why, and the run whose result is inherited */
@@ -132,7 +148,13 @@ const ACTIVE = new Set(['running', 'waiting_human']);
 export const isActive = (r: { status: string }) => ACTIVE.has(r.status);
 
 /** Opens a node attempt, one run per repo when it fans out; a skipped one is opened closed. */
-function open(plan: Plan, node: PlanNode, attemptNo: number, skip?: PlanSkip): Command[] {
+function open(
+  plan: Plan,
+  node: PlanNode,
+  no: { attemptNo: number; autoRetryNo: number },
+  skip?: PlanSkip,
+): Command[] {
+  const { attemptNo } = no;
   const repos: (string | null)[] =
     node.per_repo && plan.repos?.length ? plan.repos.map((r) => r.id) : [null];
   return repos.flatMap((repoId): Command[] =>
@@ -142,7 +164,7 @@ function open(plan: Plan, node: PlanNode, attemptNo: number, skip?: PlanSkip): C
             type: 'open_node',
             nodeKey: node.key,
             nodeKind: node.kind,
-            attemptNo,
+            ...no,
             repoId,
             status: skip.status,
             skip,
@@ -153,7 +175,7 @@ function open(plan: Plan, node: PlanNode, attemptNo: number, skip?: PlanSkip): C
             type: 'open_node',
             nodeKey: node.key,
             nodeKind: node.kind,
-            attemptNo,
+            ...no,
             repoId,
             status: node.kind === 'human' ? 'waiting_human' : 'running',
           },
@@ -170,24 +192,33 @@ const lastAttempt = (runs: NodeRunView[], key: string) =>
 
 /**
  * Opens the node at `index`, passing over skipped nodes after it (or the flow is done). `run` makes
- * the first node run even if it is compiled to be skipped: a person or a route chose it.
+ * the first node run even if it is compiled to be skipped: a person or a route chose it. `retries` is
+ * the auto_retry_no the flow goes on with: the chosen step and those that have run before take it over
+ * (an automatic retry may have gone back past them), a step reached for the first time starts at 0.
  */
-function enter(flow: FlowView, index: number, cmds: Command[], run = false): Command[] {
+function enter(
+  flow: FlowView,
+  index: number,
+  cmds: Command[],
+  { run = false, retries = 0 } = {},
+): Command[] {
   const { nodes } = flow.plan;
   const out = [...cmds];
   for (let i = index; ; i++) {
     const n = nodes[i];
     if (!n) return [...out, { type: 'finish_flow', status: 'done' }];
-    const attemptNo = lastAttempt(flow.nodeRuns, n.key) + 1;
-    if (!n.skip || (run && i === index)) return [...out, ...open(flow.plan, n, attemptNo)];
-    out.push(...open(flow.plan, n, attemptNo, n.skip));
+    const last = lastAttempt(flow.nodeRuns, n.key);
+    const chosen = run && i === index;
+    const no = { attemptNo: last + 1, autoRetryNo: chosen || last > 0 ? retries : 0 };
+    if (!n.skip || chosen) return [...out, ...open(flow.plan, n, no)];
+    out.push(...open(flow.plan, n, no, n.skip));
   }
 }
 
 const indexOf = (flow: FlowView, key: string) => flow.plan.nodes.findIndex((n) => n.key === key);
 
-function openNext(flow: FlowView, after: PlanNode, cmds: Command[]): Command[] {
-  return enter(flow, indexOf(flow, after.key) + 1, cmds);
+function openNext(flow: FlowView, after: PlanNode, run: NodeRunView, cmds: Command[]): Command[] {
+  return enter(flow, indexOf(flow, after.key) + 1, cmds, { retries: run.autoRetryNo });
 }
 
 /** Closes every active run that `cmds` does not close already. */
@@ -198,8 +229,27 @@ function closeActive(flow: FlowView, cmds: Command[] = []): Command[] {
     .map((r): Command => ({ type: 'close_node', nodeRunId: r.id, status: 'cancelled' }));
 }
 
-function rework(flow: FlowView, to: PlanNode, cmds: Command[]): Command[] {
-  return enter(flow, indexOf(flow, to.key), [...cmds, ...closeActive(flow, cmds)], true);
+function rework(flow: FlowView, to: PlanNode, cmds: Command[], retries = 0): Command[] {
+  return enter(flow, indexOf(flow, to.key), [...cmds, ...closeActive(flow, cmds)], {
+    run: true,
+    retries,
+  });
+}
+
+/**
+ * Where a step that could not be run starts again. An AI step runs in a clean workspace, and a check
+ * may find that its workspace is gone: either way what the AI steps left there is lost, so the first
+ * AI step that runs does its work again (after a hand-over there is none: the workspace is prepared
+ * again). Anything else runs again where it is.
+ */
+function retryAt(flow: FlowView, node: PlanNode, workspaceLost: boolean): PlanNode {
+  if (node.node_kind !== 'ai_agent' && !workspaceLost) return node;
+  const before = flow.plan.nodes.slice(0, indexOf(flow, node.key) + 1);
+  return (
+    before.find((n) => n.node_kind === 'ai_agent' && !n.skip) ??
+    (workspaceLost ? before.find((n) => n.node_kind === 'host_prepare') : undefined) ??
+    node
+  );
 }
 
 function nodeFinished(flow: FlowView, s: Extract<Signal, { type: 'node_finished' }>): Command[] {
@@ -228,7 +278,17 @@ function nodeFinished(flow: FlowView, s: Extract<Signal, { type: 'node_finished'
 
   const ok = siblings.filter((r) => r.status === 'done').length;
   const succeeded = ok === siblings.length || (node.join === 'allow_partial_continue' && ok > 0);
-  if (succeeded) return openNext(flow, node, cmds);
+  if (succeeded) return openNext(flow, node, run, cmds);
+
+  // a fanned-out node is left to on_fail and people: some of its repos may have succeeded
+  if (s.retryable && siblings.length === 1 && run.autoRetryNo < (node.auto_retry ?? 0)) {
+    const to = retryAt(flow, node, !!s.workspaceLost);
+    // a step gone back to does not get retries back that it has used
+    const used = flow.nodeRuns
+      .filter((r) => r.nodeKey === to.key)
+      .reduce((a, r) => (r.attemptNo > a.attemptNo ? r : a), run).autoRetryNo;
+    return rework(flow, to, cmds, Math.max(run.autoRetryNo, used) + 1);
+  }
 
   const back = node.on_fail && flow.plan.nodes.find((n) => n.key === node.on_fail!.rework_to);
   if (back && run.attemptNo < node.on_fail!.max_attempts) return rework(flow, back, cmds);

@@ -839,7 +839,11 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
         <RejectDialog
           ticketNo={detail.no}
           round={current.round_no}
-          sha={current.delivery.repos[0]?.head_sha.slice(0, 7) ?? ''}
+          sha={
+            current.delivery.diagnosis
+              ? null
+              : (current.delivery.repos[0]?.head_sha.slice(0, 7) ?? '')
+          }
           restart={detail.restart}
           draft={draft}
           location={reviewTabs.attached}

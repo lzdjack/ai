@@ -53,6 +53,8 @@ export interface DeliveryVM {
   /** answer to last round's rejection */
   response?: string;
   responseHandled?: boolean;
+  /** the last round has a change to compare with */
+  diffFromLast?: boolean;
   /** a person's hand-over without screenshots has none */
   before?: EvidenceShotVM;
   after?: EvidenceShotVM;
@@ -64,6 +66,16 @@ export interface DeliveryVM {
   files: { count: number; add: number; del: number };
   mr: string;
   skills: string[];
+  /** the Bot's conclusion that no code has to change, in place of a change */
+  diagnosis?: {
+    /** 数据问题, 配置问题, … */
+    category: string;
+    why: string;
+    attempts: string[];
+    nextStep: string | null;
+    /** tests of the conclusion passed on the current code, run by the host */
+    verified: boolean;
+  };
 }
 
 /** A source of the ticket AI's answer; `to` is the tab it opens, none for what is on this page. */
@@ -82,7 +94,8 @@ export type FlowItemVM =
       /** e.g. 42 */
       minutes: number;
       delivery?: DeliveryVM;
-      review?: { sha: string };
+      /** sha null: no code change to approve, the ticket is closed (确认结单) */
+      review?: { sha: string | null };
       /** per step: done, stopped here (the Bot asked), not reached; all done when left out */
       stepStates?: ('done' | 'warn' | 'todo')[];
       /** in place of the time taken, e.g. 已暂停 · 等你回复 */

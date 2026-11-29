@@ -34,6 +34,7 @@ function apply(flow: FlowView, commands: Command[], nextId: () => string): FlowV
         attemptNo: c.attemptNo,
         repoId: c.repoId,
         status: c.status,
+        autoRetryNo: c.autoRetryNo,
       });
     if (c.type === 'close_node') {
       const r = runs.find((x) => x.id === c.nodeRunId)!;
@@ -55,6 +56,8 @@ const planArb = fc
         onFail: fc.option(fc.record({ back: fc.nat(5), max: fc.integer({ min: 1, max: 3 }) })),
         hold: fc.boolean(),
         skip: fc.constantFrom(null, null, 'skipped' as const, 'skipped_inherited' as const),
+        step: fc.constantFrom(null, 'host_prepare', 'ai_agent', 'deterministic_verify'),
+        retry: fc.option(fc.integer({ min: 0, max: 3 })),
       }),
       { minLength: 1, maxLength: 5 },
     ),
@@ -69,6 +72,8 @@ const planArb = fc
       ...(n.perRepo ? { per_repo: true } : {}),
       ...(n.partial ? { join: 'allow_partial_continue' as const } : {}),
       ...(n.hold ? { hold_on_fail: true } : {}),
+      ...(n.step ? { node_kind: n.step } : {}),
+      ...(n.retry !== null ? { auto_retry: n.retry } : {}),
       ...(n.skip ? { skip: { status: n.skip, reason: 'run_when' } } : {}),
       // on_fail may only point back (or to itself): only rework edges form cycles
       ...(n.onFail
@@ -99,6 +104,8 @@ const stepArb = fc.oneof(
         'interrupted' as const,
         'asked' as const,
       ),
+      retryable: fc.boolean(),
+      workspaceLost: fc.boolean(),
     }),
   },
 );
@@ -110,7 +117,13 @@ function toSignal(step: Step, flow: FlowView): Signal {
   if (step.type === 'rework') return { type: 'rework', toNodeKey: `n${step.node}` };
   const pool = step.anyRun ? flow.nodeRuns : flow.nodeRuns.filter(isActive);
   const run = pool[step.pick % Math.max(pool.length, 1)];
-  return { type: 'node_finished', nodeRunId: run?.id ?? 'bogus', outcome: step.outcome };
+  return {
+    type: 'node_finished',
+    nodeRunId: run?.id ?? 'bogus',
+    outcome: step.outcome,
+    retryable: step.retryable,
+    workspaceLost: step.workspaceLost,
+  };
 }
 
 const group = (r: NodeRunView) => `${r.nodeKey}#${r.attemptNo}`;
@@ -123,9 +136,20 @@ describe('advance() 推进函数', () => {
         const nextId = () => `r${++n}`;
         let flow: FlowView = { status: 'running', plan, nodeRuns: [] };
         let onHold = false;
+        /** automatic retries per node since a person or on_fail last sent the flow on */
+        const retries = new Map<string, number>();
         for (const step of steps) {
           const signal = toSignal(step, flow);
           const commands = advance(flow, signal);
+          // an automatic retry: a failed run opens a step again with one more on its count
+          const failing =
+            signal.type === 'node_finished' && signal.outcome === 'failed'
+              ? flow.nodeRuns.find((r) => r.id === signal.nodeRunId)
+              : undefined;
+          const failingNode = plan.nodes.find((x) => x.key === failing?.nodeKey);
+          const next = commands.find((c) => c.type === 'open_node');
+          const autoRetry =
+            failing && next && next.autoRetryNo > failing.autoRetryNo ? failingNode! : undefined;
           const terminalBefore = flow.status !== 'running';
           flow = apply(flow, commands, nextId);
 
@@ -165,6 +189,13 @@ describe('advance() 推进函数', () => {
                   w.repoId === c.repoId,
               ),
             ).toHaveLength(c.nodeKind === 'auto' && !c.skip ? 1 : 0);
+          // a step is never run again by itself more often than it may be, however the flow got there
+          if (autoRetry) {
+            expect(signal).toMatchObject({ retryable: true });
+            const used = (retries.get(autoRetry.key) ?? 0) + 1;
+            retries.set(autoRetry.key, used);
+            expect(used).toBeLessThanOrEqual(autoRetry.auto_retry ?? 0);
+          } else if (signal.type === 'rework' || (failing && next)) retries.clear();
           // a skipped node is passed over unless the flow is sent back to it, by a person or by
           // the failing node's on_fail (an inherited AI step runs again when the check fails)
           const routedTo =
@@ -175,9 +206,10 @@ describe('advance() 推进函数', () => {
                     (x) => x.key === flow.nodeRuns.find((r) => r.id === signal.nodeRunId)?.nodeKey,
                   )?.on_fail?.rework_to
                 : undefined;
+          // …or by an automatic retry, to a step that can run
           for (const c of commands)
             if (c.type === 'open_node' && plan.nodes.find((x) => x.key === c.nodeKey)?.skip)
-              expect(!!c.skip || routedTo === c.nodeKey).toBe(true);
+              expect(!!c.skip || routedTo === c.nodeKey || !!autoRetry).toBe(true);
           // an interruption or a question never routes on by itself: a person decides
           if (
             signal.type === 'node_finished' &&
@@ -190,6 +222,7 @@ describe('advance() 推进函数', () => {
             const onFail = plan.nodes.find((x) => x.key === run?.nodeKey)?.on_fail;
             if (
               onFail &&
+              !autoRetry &&
               commands.some((c) => c.type === 'open_node' && c.nodeKey === onFail.rework_to)
             )
               expect(run!.attemptNo).toBeLessThan(onFail.max_attempts);
@@ -395,5 +428,104 @@ describe('advance() 推进函数', () => {
     expect(flow.nodeRuns.filter(isActive).map((r) => [r.nodeKey, r.attemptNo])).toEqual([
       ['fix', 2],
     ]);
+  });
+
+  describe('没能执行的步骤自动重跑（06 §5.8）', () => {
+    const roundPlan = (autoRetry: number | undefined, kinds = DEFAULT_KINDS): Plan => ({
+      plan_schema_version: PLAN_SCHEMA_VERSION,
+      nodes: [
+        ...kinds.map((kind, i) => ({
+          key: `${kind === 'ai_agent' ? 'ai' : kind === 'host_prepare' ? 'prepare' : 'verify'}${i}`,
+          kind: 'auto' as const,
+          node_kind: kind,
+          hold_on_fail: true,
+          ...(autoRetry === undefined ? {} : { auto_retry: autoRetry }),
+        })),
+        { key: 'review', kind: 'human' as const, node_kind: 'human_gate' },
+      ],
+    });
+    const DEFAULT_KINDS = ['host_prepare', 'ai_agent', 'deterministic_verify'];
+
+    function walk(plan: Plan) {
+      let n = 0;
+      let flow: FlowView = { status: 'running', plan, nodeRuns: [] };
+      const send = (s: Signal) => {
+        const c = advance(flow, s);
+        flow = apply(flow, c, () => `r${++n}`);
+        return c;
+      };
+      const active = () => flow.nodeRuns.find(isActive);
+      const at = () => {
+        const r = active();
+        return r ? [r.nodeKey, r.attemptNo, r.autoRetryNo] : null;
+      };
+      const finish = (
+        outcome: 'done' | 'failed' | 'asked' | 'interrupted',
+        o: { retryable?: boolean; workspaceLost?: boolean } = {},
+      ) => {
+        send({ type: 'node_finished', nodeRunId: active()!.id, outcome, ...o });
+        return at();
+      };
+      send({ type: 'start' });
+      return { finish, at, send, flow: () => flow };
+    }
+
+    it('第一次自动重跑，再失败停住等人；人点重试后又有一次；每一步各算各的', () => {
+      const w = walk(roundPlan(1));
+      expect(w.finish('failed', { retryable: true })).toEqual(['prepare0', 2, 1]);
+      // the AI step is reached for the first time: preparing used up none of its retries
+      expect(w.finish('done')).toEqual(['ai1', 1, 0]);
+      expect(w.finish('failed', { retryable: true })).toEqual(['ai1', 2, 1]);
+      expect(w.finish('failed', { retryable: true })).toBeNull();
+      expect(w.flow().status).toBe('running');
+      w.send({ type: 'rework', toNodeKey: 'ai1' });
+      expect(w.at()).toEqual(['ai1', 3, 0]);
+      expect(w.finish('failed', { retryable: true })).toEqual(['ai1', 4, 1]);
+      expect(w.finish('done')).toEqual(['verify2', 1, 0]);
+    });
+
+    it('次数 0、没有这一项的旧计划、结论不通过、提问、中断都直接停', () => {
+      for (const n of [0, undefined])
+        expect(walk(roundPlan(n)).finish('failed', { retryable: true })).toBeNull();
+      expect(walk(roundPlan(3)).finish('failed')).toBeNull();
+      for (const outcome of ['asked', 'interrupted'] as const)
+        expect(walk(roundPlan(3)).finish(outcome, { retryable: true })).toBeNull();
+    });
+
+    it('验证发现代码目录没了：回到第一个会跑的 AI 步，验证那一步沿用已用掉的次数', () => {
+      const w = walk(
+        roundPlan(1, ['host_prepare', 'ai_agent', 'ai_agent', 'deterministic_verify']),
+      );
+      for (let i = 0; i < 3; i++) w.finish('done');
+      expect(w.finish('failed', { retryable: true, workspaceLost: true })).toEqual(['ai1', 2, 1]);
+      expect(w.finish('done')).toEqual(['ai2', 2, 1]);
+      expect(w.finish('done')).toEqual(['verify3', 2, 1]);
+      expect(w.finish('failed', { retryable: true, workspaceLost: true })).toBeNull();
+      // run again where it is when its workspace is still there
+      const v = walk(roundPlan(1));
+      v.finish('done');
+      v.finish('done');
+      expect(v.finish('failed', { retryable: true })).toEqual(['verify2', 2, 1]);
+    });
+
+    it('人工接手的一轮没有 AI 步：代码目录没了就重新准备', () => {
+      const plan = roundPlan(1);
+      plan.nodes[1]!.skip = { status: 'skipped', reason: 'human_takeover' };
+      const w = walk(plan);
+      w.finish('done');
+      expect(w.finish('failed', { retryable: true, workspaceLost: true })).toEqual([
+        'prepare0',
+        2,
+        1,
+      ]);
+    });
+
+    it('交付段的步骤不编这一项：标了可重跑也照旧停下', () => {
+      const plan: Plan = {
+        plan_schema_version: PLAN_SCHEMA_VERSION,
+        nodes: [{ key: 'publish', kind: 'auto', node_kind: 'release_deploy', hold_on_fail: true }],
+      };
+      expect(walk(plan).finish('failed', { retryable: true })).toBeNull();
+    });
   });
 });

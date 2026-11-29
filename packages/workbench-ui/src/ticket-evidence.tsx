@@ -58,16 +58,18 @@ export function TicketEvidence(p: {
               {t('rv.ev.env')} · <span className="mono">{hostOf(r.browser.env_url)}</span>
             </span>
           ) : null}
-          <span className="rv-chip">
-            <LayersIcon width={13} height={13} />
-            {t(
-              r.browser
-                ? r.tests.length
-                  ? 'rv.ev.by_both'
-                  : 'rv.ev.by_browser'
-                : 'rv.ev.by_tests',
-            )}
-          </span>
+          {r.repos.length ? (
+            <span className="rv-chip">
+              <LayersIcon width={13} height={13} />
+              {t(
+                r.browser
+                  ? r.tests.length
+                    ? 'rv.ev.by_both'
+                    : 'rv.ev.by_browser'
+                  : 'rv.ev.by_tests',
+              )}
+            </span>
+          ) : null}
           <span className="grow" />
           <Seg
             size="sm"
@@ -114,7 +116,7 @@ export function TicketEvidence(p: {
               onZoom={() => p.onZoom(x.name)}
             />
           ))}
-          {!r.browser && filter !== 'source' ? (
+          {!r.browser && r.repos.length && filter !== 'source' ? (
             <div className="col g8 rv-card">
               <div className="col rv-shot rv-untested">
                 <WarnIcon width={22} height={22} />

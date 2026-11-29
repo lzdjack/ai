@@ -22,6 +22,11 @@ export interface Usage {
   requests: number;
   /** answers that were not 2xx, or did not arrive */
   failed: number;
+  /**
+   * the model did not answer the last request: not reached, refused (other than for what the request
+   * asked), or broken off half way. A request turned away by the round's own limits is no failure.
+   */
+  last_failed: boolean;
   /** from sending a request to the end of its answer, all requests */
   ms: number;
   input: number;
@@ -42,6 +47,8 @@ export const DEFAULT_ROUND_LIMITS: RoundLimits = { maxRequests: 200, maxTokens: 
 const ENDPOINT = LLM_ENDPOINTS;
 
 const FORWARD_HEADERS = ['content-type', 'accept', 'anthropic-version', 'anthropic-beta'];
+/** the request itself was turned down (too long, not understood): the model was there */
+const REFUSED_AS_ASKED = new Set([400, 413, 422]);
 const MAX_BODY = 32 * 1024 * 1024;
 
 interface Round {
@@ -84,17 +91,21 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
     const { upstream } = round;
     if (req.method !== 'POST' || req.url !== `/llm${ENDPOINT[upstream.api]}`)
       return void res.writeHead(404).end();
-    if (round.usage.requests >= round.limits.maxRequests)
+    if (round.usage.requests >= round.limits.maxRequests) {
+      round.usage.last_failed = false;
       return void res
         .writeHead(429, { 'content-type': 'application/json' })
         .end(JSON.stringify({ error: { message: 'round request limit reached' } }));
+    }
     if (
       round.limits.maxTokens !== null &&
       round.usage.input + round.usage.output >= round.limits.maxTokens
-    )
+    ) {
+      round.usage.last_failed = false;
       return void res
         .writeHead(429, { 'content-type': 'application/json' })
         .end(JSON.stringify({ error: { message: 'round token limit reached' } }));
+    }
 
     const body = await readBody(req);
     let model: unknown;
@@ -124,10 +135,12 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
       });
     } catch (e) {
       round.usage.failed += 1;
+      round.usage.last_failed = true;
       round.usage.ms += Date.now() - started;
       throw e;
     }
     if (!up.ok) round.usage.failed += 1;
+    round.usage.last_failed = !up.ok && !REFUSED_AS_ASKED.has(up.status);
     const outHeaders: Record<string, string> = {};
     const ct = up.headers.get('content-type');
     if (ct) outHeaders['content-type'] = ct;
@@ -145,6 +158,7 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
     // the answer broke off half way: the engine sees the connection close
     stream.on('error', () => {
       round.usage.failed += 1;
+      round.usage.last_failed = true;
       res.destroy();
     });
     stream.pipe(res);
@@ -158,7 +172,15 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
       rounds.set(token, {
         upstream,
         limits: { ...DEFAULT_ROUND_LIMITS, ...limits },
-        usage: { requests: 0, failed: 0, ms: 0, input: 0, output: 0, cacheRead: 0 },
+        usage: {
+          requests: 0,
+          failed: 0,
+          last_failed: false,
+          ms: 0,
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+        },
       });
       return true;
     },

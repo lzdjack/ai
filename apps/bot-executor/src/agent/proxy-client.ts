@@ -19,6 +19,8 @@ export interface RoundOptions {
 export interface RoundUsage {
   requests: number;
   failed: number;
+  /** the last request was not answered; proxies from before it say nothing */
+  last_failed?: boolean;
   ms: number;
   input: number;
   output: number;

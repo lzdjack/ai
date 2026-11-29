@@ -153,7 +153,7 @@ export function useReviewTabs(o: {
     panel = (
       <>
         {body}
-        {reviewing && o.tab !== 'log' ? (
+        {reviewing && o.tab !== 'log' && !rounds.at(-1)!.delivery!.diagnosis ? (
           <ReviewBar
             sha={rounds.at(-1)!.delivery!.repos[0]?.head_sha.slice(0, 7) ?? ''}
             round={no!}

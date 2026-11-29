@@ -67,10 +67,70 @@ function Shot(p: { shot: EvidenceShotVM; after: boolean; onOpen?: () => void }) 
   );
 }
 
+/** AI 诊断结论 (design PC-工作台-边界补全, 3): why no code has to change, what was tried, how it was checked. */
+function Diagnosis({
+  d,
+  x,
+  onLog,
+}: {
+  d: DeliveryVM;
+  x: NonNullable<DeliveryVM['diagnosis']>;
+  onLog: (() => void) | undefined;
+}) {
+  const t = useT();
+  return (
+    <div className="card wb-delivery">
+      <div className="row g8">
+        <span className="cc-tag cc-tag-p">{t('wb.diagnosis.tag')}</span>
+        <span className="f13 t2">
+          {t('wb.diagnosis.round', { round: d.round })} · {x.category}
+        </span>
+        <span className="grow" />
+        <span className="f12 t3">
+          {d.by} · {d.at}
+        </span>
+      </div>
+      <div className="f15 w7 wb-diagnosis-cause">
+        {t('wb.diagnosis.root_cause', { text: d.rootCause })}
+      </div>
+      <div className="f13 t2 wb-delivery-body">{x.why}</div>
+      <div className="f12 w6 t3 wb-diagnosis-h">{t('wb.diagnosis.attempts')}</div>
+      <ol className="f13 t2 wb-diagnosis-list">
+        {x.attempts.map((a, i) => (
+          <li key={i}>{a}</li>
+        ))}
+      </ol>
+      {x.nextStep ? (
+        <>
+          <div className="f12 w6 t3 wb-diagnosis-h">{t('wb.diagnosis.next_step')}</div>
+          <div className="f13 t2">{x.nextStep}</div>
+        </>
+      ) : null}
+      <div className="row g10 wb-delivery-foot">
+        <div className={`wb-step ${x.verified ? 'is-strong' : 'is-untested'}`}>
+          <span className="ck">{x.verified ? <CheckIcon /> : '!'}</span>
+          {t(x.verified ? 'wb.diagnosis.verified' : 'wb.diagnosis.unverified')}
+        </div>
+        {x.verified && onLog ? (
+          <button type="button" className="wb-link rv-plain f12" onClick={onLog}>
+            {t('wb.diagnosis.see_log')}
+          </button>
+        ) : null}
+        <span className="grow" />
+        <span className="f12 t3">{t('wb.diagnosis.no_merge')}</span>
+      </div>
+    </div>
+  );
+}
+
 function Delivery({ d, onOpen }: { d: DeliveryVM; onOpen: ReviewActions['onOpenRound'] }) {
   const t = useT();
   const open = (what: 'code' | 'prev' | 'evidence') =>
     onOpen ? () => onOpen(d.round, what) : undefined;
+  if (d.diagnosis)
+    return (
+      <Diagnosis d={d} x={d.diagnosis} onLog={onOpen ? () => onOpen(d.round, 'log') : undefined} />
+    );
   return (
     <div className="card wb-delivery">
       <div className="row g8">
@@ -94,9 +154,11 @@ function Delivery({ d, onOpen }: { d: DeliveryVM; onOpen: ReviewActions['onOpenR
             <b>{t('wb.delivery.response')}</b>
             {d.response}{' '}
             {d.responseHandled ? <span className="wb-ok">{t('wb.delivery.handled')}</span> : null}
-            <button type="button" className="wb-link wb-gap rv-plain" onClick={open('prev')}>
-              {t('wb.delivery.diff_from_last')}
-            </button>
+            {d.diffFromLast ? (
+              <button type="button" className="wb-link wb-gap rv-plain" onClick={open('prev')}>
+                {t('wb.delivery.diff_from_last')}
+              </button>
+            ) : null}
           </>
         ) : null}
       </div>
@@ -150,6 +212,45 @@ interface ReviewActions {
   /** 我来接手 (asks first), and what its card does */
   onTakeover?: (() => void) | undefined;
   takeover?: TakeoverCalls | undefined;
+}
+
+/** What the reviewer does with a round: 审核通过 a change, or 确认结单 when no code has to change. */
+function ReviewRow({ sha, actions }: { sha: string | null; actions: ReviewActions }) {
+  const t = useT();
+  const noCode = sha === null;
+  return (
+    <div className="row g10">
+      {noCode ? (
+        <Button onClick={actions.onReject} disabled={actions.busy}>
+          <UndoIcon />
+          {t('wb.diagnosis.recheck')}
+        </Button>
+      ) : (
+        <span className="f12 t3">
+          {t('wb.review.target')}{' '}
+          <span className="mono" style={{ color: 'var(--text)' }}>
+            {sha}
+          </span>
+        </span>
+      )}
+      <span className="grow" />
+      {noCode ? null : (
+        <Button variant="red" onClick={actions.onReject} disabled={actions.busy}>
+          <UndoIcon />
+          {t('wb.review.reject')}
+        </Button>
+      )}
+      <Button
+        variant="pri"
+        style={{ padding: '0 20px' }}
+        onClick={actions.onApprove}
+        disabled={actions.busy}
+      >
+        <CheckBoldIcon />
+        {noCode ? t('wb.diagnosis.close') : t('wb.review.approve', { sha })}
+      </Button>
+    </div>
+  );
 }
 
 /**
@@ -453,30 +554,7 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
           <span className="f12 t3">{item.note ?? t('wb.flow.took', { min: item.minutes })}</span>
         </div>
         {item.delivery ? <Delivery d={item.delivery} onOpen={actions.onOpenRound} /> : null}
-        {item.review ? (
-          <div className="row g10">
-            <span className="f12 t3">
-              {t('wb.review.target')}{' '}
-              <span className="mono" style={{ color: 'var(--text)' }}>
-                {item.review.sha}
-              </span>
-            </span>
-            <span className="grow" />
-            <Button variant="red" onClick={actions.onReject} disabled={actions.busy}>
-              <UndoIcon />
-              {t('wb.review.reject')}
-            </Button>
-            <Button
-              variant="pri"
-              style={{ padding: '0 20px' }}
-              onClick={actions.onApprove}
-              disabled={actions.busy}
-            >
-              <CheckBoldIcon />
-              {t('wb.review.approve', { sha: item.review.sha })}
-            </Button>
-          </div>
-        ) : null}
+        {item.review ? <ReviewRow sha={item.review.sha} actions={actions} /> : null}
       </div>
     </div>
   );
