@@ -132,6 +132,7 @@ describe('departments (06 §2.3)', () => {
 
     // no department yet: the plain member sees no project and cannot create tickets in it
     expect(await visible('reader')).not.toContain(A.projectId);
+    expect((await call('reader', 'GET', `${ws()}/projects`)).body.items).toEqual([]);
     expect((await newTicket('reader')).status).not.toBe(201);
 
     const setPkg = async (u: OrgUnitRow, access: string) =>
@@ -165,6 +166,13 @@ describe('departments (06 §2.3)', () => {
     // read: sees the project, not the other one, and may not create tickets there
     expect(await visible('reader')).toContain(A.projectId);
     expect(await visible('reader')).not.toContain(other);
+    // the project list holds only that project; the owner (core:*) lists both
+    const listed = async (who: Who) =>
+      ((await call(who, 'GET', `${ws()}/projects`)).body.items as { id: string }[]).map(
+        (x) => x.id,
+      );
+    expect(await listed('reader')).toEqual([A.projectId]);
+    expect((await listed('owner')).sort()).toEqual([A.projectId, other].sort());
     const denied = await newTicket('reader');
     expect(denied.status).toBe(403);
     expect(denied.body.code).toBe('auth.forbidden');

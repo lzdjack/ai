@@ -194,7 +194,7 @@ export function listMembers(db: Db, userId: string, wsId: string) {
       })
       .from(workspaceMembers)
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
-      .where(and(eq(workspaceMembers.status, 'active'), isNull(workspaceMembers.deletedAt)));
+      .where(isNull(workspaceMembers.deletedAt));
     const bs = await tx
       .select({ userId: roleBindings.userId, key: roles.key })
       .from(roleBindings)
@@ -218,6 +218,7 @@ export function listMembers(db: Db, userId: string, wsId: string) {
       display_name: u.name,
       email: u.email,
       roles: bs.filter((b) => b.userId === u.id).map((b) => b.key),
+      status: m.status === 'active' ? ('active' as const) : ('disabled' as const),
       org_units: ous
         .filter((o) => o.org_unit_members.userId === u.id)
         .sort((a, b) => Number(b.org_unit_members.isPrimary) - Number(a.org_unit_members.isPrimary))

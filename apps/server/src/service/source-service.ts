@@ -554,10 +554,8 @@ export function updateRepo(
             await insertRow(tx, ctx, projects, { name, slug: `${slugify(name)}-${id.slice(0, 4)}` })
           ).id;
         }
-        // the creator sees the new project in this transaction (visibility is resolved per transaction)
-        await tx.execute(
-          sql`select set_config('app.visible_project_ids', (current_setting('app.visible_project_ids', true)::uuid[] || ${projectId}::uuid)::text, true)`,
-        );
+        // the creator sees the new project for the rest of this transaction (trigger
+        // cc_project_visible_to_creator, functions.sql)
       }
       target = await insertRow(tx, ctx, repoTargets, { projectId, repoId: id });
       await runProbe(tx, ctx, s, current, target);

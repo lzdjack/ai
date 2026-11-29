@@ -51,9 +51,16 @@ import {
   type WizardStep,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { deliveryCalls, intakeCalls, onboardingCalls, settingsCalls, ticketCalls } from './api.ts';
+import {
+  deliveryCalls,
+  intakeCalls,
+  onboardingCalls,
+  orgCalls,
+  settingsCalls,
+  ticketCalls,
+} from './api.ts';
 import { host } from './host.ts';
-import { aboutTicket, aboutTickets, useLive } from './live.ts';
+import { aboutOrg, aboutTicket, aboutTickets, useLive } from './live.ts';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
 import after from './demo/evidence-after.png';
@@ -208,6 +215,7 @@ function LiveApp({
   const delivery = useMemo(() => deliveryCalls(ws), [ws]);
   const settings = useMemo(() => settingsCalls(ws), [ws]);
   const intake = useMemo(() => intakeCalls(ws), [ws]);
+  const org = useMemo(() => orgCalls(ws), [ws]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('projects');
   // bumped when a settings page resolved something: the menu badges are read again
   const [navVersion, setNavVersion] = useState(0);
@@ -227,6 +235,11 @@ function LiveApp({
   const [releaseTodo, setReleaseTodo] = useState<string | null>(null);
 
   const live = useLive(ws);
+  // 设置 → 成员与身份 reads again on a member, role or department change
+  const followOrg = useCallback(
+    (read: () => Promise<unknown>) => live.follow(read, aboutOrg),
+    [live],
+  );
   // a ticket asked for by a cloudcraft:// link or a clicked notice, opened once the list has it
   const [wanted, setWanted] = useState<string | null>(null);
   useEffect(() => {
@@ -473,8 +486,10 @@ function LiveApp({
           <IntakeMembers
             calls={settings}
             intake={intake}
+            org={org}
             nav={nav}
             meId={me.id}
+            follow={followOrg}
             onChanged={changed}
           />
         ) : (

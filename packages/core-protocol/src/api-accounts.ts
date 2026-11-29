@@ -84,6 +84,8 @@ export const Member = Type.Object({
   display_name: Type.String(),
   email: Type.String(),
   roles: Type.Array(Type.String()),
+  /** active, or disabled after 停用交接 (kept in the list, history keeps their name) */
+  status: Type.Union([Type.Literal('active'), Type.Literal('disabled')]),
   /** departments: the primary one and secondments still running (06 §2.3) */
   org_units: Type.Array(
     Type.Object({
@@ -94,6 +96,7 @@ export const Member = Type.Object({
   ),
   joined_at: Type.String(),
 });
+export type Member = Static<typeof Member>;
 
 export const CreateInvitationRequest = Type.Object({
   /** optional: bind the invitation to one address */
@@ -112,8 +115,11 @@ export const CreatedInvitation = Type.Object({
   token: Type.String(),
   /** shown once: #CC-XXXX-XXXX-XXXX# */
   short_code: Type.String(),
+  /** shown once: the join page of this invitation */
+  link: Type.String(),
   expires_at: Type.String(),
 });
+export type CreatedInvitation = Static<typeof CreatedInvitation>;
 
 export const InvitationRow = Type.Object({
   id: Uuid,

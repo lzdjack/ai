@@ -20,6 +20,9 @@ export interface Live {
 
 /** any ticket of the workspace: the list and its counts */
 export const aboutTickets = (c: ChangeData) => c.entity === 'ticket' || c.entity === 'node_run';
+/** members, roles and departments: 设置 → 成员与身份 */
+export const aboutOrg = (c: ChangeData) =>
+  c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit';
 /** one ticket: its own row, or a step of one of its flows */
 export const aboutTicket = (id: string) => (c: ChangeData) =>
   (c.entity === 'ticket' && c.entity_id === id) ||

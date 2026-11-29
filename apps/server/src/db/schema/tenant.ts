@@ -47,6 +47,11 @@ export interface TenantTableMeta {
    */
   ownerColumn?: string;
   ownerNullable?: boolean;
+  /**
+   * a column holding a project id that must be visible to read the row (`projects` itself: `id`).
+   * Writes only check the workspace; a new project joins its creator's visible set (functions.sql).
+   */
+  visibleColumn?: string;
 }
 
 export const TENANT_TABLES: TenantTableMeta[] = [];
@@ -66,6 +71,7 @@ export interface TenantOptions {
   appendOnly?: boolean;
   ownerColumn?: string;
   ownerNullable?: boolean;
+  visibleColumn?: string;
 }
 
 const ts = () => timestamp({ withTimezone: true });
@@ -88,6 +94,7 @@ export function registerTenantTable(
     appendOnly: o.appendOnly ?? false,
     ownerColumn: o.ownerColumn,
     ownerNullable: o.ownerNullable,
+    visibleColumn: o.visibleColumn,
   });
 }
 
@@ -196,7 +203,8 @@ export const projects = workspaceTable(
       .where(sql`deleted_at is null`),
     enumCheck('projects_status_check', 'status', ['active', 'archived']),
   ],
-  { definerAccess: true },
+  // members read only the projects app_resolve_visibility gives them (06 §2.3 项目级 RLS)
+  { definerAccess: true, visibleColumn: 'id' },
 );
 
 export function projectTable<

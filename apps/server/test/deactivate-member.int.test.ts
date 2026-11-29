@@ -46,6 +46,11 @@ const s = {
   record: uuid(),
   oldRecord: uuid(),
   flow: uuid(),
+  gated: uuid(),
+  gateFlow: uuid(),
+  reported: uuid(),
+  template: uuid(),
+  version: uuid(),
   unit: uuid(),
   config: uuid(),
   personal: uuid(),
@@ -109,11 +114,18 @@ beforeAll(async () => {
     [s.done, 'done'],
     [s.retest, 'approved'],
     [s.planned, 'approved'],
+    [s.gated, 'approved'],
   ])
     await q(
       `insert into tickets (id, workspace_id, project_id, title, status) values ($1, $2, $3, $4, $5)`,
       [tid, ws, p, `ticket ${status}`, status],
     );
+  // reported by the leaver: shown, the reporter stays theirs
+  await q(
+    `insert into tickets (id, workspace_id, project_id, title, status, created_by)
+     values ($1, $2, $3, 'reported', 'fixing', $4)`,
+    [s.reported, ws, p, L],
+  );
   for (const [tid, uid] of [
     [s.fixing, L],
     [s.shared, L],
@@ -157,6 +169,45 @@ beforeAll(async () => {
       }),
       PLAN_SCHEMA_VERSION,
     ],
+  );
+  // a running delivery waiting on an approval that names the leaver (and the owner)
+  await q(
+    `insert into flow_instances (id, workspace_id, project_id, kind, ticket_id, plan, plan_schema_version)
+     values ($1, $2, $3, 'delivery', $4, $5, $6)`,
+    [
+      s.gateFlow,
+      ws,
+      p,
+      s.gated,
+      JSON.stringify({
+        plan_schema_version: PLAN_SCHEMA_VERSION,
+        nodes: [
+          {
+            key: 'gate_sign',
+            kind: 'human',
+            config: { stage: 'approval', approvers: { type: 'users', users: [L, id.owner] } },
+          },
+        ],
+      }),
+      PLAN_SCHEMA_VERSION,
+    ],
+  );
+  // the project's published workflow names the leaver in an approval step: shown, not changed
+  await q(
+    `insert into workflow_templates (id, workspace_id, project_id, name, current_version_id)
+     values ($1, $2, $3, 'flow', $4)`,
+    [s.template, ws, p, s.version],
+  );
+  await q(
+    `insert into workflow_template_versions (id, workspace_id, project_id, template_id, version_no, retry_routing)
+     values ($1, $2, $3, $4, 1, '{}')`,
+    [s.version, ws, p, s.template],
+  );
+  await q(
+    `insert into workflow_nodes (workspace_id, project_id, version_id, seq_no, node_key, phase, node_kind,
+       title, config, skill_bindings, retry_policy, position)
+     values ($1, $2, $3, 1, 'sign', 'delivery', 'human_gate', '主管签字', $4, '{}', '{}', '{}')`,
+    [ws, p, s.version, { gate: 'approval', approvers: { type: 'users', users: [L] } }],
   );
   await q(
     `insert into org_units (id, workspace_id, name, lead_user_id) values ($1, $2, '前端组', $3)`,
@@ -236,6 +287,9 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
       org_units: { org_unit_id: string }[];
       release_configs: { release_config_id: string; fields: string[] }[];
       runners: { runner_id: string }[];
+      approvals: { ticket_id: string }[];
+      templates: { project_id: string; steps: string[] }[];
+      reported: { ticket_id: string }[];
     };
     expect(h.tickets.map((x) => x.ticket_id).sort()).toEqual([s.fixing, s.shared].sort());
     expect(h.retests.map((x) => x.ticket_id).sort()).toEqual([s.retest, s.planned].sort());
@@ -245,6 +299,9 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
       ['prod_deployers', 'retest_policy', 'test_reviewers'].sort(),
     );
     expect(h.runners.map((x) => x.runner_id)).toEqual([s.personal]);
+    expect(h.approvals.map((x) => x.ticket_id)).toEqual([s.gated]);
+    expect(h.templates).toEqual([{ project_id: A.projectId, steps: ['主管签字'] }]);
+    expect(h.reported.map((x) => x.ticket_id)).toEqual([s.reported]);
     // a member cannot manage members
     const asMember = await call('GET', `${ws()}/members/${id.leaver}/handover`, tok('successor'));
     expect([asMember.status, asMember.body.code]).toEqual([403, 'auth.forbidden']);
@@ -263,8 +320,15 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
       'member.successor_invalid',
     );
     // someone holding every core key may deactivate the owner, but the workspace keeps one
-    const last = await deactivate('root', id.owner, id.successor);
+    const last = await deactivate('root', id.owner, id.root);
     expect([last.status, last.body.code]).toEqual([409, 'role.last_owner']);
+    // the successor has to see the project of what moves: a plain member sees none yet
+    const blind = await deactivate('owner', id.leaver, id.successor);
+    expect([blind.status, blind.body.code, blind.body.data]).toEqual([
+      409,
+      'member.successor_no_access',
+      { project_ids: [A.projectId] },
+    ]);
     // nothing moved
     expect(
       await one<{ status: string }>(
@@ -278,6 +342,16 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
   });
 
   it('hands everything to the successor, disables the member and cuts their access', async () => {
+    // the successor gets the project (a project-level binding of the member role)
+    await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
+      const [member] = await tx.select().from(roles).where(eq(roles.key, 'member'));
+      await insertRow(tx, ctx, roleBindings, {
+        userId: id.successor,
+        roleId: member!.id,
+        scopeType: 'project',
+        scopeId: A.projectId,
+      });
+    });
     const live = await connect(tok('leaver'));
     const e0 = await one<{ e: number }>(
       'select authz_epoch as e from workspace_members where workspace_id = $1 and user_id = $2',
@@ -310,6 +384,23 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
       [s.flow],
     );
     expect(plan.plan.nodes.find((n) => n.key === 'retest')!.config!.tester_id).toBe(id.successor);
+    const gate = await one<{ plan: { nodes: { config?: Json }[] } }>(
+      'select plan from flow_instances where id = $1',
+      [s.gateFlow],
+    );
+    expect(gate.plan.nodes[0]!.config!.approvers).toEqual({
+      type: 'users',
+      users: [id.successor, id.owner],
+    });
+    // shown only: the published workflow and who reported stay as they were
+    expect(
+      await one<{ c: Json }>('select config as c from workflow_nodes where version_id = $1', [
+        s.version,
+      ]),
+    ).toEqual({ c: { gate: 'approval', approvers: { type: 'users', users: [id.leaver] } } });
+    expect(await one('select created_by from tickets where id = $1', [s.reported])).toEqual({
+      created_by: id.leaver,
+    });
     // the department and the release settings
     expect(await one('select lead_user_id from org_units where id = $1', [s.unit])).toEqual({
       lead_user_id: id.successor,
@@ -364,11 +455,13 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
     expect(
       (await call('POST', '/v1/ws-ticket', tok('leaver'), { workspace_id: A.workspaceId })).status,
     ).toBe(404);
-    // the member list no longer shows them; the successor can no longer be replaced by them
+    // the member list shows them as deactivated; the successor can no longer be replaced by them
     const list = await call('GET', `${ws()}/members`, tok('owner'));
-    expect((list.body.items as { user_id: string }[]).map((m) => m.user_id)).not.toContain(
-      id.leaver,
-    );
+    expect(
+      (list.body.items as { user_id: string; status: string }[]).find(
+        (m) => m.user_id === id.leaver,
+      )?.status,
+    ).toBe('disabled');
     expect((await deactivate('owner', id.successor, id.leaver)).body.code).toBe(
       'member.successor_invalid',
     );

@@ -23,6 +23,21 @@ begin
   return null;
 end $$;
 
+-- A project is read only while it is in app.visible_project_ids (06 §2.3, security.sql), which is
+-- resolved when a transaction starts: whoever creates one sees it for the rest of the transaction
+-- (reading it back, adding its repos and settings). tg_argv[0]: column holding the project id.
+create or replace function cc_project_visible_to_creator() returns trigger
+language plpgsql as $$
+declare
+  id uuid := (to_jsonb(new) ->> tg_argv[0])::uuid;
+  cur uuid[] := coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}');
+begin
+  if not id = any(cur) then
+    perform set_config('app.visible_project_ids', (cur || id)::text, true);
+  end if;
+  return new;
+end $$;
+
 -- ---------- entering a workspace ----------
 
 -- Projects the user may see in the workspace (06 §2.3): every live project when a workspace-wide
@@ -64,6 +79,15 @@ language sql stable security definer set search_path = public, pg_temp as $$
           and e->>'project_id' = p.id::text and e->>'access' in ('read', 'write')
       )
     )
+$$;
+
+-- What another member of the current workspace sees (the successor of a deactivation must see the
+-- projects handed over, 06 §2.3). Only within the workspace the transaction entered.
+create or replace function app_visible_to(p_user uuid) returns uuid[]
+language sql stable security definer set search_path = public, pg_temp as $$
+  select app_resolve_visibility(p_user, ws)
+  from (select nullif(current_setting('app.current_workspace_id', true), '')::uuid as ws) w
+  where ws is not null
 $$;
 
 -- Start of every user transaction: check membership, then pin workspace, user and visible projects
@@ -373,6 +397,7 @@ end $$;
 -- ---------- privileges ----------
 
 revoke all on function app_resolve_visibility(uuid, uuid) from public;
+revoke all on function app_visible_to(uuid) from public;
 revoke all on function app_enter(uuid, uuid) from public;
 revoke all on function app_create_workspace(uuid, text, text, text) from public;
 revoke all on function app_enroll_runner(text) from public;
@@ -393,6 +418,7 @@ grant execute on function app_accept_invitation(uuid, text) to cc_app;
 grant execute on function sys_assign_stream_seq(int) to cc_app;
 grant execute on function sys_ensure_ops_watch(text) to cc_app;
 grant execute on function app_enter(uuid, uuid) to cc_app;
+grant execute on function app_visible_to(uuid) to cc_app;
 grant execute on function app_create_workspace(uuid, text, text, text) to cc_app;
 grant execute on function app_enroll_runner(text) to cc_app;
 grant execute on function app_enter_runner(uuid, text) to cc_app;

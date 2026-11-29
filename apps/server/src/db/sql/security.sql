@@ -13,6 +13,7 @@ create policy cc_definer on audit_probe to cc_migrator using (true) with check (
 drop trigger if exists cc_append_only on audit_probe;
 revoke update, delete, truncate on audit_probe from cc_app;
 create trigger cc_append_only before update or delete on audit_probe for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on audit_probe;
 drop trigger if exists cc_audit_probe on audit_probe;
 
 -- bundles (project, audit)
@@ -22,6 +23,7 @@ drop policy if exists cc_tenant on bundles;
 create policy cc_tenant on bundles using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on bundles;
 drop trigger if exists cc_append_only on bundles;
+drop trigger if exists cc_visible_to_creator on bundles;
 drop trigger if exists cc_audit_probe on bundles;
 create trigger cc_audit_probe after insert or update or delete on bundles for each row execute function cc_audit_probe('workspace_id');
 
@@ -33,6 +35,7 @@ create policy cc_tenant on change_stream using (workspace_id = nullif(current_se
 drop policy if exists cc_definer on change_stream;
 create policy cc_definer on change_stream to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on change_stream;
+drop trigger if exists cc_visible_to_creator on change_stream;
 drop trigger if exists cc_audit_probe on change_stream;
 
 -- collect_runs (workspace)
@@ -42,6 +45,7 @@ drop policy if exists cc_tenant on collect_runs;
 create policy cc_tenant on collect_runs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on collect_runs;
 drop trigger if exists cc_append_only on collect_runs;
+drop trigger if exists cc_visible_to_creator on collect_runs;
 drop trigger if exists cc_audit_probe on collect_runs;
 
 -- collect_unmatched_items (workspace, audit)
@@ -51,6 +55,7 @@ drop policy if exists cc_tenant on collect_unmatched_items;
 create policy cc_tenant on collect_unmatched_items using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on collect_unmatched_items;
 drop trigger if exists cc_append_only on collect_unmatched_items;
+drop trigger if exists cc_visible_to_creator on collect_unmatched_items;
 drop trigger if exists cc_audit_probe on collect_unmatched_items;
 create trigger cc_audit_probe after insert or update or delete on collect_unmatched_items for each row execute function cc_audit_probe('workspace_id');
 
@@ -61,6 +66,7 @@ drop policy if exists cc_tenant on connectors;
 create policy cc_tenant on connectors using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on connectors;
 drop trigger if exists cc_append_only on connectors;
+drop trigger if exists cc_visible_to_creator on connectors;
 drop trigger if exists cc_audit_probe on connectors;
 create trigger cc_audit_probe after insert or update or delete on connectors for each row execute function cc_audit_probe('workspace_id');
 
@@ -71,6 +77,7 @@ drop policy if exists cc_tenant on credential_envelopes;
 create policy cc_tenant on credential_envelopes using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on credential_envelopes;
 drop trigger if exists cc_append_only on credential_envelopes;
+drop trigger if exists cc_visible_to_creator on credential_envelopes;
 drop trigger if exists cc_audit_probe on credential_envelopes;
 
 -- effects (workspace)
@@ -80,6 +87,7 @@ drop policy if exists cc_tenant on effects;
 create policy cc_tenant on effects using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on effects;
 drop trigger if exists cc_append_only on effects;
+drop trigger if exists cc_visible_to_creator on effects;
 drop trigger if exists cc_audit_probe on effects;
 
 -- env_accounts (project, audit)
@@ -89,6 +97,7 @@ drop policy if exists cc_tenant on env_accounts;
 create policy cc_tenant on env_accounts using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on env_accounts;
 drop trigger if exists cc_append_only on env_accounts;
+drop trigger if exists cc_visible_to_creator on env_accounts;
 drop trigger if exists cc_audit_probe on env_accounts;
 create trigger cc_audit_probe after insert or update or delete on env_accounts for each row execute function cc_audit_probe('workspace_id');
 
@@ -99,6 +108,7 @@ drop policy if exists cc_tenant on environments;
 create policy cc_tenant on environments using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on environments;
 drop trigger if exists cc_append_only on environments;
+drop trigger if exists cc_visible_to_creator on environments;
 drop trigger if exists cc_audit_probe on environments;
 create trigger cc_audit_probe after insert or update or delete on environments for each row execute function cc_audit_probe('workspace_id');
 
@@ -109,6 +119,7 @@ drop policy if exists cc_tenant on eval_cases;
 create policy cc_tenant on eval_cases using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on eval_cases;
 drop trigger if exists cc_append_only on eval_cases;
+drop trigger if exists cc_visible_to_creator on eval_cases;
 drop trigger if exists cc_audit_probe on eval_cases;
 create trigger cc_audit_probe after insert or update or delete on eval_cases for each row execute function cc_audit_probe('workspace_id');
 
@@ -121,6 +132,7 @@ drop policy if exists cc_definer on events;
 drop trigger if exists cc_append_only on events;
 revoke update, delete, truncate on events from cc_app;
 create trigger cc_append_only before update or delete on events for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on events;
 drop trigger if exists cc_audit_probe on events;
 
 -- evidences (project, audit)
@@ -130,6 +142,7 @@ drop policy if exists cc_tenant on evidences;
 create policy cc_tenant on evidences using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on evidences;
 drop trigger if exists cc_append_only on evidences;
+drop trigger if exists cc_visible_to_creator on evidences;
 drop trigger if exists cc_audit_probe on evidences;
 create trigger cc_audit_probe after insert or update or delete on evidences for each row execute function cc_audit_probe('workspace_id');
 
@@ -140,6 +153,7 @@ drop policy if exists cc_tenant on flow_instances;
 create policy cc_tenant on flow_instances using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on flow_instances;
 drop trigger if exists cc_append_only on flow_instances;
+drop trigger if exists cc_visible_to_creator on flow_instances;
 drop trigger if exists cc_audit_probe on flow_instances;
 create trigger cc_audit_probe after insert or update or delete on flow_instances for each row execute function cc_audit_probe('workspace_id');
 
@@ -150,6 +164,7 @@ drop policy if exists cc_tenant on identities;
 create policy cc_tenant on identities using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on identities;
 drop trigger if exists cc_append_only on identities;
+drop trigger if exists cc_visible_to_creator on identities;
 drop trigger if exists cc_audit_probe on identities;
 create trigger cc_audit_probe after insert or update or delete on identities for each row execute function cc_audit_probe('workspace_id');
 
@@ -160,6 +175,7 @@ drop policy if exists cc_tenant on identity_issues;
 create policy cc_tenant on identity_issues using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on identity_issues;
 drop trigger if exists cc_append_only on identity_issues;
+drop trigger if exists cc_visible_to_creator on identity_issues;
 drop trigger if exists cc_audit_probe on identity_issues;
 create trigger cc_audit_probe after insert or update or delete on identity_issues for each row execute function cc_audit_probe('workspace_id');
 
@@ -170,6 +186,7 @@ drop policy if exists cc_tenant on merge_requests;
 create policy cc_tenant on merge_requests using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on merge_requests;
 drop trigger if exists cc_append_only on merge_requests;
+drop trigger if exists cc_visible_to_creator on merge_requests;
 drop trigger if exists cc_audit_probe on merge_requests;
 create trigger cc_audit_probe after insert or update or delete on merge_requests for each row execute function cc_audit_probe('workspace_id');
 
@@ -180,6 +197,7 @@ drop policy if exists cc_tenant on node_runs;
 create policy cc_tenant on node_runs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on node_runs;
 drop trigger if exists cc_append_only on node_runs;
+drop trigger if exists cc_visible_to_creator on node_runs;
 drop trigger if exists cc_audit_probe on node_runs;
 create trigger cc_audit_probe after insert or update or delete on node_runs for each row execute function cc_audit_probe('workspace_id');
 
@@ -191,6 +209,7 @@ create policy cc_tenant on notifications using (workspace_id = nullif(current_se
 drop policy if exists cc_definer on notifications;
 create policy cc_definer on notifications to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on notifications;
+drop trigger if exists cc_visible_to_creator on notifications;
 drop trigger if exists cc_audit_probe on notifications;
 create trigger cc_audit_probe after insert or update or delete on notifications for each row execute function cc_audit_probe('workspace_id');
 
@@ -203,6 +222,7 @@ drop policy if exists cc_definer on operation_reverts;
 drop trigger if exists cc_append_only on operation_reverts;
 revoke update, delete, truncate on operation_reverts from cc_app;
 create trigger cc_append_only before update or delete on operation_reverts for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on operation_reverts;
 drop trigger if exists cc_audit_probe on operation_reverts;
 
 -- org_unit_members (workspace, audit, definer)
@@ -213,6 +233,7 @@ create policy cc_tenant on org_unit_members using (workspace_id = nullif(current
 drop policy if exists cc_definer on org_unit_members;
 create policy cc_definer on org_unit_members to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on org_unit_members;
+drop trigger if exists cc_visible_to_creator on org_unit_members;
 drop trigger if exists cc_audit_probe on org_unit_members;
 create trigger cc_audit_probe after insert or update or delete on org_unit_members for each row execute function cc_audit_probe('workspace_id');
 
@@ -224,6 +245,7 @@ create policy cc_tenant on org_units using (workspace_id = nullif(current_settin
 drop policy if exists cc_definer on org_units;
 create policy cc_definer on org_units to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on org_units;
+drop trigger if exists cc_visible_to_creator on org_units;
 drop trigger if exists cc_audit_probe on org_units;
 create trigger cc_audit_probe after insert or update or delete on org_units for each row execute function cc_audit_probe('workspace_id');
 
@@ -234,6 +256,7 @@ drop policy if exists cc_tenant on outbox;
 create policy cc_tenant on outbox using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on outbox;
 drop trigger if exists cc_append_only on outbox;
+drop trigger if exists cc_visible_to_creator on outbox;
 drop trigger if exists cc_audit_probe on outbox;
 
 -- project_skills (project, audit)
@@ -243,6 +266,7 @@ drop policy if exists cc_tenant on project_skills;
 create policy cc_tenant on project_skills using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on project_skills;
 drop trigger if exists cc_append_only on project_skills;
+drop trigger if exists cc_visible_to_creator on project_skills;
 drop trigger if exists cc_audit_probe on project_skills;
 create trigger cc_audit_probe after insert or update or delete on project_skills for each row execute function cc_audit_probe('workspace_id');
 
@@ -250,10 +274,12 @@ create trigger cc_audit_probe after insert or update or delete on project_skills
 alter table projects enable row level security;
 alter table projects force row level security;
 drop policy if exists cc_tenant on projects;
-create policy cc_tenant on projects using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+create policy cc_tenant on projects using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on projects;
 create policy cc_definer on projects to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on projects;
+drop trigger if exists cc_visible_to_creator on projects;
+create trigger cc_visible_to_creator before insert on projects for each row execute function cc_project_visible_to_creator('id');
 drop trigger if exists cc_audit_probe on projects;
 create trigger cc_audit_probe after insert or update or delete on projects for each row execute function cc_audit_probe('workspace_id');
 
@@ -264,6 +290,7 @@ drop policy if exists cc_tenant on release_configs;
 create policy cc_tenant on release_configs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on release_configs;
 drop trigger if exists cc_append_only on release_configs;
+drop trigger if exists cc_visible_to_creator on release_configs;
 drop trigger if exists cc_audit_probe on release_configs;
 create trigger cc_audit_probe after insert or update or delete on release_configs for each row execute function cc_audit_probe('workspace_id');
 
@@ -274,6 +301,7 @@ drop policy if exists cc_tenant on release_steps;
 create policy cc_tenant on release_steps using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on release_steps;
 drop trigger if exists cc_append_only on release_steps;
+drop trigger if exists cc_visible_to_creator on release_steps;
 drop trigger if exists cc_audit_probe on release_steps;
 create trigger cc_audit_probe after insert or update or delete on release_steps for each row execute function cc_audit_probe('workspace_id');
 
@@ -284,6 +312,7 @@ drop policy if exists cc_tenant on release_tasks;
 create policy cc_tenant on release_tasks using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on release_tasks;
 drop trigger if exists cc_append_only on release_tasks;
+drop trigger if exists cc_visible_to_creator on release_tasks;
 drop trigger if exists cc_audit_probe on release_tasks;
 create trigger cc_audit_probe after insert or update or delete on release_tasks for each row execute function cc_audit_probe('workspace_id');
 
@@ -294,6 +323,7 @@ drop policy if exists cc_tenant on repo_targets;
 create policy cc_tenant on repo_targets using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on repo_targets;
 drop trigger if exists cc_append_only on repo_targets;
+drop trigger if exists cc_visible_to_creator on repo_targets;
 drop trigger if exists cc_audit_probe on repo_targets;
 create trigger cc_audit_probe after insert or update or delete on repo_targets for each row execute function cc_audit_probe('workspace_id');
 
@@ -304,6 +334,7 @@ drop policy if exists cc_tenant on repos;
 create policy cc_tenant on repos using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on repos;
 drop trigger if exists cc_append_only on repos;
+drop trigger if exists cc_visible_to_creator on repos;
 drop trigger if exists cc_audit_probe on repos;
 create trigger cc_audit_probe after insert or update or delete on repos for each row execute function cc_audit_probe('workspace_id');
 
@@ -314,6 +345,7 @@ drop policy if exists cc_tenant on reviews;
 create policy cc_tenant on reviews using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on reviews;
 drop trigger if exists cc_append_only on reviews;
+drop trigger if exists cc_visible_to_creator on reviews;
 drop trigger if exists cc_audit_probe on reviews;
 create trigger cc_audit_probe after insert or update or delete on reviews for each row execute function cc_audit_probe('workspace_id');
 
@@ -325,6 +357,7 @@ create policy cc_tenant on role_bindings using (workspace_id = nullif(current_se
 drop policy if exists cc_definer on role_bindings;
 create policy cc_definer on role_bindings to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on role_bindings;
+drop trigger if exists cc_visible_to_creator on role_bindings;
 drop trigger if exists cc_audit_probe on role_bindings;
 create trigger cc_audit_probe after insert or update or delete on role_bindings for each row execute function cc_audit_probe('workspace_id');
 
@@ -336,6 +369,7 @@ create policy cc_tenant on roles using (workspace_id = nullif(current_setting('a
 drop policy if exists cc_definer on roles;
 create policy cc_definer on roles to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on roles;
+drop trigger if exists cc_visible_to_creator on roles;
 drop trigger if exists cc_audit_probe on roles;
 create trigger cc_audit_probe after insert or update or delete on roles for each row execute function cc_audit_probe('workspace_id');
 
@@ -346,6 +380,7 @@ drop policy if exists cc_tenant on round_repo_slices;
 create policy cc_tenant on round_repo_slices using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on round_repo_slices;
 drop trigger if exists cc_append_only on round_repo_slices;
+drop trigger if exists cc_visible_to_creator on round_repo_slices;
 drop trigger if exists cc_audit_probe on round_repo_slices;
 create trigger cc_audit_probe after insert or update or delete on round_repo_slices for each row execute function cc_audit_probe('workspace_id');
 
@@ -356,6 +391,7 @@ drop policy if exists cc_tenant on rounds;
 create policy cc_tenant on rounds using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on rounds;
 drop trigger if exists cc_append_only on rounds;
+drop trigger if exists cc_visible_to_creator on rounds;
 drop trigger if exists cc_audit_probe on rounds;
 create trigger cc_audit_probe after insert or update or delete on rounds for each row execute function cc_audit_probe('workspace_id');
 
@@ -367,6 +403,7 @@ create policy cc_tenant on runner_keys using (workspace_id = nullif(current_sett
 drop policy if exists cc_definer on runner_keys;
 create policy cc_definer on runner_keys to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on runner_keys;
+drop trigger if exists cc_visible_to_creator on runner_keys;
 drop trigger if exists cc_audit_probe on runner_keys;
 create trigger cc_audit_probe after insert or update or delete on runner_keys for each row execute function cc_audit_probe('workspace_id');
 
@@ -378,6 +415,7 @@ create policy cc_tenant on runners using (workspace_id = nullif(current_setting(
 drop policy if exists cc_definer on runners;
 create policy cc_definer on runners to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on runners;
+drop trigger if exists cc_visible_to_creator on runners;
 drop trigger if exists cc_audit_probe on runners;
 
 -- secret_deliveries (workspace)
@@ -387,6 +425,7 @@ drop policy if exists cc_tenant on secret_deliveries;
 create policy cc_tenant on secret_deliveries using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on secret_deliveries;
 drop trigger if exists cc_append_only on secret_deliveries;
+drop trigger if exists cc_visible_to_creator on secret_deliveries;
 drop trigger if exists cc_audit_probe on secret_deliveries;
 
 -- secret_items (workspace, audit)
@@ -396,6 +435,7 @@ drop policy if exists cc_tenant on secret_items;
 create policy cc_tenant on secret_items using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on secret_items;
 drop trigger if exists cc_append_only on secret_items;
+drop trigger if exists cc_visible_to_creator on secret_items;
 drop trigger if exists cc_audit_probe on secret_items;
 create trigger cc_audit_probe after insert or update or delete on secret_items for each row execute function cc_audit_probe('workspace_id');
 
@@ -406,6 +446,7 @@ drop policy if exists cc_tenant on skill_versions;
 create policy cc_tenant on skill_versions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
 drop policy if exists cc_definer on skill_versions;
 drop trigger if exists cc_append_only on skill_versions;
+drop trigger if exists cc_visible_to_creator on skill_versions;
 drop trigger if exists cc_audit_probe on skill_versions;
 create trigger cc_audit_probe after insert or update or delete on skill_versions for each row execute function cc_audit_probe('workspace_id');
 
@@ -416,6 +457,7 @@ drop policy if exists cc_tenant on skills;
 create policy cc_tenant on skills using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
 drop policy if exists cc_definer on skills;
 drop trigger if exists cc_append_only on skills;
+drop trigger if exists cc_visible_to_creator on skills;
 drop trigger if exists cc_audit_probe on skills;
 create trigger cc_audit_probe after insert or update or delete on skills for each row execute function cc_audit_probe('workspace_id');
 
@@ -426,6 +468,7 @@ drop policy if exists cc_tenant on test_records;
 create policy cc_tenant on test_records using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on test_records;
 drop trigger if exists cc_append_only on test_records;
+drop trigger if exists cc_visible_to_creator on test_records;
 drop trigger if exists cc_audit_probe on test_records;
 create trigger cc_audit_probe after insert or update or delete on test_records for each row execute function cc_audit_probe('workspace_id');
 
@@ -436,6 +479,7 @@ drop policy if exists cc_tenant on ticket_assignees;
 create policy cc_tenant on ticket_assignees using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on ticket_assignees;
 drop trigger if exists cc_append_only on ticket_assignees;
+drop trigger if exists cc_visible_to_creator on ticket_assignees;
 drop trigger if exists cc_audit_probe on ticket_assignees;
 create trigger cc_audit_probe after insert or update or delete on ticket_assignees for each row execute function cc_audit_probe('workspace_id');
 
@@ -446,6 +490,7 @@ drop policy if exists cc_tenant on tickets;
 create policy cc_tenant on tickets using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on tickets;
 drop trigger if exists cc_append_only on tickets;
+drop trigger if exists cc_visible_to_creator on tickets;
 drop trigger if exists cc_audit_probe on tickets;
 create trigger cc_audit_probe after insert or update or delete on tickets for each row execute function cc_audit_probe('workspace_id');
 
@@ -456,6 +501,7 @@ drop policy if exists cc_tenant on triggers;
 create policy cc_tenant on triggers using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on triggers;
 drop trigger if exists cc_append_only on triggers;
+drop trigger if exists cc_visible_to_creator on triggers;
 drop trigger if exists cc_audit_probe on triggers;
 create trigger cc_audit_probe after insert or update or delete on triggers for each row execute function cc_audit_probe('workspace_id');
 
@@ -466,6 +512,7 @@ drop policy if exists cc_tenant on verify_runs;
 create policy cc_tenant on verify_runs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on verify_runs;
 drop trigger if exists cc_append_only on verify_runs;
+drop trigger if exists cc_visible_to_creator on verify_runs;
 drop trigger if exists cc_audit_probe on verify_runs;
 create trigger cc_audit_probe after insert or update or delete on verify_runs for each row execute function cc_audit_probe('workspace_id');
 
@@ -477,6 +524,7 @@ create policy cc_tenant on work_items using (workspace_id = nullif(current_setti
 drop policy if exists cc_definer on work_items;
 create policy cc_definer on work_items to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on work_items;
+drop trigger if exists cc_visible_to_creator on work_items;
 drop trigger if exists cc_audit_probe on work_items;
 
 -- workflow_edges (project, audit)
@@ -486,6 +534,7 @@ drop policy if exists cc_tenant on workflow_edges;
 create policy cc_tenant on workflow_edges using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on workflow_edges;
 drop trigger if exists cc_append_only on workflow_edges;
+drop trigger if exists cc_visible_to_creator on workflow_edges;
 drop trigger if exists cc_audit_probe on workflow_edges;
 create trigger cc_audit_probe after insert or update or delete on workflow_edges for each row execute function cc_audit_probe('workspace_id');
 
@@ -496,6 +545,7 @@ drop policy if exists cc_tenant on workflow_nodes;
 create policy cc_tenant on workflow_nodes using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on workflow_nodes;
 drop trigger if exists cc_append_only on workflow_nodes;
+drop trigger if exists cc_visible_to_creator on workflow_nodes;
 drop trigger if exists cc_audit_probe on workflow_nodes;
 create trigger cc_audit_probe after insert or update or delete on workflow_nodes for each row execute function cc_audit_probe('workspace_id');
 
@@ -506,6 +556,7 @@ drop policy if exists cc_tenant on workflow_template_versions;
 create policy cc_tenant on workflow_template_versions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on workflow_template_versions;
 drop trigger if exists cc_append_only on workflow_template_versions;
+drop trigger if exists cc_visible_to_creator on workflow_template_versions;
 drop trigger if exists cc_audit_probe on workflow_template_versions;
 create trigger cc_audit_probe after insert or update or delete on workflow_template_versions for each row execute function cc_audit_probe('workspace_id');
 
@@ -516,6 +567,7 @@ drop policy if exists cc_tenant on workflow_templates;
 create policy cc_tenant on workflow_templates using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on workflow_templates;
 drop trigger if exists cc_append_only on workflow_templates;
+drop trigger if exists cc_visible_to_creator on workflow_templates;
 drop trigger if exists cc_audit_probe on workflow_templates;
 create trigger cc_audit_probe after insert or update or delete on workflow_templates for each row execute function cc_audit_probe('workspace_id');
 
@@ -526,6 +578,7 @@ drop policy if exists cc_tenant on workspace_counters;
 create policy cc_tenant on workspace_counters using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on workspace_counters;
 drop trigger if exists cc_append_only on workspace_counters;
+drop trigger if exists cc_visible_to_creator on workspace_counters;
 drop trigger if exists cc_audit_probe on workspace_counters;
 
 -- workspace_invitations (workspace, audit, definer)
@@ -536,6 +589,7 @@ create policy cc_tenant on workspace_invitations using (workspace_id = nullif(cu
 drop policy if exists cc_definer on workspace_invitations;
 create policy cc_definer on workspace_invitations to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on workspace_invitations;
+drop trigger if exists cc_visible_to_creator on workspace_invitations;
 drop trigger if exists cc_audit_probe on workspace_invitations;
 create trigger cc_audit_probe after insert or update or delete on workspace_invitations for each row execute function cc_audit_probe('workspace_id');
 
@@ -547,6 +601,7 @@ create policy cc_tenant on workspace_members using (workspace_id = nullif(curren
 drop policy if exists cc_definer on workspace_members;
 create policy cc_definer on workspace_members to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on workspace_members;
+drop trigger if exists cc_visible_to_creator on workspace_members;
 drop trigger if exists cc_audit_probe on workspace_members;
 create trigger cc_audit_probe after insert or update or delete on workspace_members for each row execute function cc_audit_probe('workspace_id');
 
@@ -558,6 +613,7 @@ create policy cc_tenant on workspaces using (id = nullif(current_setting('app.cu
 drop policy if exists cc_definer on workspaces;
 create policy cc_definer on workspaces to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on workspaces;
+drop trigger if exists cc_visible_to_creator on workspaces;
 drop trigger if exists cc_audit_probe on workspaces;
 create trigger cc_audit_probe after insert or update or delete on workspaces for each row execute function cc_audit_probe('id');
 
