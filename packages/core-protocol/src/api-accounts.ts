@@ -24,6 +24,17 @@ export const RegisterRequest = Type.Object({
 });
 export type RegisterRequest = Static<typeof RegisterRequest>;
 
+/** 8 characters or more with a letter and a digit (01 §9) */
+export const isStrongPassword = (p: string) =>
+  p.length >= 8 && /[A-Za-z]/.test(p) && /[0-9]/.test(p);
+
+export const ResetPasswordRequest = Type.Object({
+  email: Email,
+  code: Type.String({ pattern: '^[0-9]{6}$' }),
+  password: Type.String({ minLength: 8, maxLength: 200 }),
+});
+export type ResetPasswordRequest = Static<typeof ResetPasswordRequest>;
+
 export const LoginRequest = Type.Object({
   email: Email,
   password: Type.String({ minLength: 1, maxLength: 200 }),

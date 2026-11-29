@@ -12,6 +12,7 @@ import {
   OtpRequest,
   RefreshRequest,
   RegisterRequest,
+  ResetPasswordRequest,
   SetMemberOrgUnitsRequest,
   SetMemberRolesRequest,
   UpdateOrgUnitRequest,
@@ -21,10 +22,10 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
-import { startHub } from '../realtime/hub.ts';
+import { startHub, type Hub } from '../realtime/hub.ts';
 import * as accounts from '../service/account-service.ts';
 import type { AccountSettings } from '../service/account-service.ts';
-import { verifyAccessToken } from '../service/auth-crypto.ts';
+import { readAccessToken, verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as iam from '../service/iam-service.ts';
 import * as members from '../service/member-service.ts';
@@ -55,6 +56,15 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     return id;
   };
 
+  // every route but signing in: a token from before the user's sessions ended is refused
+  let hub: Hub | null = null;
+  app.addHook('onRequest', async (req) => {
+    if (!hub || req.url.startsWith('/v1/auth/')) return;
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+    const t = m ? readAccessToken(s, m[1]!) : null;
+    if (t && hub.signedOut(t.userId, t.issuedAt)) throw new ApiFailure(401, 'auth.session_expired');
+  });
+
   app.get('/v1/bootstrap', async () => ({ register_mode: 'open', deploy_mode: 'self_hosted' }));
 
   app.post('/v1/auth/otp', { schema: { body: OtpRequest } }, async (req, reply) => {
@@ -73,6 +83,9 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
   });
   app.post('/v1/auth/login', { schema: { body: LoginRequest } }, async (req) =>
     accounts.login(db, s, req.body as Static<typeof LoginRequest>, req.ip),
+  );
+  app.post('/v1/auth/password-reset', { schema: { body: ResetPasswordRequest } }, async (req) =>
+    accounts.resetPassword(db, s, req.body as Static<typeof ResetPasswordRequest>, req.ip),
   );
   app.post('/v1/auth/refresh', { schema: { body: RefreshRequest } }, async (req) =>
     accounts.refresh(db, s, (req.body as Static<typeof RefreshRequest>).refresh_token),
@@ -311,12 +324,13 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
 
   // the WebSocket and its tickets share the hub, started with the server
   app.register(async (f) => {
-    const hub = await startHub(db);
-    f.addHook('onClose', async () => hub.close());
+    const h = await startHub(db);
+    hub = h;
+    f.addHook('onClose', async () => h.close());
     await f.register(websocket);
     f.post('/v1/ws-ticket', { schema: { body: WsTicketRequest } }, async (req) => {
       try {
-        return await hub.issueTicket(
+        return await h.issueTicket(
           user(req),
           (req.body as Static<typeof WsTicketRequest>).workspace_id,
         );
@@ -327,7 +341,7 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     });
     f.get('/v1/ws', { websocket: true, schema: { querystring: WsQuery } }, (socket, req) => {
       const q = req.query as Static<typeof WsQuery>;
-      void hub.attach(socket, q.ticket, q.since ?? null).then(
+      void h.attach(socket, q.ticket, q.since ?? null).then(
         (ok) => !ok && socket.close(4001, 'invalid ticket'),
         () => socket.close(1011, 'error'),
       );

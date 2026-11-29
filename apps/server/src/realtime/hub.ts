@@ -3,13 +3,15 @@
 // connection of that workspace then reads the changes after its last sequence number inside the
 // user's own RLS context, so a client only ever receives rows it could have queried. Reconnecting
 // with `since` replays the gap; a gap beyond the window asks the client to reload (resync_required).
+// A password reset NOTIFYs `cc_signed_out`: the user's connections are cut and access tokens issued
+// before it stop being accepted (06 §10.1), without asking the database on each request.
 import type { WsEnvelope } from '@cloudcraft/core-protocol';
 import { and, asc, eq, gt, max } from 'drizzle-orm';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../db/client.ts';
 import { changeStream, wsTickets } from '../db/schema/index.ts';
-import { consumeWsTicket } from '../repo/account-repo.ts';
-import { randomToken, sha256 } from '../service/auth-crypto.ts';
+import { consumeWsTicket, recentPasswordResets } from '../repo/account-repo.ts';
+import { ACCESS_TTL_SECONDS, randomToken, sha256 } from '../service/auth-crypto.ts';
 import { pgCode } from '../service/errors.ts';
 
 export const RESYNC_WINDOW = 1000;
@@ -33,6 +35,8 @@ export interface Hub {
   issueTicket(userId: string, workspaceId: string): Promise<{ ticket: string; expires_in: number }>;
   /** returns false when the ticket is not valid (the caller closes the socket) */
   attach(socket: Socket, ticket: string, since: number | null): Promise<boolean>;
+  /** whether the user's sessions were ended after this access token was issued */
+  signedOut(userId: string, issuedAt: number): boolean;
   close(): Promise<void>;
 }
 
@@ -43,6 +47,16 @@ export async function startHub(db: Db): Promise<Hub> {
   const conns = new Map<string, Set<Conn>>();
   const listener: pg.PoolClient = await db.pool.connect();
   await listener.query('listen cc_change');
+  await listener.query('listen cc_signed_out');
+  // when each user's sessions ended, kept as long as an access token issued before could still live
+  const signedOutAt = new Map<string, number>();
+  const signOut = (userId: string, at: number) => {
+    const oldest = Date.now() - ACCESS_TTL_SECONDS * 1000;
+    for (const [u, a] of signedOutAt) if (a < oldest) signedOutAt.delete(u);
+    signedOutAt.set(userId, at);
+  };
+  for (const r of await recentPasswordResets(db.orm, ACCESS_TTL_SECONDS))
+    signOut(r.user_id, Number(r.at));
 
   const pump = (c: Conn) => {
     c.pumping = c.pumping.then(async () => {
@@ -80,6 +94,13 @@ export async function startHub(db: Db): Promise<Hub> {
   };
 
   listener.on('notification', (n) => {
+    if (n.channel === 'cc_signed_out') {
+      const { user_id, at } = JSON.parse(n.payload!) as { user_id: string; at: number };
+      signOut(user_id, at);
+      for (const set of conns.values())
+        for (const c of set) if (c.userId === user_id) c.socket.close(4001, 'signed out');
+      return;
+    }
     for (const c of conns.get(n.payload ?? '') ?? []) pump(c);
   });
 
@@ -128,11 +149,13 @@ export async function startHub(db: Db): Promise<Hub> {
       return true;
     },
 
+    signedOut: (userId, issuedAt) => issuedAt < (signedOutAt.get(userId) ?? 0),
+
     async close() {
       for (const set of conns.values())
         for (const c of set) c.socket.close(1001, 'server shutting down');
       conns.clear();
-      await listener.query('unlisten cc_change').catch(() => {});
+      await listener.query('unlisten *').catch(() => {});
       listener.release();
     },
   };

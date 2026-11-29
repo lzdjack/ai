@@ -17,7 +17,7 @@ import {
   type InviteSource,
 } from '@cloudcraft/workbench-ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, inviteCalls, onboardingCalls } from './api.ts';
+import { api, inviteCalls, onboardingCalls, onSignedOut } from './api.ts';
 import { App, type AppEntry } from './app.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
@@ -66,6 +66,16 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     invitation: string;
     preview: InvitationPreview | 'dead';
   } | null>(null);
+  // the session ended elsewhere too (the password was reset on another device): back to signing in
+  useEffect(
+    () =>
+      onSignedOut(() => {
+        setPicked(null);
+        setWizard(null);
+        setMe(null);
+      }),
+    [],
+  );
   useEffect(() => {
     if (me === 'loading') api.me().then(setMe, () => setMe(null));
   }, [me]);
@@ -153,12 +163,7 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       // storage blocked: back to the first workspace next time
     }
   };
-  const logout = async () => {
-    await api.logout();
-    setPicked(null);
-    setWizard(null);
-    setMe(null);
-  };
+  const logout = () => api.logout();
 
   if (me === 'loading') return null;
   if (!me) {
@@ -187,6 +192,11 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
               setMe('loading');
             },
             requestCode: api.requestCode,
+            resetPassword: async (v) => {
+              await api.resetPassword(v);
+              setSignInAs(null);
+              setMe('loading');
+            },
             register: async (v) => {
               try {
                 await api.register(v);

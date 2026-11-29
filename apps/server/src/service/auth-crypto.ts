@@ -53,16 +53,20 @@ export async function verifyPassword(password: string, stored: string | null): P
 export const ACCESS_TTL_SECONDS = 15 * 60;
 export const REFRESH_TTL_DAYS = 30;
 
-/** cc1.<payload>.<sig>: user id and expiry, signed; nothing secret inside. */
+/** cc1.<payload>.<sig>: user id, issue time (ms) and expiry, signed; nothing secret inside. */
 export function signAccessToken(s: AuthSecrets, userId: string, now = Date.now()): string {
   const exp = Math.floor(now / 1000) + ACCESS_TTL_SECONDS;
-  const payload = b64u(Buffer.from(JSON.stringify({ sub: userId, exp })));
+  const payload = b64u(Buffer.from(JSON.stringify({ sub: userId, iat: now, exp })));
   const sig = b64u(crypto.createHmac('sha256', s.authSecret).update(`cc1.${payload}`).digest());
   return `cc1.${payload}.${sig}`;
 }
 
-/** The user id, or null when the token is malformed, forged or expired. */
-export function verifyAccessToken(s: AuthSecrets, token: string, now = Date.now()): string | null {
+/** The user and the issue time (ms), or null when the token is malformed, forged or expired. */
+export function readAccessToken(
+  s: AuthSecrets,
+  token: string,
+  now = Date.now(),
+): { userId: string; issuedAt: number } | null {
   const [v, payload, sig] = token.split('.');
   if (v !== 'cc1' || !payload || !sig) return null;
   const want = crypto.createHmac('sha256', s.authSecret).update(`cc1.${payload}`).digest();
@@ -71,13 +75,19 @@ export function verifyAccessToken(s: AuthSecrets, token: string, now = Date.now(
   try {
     const p = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
       sub: string;
+      iat?: number;
       exp: number;
     };
-    return p.exp * 1000 > now ? p.sub : null;
+    if (p.exp * 1000 <= now) return null;
+    return { userId: p.sub, issuedAt: p.iat ?? (p.exp - ACCESS_TTL_SECONDS) * 1000 };
   } catch {
     return null;
   }
 }
+
+/** The user id, or null when the token is malformed, forged or expired. */
+export const verifyAccessToken = (s: AuthSecrets, token: string, now = Date.now()) =>
+  readAccessToken(s, token, now)?.userId ?? null;
 
 export const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 export const randomToken = (bytes = 32) => b64u(crypto.randomBytes(bytes));

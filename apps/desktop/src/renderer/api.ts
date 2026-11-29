@@ -29,10 +29,12 @@ import type {
   PluginInfo,
   ProjectSkillList,
   ProjectRow,
+  OtpRequest,
   ReleaseConfigRequest,
   ReleaseSettingsView,
   RemoteRepo,
   RepoRow,
+  ResetPasswordRequest,
   ReviewRequest,
   RoundRecord,
   SetReviewMark,
@@ -107,7 +109,12 @@ async function load(): Promise<Stored | null> {
   }
 }
 
+let signedOut: () => void = () => {};
+/** called when the session ends: signed out here, or the server no longer takes it */
+export const onSignedOut = (fn: () => void) => void (signedOut = fn);
+
 function save(s: Stored | null) {
+  if (!s) signedOut();
   if (!store.available) return;
   // storage refused (no keychain, blocked): the session lasts as long as this page
   void (s ? store.set(KEY, JSON.stringify(s), { persist: s.remember }) : store.remove(KEY)).catch(
@@ -193,8 +200,12 @@ export const api = {
     const t = await call<TokenPair>('POST', '/v1/auth/login', { email, password });
     save((session = { access: t.access_token, refresh: t.refresh_token, remember }));
   },
-  requestCode: (email: string) =>
-    call<unknown>('POST', '/v1/auth/otp', { email, purpose: 'register' }).then(() => undefined),
+  requestCode: (email: string, purpose: OtpRequest['purpose']) =>
+    call<unknown>('POST', '/v1/auth/otp', { email, purpose }).then(() => undefined),
+  async resetPassword(v: ResetPasswordRequest) {
+    const t = await call<TokenPair>('POST', '/v1/auth/password-reset', v);
+    save((session = { access: t.access_token, refresh: t.refresh_token, remember: true }));
+  },
   async register(v: {
     email: string;
     code: string;

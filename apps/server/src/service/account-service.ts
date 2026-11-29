@@ -2,12 +2,20 @@
 // rotating refresh tokens, and the user's workspaces. Registering joins the invitation it came with,
 // otherwise creates the personal workspace.
 import crypto from 'node:crypto';
-import type { Me, OtpRequest, RegisterRequest, TokenPair } from '@cloudcraft/core-protocol';
+import {
+  isStrongPassword,
+  type Me,
+  type OtpRequest,
+  type RegisterRequest,
+  type ResetPasswordRequest,
+  type TokenPair,
+} from '@cloudcraft/core-protocol';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { refreshTokens, userAuthTokens, users } from '../db/schema/index.ts';
+import { refreshTokens, userAuthTokens, users, wsTickets } from '../db/schema/index.ts';
 import { createWorkspace } from '../db/write.ts';
 import {
+  announceSignOut,
   hitRateLimit,
   myWorkspaces,
   previewInvitation,
@@ -87,13 +95,18 @@ export async function requestOtp(db: Db, s: AccountSettings, req: OtpRequest, ip
       expiresAt: sql`now() + make_interval(mins => ${OTP_TTL_MINUTES})`,
     });
   });
-  const already = req.purpose === 'register' && existing;
+  const [subject, text] =
+    req.purpose === 'register'
+      ? existing
+        ? ['mail.otp.exists_subject', 'mail.otp.exists_body']
+        : ['mail.otp.subject', 'mail.otp.body']
+      : existing?.status === 'active'
+        ? ['mail.reset.subject', 'mail.reset.body']
+        : ['mail.reset.none_subject', 'mail.reset.none_body'];
   await s.mailer.send({
     to: email,
-    subject: tr(already ? 'mail.otp.exists_subject' : 'mail.otp.subject'),
-    text: already
-      ? tr('mail.otp.exists_body')
-      : tr('mail.otp.body', { code, minutes: OTP_TTL_MINUTES }),
+    subject: tr(subject!),
+    text: tr(text!, { code, minutes: OTP_TTL_MINUTES }),
   });
 }
 
@@ -190,6 +203,54 @@ export async function register(
         return ctx.workspaceId;
       });
   return { tokens: await issueTokens(db, s, user.id), user_id: user.id, workspace_id: workspaceId };
+}
+
+/**
+ * Forgotten password (06 §10.1): the e-mailed code sets a new password and ends every session of the
+ * account (refresh tokens, WebSocket tickets and connections, access tokens issued before now). An
+ * address without an account answers like a wrong code.
+ */
+export async function resetPassword(
+  db: Db,
+  s: AccountSettings,
+  req: ResetPasswordRequest,
+  ip: string,
+): Promise<TokenPair> {
+  const email = normEmail(req.email);
+  await limit(db, s, 'password_reset', [`ip:${ip}`, `email:${email}`]);
+  // refused before the code is used up
+  if (!isStrongPassword(req.password)) throw new ApiFailure(400, 'auth.password_weak');
+  await checkOtp(db, s, email, PURPOSE.password_reset, req.code);
+  const passwordHash = await hashPassword(req.password);
+  const userId = await db.orm.transaction(async (tx) => {
+    const [user] = await tx
+      .update(users)
+      .set({
+        passwordHash,
+        emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, now())`,
+        rev: sql`${users.rev} + 1`,
+        updatedAt: sql`now()`,
+      })
+      .where(and(sql`lower(${users.email}) = ${email}`, eq(users.status, 'active')))
+      .returning({ id: users.id });
+    if (!user) throw new ApiFailure(400, 'auth.code_invalid');
+    // expired as well: the other devices will still try to refresh, and that must not count as a
+    // replayed token, which would end the session opened below too
+    await tx
+      .update(refreshTokens)
+      .set({
+        revokedAt: sql`coalesce(${refreshTokens.revokedAt}, now())`,
+        expiresAt: sql`least(${refreshTokens.expiresAt}, ${refreshTokens.createdAt})`,
+      })
+      .where(eq(refreshTokens.userId, user.id));
+    await tx
+      .update(wsTickets)
+      .set({ usedAt: sql`now()` })
+      .where(and(eq(wsTickets.userId, user.id), isNull(wsTickets.usedAt)));
+    await announceSignOut(tx, user.id, Date.now());
+    return user.id;
+  });
+  return issueTokens(db, s, userId);
 }
 
 export async function login(
