@@ -174,7 +174,7 @@ export interface TicketDetailVM {
       confirm?: { url: string | null };
     };
     /** 接下来: the round is on its way or stuck, and the caller may take it over */
-    next?: { round: number; stuck: boolean };
+    next?: { round: number; now: 'fixing' | 'stuck' | 'asking' };
     /** 确认之后: what confirming does, for a ticket with a 待原平台确认 (its platform) */
     afterConfirm?: string;
   };

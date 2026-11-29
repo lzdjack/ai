@@ -2676,7 +2676,8 @@
   "wb.rail.taken": "第 {round} 轮 · {name}接手",
   "wb.rail.next": "接下来",
   "wb.rail.next_fixing": "验证完交付第 {round} 轮，通知你审核。\n受阻会停下来问你，不会自己猜。",
-  "wb.rail.next_stuck": "在「执行日志」里补充信息，让 Bot 接着做；\n或者接手，自己在本地改。",
+  "wb.rail.next_stuck": "在「执行日志」里补充信息，让 Bot 接着做；也可以接手，自己在本地改。",
+  "wb.rail.next_asking": "回答 Bot 的提问，它从停下的这一步接着做；也可以接手，自己在本地改。",
   "wb.reason.human_no_changes": "分支上没有改动",
   "wb.reason.human_head_moved": "{repo} 的分支在提交之后又推过，重新提交一次",
   "wb.delivery.by_human": "人工修复 · {name}",
@@ -2719,7 +2720,8 @@
   "wb.takeover.checking": "门禁检查中",
   "wb.takeover.checking_body": "正在检查你推送的改动，通过后进入「待我审核」。",
   "wb.takeover.by_hand": "人工修复中",
-  "wb.takeover.failed": "没通过门禁：{reason}。改完推送后可以再提交。",
+  "wb.takeover.stopped": "已停下",
+  "wb.takeover.failed": "{reason}。改完推送后可以再提交。",
   "wb.takeover.see_log": "看执行日志 ›",
   "wb.takeover.given_back": "{name}放弃接手，退回 Bot 重修"
 }

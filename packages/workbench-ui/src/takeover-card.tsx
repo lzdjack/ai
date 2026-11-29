@@ -124,9 +124,14 @@ export function TakeoverCard({
             <div className="f13 t3">{t('wb.takeover.loading')}</div>
           ) : (
             <>
-              {info.repos.map((r) => (
-                <RepoSteps key={r.repo} repo={r} info={info} />
-              ))}
+              <div className="row g8 f13" style={{ alignItems: 'flex-start' }}>
+                <span className="wb-takeover-no">1</span>
+                <div className="col g8 grow" style={{ minWidth: 0 }}>
+                  {info.repos.map((r) => (
+                    <RepoSteps key={r.repo} repo={r} info={info} />
+                  ))}
+                </div>
+              </div>
               <div className="row g8 f13">
                 <span className="wb-takeover-no">2</span>
                 <span className="grow">{t('wb.takeover.step2')}</span>
@@ -146,9 +151,7 @@ export function TakeoverCard({
       {mine && !item.checking ? (
         <>
           <div className="row g10" style={{ marginTop: 12 }}>
-            <span className="f13 w6 t2" style={{ flex: 'none' }}>
-              {t('wb.takeover.restart')}
-            </span>
+            <span className="f13 w6 t2 wb-takeover-label">{t('wb.takeover.restart')}</span>
             <div className="grow" style={{ minWidth: 0 }}>
               <RestartSelect
                 nodes={nodes}
@@ -160,11 +163,11 @@ export function TakeoverCard({
             </div>
           </div>
           {FIELDS.map((k) => (
-            <label key={k} className="col wb-takeover-field">
-              <span className="wb-flabel">{t(`wb.takeover.${k}`)}</span>
+            <label key={k} className="row g10 wb-takeover-field">
+              <span className="f13 w6 t2 wb-takeover-label">{t(`wb.takeover.${k}`)}</span>
               <textarea
-                className="wb-field"
-                rows={2}
+                className="wb-field is-well"
+                rows={1}
                 value={text[k]}
                 maxLength={5000}
                 onChange={(e) => setText({ ...text, [k]: e.target.value })}
@@ -227,18 +230,17 @@ function RepoSteps({ repo, info }: { repo: TakeoverInfo['repos'][number]; info: 
     );
   return (
     <div className="col g4">
+      {info.repos.length > 1 ? (
+        <span className="f12 t2">{t('wb.takeover.repo', { repo: repo.repo })}</span>
+      ) : null}
       <div className="row g8 f13">
-        <span className="wb-takeover-no">1</span>
-        {info.repos.length > 1 ? (
-          <span style={{ flex: 'none' }}>{t('wb.takeover.repo', { repo: repo.repo })}</span>
-        ) : null}
         <code className="mono wb-takeover-cmd grow">{command}</code>
         <button type="button" className="wb-link f12 rv-plain" onClick={copy}>
           <CopyIcon width={12} height={12} />{' '}
           {t(copied ? 'wb.takeover.copied' : 'wb.takeover.copy')}
         </button>
       </div>
-      <div className="f12 t3 wb-takeover-sub">
+      <div className="f12 t3 wb-takeover-fact">
         {!repo.reachable
           ? t('wb.takeover.unreachable', { base: repo.base_ref })
           : repo.remote_head
@@ -246,7 +248,7 @@ function RepoSteps({ repo, info }: { repo: TakeoverInfo['repos'][number]; info: 
             : t('wb.takeover.not_remote', { base: repo.base_ref })}
       </div>
       {repo.bot_files.length ? (
-        <div className="f12 t3 wb-takeover-sub">
+        <div className="f12 t3 wb-takeover-fact">
           {t('wb.takeover.bot_files', {
             n: repo.bot_files.length,
             files: repo.bot_files.map((f) => f.replace(/^\S+\s+/, '')).join(t('ob.list_sep')),

@@ -185,7 +185,7 @@ export function TicketRail({
             <Card style={{ padding: '12px 14px' }}>
               <div className="wb-mini">{t('wb.rail.next')}</div>
               <div className="f12 t2" style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}>
-                {t(rail.next.stuck ? 'wb.rail.next_stuck' : 'wb.rail.next_fixing', {
+                {t(`wb.rail.next_${rail.next.now}`, {
                   round: rail.next.round,
                 })}
               </div>

@@ -260,11 +260,26 @@ export async function takeoverInfo(
       files: await botFiles(tx, c),
       restart: await choicesOf(tx, c.round),
       head: await headReader(tx, sources, c.plan),
+      readOnly: (
+        await tx
+          .select({ id: repos.id })
+          .from(repos)
+          .where(
+            and(
+              inArray(
+                repos.id,
+                (c.plan.repos ?? []).map((r) => r.id),
+              ),
+              eq(repos.accessMode, 'read_only'),
+            ),
+          )
+      ).map((r) => r.id),
     };
   });
   const branch = x.c.round.takeoverBranch!;
   const list = [];
-  for (const r of x.c.plan.repos ?? []) {
+  // a repository connected for reading only is not one to change
+  for (const r of (x.c.plan.repos ?? []).filter((r) => !x.readOnly.includes(r.id))) {
     const head = await x.head(r.id, branch).catch(() => undefined);
     list.push({
       repo: r.name,

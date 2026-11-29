@@ -767,7 +767,7 @@
   margin-top: 12px;
   padding: 12px 14px;
   border-radius: 14px;
-  background: var(--fill);
+  background: var(--glass-2);
   line-height: 1.6;
 }
 .wb-takeover-failed {
@@ -794,13 +794,21 @@
 }
 .wb-takeover-sub {
   padding-left: 28px;
+}
+.wb-takeover-fact {
   overflow-wrap: anywhere;
 }
 .wb-takeover-field {
-  margin-top: 12px;
+  margin-top: 8px;
+}
+.wb-takeover-label {
+  width: 104px;
+  flex: none;
 }
 .wb-takeover-field .wb-field {
-  min-height: 56px;
+  min-height: var(--ctl-md);
+  padding-top: 6px;
+  padding-bottom: 6px;
 }
 .wb-question-exits {
   margin-top: 12px;

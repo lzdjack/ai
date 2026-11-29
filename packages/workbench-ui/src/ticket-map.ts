@@ -343,7 +343,7 @@ export function ticketVM(
         ? r.steps.map((s) => s.title ?? t(`wb.step.${s.key}`))
         : [t('wb.step.prepare'), t('wb.step.fix'), t('wb.step.verify')],
       minutes: r.delivery ? minutesBetween(r.started_at, r.delivery.delivered_at) : 0,
-      ...(r.executor === 'human' && !delivered
+      ...(r.executor === 'human'
         ? {
             stepStates: r.steps.map((s) =>
               s.status === 'done' || s.status === 'skipped_inherited'
@@ -352,7 +352,17 @@ export function ticketVM(
                   ? ('warn' as const)
                   : ('todo' as const),
             ),
-            note: t(r.takeover?.checking ? 'wb.takeover.checking' : 'wb.takeover.by_hand'),
+            ...(delivered
+              ? {}
+              : {
+                  note: t(
+                    r !== last || r.status === 'stopped'
+                      ? 'wb.takeover.stopped'
+                      : r.takeover?.checking
+                        ? 'wb.takeover.checking'
+                        : 'wb.takeover.by_hand',
+                  ),
+                }),
           }
         : {}),
       ...(paused && r.steps.length
@@ -499,7 +509,7 @@ export function ticketVM(
                 : `wb.rail.now.${d.status}`,
               { round: last.round_no },
             ),
-            sub: card ? shortTime(card.delivered_at, t) : shortTime(last.started_at, t),
+            sub: shortTime(card?.delivered_at ?? taken?.at ?? last.started_at, t),
             current: !nofixer,
           },
     );
@@ -616,7 +626,18 @@ export function ticketVM(
           ? { confirm: { url: d.source?.url ?? null } }
           : {}),
       },
-      ...(canTake ? { next: { round: last.round_no, stuck: d.status === 'needs_help' } } : {}),
+      ...(canTake
+        ? {
+            next: {
+              round: last.round_no,
+              now: asking
+                ? ('asking' as const)
+                : d.status === 'needs_help'
+                  ? ('stuck' as const)
+                  : ('fixing' as const),
+            },
+          }
+        : {}),
       ...(pc ? { afterConfirm: pc.platform } : {}),
     },
   };
