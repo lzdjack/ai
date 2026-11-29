@@ -131,11 +131,21 @@ export const InvitationRow = Type.Object({
 });
 
 export const InvitationPreview = Type.Object({
+  /** lets a client that is already in this workspace say so instead of asking again */
+  workspace_id: Uuid,
   workspace_name: Type.String(),
   workspace_kind: Type.String(),
   owner_name: Type.String(),
   inviter_name: Type.String(),
   role_key: Type.String(),
+  /** a custom role's own name; null for a built-in role (named from its key) */
+  role_name: Type.Union([Type.String(), Type.Null()]),
+  /** the department a department invitation link joins */
+  org_unit_name: Type.Union([Type.String(), Type.Null()]),
+  /** the preset projects, by name */
+  project_names: Type.Array(Type.String()),
+  /** bound to one address: only that account can accept it (shown so the holder can switch) */
+  invited_email: Type.Union([Type.String(), Type.Null()]),
   expires_at: Type.String(),
 });
 export type InvitationPreview = Static<typeof InvitationPreview>;

@@ -7,7 +7,12 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { refreshTokens, userAuthTokens, users } from '../db/schema/index.ts';
 import { createWorkspace } from '../db/write.ts';
-import { hitRateLimit, myWorkspaces, takeOtpAttempt } from '../repo/account-repo.ts';
+import {
+  hitRateLimit,
+  myWorkspaces,
+  previewInvitation,
+  takeOtpAttempt,
+} from '../repo/account-repo.ts';
 import {
   ACCESS_TTL_SECONDS,
   REFRESH_TTL_DAYS,
@@ -17,6 +22,7 @@ import {
   normEmail,
   otpHash,
   randomToken,
+  invitationHash,
   sha256,
   signAccessToken,
   verifyPassword,
@@ -141,6 +147,14 @@ export async function register(
 ): Promise<{ tokens: TokenPair; user_id: string; workspace_id: string }> {
   const email = normEmail(req.email);
   await limit(db, s, 'register', [`ip:${ip}`, `email:${email}`]);
+  // a dead or someone else's invitation is refused before the code is used up and the account
+  // exists, so a failed join never leaves an account without a workspace
+  if (req.invitation) {
+    const inv = await previewInvitation(db.orm, invitationHash(req.invitation));
+    if (!inv) throw new ApiFailure(404, 'invitation.not_found');
+    if (inv.invited_email && normEmail(inv.invited_email) !== email)
+      throw new ApiFailure(403, 'invitation.email_mismatch');
+  }
   await checkOtp(db, s, email, PURPOSE.register, req.code);
   const passwordHash = await hashPassword(req.password);
   const [user] = await db.orm

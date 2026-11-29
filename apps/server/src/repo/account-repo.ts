@@ -54,11 +54,16 @@ export async function myWorkspaces(db: Exec, userId: string) {
 
 export async function previewInvitation(db: Exec, hash: string) {
   const r = await db.execute<{
+    workspace_id: string;
     workspace_name: string;
     workspace_kind: string;
     owner_name: string | null;
     inviter_name: string;
     role_key: string;
+    role_name: string | null;
+    org_unit_name: string | null;
+    project_names: string[];
+    invited_email: string | null;
     expires_at: Date;
   }>(sql`select * from app_preview_invitation(${hash})`);
   return r.rows[0] ?? null;

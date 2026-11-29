@@ -53,9 +53,11 @@ import type {
   WorkspaceDetail,
   NotificationList,
   NotifySettingsView,
+  InvitationPreview,
 } from '@cloudcraft/core-protocol';
 import type {
   IntakeCalls,
+  InviteCalls,
   NotifyCalls,
   OnboardingCalls,
   OrgCalls,
@@ -208,6 +210,17 @@ export const api = {
       );
     save((session = null));
   },
+};
+
+/** Looking up and accepting an invitation (06 §10.1): only the code or link token goes to the server. */
+export const inviteCalls: InviteCalls = {
+  preview: (invitation) =>
+    call<InvitationPreview>(
+      'GET',
+      `/v1/invitations/preview?invitation=${encodeURIComponent(invitation)}`,
+    ),
+  accept: (invitation) =>
+    call<{ workspace_id: string }>('POST', '/v1/invitations/accept', { invitation }),
 };
 
 interface Page<T> {

@@ -16,7 +16,7 @@ import type {
   TicketDetail,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
-import { parseDeepLink, ticketLink } from '@cloudcraft/core-protocol';
+import { ticketLink } from '@cloudcraft/core-protocol';
 import {
   AppShell,
   Dock,
@@ -66,6 +66,7 @@ import {
   ticketCalls,
 } from './api.ts';
 import { host } from './host.ts';
+import { onLink } from './links.ts';
 import { aboutNotices, aboutOrg, aboutTicket, aboutTickets, useLive } from './live.ts';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
@@ -113,6 +114,8 @@ function Shell(p: {
   onDock: (k: DockKind) => void;
   /** the notification bell (not in the demo) */
   bell?: ReactNode;
+  /** the avatar's account menu (not in the demo) */
+  account?: ReactNode;
   children: ReactNode;
 }) {
   const t = useT();
@@ -123,6 +126,7 @@ function Shell(p: {
           status={p.status}
           user={{ name: p.me.display_name, initial: p.me.display_name.slice(0, 1) }}
           bell={p.bell}
+          account={p.account}
         />
       }
       dock={
@@ -190,30 +194,25 @@ export interface AppEntry {
   projectId?: string | null;
 }
 
-export function App(p: {
+export interface AppProps {
   forcedTheme: boolean;
   me: Me;
+  /** the workspace on screen (switched in the avatar menu) */
+  workspaceId: string;
   entry?: AppEntry;
   onOpenWizard: (step: WizardStep, projectId: string | null) => void;
-}) {
+  /** the avatar's account menu */
+  account: ReactNode;
+}
+
+export function App(p: AppProps) {
   if (new URLSearchParams(location.search).get('demo') === '1')
     return <DemoApp forcedTheme={p.forcedTheme} me={p.me} />;
   return <LiveApp {...p} />;
 }
 
-function LiveApp({
-  forcedTheme,
-  me,
-  entry,
-  onOpenWizard,
-}: {
-  forcedTheme: boolean;
-  me: Me;
-  entry?: AppEntry;
-  onOpenWizard: (step: WizardStep, projectId: string | null) => void;
-}) {
+function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, account }: AppProps) {
   const t = useT();
-  const ws = me.workspaces[0]!.id;
   const calls = useMemo(() => ticketCalls(ws), [ws]);
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
   const [items, setItems] = useState<TicketSummary[]>([]);
@@ -267,16 +266,15 @@ function LiveApp({
   );
   // a ticket asked for by a cloudcraft:// link or a clicked notice, opened once the list has it
   const [wanted, setWanted] = useState<string | null>(null);
-  useEffect(() => {
-    const links = host.notifications_deepLink;
-    if (!links.available) return;
-    return links.onOpenLink((link) => {
-      const to = parseDeepLink(link);
-      if (to?.kind !== 'ticket' || to.workspace_id !== ws) return;
-      setDock('chat');
-      setWanted(to.ticket_id);
-    });
-  }, [ws]);
+  useEffect(
+    () =>
+      onLink('ticket', (to) => {
+        if (to.workspace_id !== ws) return;
+        setDock('chat');
+        setWanted(to.ticket_id);
+      }),
+    [ws],
+  );
   // the caller's new notices become system notifications; a ticket's one opens the ticket
   useEffect(() => {
     const notices = host.notifications_deepLink;
@@ -480,6 +478,7 @@ function LiveApp({
     me,
     forcedTheme,
     bell: <NotifyBell calls={notices} follow={followNotices} onOpen={openNotice} />,
+    account,
     status: sourcePills(t, sources),
     chatBadge: waiting || undefined,
     releaseBadge: releaseWaiting || undefined,

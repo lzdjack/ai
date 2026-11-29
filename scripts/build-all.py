@@ -132,6 +132,7 @@ RENDERS = [
     ("v5/runner-server-pc.html", "", "pages/PC-连接团队服务器"),
     ("v5/runner-select-pc.html", "", "pages/PC-选择执行环境"),
     ("v5/join-invite-pc.html", "", "pages/PC-邀请加入"),
+    ("v5/invite-register-pc.html", "", "pages/PC-邀请注册"),
     ("v5/pc-invite-expired.html", "", "pages/PC-邀请失效与切号"),
     ("v5/reset-pwd-pc.html", "", "pages/PC-重置密码"),
     ("v5/pc-ws-switch.html", "", "pages/PC-头像菜单-切换空间与升级团队"),

@@ -12,6 +12,12 @@ export type HostCapability<T> =
 export interface HostClipboard {
   readText(): Promise<string>;
   writeText(text: string): Promise<void>;
+  /**
+   * Reads without asking: null when reading would put up a permission prompt (a browser that has
+   * not been allowed yet) or the host refuses. For looking at the clipboard unasked, such as
+   * recognising a copied invitation when the window comes to the front (06 §10.1).
+   */
+  readTextQuietly(): Promise<string | null>;
 }
 
 export interface HostSecureStorage {
@@ -70,7 +76,10 @@ export interface HostPlatformAdapter {
 
 export const DEEP_LINK_SCHEME = 'cloudcraft:';
 
-export type DeepLink = { kind: 'ticket'; workspace_id: string; ticket_id: string };
+export type DeepLink =
+  | { kind: 'ticket'; workspace_id: string; ticket_id: string }
+  /** `cloudcraft://join?token=…`: an invitation link opened in the client (06 §10.1) */
+  | { kind: 'join'; invitation: string };
 
 /** `cloudcraft://workspaces/<ws>/tickets/<id>` */
 export const ticketLink = (workspaceId: string, ticketId: string) =>
@@ -87,6 +96,10 @@ export function parseDeepLink(link: string): DeepLink | null {
     return null;
   }
   if (u.protocol !== DEEP_LINK_SCHEME) return null;
+  if (u.host === 'join') {
+    const found = findInvitation(u.searchParams.get('token') ?? '');
+    return found ? { kind: 'join', invitation: found } : null;
+  }
   const parts = [u.host, ...u.pathname.split('/')].filter(Boolean).map(decodeURIComponent);
   const [a, ws, b, id] = parts;
   if (
@@ -98,4 +111,24 @@ export function parseDeepLink(link: string): DeepLink | null {
   )
     return { kind: 'ticket', workspace_id: ws!, ticket_id: id! };
   return null;
+}
+
+// Base32 without look-alikes (0/O, 1/I/L), the alphabet of the server's short codes
+const CODE = /#CC-([A-HJKMNP-Z2-9]{4})-([A-HJKMNP-Z2-9]{4})-([A-HJKMNP-Z2-9]{4})#/;
+const JOIN_URL = /\bhttps?:\/\/[^\s/]+(?:\/[^\s]*)?\/join\/([A-Za-z0-9_-]{32,})(?![A-Za-z0-9_-])/;
+const TOKEN = /^[A-Za-z0-9_-]{32,}$/;
+
+/**
+ * The invitation in a piece of text, in this product's formats only: a join link
+ * `https://<host>/join/<token>` (its token), a short code `#CC-XXXX-XXXX-XXXX#`, or a bare token.
+ * Only what this returns is sent to the server, never the text around it (06 §10.1).
+ */
+export function findInvitation(text: string): string | null {
+  if (text.length > 4000) return null;
+  const link = JOIN_URL.exec(text);
+  if (link) return link[1]!;
+  const code = CODE.exec(text);
+  if (code) return `#CC-${code[1]}-${code[2]}-${code[3]}#`;
+  const t = text.trim();
+  return TOKEN.test(t) ? t : null;
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """补齐 UI 全链路审计发现的 6 张缺失高保真设计图（亮色 + 暗色）：
 1. reference/src/v5/reset-pwd-pc.html       (1440×900)  → PC-重置密码
-2. reference/src/v5/join-invite-pc.html     (1440×900)  → PC-邀请加入
+2. reference/src/v5/join-invite-pc.html     (1440×900)  → PC-邀请加入（私有部署免 SMTP）
+2b. reference/src/v5/invite-register-pc.html (1440×900) → PC-邀请注册（有邮件服务：注册卡片带上邀请）
 3. reference/src/v5/m-auth-extra.html       (1440×1000) → 移动端-重设密码与邀请
 4. reference/src/v5/onboard-pc-3-acct.html  (1440×900)  → PC-步骤器-3-添加账号
 5. reference/src/v5/onboard-pc-4-log.html   (1440×900)  → PC-步骤器-4-体检完整日志
@@ -147,6 +148,46 @@ invite_card = f'''<div class="card glass" style="width:460px;padding:28px 36px 2
   <div class="f12 t3" style="margin-top:11px;text-align:center">此链接仅首次设密有效；如已失效，请联系管理员在设置中重新复制</div>
 </div>'''
 invite_pc = pc_wrap("邀请加入 · PC", invite_card, "首次设密完成后直接进入第 1 步「连接器与鉴权」，管理员预填项目与工单源自动继承")
+
+
+# ============ 2b. PC 邀请注册（SaaS / 有邮件服务：注册卡片带上邀请，验证码照常要；2026-11-29 P10d） ============
+# 免 SMTP 的设密页（上面的 PC-邀请加入）只给私有部署；这里复用 PC-注册 的字段，顶部加邀请信息框，
+# 邀请绑定了邮箱就锁住邮箱。不显示外部系统身份（连接器是登录后才接的）。
+invite_reg_card = f'''<div class="card glass" style="width:460px;padding:26px 36px 24px;align-items:stretch">
+  <div class="row" style="margin-bottom:2px">
+    <span class="tag tg-b" style="height:22px;font-size:11px">{I("link",12)}团队邀请 · 24 小时内有效</span>
+    <span class="grow"></span>
+    <span class="f12 lnk">已有账号，去登录 ›</span>
+  </div>
+  <div style="display:flex;flex-direction:column;align-items:center;margin-top:2px">
+    <img src="logo.svg" width="66" height="66" alt="" style="margin:-2px 0 0">
+    <div style="font-size:20px;font-weight:800;margin-top:4px">注册并加入「星辰研发中心」</div>
+  </div>
+  <div class="ctxbox" style="margin-top:14px">
+    <div class="row g10">
+      <span class="av" style="width:36px;height:36px;font-size:14px;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414">林</span>
+      <div class="grow" style="min-width:0">
+        <div class="f13 w7 ell">林晓 邀请你加入「星辰研发中心」</div>
+        <div class="f12 t2" style="margin-top:2px">预设部门：OKR 产研 · 角色：成员</div>
+      </div>
+    </div>
+  </div>
+  <div style="margin-top:14px">
+    <div class="lab">工作邮箱<span class="tag tg-g" style="height:18px;font-size:10.5px;margin-left:auto">邀请指定</span></div>
+    <div class="inp ro">{MAIL}<span class="grow">lin.x@company.com</span>{I("lock",15,st="color:var(--text-3)")}</div>
+  </div>
+  <div style="margin-top:10px">
+    <div class="lab">邮箱验证码</div>
+    <div class="inp focus">{SHIELD}<span class="grow mono" style="letter-spacing:2px;font-weight:600">482 910</span><span class="cbtn sent">58s 后重发</span></div>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1.25fr;gap:10px;margin-top:10px">
+    <div><div class="lab">昵称</div><div class="inp">{I("user",17)}<span class="grow">林晓</span></div></div>
+    <div><div class="lab">设置密码</div><div class="inp">{LOCK}<span class="grow t3" style="font-size:13px">8 位以上字母数字</span></div></div>
+  </div>
+  <button class="btnL pri" style="margin-top:16px">验证并加入「星辰研发中心」</button>
+  <div class="f12 t3" style="margin-top:10px;text-align:center">同时为你建一个个人空间 · 注册即同意服务条款与隐私政策</div>
+</div>'''
+invite_reg_pc = pc_wrap("邀请注册 · PC", invite_reg_card, "邀请没有指定邮箱时，邮箱可以填你自己的工作邮箱")
 
 
 # ============ 3. 移动端 重设密码与邀请（3 屏 1440×1000） ============
@@ -746,6 +787,7 @@ m_preview = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><t
 outputs = {
     "reset-pwd-pc.html": reset_pc,
     "join-invite-pc.html": invite_pc,
+    "invite-register-pc.html": invite_reg_pc,
     "m-auth-extra.html": m_auth_extra,
     "onboard-pc-3-acct.html": onboard_pc_3_acct,
     "onboard-pc-4-log.html": onboard_pc_4_log,
