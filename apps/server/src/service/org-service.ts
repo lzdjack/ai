@@ -84,7 +84,7 @@ async function activeMember(tx: Tx, userId: string) {
 }
 
 /** The member's permissions may have changed: clients reload what they cache (06 §3.7). */
-async function bumpEpoch(tx: Tx, ctx: ActorCtx, userIds: Iterable<string>) {
+export async function bumpEpoch(tx: Tx, ctx: ActorCtx, userIds: Iterable<string>) {
   for (const uid of new Set(userIds)) {
     const m = await activeMember(tx, uid);
     if (!m) continue;

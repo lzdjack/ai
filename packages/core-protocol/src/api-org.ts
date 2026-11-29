@@ -70,3 +70,39 @@ export const SetMemberOrgUnitsRequest = Type.Object({
   ),
 });
 export type SetMemberOrgUnitsRequest = Static<typeof SetMemberOrgUnitsRequest>;
+
+// ---------- roles (06 §2.3, 01 §10.7 「角色与权限」) ----------
+
+export const RoleRow = Type.Object({
+  id: Uuid,
+  key: Type.String(),
+  /** set for custom roles; built-in roles are named by the client from their key */
+  name: Nullable(Type.String()),
+  is_builtin: Type.Boolean(),
+  is_owner: Type.Boolean(),
+  /** what the role grants now (built-in roles: the code's keys plus plugin keys stored on top) */
+  permissions: Type.Array(Type.String()),
+  /** members bound to it across the workspace */
+  member_count: Type.Integer(),
+  rev: Type.Integer(),
+});
+export type RoleRow = Static<typeof RoleRow>;
+
+const RoleName = Type.String({ minLength: 1, maxLength: 30 });
+
+/** A custom role starts as a copy of a template role (never the owner role). */
+export const CreateRoleRequest = Type.Object({ name: RoleName, from_role_id: Uuid });
+export type CreateRoleRequest = Static<typeof CreateRoleRequest>;
+
+export const UpdateRoleRequest = Type.Object({
+  rev: Type.Integer({ minimum: 0 }),
+  name: Type.Optional(RoleName),
+  permissions: Type.Optional(Type.Array(Type.String({ maxLength: 120 }), { maxItems: 200 })),
+});
+export type UpdateRoleRequest = Static<typeof UpdateRoleRequest>;
+
+/** Replaces the workspace-wide roles of a member. */
+export const SetMemberRolesRequest = Type.Object({
+  role_ids: Type.Array(Uuid, { minItems: 1, maxItems: 10 }),
+});
+export type SetMemberRolesRequest = Static<typeof SetMemberRolesRequest>;

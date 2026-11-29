@@ -5,13 +5,16 @@ import {
   AcceptInvitationRequest,
   CreateInvitationRequest,
   CreateOrgUnitRequest,
+  CreateRoleRequest,
   CreateWorkspaceRequest,
   LoginRequest,
   OtpRequest,
   RefreshRequest,
   RegisterRequest,
   SetMemberOrgUnitsRequest,
+  SetMemberRolesRequest,
   UpdateOrgUnitRequest,
+  UpdateRoleRequest,
   WsTicketRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -24,6 +27,7 @@ import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as iam from '../service/iam-service.ts';
 import * as org from '../service/org-service.ts';
+import * as rbac from '../service/role-service.ts';
 
 const WsParams = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const ItemParams = Type.Object({
@@ -109,6 +113,67 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
         p.user,
         req.body as Static<typeof SetMemberOrgUnitsRequest>,
       );
+      return reply.code(204).send();
+    },
+  );
+
+  app.put(
+    '/v1/workspaces/:ws/members/:user/roles',
+    { schema: { params: MemberParams, body: SetMemberRolesRequest } },
+    async (req, reply) => {
+      const p = req.params as Static<typeof MemberParams>;
+      await rbac.setMemberRoles(
+        db,
+        user(req),
+        p.ws,
+        p.user,
+        req.body as Static<typeof SetMemberRolesRequest>,
+      );
+      return reply.code(204).send();
+    },
+  );
+
+  // roles (06 §2.3, 01 §10.7 「角色与权限」)
+  app.get('/v1/workspaces/:ws/roles', { schema: { params: WsParams } }, async (req) => ({
+    items: await rbac.listRoles(db, user(req), (req.params as Static<typeof WsParams>).ws),
+    next_cursor: null,
+    has_more: false,
+  }));
+  app.post(
+    '/v1/workspaces/:ws/roles',
+    { schema: { params: WsParams, body: CreateRoleRequest } },
+    async (req, reply) =>
+      reply
+        .code(201)
+        .send(
+          await rbac.createRole(
+            db,
+            user(req),
+            (req.params as Static<typeof WsParams>).ws,
+            req.body as Static<typeof CreateRoleRequest>,
+          ),
+        ),
+  );
+  app.patch(
+    '/v1/workspaces/:ws/roles/:id',
+    { schema: { params: ItemParams, body: UpdateRoleRequest } },
+    async (req) => {
+      const p = req.params as Static<typeof ItemParams>;
+      return rbac.updateRole(
+        db,
+        user(req),
+        p.ws,
+        p.id,
+        req.body as Static<typeof UpdateRoleRequest>,
+      );
+    },
+  );
+  app.delete(
+    '/v1/workspaces/:ws/roles/:id',
+    { schema: { params: ItemParams, querystring: RevQuery } },
+    async (req, reply) => {
+      const p = req.params as Static<typeof ItemParams>;
+      await rbac.deleteRole(db, user(req), p.ws, p.id, (req.query as Static<typeof RevQuery>).rev);
       return reply.code(204).send();
     },
   );
