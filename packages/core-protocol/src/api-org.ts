@@ -10,7 +10,7 @@ const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(t: T) =>
 export const ORG_PROJECT_ACCESS = ['write', 'read', 'none'] as const;
 export const OrgUnitProjectGrant = Type.Object({
   project_id: Uuid,
-  access: Type.Union(ORG_PROJECT_ACCESS.map((a) => Type.Literal(a))),
+  access: Type.Union([Type.Literal('write'), Type.Literal('read'), Type.Literal('none')]),
 });
 export type OrgUnitProjectGrant = Static<typeof OrgUnitProjectGrant>;
 

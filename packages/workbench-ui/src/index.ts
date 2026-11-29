@@ -20,3 +20,4 @@ export * from './fixer-dialog.tsx';
 export * from './intake-members.tsx';
 export * from './workflow-editor.tsx';
 export * from './oplog.tsx';
+export * from './org-parts.tsx';

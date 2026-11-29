@@ -96,6 +96,7 @@ export const Member = Type.Object({
   ),
   joined_at: Type.String(),
 });
+export type Member = Static<typeof Member>;
 
 export const CreateInvitationRequest = Type.Object({
   /** optional: bind the invitation to one address */
@@ -114,8 +115,11 @@ export const CreatedInvitation = Type.Object({
   token: Type.String(),
   /** shown once: #CC-XXXX-XXXX-XXXX# */
   short_code: Type.String(),
+  /** shown once: the join page of this invitation */
+  link: Type.String(),
   expires_at: Type.String(),
 });
+export type CreatedInvitation = Static<typeof CreatedInvitation>;
 
 export const InvitationRow = Type.Object({
   id: Uuid,

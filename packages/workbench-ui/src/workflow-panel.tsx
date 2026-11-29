@@ -38,6 +38,8 @@ export function Pick(p: {
   onChange: (k: string | null) => void;
   disabled?: boolean;
   className?: string;
+  /** a long list scrolls inside its menu past this height */
+  menuMax?: number;
 }) {
   const [open, setOpen] = useState(false);
   const cur = p.choices.find((c) => c.key === p.value) ?? p.choices[0];
@@ -60,7 +62,15 @@ export function Pick(p: {
       {open ? (
         <>
           <div className="ik-popscrim" onClick={() => setOpen(false)} />
-          <div className="cc-menu ik-pop" role="listbox" style={{ left: 0, minWidth: '100%' }}>
+          <div
+            className="cc-menu ik-pop"
+            role="listbox"
+            style={{
+              left: 0,
+              minWidth: '100%',
+              ...(p.menuMax ? { maxHeight: p.menuMax, overflowY: 'auto' } : {}),
+            }}
+          >
             {p.choices.map((c) => (
               <button
                 key={c.key ?? ''}

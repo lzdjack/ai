@@ -45,8 +45,19 @@ import type {
   OpLogList,
   RestorePreview,
   RestoreResult,
+  CreatedInvitation,
+  Member,
+  MemberHandover,
+  OrgUnitRow,
+  RoleRow,
+  WorkspaceDetail,
 } from '@cloudcraft/core-protocol';
-import type { IntakeCalls, OnboardingCalls, SettingsCalls } from '@cloudcraft/workbench-ui';
+import type {
+  IntakeCalls,
+  OnboardingCalls,
+  OrgCalls,
+  SettingsCalls,
+} from '@cloudcraft/workbench-ui';
 import { host } from './host.ts';
 
 const KEY = 'cc.session';
@@ -299,6 +310,28 @@ export function intakeCalls(ws: string): IntakeCalls {
 }
 
 /** The workbench's ticket calls in one workspace (06 §2.5; 05 steps 3–4). */
+/** 设置 → 成员与身份: members, departments, roles, invitations, deactivation (06 §2.3). */
+export function orgCalls(ws: string): OrgCalls {
+  const w = `/v1/workspaces/${ws}`;
+  return {
+    workspace: () => call<WorkspaceDetail>('GET', w),
+    members: () => call<Page<Member>>('GET', `${w}/members`).then((r) => r.items),
+    roles: () => call<Page<RoleRow>>('GET', `${w}/roles`).then((r) => r.items),
+    createRole: (body) => call<RoleRow>('POST', `${w}/roles`, body),
+    updateRole: (id, body) => call<RoleRow>('PATCH', `${w}/roles/${id}`, body),
+    orgUnits: () => call<Page<OrgUnitRow>>('GET', `${w}/org-units`).then((r) => r.items),
+    createOrgUnit: (body) => call<OrgUnitRow>('POST', `${w}/org-units`, body),
+    updateOrgUnit: (id, body) => call<OrgUnitRow>('PATCH', `${w}/org-units/${id}`, body),
+    setMemberRoles: (user, role_ids) =>
+      call<unknown>('PUT', `${w}/members/${user}/roles`, { role_ids }),
+    setMemberOrgUnits: (user, body) => call<unknown>('PUT', `${w}/members/${user}/org-units`, body),
+    invite: (body) => call<CreatedInvitation>('POST', `${w}/invitations`, body),
+    handover: (user) => call<MemberHandover>('GET', `${w}/members/${user}/handover`),
+    deactivate: (user, successor_user_id) =>
+      call<unknown>('POST', `${w}/members/${user}/deactivate`, { successor_user_id }),
+  };
+}
+
 export function ticketCalls(ws: string) {
   const w = `/v1/workspaces/${ws}`;
   return {

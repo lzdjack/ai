@@ -1,0 +1,298 @@
+/* 设置 → 成员与身份（01 §10.7；定稿图 PC-设置-成员与身份、PC-设置-角色与权限、PC-组织-*）。
+   数值取自 scripts/pages_pc.py 的 p_members 与 scripts/gen-org-suite.py 的 .org-tree / .ot-item /
+   .inherit-box / .pgrid / .pcard / .admin-portal。 */
+
+/* —— 中栏：部门树 / 角色列表 + 主区 —— */
+.org-wrap {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.org-tree {
+  width: 192px;
+  flex: none;
+  border-right: 1px solid var(--hair);
+  padding: 12px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  background: color-mix(in srgb, var(--text) 1.8%, transparent);
+}
+.org-tree.is-roles {
+  width: 220px;
+}
+.ot-h {
+  display: flex;
+  align-items: center;
+  padding: 2px 6px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+.ot-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 31px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+}
+.ot-item:not(.on):hover {
+  background: var(--hover-tint);
+}
+.ot-item.is-parent {
+  font-weight: 600;
+  color: var(--text);
+}
+.ot-item.on {
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--ink-blue);
+  font-weight: 700;
+}
+.ot-cnt {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-3);
+  font-weight: 600;
+}
+.ot-item.on .ot-cnt {
+  color: var(--ink-blue);
+}
+.admin-portal {
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+}
+button.admin-portal {
+  cursor: pointer;
+  margin-top: 6px;
+}
+.org-main {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* —— 部门默认配置卡 —— */
+.inherit-box {
+  border-radius: 16px;
+  padding: 11px 14px;
+  background: color-mix(in srgb, var(--blue) 7%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.inherit-box.row {
+  flex-direction: row;
+  align-items: center;
+}
+.inh-cell {
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--glass-2);
+  border: 1px solid var(--hair);
+  min-width: 0;
+}
+.org-icbox {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: linear-gradient(155deg, #5aa0ff, #1f6fff);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+.org-icbox.is-sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+.org-chip {
+  height: 19px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* —— 成员表 —— */
+.org-row {
+  cursor: pointer;
+}
+.org-row:hover td {
+  background: var(--hover-tint);
+}
+.org-row.is-off {
+  opacity: 0.6;
+}
+
+/* —— 角色与权限 —— */
+.grp-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.pgrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.pcard {
+  min-width: 0;
+  border-radius: 14px;
+  padding: 9px 12px 4px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  overflow: hidden;
+}
+.pcard .ph0 {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.org-perm {
+  padding: 6px 0;
+  border-top: 1px solid var(--hair);
+  min-width: 0;
+}
+.org-holders {
+  padding: 10px 14px 10px;
+}
+.org-holder {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  min-width: 0;
+}
+
+/* —— 右栏 —— */
+.org-rail {
+  overflow: auto;
+}
+.org-rail-b {
+  color: var(--text);
+  font-weight: 700;
+  margin-right: 2px;
+}
+.org-rail-b.is-red {
+  color: var(--ink-red);
+}
+
+/* —— 弹窗 —— */
+.org-dlg,
+.org-dlg-bd {
+  /* the selects' menus reach past the body */
+  overflow: visible;
+}
+.org-dlg-t {
+  font-size: 17px;
+  font-weight: 700;
+}
+.org-grid2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.org-grid2.is-wide {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+.org-grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.org-stat {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--glass-2);
+  border: 1px solid var(--hair);
+  min-width: 0;
+}
+.org-note {
+  padding: 10px 12px;
+  border-radius: 14px;
+}
+.org-note.is-warn {
+  background: color-mix(in srgb, var(--orange) 10%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--orange) 36%, transparent);
+}
+.org-note.is-warn .org-note-ic,
+.org-note.is-warn b {
+  color: var(--ink-orange);
+  flex: none;
+}
+.org-note.is-ok {
+  background: color-mix(in srgb, var(--green) 9%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--green) 28%, transparent);
+}
+.org-note.is-info {
+  background: color-mix(in srgb, var(--blue) 7%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
+}
+.org-note.is-red {
+  background: color-mix(in srgb, var(--red) 6%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--red) 28%, transparent);
+}
+.org-note.is-red .org-note-ic,
+.org-note.is-red .org-note-t {
+  color: var(--ink-red);
+}
+.org-note.is-red b {
+  color: var(--text);
+}
+.org-step {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--well);
+}
+.org-step .cc-checkbox {
+  opacity: 1;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.org-prow {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+.org-acc {
+  width: 130px;
+  flex: none;
+}
