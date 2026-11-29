@@ -94,9 +94,11 @@ export function groupTickets(
     // approved and the source still waits for 我已在原单确认 (05 step 13)
     const confirm = x.status === 'approved' && x.platform_pending;
     const src = x.source ? sources[x.source.connector_id] : undefined;
+    // taken over: a person works on it, not the Bot
+    const human = x.status === 'fixing' && x.executor === 'human';
     const key = nofixer
       ? 'need_action'
-      : x.waiting_on_me
+      : x.waiting_on_me || human
         ? 'waiting_you'
         : asking
           ? 'bot_asking'
@@ -107,7 +109,13 @@ export function groupTickets(
       id: x.id,
       title: x.title,
       reporter: { name: x.reporter_name ?? x.no, label: (x.reporter_name ?? x.no).slice(0, 2) },
-      status: nofixer ? 'red' : x.waiting_on_me || asking ? 'orange' : (TONE[x.status] ?? 'gray'),
+      status: nofixer
+        ? 'red'
+        : x.waiting_on_me || asking
+          ? 'orange'
+          : human
+            ? 'blue'
+            : (TONE[x.status] ?? 'gray'),
       ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
       note: nofixer
         ? t('wb.list.nofixer')
@@ -117,7 +125,7 @@ export function groupTickets(
             ? t('wb.list.platform_pending', { platform: src?.name ?? '' })
             : x.status === 'needs_help' && x.help_reason
               ? `${x.no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
-              : `${x.no} · ${t(`wb.status.${x.status}`, { round: x.current_round })}`,
+              : `${x.no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
       ...(asking
         ? { noteTone: 'orange' as const }
         : x.status === 'needs_help' || nofixer
@@ -148,6 +156,8 @@ function deliveryVM(
   const img = (x?: { evidence_id?: string | null }) =>
     (x?.evidence_id && images[x.evidence_id]) || '';
   // without the caller's marks (an earlier round) nothing asks to be looked at
+  const human = c.executor === 'human';
+  const untested = human && !c.screenshots.length;
   const looked = (xs: typeof before) =>
     !marks || !xs.length || xs.every((x) => marks.includes(`evidence:${x.name}`));
   const files = c.repos.reduce(
@@ -156,17 +166,37 @@ function deliveryVM(
   );
   return {
     round: c.round_no,
-    by: c.model ? `Bot · ${c.model}` : 'Bot',
+    by: human
+      ? t('wb.delivery.by_human', { name: c.by ?? '' })
+      : c.model
+        ? `Bot · ${c.model}`
+        : 'Bot',
     at: shortTime(c.delivered_at, t),
     rootCause: c.root_cause,
-    ...(previousReview?.result === 'rejected'
+    ...(previousReview?.result === 'rejected' && !human
       ? { response: c.summary, responseHandled: true }
       : {}),
-    before: { image: img(before[before.length - 1]), duration: '', seen: looked(before) },
-    after: { image: img(after[after.length - 1]), duration: '', seen: looked(after) },
-    verifiedOn: c.repro.browser
-      ? t('wb.delivery.verified_browser')
-      : t('wb.delivery.verified_tests'),
+    ...(untested
+      ? {}
+      : {
+          before: { image: img(before[before.length - 1]), duration: '', seen: looked(before) },
+          after: { image: img(after[after.length - 1]), duration: '', seen: looked(after) },
+        }),
+    ...(human
+      ? {
+          notes: [
+            { label: t('wb.takeover.summary'), text: c.summary },
+            { label: t('wb.takeover.verification'), text: c.verification },
+          ],
+        }
+      : {}),
+    verifiedOn: t(
+      c.repro.browser
+        ? 'wb.delivery.verified_browser'
+        : human && !c.repro.tests.length
+          ? 'wb.delivery.verified_human'
+          : 'wb.delivery.verified_tests',
+    ),
     checks: c.checks.map((k) => ({ label: t(`wb.check.${k.key}`), untested: !k.ok })),
     files,
     mr: c.repos.map((r) => `${r.branch} · ${r.head_sha.slice(0, 7)}`).join(t('ob.list_sep')),
@@ -241,6 +271,18 @@ export function ticketVM(
     d.status === 'needs_help'
       ? d.questions.find((q) => q.status === 'open' && q.round_no === last?.round_no)
       : undefined;
+  // the round a person works on now, and whether the caller may take the Bot's over
+  const taken =
+    last?.executor === 'human' && (last.status === 'fixing' || last.status === 'needs_help')
+      ? last.takeover
+      : null;
+  const canTake =
+    d.is_assignee &&
+    last?.executor === 'bot' &&
+    !!last.flow_id &&
+    (last.status === 'fixing' || last.status === 'needs_help') &&
+    (d.status === 'fixing' || d.status === 'needs_help');
+  const human = !!taken && d.status === 'fixing';
   d.rounds.forEach((r, i) => {
     const prev = d.rounds[i - 1];
     flow.push({
@@ -274,6 +316,7 @@ export function ticketVM(
         at: shortTime(q.asked_at, t),
         open: q === asking,
         canAnswer: q === asking && d.is_assignee,
+        canTake: q === asking && canTake,
       },
       ...(q.answer
         ? [
@@ -300,6 +343,28 @@ export function ticketVM(
         ? r.steps.map((s) => s.title ?? t(`wb.step.${s.key}`))
         : [t('wb.step.prepare'), t('wb.step.fix'), t('wb.step.verify')],
       minutes: r.delivery ? minutesBetween(r.started_at, r.delivery.delivered_at) : 0,
+      ...(r.executor === 'human'
+        ? {
+            stepStates: r.steps.map((s) =>
+              s.status === 'done' || s.status === 'skipped_inherited'
+                ? ('done' as const)
+                : s.status === 'failed'
+                  ? ('warn' as const)
+                  : ('todo' as const),
+            ),
+            ...(delivered
+              ? {}
+              : {
+                  note: t(
+                    r !== last || r.status === 'stopped'
+                      ? 'wb.takeover.stopped'
+                      : r.takeover?.checking
+                        ? 'wb.takeover.checking'
+                        : 'wb.takeover.by_hand',
+                  ),
+                }),
+          }
+        : {}),
       ...(paused && r.steps.length
         ? {
             stepStates: r.steps.map((s) =>
@@ -327,6 +392,23 @@ export function ticketVM(
     });
     if (paused) flow.push(...question(asking));
     // a stopped round: why, as a line under its steps (the steps row only shows what passed)
+    else if (taken && r === last)
+      flow.push({
+        kind: 'takeover',
+        round: r.round_no,
+        by: taken.by_name,
+        byMe: taken.by_me,
+        at: shortTime(taken.at, t),
+        branch: taken.branch,
+        checking: taken.checking,
+        reason: r.status === 'needs_help' ? helpReasonText(r.reason ?? '', t) : null,
+        canGiveBack: d.is_assignee,
+      });
+    else if (r.takeover && r.status === 'stopped')
+      flow.push({
+        kind: 'divider',
+        text: t('wb.takeover.given_back', { name: r.takeover.by_name }),
+      });
     else if (r.status === 'needs_help')
       flow.push({
         kind: 'divider',
@@ -393,6 +475,12 @@ export function ticketVM(
     },
     ...d.rounds.flatMap((r) => {
       const xs: TicketDetailVM['rail']['timeline'] = [];
+      if (r.takeover)
+        xs.push({
+          tone: 'blue',
+          title: t('wb.rail.taken', { round: r.round_no, name: r.takeover.by_name }),
+          sub: shortTime(r.takeover.at, t),
+        });
       if (r.review)
         xs.push({
           tone: r.review.result === 'approved' ? 'green' : 'red',
@@ -412,9 +500,16 @@ export function ticketVM(
             current: !nofixer,
           }
         : {
-            tone: TONE[d.status],
-            title: t(`wb.rail.now.${d.status}`, { round: last.round_no }),
-            sub: card ? shortTime(card.delivered_at, t) : shortTime(last.started_at, t),
+            tone: human ? 'blue' : TONE[d.status],
+            title: t(
+              human
+                ? taken.checking
+                  ? 'wb.rail.now.human_checking'
+                  : 'wb.rail.now.human'
+                : `wb.rail.now.${d.status}`,
+              { round: last.round_no },
+            ),
+            sub: shortTime(card?.delivered_at ?? taken?.at ?? last.started_at, t),
             current: !nofixer,
           },
     );
@@ -454,8 +549,15 @@ export function ticketVM(
         : d.status === 'approved' && pc?.status === 'pending'
           ? { tone: 'green', text: t('wb.status.approved_platform') }
           : {
-              tone: TONE[d.status],
-              text: t(`wb.status.${d.status}`, { round: d.current_round }),
+              tone: human ? 'blue' : TONE[d.status],
+              text: t(
+                human
+                  ? taken.checking
+                    ? 'wb.status.human_checking'
+                    : 'wb.status.human'
+                  : `wb.status.${d.status}`,
+                { round: d.current_round },
+              ),
             },
     counts: {
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
@@ -524,6 +626,18 @@ export function ticketVM(
           ? { confirm: { url: d.source?.url ?? null } }
           : {}),
       },
+      ...(canTake
+        ? {
+            next: {
+              round: last.round_no,
+              now: asking
+                ? ('asking' as const)
+                : d.status === 'needs_help'
+                  ? ('stuck' as const)
+                  : ('fixing' as const),
+            },
+          }
+        : {}),
       ...(pc ? { afterConfirm: pc.platform } : {}),
     },
   };

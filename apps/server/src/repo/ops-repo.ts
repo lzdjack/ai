@@ -37,6 +37,8 @@ export async function roundStats(tx: Tx, botKinds: string[]) {
         from node_runs n
         join rounds r on r.flow_instance_id = n.flow_instance_id
        where n.node_kind in (${list(botKinds)}) and n.started_at is not null
+         -- a round a person took over spends its time with that person
+         and r.executor_type = 'bot'
        group by r.id
       having max(n.finished_at) > now() - interval '24 hours'
          and count(*) filter (where n.status in ('pending', 'running')) = 0

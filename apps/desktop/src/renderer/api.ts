@@ -37,10 +37,12 @@ import type {
   ResetPasswordRequest,
   ReviewRequest,
   RoundRecord,
+  SelfDeliveryRequest,
   SetReviewMark,
   AnswerQuestionRequest,
   RetryRoundRequest,
   TicketAiThread,
+  TakeoverInfo,
   TicketDetail,
   TicketSummary,
   TokenPair,
@@ -467,6 +469,13 @@ export function ticketCalls(ws: string) {
     /** an assignee sends a stuck round back to the step that stopped, with an optional note */
     retry: (id: string, body: RetryRoundRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/retry`, body),
+    /** 「我来接手」: the Bot stops, the person goes on on its branch */
+    takeOver: (id: string) => call<TicketDetail>('POST', `${w}/tickets/${id}/takeover`),
+    takeover: (id: string) => call<TakeoverInfo>('GET', `${w}/tickets/${id}/takeover`),
+    cancelTakeover: (id: string) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/takeover/cancel`),
+    selfDeliver: (id: string, body: SelfDeliveryRequest) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/self-delivery`, body),
     /** the caller's own conversation with this ticket's AI */
     ai: (id: string) => call<TicketAiThread>('GET', `${w}/tickets/${id}/ai`),
     ask: (id: string, text: string) =>

@@ -183,6 +183,13 @@
       "when": 1795966772304,
       "tag": "0025_platform_confirms",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795969015933,
+      "tag": "0026_takeover",
+      "breakpoints": true
     }
   ]
 }

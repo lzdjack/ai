@@ -2,7 +2,7 @@
 // one as the write that produced the signal — after locking the flow instance row.
 import { asc, eq, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
-import { flowInstances, nodeRuns } from '../db/schema/index.ts';
+import { flowInstances, nodeRuns, rounds } from '../db/schema/index.ts';
 import { NotFoundError, insertRow, updateRow } from '../db/write.ts';
 import { publish } from '../service/changes.ts';
 import { freezeApprovedRound } from '../service/eval-case-service.ts';
@@ -15,7 +15,7 @@ import {
   type PlanNode,
   type Signal,
 } from './advance.ts';
-import { enqueueWork } from './queue.ts';
+import { cancelWork, enqueueWork } from './queue.ts';
 
 export const RUN_NODE = 'run_node';
 /** work for the Bot executor, handed out over RunnerTransport (06 §2.12, §5.3a) */
@@ -63,6 +63,16 @@ export async function publishNodeRun(
     projectId: run.projectId,
     row: { ticket_id: ticketId, node_key: run.nodeKey, status: run.status },
   });
+}
+
+/** A round's fence; its flow's first step opens before the round is linked, a new round has 1. */
+async function roundFence(tx: Tx, roundId: string | null) {
+  if (!roundId) return 1;
+  const [r] = await tx
+    .select({ fence: rounds.fenceToken })
+    .from(rounds)
+    .where(eq(rounds.id, roundId));
+  return r?.fence ?? 1;
 }
 
 /** The swappable seam in front of the orchestration engine (06 §3.6 item 8). */
@@ -145,14 +155,30 @@ async function signal(
       }
       case 'enqueue_work': {
         const nodeRunId = opened.get(runKey(c))!;
+        const kind = workKindFor((flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey));
         await enqueueWork(tx, ctx, {
-          kind: workKindFor((flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey)),
+          kind,
           singletonKey: `node_run:${nodeRunId}`,
-          payload: { flow_instance_id: flowInstanceId, node_run_id: nodeRunId },
+          payload: {
+            flow_instance_id: flowInstanceId,
+            node_run_id: nodeRunId,
+            // a round's step is bound to who works on the round now (06 §3.1 我来接手)
+            ...(flow.kind === 'round' && kind === BOT_STEP
+              ? { fence_token: await roundFence(tx, flow.roundId) }
+              : {}),
+          },
         });
         break;
       }
       case 'close_node': {
+        // a step that is stopped gives its work back. A leased sandbox step is cut off; a step with
+        // outside effects (merge, publish, release) is left to write back what it did. The work
+        // item goes first: executors lock it before the node run, too
+        if (c.status === 'cancelled') {
+          const key = `node_run:${c.nodeRunId}`;
+          await cancelWork(tx, { singletonKey: key, kinds: [BOT_STEP] });
+          await cancelWork(tx, { singletonKey: key, queuedOnly: true });
+        }
         const run = await updateRow(tx, ctx, nodeRuns, c.nodeRunId, {
           status: c.status,
           // keep what the executor wrote back unless the orchestrator has its own reason

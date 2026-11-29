@@ -25,6 +25,7 @@ import {
   type ReviewRequest,
   type RiskLevel,
   type RiskRules,
+  type RoundExecutor,
   type TicketDetail,
   workflowChain,
   type WorkflowGraph,
@@ -32,6 +33,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
+  LeaseLostError,
   SNAPSHOT_READ,
   withLeaseTx,
   type ActorCtx,
@@ -91,6 +93,7 @@ import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
+export const deliverKey = (roundId: string) => `round_deliver:${roundId}`;
 export const STANDARD_FRONTEND_BUGFIX = 'standard_frontend_bugfix';
 
 /** What the AI node reads: the report, and from round 2 on the review it answers (untrusted text). */
@@ -114,6 +117,9 @@ export const ticketSummary = (t: typeof tickets.$inferSelect) => ({
   priority: t.priority,
   current_round: t.currentRound,
 });
+/** Who works on a round: what a person took over is theirs. */
+export const executorOf = (r: { executorType: string } | null | undefined): RoundExecutor =>
+  r?.executorType === 'human' ? 'human' : 'bot';
 const sourceOf = (t: typeof tickets.$inferSelect) =>
   t.connectorId
     ? { connector_id: t.connectorId, external_key: t.externalKey, url: t.sourceUrl }
@@ -146,7 +152,7 @@ function reportOf(t: typeof tickets.$inferSelect) {
  * new round binds the newest version and keeps it, delivery included), on the ticket's fix/ branch
  * — round 2 on continues from what round 1 pushed.
  */
-async function startRound(
+export async function startRound(
   tx: Tx,
   ctx: ActorCtx,
   o: {
@@ -154,7 +160,7 @@ async function startRound(
     project: typeof projects.$inferSelect;
     repoSpecs: Plan['repos'];
     roundNo: number;
-    cause: 'new' | 'code_rejected' | 'mr_rejected' | 'test_rejected';
+    cause: 'new' | 'code_rejected' | 'mr_rejected' | 'test_rejected' | 'manual_restart';
     review?: Material['review'];
     /** later rounds: the branch the earlier one pushed (it may carry a -2 suffix) */
     branch?: string;
@@ -744,6 +750,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           t: tickets,
           reporter: users.displayName,
           reason: rounds.helpReason,
+          executorType: rounds.executorType,
           platformPending: sql<boolean>`exists (
             select 1 from platform_confirms pc
              where pc.ticket_id = ${tickets.id} and pc.status = 'pending'
@@ -776,6 +783,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
         items: rows.map((r) => ({
           ...ticketSummary(r.t),
           reporter_name: r.reporter ?? null,
+          executor: executorOf({ executorType: r.executorType ?? 'bot' }),
           help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
           question_open: asking.has(r.t.id),
           is_assignee: mine.has(r.t.id),
@@ -868,6 +876,13 @@ export function ticketDetail(
         .innerJoin(users, eq(users.id, ticketAssignees.userId))
         .where(eq(ticketAssignees.ticketId, id))
         .orderBy(asc(ticketAssignees.createdAt));
+      const takerIds = rs.flatMap((r) => (r.takenOverBy ? [r.takenOverBy] : []));
+      const takers = takerIds.length
+        ? await tx
+            .select({ id: users.id, name: users.displayName })
+            .from(users)
+            .where(inArray(users.id, takerIds))
+        : [];
       const missing = await missingFixers(tx, id);
       const pc = await platformConfirmOf(tx, id);
       const flowIds = rs.flatMap((r) => (r.flowInstanceId ? [r.flowInstanceId] : []));
@@ -877,6 +892,10 @@ export function ticketDetail(
       const runs = flowIds.length
         ? await tx.select().from(nodeRuns).where(inArray(nodeRuns.flowInstanceId, flowIds))
         : [];
+      const handedOver = (flowId: string | null) =>
+        (flows.find((f) => f.id === flowId)?.plan as Plan | undefined)?.nodes.some(
+          (n) => n.config?.human_delivery,
+        ) ?? false;
       const stepsOf = (flowId: string | null) => {
         const plan = flows.find((f) => f.id === flowId)?.plan as Plan | undefined;
         return (plan?.nodes ?? [])
@@ -930,6 +949,16 @@ export function ticketDetail(
             cause: r.cause,
             status: r.status as TicketDetail['rounds'][number]['status'],
             reason: r.helpReason,
+            executor: executorOf(r),
+            takeover: r.takenOverBy
+              ? {
+                  by_name: takers.find((u) => u.id === r.takenOverBy)?.name ?? '',
+                  by_me: r.takenOverBy === userId,
+                  at: r.takenOverAt!.toISOString(),
+                  branch: r.takeoverBranch ?? '',
+                  checking: r.status === 'fixing' && handedOver(r.flowInstanceId),
+                }
+              : null,
             flow_id: r.flowInstanceId,
             steps: stepsOf(r.flowInstanceId),
             review_rev: r.reviewRev,
@@ -1170,8 +1199,12 @@ export async function roundStepFinished(
   if (node?.node_kind === 'deterministic_verify' && node.config?.action === 'replay')
     await enqueueWork(tx, ctx, {
       kind: ROUND_DELIVER,
-      singletonKey: `round_deliver:${round.id}`,
-      payload: { round_id: round.id, verify_node_run_id: nodeRunId },
+      singletonKey: deliverKey(round.id),
+      payload: {
+        round_id: round.id,
+        verify_node_run_id: nodeRunId,
+        fence_token: round.fenceToken,
+      },
     });
 }
 
@@ -1241,7 +1274,12 @@ export function answerQuestion(
     const answer = req.answer.trim();
     if (!answer) throw new ApiFailure(400, 'question.answer_required');
     const [round] = await tx.select().from(rounds).where(eq(rounds.id, q.roundId));
-    if (!round?.flowInstanceId || round.status !== 'needs_help' || t.status !== 'needs_help')
+    if (
+      !round?.flowInstanceId ||
+      round.status !== 'needs_help' ||
+      t.status !== 'needs_help' ||
+      round.executorType === 'human'
+    )
       throw new ApiFailure(409, 'question.closed');
     await updateRow(tx, ctx, botQuestions, q.id, {
       status: 'answered',
@@ -1298,6 +1336,8 @@ export function retryRound(
       .where(and(eq(rounds.ticketId, ticketId), eq(rounds.status, 'needs_help')));
     if (!round?.flowInstanceId || t.status !== 'needs_help')
       throw new ApiFailure(409, 'ticket.retry_not_stuck');
+    // the Bot does not go on with what a person works on; 放弃接手 gives it back
+    if (round.executorType === 'human') throw new ApiFailure(409, 'ticket.retry_taken_over');
     const [open] = await tx
       .select({ id: botQuestions.id })
       .from(botQuestions)
@@ -1395,7 +1435,11 @@ export async function deliverRounds(db: Db, sources: SourceSettings, owner: stri
     owner,
     leaseSeconds: 120,
   });
-  for (const lease of leases) await deliverOne(db, sources, lease);
+  for (const lease of leases)
+    await deliverOne(db, sources, lease).catch((e: unknown) => {
+      // a person took the round over in the meantime: their work takes its place
+      if (!(e instanceof LeaseLostError)) throw e;
+    });
 }
 
 interface Pending {
@@ -1419,12 +1463,15 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
   // 1. read what the executor reported, in the lease's workspace
   const pending = await withLeaseTx(db, lease, async (tx): Promise<Pending | null> => {
     const [item] = (
-      await tx.execute<{ payload: { round_id: string; verify_node_run_id: string } }>(
-        sql`select payload from work_items where id = ${lease.workItemId}`,
-      )
+      await tx.execute<{
+        payload: { round_id: string; verify_node_run_id: string; fence_token?: number };
+      }>(sql`select payload from work_items where id = ${lease.workItemId}`)
     ).rows;
     const [round] = await tx.select().from(rounds).where(eq(rounds.id, item!.payload.round_id));
-    if (!round || round.status !== 'fixing') return null;
+    const fence = item!.payload.fence_token;
+    if (!round || round.status !== 'fixing' || (fence ?? round.fenceToken) !== round.fenceToken)
+      return null;
+    const human = round.executorType === 'human';
     const [flow] = await tx
       .select()
       .from(flowInstances)
@@ -1445,10 +1492,11 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
           (r) => r.nodeKey === k && (r.status === 'done' || r.status === 'skipped_inherited'),
         ),
       )
-      .find(Boolean)!;
+      .find(Boolean);
     const verify = runs.find((r) => r.id === item!.payload.verify_node_run_id)!;
-    const fo = (fix.structuredOutput ?? {}) as Record<string, unknown>;
     const vo = (verify.structuredOutput ?? {}) as Record<string, unknown>;
+    // a person's change is read by the check itself, from the branch they pushed
+    const fo = human ? vo : ((fix?.structuredOutput ?? {}) as Record<string, unknown>);
     const d = (fo.delivery ?? {}) as Record<string, unknown>;
     const changes = (fo.changes ?? []) as {
       repo: string;
@@ -1486,6 +1534,12 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
       .select({ rules: projects.riskRules })
       .from(projects)
       .where(eq(projects.id, round.projectId));
+    const [taker] = round.takenOverBy
+      ? await tx
+          .select({ name: users.displayName })
+          .from(users)
+          .where(eq(users.id, round.takenOverBy))
+      : [];
     // screenshots the executor uploaded during the replay
     const files = await tx
       .select({ id: evidences.id, name: evidences.name })
@@ -1525,8 +1579,10 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
           ...(browser?.head?.screenshots ?? []).map(shot('head')),
         ],
         touched_tests: (fo.touched_tests as string[]) ?? [],
+        executor: executorOf(round),
+        by: taker?.name ?? null,
         model: typeof fo.model === 'string' ? fo.model : null,
-        skills: roundUsedSkills(plan, runs),
+        skills: human ? [] : roundUsedSkills(plan, runs),
       },
     };
   });
@@ -1547,11 +1603,14 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
 
   // 3. record the outcome with the lease
   await withLeaseTx(db, lease, async (tx, ctx) => {
+    // the item before the round, like a takeover, which takes the item back (takeover-service)
+    await tx.execute(sql`select id from work_items where id = ${lease.workItemId} for update`);
     if (pending) {
       const fresh = (await tx.select().from(rounds).where(eq(rounds.id, pending.round.id)))[0]!;
-      if (fresh.status === 'fixing') {
+      if (fresh.status === 'fixing' && fresh.fenceToken === pending.round.fenceToken) {
         if (mismatch) await needsHelp(tx, ctx, fresh, mismatch);
-        else if (pending.card.touched_tests.length)
+        // the Bot may not touch the tests that judge it; a person may, at the highest risk level
+        else if (pending.card.touched_tests.length && pending.card.executor !== 'human')
           await needsHelp(tx, ctx, fresh, 'gate.touched_existing_tests');
         else await recordDelivery(tx, ctx, fresh, pending);
       }

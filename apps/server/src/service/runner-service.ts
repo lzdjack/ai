@@ -55,6 +55,7 @@ import {
   claimForRunner,
   getNodeRunWithFlow,
   getRunner,
+  lockFlowOfWork,
   lockHeldLease,
   renewLeases,
   touchRunner,
@@ -173,7 +174,7 @@ async function claimSteps(
 }
 
 /** The branch the round's prepare step left its workspace on (it reports it when done). */
-async function preparedBranch(tx: Tx, flowId: string, plan: Plan): Promise<string | null> {
+export async function preparedBranch(tx: Tx, flowId: string, plan: Plan): Promise<string | null> {
   const keys = plan.nodes.filter((n) => n.node_kind === 'host_prepare').map((n) => n.key);
   if (!keys.length) return null;
   const [r] = await tx
@@ -265,15 +266,28 @@ export async function completeRoundStep(
   if (JSON.stringify(req.output).length > STEP_OUTPUT_LIMIT)
     throw new OutputTooLargeError('step output too large');
   return withRunnerTx(db, auth, async (tx, ctx) => {
+    // the flow before the work item, like everything else that stops a step (flow.ts)
+    await lockFlowOfWork(tx, req.work_item_id);
     const item = await lockHeldLease(tx, auth.runnerId, req);
     if (!item) throw new LeaseLostError();
-    const p = item.payload as { flow_instance_id: string; node_run_id: string };
+    const p = item.payload as {
+      flow_instance_id: string;
+      node_run_id: string;
+      fence_token?: number;
+    };
     // the Skills the step used: what the round loaded into it, plus what it read on demand (06 §5.9)
     const [step] = await tx
-      .select({ key: nodeRuns.nodeKey, snapshot: rounds.skillsSnapshot })
+      .select({
+        key: nodeRuns.nodeKey,
+        snapshot: rounds.skillsSnapshot,
+        fence: rounds.fenceToken,
+      })
       .from(nodeRuns)
       .leftJoin(rounds, eq(rounds.flowInstanceId, nodeRuns.flowInstanceId))
       .where(eq(nodeRuns.id, p.node_run_id));
+    // the round was taken over after this step was queued (06 §3.1 我来接手)
+    if (step?.fence != null && p.fence_token !== undefined && step.fence !== p.fence_token)
+      throw new LeaseLostError();
     const snapshot = step?.snapshot as SkillsSnapshot | null | undefined;
     const used = step ? usedSkills(snapshot?.[step.key], req.output.skills_read) : [];
     await updateRow(tx, ctx, nodeRuns, p.node_run_id, {

@@ -753,3 +753,73 @@
   justify-content: center;
   flex: none;
 }
+
+/* 我来接手 (design PC-工作台-边界补全 ②) */
+.wb-takeover {
+  margin-left: 40px;
+  padding: 16px 18px;
+  border-radius: 20px;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--blue) 45%, transparent),
+    0 14px 30px -18px color-mix(in srgb, var(--blue) 50%, transparent);
+}
+.wb-takeover-how {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--glass-2);
+  line-height: 1.6;
+}
+.wb-takeover-failed {
+  margin-top: 12px;
+  line-height: 1.6;
+  color: var(--ink-orange);
+}
+.wb-takeover-no {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--ink-blue);
+  font-size: 11px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.wb-takeover-cmd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wb-takeover-sub {
+  padding-left: 28px;
+}
+.wb-takeover-fact {
+  overflow-wrap: anywhere;
+}
+.wb-takeover-field {
+  margin-top: 8px;
+}
+.wb-takeover-label {
+  width: 104px;
+  flex: none;
+}
+.wb-takeover-field .wb-field {
+  min-height: var(--ctl-md);
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.wb-question-exits {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}
+.wb-delivery-note b {
+  margin-right: 6px;
+}
+.wb-next-btn {
+  width: 100%;
+  margin-top: 10px;
+  justify-content: center;
+}

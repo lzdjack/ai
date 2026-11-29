@@ -16,12 +16,15 @@ export function TicketRail({
   rail,
   onComplete,
   onPlatformConfirm,
+  onTakeover,
 }: {
   rail: TicketDetailVM['rail'];
   /** closes the approved ticket; confirmed: the caller saw what is not done yet and goes on */
   onComplete?: ((confirmed: boolean) => Promise<void>) | undefined;
   /** 我已在原单确认 (05 step 13) */
   onPlatformConfirm?: (() => Promise<void>) | undefined;
+  /** 我来接手 (asks first) */
+  onTakeover?: (() => void) | undefined;
 }) {
   const t = useT();
   const [confirming, setConfirming] = useState(false);
@@ -178,6 +181,19 @@ export function TicketRail({
               </Card>
             </>
           )}
+          {rail.next && onTakeover ? (
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('wb.rail.next')}</div>
+              <div className="f12 t2" style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}>
+                {t(`wb.rail.next_${rail.next.now}`, {
+                  round: rail.next.round,
+                })}
+              </div>
+              <Button className="wb-next-btn" onClick={onTakeover}>
+                {t('wb.takeover.btn')}
+              </Button>
+            </Card>
+          ) : null}
           {rail.afterConfirm ? (
             <Card style={{ padding: '12px 14px' }}>
               <div className="wb-mini">{t('wb.rail.after_confirm')}</div>

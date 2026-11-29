@@ -36,6 +36,8 @@ export async function freezeEvalCase(
   const [round] = await tx.select().from(rounds).where(eq(rounds.id, roundId));
   const card = round?.deliveryPayload as DeliveryCard | null | undefined;
   if (!round || !card?.repos?.length) return null;
+  // a person's own fix says nothing about the Bot (06 §3.1 我来接手)
+  if (round.executorType === 'human') return null;
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, round.ticketId));
   const [verify] = await tx
     .select()

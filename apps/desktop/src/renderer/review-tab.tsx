@@ -32,6 +32,8 @@ export function useReviewTabs(o: {
   onReject: (draft?: string) => void;
   /** the last round is stuck and the caller may send the Bot back */
   onRetry?: ((note: string) => Promise<void>) | undefined;
+  /** 人工接手 (asks first) */
+  onTakeover?: (() => void) | undefined;
 }) {
   const t = useT();
   const { calls, detail } = o;
@@ -145,6 +147,7 @@ export function useReviewTabs(o: {
           roundPick={pick}
           showPick={pickable.length > 1}
           onRetry={no === rounds.at(-1)?.round_no ? o.onRetry : undefined}
+          onTakeover={o.onTakeover}
         />
       );
     panel = (

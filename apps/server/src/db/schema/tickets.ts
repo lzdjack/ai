@@ -155,7 +155,13 @@ export const rounds = projectTable(
     cause: text().notNull().default('new'),
     status: text().notNull().default('queued'),
     executorType: text().notNull().default('bot'),
+    /** goes up when a person takes the round over: what was queued or leased before is refused */
     fenceToken: integer().notNull().default(1),
+    origin: text().notNull().default('auto'),
+    /** 「我来接手」(06 §3.1): who, when, and the branch they work on */
+    takenOverBy: uuid().references(() => users.id),
+    takenOverAt: timestamp({ withTimezone: true }),
+    takeoverBranch: text(),
     flowInstanceId: uuid(),
     /** the workflow version this round runs, its delivery included (06 §5.1a D1) */
     workflowTemplateVersionId: uuid(),
@@ -193,6 +199,8 @@ export const rounds = projectTable(
       'manual_restart',
       'contract_updated',
     ]),
+    enumCheck('rounds_executor_check', 'executor_type', ['bot', 'human']),
+    enumCheck('rounds_origin_check', 'origin', ['auto', 'human_takeover']),
     enumCheck('rounds_risk_check', 'risk_level', ['L0', 'L1', 'L2']),
   ],
 );

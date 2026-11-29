@@ -81,6 +81,7 @@ const planArb = fc
 const stepArb = fc.oneof(
   { weight: 1, arbitrary: fc.constant({ type: 'start' as const }) },
   { weight: 1, arbitrary: fc.constant({ type: 'cancel' as const }) },
+  { weight: 1, arbitrary: fc.constant({ type: 'hold' as const }) },
   {
     weight: 2,
     arbitrary: fc.record({ type: fc.constant('rework' as const), node: fc.nat(6) }),
@@ -105,7 +106,7 @@ const stepArb = fc.oneof(
 type Step = typeof stepArb extends fc.Arbitrary<infer S> ? S : never;
 
 function toSignal(step: Step, flow: FlowView): Signal {
-  if (step.type === 'start' || step.type === 'cancel') return step;
+  if (step.type === 'start' || step.type === 'cancel' || step.type === 'hold') return step;
   if (step.type === 'rework') return { type: 'rework', toNodeKey: `n${step.node}` };
   const pool = step.anyRun ? flow.nodeRuns : flow.nodeRuns.filter(isActive);
   const run = pool[step.pick % Math.max(pool.length, 1)];
@@ -121,6 +122,7 @@ describe('advance() 推进函数', () => {
         let n = 0;
         const nextId = () => `r${++n}`;
         let flow: FlowView = { status: 'running', plan, nodeRuns: [] };
+        let onHold = false;
         for (const step of steps) {
           const signal = toSignal(step, flow);
           const commands = advance(flow, signal);
@@ -129,6 +131,17 @@ describe('advance() 推进函数', () => {
 
           // finished flows ignore every signal
           if (terminalBefore) expect(commands).toEqual([]);
+          // hold stops what runs and opens nothing; only a rework goes on from there
+          if (signal.type === 'hold' && !terminalBefore) {
+            expect(flow.status).toBe('running');
+            expect(flow.nodeRuns.filter(isActive)).toEqual([]);
+            expect(commands.every((c) => c.type === 'close_node')).toBe(true);
+            onHold = flow.nodeRuns.length > 0;
+          }
+          if (commands.some((c) => c.type === 'open_node')) {
+            if (onHold) expect(signal.type).toBe('rework');
+            onHold = false;
+          }
           // only one node attempt is active at a time, with one run per repo at most
           const active = flow.nodeRuns.filter(isActive);
           expect(new Set(active.map(group)).size).toBeLessThanOrEqual(1);
@@ -181,11 +194,16 @@ describe('advance() 推进函数', () => {
             )
               expect(run!.attemptNo).toBeLessThan(onFail.max_attempts);
           }
-          // never stuck: a running, started flow has an active run, or waits for a person after an
-          // interruption or a failed hold_on_fail node
+          // never stuck: a running, started flow has an active run, or waits for a person after a
+          // takeover, an interruption or a failed hold_on_fail node
           const held = (r: NodeRunView) =>
             r.status === 'failed' && !!plan.nodes.find((x) => x.key === r.nodeKey)?.hold_on_fail;
-          if (flow.status === 'running' && flow.nodeRuns.length > 0 && active.length === 0)
+          if (
+            flow.status === 'running' &&
+            flow.nodeRuns.length > 0 &&
+            active.length === 0 &&
+            !onHold
+          )
             expect(
               flow.nodeRuns.some((r) => r.error === INTERRUPTED || r.error === ASKED || held(r)),
             ).toBe(true);

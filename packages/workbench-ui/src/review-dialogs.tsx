@@ -246,16 +246,8 @@ const stepTag = (n: RestartOption) =>
         : null;
 
 /** Every step of the template, 1 → N; the ones that cannot be picked here are greyed out. */
-function RestartPicker(p: {
-  nodes: RestartOption[];
-  value: string | null;
-  recommended: string | null;
-  onChange: (key: string) => void;
-}) {
+function RestartPicker(p: RestartSelectProps) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const label = (n: RestartOption) => `${p.nodes.indexOf(n) + 1} · ${n.title}`;
-  const cur = p.nodes.find((n) => n.key === p.value);
   return (
     <>
       <div className="row g6" style={{ marginTop: 16 }}>
@@ -265,62 +257,81 @@ function RestartPicker(p: {
         <span className="grow" />
         <span className="f11 t3">{t('wb.reject.restart_all')}</span>
       </div>
-      <div style={{ position: 'relative', marginTop: 7 }}>
-        <button
-          type="button"
-          className={`cc-select cc-select-sm${open ? ' is-open' : ''}`}
-          style={{ width: '100%' }}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <span className="cc-sel-val">{cur ? label(cur) : ''}</span>
-          {cur && cur.key === p.recommended ? (
-            <span className="cc-tag cc-tag-b">{t('wb.reject.default')}</span>
-          ) : null}
-          <span className="cc-sel-sp" />
-          <span className="cc-sel-caret">
-            <ChevronDownIcon width={12} height={12} />
-          </span>
-        </button>
-        {open ? (
-          <>
-            <div className="ik-popscrim" onClick={() => setOpen(false)} />
-            <div className="cc-menu ik-pop" role="listbox" style={{ left: 0, right: 0 }}>
-              {p.nodes.map((n) => {
-                const tag = n.key === p.recommended ? 'wb.reject.recommended' : stepTag(n);
-                return (
-                  <button
-                    key={n.key}
-                    type="button"
-                    role="option"
-                    aria-selected={n.key === p.value}
-                    disabled={!n.selectable}
-                    aria-disabled={!n.selectable}
-                    className={`cc-menu-item${n.key === p.value ? ' is-selected' : ''}`}
-                    onClick={() => {
-                      p.onChange(n.key);
-                      setOpen(false);
-                    }}
-                  >
-                    <span className="cc-mi-ck">
-                      {n.key === p.value ? <CheckIcon width={11} height={11} /> : null}
-                    </span>
-                    <span className="grow ell">{label(n)}</span>
-                    {tag ? (
-                      <span
-                        className={`cc-tag ${n.key === p.recommended ? 'cc-tag-b' : 'cc-tag-n'}`}
-                      >
-                        {t(tag)}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </>
-        ) : null}
+      <div style={{ marginTop: 7 }}>
+        <RestartSelect {...p} />
       </div>
     </>
+  );
+}
+
+interface RestartSelectProps {
+  nodes: RestartOption[];
+  value: string | null;
+  recommended: string | null;
+  label?: string;
+  onChange: (key: string) => void;
+}
+
+export function RestartSelect(p: RestartSelectProps) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const label = (n: RestartOption) => `${p.nodes.indexOf(n) + 1} · ${n.title}`;
+  const cur = p.nodes.find((n) => n.key === p.value);
+  return (
+    <div style={{ position: 'relative' }}>
+      <button
+        type="button"
+        className={`cc-select cc-select-sm${open ? ' is-open' : ''}`}
+        style={{ width: '100%' }}
+        aria-expanded={open}
+        aria-label={p.label}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="cc-sel-val">{cur ? label(cur) : ''}</span>
+        {cur && cur.key === p.recommended ? (
+          <span className="cc-tag cc-tag-b">{t('wb.reject.default')}</span>
+        ) : null}
+        <span className="cc-sel-sp" />
+        <span className="cc-sel-caret">
+          <ChevronDownIcon width={12} height={12} />
+        </span>
+      </button>
+      {open ? (
+        <>
+          <div className="ik-popscrim" onClick={() => setOpen(false)} />
+          <div className="cc-menu ik-pop" role="listbox" style={{ left: 0, right: 0 }}>
+            {p.nodes.map((n) => {
+              const tag = n.key === p.recommended ? 'wb.reject.recommended' : stepTag(n);
+              return (
+                <button
+                  key={n.key}
+                  type="button"
+                  role="option"
+                  aria-selected={n.key === p.value}
+                  disabled={!n.selectable}
+                  aria-disabled={!n.selectable}
+                  className={`cc-menu-item${n.key === p.value ? ' is-selected' : ''}`}
+                  onClick={() => {
+                    p.onChange(n.key);
+                    setOpen(false);
+                  }}
+                >
+                  <span className="cc-mi-ck">
+                    {n.key === p.value ? <CheckIcon width={11} height={11} /> : null}
+                  </span>
+                  <span className="grow ell">{label(n)}</span>
+                  {tag ? (
+                    <span className={`cc-tag ${n.key === p.recommended ? 'cc-tag-b' : 'cc-tag-n'}`}>
+                      {t(tag)}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      ) : null}
+    </div>
   );
 }
 

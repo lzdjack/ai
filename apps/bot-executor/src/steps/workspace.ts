@@ -178,13 +178,21 @@ export async function baseOf(ws: Workspace, r: RepoSpec): Promise<string> {
 
 /** Commits whatever the agent left in the work tree, per repo; returns each repo's change set. */
 export async function commitChanges(ws: Workspace, message: string): Promise<RepoChange[]> {
-  const out: RepoChange[] = [];
   for (const r of ws.repos) {
     const dir = path.join(ws.workDir, r.name);
     if ((await git(dir, ['status', '--porcelain', '--untracked-files=all'])).trim()) {
       await git(dir, ['add', '-A']);
       await git(dir, [...BOT_AUTHOR, 'commit', '-qm', message]);
     }
+  }
+  return changesOf(ws);
+}
+
+/** What the fix branch changes against the base ref, per repo; repos without a change are left out. */
+export async function changesOf(ws: Workspace): Promise<RepoChange[]> {
+  const out: RepoChange[] = [];
+  for (const r of ws.repos) {
+    const dir = path.join(ws.workDir, r.name);
     const base = await baseOf(ws, r);
     const head = (await git(dir, ['rev-parse', 'HEAD'])).trim();
     if (head === base) continue;

@@ -95,6 +95,15 @@ export async function getNodeRunWithFlow(tx: Tx, nodeRunId: string) {
   return row!;
 }
 
+/** Locks the flow a work item belongs to. */
+export async function lockFlowOfWork(tx: Tx, workItemId: string) {
+  await tx.execute(sql`
+    select f.id from flow_instances f
+      join work_items w on f.id = (w.payload->>'flow_instance_id')::uuid
+     where w.id = ${workItemId}
+       for update of f`);
+}
+
 /** The work item behind a write-back, locked; null unless this runner still holds that lease. */
 export async function lockHeldLease(
   tx: Tx,

@@ -97,6 +97,8 @@ export type Signal =
     }
   /** a person sends the flow back to any node of the plan (retrying a node is rework to itself) */
   | { type: 'rework'; toNodeKey: string }
+  /** a person takes the work over (06 §3.1 我来接手): what runs stops, the flow waits for a rework */
+  | { type: 'hold' }
   | { type: 'cancel' };
 
 export type Command =
@@ -188,12 +190,16 @@ function openNext(flow: FlowView, after: PlanNode, cmds: Command[]): Command[] {
   return enter(flow, indexOf(flow, after.key) + 1, cmds);
 }
 
-function rework(flow: FlowView, to: PlanNode, cmds: Command[]): Command[] {
+/** Closes every active run that `cmds` does not close already. */
+function closeActive(flow: FlowView, cmds: Command[] = []): Command[] {
   const closed = new Set(cmds.flatMap((c) => (c.type === 'close_node' ? [c.nodeRunId] : [])));
-  const cancel = flow.nodeRuns
+  return flow.nodeRuns
     .filter((r) => isActive(r) && !closed.has(r.id))
     .map((r): Command => ({ type: 'close_node', nodeRunId: r.id, status: 'cancelled' }));
-  return enter(flow, indexOf(flow, to.key), [...cmds, ...cancel], true);
+}
+
+function rework(flow: FlowView, to: PlanNode, cmds: Command[]): Command[] {
+  return enter(flow, indexOf(flow, to.key), [...cmds, ...closeActive(flow, cmds)], true);
 }
 
 function nodeFinished(flow: FlowView, s: Extract<Signal, { type: 'node_finished' }>): Command[] {
@@ -250,12 +256,10 @@ export function advance(flow: FlowView, signal: Signal): Command[] {
       return rework(flow, to, []);
     }
 
+    case 'hold':
+      return closeActive(flow);
+
     case 'cancel':
-      return [
-        ...flow.nodeRuns
-          .filter(isActive)
-          .map((r): Command => ({ type: 'close_node', nodeRunId: r.id, status: 'cancelled' })),
-        { type: 'finish_flow', status: 'cancelled' },
-      ];
+      return [...closeActive(flow), { type: 'finish_flow', status: 'cancelled' }];
   }
 }

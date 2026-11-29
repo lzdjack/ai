@@ -16,6 +16,7 @@ import {
   invariantsHold,
   type AgentSandbox,
   type BrowserRepro,
+  type HumanDelivery,
   type RepoSpec,
   type StepAssignment,
   type StepLogSection,
@@ -26,7 +27,15 @@ import type { GitAuth } from '../runner/credentials.ts';
 import { diffSnapshot } from './diff-snapshot.ts';
 import { git } from './git.ts';
 import { browserSection, SECTION_BYTES, textSection } from './step-log.ts';
-import { isTestConfig, type Workspaces, type WorkspaceState } from './workspace.ts';
+import {
+  changesOf,
+  isTestConfig,
+  touchedTests,
+  type RepoChange,
+  type Workspace,
+  type Workspaces,
+  type WorkspaceState,
+} from './workspace.ts';
 
 export interface ReplayOptions {
   image: string;
@@ -44,6 +53,24 @@ export interface ReplayOptions {
 
 const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const TAIL = 1500;
+
+/** What the replay needs of a delivery; a person's hand-over brings no repro. */
+type Delivered = HumanDelivery | NonNullable<WorkspaceState['delivery']>;
+
+/**
+ * What a person's branch changes, or why it cannot be checked: pushed to again after it was handed
+ * over, or no change against the base.
+ */
+async function humanChanges(ws: Workspace, human: HumanDelivery): Promise<RepoChange[] | string> {
+  for (const r of ws.repos) {
+    const want = human.heads[r.name];
+    if (!want) continue;
+    const head = (await git(path.join(ws.workDir, r.name), ['rev-parse', 'HEAD'])).trim();
+    if (head !== want) return `human.head_moved:${r.name}`;
+  }
+  const changes = await changesOf(ws);
+  return changes.length ? changes : 'human.no_changes';
+}
 
 export function replayStep(o: ReplayOptions): StepHandler {
   return async (step, signal): Promise<StepResult> => {
@@ -63,8 +90,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
     // the branch this round prepared from
     const kept = (step.config as { inherited?: Pick<WorkspaceState, 'delivery' | 'changes'> })
       .inherited;
-    const delivery = ws?.state.delivery ?? kept?.delivery;
-    const changes = ws?.state.changes ?? kept?.changes;
+    // a person handed the branch over (06 §3.1 我来接手): their words, and what git says they changed
+    const human = (step.config as { human_delivery?: HumanDelivery }).human_delivery;
+    const own = ws && human ? await humanChanges(ws, human) : null;
+    if (typeof own === 'string') return fail(own);
+    const delivery: Delivered | undefined = human ?? ws?.state.delivery ?? kept?.delivery;
+    const changes = own ?? ws?.state.changes ?? kept?.changes;
     if (!ws || !delivery || !changes) return fail('workspace_lost: no delivery here');
     const spec = new Map<string, RepoSpec>(ws.repos.map((r) => [r.name, r]));
     const browser = (delivery as { browser_repro?: BrowserRepro }).browser_repro;
@@ -81,7 +112,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
     }
 
     const repro = new Map<string, string[]>();
-    for (const p of delivery.repro_tests ?? []) {
+    for (const p of (delivery as { repro_tests?: string[] }).repro_tests ?? []) {
       const [repo, ...rest] = p.split('/');
       repro.set(repo!, [...(repro.get(repo!) ?? []), rest.join('/')]);
     }
@@ -334,10 +365,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
     const pushed = [];
     for (const c of changes) {
       const dir = path.join(ws.workDir, c.repo);
-      await git(dir, ['push', '-q', 'origin', `${c.head_sha}:refs/heads/${ws.state.branch}`], {
-        ...(await o.gitAuth(step, spec.get(c.repo)!)),
-        signal,
-      });
+      // a person's commits are on the platform already: the check only reads them
+      if (!human)
+        await git(dir, ['push', '-q', 'origin', `${c.head_sha}:refs/heads/${ws.state.branch}`], {
+          ...(await o.gitAuth(step, spec.get(c.repo)!)),
+          signal,
+        });
       pushed.push({ repo: c.repo, branch: ws.state.branch, head_sha: c.head_sha });
     }
     // what the reviewer reads (06 §6.2): the change against the base, and against the last delivery
@@ -362,7 +395,18 @@ export function replayStep(o: ReplayOptions): StepHandler {
         }
       }
     }
-    return { outcome: 'done', output: { ...output, pushed }, log };
+    const read = human
+      ? {
+          delivery: {
+            root_cause: human.root_cause,
+            summary: human.summary,
+            verification: human.verification,
+          },
+          changes,
+          touched_tests: touchedTests(changes, []),
+        }
+      : {};
+    return { outcome: 'done', output: { ...output, ...read, pushed }, log };
   };
 }
 

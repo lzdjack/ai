@@ -20,6 +20,7 @@ import {
   UsersIcon,
   useT,
 } from '@cloudcraft/ui-kit';
+import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
@@ -81,6 +82,12 @@ function Delivery({ d, onOpen }: { d: DeliveryVM; onOpen: ReviewActions['onOpenR
       <div className="f13 t2 wb-delivery-body">
         <b>{t('wb.delivery.root_cause')}</b>
         {d.rootCause}
+        {d.notes?.map((n) => (
+          <div key={n.label} className="wb-delivery-note">
+            <b>{n.label}</b>
+            {n.text}
+          </div>
+        ))}
         {d.response ? (
           <>
             <br />
@@ -94,8 +101,8 @@ function Delivery({ d, onOpen }: { d: DeliveryVM; onOpen: ReviewActions['onOpenR
         ) : null}
       </div>
       <div className="row g14" style={{ marginTop: 12, alignItems: 'stretch' }}>
-        <Shot shot={d.before} after={false} onOpen={open('evidence')} />
-        <Shot shot={d.after} after onOpen={open('evidence')} />
+        {d.before ? <Shot shot={d.before} after={false} onOpen={open('evidence')} /> : null}
+        {d.after ? <Shot shot={d.after} after onOpen={open('evidence')} /> : null}
         <div className="col g6 grow" style={{ minWidth: 0 }}>
           <span className="f11 t3 ell">{d.verifiedOn}</span>
           {d.checks.map((c) => (
@@ -140,6 +147,9 @@ interface ReviewActions {
   onAsk?: (text: string) => Promise<void>;
   /** 我已在原单确认 (05 step 13) */
   onPlatformConfirm?: (() => Promise<void>) | undefined;
+  /** 我来接手 (asks first), and what its card does */
+  onTakeover?: (() => void) | undefined;
+  takeover?: TakeoverCalls | undefined;
 }
 
 /**
@@ -215,12 +225,19 @@ function PlatformConfirm({
   );
 }
 
+type FlowActions = ReviewActions & {
+  sending: boolean;
+  send: (run: () => Promise<void>) => void;
+  /** starts the caller's answer with these words */
+  prefill: (text: string) => void;
+};
+
 function Question({
   item,
   actions,
 }: {
   item: Extract<FlowItemVM, { kind: 'question' }>;
-  actions: ReviewActions & { sending: boolean; send: (run: () => Promise<void>) => void };
+  actions: FlowActions;
 }) {
   const t = useT();
   return (
@@ -262,6 +279,20 @@ function Question({
               ))}
             </div>
           ) : null}
+          <div className="row g8 wrap wb-question-exits">
+            <Button
+              size="sm"
+              disabled={actions.sending}
+              onClick={() => actions.prefill(t('wb.question.reproduced_prefix'))}
+            >
+              {t('wb.question.reproduced')}
+            </Button>
+            {item.canTake && actions.onTakeover ? (
+              <Button size="sm" disabled={actions.sending} onClick={actions.onTakeover}>
+                {t('wb.question.take')}
+              </Button>
+            ) : null}
+          </div>
         </>
       ) : item.open ? (
         <div className="f12 t3" style={{ marginTop: 12 }}>
@@ -320,13 +351,7 @@ function AiAnswer({
   );
 }
 
-function Flow({
-  item,
-  actions,
-}: {
-  item: FlowItemVM;
-  actions: ReviewActions & { sending: boolean; send: (run: () => Promise<void>) => void };
-}) {
+function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
   const t = useT();
   if (item.kind === 'divider') return <div className="wb-divider">{item.text}</div>;
   if (item.kind === 'question')
@@ -342,6 +367,8 @@ function Flow({
         onCite={(c) => c.to && c.round !== null && actions.onOpenRound?.(c.round, c.to)}
       />
     );
+  if (item.kind === 'takeover')
+    return <TakeoverCard item={item} calls={actions.takeover} onFailedLog={actions.onOpenRound} />;
   if (item.kind === 'platform')
     return <PlatformConfirm item={item} onConfirm={actions.onPlatformConfirm} />;
   if (item.kind === 'nofixer')
@@ -470,6 +497,7 @@ export function TicketView(
   const k = p.ticket;
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   // a draft belongs to its ticket
   useEffect(() => setText(''), [k.id]);
   const send = (run: () => Promise<void>) => {
@@ -567,8 +595,14 @@ export function TicketView(
                     onOpenRound: p.onOpenRound,
                     onAnswer: p.onAnswer,
                     onPlatformConfirm: p.onPlatformConfirm,
+                    onTakeover: p.onTakeover,
+                    takeover: p.takeover,
                     sending,
                     send,
+                    prefill: (v) => {
+                      setText(v);
+                      input.current?.focus();
+                    },
                   }}
                 />
               ))}
@@ -585,6 +619,7 @@ export function TicketView(
                 <span className="f12 t3 mono">{k.id}</span>
               </span>
               <input
+                ref={input}
                 className="f14 grow wb-composer-input"
                 value={text}
                 maxLength={2000}

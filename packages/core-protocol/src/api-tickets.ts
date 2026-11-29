@@ -15,6 +15,8 @@ export const TICKET_STATUSES = [
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 export const ROUND_STATUSES = ['queued', 'fixing', 'needs_help', 'delivered', 'stopped'] as const;
 export type RoundStatus = (typeof ROUND_STATUSES)[number];
+/** who works on a round: the Bot, or a person who took it over (06 §3.1 我来接手) */
+export type RoundExecutor = 'bot' | 'human';
 export type RiskLevel = 'L0' | 'L1' | 'L2';
 
 export const CreateTicketRequest = Type.Object({
@@ -169,6 +171,10 @@ export interface DeliveryCard {
   risk_reasons: string[];
   delivery_digest: string;
   model: string | null;
+  /** who made the change; cards delivered before M1b have none (the Bot's) */
+  executor?: RoundExecutor;
+  /** executor human: who handed it over */
+  by?: string | null;
   /** the Skills the round's AI steps used (06 §5.9); cards delivered before P8d have none */
   skills?: UsedSkill[];
 }
@@ -189,6 +195,8 @@ export interface TicketSummary {
   status: TicketStatus;
   priority: string;
   current_round: number;
+  /** who works on the current round */
+  executor: RoundExecutor;
   reporter_name: string | null;
   /** why the current round needs help */
   help_reason: string | null;
@@ -258,6 +266,16 @@ export interface TicketDetail {
     cause: string;
     status: RoundStatus;
     reason: string | null;
+    executor: RoundExecutor;
+    /** 「我来接手」: who took this round over, when, on which branch */
+    takeover: {
+      by_name: string;
+      by_me: boolean;
+      at: string;
+      branch: string;
+      /** handed over, the machine gate has not said yet */
+      checking: boolean;
+    } | null;
     flow_id: string | null;
     /** the round's automatic steps as its workflow version names them, with the latest attempt */
     steps: { key: string; title: string | null; status: string }[];
