@@ -1912,6 +1912,11 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
       'delivered without changing any file',
     ]);
     expect(d.rounds[0]!.auto_retries).toEqual([]);
+    // the notice says it in words; what is not known points to the log, never the raw text
+    expect(await notices(bad.id)).toEqual(['Bot 交付时没改任何文件']);
+    const odd = await create('odd error');
+    await write(await toFix(odd), { error: 'npm ERR! ENOENT /work/secret-path' });
+    expect(await notices(odd.id)).toEqual(['执行出错了，原文在「执行日志」里']);
 
     const before = await toFix(await create('started before the change'));
     await setRetries(0);

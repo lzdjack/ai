@@ -21,6 +21,7 @@ import {
   type DiagnosisFacts,
   type DeliveryRepoFacts,
   type IntakeItem,
+  helpReasonText,
   isCodeReview,
   type RestartChoices,
   type ReviewRequest,
@@ -64,7 +65,6 @@ import {
 } from '../db/schema/index.ts';
 import { insertRow, redact, updateRow } from '../db/write.ts';
 import { ASKED, retryAt, type Plan } from '../orchestrator/advance.ts';
-import { EXECUTOR_LOST } from '../orchestrator/effects.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { nextTicketNo } from '../repo/ticket-repo.ts';
@@ -1282,18 +1282,9 @@ export async function roundStepFinished(
     });
 }
 
-const FAILED_WORDS: [RegExp, string][] = [
-  [new RegExp(`^${EXECUTOR_LOST}$`), 'notify.executor_lost'],
-  [/^stopped: model_unreachable\b/, 'notify.model_unreachable'],
-  [/^stopped: engine_crashed\b/, 'notify.engine_crashed'],
-];
-
-/** A stopped step in a notice: the reason in words where it has some, and the retries used up. */
-function failedBody(reason: string, retries: number) {
-  const known = FAILED_WORDS.find(([re]) => re.test(reason));
-  const text = known ? tr(known[1]) : reason;
-  return retries ? tr('notify.auto_retried', { n: retries, reason: text }) : text;
-}
+/** A stopped step in a notice: the reason in the same words as the workbench (06 §5.7). */
+const failedBody = (reason: string, retries: number) =>
+  helpReasonText(retries ? `after ${retries} auto retries: ${reason}` : reason, tr);
 
 async function needsHelp(
   tx: Tx,

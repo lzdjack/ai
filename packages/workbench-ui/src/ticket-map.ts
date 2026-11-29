@@ -10,8 +10,8 @@ import type {
   TicketAiThread,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
+import { helpReasonText } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
-import { helpReasonText } from './round-map.ts';
 import type {
   CitationVM,
   DeliveryVM,
