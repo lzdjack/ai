@@ -1818,7 +1818,7 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
     ).assigned.find((s) => s.flow_instance_id === flowId);
   const write = async (
     s: StepAssignment,
-    o: { error?: string; retryable?: boolean; output?: Record<string, unknown> } = {},
+    o: { error?: string; retryable?: boolean; output?: Record<string, unknown>; asked?: true } = {},
   ) => {
     const r = await call(
       'POST',
@@ -1827,7 +1827,7 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
         work_item_id: s.work_item_id,
         lease_token: s.lease_token,
         fence: s.fence,
-        outcome: o.error ? 'failed' : 'done',
+        outcome: o.error ? 'failed' : o.asked ? 'asked' : 'done',
         output: o.output ?? {},
         ...(o.error ? { error: o.error } : {}),
         ...(o.retryable ? { retryable: true } : {}),
@@ -1888,7 +1888,7 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
 
     expect((await call('POST', `${ws()}/tickets/${tk.id}/retry`, {})).status).toBe(200);
     const fix3 = (await take(tk.flow_id))!;
-    expect([fix3.attempt_no, fix3.config.fresh_workspace]).toEqual([3, undefined]);
+    expect([fix3.attempt_no, fix3.config.fresh_workspace]).toEqual([3, true]);
     const fix4 = (await write(fix3, down)).next!;
     expect(fix4.attempt_no).toBe(4);
     expect((await detail(tk.id)).status).toBe('fixing');
@@ -1923,6 +1923,86 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
       expect((await write(before, down)).next).toMatchObject({ attempt_no: 2 });
     } finally {
       await setRetries(1);
+    }
+  });
+
+  it('两个 AI 步：第二步失败后重试、提问后回答，都从第一步在干净目录里重做，说明和答复只给第二步', async () => {
+    const wf = `${ws()}/projects/${A.projectId}/workflow`;
+    type Wf = {
+      rev: number;
+      graph: {
+        nodes: { key: string; title: string | null }[];
+        edges: { from: string; to: string; kind: string; condition: unknown }[];
+      };
+    };
+    const publish = async (graph: Wf['graph']) => {
+      const { rev } = (await call('GET', wf)).body as unknown as Wf;
+      const draft = await call('PUT', `${wf}/draft`, { graph, rev });
+      expect(draft.body.draft_issues).toEqual([]);
+      const r = await call('POST', `${wf}/publish`, { rev: draft.body.rev });
+      expect(r.status).toBe(200);
+    };
+    const { graph } = (await call('GET', wf)).body as unknown as Wf;
+    const two = structuredClone(graph);
+    const at = two.nodes.findIndex((n) => n.key === 'fix');
+    two.nodes.splice(at + 1, 0, { ...two.nodes[at]!, key: 'polish', title: '再改一遍' });
+    const on = two.edges.find((e) => e.from === 'fix' && e.kind === 'next')!;
+    two.edges.push({ ...on, from: 'polish' });
+    on.to = 'polish';
+    await publish(two);
+    const answers = (s: StepAssignment) =>
+      (s.config.material as { answers?: { answer: string }[] }).answers?.map((a) => a.answer);
+    const key = (s: StepAssignment | undefined) => [s?.node_key, s?.attempt_no];
+    try {
+      const tk = await create('two AI steps');
+      const polish1 = (await write(await toFix(tk))).next!;
+      expect(key(polish1)).toEqual(['polish', 1]);
+      await write(polish1, { error: 'stopped: tool_errors' });
+      expect((await detail(tk.id)).status).toBe('needs_help');
+      const retry = await call('POST', `${ws()}/tickets/${tk.id}/retry`, { note: '看第二步' });
+      expect(retry.status).toBe(200);
+      const fix2 = (await take(tk.flow_id))!;
+      expect([...key(fix2), fix2.config.fresh_workspace, answers(fix2)]).toEqual([
+        'fix',
+        2,
+        true,
+        undefined,
+      ]);
+      // it goes on from what the first step did this time
+      const polish2 = (await write(fix2)).next!;
+      expect([...key(polish2), polish2.config.fresh_workspace, answers(polish2)]).toEqual([
+        'polish',
+        2,
+        undefined,
+        ['看第二步'],
+      ]);
+
+      await write(polish2, {
+        asked: true,
+        output: { question: { title: '要不要？', why: 'x', tried: 'y', options: [] } },
+      });
+      const d = (await call('GET', `${ws()}/tickets/${tk.id}`)).body as {
+        status: string;
+        questions: { id: string }[];
+      };
+      expect(d.status).toBe('needs_help');
+      const answered = await call(
+        'POST',
+        `${ws()}/tickets/${tk.id}/questions/${d.questions[0]!.id}/answer`,
+        { answer: '要' },
+      );
+      expect(answered.status).toBe(200);
+      const fix3 = (await take(tk.flow_id))!;
+      expect([...key(fix3), fix3.config.fresh_workspace, answers(fix3)]).toEqual([
+        'fix',
+        3,
+        true,
+        undefined,
+      ]);
+      const polish3 = (await write(fix3)).next!;
+      expect([...key(polish3), answers(polish3)]).toEqual(['polish', 3, ['要', '看第二步']]);
+    } finally {
+      await publish(graph);
     }
   });
 

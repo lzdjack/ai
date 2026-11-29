@@ -237,7 +237,7 @@ export function fixStep(o: FixOptions): StepHandler {
     const cfg = step.config as FixConfig;
     let prepared;
     try {
-      // run again by itself: what the failed attempt committed halfway must not be in this one's delivery
+      // run again: what the attempt before committed halfway must not be in this one's delivery
       if (cfg.fresh_workspace) o.workspaces.release(step.flow_instance_id);
       prepared = await o.workspaces.ensure(step, signal);
     } catch (e) {

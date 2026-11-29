@@ -63,7 +63,7 @@ import {
   verifyRuns,
 } from '../db/schema/index.ts';
 import { insertRow, redact, updateRow } from '../db/write.ts';
-import { ASKED, type Plan } from '../orchestrator/advance.ts';
+import { ASKED, retryAt, type Plan } from '../orchestrator/advance.ts';
 import { EXECUTOR_LOST } from '../orchestrator/effects.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
@@ -1334,7 +1334,8 @@ async function needsHelp(
 
 /**
  * An assignee answers the Bot's open question (01 §3.4, 06 §5.6): the round and the ticket go back to
- * fixing and the flow goes back to the step that asked; its next attempt reads the answer.
+ * fixing and the flow goes back to where its AI work starts (retryAt: the executor dropped the
+ * workspace when the step asked); the next attempt of the step that asked reads the answer.
  */
 export function answerQuestion(
   db: Db,
@@ -1380,9 +1381,14 @@ export function answerQuestion(
     } as never);
     await updateRow(tx, ctx, rounds, round.id, { status: 'fixing', helpReason: null } as never);
     const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
+    const [flow] = await tx
+      .select()
+      .from(flowInstances)
+      .where(eq(flowInstances.id, round.flowInstanceId));
+    const asked = (flow!.plan as Plan).nodes.find((n) => n.key === q.nodeKey)!;
     await pgOrchestrator.signal(tx, ctx, round.flowInstanceId, {
       type: 'rework',
-      toNodeKey: q.nodeKey,
+      toNodeKey: retryAt(flow!.plan as Plan, asked, true).key,
     });
     await publish(tx, ctx, {
       entity: 'ticket',
@@ -1397,10 +1403,11 @@ export function answerQuestion(
 
 /**
  * 「补充后让 Bot 重试」(06 §3.1 需要协助 → AI 修复中, 01 PC-执行日志报错): a round that stopped without a
- * question goes back to fixing in place. The step that failed (it holds the flow: hold_on_fail) runs
- * again; a failed replay, or a round stopped after its steps (facts or gate after the replay), goes
- * back to its last AI step. Earlier steps, the fix branch and the MR are kept. The note goes to that
- * step like an answer.
+ * question goes back to fixing in place, to where retryAt starts the step that failed (it holds the
+ * flow: hold_on_fail) or, when none did (facts or gate after the replay), its last AI step: the
+ * executor drops the workspace once its steps stop, and the fix branch is only pushed after the
+ * replay. The branch and the MR are kept. The note goes like an answer to the AI step that stopped, or
+ * the last one.
  */
 export function retryRound(
   db: Db,
@@ -1448,15 +1455,15 @@ export function retryRound(
     const last = runs.at(-1);
     const plan = flow.plan as Plan;
     const lastAi = plan.nodes.filter((n) => n.node_kind === 'ai_agent' && !n.skip).at(-1);
-    // the replay checks what the AI step left in its workspace, and the executor drops a workspace
-    // once its steps stop: a failed replay goes back to the AI step, which builds it again
     const failed =
       last?.status === 'failed' && last.errorRaw !== ASKED
         ? plan.nodes.find((n) => n.key === last.nodeKey)
         : undefined;
-    const to =
-      failed && failed.node_kind !== 'deterministic_verify' ? failed.key : (lastAi?.key ?? null);
-    if (!to) throw new ApiFailure(409, 'ticket.retry_unavailable');
+    const from = failed ?? lastAi;
+    if (!from) throw new ApiFailure(409, 'ticket.retry_unavailable');
+    // a check only judges what the AI steps left: what is run again is their work
+    const to = retryAt(plan, from, from.node_kind === 'deterministic_verify').key;
+    const stopped = from.node_kind === 'deterministic_verify' ? (lastAi ?? from) : from;
     const note = req.note?.trim();
     await updateRow(tx, ctx, rounds, round.id, {
       status: 'fixing',
@@ -1466,7 +1473,7 @@ export function retryRound(
             retryNotes: [
               ...((round.retryNotes as unknown[]) ?? []),
               {
-                node_key: to,
+                node_key: stopped.key,
                 reason: round.helpReason ?? '',
                 note,
                 by: userId,
