@@ -644,6 +644,7 @@
   "error.member.self_deactivate": "不能停用你自己",
   "error.member.too_high": "不能停用拥有你没有的权限的成员",
   "error.member.successor_invalid": "接替人必须是空间里另一位在职成员",
+  "error.member.successor_no_access": "接替人看不到要移交的部分项目，先给他这些项目的权限，或换一位接替人",
   "wb.tab.release": "发布",
   "wb.waiting.retest": "等你复测",
   "wb.waiting.merge_review": "等你审核 MR",

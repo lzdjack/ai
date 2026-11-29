@@ -3,14 +3,14 @@
 // goes to a successor, the membership is disabled and its authz_epoch bumped, their WebSocket tickets
 // and refresh tokens are revoked and their personal executors stopped. Their open WebSocket closes
 // with 4003 as soon as the change below reaches it (realtime/hub.ts). Who created, reviewed or merged
-// what stays theirs. Nobody deactivates themselves or someone holding a key they lack, and the
-// workspace keeps an active owner.
+// what stays theirs. Nobody deactivates themselves or someone holding a key they lack, the successor
+// sees every project handed over, and the workspace keeps an active owner.
 import {
   grants,
   type DeactivateMemberRequest,
   type MemberHandover,
 } from '@cloudcraft/core-protocol';
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   flowInstances,
@@ -24,6 +24,8 @@ import {
   ticketAssignees,
   tickets,
   workspaceMembers,
+  workflowNodes,
+  workflowTemplates,
   wsTickets,
 } from '../db/schema/index.ts';
 import { recordEvent, updateRow } from '../db/write.ts';
@@ -61,6 +63,15 @@ const plannedTester = (userId: string) =>
   sql`${flowInstances.plan} @> ${JSON.stringify({
     nodes: [{ key: 'retest', config: { tester_id: userId } }],
   })}::jsonb`;
+/** … or whose approval (人工确认) names the user among the approvers. */
+const plannedApprover = (userId: string) =>
+  sql`${flowInstances.plan} @> ${JSON.stringify({
+    nodes: [{ config: { stage: 'approval', approvers: { type: 'users', users: [userId] } } }],
+  })}::jsonb`;
+const isRetestOf = (n: Plan['nodes'][number], userId: string) =>
+  n.key === 'retest' && n.config?.tester_id === userId;
+const isApprovalOf = (n: Plan['nodes'][number], userId: string) =>
+  n.config?.stage === 'approval' && names(n.config.approvers as ActorPolicy | undefined, userId);
 
 /** Everything `userId` holds that a successor has to take over. */
 async function collect(tx: Tx, userId: string) {
@@ -91,11 +102,19 @@ async function collect(tx: Tx, userId: string) {
   const flows = await tx
     .select()
     .from(flowInstances)
-    .where(and(eq(flowInstances.status, 'running'), plannedTester(userId)));
-  const flowTickets = flows.flatMap((f) => (f.ticketId ? [f.ticketId] : []));
-  const planned = flowTickets.length
-    ? await tx.select().from(tickets).where(inArray(tickets.id, flowTickets))
-    : [];
+    .where(
+      and(eq(flowInstances.status, 'running'), or(plannedTester(userId), plannedApprover(userId))),
+    );
+  const ticketsOf = async (fs: typeof flows) => {
+    const ids = fs.flatMap((f) => (f.ticketId ? [f.ticketId] : []));
+    return ids.length ? await tx.select().from(tickets).where(inArray(tickets.id, ids)) : [];
+  };
+  const planned = await ticketsOf(
+    flows.filter((f) => (f.plan as Plan).nodes.some((n) => isRetestOf(n, userId))),
+  );
+  const gated = await ticketsOf(
+    flows.filter((f) => (f.plan as Plan).nodes.some((n) => isApprovalOf(n, userId))),
+  );
   const units = await tx
     .select()
     .from(orgUnits)
@@ -131,7 +150,27 @@ async function collect(tx: Tx, userId: string) {
         isNull(runners.deletedAt),
       ),
     );
-  return { assigned, records, flows, planned, units, configs, personal };
+  // shown, not moved: the published workflow's approval steps naming them, and what they reported
+  const steps = await tx
+    .select({ projectId: workflowNodes.projectId, title: workflowNodes.title })
+    .from(workflowTemplates)
+    .innerJoin(workflowNodes, eq(workflowNodes.versionId, workflowTemplates.currentVersionId))
+    .where(
+      and(
+        isNull(workflowTemplates.deletedAt),
+        sql`${workflowNodes.config} @> ${JSON.stringify({
+          gate: 'approval',
+          approvers: { type: 'users', users: [userId] },
+        })}::jsonb`,
+      ),
+    );
+  const reported = await tx
+    .select()
+    .from(tickets)
+    .where(
+      and(eq(tickets.createdBy, userId), isNull(tickets.deletedAt), ne(tickets.status, 'done')),
+    );
+  return { assigned, records, flows, planned, gated, units, configs, personal, steps, reported };
 }
 type Held = Awaited<ReturnType<typeof collect>>;
 
@@ -148,6 +187,7 @@ function toWire(userId: string, h: Held): MemberHandover {
       status: t.status,
     })),
     retests: [...retests.values()],
+    approvals: h.gated.map((t) => ({ ticket_id: t.id, project_id: t.projectId, title: t.title })),
     org_units: h.units.map((u) => ({ org_unit_id: u.id, name: u.name })),
     release_configs: h.configs.map(({ c, repoId, fields }) => ({
       release_config_id: c.id,
@@ -156,7 +196,23 @@ function toWire(userId: string, h: Held): MemberHandover {
       fields,
     })),
     runners: h.personal.map((r) => ({ runner_id: r.id, name: r.name })),
+    templates: [...new Set(h.steps.map((x) => x.projectId))].map((projectId) => ({
+      project_id: projectId,
+      steps: h.steps.filter((x) => x.projectId === projectId).map((x) => x.title),
+    })),
+    reported: h.reported.map((t) => ({ ticket_id: t.id, project_id: t.projectId, title: t.title })),
   };
+}
+
+/** Projects of what moves to the successor, who has to see every one of them (02 「停用交接」). */
+function handedProjects(h: Held) {
+  return new Set([
+    ...h.assigned.map((x) => x.t.projectId),
+    ...h.records.map((x) => x.t.projectId),
+    ...h.planned.map((t) => t.projectId),
+    ...h.gated.map((t) => t.projectId),
+    ...h.configs.map((x) => x.c.projectId),
+  ]);
 }
 
 /**
@@ -195,6 +251,12 @@ export function deactivateMember(
     if (to === userId || !(await activeMember(tx, to)))
       throw new ApiFailure(400, 'member.successor_invalid');
     const held = await collect(tx, userId);
+    const sees = (
+      await tx.execute<{ ids: string[] }>(sql`select app_visible_to(${to}::uuid) as ids`)
+    ).rows[0]!.ids;
+    const unseen = [...handedProjects(held)].filter((p) => !sees.includes(p));
+    if (unseen.length)
+      throw new ApiFailure(409, 'member.successor_no_access', { project_ids: unseen });
     await handOver(tx, ctx, userId, to, held);
 
     const after = await updateRow(tx, ctx, workspaceMembers, member.id, {
@@ -257,14 +319,27 @@ async function handOver(tx: Tx, ctx: ActorCtx, from: string, to: string, h: Held
   for (const f of h.flows) {
     const plan = f.plan as Plan;
     const nodes = plan.nodes.map((n) =>
-      n.key === 'retest' && n.config?.tester_id === from
+      isRetestOf(n, from)
         ? { ...n, config: { ...n.config, tester_id: to } }
-        : n,
+        : isApprovalOf(n, from)
+          ? {
+              ...n,
+              config: {
+                ...n.config,
+                approvers: swap(n.config!.approvers as ActorPolicy, from, to),
+              },
+            }
+          : n,
     );
     await updateRow(tx, ctx, flowInstances, f.id, { plan: { ...plan, nodes } }, once);
   }
   const touched = new Map<string, typeof tickets.$inferSelect>();
-  for (const t of [...h.assigned.map((x) => x.t), ...h.records.map((x) => x.t), ...h.planned])
+  for (const t of [
+    ...h.assigned.map((x) => x.t),
+    ...h.records.map((x) => x.t),
+    ...h.planned,
+    ...h.gated,
+  ])
     touched.set(t.id, t);
   for (const t of touched.values())
     await publish(tx, ctx, {

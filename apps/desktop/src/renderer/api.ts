@@ -275,17 +275,25 @@ export function intakeCalls(ws: string): IntakeCalls {
     issues: () => call<Page<IdentityIssueRow>>('GET', `${w}/identity-issues`).then((r) => r.items),
     resolveIssue: (id, body: ResolveIdentityIssueRequest) =>
       call<unknown>('POST', `${w}/identity-issues/${id}/resolve`, body),
+    /** active members only (pickers) */
     people: () =>
-      call<Page<{ user_id: string; display_name: string; email: string; roles: string[] }>>(
-        'GET',
-        `${w}/members`,
-      ).then((r) =>
-        r.items.map((m) => ({
-          id: m.user_id,
-          name: m.display_name,
-          email: m.email,
-          roles: m.roles,
-        })),
+      call<
+        Page<{
+          user_id: string;
+          display_name: string;
+          email: string;
+          roles: string[];
+          status: string;
+        }>
+      >('GET', `${w}/members`).then((r) =>
+        r.items
+          .filter((m) => m.status === 'active')
+          .map((m) => ({
+            id: m.user_id,
+            name: m.display_name,
+            email: m.email,
+            roles: m.roles,
+          })),
       ),
   };
 }
@@ -335,8 +343,14 @@ export function deliveryCalls(ws: string) {
       call<unknown>('PUT', `${w}/me/accounts/${connectorId}`, { credential }),
     /** people who can retest; empty when the caller may not list members */
     members: () =>
-      call<Page<{ user_id: string; display_name: string }>>('GET', `${w}/members`).then(
-        (r) => r.items.map((m) => ({ id: m.user_id, name: m.display_name })),
+      call<Page<{ user_id: string; display_name: string; status: string }>>(
+        'GET',
+        `${w}/members`,
+      ).then(
+        (r) =>
+          r.items
+            .filter((m) => m.status === 'active')
+            .map((m) => ({ id: m.user_id, name: m.display_name })),
         () => [] as { id: string; name: string }[],
       ),
   };

@@ -121,6 +121,8 @@ export const MemberHandover = Type.Object({
   ),
   /** retests waiting on them, or that a running delivery will ask them for */
   retests: Type.Array(Type.Object({ ticket_id: Uuid, project_id: Uuid, title: Type.String() })),
+  /** approvals (人工确认) of running deliveries that name them: the successor takes their place */
+  approvals: Type.Array(Type.Object({ ticket_id: Uuid, project_id: Uuid, title: Type.String() })),
   /** departments they lead (org_units.lead_user_id) */
   org_units: Type.Array(Type.Object({ org_unit_id: Uuid, name: Type.String() })),
   /**
@@ -137,6 +139,13 @@ export const MemberHandover = Type.Object({
   ),
   /** their personal executors, revoked on deactivation */
   runners: Type.Array(Type.Object({ runner_id: Uuid, name: Type.String() })),
+  /**
+   * Not moved, only shown: approval steps of a project's published workflow naming them (a published
+   * version never changes; replace them in the workflow), and unfinished tickets they reported (who
+   * reported stays theirs; a retest that would default to them goes to whoever sends to test).
+   */
+  templates: Type.Array(Type.Object({ project_id: Uuid, steps: Type.Array(Type.String()) })),
+  reported: Type.Array(Type.Object({ ticket_id: Uuid, project_id: Uuid, title: Type.String() })),
 });
 export type MemberHandover = Static<typeof MemberHandover>;
 

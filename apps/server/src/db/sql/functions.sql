@@ -81,6 +81,15 @@ language sql stable security definer set search_path = public, pg_temp as $$
     )
 $$;
 
+-- What another member of the current workspace sees (the successor of a deactivation must see the
+-- projects handed over, 06 §2.3). Only within the workspace the transaction entered.
+create or replace function app_visible_to(p_user uuid) returns uuid[]
+language sql stable security definer set search_path = public, pg_temp as $$
+  select app_resolve_visibility(p_user, ws)
+  from (select nullif(current_setting('app.current_workspace_id', true), '')::uuid as ws) w
+  where ws is not null
+$$;
+
 -- Start of every user transaction: check membership, then pin workspace, user and visible projects
 -- for this transaction only (set_config(..., true)).
 create or replace function app_enter(p_user uuid, p_workspace uuid) returns void
@@ -388,6 +397,7 @@ end $$;
 -- ---------- privileges ----------
 
 revoke all on function app_resolve_visibility(uuid, uuid) from public;
+revoke all on function app_visible_to(uuid) from public;
 revoke all on function app_enter(uuid, uuid) from public;
 revoke all on function app_create_workspace(uuid, text, text, text) from public;
 revoke all on function app_enroll_runner(text) from public;
@@ -408,6 +418,7 @@ grant execute on function app_accept_invitation(uuid, text) to cc_app;
 grant execute on function sys_assign_stream_seq(int) to cc_app;
 grant execute on function sys_ensure_ops_watch(text) to cc_app;
 grant execute on function app_enter(uuid, uuid) to cc_app;
+grant execute on function app_visible_to(uuid) to cc_app;
 grant execute on function app_create_workspace(uuid, text, text, text) to cc_app;
 grant execute on function app_enroll_runner(text) to cc_app;
 grant execute on function app_enter_runner(uuid, text) to cc_app;

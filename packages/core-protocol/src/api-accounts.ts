@@ -84,6 +84,8 @@ export const Member = Type.Object({
   display_name: Type.String(),
   email: Type.String(),
   roles: Type.Array(Type.String()),
+  /** active, or disabled after 停用交接 (kept in the list, history keeps their name) */
+  status: Type.Union([Type.Literal('active'), Type.Literal('disabled')]),
   /** departments: the primary one and secondments still running (06 §2.3) */
   org_units: Type.Array(
     Type.Object({

@@ -68,6 +68,7 @@ import {
   ticketAssignees,
   tickets,
   users,
+  workspaceMembers,
   type ActorPolicy,
 } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
@@ -364,7 +365,19 @@ async function defaultTester(
       .limit(1);
     if (a) return a.userId;
   }
-  return ticket.createdBy;
+  // a reporter no longer in the workspace is not asked (02 「停用交接」): whoever sends to test is
+  if (!ticket.createdBy) return null;
+  const [m] = await tx
+    .select({ id: workspaceMembers.id })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.userId, ticket.createdBy),
+        eq(workspaceMembers.status, 'active'),
+        isNull(workspaceMembers.deletedAt),
+      ),
+    );
+  return m ? ticket.createdBy : null;
 }
 
 async function releaseConfig(tx: Tx, id: string) {
