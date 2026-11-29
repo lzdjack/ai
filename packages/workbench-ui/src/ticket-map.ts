@@ -390,6 +390,16 @@ export function ticketVM(
         : {}),
       ...(reviewable ? { review: { sha: r.delivery!.repos[0]?.head_sha.slice(0, 7) ?? '' } } : {}),
     });
+    // steps that could not be run and started over by themselves (06 §5.8)
+    for (const a of r.auto_retries)
+      flow.push({
+        kind: 'divider',
+        text: t('wb.flow.auto_retried', {
+          at: shortTime(a.at, t),
+          step: a.title ?? t(`wb.step.${a.key}`),
+          reason: helpReasonText(a.error ?? '', t),
+        }),
+      });
     if (paused) flow.push(...question(asking));
     // a stopped round: why, as a line under its steps (the steps row only shows what passed)
     else if (taken && r === last)

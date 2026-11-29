@@ -328,18 +328,16 @@ export function SettingsAi(p: {
                 ) : null}
               </div>
               <div className="st-lims">
-                {(['timeout_minutes', 'max_turns', 'max_requests', 'max_tokens'] as const).map(
-                  (k) => (
-                    <div key={k} className="col" style={{ gap: 2, minWidth: 0 }}>
-                      <span className="f15 w7 ell">
-                        {ai.limits[k] === null
-                          ? t('ai.lim.unlimited')
-                          : ai.limits[k]!.toLocaleString('zh-CN')}
-                      </span>
-                      <span className="f11 t3">{t(`ai.lim.${k}`)}</span>
-                    </div>
-                  ),
-                )}
+                {(Object.keys(RANGE) as (keyof typeof RANGE)[]).map((k) => (
+                  <div key={k} className="col" style={{ gap: 2, minWidth: 0 }}>
+                    <span className="f15 w7 ell">
+                      {ai.limits[k] === null
+                        ? t('ai.lim.unlimited')
+                        : ai.limits[k]!.toLocaleString('zh-CN')}
+                    </span>
+                    <span className="f11 t3">{t(`ai.lim.${k}`)}</span>
+                  </div>
+                ))}
               </div>
             </Card>
             <Card style={{ padding: '12px 16px' }}>
@@ -728,6 +726,7 @@ const RANGE = {
   max_turns: [10, 1000],
   max_requests: [10, 1000],
   max_tokens: [10_000, 100_000_000],
+  auto_retry: [0, 3],
 } as const;
 
 function LimitsDialog(p: {
@@ -769,6 +768,7 @@ function LimitsDialog(p: {
                   min: RANGE[k][0].toLocaleString('zh-CN'),
                   max: RANGE[k][1].toLocaleString('zh-CN'),
                 })}
+                {k === 'auto_retry' ? ` · ${t('ai.lim.auto_retry.sub')}` : null}
               </span>
             </label>
           ))}
@@ -786,6 +786,7 @@ function LimitsDialog(p: {
           max_turns: Number(v.max_turns),
           max_requests: Number(v.max_requests),
           max_tokens: v.max_tokens ? Number(v.max_tokens) : null,
+          auto_retry: Number(v.auto_retry),
         })
       }
     />

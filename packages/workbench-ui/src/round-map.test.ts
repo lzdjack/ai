@@ -105,6 +105,18 @@ describe('证据与日志的内容', () => {
       'EACCES: permission denied, open x',
     );
     expect(helpReasonText('EACCES: permission denied, open x', t)).toBe(t('wb.reason.other'));
+    // run again by themselves, and what could not be run (06 §5.8)
+    expect(helpReasonText('after 2 auto retries: executor_lost', t)).toBe(
+      '已自动重跑 2 次，仍失败：执行器掉线，这一步没跑完',
+    );
+    expect(helpReasonText('after 1 auto retries: EACCES: x', t)).toBe(
+      `已自动重跑 1 次，仍失败：${t('wb.reason.other')}`,
+    );
+    expect(reasonText('stopped: model_unreachable', t)).toBe('连不上模型服务');
+    expect(reasonText('replay failed: container error\n\nout of disk', t)).toBe(
+      t('wb.reason.container'),
+    );
+    expect(reasonText('workspace_lost: no delivery here', t)).toBe(t('wb.reason.workspace_lost'));
     expect(reasonText('stopped for people: 12 files changed, at most 10', t)).toBe(
       '改了 12 个文件，超过全局 AI 里设的 10 个，停下来等人处理',
     );

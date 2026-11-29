@@ -237,7 +237,7 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
             onChange={(k) => setNo(Number(k))}
             items={[...list].reverse().map((x) => ({
               key: String(x.attempt_no),
-              label: t('rv.log.attempt', {
+              label: t(x.auto_retry ? 'rv.log.attempt_auto' : 'rv.log.attempt', {
                 n: x.attempt_no,
                 at: x.started_at ? shortTime(x.started_at, t) : '',
               }),
@@ -368,7 +368,7 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
           <div key={x.attempt_no} className="card flat rv-past">
             <div className="row g8">
               <span className="f12 w6 t2">
-                {t('rv.log.attempt', {
+                {t(x.auto_retry ? 'rv.log.attempt_auto' : 'rv.log.attempt', {
                   n: x.attempt_no,
                   at: x.started_at ? shortTime(x.started_at, t) : '',
                 })}

@@ -24,6 +24,7 @@ export const ASKED_ERROR = 'asked';
 
 const STOPS = new Set([
   'no_delivery',
+  'model_unreachable',
   'timeout',
   'max_turns',
   'tool_errors',
@@ -41,6 +42,9 @@ function knownReason(error: string, t: Translate): string | null {
   const moved = /^human\.head_moved:(.+)$/.exec(error);
   if (moved) return t('wb.reason.human_head_moved', { repo: moved[1]! });
   if (error === 'gate.touched_existing_tests') return t('wb.reason.touched_tests');
+  if (error === 'executor_lost') return t('wb.reason.executor_lost');
+  if (error.startsWith('workspace_lost')) return t('wb.reason.workspace_lost');
+  if (error.startsWith('replay failed: container error')) return t('wb.reason.container');
   if (error === 'interrupted') return t('wb.reason.interrupted');
   const stop = /^stopped: ([a-z_]+)/.exec(error);
   if (stop && STOPS.has(stop[1]!)) return t(`wb.reason.stop.${stop[1]}`);
@@ -55,6 +59,9 @@ function knownReason(error: string, t: Translate): string | null {
  * else points to the 执行日志 tab, where the executor's own text is.
  */
 export function helpReasonText(reason: string, t: Translate): string {
+  const again = /^after (\d+) auto retries: ([\s\S]*)/.exec(reason);
+  if (again)
+    return t('wb.reason.auto_retried', { n: again[1]!, reason: helpReasonText(again[2]!, t) });
   const known = knownReason(reason, t);
   if (known) return known;
   const text = reasonText(reason, t);
