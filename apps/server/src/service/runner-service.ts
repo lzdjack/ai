@@ -55,6 +55,7 @@ import {
   claimForRunner,
   getNodeRunWithFlow,
   getRunner,
+  lockFlowOfWork,
   lockHeldLease,
   renewLeases,
   touchRunner,
@@ -265,6 +266,8 @@ export async function completeRoundStep(
   if (JSON.stringify(req.output).length > STEP_OUTPUT_LIMIT)
     throw new OutputTooLargeError('step output too large');
   return withRunnerTx(db, auth, async (tx, ctx) => {
+    // the flow before the work item, like everything else that stops a step (flow.ts)
+    await lockFlowOfWork(tx, req.work_item_id);
     const item = await lockHeldLease(tx, auth.runnerId, req);
     if (!item) throw new LeaseLostError();
     const p = item.payload as { flow_instance_id: string; node_run_id: string };

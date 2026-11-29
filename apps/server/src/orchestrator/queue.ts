@@ -1,6 +1,6 @@
 // Task queue, outbox and side-effect registry (docs/06 §2.12, §2.13, §3.6).
 // All writes happen inside the caller's workspace transaction, so they commit or vanish with it.
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { LeaseLostError, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
 import { effects, outbox, workItems } from '../db/schema/index.ts';
 
@@ -80,6 +80,27 @@ export async function completeWork(
     )
     .returning({ id: workItems.id });
   if (rows.length === 0) throw new LeaseLostError();
+}
+
+/**
+ * Takes work back (06 §3.6): queued items with these keys are not handed out any more, and for a
+ * leased one the write-back, the renewals and the credentials are refused from now on.
+ * `queuedOnly` leaves leased items to finish.
+ */
+export async function cancelWork(
+  tx: Tx,
+  w: { singletonKey: string; kinds?: string[]; queuedOnly?: boolean },
+) {
+  await tx
+    .update(workItems)
+    .set({ status: 'cancelled', updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(workItems.singletonKey, w.singletonKey),
+        w.kinds ? inArray(workItems.kind, w.kinds) : undefined,
+        inArray(workItems.status, w.queuedOnly ? ['queued'] : ['queued', 'leased']),
+      ),
+    );
 }
 
 export async function enqueueOutbox(

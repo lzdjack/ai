@@ -15,7 +15,7 @@ import {
   type PlanNode,
   type Signal,
 } from './advance.ts';
-import { enqueueWork } from './queue.ts';
+import { cancelWork, enqueueWork } from './queue.ts';
 
 export const RUN_NODE = 'run_node';
 /** work for the Bot executor, handed out over RunnerTransport (06 §2.12, §5.3a) */
@@ -153,6 +153,14 @@ async function signal(
         break;
       }
       case 'close_node': {
+        // a step that is stopped gives its work back. A leased sandbox step is cut off; a step with
+        // outside effects (merge, publish, release) is left to write back what it did. The work
+        // item goes first: executors lock it before the node run, too
+        if (c.status === 'cancelled') {
+          const key = `node_run:${c.nodeRunId}`;
+          await cancelWork(tx, { singletonKey: key, kinds: [BOT_STEP] });
+          await cancelWork(tx, { singletonKey: key, queuedOnly: true });
+        }
         const run = await updateRow(tx, ctx, nodeRuns, c.nodeRunId, {
           status: c.status,
           // keep what the executor wrote back unless the orchestrator has its own reason
