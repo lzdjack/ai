@@ -124,11 +124,15 @@ function deliveryVM(
   previousReview: TicketDetail['rounds'][number]['review'],
   images: Record<string, string>,
   t: Translate,
+  marks?: string[],
 ): DeliveryVM {
   const before = c.screenshots.filter((x) => x.name.startsWith('base-'));
   const after = c.screenshots.filter((x) => x.name.startsWith('head-'));
   const img = (x?: { evidence_id?: string | null }) =>
     (x?.evidence_id && images[x.evidence_id]) || '';
+  // without the caller's marks (an earlier round) nothing asks to be looked at
+  const looked = (xs: typeof before) =>
+    !marks || !xs.length || xs.every((x) => marks.includes(`evidence:${x.name}`));
   const files = c.repos.reduce(
     (s, r) => ({ count: s.count + r.files.length, add: s.add + r.added, del: s.del + r.deleted }),
     { count: 0, add: 0, del: 0 },
@@ -141,8 +145,8 @@ function deliveryVM(
     ...(previousReview?.result === 'rejected'
       ? { response: c.summary, responseHandled: true }
       : {}),
-    before: { image: img(before[before.length - 1]), duration: '', seen: true },
-    after: { image: img(after[after.length - 1]), duration: '', seen: true },
+    before: { image: img(before[before.length - 1]), duration: '', seen: looked(before) },
+    after: { image: img(after[after.length - 1]), duration: '', seen: looked(after) },
     verifiedOn: c.repro.browser
       ? t('wb.delivery.verified_browser')
       : t('wb.delivery.verified_tests'),
@@ -164,6 +168,8 @@ export function ticketVM(
     env: EnvironmentRow | null;
     images: Record<string, string>;
     t: Translate;
+    /** what the caller has looked at in this round */
+    seen?: { round: number; marks: string[] } | null;
     /** a collected ticket: its connector name, the plugin's platform name and icon */
     source?: { name: string; platform: string; icon?: string };
     /** the open 缺修复人 issue of the ticket, if any */
@@ -207,7 +213,15 @@ export function ticketVM(
         : [t('wb.step.prepare'), t('wb.step.fix'), t('wb.step.verify')],
       minutes: r.delivery ? minutesBetween(r.started_at, r.delivery.delivered_at) : 0,
       ...(delivered
-        ? { delivery: deliveryVM(r.delivery!, prev?.review ?? null, o.images, t) }
+        ? {
+            delivery: deliveryVM(
+              r.delivery!,
+              prev?.review ?? null,
+              o.images,
+              t,
+              o.seen?.round === r.round_no ? o.seen.marks : undefined,
+            ),
+          }
         : {}),
       ...(reviewable ? { review: { sha: r.delivery!.repos[0]?.head_sha.slice(0, 7) ?? '' } } : {}),
     });

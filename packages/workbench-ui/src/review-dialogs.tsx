@@ -11,6 +11,7 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
+import { FileMark, positionOf, type CodeLocation } from './review-parts.tsx';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 
@@ -55,6 +56,12 @@ export const REJECT_CHIPS = [
   'approach_rejected',
 ] as const;
 
+export interface RejectDraft {
+  comment: string;
+  category?: (typeof REJECT_CHIPS)[number];
+  restart_from?: string;
+}
+
 export function RejectDialog(p: {
   /** default 打回第 N 轮; an MR or a retest sent back says so */
   title?: string;
@@ -63,6 +70,13 @@ export function RejectDialog(p: {
   sha: string;
   /** the "all nodes" dropdown: where the ticket starts again; absent → the template's default */
   restart?: RestartChoices | null;
+  /** what was written before, e.g. while another line was being picked */
+  draft?: RejectDraft | null;
+  /** the code position that goes along, picked in the code tab */
+  location?: CodeLocation | null;
+  onLocationRemove?: () => void;
+  /** back to the code tab for another line; the dialog opens again with the draft */
+  onLocationChange?: (draft: RejectDraft) => void;
   onClose: () => void;
   onSubmit: (v: {
     comment: string;
@@ -71,11 +85,15 @@ export function RejectDialog(p: {
   }) => Promise<void>;
 }) {
   const t = useT();
-  const [comment, setComment] = useState('');
-  const [from, setFrom] = useState<string | null>(p.restart?.default ?? null);
+  const [comment, setComment] = useState(p.draft?.comment ?? '');
+  const [from, setFrom] = useState<string | null>(
+    p.draft?.restart_from ?? p.restart?.default ?? null,
+  );
   const nodes = p.restart?.nodes ?? [];
   const picked = nodes.find((n) => n.key === from);
-  const [category, setCategory] = useState<(typeof REJECT_CHIPS)[number] | undefined>();
+  const [category, setCategory] = useState<(typeof REJECT_CHIPS)[number] | undefined>(
+    p.draft?.category,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
@@ -119,6 +137,7 @@ export function RejectDialog(p: {
                   },
                 )
               : t('wb.reject.summary', { round: p.round + 1 })}
+            {p.location ? t('rv.reject.with_location') : null}
           </span>
           <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
             {t('ob.cancel')}
@@ -164,6 +183,45 @@ export function RejectDialog(p: {
           </button>
         ))}
       </div>
+      {p.location ? (
+        <>
+          <div className="wb-flabel" style={{ marginTop: 12 }}>
+            {t('rv.reject.location')}
+          </div>
+          <div className="row g10 rv-loc">
+            <FileMark status={p.location.status ?? 'M'} />
+            <span className="mono f12 w6" title={`${p.location.repo}/${p.location.path}`}>
+              {positionOf(p.location)}
+            </span>
+            <span className="mono f12 t2 grow ell">{p.location.text}</span>
+            {p.onLocationChange ? (
+              <button
+                type="button"
+                className="f12 wb-link rv-plain"
+                style={{ flex: 'none' }}
+                onClick={() =>
+                  p.onLocationChange!({
+                    comment,
+                    ...(category ? { category } : {}),
+                    ...(from ? { restart_from: from } : {}),
+                  })
+                }
+              >
+                {t('rv.reject.other_line')}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="t3 rv-plain"
+              style={{ flex: 'none', display: 'flex' }}
+              aria-label={t('rv.detach')}
+              onClick={p.onLocationRemove}
+            >
+              <CloseIcon width={14} height={14} />
+            </button>
+          </div>
+        </>
+      ) : null}
       {nodes.length ? (
         <RestartPicker
           nodes={nodes}

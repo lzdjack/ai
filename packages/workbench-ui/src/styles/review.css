@@ -1,0 +1,724 @@
+/* 工单的 代码改动 / 证据 / 执行日志 三个标签和大图弹窗（定稿图 PC-代码改动、PC-证据、PC-执行日志报错、
+   PC-完整文件与证据预览、PC-证据大图对照）；数值取自 reference/src/v5/pc.css */
+
+/* 当按钮用、但长相跟随所在文字 */
+.rv-plain {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  color: inherit;
+}
+.rv-plain.wb-link {
+  color: var(--ink-blue);
+}
+.rv-plain.t3 {
+  color: var(--text-3);
+}
+.rv-plain:focus-visible,
+.rv-check:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.rv-plain.f11,
+.rv-hunk .rv-plain {
+  font-size: 11.5px;
+}
+.rv-plain.f12 {
+  font-size: 12px;
+}
+.rv-plain.w6 {
+  font-weight: 600;
+}
+.rv-check {
+  cursor: pointer;
+  flex: none;
+}
+.rv-round {
+  flex: none;
+}
+.rv-round .cc-select {
+  width: auto;
+}
+.rv-menu {
+  left: 0;
+  min-width: 120px;
+}
+.rv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--fill);
+  font-size: 12.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: none;
+}
+.rv-chip.is-sha {
+  height: 30px;
+}
+.rv-pad {
+  padding: 16px 22px;
+}
+.rv-red {
+  color: var(--ink-red);
+}
+.rv-break {
+  overflow-wrap: anywhere;
+}
+.rv-nothing {
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 24px;
+  text-align: center;
+}
+.rv-missing {
+  margin: 0 4px;
+  padding: 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+}
+.rv-missing > span:first-child {
+  color: var(--ink-orange);
+}
+.rv-missing > span:last-child {
+  line-height: 1.5;
+}
+.rv-file-missing {
+  padding: 14px;
+  max-width: 460px;
+}
+
+/* —— 审核条 —— */
+.rv-bar {
+  padding: 12px 22px;
+  border-top: 1px solid var(--hair);
+  flex: none;
+}
+.rv-attached {
+  gap: 8px;
+  max-width: 320px;
+}
+
+/* —— 代码改动 —— */
+.rv-toolbar {
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--hair);
+  min-width: 0;
+  flex: none;
+}
+.rv-code {
+  min-height: 0;
+  align-items: stretch;
+}
+.rv-tree {
+  width: 250px;
+  flex: none;
+  border-right: 1px solid var(--hair);
+  padding: 12px 10px;
+}
+.rv-tree-repo {
+  gap: 2px;
+  padding-bottom: 10px;
+}
+.rv-tree-hd {
+  padding: 2px 8px 8px;
+}
+.rv-tree-note {
+  padding: 2px 8px;
+}
+.rv-frow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  width: 100%;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.rv-frow:hover {
+  background: var(--hover-tint);
+}
+.rv-frow.is-on {
+  background: color-mix(in srgb, var(--blue) 13%, transparent);
+}
+.rv-frow:focus-visible,
+.rv-nav:focus-visible,
+.rv-ez:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.rv-frow-name {
+  min-width: 0;
+  line-height: 1.2;
+}
+.rv-st {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  flex: none;
+  background: var(--orange);
+}
+.rv-st.is-a {
+  background: var(--green);
+}
+.rv-st.is-d {
+  background: var(--red);
+}
+.rv-tree-ft {
+  padding: 10px 8px 4px;
+  border-top: 1px solid var(--hair);
+  flex: none;
+}
+.rv-progress {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--fill);
+  overflow: hidden;
+}
+.rv-progress i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--blue);
+}
+.rv-file-hd {
+  height: 42px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--hair);
+  flex: none;
+  min-width: 0;
+}
+.rv-file-hd > button,
+.rv-file-hd > .f12.num {
+  flex: none;
+}
+.rv-hunk {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-3);
+  padding: 4px 12px;
+  min-height: 28px;
+  background: color-mix(in srgb, var(--blue) 6%, transparent);
+}
+.rv-hunk .rv-plain {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.rv-hunk .rv-plain:hover {
+  color: var(--ink-blue);
+}
+.rv-lines {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 22px;
+  padding-bottom: 12px;
+}
+.rv-cl {
+  display: flex;
+  position: relative;
+  cursor: pointer;
+  min-height: 22px;
+}
+.rv-cl .n {
+  width: 42px;
+  text-align: right;
+  padding-right: 10px;
+  color: var(--text-3);
+  flex: none;
+  opacity: 0.75;
+  user-select: none;
+}
+.rv-cl .n.is-new {
+  width: 36px;
+}
+.rv-cl .s {
+  width: 14px;
+  flex: none;
+  color: var(--text-3);
+  user-select: none;
+}
+.rv-cl .c {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-right: 8px;
+}
+.rv-cl.is-add {
+  background: color-mix(in srgb, var(--green) 13%, transparent);
+}
+.rv-cl.is-add .s {
+  color: var(--ink-green);
+}
+.rv-cl.is-del {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+.rv-cl.is-del .s {
+  color: var(--ink-red);
+}
+.rv-cl.is-emp {
+  cursor: default;
+  background: repeating-linear-gradient(135deg, transparent 0 5px, var(--hair) 5px 6px);
+}
+.rv-cl:not(.is-emp):hover {
+  box-shadow: inset 0 0 0 999px var(--hover-tint);
+}
+.rv-cl.is-sel,
+.rv-cl.is-sel:hover {
+  box-shadow: inset 3px 0 0 var(--blue);
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+}
+.rv-split {
+  display: flex;
+}
+.rv-split > div {
+  flex: 1;
+  min-width: 0;
+}
+.rv-split > div + div {
+  border-left: 1px solid var(--hair);
+}
+.rv-kw {
+  color: var(--ink-purple);
+}
+.rv-fn {
+  color: var(--ink-blue);
+}
+.rv-str {
+  color: var(--ink-red);
+}
+.rv-cm {
+  color: var(--text-3);
+  font-style: italic;
+}
+.rv-nu {
+  color: var(--ink-green);
+}
+.rv-thread {
+  margin: 6px 16px 8px 102px;
+  border-radius: 14px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  box-shadow: 0 10px 24px -16px rgba(20, 40, 100, 0.5);
+  padding: 12px 14px;
+  font-family: var(--font);
+  line-height: 1.5;
+}
+
+/* —— 证据 —— */
+.rv-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.rv-card {
+  min-width: 0;
+}
+.rv-shot {
+  display: block;
+  position: relative;
+  height: 200px;
+  width: 100%;
+  overflow: hidden;
+}
+.rv-shot.rv-plain {
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  background: var(--fill);
+}
+.rv-shot img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+}
+.rv-shot.is-after {
+  box-shadow: 0 0 0 2px var(--green);
+}
+.rv-shot.is-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  background: var(--glass-2);
+}
+.rv-shot-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 80%, transparent);
+  mask-image: linear-gradient(#000 80%, transparent);
+  flex: 1;
+  min-height: 0;
+}
+.rv-untested,
+.rv-gone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px;
+  text-align: center;
+  border-radius: 14px;
+}
+.rv-untested {
+  border: 1.5px dashed color-mix(in srgb, var(--orange) 55%, transparent);
+  background: color-mix(in srgb, var(--orange) 6%, transparent);
+  color: var(--ink-orange);
+}
+.rv-gone {
+  border: 1.5px dashed var(--hair);
+  color: var(--text-3);
+}
+.rv-verify {
+  padding: 14px 16px 6px;
+}
+.rv-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  table-layout: fixed;
+}
+.rv-tbl th {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  text-align: left;
+  padding: 0 10px 8px;
+  white-space: nowrap;
+}
+.rv-tbl td {
+  padding: 10px;
+  border-top: 1px solid var(--hair);
+  vertical-align: middle;
+}
+.rv-tbl td .rv-plain {
+  max-width: 100%;
+}
+.rv-ck {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--btn-ok-bg);
+}
+.rv-ck.is-fail {
+  background: var(--btn-danger-bg);
+}
+.rv-ck.is-untested {
+  background: var(--btn-warn-bg);
+}
+
+/* —— 执行日志 —— */
+.wb-pipe > .wb-pst.rv-plain {
+  text-align: center;
+}
+.rv-pst-name.is-err {
+  color: var(--ink-red);
+}
+.rv-pst-name.is-on {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+.rv-note,
+.rv-past {
+  padding: 10px 14px;
+}
+.rv-past {
+  background: var(--fill);
+}
+.rv-err {
+  border-radius: 14px;
+  background: #1b1d27;
+  color: #e8e9ee;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rv-err .e {
+  color: #ff6b63;
+}
+.rv-err .w {
+  color: #ffb547;
+}
+.rv-err .d {
+  color: #8a8fa3;
+}
+.rv-err .h {
+  background: rgba(255, 69, 58, 0.18);
+  margin: 0 -14px;
+  padding: 0 14px;
+}
+.rv-ctx {
+  padding: 10px 14px 8px;
+}
+.rv-log {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 20px;
+}
+.rv-log-sec {
+  color: var(--text-3);
+  font-weight: 600;
+  padding-top: 4px;
+}
+.rv-log .ln {
+  display: flex;
+  gap: 10px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 20px;
+}
+.rv-log .ts {
+  color: var(--text-3);
+  flex: none;
+  min-width: 30px;
+}
+.rv-log .lv {
+  width: 40px;
+  flex: none;
+  font-weight: 600;
+}
+.rv-log .tx {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+.rv-log .ln.is-warn .lv {
+  color: var(--ink-orange);
+}
+.rv-log .ln.is-error .lv {
+  color: var(--ink-red);
+}
+.rv-log .ln.is-error {
+  margin: 0 -14px;
+  padding: 0 14px;
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+.rv-log .ln.is-error .tx,
+.rv-log .ln.is-warn .tx {
+  color: var(--text);
+}
+
+/* —— 大图弹窗 —— */
+.rv-pv {
+  left: 50%;
+  top: 50%;
+  width: min(1090px, calc(100vw - 48px));
+  height: min(780px, calc(100vh - 48px));
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.rv-pv-hd {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--hair);
+  flex: none;
+  min-width: 0;
+}
+.rv-pv-hd > :not(.ell):not(.grow) {
+  flex: none;
+}
+.rv-pv-bd {
+  min-height: 0;
+  align-items: stretch;
+}
+.rv-pv-side {
+  width: 244px;
+  flex: none;
+  border-right: 1px solid var(--hair);
+  padding: 12px 10px;
+  gap: 4px;
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+.rv-pv-side-t {
+  padding: 2px 8px 6px;
+}
+.rv-nav,
+.rv-ez {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid transparent;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.rv-nav {
+  padding: 7px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.rv-nav:hover,
+.rv-ez:hover {
+  background: var(--hover-tint);
+}
+.rv-nav.is-on {
+  background: color-mix(in srgb, var(--blue) 13%, transparent);
+  color: var(--ink-blue);
+  font-weight: 600;
+}
+.rv-ez {
+  padding: 8px 9px;
+  border-radius: 10px;
+}
+.rv-ez.is-on {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 35%, transparent);
+  color: var(--text);
+}
+.rv-lines.is-full {
+  font-size: 12.5px;
+  line-height: 21px;
+  padding: 8px 0;
+}
+.rv-chunk {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 4200px;
+}
+.rv-lines.is-full .rv-cl {
+  padding: 0 16px;
+}
+.rv-lines.is-full .rv-cl .s {
+  width: 18px;
+  font-weight: 700;
+}
+.rv-pv-strip {
+  border-top: 1px solid var(--hair);
+  padding: 10px 18px;
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+  flex: none;
+  min-width: 0;
+}
+.rv-pv-strip > .rv-plain {
+  flex: none;
+}
+.rv-pv-shot {
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: var(--glass-2);
+  border: 1px solid var(--hair);
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  min-width: 0;
+}
+.rv-pv-shot .f11 {
+  flex: none;
+}
+.rv-pv-tools {
+  padding: 10px 20px 0;
+  flex: none;
+}
+.rv-ez-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  padding: 16px 20px;
+}
+.rv-ez-split.is-one {
+  grid-template-columns: 1fr;
+}
+.rv-ez-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  min-height: 0;
+}
+.rv-ez-frame {
+  flex: 1;
+  min-height: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1.5px solid var(--hair);
+  background: var(--fill);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rv-ez-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.rv-ez-frame.is-ok {
+  border-color: color-mix(in srgb, var(--green) 55%, transparent);
+  box-shadow: 0 12px 28px -16px color-mix(in srgb, var(--green) 55%, transparent);
+}
+.rv-ez-frame.is-focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.rv-ez-frame .rv-gone {
+  border: 0;
+}
+.rv-ez-note {
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+.rv-ez-note.is-ok {
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.rv-ez-note svg {
+  flex: none;
+}
+
+/* —— 打回原因里附上的代码位置 —— */
+.rv-loc {
+  padding: 8px 12px;
+  border-radius: 11px;
+  background: var(--fill);
+  min-width: 0;
+}
+.rv-loc > .mono.w6 {
+  flex: none;
+}
