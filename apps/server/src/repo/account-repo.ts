@@ -86,6 +86,23 @@ export async function consumeWsTicket(db: Exec, tokenHash: string) {
   return r.rows[0] ?? null;
 }
 
+/** Tells every server process, once the transaction commits, that the user's sessions ended. */
+export async function announceSignOut(db: Exec, userId: string, at: number): Promise<void> {
+  await db.execute(
+    sql`select pg_notify('cc_signed_out', ${JSON.stringify({ user_id: userId, at })})`,
+  );
+}
+
+/** Password resets whose older access tokens may still be unexpired, for a process that just started. */
+export async function recentPasswordResets(db: Exec, withinSeconds: number) {
+  const r = await db.execute<{ user_id: string; at: string }>(sql`
+    select user_id, extract(epoch from max(used_at)) * 1000 as at from user_auth_tokens
+    where purpose = 'self_password_reset_otp' and user_id is not null
+      and used_at > now() - make_interval(secs => ${withinSeconds})
+    group by user_id`);
+  return r.rows;
+}
+
 /** Hands out sequence numbers to committed changes; returns the workspaces that got some. */
 export async function assignStreamSeq(db: Exec, limit = 100): Promise<string[]> {
   const r = await db.execute<{ ws: string }>(sql`select sys_assign_stream_seq(${limit}) as ws`);

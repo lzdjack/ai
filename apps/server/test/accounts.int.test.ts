@@ -95,7 +95,7 @@ async function connect(token: string, workspaceId: string, since?: number) {
       await new Promise((r) => setTimeout(r, 20));
     }
   };
-  return { got, waitFor, close: () => ws.close() };
+  return { ws, got, waitFor, close: () => ws.close() };
 }
 const change =
   (entity: string, pred: (row: Json) => boolean = () => true) =>
@@ -474,6 +474,143 @@ describe('账号与空间（P2）', () => {
     ).toBe('auth.login_failed');
   });
 
+  it('忘记密码：验证码错、过期、用过、别的用途都不收；弱密码不耗验证码；停用的账号不能重置', async () => {
+    const email = 'reset1@test.local';
+    const u = await signUp(email, 'Rae');
+    const ask = async () => {
+      const r = await call('POST', '/v1/auth/otp', { email, purpose: 'password_reset' });
+      expect(r.status).toBe(202);
+      return codeFor(email);
+    };
+    const reset = async (code: string, password = 'newpass123') => {
+      const r = await call('POST', '/v1/auth/password-reset', { email, code, password });
+      return [r.status, r.body.code];
+    };
+    const refused = [400, 'auth.code_invalid'];
+
+    // a code asked for signing up does not reset a password, and the other way round
+    await call('POST', '/v1/auth/otp', { email, purpose: 'register' });
+    expect(mails.at(-1)!.text).not.toMatch(/\d{6}/);
+    expect(await reset('123456')).toEqual(refused);
+    const first = await ask();
+    expect(
+      (
+        await call('POST', '/v1/auth/register', {
+          email,
+          code: first,
+          password: 'newpass123',
+          display_name: 'x',
+        })
+      ).body.code,
+    ).toBe('auth.code_invalid');
+
+    expect(await reset(first === '000000' ? '111111' : '000000')).toEqual(refused);
+    expect(await reset(first, 'onlyletters')).toEqual([400, 'auth.password_weak']);
+    // asking again drops the earlier code
+    const second = await ask();
+    if (second !== first) expect(await reset(first)).toEqual(refused);
+    await db.pool.query(
+      `update user_auth_tokens set expires_at = now() - interval '1 second'
+       where user_id = $1 and used_at is null and revoked_at is null`,
+      [u.userId],
+    );
+    expect(await reset(second)).toEqual(refused);
+
+    const third = await ask();
+    expect(await reset(third)).toEqual([200, undefined]);
+    expect(await reset(third, 'another1234')).toEqual(refused);
+    const login = (password: string) => call('POST', '/v1/auth/login', { email, password });
+    expect((await login('correct horse battery')).status).toBe(401);
+    expect((await login('another1234')).status).toBe(401);
+    expect((await login('newpass123')).status).toBe(200);
+
+    // five wrong tries burn the code
+    const fourth = await ask();
+    const wrong = fourth === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i++) expect(await reset(wrong)).toEqual(refused);
+    expect(await reset(fourth)).toEqual(refused);
+
+    const fifth = await ask();
+    await db.pool.query(`update users set status = 'disabled' where id = $1`, [u.userId]);
+    expect(await reset(fifth, 'another1234')).toEqual(refused);
+  });
+
+  it('忘记密码：没注册的邮箱和注册过的一样回 202，邮件不带验证码，拿什么码都是「验证码不对」', async () => {
+    const email = 'nobody@test.local';
+    const asked = await call('POST', '/v1/auth/otp', { email, purpose: 'password_reset' });
+    const known = await call('POST', '/v1/auth/otp', {
+      email: 'a@test.local',
+      purpose: 'password_reset',
+    });
+    expect([asked.status, asked.body]).toEqual([known.status, known.body]);
+    expect(mails.findLast((m) => m.to === email)!.text).not.toMatch(/\d{6}/);
+    const r = await call('POST', '/v1/auth/password-reset', {
+      email,
+      code: '123456',
+      password: 'newpass123',
+    });
+    expect([r.status, r.body.code]).toEqual([400, 'auth.code_invalid']);
+  });
+
+  it('忘记密码：重置后该账号已有的登录全部失效，长连接断开，别人不受影响；新登录可用', async () => {
+    const email = 'reset2@test.local';
+    const u = await signUp(email, 'Sol');
+    const other = await signUp('reset3@test.local', 'Uma');
+    const again = await call('POST', '/v1/auth/login', {
+      email,
+      password: 'correct horse battery',
+    });
+    const spent = u.refresh;
+    u.refresh = (await call('POST', '/v1/auth/refresh', { refresh_token: spent })).body
+      .refresh_token as string;
+    const live = await connect(u.token, u.workspaceId);
+    const cut = new Promise<number>((r) => (live.ws.onclose = (e) => r(e.code)));
+    const ticket = await call('POST', '/v1/ws-ticket', { workspace_id: u.workspaceId }, u.token);
+    await call('POST', '/v1/auth/otp', { email, purpose: 'password_reset' });
+    const r = await call('POST', '/v1/auth/password-reset', {
+      email,
+      code: codeFor(email),
+      password: 'newpass123',
+    });
+    expect(r.status).toBe(200);
+    const fresh = r.body.access_token as string;
+
+    expect(await cut).toBe(4001);
+    for (const token of [u.token, again.body.access_token as string]) {
+      const me = await call('GET', '/v1/me', undefined, token);
+      expect([me.status, me.body.code]).toEqual([401, 'auth.session_expired']);
+      // routes registered elsewhere too
+      const ws = await call('GET', `/v1/workspaces/${u.workspaceId}/tickets`, undefined, token);
+      expect(ws.status).toBe(401);
+    }
+    const reused = new WebSocket(
+      `${base.replace('http', 'ws')}/v1/ws?ticket=${ticket.body.ticket as string}`,
+    );
+    expect(await new Promise((ok) => (reused.onclose = (e) => ok(e.code)))).toBe(4001);
+    expect((await call('GET', '/v1/me', undefined, fresh)).status).toBe(200);
+    expect((await call('GET', '/v1/me', undefined, other.token)).status).toBe(200);
+
+    // a server process started afterwards refuses them too
+    const app = buildApp({
+      db,
+      runner: { leaseSeconds: 60, pollMs: 5000 },
+      accounts: settings,
+      sources: testSources(),
+    });
+    const meOn = (token: string) =>
+      app.inject({ url: '/v1/me', headers: { authorization: `Bearer ${token}` } });
+    expect((await meOn(u.token)).statusCode).toBe(401);
+    expect((await meOn(fresh)).statusCode).toBe(200);
+    await app.close();
+
+    // the other devices try to refresh: refused, and it does not end the new session
+    for (const refresh_token of [spent, u.refresh, again.body.refresh_token as string])
+      expect((await call('POST', '/v1/auth/refresh', { refresh_token })).status).toBe(401);
+    expect(
+      (await call('POST', '/v1/auth/refresh', { refresh_token: r.body.refresh_token })).status,
+    ).toBe(200);
+  });
+
   it('限流：同一邮箱一小时内超过上限就 429，并带 Retry-After', async () => {
     const tight = testAccounts({ rateLimitPerHour: 2 });
     const app = buildApp({
@@ -497,6 +634,17 @@ describe('账号与空间（P2）', () => {
       'auth.rate_limited',
       '3600',
     ]);
+    const reset = () =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/auth/password-reset',
+        remoteAddress: '10.9.9.8',
+        payload: { email: 'f@test.local', code: '000000', password: 'newpass123' },
+      });
+    expect((await reset()).statusCode).toBe(400);
+    expect((await reset()).statusCode).toBe(400);
+    const over = await reset();
+    expect([over.statusCode, over.json().code]).toEqual([429, 'auth.rate_limited']);
     await app.close();
   });
 });
