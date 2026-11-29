@@ -121,7 +121,9 @@ const text = (v: unknown, max = 1 << 20) => {
   return v;
 };
 
-handle(CHANNEL.clipboardRead, () => clipboard.readText());
+// the page reads the clipboard only while its window is in front (06 §10.1: a copied invitation is
+// looked at when the client comes to the front, never in the background)
+handle(CHANNEL.clipboardRead, () => (win?.isFocused() ? clipboard.readText() : ''));
 handle(CHANNEL.clipboardWrite, (t: string) => clipboard.writeText(text(t)));
 
 handle(CHANNEL.storageGet, (k: string) => {

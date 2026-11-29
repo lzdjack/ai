@@ -20,7 +20,13 @@ const missing = (reason: 'not_in_this_host' | 'later_phase') =>
 function desktopHost(b: HostBridge): HostPlatformAdapter {
   return {
     host: 'desktop',
-    clipboard: { available: true, readText: b.clipboardRead, writeText: b.clipboardWrite },
+    clipboard: {
+      available: true,
+      readText: b.clipboardRead,
+      writeText: b.clipboardWrite,
+      // the desktop app asks nobody; the main process only answers while the window is in front
+      readTextQuietly: b.clipboardRead,
+    },
     secureStorage: {
       available: true,
       get: b.storageGet,
@@ -60,6 +66,19 @@ function webNotifications(): HostCapability<HostNotificationsDeepLink> {
   };
 }
 
+/** Only once the browser has been allowed to: reading otherwise puts up its permission prompt. */
+async function webReadQuietly(): Promise<string | null> {
+  if (!document.hasFocus()) return null;
+  try {
+    const p = await navigator.permissions.query({ name: 'clipboard-read' as PermissionName });
+    if (p.state !== 'granted') return null;
+    return await navigator.clipboard.readText();
+  } catch {
+    // no such permission here (Firefox, Safari): those ask on every read, so not unasked
+    return null;
+  }
+}
+
 function webHost(): HostPlatformAdapter {
   const box = (persist: boolean) => (persist ? localStorage : sessionStorage);
   return {
@@ -69,6 +88,7 @@ function webHost(): HostPlatformAdapter {
           available: true,
           readText: () => navigator.clipboard.readText(),
           writeText: (t) => navigator.clipboard.writeText(t),
+          readTextQuietly: webReadQuietly,
         }
       : missing('not_in_this_host'),
     secureStorage: {

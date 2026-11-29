@@ -39,6 +39,8 @@ export function TopBar(p: {
   user: { name: string; initial: string };
   /** the notification bell and its drawer, left of the avatar */
   bell?: ReactNode;
+  /** the avatar with its account menu; a plain avatar without it */
+  account?: ReactNode;
 }) {
   const t = useT();
   return (
@@ -70,7 +72,9 @@ export function TopBar(p: {
           </span>
         ))}
         {p.bell}
-        <Avatar name={p.user.name} label={p.user.initial} size={34} tone={6} fontSize={13} />
+        {p.account ?? (
+          <Avatar name={p.user.name} label={p.user.initial} size={34} tone={6} fontSize={13} />
+        )}
       </div>
     </div>
   );
