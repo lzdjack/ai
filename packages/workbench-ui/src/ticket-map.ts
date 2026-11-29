@@ -123,9 +123,11 @@ export function groupTickets(
           ? `${x.no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
           : confirm
             ? t('wb.list.platform_pending', { platform: src?.name ?? '' })
-            : x.status === 'needs_help' && x.help_reason
-              ? `${x.no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
-              : `${x.no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
+            : x.status === 'done' && x.close_reason === 'no_code_fix'
+              ? `${x.no} · ${t('wb.status.done_no_code')}`
+              : x.status === 'needs_help' && x.help_reason
+                ? `${x.no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
+                : `${x.no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
       ...(asking
         ? { noteTone: 'orange' as const }
         : x.status === 'needs_help' || nofixer
@@ -146,7 +148,7 @@ const minutesBetween = (a: string, b: string) =>
 
 function deliveryVM(
   c: DeliveryCard,
-  previousReview: TicketDetail['rounds'][number]['review'],
+  previous: TicketDetail['rounds'][number] | undefined,
   images: Record<string, string>,
   t: Translate,
   marks?: string[],
@@ -173,8 +175,12 @@ function deliveryVM(
         : 'Bot',
     at: shortTime(c.delivered_at, t),
     rootCause: c.root_cause,
-    ...(previousReview?.result === 'rejected' && !human
-      ? { response: c.summary, responseHandled: true }
+    ...(previous?.review?.result === 'rejected' && !human
+      ? {
+          response: c.summary,
+          responseHandled: true,
+          diffFromLast: !previous.delivery?.diagnosis,
+        }
       : {}),
     ...(untested
       ? {}
@@ -205,6 +211,17 @@ function deliveryVM(
       ...(c.skills ?? []).map((k) => t('wb.delivery.skill', { name: k.name, no: k.version_no })),
       t('wb.delivery.risk', { level: c.risk_level }),
     ],
+    ...(c.diagnosis
+      ? {
+          diagnosis: {
+            category: t(`wb.diagnosis.category.${c.diagnosis.category}`),
+            why: c.summary,
+            attempts: c.diagnosis.attempts,
+            nextStep: c.diagnosis.next_step,
+            verified: c.diagnosis.verified,
+          },
+        }
+      : {}),
   };
 }
 
@@ -381,14 +398,22 @@ export function ticketVM(
         ? {
             delivery: deliveryVM(
               r.delivery!,
-              prev?.review ?? null,
+              prev,
               o.images,
               t,
               o.seen?.round === r.round_no ? o.seen.marks : undefined,
             ),
           }
         : {}),
-      ...(reviewable ? { review: { sha: r.delivery!.repos[0]?.head_sha.slice(0, 7) ?? '' } } : {}),
+      ...(reviewable
+        ? {
+            review: {
+              sha: r.delivery!.diagnosis
+                ? null
+                : (r.delivery!.repos[0]?.head_sha.slice(0, 7) ?? ''),
+            },
+          }
+        : {}),
     });
     // steps that could not be run and started over by themselves (06 §5.8)
     for (const a of r.auto_retries)
@@ -427,7 +452,9 @@ export function ticketVM(
     if (r.review?.result === 'approved')
       flow.push({
         kind: 'divider',
-        text: t('wb.flow.approved', { at: shortTime(r.review.at, t) }),
+        text: t(r.delivery?.diagnosis ? 'wb.flow.closed_no_code' : 'wb.flow.approved', {
+          at: shortTime(r.review.at, t),
+        }),
       });
   });
   // 还差一件事：回原平台确认 — under the approved line, alongside the release (05 step 13)
@@ -477,6 +504,9 @@ export function ticketVM(
     );
   }
   const card = last?.delivery ?? null;
+  // nothing to release: the Bot concludes so (and waits for the fixer), or the ticket was closed so
+  const noCode =
+    d.close_reason === 'no_code_fix' || (d.status === 'in_review' && !!card?.diagnosis);
   const timeline: TicketDetailVM['rail']['timeline'] = [
     {
       tone: 'green',
@@ -494,7 +524,12 @@ export function ticketVM(
       if (r.review)
         xs.push({
           tone: r.review.result === 'approved' ? 'green' : 'red',
-          title: t(`wb.rail.round_${r.review.result}`, { round: r.round_no }),
+          title: t(
+            r.review.result === 'approved' && r.delivery?.diagnosis
+              ? 'wb.rail.round_closed'
+              : `wb.rail.round_${r.review.result}`,
+            { round: r.round_no },
+          ),
           sub: r.review.comment ? `“${r.review.comment.slice(0, 40)}”` : shortTime(r.review.at, t),
         });
       return xs;
@@ -565,7 +600,11 @@ export function ticketVM(
                   ? taken.checking
                     ? 'wb.status.human_checking'
                     : 'wb.status.human'
-                  : `wb.status.${d.status}`,
+                  : d.status === 'done' && noCode
+                    ? 'wb.status.done_no_code'
+                    : d.status === 'in_review' && noCode
+                      ? 'wb.status.in_review_no_code'
+                      : `wb.status.${d.status}`,
                 { round: d.current_round },
               ),
             },
@@ -573,7 +612,7 @@ export function ticketVM(
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
       evidence: card?.screenshots.length ?? 0,
     },
-    extraTabs: [{ key: 'release', label: t('wb.tab.release') }],
+    extraTabs: noCode ? [] : [{ key: 'release', label: t('wb.tab.release') }],
     flow,
     composer: {
       answering: asking && d.is_assignee ? asking.id : null,
@@ -613,11 +652,17 @@ export function ticketVM(
         tester: t('wb.rail.none'),
       },
       progress: {
-        codeReviewWaiting: d.status === 'in_review',
-        ...(d.status === 'approved' || d.status === 'done'
-          ? { codeReview: t('wb.rail.code_review_passed') }
+        codeReviewWaiting: d.status === 'in_review' && !noCode,
+        ...(noCode || d.status === 'approved' || d.status === 'done'
+          ? { codeReview: t(noCode ? 'wb.rail.code_review_none' : 'wb.rail.code_review_passed') }
           : {}),
-        release: t(d.status === 'approved' ? 'wb.rail.release_ready' : 'wb.rail.not_started'),
+        release: t(
+          noCode
+            ? 'wb.rail.release_none'
+            : d.status === 'approved'
+              ? 'wb.rail.release_ready'
+              : 'wb.rail.not_started',
+        ),
         platform: !d.source
           ? t('wb.rail.platform_none')
           : pc?.status === 'pending'
@@ -627,7 +672,7 @@ export function ticketVM(
                   at: pc.confirmed_at ? shortTime(pc.confirmed_at, t) : '',
                 })
               : t(
-                  d.status === 'approved' || d.status === 'done'
+                  noCode || d.status === 'approved' || d.status === 'done'
                     ? 'wb.rail.platform_not_needed'
                     : 'wb.rail.not_started',
                 ),

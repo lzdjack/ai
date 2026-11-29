@@ -365,6 +365,19 @@
   align-items: center;
   justify-content: center;
 }
+.wb-diagnosis-cause {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.wb-diagnosis-h {
+  margin: 10px 0 4px;
+}
+.wb-diagnosis-list {
+  margin: 0;
+  padding-left: 1.4em;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
 .wb-delivery-foot {
   margin-top: 12px;
   padding-top: 12px;

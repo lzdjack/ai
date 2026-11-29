@@ -67,7 +67,8 @@ export function RejectDialog(p: {
   title?: string;
   ticketNo: string;
   round: number;
-  sha: string;
+  /** null: the round has no code change (提供新线索重查) */
+  sha: string | null;
   /** the "all nodes" dropdown: where the ticket starts again; absent → the template's default */
   restart?: RestartChoices | null;
   /** what was written before, e.g. while another line was being picked */
@@ -118,8 +119,15 @@ export function RejectDialog(p: {
       title={p.title ?? t('wb.reject.title', { round: p.round })}
       sub={
         <>
-          {p.ticketNo} · {t('wb.review.target')} <span className="mono">{p.sha}</span> ·{' '}
-          {t('wb.reject.to_bot')}
+          {p.ticketNo} ·{' '}
+          {p.sha === null ? (
+            t('wb.diagnosis.tag')
+          ) : (
+            <>
+              {t('wb.review.target')} <span className="mono">{p.sha}</span>
+            </>
+          )}{' '}
+          · {t('wb.reject.to_bot')}
         </>
       }
       onClose={p.onClose}
@@ -136,7 +144,9 @@ export function RejectDialog(p: {
                     round: p.round + 1,
                   },
                 )
-              : t('wb.reject.summary', { round: p.round + 1 })}
+              : t(p.sha === null ? 'wb.reject.summary_no_code' : 'wb.reject.summary', {
+                  round: p.round + 1,
+                })}
             {p.location ? t('rv.reject.with_location') : null}
           </span>
           <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>

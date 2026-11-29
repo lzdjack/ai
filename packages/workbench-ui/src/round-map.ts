@@ -49,6 +49,8 @@ function knownReason(error: string, t: Translate): string | null {
   const stop = /^stopped: ([a-z_]+)/.exec(error);
   if (stop && STOPS.has(stop[1]!)) return t(`wb.reason.stop.${stop[1]}`);
   if (error.startsWith('model proxy not reachable')) return t('wb.reason.no_model');
+  if (error.startsWith('diagnosis contradicted')) return t('wb.reason.diagnosis_contradicted');
+  if (error.startsWith('diagnosis with code changes')) return t('wb.reason.diagnosis_with_changes');
   const build = /^build failed: ([^\n]+)/.exec(error);
   if (build) return t('wb.reason.build_failed', { repo: build[1]! });
   return null;
@@ -145,7 +147,9 @@ export function verifyRows(r: RoundRecord, t: Translate): VerifyRow[] {
       evidence: shot ? { kind: 'image', name: `head-${shot}`, label: shot } : null,
     });
   });
-  for (const x of r.tests)
+  // the tests of a conclusion without a change run once, on the current code: the check row says it
+  const concluded = r.checks.some((c) => c.key === 'diagnosis_tests');
+  for (const x of concluded ? [] : r.tests)
     rows.push({
       key: `test-${x.path}`,
       plan: x.path,

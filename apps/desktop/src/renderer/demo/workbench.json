@@ -129,6 +129,7 @@
           "rootCause": "切换分组时旧请求晚返回，覆盖新数据导致卡死。",
           "response": "加了请求取消，复测分组 2、3",
           "responseHandled": true,
+          "diffFromLast": true,
           "before": { "image": "evidence-before.png", "duration": "0:18", "seen": true },
           "after": { "image": "evidence-after.png", "duration": "0:41", "seen": false },
           "verifiedOn": "测试环境 · 2.18.0-fix.2 · 普通员工",
