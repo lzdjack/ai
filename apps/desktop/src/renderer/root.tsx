@@ -72,6 +72,9 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       onSignedOut(() => {
         setPicked(null);
         setWizard(null);
+        // the page the last user was on belongs to their workspace
+        setEntry(undefined);
+        setReopen(null);
         setMe(null);
       }),
     [],
