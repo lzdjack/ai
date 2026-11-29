@@ -8,6 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@cloudcraft/config": "workspace:*"
+    "@cloudcraft/config": "workspace:*",
+    "@cloudcraft/core-protocol": "workspace:*"
   }
 }

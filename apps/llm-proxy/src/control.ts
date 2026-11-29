@@ -1,19 +1,29 @@
 // The model proxy as its own process (docs/06 §1.2): model traffic from sandboxes arrives on a
 // loopback port (behind the relay on Docker Desktop; a per-round Unix socket on Linux later), and
 // executors register round tokens over a control Unix socket that only this OS user can open.
-// Control API (JSON): GET /info → {api, model, port}; POST /rounds/open {token, max_requests?};
-// POST /rounds/close {token} → usage.
+// Control API (JSON): GET /info → {api, model, port, key}; POST /rounds/open {token, max_requests?,
+// max_tokens?, gateway?} → {api, model}; POST /rounds/close {token} → usage; POST /try {gateway?}.
+//
+// A workspace's own gateway arrives as {envelope, model}: address, protocol and API key sealed to this
+// process's X25519 key (docs/06 §2.10 llm_gateway), so whoever stores or forwards it cannot read it,
+// and cannot point the key at another address. The private half stays in the data directory.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { createLlmProxy, type LlmUpstream } from './proxy.ts';
+import type { CredentialEnvelope } from '@cloudcraft/core-protocol';
+import { openFromServer } from '@cloudcraft/core-protocol/envelope';
+import { createLlmProxy, tryUpstream, type LlmApi, type LlmUpstream } from './proxy.ts';
 
 export interface ProxyInfo {
-  api: LlmUpstream['api'];
-  model: string;
+  /** the server's own model; null: none was set up */
+  api: LlmUpstream['api'] | null;
+  model: string | null;
   /** loopback port the relay forwards /llm to */
   port: number;
+  /** credentials for this proxy are sealed to it */
+  key: { public_key: string; fingerprint: string };
 }
 
 export interface RunningProxy {
@@ -23,40 +33,106 @@ export interface RunningProxy {
 
 const TOKEN = /^[0-9a-f]{64}$/;
 
+const APIS: readonly string[] = ['openai-completions', 'openai-responses', 'anthropic-messages'];
+
+/** This proxy's key pair, made on its first start; readable by this system user only. */
+function loadKey(file: string) {
+  if (!fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const { privateKey } = crypto.generateKeyPairSync('x25519');
+    fs.writeFileSync(file, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o400 });
+  }
+  const pem = fs.readFileSync(file, 'utf8');
+  const der = crypto.createPublicKey(pem).export({ type: 'spki', format: 'der' });
+  return {
+    pem,
+    public_key: der.toString('base64'),
+    fingerprint: crypto.createHash('sha256').update(der).digest('hex'),
+  };
+}
+
+interface GatewayRef {
+  envelope: CredentialEnvelope;
+  model: string;
+}
+
+/** Opens a workspace's gateway; throws when it was sealed to another key. */
+function upstreamOf(pem: string, g: GatewayRef): LlmUpstream {
+  const s = openFromServer(pem, g.envelope) as {
+    api?: string;
+    base_url?: string;
+    api_key?: string;
+  };
+  if (!s.api || !APIS.includes(s.api) || !s.base_url || !s.api_key || typeof g.model !== 'string')
+    throw new Error('bad gateway');
+  return { api: s.api as LlmApi, baseUrl: s.base_url, apiKey: s.api_key, model: g.model };
+}
+
 export async function startLlmProxy(o: {
-  upstream: LlmUpstream;
+  /** the server's own model; null: only workspaces with their own gateway can run */
+  upstream: LlmUpstream | null;
+  /** this process's private key (made when it is not there); default: beside the control socket */
+  keyFile?: string;
   port: number;
   controlSocket: string;
 }): Promise<RunningProxy> {
+  const key = loadKey(o.keyFile ?? `${o.controlSocket}.key`);
   const proxy = createLlmProxy(o.upstream);
   await new Promise<void>((r) => proxy.server.listen(o.port, '127.0.0.1', r));
   const info: ProxyInfo = {
-    api: o.upstream.api,
-    model: o.upstream.model,
+    api: o.upstream?.api ?? null,
+    model: o.upstream?.model ?? null,
     port: (proxy.server.address() as AddressInfo).port,
+    key: { public_key: key.public_key, fingerprint: key.fingerprint },
   };
 
   const control = http.createServer((req, res) => {
     let body = '';
     req.on('data', (d: Buffer) => {
-      if (body.length < 4096) body += d.toString();
+      if (body.length < 32 * 1024) body += d.toString();
     });
     req.on('end', () => {
       const json = (status: number, v: unknown) =>
         res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(v));
       if (req.method === 'GET' && req.url === '/info') return json(200, info);
-      let p: { token?: unknown; max_requests?: unknown };
+      let p: {
+        token?: unknown;
+        max_requests?: unknown;
+        max_tokens?: unknown;
+        gateway?: GatewayRef;
+      };
       try {
         p = JSON.parse(body) as typeof p;
       } catch {
         return json(400, { error: 'body is not JSON' });
       }
+      let own: LlmUpstream | undefined;
+      try {
+        own = p.gateway ? upstreamOf(key.pem, p.gateway) : undefined;
+      } catch {
+        return req.url === '/try'
+          ? json(200, { ok: false, ms: 0, error: 'sealed_to_another_key' })
+          : json(409, { error: 'the model credential cannot be opened here; enter it again' });
+      }
+      if (req.method === 'POST' && req.url === '/try') {
+        const u = own ?? o.upstream;
+        if (!u) return json(200, { ok: false, ms: 0, error: 'no_model' });
+        return void tryUpstream(u).then((r) => json(200, r));
+      }
       if (typeof p.token !== 'string' || !TOKEN.test(p.token))
         return json(400, { error: 'bad token' });
       if (req.method === 'POST' && req.url === '/rounds/open') {
-        const max = typeof p.max_requests === 'number' ? p.max_requests : undefined;
-        proxy.openRound(p.token, max ? { maxRequests: max } : undefined);
-        return json(200, { ok: true });
+        const opened = proxy.openRound(
+          p.token,
+          {
+            ...(typeof p.max_requests === 'number' ? { maxRequests: p.max_requests } : {}),
+            ...(typeof p.max_tokens === 'number' ? { maxTokens: p.max_tokens } : {}),
+          },
+          own,
+        );
+        if (!opened) return json(409, { error: 'no model is set up' });
+        const u = own ?? o.upstream!;
+        return json(200, { api: u.api, model: u.model });
       }
       if (req.method === 'POST' && req.url === '/rounds/close')
         return json(200, proxy.closeRound(p.token) ?? null);
@@ -81,3 +157,4 @@ export async function startLlmProxy(o: {
 }
 
 export const controlSocketPath = (dataDir: string) => path.join(dataDir, 'run', 'llm-proxy.sock');
+export const proxyKeyPath = (dataDir: string) => path.join(dataDir, 'keys', 'llm-proxy.key');

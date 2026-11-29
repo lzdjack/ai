@@ -291,6 +291,9 @@ importers:
       '@cloudcraft/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@cloudcraft/core-protocol':
+        specifier: workspace:*
+        version: link:../../packages/core-protocol
 
   apps/server:
     dependencies:

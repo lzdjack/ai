@@ -17,6 +17,7 @@ import { proxyClient } from './agent/proxy-client.ts';
 import { loadRuntime } from './agent/registry.ts';
 import { startRunnerLoop, type StepHandler } from './runner/loop.ts';
 import { gitAuthSource } from './runner/credentials.ts';
+import { hostInfo } from './runner/host.ts';
 import { loadOrEnroll } from './runner/identity.ts';
 import { httpTransport } from './runner/transport.ts';
 import { ensureSandboxImage, killLabeled } from './sandbox/docker.ts';
@@ -164,6 +165,7 @@ const loop = startRunnerLoop({
   handlerFor,
   uploadLog: (step, sections) =>
     uploadEvidence(step, STEP_LOG_NAME, EVIDENCE_TYPES.log, packLog(sections)),
+  host: hostInfo({ slots: env.CC_RUNNER_SLOTS, runtime }),
   onSegmentEnd: (step) => workspaces.release(step.flow_instance_id),
   log,
 });

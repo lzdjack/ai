@@ -94,6 +94,10 @@ describe('证据与日志的内容', () => {
       reasonText('replay failed: head-build-demo-web, head-tests-web, browser_fails_before', t),
     ).toBe('没通过的检查：修后构建 · demo-web、既有测试 · web、修前浏览器复现失败');
     expect(reasonText('stopped: timeout', t)).toBe('stopped: timeout');
+    expect(reasonText('stopped for people: 12 files changed, at most 10', t)).toBe(
+      '改了 12 个文件，超过全局 AI 里设的 10 个，停下来等人处理',
+    );
+    expect(reasonText('stopped for people: 缺测试账号', t)).toBe('AI 停下来找人：缺测试账号');
   });
 
   it('日志先打开出错的一步；没有出错就看正在跑的，都完成看最后一步', () => {

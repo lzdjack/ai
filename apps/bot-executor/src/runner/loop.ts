@@ -4,7 +4,7 @@
 // its workspace); when the segment ends, onSegmentEnd lets the executor drop the workspace. A lease
 // reported lost aborts its step (its containers are killed); a refused write-back is dropped —
 // another runner owns that step now.
-import type { StepAssignment, StepLogSection } from '@cloudcraft/core-protocol';
+import type { RunnerHost, StepAssignment, StepLogSection } from '@cloudcraft/core-protocol';
 import { RunnerApiError, type RunnerCredentials, type RunnerTransport } from './transport.ts';
 
 export interface StepResult {
@@ -32,6 +32,8 @@ export function startRunnerLoop(o: {
   uploadLog?: (step: StepAssignment, log: StepLogSection[]) => Promise<void>;
   /** the flow's segment left this runner (finished, failed over, or the lease was lost) */
   onSegmentEnd?: (step: StepAssignment) => void;
+  /** how the machine is doing, sent with each heartbeat (设置 → 执行器) */
+  host?: () => RunnerHost;
   log?: (msg: string) => void;
 }): RunnerLoop {
   const log = o.log ?? (() => {});
@@ -106,6 +108,7 @@ export function startRunnerLoop(o: {
         work_item_id: a.step.work_item_id,
         lease_token: a.step.lease_token,
       })),
+      ...(o.host ? { host: o.host() } : {}),
     });
     for (const id of r.lost) {
       const a = active.get(id);
