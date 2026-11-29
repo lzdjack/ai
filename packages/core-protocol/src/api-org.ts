@@ -1,0 +1,72 @@
+// Contracts of departments and members' departments (docs/06 §2.3, 01 §10.7). Wire fields are
+// snake_case.
+import { Type, type Static } from 'typebox';
+
+const Uuid = Type.String({ format: 'uuid' });
+const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(t: T) =>
+  Type.Union([t, Type.Null()]);
+
+/** What a department gives its members on one project: see and work, only see, or nothing. */
+export const ORG_PROJECT_ACCESS = ['write', 'read', 'none'] as const;
+export const OrgUnitProjectGrant = Type.Object({
+  project_id: Uuid,
+  access: Type.Union(ORG_PROJECT_ACCESS.map((a) => Type.Literal(a))),
+});
+export type OrgUnitProjectGrant = Static<typeof OrgUnitProjectGrant>;
+
+/** A department's defaults (org_units.default_package). Personal credentials are never part of it. */
+export const OrgUnitPackage = Type.Object({
+  projects: Type.Array(OrgUnitProjectGrant, { maxItems: 200 }),
+});
+export type OrgUnitPackage = Static<typeof OrgUnitPackage>;
+
+export const OrgUnitRow = Type.Object({
+  id: Uuid,
+  parent_id: Nullable(Uuid),
+  name: Type.String(),
+  lead_user_id: Nullable(Uuid),
+  /** manual, or the organisation sync that owns it */
+  source: Type.String(),
+  sort_order: Type.Integer(),
+  default_package: OrgUnitPackage,
+  /** active members whose membership has not expired, secondments included */
+  member_count: Type.Integer(),
+  rev: Type.Integer(),
+});
+export type OrgUnitRow = Static<typeof OrgUnitRow>;
+
+const UnitName = Type.String({ minLength: 1, maxLength: 40 });
+
+export const CreateOrgUnitRequest = Type.Object({
+  name: UnitName,
+  parent_id: Type.Optional(Nullable(Uuid)),
+});
+export type CreateOrgUnitRequest = Static<typeof CreateOrgUnitRequest>;
+
+export const UpdateOrgUnitRequest = Type.Object({
+  rev: Type.Integer({ minimum: 0 }),
+  name: Type.Optional(UnitName),
+  parent_id: Type.Optional(Nullable(Uuid)),
+  lead_user_id: Type.Optional(Nullable(Uuid)),
+  sort_order: Type.Optional(Type.Integer({ minimum: 0, maximum: 10_000 })),
+  default_package: Type.Optional(OrgUnitPackage),
+});
+export type UpdateOrgUnitRequest = Static<typeof UpdateOrgUnitRequest>;
+
+/** One department a member is in; secondments end at expires_at. */
+export const MemberOrgUnit = Type.Object({
+  org_unit_id: Uuid,
+  is_primary: Type.Boolean(),
+  expires_at: Nullable(Type.String()),
+});
+export type MemberOrgUnit = Static<typeof MemberOrgUnit>;
+
+/** Replaces a member's departments: one primary (or none) and the secondments. */
+export const SetMemberOrgUnitsRequest = Type.Object({
+  primary_org_unit_id: Nullable(Uuid),
+  secondments: Type.Array(
+    Type.Object({ org_unit_id: Uuid, expires_at: Nullable(Type.String({ format: 'date-time' })) }),
+    { maxItems: 20 },
+  ),
+});
+export type SetMemberOrgUnitsRequest = Static<typeof SetMemberOrgUnitsRequest>;

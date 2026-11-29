@@ -236,7 +236,7 @@ export function createTicket(
   req: CreateTicketRequest,
 ) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId), 'core:tickets:create'))
+    if (!grants(await permissionsOf(tx, userId, projectId), 'core:tickets:create'))
       throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:create' });
     const [project] = await tx
       .select()
@@ -470,7 +470,7 @@ export function createEnvironment(
   req: { env_code: string; name: string; env_tier: string; entry_url: string },
 ) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId), 'core:projects:manage'))
+    if (!grants(await permissionsOf(tx, userId, projectId), 'core:projects:manage'))
       throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
     const e = await insertRow(tx, ctx, environments, {
       projectId,

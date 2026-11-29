@@ -4,11 +4,14 @@ import websocket from '@fastify/websocket';
 import {
   AcceptInvitationRequest,
   CreateInvitationRequest,
+  CreateOrgUnitRequest,
   CreateWorkspaceRequest,
   LoginRequest,
   OtpRequest,
   RefreshRequest,
   RegisterRequest,
+  SetMemberOrgUnitsRequest,
+  UpdateOrgUnitRequest,
   WsTicketRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -20,11 +23,16 @@ import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as iam from '../service/iam-service.ts';
+import * as org from '../service/org-service.ts';
 
 const WsParams = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const ItemParams = Type.Object({
   ws: Type.String({ format: 'uuid' }),
   id: Type.String({ format: 'uuid' }),
+});
+const MemberParams = Type.Object({
+  ws: Type.String({ format: 'uuid' }),
+  user: Type.String({ format: 'uuid' }),
 });
 const RevQuery = Type.Object({ rev: Type.Optional(Type.Integer()) });
 const InvitationQuery = Type.Object({ invitation: Type.String({ minLength: 8, maxLength: 200 }) });
@@ -88,6 +96,73 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     next_cursor: null,
     has_more: false,
   }));
+
+  app.put(
+    '/v1/workspaces/:ws/members/:user/org-units',
+    { schema: { params: MemberParams, body: SetMemberOrgUnitsRequest } },
+    async (req, reply) => {
+      const p = req.params as Static<typeof MemberParams>;
+      await org.setMemberOrgUnits(
+        db,
+        user(req),
+        p.ws,
+        p.user,
+        req.body as Static<typeof SetMemberOrgUnitsRequest>,
+      );
+      return reply.code(204).send();
+    },
+  );
+
+  // departments (06 §2.3, 01 §10.7)
+  app.get('/v1/workspaces/:ws/org-units', { schema: { params: WsParams } }, async (req) => ({
+    items: await org.listOrgUnits(db, user(req), (req.params as Static<typeof WsParams>).ws),
+    next_cursor: null,
+    has_more: false,
+  }));
+  app.post(
+    '/v1/workspaces/:ws/org-units',
+    { schema: { params: WsParams, body: CreateOrgUnitRequest } },
+    async (req, reply) =>
+      reply
+        .code(201)
+        .send(
+          await org.createOrgUnit(
+            db,
+            user(req),
+            (req.params as Static<typeof WsParams>).ws,
+            req.body as Static<typeof CreateOrgUnitRequest>,
+          ),
+        ),
+  );
+  app.patch(
+    '/v1/workspaces/:ws/org-units/:id',
+    { schema: { params: ItemParams, body: UpdateOrgUnitRequest } },
+    async (req) => {
+      const p = req.params as Static<typeof ItemParams>;
+      return org.updateOrgUnit(
+        db,
+        user(req),
+        p.ws,
+        p.id,
+        req.body as Static<typeof UpdateOrgUnitRequest>,
+      );
+    },
+  );
+  app.delete(
+    '/v1/workspaces/:ws/org-units/:id',
+    { schema: { params: ItemParams, querystring: RevQuery } },
+    async (req, reply) => {
+      const p = req.params as Static<typeof ItemParams>;
+      await org.deleteOrgUnit(
+        db,
+        user(req),
+        p.ws,
+        p.id,
+        (req.query as Static<typeof RevQuery>).rev,
+      );
+      return reply.code(204).send();
+    },
+  );
 
   app.post(
     '/v1/workspaces/:ws/invitations',
