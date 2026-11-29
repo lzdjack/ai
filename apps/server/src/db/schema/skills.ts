@@ -6,6 +6,7 @@ import {
   boolean,
   foreignKey,
   integer,
+  jsonb,
   text,
   unique,
   uniqueIndex,
@@ -40,6 +41,12 @@ export const skills = workspaceTable(
     status: text().notNull().default('active'),
     /** loaded by every project unless the project turns it off (P1) */
     defaultOn: boolean().notNull().default(false),
+    /** edits not yet published as a version (01 §13「保存草稿」): {name, kind, description, body,
+     *  saved_at, saved_by}; reaches no round until enabled to a project */
+    draft: jsonb(),
+    /** how it came in: {via: online | file | paste | copy, file_name?, from_skill_id?, from_name?,
+     *  from_version_no?} */
+    origin: jsonb(),
     createdBy: uuid().references(() => users.id),
   },
   (t) => [

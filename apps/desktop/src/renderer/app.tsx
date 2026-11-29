@@ -44,6 +44,7 @@ import {
   SettingsConnectors,
   SettingsExecutors,
   SettingsProjects,
+  SkillsPage,
   platformOf,
   TicketList,
   TicketRail,
@@ -71,6 +72,7 @@ import {
   onboardingCalls,
   orgCalls,
   platformCalls,
+  skillCalls,
   settingsCalls,
   ticketCalls,
 } from './api.ts';
@@ -250,6 +252,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
   const org = useMemo(() => orgCalls(ws), [ws]);
   const notices = useMemo(() => notifyCalls(ws), [ws]);
   const platform = useMemo(() => platformCalls(ws), [ws]);
+  const skills = useMemo(() => skillCalls(ws), [ws]);
   const theme = useThemePref();
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('projects');
   // bumped when a settings page resolved something: the menu badges are read again
@@ -675,6 +678,13 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       </Shell>
     );
   }
+
+  if (dock === 'skills')
+    return (
+      <Shell {...shell}>
+        <SkillsPage key={ws} calls={skills} />
+      </Shell>
+    );
 
   if (dock === 'release')
     return (

@@ -13,6 +13,8 @@ export const SKILL_STATUSES = ['draft', 'active', 'archived'] as const;
 /** where a loaded Skill came from: P1 workspace default, P2 project rule, P3 the step's mount */
 export const SKILL_LAYERS = ['workspace', 'project', 'node'] as const;
 export const SKILL_MOUNT_MODES = ['merge', 'override'] as const;
+/** how a Skill came in (01 §13): written on the page, a file, pasted text, a copy of another Skill */
+export const SKILL_ORIGINS = ['online', 'file', 'paste', 'copy'] as const;
 
 export type SkillKind = (typeof SKILL_KINDS)[number];
 export type SkillLoadMode = (typeof SKILL_LOAD_MODES)[number];
@@ -23,6 +25,29 @@ export type SkillMountMode = (typeof SKILL_MOUNT_MODES)[number];
 /** Recommended defaults (06 §5.9); a step may set `skill_budget_tokens` in its config. */
 export const SKILL_BUDGET_TOKENS = 3000;
 export const SKILL_ALWAYS_ON_CAP = 1500;
+
+/** What a masked secret becomes. */
+export const SECRET_MASK = '********';
+const SECRET_VALUE =
+  /((?:密码|口令|password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)\s*(?:是|为)?\s*[:：=]\s*)(\S+)/gi;
+const ACCOUNT_PAIR =
+  /((?:测试账号|账号|帐号|账户|account|用户名|username|login)\s*[:：]?\s*[\w.@+-]+\s*(?:\/|:|：)\s*)(\S+)/gi;
+
+/**
+ * Lines that look like an account's password or a key (01 §13.2): the value becomes ********, so
+ * it never reaches a Skill. Returns the text and the 1-based lines changed.
+ */
+export function maskSecrets(text: string): { text: string; lines: number[] } {
+  const lines: number[] = [];
+  const keep = (m: string, k: string, v: string) => (v === SECRET_MASK ? m : k + SECRET_MASK);
+  const out = text.split('\n').map((line, i) => {
+    let next = line.replace(SECRET_VALUE, keep);
+    if (next === line) next = line.replace(ACCOUNT_PAIR, keep);
+    if (next !== line) lines.push(i + 1);
+    return next;
+  });
+  return { text: out.join('\n'), lines };
+}
 
 /** Rough token count for budgets: a CJK character is about one token, other text about four chars. */
 export function estimateTokens(text: string): number {
@@ -101,6 +126,8 @@ export const SkillVersionView = Type.Object({
   body: Type.String(),
   token_estimate: Type.Integer(),
   note: Type.Union([Type.String(), Type.Null()]),
+  /** a person's id (names in `people`), null: the platform's */
+  created_by: Type.Union([Type.String(), Type.Null()]),
   created_at: Type.String(),
 });
 export type SkillVersionView = Static<typeof SkillVersionView>;
@@ -143,9 +170,98 @@ export const ProjectSkillList = Type.Object({
 });
 export type ProjectSkillList = Static<typeof ProjectSkillList>;
 
+/** How a Skill came in; a copy names what it was copied from. */
+export const SkillOriginView = Type.Object({
+  via: Type.Enum(SKILL_ORIGINS),
+  file_name: Type.Optional(Type.String()),
+  from_skill_id: Type.Optional(Type.String()),
+  from_name: Type.Optional(Type.String()),
+  from_version_no: Type.Optional(Type.Integer()),
+});
+export type SkillOriginView = Static<typeof SkillOriginView>;
+
+/** Edits not yet published as a version (01 §13「保存草稿」): one per Skill, reaches no round. */
+export const SkillDraftView = Type.Object({
+  name: Type.String(),
+  kind: Type.Enum(SKILL_KINDS),
+  description: Type.String(),
+  body: Type.String(),
+  saved_at: Type.String(),
+  saved_by: Type.Union([Type.String(), Type.Null()]),
+});
+export type SkillDraftView = Static<typeof SkillDraftView>;
+
+/** Where a workspace Skill applies: projects it is turned on in, and the version each uses. */
+export const SkillUse = Type.Object({
+  project_id: Type.String(),
+  project_name: Type.String(),
+  version_no: Type.Integer(),
+});
+export type SkillUse = Static<typeof SkillUse>;
+
+/** A row of the Skills page (Dock「Skills」): the Skill, its draft and where it is used. */
+export const SkillListItem = Type.Object({
+  ...SkillView.properties,
+  draft: Type.Union([SkillDraftView, Type.Null()]),
+  origin: Type.Union([SkillOriginView, Type.Null()]),
+  /** projects that turned it on (P2) */
+  usage: Type.Array(SkillUse),
+  /** a workspace default every project loads unless it turns it off (P1) */
+  everywhere: Type.Boolean(),
+});
+export type SkillListItem = Static<typeof SkillListItem>;
+
+export const SkillList = Type.Object({
+  items: Type.Array(SkillListItem),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+  /** ids → display names of the people named in drafts and versions */
+  people: Type.Record(Type.String(), Type.String()),
+});
+export type SkillList = Static<typeof SkillList>;
+
+/** One project as the Skill's page sees it (01 §13「启用到项目」「在哪些项目用」). */
+export const SkillProjectUse = Type.Object({
+  project_id: Type.String(),
+  name: Type.String(),
+  /** a new round there loads it (P1 or P2) */
+  applies: Type.Boolean(),
+  /** the version a new round there uses; null when it does not apply */
+  version_id: Type.Union([Type.String(), Type.Null()]),
+  version_no: Type.Union([Type.Integer(), Type.Null()]),
+  /** the caller may turn it on or off there */
+  can_manage: Type.Boolean(),
+  /** a copy: the Skill it was copied from, as that project uses it now (turned off when this is on) */
+  replaces: Type.Union([
+    Type.Object({ name: Type.String(), version_no: Type.Integer() }),
+    Type.Null(),
+  ]),
+});
+export type SkillProjectUse = Static<typeof SkillProjectUse>;
+
+/** A round that froze this Skill (rounds.skills_snapshot): what its reviewer can look back at. */
+export const SkillRoundUse = Type.Object({
+  ticket_id: Type.String(),
+  ticket_no: Type.String(),
+  round_no: Type.Integer(),
+  version_id: Type.String(),
+  version_no: Type.Integer(),
+  at: Type.String(),
+  /** still running: keeps this version whatever is enabled now */
+  running: Type.Boolean(),
+});
+export type SkillRoundUse = Static<typeof SkillRoundUse>;
+
 export const SkillDetail = Type.Object({
   ...SkillView.properties,
+  rev: Type.Integer(),
   versions: Type.Array(SkillVersionView),
+  draft: Type.Union([SkillDraftView, Type.Null()]),
+  origin: Type.Union([SkillOriginView, Type.Null()]),
+  projects: Type.Array(SkillProjectUse),
+  /** newest first, at most 20 */
+  rounds: Type.Array(SkillRoundUse),
+  people: Type.Record(Type.String(), Type.String()),
 });
 export type SkillDetail = Static<typeof SkillDetail>;
 
@@ -165,6 +281,18 @@ export const CreateSkillRequest = Type.Object(
     default_on: Type.Optional(Type.Boolean()),
     body: Body,
     summary: Type.Optional(Summary),
+    /** true: a draft Skill that applies nowhere until it is enabled to a project (01 §13) */
+    draft: Type.Optional(Type.Boolean()),
+    /** how it came in; `file` and `paste` make it an imported Skill (T2) */
+    origin: Type.Optional(
+      Type.Object(
+        {
+          via: Type.Union([Type.Literal('online'), Type.Literal('file'), Type.Literal('paste')]),
+          file_name: Type.Optional(Type.String({ maxLength: 200 })),
+        },
+        { additionalProperties: false },
+      ),
+    ),
   },
   { additionalProperties: false },
 );
@@ -189,3 +317,38 @@ export const SetProjectSkillRequest = Type.Object(
   { additionalProperties: false },
 );
 export type SetProjectSkillRequest = Static<typeof SetProjectSkillRequest>;
+
+/** 保存草稿: the editor's fields, kept until they are published by enabling them to a project. */
+export const SaveSkillDraftRequest = Type.Object(
+  {
+    name: Type.String({ minLength: 1, maxLength: 40 }),
+    kind: Type.Enum(SKILL_KINDS),
+    description: Type.String({ maxLength: 200 }),
+    body: Body,
+    rev: Type.Integer(),
+  },
+  { additionalProperties: false },
+);
+export type SaveSkillDraftRequest = Static<typeof SaveSkillDraftRequest>;
+
+/**
+ * 启用到项目 (01 §13): publish the draft as the next version (or take `version_id`, default the
+ * latest) and turn it on or off in each listed project. Rounds running now keep their versions.
+ */
+export const SkillRolloutRequest = Type.Object(
+  {
+    rev: Type.Integer(),
+    publish_draft: Type.Optional(Type.Boolean()),
+    version_id: Type.Optional(Type.String()),
+    note: Type.Optional(Type.String({ maxLength: 200 })),
+    projects: Type.Array(
+      Type.Object(
+        { project_id: Type.String(), enabled: Type.Boolean() },
+        { additionalProperties: false },
+      ),
+      { maxItems: 200 },
+    ),
+  },
+  { additionalProperties: false },
+);
+export type SkillRolloutRequest = Static<typeof SkillRolloutRequest>;

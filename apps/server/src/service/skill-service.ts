@@ -8,7 +8,16 @@ import {
   SKILL_BUDGET_TOKENS,
   estimateTokens,
   grants,
+  maskSecrets,
   type CreateSkillRequest,
+  type SaveSkillDraftRequest,
+  type SkillDraftView,
+  type SkillList,
+  type SkillListItem,
+  type SkillOriginView,
+  type SkillProjectUse,
+  type SkillRolloutRequest,
+  type SkillRoundUse,
   type NodeSkills,
   type ProjectSkillList,
   type ProjectSkillView,
@@ -30,10 +39,11 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
-import { projectSkills, projects, skillVersions, skills } from '../db/schema/index.ts';
-import { insertRow, updateRow } from '../db/write.ts';
+import { projectSkills, projects, skillVersions, skills, users } from '../db/schema/index.ts';
+import { RevConflictError, insertRow, updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
+import { ticketNo } from './ticket-service.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 
 const MANAGE = 'core:projects:manage';
@@ -361,6 +371,7 @@ const versionView = (v: Version): SkillVersionView => ({
   body: v.body,
   token_estimate: v.tokenEstimate,
   note: v.note,
+  created_by: v.createdBy,
   created_at: v.createdAt.toISOString(),
 });
 
@@ -380,6 +391,9 @@ const skillView = (s: Skill, latest: Version, manage: boolean): SkillView => ({
   editable: manage && s.provenance !== 'official',
 });
 
+const draftOf = (s: Skill) => (s.draft as SkillDraftView | null) ?? null;
+const originOf = (s: Skill) => (s.origin as SkillOriginView | null) ?? null;
+
 async function project(tx: Tx, projectId: string) {
   // RLS hides projects the caller cannot see
   const [p] = await tx.select().from(projects).where(eq(projects.id, projectId));
@@ -387,11 +401,22 @@ async function project(tx: Tx, projectId: string) {
   return p;
 }
 
-const canManage = async (tx: Tx, userId: string) => grants(await permissionsOf(tx, userId), MANAGE);
+const canManage = async (tx: Tx, userId: string, projectId?: string) =>
+  grants(await permissionsOf(tx, userId, projectId), MANAGE);
 
-async function mustManage(tx: Tx, userId: string) {
-  if (!(await canManage(tx, userId)))
+async function mustManage(tx: Tx, userId: string, projectId?: string) {
+  if (!(await canManage(tx, userId, projectId)))
     throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
+}
+
+async function peopleOf(tx: Tx, ids: (string | null | undefined)[]) {
+  const want = [...new Set(ids.filter((x): x is string => !!x))];
+  if (!want.length) return {};
+  const rows = await tx
+    .select({ id: users.id, name: users.displayName })
+    .from(users)
+    .where(inArray(users.id, want));
+  return Object.fromEntries(rows.map((r) => [r.id, r.name])) as Record<string, string>;
 }
 
 /** The Skills a project may use: the workspace's and its own, as a new round there would see them. */
@@ -400,7 +425,8 @@ export function projectSkillList(db: Db, userId: string, ws: string, projectId: 
     await project(tx, projectId);
     const manage = await canManage(tx, userId);
     const items = (await skillPool(tx, ctx, projectId))
-      .filter((e) => e.skill.status !== 'archived')
+      // a draft Skill applies nowhere and cannot be mounted yet
+      .filter((e) => e.skill.status === 'active')
       .map((e): ProjectSkillView => ({
         ...skillView(e.skill, e.latest, manage),
         applies: e.layer !== null,
@@ -411,6 +437,99 @@ export function projectSkillList(db: Db, userId: string, ws: string, projectId: 
   });
 }
 
+/** Where Skills apply: per project, the version a new round uses (null: not loaded there). */
+async function usageMap(tx: Tx, list: Skill[]) {
+  const ids = list.map((s) => s.id);
+  const [ps, rows, versions] = await Promise.all([
+    tx
+      .select({ id: projects.id, name: projects.name })
+      .from(projects)
+      .where(isNull(projects.deletedAt))
+      .orderBy(projects.createdAt),
+    ids.length
+      ? tx
+          .select()
+          .from(projectSkills)
+          .where(and(isNull(projectSkills.deletedAt), inArray(projectSkills.skillId, ids)))
+      : [],
+    ids.length
+      ? tx
+          .select({
+            id: skillVersions.id,
+            skillId: skillVersions.skillId,
+            no: skillVersions.versionNo,
+          })
+          .from(skillVersions)
+          .where(inArray(skillVersions.skillId, ids))
+      : [],
+  ]);
+  const noOf = new Map(versions.map((v) => [v.id, v.no]));
+  const latest = new Map<string, { id: string; no: number }>();
+  for (const v of versions)
+    if ((latest.get(v.skillId)?.no ?? 0) < v.no) latest.set(v.skillId, { id: v.id, no: v.no });
+  const row = new Map(rows.map((r) => [`${r.projectId}:${r.skillId}`, r]));
+  /** the version of `s` a new round in project `pid` uses, null: none */
+  const useIn = (s: Skill, pid: string) => {
+    if (s.status !== 'active' || (s.projectId && s.projectId !== pid)) return null;
+    const r = row.get(`${pid}:${s.id}`);
+    const on = s.projectId ? true : r ? r.enabled : s.defaultOn;
+    const last = latest.get(s.id);
+    if (!on || !last) return null;
+    const id = r?.versionId ?? last.id;
+    return { id, no: noOf.get(id) ?? last.no };
+  };
+  return { projects: ps, useIn, latest };
+}
+
+/** The Skills page (Dock「Skills」, 01 §13): every Skill of the workspace and where it is used. */
+export function workspaceSkillList(db: Db, userId: string, ws: string) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await ensureBuiltinSkills(tx, ctx);
+    const manage = await canManage(tx, userId);
+    const list = await tx
+      .select()
+      .from(skills)
+      .where(and(isNull(skills.deletedAt), sql`${skills.status} <> 'archived'`))
+      .orderBy(skills.createdAt, skills.skillKey);
+    const ids = list.map((s) => s.id);
+    const latest = new Map(
+      (ids.length
+        ? await tx
+            .selectDistinctOn([skillVersions.skillId])
+            .from(skillVersions)
+            .where(inArray(skillVersions.skillId, ids))
+            .orderBy(skillVersions.skillId, desc(skillVersions.versionNo))
+        : []
+      ).map((v) => [v.skillId, v]),
+    );
+    const u = await usageMap(tx, list);
+    const items = list.flatMap((s): SkillListItem[] => {
+      const last = latest.get(s.id);
+      if (!last) return [];
+      return [
+        {
+          ...skillView(s, last, manage),
+          draft: draftOf(s),
+          origin: originOf(s),
+          usage: u.projects.flatMap((p) => {
+            const v = u.useIn(s, p.id);
+            const viaDefault = !s.projectId && s.defaultOn && v && v.id === last.id;
+            return v && !viaDefault
+              ? [{ project_id: p.id, project_name: p.name, version_no: v.no }]
+              : [];
+          }),
+          everywhere: s.status === 'active' && !s.projectId && s.defaultOn,
+        },
+      ];
+    });
+    const people = await peopleOf(tx, [
+      ...items.map((i) => i.draft?.saved_by),
+      ...items.map((i) => i.latest.created_by),
+    ]);
+    return { items, next_cursor: null, has_more: false, people } satisfies SkillList;
+  });
+}
+
 async function skillOf(tx: Tx, skillId: string) {
   // RLS hides another project's own rules
   const [s] = await tx.select().from(skills).where(eq(skills.id, skillId));
@@ -418,25 +537,115 @@ async function skillOf(tx: Tx, skillId: string) {
   return s;
 }
 
-async function detail(tx: Tx, s: Skill, manage: boolean): Promise<SkillDetail> {
+const RUNNING = ['queued', 'fixing', 'needs_help'];
+
+/** Rounds that froze this Skill, newest first: the history table of 01 §13.1. */
+async function roundsUsing(tx: Tx, skillId: string): Promise<SkillRoundUse[]> {
+  const r = await tx.execute<{
+    ticket_id: string;
+    seq_no: number | null;
+    round_no: number;
+    status: string;
+    created_at: string | Date;
+    version_id: string;
+    version_no: number;
+  }>(sql`
+    select * from (
+      select distinct on (r.id) r.ticket_id, t.seq_no, r.round_no, r.status, r.created_at,
+        x->>'version_id' as version_id, (x->>'version_no')::int as version_no
+      from rounds r
+      join tickets t on t.id = r.ticket_id and t.deleted_at is null
+      cross join lateral jsonb_each(r.skills_snapshot) n
+      cross join lateral jsonb_array_elements(n.value) x
+      where r.deleted_at is null and x->>'skill_id' = ${skillId}
+      order by r.id
+    ) u order by created_at desc limit 20`);
+  return r.rows.map((x) => ({
+    ticket_id: x.ticket_id,
+    ticket_no: ticketNo(x.seq_no),
+    round_no: x.round_no,
+    version_id: x.version_id,
+    version_no: x.version_no,
+    at: new Date(x.created_at).toISOString(),
+    running: RUNNING.includes(x.status),
+  }));
+}
+
+async function detail(tx: Tx, userId: string, s: Skill): Promise<SkillDetail> {
+  const manage = await canManage(tx, userId);
   const versions = await tx
     .select()
     .from(skillVersions)
     .where(eq(skillVersions.skillId, s.id))
     .orderBy(desc(skillVersions.versionNo));
-  return { ...skillView(s, versions[0]!, manage), versions: versions.map(versionView) };
+  const origin = originOf(s);
+  const source =
+    origin?.via === 'copy' && origin.from_skill_id
+      ? ((await tx.select().from(skills).where(eq(skills.id, origin.from_skill_id)))[0] ?? null)
+      : null;
+  const u = await usageMap(tx, source && !source.deletedAt ? [s, source] : [s]);
+  const projectsOut: SkillProjectUse[] = [];
+  for (const p of u.projects) {
+    if (s.projectId && s.projectId !== p.id) continue;
+    const v = u.useIn(s, p.id);
+    const r = source && !source.deletedAt ? u.useIn(source, p.id) : null;
+    projectsOut.push({
+      project_id: p.id,
+      name: p.name,
+      applies: !!v,
+      version_id: v?.id ?? null,
+      version_no: v?.no ?? null,
+      can_manage: await canManage(tx, userId, p.id),
+      replaces: r && source ? { name: source.name, version_no: r.no } : null,
+    });
+  }
+  const draft = draftOf(s);
+  return {
+    ...skillView(s, versions[0]!, manage),
+    rev: s.rev,
+    versions: versions.map(versionView),
+    draft,
+    origin,
+    projects: projectsOut,
+    rounds: await roundsUsing(tx, s.id),
+    people: await peopleOf(tx, [draft?.saved_by, ...versions.map((v) => v.createdBy)]),
+  };
 }
 
 export function skillDetail(db: Db, userId: string, ws: string, skillId: string) {
-  return inWorkspace(db, userId, ws, async (tx) =>
-    detail(tx, await skillOf(tx, skillId), await canManage(tx, userId)),
-  );
+  return inWorkspace(db, userId, ws, async (tx) => detail(tx, userId, await skillOf(tx, skillId)));
 }
 
 const summaryOf = (body: string, summary?: string) =>
   (summary?.trim() || body.trim().split('\n')[0]!).slice(0, 120);
 
-/** A Skill written by a person (T1, active): the workspace's or one project's own rule. */
+/** A key not taken yet in the same scope: `base`, then `base-2`, `base-3` … */
+async function freeKey(tx: Tx, base: string, projectId: string | null) {
+  const taken = new Set(
+    (
+      await tx
+        .select({ key: skills.skillKey })
+        .from(skills)
+        .where(
+          and(
+            isNull(skills.deletedAt),
+            projectId ? eq(skills.projectId, projectId) : isNull(skills.projectId),
+            sql`${skills.skillKey} like ${`${base}%`}`,
+          ),
+        )
+    ).map((r) => r.key),
+  );
+  for (let i = 1; ; i++) {
+    const k = i === 1 ? base : `${base}-${i}`;
+    if (!taken.has(k)) return k;
+  }
+}
+
+/**
+ * A Skill written by a person (T1) or imported from a file or pasted text (T2). `draft`: it applies
+ * nowhere and cannot be mounted until it is enabled to a project (01 §13.2). Lines that look like
+ * credentials never reach it.
+ */
 export function createSkill(db: Db, userId: string, ws: string, req: CreateSkillRequest) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await mustManage(tx, userId);
@@ -454,6 +663,8 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
         ),
       );
     if (taken) throw new ApiFailure(409, 'skill.key_taken');
+    const imported = req.origin?.via === 'file' || req.origin?.via === 'paste';
+    const body = maskSecrets(req.body).text;
     const s = await insertRow(tx, ctx, skills, {
       projectId: req.project_id ?? null,
       skillKey: key,
@@ -461,26 +672,147 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
       kind: req.kind,
       description: req.description?.trim() ?? '',
       loadMode: req.load_mode,
-      provenance: 'manual',
-      trustTier: 'T1',
-      status: 'active',
-      defaultOn: !req.project_id && (req.default_on ?? false),
+      provenance: imported ? 'imported' : 'manual',
+      trustTier: imported ? 'T2' : 'T1',
+      status: req.draft ? 'draft' : 'active',
+      defaultOn: !req.project_id && !req.draft && (req.default_on ?? false),
+      origin: req.origin ?? null,
       createdBy: userId,
     });
     await insertRow(tx, ctx, skillVersions, {
       projectId: s.projectId,
       skillId: s.id,
       versionNo: 1,
-      body: req.body,
-      summary: summaryOf(req.body, req.summary),
-      tokenEstimate: estimateTokens(req.body),
+      body,
+      summary: summaryOf(body, req.summary),
+      tokenEstimate: estimateTokens(body),
       createdBy: userId,
     });
-    return detail(tx, s, true);
+    return detail(tx, userId, s);
   });
 }
 
-/** 改 Skill: a new version. Running rounds keep theirs; the next round of every ticket uses it. */
+/** 复制一份来改: a draft copy of a Skill (an official one included) starting from its latest text. */
+export function copySkill(db: Db, userId: string, ws: string, skillId: string) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await mustManage(tx, userId);
+    const src = await skillOf(tx, skillId);
+    const [v] = await tx
+      .select()
+      .from(skillVersions)
+      .where(eq(skillVersions.skillId, src.id))
+      .orderBy(desc(skillVersions.versionNo))
+      .limit(1);
+    const s = await insertRow(tx, ctx, skills, {
+      projectId: src.projectId,
+      skillKey: await freeKey(tx, `${src.skillKey}-copy`, src.projectId),
+      name: tr('skill.copy_name', { name: src.name }).slice(0, 40),
+      kind: src.kind,
+      description: src.description,
+      loadMode: src.loadMode,
+      provenance: 'manual',
+      trustTier: 'T1',
+      status: 'draft',
+      defaultOn: false,
+      origin: {
+        via: 'copy',
+        from_skill_id: src.id,
+        from_name: src.name,
+        from_version_no: v!.versionNo,
+      } satisfies SkillOriginView,
+      createdBy: userId,
+    });
+    await insertRow(tx, ctx, skillVersions, {
+      projectId: s.projectId,
+      skillId: s.id,
+      versionNo: 1,
+      body: v!.body,
+      summary: v!.summary,
+      tokenEstimate: v!.tokenEstimate,
+      note: null,
+      createdBy: userId,
+    });
+    return detail(tx, userId, s);
+  });
+}
+
+async function editable(tx: Tx, skillId: string) {
+  const [s] = await tx.select().from(skills).where(eq(skills.id, skillId)).for('update');
+  if (!s || s.deletedAt) throw new ApiFailure(404, 'skill.not_found');
+  if (s.provenance === 'official') throw new ApiFailure(409, 'skill.official_read_only');
+  return s;
+}
+
+/** 保存草稿: the editor's fields, kept on the Skill until enabled to a project. No round sees them. */
+export function saveSkillDraft(
+  db: Db,
+  userId: string,
+  ws: string,
+  skillId: string,
+  req: SaveSkillDraftRequest,
+) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await mustManage(tx, userId);
+    const s = await editable(tx, skillId);
+    const draft: SkillDraftView = {
+      name: req.name.trim(),
+      kind: req.kind,
+      description: req.description.trim(),
+      body: maskSecrets(req.body).text,
+      saved_at: new Date().toISOString(),
+      saved_by: userId,
+    };
+    const next = await updateRow(tx, ctx, skills, s.id, { draft }, { expectedRev: req.rev });
+    return detail(tx, userId, next);
+  });
+}
+
+/**
+ * Projects enabled with "the latest" keep the version they use now: a new version reaches a project
+ * only when it is enabled there (01 §13「每个项目可以用不同版本」).
+ */
+async function freezeUnpinned(tx: Tx, ctx: ActorCtx, skillId: string, versionId: string) {
+  const rows = await tx
+    .select({ id: projectSkills.id })
+    .from(projectSkills)
+    .where(
+      and(
+        eq(projectSkills.skillId, skillId),
+        eq(projectSkills.enabled, true),
+        isNull(projectSkills.versionId),
+        isNull(projectSkills.deletedAt),
+      ),
+    );
+  for (const r of rows) await updateRow(tx, ctx, projectSkills, r.id, { versionId });
+}
+
+async function newVersion(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: Skill,
+  v: { body: string; summary?: string; note?: string | null },
+) {
+  const [last] = await tx
+    .select()
+    .from(skillVersions)
+    .where(eq(skillVersions.skillId, s.id))
+    .orderBy(desc(skillVersions.versionNo))
+    .limit(1);
+  await freezeUnpinned(tx, ctx, s.id, last!.id);
+  const body = maskSecrets(v.body).text;
+  return insertRow(tx, ctx, skillVersions, {
+    projectId: s.projectId,
+    skillId: s.id,
+    versionNo: last!.versionNo + 1,
+    body,
+    summary: summaryOf(body, v.summary),
+    tokenEstimate: estimateTokens(body),
+    note: v.note ?? null,
+    createdBy: ctx.actorUserId,
+  });
+}
+
+/** 改 Skill: a new version. Running rounds keep theirs; projects pinned to a version keep theirs. */
 export function addSkillVersion(
   db: Db,
   userId: string,
@@ -490,25 +822,111 @@ export function addSkillVersion(
 ) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await mustManage(tx, userId);
-    const [s] = await tx.select().from(skills).where(eq(skills.id, skillId)).for('update');
-    if (!s || s.deletedAt) throw new ApiFailure(404, 'skill.not_found');
-    if (s.provenance === 'official') throw new ApiFailure(409, 'skill.official_read_only');
-    const [{ max }] = (
-      await tx.execute<{ max: number }>(
-        sql`select max(version_no)::int as max from skill_versions where skill_id = ${s.id}`,
-      )
-    ).rows as [{ max: number }];
-    await insertRow(tx, ctx, skillVersions, {
-      projectId: s.projectId,
-      skillId: s.id,
-      versionNo: max + 1,
-      body: req.body,
-      summary: summaryOf(req.body, req.summary),
-      tokenEstimate: estimateTokens(req.body),
-      note: req.note ?? null,
-      createdBy: userId,
-    });
-    return detail(tx, s, true);
+    const s = await editable(tx, skillId);
+    await newVersion(tx, ctx, s, req);
+    return detail(tx, userId, s);
+  });
+}
+
+async function upsertProjectSkill(
+  tx: Tx,
+  ctx: ActorCtx,
+  projectId: string,
+  skillId: string,
+  values: { enabled: boolean; versionId: string | null },
+) {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('cc:project_skill'), hashtext(${`${projectId}:${skillId}`}))`,
+  );
+  const [found] = await tx
+    .select()
+    .from(projectSkills)
+    .where(
+      and(
+        eq(projectSkills.projectId, projectId),
+        eq(projectSkills.skillId, skillId),
+        isNull(projectSkills.deletedAt),
+      ),
+    );
+  if (found) await updateRow(tx, ctx, projectSkills, found.id, values as never);
+  else await insertRow(tx, ctx, projectSkills, { projectId, skillId, ...values });
+}
+
+/**
+ * 启用到项目 (01 §13): publish the draft as the next version (or take a chosen one, default the
+ * latest) and turn the Skill on or off in each listed project; each project needs its own manage
+ * permission. A copy turned on in a project turns off what it was copied from there. A draft Skill
+ * turned on anywhere becomes active. Rounds running now keep the versions they froze.
+ */
+export function rolloutSkill(
+  db: Db,
+  userId: string,
+  ws: string,
+  skillId: string,
+  req: SkillRolloutRequest,
+) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [locked] = await tx.select().from(skills).where(eq(skills.id, skillId)).for('update');
+    if (!locked || locked.deletedAt) throw new ApiFailure(404, 'skill.not_found');
+    let s = locked;
+    if (s.rev !== req.rev) throw new RevConflictError(s.rev);
+    let versionId = req.version_id ?? null;
+    if (req.publish_draft) {
+      await mustManage(tx, userId);
+      const d = draftOf(await editable(tx, s.id));
+      if (!d) throw new ApiFailure(409, 'skill.no_draft');
+      const v = await newVersion(tx, ctx, s, {
+        body: d.body,
+        summary: d.description,
+        note: req.note ?? null,
+      });
+      versionId = v.id;
+      s = await updateRow(tx, ctx, skills, s.id, {
+        name: d.name,
+        kind: d.kind,
+        description: d.description,
+        draft: null,
+      });
+    } else if (versionId) {
+      const [v] = await tx
+        .select({ id: skillVersions.id })
+        .from(skillVersions)
+        .where(and(eq(skillVersions.id, versionId), eq(skillVersions.skillId, s.id)));
+      if (!v) throw new ApiFailure(404, 'skill.version_not_found');
+    } else {
+      const [v] = await tx
+        .select({ id: skillVersions.id })
+        .from(skillVersions)
+        .where(eq(skillVersions.skillId, s.id))
+        .orderBy(desc(skillVersions.versionNo))
+        .limit(1);
+      versionId = v!.id;
+    }
+    const origin = originOf(s);
+    const source =
+      origin?.via === 'copy' && origin.from_skill_id
+        ? ((await tx.select().from(skills).where(eq(skills.id, origin.from_skill_id)))[0] ?? null)
+        : null;
+    let any = false;
+    for (const p of req.projects) {
+      await project(tx, p.project_id);
+      await mustManage(tx, userId, p.project_id);
+      if (s.projectId && (s.projectId !== p.project_id || !p.enabled))
+        throw new ApiFailure(409, 'skill.project_owned');
+      await upsertProjectSkill(tx, ctx, p.project_id, s.id, {
+        enabled: p.enabled,
+        versionId: p.enabled ? versionId : null,
+      });
+      if (p.enabled && source && !source.deletedAt && !source.projectId)
+        await upsertProjectSkill(tx, ctx, p.project_id, source.id, {
+          enabled: false,
+          versionId: null,
+        });
+      any ||= p.enabled;
+    }
+    if (any && s.status === 'draft')
+      s = await updateRow(tx, ctx, skills, s.id, { status: 'active' });
+    return detail(tx, userId, s);
   });
 }
 
@@ -523,7 +941,7 @@ export function setProjectSkill(
 ) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await project(tx, projectId);
-    await mustManage(tx, userId);
+    await mustManage(tx, userId, projectId);
     const s = await skillOf(tx, skillId);
     if (s.projectId) throw new ApiFailure(409, 'skill.project_owned');
     if (req.version_id) {
@@ -533,22 +951,10 @@ export function setProjectSkill(
         .where(and(eq(skillVersions.id, req.version_id), eq(skillVersions.skillId, s.id)));
       if (!v) throw new ApiFailure(404, 'skill.version_not_found');
     }
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext('cc:project_skill'), hashtext(${`${projectId}:${s.id}`}))`,
-    );
-    const [found] = await tx
-      .select()
-      .from(projectSkills)
-      .where(
-        and(
-          eq(projectSkills.projectId, projectId),
-          eq(projectSkills.skillId, s.id),
-          isNull(projectSkills.deletedAt),
-        ),
-      );
-    const values = { enabled: req.enabled, versionId: req.version_id ?? null };
-    if (found) await updateRow(tx, ctx, projectSkills, found.id, values as never);
-    else await insertRow(tx, ctx, projectSkills, { projectId, skillId: s.id, ...values });
+    await upsertProjectSkill(tx, ctx, projectId, s.id, {
+      enabled: req.enabled,
+      versionId: req.version_id ?? null,
+    });
     const entry = (await skillPool(tx, ctx, projectId)).find((e) => e.skill.id === s.id)!;
     return {
       ...skillView(entry.skill, entry.latest, true),
