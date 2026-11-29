@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@cloudcraft/config": "workspace:*",
-    "@cloudcraft/core-protocol": "workspace:*"
+    "@cloudcraft/core-protocol": "workspace:*",
+    "@cloudcraft/llm-gateway": "workspace:*"
   }
 }

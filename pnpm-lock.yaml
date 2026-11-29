@@ -294,6 +294,9 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../../packages/core-protocol
+      '@cloudcraft/llm-gateway':
+        specifier: workspace:*
+        version: link:../../packages/llm-gateway
 
   apps/server:
     dependencies:
@@ -315,6 +318,9 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../../packages/core-protocol
+      '@cloudcraft/llm-gateway':
+        specifier: workspace:*
+        version: link:../../packages/llm-gateway
       '@fastify/websocket':
         specifier: 11.3.7
         version: 11.3.7

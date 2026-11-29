@@ -54,6 +54,7 @@ const proxy: ModelProxy = {
     return {
       api: 'openai-responses',
       model: 'server-model',
+      port: 0,
       key: {
         public_key: proxyKeys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
         fingerprint: 'f',
@@ -65,6 +66,9 @@ const proxy: ModelProxy = {
     tried.push(g);
     return { ok: true, ms: 1200, error: null };
   },
+  // the settings pages send no model traffic
+  openRound: () => Promise.reject(new Error('not used')),
+  closeRound: async () => null,
 };
 
 const ws = () => `/v1/workspaces/${A.workspaceId}`;
