@@ -242,10 +242,16 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       },
     });
     project = rw.body.project_id as string;
+    // the name is taken by another project of the space: the new one gets a suffix
+    await su.query(
+      `insert into projects (workspace_id, name, slug) values ($1, 'demo-lib', 'demo-lib')`,
+      [A.workspaceId],
+    );
     // made writable on its own it gets its own project, then joins demo-web's
     const libOwn = await call('PATCH', `${ws()}/repos/${lib}`, owner, {
       access_mode: 'read_write',
     });
+    expect(libOwn.status).toBe(200);
     expect(libOwn.body.project_id).not.toBe(project);
     const libRw = await call('PATCH', `${ws()}/repos/${lib}`, owner, { project_id: project });
     expect(libRw.body).toMatchObject({

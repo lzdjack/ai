@@ -547,7 +547,12 @@ export function updateRepo(
       if (!projectId) {
         const name = repo.path.split('/').pop()!;
         try {
-          projectId = (await insertRow(tx, ctx, projects, { name, slug: slugify(name) })).id;
+          // a savepoint: a taken slug must not abort the whole transaction before the retry
+          projectId = (
+            await tx.transaction((sp) =>
+              insertRow(sp, ctx, projects, { name, slug: slugify(name) }),
+            )
+          ).id;
         } catch (e) {
           if (pgCode(e) !== '23505') throw e;
           projectId = (
