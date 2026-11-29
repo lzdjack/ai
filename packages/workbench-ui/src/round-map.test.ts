@@ -2,7 +2,14 @@ import type { RoundImage, RoundRecord, StepLogSection } from '@cloudcraft/core-p
 import { createTranslate } from '@cloudcraft/ui-kit';
 import { describe, expect, it } from 'vitest';
 import zh from '../../../i18n/zh-CN.json';
-import { imagePairs, keyLines, openingStep, reasonText, verifyRows } from './round-map.ts';
+import {
+  helpReasonText,
+  imagePairs,
+  keyLines,
+  openingStep,
+  reasonText,
+  verifyRows,
+} from './round-map.ts';
 
 const t = createTranslate(zh, 'zh-CN');
 const image = (name: string): RoundImage => ({
@@ -89,11 +96,15 @@ describe('证据与日志的内容', () => {
     ]);
   });
 
-  it('没通过的检查用中文列出来；别的报错原样显示', () => {
+  it('没通过的检查和执行器常见的停法用中文写；认不出的报错日志里原样、列表里给一句', () => {
     expect(
       reasonText('replay failed: head-build-demo-web, head-tests-web, browser_fails_before', t),
     ).toBe('没通过的检查：修后构建 · demo-web、既有测试 · web、修前浏览器复现失败');
-    expect(reasonText('stopped: timeout', t)).toBe('stopped: timeout');
+    expect(reasonText('stopped: timeout', t)).toBe(t('wb.reason.stop.timeout'));
+    expect(reasonText('EACCES: permission denied, open x', t)).toBe(
+      'EACCES: permission denied, open x',
+    );
+    expect(helpReasonText('EACCES: permission denied, open x', t)).toBe(t('wb.reason.other'));
     expect(reasonText('stopped for people: 12 files changed, at most 10', t)).toBe(
       '改了 12 个文件，超过全局 AI 里设的 10 个，停下来等人处理',
     );

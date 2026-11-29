@@ -22,9 +22,47 @@ export function imageLabel(x: Pick<RoundImage, 'name'>, t: Translate) {
 /** The error of an attempt that stopped to ask people (the server's orchestrator, 06 §5.6). */
 export const ASKED_ERROR = 'asked';
 
+const STOPS = new Set([
+  'no_delivery',
+  'timeout',
+  'max_turns',
+  'tool_errors',
+  'engine_crashed',
+  'aborted',
+]);
+
+/** Reasons the server and the executor write in a fixed form (06 §3.1, §5.7), in words; null if not one. */
+function knownReason(error: string, t: Translate): string | null {
+  if (error === 'facts.no_changes' || error.startsWith('delivered without changing any file'))
+    return t('wb.reason.no_changes');
+  const head = /^facts\.head_mismatch:(.+)$/.exec(error);
+  if (head) return t('wb.reason.head_mismatch', { repo: head[1]! });
+  if (error === 'gate.touched_existing_tests') return t('wb.reason.touched_tests');
+  if (error === 'interrupted') return t('wb.reason.interrupted');
+  const stop = /^stopped: ([a-z_]+)/.exec(error);
+  if (stop && STOPS.has(stop[1]!)) return t(`wb.reason.stop.${stop[1]}`);
+  if (error.startsWith('model proxy not reachable')) return t('wb.reason.no_model');
+  const build = /^build failed: ([^\n]+)/.exec(error);
+  if (build) return t('wb.reason.build_failed', { repo: build[1]! });
+  return null;
+}
+
+/**
+ * Why a round needs help, for the ticket list and the conversation: what is known in words, anything
+ * else points to the 执行日志 tab, where the executor's own text is.
+ */
+export function helpReasonText(reason: string, t: Translate): string {
+  const known = knownReason(reason, t);
+  if (known) return known;
+  const text = reasonText(reason, t);
+  return text === reason ? t('wb.reason.other') : text;
+}
+
 /** What a failed step reports, in words: the replay lists the checks that did not hold. */
 export function reasonText(error: string, t: Translate): string {
   if (error === ASKED_ERROR) return t('rv.log.asked');
+  const known = knownReason(error, t);
+  if (known) return known;
   const files = /^stopped for people: (\d+) files changed, at most (\d+)/.exec(error);
   if (files) return t('rv.log.too_many_files', { n: files[1]!, max: files[2]! });
   const people = /^stopped for people: ([\s\S]+)/.exec(error);
