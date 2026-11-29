@@ -12,6 +12,7 @@
 import crypto from 'node:crypto';
 import {
   type AnswerQuestionRequest,
+  type CompleteTicketRequest,
   type RetryRoundRequest,
   DEFAULT_RISK_RULES,
   evidenceName,
@@ -47,6 +48,7 @@ import {
   nodeRuns,
   projects,
   repos,
+  releaseTasks,
   reviews,
   roundRepoSlices,
   rounds,
@@ -496,6 +498,86 @@ export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inf
   return closed;
 }
 
+// a release that only waits for someone's click (waiting_human) or failed does not hold completion
+const IN_FLIGHT = ['waiting_lock', 'running', 'paused'];
+
+/** What the ticket's releases did: production took effect; one is still on its way. */
+async function releaseFacts(tx: Tx, ticketId: string) {
+  const rows = await tx
+    .select({ status: releaseTasks.status, tier: environments.envTier })
+    .from(releaseTasks)
+    .innerJoin(environments, eq(environments.id, releaseTasks.environmentId))
+    .where(and(eq(releaseTasks.ticketId, ticketId), isNull(releaseTasks.deletedAt)));
+  return {
+    prod_live: rows.some((r) => r.tier === 'production' && r.status === 'effective'),
+    releasing: rows.some((r) => IN_FLIGHT.includes(r.status)),
+  };
+}
+
+/**
+ * 「修复完成」(05 step 14, 06 §3.1 审核通过 → 修复完成): whoever holds core:tickets:complete closes an
+ * approved ticket as completed. Not live in production yet: a 409 reminds once, and the caller may
+ * still complete (a fix only meant for the test environment). A release on its way must end first.
+ * The delivery flow still waiting on people (发正式) is cancelled. Who and when: the operation log.
+ */
+export function completeTicket(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  req: CompleteTicketRequest,
+): Promise<TicketDetail> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [t] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
+      .for('update');
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    if (!grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:complete'))
+      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:complete' });
+    if (t.status !== 'approved') throw new ApiFailure(409, 'ticket.complete_not_approved');
+    const facts = await releaseFacts(tx, t.id);
+    if (facts.releasing) throw new ApiFailure(409, 'ticket.complete_releasing');
+    if (!facts.prod_live && !req.confirm_unfinished)
+      throw new ApiFailure(409, 'ticket.complete_unfinished', { prod_live: false });
+    const waiting = await tx
+      .select({ id: flowInstances.id })
+      .from(flowInstances)
+      .where(
+        and(
+          eq(flowInstances.ticketId, t.id),
+          eq(flowInstances.kind, 'delivery'),
+          eq(flowInstances.status, 'running'),
+        ),
+      );
+    for (const f of waiting) await pgOrchestrator.signal(tx, ctx, f.id, { type: 'cancel' });
+    const unstarted = await tx
+      .select({ id: releaseTasks.id })
+      .from(releaseTasks)
+      .where(
+        and(
+          eq(releaseTasks.ticketId, t.id),
+          inArray(releaseTasks.status, ['waiting_human', 'failed']),
+        ),
+      );
+    for (const rt of unstarted)
+      await updateRow(tx, ctx, releaseTasks, rt.id, { status: 'cancelled' } as never);
+    const closed = await updateRow(tx, ctx, tickets, t.id, {
+      status: 'done',
+      closeReason: 'completed',
+    } as never);
+    await publish(tx, ctx, {
+      entity: 'ticket',
+      entityId: closed.id,
+      op: 'upsert',
+      rev: closed.rev,
+      projectId: closed.projectId,
+      row: ticketSummary(closed),
+    });
+  }).then(() => ticketDetail(db, userId, ws, ticketId));
+}
+
 export function createEnvironment(
   db: Db,
   userId: string,
@@ -714,6 +796,13 @@ export function ticketDetail(
         missing_fixer: missing.has(id),
         assignees,
         questions: await questionsOf(tx, id),
+        completion:
+          t.status === 'approved'
+            ? {
+                ...(await releaseFacts(tx, id)),
+                can: grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:complete'),
+              }
+            : null,
         rounds: rs.map((r) => {
           const rv = rvs.find((x) => x.roundId === r.id);
           return {

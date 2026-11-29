@@ -458,6 +458,9 @@ export function ticketCalls(ws: string) {
     /** an assignee answers the Bot's open question; the step it came from runs again */
     answer: (id: string, questionId: string, body: AnswerQuestionRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/questions/${questionId}/answer`, body),
+    /** 修复完成: closes an approved ticket; confirm_unfinished after the not-live reminder */
+    complete: (id: string, body: { confirm_unfinished?: boolean }) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/complete`, body),
     /** an assignee sends a stuck round back to the step that stopped, with an optional note */
     retry: (id: string, body: RetryRoundRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/retry`, body),

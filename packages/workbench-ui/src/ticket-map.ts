@@ -440,6 +440,14 @@ export function ticketVM(
       busy: !!o.ai?.busy,
     },
     rail: {
+      ...(d.completion?.can
+        ? {
+            completion: {
+              prodLive: d.completion.prod_live,
+              releasing: d.completion.releasing,
+            },
+          }
+        : {}),
       ...(d.source
         ? {
             who: {

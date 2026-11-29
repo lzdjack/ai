@@ -128,6 +128,8 @@ export interface TicketDetailVM {
   /** the bottom bar: answers the Bot's open question when the caller may, otherwise asks the AI */
   composer: { answering: string | null; busy: boolean };
   rail: {
+    /** approved and the caller may close it: 「修复完成 · 由你点」 (05 step 14) */
+    completion?: { prodLive: boolean; releasing: boolean };
     /** collected tickets: who handles it (fixer, the report's owner on the platform) */
     who?: { fixer: string | null; owner?: string };
     /** no fixer yet: the hint card on matching members takes the place of environments / progress */

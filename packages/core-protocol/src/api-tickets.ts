@@ -72,6 +72,13 @@ export interface RestartChoices {
  * Approve or send back the current round (06 §3.1 "待我审核 → 审核通过 / 打回重修"). The round and
  * its delivery_digest + review_rev must be the latest, otherwise 409 (the bot delivered again).
  */
+/** POST …/tickets/:id/complete (05 step 14 修复完成): an approved ticket is closed as completed. */
+export const CompleteTicketRequest = Type.Object({
+  /** the caller saw the reminder (prod not live yet) and completes anyway */
+  confirm_unfinished: Type.Optional(Type.Boolean()),
+});
+export type CompleteTicketRequest = Static<typeof CompleteTicketRequest>;
+
 export const ReviewRequest = Type.Object({
   decision: Type.Union([Type.Literal('approve'), Type.Literal('reject')]),
   round_no: Type.Integer({ minimum: 1 }),
@@ -217,6 +224,15 @@ export interface TicketDetail {
   restart: RestartChoices | null;
   /** what the Bot asked in any round, oldest first (06 §5.6) */
   questions: BotQuestionView[];
+  /** an approved ticket: what 「修复完成」 shows before the click (05 step 14); null otherwise */
+  completion: {
+    /** a production release of this ticket took effect */
+    prod_live: boolean;
+    /** a release of this ticket is on its way (completing waits for it) */
+    releasing: boolean;
+    /** the caller holds core:tickets:complete */
+    can: boolean;
+  } | null;
   rounds: {
     round_no: number;
     started_at: string;

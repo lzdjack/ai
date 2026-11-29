@@ -373,6 +373,11 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
     setDetail(await calls.answer(detail.id, questionId, { answer: text }));
     void loadList();
   };
+  const complete = async (confirmed: boolean) => {
+    if (!detail) return;
+    setDetail(await calls.complete(detail.id, confirmed ? { confirm_unfinished: true } : {}));
+    void loadList();
+  };
   const retry = async (note: string) => {
     if (!detail) return;
     setDetail(await calls.retry(detail.id, note ? { note } : {}));
@@ -755,7 +760,11 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
             onAsk={ask}
             panel={tab === 'release' ? release.panel : reviewTabs.panel}
           />
-          {onRelease ? release.rail : reviewTabs.panel ? null : <TicketRail rail={vm.rail} />}
+          {onRelease ? (
+            release.rail
+          ) : reviewTabs.panel ? null : (
+            <TicketRail rail={vm.rail} onComplete={complete} />
+          )}
         </>
       ) : (
         <main className="glass panel col grow wb-main wb-empty">
