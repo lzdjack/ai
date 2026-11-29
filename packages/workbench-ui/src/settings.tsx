@@ -35,6 +35,7 @@ import {
   type SettingsCalls,
 } from './release-config.tsx';
 import type { IntakeCalls } from './intake-parts.tsx';
+import { useOpLog } from './oplog.tsx';
 
 /** Wizard steps the rows reopen: 0 connectors, 1 repositories and build, 2 environments and accounts,
  * 3 the Bot's check. */
@@ -90,6 +91,8 @@ export function SettingsProjects(p: {
   const [flow, setFlow] = useState<WorkflowTemplateView | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** bumped after a restore from 操作记录 */
+  const [reloads, setReloads] = useState(0);
 
   useEffect(() => {
     void Promise.all([
@@ -111,7 +114,7 @@ export function SettingsProjects(p: {
       },
       (e: Error) => setError(e.message),
     );
-  }, [calls]);
+  }, [calls, reloads]);
   useEffect(() => {
     if (projects && (!selected || !projects.some((x) => x.id === selected)))
       setSelected(projects[0]?.id ?? null);
@@ -128,13 +131,19 @@ export function SettingsProjects(p: {
     calls.envAccounts(selected).then(setAccounts, () => setAccounts([]));
     calls.workflow(selected).then(setFlow, () => setFlow(null));
     loadRelease(selected).catch((e: Error) => setError(e.message));
-  }, [calls, selected, loadRelease]);
+  }, [calls, selected, loadRelease, reloads]);
 
   const factsOf = (id: string): ProjectFacts => ({
     repos: repos.filter((r) => r.project_id === id),
     envs: envs[id] ?? [],
   });
   const project = projects?.find((x) => x.id === selected);
+  const opLog = useOpLog({
+    calls,
+    projects: projects ?? [],
+    projectId: project?.id,
+    onRestored: () => setReloads((n) => n + 1),
+  });
   const names = useMemo(() => Object.fromEntries(members.map((m) => [m.id, m.name])), [members]);
   const connName = (id: string | null) => connectors.find((c) => c.id === id)?.name ?? '';
   const wizard = (step: WizardStep) => p.onOpenWizard(step, selected);
@@ -191,19 +200,22 @@ export function SettingsProjects(p: {
           ) : projects ? (
             <>
               <div className="f15 w7">{t('set.empty')}</div>
-              <button
-                type="button"
-                className="cc-btn cc-btn-sm cc-btn-pri"
-                style={{ marginTop: 12 }}
-                onClick={() => p.onOpenWizard(0, null)}
-              >
-                {t('set.empty.go')}
-              </button>
+              <div className="row g8" style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-sm cc-btn-pri"
+                  onClick={() => p.onOpenWizard(0, null)}
+                >
+                  {t('set.empty.go')}
+                </button>
+                {opLog.button}
+              </div>
             </>
           ) : (
             <div className="f13 t3">{t('set.loading')}</div>
           )}
         </main>
+        {opLog.drawer}
       </>
     );
 
@@ -259,11 +271,14 @@ export function SettingsProjects(p: {
     <>
       {left}
       <main className="glass panel col grow wb-main">
-        <header className="wb-head">
-          <h1>{t('set.head', { name: project.name })}</h1>
-          <div className="f12 t3" style={{ marginTop: 2 }}>
-            {canManage ? t('set.head.sub.manage') : t('set.head.sub.view')}
+        <header className="wb-head row g10">
+          <div className="col grow">
+            <h1>{t('set.head', { name: project.name })}</h1>
+            <div className="f12 t3" style={{ marginTop: 2 }}>
+              {canManage ? t('set.head.sub.manage') : t('set.head.sub.view')}
+            </div>
           </div>
+          {opLog.button}
         </header>
         <ScrollArea style={{ flex: 1, minHeight: 0 }}>
           <div className="col g8 set-body">
@@ -493,6 +508,7 @@ export function SettingsProjects(p: {
           </div>
         </ScrollArea>
       </main>
+      {opLog.drawer}
       {drawer && release ? (
         <ReleaseConfigDrawer
           calls={calls}
