@@ -1,6 +1,7 @@
 // Operations baseline (docs/06 §13.5): the workspace's health numbers with their alert thresholds,
 // and the executors with drain_mode, which an admin turns on before upgrading or restarting one.
 import { Type, type Static } from 'typebox';
+import { RunnerHost } from './runner-transport.ts';
 
 /** What each metric measures (i18n ops.metric.*); thresholds come from the server's config. */
 export const OPS_METRICS = [
@@ -55,6 +56,12 @@ export const RunnerSummary = Type.Object({
   drain_mode: Type.Boolean(),
   /** steps it holds a live lease on; 0 while draining means it can be restarted */
   running_steps: Type.Integer(),
+  /** the tickets those steps belong to */
+  running_tickets: Type.Array(Type.String()),
+  /** what its last heartbeat said about its machine; null: it never did */
+  host: Type.Union([RunnerHost, Type.Null()]),
+  /** a pending one: until when its enrollment token works */
+  enroll_expires_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
   last_heartbeat_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
   rev: Type.Integer(),
 });

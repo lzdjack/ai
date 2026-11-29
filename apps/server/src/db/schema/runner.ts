@@ -6,6 +6,7 @@ import {
   boolean,
   foreignKey,
   integer,
+  jsonb,
   text,
   timestamp,
   uniqueIndex,
@@ -37,6 +38,8 @@ export const runners = workspaceTable(
     /** pending: token issued, not enrolled yet. Online / offline is read from last_heartbeat_at */
     status: text().notNull().default('pending'),
     lastHeartbeatAt: ts(),
+    /** the machine as its last heartbeat described it (runner-transport RunnerHost) */
+    host: jsonb(),
     /** sha256 of the one-time enrollment token (cc_run_live_*), valid 15 minutes */
     enrollTokenHash: text(),
     enrollExpiresAt: ts(),

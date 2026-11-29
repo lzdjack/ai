@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { AgentRuntimePlugin, AgentSandbox } from '@cloudcraft/core-protocol';
 import {
   FINISHING_TOOLS,
+  STOP_FOR_PEOPLE,
   HOST_TOOLS,
   SUBMIT_DELIVERY,
   createToolHost,
@@ -189,7 +190,30 @@ describe('宿主工具端', () => {
       }).then((r) => r.status);
     expect(await post(SUBMIT_DELIVERY, 'b'.repeat(64))).toBe(401);
     expect(await post('ask_user', 'a'.repeat(64))).toBe(404);
+    // only a step whose workspace set stop conditions may end this way (全局 AI)
+    expect(await post(STOP_FOR_PEOPLE, 'a'.repeat(64))).toBe(404);
     expect(host.results.size).toBe(0);
+    host.server.close();
+  });
+
+  it('停下来找人：只有设了停下条件的步骤开放这个工具，收下原因、只能用一次', async () => {
+    const host = createToolHost({
+      round,
+      allowed: [...FINISHING_TOOLS, STOP_FOR_PEOPLE],
+      token: 'a'.repeat(64),
+    });
+    await new Promise<void>((r) => host.server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(host.server.address() as AddressInfo).port}`;
+    const post = (body: object) =>
+      fetch(`${url}/tools/${STOP_FOR_PEOPLE}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${'a'.repeat(64)}` },
+        body: JSON.stringify(body),
+      }).then((r) => r.status);
+    expect(await post({ reason: '' })).toBe(400);
+    expect(await post({ reason: '缺测试账号' })).toBe(200);
+    expect(host.results.get(STOP_FOR_PEOPLE)).toEqual({ reason: '缺测试账号' });
+    expect(await post({ reason: '再来一次' })).not.toBe(200);
     host.server.close();
   });
 

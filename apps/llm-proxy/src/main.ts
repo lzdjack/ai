@@ -1,20 +1,25 @@
 // Model proxy process: `pnpm llm-proxy`. The only process that reads the model API key.
 import { loadConfig } from '@cloudcraft/config';
-import { controlSocketPath, startLlmProxy } from './control.ts';
+import { controlSocketPath, proxyKeyPath, startLlmProxy } from './control.ts';
 
 const c = loadConfig();
-if (!c.CC_LLM_BASE_URL || !c.CC_LLM_MODEL || !c.CC_LLM_API_KEY) {
-  console.error('[llm-proxy] CC_LLM_BASE_URL / CC_LLM_MODEL / CC_LLM_API_KEY are not set');
-  process.exit(1);
-}
+const upstream =
+  c.CC_LLM_BASE_URL && c.CC_LLM_MODEL && c.CC_LLM_API_KEY
+    ? {
+        api: c.CC_LLM_API ?? ('openai-responses' as const),
+        baseUrl: c.CC_LLM_BASE_URL,
+        apiKey: c.CC_LLM_API_KEY,
+        model: c.CC_LLM_MODEL,
+      }
+    : null;
+if (!upstream)
+  console.warn(
+    '[llm-proxy] CC_LLM_BASE_URL / CC_LLM_MODEL / CC_LLM_API_KEY are not set: only workspaces with their own model can run',
+  );
 const controlSocket = controlSocketPath(c.CC_DATA_DIR);
 const p = await startLlmProxy({
-  upstream: {
-    api: c.CC_LLM_API ?? 'openai-responses',
-    baseUrl: c.CC_LLM_BASE_URL,
-    apiKey: c.CC_LLM_API_KEY,
-    model: c.CC_LLM_MODEL,
-  },
+  upstream,
+  keyFile: proxyKeyPath(c.CC_DATA_DIR),
   port: c.CC_LLM_PROXY_PORT,
   controlSocket,
 });

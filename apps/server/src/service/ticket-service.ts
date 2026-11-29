@@ -56,6 +56,7 @@ import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { nextTicketNo } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
+import { aiStepConfig } from './ai-settings-service.ts';
 import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -177,6 +178,7 @@ async function startRound(
   const prevHeads = o.roundNo > 1 ? await lastDeliveredHeads(tx, o.ticket.id, o.repoSpecs) : {};
   const plan = compileRound(workflow.graph, {
     skills: skills.byNode,
+    ai: await aiStepConfig(tx),
     repos: o.repoSpecs,
     conditions: roundConditions(o.repoSpecs, o.ticket, o.cause),
     ...(o.restart && workflow.graph.upstream_evidence_policy !== 'fresh_run'

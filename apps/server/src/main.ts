@@ -5,6 +5,7 @@ import path from 'node:path';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { buildApp } from './app.ts';
 import { createDb } from './db/client.ts';
+import { modelProxy } from './service/model-proxy.ts';
 import { accountSettings, opsSettings, sourceSettings } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
 
@@ -22,6 +23,7 @@ if (role === 'app' || role === 'all') {
     sources,
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
     ops: opsSettings(c),
+    modelProxy: modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock')),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
   });

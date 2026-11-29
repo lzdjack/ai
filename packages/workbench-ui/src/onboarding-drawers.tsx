@@ -39,13 +39,13 @@ import {
 } from './onboarding-parts.tsx';
 import { useTriggerRules } from './trigger-rules.tsx';
 
-interface FieldSchema {
+export interface FieldSchema {
   type?: string;
   title?: string;
   pattern?: string;
   minLength?: number;
 }
-const fieldsOf = (schema: unknown) =>
+export const fieldsOf = (schema: unknown) =>
   Object.entries(
     ((schema as { properties?: Record<string, FieldSchema> }).properties ?? {}) as Record<
       string,
@@ -125,7 +125,7 @@ export function ConnectorDrawer(p: {
   z?: number;
   onClose: () => void;
   onSaved: (c: ConnectorRow) => void;
-  /** eventId: the delete's record, for the 5-second undo */
+  /** eventId: the delete's record, for the 5-second undo; without it the drawer offers no delete */
   onDeleted?: (id: string, eventId: string) => void;
 }) {
   const t = useT();
@@ -375,17 +375,19 @@ export function ConnectorDrawer(p: {
                     >
                       {edit!.status === 'disabled' ? t('ob.cd.enable') : t('ob.cd.disable')}
                     </button>
-                    <button
-                      type="button"
-                      className="cc-menu-item"
-                      style={{ color: 'var(--ink-red)' }}
-                      onClick={() => {
-                        setManage(false);
-                        void remove();
-                      }}
-                    >
-                      {t('ob.cd.delete')}
-                    </button>
+                    {p.onDeleted ? (
+                      <button
+                        type="button"
+                        className="cc-menu-item"
+                        style={{ color: 'var(--ink-red)' }}
+                        onClick={() => {
+                          setManage(false);
+                          void remove();
+                        }}
+                      >
+                        {t('ob.cd.delete')}
+                      </button>
+                    ) : null}
                   </div>
                 </>
               ) : null}
@@ -490,15 +492,17 @@ export function ConnectorDrawer(p: {
             >
               {edit.status === 'disabled' ? t('ob.cd.enable') : t('ob.cd.disable')}
             </button>
-            <button
-              type="button"
-              className="cc-btn cc-btn-lg cc-btn-sec"
-              style={{ color: 'var(--ink-red)' }}
-              disabled={!!busy}
-              onClick={remove}
-            >
-              {t('ob.cd.delete')}
-            </button>
+            {p.onDeleted ? (
+              <button
+                type="button"
+                className="cc-btn cc-btn-lg cc-btn-sec"
+                style={{ color: 'var(--ink-red)' }}
+                disabled={!!busy}
+                onClick={remove}
+              >
+                {t('ob.cd.delete')}
+              </button>
+            ) : null}
             <span className="grow" />
             <button
               type="button"

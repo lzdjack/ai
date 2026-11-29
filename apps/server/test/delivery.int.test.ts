@@ -522,6 +522,23 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       data: { connector_ids: [relConn] },
     });
     expect((await view(id)).missing_accounts).toEqual([relConn]);
+    // 我的账号 「你能做什么」: allowed by the project, the own accounts are missing
+    const can = async () =>
+      (
+        (await call('GET', `${ws()}/me/capabilities`)).body.items as {
+          project_id: string;
+          can: Record<string, string>;
+        }[]
+      ).find((x) => x.project_id === A.projectId)!.can;
+    expect(await can()).toEqual({
+      merge_test: 'no_account',
+      merge_main: 'no_account',
+      release_test: 'no_account',
+      release_production: 'no_account',
+    });
+    expect((await call('POST', `${ws()}/me/accounts/${relConn}/verify`)).body.code).toBe(
+      'account.not_set',
+    );
     r = await call('PUT', `${ws()}/me/accounts/${relConn}`, {
       credential: { username: 'lin.x', password: 'wrong' },
     });
@@ -530,8 +547,34 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       credential: { username: 'lin.x', password: 'right' },
     });
     expect(r.status).toBe(200);
+    expect((await call('POST', `${ws()}/me/accounts/${relConn}/verify`)).body).toEqual({
+      ok: true,
+      identity: 'lin.x',
+      error: null,
+    });
+    expect(await can()).toMatchObject({ merge_test: 'no_account', release_production: 'yes' });
+    // removed: gone with its password, set up again from scratch
+    expect((await call('DELETE', `${ws()}/me/accounts/${relConn}`)).status).toBe(200);
+    expect(await can()).toMatchObject({ release_production: 'no_account' });
+    const mine = (await call('GET', `${ws()}/me/accounts`)).body.items as {
+      connector_id: string;
+      account: unknown;
+    }[];
+    expect(mine.find((x) => x.connector_id === relConn)!.account).toBeNull();
+    r = await call('PUT', `${ws()}/me/accounts/${relConn}`, {
+      credential: { username: 'lin.x', password: 'right' },
+    });
+    expect(r.status).toBe(200);
     // personal accounts are listed under 我的账号, never with the shared connectors
-    const listed = (await call('GET', `${ws()}/connectors`)).body.items as { id: string }[];
+    const listed = (await call('GET', `${ws()}/connectors`)).body.items as {
+      id: string;
+      usage: object;
+      auth_failed: boolean;
+    }[];
+    expect(listed.find((c) => c.id === relConn)).toMatchObject({
+      usage: { projects: 1, repos: 0, release_configs: 1, triggers: 0 },
+      auth_failed: false,
+    });
     expect(listed.map((c) => c.id).sort()).toEqual([codeConn, relConn].sort());
     // approved and not released yet: already a release, waiting for its starter
     expect(await releaseRows(id)).toEqual([['test', 'before', 'waiting', true]]);

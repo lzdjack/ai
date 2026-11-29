@@ -2,7 +2,12 @@
 // PC-第一次发布-配账号, 设置 → 我的账号): merging an MR with your own GitLab token, releasing with your
 // own Apollo account. Stored as a scope='user' connector under the shared one, readable by nobody
 // else, never inherited; only sealed to the release executor's key (release-step-service.ts).
-import type { PersonalAccountRow, SavePersonalAccountRequest } from '@cloudcraft/core-protocol';
+import type {
+  ConnectorPlugin,
+  PersonalAccountCheck,
+  PersonalAccountRow,
+  SavePersonalAccountRequest,
+} from '@cloudcraft/core-protocol';
 import { isReleaseProvider } from '@cloudcraft/core-protocol';
 import { and, asc, eq, isNull, isNotNull } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
@@ -10,6 +15,7 @@ import { connectors, secretItems } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
+import { purgeSecret } from './oplog-service.ts';
 import { connectorOf } from './plugins.ts';
 import { openSecret, sealSecret } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -70,6 +76,7 @@ export function listPersonalAccounts(
         and(
           eq(connectors.ownerUserId, userId),
           isNotNull(connectors.parentConnectorId),
+          isNotNull(secretItems.ciphertext),
           isNull(connectors.deletedAt),
         ),
       );
@@ -97,6 +104,61 @@ export function listPersonalAccounts(
   });
 }
 
+async function sharedConnector(tx: Tx, id: string) {
+  const [c] = await tx
+    .select()
+    .from(connectors)
+    .where(
+      and(eq(connectors.id, id), eq(connectors.scope, 'workspace'), isNull(connectors.deletedAt)),
+    );
+  if (!c) throw new ApiFailure(404, 'connector.not_found');
+  return c;
+}
+
+const verifyWith = (
+  plugin: ConnectorPlugin,
+  config: Record<string, unknown>,
+  credential: Record<string, unknown>,
+) =>
+  isReleaseProvider(plugin)
+    ? plugin.verifyPersonal(config, credential)
+    : plugin.verify(config, credential);
+
+/** 试连接: signs in to the system with the stored account, now. Only its owner can. */
+export async function checkPersonalAccount(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  connectorId: string,
+): Promise<PersonalAccountCheck> {
+  const { parent, account } = await inWorkspace(db, userId, ws, async (tx) => ({
+    parent: await sharedConnector(tx, connectorId),
+    account: await openPersonal(tx, s, connectorId, userId),
+  }));
+  if (!account) throw new ApiFailure(404, 'account.not_set');
+  const plugin = connectorOf(s.connectors, parent.pluginId);
+  // network outside any transaction
+  const r = await verifyWith(plugin, parent.config as Record<string, unknown>, account.credential);
+  return r.ok
+    ? { ok: true, identity: r.identity ?? null, error: null }
+    : { ok: false, identity: null, error: r.error_raw ?? null };
+}
+
+/** 移除: the stored account is gone for good, its password with it. */
+export function removePersonalAccount(db: Db, userId: string, ws: string, connectorId: string) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const old = await personalAccountOf(tx, connectorId, userId);
+    if (!old) throw new ApiFailure(404, 'account.not_set');
+    await purgeSecret(tx, ctx, old.secret.id);
+    await updateRow(tx, ctx, connectors, old.c.id, { deletedAt: new Date() } as never, {
+      action: 'soft_delete',
+      revertMode: 'non_revertible',
+    });
+    return { ok: true as const };
+  });
+}
+
 /** Verifies the account against the system first (01: 「登录成功 · 能发布」), then stores it sealed. */
 export async function savePersonalAccount(
   db: Db,
@@ -106,28 +168,13 @@ export async function savePersonalAccount(
   connectorId: string,
   req: SavePersonalAccountRequest,
 ) {
-  const parent = await inWorkspace(db, userId, ws, async (tx) => {
-    const [c] = await tx
-      .select()
-      .from(connectors)
-      .where(
-        and(
-          eq(connectors.id, connectorId),
-          eq(connectors.scope, 'workspace'),
-          isNull(connectors.deletedAt),
-        ),
-      );
-    if (!c) throw new ApiFailure(404, 'connector.not_found');
-    return c;
-  });
+  const parent = await inWorkspace(db, userId, ws, (tx) => sharedConnector(tx, connectorId));
   const plugin = connectorOf(s.connectors, parent.pluginId);
   if (!plugin.manifest.personalAuthSchema)
     throw new ApiFailure(400, 'account.not_supported', { plugin_id: plugin.manifest.id });
   const config = parent.config as Record<string, unknown>;
   // network outside any transaction
-  const check = isReleaseProvider(plugin)
-    ? await plugin.verifyPersonal(config, req.credential)
-    : await plugin.verify(config, req.credential);
+  const check = await verifyWith(plugin, config, req.credential);
   if (!check.ok) throw new ApiFailure(400, 'account.verify_failed', { error_raw: check.error_raw });
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const sealed = sealSecret(s.masterKey, req.credential);

@@ -66,11 +66,37 @@ export const LeaseRef = Type.Object({
 });
 export type LeaseRef = Static<typeof LeaseRef>;
 
+/** What the executor's machine is and how busy it is (设置 → 执行器); never a path or an account. */
+export const RunnerHost = Type.Object({
+  os: Type.String({ maxLength: 40 }),
+  arch: Type.String({ maxLength: 20 }),
+  cpus: Type.Integer({ minimum: 0 }),
+  memory_gb: Type.Integer({ minimum: 0 }),
+  /** shares in use, 0..1 */
+  cpu_used: Type.Number({ minimum: 0, maximum: 1 }),
+  /** null where the system does not tell (macOS counts its file cache as used) */
+  // null first: the validator would otherwise read it as 0
+  memory_used: Type.Union([Type.Null(), Type.Number({ minimum: 0, maximum: 1 })]),
+  slots: Type.Integer({ minimum: 0, maximum: 32 }),
+  version: Type.String({ maxLength: 40 }),
+  /** the engine plugin it loaded; the release executor has none */
+  engine: Type.Union([
+    Type.Object({
+      id: Type.String({ maxLength: 80 }),
+      name: Type.String({ maxLength: 80 }),
+      version: Type.String({ maxLength: 40 }),
+    }),
+    Type.Null(),
+  ]),
+});
+export type RunnerHost = Static<typeof RunnerHost>;
+
 export const HeartbeatRequest = Type.Object({
   /** steps the runner can take on now; 0 just renews */
   free_slots: Type.Integer({ minimum: 0, maximum: 32 }),
   /** leases the runner is still working on */
   leases: Type.Array(LeaseRef, { maxItems: 64 }),
+  host: Type.Optional(RunnerHost),
 });
 export type HeartbeatRequest = Static<typeof HeartbeatRequest>;
 

@@ -1,0 +1,112 @@
+// /v1 routes of the settings pages 执行器, 我的账号 and 全局 AI (docs/01 §10; 06 §2.3, §2.4, §5.4).
+import {
+  CreateRunnerRequest,
+  RenameRunnerRequest,
+  RevokeRunnerRequest,
+  RunnerEnrollment,
+  RunnerList,
+  RunnerSummary,
+  SetAiGatewayRequest,
+  SetRunnerDrainRequest,
+  UpdateAiSettingsRequest,
+} from '@cloudcraft/core-protocol';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { Type, type Static } from 'typebox';
+import type { Db } from '../db/client.ts';
+import type { AccountSettings } from '../service/account-service.ts';
+import * as ai from '../service/ai-settings-service.ts';
+import { verifyAccessToken } from '../service/auth-crypto.ts';
+import { myCapabilities } from '../service/capability-service.ts';
+import { ApiFailure } from '../service/errors.ts';
+import type { ModelProxy } from '../service/model-proxy.ts';
+import { checkPersonalAccount, removePersonalAccount } from '../service/personal-accounts.ts';
+import * as admin from '../service/runner-admin-service.ts';
+import type { SourceSettings } from '../service/source-service.ts';
+
+const uuid = Type.String({ format: 'uuid' });
+const Ws = Type.Object({ ws: uuid });
+const Item = Type.Object({ ws: uuid, id: uuid });
+type P = Static<typeof Item>;
+
+export function settingsRoutes(
+  app: FastifyInstance,
+  db: Db,
+  a: AccountSettings,
+  s: SourceSettings,
+  proxy?: ModelProxy,
+) {
+  const user = (req: FastifyRequest): string => {
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+    const id = m ? verifyAccessToken(a, m[1]!) : null;
+    if (!id) throw new ApiFailure(401, 'auth.unauthenticated');
+    return id;
+  };
+  const p = (req: FastifyRequest) => req.params as P;
+
+  // ---------- 执行器 ----------
+  const R = '/v1/workspaces/:ws/runners';
+  app.get(R, { schema: { params: Ws, response: { 200: RunnerList } } }, async (req) =>
+    admin.listRunners(db, user(req), p(req).ws),
+  );
+  app.post(
+    R,
+    { schema: { params: Ws, body: CreateRunnerRequest, response: { 201: RunnerEnrollment } } },
+    async (req, reply) =>
+      reply
+        .code(201)
+        .send(await admin.createRunner(db, user(req), p(req).ws, req.body as CreateRunnerRequest)),
+  );
+  app.patch(
+    `${R}/:id`,
+    { schema: { params: Item, body: RenameRunnerRequest, response: { 200: RunnerSummary } } },
+    async (req) =>
+      admin.renameRunner(db, user(req), p(req).ws, p(req).id, req.body as RenameRunnerRequest),
+  );
+  app.post(
+    `${R}/:id/drain`,
+    { schema: { params: Item, body: SetRunnerDrainRequest, response: { 200: RunnerSummary } } },
+    async (req) =>
+      admin.setRunnerDrain(
+        db,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        (req.body as SetRunnerDrainRequest).drain_mode,
+      ),
+  );
+  app.post(
+    `${R}/:id/revoke`,
+    { schema: { params: Item, body: RevokeRunnerRequest } },
+    async (req) =>
+      admin.revokeRunner(db, user(req), p(req).ws, p(req).id, req.body as RevokeRunnerRequest),
+  );
+  app.get(`${R}/:id/steps`, { schema: { params: Item } }, async (req) =>
+    admin.runnerSteps(db, user(req), p(req).ws, p(req).id),
+  );
+
+  // ---------- 我的账号 (listing and saving: delivery-routes) ----------
+  app.post('/v1/workspaces/:ws/me/accounts/:id/verify', { schema: { params: Item } }, async (req) =>
+    checkPersonalAccount(db, s, user(req), p(req).ws, p(req).id),
+  );
+  app.delete('/v1/workspaces/:ws/me/accounts/:id', { schema: { params: Item } }, async (req) =>
+    removePersonalAccount(db, user(req), p(req).ws, p(req).id),
+  );
+  app.get('/v1/workspaces/:ws/me/capabilities', { schema: { params: Ws } }, async (req) =>
+    myCapabilities(db, user(req), p(req).ws),
+  );
+
+  // ---------- 全局 AI ----------
+  const AI = '/v1/workspaces/:ws/ai-settings';
+  app.get(AI, { schema: { params: Ws } }, async (req) =>
+    ai.getAiSettings(db, proxy, user(req), p(req).ws),
+  );
+  app.patch(AI, { schema: { params: Ws, body: UpdateAiSettingsRequest } }, async (req) =>
+    ai.updateAiSettings(db, proxy, user(req), p(req).ws, req.body as UpdateAiSettingsRequest),
+  );
+  app.put(`${AI}/gateway`, { schema: { params: Ws, body: SetAiGatewayRequest } }, async (req) =>
+    ai.setAiGateway(db, proxy, user(req), p(req).ws, req.body as SetAiGatewayRequest),
+  );
+  app.post(`${AI}/try`, { schema: { params: Ws } }, async (req) =>
+    ai.tryAiGateway(db, proxy, user(req), p(req).ws),
+  );
+}

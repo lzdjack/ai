@@ -1,7 +1,7 @@
-// 设置 → 项目 (P6d; design PC-设置, 01 §10): the left menu of 8 fixed items (only 项目 opens in M1's
-// release work), the projects with how ready each is, and one project's settings as rows — current value,
-// state, and where to change it. The rows read the same data as the first-run wizard: 「改」 reopens the
-// wizard at that step; MR 审核人 and 发布配置 open the release drawer here.
+// 设置 → 项目 (P6d; design PC-设置, 01 §10): the left menu of 8 fixed items, the projects with how ready
+// each is, and one project's settings as rows — current value, state, and where to change it. The rows
+// read the same data as the first-run wizard: 「改」 reopens the wizard at that step; MR 审核人 and 发布配置
+// open the release drawer here.
 import type {
   ConnectorRow,
   EnvAccountRow,
@@ -149,10 +149,7 @@ export function SettingsProjects(p: {
   const wizard = (step: WizardStep) => p.onOpenWizard(step, selected);
 
   const left = (
-    <SettingsLeft
-      nav={p.nav ?? { active: 'projects' }}
-      counts={{ projects: projects?.length ?? '', connectors: connectors.length || '' }}
-    >
+    <SettingsLeft nav={p.nav ?? { active: 'projects' }}>
       {projects?.length ? (
         <>
           <div className="set-g10h">{t('set.projects')}</div>
@@ -535,13 +532,14 @@ export function SettingsProjects(p: {
   );
 }
 
-/** The settings pages that open (01 §10.6, §10.7, §10); the other menu items come with later work. */
-export type SettingsSection = 'projects' | 'sources' | 'members' | 'notify';
-const OPEN: readonly string[] = ['projects', 'sources', 'members', 'notify'];
+/** The settings pages, one per item of the fixed left menu (01 §10). */
+export type SettingsSection = (typeof NAV)[number][0];
 
 export interface SettingsNav {
   active: SettingsSection;
   onNav?: (k: SettingsSection) => void;
+  /** how many executors, connectors and projects there are; a number the caller may not see is left out */
+  counts?: () => Promise<Partial<Record<SettingsSection, number>>>;
   /** for the badges of 来源采集 (a source in trouble) and 成员与身份 (reports lacking a fixer) */
   intake?: IntakeCalls;
   /** changes when a page resolved something, so the badges are read again */
@@ -549,13 +547,20 @@ export interface SettingsNav {
 }
 
 /** The fixed left menu of the settings pages; children go under it (the projects list). */
-export function SettingsLeft(p: {
-  nav: SettingsNav;
-  counts?: Partial<Record<string, ReactNode>>;
-  children?: ReactNode;
-}) {
+export function SettingsLeft(p: { nav: SettingsNav; children?: ReactNode }) {
   const t = useT();
-  const { intake, version } = p.nav;
+  const { intake, version, counts } = p.nav;
+  const [numbers, setNumbers] = useState<Partial<Record<SettingsSection, number>>>({});
+  useEffect(() => {
+    let live = true;
+    counts?.().then(
+      (n) => live && setNumbers(n),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [counts, version]);
   const [alert, setAlert] = useState(false);
   const [issues, setIssues] = useState(0);
   useEffect(() => {
@@ -569,13 +574,13 @@ export function SettingsLeft(p: {
       () => setIssues(0),
     );
   }, [intake, version]);
-  const badge = (k: string): ReactNode =>
+  const badge = (k: SettingsSection): ReactNode =>
     k === 'sources' && alert ? (
       <em style={p.nav.active === k ? undefined : { color: 'var(--ink-orange)' }}>
         {t('set.badge.alert')}
       </em>
     ) : (
-      <em>{k === 'members' ? issues || '' : (p.counts?.[k] ?? '')}</em>
+      <em>{k === 'members' ? issues || '' : numbers[k] || ''}</em>
     );
   return (
     <section className="glass panel set-left">
@@ -583,7 +588,7 @@ export function SettingsLeft(p: {
         <span className="f18 w7">{t('set.title')}</span>
       </div>
       {NAV.map(([k, Icon]) => {
-        const open = OPEN.includes(k) && (k === p.nav.active || !!p.nav.onNav);
+        const open = k === p.nav.active || !!p.nav.onNav;
         return (
           <button
             key={k}
@@ -591,7 +596,7 @@ export function SettingsLeft(p: {
             className={`set-sn set-nb${k === p.nav.active ? ' is-on' : ''}`}
             disabled={!open}
             aria-current={k === p.nav.active ? 'page' : undefined}
-            onClick={() => k !== p.nav.active && p.nav.onNav?.(k as SettingsSection)}
+            onClick={() => k !== p.nav.active && p.nav.onNav?.(k)}
           >
             <span className={`set-si is-${k}`}>
               <Icon width={14} height={14} strokeWidth={2} />

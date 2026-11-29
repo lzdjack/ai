@@ -1,15 +1,25 @@
 // Talks to the model proxy process over its control Unix socket (apps/llm-proxy control.ts):
 // registers the round token before the engine starts and reads the round's usage at the end.
 import http from 'node:http';
-import type { ModelApi } from '@cloudcraft/core-protocol';
+import type { CredentialEnvelope, ModelApi } from '@cloudcraft/core-protocol';
 
 export interface ProxyInfo {
-  api: ModelApi;
-  model: string;
   port: number;
+}
+/** The workspace's own gateway, still sealed: only the model proxy can open it (docs/06 §2.10). */
+export interface SealedGateway {
+  envelope: CredentialEnvelope;
+  model: string;
+}
+export interface RoundOptions {
+  max_requests?: number;
+  max_tokens?: number | null;
+  gateway?: SealedGateway;
 }
 export interface RoundUsage {
   requests: number;
+  failed: number;
+  ms: number;
   input: number;
   output: number;
   cacheRead: number;
@@ -17,7 +27,8 @@ export interface RoundUsage {
 
 export interface ProxyClient {
   info(): Promise<ProxyInfo>;
-  openRound(token: string, maxRequests?: number): Promise<void>;
+  /** answers which model the round talks to */
+  openRound(token: string, o?: RoundOptions): Promise<{ api: ModelApi; model: string }>;
   closeRound(token: string): Promise<RoundUsage | null>;
 }
 
@@ -38,9 +49,7 @@ export function proxyClient(socketPath: string): ProxyClient {
     });
   return {
     info: () => call('GET', '/info'),
-    openRound: async (token, maxRequests) => {
-      await call('POST', '/rounds/open', { token, max_requests: maxRequests });
-    },
+    openRound: (token, round) => call('POST', '/rounds/open', { token, ...round }),
     closeRound: (token) => call('POST', '/rounds/close', { token }),
   };
 }

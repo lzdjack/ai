@@ -32,6 +32,7 @@ import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
 import { RESTORE_FIELDS, SOFT_DELETABLE, VERSION_FIELDS } from '../db/revert-policy.ts';
 import {
+  aiSettings,
   connectors,
   envAccounts,
   environments,
@@ -80,10 +81,14 @@ const TABLES: Record<string, TenantTable> = {
   skills,
   project_skills: projectSkills,
   release_configs: releaseConfigs,
+  ai_settings: aiSettings,
 };
 
 /** The permission that edits the target; a restore needs it on top of ops_log:restore. */
-const MANAGE: Record<string, string> = { connectors: 'core:connectors:manage' };
+const MANAGE: Record<string, string> = {
+  connectors: 'core:connectors:manage',
+  ai_settings: 'core:workspace:manage',
+};
 const manageOf = (type: string) => MANAGE[type] ?? 'core:projects:manage';
 
 /** 高危 entities an assistant may never restore by itself (06 §2.11, item 3). */

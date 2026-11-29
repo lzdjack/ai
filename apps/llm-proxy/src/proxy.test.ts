@@ -54,6 +54,8 @@ describe('模型代理', () => {
     expect(seen).toEqual([{ url: '/v1/responses', auth: 'Bearer real-key' }]);
     expect(proxy.usage('round-token')).toEqual({
       requests: 1,
+      failed: 0,
+      ms: expect.any(Number) as number,
       input: 120,
       output: 7,
       cacheRead: 100,

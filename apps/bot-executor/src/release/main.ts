@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { ConnectorPlugin } from '@cloudcraft/core-protocol';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
+import { hostInfo } from '../runner/host.ts';
 import { loadOrEnroll } from '../runner/identity.ts';
 import { startRunnerLoop } from '../runner/loop.ts';
 import { httpTransport } from '../runner/transport.ts';
@@ -68,6 +69,7 @@ const loop = startRunnerLoop({
   transport,
   creds,
   slots: env.CC_RUNNER_SLOTS,
+  host: hostInfo({ slots: env.CC_RUNNER_SLOTS }),
   handlerFor: (step) => handlers[String(step.config.action)] ?? null,
   log,
 });

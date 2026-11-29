@@ -15,6 +15,7 @@ import { Type, type Static } from 'typebox';
 
 export const SUBMIT_DELIVERY = 'submit_delivery';
 export const READ_SKILL = 'read_skill';
+export const STOP_FOR_PEOPLE = 'stop_for_people';
 
 export const SubmitDeliveryParams = Type.Object({
   root_cause: Type.String({
@@ -168,10 +169,39 @@ const readSkill: HostTool = {
   },
 };
 
+export const StopForPeopleParams = Type.Object({
+  reason: Type.String({
+    minLength: 4,
+    maxLength: 500,
+    description: 'Which of the conditions applies, and what a person has to decide or provide.',
+  }),
+});
+export type StopForPeople = Static<typeof StopForPeopleParams>;
+
+// the workspace's own stop conditions (06 §5.4; 全局 AI): the step ends without a delivery and the
+// ticket asks for a person, with this reason
+const stopForPeople: HostTool = {
+  decl: {
+    name: STOP_FOR_PEOPLE,
+    label: 'Stop for people',
+    description:
+      'Call once when one of the stop conditions in your instructions applies. ' +
+      'The run ends and people take over; nothing is delivered.',
+    parameters: StopForPeopleParams,
+  },
+  once: true,
+  handle: (params: StopForPeople) => ({
+    ok: true,
+    text: 'Understood. People take over; stop here.',
+    record: params,
+  }),
+};
+
 /** Every host tool by name; a node's allowed_tools picks from these. */
 export const HOST_TOOLS: Record<string, HostTool> = {
   [SUBMIT_DELIVERY]: submitDelivery as HostTool,
   [READ_SKILL]: readSkill as HostTool,
+  [STOP_FOR_PEOPLE]: stopForPeople as HostTool,
 };
 
 /** Tools that end an AI node; without a call to one of them the run did not finish. */

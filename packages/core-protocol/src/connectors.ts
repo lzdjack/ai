@@ -289,6 +289,17 @@ export const ConnectorRow = Type.Object({
   credential_hint: Type.String(),
   status: Type.String(),
   rev: Type.Integer(),
+  /** what hangs on it (listing only) */
+  usage: Type.Optional(
+    Type.Object({
+      projects: Type.Integer(),
+      repos: Type.Integer(),
+      release_configs: Type.Integer(),
+      triggers: Type.Integer(),
+    }),
+  ),
+  /** the last collection was refused by the system: the credential has to be replaced */
+  auth_failed: Type.Optional(Type.Boolean()),
 });
 export type ConnectorRow = Static<typeof ConnectorRow>;
 

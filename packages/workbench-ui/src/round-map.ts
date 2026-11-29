@@ -21,6 +21,10 @@ export function imageLabel(x: Pick<RoundImage, 'name'>, t: Translate) {
 
 /** What a failed step reports, in words: the replay lists the checks that did not hold. */
 export function reasonText(error: string, t: Translate): string {
+  const files = /^stopped for people: (\d+) files changed, at most (\d+)/.exec(error);
+  if (files) return t('rv.log.too_many_files', { n: files[1]!, max: files[2]! });
+  const people = /^stopped for people: ([\s\S]+)/.exec(error);
+  if (people) return t('rv.log.asked_people', { reason: people[1]! });
   const m = /^replay failed: ([^\n]+)/.exec(error);
   if (!m) return error;
   const names = m[1]!.split(', ').map((k) => {

@@ -1,0 +1,211 @@
+// 设置 → 执行器 / 我的账号 / 全局 AI (docs/01 §10; 06 §2.3, §2.4, §5.4): enrolling and revoking
+// executors, checking a stored personal account, what the caller may do in each project, and the
+// workspace's AI settings. The model credential is sealed to the model proxy's key before it is
+// stored, so neither the API process nor an executor can read it back.
+import { Type, type Static } from 'typebox';
+import { RunnerSummary } from './api-ops.ts';
+
+const closed = { additionalProperties: false } as const;
+
+// ---------- executors ----------
+
+export const RUNNER_KINDS = ['bot', 'release'] as const;
+
+export const CreateRunnerRequest = Type.Object(
+  {
+    name: Type.String({ minLength: 1, maxLength: 60 }),
+    role: Type.Enum(RUNNER_KINDS),
+  },
+  closed,
+);
+export type CreateRunnerRequest = Static<typeof CreateRunnerRequest>;
+
+/** The token is shown once; the server keeps only its hash. */
+export const RunnerEnrollment = Type.Object({
+  runner: RunnerSummary,
+  token: Type.String(),
+  expires_at: Type.String({ format: 'date-time' }),
+});
+export type RunnerEnrollment = Static<typeof RunnerEnrollment>;
+
+export const RenameRunnerRequest = Type.Object(
+  { name: Type.String({ minLength: 1, maxLength: 60 }), rev: Type.Integer() },
+  closed,
+);
+export type RenameRunnerRequest = Static<typeof RenameRunnerRequest>;
+
+export const RevokeRunnerRequest = Type.Object({ rev: Type.Integer() }, closed);
+export type RevokeRunnerRequest = Static<typeof RevokeRunnerRequest>;
+
+export interface RevokeRunnerResult {
+  ok: true;
+  /** connectors whose credential this executor was handed at some point: worth replacing */
+  exposed: string[];
+}
+
+/** What an executor did lately, newest first (看最近的步骤). */
+export interface RunnerStep {
+  id: string;
+  ticket_no: string | null;
+  ticket_id: string | null;
+  title: string;
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+}
+
+// ---------- 我的账号 ----------
+
+export interface PersonalAccountCheck {
+  ok: boolean;
+  identity: string | null;
+  error: string | null;
+}
+
+export const CAPABILITIES = [
+  'merge_test',
+  'merge_main',
+  'release_test',
+  'release_production',
+] as const;
+export type Capability = (typeof CAPABILITIES)[number];
+
+/**
+ * yes: at any ticket; own: at tickets one is assigned to; reported: at tickets one reported;
+ * no_account: allowed, but the own account on the system is missing; no: not allowed;
+ * none: the project has no such step (no repository released, no such environment).
+ */
+export type CapabilityState = 'yes' | 'own' | 'reported' | 'no_account' | 'no' | 'none';
+
+export interface MyCapabilities {
+  items: {
+    project_id: string;
+    project_name: string;
+    can: Record<Capability, CapabilityState>;
+  }[];
+}
+
+// ---------- 全局 AI ----------
+
+export const MODEL_APIS = ['openai-completions', 'openai-responses', 'anthropic-messages'] as const;
+
+export const AiLimits = Type.Object(
+  {
+    timeout_minutes: Type.Integer({ minimum: 5, maximum: 240 }),
+    max_turns: Type.Integer({ minimum: 10, maximum: 1000 }),
+    max_requests: Type.Integer({ minimum: 10, maximum: 1000 }),
+    /** tokens of one AI step, in and out; null: no cap */
+    max_tokens: Type.Union([Type.Integer({ minimum: 10_000, maximum: 100_000_000 }), Type.Null()]),
+  },
+  closed,
+);
+export type AiLimits = Static<typeof AiLimits>;
+
+/** The engine's own defaults (06 §5.4): what a workspace that changed nothing runs with. */
+export const AI_LIMIT_DEFAULTS: AiLimits = {
+  timeout_minutes: 60,
+  max_turns: 150,
+  max_requests: 200,
+  max_tokens: null,
+};
+
+/**
+ * When the Bot stops and asks people. same_error and files are checked by the host; a text is given
+ * to the AI, which then stops through its own tool with a reason.
+ */
+export const AiStopRule = Type.Union([
+  Type.Object(
+    { kind: Type.Literal('same_error'), count: Type.Integer({ minimum: 2, maximum: 10 }) },
+    closed,
+  ),
+  Type.Object(
+    { kind: Type.Literal('files'), count: Type.Integer({ minimum: 1, maximum: 100 }) },
+    closed,
+  ),
+  Type.Object(
+    { kind: Type.Literal('text'), text: Type.String({ minLength: 2, maxLength: 120 }) },
+    closed,
+  ),
+]);
+export type AiStopRule = Static<typeof AiStopRule>;
+
+/** A workspace that changed nothing: the same call failing three times in a row (06 §5.4). */
+export const AI_STOP_DEFAULTS: AiStopRule[] = [{ kind: 'same_error', count: 3 }];
+
+export const UpdateAiSettingsRequest = Type.Object(
+  {
+    /** 0: no row yet */
+    rev: Type.Integer({ minimum: 0 }),
+    prompt: Type.Optional(Type.String({ maxLength: 4000 })),
+    browser_repro: Type.Optional(Type.Boolean()),
+    stop_rules: Type.Optional(Type.Array(AiStopRule, { maxItems: 20 })),
+    limits: Type.Optional(AiLimits),
+  },
+  closed,
+);
+export type UpdateAiSettingsRequest = Static<typeof UpdateAiSettingsRequest>;
+
+export const SetAiGatewayRequest = Type.Object(
+  {
+    rev: Type.Integer({ minimum: 0 }),
+    /** null: back to the model this server was set up with */
+    gateway: Type.Union([
+      Type.Null(),
+      Type.Object(
+        {
+          api: Type.Enum(MODEL_APIS),
+          base_url: Type.String({ pattern: '^https?://', maxLength: 500 }),
+          model: Type.String({ minLength: 1, maxLength: 200 }),
+          /** left out keeps the stored one; needed again when the protocol or address changes */
+          api_key: Type.Optional(Type.String({ minLength: 1, maxLength: 4000 })),
+        },
+        closed,
+      ),
+    ]),
+  },
+  closed,
+);
+export type SetAiGatewayRequest = Static<typeof SetAiGatewayRequest>;
+
+/** One short request to the model, sent by the model proxy. */
+export interface AiTryResult {
+  ok: boolean;
+  ms: number;
+  error: string | null;
+  at: string;
+}
+
+export interface AiGatewayView {
+  /** own: the workspace's; server: what this server was set up with; none: no model at all */
+  source: 'own' | 'server' | 'none';
+  api: string | null;
+  model: string | null;
+  /** only of the workspace's own gateway */
+  base_url: string | null;
+  key_hint: string | null;
+}
+
+export interface AiSettingsView {
+  rev: number;
+  can_edit: boolean;
+  /** the model proxy answers */
+  proxy_online: boolean;
+  gateway: AiGatewayView;
+  /** a server default exists, so the own gateway can be dropped */
+  server_default: boolean;
+  last_try: AiTryResult | null;
+  /** engines the executors that are online reported */
+  engines: { id: string; name: string; version: string; runners: number }[];
+  prompt: string;
+  browser_repro: boolean;
+  stop_rules: AiStopRule[];
+  limits: AiLimits;
+  stats: {
+    runners_online: number;
+    requests: number;
+    failed: number;
+    avg_ms: number | null;
+  };
+  changes: { id: string; actor: string | null; at: string; fields: string[] }[];
+}

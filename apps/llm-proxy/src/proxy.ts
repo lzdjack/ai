@@ -1,6 +1,7 @@
 // Model egress proxy (docs/06 §1.2, §5.3, §11.1).
 // - Only accepts requests carrying a registered round token; the real API key is injected here.
-// - Pins the upstream base URL, the completion endpoint of the configured protocol, and the model.
+// - Pins the upstream base URL, the completion endpoint of the configured protocol, and the model:
+//   the server's own upstream, or the one a workspace's sealed gateway named for this round.
 // - Streams responses through unchanged while reading token usage; caps requests per round.
 // Listening (Unix socket on Linux, loopback port behind the relay on Docker Desktop) is the caller's choice.
 import http from 'node:http';
@@ -18,6 +19,10 @@ export interface LlmUpstream {
 
 export interface Usage {
   requests: number;
+  /** answers that were not 2xx, or did not arrive */
+  failed: number;
+  /** from sending a request to the end of its answer, all requests */
+  ms: number;
   input: number;
   output: number;
   cacheRead: number;
@@ -26,9 +31,11 @@ export interface Usage {
 export interface RoundLimits {
   /** model requests allowed in one round before the proxy answers 429 */
   maxRequests: number;
+  /** tokens in and out; null: no cap */
+  maxTokens: number | null;
 }
 
-export const DEFAULT_ROUND_LIMITS: RoundLimits = { maxRequests: 200 };
+export const DEFAULT_ROUND_LIMITS: RoundLimits = { maxRequests: 200, maxTokens: null };
 
 /** Path (after the /llm prefix) of the one completion endpoint each protocol may call. */
 const ENDPOINT: Record<LlmApi, string> = {
@@ -41,20 +48,28 @@ const FORWARD_HEADERS = ['content-type', 'accept', 'anthropic-version', 'anthrop
 const MAX_BODY = 32 * 1024 * 1024;
 
 interface Round {
+  upstream: LlmUpstream;
   limits: RoundLimits;
   usage: Usage;
 }
 
 export interface LlmProxy {
   server: http.Server;
-  openRound(token: string, limits?: Partial<RoundLimits>): void;
+  /** false: no upstream, neither given nor the server's own */
+  openRound(token: string, limits?: Partial<RoundLimits>, upstream?: LlmUpstream): boolean;
   closeRound(token: string): Usage | undefined;
   usage(token: string): Usage | undefined;
 }
 
-export function createLlmProxy(upstream: LlmUpstream): LlmProxy {
+const baseOf = (u: LlmUpstream) => u.baseUrl.replace(/\/+$/, '');
+const authOf = (u: LlmUpstream): Record<string, string> =>
+  u.api === 'anthropic-messages'
+    ? { 'x-api-key': u.apiKey }
+    : { authorization: `Bearer ${u.apiKey}` };
+
+/** @param fallback the server's own upstream; null: only rounds that bring a gateway work */
+export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
   const rounds = new Map<string, Round>();
-  const base = upstream.baseUrl.replace(/\/+$/, '');
 
   const server = http.createServer((req, res) => {
     void handle(req, res).catch(() => {
@@ -69,12 +84,20 @@ export function createLlmProxy(upstream: LlmUpstream): LlmProxy {
       (req.headers['x-api-key'] as string | undefined);
     const round = token ? rounds.get(token) : undefined;
     if (!round) return void res.writeHead(401).end();
+    const { upstream } = round;
     if (req.method !== 'POST' || req.url !== `/llm${ENDPOINT[upstream.api]}`)
       return void res.writeHead(404).end();
     if (round.usage.requests >= round.limits.maxRequests)
       return void res
         .writeHead(429, { 'content-type': 'application/json' })
         .end(JSON.stringify({ error: { message: 'round request limit reached' } }));
+    if (
+      round.limits.maxTokens !== null &&
+      round.usage.input + round.usage.output >= round.limits.maxTokens
+    )
+      return void res
+        .writeHead(429, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ error: { message: 'round token limit reached' } }));
 
     const body = await readBody(req);
     let model: unknown;
@@ -91,35 +114,56 @@ export function createLlmProxy(upstream: LlmUpstream): LlmProxy {
       const v = req.headers[h];
       if (typeof v === 'string') headers[h] = v;
     }
-    if (upstream.api === 'anthropic-messages') headers['x-api-key'] = upstream.apiKey;
-    else headers.authorization = `Bearer ${upstream.apiKey}`;
+    Object.assign(headers, authOf(upstream));
 
-    const up = await fetch(`${base}${ENDPOINT[upstream.api]}`, {
-      method: 'POST',
-      headers,
-      body: new Uint8Array(body),
-      signal: AbortSignal.timeout(10 * 60_000),
-    });
+    const started = Date.now();
+    let up: Response;
+    try {
+      up = await fetch(`${baseOf(upstream)}${ENDPOINT[upstream.api]}`, {
+        method: 'POST',
+        headers,
+        body: new Uint8Array(body),
+        signal: AbortSignal.timeout(10 * 60_000),
+      });
+    } catch (e) {
+      round.usage.failed += 1;
+      round.usage.ms += Date.now() - started;
+      throw e;
+    }
+    if (!up.ok) round.usage.failed += 1;
     const outHeaders: Record<string, string> = {};
     const ct = up.headers.get('content-type');
     if (ct) outHeaders['content-type'] = ct;
     res.writeHead(up.status, outHeaders);
-    if (!up.body) return void res.end();
+    if (!up.body) {
+      round.usage.ms += Date.now() - started;
+      return void res.end();
+    }
 
     const meter = usageMeter();
     const stream = Readable.fromWeb(up.body as import('node:stream/web').ReadableStream);
     stream.on('data', (chunk: Buffer) => meter.push(chunk));
     stream.on('end', () => addUsage(round.usage, meter.finish()));
+    stream.on('close', () => (round.usage.ms += Date.now() - started));
+    // the answer broke off half way: the engine sees the connection close
+    stream.on('error', () => {
+      round.usage.failed += 1;
+      res.destroy();
+    });
     stream.pipe(res);
   }
 
   return {
     server,
-    openRound(token, limits) {
+    openRound(token, limits, own) {
+      const upstream = own ?? fallback;
+      if (!upstream) return false;
       rounds.set(token, {
+        upstream,
         limits: { ...DEFAULT_ROUND_LIMITS, ...limits },
-        usage: { requests: 0, input: 0, output: 0, cacheRead: 0 },
+        usage: { requests: 0, failed: 0, ms: 0, input: 0, output: 0, cacheRead: 0 },
       });
+      return true;
     },
     closeRound(token) {
       const r = rounds.get(token);
@@ -141,7 +185,7 @@ async function readBody(req: http.IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-function addUsage(total: Usage, u: Omit<Usage, 'requests'>): void {
+function addUsage(total: Usage, u: Pick<Usage, 'input' | 'output' | 'cacheRead'>): void {
   total.input += u.input;
   total.output += u.output;
   total.cacheRead += u.cacheRead;
@@ -199,4 +243,43 @@ export function usageMeter() {
       return u;
     },
   };
+}
+
+const PING = 'Reply with the single word: ok';
+const PING_BODY: Record<LlmApi, (model: string) => unknown> = {
+  'openai-completions': (model) => ({ model, messages: [{ role: 'user', content: PING }] }),
+  'openai-responses': (model) => ({ model, input: PING }),
+  'anthropic-messages': (model) => ({
+    model,
+    max_tokens: 16,
+    messages: [{ role: 'user', content: PING }],
+  }),
+};
+
+/** One short request, to see whether address, credential and model work together. */
+export async function tryUpstream(
+  u: LlmUpstream,
+  timeoutMs = 30_000,
+): Promise<{ ok: boolean; ms: number; error: string | null }> {
+  const started = Date.now();
+  const done = (ok: boolean, error: string | null) => ({ ok, ms: Date.now() - started, error });
+  try {
+    const r = await fetch(`${baseOf(u)}${ENDPOINT[u.api]}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(u.api === 'anthropic-messages' ? { 'anthropic-version': '2023-06-01' } : {}),
+        ...authOf(u),
+      },
+      body: JSON.stringify(PING_BODY[u.api](u.model)),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await r.text();
+    if (r.ok) return done(true, null);
+    // some systems echo the credential back in their error
+    return done(false, `${r.status} ${text.replaceAll(u.apiKey, '••••').slice(0, 300)}`);
+  } catch (e) {
+    const cause = (e as { cause?: { code?: string } }).cause?.code;
+    return done(false, cause ?? (e as Error).name);
+  }
 }
