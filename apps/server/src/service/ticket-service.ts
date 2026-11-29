@@ -145,7 +145,7 @@ async function missingFixers(tx: Tx, ticketId?: string) {
 }
 
 /** The report as the AI node reads it: body, then the repro steps the person listed. */
-function reportOf(t: typeof tickets.$inferSelect) {
+export function reportOf(t: { body: string; reproSteps: string[] }) {
   const steps = t.reproSteps.map((x, i) => `${i + 1}. ${x}`).join('\n');
   return steps ? `${t.body}\n\n${tr('ticket.repro_steps')}\n${steps}` : t.body;
 }

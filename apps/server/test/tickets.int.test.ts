@@ -26,6 +26,7 @@ import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
+import { readEvalCases, replayPlanOf } from '../src/service/eval-replay-service.ts';
 import { cancelTicket, roundStepFinished } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -671,6 +672,39 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
         title: '导出按钮没反应',
       },
     ]);
+    // P10e: read in the workspace's own transaction and replayed as a first look at the ticket
+    const cases = await withWorkspaceTx(
+      db,
+      { userId: A.userId, workspaceId: A.workspaceId },
+      (tx) => readEvalCases(tx, { label: 'rejected' }),
+    );
+    const frozen = cases.find((x) => x.ticket_id === id)!;
+    expect(frozen).toMatchObject({ round_no: 1, reject_cause: 'code_rejected' });
+    expect(frozen.plan?.nodes.length).toBeGreaterThan(0);
+    const replay = replayPlanOf(frozen, {
+      repo: (s) => ({ clone_url: `http://sim.test/eval/case-${s.name}.git`, ref: 'main' }),
+      branch: 'fix/eval/case-1',
+      envUrl: null,
+    });
+    expect(replay.repos!.every((r) => r.clone_url.startsWith('http://sim.test/eval/'))).toBe(true);
+    expect(replay.repos!.some((r) => 'credential_ref' in r)).toBe(false);
+    expect(replay.nodes.map((n) => n.kind)).toEqual([
+      ...replay.nodes.slice(0, -1).map(() => 'auto'),
+      'human',
+    ]);
+    expect(replay.nodes.some((n) => n.auto_retry !== undefined || n.hold_on_fail)).toBe(false);
+    const ai = replay.nodes.find((n) => n.node_kind === 'ai_agent')!;
+    expect(ai.config!.material).toEqual({ title: '导出按钮没反应', body: expect.any(String) });
+    expect(JSON.stringify(replay)).not.toContain('管理员账号点了还是没反应');
+    // another workspace sees none of them
+    const elsewhere = await seedSpace(db, 'evalcases-b');
+    expect(
+      await withWorkspaceTx(
+        db,
+        { userId: elsewhere.userId, workspaceId: elsewhere.workspaceId },
+        (tx) => readEvalCases(tx),
+      ),
+    ).toEqual([]);
 
     const flow2 = rs[1] as unknown as { flow_id: string };
     const seen = await playRound(flow2.flow_id, round(sha()));
