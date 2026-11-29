@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Config } from '@cloudcraft/config';
 import type { AccountSettings } from './account-service.ts';
+import type { OpsSettings } from './ops-service.ts';
 import { smtpMailer } from './mailer.ts';
 import { loadConnectors } from './plugins.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -35,5 +36,22 @@ export async function sourceSettings(c: Config): Promise<SourceSettings> {
         .map((x) => x.trim())
         .filter(Boolean),
     ),
+  };
+}
+
+/** Alert thresholds of the operations metrics (06 §13.5). */
+export function opsSettings(c: Config): OpsSettings {
+  return {
+    dataDir: c.CC_DATA_DIR,
+    watchMinutes: c.CC_OPS_WATCH_MINUTES,
+    queueMax: c.CC_OPS_QUEUE_MAX,
+    queueWaitMaxSeconds: c.CC_OPS_QUEUE_WAIT_MAX_SECONDS,
+    roundMaxSeconds: c.CC_OPS_ROUND_MAX_SECONDS,
+    checkFailureMax: c.CC_OPS_CHECK_FAILURE_MAX,
+    replayPassMin: c.CC_OPS_REPLAY_PASS_MIN,
+    minSamples: c.CC_OPS_MIN_SAMPLES,
+    streamLagMaxSeconds: c.CC_OPS_STREAM_LAG_MAX_SECONDS,
+    diskFreeMin: c.CC_OPS_DISK_FREE_MIN,
+    memoryFreeMin: c.CC_OPS_MEMORY_FREE_MIN,
   };
 }

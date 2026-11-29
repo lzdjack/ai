@@ -333,6 +333,11 @@ export async function acceptInvitation(
 
 /** Members (other than `except`) whose workspace roles let them manage members. */
 async function managers(tx: Tx, except: string): Promise<string[]> {
+  return (await membersWith(tx, 'core:members:manage')).filter((u) => u !== except);
+}
+
+/** Members whose workspace roles grant `permission` (who gets an admin notification). */
+export async function membersWith(tx: Tx, permission: string): Promise<string[]> {
   const rows = await tx
     .selectDistinct({ userId: roleBindings.userId })
     .from(roleBindings)
@@ -342,10 +347,10 @@ async function managers(tx: Tx, except: string): Promise<string[]> {
         eq(roleBindings.scopeType, 'workspace'),
         eq(roleBindings.effect, 'allow'),
         isNull(roleBindings.deletedAt),
-        sql`${rolePermissions} && array['core:*', 'core:members:manage']`,
+        sql`${rolePermissions} && array['core:*', ${permission}]::text[]`,
       ),
     );
-  return rows.map((r) => r.userId).filter((u) => u !== except);
+  return rows.map((r) => r.userId);
 }
 
 // ---------- notifications ----------

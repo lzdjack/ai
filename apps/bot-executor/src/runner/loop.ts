@@ -35,6 +35,9 @@ export function startRunnerLoop(o: {
   /** running segments by their abort controller; a segment's entry in `active` moves step to step */
   const segments = new Map<AbortController, Promise<void>>();
   let stopped = false;
+  /** last drain_mode the server reported, to log only the changes */
+  let draining = false;
+  let idleLogged = false;
   let timer: NodeJS.Timeout | undefined;
   let ticking: Promise<void> = Promise.resolve();
 
@@ -112,6 +115,16 @@ export function startRunnerLoop(o: {
         run(step, abort).finally(() => segments.delete(abort)),
       );
     }
+    // an admin drained this runner (06 §13.5): the server hands out nothing; say when it is safe to restart
+    const nowDraining = r.drain_mode === true;
+    if (nowDraining !== draining)
+      log(
+        nowDraining ? 'drain mode on: taking no new steps' : 'drain mode off: taking steps again',
+      );
+    const idle = nowDraining && segments.size === 0;
+    if (idle && !idleLogged) log('drained: nothing running, safe to restart');
+    idleLogged = idle;
+    draining = nowDraining;
     return r.poll_ms;
   }
 

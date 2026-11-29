@@ -415,6 +415,14 @@ describe('intake (06 §4)', () => {
       (await su.query(`select status from rounds where ticket_id = $1`, [tNobody2!.id])).rows[0]
         .status,
     ).toBe('stopped');
+    // every fixer added on the way left its own record (the leak probe finds an event for each row;
+    // the raw ticket update above is this test's own and is left out)
+    const leaks = await su.query(
+      `select p.table_name from audit_probe p
+        where p.table_name = 'ticket_assignees'
+          and not exists (select 1 from events e where e.entity_id = p.row_id and e.txid = p.txid)`,
+    );
+    expect(leaks.rows).toEqual([]);
   });
 
   it('sends what no single project takes to the unmatched list, and assigns it later', async () => {

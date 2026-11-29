@@ -113,7 +113,7 @@ export function loadConfigOrExit(): Config {
 }
 
 /** compose 只拿它需要的变量，不把 OpenAI 密钥等无关配置传进容器 */
-function composeEnv(c: Config): NodeJS.ProcessEnv {
+export function composeEnv(c: Config): NodeJS.ProcessEnv {
   const keys = [
     'CC_DATA_DIR',
     'CC_PG_PORT',

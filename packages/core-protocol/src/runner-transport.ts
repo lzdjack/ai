@@ -122,6 +122,11 @@ export const HeartbeatResponse = Type.Object({
   lost: Type.Array(Type.String({ format: 'uuid' })),
   assigned: Type.Array(StepAssignment),
   poll_ms: Type.Integer(),
+  /**
+   * An admin set this runner to drain (06 §13.5): it is handed nothing new and may be restarted once
+   * its running steps are written back. Optional so older executors keep working.
+   */
+  drain_mode: Type.Optional(Type.Boolean()),
 });
 export type HeartbeatResponse = Static<typeof HeartbeatResponse>;
 

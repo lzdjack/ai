@@ -5,6 +5,7 @@ export * from './api-accounts.ts';
 export * from './api-delivery.ts';
 export * from './api-env-accounts.ts';
 export * from './api-oplog.ts';
+export * from './api-ops.ts';
 export * from './api-tickets.ts';
 export * from './permissions.ts';
 export * from './browser-repro.ts';

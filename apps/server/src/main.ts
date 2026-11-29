@@ -5,7 +5,7 @@ import path from 'node:path';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { buildApp } from './app.ts';
 import { createDb } from './db/client.ts';
-import { accountSettings, sourceSettings } from './service/settings.ts';
+import { accountSettings, opsSettings, sourceSettings } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
 
 const role = process.argv[2] ?? 'all';
@@ -21,6 +21,7 @@ if (role === 'app' || role === 'all') {
     accounts: accountSettings(c),
     sources,
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
+    ops: opsSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
   });
@@ -30,5 +31,6 @@ if (role === 'sys' || role === 'all')
   startSysLoop(db, {
     reapIntervalMs: c.CC_SYS_REAP_INTERVAL_MS,
     sources,
+    ops: opsSettings(c),
     onError: (e) => console.error('cc-sys', e),
   });

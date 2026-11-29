@@ -12,6 +12,8 @@ import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
+import { opsRoutes } from './routes/ops-routes.ts';
+import { OPS_DEFAULTS, type OpsSettings } from './service/ops-service.ts';
 import type { OplogSettings } from './service/oplog-service.ts';
 import { workflowRoutes } from './routes/workflow-routes.ts';
 import { runnerRoutes } from './routes/runner-routes.ts';
@@ -40,6 +42,8 @@ export function buildApp(o: {
   artifactDir?: string;
   /** recycle and log retention (main: CC_RECYCLE_KEEP_DAYS, CC_OPLOG_KEEP_DAYS) */
   oplog?: OplogSettings;
+  /** alert thresholds of the health numbers (main: CC_OPS_*) */
+  ops?: OpsSettings;
   logger?: boolean;
 }) {
   const evidenceDir = o.evidenceDir ?? path.join(os.tmpdir(), 'cc-evidence');
@@ -89,6 +93,7 @@ export function buildApp(o: {
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts);
   oplogRoutes(app, o.db, o.accounts, o.oplog);
+  opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');
