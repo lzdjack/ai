@@ -297,3 +297,38 @@ html.dark .au-sub {
 .au-inp.is-ro input {
   color: var(--text-2);
 }
+
+/* forgotten password (design PC-重置密码) */
+.au-card.is-reset {
+  width: 450px;
+  padding: 28px 36px 26px;
+}
+.au-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.au-reset-title {
+  font-size: 21px;
+  font-weight: 800;
+  margin-top: 4px;
+  color: var(--text);
+}
+.au-grid.is-even {
+  grid-template-columns: 1fr 1fr;
+}
+.au-rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.au-rule.is-ok {
+  color: var(--ink-green);
+  font-weight: 600;
+}
+.au-rule.is-bad {
+  color: var(--ink-red);
+}

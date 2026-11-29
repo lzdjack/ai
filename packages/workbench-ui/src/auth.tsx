@@ -1,11 +1,14 @@
-// Sign-in and sign-up (01 §9; approved designs PC-登录 / PC-注册). Pure views: the app passes the
-// calls (login, request a code, register) and shows what they return; errors stay on the field
-// ("邮箱或密码不对" under the password box), never a dialog. Opened with an invitation while signed
+// Sign-in, sign-up and the forgotten password (01 §9; approved designs PC-登录 / PC-注册 /
+// PC-重置密码). Pure views: the app passes the calls (login, request a code, register, reset) and
+// shows what they return; errors stay on the field ("邮箱或密码不对" under the password box), never a
+// dialog. Opened with an invitation while signed
 // out, sign-up is the same card with the invitation on top (design PC-邀请注册, 06 §10.1): the
 // address the invitation is bound to is locked, the email code is still asked for.
-import type { InvitationPreview } from '@cloudcraft/core-protocol';
+import { isStrongPassword, type InvitationPreview } from '@cloudcraft/core-protocol';
 import {
   Avatar,
+  CheckBoldIcon,
+  ChevronLeftIcon,
   EnterIcon,
   EyeIcon,
   LayersIcon,
@@ -25,7 +28,9 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 
 export interface AuthCalls {
   login(email: string, password: string, remember: boolean): Promise<void>;
-  requestCode(email: string): Promise<void>;
+  requestCode(email: string, purpose: 'register' | 'password_reset'): Promise<void>;
+  /** sets the new password and signs in */
+  resetPassword(v: { email: string; code: string; password: string }): Promise<void>;
   register(v: {
     email: string;
     code: string;
@@ -49,14 +54,14 @@ export interface AuthError {
   message: string;
 }
 
-function Shell(p: { children: ReactNode; footer?: string; invite?: boolean }) {
+function Shell(p: { children: ReactNode; footer?: string; kind?: 'invite' | 'reset' }) {
   return (
     <div className="au-root">
       <div className="au-ring" style={{ width: 620, height: 620 }} />
       <div className="au-ring" style={{ width: 900, height: 900 }} />
       <div className="au-aura" style={{ width: 420, height: 420 }} />
       <span className="au-ver">{useT()('auth.version')}</span>
-      <div className={`au-card glass${p.invite ? ' is-invite' : ''}`}>{p.children}</div>
+      <div className={`au-card glass${p.kind ? ` is-${p.kind}` : ''}`}>{p.children}</div>
       {p.footer ? (
         <div className="au-ft">
           <span className="pill glass">
@@ -117,12 +122,29 @@ export function AuthScreen(p: {
   /** opened with an invitation: sign-up joins it (signing in keeps it for the card after) */
   invite?: AuthInvite;
 }) {
-  const [mode, setMode] = useState(p.initialMode ?? (p.invite ? 'register' : 'login'));
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>(
+    p.initialMode ?? (p.invite ? 'register' : 'login'),
+  );
+  // carried between sign-in and the forgotten-password card
+  const [email, setEmail] = useState(p.defaultEmail ?? p.invite?.preview.invited_email ?? '');
   return mode === 'login' ? (
     <LoginCard
       calls={p.calls}
       onMode={setMode}
-      defaultEmail={p.defaultEmail ?? p.invite?.preview.invited_email ?? undefined}
+      defaultEmail={email}
+      onForgot={(e) => {
+        setEmail(e);
+        setMode('reset');
+      }}
+    />
+  ) : mode === 'reset' ? (
+    <ResetCard
+      calls={p.calls}
+      defaultEmail={email}
+      onBack={(e) => {
+        setEmail(e);
+        setMode('login');
+      }}
     />
   ) : p.invite ? (
     <InviteRegisterCard calls={p.calls} onMode={setMode} invite={p.invite} />
@@ -134,10 +156,11 @@ export function AuthScreen(p: {
 function LoginCard(p: {
   calls: AuthCalls;
   onMode: (m: 'login' | 'register') => void;
-  defaultEmail?: string;
+  defaultEmail: string;
+  onForgot: (email: string) => void;
 }) {
   const t = useT();
-  const [email, setEmail] = useState(p.defaultEmail ?? '');
+  const [email, setEmail] = useState(p.defaultEmail);
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const [remember, setRemember] = useState(true);
@@ -221,7 +244,7 @@ function LoginCard(p: {
             {t('auth.remember')}
           </span>
           <span className="grow" />
-          <button type="button" className="au-lnk">
+          <button type="button" className="au-lnk" onClick={() => p.onForgot(email)}>
             {t('auth.forgot')}
           </button>
         </div>
@@ -236,9 +259,13 @@ function LoginCard(p: {
   );
 }
 
-/** the fields of sign-up, the code's resend countdown and the call; shared by both sign-up cards */
-function useRegister(calls: AuthCalls, email: string, invitation?: string) {
-  const [v, setV] = useState({ email, code: '', displayName: '', password: '', workspaceName: '' });
+/** a form confirmed by an e-mailed code: its fields, the code's resend countdown and the call */
+function useCodeForm<V extends { email: string; code: string }>(
+  initial: V,
+  requestCode: (email: string) => Promise<void>,
+  done: (v: V) => Promise<void>,
+) {
+  const [v, setV] = useState(initial);
   const [wait, setWait] = useState(0);
   const [error, setError] = useState<AuthError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -247,12 +274,12 @@ function useRegister(calls: AuthCalls, email: string, invitation?: string) {
     const id = setTimeout(() => setWait((w) => w - 1), 1000);
     return () => clearTimeout(id);
   }, [wait]);
-  const set = (k: keyof typeof v) => (e: { target: { value: string } }) =>
+  const set = (k: keyof V) => (e: { target: { value: string } }) =>
     setV((x) => ({ ...x, [k]: e.target.value }));
   const sendCode = async () => {
     setError(null);
     try {
-      await calls.requestCode(v.email);
+      await requestCode(v.email);
       setWait(60);
     } catch (x) {
       setError(errOf(x));
@@ -263,7 +290,7 @@ function useRegister(calls: AuthCalls, email: string, invitation?: string) {
     setBusy(true);
     setError(null);
     try {
-      await calls.register(invitation ? { ...v, workspaceName: '', invitation } : v);
+      await done(v);
     } catch (x) {
       setError(errOf(x));
     } finally {
@@ -273,11 +300,28 @@ function useRegister(calls: AuthCalls, email: string, invitation?: string) {
   return { v, set, wait, error, busy, sendCode, submit };
 }
 
-function CodeField(p: { r: ReturnType<typeof useRegister>; hint?: boolean }) {
+/** shared by both sign-up cards */
+function useRegister(calls: AuthCalls, email: string, invitation?: string) {
+  return useCodeForm(
+    { email, code: '', displayName: '', password: '', workspaceName: '' },
+    (e) => calls.requestCode(e, 'register'),
+    (v) => calls.register(invitation ? { ...v, workspaceName: '', invitation } : v),
+  );
+}
+
+interface CodeForm {
+  v: { email: string; code: string };
+  set: (k: 'code') => (e: { target: { value: string } }) => void;
+  wait: number;
+  error: AuthError | null;
+  sendCode: () => void;
+}
+
+function CodeField(p: { r: CodeForm; hint?: boolean; top?: number; children?: ReactNode }) {
   const t = useT();
   const { v, set, wait, error, sendCode } = p.r;
   return (
-    <div style={{ marginTop: 10 }}>
+    <div style={{ marginTop: p.top ?? 10 }}>
       <div className="au-lab">
         {t('auth.code')}
         {p.hint ? <em>{t('auth.code.hint')}</em> : null}
@@ -297,6 +341,7 @@ function CodeField(p: { r: ReturnType<typeof useRegister>; hint?: boolean }) {
           {wait ? t('auth.code.resend_in', { s: wait }) : t('auth.code.send')}
         </button>
       </label>
+      {p.children}
     </div>
   );
 }
@@ -349,7 +394,7 @@ function InviteRegisterCard(p: {
   const name = preview.workspace_name;
   const role = roleName(t, preview);
   return (
-    <Shell invite>
+    <Shell kind="invite">
       <form onSubmit={r.submit} style={{ display: 'contents' }}>
         <div className="row" style={{ marginBottom: 2 }}>
           <span className="cc-tag cc-tag-b au-inv-tg">
@@ -474,6 +519,129 @@ function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') =
         </button>
         <div className="f12 t3" style={{ marginTop: 10, textAlign: 'center' }}>
           {t('auth.register.note')}
+        </div>
+      </form>
+    </Shell>
+  );
+}
+
+function NewPasswordField(p: {
+  label: string;
+  value: string;
+  bad: boolean;
+  onChange: (e: { target: { value: string } }) => void;
+}) {
+  const t = useT();
+  const [show, setShow] = useState(false);
+  return (
+    <div>
+      <div className="au-lab">{p.label}</div>
+      <label className={`au-inp${p.bad ? ' is-error' : ''}`}>
+        <LockIcon />
+        <input
+          type={show ? 'text' : 'password'}
+          autoComplete="new-password"
+          maxLength={200}
+          required
+          value={p.value}
+          onChange={p.onChange}
+        />
+        <button
+          type="button"
+          className="au-eye"
+          aria-label={t('auth.password.show')}
+          onClick={() => setShow((s) => !s)}
+        >
+          <EyeIcon />
+        </button>
+      </label>
+    </div>
+  );
+}
+
+/** Forgotten password (design PC-重置密码). Nothing here tells whether the address has an account. */
+function ResetCard(p: { calls: AuthCalls; defaultEmail: string; onBack: (email: string) => void }) {
+  const t = useT();
+  const [tried, setTried] = useState(false);
+  const r = useCodeForm(
+    { email: p.defaultEmail, code: '', password: '', confirm: '' },
+    (e) => p.calls.requestCode(e, 'password_reset'),
+    ({ email, code, password }) => p.calls.resetPassword({ email, code, password }),
+  );
+  const { v, set, error, busy } = r;
+  const weak = !isStrongPassword(v.password);
+  const differs = v.confirm !== v.password;
+  const submit = (e: FormEvent) => {
+    setTried(true);
+    if (!weak && !differs) return r.submit(e);
+    e.preventDefault();
+  };
+  const problem =
+    tried && weak
+      ? t('auth.reset.weak')
+      : v.confirm && differs && (tried || v.confirm.length >= v.password.length)
+        ? t('auth.reset.differs')
+        : null;
+  const codeBad = error?.code === 'auth.code_invalid';
+  return (
+    <Shell kind="reset">
+      <form onSubmit={submit} style={{ display: 'contents' }}>
+        <div className="row" style={{ marginBottom: 4 }}>
+          <button type="button" className="au-lnk au-back" onClick={() => p.onBack(v.email)}>
+            <ChevronLeftIcon width={15} height={15} />
+            {t('auth.reset.back')}
+          </button>
+          <span className="grow" />
+          <span className="cc-tag cc-tag-b au-inv-tg">{t('auth.reset.tag')}</span>
+        </div>
+        <div className="au-brand" style={{ marginTop: 2 }}>
+          <img src={logo} width={76} height={76} alt="" style={{ margin: '-4px 0 0' }} />
+          <div className="au-reset-title">{t('auth.reset.title')}</div>
+          <div className="f13 t2" style={{ marginTop: 4 }}>
+            {t('auth.reset.sub')}
+          </div>
+        </div>
+        <div style={{ marginTop: 18 }}>
+          <div className="au-lab">{t('auth.reset.email')}</div>
+          <label className="au-inp">
+            <MailIcon />
+            <input
+              type="email"
+              autoComplete="username"
+              required
+              value={v.email}
+              onChange={set('email')}
+              placeholder={t('auth.email.placeholder')}
+            />
+          </label>
+        </div>
+        <CodeField r={r} top={12}>
+          {codeBad ? <div className="au-err">{error.message}</div> : null}
+        </CodeField>
+        <div className="au-grid is-even" style={{ marginTop: 12 }}>
+          <NewPasswordField
+            label={t('auth.reset.password')}
+            value={v.password}
+            bad={tried && weak}
+            onChange={set('password')}
+          />
+          <NewPasswordField
+            label={t('auth.reset.confirm')}
+            value={v.confirm}
+            bad={problem === t('auth.reset.differs')}
+            onChange={set('confirm')}
+          />
+        </div>
+        <div className={`au-rule${problem ? ' is-bad' : !weak && !differs ? ' is-ok' : ''}`}>
+          {!problem && !weak && !differs ? <CheckBoldIcon width={13} height={13} /> : null}
+          {problem ?? t(!weak && !differs ? 'auth.reset.ok' : 'auth.reset.rule')}
+        </div>
+        {error && !codeBad ? <div className="au-err">{error.message}</div> : null}
+        <button type="submit" className="au-btn" style={{ marginTop: 16 }} disabled={busy}>
+          {t('auth.reset.submit')}
+        </button>
+        <div className="f12 t3" style={{ marginTop: 11, textAlign: 'center' }}>
+          {t('auth.reset.note')}
         </div>
       </form>
     </Shell>
