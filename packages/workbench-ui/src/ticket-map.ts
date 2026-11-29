@@ -11,6 +11,7 @@ import type {
   TicketSummary,
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
+import { helpReasonText } from './round-map.ts';
 import type {
   CitationVM,
   DeliveryVM,
@@ -109,7 +110,7 @@ export function groupTickets(
         : x.waiting_on_me
           ? `${x.no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
           : x.status === 'needs_help' && x.help_reason
-            ? `${x.no} · ${firstLine(x.help_reason)}`
+            ? `${x.no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
             : `${x.no} · ${t(`wb.status.${x.status}`, { round: x.current_round })}`,
       ...(asking
         ? { noteTone: 'orange' as const }
@@ -323,7 +324,7 @@ export function ticketVM(
     else if (r.status === 'needs_help')
       flow.push({
         kind: 'divider',
-        text: t('wb.step.needs_help', { reason: firstLine(r.reason ?? '') }),
+        text: t('wb.step.needs_help', { reason: helpReasonText(r.reason ?? '', t) }),
       });
     if (r.review?.result === 'approved')
       flow.push({
@@ -439,6 +440,14 @@ export function ticketVM(
       busy: !!o.ai?.busy,
     },
     rail: {
+      ...(d.completion?.can
+        ? {
+            completion: {
+              prodLive: d.completion.prod_live,
+              releasing: d.completion.releasing,
+            },
+          }
+        : {}),
       ...(d.source
         ? {
             who: {

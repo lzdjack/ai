@@ -15,7 +15,7 @@ import {
   type SkillsSnapshot,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
   withEnrollTx,
@@ -40,7 +40,7 @@ import { codeSourceOf } from './plugins.ts';
 import { openSecret, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 import { usedSkills } from './skill-service.ts';
-import { answersFor } from './bot-question-service.ts';
+import { answersFor, retryNotesFor } from './bot-question-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import {
   deliveryStepFinished,
@@ -172,6 +172,26 @@ async function claimSteps(
   return out;
 }
 
+/** The branch the round's prepare step left its workspace on (it reports it when done). */
+async function preparedBranch(tx: Tx, flowId: string, plan: Plan): Promise<string | null> {
+  const keys = plan.nodes.filter((n) => n.node_kind === 'host_prepare').map((n) => n.key);
+  if (!keys.length) return null;
+  const [r] = await tx
+    .select({ out: nodeRuns.structuredOutput })
+    .from(nodeRuns)
+    .where(
+      and(
+        eq(nodeRuns.flowInstanceId, flowId),
+        inArray(nodeRuns.nodeKey, keys),
+        eq(nodeRuns.status, 'done'),
+      ),
+    )
+    .orderBy(desc(nodeRuns.createdAt))
+    .limit(1);
+  const branch = (r?.out as { branch?: unknown } | null)?.branch;
+  return typeof branch === 'string' && branch ? branch : null;
+}
+
 async function assignment(
   tx: Tx,
   ctx: ActorCtx,
@@ -189,12 +209,24 @@ async function assignment(
     if (!extra) return null;
     config = { ...config, ...extra };
   }
+  // a step run again after its workspace was dropped builds it on the branch this round's prepare
+  // took: the plan names fix/<project>/M-n, prepare may have moved to -2 when that name was taken
+  if (flow.kind === 'round' && node.node_kind === 'ai_agent') {
+    const branch = await preparedBranch(tx, flow.id, plan);
+    if (branch) config = { ...config, branch };
+  }
   // the workspace's own model goes with the step, sealed for the model proxy and never stored in the plan
   if (node.node_kind === 'ai_agent') {
     const gateway = await gatewayOf(tx);
     if (gateway) config = { ...config, gateway };
     // what this step asked people and was answered, for the attempt the answer started (06 §5.6)
-    const answers = flow.kind === 'round' ? await answersFor(tx, flow.id, run.nodeKey) : [];
+    const answers =
+      flow.kind === 'round'
+        ? [
+            ...(await answersFor(tx, flow.id, run.nodeKey)),
+            ...(await retryNotesFor(tx, flow.id, run.nodeKey)),
+          ]
+        : [];
     if (answers.length) {
       const material = (config.material ?? {}) as Record<string, unknown>;
       config = { ...config, material: { ...material, answers } };

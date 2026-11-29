@@ -825,6 +825,11 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     );
     expect(silent.rows).toEqual([]);
 
+    // 修复完成 (05 step 14): the card sees production live; the ticket still waits for the click
+    const before = (await call('GET', `${ws()}/tickets/${id}`)).body;
+    expect(before.status).toBe('approved');
+    expect(before.completion).toEqual({ prod_live: true, releasing: false, can: true });
+
     // the view is one moment in time: a release that commits while it is being read shows up in all
     // of it or in none of it. Holding release_configs parks the read between the live versions and
     // the release list, which both come from release_tasks.
@@ -854,6 +859,28 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     v = await view(id);
     expect(seen()).toEqual({ live: null, task: 'superseded' });
   }, 60_000);
+
+  it('修复完成：没发正式先提醒一次，确认后照样完成，等人点的发布一并取消；完成后不能再点', async () => {
+    const { id } = await approvedTicket('只修测试环境的单');
+    const d = (await call('GET', `${ws()}/tickets/${id}`)).body;
+    expect(d.completion).toEqual({ prod_live: false, releasing: false, can: true });
+    const complete = (body: Record<string, unknown>) =>
+      call('POST', `${ws()}/tickets/${id}/complete`, body);
+    const reminded = await complete({});
+    expect(reminded.status).toBe(409);
+    expect(reminded.body).toMatchObject({
+      code: 'ticket.complete_unfinished',
+      data: { prod_live: false },
+    });
+    const done = await complete({ confirm_unfinished: true });
+    expect(done.status).toBe(200);
+    expect(done.body).toMatchObject({ status: 'done', completion: null });
+    const row = await su.query('select close_reason from tickets where id = $1', [id]);
+    expect(row.rows).toEqual([{ close_reason: 'completed' }]);
+    expect((await complete({ confirm_unfinished: true })).body.code).toBe(
+      'ticket.complete_not_approved',
+    );
+  });
 
   it('MR 被打回：发布流程结束，本单回「打回重修」开第 2 轮，在同一分支上带着意见修', async () => {
     const { id, branch, head } = await approvedTicket('导出没反应');

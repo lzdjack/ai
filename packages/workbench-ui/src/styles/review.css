@@ -67,6 +67,22 @@
 .rv-pad {
   padding: 16px 22px;
 }
+/* 执行日志右栏「需要你」（定稿图 PC-执行日志报错：右栏 330 宽，卡片 14/16 内边距） */
+.rv-log-split {
+  align-items: flex-start;
+}
+.rv-log-side {
+  width: 330px;
+  flex: none;
+}
+.rv-need {
+  padding: 14px 16px;
+  gap: 10px;
+}
+.rv-need .wb-field {
+  font-size: 13px;
+  resize: vertical;
+}
 .rv-red {
   color: var(--ink-red);
 }

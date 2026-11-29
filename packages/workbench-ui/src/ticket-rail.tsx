@@ -1,5 +1,6 @@
 // Right-hand info rail (01 §3.5): what happened, environment versions, progress of each step.
-import { Button, Card, ExternalIcon, Pill, useT } from '@cloudcraft/ui-kit';
+import { Button, Card, CheckIcon, ExternalIcon, Pill, useT } from '@cloudcraft/ui-kit';
+import { useState } from 'react';
 import type { TicketDetailVM } from './types.ts';
 
 const BUL: Record<string, string> = {
@@ -11,10 +12,20 @@ const BUL: Record<string, string> = {
   gray: 'var(--text-3)',
 };
 
-export function TicketRail({ rail }: { rail: TicketDetailVM['rail'] }) {
+export function TicketRail({
+  rail,
+  onComplete,
+}: {
+  rail: TicketDetailVM['rail'];
+  /** closes the approved ticket; confirmed: the caller saw that production is not live yet */
+  onComplete?: ((confirmed: boolean) => Promise<void>) | undefined;
+}) {
   const t = useT();
   return (
     <aside className="glass panel col g12 wb-rail">
+      {rail.completion && onComplete ? (
+        <CompleteCard facts={rail.completion} onComplete={onComplete} />
+      ) : null}
       {rail.who ? (
         <Card style={{ padding: '8px 14px' }}>
           <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
@@ -137,5 +148,86 @@ export function TicketRail({ rail }: { rail: TicketDetailVM['rail'] }) {
         </>
       )}
     </aside>
+  );
+}
+
+/** 「修复完成 · 由你点」 (design PC-工单-待原平台确认, 05 step 14). Not live in production: one reminder. */
+function CompleteCard({
+  facts,
+  onComplete,
+}: {
+  facts: NonNullable<TicketDetailVM['rail']['completion']>;
+  onComplete: (confirmed: boolean) => Promise<void>;
+}) {
+  const t = useT();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const go = async (confirmed: boolean) => {
+    if (!facts.prodLive && !confirmed) return setAsking(true);
+    setBusy(true);
+    setFailed(null);
+    try {
+      await onComplete(confirmed);
+    } catch (e) {
+      setFailed(e instanceof Error && e.message ? e.message : t('wb.rail.complete_failed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card style={{ padding: '12px 14px' }}>
+      <div className="wb-mini">{t('wb.rail.complete')}</div>
+      <div className="row g8 f13" style={{ padding: '6px 0' }}>
+        <span className={`wb-ck is-${facts.prodLive ? 'ok' : 'off'}`}>
+          {facts.prodLive ? <CheckIcon width={12} height={12} /> : null}
+        </span>
+        <span className="grow">{t('wb.rail.complete_prod')}</span>
+        <span className="f12 t3">
+          {t(
+            facts.prodLive
+              ? 'wb.rail.complete_prod_live'
+              : facts.releasing
+                ? 'wb.rail.complete_releasing'
+                : 'wb.rail.complete_prod_waiting',
+          )}
+        </span>
+      </div>
+      {asking ? (
+        <>
+          <div
+            className="f12"
+            style={{ marginTop: 8, lineHeight: 1.5, color: 'var(--ink-orange)' }}
+          >
+            {t('wb.rail.complete_remind')}
+          </div>
+          <div className="row g8" style={{ marginTop: 8 }}>
+            <Button variant="pri" className="grow" disabled={busy} onClick={() => void go(true)}>
+              {t('wb.rail.complete_anyway')}
+            </Button>
+            <Button disabled={busy} onClick={() => setAsking(false)}>
+              {t('wb.rail.complete_cancel')}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <Button
+          className="wb-complete"
+          disabled={busy || facts.releasing}
+          onClick={() => void go(false)}
+        >
+          <CheckIcon width={14} height={14} />
+          {t('wb.rail.complete_btn')}
+        </Button>
+      )}
+      {failed ? (
+        <div className="f12" style={{ marginTop: 7, color: 'var(--ink-red)' }}>
+          {failed}
+        </div>
+      ) : null}
+      <div className="f12 t3" style={{ marginTop: 7, lineHeight: 1.5 }}>
+        {t('wb.rail.complete_hint')}
+      </div>
+    </Card>
   );
 }

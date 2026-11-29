@@ -63,7 +63,7 @@ async function signUp(email: string, name: string, invitation?: string) {
   const r = await call('POST', '/v1/auth/register', {
     email,
     code: codeFor(email),
-    password: 'correct horse battery',
+    password: 'correct horse battery 9',
     display_name: name,
     ...(invitation ? { invitation } : {}),
   });
@@ -133,15 +133,22 @@ describe('账号与空间（P2）', () => {
     expect(mails.at(-1)!.text).not.toMatch(/\d{6}/);
   });
 
-  it('注册时填了团队名称就建团队空间，不建个人空间（01 §9）', async () => {
+  it('注册时填了团队名称就建团队空间，不建个人空间（01 §9）；密码没有数字先退回，验证码还能用', async () => {
     expect(
       (await call('POST', '/v1/auth/otp', { email: 'team@test.local', purpose: 'register' }))
         .status,
     ).toBe(202);
-    const r = await call('POST', '/v1/auth/register', {
+    const weak = await call('POST', '/v1/auth/register', {
       email: 'team@test.local',
       code: codeFor('team@test.local'),
       password: 'correct horse battery',
+      display_name: 'Tess',
+    });
+    expect([weak.status, weak.body.code]).toEqual([400, 'auth.password_weak']);
+    const r = await call('POST', '/v1/auth/register', {
+      email: 'team@test.local',
+      code: codeFor('team@test.local'),
+      password: 'correct horse battery 9',
       display_name: 'Tess',
       workspace_name: '星辰前端团队',
     });
@@ -302,7 +309,7 @@ describe('账号与空间（P2）', () => {
     const mismatch = await call('POST', '/v1/auth/register', {
       email: 'h@test.local',
       code,
-      password: 'correct horse battery',
+      password: 'correct horse battery 9',
       display_name: 'Heidi',
       invitation: bound.short_code,
     });
@@ -310,7 +317,7 @@ describe('账号与空间（P2）', () => {
     const plain = await call('POST', '/v1/auth/register', {
       email: 'h@test.local',
       code,
-      password: 'correct horse battery',
+      password: 'correct horse battery 9',
       display_name: 'Heidi',
     });
     expect(plain.status).toBe(201);
@@ -342,7 +349,7 @@ describe('账号与空间（P2）', () => {
     const dead = await call('POST', '/v1/auth/register', {
       email: 'i@test.local',
       code: codeFor('i@test.local'),
-      password: 'correct horse battery',
+      password: 'correct horse battery 9',
       display_name: 'Ivan',
       invitation: bound.link,
     });
@@ -351,7 +358,7 @@ describe('账号与空间（P2）', () => {
       (
         await call('POST', '/v1/auth/login', {
           email: 'i@test.local',
-          password: 'correct horse battery',
+          password: 'correct horse battery 9',
         })
       ).status,
     ).toBe(401);
@@ -394,7 +401,7 @@ describe('账号与空间（P2）', () => {
     const D = await signUp('d@test.local', 'Dave', inv.body.short_code as string);
     const carolLogin = await call('POST', '/v1/auth/login', {
       email: 'c@test.local',
-      password: 'correct horse battery',
+      password: 'correct horse battery 9',
     });
     const carol = await connect((carolLogin.body as Json).access_token as string, org);
 
@@ -449,7 +456,7 @@ describe('账号与空间（P2）', () => {
           await call('POST', '/v1/auth/register', {
             email: 'e@test.local',
             code: wrong,
-            password: 'xxxxxxxx',
+            password: 'xxxxxxx1',
             display_name: 'E',
           })
         ).status,
@@ -457,7 +464,7 @@ describe('账号与空间（P2）', () => {
     const late = await call('POST', '/v1/auth/register', {
       email: 'e@test.local',
       code,
-      password: 'xxxxxxxx',
+      password: 'xxxxxxx1',
       display_name: 'E',
     });
     expect([late.status, late.body.code]).toEqual([400, 'auth.code_invalid']);
@@ -520,7 +527,7 @@ describe('账号与空间（P2）', () => {
     expect(await reset(third)).toEqual([200, undefined]);
     expect(await reset(third, 'another1234')).toEqual(refused);
     const login = (password: string) => call('POST', '/v1/auth/login', { email, password });
-    expect((await login('correct horse battery')).status).toBe(401);
+    expect((await login('correct horse battery 9')).status).toBe(401);
     expect((await login('another1234')).status).toBe(401);
     expect((await login('newpass123')).status).toBe(200);
 
@@ -558,7 +565,7 @@ describe('账号与空间（P2）', () => {
     const other = await signUp('reset3@test.local', 'Uma');
     const again = await call('POST', '/v1/auth/login', {
       email,
-      password: 'correct horse battery',
+      password: 'correct horse battery 9',
     });
     const spent = u.refresh;
     u.refresh = (await call('POST', '/v1/auth/refresh', { refresh_token: spent })).body

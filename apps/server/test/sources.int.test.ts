@@ -215,7 +215,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     expect(JSON.stringify(list.body)).not.toContain(TOKEN);
   });
 
-  it('仓库：挑进来默认仅查看；改成可修改后自动建项目并探测，可并入别的项目；人工覆盖不被重新探测冲掉，可还原', async () => {
+  it('仓库：挑进来默认仅查看；改成可修改后自动建项目并探测，互相 link 的仓自动并进同一个项目，也能移到别的项目；人工覆盖不被重新探测冲掉，可还原', async () => {
     const attached = await call('POST', `${ws()}/repos/batch-attach`, owner, {
       connector_id: connectorId,
       remote_ids: ['11', '12'],
@@ -227,6 +227,13 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     ]);
     web = items.find((r) => r.path.endsWith('web'))!.id;
     lib = items.find((r) => r.path.endsWith('lib'))!.id;
+    // the name is taken by another project of the space: the new one gets a suffix
+    const other = (
+      await su.query<{ id: string }>(
+        `insert into projects (workspace_id, name, slug) values ($1, 'demo-web', 'demo-web') returning id`,
+        [A.workspaceId],
+      )
+    ).rows[0]!.id;
     const rw = await call('PATCH', `${ws()}/repos/${web}`, owner, { access_mode: 'read_write' });
     expect(rw.body).toMatchObject({
       access_mode: 'read_write',
@@ -242,22 +249,24 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       },
     });
     project = rw.body.project_id as string;
-    // the name is taken by another project of the space: the new one gets a suffix
-    await su.query(
-      `insert into projects (workspace_id, name, slug) values ($1, 'demo-lib', 'demo-lib')`,
-      [A.workspaceId],
-    );
-    // made writable on its own it gets its own project, then joins demo-web's
-    const libOwn = await call('PATCH', `${ws()}/repos/${lib}`, owner, {
+    expect(project).not.toBe(other);
+    const slug = await su.query<{ slug: string }>('select slug from projects where id = $1', [
+      project,
+    ]);
+    expect(slug.rows[0]!.slug).toMatch(/^demo-web-/);
+    // demo-web links to demo-lib (link:../demo-lib): they only build together, so demo-lib made
+    // writable joins demo-web's project instead of one of its own
+    const libRw = await call('PATCH', `${ws()}/repos/${lib}`, owner, {
       access_mode: 'read_write',
     });
-    expect(libOwn.status).toBe(200);
-    expect(libOwn.body.project_id).not.toBe(project);
-    const libRw = await call('PATCH', `${ws()}/repos/${lib}`, owner, { project_id: project });
     expect(libRw.body).toMatchObject({
       project_id: project,
       settings: { verify_strategy: 'test_suite', build_command: 'pnpm build' },
     });
+    // it can still be moved to another project of the space, and back
+    const moved = await call('PATCH', `${ws()}/repos/${lib}`, owner, { project_id: other });
+    expect(moved.body.project_id).toBe(other);
+    await call('PATCH', `${ws()}/repos/${lib}`, owner, { project_id: project });
 
     const over = await call('PATCH', `${ws()}/repos/${web}`, owner, {
       settings: { build_command: 'pnpm run build:ci' },

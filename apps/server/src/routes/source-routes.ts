@@ -8,6 +8,7 @@ import {
   CreateTicketRequest,
   CreateConnectorRequest,
   DeleteConfigQuery,
+  CompleteTicketRequest,
   ReviewRequest,
   UpdateConnectorRequest,
   UpdateEnvAccountRequest,
@@ -311,6 +312,20 @@ export function sourceRoutes(
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return tk.reviewTicket(db, user(req), ws, id, req.body as Static<typeof ReviewRequest>);
+    },
+  );
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/complete',
+    { schema: { params: Item, body: CompleteTicketRequest } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return tk.completeTicket(
+        db,
+        user(req),
+        ws,
+        id,
+        req.body as Static<typeof CompleteTicketRequest>,
+      );
     },
   );
   // what a round left for its reviewer: changes, screenshots, step logs (06 §6.2)

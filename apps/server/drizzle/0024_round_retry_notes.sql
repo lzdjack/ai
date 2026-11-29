@@ -1,0 +1,1 @@
+ALTER TABLE "rounds" ADD COLUMN "retry_notes" jsonb DEFAULT '[]'::jsonb NOT NULL;

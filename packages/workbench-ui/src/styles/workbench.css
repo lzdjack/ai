@@ -522,6 +522,13 @@
   padding: 16px 14px;
   border-radius: 24px;
 }
+/* 「修复完成 · 由你点」的按钮：整宽、36 高（定稿图 PC-工单-待原平台确认） */
+.wb-complete {
+  width: 100%;
+  justify-content: center;
+  height: var(--ctl-md);
+  margin-top: 8px;
+}
 .wb-mini {
   font-size: 12px;
   font-weight: 600;

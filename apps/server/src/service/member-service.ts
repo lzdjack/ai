@@ -282,10 +282,15 @@ export function deactivateMember(
           isNull(wsTickets.usedAt),
         ),
       );
+    // expired as well, as on a password reset: an old device refreshing later must not count as a
+    // replayed token, which would also end a session the person opens after signing in again
     await tx
       .update(refreshTokens)
-      .set({ revokedAt: sql`now()` })
-      .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+      .set({
+        revokedAt: sql`coalesce(${refreshTokens.revokedAt}, now())`,
+        expiresAt: sql`least(${refreshTokens.expiresAt}, ${refreshTokens.createdAt})`,
+      })
+      .where(eq(refreshTokens.userId, userId));
     for (const r of held.personal)
       await updateRow(tx, ctx, runners, r.id, { status: 'revoked' } as never);
     return toWire(userId, held);
