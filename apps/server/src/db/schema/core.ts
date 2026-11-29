@@ -104,6 +104,14 @@ export const nodeRuns = projectTable(
     skipReason: text(),
     /** the runner that holds / held this run (06 §2.5 executor_id) */
     executorId: uuid(),
+    /**
+     * Reserved from 06 §2.5 bot_runs, which M1 keeps here (one node run is one executor attempt): the
+     * part an attempt plays and the group of candidates it competes in (independent verifier / critic,
+     * 06 §14.6 item 6), and how isolated its sandbox was (06 §5.3, M3).
+     */
+    role: text(),
+    candidateGroupId: uuid(),
+    isolationTier: text(),
     structuredOutput: jsonb(),
     /** the Skill versions this run loaded or read (06 §5.9), shown on the delivery card */
     usedSkillVersions: jsonb().notNull().default([]),

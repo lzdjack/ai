@@ -87,6 +87,24 @@ export const BrowserRepro = Type.Object(
 export type BrowserRepro = Static<typeof BrowserRepro>;
 
 /**
+ * A canned answer for requests the page makes (06 §5.2 route interception, §14.6 item 6): a contract's
+ * mock response injected in the sandbox browser instead of calling the real API. Reserved: the host
+ * accepts the field but refuses non-empty lists until M2i-2 serves them.
+ */
+export const MockRule = Type.Object(
+  {
+    /** URL pattern, in the same form as repo_targets.asset_url_patterns */
+    url: Type.String({ minLength: 1, maxLength: 500 }),
+    method: Type.Optional(Type.String({ minLength: 1, maxLength: 10 })),
+    status: Type.Integer({ minimum: 100, maximum: 599 }),
+    content_type: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+    body: Type.String({ maxLength: 1_000_000 }),
+  },
+  { additionalProperties: false },
+);
+export type MockRule = Static<typeof MockRule>;
+
+/**
  * Models that fill every optional field send "" for the selector kinds they do not use; those mean
  * "not given". Returns a copy without them.
  */
