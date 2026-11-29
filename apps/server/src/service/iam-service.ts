@@ -356,6 +356,8 @@ const toWire = (n: typeof notifications.$inferSelect): Notification => ({
   title: n.title,
   body: n.body,
   link: n.link,
+  ref_type: n.refType,
+  ref_id: n.refId,
   read_at: n.readAt?.toISOString() ?? null,
   created_at: n.createdAt.toISOString(),
   rev: n.rev,
