@@ -2,19 +2,24 @@
 // is a permission key evaluated over the user's bindings (Deny-Overrides); responses carry ActionGate
 // so clients only show what the server would allow. No branch on a role name.
 import {
+  ALL_CORE,
+  CORE_PERMISSIONS,
   grants,
   type ActionGate,
+  type OrgUnitProjectGrant,
   type CreateInvitationRequest,
   type InvitationPreview,
   type Notification,
   type WorkspaceDetail,
 } from '@cloudcraft/core-protocol';
 import crypto from 'node:crypto';
-import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import { withWorkspaceTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import {
   notifications,
+  orgUnitMembers,
+  orgUnits,
   roleBindings,
   roles,
   users,
@@ -55,11 +60,27 @@ export const rolePermissions = sql<
   string[]
 >`app_role_permissions(${roles.isBuiltin}, ${roles.key}, ${roles.permissions})`;
 
-/** Workspace-wide permissions of the acting user: allowed keys minus denied ones. */
-export async function permissionsOf(tx: Tx, userId: string): Promise<Set<string>> {
+/**
+ * Permissions of the acting user, allowed keys minus denied ones (Deny-Overrides). Without a project:
+ * workspace-wide bindings only. In a project: also the bindings scoped to that project, and when the
+ * project reaches the user only through a department granting it read (org_units.default_package,
+ * 06 §2.3), only the reading keys (`…:view`, `…:read`) of what the user holds.
+ */
+export async function permissionsOf(
+  tx: Tx,
+  userId: string,
+  projectId?: string,
+): Promise<Set<string>> {
+  const scope = projectId
+    ? or(
+        eq(roleBindings.scopeType, 'workspace'),
+        and(eq(roleBindings.scopeType, 'project'), eq(roleBindings.scopeId, projectId)),
+      )
+    : eq(roleBindings.scopeType, 'workspace');
   const rows = await tx
     .select({
       effect: roleBindings.effect,
+      scopeType: roleBindings.scopeType,
       key: roleBindings.permissionKey,
       perms: rolePermissions,
     })
@@ -68,7 +89,7 @@ export async function permissionsOf(tx: Tx, userId: string): Promise<Set<string>
     .where(
       and(
         eq(roleBindings.userId, userId),
-        eq(roleBindings.scopeType, 'workspace'),
+        scope,
         isNull(roleBindings.deletedAt),
         sql`(${roleBindings.expiresAt} is null or ${roleBindings.expiresAt} > now())`,
       ),
@@ -78,7 +99,44 @@ export async function permissionsOf(tx: Tx, userId: string): Promise<Set<string>
   for (const r of rows)
     for (const k of r.perms ?? (r.key ? [r.key] : [])) (r.effect === 'deny' ? deny : allow).add(k);
   for (const k of deny) allow.delete(k);
+  if (!projectId) return allow;
+  const bound = rows.some((r) => r.effect === 'allow' && r.scopeType === 'project');
+  if (bound || grants(allow, 'core:projects:view_all')) return allow;
+  if ((await departmentAccess(tx, userId, projectId)) === 'read') {
+    // core:* stands for every key; spell out the reading ones it covers
+    const keys = allow.has(ALL_CORE) ? [...CORE_PERMISSIONS, ...allow] : [...allow];
+    return new Set(keys.filter((k) => k !== ALL_CORE && READ_KEY.test(k)));
+  }
   return allow;
+}
+
+const READ_KEY = /:(view|read)$/;
+
+/** The strongest access the user's departments grant the project: write, read, or null. */
+export async function departmentAccess(tx: Tx, userId: string, projectId: string) {
+  const rows = await tx
+    .select({ pkg: orgUnits.defaultPackage })
+    .from(orgUnitMembers)
+    .innerJoin(orgUnits, and(eq(orgUnits.id, orgUnitMembers.orgUnitId), isNull(orgUnits.deletedAt)))
+    .where(
+      and(
+        eq(orgUnitMembers.userId, userId),
+        isNull(orgUnitMembers.deletedAt),
+        sql`(${orgUnitMembers.expiresAt} is null or ${orgUnitMembers.expiresAt} > now())`,
+      ),
+    );
+  let best: 'read' | 'write' | null = null;
+  for (const r of rows)
+    for (const e of packageProjects(r.pkg))
+      if (e.project_id === projectId && e.access !== 'none')
+        best = best === 'write' || e.access === 'write' ? 'write' : 'read';
+  return best;
+}
+
+/** default_package.projects, tolerating rows written before the field existed */
+export function packageProjects(pkg: unknown): OrgUnitProjectGrant[] {
+  const ps = (pkg as { projects?: unknown } | null)?.projects;
+  return Array.isArray(ps) ? (ps as OrgUnitProjectGrant[]) : [];
 }
 
 export function gate(perms: Set<string>, key: string): ActionGate {
@@ -142,11 +200,32 @@ export function listMembers(db: Db, userId: string, wsId: string) {
       .from(roleBindings)
       .innerJoin(roles, eq(roles.id, roleBindings.roleId))
       .where(and(isNull(roleBindings.deletedAt), eq(roleBindings.scopeType, 'workspace')));
+    const ous = await tx
+      .select()
+      .from(orgUnitMembers)
+      .innerJoin(
+        orgUnits,
+        and(eq(orgUnits.id, orgUnitMembers.orgUnitId), isNull(orgUnits.deletedAt)),
+      )
+      .where(
+        and(
+          isNull(orgUnitMembers.deletedAt),
+          sql`(${orgUnitMembers.expiresAt} is null or ${orgUnitMembers.expiresAt} > now())`,
+        ),
+      );
     return ms.map(({ m, u }) => ({
       user_id: u.id,
       display_name: u.name,
       email: u.email,
       roles: bs.filter((b) => b.userId === u.id).map((b) => b.key),
+      org_units: ous
+        .filter((o) => o.org_unit_members.userId === u.id)
+        .sort((a, b) => Number(b.org_unit_members.isPrimary) - Number(a.org_unit_members.isPrimary))
+        .map(({ org_unit_members: o }) => ({
+          org_unit_id: o.orgUnitId,
+          is_primary: o.isPrimary,
+          expires_at: o.expiresAt?.toISOString() ?? null,
+        })),
       joined_at: m.createdAt.toISOString(),
     }));
   });
@@ -180,6 +259,13 @@ export function createInvitation(
     const projectIds = req.project_ids ?? [];
     if (projectIds.some((p) => !visible.includes(p)))
       throw new ApiFailure(403, 'invitation.project_not_visible');
+    if (req.org_unit_id) {
+      const [unit] = await tx
+        .select({ id: orgUnits.id })
+        .from(orgUnits)
+        .where(and(eq(orgUnits.id, req.org_unit_id), isNull(orgUnits.deletedAt)));
+      if (!unit) throw new ApiFailure(404, 'org_unit.not_found');
+    }
     const token = randomToken(32);
     const code = newShortCode();
     const ttl = req.ttl_hours ?? 24;
@@ -201,6 +287,7 @@ export function createInvitation(
       shortCodeHash: invitationHash(code),
       presetRoleId: role.id,
       presetProjectIds: projectIds,
+      presetOrgUnitId: req.org_unit_id ?? null,
       createdBy: userId,
       expiresAt: sql`now() + make_interval(hours => ${ttl})` as never,
     });
@@ -295,6 +382,11 @@ export async function acceptInvitation(
         .from(roleBindings)
         .where(and(eq(roleBindings.userId, userId), sql`${roleBindings.createdAt} = now()`)))
         await recordWritten(tx, ctx, roleBindings, b);
+      for (const m of await tx
+        .select()
+        .from(orgUnitMembers)
+        .where(and(eq(orgUnitMembers.userId, userId), sql`${orgUnitMembers.createdAt} = now()`)))
+        await recordWritten(tx, ctx, orgUnitMembers, m);
       const [inv] = await tx
         .select()
         .from(workspaceInvitations)
@@ -361,6 +453,8 @@ const toWire = (n: typeof notifications.$inferSelect): Notification => ({
   title: n.title,
   body: n.body,
   link: n.link,
+  ref_type: n.refType,
+  ref_id: n.refId,
   read_at: n.readAt?.toISOString() ?? null,
   created_at: n.createdAt.toISOString(),
   rev: n.rev,

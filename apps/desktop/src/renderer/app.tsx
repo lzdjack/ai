@@ -9,11 +9,13 @@ import type {
   CollectStatus,
   IdentityRow,
   Me,
+  Notification as Notice,
   PluginInfo,
   ReleaseList,
   TicketDetail,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
+import { parseDeepLink, ticketLink } from '@cloudcraft/core-protocol';
 import {
   AppShell,
   Dock,
@@ -50,6 +52,7 @@ import {
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { deliveryCalls, intakeCalls, onboardingCalls, settingsCalls, ticketCalls } from './api.ts';
+import { host } from './host.ts';
 import { aboutTicket, aboutTickets, useLive } from './live.ts';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
@@ -224,6 +227,30 @@ function LiveApp({
   const [releaseTodo, setReleaseTodo] = useState<string | null>(null);
 
   const live = useLive(ws);
+  // a ticket asked for by a cloudcraft:// link or a clicked notice, opened once the list has it
+  const [wanted, setWanted] = useState<string | null>(null);
+  useEffect(() => {
+    const links = host.notifications_deepLink;
+    if (!links.available) return;
+    return links.onOpenLink((link) => {
+      const to = parseDeepLink(link);
+      if (to?.kind !== 'ticket' || to.workspace_id !== ws) return;
+      setDock('chat');
+      setWanted(to.ticket_id);
+    });
+  }, [ws]);
+  // the caller's new notices become system notifications; a ticket's one opens the ticket
+  useEffect(() => {
+    const notices = host.notifications_deepLink;
+    if (!notices.available) return;
+    return live.onChange((c) => {
+      if (c.entity !== 'notification' || c.op !== 'upsert' || c.rev !== 0 || !c.row) return;
+      const n = c.row as unknown as Notice;
+      const link = n.ref_type === 'ticket' && n.ref_id ? ticketLink(ws, n.ref_id) : n.link;
+      // refused by the system (not allowed, no notification centre): the notice stays in the list
+      void notices.show({ title: n.title, body: n.body, link }).catch(() => {});
+    });
+  }, [live, ws]);
   // an answer for a ticket that is no longer open is dropped
   const openId = useRef(selected);
   openId.current = selected;
@@ -284,9 +311,14 @@ function LiveApp({
   };
   // open the first ticket of the list
   useEffect(() => {
+    if (wanted && items.some((x) => x.id === wanted)) {
+      setSelected(wanted);
+      setWanted(null);
+      return;
+    }
     const first = groups[0]?.items[0]?.id ?? null;
     if (!selected || !items.some((x) => x.id === selected)) setSelected(first);
-  }, [groups, items, selected]);
+  }, [groups, items, selected, wanted]);
   // projects (for the new-ticket dialog and the meta line) and their test environments
   useEffect(() => {
     void Promise.all([setup.projects(), setup.repos()]).then(async ([ps, rs]) => {

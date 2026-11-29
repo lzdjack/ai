@@ -84,6 +84,14 @@ export const Member = Type.Object({
   display_name: Type.String(),
   email: Type.String(),
   roles: Type.Array(Type.String()),
+  /** departments: the primary one and secondments still running (06 §2.3) */
+  org_units: Type.Array(
+    Type.Object({
+      org_unit_id: Uuid,
+      is_primary: Type.Boolean(),
+      expires_at: Type.Union([Type.String(), Type.Null()]),
+    }),
+  ),
   joined_at: Type.String(),
 });
 
@@ -93,6 +101,8 @@ export const CreateInvitationRequest = Type.Object({
   role_key: Type.String({ minLength: 1, maxLength: 40 }),
   project_ids: Type.Optional(Type.Array(Uuid, { maxItems: 50 })),
   ttl_hours: Type.Optional(Type.Integer({ minimum: 1, maximum: 24 * 14 })),
+  /** a department invitation link: the new member joins this department */
+  org_unit_id: Type.Optional(Uuid),
 });
 export type CreateInvitationRequest = Static<typeof CreateInvitationRequest>;
 
@@ -134,6 +144,9 @@ export const Notification = Type.Object({
   title: Type.String(),
   body: Type.String(),
   link: Type.Union([Type.String(), Type.Null()]),
+  /** what it is about (`ticket`, …): the desktop client opens it when the notice is clicked */
+  ref_type: Type.Union([Type.String(), Type.Null()]),
+  ref_id: Type.Union([Uuid, Type.Null()]),
   read_at: Type.Union([Type.String(), Type.Null()]),
   created_at: Type.String(),
   rev: Type.Integer(),

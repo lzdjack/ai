@@ -1,6 +1,7 @@
 // Talks to cc-app (docs/06 §1.3, §10.1): Bearer access token, refreshed once on 401 with the stored
-// refresh token. In the browser the tokens live in localStorage ("remember me") or sessionStorage;
-// U2 moves them to Electron safeStorage through HostPlatformAdapter.secureStorage.
+// refresh token. The tokens are kept through HostPlatformAdapter.secureStorage: in the desktop client
+// encrypted with the system keychain, in a plain browser localStorage ("remember me") or
+// sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
   CollectStatus,
   ConnectorRow,
@@ -46,6 +47,7 @@ import type {
   RestoreResult,
 } from '@cloudcraft/core-protocol';
 import type { IntakeCalls, OnboardingCalls, SettingsCalls } from '@cloudcraft/workbench-ui';
+import { host } from './host.ts';
 
 const KEY = 'cc.session';
 
@@ -66,9 +68,12 @@ interface Stored {
   remember: boolean;
 }
 
-function load(): Stored | null {
+const store = host.secureStorage;
+
+async function load(): Promise<Stored | null> {
+  if (!store.available) return null;
   try {
-    const raw = localStorage.getItem(KEY) ?? sessionStorage.getItem(KEY);
+    const raw = await store.get(KEY);
     return raw ? (JSON.parse(raw) as Stored) : null;
   } catch {
     return null;
@@ -76,16 +81,18 @@ function load(): Stored | null {
 }
 
 function save(s: Stored | null) {
-  try {
-    localStorage.removeItem(KEY);
-    sessionStorage.removeItem(KEY);
-    if (s) (s.remember ? localStorage : sessionStorage).setItem(KEY, JSON.stringify(s));
-  } catch {
-    // storage blocked: the session lasts as long as this page
-  }
+  if (!store.available) return;
+  // storage refused (no keychain, blocked): the session lasts as long as this page
+  void (s ? store.set(KEY, JSON.stringify(s), { persist: s.remember }) : store.remove(KEY)).catch(
+    () => {},
+  );
 }
 
-let session: Stored | null = load();
+let session: Stored | null = null;
+/** the stored session is read once at start; the page renders after it */
+export const sessionReady: Promise<void> = load().then((s) => {
+  session = s;
+});
 
 async function raw(
   method: string,

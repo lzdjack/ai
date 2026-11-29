@@ -56,6 +56,7 @@ import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { nextTicketNo } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
+import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, notify, permissionsOf } from './iam-service.ts';
@@ -235,7 +236,7 @@ export function createTicket(
   req: CreateTicketRequest,
 ) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId), 'core:tickets:create'))
+    if (!grants(await permissionsOf(tx, userId, projectId), 'core:tickets:create'))
       throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:create' });
     const [project] = await tx
       .select()
@@ -469,7 +470,7 @@ export function createEnvironment(
   req: { env_code: string; name: string; env_tier: string; entry_url: string },
 ) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId), 'core:projects:manage'))
+    if (!grants(await permissionsOf(tx, userId, projectId), 'core:projects:manage'))
       throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
     const e = await insertRow(tx, ctx, environments, {
       projectId,
@@ -802,6 +803,7 @@ export function reviewTicket(
     const fresh = await updateRow(tx, ctx, tickets, t.id, {
       status: empty ? 'done' : 'approved',
     } as never);
+    if (empty) await freezeApprovedRound(tx, ctx, round.id);
     await publish(tx, ctx, {
       entity: 'ticket',
       entityId: fresh.id,
@@ -849,6 +851,14 @@ export async function restartRound(
   },
 ) {
   const [round] = await tx.select().from(rounds).where(eq(rounds.id, o.roundId));
+  // the round sent back is a negative sample of the eval set (06 §8 item 6)
+  await freezeEvalCase(tx, ctx, o.roundId, {
+    label: 'rejected',
+    cause: o.cause,
+    comment: o.comment,
+    category: o.category ?? null,
+    location: o.location ?? null,
+  });
   const [project] = await tx.select().from(projects).where(eq(projects.id, t.projectId));
   const repoSpecs = await projectRepoSpecs(tx, t.projectId);
   if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');

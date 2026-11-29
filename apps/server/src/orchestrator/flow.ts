@@ -5,6 +5,7 @@ import type { ActorCtx, Tx } from '../db/client.ts';
 import { flowInstances, nodeRuns } from '../db/schema/index.ts';
 import { NotFoundError, insertRow, updateRow } from '../db/write.ts';
 import { publish } from '../service/changes.ts';
+import { freezeApprovedRound } from '../service/eval-case-service.ts';
 import {
   PLAN_SCHEMA_VERSION,
   advance,
@@ -163,6 +164,9 @@ async function signal(
       }
       case 'finish_flow':
         await updateRow(tx, ctx, flowInstances, flowInstanceId, { status: c.status });
+        // the ticket is released: its approved round joins the eval set (06 §8 item 6)
+        if (c.status === 'done' && flow.kind === 'delivery' && flow.roundId)
+          await freezeApprovedRound(tx, ctx, flow.roundId);
         break;
     }
   }

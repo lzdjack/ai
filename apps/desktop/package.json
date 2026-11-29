@@ -3,10 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "PC 客户端：渲染进程先在浏览器里开发（U1），U2 再套 Electron 外壳",
+  "description": "PC 客户端：渲染进程（Vite + React）和 Electron 外壳（主进程、预加载）",
+  "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "electron": "node build-electron.mjs && electron ."
   },
   "dependencies": {
     "@cloudcraft/core-protocol": "workspace:*",
@@ -19,6 +21,8 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "electron": "45.5.0",
+    "esbuild": "0.28.2",
     "vite": "8.3.8"
   }
 }

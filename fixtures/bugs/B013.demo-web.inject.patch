@@ -1,0 +1,13 @@
+diff --git a/src/i18n/en-US.ts b/src/i18n/en-US.ts
+index c96f7b3..f5e19a5 100644
+--- a/src/i18n/en-US.ts
++++ b/src/i18n/en-US.ts
+@@ -5,7 +5,7 @@ export const enUS: Record<MessageKey, string> = {
+   'nav.list': 'Approvals',
+   'nav.new': 'New request',
+   'list.keyword': 'Search title or applicant',
+-  'list.status.all': 'All statuses',
++  'list.status.all': '全部状态',
+   'list.col.title': 'Title',
+   'list.col.applicant': 'Applicant',
+   'list.col.amount': 'Amount',

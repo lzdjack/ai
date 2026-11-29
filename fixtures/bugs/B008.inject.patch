@@ -1,0 +1,12 @@
+diff --git a/src/pages/approvals/filter.ts b/src/pages/approvals/filter.ts
+index 6f78450..4eb5bdc 100644
+--- a/src/pages/approvals/filter.ts
++++ b/src/pages/approvals/filter.ts
+@@ -11,6 +11,6 @@ export function filterApprovals(list: Approval[], opts: { status: StatusFilter;
+   return list.filter(
+     (a) =>
+       (opts.status === 'all' || a.status === opts.status) &&
+-      (!kw || a.title.toLowerCase().includes(kw) || a.applicant_name.includes(kw)),
++      (!kw || a.title.toLowerCase().includes(kw) || a.applicant_name === kw),
+   );
+ }

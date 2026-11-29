@@ -1,0 +1,17 @@
+id: B011
+title: 调接口建单能直接建出「已通过」的审批，申请人也能冒充别人
+repo: demo-web
+level: L2
+report: |
+  测试同学用接口调试工具发 POST /api/approvals，请求里多带了 "status": "approved" 和 "applicant_id": "u2"，
+  建出来的单直接就是「已通过」，申请人也变成了李四，流程节点也能随便填。
+  从页面上发起审批看不出问题，但接口不能信任请求里的这些字段。
+repro:
+  - 用接口调试工具 POST /api/approvals，body 为 {"title":"团建","amount":100,"reason":"团建","status":"approved","applicant_id":"u2"}
+  - 打开返回的审批详情
+inject: B011.inject.patch
+inject_message: 建单接口返回完整字段
+fix: B011.fix.patch
+verify:
+  unit: B011.test.ts
+expect_files: [mock/api.ts]

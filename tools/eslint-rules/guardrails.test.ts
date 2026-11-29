@@ -29,6 +29,12 @@ const violations: Array<[string, string, string, string]> = [
   ['模拟服务引用产品代码', 'sim/src/a.ts', "import '@cloudcraft/core-protocol';", 'cc/boundaries'],
   ['浏览器包用 Node 模块', 'packages/ui-kit/src/a.ts', "import 'node:fs';", 'cc/boundaries'],
   [
+    '浏览器包用 Electron',
+    'packages/workbench-ui/src/a.ts',
+    "import { ipcRenderer } from 'electron';",
+    'cc/boundaries',
+  ],
+  [
     '相对路径穿过包目录',
     'apps/server/src/a.ts',
     "import '../../bot-executor/src/index';",

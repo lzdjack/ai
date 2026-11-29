@@ -1,0 +1,13 @@
+diff --git a/src/i18n/index.tsx b/src/i18n/index.tsx
+index c2287a9..d43b196 100644
+--- a/src/i18n/index.tsx
++++ b/src/i18n/index.tsx
+@@ -6,7 +6,7 @@ import { zhCN, type MessageKey } from './zh-CN';
+ export const MESSAGES: Record<Locale, Record<MessageKey, string>> = { 'zh-CN': zhCN, 'en-US': enUS };
+ 
+ export function translate(locale: Locale, key: MessageKey, vars: Record<string, string | number> = {}): string {
+-  return MESSAGES[locale][key].replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ''));
++  return MESSAGES[locale][key].replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] || ''));
+ }
+ 
+ const Ctx = createContext<{ locale: Locale; setLocale: (l: Locale) => void }>({

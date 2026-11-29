@@ -1,0 +1,16 @@
+id: B008
+title: 按申请人搜索要输全名才搜得到
+repo: demo-web
+level: L0
+report: |
+  搜索框里输「张」搜不到张三的单，必须输完整的「张三」才行。
+  搜标题是可以只输一部分的，比如输「差旅」能搜到所有差旅报销。
+repro:
+  - 打开 /#/approvals
+  - 搜索框输入「张」
+inject: B008.inject.patch
+inject_message: 搜索按申请人姓名匹配
+fix: B008.fix.patch
+verify:
+  unit: B008.test.ts
+expect_files: [src/pages/approvals/filter.ts]

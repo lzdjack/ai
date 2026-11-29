@@ -26,8 +26,9 @@ end $$;
 -- ---------- entering a workspace ----------
 
 -- Projects the user may see in the workspace (06 §2.3): every live project when a workspace-wide
--- allow binding grants core:* or core:projects:view_all, otherwise the projects bound to the user;
--- a deny binding on a project hides it either way (Deny-Overrides). Role permissions go through
+-- allow binding grants core:* or core:projects:view_all, otherwise the projects bound to the user or
+-- granted (read / write) by a department they are in; a deny binding on a project hides it either
+-- way (Deny-Overrides). Role permissions go through
 -- app_role_permissions (generated builtin-roles.sql), so built-in roles follow the code.
 create or replace function app_resolve_visibility(p_user uuid, p_workspace uuid) returns uuid[]
 language sql stable security definer set search_path = public, pg_temp as $$
@@ -50,6 +51,18 @@ language sql stable security definer set search_path = public, pg_temp as $$
               and (b.perms && array['core:*', 'core:projects:view_all']))
       or exists (select 1 from b where b.effect = 'allow' and b.scope_type = 'project'
                  and b.scope_id = p.id)
+      -- a department the user is in grants the project read or write (default_package, P10)
+      or exists (
+        select 1 from org_unit_members m
+        join org_units u on u.workspace_id = m.workspace_id and u.id = m.org_unit_id
+                        and u.deleted_at is null
+        cross join lateral jsonb_array_elements(
+          case when jsonb_typeof(u.default_package->'projects') = 'array'
+               then u.default_package->'projects' else '[]'::jsonb end) e
+        where m.workspace_id = p_workspace and m.user_id = p_user and m.deleted_at is null
+          and (m.expires_at is null or m.expires_at > now())
+          and e->>'project_id' = p.id::text and e->>'access' in ('read', 'write')
+      )
     )
 $$;
 
@@ -186,6 +199,17 @@ begin
     insert into role_bindings (workspace_id, user_id, role_id, scope_type, scope_id)
     values (i.workspace_id, p_user, i.preset_role_id, 'project', p);
   end loop;
+  -- a department invitation link: joins that department, as primary unless the member has one
+  if i.preset_org_unit_id is not null and exists (
+    select 1 from org_units u where u.workspace_id = i.workspace_id and u.id = i.preset_org_unit_id
+      and u.deleted_at is null
+  ) then
+    insert into org_unit_members (workspace_id, org_unit_id, user_id, is_primary)
+    values (i.workspace_id, i.preset_org_unit_id, p_user, not exists (
+      select 1 from org_unit_members m where m.workspace_id = i.workspace_id and m.user_id = p_user
+        and m.is_primary and m.deleted_at is null))
+    on conflict do nothing;
+  end if;
   update workspace_invitations
     set accepted_at = now(), accepted_by = p_user, rev = rev + 1, updated_at = now()
   where id = i.id;

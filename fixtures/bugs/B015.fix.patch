@@ -1,0 +1,13 @@
+diff --git a/src/pages/approvals/validate.ts b/src/pages/approvals/validate.ts
+index 77cd0d3..ed92dca 100644
+--- a/src/pages/approvals/validate.ts
++++ b/src/pages/approvals/validate.ts
+@@ -6,7 +6,7 @@ export type FormErrors = Partial<Record<keyof NewApproval, MessageKey>>;
+ /** 发起审批表单校验；返回各字段的报错词条，空对象表示通过 */
+ export function validateApproval(v: Partial<NewApproval>): FormErrors {
+   const errors: FormErrors = {};
+-  const title = v.title ?? '';
++  const title = v.title?.trim() ?? '';
+   if (!title) errors.title = 'form.title.required';
+   else if (title.length > 40) errors.title = 'form.title.too_long';
+   if (typeof v.amount !== 'number' || Number.isNaN(v.amount)) errors.amount = 'form.amount.required';

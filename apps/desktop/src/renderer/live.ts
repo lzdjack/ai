@@ -14,6 +14,8 @@ const RETRY_MAX_MS = 30_000;
 export interface Live {
   /** Reads now, and again whenever `wants` matches or changes may have been missed. */
   follow(read: () => Promise<unknown>, wants: (c: ChangeData) => boolean): () => void;
+  /** every change as it arrives (not the ones missed while offline: those are re-read) */
+  onChange(fn: (c: ChangeData) => void): () => void;
 }
 
 /** any ticket of the workspace: the list and its counts */
@@ -47,6 +49,7 @@ interface Watcher {
 
 export function useLive(workspaceId: string): Live {
   const watchers = useMemo(() => new Set<Watcher>(), []);
+  const listeners = useMemo(() => new Set<(c: ChangeData) => void>(), []);
 
   useEffect(() => {
     let socket: WebSocket | null = null;
@@ -73,6 +76,7 @@ export function useLive(workspaceId: string): Live {
           const m = JSON.parse(String(e.data)) as WsEnvelope;
           if (m.op === 'change') {
             for (const w of watchers) if (w.wants(m.data)) void w.run();
+            for (const fn of listeners) fn(m.data);
           } else if (m.op === 'hello') {
             online = true;
             wait = 1000;
@@ -99,7 +103,7 @@ export function useLive(workspaceId: string): Live {
       clearTimeout(retry);
       socket?.close();
     };
-  }, [workspaceId, watchers]);
+  }, [workspaceId, watchers, listeners]);
 
   return useMemo(
     () => ({
@@ -109,7 +113,11 @@ export function useLive(workspaceId: string): Live {
         void w.run();
         return () => void watchers.delete(w);
       },
+      onChange(fn) {
+        listeners.add(fn);
+        return () => void listeners.delete(fn);
+      },
     }),
-    [watchers],
+    [watchers, listeners],
   );
 }

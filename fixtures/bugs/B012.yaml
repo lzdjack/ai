@@ -1,0 +1,16 @@
+id: B012
+title: 日期没有补零，列表里显示成「2026-11-5」
+repo: demo-lib
+level: L0
+report: |
+  列表和详情里 1 号到 9 号的日期显示成「2026-11-5 09:30」这样，日没有补零，
+  和「2026-11-15」排在一列里对不齐。月份是补了零的。
+repro:
+  - 打开 /#/approvals
+  - 看 11 月 1 日到 9 日提交的单的「提交时间」
+inject: B012.inject.patch
+inject_message: 中文日期格式调整
+fix: B012.fix.patch
+verify:
+  unit: B012.test.ts
+expect_files: [src/format/date.ts]

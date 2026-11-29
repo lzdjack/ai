@@ -1,0 +1,13 @@
+diff --git a/src/format/date.ts b/src/format/date.ts
+index f8eda22..b8bbdc4 100644
+--- a/src/format/date.ts
++++ b/src/format/date.ts
+@@ -13,7 +13,7 @@ export function formatDate(iso: string, locale: Locale = 'zh-CN'): string {
+ /** 日期加时分：2026-11-27 09:30 */
+ export function formatDateTime(iso: string, locale: Locale = 'zh-CN'): string {
+   const d = beijing(iso);
+-  return `${formatDate(iso, locale)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
++  return `${formatDate(iso, locale)} ${pad(d.getUTCHours() % 12)}:${pad(d.getUTCMinutes())}`;
+ }
+ 
+ function beijing(iso: string): Date {

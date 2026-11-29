@@ -103,8 +103,14 @@ function systemPrompt(step: StepAssignment, cfg: FixConfig): string {
 - For a bug that shows on a page of a browser-verified repository, also give browser_repro in
   submit_delivery: steps the host runs in a real browser on the deployed test environment, with
   your build of that repository swapped in. It must fail on an expect_text step before your fix
-  and pass after it. You cannot open the browser yourself; take paths, texts and locators from the
-  source code.`
+  and pass after it. Only the built front-end files are swapped in; the environment has its own
+  backend, so a bug in a dev server, mock API or other code outside the build cannot show there:
+  leave browser_repro out for it. You cannot open the browser yourself; take paths, texts and locators from the
+  source code. The environment is shared and never reset: it may hold more records than the seed
+  data, and records your steps create in the before run are still there in the after run. Make
+  each expect_text hold whatever other records exist: do not expect exact totals or page counts,
+  and before checking which record comes first, narrow the list (search or filter) to records
+  you know.`
     : '';
   return `You are fixing one reported bug in a sandboxed checkout.
 

@@ -293,3 +293,52 @@ export const evidences = projectTable(
     enumCheck('evidences_storage_check', 'storage_state', ['active', 'purged_by_ttl']),
   ],
 );
+
+/**
+ * One eval case (06 §2.13, §8 item 6): a reviewed round frozen for later replays. An approved round
+ * whose ticket is done is a pass; a round sent back (code review, retest or MR review) is a negative
+ * sample. Frozen once per round and never changed: the report, the repositories at base_sha, what the
+ * host replayed, and the final change as base_sha..head_sha per repository (the commits stay in git).
+ */
+export const evalCases = projectTable(
+  'eval_cases',
+  {
+    ticketId: uuid().notNull(),
+    roundId: uuid().notNull(),
+    roundNo: integer().notNull(),
+    label: text().notNull(),
+    /** why a negative sample was sent back; null for a pass */
+    rejectCause: text(),
+    /** the report as the Bot saw it: title, body, repro steps, priority, collected source */
+    ticketSnapshot: jsonb().notNull(),
+    /** DeliveryRepoFacts[] of the round: branch, base_sha, head_sha, files, lines */
+    repos: jsonb().notNull(),
+    /** repro tests, whether a browser repro ran, and the host's verdict and fingerprints */
+    repro: jsonb().notNull(),
+    /** the reviewer's words for a negative sample (comment, category, where) */
+    review: jsonb(),
+    riskLevel: text(),
+    model: text(),
+    skillsSnapshot: jsonb().notNull().default({}),
+  },
+  (t) => [
+    foreignKey({
+      name: 'eval_cases_ticket_fk',
+      columns: [t.workspaceId, t.ticketId],
+      foreignColumns: [tickets.workspaceId, tickets.id],
+    }),
+    foreignKey({
+      name: 'eval_cases_round_fk',
+      columns: [t.workspaceId, t.roundId],
+      foreignColumns: [rounds.workspaceId, rounds.id],
+    }),
+    unique('eval_cases_round_key').on(t.roundId),
+    index('eval_cases_project_idx').on(t.projectId, t.createdAt),
+    enumCheck('eval_cases_label_check', 'label', ['approved', 'rejected']),
+    enumCheck('eval_cases_cause_check', 'reject_cause', [
+      'code_rejected',
+      'test_rejected',
+      'mr_rejected',
+    ]),
+  ],
+);

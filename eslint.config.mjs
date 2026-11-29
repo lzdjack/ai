@@ -20,6 +20,7 @@ export default defineConfig(
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      '**/dist-electron/**',
       '**/.turbo/**',
       'coverage/**',
       'docs/**',

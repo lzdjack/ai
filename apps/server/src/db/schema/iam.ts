@@ -6,8 +6,10 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -139,6 +141,70 @@ export const roleBindings = workspaceTable(
   { definerAccess: true },
 );
 
+/**
+ * The department tree (06 §2.3), edited by hand in M1 (source 'manual'; organisation sync plugins
+ * write their own source). Tree writes take the advisory lock cc:org_tree for the workspace.
+ * default_package: what members get from the department — M1 applies `projects`
+ * ([{project_id, access: 'read' | 'write' | 'none'}]); never personal credentials.
+ */
+export const orgUnits = workspaceTable(
+  'org_units',
+  {
+    parentId: uuid(),
+    name: text().notNull(),
+    leadUserId: uuid().references(() => users.id),
+    source: text().notNull().default('manual'),
+    externalDeptId: text(),
+    sortOrder: integer().notNull().default(0),
+    defaultPackage: jsonb().notNull().default({}),
+  },
+  (t) => [
+    foreignKey({
+      name: 'org_units_parent_fk',
+      columns: [t.workspaceId, t.parentId],
+      foreignColumns: [t.workspaceId, t.id],
+    }),
+    index('org_units_parent_idx').on(t.workspaceId, t.parentId),
+    uniqueIndex('org_units_name_key')
+      .on(
+        t.workspaceId,
+        sql`coalesce(${t.parentId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+        t.name,
+      )
+      .where(sql`deleted_at is null`),
+  ],
+  { definerAccess: true },
+);
+
+/** Who is in a department: one primary department per member, others as secondments until expires_at. */
+export const orgUnitMembers = workspaceTable(
+  'org_unit_members',
+  {
+    orgUnitId: uuid().notNull(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    isPrimary: boolean().notNull().default(false),
+    expiresAt: ts(),
+    source: text().notNull().default('manual'),
+  },
+  (t) => [
+    foreignKey({
+      name: 'org_unit_members_unit_fk',
+      columns: [t.workspaceId, t.orgUnitId],
+      foreignColumns: [orgUnits.workspaceId, orgUnits.id],
+    }),
+    uniqueIndex('org_unit_members_key')
+      .on(t.orgUnitId, t.userId)
+      .where(sql`deleted_at is null`),
+    uniqueIndex('org_unit_members_primary_key')
+      .on(t.workspaceId, t.userId)
+      .where(sql`is_primary and deleted_at is null`),
+    index('org_unit_members_user_idx').on(t.workspaceId, t.userId),
+  ],
+  { definerAccess: true },
+);
+
 export const workspaceInvitations = workspaceTable(
   'workspace_invitations',
   {
@@ -146,6 +212,8 @@ export const workspaceInvitations = workspaceTable(
     tokenHash: text().notNull(),
     shortCodeHash: text().notNull(),
     presetRoleId: uuid().notNull(),
+    /** a department invitation link (01 §10.7 「生成本部门邀请链接」): joins that department as primary */
+    presetOrgUnitId: uuid(),
     presetProjectIds: uuid()
       .array()
       .notNull()
@@ -159,6 +227,11 @@ export const workspaceInvitations = workspaceTable(
     revokedAt: ts(),
   },
   (t) => [
+    foreignKey({
+      name: 'workspace_invitations_unit_fk',
+      columns: [t.workspaceId, t.presetOrgUnitId],
+      foreignColumns: [orgUnits.workspaceId, orgUnits.id],
+    }),
     unique('workspace_invitations_token_key').on(t.tokenHash),
     unique('workspace_invitations_code_key').on(t.shortCodeHash),
     uniqueIndex('workspace_invitations_pending_email_key')
