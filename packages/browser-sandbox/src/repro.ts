@@ -10,6 +10,7 @@ import type {
   BrowserRepro,
   BrowserStep,
   DistReplaceInvariants,
+  MockRule,
 } from '@cloudcraft/core-protocol';
 import { locatorError } from '@cloudcraft/core-protocol';
 import { INTEGRITY_GUARD, rewriteEntry } from './entry.ts';
@@ -28,6 +29,8 @@ export interface BrowserRunOptions {
   prefix: string;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** answers injected for matching requests (06 §14.6 item 6); refused when non-empty until M2i-2 */
+  mockRules?: MockRule[];
 }
 
 export interface BrowserStepResult {
@@ -54,6 +57,9 @@ export interface BrowserRunResult {
   denied: string[];
   /** old production chunks the page asked for (STALE_PROD_CHUNK_REQUESTED) */
   stale: string[];
+  /** the recorded session's replay.json and, for failed runs, the trace (06 §5.2; written from M2i-1) */
+  replay?: { file: string; sha256: string };
+  trace?: { file: string; sha256: string };
   error?: string;
   ms: number;
 }
@@ -90,6 +96,8 @@ const MIME: Record<string, string> = {
 };
 
 export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunResult> {
+  // a mock that is silently not served would make a repro pass or fail for the wrong reason
+  if (o.mockRules?.length) throw new Error('browser-sandbox: mockRules are not served yet');
   const started = Date.now();
   const m = new DistAssetMatcher({
     distDir: o.distDir,

@@ -33,6 +33,8 @@ export const botQuestions = projectTable(
     answer: text(),
     answeredBy: uuid().references(() => users.id),
     answeredAt: timestamp({ withTimezone: true }),
+    /** stays with the project it was asked in if the ticket moves (06 §2.5, §14.6 item 4) */
+    visibilityScope: text().notNull().default('project_only'),
   },
   (t) => [
     foreignKey({
@@ -101,6 +103,8 @@ export const assistantMessages = workspaceTable(
     model: text(),
     /** what the model proxy counted for this answer (06 §11.1) */
     usage: jsonb(),
+    /** stays with the project it was asked in if the ticket moves (06 §2.5, §14.6 item 4) */
+    visibilityScope: text().notNull().default('project_only'),
   },
   (t) => [
     foreignKey({

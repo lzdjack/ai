@@ -12,3 +12,4 @@ export * from './workflow.ts';
 export * from './skills.ts';
 export * from './ai.ts';
 export * from './assistant.ts';
+export * from './modules.ts';

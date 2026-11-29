@@ -569,6 +569,11 @@ export function TicketView(
     onTab: (t: TicketTab) => void;
     /** the open tab's content, shown in place of the conversation */
     panel?: ReactNode;
+    /**
+     * The plugin slot ticket.header.banner (06 §12.2 views, §14.6 item 6): a strip under the tabs that
+     * takes no space while nothing fills it. Plugins fill it from M2b-4.
+     */
+    banner?: ReactNode;
   } & ReviewActions,
 ) {
   const t = useT();
@@ -654,6 +659,7 @@ export function TicketView(
             </a>
           ) : null}
         </div>
+        {p.banner}
       </header>
       {p.panel ? (
         p.panel

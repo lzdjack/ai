@@ -1,6 +1,6 @@
 // Accounts, sessions, roles, invitations and notifications (docs/06 §2.3, §2.8, §2.9, §10.1).
 // Class A (global, authorised by user id): user_auth_tokens, refresh_tokens, ws_tickets,
-// auth_rate_limits. Class B/C (workspace, FORCE RLS): roles, role_bindings, workspace_invitations,
+// auth_rate_limits, and the reserved user_auth_methods (SSO, M3) and devices (phone push, M3). Class B/C (workspace, FORCE RLS): roles, role_bindings, workspace_invitations,
 // notifications.
 import { sql } from 'drizzle-orm';
 import {
@@ -17,10 +17,57 @@ import {
   unique,
   uniqueIndex,
   uuid,
+  varchar,
 } from 'drizzle-orm/pg-core';
 import { enumCheck, users, workspaceTable } from './tenant.ts';
 
 const ts = () => timestamp({ withTimezone: true });
+
+/**
+ * Reserved for SSO / SCIM (06 §2.3, §13.6 item 8; M3): an outside identity of an account. provider is
+ * an open name (email / oidc / saml / scim:<plugin>), never a fixed list of vendors. Empty until M3.
+ */
+export const userAuthMethods = pgTable('user_auth_methods', {
+  id: uuid().primaryKey().defaultRandom(),
+  userId: uuid()
+    .notNull()
+    .references(() => users.id),
+  provider: varchar({ length: 64 }).notNull(),
+  subject: text().notNull(),
+  tenantKey: text(),
+  createdAt: ts().notNull().defaultNow(),
+  updatedAt: ts().notNull().defaultNow(),
+});
+
+/**
+ * Reserved for phone push (06 §2.8, §13.6 item 4; M3): one device of a person and how it is pushed
+ * to. Empty until the phone client; desktop notices go over the WebSocket.
+ */
+export const devices = pgTable(
+  'devices',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    platform: text().notNull(),
+    pushChannel: text(),
+    pushToken: text(),
+    lastSeenAt: ts(),
+    createdAt: ts().notNull().defaultNow(),
+    updatedAt: ts().notNull().defaultNow(),
+  },
+  (t) => [
+    index('devices_user_idx').on(t.userId),
+    enumCheck('devices_platform_check', 'platform', ['mac', 'windows', 'ios', 'android']),
+    enumCheck('devices_push_channel_check', 'push_channel', [
+      'apns',
+      'fcm',
+      'vendor_push_proxy',
+      'webhook',
+    ]),
+  ],
+);
 
 /** One-time codes by e-mail (06 §2.9): never stored in clear, at most 5 tries. */
 export const userAuthTokens = pgTable(

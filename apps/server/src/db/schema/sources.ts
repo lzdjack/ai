@@ -99,6 +99,25 @@ export const secretDeliveries = workspaceTable(
   { audit: false },
 );
 
+/**
+ * Reserved for zero-knowledge recovery (06 §2.3, §2.10 high-sensitivity tier, §13.6 item 2; M3): a
+ * recovery public key and its private half wrapped by a key only the client can derive. A user's own
+ * key (user_recovery) is seen only by its owner; the workspace's (workspace_recovery, no owner) by the
+ * workspace. The multi-copy escrow of the workspace key is not built yet: its columns are not settled
+ * (docs/02 「M2a 预留对账」). Empty until M3.
+ */
+export const recoveryKeys = workspaceTable(
+  'recovery_keys',
+  {
+    scope: text().notNull(),
+    ownerUserId: uuid().references(() => users.id),
+    publicKey: text().notNull(),
+    encryptedPrivateKey: text(),
+  },
+  () => [enumCheck('recovery_keys_scope_check', 'scope', ['user_recovery', 'workspace_recovery'])],
+  { ownerColumn: 'owner_user_id', ownerNullable: true },
+);
+
 export const connectors = workspaceTable(
   'connectors',
   {
@@ -156,6 +175,8 @@ export const repos = workspaceTable(
     cloneUrl: text().notNull(),
     accessMode: text().notNull().default('read_only'),
     defaultBranch: text().notNull(),
+    /** where the Repo Atlas of a repo@sha is cached (06 §5.7 item 4; filled from M2i-3) */
+    atlasSnapshotKey: text(),
   },
   (t) => [
     foreignKey({
@@ -166,6 +187,10 @@ export const repos = workspaceTable(
     uniqueIndex('repos_remote_key')
       .on(t.workspaceId, t.connectorId, t.remoteRepoId)
       .where(sql`connector_id is not null and deleted_at is null`),
+    // a local code folder is added once per workspace (06 §2.9; local folders come with M3)
+    uniqueIndex('repos_local_path_key')
+      .on(t.workspaceId, t.localPath)
+      .where(sql`source_type = 'local' and deleted_at is null`),
     enumCheck('repos_source_check', 'source_type', ['connector', 'local']),
     enumCheck('repos_access_check', 'access_mode', ['read_write', 'read_only']),
   ],
