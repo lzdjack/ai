@@ -8,7 +8,8 @@ import type { RunnerHost, StepAssignment, StepLogSection } from '@cloudcraft/cor
 import { RunnerApiError, type RunnerCredentials, type RunnerTransport } from './transport.ts';
 
 export interface StepResult {
-  outcome: 'done' | 'failed';
+  /** asked: an AI step stopped with a question for people (output.question) */
+  outcome: 'done' | 'failed' | 'asked';
   output: Record<string, unknown>;
   error?: string;
   /** what the step printed, for people to read (06 §6.2); sent as a file, not with the result */
