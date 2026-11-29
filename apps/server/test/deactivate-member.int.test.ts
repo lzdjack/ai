@@ -13,7 +13,7 @@ import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { roleBindings, roles, users, workspaceMembers } from '../src/db/schema/index.ts';
 import { findUnmatchedProbes, insertRow } from '../src/db/write.ts';
 import { PLAN_SCHEMA_VERSION } from '../src/orchestrator/advance.ts';
-import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { hashPassword, signAccessToken } from '../src/service/auth-crypto.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -353,6 +353,19 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
       });
     });
     const live = await connect(tok('leaver'));
+    // signed in on a device before being deactivated
+    await su.query(`update users set password_hash = $2 where id = $1`, [
+      id.leaver,
+      await hashPassword('leaver-pass-1'),
+    ]);
+    const signIn = async () =>
+      (
+        await call('POST', '/v1/auth/login', '', {
+          email: 'leaver@leave.test',
+          password: 'leaver-pass-1',
+        })
+      ).body.refresh_token as string;
+    const oldDevice = await signIn();
     const e0 = await one<{ e: number }>(
       'select authz_epoch as e from workspace_members where workspace_id = $1 and user_id = $2',
       [A.workspaceId, id.leaver],
@@ -448,6 +461,15 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
         [id.leaver],
       ),
     ).toEqual({ n: 0 });
+    // signing in again works (other workspaces stay theirs); the old device refreshing later is
+    // turned away without ending the new session
+    const newDevice = await signIn();
+    expect((await call('POST', '/v1/auth/refresh', '', { refresh_token: oldDevice })).status).toBe(
+      401,
+    );
+    expect((await call('POST', '/v1/auth/refresh', '', { refresh_token: newDevice })).status).toBe(
+      200,
+    );
     // the open connection is cut, and the workspace is gone for them
     expect(await live.closed).toBe(4003);
     const after = await call('GET', `${ws()}/members`, tok('leaver'));
