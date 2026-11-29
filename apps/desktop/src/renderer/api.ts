@@ -40,6 +40,10 @@ import type {
   WorkflowTemplateView,
   WorkflowVersionDetail,
   WorkflowVersionList,
+  DeleteResult,
+  OpLogList,
+  RestorePreview,
+  RestoreResult,
 } from '@cloudcraft/core-protocol';
 import type { IntakeCalls, OnboardingCalls, SettingsCalls } from '@cloudcraft/workbench-ui';
 
@@ -83,10 +87,17 @@ function save(s: Stored | null) {
 
 let session: Stored | null = load();
 
-async function raw(method: string, path: string, body?: unknown, auth = true): Promise<Response> {
+async function raw(
+  method: string,
+  path: string,
+  body?: unknown,
+  auth = true,
+  headers: Record<string, string> = {},
+): Promise<Response> {
   return fetch(path, {
     method,
     headers: {
+      ...headers,
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...(auth && session ? { authorization: `Bearer ${session.access}` } : {}),
     },
@@ -108,9 +119,15 @@ async function refresh(): Promise<boolean> {
   return true;
 }
 
-export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let r = await raw(method, path, body);
-  if (r.status === 401 && session && (await refresh())) r = await raw(method, path, body);
+export async function call<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers?: Record<string, string>,
+): Promise<T> {
+  let r = await raw(method, path, body, true, headers);
+  if (r.status === 401 && session && (await refresh()))
+    r = await raw(method, path, body, true, headers);
   const text = await r.text();
   const json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
   if (!r.ok)
@@ -186,7 +203,7 @@ export function onboardingCalls(ws: string): OnboardingCalls {
     verify: (v) => call<VerifyResult>('POST', `${w}/connectors/verify`, v),
     createConnector: (v) => call<ConnectorRow>('POST', `${w}/connectors`, v),
     updateConnector: (id, body) => call<ConnectorRow>('PATCH', `${w}/connectors/${id}`, body),
-    deleteConnector: (id) => call<unknown>('DELETE', `${w}/connectors/${id}`),
+    deleteConnector: (id) => call<DeleteResult>('DELETE', `${w}/connectors/${id}`),
     remoteRepos: (id, q) =>
       call<Page<RemoteRepo>>(
         'GET',
@@ -340,5 +357,20 @@ export function settingsCalls(ws: string): SettingsCalls {
     activateWorkflowVersion: (id, vid, rev) =>
       call<WorkflowTemplateView>('POST', `${wf(id)}/versions/${vid}/activate`, { rev }),
     projectSkills: (id) => call<ProjectSkillList>('GET', `${w}/projects/${id}/skills`),
+    operationLogs: (q) => {
+      const qs = new URLSearchParams(
+        Object.entries(q).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])),
+      ).toString();
+      return call<OpLogList>('GET', `${w}/operation-logs${qs ? `?${qs}` : ''}`);
+    },
+    restorePreview: (id) =>
+      call<RestorePreview>('GET', `${w}/operation-logs/${id}/restore-preview`),
+    restoreOperation: (id, state_digest, key) =>
+      call<RestoreResult>(
+        'POST',
+        `${w}/operation-logs/${id}/restore`,
+        { state_digest },
+        { 'idempotency-key': key },
+      ),
   };
 }

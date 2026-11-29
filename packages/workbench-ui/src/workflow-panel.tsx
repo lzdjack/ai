@@ -26,13 +26,13 @@ import {
 import { KindIcon, PHASE_DOT } from './workflow-node.tsx';
 import { chainOrder, gateNode, patchNode, setGateFail } from './workflow-graph.ts';
 
-interface Choice {
+export interface Choice {
   key: string | null;
   label: ReactNode;
 }
 
 /** A select over a short list (cc-select + cc-menu). */
-function Pick(p: {
+export function Pick(p: {
   value: string | null;
   choices: Choice[];
   onChange: (k: string | null) => void;
