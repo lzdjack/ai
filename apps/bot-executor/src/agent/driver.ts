@@ -28,7 +28,8 @@ export const DEFAULT_DRIVE_LIMITS: DriveLimits = {
 const WIND_DOWN_MS = 15_000;
 
 export const FOLLOW_UP =
-  'You stopped without calling a finishing tool. Finish verifying, then call submit_delivery now. ' +
+  'You stopped without calling a finishing tool. Finish verifying, then call submit_delivery now ' +
+  '(or submit_diagnosis when no code has to change). ' +
   'Do not end without calling it.';
 
 export interface DriveResult {

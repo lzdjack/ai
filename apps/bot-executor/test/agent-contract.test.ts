@@ -13,6 +13,7 @@ import {
   STOP_FOR_PEOPLE,
   HOST_TOOLS,
   SUBMIT_DELIVERY,
+  SUBMIT_DIAGNOSIS,
   createToolHost,
 } from '@cloudcraft/mcp-tool-host';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -165,9 +166,9 @@ describe('runtime-pi 插件', () => {
     expect(provider.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/llm$/);
     expect(provider.apiKey).toMatch(/^[0-9a-f]{64}$/);
     const tools = JSON.parse(fs.readFileSync(path.join(stateDir, 'agent', 'tools.json'), 'utf8'));
-    expect(tools.map((t: { name: string }) => t.name)).toEqual([SUBMIT_DELIVERY]);
+    expect(tools.map((t: { name: string }) => t.name)).toEqual(FINISHING_TOOLS);
     const cmd = sandbox.commands![0]!;
-    expect(cmd).toContain('--tools read,bash,edit,write,submit_delivery');
+    expect(cmd).toContain('--tools read,bash,edit,write,submit_delivery,submit_diagnosis');
     expect(cmd).toContain('--no-context-files');
     expect(cmd).toContain('--offline');
   });
@@ -193,6 +194,39 @@ describe('宿主工具端', () => {
     // only a step whose workspace set stop conditions may end this way (全局 AI)
     expect(await post(STOP_FOR_PEOPLE, 'a'.repeat(64))).toBe(404);
     expect(host.results.size).toBe(0);
+    host.server.close();
+  });
+
+  it('提交诊断（06 §5.7）：要写试过什么，带的测试要在本轮仓里；和交付只收先到的那个', async () => {
+    const submit = (params: object) => HOST_TOOLS[SUBMIT_DIAGNOSIS]!.handle(params as never, round);
+    const diagnosis = {
+      category: 'data',
+      root_cause: '这条审批单的金额录错了',
+      summary: '计算逻辑正确',
+      attempts: ['照原单打开 #24：金额就是 0'],
+    };
+    expect(submit({ ...diagnosis, repro_tests: ['/work/demo-web/../x.ts'] })).toMatchObject({
+      ok: false,
+    });
+    expect(submit({ ...diagnosis, repro_tests: ['demo-web/src/none.test.ts'] }).ok).toBe(false);
+    expect(
+      submit({ ...diagnosis, repro_tests: ['/work/demo-web/src/sort.test.ts'] }),
+    ).toMatchObject({ ok: true, record: { repro_tests: ['demo-web/src/sort.test.ts'] } });
+
+    const host = createToolHost({ round, allowed: FINISHING_TOOLS, token: 'a'.repeat(64) });
+    await new Promise<void>((r) => host.server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(host.server.address() as AddressInfo).port}`;
+    const post = (tool: string, body: object) =>
+      fetch(`${url}/tools/${tool}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${'a'.repeat(64)}` },
+        body: JSON.stringify(body),
+      }).then((r) => r.status);
+    expect(await post(SUBMIT_DIAGNOSIS, { ...diagnosis, attempts: [] })).toBe(400);
+    expect(await post(SUBMIT_DIAGNOSIS, { ...diagnosis, category: 'lazy' })).toBe(400);
+    expect(await post(SUBMIT_DIAGNOSIS, diagnosis)).toBe(200);
+    expect(await post(SUBMIT_DELIVERY, DELIVERY)).toBe(409);
+    expect([...host.results.keys()]).toEqual([SUBMIT_DIAGNOSIS]);
     host.server.close();
   });
 

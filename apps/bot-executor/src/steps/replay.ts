@@ -4,7 +4,8 @@
 // repo's base build, then its fix build swapped in: it must stop on an assertion before and pass
 // after, with the four replacement invariants holding both times. The repro files and the test config
 // are fingerprinted (sha256) at this first replay so later rounds can tell when the bot touched them.
-// Only a passing replay pushes the fix/ branch (checks before push).
+// Only a passing replay pushes the fix/ branch (checks before push). A diagnosis (no code has to change)
+// pushes nothing: its tests, if any, must pass on the code as it is.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -97,6 +98,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
     const human = (step.config as { human_delivery?: HumanDelivery }).human_delivery;
     const own = ws && human ? await humanChanges(ws, human) : null;
     if (typeof own === 'string') return fail(own);
+    if (!human && ws?.state.diagnosis) return replayDiagnosis(o, step, ws, signal);
     const delivery: Delivered | undefined = human ?? ws?.state.delivery ?? kept?.delivery;
     const changes = own ?? ws?.state.changes ?? kept?.changes;
     if (!ws || !delivery || !changes)
@@ -414,6 +416,102 @@ export function replayStep(o: ReplayOptions): StepHandler {
       : {};
     return { outcome: 'done', output: { ...output, ...read, pushed }, log };
   };
+}
+
+/**
+ * The Bot concluded that no code has to change: the tests it wrote for the expected behavior must pass
+ * on the code as it is. One that fails shows the bug is there, so the conclusion does not hold. Nothing
+ * is pushed. The tests themselves go into the log, for whoever decides on the conclusion.
+ */
+async function replayDiagnosis(
+  o: ReplayOptions,
+  step: StepAssignment,
+  ws: Workspace,
+  signal: AbortSignal,
+): Promise<StepResult> {
+  const tests = ws.state.diagnosis!.repro_tests ?? [];
+  if (!tests.length)
+    return { outcome: 'done', output: { network: 'none', diagnosis: true, verdict: {} } };
+  const spec = new Map<string, RepoSpec>(ws.repos.map((r) => [r.name, r]));
+  const byRepo = new Map<string, string[]>();
+  const digests: Record<string, string> = {};
+  const log: StepLogSection[] = [];
+  for (const p of tests) {
+    const [repo, ...rest] = p.split('/');
+    byRepo.set(repo!, [...(byRepo.get(repo!) ?? []), rest.join('/')]);
+    // from git, not the disk: the sandbox may have left a link there
+    const text = await git(path.join(ws.workDir, repo!), ['show', `HEAD:${rest.join('/')}`]).catch(
+      () => '',
+    );
+    digests[p] = crypto.createHash('sha256').update(text).digest('hex');
+    log.push(textSection({ kind: 'diagnosis-file', repo: p }, text.slice(0, SECTION_BYTES)));
+  }
+  const missing = [...byRepo.keys()].filter((r) => !spec.get(r)?.test_command);
+  if (missing.length)
+    return { outcome: 'failed', output: {}, error: `no test command for ${missing.join(', ')}` };
+  const outDir = path.join(ws.dir, 'replay', `${step.node_key}-${step.attempt_no}`);
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  const repos = [...byRepo];
+  const r = await runContainer({
+    image: o.image,
+    network: 'none',
+    mounts: [...ws.state.mounts, { host: outDir, container: '/out' }],
+    script: repos
+      .map(
+        ([repo, files], i) =>
+          `(cd /work/${repo} && ${spec.get(repo)!.test_command} ${files.map(sh).join(' ')} ` +
+          `>/tmp/d${i}.log 2>&1); echo "RESULT ${i} $?"; tail -c ${SECTION_BYTES} /tmp/d${i}.log >/out/${i}.log`,
+      )
+      .join('\n'),
+    signal,
+    labels: o.labels,
+  });
+  const codes = new Map(
+    [...r.output.matchAll(/^RESULT (\d+) (\d+)$/gm)].map((m) => [Number(m[1]), Number(m[2])]),
+  );
+  for (const [i, [repo]] of repos.entries()) {
+    const code = codes.get(i);
+    if (code === undefined) continue;
+    const file = path.join(outDir, `${i}.log`);
+    log.push(
+      textSection(
+        { kind: 'diagnosis-tests', repo, exit_code: code, ok: code === 0 },
+        fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '',
+      ),
+    );
+  }
+  const output = {
+    network: 'none',
+    diagnosis: true,
+    verdict: { diagnosis_tests: repos.every((_, i) => codes.get(i) === 0) },
+    digests,
+    ms: r.ms,
+  };
+  const bad = repos.filter((_, i) => (codes.get(i) ?? 0) !== 0).map(([repo]) => repo);
+  if (bad.length)
+    return {
+      outcome: 'failed',
+      output,
+      error: `diagnosis contradicted: ${bad.join(', ')}`,
+      log,
+    };
+  if (!r.ok || codes.size < repos.length)
+    return {
+      outcome: 'failed',
+      output,
+      error: 'replay failed: container error',
+      log: [
+        ...log,
+        textSection(
+          { kind: 'container', ok: false },
+          `${r.timedOut ? `timed out after ${Math.round(r.ms / 1000)} s\n` : ''}${r.output.slice(-SECTION_BYTES)}`,
+        ),
+      ],
+      // one that ran out of time may be the tests' doing
+      ...(r.timedOut ? {} : { retryable: true }),
+    };
+  return { outcome: 'done', output, log };
 }
 
 /** What the node output keeps of a browser run: verdict facts, evidence files, redacted errors. */

@@ -3,7 +3,8 @@
 // calls submit_delivery through the relay, the way an agent would. Loaded by the executor through
 // CC_AGENT_RUNTIME like any engine (docs/06 §11.4); it only proves the host side, not an agent.
 // With `ask` it first asks people through ask_user (06 §5.6) and patches only once the task it is
-// given carries an answer.
+// given carries an answer. With `diagnosis` it changes nothing but its `patches` (new test files) and
+// calls submit_diagnosis (06 §5.7) instead of submit_delivery — until a reviewer sends the round back.
 import fs from 'node:fs';
 import type { AgentEvent, AgentRuntimePlugin } from '@cloudcraft/core-protocol';
 
@@ -12,6 +13,8 @@ interface PatchEngineConfig {
   patches: Record<string, string>;
   /** submit_delivery parameters */
   delivery: unknown;
+  /** submit_diagnosis parameters: in place of the delivery in the rounds before a review; its tests */
+  diagnosis?: { patches?: Record<string, string>; submit: unknown };
   /** ask_user parameters: asked until the task brings an answer */
   ask?: unknown;
 }
@@ -39,7 +42,7 @@ for (const [repo, p] of Object.entries(patches)) {
   if (applied) console.log("already applied: " + repo);
   else git(["apply", "/tmp/fix.patch"], "inherit");
 }
-fetch(process.env.CC_RELAY + "/tools/submit_delivery", {
+fetch(process.env.CC_RELAY + "/tools/" + process.env.CC_SUBMIT, {
   method: "POST",
   headers: { "content-type": "application/json", authorization: "Bearer " + process.env.CC_TOKEN },
   body: Buffer.from(process.env.CC_DELIVERY, "base64").toString(),
@@ -77,7 +80,8 @@ const plugin: AgentRuntimePlugin = {
     return {
       async run(message) {
         const ask = !!cfg.ask && !message.includes('<material source="answer">');
-        const tool = ask ? 'ask_user' : 'submit_delivery';
+        const diagnosis = message.includes('<material source="review">') ? null : cfg.diagnosis;
+        const tool = ask ? 'ask_user' : diagnosis ? 'submit_diagnosis' : 'submit_delivery';
         emit({
           type: 'tool_start',
           tool,
@@ -88,7 +92,11 @@ const plugin: AgentRuntimePlugin = {
           env: {
             ...(ask
               ? { CC_ASK: b64(cfg.ask) }
-              : { CC_PATCHES: b64(cfg.patches), CC_DELIVERY: b64(cfg.delivery) }),
+              : {
+                  CC_PATCHES: b64(diagnosis ? (diagnosis.patches ?? {}) : cfg.patches),
+                  CC_DELIVERY: b64(diagnosis ? diagnosis.submit : cfg.delivery),
+                  CC_SUBMIT: tool,
+                }),
             CC_RELAY: ctx.relay.url,
             CC_TOKEN: ctx.relay.token,
           },

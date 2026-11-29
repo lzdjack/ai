@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
-import type { SubmitDelivery } from '@cloudcraft/mcp-tool-host';
+import type { SubmitDelivery, SubmitDiagnosis } from '@cloudcraft/mcp-tool-host';
 import type { GitAuth } from '../runner/credentials.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
 import type { Mount } from '../sandbox/docker.ts';
@@ -29,6 +29,8 @@ export interface WorkspaceState {
   mounts: Mount[];
   /** set by the AI node: what the model delivered and what the host committed */
   delivery?: SubmitDelivery;
+  /** instead of a delivery: no code has to change */
+  diagnosis?: SubmitDiagnosis;
   changes?: RepoChange[];
 }
 
@@ -240,3 +242,11 @@ export function touchedTests(changes: RepoChange[], reproTests: string[]): strin
 }
 
 export const isTestConfig = (p: string) => TEST_CONFIG.test(p);
+
+/** What a diagnosis changed beside the new test files it brought: no code may change with it. */
+export const diagnosisChanges = (changes: RepoChange[], tests: string[]) =>
+  changes.flatMap((c) =>
+    c.files
+      .filter((f) => !(f.startsWith('A ') && tests.includes(`${c.repo}/${f.slice(2)}`)))
+      .map((f) => `${c.repo}/${f.slice(2)}`),
+  );
