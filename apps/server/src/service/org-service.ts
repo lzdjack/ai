@@ -69,7 +69,7 @@ async function liveUnit(tx: Tx, id: string) {
   return u;
 }
 
-async function activeMember(tx: Tx, userId: string) {
+export async function activeMember(tx: Tx, userId: string) {
   const [m] = await tx
     .select()
     .from(workspaceMembers)
@@ -101,7 +101,7 @@ export async function bumpEpoch(tx: Tx, ctx: ActorCtx, userIds: Iterable<string>
   }
 }
 
-async function publishUnit(tx: Tx, ctx: ActorCtx, u: typeof orgUnits.$inferSelect) {
+export async function publishUnit(tx: Tx, ctx: ActorCtx, u: typeof orgUnits.$inferSelect) {
   await publish(tx, ctx, {
     entity: 'org_unit',
     entityId: u.id,

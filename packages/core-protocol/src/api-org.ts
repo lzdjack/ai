@@ -106,3 +106,40 @@ export const SetMemberRolesRequest = Type.Object({
   role_ids: Type.Array(Uuid, { minItems: 1, maxItems: 10 }),
 });
 export type SetMemberRolesRequest = Static<typeof SetMemberRolesRequest>;
+
+// ---------- deactivating a member (06 §2.3 「防自锁与停用交接」, 01 PC-组织-停用交接) ----------
+
+/**
+ * What a member still holds: on deactivation every item goes to the successor in the same
+ * transaction. Signatures on history (who created, reviewed, merged) stay theirs.
+ */
+export const MemberHandover = Type.Object({
+  user_id: Uuid,
+  /** unfinished tickets they handle (ticket_assignees) */
+  tickets: Type.Array(
+    Type.Object({ ticket_id: Uuid, project_id: Uuid, title: Type.String(), status: Type.String() }),
+  ),
+  /** retests waiting on them, or that a running delivery will ask them for */
+  retests: Type.Array(Type.Object({ ticket_id: Uuid, project_id: Uuid, title: Type.String() })),
+  /** departments they lead (org_units.lead_user_id) */
+  org_units: Type.Array(Type.Object({ org_unit_id: Uuid, name: Type.String() })),
+  /**
+   * release settings naming them: fixed MR reviewers, who releases, who retests; `fields` are the
+   * ReleaseConfigRequest policy names (test_reviewers, main_reviewers, test_deployers, …)
+   */
+  release_configs: Type.Array(
+    Type.Object({
+      release_config_id: Uuid,
+      project_id: Uuid,
+      repo_id: Nullable(Uuid),
+      fields: Type.Array(Type.String()),
+    }),
+  ),
+  /** their personal executors, revoked on deactivation */
+  runners: Type.Array(Type.Object({ runner_id: Uuid, name: Type.String() })),
+});
+export type MemberHandover = Static<typeof MemberHandover>;
+
+/** The successor is another active member; the one deactivated loses access at once. */
+export const DeactivateMemberRequest = Type.Object({ successor_user_id: Uuid });
+export type DeactivateMemberRequest = Static<typeof DeactivateMemberRequest>;

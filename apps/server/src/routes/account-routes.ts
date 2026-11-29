@@ -7,6 +7,7 @@ import {
   CreateOrgUnitRequest,
   CreateRoleRequest,
   CreateWorkspaceRequest,
+  DeactivateMemberRequest,
   LoginRequest,
   OtpRequest,
   RefreshRequest,
@@ -26,6 +27,7 @@ import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as iam from '../service/iam-service.ts';
+import * as members from '../service/member-service.ts';
 import * as org from '../service/org-service.ts';
 import * as rbac from '../service/role-service.ts';
 
@@ -114,6 +116,31 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
         req.body as Static<typeof SetMemberOrgUnitsRequest>,
       );
       return reply.code(204).send();
+    },
+  );
+
+  // 停用交接 (06 §2.3): what the member holds, then deactivate with a successor taking it over
+  app.get(
+    '/v1/workspaces/:ws/members/:user/handover',
+    { schema: { params: MemberParams } },
+    async (req) => {
+      const p = req.params as Static<typeof MemberParams>;
+      return members.handoverPreview(db, user(req), p.ws, p.user);
+    },
+  );
+
+  app.post(
+    '/v1/workspaces/:ws/members/:user/deactivate',
+    { schema: { params: MemberParams, body: DeactivateMemberRequest } },
+    async (req) => {
+      const p = req.params as Static<typeof MemberParams>;
+      return members.deactivateMember(
+        db,
+        user(req),
+        p.ws,
+        p.user,
+        req.body as Static<typeof DeactivateMemberRequest>,
+      );
     },
   );
 
