@@ -820,8 +820,13 @@ function StepHealth(p: {
   const buildFailed = builds.find((n) => n.status === 'failed');
   const loginFailed = nodeOf('env_login').find((n) => n.status === 'failed');
   const flowFailed = Object.values(flows).find((f) => f.status === 'failed');
+  // the repo whose build broke and the end of its output (a failed install has no builds)
+  const brokenBuild = (
+    buildFailed?.output as { builds?: { repo: string; ok: boolean; output_tail: string }[] } | null
+  )?.builds?.find((b) => !b.ok);
   const failure =
     startError ??
+    (brokenBuild ? t('ob.s4.build_failed', { repo: brokenBuild.repo }) : null) ??
     buildFailed?.error ??
     loginFailed?.error ??
     (flowFailed ? (flowFailed.nodes.find((n) => n.error)?.error ?? t('ob.s4.big.bad')) : null);
@@ -958,6 +963,22 @@ function StepHealth(p: {
                   ? t('ob.s4.big.ok.sub', secs(elapsed))
                   : t('ob.s4.big.run.sub', { n: targets.length || p.projects.length }))}
             </div>
+            {brokenBuild?.output_tail ? (
+              <details className="f12 t2" style={{ marginTop: 8 }}>
+                <summary style={{ cursor: 'pointer' }}>{t('ob.s4.build_log')}</summary>
+                <pre
+                  className="cc-code-block"
+                  style={{
+                    display: 'block',
+                    marginTop: 6,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-all',
+                  }}
+                >
+                  {brokenBuild.output_tail.trim().split('\n').slice(-12).join('\n')}
+                </pre>
+              </details>
+            ) : null}
           </div>
         </div>
         <div className="row g12" style={{ marginTop: 14, alignItems: 'flex-start' }}>

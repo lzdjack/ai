@@ -469,14 +469,18 @@ export function listRepos(db: Db, userId: string, ws: string) {
   }));
 }
 
-async function runProbe(
+type ProbeResult =
+  | { ok: true; settings: RepoSettings; notes: string[]; linkDeps: string[] }
+  | { ok: false; notes: string[] };
+
+/** Reads the repo through its connector and guesses its settings and the sibling repos it links to. */
+async function detect(
   tx: Tx,
-  ctx: ActorCtx,
   s: SourceSettings,
   repo: typeof repos.$inferSelect,
-  target: typeof repoTargets.$inferSelect,
-) {
-  if (!repo.connectorId || !repo.remoteRepoId) return;
+  packageDir: string,
+): Promise<ProbeResult | null> {
+  if (!repo.connectorId || !repo.remoteRepoId) return null;
   const o = await opened(tx, s, repo.connectorId);
   try {
     const read = (p: string) =>
@@ -484,7 +488,7 @@ async function runProbe(
         o.config,
         o.credential,
         repo.remoteRepoId!,
-        target.packageDir === '.' ? p : `${target.packageDir}/${p}`,
+        packageDir === '.' ? p : `${packageDir}/${p}`,
         repo.defaultBranch,
       );
     const r = await probeRepo(read, repo.defaultBranch);
@@ -496,19 +500,73 @@ async function runProbe(
           .map((v) => /^(?:link|file):(?:\.\.\/)+([^/]+)\/?$/.exec(v)?.[1])
           .filter((x): x is string => !!x)
       : [];
-    await updateRow(tx, ctx, repoTargets, target.id, {
-      autoDetectedMeta: { ...r.settings, link_deps: linkDeps },
-      probeState: 'done',
-      probedAt: sql`now()`,
-      probeNotes: r.notes,
-    } as never);
+    return { ok: true, settings: r.settings, notes: r.notes, linkDeps };
   } catch (e) {
-    await updateRow(tx, ctx, repoTargets, target.id, {
-      probeState: 'failed',
-      probedAt: sql`now()`,
-      probeNotes: [(e as Error).message.slice(0, 500)],
-    } as never);
+    return { ok: false, notes: [(e as Error).message.slice(0, 500)] };
   }
+}
+
+async function saveProbe(
+  tx: Tx,
+  ctx: ActorCtx,
+  target: typeof repoTargets.$inferSelect,
+  r: ProbeResult | null,
+) {
+  if (!r) return;
+  await updateRow(
+    tx,
+    ctx,
+    repoTargets,
+    target.id,
+    (r.ok
+      ? {
+          autoDetectedMeta: { ...r.settings, link_deps: r.linkDeps },
+          probeState: 'done',
+          probedAt: sql`now()`,
+          probeNotes: r.notes,
+        }
+      : { probeState: 'failed', probedAt: sql`now()`, probeNotes: r.notes }) as never,
+  );
+}
+
+async function runProbe(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  repo: typeof repos.$inferSelect,
+  target: typeof repoTargets.$inferSelect,
+) {
+  await saveProbe(tx, ctx, target, await detect(tx, s, repo, target.packageDir));
+}
+
+/**
+ * The project of a writable repo this one is linked with (it links to that repo, or that repo links
+ * to it: `link:../<name>`): they only build together, so a repo made writable joins it instead of a
+ * project of its own.
+ */
+async function linkedProject(
+  tx: Tx,
+  repo: typeof repos.$inferSelect,
+  linkDeps: string[],
+): Promise<string | null> {
+  const name = repo.path.split('/').pop()!;
+  const rows = await tx
+    .select({
+      path: repos.path,
+      projectId: repoTargets.projectId,
+      meta: repoTargets.autoDetectedMeta,
+    })
+    .from(repoTargets)
+    .innerJoin(repos, eq(repos.id, repoTargets.repoId))
+    .where(and(isNull(repoTargets.deletedAt), isNull(repos.deletedAt)))
+    .orderBy(asc(repoTargets.createdAt));
+  const hit = rows.find((x) => {
+    if (x.path === repo.path) return false;
+    const other = x.path.split('/').pop()!;
+    const deps = (x.meta as { link_deps?: string[] } | null)?.link_deps ?? [];
+    return linkDeps.includes(other) || deps.includes(name);
+  });
+  return hit?.projectId ?? null;
 }
 
 const slugify = (s: string) =>
@@ -549,7 +607,9 @@ export function updateRepo(
       .from(repoTargets)
       .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt)));
     if (current.accessMode === 'read_write' && !target) {
-      let projectId = req.project_id;
+      const probed = await detect(tx, s, current, '.');
+      let projectId =
+        req.project_id ?? (probed?.ok ? await linkedProject(tx, current, probed.linkDeps) : null);
       if (!projectId) {
         const name = repo.path.split('/').pop()!;
         try {
@@ -569,7 +629,12 @@ export function updateRepo(
         // cc_project_visible_to_creator, functions.sql)
       }
       target = await insertRow(tx, ctx, repoTargets, { projectId, repoId: id });
-      await runProbe(tx, ctx, s, current, target);
+      await saveProbe(
+        tx,
+        ctx,
+        target,
+        target.packageDir === '.' ? probed : await detect(tx, s, current, target.packageDir),
+      );
     }
     // joining another project of the workspace (1 project, several repos: 06 §10.3 item 4)
     if (target && req.project_id && req.project_id !== target.projectId)

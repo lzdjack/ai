@@ -327,6 +327,8 @@
   "ob.s4.big.run": "正在体检…",
   "ob.s4.big.run.sub": "执行器按凭据信封试登录环境账号、克隆并断网试构建 {n} 个项目",
   "ob.s4.big.bad": "体检有一项没通过",
+  "ob.s4.build_failed": "{repo} 试构建没通过：先看下面的构建输出；它要和别的仓一起构建时，回第 2 步「微调 ›」把它们并进同一个项目，构建命令不对也在那里改",
+  "ob.s4.build_log": "看构建输出（最后 12 行）",
   "ob.s4.c.connectors": "连接器鉴权 · {names}",
   "ob.s4.c.connectors.ok": "全部通过",
   "ob.s4.c.connectors.bad": "有连接器需要重新鉴权",
