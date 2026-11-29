@@ -35,6 +35,7 @@
     "runner:try": "tsx tools/runner/try.ts",
     "runner:fix": "tsx tools/runner/fix.ts",
     "eval": "tsx tools/eval/run.ts",
+    "eval:cases": "tsx tools/eval/cases.ts",
     "runner:browser": "tsx tools/runner/browser.ts",
     "runner:drain": "tsx tools/runner/drain.ts",
     "accounts:try": "tsx tools/accounts/try.ts",

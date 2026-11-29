@@ -6,6 +6,13 @@ export { accountSettings, sourceSettings } from './service/settings.ts';
 export { signAccessToken } from './service/auth-crypto.ts';
 export { openSecret } from './service/secrets.ts';
 export { listRunners, setRunnerDrain } from './service/runner-admin-service.ts';
+export {
+  readEvalCases,
+  replayPlanOf,
+  type CaseFilter,
+  type FrozenCase,
+  type ReplayTarget,
+} from './service/eval-replay-service.ts';
 export type { SourceSettings } from './service/source-service.ts';
 export type { AccountSettings } from './service/account-service.ts';
 export type { Mailer } from './service/mailer.ts';

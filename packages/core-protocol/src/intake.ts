@@ -41,6 +41,8 @@ export interface IntakeItem {
 
 export interface IntakeSnapshot {
   body: string;
+  /** who reported it, as the platform shows them: for display only, never to find people (06 §4.4) */
+  reporter?: string | null;
   environment: string | null;
   affected_version: string | null;
   comments: { author: string; body: string; at: string }[];

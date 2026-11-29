@@ -167,7 +167,7 @@ async function claimSteps(
       flowId,
     });
     for (const item of items) {
-      const a = await assignment(tx, ctx, runner.id, item);
+      const a = await assignment(tx, ctx, runner.id, item, flowId !== undefined);
       if (a) out.push(a);
     }
   }
@@ -199,6 +199,8 @@ async function assignment(
   ctx: ActorCtx,
   runnerId: string,
   item: Awaited<ReturnType<typeof claimForRunner>>[number],
+  /** it goes on in the segment the runner is in, with that segment's workspace */
+  next: boolean,
 ): Promise<StepAssignment | null> {
   const p = item.payload as { node_run_id: string };
   const { run, flow } = await getNodeRunWithFlow(tx, p.node_run_id);
@@ -217,12 +219,14 @@ async function assignment(
     const branch = await preparedBranch(tx, flow.id, plan);
     if (branch) config = { ...config, branch };
   }
-  // run again by itself: without what the attempt that failed left in the workspace (06 §5.8). A
-  // later AI step goes on from what the first one did this time; one whose executor went down goes
-  // on from its checkpoint
+  // run again, by itself or sent on by a person: without what the attempt before left in a workspace
+  // (06 §5.8); a check that goes back to the AI step in the same segment keeps it. A later AI step
+  // goes on from what the first one did this time; one whose executor went down goes on from its
+  // checkpoint. A person's hand-over starts clean anyway (config.human).
   if (
     flow.kind === 'round' &&
-    run.autoRetryNo > 0 &&
+    config.human !== true &&
+    (run.autoRetryNo > 0 || (!next && run.attemptNo > 1)) &&
     item.attempts === 1 &&
     (node.node_kind === 'host_prepare' ||
       node === plan.nodes.find((n) => n.node_kind === 'ai_agent' && !n.skip))

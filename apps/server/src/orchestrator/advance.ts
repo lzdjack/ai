@@ -237,14 +237,14 @@ function rework(flow: FlowView, to: PlanNode, cmds: Command[], retries = 0): Com
 }
 
 /**
- * Where a step that could not be run starts again. An AI step runs in a clean workspace, and a check
- * may find that its workspace is gone: either way what the AI steps left there is lost, so the first
- * AI step that runs does its work again (after a hand-over there is none: the workspace is prepared
- * again). Anything else runs again where it is.
+ * Where a step that did not get done starts again, by itself or because a person sends it on. An AI
+ * step runs in a clean workspace, and a check may find that its workspace is gone: either way what the
+ * AI steps left there is lost, so the first AI step that runs does its work again (after a hand-over
+ * there is none: the workspace is prepared again). Anything else runs again where it is.
  */
-function retryAt(flow: FlowView, node: PlanNode, workspaceLost: boolean): PlanNode {
+export function retryAt(plan: Plan, node: PlanNode, workspaceLost: boolean): PlanNode {
   if (node.node_kind !== 'ai_agent' && !workspaceLost) return node;
-  const before = flow.plan.nodes.slice(0, indexOf(flow, node.key) + 1);
+  const before = plan.nodes.slice(0, plan.nodes.findIndex((n) => n.key === node.key) + 1);
   return (
     before.find((n) => n.node_kind === 'ai_agent' && !n.skip) ??
     (workspaceLost ? before.find((n) => n.node_kind === 'host_prepare') : undefined) ??
@@ -282,7 +282,7 @@ function nodeFinished(flow: FlowView, s: Extract<Signal, { type: 'node_finished'
 
   // a fanned-out node is left to on_fail and people: some of its repos may have succeeded
   if (s.retryable && siblings.length === 1 && run.autoRetryNo < (node.auto_retry ?? 0)) {
-    const to = retryAt(flow, node, !!s.workspaceLost);
+    const to = retryAt(flow.plan, node, !!s.workspaceLost);
     // a step gone back to does not get retries back that it has used
     const used = flow.nodeRuns
       .filter((r) => r.nodeKey === to.key)

@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureSandboxImage } from '@cloudcraft/bot-executor';
-import { loadConfig, type Config } from '@cloudcraft/config';
+import { loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import { ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
 import { deployDemoEnv } from '../fixtures/env.ts';
@@ -22,6 +22,7 @@ import {
   type Usage,
 } from '../runner/fix-round.ts';
 import { fail, sec, startHarness } from '../runner/harness.ts';
+import { avg, costOf as costUsd, k, pct, pricing, usd } from './common.ts';
 
 const EVAL_NAMESPACE = 'eval';
 const argv = process.argv.slice(2);
@@ -41,21 +42,7 @@ const bugs = wanted.length ? all.filter((b) => wanted.includes(b.id)) : all;
 const api = c.CC_LLM_API ?? 'openai-responses';
 const price = pricing(c);
 
-/** 美元；没配单价时 null。OpenAI 两种协议的输入含缓存命中，Anthropic 的不含 */
-function costOf(u: Usage | null): number | null {
-  if (!u || !price) return null;
-  const uncached = api === 'anthropic-messages' ? u.input : Math.max(0, u.input - u.cacheRead);
-  return (uncached * price.input + u.cacheRead * price.cached + u.output * price.output) / 1e6;
-}
-
-function pricing(cfg: Config) {
-  if (cfg.CC_LLM_PRICE_INPUT === undefined || cfg.CC_LLM_PRICE_OUTPUT === undefined) return null;
-  return {
-    input: cfg.CC_LLM_PRICE_INPUT,
-    cached: cfg.CC_LLM_PRICE_CACHED ?? cfg.CC_LLM_PRICE_INPUT,
-    output: cfg.CC_LLM_PRICE_OUTPUT,
-  };
-}
+const costOf = (u: Usage | null) => costUsd(u, price, api);
 
 const STAGE: Record<RoundResult['stage'], string> = {
   done: '修好',
@@ -65,11 +52,6 @@ const STAGE: Record<RoundResult['stage'], string> = {
   hidden: '隐藏测试复核没过',
   timeout: '超时',
 };
-const k = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)} 万` : String(n));
-const usd = (v: number | null) => (v === null ? '—' : `$${v.toFixed(3)}`);
-const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
-const avg = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
-
 interface BrowserRun {
   passed: boolean;
   failed_step: number | null;

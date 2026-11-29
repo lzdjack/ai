@@ -21,6 +21,14 @@ import { hostInfo } from './runner/host.ts';
 import { loadOrEnroll } from './runner/identity.ts';
 import { httpTransport } from './runner/transport.ts';
 import { ensureSandboxImage, killLabeled } from './sandbox/docker.ts';
+import {
+  claimWorkRoot,
+  OWNER_LABEL,
+  ownerText,
+  ownOwner,
+  RUNNER_LABEL,
+  sweepOrphans,
+} from './sandbox/orphans.ts';
 import { envLogin } from './steps/env-login.ts';
 import { fixStep } from './steps/fix.ts';
 import { prepareStep } from './steps/prepare.ts';
@@ -70,15 +78,24 @@ log(`${creds.enrolled ? 'enrolled as' : 'signed in as'} ${creds.runnerId}`);
 
 // a previous run of this executor may have died mid-step: its containers and work dirs are stale
 // (the server reclaims its leases on its own)
-const LABEL = 'cloudcraft.runner';
-const workRoot = path.join(env.CC_DATA_DIR, 'sandboxes', `runner-${creds.runnerId}`);
-const leftovers = killLabeled(LABEL, creds.runnerId);
+const sandboxesDir = path.join(env.CC_DATA_DIR, 'sandboxes');
+const workRoot = path.join(sandboxesDir, `runner-${creds.runnerId}`);
+const leftovers = killLabeled(RUNNER_LABEL, creds.runnerId);
 fs.rmSync(workRoot, { recursive: true, force: true });
 if (leftovers) log(`killed ${leftovers} container(s) left from a previous run`);
+// so may others on this machine, that never came back as themselves
+const orphans = sweepOrphans(sandboxesDir);
+if (orphans.containers || orphans.dirs)
+  log(`removed ${orphans.containers} container(s), ${orphans.dirs} work dir(s) of dead executors`);
+const owner = ownOwner();
+claimWorkRoot(workRoot, owner);
 
 const sandboxDir = path.resolve(import.meta.dirname, '../../../infra/sandbox');
 const image = ensureSandboxImage(sandboxDir);
-const labels = { [LABEL]: creds.runnerId };
+const labels = {
+  [RUNNER_LABEL]: creds.runnerId,
+  ...(owner ? { [OWNER_LABEL]: ownerText(owner) } : {}),
+};
 const cacheRoot = path.join(env.CC_DATA_DIR, 'pnpm-store');
 const runtime = await loadRuntime(env.CC_AGENT_RUNTIME);
 // clone / push credentials: envelopes from the server; the executor's own token only for repos
