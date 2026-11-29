@@ -51,9 +51,12 @@ import type {
   OrgUnitRow,
   RoleRow,
   WorkspaceDetail,
+  NotificationList,
+  NotifySettingsView,
 } from '@cloudcraft/core-protocol';
 import type {
   IntakeCalls,
+  NotifyCalls,
   OnboardingCalls,
   OrgCalls,
   SettingsCalls,
@@ -329,6 +332,19 @@ export function orgCalls(ws: string): OrgCalls {
     handover: (user) => call<MemberHandover>('GET', `${w}/members/${user}/handover`),
     deactivate: (user, successor_user_id) =>
       call<unknown>('POST', `${w}/members/${user}/deactivate`, { successor_user_id }),
+  };
+}
+
+/** The bell drawer and 设置 → 通知: the caller's own notices and settings (06 §2.8, §3.7). */
+export function notifyCalls(ws: string): NotifyCalls {
+  const w = `/v1/workspaces/${ws}`;
+  return {
+    notifications: () => call<NotificationList>('GET', `${w}/notifications`),
+    markRead: (id) => call<unknown>('POST', `${w}/notifications/${id}/read`),
+    markAllRead: () => call<unknown>('POST', `${w}/notifications/read-all`),
+    sendTest: () => call<unknown>('POST', `${w}/notifications/test`),
+    settings: () => call<NotifySettingsView>('GET', `${w}/notify-settings`),
+    saveSettings: (body) => call<NotifySettingsView>('PUT', `${w}/notify-settings`, body),
   };
 }
 

@@ -34,7 +34,12 @@ export interface StatusPillProps {
   bot?: boolean;
 }
 
-export function TopBar(p: { status: StatusPillProps[]; user: { name: string; initial: string } }) {
+export function TopBar(p: {
+  status: StatusPillProps[];
+  user: { name: string; initial: string };
+  /** the notification bell and its drawer, left of the avatar */
+  bell?: ReactNode;
+}) {
   const t = useT();
   return (
     <div className="row cc-topbar">
@@ -64,6 +69,7 @@ export function TopBar(p: { status: StatusPillProps[]; user: { name: string; ini
             {s.text}
           </span>
         ))}
+        {p.bell}
         <Avatar name={p.user.name} label={p.user.initial} size={34} tone={6} fontSize={13} />
       </div>
     </div>
@@ -81,6 +87,13 @@ const DOCK_ICON: Record<DockKind, () => ReactNode> = {
   market: () => <DockMarketIcon />,
   settings: () => <img src={settingsIcon} alt="" width={24} height={24} />,
 };
+
+/** A module's Dock icon on its own, smaller (a notice in the bell drawer says where it comes from). */
+export const DockTile = (p: { kind: DockKind }) => (
+  <span className={`cc-dock-ic is-${p.kind} is-tile`} aria-hidden>
+    {DOCK_ICON[p.kind]()}
+  </span>
+);
 
 export interface DockItemProps {
   kind: DockKind;

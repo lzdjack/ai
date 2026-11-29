@@ -112,6 +112,43 @@
   height: 7px;
 }
 
+/* 顶栏铃铛（34px，头像左边）：有未读时右上角 7px 红点；抽屉打开时蓝色描边 */
+.cc-bell {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  color: var(--text-2);
+}
+.cc-bell > b {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 1.5px var(--glass-2);
+}
+.cc-bell.is-on {
+  background: color-mix(in srgb, var(--blue) 14%, var(--glass-2));
+  border-color: var(--focus-ring);
+  color: var(--ink-blue);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+.cc-bell:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 /* Dock：只放图标；选中 = 放大 1.16 + 悬浮，其余 0.94 */
 .cc-dock {
   position: absolute;
@@ -225,6 +262,19 @@ html.dark .cc-dock-item.is-on .cc-dock-ic {
 }
 .cc-dock-item.is-on > b {
   transform: translate(3px, -3px);
+}
+/* 单独摆放的小号 Dock 图标（通知抽屉里每条的来源） */
+.cc-dock-ic.is-tile {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  transform: none;
+  flex: none;
+}
+span.cc-dock-ic.is-tile svg,
+span.cc-dock-ic.is-tile img {
+  width: 18px;
+  height: 18px;
 }
 .cc-dock-ic.is-ai {
   background: #141530;

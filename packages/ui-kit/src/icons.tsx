@@ -670,3 +670,13 @@ export const GitIcon = line(
     <path d="M6 21V9a9 9 0 009 9" />
   </>,
 );
+
+// 设置 → 通知 (reference/src/v5/icons.js: monitor, lock).
+export const MonitorIcon = line(
+  16,
+  2,
+  <>
+    <rect x="2" y="3" width="20" height="14" rx="2" />
+    <path d="M8 21h8M12 17v4" />
+  </>,
+);

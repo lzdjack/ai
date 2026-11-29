@@ -536,8 +536,8 @@ export function SettingsProjects(p: {
 }
 
 /** The settings pages that open (01 §10.6, §10.7, §10); the other menu items come with later work. */
-export type SettingsSection = 'projects' | 'sources' | 'members';
-const OPEN: readonly string[] = ['projects', 'sources', 'members'];
+export type SettingsSection = 'projects' | 'sources' | 'members' | 'notify';
+const OPEN: readonly string[] = ['projects', 'sources', 'members', 'notify'];
 
 export interface SettingsNav {
   active: SettingsSection;

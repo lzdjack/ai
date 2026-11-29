@@ -23,6 +23,8 @@ export const aboutTickets = (c: ChangeData) => c.entity === 'ticket' || c.entity
 /** members, roles and departments: 设置 → 成员与身份 */
 export const aboutOrg = (c: ChangeData) =>
   c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit';
+/** the caller's notices (the stream only carries one's own): the bell's list and unread mark */
+export const aboutNotices = (c: ChangeData) => c.entity === 'notification';
 /** one ticket: its own row, or a step of one of its flows */
 export const aboutTicket = (id: string) => (c: ChangeData) =>
   (c.entity === 'ticket' && c.entity_id === id) ||

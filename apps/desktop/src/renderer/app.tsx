@@ -10,6 +10,7 @@ import type {
   IdentityRow,
   Me,
   Notification as Notice,
+  NotificationItem,
   PluginInfo,
   ReleaseList,
   TicketDetail,
@@ -30,6 +31,10 @@ import {
   IntakeMembers,
   IntakeSources,
   NewTicketDialog,
+  NotifyBell,
+  NotifySettings,
+  noticeSource,
+  type NotifyDevice,
   RejectDialog,
   SettingsProjects,
   platformOf,
@@ -54,13 +59,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   deliveryCalls,
   intakeCalls,
+  notifyCalls,
   onboardingCalls,
   orgCalls,
   settingsCalls,
   ticketCalls,
 } from './api.ts';
 import { host } from './host.ts';
-import { aboutOrg, aboutTicket, aboutTickets, useLive } from './live.ts';
+import { aboutNotices, aboutOrg, aboutTicket, aboutTickets, useLive } from './live.ts';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
 import after from './demo/evidence-after.png';
@@ -82,6 +88,16 @@ function demoTicket(): TicketDetailVM {
   return t;
 }
 
+/** This computer, or this browser, and whether it may show system notifications. */
+function thisDevice(t: ReturnType<typeof useT>): NotifyDevice {
+  if (host.host === 'desktop') return { name: t('nt.set.device.desktop'), allowed: true };
+  const perm = typeof Notification === 'undefined' ? 'denied' : Notification.permission;
+  return {
+    name: t('nt.set.device.browser'),
+    allowed: perm === 'granted' ? true : perm === 'denied' ? false : null,
+  };
+}
+
 function ThemeFollower() {
   useTheme();
   return null;
@@ -95,6 +111,8 @@ function Shell(p: {
   releaseBadge?: number;
   active: DockKind;
   onDock: (k: DockKind) => void;
+  /** the notification bell (not in the demo) */
+  bell?: ReactNode;
   children: ReactNode;
 }) {
   const t = useT();
@@ -104,6 +122,7 @@ function Shell(p: {
         <TopBar
           status={p.status}
           user={{ name: p.me.display_name, initial: p.me.display_name.slice(0, 1) }}
+          bell={p.bell}
         />
       }
       dock={
@@ -216,6 +235,7 @@ function LiveApp({
   const settings = useMemo(() => settingsCalls(ws), [ws]);
   const intake = useMemo(() => intakeCalls(ws), [ws]);
   const org = useMemo(() => orgCalls(ws), [ws]);
+  const notices = useMemo(() => notifyCalls(ws), [ws]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('projects');
   // bumped when a settings page resolved something: the menu badges are read again
   const [navVersion, setNavVersion] = useState(0);
@@ -240,6 +260,11 @@ function LiveApp({
     (read: () => Promise<unknown>) => live.follow(read, aboutOrg),
     [live],
   );
+  // the bell's list reads again when one of the caller's notices is written or read on any device
+  const followNotices = useCallback(
+    (read: () => Promise<unknown>) => live.follow(read, aboutNotices),
+    [live],
+  );
   // a ticket asked for by a cloudcraft:// link or a clicked notice, opened once the list has it
   const [wanted, setWanted] = useState<string | null>(null);
   useEffect(() => {
@@ -259,6 +284,8 @@ function LiveApp({
     return live.onChange((c) => {
       if (c.entity !== 'notification' || c.op !== 'upsert' || c.rev !== 0 || !c.row) return;
       const n = c.row as unknown as Notice;
+      // decided when written: switched off, quiet hours, or the rest of a burst stay in the drawer
+      if (!n.push) return;
       const link = n.ref_type === 'ticket' && n.ref_id ? ticketLink(ws, n.ref_id) : n.link;
       // refused by the system (not allowed, no notification centre): the notice stays in the list
       void notices.show({ title: n.title, body: n.body, link }).catch(() => {});
@@ -435,9 +462,24 @@ function LiveApp({
   });
   const onRelease = tab === 'release' && !!release.panel;
   const releaseWaiting = releases?.items.filter((x) => x.group === 'waiting').length ?? 0;
+  // a notice clicked in the drawer: its ticket (the release tab for a release step), or the page
+  // where a broken connector is fixed
+  const openNotice = (n: NotificationItem) => {
+    setWorkflowOf(null);
+    if (n.ref_type === 'ticket' && n.ref_id) {
+      if (!groups.some((g) => g.items.some((x) => x.id === n.ref_id))) setScope('all');
+      setWanted(n.ref_id);
+      setTab(noticeSource(n) === 'release' ? 'release' : 'chat');
+      setDock('chat');
+    } else if (n.ref_type === 'connector') {
+      setSettingsSection('sources');
+      setDock('settings');
+    }
+  };
   const shell = {
     me,
     forcedTheme,
+    bell: <NotifyBell calls={notices} follow={followNotices} onOpen={openNotice} />,
     status: sourcePills(t, sources),
     chatBadge: waiting || undefined,
     releaseBadge: releaseWaiting || undefined,
@@ -482,6 +524,8 @@ function LiveApp({
             onAddSource={() => onOpenWizard(0, null)}
             onChanged={changed}
           />
+        ) : settingsSection === 'notify' ? (
+          <NotifySettings calls={notices} nav={nav} device={thisDevice(t)} />
         ) : settingsSection === 'members' ? (
           <IntakeMembers
             calls={settings}
