@@ -174,6 +174,7 @@ async function startRound(
         workflowTemplateVersionId: workflow.versionId,
         skillsSnapshot: skills.snapshot,
       });
+  const prevHeads = o.roundNo > 1 ? await lastDeliveredHeads(tx, o.ticket.id, o.repoSpecs) : {};
   const plan = compileRound(workflow.graph, {
     skills: skills.byNode,
     repos: o.repoSpecs,
@@ -195,6 +196,7 @@ async function startRound(
       ...(o.review ? { review: o.review } : {}),
     },
     envUrl: env?.entryUrl ?? null,
+    ...(Object.keys(prevHeads).length ? { prevHeads } : {}),
   });
   const flowId = await pgOrchestrator.startFlow(tx, ctx, {
     projectId: o.project.id,
@@ -208,6 +210,22 @@ async function startRound(
   } as never);
   await updateRow(tx, ctx, rounds, round.id, { flowInstanceId: flowId } as never);
   return flowId;
+}
+
+/** Where each repository ended in the last round that was delivered: "against the last round". */
+async function lastDeliveredHeads(tx: Tx, ticketId: string, specs: Plan['repos']) {
+  const rows = await tx
+    .select({ repoId: roundRepoSlices.repoId, head: roundRepoSlices.headSha })
+    .from(roundRepoSlices)
+    .innerJoin(rounds, eq(rounds.id, roundRepoSlices.roundId))
+    .where(eq(rounds.ticketId, ticketId))
+    .orderBy(asc(rounds.roundNo));
+  const out: Record<string, string> = {};
+  for (const r of rows) {
+    const spec = (specs ?? []).find((x) => x.id === r.repoId);
+    if (spec) out[spec.name] = r.head;
+  }
+  return out;
 }
 
 /** The latest finished run of each step of a flow: what a later round may keep (skipped_inherited). */

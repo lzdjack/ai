@@ -1,10 +1,17 @@
-// Evidence files (docs/06 §2.5 evidences, §6.2): the executor uploads each replay screenshot while it
-// holds the step's lease; people of the workspace read them through the ticket. M1 keeps the files on
-// the server's disk, one directory per workspace, named by their sha256 (object storage in Q1).
+// Evidence files (docs/06 §2.5 evidences, §6.2): the executor uploads replay screenshots, the diff
+// snapshots of the delivery and each step's log while it holds the step's lease; people of the
+// workspace read them through the ticket. M1 keeps the files on the server's disk, one directory per
+// workspace, named by their sha256 (object storage in Q1).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { EVIDENCE_LIMIT, type UploadEvidenceRequest } from '@cloudcraft/core-protocol';
+import {
+  EVIDENCE_LIMIT,
+  EVIDENCE_TYPES,
+  evidenceFileName,
+  type EvidenceKind,
+  type UploadEvidenceRequest,
+} from '@cloudcraft/core-protocol';
 import { and, eq, isNull } from 'drizzle-orm';
 import { LeaseLostError, withRunnerTx, type Db } from '../db/client.ts';
 import { evidences, rounds } from '../db/schema/index.ts';
@@ -13,7 +20,11 @@ import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 
-const fileOf = (dir: string, ws: string, sha256: string) => path.join(dir, ws, `${sha256}.png`);
+const fileOf = (dir: string, ws: string, sha256: string, contentType: string) =>
+  path.join(dir, ws, evidenceFileName(sha256, contentType));
+
+const kindOf = (contentType: string) =>
+  (Object.keys(EVIDENCE_TYPES) as EvidenceKind[]).find((k) => EVIDENCE_TYPES[k] === contentType)!;
 
 export function uploadEvidence(
   db: Db,
@@ -38,7 +49,7 @@ export function uploadEvidence(
       .where(and(eq(evidences.nodeRunId, run.id), eq(evidences.name, req.name)));
     if (existing) return existing;
     // the file first (local disk, not a network call); a row never points at a missing file
-    const file = fileOf(dir, ctx.workspaceId, req.sha256);
+    const file = fileOf(dir, ctx.workspaceId, req.sha256, req.content_type);
     if (!fs.existsSync(file)) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const tmp = `${file}.${crypto.randomUUID()}.tmp`;
@@ -53,6 +64,7 @@ export function uploadEvidence(
       projectId: flow.projectId!,
       roundId: round?.id ?? null,
       nodeRunId: run.id,
+      kind: kindOf(req.content_type),
       name: req.name,
       sha256: req.sha256,
       contentType: req.content_type,
@@ -70,7 +82,7 @@ export function evidenceFile(db: Db, dir: string, userId: string, ws: string, id
       .from(evidences)
       .where(and(eq(evidences.id, id), isNull(evidences.deletedAt)));
     if (!e || e.storageState !== 'active') throw new ApiFailure(404, 'evidence.not_found');
-    const file = fileOf(dir, ws, e.sha256);
+    const file = fileOf(dir, ws, e.sha256, e.contentType);
     if (!fs.existsSync(file)) throw new ApiFailure(404, 'evidence.not_found');
     return { file, contentType: e.contentType, sha256: e.sha256 };
   });

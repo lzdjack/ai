@@ -271,8 +271,9 @@ export const reviews = projectTable(
 );
 
 /**
- * Evidence files of a node run (06 §2.5, §6.2): screenshots of the host replay so far. M1 keeps the
- * file on the server's disk under the workspace; the row says where and whether it is still there.
+ * Evidence files of a node run (06 §2.5, §6.2): replay screenshots, the diff snapshots of the
+ * delivery and the step's log. M1 keeps the file on the server's disk under the workspace; the row
+ * says where and whether it is still there.
  */
 export const evidences = projectTable(
   'evidences',
@@ -291,7 +292,35 @@ export const evidences = projectTable(
     unique('evidences_run_name_key').on(t.nodeRunId, t.name),
     index('evidences_round_idx').on(t.roundId),
     enumCheck('evidences_storage_check', 'storage_state', ['active', 'purged_by_ttl']),
+    enumCheck('evidences_kind_check', 'kind', ['screenshot', 'diff', 'log']),
   ],
+);
+
+/**
+ * What a reviewer has looked at in a round (06 §6.2): a file of the change or a screenshot. Personal
+ * notes behind the 已看 / 已查阅 ticks, never a gate; unticking sets deleted_at.
+ */
+export const reviewMarks = projectTable(
+  'review_marks',
+  {
+    roundId: uuid().notNull(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    kind: text().notNull(),
+    /** file: "<repo>/<path>"; evidence: the screenshot's name */
+    key: text().notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'review_marks_round_fk',
+      columns: [t.workspaceId, t.roundId],
+      foreignColumns: [rounds.workspaceId, rounds.id],
+    }),
+    unique('review_marks_key').on(t.roundId, t.userId, t.kind, t.key),
+    enumCheck('review_marks_kind_check', 'kind', ['file', 'evidence']),
+  ],
+  { audit: false, ownerColumn: 'user_id' },
 );
 
 /**

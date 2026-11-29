@@ -13,6 +13,7 @@ import {
   UpdateEnvAccountRequest,
   UpdateRepoRequest,
   VerifyConnectorRequest,
+  SetReviewMark,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -22,6 +23,7 @@ import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { evidenceFile } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
+import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
 import * as src from '../service/source-service.ts';
 import * as tk from '../service/ticket-service.ts';
 
@@ -29,6 +31,11 @@ const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const Item = Type.Object({
   ws: Type.String({ format: 'uuid' }),
   id: Type.String({ format: 'uuid' }),
+});
+const Round = Type.Object({
+  ws: Type.String({ format: 'uuid' }),
+  id: Type.String({ format: 'uuid' }),
+  no: Type.Integer({ minimum: 1 }),
 });
 const EnvItem = Type.Object({
   ws: Type.String({ format: 'uuid' }),
@@ -306,7 +313,24 @@ export function sourceRoutes(
       return tk.reviewTicket(db, user(req), ws, id, req.body as Static<typeof ReviewRequest>);
     },
   );
-  // evidence files are images: the page loads them with the session's token (fetch → blob URL)
+  // what a round left for its reviewer: changes, screenshots, step logs (06 §6.2)
+  app.get(
+    '/v1/workspaces/:ws/tickets/:id/rounds/:no',
+    { schema: { params: Round } },
+    async (req) => {
+      const { ws, id, no } = p<Static<typeof Round>>(req);
+      return roundRecord(db, user(req), ws, id, no);
+    },
+  );
+  app.put(
+    '/v1/workspaces/:ws/tickets/:id/rounds/:no/marks',
+    { schema: { params: Round, body: SetReviewMark } },
+    async (req) => {
+      const { ws, id, no } = p<Static<typeof Round>>(req);
+      return setReviewMark(db, user(req), ws, id, no, req.body as Static<typeof SetReviewMark>);
+    },
+  );
+  // evidence files (screenshots, diff snapshots, step logs): the page loads them with the session's token (fetch → blob URL)
   app.get('/v1/workspaces/:ws/evidence/:id', { schema: { params: Item } }, async (req, reply) => {
     const { ws, id } = p<Static<typeof Item>>(req);
     const f = await evidenceFile(db, evidenceDir, user(req), ws, id);

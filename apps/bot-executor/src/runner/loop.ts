@@ -4,13 +4,15 @@
 // its workspace); when the segment ends, onSegmentEnd lets the executor drop the workspace. A lease
 // reported lost aborts its step (its containers are killed); a refused write-back is dropped —
 // another runner owns that step now.
-import type { StepAssignment } from '@cloudcraft/core-protocol';
+import type { StepAssignment, StepLogSection } from '@cloudcraft/core-protocol';
 import { RunnerApiError, type RunnerCredentials, type RunnerTransport } from './transport.ts';
 
 export interface StepResult {
   outcome: 'done' | 'failed';
   output: Record<string, unknown>;
   error?: string;
+  /** what the step printed, for people to read (06 §6.2); sent as a file, not with the result */
+  log?: StepLogSection[];
 }
 
 export type StepHandler = (step: StepAssignment, signal: AbortSignal) => Promise<StepResult>;
@@ -26,6 +28,8 @@ export function startRunnerLoop(o: {
   slots: number;
   /** picks the handler for a step (by node kind and config); null fails the step */
   handlerFor: (step: StepAssignment) => StepHandler | null;
+  /** sends a step's log under its lease; losing it never fails the step */
+  uploadLog?: (step: StepAssignment, log: StepLogSection[]) => Promise<void>;
   /** the flow's segment left this runner (finished, failed over, or the lease was lost) */
   onSegmentEnd?: (step: StepAssignment) => void;
   log?: (msg: string) => void;
@@ -53,12 +57,17 @@ export function startRunnerLoop(o: {
       result = { outcome: 'failed', output: {}, error: (e as Error).message.slice(0, 4000) };
     }
     if (abort.signal.aborted) return null;
+    const { log: stepLog, ...written } = result;
+    if (stepLog?.length)
+      await o
+        .uploadLog?.(step, stepLog)
+        .catch((e: Error) => log(`step ${step.node_key} log not sent: ${e.message}`));
     try {
       const r = await o.transport.completeRoundStep(o.creds, {
         work_item_id: step.work_item_id,
         lease_token: step.lease_token,
         fence: step.fence,
-        ...result,
+        ...written,
         take_next: !stopped,
       });
       log(`step ${step.node_key}#${step.attempt_no} ${result.outcome}`);

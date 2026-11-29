@@ -1,0 +1,270 @@
+// What a round left for its reviewer (docs/06 §6.2; the ticket's 代码改动 / 证据 / 执行日志 tabs): the
+// delivery's facts, the uploaded files (screenshots, diff snapshots, step logs) and what the caller
+// has already looked at. The files themselves are read through evidence-service.
+import {
+  diffName,
+  evidenceName,
+  STEP_LOG_NAME,
+  type BrowserRepro,
+  type DeliveryCard,
+  type RoundImage,
+  type RoundRecord,
+  type SetReviewMark,
+} from '@cloudcraft/core-protocol';
+import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
+import {
+  evidences,
+  flowInstances,
+  nodeRuns,
+  reviewMarks,
+  roundRepoSlices,
+  rounds,
+  tickets,
+} from '../db/schema/index.ts';
+import { redact } from '../db/write.ts';
+import type { Plan } from '../orchestrator/advance.ts';
+import { ApiFailure } from './errors.ts';
+import { inWorkspace } from './iam-service.ts';
+
+type Evidence = typeof evidences.$inferSelect;
+
+interface BrowserSide {
+  steps?: { step: number; ok: boolean; error?: string; actual?: string | null }[];
+  screenshots?: { name: string; sha256: string }[];
+}
+
+async function roundOf(tx: Tx, ticketId: string, no: number) {
+  const [r] = await tx
+    .select({ round: rounds })
+    .from(rounds)
+    .innerJoin(tickets, eq(tickets.id, rounds.ticketId))
+    .where(and(eq(rounds.ticketId, ticketId), eq(rounds.roundNo, no), isNull(tickets.deletedAt)));
+  if (!r) throw new ApiFailure(404, 'round.not_found');
+  return r.round;
+}
+
+const image = (e: Evidence): RoundImage => ({
+  evidence_id: e.id,
+  name: e.name,
+  sha256: e.sha256,
+  side: e.name.startsWith('base-') ? 'before' : 'after',
+  captured_at: e.createdAt.toISOString(),
+  purged: e.storageState !== 'active',
+});
+
+export function roundRecord(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  no: number,
+): Promise<RoundRecord> {
+  return inWorkspace(
+    db,
+    userId,
+    ws,
+    async (tx) => {
+      const round = await roundOf(tx, ticketId, no);
+      const card = round.deliveryPayload as DeliveryCard | null;
+      const [flow] = round.flowInstanceId
+        ? await tx.select().from(flowInstances).where(eq(flowInstances.id, round.flowInstanceId))
+        : [];
+      const plan = flow?.plan as Plan | undefined;
+      const runs = flow
+        ? await tx
+            .select()
+            .from(nodeRuns)
+            .where(eq(nodeRuns.flowInstanceId, flow.id))
+            .orderBy(asc(nodeRuns.attemptNo))
+        : [];
+      const files = runs.length
+        ? await tx
+            .select()
+            .from(evidences)
+            .where(
+              and(
+                inArray(
+                  evidences.nodeRunId,
+                  runs.map((r) => r.id),
+                ),
+                isNull(evidences.deletedAt),
+              ),
+            )
+            .orderBy(asc(evidences.createdAt))
+        : [];
+      const ofRun = (runId: string, kind: string) =>
+        files.filter((f) => f.nodeRunId === runId && f.kind === kind);
+
+      const kindOf = (key: string) => plan?.nodes.find((n) => n.key === key)?.node_kind;
+      // the replay whose result was delivered: the last one that finished
+      const verify = [...runs]
+        .reverse()
+        .find((r) => kindOf(r.nodeKey) === 'deterministic_verify' && r.status === 'done');
+      const out = (verify?.structuredOutput ?? {}) as {
+        results?: Record<string, number>;
+        browser?: { repo: string; env_url: string; base: BrowserSide; head: BrowserSide };
+      };
+      const ai = [...runs]
+        .reverse()
+        .find(
+          (r) =>
+            kindOf(r.nodeKey) === 'ai_agent' &&
+            (r.status === 'done' || r.status === 'skipped_inherited'),
+        );
+      const delivery = (ai?.structuredOutput as { delivery?: { browser_repro?: BrowserRepro } })
+        ?.delivery;
+
+      const [prev] = await tx
+        .select({ id: rounds.id, no: rounds.roundNo })
+        .from(rounds)
+        .where(
+          and(
+            eq(rounds.ticketId, ticketId),
+            lt(rounds.roundNo, no),
+            sql`${rounds.deliveryPayload} is not null`,
+          ),
+        )
+        .orderBy(desc(rounds.roundNo))
+        .limit(1);
+      const prevHeads = prev
+        ? await tx
+            .select({ repoId: roundRepoSlices.repoId, head: roundRepoSlices.headSha })
+            .from(roundRepoSlices)
+            .where(eq(roundRepoSlices.roundId, prev.id))
+        : [];
+      const repoId = (name: string) => plan?.repos?.find((r) => r.name === name)?.id;
+
+      const diff = (vs: 'base' | 'prev', i: number) =>
+        (verify &&
+          ofRun(verify.id, 'diff').find(
+            (f) => f.name === diffName(vs, i) && f.storageState === 'active',
+          )?.id) ??
+        null;
+      const shots = (side: 'base' | 'head', s?: BrowserSide): RoundImage[] =>
+        (s?.screenshots ?? []).map((x) => {
+          const name = evidenceName(side, x.name);
+          const f = verify && ofRun(verify.id, 'screenshot').find((e) => e.name === name);
+          return f
+            ? image(f)
+            : {
+                evidence_id: null,
+                name,
+                sha256: x.sha256,
+                side: side === 'base' ? 'before' : 'after',
+                captured_at: null,
+                purged: false,
+              };
+        });
+      const stepOf = (s: BrowserSide, i: number) => {
+        const r = s.steps?.find((x) => x.step === i);
+        return r ? { ok: r.ok, error: r.error ?? null, actual: r.actual ?? null } : null;
+      };
+      const exit = (when: string, p: string) =>
+        out.results?.[`${when}-repro-${p.split('/')[0]}`] ?? null;
+
+      const marks = await tx
+        .select({ kind: reviewMarks.kind, key: reviewMarks.key })
+        .from(reviewMarks)
+        .where(
+          and(
+            eq(reviewMarks.roundId, round.id),
+            eq(reviewMarks.userId, userId),
+            isNull(reviewMarks.deletedAt),
+          ),
+        );
+
+      return {
+        round_no: round.roundNo,
+        prev_round_no: prev?.no ?? null,
+        delivered_at: card?.delivered_at ?? null,
+        repos: (card?.repos ?? []).map((r, i) => ({
+          repo: r.repo,
+          branch: r.branch,
+          base_sha: r.base_sha,
+          head_sha: r.head_sha,
+          prev_sha: prevHeads.find((p) => p.repoId === repoId(r.repo))?.head ?? null,
+          files: r.files,
+          added: r.added,
+          deleted: r.deleted,
+          base_diff: diff('base', i),
+          prev_diff: diff('prev', i),
+        })),
+        images: [...shots('base', out.browser?.base), ...shots('head', out.browser?.head)],
+        browser: out.browser
+          ? {
+              repo: out.browser.repo,
+              env_url: out.browser.env_url,
+              steps: (delivery?.browser_repro?.steps ?? []).map((plan, i) => ({
+                plan,
+                before: stepOf(out.browser!.base, i),
+                after: stepOf(out.browser!.head, i),
+              })),
+            }
+          : null,
+        tests: (card?.repro.tests ?? []).map((path) => ({
+          path,
+          before: exit('base', path),
+          after: exit('head', path),
+        })),
+        checks: card?.checks ?? [],
+        steps: (plan?.nodes ?? [])
+          .filter((n) => n.kind === 'auto')
+          .map((n) => {
+            const mine = runs.filter((r) => r.nodeKey === n.key);
+            return {
+              key: n.key,
+              title: n.title ?? null,
+              node_kind: n.node_kind ?? '',
+              status: mine.at(-1)?.status ?? 'pending',
+              attempts: mine.map((r) => ({
+                attempt_no: r.attemptNo,
+                status: r.status,
+                started_at: r.startedAt?.toISOString() ?? null,
+                finished_at: r.finishedAt?.toISOString() ?? null,
+                error: r.errorRaw === null ? null : (redact(r.errorRaw) as string),
+                skip_reason: r.skipReason,
+                log_id:
+                  ofRun(r.id, 'log').find(
+                    (f) => f.name === STEP_LOG_NAME && f.storageState === 'active',
+                  )?.id ?? null,
+                images: ofRun(r.id, 'screenshot').map(image),
+              })),
+            };
+          }),
+        seen: marks.map((m) => `${m.kind}:${m.key}`),
+      };
+    },
+    SNAPSHOT_READ,
+  );
+}
+
+/** Ticks or unticks something the caller has looked at. */
+export function setReviewMark(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  no: number,
+  req: SetReviewMark,
+): Promise<{ seen: boolean }> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const round = await roundOf(tx, ticketId, no);
+    await tx
+      .insert(reviewMarks)
+      .values({
+        workspaceId: ws,
+        projectId: round.projectId,
+        roundId: round.id,
+        userId,
+        kind: req.kind,
+        key: req.key,
+        deletedAt: req.seen ? null : new Date(),
+      })
+      .onConflictDoUpdate({
+        target: [reviewMarks.roundId, reviewMarks.userId, reviewMarks.kind, reviewMarks.key],
+        set: { deletedAt: req.seen ? null : new Date(), updatedAt: new Date() },
+      });
+    return { seen: req.seen };
+  });
+}

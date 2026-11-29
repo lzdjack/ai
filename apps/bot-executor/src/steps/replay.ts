@@ -10,17 +10,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BROWSER_IMAGE, runBrowserRepro, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
 import {
+  EVIDENCE_TYPES,
+  diffName,
   evidenceName,
   invariantsHold,
   type AgentSandbox,
   type BrowserRepro,
   type RepoSpec,
   type StepAssignment,
+  type StepLogSection,
 } from '@cloudcraft/core-protocol';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { ensureImage, runContainer, startContainer } from '../sandbox/docker.ts';
 import type { GitAuth } from '../runner/credentials.ts';
+import { diffSnapshot } from './diff-snapshot.ts';
 import { git } from './git.ts';
+import { browserSection, SECTION_BYTES, textSection } from './step-log.ts';
 import { isTestConfig, type Workspaces, type WorkspaceState } from './workspace.ts';
 
 export interface ReplayOptions {
@@ -28,12 +33,12 @@ export interface ReplayOptions {
   workspaces: Workspaces;
   gitAuth: GitAuth;
   labels?: Record<string, string>;
-  /** sends a screenshot to the server under the step's lease (06 §6.2); a failure only loses the image */
+  /** sends a file to the server under the step's lease (06 §6.2); a failure only loses that file */
   uploadEvidence?: (
     step: StepAssignment,
     name: string,
-    file: string,
-    sha256: string,
+    contentType: string,
+    data: Buffer,
   ) => Promise<void>;
 }
 
@@ -43,10 +48,15 @@ const TAIL = 1500;
 export function replayStep(o: ReplayOptions): StepHandler {
   return async (step, signal): Promise<StepResult> => {
     const ws = o.workspaces.get(step);
-    const fail = (error: string, output: Record<string, unknown> = {}): StepResult => ({
+    const fail = (
+      error: string,
+      output: Record<string, unknown> = {},
+      log: StepLogSection[] = [],
+    ): StepResult => ({
       outcome: 'failed',
       output,
       error,
+      log,
     });
     // the delivery lives in the workspace the AI node left on this executor — or, when this round
     // keeps an earlier round's AI step (skipped_inherited), comes with the step; its commits are on
@@ -94,11 +104,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
     const run = (tag: string, repo: string, cmd: string) =>
       `(cd /work/${repo} && ${cmd} >/tmp/${tag}.log 2>&1); echo "RESULT ${tag} $?"; ` +
       `grep -q AssertionError /tmp/${tag}.log && echo "ASSERT ${tag}"; ` +
-      `tail -c ${TAIL} /tmp/${tag}.log | sed 's/^/LOG ${tag} /'`;
+      `tail -c ${TAIL} /tmp/${tag}.log | sed 's/^/LOG ${tag} /'; ` +
+      `tail -c ${SECTION_BYTES} /tmp/${tag}.log >/out/logs/${tag}.log`;
     // a browser repro needs the repo's build output at base and at the fix, copied out to /out
     const outDir = path.join(ws.dir, 'replay', `${step.node_key}-${step.attempt_no}`);
     fs.rmSync(outDir, { recursive: true, force: true });
-    fs.mkdirSync(outDir, { recursive: true });
+    fs.mkdirSync(path.join(outDir, 'logs'), { recursive: true });
     const build = (when: string) =>
       browser
         ? [
@@ -217,7 +228,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
       for (const side of ['base', 'head'] as const)
         for (const shot of runs[side].screenshots)
           await o
-            .uploadEvidence?.(step, evidenceName(side, shot.name), shot.file, shot.sha256)
+            .uploadEvidence?.(
+              step,
+              evidenceName(side, shot.name),
+              EVIDENCE_TYPES.screenshot,
+              fs.readFileSync(shot.file),
+            )
             .catch(() => {});
     }
 
@@ -265,6 +281,36 @@ export function replayStep(o: ReplayOptions): StepHandler {
       digests,
       ms: r.ms,
     };
+    const log = [
+      ...Object.entries(results).map(([tag, code]) => {
+        const { kind, repo } = /^(?<kind>(?:base|head)-[a-z]+)-(?<repo>.+)$/.exec(tag)!.groups!;
+        const file = path.join(outDir, 'logs', `${tag}.log`);
+        const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : (logs[tag] ?? '');
+        return textSection(
+          {
+            kind: kind!,
+            repo,
+            exit_code: code,
+            ok: kind === 'base-repro' ? code !== 0 : code === 0,
+          },
+          text,
+        );
+      }),
+      ...(runs ? [browserSection('base', runs.base), browserSection('head', runs.head)] : []),
+      // what stopped the container itself: a time limit, a git error
+      ...(r.ok
+        ? []
+        : [
+            textSection(
+              { kind: 'container', ok: false, ...(r.exitCode ? { exit_code: r.exitCode } : {}) },
+              `${r.timedOut ? `timed out after ${Math.round(r.ms / 1000)} s\n` : ''}${r.output
+                .split('\n')
+                .filter((l) => !/^(RESULT|ASSERT|LOG) /.test(l))
+                .join('\n')
+                .slice(-SECTION_BYTES)}`,
+            ),
+          ]),
+    ];
     if (!ok) {
       const bad = [
         ...Object.keys(results).filter((k) =>
@@ -275,10 +321,14 @@ export function replayStep(o: ReplayOptions): StepHandler {
           .map(([k]) => k),
         ...(browser && runs && !verdict.replacement_invariants ? ['replacement_invariants'] : []),
       ];
-      return fail(`replay failed: ${bad.join(', ') || 'container error'}`, {
-        ...output,
-        logs: Object.fromEntries(bad.map((k) => [k, logs[k]?.slice(-TAIL) ?? ''])),
-      });
+      return fail(
+        `replay failed: ${bad.join(', ') || 'container error'}`,
+        {
+          ...output,
+          logs: Object.fromEntries(bad.map((k) => [k, logs[k]?.slice(-TAIL) ?? ''])),
+        },
+        log,
+      );
     }
 
     const pushed = [];
@@ -290,7 +340,29 @@ export function replayStep(o: ReplayOptions): StepHandler {
       });
       pushed.push({ repo: c.repo, branch: ws.state.branch, head_sha: c.head_sha });
     }
-    return { outcome: 'done', output: { ...output, pushed } };
+    // what the reviewer reads (06 §6.2): the change against the base, and against the last delivery
+    const prev = (step.config as { prev_heads?: Record<string, string> }).prev_heads ?? {};
+    for (const [i, c] of changes.entries()) {
+      const dir = path.join(ws.workDir, c.repo);
+      for (const [vs, from] of [
+        ['base', c.base_sha],
+        ['prev', prev[c.repo]],
+      ] as const) {
+        if (!from) continue;
+        try {
+          const snap = await diffSnapshot(dir, { repo: c.repo, vs, from, to: c.head_sha });
+          const data = Buffer.from(JSON.stringify(snap));
+          const send = () =>
+            o.uploadEvidence?.(step, diffName(vs, i), EVIDENCE_TYPES.diff, data) ??
+            Promise.resolve();
+          // the server keeps one file per name, so sending again is safe
+          await send().catch(send);
+        } catch {
+          // the page says this change is not loaded; the delivery itself stands
+        }
+      }
+    }
+    return { outcome: 'done', output: { ...output, pushed }, log };
   };
 }
 

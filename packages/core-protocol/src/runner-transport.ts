@@ -3,9 +3,10 @@
 // carries the lease token and fence it was handed, so a runner that lost its lease cannot write.
 //
 // Implemented now (E1): registerRunner, heartbeatAndPoll, completeRoundStep, over HTTP POST with JSON
-// bodies of at most RUNNER_FRAME_LIMIT bytes. reportRoundEvent and streamLogChunk come with P4 (the
-// pages that show them), requestPresignedUpload with E2's evidence, fetchEncryptedBundle with P3.
+// bodies of at most RUNNER_FRAME_LIMIT bytes. A step's log goes up whole when the step ends
+// (uploadEvidence, P11a); reportRoundEvent and streamLogChunk are not there yet.
 import { Type, type Static } from 'typebox';
+import { EVIDENCE_TYPES } from './round-record.ts';
 
 /** control frames stay small; logs, recordings and bundles go through presigned uploads */
 export const RUNNER_FRAME_LIMIT = 64 * 1024;
@@ -27,7 +28,10 @@ export const RUNNER_PATHS = {
 /** A built target's files in one upload (M1: the server keeps them on disk, 06 §7.1 craft build). */
 export const ARTIFACT_LIMIT = 16 * 1024 * 1024;
 
-/** One evidence file (a screenshot) per upload; M1 keeps them on the server's disk (06 §6.2). */
+/**
+ * One evidence file (screenshot, diff snapshot, step log) per upload; M1 keeps them on the server's
+ * disk (06 §6.2).
+ */
 export const EVIDENCE_LIMIT = 4 * 1024 * 1024;
 
 /** Prefix of the one-time enrollment token; the long-term secret has its own prefix. */
@@ -176,7 +180,7 @@ export const UploadEvidenceRequest = Type.Object({
   fence: Type.Integer(),
   name: Type.String({ pattern: '^[A-Za-z0-9._-]{1,120}$' }),
   sha256: Type.String({ pattern: '^[0-9a-f]{64}$' }),
-  content_type: Type.Literal('image/png'),
+  content_type: Type.Enum(Object.values(EVIDENCE_TYPES)),
   data_base64: Type.String({ maxLength: Math.ceil((EVIDENCE_LIMIT * 4) / 3) + 4 }),
 });
 export type UploadEvidenceRequest = Static<typeof UploadEvidenceRequest>;

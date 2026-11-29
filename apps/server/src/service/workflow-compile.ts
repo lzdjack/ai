@@ -23,6 +23,8 @@ export interface RoundFacts {
   fresh: boolean;
   material: Record<string, unknown>;
   envUrl: string | null;
+  /** later rounds: what the last delivered round ended at, by repository name (06 §6.2) */
+  prevHeads?: Record<string, string>;
   /** what the steps' conditions test (06 §5.1a run_when) */
   conditions: RunWhenFacts;
   /**
@@ -121,6 +123,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             checks: n.config.checks ?? [],
             gate: n.config.gate ?? 'hard',
             ...(f.envUrl ? { env_url: f.envUrl } : {}),
+            ...(f.prevHeads ? { prev_heads: f.prevHeads } : {}),
             ...(kept ? { inherited: { delivery: kept.delivery, changes: kept.changes } } : {}),
           },
         };

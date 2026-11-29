@@ -349,6 +349,16 @@ drop trigger if exists cc_visible_to_creator on repos;
 drop trigger if exists cc_audit_probe on repos;
 create trigger cc_audit_probe after insert or update or delete on repos for each row execute function cc_audit_probe('workspace_id');
 
+-- review_marks (project)
+alter table review_marks enable row level security;
+alter table review_marks force row level security;
+drop policy if exists cc_tenant on review_marks;
+create policy cc_tenant on review_marks using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')) and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on review_marks;
+drop trigger if exists cc_append_only on review_marks;
+drop trigger if exists cc_visible_to_creator on review_marks;
+drop trigger if exists cc_audit_probe on review_marks;
+
 -- reviews (project, audit)
 alter table reviews enable row level security;
 alter table reviews force row level security;
