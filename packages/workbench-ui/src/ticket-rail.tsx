@@ -1,5 +1,5 @@
 // Right-hand info rail (01 §3.5): what happened, environment versions, progress of each step.
-import { Button, Card, CheckIcon, ExternalIcon, Pill, useT } from '@cloudcraft/ui-kit';
+import { Button, Card, CheckIcon, ExternalIcon, Pill, ScrollArea, useT } from '@cloudcraft/ui-kit';
 import { useState } from 'react';
 import type { TicketDetailVM } from './types.ts';
 
@@ -34,154 +34,160 @@ export function TicketRail({
   };
   return (
     <aside className="glass panel col g12 wb-rail">
-      {rail.completion && onComplete ? (
-        <CompleteCard facts={rail.completion} onComplete={onComplete} />
-      ) : null}
-      {rail.who ? (
-        <Card style={{ padding: '8px 14px' }}>
-          <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
-            {t('wb.rail.who')}
-          </div>
-          <div className="wb-kv">
-            <span className="t2">{t('wb.rail.fixer')}</span>
-            {rail.who.fixer ? (
-              <span className="f12">{rail.who.fixer}</span>
-            ) : (
-              <span className="f12" style={{ color: 'var(--ink-red)' }}>
-                {t('wb.rail.pending')}
-              </span>
-            )}
-          </div>
-          {rail.who.owner ? (
-            <div className="wb-kv">
-              <span className="t2">{t('wb.rail.source_owner')}</span>
-              <span className="f12 ell" style={{ marginLeft: 12 }}>
-                {rail.who.owner}
-              </span>
-            </div>
+      <ScrollArea style={{ flex: 1, minHeight: 0 }}>
+        <div className="col g12">
+          {rail.completion && onComplete ? (
+            <CompleteCard facts={rail.completion} onComplete={onComplete} />
           ) : null}
-        </Card>
-      ) : null}
-      <Card style={{ padding: '12px 14px' }}>
-        <div className="wb-mini">{t('wb.rail.history')}</div>
-        {rail.timeline.map((e, i) => (
-          <div key={i} className="wb-tl">
-            <div className="wb-tl-rail">
-              <span
-                className={`wb-tl-bul${e.current ? ' is-current' : ''}`}
-                style={{ background: BUL[e.tone] }}
-              />
-              {i < rail.timeline.length - 1 ? <i /> : null}
-            </div>
-            <div style={i < rail.timeline.length - 1 ? { paddingBottom: 8 } : undefined}>
-              <div
-                className="f13 w6"
-                style={
-                  e.current
-                    ? { color: e.tone === 'red' ? 'var(--ink-red)' : 'var(--ink-blue)' }
-                    : undefined
-                }
-              >
-                {e.title}
+          {rail.who ? (
+            <Card style={{ padding: '8px 14px' }}>
+              <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
+                {t('wb.rail.who')}
               </div>
-              <div className="f12 t3">{e.sub}</div>
-            </div>
-          </div>
-        ))}
-      </Card>
-      {rail.fixerTip ? (
-        <Card style={{ padding: '12px 14px' }}>
-          <div className="wb-mini">{t('wb.rail.tip')}</div>
-          <div className="f12 t2" style={{ lineHeight: 1.65 }}>
-            {t('wb.rail.tip.body')}
-          </div>
-        </Card>
-      ) : null}
-      {rail.fixerTip ? null : (
-        <>
-          <Card style={{ padding: '8px 14px' }}>
-            <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
-              {t('wb.rail.env')}
-            </div>
-            <div className="wb-kv">
-              <span className="t2">{t('wb.rail.env_test')}</span>
-              <span className="mono f12">
-                {rail.env.test}{' '}
-                {rail.env.testNote ? <span className="t3">· {rail.env.testNote}</span> : null}
-              </span>
-            </div>
-            <div className="wb-kv">
-              <span className="t2">{t('wb.rail.env_prod')}</span>
-              <span className="mono f12">{rail.env.prod}</span>
-            </div>
-            <div className="wb-kv">
-              <span className="t2">{t('wb.rail.tester')}</span>
-              <span className="f13">{rail.env.tester}</span>
-            </div>
-          </Card>
-          <Card style={{ padding: '8px 14px' }}>
-            <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
-              {t('wb.rail.progress')}
-            </div>
-            <div className="wb-kv">
-              <span className="t2">{t('wb.rail.code_review')}</span>
-              {rail.progress.codeReviewWaiting ? (
-                <Pill tone="blue" style={{ height: 22 }}>
-                  {t('wb.rail.waiting_you')}
-                </Pill>
-              ) : rail.progress.codeReview ? (
-                <span className="f12 t3">{rail.progress.codeReview}</span>
+              <div className="wb-kv">
+                <span className="t2">{t('wb.rail.fixer')}</span>
+                {rail.who.fixer ? (
+                  <span className="f12">{rail.who.fixer}</span>
+                ) : (
+                  <span className="f12" style={{ color: 'var(--ink-red)' }}>
+                    {t('wb.rail.pending')}
+                  </span>
+                )}
+              </div>
+              {rail.who.owner ? (
+                <div className="wb-kv">
+                  <span className="t2">{t('wb.rail.source_owner')}</span>
+                  <span className="f12 ell" style={{ marginLeft: 12 }}>
+                    {rail.who.owner}
+                  </span>
+                </div>
               ) : null}
-            </div>
-            <div className="wb-kv">
-              <span className="t2">{t('wb.rail.release')}</span>
-              <span className="f12 t3">{rail.progress.release}</span>
-            </div>
-            <div className="wb-kv">
-              <span className="t2">{t('wb.rail.platform')}</span>
-              <span
-                className={`f12${rail.progress.platformPending ? '' : ' t3'}`}
-                style={rail.progress.platformPending ? { color: 'var(--ink-purple)' } : undefined}
-              >
-                {rail.progress.platform}
-              </span>
-            </div>
-            {rail.progress.confirm && onPlatformConfirm ? (
-              <div className="row g8" style={{ padding: '8px 0 4px' }}>
-                <Button
-                  size="sm"
-                  className="grow"
-                  style={{ justifyContent: 'center' }}
-                  disabled={confirming}
-                  onClick={confirm}
-                >
-                  {t('wb.rail.confirmed_on_source')}
-                </Button>
-                {rail.progress.confirm.url ? (
-                  <a
-                    className="cc-btn cc-btn-sec cc-btn-sm"
-                    style={{ padding: '0 10px' }}
-                    href={rail.progress.confirm.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label={t('wb.rail.open_source')}
+            </Card>
+          ) : null}
+          <Card style={{ padding: '12px 14px' }}>
+            <div className="wb-mini">{t('wb.rail.history')}</div>
+            {rail.timeline.map((e, i) => (
+              <div key={i} className="wb-tl">
+                <div className="wb-tl-rail">
+                  <span
+                    className={`wb-tl-bul${e.current ? ' is-current' : ''}`}
+                    style={{ background: BUL[e.tone] }}
+                  />
+                  {i < rail.timeline.length - 1 ? <i /> : null}
+                </div>
+                <div style={i < rail.timeline.length - 1 ? { paddingBottom: 8 } : undefined}>
+                  <div
+                    className="f13 w6"
+                    style={
+                      e.current
+                        ? { color: e.tone === 'red' ? 'var(--ink-red)' : 'var(--ink-blue)' }
+                        : undefined
+                    }
                   >
-                    <ExternalIcon />
-                  </a>
-                ) : null}
+                    {e.title}
+                  </div>
+                  <div className="f12 t3">{e.sub}</div>
+                </div>
               </div>
-            ) : null}
+            ))}
           </Card>
-        </>
-      )}
-      {rail.afterConfirm ? (
-        <Card style={{ padding: '12px 14px' }}>
-          <div className="wb-mini">{t('wb.rail.after_confirm')}</div>
-          <div className="f12 t2" style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}>
-            {t('wb.rail.after_confirm.body', { platform: rail.afterConfirm })}
-          </div>
-        </Card>
-      ) : null}
+          {rail.fixerTip ? (
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('wb.rail.tip')}</div>
+              <div className="f12 t2" style={{ lineHeight: 1.65 }}>
+                {t('wb.rail.tip.body')}
+              </div>
+            </Card>
+          ) : null}
+          {rail.fixerTip ? null : (
+            <>
+              <Card style={{ padding: '8px 14px' }}>
+                <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
+                  {t('wb.rail.env')}
+                </div>
+                <div className="wb-kv">
+                  <span className="t2">{t('wb.rail.env_test')}</span>
+                  <span className="mono f12">
+                    {rail.env.test}{' '}
+                    {rail.env.testNote ? <span className="t3">· {rail.env.testNote}</span> : null}
+                  </span>
+                </div>
+                <div className="wb-kv">
+                  <span className="t2">{t('wb.rail.env_prod')}</span>
+                  <span className="mono f12">{rail.env.prod}</span>
+                </div>
+                <div className="wb-kv">
+                  <span className="t2">{t('wb.rail.tester')}</span>
+                  <span className="f13">{rail.env.tester}</span>
+                </div>
+              </Card>
+              <Card style={{ padding: '8px 14px' }}>
+                <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
+                  {t('wb.rail.progress')}
+                </div>
+                <div className="wb-kv">
+                  <span className="t2">{t('wb.rail.code_review')}</span>
+                  {rail.progress.codeReviewWaiting ? (
+                    <Pill tone="blue" style={{ height: 22 }}>
+                      {t('wb.rail.waiting_you')}
+                    </Pill>
+                  ) : rail.progress.codeReview ? (
+                    <span className="f12 t3">{rail.progress.codeReview}</span>
+                  ) : null}
+                </div>
+                <div className="wb-kv">
+                  <span className="t2">{t('wb.rail.release')}</span>
+                  <span className="f12 t3">{rail.progress.release}</span>
+                </div>
+                <div className="wb-kv">
+                  <span className="t2">{t('wb.rail.platform')}</span>
+                  <span
+                    className={`f12${rail.progress.platformPending ? '' : ' t3'}`}
+                    style={
+                      rail.progress.platformPending ? { color: 'var(--ink-purple)' } : undefined
+                    }
+                  >
+                    {rail.progress.platform}
+                  </span>
+                </div>
+                {rail.progress.confirm && onPlatformConfirm ? (
+                  <div className="row g8" style={{ padding: '8px 0 4px' }}>
+                    <Button
+                      size="sm"
+                      className="grow"
+                      style={{ justifyContent: 'center' }}
+                      disabled={confirming}
+                      onClick={confirm}
+                    >
+                      {t('wb.rail.confirmed_on_source')}
+                    </Button>
+                    {rail.progress.confirm.url ? (
+                      <a
+                        className="cc-btn cc-btn-sec cc-btn-sm"
+                        style={{ padding: '0 10px' }}
+                        href={rail.progress.confirm.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={t('wb.rail.open_source')}
+                      >
+                        <ExternalIcon />
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
+              </Card>
+            </>
+          )}
+          {rail.afterConfirm ? (
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('wb.rail.after_confirm')}</div>
+              <div className="f12 t2" style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}>
+                {t('wb.rail.after_confirm.body', { platform: rail.afterConfirm })}
+              </div>
+            </Card>
+          ) : null}
+        </div>
+      </ScrollArea>
     </aside>
   );
 }

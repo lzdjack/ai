@@ -308,6 +308,7 @@
 }
 .wb-link {
   color: var(--ink-blue);
+  text-decoration: none;
 }
 .wb-shot-col {
   width: 190px;
@@ -735,6 +736,9 @@
 }
 .wb-icbox.is-purple {
   background: var(--btn-purple-bg);
+}
+.wb-platform a.cc-btn {
+  text-decoration: none;
 }
 .wb-platform-no {
   width: 20px;
