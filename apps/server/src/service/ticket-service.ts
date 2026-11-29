@@ -18,6 +18,7 @@ import {
   evidenceName,
   type CreateTicketRequest,
   type DeliveryCard,
+  type DiagnosisFacts,
   type DeliveryRepoFacts,
   type IntakeItem,
   isCodeReview,
@@ -115,6 +116,7 @@ export const ticketSummary = (t: typeof tickets.$inferSelect) => ({
   no: ticketNo(t.seqNo),
   title: t.title,
   status: t.status,
+  close_reason: t.closeReason,
   priority: t.priority,
   current_round: t.currentRound,
 });
@@ -165,6 +167,8 @@ export async function startRound(
     review?: Material['review'];
     /** later rounds: the branch the earlier one pushed (it may carry a -2 suffix) */
     branch?: string;
+    /** nothing of this ticket is on a branch yet; left out: only of a new ticket */
+    fresh?: boolean;
     /** a round queued earlier (waiting_onboard) starts now instead of a new one */
     queuedRoundId?: string;
     /** sent back to this step: the steps before it keep the earlier round's results (06 §5.1a) */
@@ -216,7 +220,7 @@ export async function startRound(
         }
       : {}),
     branch: o.branch ?? `fix/${o.project.slug}/${ticketNo(o.ticket.seqNo)}`,
-    fresh: o.cause === 'new',
+    fresh: o.fresh ?? o.cause === 'new',
     material: {
       title: o.ticket.title,
       body: reportOf(o.ticket),
@@ -678,18 +682,7 @@ export function completeTicket(
       );
     for (const rt of unstarted)
       await updateRow(tx, ctx, releaseTasks, rt.id, { status: 'cancelled' } as never);
-    const closed = await updateRow(tx, ctx, tickets, t.id, {
-      status: 'done',
-      closeReason: 'completed',
-    } as never);
-    await publish(tx, ctx, {
-      entity: 'ticket',
-      entityId: closed.id,
-      op: 'upsert',
-      rev: closed.rev,
-      projectId: closed.projectId,
-      row: ticketSummary(closed),
-    });
+    await closeTicket(tx, ctx, t, 'completed');
   }).then(() => ticketDetail(db, userId, ws, ticketId));
 }
 
@@ -950,6 +943,7 @@ export function ticketDetail(
         restart,
         priority: t.priority,
         status: t.status as TicketDetail['status'],
+        close_reason: t.closeReason,
         project_id: t.projectId,
         current_round: t.currentRound,
         rev: t.rev,
@@ -1012,7 +1006,8 @@ export function ticketDetail(
  * 待我审核 → 审核通过 / 打回重修 (06 §3.1, 05 step 4). Only an assignee, only the latest round with
  * the digest and review_rev the reviewer saw; one review per round (whoever writes first). Sending
  * back starts the next round at once with the comment; the reviewed flow's review step closes either
- * way (the decision is the review row).
+ * way (the decision is the review row). Approving a round that concluded no code has to change closes
+ * the ticket (确认结单): nothing to merge, to release or to confirm on the source.
  */
 export function reviewTicket(
   db: Db,
@@ -1103,6 +1098,11 @@ export function reviewTicket(
       });
       return null;
     }
+    if (round.deliveryMode === 'no_code_fix') {
+      await closeTicket(tx, ctx, t, 'no_code_fix');
+      await freezeApprovedRound(tx, ctx, round.id);
+      return null;
+    }
     // nothing after the review in this version: the ticket is done once approved (06 §5.1a item 1)
     const empty = graph && !hasDelivery(graph);
     const fresh = await updateRow(tx, ctx, tickets, t.id, {
@@ -1120,6 +1120,27 @@ export function reviewTicket(
     });
     return null;
   }).then(() => ticketDetail(db, userId, ws, id));
+}
+
+/** The ticket is done, by a person's decision. Publishes it. */
+async function closeTicket(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: typeof tickets.$inferSelect,
+  reason: 'completed' | 'no_code_fix',
+) {
+  const closed = await updateRow(tx, ctx, tickets, t.id, {
+    status: 'done',
+    closeReason: reason,
+  } as never);
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: closed.id,
+    op: 'upsert',
+    rev: closed.rev,
+    projectId: closed.projectId,
+    row: ticketSummary(closed),
+  });
 }
 
 /**
@@ -1168,6 +1189,16 @@ export async function restartRound(
   const [project] = await tx.select().from(projects).where(eq(projects.id, t.projectId));
   const repoSpecs = await projectRepoSpecs(tx, t.projectId);
   if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
+  // a round that concluded no code has to change pushed nothing: the last one that did counts
+  const [coded] = await tx
+    .select({ branch: roundRepoSlices.branch })
+    .from(roundRepoSlices)
+    .innerJoin(rounds, eq(rounds.id, roundRepoSlices.roundId))
+    .where(eq(rounds.ticketId, t.id))
+    .orderBy(desc(rounds.roundNo))
+    .limit(1);
+  const branch =
+    (round?.deliveryPayload as DeliveryCard | null)?.repos[0]?.branch || coded?.branch || undefined;
   const fresh = await updateRow(tx, ctx, tickets, t.id, {
     status: 'fixing',
     currentRound: t.currentRound + 1,
@@ -1178,7 +1209,8 @@ export async function restartRound(
     repoSpecs,
     roundNo: t.currentRound + 1,
     cause: o.cause,
-    branch: (round?.deliveryPayload as DeliveryCard | null)?.repos[0]?.branch || undefined,
+    branch,
+    ...(round?.deliveryMode === 'no_code_fix' && !branch ? { fresh: true } : {}),
     review: {
       round_no: round?.roundNo ?? t.currentRound,
       comment: o.comment,
@@ -1501,6 +1533,13 @@ export async function deliverRounds(db: Db, sources: SourceSettings, owner: stri
     });
 }
 
+/** What the AI step wrote back of submit_diagnosis (mcp-tool-host checked it). */
+interface SubmittedDiagnosis {
+  category: DiagnosisFacts['category'];
+  attempts: string[];
+  next_step?: string;
+}
+
 interface Pending {
   round: typeof rounds.$inferSelect;
   card: Omit<DeliveryCard, 'delivered_at' | 'risk_level' | 'risk_reasons' | 'delivery_digest'>;
@@ -1556,8 +1595,13 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
     const vo = (verify.structuredOutput ?? {}) as Record<string, unknown>;
     // a person's change is read by the check itself, from the branch they pushed
     const fo = human ? vo : ((fix?.structuredOutput ?? {}) as Record<string, unknown>);
-    const d = (fo.delivery ?? {}) as Record<string, unknown>;
-    const changes = (fo.changes ?? []) as {
+    // the Bot concluded that no code has to change, and the replay checked that, not a change
+    const diag =
+      !human && vo.diagnosis === true
+        ? (fo.diagnosis as SubmittedDiagnosis | undefined)
+        : undefined;
+    const d = (diag ?? fo.delivery ?? {}) as Record<string, unknown>;
+    const changes = (diag ? [] : (fo.changes ?? [])) as {
       repo: string;
       base_sha: string;
       head_sha: string;
@@ -1637,11 +1681,21 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
           ...(browser?.base?.screenshots ?? []).map(shot('base')),
           ...(browser?.head?.screenshots ?? []).map(shot('head')),
         ],
-        touched_tests: (fo.touched_tests as string[]) ?? [],
+        touched_tests: diag ? [] : ((fo.touched_tests as string[]) ?? []),
         executor: executorOf(round),
         by: taker?.name ?? null,
         model: typeof fo.model === 'string' ? fo.model : null,
         skills: human ? [] : roundUsedSkills(plan, runs),
+        ...(diag
+          ? {
+              diagnosis: {
+                category: diag.category,
+                attempts: diag.attempts,
+                next_step: diag.next_step?.trim() || null,
+                verified: verdict.diagnosis_tests === true,
+              },
+            }
+          : {}),
       },
     };
   });
@@ -1649,7 +1703,7 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
   // 2. the facts, from the platform (outside any transaction)
   let mismatch: string | null = null;
   if (pending) {
-    if (!pending.card.repos.length) mismatch = 'facts.no_changes';
+    if (!pending.card.repos.length && !pending.card.diagnosis) mismatch = 'facts.no_changes';
     for (const c of pending.checks) {
       if (mismatch) break;
       if (!c.connectorId || !c.remoteId) continue;
@@ -1702,7 +1756,11 @@ async function recordDelivery(
   round: typeof rounds.$inferSelect,
   p: Pending,
 ) {
-  const risk = riskOf(p.card.repos, p.card.touched_tests, p.rules);
+  const noCode = !!p.card.diagnosis;
+  // closing without a change is a person's judgement, never the quick review of small changes (L0)
+  const risk = noCode
+    ? { level: 'L1' as const, reasons: ['no_code_fix'] }
+    : riskOf(p.card.repos, p.card.touched_tests, p.rules);
   const digest = crypto
     .createHash('sha256')
     .update(
@@ -1710,6 +1768,7 @@ async function recordDelivery(
         repos: p.card.repos.map((r) => [r.repo, r.head_sha]),
         root_cause: p.card.root_cause,
         checks: p.card.checks,
+        ...(noCode ? { summary: p.card.summary, diagnosis: p.card.diagnosis } : {}),
       }),
     )
     .digest('hex');
@@ -1741,7 +1800,7 @@ async function recordDelivery(
   });
   await updateRow(tx, ctx, rounds, round.id, {
     status: 'delivered',
-    deliveryMode: 'code_fix',
+    deliveryMode: noCode ? 'no_code_fix' : 'code_fix',
     deliveryPayload: card,
     deliveryDigest: digest,
     riskLevel: risk.level,
@@ -1761,7 +1820,10 @@ async function recordDelivery(
       dedupeKey: `round_delivered:${round.id}`,
       refType: 'ticket',
       refId: t.id,
-      title: tr('notify.round_delivered.title', { no: ticketNo(t.seqNo), round: round.roundNo }),
+      title: tr(noCode ? 'notify.round_diagnosed.title' : 'notify.round_delivered.title', {
+        no: ticketNo(t.seqNo),
+        round: round.roundNo,
+      }),
       body: t.title,
     });
 }

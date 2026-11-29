@@ -123,6 +123,8 @@ export function roundRecord(
             eq(rounds.ticketId, ticketId),
             lt(rounds.roundNo, no),
             sql`${rounds.deliveryPayload} is not null`,
+            // a round without a code change has nothing to compare with
+            sql`${rounds.deliveryMode} is distinct from 'no_code_fix'`,
           ),
         )
         .orderBy(desc(rounds.roundNo))

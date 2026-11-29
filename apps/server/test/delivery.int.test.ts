@@ -1640,6 +1640,48 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
       expect(d.completion).toMatchObject({ platform_confirmed: null });
       expect(await listed(id)).toMatchObject({ platform_pending: false });
     }
+    // closed without a change (M1d): nothing to confirm either, and nothing to release
+    const q = await collected(tita, 'OKR-413');
+    let step: StepAssignment | undefined = await take(botAuth, q.flowId);
+    while (step) {
+      const r = await call(
+        'POST',
+        RUNNER_PATHS.completeRoundStep,
+        {
+          ...lease(step),
+          outcome: 'done',
+          output:
+            step.node_key === 'fix'
+              ? {
+                  diagnosis: {
+                    category: 'third_party',
+                    root_cause: 'r',
+                    summary: 's',
+                    attempts: ['a'],
+                  },
+                  changes: [],
+                  touched_tests: [],
+                }
+              : step.node_key === 'verify'
+                ? { diagnosis: true, verdict: {} }
+                : {},
+          take_next: true,
+        },
+        botAuth,
+      );
+      step = r.body.next as StepAssignment | undefined;
+    }
+    await approve(q.id, 1);
+    d = await detail(q.id);
+    expect(d).toMatchObject({
+      status: 'done',
+      close_reason: 'no_code_fix',
+      platform_confirm: null,
+      completion: null,
+    });
+    expect(
+      (await call('POST', `${ws()}/tickets/${q.id}/delivery/test`, { round_no: 1 })).status,
+    ).toBe(409);
     const none = await call('POST', `${ws()}/tickets/${manual.id}/platform-confirm`);
     expect(none.status).toBe(409);
     expect(none.body.code).toBe('ticket.platform_confirm_none');

@@ -63,7 +63,10 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
   const chain = workflowChain(g)!;
   const review = chain.findIndex(isCodeReview);
   const exec = chain.slice(0, review);
-  const from = f.inherit ? exec.findIndex((n) => n.key === f.inherit!.from) : -1;
+  const picked = f.inherit ? exec.findIndex((n) => n.key === f.inherit!.from) : -1;
+  // a conclusion that no code has to change leaves nothing to go on with: its step runs again
+  const concluded = exec.findIndex((n) => !!f.inherit?.runs[n.key]?.output?.diagnosis);
+  const from = concluded >= 0 ? Math.min(picked, concluded) : picked;
   // what each step does this round: run, keep the earlier round's result, or skip by condition
   const skips = exec.map((n, i): PlanNode['skip'] => {
     const earlier = f.inherit?.runs[n.key];

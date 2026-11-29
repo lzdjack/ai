@@ -1973,3 +1973,181 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
     expect(await notices(tk.id)).toEqual(['已自动重跑 1 次，仍失败：执行器掉线，这一步没跑完']);
   });
 });
+
+describe('无代码结单（M1d，06 §3.1）', () => {
+  const concluded = (tests: string[]) => ({
+    fix: {
+      model: 'gpt-x',
+      diagnosis: {
+        category: 'config',
+        root_cause: '回调域名没加白名单',
+        summary: '代码按配置拦下，逻辑没有问题',
+        attempts: ['照原单提交：返回 403'],
+        next_step: '把域名加进白名单',
+        ...(tests.length ? { repro_tests: tests } : {}),
+      },
+      changes: tests.length
+        ? [
+            {
+              repo: 'demo-web',
+              base_sha: 'b'.repeat(40),
+              head_sha: sha(),
+              files: tests.map((x) => `A ${x}`),
+              added: 9,
+              deleted: 0,
+            },
+          ]
+        : [],
+      touched_tests: [],
+    },
+    verify: () => ({
+      network: 'none',
+      diagnosis: true,
+      verdict: tests.length ? { diagnosis_tests: true } : {},
+      digests: {},
+    }),
+  });
+  type Detail = {
+    status: string;
+    close_reason: string | null;
+    platform_confirm: unknown;
+    completion: { can: boolean } | null;
+    rounds: { flow_id: string; delivery: DeliveryCard }[];
+  };
+  const create = async (title: string) =>
+    (await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' }))
+      .body as unknown as { id: string; no: string; flow_id: string };
+  const review = (id: string, body: Record<string, unknown>, auth?: string) =>
+    call('POST', `${ws()}/tickets/${id}/review`, { review_rev: 0, ...body }, auth);
+  const left = async (id: string) =>
+    (
+      await su.query<{ kind: string }>(
+        `select kind from flow_instances where ticket_id = $1 and kind <> 'round'`,
+        [id],
+      )
+    ).rows.map((r) => r.kind);
+
+  it('诊断交付进待我审核 → 只有修复人能确认结单、过期的卡结不了 → 直接完成：没有代码改动记录、没有交付流程，发测试和修复完成都拒', async () => {
+    const tk = await create('callback refused');
+    await playRound(tk.flow_id, concluded(['src/callback.test.ts']));
+    const d = (await waitStatus(tk.id, 'in_review')) as unknown as Detail;
+    const card = d.rounds[0]!.delivery;
+    expect(card).toMatchObject({
+      root_cause: '回调域名没加白名单',
+      repos: [],
+      risk_level: 'L1',
+      risk_reasons: ['no_code_fix'],
+      diagnosis: {
+        category: 'config',
+        attempts: ['照原单提交：返回 403'],
+        next_step: '把域名加进白名单',
+        verified: true,
+      },
+    });
+    const told = await su.query<{ title: string }>(
+      `select title from notifications where ref_id = $1 and event_type = 'round_delivered'`,
+      [tk.id],
+    );
+    expect(told.rows.map((r) => r.title)).toEqual([
+      `${tk.no} 第 1 轮：Bot 认为不用改代码，等你确认`,
+    ]);
+
+    const other = (
+      await su.query<{ id: string }>(`select id from users where email = 'tk-other@test.local'`)
+    ).rows[0]!.id;
+    const ok = { round_no: 1, delivery_digest: card.delivery_digest, decision: 'approve' };
+    const auth = `Bearer ${signAccessToken(settings, other)}`;
+    expect((await review(tk.id, ok, auth)).body.code).toBe('review.not_assignee');
+    expect((await review(tk.id, { ...ok, delivery_digest: 'stale' })).body.code).toBe(
+      'review.stale',
+    );
+    const closed = await review(tk.id, ok);
+    expect(closed.status).toBe(200);
+    expect(closed.body).toMatchObject({
+      status: 'done',
+      close_reason: 'no_code_fix',
+      platform_confirm: null,
+      completion: null,
+    });
+    expect((await review(tk.id, ok)).status).toBe(409);
+    expect(await left(tk.id)).toEqual([]);
+    const listed = (await call('GET', `${ws()}/tickets`)).body.items as { id: string }[];
+    expect(listed.find((x) => x.id === tk.id)).toMatchObject({ close_reason: 'no_code_fix' });
+    const rows = await su.query(
+      `select r.delivery_mode, (select count(*)::int from round_repo_slices s where s.round_id = r.id) as slices,
+              (select count(*)::int from eval_cases e where e.round_id = r.id) as cases
+         from rounds r where r.ticket_id = $1`,
+      [tk.id],
+    );
+    expect(rows.rows).toEqual([{ delivery_mode: 'no_code_fix', slices: 0, cases: 0 }]);
+    for (const url of ['delivery/test', 'complete'])
+      expect((await call('POST', `${ws()}/tickets/${tk.id}/${url}`, { round_no: 1 })).status).toBe(
+        409,
+      );
+  });
+
+  it('没有测试的诊断标没经过复核；打回从 AI 步重跑，首轮没推过分支就从主分支起；下一轮交代码走原来的审核；再下一轮诊断后打回接着用那条分支', async () => {
+    const tk = await create('maybe not a bug');
+    const branch = `fix/main/${tk.no}`;
+    const send = (round_no: number, card: DeliveryCard, extra: Record<string, unknown> = {}) =>
+      review(tk.id, {
+        round_no,
+        delivery_digest: card.delivery_digest,
+        decision: 'reject',
+        comment: '换个账号再试',
+        ...extra,
+      });
+    const delivered = async () =>
+      ((await waitStatus(tk.id, 'in_review')) as unknown as Detail).rounds.at(-1)!.delivery;
+
+    await playRound(tk.flow_id, concluded([]));
+    const card1 = await delivered();
+    expect(card1.diagnosis?.verified).toBe(false);
+    // the check is picked, but there is no change to check again: the AI step runs
+    let next = (await send(1, card1, { restart_from: 'verify' })).body as unknown as Detail;
+    expect(next).toMatchObject({ status: 'fixing', close_reason: null });
+
+    const head = sha();
+    const seen = await playRound(next.rounds[1]!.flow_id, {
+      fix: {
+        delivery: { root_cause: 'r', summary: 's', verification: 'v' },
+        changes: [
+          {
+            repo: 'demo-web',
+            base_sha: 'b'.repeat(40),
+            head_sha: head,
+            files: ['M src/a.ts'],
+            added: 1,
+            deleted: 0,
+          },
+        ],
+        touched_tests: [],
+      },
+      verify: () => {
+        heads.set(`21:${branch}`, head);
+        return {
+          verdict: { repro_fails_before: true, repro_passes_after: true },
+          pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+          digests: {},
+        };
+      },
+    });
+    expect(seen.map((x) => x.node_key)).toEqual(['prepare', 'fix', 'verify']);
+    expect(seen[0]!.config).toMatchObject({ branch, fresh: true });
+    expect((seen[1]!.config.material as { review: unknown }).review).toMatchObject({
+      round_no: 1,
+      comment: '换个账号再试',
+    });
+    const card2 = await delivered();
+    expect([card2.diagnosis, card2.repos[0]!.head_sha]).toEqual([undefined, head]);
+
+    next = (await send(2, card2)).body as unknown as Detail;
+    await playRound(next.rounds[2]!.flow_id, concluded([]));
+    const card3 = await delivered();
+    expect(card3.repos).toEqual([]);
+    next = (await send(3, card3)).body as unknown as Detail;
+    const again = await playRound(next.rounds[3]!.flow_id, { fix: 'fail', verify: () => ({}) });
+    expect(again[0]!.config.branch).toBe(branch);
+    expect(again[0]!.config.fresh).toBeUndefined();
+  });
+});

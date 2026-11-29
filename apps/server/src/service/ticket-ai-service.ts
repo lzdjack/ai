@@ -303,9 +303,11 @@ async function contextOf(
         round_no: r.roundNo,
         target: null,
       },
-      card
-        ? `${head}\nroot cause: ${card.root_cause}\nchange: ${card.summary}\nverification: ${card.verification}\nrisk: ${card.risk_level} ${card.risk_reasons.join('; ')}\nchecks: ${card.checks.map((c) => `${c.key} ${c.ok ? 'ok' : 'failed'}`).join(', ')}\nfiles: ${card.repos.flatMap((x) => x.files.map((f) => `${x.repo}/${f}`)).join(', ')}`
-        : head,
+      card?.diagnosis
+        ? `${head}\nno code change needed (${card.diagnosis.category}), ${card.diagnosis.verified ? 'checked by tests of the host' : 'not checked by the host'}\nroot cause: ${card.root_cause}\nwhy: ${card.summary}\ntried: ${card.diagnosis.attempts.join('; ')}\nnext step: ${card.diagnosis.next_step ?? ''}`
+        : card
+          ? `${head}\nroot cause: ${card.root_cause}\nchange: ${card.summary}\nverification: ${card.verification}\nrisk: ${card.risk_level} ${card.risk_reasons.join('; ')}\nchecks: ${card.checks.map((c) => `${c.key} ${c.ok ? 'ok' : 'failed'}`).join(', ')}\nfiles: ${card.repos.flatMap((x) => x.files.map((f) => `${x.repo}/${f}`)).join(', ')}`
+          : head,
     );
     const rv = rvs.find((x) => x.roundId === r.id);
     if (rv)
