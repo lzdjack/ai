@@ -1,10 +1,12 @@
 // Accounts, workspaces, invitations and the change stream (docs/06 §2.3, §2.9, §3.7, §10.1; 07 P2).
 // One scenario per concern, over HTTP and real WebSockets against a fresh database.
 import type { AddressInfo } from 'node:net';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
-import { createDb, type Db } from '../src/db/client.ts';
-import { findUnmatchedProbes } from '../src/db/write.ts';
+import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
+import { projects } from '../src/db/schema/index.ts';
+import { findUnmatchedProbes, insertRow } from '../src/db/write.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { testAccounts, testSources } from './fixtures.ts';
@@ -232,6 +234,150 @@ describe('账号与空间（P2）', () => {
           .items as Json[]
       ).length,
     ).toBe(0);
+    expect(await findUnmatchedProbes(db.orm as never)).toEqual([]);
+  });
+
+  it('剪贴板邀请（P10d）：预览带部门、项目、绑定邮箱；已是成员不消耗邀请；邮箱不符注册前就拒绝、不留空账号；用过、撤回、过期都不再显示', async () => {
+    const dept = await call(
+      'POST',
+      `/v1/workspaces/${org}/org-units`,
+      { name: 'OKR 产研' },
+      A.token,
+    );
+    expect(dept.status).toBe(201);
+    const project = await withWorkspaceTx(
+      db,
+      { userId: A.userId, workspaceId: org },
+      async (tx, ctx) => insertRow(tx, ctx, projects, { name: 'OKR', slug: 'okr' }),
+    );
+    const make = async (body: Json) => {
+      const r = await call('POST', `/v1/workspaces/${org}/invitations`, body, A.token);
+      expect(r.status).toBe(201);
+      return r.body as { id: string; token: string; short_code: string; link: string };
+    };
+    const preview = (inv: string) =>
+      call('GET', `/v1/invitations/preview?invitation=${encodeURIComponent(inv)}`);
+
+    // what the card shows; never the members
+    const bound = await make({
+      role_key: 'member',
+      email: 'g@test.local',
+      org_unit_id: dept.body.id,
+      project_ids: [project.id],
+    });
+    expect((await preview(bound.short_code)).body).toEqual({
+      workspace_id: org,
+      workspace_name: 'Acme',
+      workspace_kind: 'organization',
+      owner_name: 'Alice',
+      inviter_name: 'Alice',
+      role_key: 'member',
+      role_name: null,
+      org_unit_name: 'OKR 产研',
+      project_names: ['OKR'],
+      invited_email: 'g@test.local',
+      expires_at: expect.any(String),
+    });
+
+    // the person who made it copied it and came back: already a member, the invitation stays
+    const open = await make({ role_key: 'member' });
+    const self = await call('POST', '/v1/invitations/accept', { invitation: open.link }, A.token);
+    expect([self.status, self.body.code]).toEqual([409, 'invitation.already_member']);
+    expect((await preview(open.token)).status).toBe(200);
+
+    // signed in with another address: refused, still usable by the right one
+    const wrong = await call(
+      'POST',
+      '/v1/invitations/accept',
+      { invitation: bound.token },
+      B.token,
+    );
+    expect([wrong.status, wrong.body.code]).toEqual([403, 'invitation.email_mismatch']);
+    // registering with another address and the invitation: refused before the account exists, and
+    // the code still works for a plain sign-up
+    expect(
+      (await call('POST', '/v1/auth/otp', { email: 'h@test.local', purpose: 'register' })).status,
+    ).toBe(202);
+    const code = codeFor('h@test.local');
+    const mismatch = await call('POST', '/v1/auth/register', {
+      email: 'h@test.local',
+      code,
+      password: 'correct horse battery',
+      display_name: 'Heidi',
+      invitation: bound.short_code,
+    });
+    expect([mismatch.status, mismatch.body.code]).toEqual([403, 'invitation.email_mismatch']);
+    const plain = await call('POST', '/v1/auth/register', {
+      email: 'h@test.local',
+      code,
+      password: 'correct horse battery',
+      display_name: 'Heidi',
+    });
+    expect(plain.status).toBe(201);
+    const H = (plain.body.tokens as Json).access_token as string;
+
+    // an existing account joins with the link: it lands in the department and project, the
+    // workspace is listed for switching, and the invitation is used up
+    const G = await signUp('g@test.local', 'Grace');
+    const joined = await call(
+      'POST',
+      '/v1/invitations/accept',
+      { invitation: bound.link },
+      G.token,
+    );
+    expect(joined.body).toEqual({ workspace_id: org });
+    const me = await call('GET', '/v1/me', undefined, G.token);
+    expect((me.body.workspaces as Json[]).map((w) => w.id)).toEqual([G.workspaceId, org]);
+    const units = await call('GET', `/v1/workspaces/${org}/org-units`, undefined, A.token);
+    expect((units.body.items as Json[]).find((u) => u.id === dept.body.id)).toMatchObject({
+      member_count: 1,
+    });
+    expect((await preview(bound.short_code)).status).toBe(404);
+    const again = await call('POST', '/v1/invitations/accept', { invitation: bound.token }, H);
+    expect([again.status, again.body.code]).toEqual([404, 'invitation.not_found']);
+    // a dead invitation on sign-up: refused, nothing created
+    expect(
+      (await call('POST', '/v1/auth/otp', { email: 'i@test.local', purpose: 'register' })).status,
+    ).toBe(202);
+    const dead = await call('POST', '/v1/auth/register', {
+      email: 'i@test.local',
+      code: codeFor('i@test.local'),
+      password: 'correct horse battery',
+      display_name: 'Ivan',
+      invitation: bound.link,
+    });
+    expect([dead.status, dead.body.code]).toEqual([404, 'invitation.not_found']);
+    expect(
+      (
+        await call('POST', '/v1/auth/login', {
+          email: 'i@test.local',
+          password: 'correct horse battery',
+        })
+      ).status,
+    ).toBe(401);
+
+    // revoked and expired look the same as unknown: nothing about the workspace
+    const revoked = await make({ role_key: 'member' });
+    expect(
+      (await call('DELETE', `/v1/workspaces/${org}/invitations/${revoked.id}`, undefined, A.token))
+        .status,
+    ).toBe(204);
+    const expired = await make({ role_key: 'member' });
+    const su = new pg.Client({ connectionString: t.superUrl });
+    await su.connect();
+    await su.query(
+      `update workspace_invitations set expires_at = now() - interval '1 minute' where id = $1`,
+      [expired.id],
+    );
+    await su.end();
+    for (const inv of [revoked.short_code, expired.token, '#CC-AAAA-BBBB-CCCC#']) {
+      const r = await preview(inv);
+      expect([r.status, r.body.code, r.body.workspace_name]).toEqual([
+        404,
+        'invitation.not_found',
+        undefined,
+      ]);
+    }
     expect(await findUnmatchedProbes(db.orm as never)).toEqual([]);
   });
 

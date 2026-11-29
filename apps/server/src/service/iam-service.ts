@@ -346,11 +346,16 @@ export async function previewInvitation(
   const r = await previewRow(db.orm, invitationHash(input));
   if (!r) throw new ApiFailure(404, 'invitation.not_found');
   return {
+    workspace_id: r.workspace_id,
     workspace_name: r.workspace_name,
     workspace_kind: r.workspace_kind,
     owner_name: r.owner_name ?? '',
     inviter_name: r.inviter_name,
     role_key: r.role_key,
+    role_name: r.role_name,
+    org_unit_name: r.org_unit_name,
+    project_names: r.project_names,
+    invited_email: r.invited_email,
     expires_at: new Date(r.expires_at).toISOString(),
   };
 }
@@ -418,6 +423,7 @@ export async function acceptInvitation(
   } catch (e) {
     if (pgCode(e) === 'P0002') throw new ApiFailure(404, 'invitation.not_found');
     if (pgCode(e) === '42501') throw new ApiFailure(403, 'invitation.email_mismatch');
+    if (pgCode(e) === 'CC409') throw new ApiFailure(409, 'invitation.already_member');
     throw e;
   }
 }

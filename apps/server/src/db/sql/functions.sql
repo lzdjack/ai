@@ -171,17 +171,27 @@ end $$;
 -- ---------- invitations (06 §2.3 B-class handshake, §10.1) ----------
 
 -- What an invitation shows before it is accepted; null when it is unknown, used up or expired.
--- p_hash is the sha256 of the link token or of the normalised short code.
-create or replace function app_preview_invitation(p_hash text)
-returns table (workspace_name text, workspace_kind text, owner_name text, inviter_name text,
-               role_key text, expires_at timestamptz)
+-- p_hash is the sha256 of the link token or of the normalised short code. The holder of a live
+-- invitation sees the workspace, the preset role / department / projects and the bound address,
+-- nothing about its members; an unknown, used or expired one shows nothing at all.
+drop function if exists app_preview_invitation(text);
+create function app_preview_invitation(p_hash text)
+returns table (workspace_id uuid, workspace_name text, workspace_kind text, owner_name text,
+               inviter_name text, role_key text, role_name text, org_unit_name text,
+               project_names text[], invited_email text, expires_at timestamptz)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select w.name, w.kind,
+  select w.id, w.name, w.kind,
          (select u.display_name from role_bindings b join roles r on r.id = b.role_id
             join users u on u.id = b.user_id
           where b.workspace_id = w.id and r.is_owner and b.deleted_at is null
           order by b.created_at limit 1),
-         inv.display_name, r.key, i.expires_at
+         inv.display_name, r.key, case when r.is_builtin then null else r.name end,
+         (select o.name from org_units o
+          where o.workspace_id = w.id and o.id = i.preset_org_unit_id and o.deleted_at is null),
+         coalesce((select array_agg(p.name order by p.name) from projects p
+                   where p.workspace_id = w.id and p.id = any(i.preset_project_ids)
+                     and p.deleted_at is null), '{}'),
+         i.invited_email, i.expires_at
   from workspace_invitations i
   join workspaces w on w.id = i.workspace_id
   join users inv on inv.id = i.created_by
@@ -211,6 +221,14 @@ begin
   select u.email into email from users u where u.id = p_user;
   if i.invited_email is not null and lower(i.invited_email) <> lower(email) then
     raise exception 'invitation is for another address' using errcode = '42501';
+  end if;
+  -- already in: the invitation stays unused for whoever it was meant for
+  if exists (
+    select 1 from workspace_members m where m.workspace_id = i.workspace_id and m.user_id = p_user
+      and m.status = 'active' and m.deleted_at is null
+      and (m.expires_at is null or m.expires_at > now())
+  ) then
+    raise exception 'already a member' using errcode = 'CC409';
   end if;
   perform set_config('app.current_workspace_id', i.workspace_id::text, true);
   perform set_config('app.current_user_id', p_user::text, true);
