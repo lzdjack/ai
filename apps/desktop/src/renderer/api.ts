@@ -130,7 +130,11 @@ async function raw(
   });
 }
 
-async function refresh(): Promise<boolean> {
+// one refresh at a time: the token works once, and calls that expired together share its result
+let refreshing: Promise<boolean> | null = null;
+const refresh = () => (refreshing ??= doRefresh().finally(() => (refreshing = null)));
+
+async function doRefresh(): Promise<boolean> {
   if (!session) return false;
   const r = await raw('POST', '/v1/auth/refresh', { refresh_token: session.refresh }, false);
   if (!r.ok) {
