@@ -12,6 +12,7 @@ import {
   CopyIcon,
   ImageIcon,
   LoaderIcon,
+  RefreshIcon,
   ScrollArea,
   Seg,
   TerminalIcon,
@@ -51,6 +52,8 @@ export function TicketLog(p: {
   roundPick: ReactNode;
   /** a round with more than one to pick from draws the pick over the steps */
   showPick: boolean;
+  /** the round is stuck and the caller may send the Bot back with a note (06 §3.1 重试) */
+  onRetry?: ((note: string) => Promise<void>) | undefined;
 }) {
   const t = useT();
   const steps = p.record.steps;
@@ -107,9 +110,59 @@ export function TicketLog(p: {
             );
           })}
         </div>
-        <StepDetail key={step.key} step={step} calls={p.calls} />
+        {p.onRetry ? (
+          <div className="row g14 rv-log-split">
+            <div className="col grow" style={{ minWidth: 0 }}>
+              <StepDetail key={step.key} step={step} calls={p.calls} />
+            </div>
+            <RetryCard onRetry={p.onRetry} />
+          </div>
+        ) : (
+          <StepDetail key={step.key} step={step} calls={p.calls} />
+        )}
       </div>
     </ScrollArea>
+  );
+}
+
+/** 「需要你」: a note for the Bot and a retry of the step that stopped (design PC-执行日志报错). */
+function RetryCard({ onRetry }: { onRetry: (note: string) => Promise<void> }) {
+  const t = useT();
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await onRetry(note.trim());
+    } catch (e) {
+      setFailed(e instanceof Error && e.message ? e.message : t('rv.log.retry_failed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="col g10 rv-log-side">
+      <div className="card col rv-need">
+        <div className="f13 w7">{t('rv.log.need_title')}</div>
+        <textarea
+          className="wb-field"
+          rows={2}
+          value={note}
+          maxLength={2000}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={t('rv.log.need_placeholder')}
+          aria-label={t('rv.log.need_title')}
+        />
+        <Button variant="pri" disabled={busy} onClick={() => void go()}>
+          <RefreshIcon width={14} height={14} />
+          {t('rv.log.retry')}
+        </Button>
+        {failed ? <div className="f12 rv-red">{failed}</div> : null}
+        <div className="f11 t3">{t('rv.log.retry_hint')}</div>
+      </div>
+    </div>
   );
 }
 

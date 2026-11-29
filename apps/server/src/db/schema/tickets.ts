@@ -164,6 +164,8 @@ export const rounds = projectTable(
     queueReason: text(),
     /** why the round needs help (machine gate, fact mismatch, engine stop …) */
     helpReason: text(),
+    /** notes people gave with 「补充后让 Bot 重试」: [{node_key, reason, note, by, at}] (06 §3.1) */
+    retryNotes: jsonb().notNull().default([]),
     deliveryMode: text(),
     deliveryPayload: jsonb(),
     deliveryDigest: text(),

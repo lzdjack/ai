@@ -118,3 +118,20 @@ export async function answersFor(tx: Tx, flowId: string, nodeKey: string) {
     .orderBy(asc(botQuestions.createdAt));
   return rows.map((r) => ({ question: r.title, answer: r.answer ?? '' }));
 }
+
+/**
+ * Notes people gave when retrying this step of the round (「补充后让 Bot 重试」, 06 §3.1), in the
+ * shape of an answer: what stopped the step, and what the person added.
+ */
+export async function retryNotesFor(tx: Tx, flowId: string, nodeKey: string) {
+  const [round] = await tx
+    .select({ notes: rounds.retryNotes })
+    .from(rounds)
+    .where(eq(rounds.flowInstanceId, flowId));
+  return ((round?.notes ?? []) as { node_key: string; reason: string; note: string }[])
+    .filter((n) => n.node_key === nodeKey)
+    .map((n) => ({
+      question: `(not a question) your last attempt stopped: ${n.reason}. A person retried it with this note`,
+      answer: n.note,
+    }));
+}

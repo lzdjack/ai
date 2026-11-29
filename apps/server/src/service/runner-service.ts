@@ -40,7 +40,7 @@ import { codeSourceOf } from './plugins.ts';
 import { openSecret, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 import { usedSkills } from './skill-service.ts';
-import { answersFor } from './bot-question-service.ts';
+import { answersFor, retryNotesFor } from './bot-question-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import {
   deliveryStepFinished,
@@ -194,7 +194,13 @@ async function assignment(
     const gateway = await gatewayOf(tx);
     if (gateway) config = { ...config, gateway };
     // what this step asked people and was answered, for the attempt the answer started (06 §5.6)
-    const answers = flow.kind === 'round' ? await answersFor(tx, flow.id, run.nodeKey) : [];
+    const answers =
+      flow.kind === 'round'
+        ? [
+            ...(await answersFor(tx, flow.id, run.nodeKey)),
+            ...(await retryNotesFor(tx, flow.id, run.nodeKey)),
+          ]
+        : [];
     if (answers.length) {
       const material = (config.material ?? {}) as Record<string, unknown>;
       config = { ...config, material: { ...material, answers } };

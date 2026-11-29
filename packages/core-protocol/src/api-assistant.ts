@@ -85,3 +85,12 @@ export const AnswerQuestionRequest = Type.Object({
   answer: Type.String({ minLength: 1, maxLength: 2000 }),
 });
 export type AnswerQuestionRequest = Static<typeof AnswerQuestionRequest>;
+
+/**
+ * 「补充后让 Bot 重试」(06 §3.1 需要协助 → AI 修复中; 01 PC-执行日志报错): the step that stopped runs
+ * again in the same round (earlier steps and the MR are kept); the note, if any, goes to it.
+ */
+export const RetryRoundRequest = Type.Object({
+  note: Type.Optional(Type.String({ maxLength: 2000 })),
+});
+export type RetryRoundRequest = Static<typeof RetryRoundRequest>;

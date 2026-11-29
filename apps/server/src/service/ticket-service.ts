@@ -12,6 +12,7 @@
 import crypto from 'node:crypto';
 import {
   type AnswerQuestionRequest,
+  type RetryRoundRequest,
   DEFAULT_RISK_RULES,
   evidenceName,
   type CreateTicketRequest,
@@ -55,7 +56,7 @@ import {
   verifyRuns,
 } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
-import type { Plan } from '../orchestrator/advance.ts';
+import { ASKED, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { nextTicketNo } from '../repo/ticket-repo.ts';
@@ -1044,6 +1045,98 @@ export function answerQuestion(
       type: 'rework',
       toNodeKey: q.nodeKey,
     });
+    await publish(tx, ctx, {
+      entity: 'ticket',
+      entityId: fresh.id,
+      op: 'upsert',
+      rev: fresh.rev,
+      projectId: fresh.projectId,
+      row: ticketSummary(fresh),
+    });
+  }).then(() => ticketDetail(db, userId, ws, ticketId));
+}
+
+/**
+ * 「补充后让 Bot 重试」(06 §3.1 需要协助 → AI 修复中, 01 PC-执行日志报错): a round that stopped without a
+ * question goes back to fixing in place. The step that failed (it holds the flow: hold_on_fail) runs
+ * again; a failed replay, or a round stopped after its steps (facts or gate after the replay), goes
+ * back to its last AI step. Earlier steps, the fix branch and the MR are kept. The note goes to that
+ * step like an answer.
+ */
+export function retryRound(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  req: RetryRoundRequest,
+): Promise<TicketDetail> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [t] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
+      .for('update');
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    const [mine] = await tx
+      .select({ id: ticketAssignees.id })
+      .from(ticketAssignees)
+      .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
+    if (!mine) throw new ApiFailure(403, 'ticket.retry_not_assignee');
+    const [round] = await tx
+      .select()
+      .from(rounds)
+      .where(and(eq(rounds.ticketId, ticketId), eq(rounds.status, 'needs_help')));
+    if (!round?.flowInstanceId || t.status !== 'needs_help')
+      throw new ApiFailure(409, 'ticket.retry_not_stuck');
+    const [open] = await tx
+      .select({ id: botQuestions.id })
+      .from(botQuestions)
+      .where(and(eq(botQuestions.roundId, round.id), eq(botQuestions.status, 'open')));
+    if (open) throw new ApiFailure(409, 'ticket.retry_question_open');
+    const [flow] = await tx
+      .select()
+      .from(flowInstances)
+      .where(eq(flowInstances.id, round.flowInstanceId));
+    // rounds that stopped before steps held on failure have a finished flow: nothing to resume
+    if (flow?.status !== 'running') throw new ApiFailure(409, 'ticket.retry_unavailable');
+    const runs = await tx
+      .select()
+      .from(nodeRuns)
+      .where(eq(nodeRuns.flowInstanceId, flow.id))
+      .orderBy(asc(nodeRuns.createdAt));
+    const last = runs.at(-1);
+    const plan = flow.plan as Plan;
+    const lastAi = plan.nodes.filter((n) => n.node_kind === 'ai_agent' && !n.skip).at(-1);
+    // the replay checks what the AI step left in its workspace, and the executor drops a workspace
+    // once its steps stop: a failed replay goes back to the AI step, which builds it again
+    const failed =
+      last?.status === 'failed' && last.errorRaw !== ASKED
+        ? plan.nodes.find((n) => n.key === last.nodeKey)
+        : undefined;
+    const to =
+      failed && failed.node_kind !== 'deterministic_verify' ? failed.key : (lastAi?.key ?? null);
+    if (!to) throw new ApiFailure(409, 'ticket.retry_unavailable');
+    const note = req.note?.trim();
+    await updateRow(tx, ctx, rounds, round.id, {
+      status: 'fixing',
+      helpReason: null,
+      ...(note
+        ? {
+            retryNotes: [
+              ...((round.retryNotes as unknown[]) ?? []),
+              {
+                node_key: to,
+                reason: round.helpReason ?? '',
+                note,
+                by: userId,
+                at: new Date().toISOString(),
+              },
+            ],
+          }
+        : {}),
+    } as never);
+    const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
+    await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
     await publish(tx, ctx, {
       entity: 'ticket',
       entityId: fresh.id,

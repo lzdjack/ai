@@ -88,6 +88,12 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
       node_kind: n.node_kind,
       title: n.title,
       ...(skips[i] ? { skip: skips[i] } : {}),
+      // a step that fails holds the round for a person (「补充后让 Bot 重试」, 06 §3.1)
+      ...(n.node_kind === 'host_prepare' ||
+      n.node_kind === 'ai_agent' ||
+      n.node_kind === 'deterministic_verify'
+        ? { hold_on_fail: true }
+        : {}),
     };
     switch (n.node_kind) {
       case 'host_prepare':

@@ -393,6 +393,38 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     const d = await waitStatus(failed.body.id as string, 'needs_help');
     expect((d.rounds as { reason: string }[])[0]!.reason).toContain('tool_errors');
 
+    // 「补充后让 Bot 重试」: only an assignee; the failed step runs again in the same round with the note
+    const retry = (body: Record<string, unknown>, auth?: string) =>
+      call('POST', `${ws()}/tickets/${failed.body.id as string}/retry`, body, auth);
+    const stranger = (
+      await su.query<{ id: string }>(
+        `insert into users (email, display_name) values ('tk-retry-other@test.local', 'other') returning id`,
+      )
+    ).rows[0]!.id;
+    await su.query(`insert into workspace_members (workspace_id, user_id) values ($1, $2)`, [
+      A.workspaceId,
+      stranger,
+    ]);
+    await su.query(
+      `insert into role_bindings (workspace_id, user_id, role_id)
+       select $1, $2, id from roles where workspace_id = $1 and is_owner`,
+      [A.workspaceId, stranger],
+    );
+    expect((await retry({}, `Bearer ${signAccessToken(settings, stranger)}`)).status).toBe(403);
+    const retried = await retry({ note: '换账号 qa_prod01 再试' });
+    expect(retried.status).toBe(200);
+    expect(retried.body.status).toBe('fixing');
+    expect((retried.body.rounds as unknown[]).length).toBe(1);
+    expect((await retry({})).status).toBe(409);
+    const again = await playRound(failed.body.flow_id as string, {
+      fix: 'fail',
+      verify: () => ({}),
+    });
+    expect(again.map((s) => s.node_key)).toEqual(['fix']);
+    const answers = (again[0]!.config.material as { answers?: { answer: string }[] }).answers;
+    expect(answers?.map((a) => a.answer)).toEqual(['换账号 qa_prod01 再试']);
+    await waitStatus(failed.body.id as string, 'needs_help');
+
     const touched = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
       title: 'fourth',
       body: 'x',
