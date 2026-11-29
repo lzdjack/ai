@@ -3,6 +3,16 @@
 grant select, insert, update, delete on all tables in schema public to cc_app;
 grant usage, select on all sequences in schema public to cc_app;
 
+-- ai_settings (workspace)
+alter table ai_settings enable row level security;
+alter table ai_settings force row level security;
+drop policy if exists cc_tenant on ai_settings;
+create policy cc_tenant on ai_settings using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ai_settings;
+drop trigger if exists cc_append_only on ai_settings;
+drop trigger if exists cc_visible_to_creator on ai_settings;
+drop trigger if exists cc_audit_probe on ai_settings;
+
 -- audit_probe (workspace, append-only, definer)
 alter table audit_probe enable row level security;
 alter table audit_probe force row level security;

@@ -1,24 +1,19 @@
 // Operations baseline (docs/06 §13.5): health numbers of a workspace with alert thresholds from the
-// config, the cc-sys watch that tells workspace admins when one goes past its threshold, and drain
-// mode for executors (finish what is running, take nothing new, then restart without breaking a ticket).
+// config, the cc-sys watch that tells workspace admins when one goes past its threshold.
 import fs from 'node:fs';
 import os from 'node:os';
-import type { OpsMetric, OpsMetrics, RunnerList, RunnerSummary } from '@cloudcraft/core-protocol';
+import type { OpsMetric, OpsMetrics } from '@cloudcraft/core-protocol';
 import { grants } from '@cloudcraft/core-protocol';
-import { eq } from 'drizzle-orm';
 import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
-import { runners } from '../db/schema/index.ts';
-import { updateRow } from '../db/write.ts';
 import { BOT_NODE_KINDS, BOT_STEP, RELEASE_STEP } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { collectStats, queueStats, roundStats, streamLag } from '../repo/ops-repo.ts';
-import { listRunnerRows } from '../repo/runner-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 
-/** Who sees the numbers, gets the alerts and drains executors. */
+/** Who sees the numbers and gets the alerts. */
 const MANAGE = 'core:workspace:manage';
 
 export const OPS_WATCH = 'ops_watch';
@@ -167,47 +162,4 @@ async function alert(tx: Tx, ctx: ActorCtx, over: OpsMetric[]) {
           threshold: shown({ ...m, value: m.threshold }),
         }),
       });
-}
-
-// ---------- executors ----------
-
-const summary = (r: Awaited<ReturnType<typeof listRunnerRows>>[number]): RunnerSummary => ({
-  id: r.id,
-  name: r.name,
-  roles: r.runner_roles,
-  status: r.status,
-  online: r.online,
-  drain_mode: r.drain_mode,
-  running_steps: r.running_steps,
-  last_heartbeat_at: r.last_heartbeat_at ? new Date(r.last_heartbeat_at).toISOString() : null,
-  rev: r.rev,
-});
-
-export function listRunners(db: Db, userId: string, ws: string): Promise<RunnerList> {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId);
-    return { items: (await listRunnerRows(tx)).map(summary), next_cursor: null, has_more: false };
-  });
-}
-
-/**
- * Drain on: the runner gets no new steps and no next step of a segment; what it runs now is written
- * back as usual, and the flow's next step waits in the queue for any runner (06 §13.5). Drain off:
- * it takes work again. Recorded like any other change.
- */
-export function setRunnerDrain(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  drain: boolean,
-): Promise<RunnerSummary> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const [r] = await tx.select().from(runners).where(eq(runners.id, id));
-    if (!r || r.deletedAt) throw new ApiFailure(404, 'runner.not_found');
-    if (r.status === 'revoked') throw new ApiFailure(409, 'runner.revoked');
-    if (r.drainMode !== drain) await updateRow(tx, ctx, runners, id, { drainMode: drain });
-    return summary((await listRunnerRows(tx)).find((x) => x.id === id)!);
-  });
 }

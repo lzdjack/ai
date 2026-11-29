@@ -33,6 +33,7 @@ import {
   secretDeliveries,
   secretItems,
 } from '../db/schema/index.ts';
+import { gatewayOf } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
 import { ENV_LOGIN, envLoginRefs, loginFinished } from './env-account-service.ts';
 import { codeSourceOf } from './plugins.ts';
@@ -131,7 +132,7 @@ export async function heartbeatAndPoll(
   req: HeartbeatRequest,
 ): Promise<HeartbeatResponse> {
   return withRunnerTx(db, auth, async (tx, ctx) => {
-    await touchRunner(tx, auth.runnerId);
+    await touchRunner(tx, auth.runnerId, req.host);
     const renewed = await renewLeases(tx, auth.runnerId, req.leases, s.leaseSeconds);
     const lost = req.leases.map((l) => l.work_item_id).filter((id) => !renewed.has(id));
 
@@ -186,6 +187,11 @@ async function assignment(
     const extra = await prepareDeliveryStep(tx, ctx, item.id, run, flow, node);
     if (!extra) return null;
     config = { ...config, ...extra };
+  }
+  // the workspace's own model goes with the step, sealed for the model proxy and never stored in the plan
+  if (node.node_kind === 'ai_agent') {
+    const gateway = await gatewayOf(tx);
+    if (gateway) config = { ...config, gateway };
   }
   const taken = await updateRow(tx, ctx, nodeRuns, run.id, { executorId: runnerId });
   // handing a delivery step out also starts its release record

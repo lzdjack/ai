@@ -1,5 +1,6 @@
 // SQL for executors and their leases (docs/06 §2.12, §5.3a). Every function runs inside a runner
 // transaction (withRunnerTx / withEnrollTx), so RLS keeps it to the runner's workspace.
+import type { RunnerHost } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 import { flowInstances, nodeRuns, runners, workItems } from '../db/schema/index.ts';
@@ -12,10 +13,10 @@ export async function getRunner(tx: Tx, runnerId: string) {
 }
 
 /** Heartbeat: not an event-worthy change (runners has no leak probe). */
-export async function touchRunner(tx: Tx, runnerId: string) {
+export async function touchRunner(tx: Tx, runnerId: string, host?: RunnerHost) {
   await tx
     .update(runners)
-    .set({ lastHeartbeatAt: sql`now()` })
+    .set({ lastHeartbeatAt: sql`now()`, ...(host ? { host } : {}) })
     .where(eq(runners.id, runnerId));
 }
 
@@ -126,9 +127,18 @@ export async function listRunnerRows(tx: Tx) {
     last_heartbeat_at: Date | null;
     online: boolean;
     running_steps: number;
+    running_tickets: number[];
+    host: RunnerHost | null;
+    enroll_expires_at: Date | null;
     rev: number;
   }>(sql`
     select r.id, r.name, r.runner_roles, r.status, r.drain_mode, r.last_heartbeat_at, r.rev,
+           r.host, r.enroll_expires_at,
+           (select coalesce(array_agg(distinct t.seq_no), '{}') from work_items w
+              join flow_instances f on f.id = (w.payload->>'flow_instance_id')::uuid
+              join tickets t on t.id = f.ticket_id
+             where w.status = 'leased' and w.lease_expires_at > now()
+               and w.lease_owner = ${leaseOwner('')} || r.id::text) as running_tickets,
            coalesce(r.last_heartbeat_at > now() - interval '1 minute', false) as online,
            (select count(*)::int from work_items w
              where w.status = 'leased' and w.lease_expires_at > now()
@@ -136,5 +146,30 @@ export async function listRunnerRows(tx: Tx) {
       from runners r
      where r.deleted_at is null
      order by r.status = 'revoked', r.created_at desc`);
+  return r.rows;
+}
+
+/** The steps an executor ran lately, newest first. */
+export async function listRunnerSteps(tx: Tx, runnerId: string, limit: number) {
+  const r = await tx.execute<{
+    id: string;
+    seq_no: number | null;
+    ticket_id: string | null;
+    node_key: string;
+    node_kind: string;
+    plan: { nodes?: { key: string; title?: string }[] };
+    status: string;
+    started_at: Date | null;
+    finished_at: Date | null;
+    error_raw: string | null;
+  }>(sql`
+    select n.id, t.seq_no, t.id as ticket_id, n.node_key, n.node_kind, f.plan, n.status,
+           n.started_at, n.finished_at, n.error_raw
+      from node_runs n
+      join flow_instances f on f.id = n.flow_instance_id
+      left join tickets t on t.id = f.ticket_id
+     where n.executor_id = ${runnerId}
+     order by n.created_at desc
+     limit ${limit}`);
   return r.rows;
 }

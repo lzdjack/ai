@@ -10,10 +10,12 @@ import { NotFoundError, RevConflictError } from './db/write.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
+import { settingsRoutes } from './routes/settings-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
 import { opsRoutes } from './routes/ops-routes.ts';
 import { notifyRoutes } from './routes/notify-routes.ts';
+import type { ModelProxy } from './service/model-proxy.ts';
 import { OPS_DEFAULTS, type OpsSettings } from './service/ops-service.ts';
 import type { OplogSettings } from './service/oplog-service.ts';
 import { workflowRoutes } from './routes/workflow-routes.ts';
@@ -45,6 +47,8 @@ export function buildApp(o: {
   oplog?: OplogSettings;
   /** alert thresholds of the health numbers (main: CC_OPS_*) */
   ops?: OpsSettings;
+  /** the model proxy (main: over its control socket); without it 全局 AI shows it as not running */
+  modelProxy?: ModelProxy;
   logger?: boolean;
 }) {
   const evidenceDir = o.evidenceDir ?? path.join(os.tmpdir(), 'cc-evidence');
@@ -96,6 +100,7 @@ export function buildApp(o: {
   oplogRoutes(app, o.db, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);
+  settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

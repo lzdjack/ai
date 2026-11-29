@@ -34,6 +34,8 @@ export interface RoundFacts {
   inherit?: { from: string; round_no: number; runs: Record<string, InheritedRun> };
   /** the Skills each AI step loads, by node key (06 §5.9, skill-service) */
   skills: Record<string, NodeSkills>;
+  /** what every AI step carries from 全局 AI (ai-settings-service aiStepConfig) */
+  ai?: Record<string, unknown>;
 }
 
 /** An earlier round's finished run of a step: its id and what it returned. */
@@ -109,6 +111,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             require_repro: n.config.require_repro !== false,
             allowed_tools: tools.filter((t) => HOST_TOOLS.has(t)),
             ...(instructions ? { instructions } : {}),
+            ...f.ai,
             ...(skills && (skills.rules.length || skills.catalog.length) ? { skills } : {}),
           },
         };

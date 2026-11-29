@@ -136,7 +136,13 @@ export function listConnectors(db: Db, userId: string, ws: string) {
       // personal accounts (scope 'user') are listed under 我的账号, never here
       .where(and(isNull(connectors.deletedAt), eq(connectors.scope, 'workspace')))
       .orderBy(asc(connectors.createdAt));
-    return rows.map((r) => connectorRow(r.c, r.hint ?? ''));
+    const usage = await connectorUsage(tx);
+    const refused = await refusedCollectors(tx);
+    return rows.map((r) => ({
+      ...connectorRow(r.c, r.hint ?? ''),
+      usage: usage.get(r.c.id) ?? { projects: 0, repos: 0, release_configs: 0, triggers: 0 },
+      auth_failed: refused.has(r.c.id),
+    }));
   });
 }
 
@@ -717,3 +723,4 @@ export function flowStatus(db: Db, userId: string, ws: string, flowId: string) {
     };
   });
 }
+import { connectorUsage, refusedCollectors } from '../repo/connector-repo.ts';
