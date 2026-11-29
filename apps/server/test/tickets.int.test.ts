@@ -19,6 +19,8 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
+import { projects } from '../src/db/schema/index.ts';
+import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
@@ -1306,5 +1308,147 @@ describe('Bot 提问与本单 AI（P11c）', () => {
         )
       ).status,
     ).toBe(404);
+  });
+});
+
+describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目各用各的版本', () => {
+  type Detail = {
+    id: string;
+    rev: number;
+    status: string;
+    provenance: string;
+    trust_tier: string;
+    latest: { id: string; version_no: number; body: string };
+    versions: { id: string; version_no: number }[];
+    draft: { body: string; name: string } | null;
+    origin: { via: string; file_name?: string; from_name?: string } | null;
+    projects: {
+      project_id: string;
+      applies: boolean;
+      version_no: number | null;
+      can_manage: boolean;
+      replaces: { name: string; version_no: number } | null;
+    }[];
+    rounds: { ticket_no: string; round_no: number; version_no: number; running: boolean }[];
+  };
+  const sk = (id = '') => `${ws()}/skills${id ? `/${id}` : ''}`;
+  const get = async (id: string) => (await call('GET', sk(id))).body as unknown as Detail;
+  const inProject = (d: Detail, pid: string) => d.projects.find((x) => x.project_id === pid)!;
+
+  it('导入的 Skill 先是草稿、账号密码不进正文；保存草稿不影响在用版本；启用到项目时发布成新版本并只换这个项目；之后发新版不动已启用的项目；复制内置启用后顶掉内置；进行中的轮次记下用的版本', async () => {
+    const B = await withWorkspaceTx(
+      db,
+      { userId: A.userId, workspaceId: A.workspaceId },
+      async (tx, ctx) =>
+        (await insertRow(tx, ctx, projects, { name: 'B 项目', slug: 'p11d-b' })).id,
+    );
+    const list = (await call('GET', sk())).body as {
+      items: { skill_key: string; everywhere: boolean; usage: unknown[] }[];
+    };
+    expect(list.items.find((x) => x.skill_key === 'minimal-fix')).toMatchObject({
+      everywhere: true,
+      usage: [],
+    });
+
+    // import: a draft (T2), the password line masked, not listed for steps to mount
+    const imp = await call('POST', sk(), {
+      name: '表单开发规范',
+      kind: 'coding',
+      load_mode: 'on_demand',
+      description: '审批、考勤这类表单页面都按这份来。',
+      summary: '审批、考勤这类表单页面都按这份来。',
+      body: '# 表单开发规范\n1. 表单统一用 TitaForm。\n2. 测试账号 test01 / Passw0rd!',
+      draft: true,
+      origin: { via: 'file', file_name: '团队前端规范.md' },
+    });
+    expect(imp.status).toBe(201);
+    let d = imp.body as unknown as Detail;
+    expect(d).toMatchObject({ status: 'draft', provenance: 'imported', trust_tier: 'T2' });
+    expect(d.latest.body).toContain('test01 / ********');
+    expect(d.latest.body).not.toContain('Passw0rd');
+    expect(d.origin).toMatchObject({ via: 'file', file_name: '团队前端规范.md' });
+    expect(d.projects.map((x) => x.applies)).toEqual([false, false]);
+    const forSteps = (await call('GET', `${ws()}/projects/${A.projectId}/skills`)).body.items as {
+      id: string;
+    }[];
+    expect(forSteps.some((x) => x.id === d.id)).toBe(false);
+
+    // a draft keeps the edits; the published text does not change; a stale rev is refused
+    const draft = {
+      name: '表单开发规范',
+      kind: 'coding',
+      description: '审批、考勤里的表单页面和弹窗。',
+      body: '# 表单开发规范\n1. 表单统一用 TitaForm。\n2. 弹窗里的表单也用 TitaForm。\n密码: hunter2',
+    };
+    expect((await call('PUT', `${sk(d.id)}/draft`, { ...draft, rev: d.rev + 5 })).status).toBe(409);
+    d = (await call('PUT', `${sk(d.id)}/draft`, { ...draft, rev: d.rev }))
+      .body as unknown as Detail;
+    expect(d.draft?.body).toContain('密码: ********');
+    expect(d.latest.version_no).toBe(1);
+
+    // enabling to A publishes the draft as v2 for A only; the Skill becomes active
+    d = (
+      await call('POST', `${sk(d.id)}/rollout`, {
+        rev: d.rev,
+        publish_draft: true,
+        projects: [{ project_id: A.projectId, enabled: true }],
+      })
+    ).body as unknown as Detail;
+    expect(d).toMatchObject({ status: 'active', draft: null });
+    expect(d.latest.version_no).toBe(2);
+    expect(inProject(d, A.projectId)).toMatchObject({ applies: true, version_no: 2 });
+    expect(inProject(d, B)).toMatchObject({ applies: false, version_no: null, can_manage: true });
+    expect(
+      (await call('POST', `${sk(d.id)}/rollout`, { rev: d.rev, publish_draft: true, projects: [] }))
+        .body.code,
+    ).toBe('skill.no_draft');
+
+    // v1 to B; a v3 published later moves neither project
+    const v1 = d.versions.find((v) => v.version_no === 1)!;
+    d = (
+      await call('POST', `${sk(d.id)}/rollout`, {
+        rev: d.rev,
+        version_id: v1.id,
+        projects: [{ project_id: B, enabled: true }],
+      })
+    ).body as unknown as Detail;
+    expect(inProject(d, B).version_no).toBe(1);
+    d = (await call('POST', `${sk(d.id)}/versions`, { body: '第 3 版' })).body as unknown as Detail;
+    expect(d.latest.version_no).toBe(3);
+    expect([inProject(d, A.projectId).version_no, inProject(d, B).version_no]).toEqual([2, 1]);
+    const usage = (
+      (await call('GET', sk())).body.items as {
+        id: string;
+        usage: { project_id: string; version_no: number }[];
+      }[]
+    ).find((x) => x.id === d.id)!.usage;
+    expect(usage.map((u) => u.version_no).sort()).toEqual([1, 2]);
+
+    // a copy of the built-in default: on in B, it turns the built-in off there
+    const mf = list.items.find((x) => x.skill_key === 'minimal-fix') as unknown as { id: string };
+    const copy = (await call('POST', `${sk(mf.id)}/copy`)).body as unknown as Detail;
+    expect(copy).toMatchObject({
+      status: 'draft',
+      origin: { via: 'copy', from_name: '最小改动修复' },
+    });
+    expect(inProject(copy, B).replaces).toEqual({ name: '最小改动修复', version_no: 1 });
+    await call('POST', `${sk(copy.id)}/rollout`, {
+      rev: copy.rev,
+      projects: [{ project_id: B, enabled: true }],
+    });
+    const builtin = await get(mf.id);
+    expect([inProject(builtin, A.projectId).applies, inProject(builtin, B).applies]).toEqual([
+      true,
+      false,
+    ]);
+
+    // a round started now freezes v2 of the imported Skill in A and lists it while it runs
+    const tk = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: 'p11d',
+      body: 'x',
+    });
+    expect(tk.status).toBe(201);
+    const used = (await get(d.id)).rounds.find((r) => r.ticket_no === tk.body.no);
+    expect(used).toMatchObject({ round_no: 1, version_no: 2, running: true });
   });
 });

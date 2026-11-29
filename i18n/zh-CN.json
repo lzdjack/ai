@@ -1327,6 +1327,8 @@
   "error.skill.key_taken": "已经有同名的 Skill 了，换个名字或改原来那条",
   "error.skill.official_read_only": "平台内置的 Skill 不能直接改，可以复制一份再改",
   "error.skill.project_owned": "这是项目自己的规则，本来就在这个项目生效",
+  "error.skill.no_draft": "这个 Skill 没有草稿，先改一改再启用",
+  "skill.copy_name": "{name} · 我的版本",
   "skill.builtin.minimal_fix.name": "最小改动修复",
   "skill.builtin.minimal_fix.desc": "只改与根因相关的代码",
   "skill.builtin.minimal_fix.summary": "只改根因相关代码，不重构、不加依赖、不动测试",

@@ -162,6 +162,13 @@
       "when": 1795956502360,
       "tag": "0022_ticket_ai",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795959622898,
+      "tag": "0023_skill_drafts",
+      "breakpoints": true
     }
   ]
 }
