@@ -63,6 +63,9 @@ export const GLOBAL_TABLES = [
   'refresh_tokens',
   'ws_tickets',
   'auth_rate_limits',
+  'organizations',
+  'user_auth_methods',
+  'devices',
 ] as const;
 
 export interface TenantOptions {
@@ -129,6 +132,16 @@ export const users = pgTable(
   ],
 );
 
+/**
+ * A group above several workspaces (06 §2.3, §13.6 item 8): reserved for the group view (M3/M4),
+ * empty until then. Workspaces only point at it, so RLS stays per workspace.
+ */
+export const organizations = pgTable('organizations', {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  ...audited(),
+});
+
 /** The isolation boundary itself; its own id is the workspace id. */
 export const workspaces = pgTable(
   'workspaces',
@@ -138,7 +151,7 @@ export const workspaces = pgTable(
     slug: text().notNull().unique(),
     name: text().notNull(),
     timezone: text().notNull().default('Asia/Shanghai'),
-    organizationId: uuid(),
+    organizationId: uuid().references(() => organizations.id),
     ...audited(),
   },
   () => [enumCheck('workspaces_kind_check', 'kind', ['personal', 'organization'])],

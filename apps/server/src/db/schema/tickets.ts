@@ -12,6 +12,7 @@ import {
   unique,
   uniqueIndex,
   uuid,
+  varchar,
 } from 'drizzle-orm/pg-core';
 import { enumCheck, projectTable, users, deletion } from './tenant.ts';
 import { connectors, repos, secretItems } from './sources.ts';
@@ -114,6 +115,14 @@ export const tickets = projectTable(
     closeReason: text(),
     currentRound: integer().notNull().default(0),
     createdBy: uuid().references(() => users.id),
+    /**
+     * Reserved for phase 2 (06 §14.6 items 1-2, M4): what kind of work it is, the change set slice it
+     * was derived from, and context such as origin_ticket_id. M1 tickets are bugs with no parent.
+     */
+    kind: text().notNull().default('bug'),
+    contextMeta: jsonb().notNull().default({}),
+    parentRefType: varchar({ length: 32 }),
+    parentRefId: uuid(),
   },
   (t) => [
     uniqueIndex('tickets_seq_key')
@@ -122,6 +131,9 @@ export const tickets = projectTable(
     uniqueIndex('tickets_external_key')
       .on(t.workspaceId, t.connectorId, t.externalId, t.deliveryKey)
       .where(sql`external_id is not null`),
+    index('tickets_parent_idx')
+      .on(t.workspaceId, t.parentRefType, t.parentRefId)
+      .where(sql`parent_ref_id is not null`),
     enumCheck('tickets_source_check', 'source_type', ['connector', 'manual', 'system']),
     enumCheck('tickets_status_check', 'status', TICKET_STATUSES),
   ],
@@ -177,6 +189,12 @@ export const rounds = projectTable(
     deliveryDigest: text(),
     riskLevel: text(),
     reviewRev: integer().notNull().default(0),
+    /** why an older delivery can no longer be reviewed (contract_updated, phase 2; 06 §14.2) */
+    staleReason: text(),
+    /** the language the Bot wrote this round's cards in (06 §9.3, from projects.default_locale; M2n) */
+    sourceLang: varchar({ length: 16 }),
+    /** the contracts this round was built against (06 §14.6 item 2, M4) */
+    contractSnapshot: jsonb(),
   },
   (t) => [
     foreignKey({
@@ -238,6 +256,10 @@ export const verifyRuns = projectTable(
     verdict: jsonb().notNull(),
     digests: jsonb().notNull().default({}),
     passed: boolean().notNull(),
+    /** how isolated the sandbox that replayed it was (06 §5.3; set once there is more than one tier, M3) */
+    isolationTier: text(),
+    /** the remote executor's signature over the verdict, checked before it is accepted (06 §5.7, M3) */
+    attestation: jsonb(),
   },
   (t) => [
     foreignKey({
