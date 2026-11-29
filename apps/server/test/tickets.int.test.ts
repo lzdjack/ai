@@ -215,6 +215,8 @@ async function playRound(
     /** with a question and no delivery: the step asks people (P11c) */
     fix: Record<string, unknown> | 'fail';
     verify: (s: StepAssignment) => Record<string, unknown> | Promise<Record<string, unknown>>;
+    /** what prepare reports (the branch it left the workspace on) */
+    prepare?: Record<string, unknown>;
   },
 ) {
   const hb = (
@@ -234,7 +236,9 @@ async function playRound(
           : (outputs.fix as Record<string, unknown>)
         : step.node_key === 'verify'
           ? await outputs.verify(step)
-          : {};
+          : step.node_key === 'prepare'
+            ? (outputs.prepare ?? {})
+            : {};
     const r = await call(
       'POST',
       RUNNER_PATHS.completeRoundStep,
@@ -389,7 +393,13 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       title: 'third',
       body: 'x',
     });
-    await playRound(failed.body.flow_id as string, { fix: 'fail', verify: () => ({}) });
+    // the plan's branch was taken by another space: prepare moved to -2
+    const moved = `fix/main/${failed.body.no as string}-2`;
+    await playRound(failed.body.flow_id as string, {
+      fix: 'fail',
+      verify: () => ({}),
+      prepare: { branch: moved },
+    });
     const d = await waitStatus(failed.body.id as string, 'needs_help');
     expect((d.rounds as { reason: string }[])[0]!.reason).toContain('tool_errors');
 
@@ -423,6 +433,8 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     expect(again.map((s) => s.node_key)).toEqual(['fix']);
     const answers = (again[0]!.config.material as { answers?: { answer: string }[] }).answers;
     expect(answers?.map((a) => a.answer)).toEqual(['换账号 qa_prod01 再试']);
+    // the executor dropped the workspace when the step failed; it builds it again on prepare's branch
+    expect(again[0]!.config.branch).toBe(moved);
     await waitStatus(failed.body.id as string, 'needs_help');
 
     const touched = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
