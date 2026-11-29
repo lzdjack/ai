@@ -68,6 +68,8 @@ import type {
   RunnerEnrollment,
   RunnerStep,
   RunnerSummary,
+  SkillDetail,
+  SkillList,
 } from '@cloudcraft/core-protocol';
 import type {
   IntakeCalls,
@@ -77,6 +79,7 @@ import type {
   OrgCalls,
   PlatformCalls,
   SettingsCalls,
+  SkillCalls,
 } from '@cloudcraft/workbench-ui';
 import { host } from './host.ts';
 
@@ -413,6 +416,18 @@ export function platformCalls(ws: string): PlatformCalls {
     saveAi: (body) => call<AiSettingsView>('PATCH', `${w}/ai-settings`, body),
     setGateway: (body) => call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body),
     tryAi: () => call<AiTryResult>('POST', `${w}/ai-settings/try`),
+  };
+}
+
+export function skillCalls(ws: string): SkillCalls {
+  const w = `/v1/workspaces/${ws}/skills`;
+  return {
+    list: () => call<SkillList>('GET', w),
+    detail: (id) => call<SkillDetail>('GET', `${w}/${id}`),
+    create: (body) => call<SkillDetail>('POST', w, body),
+    saveDraft: (id, body) => call<SkillDetail>('PUT', `${w}/${id}/draft`, body),
+    copy: (id) => call<SkillDetail>('POST', `${w}/${id}/copy`),
+    rollout: (id, body) => call<SkillDetail>('POST', `${w}/${id}/rollout`, body),
   };
 }
 
