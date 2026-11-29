@@ -53,8 +53,11 @@ export interface DeliveryVM {
   /** answer to last round's rejection */
   response?: string;
   responseHandled?: boolean;
-  before: EvidenceShotVM;
-  after: EvidenceShotVM;
+  /** a person's hand-over without screenshots has none */
+  before?: EvidenceShotVM;
+  after?: EvidenceShotVM;
+  /** a person's hand-over: what they changed and how they tried it */
+  notes?: { label: string; text: string }[];
   /** where the Bot verified, e.g. test environment · version · role */
   verifiedOn: string;
   checks: { label: string; untested?: boolean }[];
@@ -98,6 +101,8 @@ export type FlowItemVM =
       open: boolean;
       /** an assignee may answer */
       canAnswer: boolean;
+      /** … or take the round over */
+      canTake: boolean;
     }
   /** the ticket AI's answer; pending while it is on its way */
   | {
@@ -109,6 +114,20 @@ export type FlowItemVM =
     }
   /** a collected report whose assignee matches no member (06 §4.4): the three ways out */
   | { kind: 'nofixer'; body: string; hasOwner: boolean }
+  /** 「我来接手」: the person's round (06 §3.1), until it is delivered or given back */
+  | {
+      kind: 'takeover';
+      round: number;
+      by: string;
+      byMe: boolean;
+      at: string;
+      branch: string;
+      checking: boolean;
+      /** why the checks stopped it last time, in words */
+      reason: string | null;
+      /** a fixer may give it back to the Bot */
+      canGiveBack: boolean;
+    }
   /** 还差一件事：回原平台确认 (05 step 13); once confirmed it is a divider line instead */
   | { kind: 'platform'; platform: string; url: string | null; canConfirm: boolean };
 
@@ -154,6 +173,8 @@ export interface TicketDetailVM {
       /** the fixer may confirm here: the source link to open */
       confirm?: { url: string | null };
     };
+    /** 接下来: the round is on its way or stuck, and the caller may take it over */
+    next?: { round: number; stuck: boolean };
     /** 确认之后: what confirming does, for a ticket with a 待原平台确认 (its platform) */
     afterConfirm?: string;
   };

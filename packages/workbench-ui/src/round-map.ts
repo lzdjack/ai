@@ -37,6 +37,9 @@ function knownReason(error: string, t: Translate): string | null {
     return t('wb.reason.no_changes');
   const head = /^facts\.head_mismatch:(.+)$/.exec(error);
   if (head) return t('wb.reason.head_mismatch', { repo: head[1]! });
+  if (error === 'human.no_changes') return t('wb.reason.human_no_changes');
+  const moved = /^human\.head_moved:(.+)$/.exec(error);
+  if (moved) return t('wb.reason.human_head_moved', { repo: moved[1]! });
   if (error === 'gate.touched_existing_tests') return t('wb.reason.touched_tests');
   if (error === 'interrupted') return t('wb.reason.interrupted');
   const stop = /^stopped: ([a-z_]+)/.exec(error);

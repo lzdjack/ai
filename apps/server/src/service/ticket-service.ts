@@ -892,6 +892,10 @@ export function ticketDetail(
       const runs = flowIds.length
         ? await tx.select().from(nodeRuns).where(inArray(nodeRuns.flowInstanceId, flowIds))
         : [];
+      const handedOver = (flowId: string | null) =>
+        (flows.find((f) => f.id === flowId)?.plan as Plan | undefined)?.nodes.some(
+          (n) => n.config?.human_delivery,
+        ) ?? false;
       const stepsOf = (flowId: string | null) => {
         const plan = flows.find((f) => f.id === flowId)?.plan as Plan | undefined;
         return (plan?.nodes ?? [])
@@ -952,6 +956,7 @@ export function ticketDetail(
                   by_me: r.takenOverBy === userId,
                   at: r.takenOverAt!.toISOString(),
                   branch: r.takeoverBranch ?? '',
+                  checking: r.status === 'fixing' && handedOver(r.flowInstanceId),
                 }
               : null,
             flow_id: r.flowInstanceId,

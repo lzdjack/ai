@@ -268,7 +268,14 @@ export interface TicketDetail {
     reason: string | null;
     executor: RoundExecutor;
     /** 「我来接手」: who took this round over, when, on which branch */
-    takeover: { by_name: string; by_me: boolean; at: string; branch: string } | null;
+    takeover: {
+      by_name: string;
+      by_me: boolean;
+      at: string;
+      branch: string;
+      /** handed over, the machine gate has not said yet */
+      checking: boolean;
+    } | null;
     flow_id: string | null;
     /** the round's automatic steps as its workflow version names them, with the latest attempt */
     steps: { key: string; title: string | null; status: string }[];

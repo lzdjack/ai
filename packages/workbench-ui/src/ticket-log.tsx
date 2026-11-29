@@ -54,6 +54,8 @@ export function TicketLog(p: {
   showPick: boolean;
   /** the round is stuck and the caller may send the Bot back with a note (06 §3.1 重试) */
   onRetry?: ((note: string) => Promise<void>) | undefined;
+  /** … or take it over (asks first) */
+  onTakeover?: (() => void) | undefined;
 }) {
   const t = useT();
   const steps = p.record.steps;
@@ -115,7 +117,7 @@ export function TicketLog(p: {
             <div className="col grow" style={{ minWidth: 0 }}>
               <StepDetail key={step.key} step={step} calls={p.calls} />
             </div>
-            <RetryCard onRetry={p.onRetry} />
+            <RetryCard onRetry={p.onRetry} onTakeover={p.onTakeover} />
           </div>
         ) : (
           <StepDetail key={step.key} step={step} calls={p.calls} />
@@ -126,7 +128,13 @@ export function TicketLog(p: {
 }
 
 /** 「需要你」: a note for the Bot and a retry of the step that stopped (design PC-执行日志报错). */
-function RetryCard({ onRetry }: { onRetry: (note: string) => Promise<void> }) {
+function RetryCard({
+  onRetry,
+  onTakeover,
+}: {
+  onRetry: (note: string) => Promise<void>;
+  onTakeover?: (() => void) | undefined;
+}) {
   const t = useT();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -155,10 +163,17 @@ function RetryCard({ onRetry }: { onRetry: (note: string) => Promise<void> }) {
           placeholder={t('rv.log.need_placeholder')}
           aria-label={t('rv.log.need_title')}
         />
-        <Button variant="pri" disabled={busy} onClick={() => void go()}>
-          <RefreshIcon width={14} height={14} />
-          {t('rv.log.retry')}
-        </Button>
+        <div className="row g8">
+          <Button variant="pri" disabled={busy} onClick={() => void go()}>
+            <RefreshIcon width={14} height={14} />
+            {t('rv.log.retry')}
+          </Button>
+          {onTakeover ? (
+            <Button disabled={busy} onClick={onTakeover}>
+              {t('rv.log.takeover')}
+            </Button>
+          ) : null}
+        </div>
         {failed ? <div className="f12 rv-red">{failed}</div> : null}
         <div className="f11 t3">{t('rv.log.retry_hint')}</div>
       </div>
@@ -230,6 +245,9 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
           />
         ) : null}
       </div>
+      {a.skip_reason === 'human_takeover' ? (
+        <div className="card f13 t2 rv-note">{t('rv.log.skipped_human')}</div>
+      ) : null}
       {inherited !== null ? (
         <div className="card f13 t2 rv-note">{t('rv.log.kept_note', { n: inherited })}</div>
       ) : (

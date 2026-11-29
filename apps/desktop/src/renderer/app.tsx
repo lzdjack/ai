@@ -63,6 +63,8 @@ import {
   type SourceNames,
   type TicketTab,
   type WizardStep,
+  SmallDialog,
+  type TakeoverCalls,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -95,10 +97,9 @@ function demoTicket(): TicketDetailVM {
   const t = structuredClone(demo.ticket) as unknown as TicketDetailVM;
   t.composer = { answering: null, busy: false };
   for (const f of t.flow)
-    if (f.kind === 'bot' && f.delivery) {
-      f.delivery.before.image = IMAGES[f.delivery.before.image] ?? '';
-      f.delivery.after.image = IMAGES[f.delivery.after.image] ?? '';
-    }
+    if (f.kind === 'bot' && f.delivery)
+      for (const shot of [f.delivery.before, f.delivery.after])
+        if (shot) shot.image = IMAGES[shot.image] ?? '';
   return t;
 }
 
@@ -388,6 +389,35 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
     setDetail(await calls.retry(detail.id, note ? { note } : {}));
     void loadList();
   };
+  // 我来接手 (06 §3.1): asked first, then the card in the conversation
+  const [taking, setTaking] = useState<{ busy: boolean; error: string | null } | null>(null);
+  const takeOver = async () => {
+    if (!detail) return;
+    setTaking({ busy: true, error: null });
+    try {
+      setDetail(await calls.takeOver(detail.id));
+      setTaking(null);
+      setTab('chat');
+      void loadList();
+    } catch (e) {
+      setTaking({ busy: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  useEffect(() => setTaking(null), [selected]);
+  const askTakeover = () => setTaking({ busy: false, error: null });
+  const takeoverCalls: TakeoverCalls | undefined = detail
+    ? {
+        info: () => calls.takeover(detail.id),
+        submit: async (body) => {
+          setDetail(await calls.selfDeliver(detail.id, body));
+          void loadList();
+        },
+        giveBack: async () => {
+          setDetail(await calls.cancelTakeover(detail.id));
+          void loadList();
+        },
+      }
+    : undefined;
   useEffect(() => {
     if (dock !== 'chat') return;
     setup.connectors().then(setConnectors, () => {});
@@ -530,9 +560,11 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       detail.status === 'needs_help' &&
       current?.status === 'needs_help' &&
       current.flow_id &&
+      current.executor === 'bot' &&
       !detail.questions.some((q) => q.status === 'open')
         ? retry
         : undefined,
+    onTakeover: askTakeover,
   });
 
   const sourceConnector = detail?.source
@@ -764,12 +796,19 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
             onAnswer={answer}
             onAsk={ask}
             onPlatformConfirm={platformConfirm}
+            onTakeover={askTakeover}
+            takeover={takeoverCalls}
             panel={tab === 'release' ? release.panel : reviewTabs.panel}
           />
           {onRelease ? (
             release.rail
           ) : reviewTabs.panel ? null : (
-            <TicketRail rail={vm.rail} onComplete={complete} onPlatformConfirm={platformConfirm} />
+            <TicketRail
+              rail={vm.rail}
+              onComplete={complete}
+              onPlatformConfirm={platformConfirm}
+              onTakeover={askTakeover}
+            />
           )}
         </>
       ) : (
@@ -780,6 +819,22 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
           </div>
         </main>
       )}
+      {taking ? (
+        <SmallDialog
+          title={t('wb.takeover.btn')}
+          body={
+            <div className="f13 t2" style={{ marginTop: 8, lineHeight: 1.7 }}>
+              {t('wb.takeover.confirm')}
+            </div>
+          }
+          action={t('wb.takeover.btn')}
+          cancel={t('ob.cancel')}
+          busy={taking.busy}
+          error={taking.error}
+          onClose={() => setTaking(null)}
+          onSubmit={() => void takeOver()}
+        />
+      ) : null}
       {dialog === 'reject' && detail && current?.delivery ? (
         <RejectDialog
           ticketNo={detail.no}
