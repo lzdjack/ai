@@ -23,6 +23,21 @@ begin
   return null;
 end $$;
 
+-- A project is read only while it is in app.visible_project_ids (06 §2.3, security.sql), which is
+-- resolved when a transaction starts: whoever creates one sees it for the rest of the transaction
+-- (reading it back, adding its repos and settings). tg_argv[0]: column holding the project id.
+create or replace function cc_project_visible_to_creator() returns trigger
+language plpgsql as $$
+declare
+  id uuid := (to_jsonb(new) ->> tg_argv[0])::uuid;
+  cur uuid[] := coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}');
+begin
+  if not id = any(cur) then
+    perform set_config('app.visible_project_ids', (cur || id)::text, true);
+  end if;
+  return new;
+end $$;
+
 -- ---------- entering a workspace ----------
 
 -- Projects the user may see in the workspace (06 §2.3): every live project when a workspace-wide

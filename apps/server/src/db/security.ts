@@ -7,6 +7,8 @@
 //     workspace: workspace_id = app.current_workspace_id
 //     project:   … and project_id = ANY(app.visible_project_ids)
 //     mixed:     … and (project_id is null or project_id = ANY(app.visible_project_ids))
+//     visibleColumn (projects: id): reading also needs that project visible; writes check the
+//       workspace only, and a trigger adds a new project to its creator's visible set (functions.sql)
 //   definerAccess: policy cc_definer for cc_migrator, which owns the SECURITY DEFINER functions
 //     (claim work, enter a workspace); FORCE would otherwise lock even them out.
 //   appendOnly: runtime account loses UPDATE/DELETE/TRUNCATE and a trigger rejects them anyway.
@@ -36,10 +38,11 @@ function predicate(t: TenantTableMeta, forRead = true): string {
         ? ` and (${t.ownerColumn} is null or ${t.ownerColumn} = ${USER})`
         : ` and ${t.ownerColumn} = ${USER}`
       : '';
+  const seen = t.visibleColumn && forRead ? ` and ${t.visibleColumn} = any(${VISIBLE})` : '';
   if (t.scope === 'project') return `${ws} and project_id = any(${VISIBLE})${own}`;
   if (t.scope === 'mixed')
     return `${ws} and (project_id is null or project_id = any(${VISIBLE}))${own}`;
-  return `${ws}${own}`;
+  return `${ws}${own}${seen}`;
 }
 
 export function securitySql(): string {
@@ -71,6 +74,11 @@ export function securitySql(): string {
       out.push(
         `revoke update, delete, truncate on ${t.name} from ${APP_ROLE};`,
         `create trigger cc_append_only before update or delete on ${t.name} for each row execute function cc_reject_change();`,
+      );
+    out.push(`drop trigger if exists cc_visible_to_creator on ${t.name};`);
+    if (t.visibleColumn)
+      out.push(
+        `create trigger cc_visible_to_creator before insert on ${t.name} for each row execute function cc_project_visible_to_creator('${t.visibleColumn}');`,
       );
     out.push(`drop trigger if exists cc_audit_probe on ${t.name};`);
     if (t.audit)
