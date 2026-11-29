@@ -30,6 +30,7 @@ import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { deliveryStepInterrupted } from '../src/service/release-step-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
+import { ensureDigests, runDigests } from '../src/service/platform-digest-service.ts';
 import { createCollectedTicket } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -1671,6 +1672,34 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
       data: { prod_live: false, platform_confirmed: false },
     });
 
+    // the daily digest: approved after today's digest hour waits for tomorrow's; one notice a day
+    const digest = async () => {
+      await ensureDigests(db);
+      await su.query("update work_items set run_after = now() where kind = 'digest'");
+      await runDigests(db, 'test');
+      const r = await su.query(
+        "select title, body, ref_id from notifications where user_id = $1 and event_type = 'platform_confirm'",
+        [A.userId],
+      );
+      return r.rows as { title: string; body: string; ref_id: string }[];
+    };
+    const prefs = await call('PUT', `${ws()}/notify-settings`, { digest_hour: 0 });
+    expect(prefs.status).toBe(200);
+    expect(await digest()).toEqual([]);
+    await su.query(
+      "update platform_confirms set created_at = created_at - interval '1 day' where ticket_id = $1",
+      [c.id],
+    );
+    const told = await digest();
+    expect(told).toEqual([
+      {
+        title: '有 1 张单等你回原平台确认',
+        body: 'Tita OKR-412 采集来的 OKR-412',
+        ref_id: c.id,
+      },
+    ]);
+    expect(await digest()).toEqual(told);
+
     // only a fixer confirms; who and when are kept; confirming again changes nothing
     const member = await invitedMember('dl-pc-member', [A.projectId]);
     const denied = await call(
@@ -1691,6 +1720,9 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     expect(again.status).toBe(200);
     expect(again.body.platform_confirm).toEqual(pc);
     expect(await listed(c.id)).toMatchObject({ platform_pending: false });
+    // confirmed: nothing left to remind about
+    await su.query("delete from notifications where event_type = 'platform_confirm'");
+    expect(await digest()).toEqual([]);
     const by = await su.query('select confirmed_by from platform_confirms where ticket_id = $1', [
       c.id,
     ]);

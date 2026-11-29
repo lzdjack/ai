@@ -42,18 +42,20 @@ const kindKeyOf = (eventType: string) =>
 
 // ---------- the recipient's settings ----------
 
-interface Prefs {
+export interface Prefs {
   timezone: string;
   dndEnabled: boolean;
   dndStart: string;
   dndEnd: string;
   digestHour: number;
+  /** the daily digest (待原平台确认) */
+  digestEnabled: boolean;
   burstWindowSec: number;
   kinds: Record<string, { desktop?: boolean; mobile?: boolean }>;
 }
 
 /** A person's settings in the current workspace; the recommended defaults where there is no row. */
-async function prefsOf(tx: Tx, userId: string): Promise<Prefs & { rowId: string | null }> {
+export async function prefsOf(tx: Tx, userId: string): Promise<Prefs & { rowId: string | null }> {
   const [row] = await tx
     .select()
     .from(notifySettings)
@@ -66,6 +68,7 @@ async function prefsOf(tx: Tx, userId: string): Promise<Prefs & { rowId: string 
     dndStart: row?.dndStart ?? '22:00',
     dndEnd: row?.dndEnd ?? '08:00',
     digestHour: row?.digestHour ?? 18,
+    digestEnabled: row?.digestEnabled ?? true,
     burstWindowSec: row?.burstWindowSec ?? NOTIFY_BURST_WINDOW_DEFAULT,
     kinds: (row?.kinds ?? {}) as Prefs['kinds'],
   };
@@ -77,7 +80,7 @@ const minutesOf = (hhmm: string) => {
 };
 
 /** Minutes since local midnight in `tz`. */
-function localMinutes(tz: string, at: Date) {
+export function localMinutes(tz: string, at: Date) {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: tz,
     hour: '2-digit',
@@ -86,6 +89,16 @@ function localMinutes(tz: string, at: Date) {
   }).formatToParts(at);
   const n = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
   return n('hour') * 60 + n('minute');
+}
+
+/** The calendar day in `tz`, as YYYY-MM-DD. */
+export function localDate(tz: string, at: Date) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at);
 }
 
 /** When the quiet hours holding `at` end, or null when `at` is not in them. */

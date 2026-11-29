@@ -358,9 +358,10 @@ begin
   returning w.workspace_id, w.id, w.lease_token, w.fence;
 end $$;
 
--- ops watch (06 §13.5): one queued item per workspace, so every workspace gets measured; new
--- workspaces and ones whose item went missing are picked up here. Returns how many were queued.
-create or replace function sys_ensure_ops_watch(p_kind text) returns int
+-- One queued item of a kind per workspace (ops watch 06 §13.5, daily digest §2.9): new workspaces and
+-- ones whose item went missing are picked up here. Returns how many were queued.
+drop function if exists sys_ensure_ops_watch(text);
+create or replace function sys_ensure_workspace_item(p_kind text) returns int
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   n int;
@@ -428,13 +429,13 @@ revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
 revoke all on function app_accept_invitation(uuid, text) from public;
 revoke all on function sys_assign_stream_seq(int) from public;
-revoke all on function sys_ensure_ops_watch(text) from public;
+revoke all on function sys_ensure_workspace_item(text) from public;
 grant execute on function app_preview_invitation(text) to cc_app;
 revoke all on function app_my_workspaces(uuid) from public;
 grant execute on function app_my_workspaces(uuid) to cc_app;
 grant execute on function app_accept_invitation(uuid, text) to cc_app;
 grant execute on function sys_assign_stream_seq(int) to cc_app;
-grant execute on function sys_ensure_ops_watch(text) to cc_app;
+grant execute on function sys_ensure_workspace_item(text) to cc_app;
 grant execute on function app_enter(uuid, uuid) to cc_app;
 grant execute on function app_visible_to(uuid) to cc_app;
 grant execute on function app_create_workspace(uuid, text, text, text) to cc_app;
