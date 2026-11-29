@@ -22,18 +22,19 @@ import { bumpEpoch } from './org-service.ts';
 
 const CORE = new Set<string>(CORE_PERMISSIONS);
 
-const lockRoles = (tx: Tx, ctx: ActorCtx) =>
+/** Role, binding and membership writes that could leave the workspace without an owner take it. */
+export const lockRoles = (tx: Tx, ctx: ActorCtx) =>
   tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:roles'), hashtext(${ctx.workspaceId}))`);
 
-async function actorPerms(tx: Tx, userId: string, key: string) {
+export async function actorPerms(tx: Tx, userId: string, key: string) {
   const perms = await permissionsOf(tx, userId);
   if (!grants(perms, key)) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
   return perms;
 }
 
 /** No escalation: the actor holds every key of what they hand out, take away or change. */
-function within(perms: Set<string>, keys: string[]) {
-  if (keys.some((k) => !grants(perms, k))) throw new ApiFailure(403, 'role.too_high');
+export function within(perms: Set<string>, keys: Iterable<string>, code = 'role.too_high') {
+  if ([...keys].some((k) => !grants(perms, k))) throw new ApiFailure(403, code);
 }
 
 const workspaceBinding = and(
@@ -41,6 +42,24 @@ const workspaceBinding = and(
   eq(roleBindings.effect, 'allow'),
   isNull(roleBindings.deletedAt),
 );
+
+/** At least one active member keeps the owner role (call under lockRoles, after the write). */
+export async function assertOwnerLeft(tx: Tx) {
+  const [owners] = await tx
+    .select({ n: sql<number>`count(distinct ${roleBindings.userId})::int` })
+    .from(roleBindings)
+    .innerJoin(roles, and(eq(roles.id, roleBindings.roleId), eq(roles.isOwner, true)))
+    .innerJoin(
+      workspaceMembers,
+      and(
+        eq(workspaceMembers.userId, roleBindings.userId),
+        eq(workspaceMembers.status, 'active'),
+        isNull(workspaceMembers.deletedAt),
+      ),
+    )
+    .where(workspaceBinding);
+  if (!owners?.n) throw new ApiFailure(409, 'role.last_owner');
+}
 
 async function roleRows(tx: Tx, ids?: string[]) {
   return tx
@@ -258,20 +277,7 @@ export function setMemberRoles(
         roleId: r.id,
         scopeType: 'workspace',
       });
-    const [owners] = await tx
-      .select({ n: sql<number>`count(distinct ${roleBindings.userId})::int` })
-      .from(roleBindings)
-      .innerJoin(roles, and(eq(roles.id, roleBindings.roleId), eq(roles.isOwner, true)))
-      .innerJoin(
-        workspaceMembers,
-        and(
-          eq(workspaceMembers.userId, roleBindings.userId),
-          eq(workspaceMembers.status, 'active'),
-          isNull(workspaceMembers.deletedAt),
-        ),
-      )
-      .where(workspaceBinding);
-    if (!owners?.n) throw new ApiFailure(409, 'role.last_owner');
+    await assertOwnerLeft(tx);
     await bumpEpoch(tx, ctx, [memberId]);
   });
 }
