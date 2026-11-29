@@ -220,10 +220,12 @@ async function assignment(
     if (branch) config = { ...config, branch };
   }
   // run again, by itself or sent on by a person: without what the attempt before left in a workspace
-  // (06 §5.8); a check that goes back to the AI step in the same segment keeps it. A later AI step goes on from what the first one did this time; one whose executor went down goes
-  // on from its checkpoint
+  // (06 §5.8); a check that goes back to the AI step in the same segment keeps it. A later AI step
+  // goes on from what the first one did this time; one whose executor went down goes on from its
+  // checkpoint. A person's hand-over starts clean anyway (config.human).
   if (
     flow.kind === 'round' &&
+    config.human !== true &&
     (run.autoRetryNo > 0 || (!next && run.attemptNo > 1)) &&
     item.attempts === 1 &&
     (node.node_kind === 'host_prepare' ||
