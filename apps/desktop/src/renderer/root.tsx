@@ -5,7 +5,7 @@
 // back to the front), opened as a link, or typed in the avatar menu, which also switches workspaces.
 // Signed out, an invitation turns sign-up into joining it (design PC-邀请注册); signing in instead
 // keeps it, and the card asks once signed in.
-import type { InvitationPreview, Me } from '@cloudcraft/core-protocol';
+import { grants, type InvitationPreview, type Me } from '@cloudcraft/core-protocol';
 import {
   AccountMenu,
   AuthScreen,
@@ -17,7 +17,7 @@ import {
   type InviteSource,
 } from '@cloudcraft/workbench-ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, inviteCalls, onboardingCalls, onSignedOut } from './api.ts';
+import { api, inviteCalls, onboardingCalls, onSignedOut, orgCalls } from './api.ts';
 import { App, type AppEntry } from './app.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
@@ -86,8 +86,10 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     if (!ws || !calls) return;
     if (new URLSearchParams(location.search).get('onboard') === '1') return setWizard(true);
     if (leftForLater(ws)) return setWizard(false);
-    calls.repos().then(
-      (rs) => setWizard(rs.length === 0),
+    // the wizard sets up connectors for everyone: only someone who may add them gets it (06 §12.4)
+    Promise.all([calls.repos(), orgCalls(ws).workspace()]).then(
+      ([rs, d]) =>
+        setWizard(rs.length === 0 && grants(new Set(d.permissions), 'core:connectors:manage')),
       () => setWizard(false),
     );
   }, [ws, calls]);
