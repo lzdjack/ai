@@ -2,6 +2,7 @@
 // ticket over HTTP, play the executor over the real RunnerTransport (prepare → fix → replay), let
 // cc-sys check the facts against the code platform, and read the delivery card. No Docker, no model.
 import crypto from 'node:crypto';
+import http from 'node:http';
 import {
   EVIDENCE_TYPES,
   RUNNER_PATHS,
@@ -12,12 +13,14 @@ import {
   type HeartbeatResponse,
   type RoundRecord,
   type StepAssignment,
+  type TicketAiThread,
 } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import type { ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -81,6 +84,40 @@ let sys: SysLoop;
 let server: ReturnType<typeof buildApp>;
 let owner = '';
 let runnerAuth = '';
+// the model behind the model proxy, for the ticket's AI: answers what `reply` says (P11c)
+const modelCalls: {
+  auth: string;
+  body: { model: string; messages: { role: string; content: string }[] };
+}[] = [];
+let reply = (): unknown => ({ answer: '', sources: [] });
+let hold: Promise<void> | null = null;
+const model = http.createServer((req, res) => {
+  let text = '';
+  req.on('data', (d: Buffer) => (text += d.toString()));
+  req.on('end', async () => {
+    modelCalls.push({ auth: req.headers.authorization ?? '', body: JSON.parse(text) });
+    await hold;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply()) } }] }));
+  });
+});
+const opened: string[] = [];
+let modelSetUp = true;
+const proxy: ModelProxy = {
+  info: async () => ({
+    api: 'openai-completions',
+    model: 'server-model',
+    port: (model.address() as { port: number }).port,
+    key: { public_key: '', fingerprint: '' },
+  }),
+  try: () => Promise.reject(new Error('not used here')),
+  openRound: async (token) => {
+    if (!modelSetUp) throw new Error('model proxy /rounds/open: 409');
+    opened.push(token);
+    return { api: 'openai-completions', model: 'server-model' };
+  },
+  closeRound: async () => ({ requests: 1, failed: 0, ms: 5, input: 100, output: 20, cacheRead: 0 }),
+};
 const { settings } = testAccounts();
 const sources = testSources(new Map([['connector-fake', fake]]));
 
@@ -102,7 +139,14 @@ beforeAll(async () => {
   su = new pg.Client({ connectionString: t.superUrl });
   await su.connect();
   A = await seedSpace(db, 'tk-a');
-  server = buildApp({ db, runner: { leaseSeconds: 30, pollMs: 100 }, accounts: settings, sources });
+  await new Promise<void>((r) => model.listen(0, '127.0.0.1', r));
+  server = buildApp({
+    db,
+    runner: { leaseSeconds: 30, pollMs: 100 },
+    accounts: settings,
+    sources,
+    modelProxy: proxy,
+  });
   sys = startSysLoop(db, { reapIntervalMs: 60_000, streamIntervalMs: 50, sources });
   owner = signAccessToken(settings, A.userId);
 
@@ -153,6 +197,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await sys?.stop();
   await server?.close();
+  model.close();
   await su?.end();
   await db?.close();
   await t?.drop();
@@ -165,6 +210,7 @@ afterAll(async () => {
 async function playRound(
   flowId: string,
   outputs: {
+    /** with a question and no delivery: the step asks people (P11c) */
     fix: Record<string, unknown> | 'fail';
     verify: (s: StepAssignment) => Record<string, unknown> | Promise<Record<string, unknown>>;
   },
@@ -177,6 +223,8 @@ async function playRound(
   while (step) {
     seen.push(step);
     const failed = step.node_key === 'fix' && outputs.fix === 'fail';
+    const asked =
+      step.node_key === 'fix' && typeof outputs.fix === 'object' && 'question' in outputs.fix;
     const output =
       step.node_key === 'fix'
         ? failed
@@ -192,7 +240,7 @@ async function playRound(
         work_item_id: step.work_item_id,
         lease_token: step.lease_token,
         fence: step.fence,
-        outcome: failed ? 'failed' : 'done',
+        outcome: failed ? 'failed' : asked ? 'asked' : 'done',
         output,
         ...(failed
           ? { error: 'stopped: tool_errors (failed 3 times in a row: submit_delivery)' }
@@ -990,5 +1038,273 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
       ['接口兼容', 2],
       ['最小改动修复', 1],
     ]);
+  });
+});
+
+describe('Bot 提问与本单 AI（P11c）', () => {
+  it('修的时候 Bot 提问 → 单子停在「Bot 在问你」→ 只有修复人能答 → 答完这一步带着回答重跑 → 交付；本单 AI 按本单材料回答并给出可点的依据，对话只有本人看得到', async () => {
+    const other = (
+      await su.query<{ id: string }>(
+        `insert into users (email, display_name) values ('tk-ai-other@test.local', 'other') returning id`,
+      )
+    ).rows[0]!.id;
+    await su.query(`insert into workspace_members (workspace_id, user_id) values ($1, $2)`, [
+      A.workspaceId,
+      other,
+    ]);
+    await su.query(
+      `insert into role_bindings (workspace_id, user_id, role_id)
+       select $1, $2, id from roles where workspace_id = $1 and is_owner`,
+      [A.workspaceId, other],
+    );
+    const otherAuth = `Bearer ${signAccessToken(settings, other)}`;
+
+    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '下拉选部门后列表不刷新',
+      body: '选了部门还是旧数据',
+    });
+    const id = created.body.id as string;
+    const branch = `fix/main/${created.body.no as string}`;
+    const question = {
+      title: '按部门筛选要不要包含子部门？',
+      why: '需求里没写，两种做法改的地方不同',
+      tried: '看了 GroupPicker 的调用方',
+      options: ['包含子部门', '只看本部门'],
+    };
+    const asked = await playRound(created.body.flow_id as string, {
+      fix: { question },
+      verify: () => ({}),
+    });
+    // the step that asked closes; nothing runs after it until someone answers
+    expect(asked.map((s) => s.node_key)).toEqual(['prepare', 'fix']);
+    const d = await waitStatus(id, 'needs_help');
+    type Q = {
+      id: string;
+      status: string;
+      title: string;
+      step_title: string | null;
+      answer: string | null;
+    };
+    const q = (d.questions as Q[])[0]!;
+    expect(d.questions).toHaveLength(1);
+    expect(q).toMatchObject({ status: 'open', title: question.title, options: question.options });
+    expect(q.step_title).toBeTruthy();
+    const listed = (await call('GET', `${ws()}/tickets`)).body.items as {
+      id: string;
+      question_open: boolean;
+      help_reason: string;
+    }[];
+    expect(listed.find((x) => x.id === id)).toMatchObject({
+      question_open: true,
+      help_reason: question.title,
+    });
+    const notes = (await call('GET', `${ws()}/notifications`)).body.items as { title: string }[];
+    expect(notes.some((n) => n.title.includes(question.title))).toBe(true);
+
+    const answer = (text: string, auth?: string) =>
+      call('POST', `${ws()}/tickets/${id}/questions/${q.id}/answer`, { answer: text }, auth);
+    expect((await answer('包含子部门', otherAuth)).status).toBe(403);
+    const answered = await answer('包含子部门');
+    expect(answered.status).toBe(200);
+    expect(answered.body.status).toBe('fixing');
+    expect((answered.body.questions as Q[])[0]).toMatchObject({
+      status: 'answered',
+      answer: '包含子部门',
+    });
+    expect((await answer('只看本部门')).status).toBe(409);
+
+    // the same step again, with the answer; then the round delivers as usual
+    const patch =
+      '@@ -40,6 +40,8 @@\n const ids = picked\n+  .flatMap(withChildren)\n+  .map((g) => g.id)';
+    const diffData = Buffer.from(
+      JSON.stringify({
+        schema: 1,
+        repo: 'demo-web',
+        vs: 'base',
+        from_sha: 'b'.repeat(40),
+        to_sha: 'c'.repeat(40),
+        files: [
+          {
+            path: 'src/GroupPicker.tsx',
+            status: 'M',
+            added: 2,
+            deleted: 0,
+            patch,
+            full: false,
+            not_loaded: null,
+          },
+        ],
+      }),
+    );
+    const logData = Buffer.from(
+      JSON.stringify({
+        schema: 1,
+        sections: [
+          {
+            kind: 'head-tests',
+            repo: 'demo-web',
+            exit_code: 0,
+            lines: [{ text: 'GroupPicker.test.tsx 3 passed' }],
+            omitted: 0,
+          },
+        ],
+      }),
+    );
+    const head = sha();
+    const again = await playRound(created.body.flow_id as string, {
+      fix: {
+        delivery: {
+          root_cause: '选部门后没带子部门 id',
+          summary: '展开子部门',
+          verification: 'vitest',
+        },
+        changes: [
+          {
+            repo: 'demo-web',
+            base_sha: 'b'.repeat(40),
+            head_sha: head,
+            files: ['M src/GroupPicker.tsx'],
+            added: 2,
+            deleted: 0,
+          },
+        ],
+        touched_tests: [],
+      },
+      verify: async (s) => {
+        heads.set(`21:${branch}`, head);
+        for (const [name, type, data] of [
+          [diffName('base', 0), EVIDENCE_TYPES.diff, diffData],
+          [STEP_LOG_NAME, EVIDENCE_TYPES.log, logData],
+        ] as const)
+          await call(
+            'POST',
+            RUNNER_PATHS.uploadEvidence,
+            {
+              work_item_id: s.work_item_id,
+              lease_token: s.lease_token,
+              fence: s.fence,
+              name,
+              sha256: crypto.createHash('sha256').update(data).digest('hex'),
+              content_type: type,
+              data_base64: data.toString('base64'),
+            },
+            runnerAuth,
+          );
+        return {
+          verdict: {
+            repro_fails_before: true,
+            repro_passes_after: true,
+            typecheck: true,
+            tests: true,
+          },
+          pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+          digests: {},
+        };
+      },
+    });
+    expect(again.map((s) => [s.node_key, s.attempt_no])).toEqual([
+      ['fix', 2],
+      ['verify', 1],
+    ]);
+    expect((again[0]!.config.material as { answers: unknown }).answers).toEqual([
+      { question: question.title, answer: '包含子部门' },
+    ]);
+    await waitStatus(id, 'in_review');
+
+    // ---- the ticket's AI ----
+    const ai = (auth?: string) => call('GET', `${ws()}/tickets/${id}/ai`, undefined, auth);
+    const ask = (text: string) => call('POST', `${ws()}/tickets/${id}/ai`, { text });
+    const settled = async () => {
+      for (let i = 0; i < 100; i++) {
+        const th = (await ai()).body as unknown as TicketAiThread;
+        if (!th.busy) return th;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error('the answer never came');
+    };
+    const diffRef = 'diff:1:demo-web/src/GroupPicker.tsx';
+    reply = () => ({
+      answer: '因为你答了包含子部门，所以第 41 行把子部门也展开了。',
+      sources: [
+        { ref: diffRef, lines: '41-42' },
+        { ref: 'log:1:verify' },
+        { ref: 'diff:9:made/up.ts' },
+      ],
+    });
+    let release = () => {};
+    hold = new Promise<void>((r) => (release = r));
+    const first = await ask('为什么这里要加 flatMap？');
+    expect(first.status).toBe(200);
+    expect(first.body.busy).toBe(true);
+    // one question at a time
+    expect((await ask('再问一个')).status).toBe(409);
+    release();
+    let th = await settled();
+    expect(th.items.map((m) => [m.role, m.status])).toEqual([
+      ['user', 'committed'],
+      ['assistant', 'committed'],
+    ]);
+    const blocks = th.items[1]!.blocks;
+    expect(blocks[0]).toMatchObject({
+      block_type: 'text',
+      text: expect.stringContaining('子部门'),
+    });
+    // only what the server handed out stays a source, each pointing at its place
+    expect(blocks[1]).toMatchObject({
+      block_type: 'citations',
+      items: [
+        {
+          ref: diffRef,
+          kind: 'diff',
+          label: 'GroupPicker.tsx:41-42',
+          round_no: 1,
+          target: 'demo-web/src/GroupPicker.tsx',
+          lines: { from: 41, to: 42 },
+        },
+        { ref: 'log:1:verify', kind: 'log', round_no: 1, target: 'verify' },
+      ],
+    });
+    // what the model read: this ticket's change, logs, delivery and the Bot's question, as data
+    const sent = modelCalls.at(-1)!;
+    expect(sent.auth).toBe(`Bearer ${opened.at(-1)}`);
+    expect(sent.body.model).toBe('server-model');
+    const system = sent.body.messages[0]!.content;
+    expect(system).toContain(`<material ref="${diffRef}">`);
+    expect(system).toContain('.flatMap(withChildren)');
+    expect(system).toContain('GroupPicker.test.tsx 3 passed');
+    expect(system).toContain('选部门后没带子部门 id');
+    expect(system).toContain('answer: 包含子部门');
+    expect(sent.body.messages.at(-1)).toEqual({
+      role: 'user',
+      content: '为什么这里要加 flatMap？',
+    });
+
+    // the next question carries the conversation so far
+    reply = () => 'not json at all';
+    await ask('那只看本部门呢？');
+    th = await settled();
+    expect(
+      modelCalls
+        .at(-1)!
+        .body.messages.slice(1)
+        .map((m) => m.role),
+    ).toEqual(['user', 'assistant', 'user']);
+    expect(th.items[3]!.blocks).toHaveLength(1);
+
+    // nobody else reads it; with no model set up the answer fails with a reason
+    expect(((await ai(otherAuth)).body as unknown as TicketAiThread).items).toEqual([]);
+    modelSetUp = false;
+    await ask('还在吗');
+    th = await settled();
+    expect(th.items.at(-1)).toMatchObject({ status: 'failed', error: 'ticket_ai.no_model' });
+    modelSetUp = true;
+    expect(
+      (
+        await call(
+          'GET',
+          `/v1/workspaces/${(await seedSpace(db, 'tk-ai-b')).workspaceId}/tickets/${id}/ai`,
+        )
+      ).status,
+    ).toBe(404);
   });
 });

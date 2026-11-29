@@ -40,6 +40,7 @@ import { codeSourceOf } from './plugins.ts';
 import { openSecret, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 import { usedSkills } from './skill-service.ts';
+import { answersFor } from './bot-question-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import {
   deliveryStepFinished,
@@ -192,6 +193,12 @@ async function assignment(
   if (node.node_kind === 'ai_agent') {
     const gateway = await gatewayOf(tx);
     if (gateway) config = { ...config, gateway };
+    // what this step asked people and was answered, for the attempt the answer started (06 §5.6)
+    const answers = flow.kind === 'round' ? await answersFor(tx, flow.id, run.nodeKey) : [];
+    if (answers.length) {
+      const material = (config.material ?? {}) as Record<string, unknown>;
+      config = { ...config, material: { ...material, answers } };
+    }
   }
   const taken = await updateRow(tx, ctx, nodeRuns, run.id, { executorId: runnerId });
   // handing a delivery step out also starts its release record
@@ -264,7 +271,8 @@ export async function completeRoundStep(
       ctx,
       p.flow_instance_id,
       p.node_run_id,
-      req.outcome,
+      // only a round's AI step asks people
+      req.outcome === 'asked' ? 'failed' : req.outcome,
       req.output,
       req.error,
     );

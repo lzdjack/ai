@@ -2406,5 +2406,19 @@
   "ai.f.key.keep": "不填就沿用现在的令牌",
   "ai.f.key.again": "换了地址或连接方式，需要重新填写",
   "ai.f.key.note": "加密存在服务器上，保存后不再显示",
-  "ai.f.save": "保存连接"
+  "ai.f.save": "保存连接",
+  "notify.bot_question.title": "{no} Bot 在问你：{title}",
+  "error.question.not_found": "没有找到这个问题",
+  "error.question.not_assignee": "只有这张单的修复人能回答 Bot 的问题",
+  "error.question.closed": "这个问题已经回答过或已关闭",
+  "error.question.answer_required": "请填写回答",
+  "error.ticket_ai.empty": "请输入要问的内容",
+  "error.ticket_ai.busy": "上一个问题还在回答，请稍等",
+  "ticket_ai.source.ticket": "工单描述",
+  "ticket_ai.source.question": "Bot 提问：{title}",
+  "ticket_ai.source.delivery": "第 {no} 轮交付说明",
+  "ticket_ai.source.review": "第 {no} 轮审核意见",
+  "ticket_ai.source.log": "执行日志 · {step}",
+  "ticket_ai.sources": "依据：{list}",
+  "ticket_ai.empty_answer": "没有得到回答，请换个问法再试。"
 }

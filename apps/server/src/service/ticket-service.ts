@@ -5,10 +5,13 @@
 //           transaction (each fix/ branch head on the platform must be the commit the host made), then
 //           records the delivery card, risk level and digest, moves the ticket to review and notifies
 //   a failed node: the round needs help, with the reason
+//   a step asked (P11c, 06 §5.6): the question is recorded and the round waits like needs-help;
+//           an assignee's answer sends the flow back to that step, which reads the answer
 //   review (P5): an assignee approves the latest delivery, or sends it back — which records the
 //           review and starts the next round on the same fix/ branch, the comment handed to the bot
 import crypto from 'node:crypto';
 import {
+  type AnswerQuestionRequest,
   DEFAULT_RISK_RULES,
   evidenceName,
   type CreateTicketRequest,
@@ -35,6 +38,7 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
+  botQuestions,
   environments,
   evidences,
   flowInstances,
@@ -57,6 +61,13 @@ import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { nextTicketNo } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
 import { aiStepConfig } from './ai-settings-service.ts';
+import {
+  cancelOpenQuestions,
+  questionOf,
+  questionsOf,
+  recordQuestion,
+  ticketsAsking,
+} from './bot-question-service.ts';
 import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -468,6 +479,7 @@ export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inf
       await pgOrchestrator.signal(tx, ctx, r.flowInstanceId, { type: 'cancel' });
     await updateRow(tx, ctx, rounds, r.id, { status: 'stopped' } as never);
   }
+  await cancelOpenQuestions(tx, ctx, t.id);
   const closed = await updateRow(tx, ctx, tickets, t.id, {
     status: 'done',
     closeReason: 'cancelled',
@@ -558,11 +570,16 @@ export function listTickets(db: Db, userId: string, ws: string) {
       );
       const waiting = await waitingOnMe(tx, userId, mine);
       const missing = await missingFixers(tx);
+      const asking = await ticketsAsking(
+        tx,
+        rows.filter((r) => r.t.status === 'needs_help').map((r) => r.t.id),
+      );
       return {
         items: rows.map((r) => ({
           ...ticketSummary(r.t),
           reporter_name: r.reporter ?? null,
           help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
+          question_open: asking.has(r.t.id),
           is_assignee: mine.has(r.t.id),
           waiting_on_me: waiting.get(r.t.id) ?? null,
           source: sourceOf(r.t),
@@ -695,6 +712,7 @@ export function ticketDetail(
         source: sourceOf(t),
         missing_fixer: missing.has(id),
         assignees,
+        questions: await questionsOf(tx, id),
         rounds: rs.map((r) => {
           const rv = rvs.find((x) => x.roundId === r.id);
           return {
@@ -924,12 +942,17 @@ export async function roundStepFinished(
   ctx: ActorCtx,
   flowId: string,
   nodeRunId: string,
-  outcome: 'done' | 'failed',
+  outcome: 'done' | 'failed' | 'asked',
 ) {
   const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flowId));
   if (!round || round.status !== 'fixing') return;
   const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, nodeRunId));
-  if (outcome === 'failed')
+  const q = outcome === 'asked' && run ? questionOf(run.structuredOutput) : null;
+  if (q) {
+    const row = await recordQuestion(tx, ctx, round, run!, q);
+    return needsHelp(tx, ctx, round, q.title, { dedupeKey: `bot_question:${row.id}`, body: q.why });
+  }
+  if (outcome !== 'done')
     return needsHelp(tx, ctx, round, (run?.errorRaw ?? 'step failed').slice(0, 300));
   const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
   const node = (flow!.plan as Plan).nodes.find((n) => n.key === run!.nodeKey);
@@ -941,7 +964,14 @@ export async function roundStepFinished(
     });
 }
 
-async function needsHelp(tx: Tx, ctx: ActorCtx, round: typeof rounds.$inferSelect, reason: string) {
+async function needsHelp(
+  tx: Tx,
+  ctx: ActorCtx,
+  round: typeof rounds.$inferSelect,
+  reason: string,
+  /** a question: one notice per question (a round may ask more than once) */
+  asked?: { dedupeKey: string; body: string },
+) {
   await updateRow(tx, ctx, rounds, round.id, { status: 'needs_help', helpReason: reason } as never);
   const t = await updateRow(tx, ctx, tickets, round.ticketId, { status: 'needs_help' } as never);
   await publish(tx, ctx, {
@@ -955,14 +985,74 @@ async function needsHelp(tx: Tx, ctx: ActorCtx, round: typeof rounds.$inferSelec
   for (const a of await tx.select().from(ticketAssignees).where(eq(ticketAssignees.ticketId, t.id)))
     await notify(tx, ctx, a.userId, {
       eventType: 'round_needs_help',
-      dedupeKey: `round_needs_help:${round.id}`,
+      dedupeKey: asked?.dedupeKey ?? `round_needs_help:${round.id}`,
       refType: 'ticket',
       refId: t.id,
-      title: tr('notify.round_needs_help.title', { no: ticketNo(t.seqNo), title: t.title }),
-      body: reason,
+      title: asked
+        ? tr('notify.bot_question.title', { no: ticketNo(t.seqNo), title: reason })
+        : tr('notify.round_needs_help.title', { no: ticketNo(t.seqNo), title: t.title }),
+      body: asked?.body ?? reason,
       // a P1 ticket blocked goes through do-not-disturb (06 §3.7 D10)
       severity: t.priority === 'P1' ? 'critical' : 'normal',
     });
+}
+
+/**
+ * An assignee answers the Bot's open question (01 §3.4, 06 §5.6): the round and the ticket go back to
+ * fixing and the flow goes back to the step that asked; its next attempt reads the answer.
+ */
+export function answerQuestion(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  questionId: string,
+  req: AnswerQuestionRequest,
+): Promise<TicketDetail> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [t] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
+      .for('update');
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    const [q] = await tx
+      .select()
+      .from(botQuestions)
+      .where(and(eq(botQuestions.id, questionId), eq(botQuestions.ticketId, ticketId)));
+    if (!q) throw new ApiFailure(404, 'question.not_found');
+    const [mine] = await tx
+      .select({ id: ticketAssignees.id })
+      .from(ticketAssignees)
+      .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
+    if (!mine) throw new ApiFailure(403, 'question.not_assignee');
+    if (q.status !== 'open') throw new ApiFailure(409, 'question.closed');
+    const answer = req.answer.trim();
+    if (!answer) throw new ApiFailure(400, 'question.answer_required');
+    const [round] = await tx.select().from(rounds).where(eq(rounds.id, q.roundId));
+    if (!round?.flowInstanceId || round.status !== 'needs_help' || t.status !== 'needs_help')
+      throw new ApiFailure(409, 'question.closed');
+    await updateRow(tx, ctx, botQuestions, q.id, {
+      status: 'answered',
+      answer,
+      answeredBy: userId,
+      answeredAt: new Date(),
+    } as never);
+    await updateRow(tx, ctx, rounds, round.id, { status: 'fixing', helpReason: null } as never);
+    const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
+    await pgOrchestrator.signal(tx, ctx, round.flowInstanceId, {
+      type: 'rework',
+      toNodeKey: q.nodeKey,
+    });
+    await publish(tx, ctx, {
+      entity: 'ticket',
+      entityId: fresh.id,
+      op: 'upsert',
+      rev: fresh.rev,
+      projectId: fresh.projectId,
+      row: ticketSummary(fresh),
+    });
+  }).then(() => ticketDetail(db, userId, ws, ticketId));
 }
 
 const DEPS = /(^|\/)(package\.json|pnpm-lock\.yaml|yarn\.lock|package-lock\.json)$/;
