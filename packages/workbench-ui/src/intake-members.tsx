@@ -20,6 +20,7 @@ import {
   type Person,
 } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
+import { useOpLog } from './oplog.tsx';
 import type { SettingsCalls } from './release-config.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -105,16 +106,20 @@ export function IntakeMembers(p: {
       </button>
     );
   };
+  const opLog = useOpLog({ calls, onRestored: () => void load() });
 
   return (
     <>
       <SettingsLeft nav={p.nav} counts={{ connectors: connectors.length || '' }} />
       <main className="glass panel col grow wb-main">
-        <header className="wb-head">
-          <h1>{t('ik.mem.title')}</h1>
-          <div className="f12 t3" style={{ marginTop: 2 }}>
-            {t('ik.mem.sub')}
+        <header className="wb-head row g10">
+          <div className="col grow">
+            <h1>{t('ik.mem.title')}</h1>
+            <div className="f12 t3" style={{ marginTop: 2 }}>
+              {t('ik.mem.sub')}
+            </div>
           </div>
+          {opLog.button}
         </header>
         <ScrollArea style={{ flex: 1, minHeight: 0 }}>
           <div className="col g10" style={{ padding: '12px 22px 22px' }}>
@@ -261,6 +266,7 @@ export function IntakeMembers(p: {
           </div>
         </ScrollArea>
       </main>
+      {opLog.drawer}
       {dialog ? (
         <FixerDialog
           issue={dialog.issue}

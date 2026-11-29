@@ -24,6 +24,7 @@ import {
 } from './intake-parts.tsx';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { Mark, errText } from './onboarding-parts.tsx';
+import { UndoBar, useOpLog } from './oplog.tsx';
 import type { SettingsCalls } from './release-config.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -55,6 +56,7 @@ export function IntakeSources(p: {
   const [queued, setQueued] = useState<Record<string, boolean>>({});
   const [drawer, setDrawer] = useState<{ id: string; project?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ eventId: string; what: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -139,6 +141,13 @@ export function IntakeSources(p: {
   };
 
   const left = <SettingsLeft nav={p.nav} counts={{ connectors: connectors.length || '' }} />;
+  const opLog = useOpLog({
+    calls,
+    onRestored: () => {
+      void load();
+      p.onChanged?.();
+    },
+  });
 
   if (sources && !ticketSources.length)
     return (
@@ -149,15 +158,15 @@ export function IntakeSources(p: {
           <div className="f13 t3" style={{ marginTop: 6, maxWidth: 420, textAlign: 'center' }}>
             {t('ik.src.empty.sub')}
           </div>
-          <button
-            type="button"
-            className="cc-btn cc-btn-sm cc-btn-pri"
-            style={{ marginTop: 14 }}
-            onClick={p.onAddSource}
-          >
-            {t('ik.src.empty.go')}
-          </button>
+          <div className="row g8" style={{ marginTop: 14 }}>
+            <button type="button" className="cc-btn cc-btn-sm cc-btn-pri" onClick={p.onAddSource}>
+              {t('ik.src.empty.go')}
+            </button>
+            {/* the last source was deleted by mistake: it can be brought back from here */}
+            {opLog.button}
+          </div>
         </main>
+        {opLog.drawer}
       </>
     );
 
@@ -426,11 +435,14 @@ export function IntakeSources(p: {
     <>
       {left}
       <main className="glass panel col grow wb-main">
-        <header className="wb-head">
-          <h1>{t('ik.src.title')}</h1>
-          <div className="f12 t3" style={{ marginTop: 2 }}>
-            {t('ik.src.sub')}
+        <header className="wb-head row g10">
+          <div className="col grow">
+            <h1>{t('ik.src.title')}</h1>
+            <div className="f12 t3" style={{ marginTop: 2 }}>
+              {t('ik.src.sub')}
+            </div>
           </div>
+          {opLog.button}
         </header>
         <ScrollArea style={{ flex: 1, minHeight: 0 }}>
           <div className="col g14" style={{ padding: '14px 22px 22px' }}>
@@ -516,6 +528,22 @@ export function IntakeSources(p: {
             )}
           </div>
         </ScrollArea>
+        {undo ? (
+          <UndoBar
+            key={undo.eventId}
+            calls={calls}
+            eventId={undo.eventId}
+            what={undo.what}
+            onDone={(undone) => {
+              setUndo(null);
+              opLog.refresh();
+              if (undone) {
+                void load();
+                p.onChanged?.();
+              }
+            }}
+          />
+        ) : null}
       </main>
       <aside className="glass panel col g12 wb-rail">
         <ScrollArea style={{ flex: 1, minHeight: 0 }}>
@@ -588,13 +616,16 @@ export function IntakeSources(p: {
             void load();
             p.onChanged?.();
           }}
-          onDeleted={() => {
+          onDeleted={(_, eventId) => {
+            if (editing) setUndo({ eventId, what: `${t('ol.type.connectors')} ${editing.name}` });
+            opLog.refresh();
             setDrawer(null);
             void load();
             p.onChanged?.();
           }}
         />
       ) : null}
+      {opLog.drawer}
     </>
   );
 }
