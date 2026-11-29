@@ -54,7 +54,9 @@ import { insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
-import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { tr } from './i18n.ts';
+import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
+import { notify } from './notify-service.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { ticketSourceOf } from './plugins.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
@@ -620,6 +622,9 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
         updatedAt: sql`now()`,
       })
       .where(eq(collectRuns.id, plan.runId));
+    // a dead credential stops collection until someone updates it: the people who manage
+    // connectors are told once per failure streak, through do-not-disturb (06 §3.7 D10)
+    if (error && AUTH_FAILED.test(error)) await tellAuthFailed(tx, ctx, plan);
     // a project that got ready since: its waiting tickets start now (06 §4.5)
     await startWaitingRounds(tx, ctx);
     await completeWork(tx, lease);
@@ -638,6 +643,21 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
       row: { connector_id: plan.connectorId, ok: !error, created: results.length },
     });
   });
+}
+
+async function tellAuthFailed(tx: Tx, ctx: ActorCtx, plan: Plan) {
+  const [c] = await tx.select().from(connectors).where(eq(connectors.id, plan.connectorId));
+  for (const u of await membersWith(tx, 'core:connectors:manage'))
+    await notify(tx, ctx, u, {
+      eventType: 'collect_auth_failed',
+      // the streak starts after the last successful pull
+      dedupeKey: `collect_auth_failed:${plan.connectorId}:${plan.since}`,
+      refType: 'connector',
+      refId: plan.connectorId,
+      title: tr('notify.collect_auth_failed.title', { name: c?.name ?? '' }),
+      body: tr('notify.collect_auth_failed.body'),
+      severity: 'critical',
+    });
 }
 
 /** Which project takes a report (06 §4.5); anything but exactly one goes to the unmatched list. */

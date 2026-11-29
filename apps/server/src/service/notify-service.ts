@@ -1,0 +1,474 @@
+// Notifications (docs/06 §2.8, §3.7 D10; 01 §10.8): one notice per (person, dedupe key), pushed over the
+// change stream to that person only. Whether it also pops up outside the app is decided here, once:
+//   - the person's desktop switch for its kind (locked kinds cannot be switched off);
+//   - do-not-disturb in the person's time zone holds it back unless it is critical, and one summary
+//     pops up when the quiet hours end (work item `notify_digest`);
+//   - a burst — the same kind about the same thing within the person's window (default 5 minutes) —
+//     is one entry in the drawer: its first notice pops up, the rest only count.
+// Bursts need no read of the recipient's notices (RLS only lets their owner read them): the window's
+// bucket is part of the key, and a unique index lets exactly one notice of a bucket be its head.
+import {
+  NOTIFY_BURST_WINDOW_DEFAULT,
+  NOTIFY_KINDS,
+  type Notification,
+  type NotificationItem,
+  type NotificationList,
+  type NotifyKindSetting,
+  type NotifyKindSpec,
+  type NotifySettingsView,
+  type NotifySeverity,
+  type UpdateNotifySettings,
+} from '@cloudcraft/core-protocol';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import type { ActorCtx, Db, Lease, Tx } from '../db/client.ts';
+import { withLeaseTx } from '../db/client.ts';
+import { connectors, notifications, notifySettings, users, workItems } from '../db/schema/index.ts';
+import { insertRow, recordWritten, updateRow } from '../db/write.ts';
+import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
+import { publish } from './changes.ts';
+import { ApiFailure } from './errors.ts';
+import { tr } from './i18n.ts';
+import { inWorkspace } from './iam-service.ts';
+import type { SourceSettings } from './source-service.ts';
+
+export const NOTIFY_DIGEST = 'notify_digest';
+const DEFAULT_TZ = 'Asia/Shanghai';
+
+const kindOfEvent = (eventType: string): NotifyKindSpec | undefined =>
+  NOTIFY_KINDS.find((k) => k.events.includes(eventType));
+/** the settings row a notice is switched by: a core kind, or a plugin's own event type */
+const kindKeyOf = (eventType: string) =>
+  kindOfEvent(eventType)?.key ?? (eventType.startsWith('ext:') ? eventType : null);
+
+// ---------- the recipient's settings ----------
+
+interface Prefs {
+  timezone: string;
+  dndEnabled: boolean;
+  dndStart: string;
+  dndEnd: string;
+  digestHour: number;
+  burstWindowSec: number;
+  kinds: Record<string, { desktop?: boolean; mobile?: boolean }>;
+}
+
+/** A person's settings in the current workspace; the recommended defaults where there is no row. */
+async function prefsOf(tx: Tx, userId: string): Promise<Prefs & { rowId: string | null }> {
+  const [row] = await tx
+    .select()
+    .from(notifySettings)
+    .where(and(eq(notifySettings.userId, userId), isNull(notifySettings.deletedAt)));
+  const [u] = await tx.select({ tz: users.timezone }).from(users).where(eq(users.id, userId));
+  return {
+    rowId: row?.id ?? null,
+    timezone: row?.timezone ?? u?.tz ?? DEFAULT_TZ,
+    dndEnabled: row?.dndEnabled ?? false,
+    dndStart: row?.dndStart ?? '22:00',
+    dndEnd: row?.dndEnd ?? '08:00',
+    digestHour: row?.digestHour ?? 18,
+    burstWindowSec: row?.burstWindowSec ?? NOTIFY_BURST_WINDOW_DEFAULT,
+    kinds: (row?.kinds ?? {}) as Prefs['kinds'],
+  };
+}
+
+const minutesOf = (hhmm: string) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return h! * 60 + m!;
+};
+
+/** Minutes since local midnight in `tz`. */
+function localMinutes(tz: string, at: Date) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(at);
+  const n = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  return n('hour') * 60 + n('minute');
+}
+
+/** When the quiet hours holding `at` end, or null when `at` is not in them. */
+export function quietUntil(p: Prefs, at: Date): Date | null {
+  if (!p.dndEnabled) return null;
+  const now = localMinutes(p.timezone, at);
+  const start = minutesOf(p.dndStart);
+  const end = minutesOf(p.dndEnd);
+  if (start === end) return null;
+  const inside = start < end ? now >= start && now < end : now >= start || now < end;
+  if (!inside) return null;
+  const left = (end - now + 1440) % 1440;
+  const until = new Date(at.getTime() + left * 60_000);
+  until.setUTCSeconds(0, 0);
+  return until;
+}
+
+function validZone(tz: string) {
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------- writing a notice ----------
+
+const toWire = (n: typeof notifications.$inferSelect): Notification => ({
+  id: n.id,
+  event_type: n.eventType,
+  title: n.title,
+  body: n.body,
+  link: n.link,
+  ref_type: n.refType,
+  ref_id: n.refId,
+  read_at: n.readAt?.toISOString() ?? null,
+  created_at: n.createdAt.toISOString(),
+  rev: n.rev,
+  severity: n.severity as NotifySeverity,
+  push: n.push,
+});
+
+export interface NotifySpec {
+  eventType: string;
+  /** one notice per (person, key): writing the same key again does nothing */
+  dedupeKey: string;
+  title: string;
+  body?: string;
+  link?: string;
+  refType?: string;
+  refId?: string;
+  /** critical goes through do-not-disturb (06 §3.7 D10: production release failed, P1 blocked …) */
+  severity?: NotifySeverity;
+  /** pops up whatever the switches and quiet hours say (「发条测试通知」) */
+  alwaysPush?: boolean;
+}
+
+/** One notification per (user, dedupe key); pushed to that user only. */
+export async function notify(tx: Tx, ctx: ActorCtx, userId: string, n: NotifySpec) {
+  const p = await prefsOf(tx, userId);
+  const spec = kindOfEvent(n.eventType);
+  const kindKey = kindKeyOf(n.eventType);
+  const severity = n.severity ?? 'normal';
+  const now = new Date();
+  // the person's switch for this kind; a locked kind always pops up
+  let push =
+    n.alwaysPush || spec?.locked || !kindKey
+      ? true
+      : (p.kinds[kindKey]?.desktop ?? spec?.desktop ?? true);
+  const quiet = push && !n.alwaysPush && severity !== 'critical' ? quietUntil(p, now) : null;
+  if (quiet) push = false;
+  // a burst: same kind, same thing, same window (bucket in the key, 06 §3.7); a critical notice
+  // never hides in a burst of ordinary ones
+  const bucket = Math.floor(now.getTime() / 1000 / p.burstWindowSec);
+  const burstKey =
+    spec?.burst && n.refId ? `burst:${n.eventType}:${n.refId}:${severity}:w${bucket}` : null;
+
+  const row = {
+    id: crypto.randomUUID(),
+    workspaceId: ctx.workspaceId,
+    userId,
+    eventType: n.eventType,
+    dedupeKey: n.dedupeKey,
+    title: n.title,
+    body: n.body ?? '',
+    link: n.link ?? null,
+    refType: n.refType ?? null,
+    refId: n.refId ?? null,
+    rule: 'core',
+    readAt: null,
+    severity,
+    push,
+    burstKey,
+    burstHead: !!burstKey,
+    rev: 0,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+  };
+  // the row may belong to someone else, whom RLS lets us write to but not read back: no RETURNING.
+  // A burst's head conflicts on the head index once the bucket has one; then it joins as a member,
+  // which never pops up. Either insert conflicting on the dedupe key means "already told".
+  let r = await tx.insert(notifications).values(row).onConflictDoNothing();
+  if (!r.rowCount && burstKey) {
+    row.burstHead = false;
+    row.push = false;
+    r = await tx.insert(notifications).values(row).onConflictDoNothing();
+    if (!r.rowCount) return;
+  } else if (!r.rowCount) return;
+  // held back by the quiet hours; the rest of a burst would not have popped up anyway
+  if (quiet && (!burstKey || row.burstHead)) await holdForDigest(tx, ctx, userId, quiet);
+  await recordWritten(tx, ctx, notifications, row);
+  await publish(tx, ctx, {
+    entity: 'notification',
+    entityId: row.id,
+    op: 'upsert',
+    rev: row.rev,
+    row: toWire(row) as unknown as Record<string, unknown>,
+    recipientUserId: userId,
+  });
+}
+
+/** A notice held back by the quiet hours: one summary pops up when they end, counting them. */
+async function holdForDigest(tx: Tx, ctx: ActorCtx, userId: string, until: Date) {
+  const key = `${NOTIFY_DIGEST}:${userId}`;
+  const queued = await enqueueWork(tx, ctx, {
+    kind: NOTIFY_DIGEST,
+    singletonKey: key,
+    payload: { user_id: userId, count: 1 },
+    runAfter: until,
+  });
+  if (queued) return;
+  await tx
+    .update(workItems)
+    .set({
+      payload: sql`jsonb_set(${workItems.payload}, '{count}', to_jsonb(coalesce((${workItems.payload}->>'count')::int, 0) + 1))`,
+    })
+    .where(and(eq(workItems.singletonKey, key), eq(workItems.status, 'queued')));
+}
+
+/** cc-sys: the summaries of quiet hours that ended. */
+export async function runNotifyDigests(db: Db, owner: string) {
+  const leases = await claimWork(db, {
+    kinds: [NOTIFY_DIGEST],
+    limit: 50,
+    owner,
+    leaseSeconds: 60,
+  });
+  for (const lease of leases) await digestOne(db, lease);
+}
+
+async function digestOne(db: Db, lease: Lease) {
+  await withLeaseTx(db, lease, async (tx, ctx) => {
+    const [w] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
+    const pl = (w?.payload ?? {}) as { user_id?: string; count?: number };
+    if (pl.user_id)
+      await notify(tx, ctx, pl.user_id, {
+        eventType: 'dnd_digest',
+        dedupeKey: `dnd_digest:${lease.workItemId}`,
+        title: tr('notify.dnd_digest.title', { count: pl.count ?? 1 }),
+        body: tr('notify.dnd_digest.body'),
+        alwaysPush: true,
+      });
+    await completeWork(tx, lease, 'done');
+  });
+}
+
+// ---------- the bell drawer ----------
+
+const isRead = (rows: (typeof notifications.$inferSelect)[]) => rows.every((r) => r.readAt);
+
+/** The caller's notices, a burst merged into one entry (newest first). */
+export function listNotifications(db: Db, userId: string, wsId: string): Promise<NotificationList> {
+  return inWorkspace(db, userId, wsId, async (tx) => {
+    const p = await prefsOf(tx, userId);
+    const rows = await tx
+      .select()
+      .from(notifications)
+      .where(isNull(notifications.deletedAt))
+      .orderBy(desc(notifications.createdAt))
+      .limit(500);
+    const groups = new Map<string, (typeof notifications.$inferSelect)[]>();
+    for (const r of rows) {
+      const k = r.burstKey ?? r.id;
+      const g = groups.get(k);
+      if (g) g.push(r);
+      else groups.set(k, [r]);
+    }
+    const items: NotificationItem[] = [...groups.values()].slice(0, 100).map((g) => {
+      const latest = g[0]!;
+      const spec = kindOfEvent(latest.eventType);
+      const read = isRead(g);
+      return {
+        id: latest.id,
+        event_type: latest.eventType,
+        kind: kindKeyOf(latest.eventType),
+        title: latest.title,
+        body: latest.body,
+        link: latest.link,
+        ref_type: latest.refType,
+        ref_id: latest.refId,
+        severity: g.some((r) => r.severity === 'critical') ? 'critical' : 'normal',
+        actionable: !!spec?.actionable,
+        count: g.length,
+        read_at: read ? latest.readAt!.toISOString() : null,
+        created_at: latest.createdAt.toISOString(),
+      };
+    });
+    const unread = items.filter((i) => !i.read_at);
+    return {
+      items,
+      next_cursor: null,
+      has_more: groups.size > items.length,
+      unread: unread.length,
+      unread_actionable: unread.filter((i) => i.actionable).length,
+      burst_window_sec: p.burstWindowSec,
+    };
+  });
+}
+
+async function markRead(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  rows: (typeof notifications.$inferSelect)[],
+) {
+  for (const n of rows) {
+    if (n.readAt) continue;
+    const row = await updateRow(tx, ctx, notifications, n.id, { readAt: sql`now()` } as never);
+    await publish(tx, ctx, {
+      entity: 'notification',
+      entityId: n.id,
+      op: 'upsert',
+      rev: row.rev,
+      row: toWire(row) as unknown as Record<string, unknown>,
+      recipientUserId: userId,
+    });
+  }
+}
+
+/**
+ * Read on one device — the whole burst when the entry merges several: every other device of the
+ * user gets the change and drops its unread mark.
+ */
+export function markNotificationRead(db: Db, userId: string, wsId: string, id: string) {
+  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
+    const [n] = await tx.select().from(notifications).where(eq(notifications.id, id));
+    if (!n) throw new ApiFailure(404, 'notification.not_found');
+    const rows = n.burstKey
+      ? await tx.select().from(notifications).where(eq(notifications.burstKey, n.burstKey))
+      : [n];
+    await markRead(tx, ctx, userId, rows);
+    return { ok: true };
+  });
+}
+
+/** 「全部已读」 */
+export function markAllNotificationsRead(db: Db, userId: string, wsId: string) {
+  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
+    const rows = await tx
+      .select()
+      .from(notifications)
+      .where(and(isNull(notifications.readAt), isNull(notifications.deletedAt)));
+    await markRead(tx, ctx, userId, rows);
+    return { ok: true };
+  });
+}
+
+/** 「发条测试通知」: a notice to oneself that pops up whatever the switches say. */
+export function sendTestNotification(db: Db, userId: string, wsId: string) {
+  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
+    await notify(tx, ctx, userId, {
+      eventType: 'notify_test',
+      dedupeKey: `notify_test:${crypto.randomUUID()}`,
+      title: tr('notify.test.title'),
+      body: tr('notify.test.body'),
+      alwaysPush: true,
+    });
+    return { ok: true };
+  });
+}
+
+// ---------- 设置 → 通知 ----------
+
+interface KindRow {
+  key: string;
+  source: 'core' | 'plugin';
+  name: string | null;
+  hint: string | null;
+  locked: boolean;
+  desktop: boolean;
+  mobile: boolean;
+}
+
+/** Core kinds, then the kinds of plugins with an enabled connector in the workspace (06 §12). */
+async function kindsOf(tx: Tx, s: SourceSettings): Promise<KindRow[]> {
+  const out: KindRow[] = NOTIFY_KINDS.map((k) => ({
+    key: k.key,
+    source: 'core',
+    name: null,
+    hint: null,
+    locked: !!k.locked,
+    desktop: k.desktop,
+    mobile: k.mobile,
+  }));
+  const enabled = await tx
+    .selectDistinct({ pluginId: connectors.pluginId })
+    .from(connectors)
+    .where(and(eq(connectors.status, 'enabled'), isNull(connectors.deletedAt)))
+    .orderBy(connectors.pluginId);
+  for (const { pluginId } of enabled)
+    for (const k of s.connectors.get(pluginId)?.manifest.notifyKinds ?? [])
+      out.push({
+        key: `ext:${pluginId}:${k.key}`,
+        source: 'plugin',
+        name: k.name,
+        hint: k.hint,
+        locked: !!k.locked,
+        desktop: k.desktop ?? true,
+        mobile: k.mobile ?? true,
+      });
+  return out;
+}
+
+function view(p: Prefs, kinds: KindRow[]): NotifySettingsView {
+  return {
+    timezone: p.timezone,
+    dnd_enabled: p.dndEnabled,
+    dnd_start: p.dndStart,
+    dnd_end: p.dndEnd,
+    digest_hour: p.digestHour,
+    burst_window_sec: p.burstWindowSec,
+    kinds: kinds.map((k): NotifyKindSetting => ({
+      ...k,
+      desktop: k.locked || (p.kinds[k.key]?.desktop ?? k.desktop),
+      mobile: k.locked || (p.kinds[k.key]?.mobile ?? k.mobile),
+    })),
+  };
+}
+
+export function notifySettingsOf(db: Db, s: SourceSettings, userId: string, wsId: string) {
+  return inWorkspace(db, userId, wsId, async (tx) =>
+    view(await prefsOf(tx, userId), await kindsOf(tx, s)),
+  );
+}
+
+/** Only the person changes their own settings; a locked kind cannot be switched off. */
+export function updateNotifySettings(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  wsId: string,
+  req: UpdateNotifySettings,
+) {
+  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
+    const p = await prefsOf(tx, userId);
+    const kinds = await kindsOf(tx, s);
+    if (req.timezone !== undefined && !validZone(req.timezone))
+      throw new ApiFailure(400, 'notify.bad_timezone');
+    const next = structuredClone(p.kinds);
+    for (const k of req.kinds ?? []) {
+      const known = kinds.find((x) => x.key === k.key);
+      if (!known) throw new ApiFailure(400, 'notify.unknown_kind', { key: k.key });
+      if (known.locked && (k.desktop === false || k.mobile === false))
+        throw new ApiFailure(409, 'notify.kind_locked', { key: k.key });
+      next[k.key] = {
+        ...next[k.key],
+        ...(k.desktop === undefined ? {} : { desktop: k.desktop }),
+        ...(k.mobile === undefined ? {} : { mobile: k.mobile }),
+      };
+    }
+    const patch = {
+      ...(req.timezone === undefined ? {} : { timezone: req.timezone }),
+      ...(req.dnd_enabled === undefined ? {} : { dndEnabled: req.dnd_enabled }),
+      ...(req.dnd_start === undefined ? {} : { dndStart: req.dnd_start }),
+      ...(req.dnd_end === undefined ? {} : { dndEnd: req.dnd_end }),
+      ...(req.digest_hour === undefined ? {} : { digestHour: req.digest_hour }),
+      ...(req.burst_window_sec === undefined ? {} : { burstWindowSec: req.burst_window_sec }),
+      kinds: next,
+    };
+    if (p.rowId) await updateRow(tx, ctx, notifySettings, p.rowId, patch as never);
+    else await insertRow(tx, ctx, notifySettings, { userId, ...patch } as never);
+    return view(await prefsOf(tx, userId), kinds);
+  });
+}

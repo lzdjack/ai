@@ -15,7 +15,8 @@ import { collectStats, queueStats, roundStats, streamLag } from '../repo/ops-rep
 import { listRunnerRows } from '../repo/runner-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
-import { inWorkspace, membersWith, notify, permissionsOf } from './iam-service.ts';
+import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
+import { notify } from './notify-service.ts';
 
 /** Who sees the numbers, gets the alerts and drains executors. */
 const MANAGE = 'core:workspace:manage';

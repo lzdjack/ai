@@ -257,14 +257,57 @@ export const notifications = workspaceTable(
     /** core: always pushed; plugin rules register their own */
     rule: text().notNull().default('core'),
     readAt: ts(),
+    /** critical goes through do-not-disturb (06 §3.7 D10) */
+    severity: text().notNull().default('normal'),
+    /** pops up outside the app; decided once when written (switches, do-not-disturb, bursts) */
+    push: boolean().notNull().default(true),
+    /**
+     * the burst it belongs to (same kind, same thing, same window): the drawer shows one entry per
+     * burst; only its first notice (burst_head) may pop up
+     */
+    burstKey: text(),
+    burstHead: boolean().notNull().default(false),
   },
   (t) => [
     unique('notifications_dedupe_key').on(t.workspaceId, t.userId, t.dedupeKey),
     index('notifications_unread_idx')
       .on(t.workspaceId, t.userId)
       .where(sql`read_at is null`),
+    uniqueIndex('notifications_burst_head_key')
+      .on(t.workspaceId, t.userId, t.burstKey)
+      .where(sql`burst_head`),
+    enumCheck('notifications_severity_check', 'severity', ['normal', 'critical']),
   ],
   { ownerColumn: 'user_id', definerAccess: true },
+);
+
+/**
+ * A person's notification settings in one workspace (06 §2.8 notify_settings; 01 §10.8). Readable by
+ * the workspace (whoever writes a notice reads the recipient's switches and quiet hours in the same
+ * transaction); only the person changes it, through the service. No row = the recommended defaults.
+ */
+export const notifySettings = workspaceTable(
+  'notify_settings',
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    /** null: the account's time zone */
+    timezone: text(),
+    dndEnabled: boolean().notNull().default(false),
+    dndStart: text().notNull().default('22:00'),
+    dndEnd: text().notNull().default('08:00'),
+    digestHour: integer().notNull().default(18),
+    digestEnabled: boolean().notNull().default(true),
+    burstWindowSec: integer().notNull().default(300),
+    /** switches changed from the kind's defaults: {kind: {desktop?, mobile?}} */
+    kinds: jsonb().notNull().default({}),
+  },
+  (t) => [
+    unique('notify_settings_user_key').on(t.workspaceId, t.userId),
+    sqlCheck('notify_settings_digest_hour_check', 'digest_hour between 0 and 23'),
+    sqlCheck('notify_settings_burst_window_check', 'burst_window_sec between 60 and 3600'),
+  ],
 );
 
 function sqlCheck(name: string, expr: string) {

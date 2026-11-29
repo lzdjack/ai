@@ -83,7 +83,8 @@ import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
-import { inWorkspace, notify, permissionsOf } from './iam-service.ts';
+import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { notify } from './notify-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
 import { opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
 import { pickRestart, restartRound, ticketNo, ticketSummary } from './ticket-service.ts';
@@ -417,6 +418,7 @@ async function notifyAll(
     ticket: typeof tickets.$inferSelect;
     title: string;
     body?: string;
+    severity?: 'normal' | 'critical';
   },
 ) {
   for (const u of new Set(userIds))
@@ -427,6 +429,7 @@ async function notifyAll(
       refId: n.ticket.id,
       title: n.title,
       body: n.body ?? n.ticket.title,
+      severity: n.severity,
     });
 }
 
@@ -1480,6 +1483,10 @@ export async function stepFailed(
     } as never);
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
   if (!t) return;
+  // a failed step towards production goes through do-not-disturb (06 §3.7 D10)
+  const [env] = c.env_id
+    ? await tx.select().from(environments).where(eq(environments.id, c.env_id))
+    : [];
   await notifyAll(
     tx,
     ctx,
@@ -1490,6 +1497,7 @@ export async function stepFailed(
       ticket: t,
       title: tr('notify.delivery_failed.title', { no: ticketNo(t.seqNo) }),
       body: error.slice(0, 300),
+      severity: env?.envTier === 'production' ? 'critical' : 'normal',
     },
   );
   await touchTicket(tx, ctx, t);

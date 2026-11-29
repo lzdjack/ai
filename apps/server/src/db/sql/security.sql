@@ -213,6 +213,17 @@ drop trigger if exists cc_visible_to_creator on notifications;
 drop trigger if exists cc_audit_probe on notifications;
 create trigger cc_audit_probe after insert or update or delete on notifications for each row execute function cc_audit_probe('workspace_id');
 
+-- notify_settings (workspace, audit)
+alter table notify_settings enable row level security;
+alter table notify_settings force row level security;
+drop policy if exists cc_tenant on notify_settings;
+create policy cc_tenant on notify_settings using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on notify_settings;
+drop trigger if exists cc_append_only on notify_settings;
+drop trigger if exists cc_visible_to_creator on notify_settings;
+drop trigger if exists cc_audit_probe on notify_settings;
+create trigger cc_audit_probe after insert or update or delete on notify_settings for each row execute function cc_audit_probe('workspace_id');
+
 -- operation_reverts (workspace, append-only)
 alter table operation_reverts enable row level security;
 alter table operation_reverts force row level security;

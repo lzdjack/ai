@@ -59,7 +59,8 @@ import { publish } from './changes.ts';
 import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
-import { inWorkspace, notify, permissionsOf } from './iam-service.ts';
+import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { notify } from './notify-service.ts';
 import { roundSkills } from './skill-service.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import {
@@ -939,6 +940,8 @@ async function needsHelp(tx: Tx, ctx: ActorCtx, round: typeof rounds.$inferSelec
       refId: t.id,
       title: tr('notify.round_needs_help.title', { no: ticketNo(t.seqNo), title: t.title }),
       body: reason,
+      // a P1 ticket blocked goes through do-not-disturb (06 §3.7 D10)
+      severity: t.priority === 'P1' ? 'critical' : 'normal',
     });
 }
 
