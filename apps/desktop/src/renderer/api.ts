@@ -56,6 +56,14 @@ import type {
   NotificationList,
   NotifySettingsView,
   InvitationPreview,
+  AiSettingsView,
+  AiTryResult,
+  MyCapabilities,
+  PersonalAccountCheck,
+  RevokeRunnerResult,
+  RunnerEnrollment,
+  RunnerStep,
+  RunnerSummary,
 } from '@cloudcraft/core-protocol';
 import type {
   IntakeCalls,
@@ -63,6 +71,7 @@ import type {
   NotifyCalls,
   OnboardingCalls,
   OrgCalls,
+  PlatformCalls,
   SettingsCalls,
 } from '@cloudcraft/workbench-ui';
 import { host } from './host.ts';
@@ -366,6 +375,31 @@ export function notifyCalls(ws: string): NotifyCalls {
     sendTest: () => call<unknown>('POST', `${w}/notifications/test`),
     settings: () => call<NotifySettingsView>('GET', `${w}/notify-settings`),
     saveSettings: (body) => call<NotifySettingsView>('PUT', `${w}/notify-settings`, body),
+  };
+}
+
+/** 设置 → 连接器 / 我的账号 / 执行器 / 全局 AI (P11b). */
+export function platformCalls(ws: string): PlatformCalls {
+  const w = `/v1/workspaces/${ws}`;
+  return {
+    runners: () => call<Page<RunnerSummary>>('GET', `${w}/runners`).then((r) => r.items),
+    createRunner: (body) => call<RunnerEnrollment>('POST', `${w}/runners`, body),
+    renameRunner: (id, name, rev) =>
+      call<RunnerSummary>('PATCH', `${w}/runners/${id}`, { name, rev }),
+    drainRunner: (id, on) => call<unknown>('POST', `${w}/runners/${id}/drain`, { drain_mode: on }),
+    revokeRunner: (id, rev) =>
+      call<RevokeRunnerResult>('POST', `${w}/runners/${id}/revoke`, { rev }),
+    runnerSteps: (id) =>
+      call<{ items: RunnerStep[] }>('GET', `${w}/runners/${id}/steps`).then((r) => r.items),
+    accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
+    saveAccount: (id, credential) => call<unknown>('PUT', `${w}/me/accounts/${id}`, { credential }),
+    verifyAccount: (id) => call<PersonalAccountCheck>('POST', `${w}/me/accounts/${id}/verify`),
+    removeAccount: (id) => call<unknown>('DELETE', `${w}/me/accounts/${id}`),
+    capabilities: () => call<MyCapabilities>('GET', `${w}/me/capabilities`),
+    ai: () => call<AiSettingsView>('GET', `${w}/ai-settings`),
+    saveAi: (body) => call<AiSettingsView>('PATCH', `${w}/ai-settings`, body),
+    setGateway: (body) => call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body),
+    tryAi: () => call<AiTryResult>('POST', `${w}/ai-settings/try`),
   };
 }
 

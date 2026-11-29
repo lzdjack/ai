@@ -24,7 +24,7 @@ import {
 } from './intake-parts.tsx';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { Mark, errText } from './onboarding-parts.tsx';
-import { UndoBar, useOpLog } from './oplog.tsx';
+import { useOpLog } from './oplog.tsx';
 import type { SettingsCalls } from './release-config.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -56,7 +56,6 @@ export function IntakeSources(p: {
   const [queued, setQueued] = useState<Record<string, boolean>>({});
   const [drawer, setDrawer] = useState<{ id: string; project?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [undo, setUndo] = useState<{ eventId: string; what: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -140,7 +139,7 @@ export function IntakeSources(p: {
     }
   };
 
-  const left = <SettingsLeft nav={p.nav} counts={{ connectors: connectors.length || '' }} />;
+  const left = <SettingsLeft nav={p.nav} />;
   const opLog = useOpLog({
     calls,
     onRestored: () => {
@@ -528,22 +527,6 @@ export function IntakeSources(p: {
             )}
           </div>
         </ScrollArea>
-        {undo ? (
-          <UndoBar
-            key={undo.eventId}
-            calls={calls}
-            eventId={undo.eventId}
-            what={undo.what}
-            onDone={(undone) => {
-              setUndo(null);
-              opLog.refresh();
-              if (undone) {
-                void load();
-                p.onChanged?.();
-              }
-            }}
-          />
-        ) : null}
       </main>
       <aside className="glass panel col g12 wb-rail">
         <ScrollArea style={{ flex: 1, minHeight: 0 }}>
@@ -612,13 +595,6 @@ export function IntakeSources(p: {
           focusProject={drawer?.project}
           onClose={() => setDrawer(null)}
           onSaved={() => {
-            setDrawer(null);
-            void load();
-            p.onChanged?.();
-          }}
-          onDeleted={(_, eventId) => {
-            if (editing) setUndo({ eventId, what: `${t('ol.type.connectors')} ${editing.name}` });
-            opLog.refresh();
             setDrawer(null);
             void load();
             p.onChanged?.();

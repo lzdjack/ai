@@ -30,3 +30,8 @@ export * from './ticket-code.tsx';
 export * from './ticket-evidence.tsx';
 export * from './ticket-log.tsx';
 export * from './preview-dialog.tsx';
+export * from './settings-parts.tsx';
+export * from './settings-connectors.tsx';
+export * from './settings-accounts.tsx';
+export * from './settings-executors.tsx';
+export * from './settings-ai.tsx';

@@ -608,7 +608,7 @@ export function IntakeMembers(p: {
 
   return (
     <>
-      <SettingsLeft nav={p.nav} counts={{ connectors: connectors.length || '' }} />
+      <SettingsLeft nav={p.nav} />
       <main className="glass panel col grow wb-main">
         <header className="wb-head row g10">
           <div className="col grow">

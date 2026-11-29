@@ -23,6 +23,7 @@ import {
   TopBar,
   useT,
   useTheme,
+  useThemePref,
   type DockKind,
   type StatusPillProps,
 } from '@cloudcraft/ui-kit';
@@ -37,6 +38,10 @@ import {
   noticeSource,
   type NotifyDevice,
   RejectDialog,
+  SettingsAccounts,
+  SettingsAi,
+  SettingsConnectors,
+  SettingsExecutors,
   SettingsProjects,
   platformOf,
   TicketList,
@@ -64,6 +69,7 @@ import {
   notifyCalls,
   onboardingCalls,
   orgCalls,
+  platformCalls,
   settingsCalls,
   ticketCalls,
 } from './api.ts';
@@ -240,9 +246,24 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
   const intake = useMemo(() => intakeCalls(ws), [ws]);
   const org = useMemo(() => orgCalls(ws), [ws]);
   const notices = useMemo(() => notifyCalls(ws), [ws]);
+  const platform = useMemo(() => platformCalls(ws), [ws]);
+  const theme = useThemePref();
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('projects');
   // bumped when a settings page resolved something: the menu badges are read again
   const [navVersion, setNavVersion] = useState(0);
+  // the numbers of the settings menu; executors only show to who may see them
+  const navCounts = useCallback(async () => {
+    const [r, c, p] = await Promise.all([
+      platform.runners().catch(() => null),
+      settings.connectors().catch(() => null),
+      settings.projects().catch(() => null),
+    ]);
+    return {
+      ...(r ? { executors: r.filter((x) => x.status !== 'revoked').length } : {}),
+      ...(c ? { connectors: c.length } : {}),
+      ...(p ? { projects: p.length } : {}),
+    };
+  }, [platform, settings]);
   // connectors and plugins: the source pills of the list and the platform of a collected ticket
   const [connectors, setConnectors] = useState<ConnectorRow[]>([]);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
@@ -503,7 +524,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       setTab(noticeSource(n) === 'release' ? 'release' : 'chat');
       setDock('chat');
     } else if (n.ref_type === 'connector') {
-      setSettingsSection('sources');
+      setSettingsSection('connectors');
       setDock('settings');
     }
   };
@@ -543,6 +564,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       active: settingsSection,
       onNav: setSettingsSection,
       intake,
+      counts: navCounts,
       version: navVersion,
     };
     const changed = () => setNavVersion((v) => v + 1);
@@ -554,6 +576,40 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
             intake={intake}
             nav={nav}
             onAddSource={() => onOpenWizard(0, null)}
+            onChanged={changed}
+          />
+        ) : settingsSection === 'ai' ? (
+          <SettingsAi platform={platform} nav={nav} onChanged={changed} />
+        ) : settingsSection === 'executors' ? (
+          <SettingsExecutors
+            platform={platform}
+            nav={nav}
+            serverUrl={window.location.origin}
+            onOpenTicket={(id) => {
+              if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
+              setWanted(id);
+              setTab('chat');
+              setDock('chat');
+            }}
+            onChanged={changed}
+          />
+        ) : settingsSection === 'connectors' ? (
+          <SettingsConnectors
+            calls={settings}
+            platform={platform}
+            intake={intake}
+            nav={nav}
+            onOpenWizard={() => onOpenWizard(0, null)}
+            onChanged={changed}
+          />
+        ) : settingsSection === 'accounts' ? (
+          <SettingsAccounts
+            platform={platform}
+            plugins={settings.plugins}
+            me={me}
+            workspaceId={ws}
+            nav={nav}
+            theme={theme}
             onChanged={changed}
           />
         ) : settingsSection === 'notify' ? (

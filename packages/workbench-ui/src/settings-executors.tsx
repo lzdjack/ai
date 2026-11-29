@@ -1,0 +1,645 @@
+// 设置 → 执行器 (P11b; design PC-设置-执行器, 01 §10): the machines that do the work — what each reported with
+// its heartbeats and what it is on —, adding one with a one-time token, renaming, pausing and unbinding.
+import type { RunnerEnrollment, RunnerStep, RunnerSummary } from '@cloudcraft/core-protocol';
+import {
+  BoltIcon,
+  BoxIcon,
+  Card,
+  CopyIcon,
+  PlusIcon,
+  RefreshIcon,
+  ScrollArea,
+  ServerIcon,
+  ShieldIcon,
+  TerminalIcon,
+  useT,
+  type Translate,
+} from '@cloudcraft/ui-kit';
+import { useCallback, useEffect, useState } from 'react';
+import { ago, dayTime, hm } from './intake-parts.tsx';
+import { Drawer } from './onboarding-drawers.tsx';
+import { errText } from './onboarding-parts.tsx';
+import { PageHead, SmallDialog, refused, type PlatformCalls } from './settings-parts.tsx';
+import { SettingsLeft, type SettingsNav } from './settings.tsx';
+
+const EVERY_MS = 10_000;
+const isRelease = (r: RunnerSummary) => r.roles.includes('release');
+
+function stateOf(t: Translate, r: RunnerSummary): [tone: string, text: string] {
+  if (r.status === 'pending') return ['orange', t('ex.st.pending')];
+  if (!r.online)
+    return [
+      'text-3',
+      r.last_heartbeat_at
+        ? t('ex.st.offline_at', { ago: ago(t, r.last_heartbeat_at) })
+        : t('ex.st.offline'),
+    ];
+  if (r.drain_mode) return ['orange', t(r.running_steps ? 'ex.st.draining' : 'ex.st.paused')];
+  return ['green', t(r.running_steps ? 'ex.st.busy' : 'ex.st.idle')];
+}
+const ink = (tone: string) => (tone === 'text-3' ? 'var(--text-3)' : `var(--ink-${tone})`);
+
+export function SettingsExecutors(p: {
+  platform: PlatformCalls;
+  nav: SettingsNav;
+  /** what an executor connects to */
+  serverUrl: string;
+  onOpenTicket?: (id: string) => void;
+  onChanged?: () => void;
+}) {
+  const t = useT();
+  const { platform } = p;
+  const [runners, setRunners] = useState<RunnerSummary[] | null>(null);
+  const [denied, setDenied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [renaming, setRenaming] = useState<RunnerSummary | null>(null);
+  const [revoking, setRevoking] = useState<RunnerSummary | null>(null);
+  const [steps, setSteps] = useState<RunnerSummary | null>(null);
+  const [reading, setReading] = useState(false);
+
+  const load = useCallback(
+    () =>
+      platform.runners().then(
+        (xs) => {
+          setRunners(xs.filter((x) => x.status !== 'revoked'));
+          setError(null);
+        },
+        (e) => (refused(e) ? setDenied(true) : setError(errText(e))),
+      ),
+    [platform],
+  );
+  useEffect(() => {
+    void load();
+    const id = setInterval(() => void load(), EVERY_MS);
+    return () => clearInterval(id);
+  }, [load]);
+  const changed = () => {
+    void load();
+    p.onChanged?.();
+  };
+  const drain = (r: RunnerSummary) =>
+    platform.drainRunner(r.id, !r.drain_mode).then(
+      () => void load(),
+      (e) => setError(errText(e)),
+    );
+
+  // the ones at work first; the server's order within
+  const list = [...(runners ?? [])].sort((a, b) => Number(b.online) - Number(a.online));
+  const shown = list.find((r) => r.id === selected) ?? list.find((r) => r.online) ?? list[0];
+
+  const card = (r: RunnerSummary) => {
+    const [tone, state] = stateOf(t, r);
+    const h = r.host;
+    const meta =
+      r.status === 'pending'
+        ? r.enroll_expires_at
+          ? new Date(r.enroll_expires_at).getTime() > Date.now()
+            ? t('ex.pending.until', { at: hm(r.enroll_expires_at) })
+            : t('ex.pending.expired')
+          : ''
+        : h
+          ? [
+              `${h.os} ${h.arch}`,
+              t('ex.size', { cpus: h.cpus, gb: h.memory_gb }),
+              t(isRelease(r) ? 'ex.slots.release' : 'ex.slots.bot', {
+                n: r.running_steps,
+                max: h.slots,
+              }),
+              ...(h.engine ? [`${h.engine.name} ${h.engine.version}`] : []),
+            ].join(' · ')
+          : t('ex.no_host');
+    const doing =
+      r.status === 'pending'
+        ? t('ex.pending.sub')
+        : r.running_tickets.length
+          ? t('ex.doing', { tickets: r.running_tickets.join(t('ik.sep')) })
+          : r.running_steps
+            ? t('ex.doing_other', { n: r.running_steps })
+            : t(isRelease(r) ? 'ex.free.release' : 'ex.free.bot');
+    return (
+      <div
+        key={r.id}
+        className={`card st-run${shown?.id === r.id ? ' is-sel' : ''}`}
+        onClick={() => setSelected(r.id)}
+      >
+        <div className="row g12" style={{ alignItems: 'flex-start' }}>
+          <span className={`st-ic is-lg ${isRelease(r) ? 'is-blue' : 'is-green'}`}>
+            {isRelease(r) ? (
+              <BoxIcon width={18} height={18} />
+            ) : (
+              <ServerIcon width={18} height={18} />
+            )}
+          </span>
+          <div className="col grow" style={{ minWidth: 0, gap: 4 }}>
+            <div className="row g8">
+              <span className="f15 w7 ell">{r.name}</span>
+              <span className={`cc-tag cc-tag-${isRelease(r) ? 'b' : 'g'}`}>
+                {t(isRelease(r) ? 'ex.kind.release' : 'ex.kind.bot')}
+              </span>
+              {r.drain_mode ? <span className="cc-tag cc-tag-o">{t('ex.tag.paused')}</span> : null}
+              <span className="grow" />
+              <span className="row g6 f12 w6" style={{ color: ink(tone), whiteSpace: 'nowrap' }}>
+                <span className="cc-dot" style={{ background: `var(--${tone})` }} />
+                {state}
+              </span>
+            </div>
+            <div className="f12 t2 ell">{meta}</div>
+            <div className="row g8 st-run-ft" onClick={(e) => e.stopPropagation()}>
+              <span className="f12 t3 grow ell">{doing}</span>
+              {r.status === 'pending' ? null : (
+                <>
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-xs cc-btn-sec"
+                    onClick={() => setSteps(r)}
+                  >
+                    {t('ex.steps')}
+                  </button>
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-xs cc-btn-sec"
+                    onClick={() => void drain(r)}
+                  >
+                    {t(r.drain_mode ? 'ex.resume' : 'ex.pause')}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="cc-btn cc-btn-xs cc-btn-sec"
+                onClick={() => setRenaming(r)}
+              >
+                {t('ex.rename')}
+              </button>
+              <button
+                type="button"
+                className="cc-btn cc-btn-xs cc-btn-sec"
+                onClick={() => setRevoking(r)}
+              >
+                {t('ex.revoke')}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  if (denied)
+    return (
+      <>
+        <SettingsLeft nav={p.nav} />
+        <main className="glass panel col grow wb-main wb-empty">
+          <div className="f15 w7">{t('ex.denied')}</div>
+          <div className="f13 t3" style={{ marginTop: 6, maxWidth: 420, textAlign: 'center' }}>
+            {t('ex.denied.sub')}
+          </div>
+        </main>
+      </>
+    );
+
+  return (
+    <>
+      <SettingsLeft nav={p.nav} />
+      <main className="glass panel col grow wb-main">
+        <PageHead title={t('set.nav.executors')} sub={t('ex.sub')}>
+          <button
+            type="button"
+            className="cc-btn cc-btn-md cc-btn-sec"
+            disabled={reading}
+            onClick={() => {
+              setReading(true);
+              void load().finally(() => setReading(false));
+            }}
+          >
+            <RefreshIcon width={13} height={13} />
+            {t('ex.refresh')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-md cc-btn-pri"
+            onClick={() => setAdding(true)}
+          >
+            <PlusIcon width={14} height={14} strokeWidth={2.4} />
+            {t('ex.add')}
+          </button>
+        </PageHead>
+        <ScrollArea style={{ flex: 1, minHeight: 0 }}>
+          <div className="col g12" style={{ padding: '14px 22px 22px' }}>
+            {error ? <div className="ob-err">{error}</div> : null}
+            <Card className="row g12 cn-hint" style={{ padding: '11px 16px' }}>
+              <span className="st-ic is-pri">
+                <BoltIcon width={15} height={15} />
+              </span>
+              <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
+                <span className="f13 w7">{t('ex.plan')}</span>
+                <span className="f12 t2">{t('ex.plan.sub')}</span>
+              </div>
+            </Card>
+            {!runners ? (
+              error ? null : (
+                <div className="f13 t3">{t('set.loading')}</div>
+              )
+            ) : list.length ? (
+              list.map(card)
+            ) : (
+              <Card className="col g6" style={{ padding: '22px 16px', alignItems: 'center' }}>
+                <span className="f14 w7">{t('ex.empty')}</span>
+                <span className="f12 t3">{t('ex.empty.sub')}</span>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-sm cc-btn-pri"
+                  style={{ marginTop: 8 }}
+                  onClick={() => setAdding(true)}
+                >
+                  {t('ex.add')}
+                </button>
+              </Card>
+            )}
+            <div className="row g8 f12 t3" style={{ padding: '2px 4px' }}>
+              <ShieldIcon width={13} height={13} />
+              <span>{t('ex.note')}</span>
+            </div>
+          </div>
+        </ScrollArea>
+      </main>
+      <aside className="glass panel col g12 wb-rail">
+        {shown?.host ? <Resources runner={shown} /> : null}
+        <Card style={{ padding: '12px 14px' }}>
+          <div className="wb-mini">{t('ex.quick')}</div>
+          <div className="f12 t2" style={{ marginTop: 6, lineHeight: 1.6 }}>
+            {t('ex.quick.sub')}
+          </div>
+          <button
+            type="button"
+            className="cc-btn cc-btn-md cc-btn-sec"
+            style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
+            onClick={() => setAdding(true)}
+          >
+            <TerminalIcon width={13} height={13} />
+            {t('ex.quick.go')}
+          </button>
+        </Card>
+        <Card style={{ padding: '12px 14px' }}>
+          <div className="wb-mini">{t('ex.swap')}</div>
+          <div className="f12 t2" style={{ marginTop: 6, lineHeight: 1.6 }}>
+            {t('ex.swap.sub')}
+          </div>
+        </Card>
+      </aside>
+      {adding ? (
+        <AddDialog
+          platform={platform}
+          serverUrl={p.serverUrl}
+          onMade={changed}
+          onClose={() => {
+            setAdding(false);
+            changed();
+          }}
+        />
+      ) : null}
+      {renaming ? (
+        <RenameDialog
+          runner={renaming}
+          platform={platform}
+          onClose={() => setRenaming(null)}
+          onDone={() => {
+            setRenaming(null);
+            changed();
+          }}
+        />
+      ) : null}
+      {revoking ? (
+        <RevokeDialog
+          runner={revoking}
+          platform={platform}
+          onClose={() => setRevoking(null)}
+          onDone={changed}
+        />
+      ) : null}
+      {steps ? (
+        <StepsDrawer
+          runner={steps}
+          platform={platform}
+          onOpenTicket={p.onOpenTicket}
+          onClose={() => setSteps(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function Resources(p: { runner: RunnerSummary }) {
+  const t = useT();
+  const h = p.runner.host!;
+  const row = (label: string, value: string, used: number) => (
+    <div style={{ marginTop: 9 }}>
+      <div className="row f12">
+        <span className="t2 grow">{label}</span>
+        <span className="mono w6">{value}</span>
+      </div>
+      <div className={`st-bar${used >= 0.9 ? ' is-full' : ''}`}>
+        <i style={{ width: `${Math.round(Math.min(1, used) * 100)}%` }} />
+      </div>
+    </div>
+  );
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  return (
+    <Card style={{ padding: '12px 14px' }}>
+      <div className="row">
+        <span className="wb-mini grow ell">
+          {t('ex.res', { name: p.runner.name, cpus: h.cpus, gb: h.memory_gb })}
+        </span>
+        <span className={`cc-tag cc-tag-${p.runner.online ? 'g' : 'n'}`}>
+          {t(p.runner.online ? 'ex.res.ok' : 'ex.res.off')}
+        </span>
+      </div>
+      {row(
+        t(isRelease(p.runner) ? 'ex.res.slots.release' : 'ex.res.slots.bot'),
+        `${p.runner.running_steps} / ${h.slots}`,
+        h.slots ? p.runner.running_steps / h.slots : 0,
+      )}
+      {row(t('ex.res.cpu'), pct(h.cpu_used), h.cpu_used)}
+      {h.memory_used === null ? null : row(t('ex.res.mem'), pct(h.memory_used), h.memory_used)}
+      <div className="f11 t3" style={{ marginTop: 10, lineHeight: 1.5 }}>
+        {p.runner.last_heartbeat_at
+          ? t('ex.res.at', { ago: ago(t, p.runner.last_heartbeat_at) })
+          : null}
+      </div>
+    </Card>
+  );
+}
+
+function AddDialog(p: {
+  platform: PlatformCalls;
+  serverUrl: string;
+  onMade: () => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState('');
+  const [role, setRole] = useState<'bot' | 'release'>('bot');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [made, setMade] = useState<RunnerEnrollment | null>(null);
+  const [copied, setCopied] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setMade(await p.platform.createRunner({ name: name.trim(), role }));
+      p.onMade();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (made) {
+    const command = `CC_RUNNER_SERVER=${p.serverUrl} CC_RUNNER_ENROLL_TOKEN=${made.token} pnpm ${
+      role === 'bot' ? 'runner' : 'release-runner'
+    }`;
+    return (
+      <SmallDialog
+        title={t('ex.add.made', { name: made.runner.name })}
+        body={
+          <div className="col g10" style={{ marginTop: 10 }}>
+            <span className="f13 t2" style={{ lineHeight: 1.6 }}>
+              {t('ex.add.run')}
+            </span>
+            <div className="st-cmd mono">{command}</div>
+            <div className="row g8">
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-sec"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(command).then(() => setCopied(true));
+                }}
+              >
+                <CopyIcon width={13} height={13} />
+                {t(copied ? 'ex.add.copied' : 'ex.add.copy')}
+              </button>
+              <span className="f12 t3 grow">{t('ex.add.once', { at: hm(made.expires_at) })}</span>
+            </div>
+          </div>
+        }
+        action={t('ex.add.done')}
+        cancel={t('ob.cancel')}
+        onClose={p.onClose}
+      />
+    );
+  }
+  return (
+    <SmallDialog
+      title={t('ex.add')}
+      body={
+        <div className="col g12" style={{ marginTop: 12 }}>
+          <label className="col g4">
+            <span className="wb-flabel">{t('ex.add.name')}</span>
+            <input
+              className="wb-input wb-acct-input"
+              autoFocus
+              maxLength={60}
+              value={name}
+              placeholder={t('ex.add.name.ph')}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && name.trim() && !busy && void submit()}
+            />
+          </label>
+          <div className="col g4">
+            <span className="wb-flabel">{t('ex.add.kind')}</span>
+            <div className="cc-seg">
+              {(['bot', 'release'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={role === k ? 'on' : undefined}
+                  onClick={() => setRole(k)}
+                >
+                  {t(`ex.kind.${k}`)}
+                </button>
+              ))}
+            </div>
+            <span className="f12 t3" style={{ lineHeight: 1.6 }}>
+              {t(`ex.add.kind.${role}`)}
+            </span>
+          </div>
+        </div>
+      }
+      action={t('ex.add.go')}
+      cancel={t('ob.cancel')}
+      busy={busy}
+      disabled={!name.trim()}
+      error={error}
+      onClose={p.onClose}
+      onSubmit={() => void submit()}
+    />
+  );
+}
+
+function RenameDialog(p: {
+  runner: RunnerSummary;
+  platform: PlatformCalls;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState(p.runner.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await p.platform.renameRunner(p.runner.id, name.trim(), p.runner.rev);
+      p.onDone();
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <SmallDialog
+      title={t('ex.rename.title')}
+      body={
+        <input
+          className="wb-input wb-acct-input"
+          style={{ marginTop: 12, width: '100%' }}
+          aria-label={t('ex.add.name')}
+          autoFocus
+          maxLength={60}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      }
+      action={t('rel.acct.save')}
+      cancel={t('ob.cancel')}
+      busy={busy}
+      disabled={!name.trim() || name.trim() === p.runner.name}
+      error={error}
+      onClose={p.onClose}
+      onSubmit={() => void submit()}
+    />
+  );
+}
+
+function RevokeDialog(p: {
+  runner: RunnerSummary;
+  platform: PlatformCalls;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [exposed, setExposed] = useState<string[] | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await p.platform.revokeRunner(p.runner.id, p.runner.rev);
+      p.onDone();
+      if (r.exposed.length) setExposed(r.exposed);
+      else p.onClose();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (exposed)
+    return (
+      <SmallDialog
+        title={t('ex.revoked', { name: p.runner.name })}
+        body={
+          <div className="f13 t2" style={{ marginTop: 10, lineHeight: 1.6 }}>
+            {t('ex.revoked.exposed', { names: exposed.join(t('ik.sep')) })}
+          </div>
+        }
+        action={t('ex.add.done')}
+        cancel={t('ob.cancel')}
+        onClose={p.onClose}
+      />
+    );
+  return (
+    <SmallDialog
+      title={t('ex.revoke.title', { name: p.runner.name })}
+      body={
+        <div className="f13 t2" style={{ marginTop: 10, lineHeight: 1.6 }}>
+          {t(p.runner.running_steps ? 'ex.revoke.busy' : 'ex.revoke.sub')}
+        </div>
+      }
+      action={t('ex.revoke')}
+      cancel={t('ob.cancel')}
+      danger
+      busy={busy}
+      error={error}
+      onClose={p.onClose}
+      onSubmit={() => void submit()}
+    />
+  );
+}
+
+function StepsDrawer(p: {
+  runner: RunnerSummary;
+  platform: PlatformCalls;
+  onOpenTicket?: (id: string) => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [steps, setSteps] = useState<RunnerStep[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    p.platform.runnerSteps(p.runner.id).then(setSteps, (e) => setError(errText(e)));
+  }, [p.platform, p.runner.id]);
+  const tone: Record<string, string> = { done: 'g', failed: 'r', running: 'b' };
+  return (
+    <Drawer
+      icon={
+        <span className="st-ic is-lg is-green">
+          <ServerIcon width={18} height={18} />
+        </span>
+      }
+      title={<div className="f18 w7">{t('ex.steps.title', { name: p.runner.name })}</div>}
+      sub={t('ex.steps.sub')}
+      onClose={p.onClose}
+      footer={
+        <>
+          <span className="grow" />
+          <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
+            {t('ob.close')}
+          </button>
+        </>
+      }
+    >
+      {error ? <div className="ob-err">{error}</div> : null}
+      {steps && !steps.length ? <div className="f13 t3">{t('ex.steps.none')}</div> : null}
+      <div className="col">
+        {(steps ?? []).map((s) => (
+          <div key={s.id} className="col g4 st-step">
+            <div className="row g8">
+              {s.ticket_no && s.ticket_id ? (
+                <button
+                  type="button"
+                  className="ob-lnk mono f12 w6"
+                  disabled={!p.onOpenTicket}
+                  onClick={() => p.onOpenTicket?.(s.ticket_id!)}
+                >
+                  {s.ticket_no}
+                </button>
+              ) : null}
+              <span className="f13 grow ell">{s.title}</span>
+              <span className="f11 t3">{s.started_at ? dayTime(s.started_at) : ''}</span>
+              <span className={`cc-tag cc-tag-${tone[s.status] ?? 'n'}`}>
+                {t(`ex.step.${s.status}`)}
+              </span>
+            </div>
+            {s.error ? <div className="f11 mono cn-bad st-err">{s.error}</div> : null}
+          </div>
+        ))}
+      </div>
+    </Drawer>
+  );
+}
