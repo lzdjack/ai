@@ -186,6 +186,7 @@ export const api = {
     displayName: string;
     password: string;
     workspaceName: string;
+    invitation?: string;
   }) {
     const r = await call<{ tokens: TokenPair }>('POST', '/v1/auth/register', {
       email: v.email,
@@ -193,6 +194,7 @@ export const api = {
       password: v.password,
       display_name: v.displayName,
       ...(v.workspaceName.trim() ? { workspace_name: v.workspaceName.trim() } : {}),
+      ...(v.invitation ? { invitation: v.invitation } : {}),
     });
     save(
       (session = {

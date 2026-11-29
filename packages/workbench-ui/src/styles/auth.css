@@ -260,3 +260,40 @@ html.dark .au-sub {
   color: var(--text-2);
   box-shadow: none;
 }
+
+/* sign-up opened with an invitation (design PC-邀请注册) */
+.au-card.is-invite {
+  width: 460px;
+  padding: 26px 36px 24px;
+}
+.au-inv-tg {
+  height: 22px;
+  font-size: 11px;
+  gap: 4px;
+}
+.au-inv-title {
+  font-size: 20px;
+  font-weight: 800;
+  margin-top: 4px;
+  color: var(--text);
+}
+.au-ctx {
+  margin-top: 14px;
+  border-radius: var(--r-lg);
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--blue) 7%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
+}
+.au-inv-bound {
+  height: 18px;
+  font-size: 10.5px;
+  margin-left: auto;
+}
+.au-inp.is-ro {
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  border-color: var(--hair);
+  box-shadow: none;
+}
+.au-inp.is-ro input {
+  color: var(--text-2);
+}
