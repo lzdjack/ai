@@ -62,7 +62,12 @@ export const gatewayOf = async (tx: Tx): Promise<ModelGateway | null> => own(awa
 export async function aiStepConfig(tx: Tx): Promise<Record<string, unknown>> {
   const r = await rowOf(tx);
   if (!r) return {};
-  const limits = { ...AI_LIMIT_DEFAULTS, ...r.s.limits };
+  const { timeout_minutes, max_turns, max_requests, max_tokens } = {
+    ...AI_LIMIT_DEFAULTS,
+    ...r.s.limits,
+  };
+  // not auto_retry: the server retries (autoRetryLimit), the engine runs a step once
+  const limits = { timeout_minutes, max_turns, max_requests, max_tokens };
   const rules = r.s.stopRules ?? AI_STOP_DEFAULTS;
   const prompt = r.s.prompt.trim();
   const files = rules.find((x) => x.kind === 'files');
@@ -81,6 +86,10 @@ export async function aiStepConfig(tx: Tx): Promise<Record<string, unknown>> {
       : {}),
   };
 }
+
+/** How often a round's steps are run again by themselves; frozen when the round starts. */
+export const autoRetryLimit = async (tx: Tx): Promise<number> =>
+  (await rowOf(tx))?.s.limits?.auto_retry ?? AI_LIMIT_DEFAULTS.auto_retry;
 
 const infoOf = (proxy: ModelProxy | undefined): Promise<ModelProxyInfo | null> =>
   proxy ? proxy.info().catch(() => null) : Promise.resolve(null);
@@ -197,7 +206,7 @@ export async function updateAiSettings(
         ...(req.prompt !== undefined ? { prompt: req.prompt.trim() } : {}),
         ...(req.browser_repro !== undefined ? { browserRepro: req.browser_repro } : {}),
         ...(req.stop_rules ? { stopRules: req.stop_rules } : {}),
-        ...(req.limits ? { limits: req.limits } : {}),
+        ...(req.limits ? { limits: { ...AI_LIMIT_DEFAULTS, ...s.limits, ...req.limits } } : {}),
       },
       { expectedRev: req.rev },
     );

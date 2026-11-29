@@ -61,13 +61,14 @@ import {
   users,
   verifyRuns,
 } from '../db/schema/index.ts';
-import { insertRow, updateRow } from '../db/write.ts';
+import { insertRow, redact, updateRow } from '../db/write.ts';
 import { ASKED, type Plan } from '../orchestrator/advance.ts';
+import { EXECUTOR_LOST } from '../orchestrator/effects.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { nextTicketNo } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
-import { aiStepConfig } from './ai-settings-service.ts';
+import { aiStepConfig, autoRetryLimit } from './ai-settings-service.ts';
 import {
   cancelOpenQuestions,
   questionOf,
@@ -202,6 +203,7 @@ export async function startRound(
   const plan = compileRound(workflow.graph, {
     skills: skills.byNode,
     ai: await aiStepConfig(tx),
+    autoRetry: await autoRetryLimit(tx),
     repos: o.repoSpecs,
     conditions: roundConditions(o.repoSpecs, o.ticket, o.cause),
     ...(o.restart && workflow.graph.upstream_evidence_policy !== 'fresh_run'
@@ -907,6 +909,30 @@ export function ticketDetail(
             return { key: n.key, title: n.title ?? null, status: last?.status ?? 'pending' };
           });
       };
+      const autoRetriesOf = (flowId: string | null) => {
+        const plan = flows.find((f) => f.id === flowId)?.plan as Plan | undefined;
+        // steps opened together (skipped ones before the one that runs) share their time
+        const at = (key: string) => plan?.nodes.findIndex((n) => n.key === key) ?? 0;
+        const mine = runs
+          .filter((x) => x.flowInstanceId === flowId)
+          .sort(
+            (a, b) =>
+              a.createdAt.getTime() - b.createdAt.getTime() || at(a.nodeKey) - at(b.nodeKey),
+          );
+        return mine.flatMap((x, i) => {
+          const failed = mine[i - 1];
+          // the steps after it carry the count on; only the first one follows the failure
+          if (x.autoRetryNo === 0 || failed?.status !== 'failed') return [];
+          return {
+            key: failed.nodeKey,
+            title: plan?.nodes.find((n) => n.key === failed.nodeKey)?.title ?? null,
+            attempt_no: failed.attemptNo,
+            error:
+              failed.errorRaw === null ? null : (redact(failed.errorRaw) as string).slice(0, 300),
+            at: x.createdAt.toISOString(),
+          };
+        });
+      };
       // in review: the steps the reviewer may send the ticket back to (06 §5.1a)
       const latest = rs[rs.length - 1];
       const restart =
@@ -961,6 +987,7 @@ export function ticketDetail(
               : null,
             flow_id: r.flowInstanceId,
             steps: stepsOf(r.flowInstanceId),
+            auto_retries: autoRetriesOf(r.flowInstanceId),
             review_rev: r.reviewRev,
             delivery: (r.deliveryPayload as DeliveryCard | null) ?? null,
             review: rv
@@ -1183,17 +1210,32 @@ export async function roundStepFinished(
   flowId: string,
   nodeRunId: string,
   outcome: 'done' | 'failed' | 'asked',
+  /** retried: the orchestrator runs it again by itself, nobody is asked (06 §5.8) */
+  o: { retried?: boolean; retries?: number } = {},
 ) {
+  if (o.retried) return;
   const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flowId));
   if (!round || round.status !== 'fixing') return;
   const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, nodeRunId));
   const q = outcome === 'asked' && run ? questionOf(run.structuredOutput) : null;
   if (q) {
     const row = await recordQuestion(tx, ctx, round, run!, q);
-    return needsHelp(tx, ctx, round, q.title, { dedupeKey: `bot_question:${row.id}`, body: q.why });
+    return needsHelp(tx, ctx, round, q.title, {
+      questionKey: `bot_question:${row.id}`,
+      body: q.why,
+    });
   }
-  if (outcome !== 'done')
-    return needsHelp(tx, ctx, round, (run?.errorRaw ?? 'step failed').slice(0, 300));
+  if (outcome !== 'done') {
+    const reason = (run?.errorRaw ?? 'step failed').slice(0, 300);
+    const retries = (run?.autoRetryNo ?? 0) + (o.retries ?? 0);
+    return needsHelp(
+      tx,
+      ctx,
+      round,
+      retries ? `after ${retries} auto retries: ${reason}` : reason,
+      { body: failedBody(reason, retries) },
+    );
+  }
   const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
   const node = (flow!.plan as Plan).nodes.find((n) => n.key === run!.nodeKey);
   if (node?.node_kind === 'deterministic_verify' && node.config?.action === 'replay')
@@ -1208,13 +1250,30 @@ export async function roundStepFinished(
     });
 }
 
+const FAILED_WORDS: Record<string, string | undefined> = {
+  [EXECUTOR_LOST]: 'notify.executor_lost',
+  'stopped: model_unreachable': 'notify.model_unreachable',
+  'stopped: engine_crashed': 'notify.engine_crashed',
+};
+
+/** A stopped step in a notice: the reason in words where it has some, and the retries used up. */
+function failedBody(reason: string, retries: number) {
+  const known = FAILED_WORDS[reason];
+  const text = known ? tr(known) : reason;
+  return retries ? tr('notify.auto_retried', { n: retries, reason: text }) : text;
+}
+
 async function needsHelp(
   tx: Tx,
   ctx: ActorCtx,
   round: typeof rounds.$inferSelect,
   reason: string,
-  /** a question: one notice per question (a round may ask more than once) */
-  asked?: { dedupeKey: string; body: string },
+  notice: {
+    /** what the notice says below its title, when not the reason itself */
+    body?: string;
+    /** a question: one notice per question (a round may ask more than once) */
+    questionKey?: string;
+  } = {},
 ) {
   await updateRow(tx, ctx, rounds, round.id, { status: 'needs_help', helpReason: reason } as never);
   const t = await updateRow(tx, ctx, tickets, round.ticketId, { status: 'needs_help' } as never);
@@ -1229,13 +1288,13 @@ async function needsHelp(
   for (const a of await tx.select().from(ticketAssignees).where(eq(ticketAssignees.ticketId, t.id)))
     await notify(tx, ctx, a.userId, {
       eventType: 'round_needs_help',
-      dedupeKey: asked?.dedupeKey ?? `round_needs_help:${round.id}`,
+      dedupeKey: notice.questionKey ?? `round_needs_help:${round.id}`,
       refType: 'ticket',
       refId: t.id,
-      title: asked
+      title: notice.questionKey
         ? tr('notify.bot_question.title', { no: ticketNo(t.seqNo), title: reason })
         : tr('notify.round_needs_help.title', { no: ticketNo(t.seqNo), title: t.title }),
-      body: asked?.body ?? reason,
+      body: notice.body ?? reason,
       // a P1 ticket blocked goes through do-not-disturb (06 §3.7 D10)
       severity: t.priority === 'P1' ? 'critical' : 'normal',
     });

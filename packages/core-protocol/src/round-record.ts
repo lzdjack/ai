@@ -115,6 +115,8 @@ export interface RoundTestRun {
 
 export interface RoundLogAttempt {
   attempt_no: number;
+  /** the executor could not run the attempt before it: this one started by itself (06 §5.8) */
+  auto_retry: boolean;
   status: string;
   started_at: string | null;
   finished_at: string | null;

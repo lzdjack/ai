@@ -125,9 +125,9 @@ const complete = (
     r,
   );
 
-const startFlow = (s: Space) =>
+const startFlow = (s: Space, plan: Plan = PLAN) =>
   asUser(s, (tx, ctx) =>
-    pgOrchestrator.startFlow(tx, ctx, { projectId: s.projectId, kind: 'round', plan: PLAN }),
+    pgOrchestrator.startFlow(tx, ctx, { projectId: s.projectId, kind: 'round', plan }),
   );
 
 const runsOf = (s: Space, flowId: string) =>
@@ -251,6 +251,58 @@ describe('执行器协议（RunnerTransport）', () => {
     );
     expect((await runsOf(A, flowId))[0]!.executorId).toBe(r2.id);
   });
+
+  it('执行器失联到了上限：没到就回队列从检查点续跑，到了就失败、停住等人；没编上限的步骤照旧一直回队列', async () => {
+    const r = await enroll(A, 'keeps-dying');
+    const sys = startSysLoop(db, { reapIntervalMs: 200 });
+    const take = () =>
+      waitFor('the step to be handed out', async () => (await heartbeat(r, 1)).assigned[0]);
+    const plan = (auto_retry?: number): Plan => ({
+      ...PLAN,
+      nodes: [
+        {
+          ...PLAN.nodes[0]!,
+          hold_on_fail: true,
+          ...(auto_retry === undefined ? {} : { auto_retry }),
+        },
+        PLAN.nodes[1]!,
+      ],
+    });
+    try {
+      const flowId = await startFlow(A, plan(1));
+      const first = await take();
+      const second = await take();
+      expect(second.node_run_id).toBe(first.node_run_id);
+      // the second executor is lost as well: the step fails, the flow waits for a person
+      const run = await waitFor('the step to fail', async () => {
+        const [x] = await runsOf(A, flowId);
+        return x?.status === 'failed' && x;
+      });
+      expect([run.attemptNo, run.errorRaw]).toEqual([1, 'executor_lost']);
+      expect((await runsOf(A, flowId)).length).toBe(1);
+      const [flow] = await asUser(A, (tx) =>
+        tx.select().from(flowInstances).where(eq(flowInstances.id, flowId)),
+      );
+      expect(flow!.status).toBe('running');
+      expect((await complete(r, second)).status).toBe(409);
+
+      // a person sends it on: a new attempt, handed out as often again
+      await asUser(A, (tx, ctx) =>
+        pgOrchestrator.signal(tx, ctx, flowId, { type: 'rework', toNodeKey: 'trial_build' }),
+      );
+      await take();
+      const back = await take();
+      expect(back.attempt_no).toBe(2);
+      expect((await complete(r, back)).status).toBe(200);
+
+      const old = await startFlow(A, plan());
+      for (let i = 0; i < 3; i++) await take();
+      await complete(r, await take());
+      expect((await runsOf(A, old))[0]!.status).toBe('done');
+    } finally {
+      await sys.stop();
+    }
+  }, 60_000);
 
   it('隔离与排空：别的空间的执行器领不到这里的活，排空中的执行器不接新活', async () => {
     const rb = await enroll(B, 'other-space');

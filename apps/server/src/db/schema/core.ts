@@ -95,6 +95,8 @@ export const nodeRuns = projectTable(
     nodeKey: text().notNull(),
     nodeKind: text().notNull(),
     attemptNo: integer().notNull().default(1),
+    /** above 0: run again by itself (06 §5.8), counted since a person last sent the flow on */
+    autoRetryNo: integer().notNull().default(0),
     /** per_repo fan-out (06 §5.1a); the repos table and its FK come with P3 */
     repoId: uuid(),
     runMode: text().notNull().default('full'),

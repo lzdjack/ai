@@ -133,6 +133,7 @@ async function signal(
           nodeKey: c.nodeKey,
           nodeKind: c.nodeKind,
           attemptNo: c.attemptNo,
+          autoRetryNo: c.autoRetryNo,
           repoId: c.repoId,
           status: c.status,
           startedAt: sql`now()`,

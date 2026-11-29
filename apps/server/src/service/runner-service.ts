@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import {
   ENROLL_TOKEN_PREFIX,
   STEP_OUTPUT_LIMIT,
+  WORKSPACE_LOST,
   type CompleteStepRequest,
   type CredentialEnvelope,
   type FetchCredentialRequest,
@@ -216,6 +217,17 @@ async function assignment(
     const branch = await preparedBranch(tx, flow.id, plan);
     if (branch) config = { ...config, branch };
   }
+  // run again by itself: without what the attempt that failed left in the workspace (06 §5.8). A
+  // later AI step goes on from what the first one did this time; one whose executor went down goes
+  // on from its checkpoint
+  if (
+    flow.kind === 'round' &&
+    run.autoRetryNo > 0 &&
+    item.attempts === 1 &&
+    (node.node_kind === 'host_prepare' ||
+      node === plan.nodes.find((n) => n.node_kind === 'ai_agent' && !n.skip))
+  )
+    config = { ...config, fresh_workspace: true };
   // the workspace's own model goes with the step, sealed for the model proxy and never stored in the plan
   if (node.node_kind === 'ai_agent') {
     const gateway = await gatewayOf(tx);
@@ -301,17 +313,21 @@ export async function completeRoundStep(
       leaseToken: req.lease_token,
       fence: req.fence,
     });
-    await pgOrchestrator.signal(tx, ctx, p.flow_instance_id, {
+    const commands = await pgOrchestrator.signal(tx, ctx, p.flow_instance_id, {
       type: 'node_finished',
       nodeRunId: p.node_run_id,
       outcome: req.outcome,
+      retryable: req.retryable === true,
+      workspaceLost: req.error?.startsWith(WORKSPACE_LOST) === true,
     });
     // an environment sign-in writes its results onto the accounts it tried
     const [ran] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, p.node_run_id));
     if (ran?.nodeKey === ENV_LOGIN)
       await loginFinished(tx, ctx, p.flow_instance_id, ran.nodeKey, req.output);
     // a round's ticket follows its flow (06 §3.1, §3.2); a delivery step records what it did
-    await roundStepFinished(tx, ctx, p.flow_instance_id, p.node_run_id, req.outcome);
+    await roundStepFinished(tx, ctx, p.flow_instance_id, p.node_run_id, req.outcome, {
+      retried: req.outcome === 'failed' && commands.some((c) => c.type === 'open_node'),
+    });
     await deliveryStepFinished(
       tx,
       ctx,

@@ -36,6 +36,8 @@ export interface RoundFacts {
   skills: Record<string, NodeSkills>;
   /** what every AI step carries from 全局 AI (ai-settings-service aiStepConfig) */
   ai?: Record<string, unknown>;
+  /** how often a step that could not be run is run again by itself (06 §5.8) */
+  autoRetry: number;
 }
 
 /** An earlier round's finished run of a step: its id and what it returned. */
@@ -88,11 +90,12 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
       node_kind: n.node_kind,
       title: n.title,
       ...(skips[i] ? { skip: skips[i] } : {}),
-      // a step that fails holds the round for a person (「补充后让 Bot 重试」, 06 §3.1)
+      // a step that fails holds the round for a person (「补充后让 Bot 重试」, 06 §3.1), after it was
+      // run again by itself when it could not be run (06 §5.8)
       ...(n.node_kind === 'host_prepare' ||
       n.node_kind === 'ai_agent' ||
       n.node_kind === 'deterministic_verify'
-        ? { hold_on_fail: true }
+        ? { hold_on_fail: true, auto_retry: f.autoRetry }
         : {}),
     };
     switch (n.node_kind) {

@@ -16,7 +16,7 @@ import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-ser
 import { runNotifyDigests } from './service/notify-service.ts';
 import { ensureDigests, runDigests } from './service/platform-digest-service.ts';
 import { deliveryStepInterrupted } from './service/release-step-service.ts';
-import { deliverRounds } from './service/ticket-service.ts';
+import { deliverRounds, roundStepFinished } from './service/ticket-service.ts';
 
 export interface SysLoop {
   stop(): Promise<void>;
@@ -44,9 +44,12 @@ export function startSysLoop(
   let running: Promise<unknown> = Promise.resolve();
   const timer = setInterval(() => {
     running = running.then(() =>
-      reapExpiredLeases(db, { owner, onInterrupted: deliveryStepInterrupted }).catch((e: unknown) =>
-        o.onError?.(e),
-      ),
+      reapExpiredLeases(db, {
+        owner,
+        onInterrupted: deliveryStepInterrupted,
+        onStepLost: (tx, ctx, flowId, nodeRunId, retries) =>
+          roundStepFinished(tx, ctx, flowId, nodeRunId, 'failed', { retries }),
+      }).catch((e: unknown) => o.onError?.(e)),
     );
   }, o.reapIntervalMs);
   // deliveries waiting for their fact check (06 §5.7): often, they are what a reviewer waits for

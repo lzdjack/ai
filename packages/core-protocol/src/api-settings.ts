@@ -97,6 +97,8 @@ export const AiLimits = Type.Object(
     max_requests: Type.Integer({ minimum: 10, maximum: 1000 }),
     /** tokens of one AI step, in and out; null: no cap */
     max_tokens: Type.Union([Type.Integer({ minimum: 10_000, maximum: 100_000_000 }), Type.Null()]),
+    /** how often a step that could not be run is run again before people are asked (06 §5.8) */
+    auto_retry: Type.Integer({ minimum: 0, maximum: 3 }),
   },
   closed,
 );
@@ -108,6 +110,7 @@ export const AI_LIMIT_DEFAULTS: AiLimits = {
   max_turns: 150,
   max_requests: 200,
   max_tokens: null,
+  auto_retry: 1,
 };
 
 /**
@@ -140,7 +143,13 @@ export const UpdateAiSettingsRequest = Type.Object(
     prompt: Type.Optional(Type.String({ maxLength: 4000 })),
     browser_repro: Type.Optional(Type.Boolean()),
     stop_rules: Type.Optional(Type.Array(AiStopRule, { maxItems: 20 })),
-    limits: Type.Optional(AiLimits),
+    /** auto_retry may be left out (clients from before it): it stays as it is */
+    limits: Type.Optional(
+      Type.Object(
+        { ...AiLimits.properties, auto_retry: Type.Optional(AiLimits.properties.auto_retry) },
+        closed,
+      ),
+    ),
   },
   closed,
 );

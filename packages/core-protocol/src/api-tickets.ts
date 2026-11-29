@@ -279,6 +279,15 @@ export interface TicketDetail {
     flow_id: string | null;
     /** the round's automatic steps as its workflow version names them, with the latest attempt */
     steps: { key: string; title: string | null; status: string }[];
+    /** steps that could not be run and were run again by themselves, oldest first (06 §5.8) */
+    auto_retries: {
+      key: string;
+      title: string | null;
+      /** the attempt that failed, and what it said */
+      attempt_no: number;
+      error: string | null;
+      at: string;
+    }[];
     review_rev: number;
     delivery: DeliveryCard | null;
     review: {
