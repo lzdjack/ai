@@ -134,6 +134,9 @@ export const Notification = Type.Object({
   title: Type.String(),
   body: Type.String(),
   link: Type.Union([Type.String(), Type.Null()]),
+  /** what it is about (`ticket`, …): the desktop client opens it when the notice is clicked */
+  ref_type: Type.Union([Type.String(), Type.Null()]),
+  ref_id: Type.Union([Uuid, Type.Null()]),
   read_at: Type.Union([Type.String(), Type.Null()]),
   created_at: Type.String(),
   rev: Type.Integer(),

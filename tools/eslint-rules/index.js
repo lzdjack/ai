@@ -101,7 +101,8 @@ const boundaries = {
       forbidden: '{{from}} 不能依赖 {{to}}（docs/07 §2.3）',
       unknown: '未知的内部包 {{spec}}',
       crossRelative: '跨包引用要用包名（@cloudcraft/...），不要用相对路径穿过包目录',
-      nodeBuiltin: '纯浏览器包不能用 Node 内置模块 {{spec}}；宿主能力走 HostPlatformAdapter',
+      nodeBuiltin:
+        '纯浏览器包不能用 Node 内置模块或 Electron（{{spec}}）；宿主能力走 HostPlatformAdapter',
     },
   },
   create(context) {
@@ -111,7 +112,7 @@ const boundaries = {
 
     const check = (node, spec) => {
       if (typeof spec !== 'string') return;
-      if (from.kind === 'browser' && NODE_BUILTINS.has(spec)) {
+      if (from.kind === 'browser' && (NODE_BUILTINS.has(spec) || spec === 'electron')) {
         context.report({ node, messageId: 'nodeBuiltin', data: { spec } });
         return;
       }

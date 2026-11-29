@@ -1,0 +1,244 @@
+// The desktop client's main process (docs/06 §1.3; 07 U2): one window on the workbench, the
+// `cloudcraft://` scheme, system notifications, the clipboard, file saving, and the session kept
+// encrypted with the system keychain (safeStorage). The page gets these only through the preload
+// bridge (bridge.ts); it is sandboxed, without Node, and stays on its own origin.
+//
+// The page comes from CC_DESKTOP_URL, else the renderer's dev server (CC_WEB_PORT, default 4300,
+// which also proxies /v1 to cc-app). Packaging comes later; until then this runs next to pnpm dev.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseEnv } from 'node:util';
+import {
+  BrowserWindow,
+  Notification,
+  app,
+  clipboard,
+  dialog,
+  ipcMain,
+  safeStorage,
+  shell,
+  type IpcMainInvokeEvent,
+} from 'electron';
+import messages from '../../../../i18n/zh-CN.json';
+import { CHANNEL } from '../bridge.ts';
+
+const SCHEME = 'cloudcraft';
+
+function pageUrl(): string {
+  if (process.env.CC_DESKTOP_URL) return process.env.CC_DESKTOP_URL;
+  // only CC_WEB_PORT is read from the local env file, like the renderer's vite.config.ts
+  const envFile = path.join(
+    process.env.CC_DATA_DIR || path.join(os.homedir(), '.cloudcraft-dev'),
+    '.env',
+  );
+  const fileEnv = fs.existsSync(envFile) ? parseEnv(fs.readFileSync(envFile, 'utf8')) : {};
+  return `http://127.0.0.1:${Number(process.env.CC_WEB_PORT || fileEnv.CC_WEB_PORT || 4300)}/`;
+}
+
+const PAGE = new URL(pageUrl());
+let win: BrowserWindow | null = null;
+/** links that came before the page asked for them (a cold start from a link) */
+let pending: string[] = [];
+let pageListens = false;
+
+// ---------- one instance, the cloudcraft:// scheme ----------
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+// an unpackaged run registers the Electron binary with this script as its argument
+if (process.defaultApp && process.argv[1])
+  app.setAsDefaultProtocolClient(SCHEME, process.execPath, [path.resolve(process.argv[1])]);
+else app.setAsDefaultProtocolClient(SCHEME);
+
+function openLink(link: string) {
+  if (!link.startsWith(`${SCHEME}://`)) return;
+  if (win && pageListens) win.webContents.send(CHANNEL.openLink, link);
+  else pending.push(link);
+  show();
+}
+
+function show() {
+  // macOS keeps running with no window: a link opens one
+  if (!win) return void (app.isReady() && createWindow());
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+// macOS hands links over as an event, also before the app is ready
+app.on('open-url', (e, link) => {
+  e.preventDefault();
+  openLink(link);
+});
+// Windows / Linux start a second instance with the link among its arguments
+app.on('second-instance', (_e, argv) => {
+  const link = argv.find((a) => a.startsWith(`${SCHEME}://`));
+  if (link) openLink(link);
+  else show();
+});
+const startLink = process.argv.find((a) => a.startsWith(`${SCHEME}://`));
+if (startLink) pending.push(startLink);
+
+// ---------- the session, encrypted with the system keychain ----------
+
+const storeFile = () => path.join(app.getPath('userData'), 'secure-store.json');
+/** values kept until quit (not "remember me") */
+const memory = new Map<string, string>();
+
+function readStore(): Record<string, string> {
+  try {
+    return JSON.parse(fs.readFileSync(storeFile(), 'utf8')) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+function writeStore(s: Record<string, string>) {
+  fs.mkdirSync(path.dirname(storeFile()), { recursive: true });
+  const tmp = `${storeFile()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 });
+  fs.renameSync(tmp, storeFile());
+}
+
+// ---------- calls from the page ----------
+
+/** only the workbench page may call the host */
+function fromPage(e: IpcMainInvokeEvent) {
+  const url = e.senderFrame?.url;
+  if (!url || new URL(url).origin !== PAGE.origin) throw new Error('not the workbench page');
+}
+
+function handle(channel: string, fn: (...args: never[]) => unknown) {
+  ipcMain.handle(channel, (e, ...args) => {
+    fromPage(e);
+    return (fn as (...a: unknown[]) => unknown)(...args);
+  });
+}
+
+const text = (v: unknown, max = 1 << 20) => {
+  if (typeof v !== 'string' || v.length > max) throw new Error('bad argument');
+  return v;
+};
+
+handle(CHANNEL.clipboardRead, () => clipboard.readText());
+handle(CHANNEL.clipboardWrite, (t: string) => clipboard.writeText(text(t)));
+
+handle(CHANNEL.storageGet, (k: string) => {
+  const key = text(k, 200);
+  if (memory.has(key)) return memory.get(key)!;
+  const sealed = readStore()[key];
+  if (!sealed || !safeStorage.isEncryptionAvailable()) return null;
+  try {
+    return safeStorage.decryptString(Buffer.from(sealed, 'base64'));
+  } catch {
+    return null;
+  }
+});
+handle(CHANNEL.storageSet, (k: string, v: string, persist: boolean) => {
+  const key = text(k, 200);
+  const value = text(v);
+  const store = readStore();
+  delete store[key];
+  memory.delete(key);
+  if (!persist) {
+    writeStore(store);
+    memory.set(key, value);
+    return;
+  }
+  // never written in the clear: without the keychain the page keeps it for this run itself
+  if (!safeStorage.isEncryptionAvailable()) {
+    writeStore(store);
+    throw new Error('encryption unavailable');
+  }
+  store[key] = safeStorage.encryptString(value).toString('base64');
+  writeStore(store);
+});
+handle(CHANNEL.storageRemove, (k: string) => {
+  const key = text(k, 200);
+  memory.delete(key);
+  const store = readStore();
+  if (key in store) {
+    delete store[key];
+    writeStore(store);
+  }
+});
+
+handle(CHANNEL.notify, (n: { title: string; body: string; link: string | null }) => {
+  if (!Notification.isSupported()) throw new Error('notifications unsupported');
+  const note = new Notification({ title: text(n.title, 500), body: text(n.body ?? '', 2000) });
+  note.on('click', () => {
+    if (n.link?.startsWith(`${SCHEME}://`)) openLink(n.link);
+    else if (n.link && /^https?:\/\//.test(n.link)) void shell.openExternal(n.link);
+    else show();
+  });
+  note.show();
+});
+handle(CHANNEL.takeLinks, () => {
+  pageListens = true;
+  const out = pending;
+  pending = [];
+  return out;
+});
+
+handle(CHANNEL.saveFile, async (name: string, data: Uint8Array) => {
+  if (!(data instanceof Uint8Array)) throw new Error('bad argument');
+  const r = await dialog.showSaveDialog(win!, {
+    defaultPath: path.join(app.getPath('downloads'), path.basename(text(name, 255))),
+  });
+  if (r.canceled || !r.filePath) return 'cancelled';
+  fs.writeFileSync(r.filePath, data);
+  return 'saved';
+});
+
+// ---------- the window ----------
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 1200,
+    minHeight: 760,
+    title: messages['app.name'],
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  win.once('ready-to-show', () => win?.show());
+  // the page stays on its origin; other links open in the system browser
+  win.webContents.on('will-navigate', (e, url) => {
+    if (new URL(url).origin === PAGE.origin) return;
+    e.preventDefault();
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  // a reload starts a new page: it asks for links again
+  win.webContents.on('did-start-navigation', (d) => {
+    if (d.isMainFrame && !d.isSameDocument) pageListens = false;
+  });
+  win.on('closed', () => {
+    win = null;
+    pageListens = false;
+  });
+  void win.loadURL(PAGE.href);
+}
+
+app.setName(messages['app.name']);
+void app.whenReady().then(() => {
+  createWindow();
+  // macOS: clicking the Dock icon with no window open
+  app.on('activate', () => {
+    if (!win) createWindow();
+    else show();
+  });
+});
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

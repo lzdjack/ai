@@ -20,6 +20,8 @@
     "dev:down": "tsx tools/dev/down.ts",
     "dev:reset": "tsx tools/dev/reset.ts",
     "dev:executor": "tsx tools/dev/executor.ts",
+    "desktop": "pnpm --filter @cloudcraft/desktop electron",
+    "desktop:try": "tsx tools/desktop/try.ts",
     "dev:release": "tsx tools/dev/release.ts",
     "ops:backup": "tsx tools/ops/backup.ts",
     "ops:restore-drill": "tsx tools/ops/restore-drill.ts",

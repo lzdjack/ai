@@ -1,0 +1,105 @@
+// The HostPlatformAdapter of this page (docs/06 §1.3, §10.1): in the desktop client it goes through
+// the preload bridge (window.ccHost); opened in a plain browser (development, design checks) it uses
+// what the browser has and says what it lacks.
+import type {
+  HostCapability,
+  HostNotificationsDeepLink,
+  HostPlatformAdapter,
+} from '@cloudcraft/core-protocol';
+import type { HostBridge } from '../bridge.ts';
+
+declare global {
+  interface Window {
+    ccHost?: HostBridge;
+  }
+}
+
+const missing = (reason: 'not_in_this_host' | 'later_phase') =>
+  ({ available: false, reason }) as const;
+
+function desktopHost(b: HostBridge): HostPlatformAdapter {
+  return {
+    host: 'desktop',
+    clipboard: { available: true, readText: b.clipboardRead, writeText: b.clipboardWrite },
+    secureStorage: {
+      available: true,
+      get: b.storageGet,
+      set: (k, v, o) => b.storageSet(k, v, o.persist),
+      remove: b.storageRemove,
+    },
+    notifications_deepLink: { available: true, show: b.notify, onOpenLink: b.onOpenLink },
+    fileTransfer: {
+      available: true,
+      save: async (name, data) => b.saveFile(name, new Uint8Array(await data.arrayBuffer())),
+    },
+    windowChrome: { available: true, platform: b.platform, titleBar: 'system' },
+    adminHandoff: missing('later_phase'),
+    localRunner: missing('later_phase'),
+  };
+}
+
+function webNotifications(): HostCapability<HostNotificationsDeepLink> {
+  if (typeof Notification === 'undefined') return missing('not_in_this_host');
+  const clicked = new Set<(link: string) => void>();
+  return {
+    available: true,
+    async show(n) {
+      if (Notification.permission === 'default') await Notification.requestPermission();
+      if (Notification.permission !== 'granted') throw new Error('notifications not allowed');
+      const note = new Notification(n.title, { body: n.body });
+      note.onclick = () => {
+        window.focus();
+        if (n.link) for (const fn of clicked) fn(n.link);
+      };
+    },
+    // a browser tab is not opened by cloudcraft:// links; only its own notices come back here
+    onOpenLink(fn) {
+      clicked.add(fn);
+      return () => void clicked.delete(fn);
+    },
+  };
+}
+
+function webHost(): HostPlatformAdapter {
+  const box = (persist: boolean) => (persist ? localStorage : sessionStorage);
+  return {
+    host: 'web',
+    clipboard: navigator.clipboard
+      ? {
+          available: true,
+          readText: () => navigator.clipboard.readText(),
+          writeText: (t) => navigator.clipboard.writeText(t),
+        }
+      : missing('not_in_this_host'),
+    secureStorage: {
+      available: true,
+      get: async (k) => localStorage.getItem(k) ?? sessionStorage.getItem(k),
+      async set(k, v, o) {
+        localStorage.removeItem(k);
+        sessionStorage.removeItem(k);
+        box(o.persist).setItem(k, v);
+      },
+      async remove(k) {
+        localStorage.removeItem(k);
+        sessionStorage.removeItem(k);
+      },
+    },
+    notifications_deepLink: webNotifications(),
+    fileTransfer: {
+      available: true,
+      async save(name, data) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(data);
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+        return 'saved';
+      },
+    },
+    windowChrome: missing('not_in_this_host'),
+    adminHandoff: missing('later_phase'),
+    localRunner: missing('later_phase'),
+  };
+}
+
+export const host: HostPlatformAdapter = window.ccHost ? desktopHost(window.ccHost) : webHost();
