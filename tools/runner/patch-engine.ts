@@ -2,6 +2,8 @@
 // sandbox (internal network, relay, /work mounted) it applies the patches it is configured with and
 // calls submit_delivery through the relay, the way an agent would. Loaded by the executor through
 // CC_AGENT_RUNTIME like any engine (docs/06 §11.4); it only proves the host side, not an agent.
+// With `ask` it first asks people through ask_user (06 §5.6) and patches only once the task it is
+// given carries an answer.
 import fs from 'node:fs';
 import type { AgentEvent, AgentRuntimePlugin } from '@cloudcraft/core-protocol';
 
@@ -10,10 +12,20 @@ interface PatchEngineConfig {
   patches: Record<string, string>;
   /** submit_delivery parameters */
   delivery: unknown;
+  /** ask_user parameters: asked until the task brings an answer */
+  ask?: unknown;
 }
 
 const b64 = (v: unknown) =>
   Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64');
+
+const ASK_SCRIPT = `exec 2>&1; node -e '
+fetch(process.env.CC_RELAY + "/tools/ask_user", {
+  method: "POST",
+  headers: { "content-type": "application/json", authorization: "Bearer " + process.env.CC_TOKEN },
+  body: Buffer.from(process.env.CC_ASK, "base64").toString(),
+}).then(async (r) => { console.log("ASK " + r.status + " " + (await r.text()).slice(0, 300)); process.exit(r.ok ? 0 : 1); });
+'`;
 
 const SCRIPT = `exec 2>&1; node -e '
 const fs = require("fs"), cp = require("child_process");
@@ -63,13 +75,20 @@ const plugin: AgentRuntimePlugin = {
     const emit = (e: AgentEvent) => listeners.forEach((l) => l(e));
     let kill: (() => void) | null = null;
     return {
-      async run() {
-        emit({ type: 'tool_start', tool: 'submit_delivery', summary: 'apply patches and submit' });
+      async run(message) {
+        const ask = !!cfg.ask && !message.includes('<material source="answer">');
+        const tool = ask ? 'ask_user' : 'submit_delivery';
+        emit({
+          type: 'tool_start',
+          tool,
+          summary: ask ? 'ask people' : 'apply patches and submit',
+        });
         const p = ctx.sandbox.start({
-          command: SCRIPT,
+          command: ask ? ASK_SCRIPT : SCRIPT,
           env: {
-            CC_PATCHES: b64(cfg.patches),
-            CC_DELIVERY: b64(cfg.delivery),
+            ...(ask
+              ? { CC_ASK: b64(cfg.ask) }
+              : { CC_PATCHES: b64(cfg.patches), CC_DELIVERY: b64(cfg.delivery) }),
             CC_RELAY: ctx.relay.url,
             CC_TOKEN: ctx.relay.token,
           },
@@ -78,7 +97,7 @@ const plugin: AgentRuntimePlugin = {
         let out = '';
         p.stdout.on('data', (d) => (out += Buffer.from(d).toString()));
         const code = await p.exited;
-        emit({ type: 'tool_end', tool: 'submit_delivery', is_error: code !== 0 });
+        emit({ type: 'tool_end', tool, is_error: code !== 0 });
         if (out.trim()) emit({ type: 'text', text: out.trim().slice(0, 500) });
         emit({ type: 'turn_end' });
         return code === 0 ? { reason: 'settled' } : { reason: 'crashed', error: out.slice(-500) };

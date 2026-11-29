@@ -275,6 +275,12 @@
 .wb-step.is-untested {
   color: var(--ink-orange);
 }
+.wb-step.is-todo {
+  color: var(--text-3);
+}
+.wb-step.is-todo .ck {
+  background: var(--fill);
+}
 .wb-step.is-untested .ck {
   background: color-mix(in srgb, var(--orange) 18%, transparent);
   color: var(--ink-orange);
@@ -422,6 +428,90 @@
   border: 0;
   padding: 0;
   cursor: pointer;
+}
+
+/* —— Bot 提问与本单 AI —— */
+.wb-question {
+  padding: 16px 18px;
+  border-radius: 20px;
+}
+.wb-question.is-open {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--orange) 55%, transparent),
+    0 14px 30px -18px color-mix(in srgb, var(--orange) 60%, transparent);
+}
+.wb-question-body {
+  margin-top: 8px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.wb-qr {
+  display: inline-flex;
+  align-items: center;
+  height: var(--ctl-sm);
+  padding: 0 14px;
+  border-radius: 16px;
+  background: var(--glass-2);
+  border: 1px solid color-mix(in srgb, var(--blue) 35%, transparent);
+  color: var(--ink-blue);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wb-qr:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wb-aiav {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #5e8bff, #b157f0);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.wb-ai {
+  padding: 12px 16px;
+  border-radius: 18px;
+  min-width: 0;
+}
+.wb-ai-text {
+  color: var(--text);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wb-ai-text.is-failed {
+  color: var(--ink-red);
+}
+.wb-ai-src {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+.wb-composer-box:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+.wb-composer-input {
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+}
+.wb-composer-input::placeholder {
+  color: var(--text-3);
+}
+.wb-send:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* —— 右侧信息栏 —— */

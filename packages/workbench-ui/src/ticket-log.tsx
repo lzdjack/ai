@@ -20,6 +20,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
 import {
+  ASKED_ERROR,
   inheritedRound,
   keyLines,
   logRows,
@@ -133,7 +134,7 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
     );
   const got = a.log_id ? (logs[a.log_id] ?? 'loading') : null;
   const log = got && typeof got !== 'string' ? got : null;
-  const failed = logTone(a.status) === 'err';
+  const failed = logTone(a.status) === 'err' && a.error !== ASKED_ERROR;
   const bad = log?.sections.find((s) => s.ok === false);
   const exit = bad?.exit_code;
   const rows = log ? logRows(log.sections) : [];
@@ -302,7 +303,7 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
                 })}
               </span>
               <span className={`wb-tag is-${logTone(x.status) === 'ok' ? 'green' : 'orange'}`}>
-                {t(`rv.log.status.${x.status}`)}
+                {t(x.error === ASKED_ERROR ? 'rv.log.status.asked' : `rv.log.status.${x.status}`)}
               </span>
               <span className="grow" />
               <span className="f12 t3">{t('rv.log.keep')}</span>

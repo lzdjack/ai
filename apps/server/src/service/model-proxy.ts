@@ -1,14 +1,18 @@
 // The model proxy as the API process sees it (docs/06 §1.2, §2.10): over its control Unix socket it
 // tells which model the server was set up with and the public key credentials are sealed to, and sends
-// one short request to the model when someone presses 再试一下. No model credential passes through here
-// in the clear, except on its way into the seal.
+// one short request to the model when someone presses 再试一下. The assistants (P11c) register a round
+// token for each answer and send it through the proxy's loopback port like an executor does. No model
+// credential passes through here in the clear, except on its way into the seal.
 import http from 'node:http';
 import type { CredentialEnvelope } from '@cloudcraft/core-protocol';
+import type { LlmApi } from '@cloudcraft/llm-gateway';
 
 export interface ModelProxyInfo {
   /** the model this server was set up with; null: none */
   api: string | null;
   model: string | null;
+  /** loopback port of model traffic (/llm…) */
+  port: number;
   key: { public_key: string; fingerprint: string };
 }
 
@@ -22,6 +26,23 @@ export interface ModelProxy {
   info(): Promise<ModelProxyInfo>;
   /** the server default when no gateway is given */
   try(gateway?: ModelGateway): Promise<{ ok: boolean; ms: number; error: string | null }>;
+  /** registers a round token; rejects when no model is set up (409) or the seal cannot be opened */
+  openRound(
+    token: string,
+    o: { max_requests: number; gateway?: ModelGateway },
+  ): Promise<{ api: LlmApi; model: string }>;
+  /** what the round used; null when the token was not open */
+  closeRound(token: string): Promise<ModelUsage | null>;
+}
+
+/** What the proxy counted for a round (apps/llm-proxy Usage). */
+export interface ModelUsage {
+  requests: number;
+  failed: number;
+  ms: number;
+  input: number;
+  output: number;
+  cacheRead: number;
 }
 
 export function modelProxy(socketPath: string): ModelProxy {
@@ -43,5 +64,7 @@ export function modelProxy(socketPath: string): ModelProxy {
   return {
     info: () => call('GET', '/info'),
     try: (gateway) => call('POST', '/try', gateway ? { gateway } : {}, 35_000),
+    openRound: (token, o) => call('POST', '/rounds/open', { token, ...o }),
+    closeRound: (token) => call('POST', '/rounds/close', { token }),
   };
 }

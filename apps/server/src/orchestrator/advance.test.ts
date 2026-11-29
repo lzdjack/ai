@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
+  ASKED,
   INTERRUPTED,
   type RepoSpec,
   PLAN_SCHEMA_VERSION,
@@ -95,6 +96,7 @@ const stepArb = fc.oneof(
         'done' as const,
         'failed' as const,
         'interrupted' as const,
+        'asked' as const,
       ),
     }),
   },
@@ -163,8 +165,11 @@ describe('advance() 推进函数', () => {
           for (const c of commands)
             if (c.type === 'open_node' && plan.nodes.find((x) => x.key === c.nodeKey)?.skip)
               expect(!!c.skip || routedTo === c.nodeKey).toBe(true);
-          // an interruption never routes on by itself: a person decides
-          if (signal.type === 'node_finished' && signal.outcome === 'interrupted')
+          // an interruption or a question never routes on by itself: a person decides
+          if (
+            signal.type === 'node_finished' &&
+            (signal.outcome === 'interrupted' || signal.outcome === 'asked')
+          )
             expect(commands.filter((c) => c.type !== 'close_node')).toEqual([]);
           // automatic rework stops at max_attempts of the failing node
           if (signal.type === 'node_finished') {
@@ -181,7 +186,9 @@ describe('advance() 推进函数', () => {
           const held = (r: NodeRunView) =>
             r.status === 'failed' && !!plan.nodes.find((x) => x.key === r.nodeKey)?.hold_on_fail;
           if (flow.status === 'running' && flow.nodeRuns.length > 0 && active.length === 0)
-            expect(flow.nodeRuns.some((r) => r.error === INTERRUPTED || held(r))).toBe(true);
+            expect(
+              flow.nodeRuns.some((r) => r.error === INTERRUPTED || r.error === ASKED || held(r)),
+            ).toBe(true);
           // a failed hold_on_fail node never ends the flow
           if (
             signal.type === 'node_finished' &&
@@ -337,6 +344,38 @@ describe('advance() 推进函数', () => {
     step({ type: 'rework', toNodeKey: 'lint' });
     expect(flow.nodeRuns.filter(isActive).map((r) => [r.nodeKey, r.attemptNo])).toEqual([
       ['lint', 3],
+    ]);
+  });
+
+  it('Bot 提问：这一步关掉、流程停住不按 on_fail 走，回答后回到这一步开第 2 次', () => {
+    const plan: Plan = {
+      plan_schema_version: PLAN_SCHEMA_VERSION,
+      nodes: [
+        { key: 'prepare', kind: 'auto' },
+        { key: 'fix', kind: 'auto', on_fail: { rework_to: 'prepare', max_attempts: 3 } },
+        { key: 'replay', kind: 'auto' },
+      ],
+    };
+    let n = 0;
+    const nextId = () => `r${++n}`;
+    let flow: FlowView = { status: 'running', plan, nodeRuns: [] };
+    flow = apply(flow, advance(flow, { type: 'start' }), nextId);
+    flow = apply(
+      flow,
+      advance(flow, { type: 'node_finished', nodeRunId: 'r1', outcome: 'done' }),
+      nextId,
+    );
+    const asked = advance(flow, { type: 'node_finished', nodeRunId: 'r2', outcome: 'asked' });
+    expect(asked).toEqual([
+      { type: 'close_node', nodeRunId: 'r2', status: 'failed', error: ASKED },
+    ]);
+    flow = apply(flow, asked, nextId);
+    expect(flow.status).toBe('running');
+    expect(flow.nodeRuns.filter(isActive)).toEqual([]);
+    // the answer sends the flow back to the asking step
+    flow = apply(flow, advance(flow, { type: 'rework', toNodeKey: 'fix' }), nextId);
+    expect(flow.nodeRuns.filter(isActive).map((r) => [r.nodeKey, r.attemptNo])).toEqual([
+      ['fix', 2],
     ]);
   });
 });

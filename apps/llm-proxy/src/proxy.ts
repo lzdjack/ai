@@ -6,8 +6,9 @@
 // Listening (Unix socket on Linux, loopback port behind the relay on Docker Desktop) is the caller's choice.
 import http from 'node:http';
 import { Readable } from 'node:stream';
+import { LLM_ENDPOINTS, type LlmApi } from '@cloudcraft/llm-gateway';
 
-export type LlmApi = 'openai-completions' | 'openai-responses' | 'anthropic-messages';
+export type { LlmApi };
 
 export interface LlmUpstream {
   api: LlmApi;
@@ -38,11 +39,7 @@ export interface RoundLimits {
 export const DEFAULT_ROUND_LIMITS: RoundLimits = { maxRequests: 200, maxTokens: null };
 
 /** Path (after the /llm prefix) of the one completion endpoint each protocol may call. */
-const ENDPOINT: Record<LlmApi, string> = {
-  'openai-completions': '/chat/completions',
-  'openai-responses': '/responses',
-  'anthropic-messages': '/v1/messages',
-};
+const ENDPOINT = LLM_ENDPOINTS;
 
 const FORWARD_HEADERS = ['content-type', 'accept', 'anthropic-version', 'anthropic-beta'];
 const MAX_BODY = 32 * 1024 * 1024;

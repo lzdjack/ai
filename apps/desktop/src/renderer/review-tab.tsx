@@ -200,11 +200,11 @@ export function useReviewTabs(o: {
       id && delivered.length && records[`${id}:${delivered.at(-1)}`]
         ? { round: delivered.at(-1)!, marks: records[`${id}:${delivered.at(-1)}`]!.seen }
         : null,
-    /** from a delivery card: its change (against the round before), or its screenshots */
-    openRound: (round: number, what: 'code' | 'prev' | 'evidence') => {
+    /** from a delivery card or an AI answer's source: the round's change, screenshots or logs */
+    openRound: (round: number, what: 'code' | 'prev' | 'evidence' | 'log') => {
       setPicked(round);
       setVs(what === 'prev' ? 'prev' : 'base');
-      o.onTab(what === 'evidence' ? 'evidence' : 'code');
+      o.onTab(what === 'prev' ? 'code' : what);
     },
   };
 }

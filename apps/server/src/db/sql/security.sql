@@ -13,6 +13,26 @@ drop trigger if exists cc_append_only on ai_settings;
 drop trigger if exists cc_visible_to_creator on ai_settings;
 drop trigger if exists cc_audit_probe on ai_settings;
 
+-- assistant_messages (mixed)
+alter table assistant_messages enable row level security;
+alter table assistant_messages force row level security;
+drop policy if exists cc_tenant on assistant_messages;
+create policy cc_tenant on assistant_messages using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
+drop policy if exists cc_definer on assistant_messages;
+drop trigger if exists cc_append_only on assistant_messages;
+drop trigger if exists cc_visible_to_creator on assistant_messages;
+drop trigger if exists cc_audit_probe on assistant_messages;
+
+-- assistant_sessions (mixed)
+alter table assistant_sessions enable row level security;
+alter table assistant_sessions force row level security;
+drop policy if exists cc_tenant on assistant_sessions;
+create policy cc_tenant on assistant_sessions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
+drop policy if exists cc_definer on assistant_sessions;
+drop trigger if exists cc_append_only on assistant_sessions;
+drop trigger if exists cc_visible_to_creator on assistant_sessions;
+drop trigger if exists cc_audit_probe on assistant_sessions;
+
 -- audit_probe (workspace, append-only, definer)
 alter table audit_probe enable row level security;
 alter table audit_probe force row level security;
@@ -25,6 +45,17 @@ revoke update, delete, truncate on audit_probe from cc_app;
 create trigger cc_append_only before update or delete on audit_probe for each row execute function cc_reject_change();
 drop trigger if exists cc_visible_to_creator on audit_probe;
 drop trigger if exists cc_audit_probe on audit_probe;
+
+-- bot_questions (project, audit)
+alter table bot_questions enable row level security;
+alter table bot_questions force row level security;
+drop policy if exists cc_tenant on bot_questions;
+create policy cc_tenant on bot_questions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on bot_questions;
+drop trigger if exists cc_append_only on bot_questions;
+drop trigger if exists cc_visible_to_creator on bot_questions;
+drop trigger if exists cc_audit_probe on bot_questions;
+create trigger cc_audit_probe after insert or update or delete on bot_questions for each row execute function cc_audit_probe('workspace_id');
 
 -- bundles (project, audit)
 alter table bundles enable row level security;

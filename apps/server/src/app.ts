@@ -10,6 +10,7 @@ import { NotFoundError, RevConflictError } from './db/write.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
+import { assistantRoutes } from './routes/assistant-routes.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
@@ -101,6 +102,7 @@ export function buildApp(o: {
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
+  assistantRoutes(app, o.db, o.accounts, { evidenceDir, proxy: o.modelProxy });
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

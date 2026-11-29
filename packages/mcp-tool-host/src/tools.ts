@@ -2,7 +2,8 @@
 // whatever the engine already checked: the round token, whether the node allows the tool, the
 // parameters, and facts the model claims (files must really exist). Facts such as changed files and
 // commit SHAs are never taken from the model; the executor reads them from git afterwards.
-// ask_user, submit_diagnosis, report_progress and ack_supplement come with P4 (their cards and pages).
+// ask_user (P11c): the step stops and the flow waits for a person's answer (06 §5.6).
+// submit_diagnosis, report_progress and ack_supplement come with their cards and pages.
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -16,6 +17,7 @@ import { Type, type Static } from 'typebox';
 export const SUBMIT_DELIVERY = 'submit_delivery';
 export const READ_SKILL = 'read_skill';
 export const STOP_FOR_PEOPLE = 'stop_for_people';
+export const ASK_USER = 'ask_user';
 
 export const SubmitDeliveryParams = Type.Object({
   root_cause: Type.String({
@@ -197,11 +199,59 @@ const stopForPeople: HostTool = {
   }),
 };
 
+export const AskUserParams = Type.Object({
+  title: Type.String({
+    minLength: 2,
+    maxLength: 80,
+    description: 'The question in one short line, e.g. "Which role should the repro use?"',
+  }),
+  why: Type.String({
+    minLength: 4,
+    maxLength: 1000,
+    description: 'Why you cannot go on without the answer, and what you found so far.',
+  }),
+  tried: Type.Optional(
+    Type.String({
+      maxLength: 500,
+      description: 'What you already tried (accounts, environments, inputs), one fact per line.',
+    }),
+  ),
+  options: Type.Array(Type.String({ minLength: 1, maxLength: 40 }), {
+    maxItems: 4,
+    description: 'Up to 4 short ready answers a person can pick with one click; may be empty.',
+  }),
+});
+export type AskUser = Static<typeof AskUserParams>;
+
+// the Bot asks people (06 §5.6): the run ends without a delivery, the ticket shows the question and
+// the step starts over with the answer (the executor drops the workspace when the step ends)
+const askUser: HostTool = {
+  decl: {
+    name: ASK_USER,
+    label: 'Ask user',
+    description:
+      'Call once when you cannot go on without information only a person has (which account or ' +
+      'role to use, what the expected behavior is). The run ends; this step starts over with the ' +
+      'answer. Do not ask what you can find in the code or the report.',
+    parameters: AskUserParams,
+  },
+  once: true,
+  handle(params: AskUser) {
+    const options = [...new Set(params.options.map((o) => o.trim()).filter(Boolean))];
+    return {
+      ok: true,
+      text: 'Question sent. Stop here; this step runs again with the answer.',
+      record: { ...params, options },
+    };
+  },
+};
+
 /** Every host tool by name; a node's allowed_tools picks from these. */
 export const HOST_TOOLS: Record<string, HostTool> = {
   [SUBMIT_DELIVERY]: submitDelivery as HostTool,
   [READ_SKILL]: readSkill as HostTool,
   [STOP_FOR_PEOPLE]: stopForPeople as HostTool,
+  [ASK_USER]: askUser as HostTool,
 };
 
 /** Tools that end an AI node; without a call to one of them the run did not finish. */

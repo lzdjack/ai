@@ -13,6 +13,7 @@ import type {
   NotificationItem,
   PluginInfo,
   ReleaseList,
+  TicketAiThread,
   TicketDetail,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
@@ -90,6 +91,7 @@ const IMAGES: Record<string, string> = {
 
 function demoTicket(): TicketDetailVM {
   const t = structuredClone(demo.ticket) as unknown as TicketDetailVM;
+  t.composer = { answering: null, busy: false };
   for (const f of t.flow)
     if (f.kind === 'bot' && f.delivery) {
       f.delivery.before.image = IMAGES[f.delivery.before.image] ?? '';
@@ -228,6 +230,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<TicketDetail | null>(null);
+  const [thread, setThread] = useState<TicketAiThread | null>(null);
   const [images, setImages] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<NewTicketProject[]>([]);
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow | null>>({});
@@ -333,6 +336,40 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
     if (!selected) return setDetail(null);
     return live.follow(() => loadDetail(selected), aboutTicket(selected));
   }, [live, selected, loadDetail]);
+  // the caller's conversation with the ticket's AI: private, so not on the change stream; read again
+  // while an answer is on its way
+  const loadThread = useCallback(
+    (id: string) =>
+      calls.ai(id).then(
+        (x) => (id === openId.current ? setThread(x) : undefined),
+        () => {},
+      ),
+    [calls],
+  );
+  useEffect(() => {
+    setThread(null);
+    if (selected) void loadThread(selected);
+  }, [selected, loadThread]);
+  useEffect(() => {
+    if (!selected || !thread?.busy) return;
+    const id = setTimeout(() => void loadThread(selected), 1500);
+    return () => clearTimeout(id);
+  }, [selected, thread, loadThread]);
+  const ask = async (text: string) => {
+    if (!selected) return;
+    try {
+      setThread(await calls.ask(selected, text));
+    } catch (e) {
+      // the answer before it is still on its way: show where it stands
+      void loadThread(selected);
+      throw e;
+    }
+  };
+  const answer = async (questionId: string, text: string) => {
+    if (!detail) return;
+    setDetail(await calls.answer(detail.id, questionId, { answer: text }));
+    void loadList();
+  };
   useEffect(() => {
     if (dock !== 'chat') return;
     setup.connectors().then(setConnectors, () => {});
@@ -493,6 +530,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
             }
           : {}),
         issue: fixerIssue,
+        ai: thread,
       })
     : null;
   const waiting = items.filter(
@@ -690,6 +728,8 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
             onReject={() => setDialog('reject')}
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             onOpenRound={reviewTabs.openRound}
+            onAnswer={answer}
+            onAsk={ask}
             panel={tab === 'release' ? release.panel : reviewTabs.panel}
           />
           {onRelease ? release.rail : reviewTabs.panel ? null : <TicketRail rail={vm.rail} />}

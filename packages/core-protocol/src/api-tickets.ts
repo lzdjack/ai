@@ -1,5 +1,6 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
+import type { BotQuestionView } from './api-assistant.ts';
 import type { UsedSkill } from './skills.ts';
 
 export const TICKET_STATUSES = [
@@ -184,6 +185,8 @@ export interface TicketSummary {
   reporter_name: string | null;
   /** why the current round needs help */
   help_reason: string | null;
+  /** the Bot asked a question that waits for an answer (06 §5.6; group 「Bot 在问你」) */
+  question_open: boolean;
   /** the caller is one of its assignees ("我的") */
   is_assignee: boolean;
   /** a delivery step waits on the caller as tester or MR reviewer (also "我的", 05 steps 6, 9, 10) */
@@ -212,6 +215,8 @@ export interface TicketDetail {
   assignees: { user_id: string; display_name: string }[];
   /** where sending back the round under review may start again; null when nothing is in review */
   restart: RestartChoices | null;
+  /** what the Bot asked in any round, oldest first (06 §5.6) */
+  questions: BotQuestionView[];
   rounds: {
     round_no: number;
     started_at: string;

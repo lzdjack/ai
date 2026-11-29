@@ -164,7 +164,11 @@ export const CompleteStepRequest = Type.Object({
   work_item_id: Type.String({ format: 'uuid' }),
   lease_token: Type.String({ format: 'uuid' }),
   fence: Type.Integer(),
-  outcome: Type.Union([Type.Literal('done'), Type.Literal('failed')]),
+  /**
+   * asked: an AI step stopped to ask people (output.question, 06 §5.6); the flow waits for the
+   * answer and runs the step again
+   */
+  outcome: Type.Union([Type.Literal('done'), Type.Literal('failed'), Type.Literal('asked')]),
   /** what the step found, e.g. per-repo build results with timings and an output tail */
   output: Type.Record(Type.String(), Type.Unknown()),
   error: Type.Optional(Type.String({ maxLength: 4000 })),
