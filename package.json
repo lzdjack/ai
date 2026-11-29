@@ -29,6 +29,7 @@
     "release-runner": "node --import tsx apps/bot-executor/src/release/main.ts",
     "runner:try": "tsx tools/runner/try.ts",
     "runner:fix": "tsx tools/runner/fix.ts",
+    "eval": "tsx tools/eval/run.ts",
     "runner:browser": "tsx tools/runner/browser.ts",
     "accounts:try": "tsx tools/accounts/try.ts",
     "repos:try": "tsx tools/runner/repos.ts",
