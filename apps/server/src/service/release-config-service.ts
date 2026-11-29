@@ -94,7 +94,7 @@ export function releaseSettings(
             : null,
         };
       }),
-      can_manage: grants(await permissionsOf(tx, userId), MANAGE),
+      can_manage: grants(await permissionsOf(tx, userId, projectId), MANAGE),
     };
   });
 }
@@ -137,7 +137,7 @@ export function saveReleaseConfig(
   req: ReleaseConfigRequest,
 ) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId), MANAGE))
+    if (!grants(await permissionsOf(tx, userId, projectId), MANAGE))
       throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
     const [project] = await tx.select().from(projects).where(eq(projects.id, projectId));
     if (!project) throw new ApiFailure(404, 'project.not_found');

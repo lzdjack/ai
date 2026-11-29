@@ -1,0 +1,16 @@
+id: B015
+title: 标题只填空格也能提交，前后带空格时字数被多算
+repo: demo-web
+level: L0
+report: |
+  发起审批时标题只填几个空格，点提交没有提示「请填写标题」，列表里出来一条没标题的审批。
+  另外标题前后不小心带了空格时，明明没超过 40 个字也提示「标题不能超过 40 个字」。
+repro:
+  - 打开 /#/approvals/new
+  - 标题填三个空格，金额、事由正常填，点提交
+inject: B015.inject.patch
+inject_message: 表单标题校验整理
+fix: B015.fix.patch
+verify:
+  unit: B015.test.ts
+expect_files: [src/pages/approvals/validate.ts]

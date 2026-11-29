@@ -40,6 +40,11 @@ export const ConfigSchema = Type.Object({
   CC_LLM_MODEL: Type.Optional(Type.String({ minLength: 1 })),
   CC_LLM_API_KEY: Type.Optional(Type.String()),
   CC_LLM_DAILY_BUDGET_USD: Type.Number({ minimum: 0, default: 5 }),
+  // 模型单价（美元 / 百万 token）：pnpm eval 用它算花费（06 §2 ai_settings.model_pricing_override 的
+  // 本地版）。不填只报用量；缓存命中的单价不填时按输入单价算
+  CC_LLM_PRICE_INPUT: Type.Optional(Type.Number({ minimum: 0 })),
+  CC_LLM_PRICE_CACHED: Type.Optional(Type.Number({ minimum: 0 })),
+  CC_LLM_PRICE_OUTPUT: Type.Optional(Type.Number({ minimum: 0 })),
   // 模型代理进程（pnpm llm-proxy）：沙箱经中继来的模型请求打到这个本机端口；执行器经本机 Unix Socket
   // （<数据目录>/run/llm-proxy.sock）登记每轮令牌
   CC_LLM_PROXY_PORT: Port(4110),

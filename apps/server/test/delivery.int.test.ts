@@ -733,6 +733,15 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       await new Promise((res) => setTimeout(res, 50));
     v = await view(id);
     expect(v.flow?.status).toBe('done');
+    // released: the approved round is a pass in the eval set
+    expect(
+      (
+        await su.query(
+          `select round_no, label, reject_cause, repos->0->>'head_sha' as head from eval_cases where ticket_id = $1`,
+          [id],
+        )
+      ).rows,
+    ).toEqual([{ round_no: 1, label: 'approved', reject_cause: null, head }]);
     expect(await releaseRows(id)).toEqual([
       ['test', 'retest_passed', 'done', true],
       ['production', 'effective', 'done', true],
@@ -823,6 +832,21 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(d.body).toMatchObject({ status: 'fixing', current_round: 2 });
     const r2 = (d.body.rounds as { cause: string; flow_id: string }[])[1]!;
     expect(r2.cause).toBe('mr_rejected');
+    expect(
+      (
+        await su.query(
+          `select round_no, label, reject_cause, review->>'comment' as comment from eval_cases where ticket_id = $1`,
+          [id],
+        )
+      ).rows,
+    ).toEqual([
+      {
+        round_no: 1,
+        label: 'rejected',
+        reject_cause: 'mr_rejected',
+        comment: '测试分支上冲突的写法不对',
+      },
+    ]);
     const s = await take(botAuth, r2.flow_id);
     expect(s.config.branch).toBe(branch);
     const fix = await call(

@@ -50,11 +50,15 @@ async function demoTeam(c: Config) {
  * A demo repo as the plan carries it. The commands and the browser settings are what P3's repo probe
  * and repo targets will fill in; demo-web is checked in a browser on the test environment too.
  */
-export function demoRepoSpec(simBase: string, name: DemoRepo): RepoSpec {
+export function demoRepoSpec(
+  simBase: string,
+  name: DemoRepo,
+  namespace = DEMO_NAMESPACE,
+): RepoSpec {
   return {
     id: name,
     name,
-    clone_url: `${simBase}/${DEMO_NAMESPACE}/${name}.git`,
+    clone_url: `${simBase}/${namespace}/${name}.git`,
     ref: 'main',
     build_command: 'pnpm build',
     test_command: 'pnpm exec vitest run',

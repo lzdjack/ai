@@ -1,0 +1,13 @@
+diff --git a/mock/api.ts b/mock/api.ts
+index b061714..dbc2c6f 100644
+--- a/mock/api.ts
++++ b/mock/api.ts
+@@ -30,7 +30,7 @@ async function handle(list: Approval[], req: IncomingMessage, res: ServerRespons
+     const errors = validateApproval(body);
+     if (Object.keys(errors).length) return json(res, 400, { errors });
+     const created: Approval = {
+-      id: `A${String(list.length).padStart(3, '0')}`,
++      id: `A${String(list.length + 1).padStart(3, '0')}`,
+       applicant_id: CURRENT_USER.id,
+       applicant_name: CURRENT_USER.name,
+       status: 'pending',

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { roleBindings, roles, users, workspaceMembers } from '../src/db/schema/index.ts';
-import { insertRow } from '../src/db/write.ts';
+import { findUnmatchedProbes, insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -91,7 +91,10 @@ async function call(method: string, url: string, tok: string, payload?: unknown)
     payload: payload as object,
     headers: { authorization: `Bearer ${tok}` },
   });
-  return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+  return {
+    status: res.statusCode,
+    body: (res.body ? res.json() : {}) as Record<string, unknown>,
+  };
 }
 const ws = () => `/v1/workspaces/${A.workspaceId}`;
 const permissionsOf = async (tok: string) =>
@@ -135,5 +138,102 @@ describe('built-in roles follow the code (06 §2.3)', () => {
     );
     expect(r.rows.map((x) => x.key).sort()).toEqual(['external_collab', 'proj_lead', 'ws_owner']);
     expect(r.rows.every((x) => x.permissions.length === 0)).toBe(true);
+  });
+});
+
+describe('custom roles and members’ roles (06 §2.3, P10b)', () => {
+  const owner = () => signAccessToken(settings, A.userId);
+  type Role = { id: string; key: string; permissions: string[]; rev: number; member_count: number };
+  const list = async () => (await call('GET', `${ws()}/roles`, owner())).body.items as Role[];
+  const byKey = async (key: string) => (await list()).find((r) => r.key === key)!;
+  const setRoles = (tok: string, user: string, ids: string[]) =>
+    call('PUT', `${ws()}/members/${user}/roles`, tok, { role_ids: ids });
+
+  it('clones, edits and deletes within what the actor holds; the workspace keeps an owner', async () => {
+    const memberRole = await byKey('member');
+    const ownerRole = await byKey('ws_owner');
+    // no escalation: the admin role cannot review, so it cannot copy a role that can
+    expect(
+      (
+        await call('POST', `${ws()}/roles`, token.admin, {
+          name: 'QA',
+          from_role_id: memberRole.id,
+        })
+      ).body.code,
+    ).toBe('role.too_high');
+    expect(
+      (
+        await call('POST', `${ws()}/roles`, token.member, {
+          name: 'QA',
+          from_role_id: memberRole.id,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await call('POST', `${ws()}/roles`, owner(), { name: 'x', from_role_id: ownerRole.id })).body
+        .code,
+    ).toBe('role.owner_template');
+
+    const qa = (
+      await call('POST', `${ws()}/roles`, owner(), {
+        name: 'QA 验收员',
+        from_role_id: memberRole.id,
+      })
+    ).body as Role;
+    expect(qa.permissions).toEqual([...builtin('member')].sort());
+    for (const bad of ['core:*', 'ext:plugin-demo:run'])
+      expect(
+        (
+          await call('PATCH', `${ws()}/roles/${qa.id}`, owner(), {
+            rev: qa.rev,
+            permissions: [...qa.permissions, bad],
+          })
+        ).body.code,
+      ).toBe('role.permission_unknown');
+    expect(
+      (
+        await call('PATCH', `${ws()}/roles/${memberRole.id}`, owner(), {
+          rev: memberRole.rev,
+          name: 'y',
+        })
+      ).body.code,
+    ).toBe('role.builtin_fixed');
+
+    // bind the member to it alone: their permissions are the role's, and follow its edits
+    const epoch = async () =>
+      (
+        await su.query<{ e: number }>(
+          'select authz_epoch as e from workspace_members where workspace_id = $1 and user_id = $2',
+          [A.workspaceId, userId.member],
+        )
+      ).rows[0]!.e;
+    const e0 = await epoch();
+    expect((await setRoles(owner(), userId.member, [qa.id])).status).toBe(204);
+    expect(await epoch()).toBe(e0 + 1);
+    const fewer = qa.permissions.filter((k) => k !== 'core:tickets:create');
+    const edited = (
+      await call('PATCH', `${ws()}/roles/${qa.id}`, owner(), { rev: qa.rev, permissions: fewer })
+    ).body as Role;
+    expect(edited.member_count).toBe(1);
+    expect(await epoch()).toBe(e0 + 2);
+    expect((await permissionsOf(token.member)).sort()).toEqual(fewer);
+
+    // in use: cannot go; once nobody holds it, it can
+    expect((await call('DELETE', `${ws()}/roles/${qa.id}`, owner())).body.code).toBe('role.in_use');
+    await setRoles(owner(), userId.member, [memberRole.id]);
+    expect((await call('DELETE', `${ws()}/roles/${qa.id}`, owner())).status).toBe(204);
+    expect((await list()).some((r) => r.id === qa.id)).toBe(false);
+
+    // the admin cannot make anyone an owner, nor take the owner role away
+    expect((await setRoles(token.admin, userId.member, [ownerRole.id])).body.code).toBe(
+      'role.too_high',
+    );
+    expect((await setRoles(token.admin, A.userId, [memberRole.id])).body.code).toBe(
+      'role.too_high',
+    );
+    // the only owner cannot step down
+    expect((await setRoles(owner(), A.userId, [memberRole.id])).body.code).toBe('role.last_owner');
+    expect((await permissionsOf(owner())).length).toBeGreaterThan(0);
+    expect(await findUnmatchedProbes(db.orm as never)).toEqual([]);
   });
 });

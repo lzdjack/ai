@@ -508,6 +508,26 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     expect(rs[1]).toMatchObject({ round_no: 2, cause: 'code_rejected', status: 'fixing' });
     // one review per round
     expect((await review({ ...base, decision: 'approve' })).status).toBe(409);
+    // the round sent back is frozen as a negative eval case (06 §8 item 6)
+    const negative = await su.query(
+      `select round_no, label, reject_cause, review, repos, ticket_snapshot->>'title' as title
+         from eval_cases where ticket_id = $1`,
+      [id],
+    );
+    expect(negative.rows).toEqual([
+      {
+        round_no: 1,
+        label: 'rejected',
+        reject_cause: 'code_rejected',
+        review: {
+          comment: '管理员账号点了还是没反应',
+          category: 'still_broken',
+          location: { repo: 'demo-web', path: 'src/export.ts', line: 12 },
+        },
+        repos: [expect.objectContaining({ repo: 'demo-web', base_sha: 'b'.repeat(40) })],
+        title: '导出按钮没反应',
+      },
+    ]);
 
     const flow2 = rs[1] as unknown as { flow_id: string };
     const seen = await playRound(flow2.flow_id, round(sha()));
@@ -538,6 +558,10 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
       [id],
     );
     expect(flows.rows.map((x) => x.status)).toEqual(['done', 'done']);
+    // approved but not released yet: a later retest or MR review can still send it back
+    expect(
+      (await su.query(`select label from eval_cases where ticket_id = $1`, [id])).rows,
+    ).toEqual([{ label: 'rejected' }]);
     expect((await su.query('select count(*)::int as n from reviews')).rows[0].n).toBe(2);
   });
 });

@@ -339,7 +339,8 @@ export async function allowed(
 ) {
   if (policy.type === 'users') return (policy.users ?? []).includes(userId);
   if (policy.type === 'reporter') return ticket.createdBy === userId;
-  if (policy.type === 'anyone') return grants(await permissionsOf(tx, userId), permission);
+  if (policy.type === 'anyone')
+    return grants(await permissionsOf(tx, userId, ticket.projectId), permission);
   const [a] = await tx
     .select({ id: ticketAssignees.id })
     .from(ticketAssignees)

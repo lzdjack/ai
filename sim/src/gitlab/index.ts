@@ -1,6 +1,7 @@
 // 模拟 GitLab（07 §5.1）。依据：GitLab 官方 REST v4 文档 https://docs.gitlab.com/api/rest/
 // 只实现连接器会用到的部分；报文字段按官方文档取子集，额外字段不造。
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -90,6 +91,22 @@ export class GitlabSim {
     this.s.projects.push(p);
     this.store.save();
     return p;
+  }
+
+  /** 删掉一个项目，连同它的合并请求、Webhook 和仓库（控制面：pnpm eval 开跑前重建自己的仓）；没有时返回 false */
+  removeProject(pathWithNamespace: string): boolean {
+    const p = this.s.projects.find((x) => x.path_with_namespace === pathWithNamespace);
+    if (!p) return false;
+    const drop = <T extends { project_id: number }>(list: T[]) => {
+      for (let i = list.length - 1; i >= 0; i--)
+        if (list[i]!.project_id === p.id) list.splice(i, 1);
+    };
+    drop(this.s.merge_requests);
+    drop(this.s.hooks);
+    this.s.projects.splice(this.s.projects.indexOf(p), 1);
+    fs.rmSync(this.repoDir(pathWithNamespace), { recursive: true, force: true });
+    this.store.save();
+    return true;
   }
 
   /** 首次启动时建两个账号：Bot（只能推 fix/*、port/*）和审核人（维护者） */
@@ -299,6 +316,15 @@ export class GitlabSim {
       wrap((req, reply) => {
         reply.code(201);
         return this.projectDto(this.addProject(req.body as Static<typeof ProjectInput>), base(req));
+      }),
+    );
+    app.delete(
+      '/__sim/gitlab/projects',
+      { schema: { querystring: Type.Object({ path: Type.String({ minLength: 1 }) }) } },
+      wrap((req, reply) => {
+        const removed = this.removeProject((req.query as { path: string }).path);
+        reply.code(removed ? 204 : 404);
+        return removed ? null : { message: '404 Project Not Found' };
       }),
     );
 

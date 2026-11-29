@@ -1,0 +1,16 @@
+id: B010
+title: 搜索没有结果时，底部显示「共  条」，数字是空的
+repo: demo-web
+level: L0
+report: |
+  搜一个不存在的关键字，列表空了，底部写着「第 1 / 1 页，共  条」，0 没显示出来。
+  英文界面也一样。有结果的时候数字是对的。
+repro:
+  - 打开 /#/approvals
+  - 搜索框输入「不存在的单」，看底部分页文字
+inject: B010.inject.patch
+inject_message: 翻译插值缺省值处理
+fix: B010.fix.patch
+verify:
+  unit: B010.test.ts
+expect_files: [src/i18n/index.tsx]

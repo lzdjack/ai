@@ -1,0 +1,16 @@
+id: B007
+title: 条数正好是 10 的倍数时，分页多出一页空白页
+repo: demo-web
+level: L0
+report: |
+  筛选出来正好 10 条（或者 20 条）的时候，底部显示「第 1 / 2 页」，点「下一页」是空的。
+  不是整十条的时候页数是对的。
+repro:
+  - 打开 /#/approvals
+  - 筛选到结果正好 10 条或 20 条，看底部的页数
+inject: B007.inject.patch
+inject_message: 分页总页数计算调整
+fix: B007.fix.patch
+verify:
+  unit: B007.test.ts
+expect_files: [src/pages/approvals/pagination.ts]

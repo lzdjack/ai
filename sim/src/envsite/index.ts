@@ -140,6 +140,22 @@ export class EnvSites {
         return v;
       },
     );
+    // 接口数据回到上次部署的种子（评测每题开跑前用，免得上一题建的数据影响这一题）
+    app.post(
+      '/__sim/envs/:name/data/reset',
+      {
+        schema: {
+          params: Type.Object({ name: Type.Union(ENV_NAMES.map((n) => Type.Literal(n))) }),
+        },
+      },
+      async (req, reply) => {
+        const { name } = req.params as { name: string };
+        const seed = path.join(this.root, name, 'api-seed.json');
+        if (!fs.existsSync(seed)) return reply.code(404).send({ error: 'not_deployed' });
+        this.approvals.set(name, JSON.parse(fs.readFileSync(seed, 'utf8')) as Approval[]);
+        return reply.code(204).send();
+      },
+    );
   }
 
   /** 环境站点本身（单独端口）：静态产物 + 接口 */
