@@ -110,7 +110,8 @@ if (a.list || !cases.length) {
         x.repos.map((r) => r.repo).join('+'),
         x.risk_level ?? '—',
         x.model ?? '—',
-        x.frozen_at.slice(0, 16).replace('T', ' '),
+        // local time, like everything else the person sees
+        new Date(x.frozen_at).toLocaleString('sv-SE').slice(0, 16),
         x.ticket.title.slice(0, 40),
       ].join('  '),
     );
