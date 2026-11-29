@@ -281,7 +281,13 @@ export function listOperationLogs(
   return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, READ);
     const limit = q.limit ?? 30;
-    const where = visible(s);
+    const where = [
+      ...visible(s),
+      // a save that changed nothing keeps its event (the audit cross-check needs one per write), but
+      // the list leaves it out
+      sql`not (${events.actionKind} = 'update' and coalesce(cardinality(${events.changedFields}), 0) = 0
+        and ${events.revertOfEventId} is null and ${events.batchOpId} is null)`,
+    ];
     if (q.project_id) where.push(eq(events.projectId, q.project_id));
     if (q.client_source) where.push(eq(events.clientSource, q.client_source));
     const deletes = [

@@ -805,6 +805,14 @@ describe('连接器、仓库与凭据信封（P3）', () => {
         manual_overrides: [],
         settings: { build_command: 'pnpm build' },
       });
+      // saving again without changing anything leaves no second entry
+      const repoLogs = async () =>
+        (await logs('?limit=100')).items.filter((x) => x.entity_type === 'repo_targets').length;
+      const same = { settings: { build_command: 'pnpm run again' } };
+      expect((await call('PATCH', `${ws()}/repos/${web}`, owner, same)).status).toBe(200);
+      const once = await repoLogs();
+      expect((await call('PATCH', `${ws()}/repos/${web}`, owner, same)).status).toBe(200);
+      expect(await repoLogs()).toBe(once);
 
       const tk = await call('POST', `${ws()}/projects/${project}/tickets`, owner, {
         title: '列表页白屏',
