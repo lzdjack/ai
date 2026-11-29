@@ -2,7 +2,7 @@
 // one as the write that produced the signal — after locking the flow instance row.
 import { asc, eq, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
-import { flowInstances, nodeRuns } from '../db/schema/index.ts';
+import { flowInstances, nodeRuns, rounds } from '../db/schema/index.ts';
 import { NotFoundError, insertRow, updateRow } from '../db/write.ts';
 import { publish } from '../service/changes.ts';
 import { freezeApprovedRound } from '../service/eval-case-service.ts';
@@ -63,6 +63,16 @@ export async function publishNodeRun(
     projectId: run.projectId,
     row: { ticket_id: ticketId, node_key: run.nodeKey, status: run.status },
   });
+}
+
+/** A round's fence; its flow's first step opens before the round is linked, a new round has 1. */
+async function roundFence(tx: Tx, roundId: string | null) {
+  if (!roundId) return 1;
+  const [r] = await tx
+    .select({ fence: rounds.fenceToken })
+    .from(rounds)
+    .where(eq(rounds.id, roundId));
+  return r?.fence ?? 1;
 }
 
 /** The swappable seam in front of the orchestration engine (06 §3.6 item 8). */
@@ -145,10 +155,18 @@ async function signal(
       }
       case 'enqueue_work': {
         const nodeRunId = opened.get(runKey(c))!;
+        const kind = workKindFor((flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey));
         await enqueueWork(tx, ctx, {
-          kind: workKindFor((flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey)),
+          kind,
           singletonKey: `node_run:${nodeRunId}`,
-          payload: { flow_instance_id: flowInstanceId, node_run_id: nodeRunId },
+          payload: {
+            flow_instance_id: flowInstanceId,
+            node_run_id: nodeRunId,
+            // a round's step is bound to who works on the round now (06 §3.1 我来接手)
+            ...(flow.kind === 'round' && kind === BOT_STEP
+              ? { fence_token: await roundFence(tx, flow.roundId) }
+              : {}),
+          },
         });
         break;
       }

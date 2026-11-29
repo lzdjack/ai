@@ -15,15 +15,17 @@ import {
   type StepAssignment,
   type TicketAiThread,
 } from '@cloudcraft/core-protocol';
+import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
-import { projects } from '../src/db/schema/index.ts';
+import { projects, tickets } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
+import { cancelTicket } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -1494,5 +1496,299 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     expect(tk.status).toBe(201);
     const used = (await get(d.id)).rounds.find((r) => r.ticket_no === tk.body.no);
     expect(used).toMatchObject({ round_no: 1, version_no: 2, running: true });
+  });
+});
+
+describe('我来接手（M1b）', () => {
+  type Detail = {
+    id: string;
+    no: string;
+    status: string;
+    current_round: number;
+    questions: { status: string }[];
+    rounds: {
+      status: string;
+      cause: string;
+      reason: string | null;
+      executor: string;
+      takeover: { by_me: boolean; branch: string } | null;
+      flow_id: string;
+      delivery: DeliveryCard | null;
+      steps: { key: string; status: string }[];
+    }[];
+  };
+  const TEXT = { root_cause: '时区没带上', summary: '按时间戳比较', verification: '本地点过一遍' };
+  const changed = (head: string, files = ['M src/sort.ts']) => [
+    { repo: 'demo-web', base_sha: 'b'.repeat(40), head_sha: head, files, added: 2, deleted: 1 },
+  ];
+  const create = async (title: string) => {
+    const r = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' });
+    expect(r.status).toBe(201);
+    return r.body as unknown as { id: string; no: string; flow_id: string };
+  };
+  const at = (id: string, path: string, body?: unknown, auth?: string) =>
+    call('POST', `${ws()}/tickets/${id}/${path}`, body, auth);
+  const detail = async (id: string) =>
+    (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as Detail;
+  const beat = async (leases: { work_item_id: string; lease_token: string }[] = [], free = 8) =>
+    (
+      await call(
+        'POST',
+        RUNNER_PATHS.heartbeatAndPoll,
+        { free_slots: free, leases: leases.map((l) => ({ ...l })) },
+        runnerAuth,
+      )
+    ).body as unknown as HeartbeatResponse;
+  const take = async (flowId: string) =>
+    (await beat()).assigned.find((s) => s.flow_instance_id === flowId);
+  const done = (
+    s: StepAssignment,
+    output: Record<string, unknown> = {},
+    o: { error?: string; next?: boolean } = {},
+  ) =>
+    call(
+      'POST',
+      RUNNER_PATHS.completeRoundStep,
+      {
+        work_item_id: s.work_item_id,
+        lease_token: s.lease_token,
+        fence: s.fence,
+        outcome: o.error ? 'failed' : 'done',
+        output,
+        ...(o.error ? { error: o.error } : {}),
+        take_next: o.next !== false,
+      },
+      runnerAuth,
+    );
+  const nextOf = (r: { body: Record<string, unknown> }) => r.body.next as StepAssignment;
+
+  let strangerAuth = '';
+  beforeAll(async () => {
+    const id = (
+      await su.query<{ id: string }>(
+        `insert into users (email, display_name) values ('tk-takeover@test.local', 'other') returning id`,
+      )
+    ).rows[0]!.id;
+    await su.query(`insert into workspace_members (workspace_id, user_id) values ($1, $2)`, [
+      A.workspaceId,
+      id,
+    ]);
+    await su.query(
+      `insert into role_bindings (workspace_id, user_id, role_id)
+       select $1, $2, id from roles where workspace_id = $1 and is_owner`,
+      [A.workspaceId, id],
+    );
+    strangerAuth = `Bearer ${signAccessToken(settings, id)}`;
+    heads.set('21:main', 'm'.repeat(40));
+  });
+
+  it('修复中接手：旧写回、续租都被拒，排队的活领不到；只有修复人能接手、不能重复接手；没推、没改动不收，有改动的过门禁进待我审核', async () => {
+    const tk = await create('takeover while fixing');
+    const branch = `fix/main/${tk.no}`;
+    const prepare = (await take(tk.flow_id))!;
+    const fix = nextOf(await done(prepare, { branch }));
+    expect(fix.node_key).toBe('fix');
+
+    expect((await at(tk.id, 'takeover', undefined, strangerAuth)).status).toBe(403);
+    expect((await at(tk.id, 'self-delivery', TEXT)).status).toBe(409);
+    expect((await at(tk.id, 'takeover/cancel')).status).toBe(409);
+    const taken = await at(tk.id, 'takeover');
+    expect(taken.status).toBe(200);
+    const d = taken.body as unknown as Detail;
+    expect(d.status).toBe('fixing');
+    expect(d.rounds[0]).toMatchObject({
+      status: 'fixing',
+      executor: 'human',
+      takeover: { by_me: true, branch },
+    });
+    expect((await at(tk.id, 'takeover')).status).toBe(409);
+
+    // the executor still at work: told it lost the step, and its result is refused
+    const hb = await beat([{ work_item_id: fix.work_item_id, lease_token: fix.lease_token }], 0);
+    expect(hb.lost).toEqual([fix.work_item_id]);
+    const late = await done(fix, { delivery: TEXT, changes: changed(sha()) });
+    expect([late.status, late.body.code]).toEqual([409, 'runner.lease_lost']);
+    expect((await detail(tk.id)).rounds[0]!.status).toBe('fixing');
+
+    // what the person works with; the clone address carries no sign-in
+    const info = (await call('GET', `${ws()}/tickets/${tk.id}/takeover`)).body as unknown as {
+      branch: string;
+      repos: Record<string, unknown>[];
+      restart: { nodes: { key: string; selectable: boolean }[]; default: string };
+    };
+    expect(info.branch).toBe(branch);
+    expect(info.repos).toMatchObject([
+      { repo: 'demo-web', base_ref: 'main', remote_head: null, reachable: true, bot_files: [] },
+    ]);
+    expect(info.restart.default).toBe('verify');
+    expect(info.restart.nodes.filter((n) => n.selectable).map((n) => n.key)).toEqual(['verify']);
+
+    // not pushed, then pushed without a change
+    expect((await at(tk.id, 'self-delivery', TEXT)).status).toBe(422);
+    heads.set(`21:${branch}`, 'm'.repeat(40));
+    expect((await at(tk.id, 'self-delivery', TEXT)).status).toBe(422);
+    const head = sha();
+    heads.set(`21:${branch}`, head);
+    expect((await at(tk.id, 'self-delivery', TEXT, strangerAuth)).status).toBe(403);
+    expect((await at(tk.id, 'self-delivery', { ...TEXT, restart_node_key: 'fix' })).status).toBe(
+      422,
+    );
+    expect((await at(tk.id, 'self-delivery', TEXT)).status).toBe(200);
+    expect((await at(tk.id, 'self-delivery', TEXT)).status).toBe(409); // being checked
+
+    const p2 = (await take(tk.flow_id))!;
+    expect(p2.node_key).toBe('prepare');
+    expect(p2.config).toEqual({ branch, human: true });
+    const v = nextOf(await done(p2, { branch }));
+    expect(v.node_key).toBe('verify');
+    expect(v.config.human_delivery).toEqual({ ...TEXT, heads: { 'demo-web': head } });
+    await done(v, {
+      verdict: { typecheck: true, tests: true },
+      pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+      digests: {},
+      delivery: TEXT,
+      changes: changed(head, ['M src/sort.ts', 'M src/sort.test.ts']),
+      touched_tests: ['M demo-web/src/sort.test.ts'],
+    });
+    const r = ((await waitStatus(tk.id, 'in_review')) as unknown as Detail).rounds[0]!;
+    expect(r.delivery).toMatchObject({
+      ...TEXT,
+      executor: 'human',
+      model: null,
+      skills: [],
+      risk_level: 'L2',
+      repos: [{ branch, head_sha: head }],
+      repro: { tests: [], browser: false },
+    });
+    expect(r.delivery!.by).toBeTruthy();
+    expect(r.steps.map((s) => [s.key, s.status])).toEqual([
+      ['prepare', 'done'],
+      ['fix', 'skipped'],
+      ['verify', 'done'],
+    ]);
+    expect((await at(tk.id, 'takeover')).status).toBe(409);
+  });
+
+  it('Bot 提问时接手：提问作废，不能再答也不能让 Bot 重试；没领到的活领不到；门禁没过回需要协助，再推再提交；放弃接手开第 2 轮，同一分支上接着做', async () => {
+    const tk = await create('takeover while asking');
+    const branch = `fix/main/${tk.no}`;
+    await playRound(tk.flow_id, {
+      prepare: { branch },
+      fix: { question: { title: 'q', why: 'w', tried: '', options: ['a', 'b'] } },
+      verify: () => ({}),
+    });
+    await waitStatus(tk.id, 'needs_help');
+    const q = (await detail(tk.id)).questions[0] as unknown as { id: string };
+    expect((await at(tk.id, 'takeover')).status).toBe(200);
+    expect((await detail(tk.id)).questions[0]!.status).toBe('cancelled');
+    expect((await at(tk.id, `questions/${q.id}/answer`, { answer: 'a' })).status).toBe(409);
+
+    let head = sha();
+    heads.set(`21:${branch}`, head);
+    await at(tk.id, 'self-delivery', TEXT);
+    let v = nextOf(await done((await take(tk.flow_id))!, { branch }));
+    await done(v, {}, { error: 'human.head_moved:demo-web' });
+    const stuck = await detail(tk.id);
+    expect([stuck.status, stuck.rounds[0]!.reason]).toEqual([
+      'needs_help',
+      'human.head_moved:demo-web',
+    ]);
+    expect((await at(tk.id, 'retry', {})).status).toBe(409);
+    head = sha();
+    heads.set(`21:${branch}`, head);
+    expect((await at(tk.id, 'self-delivery', TEXT)).status).toBe(200);
+    v = nextOf(await done((await take(tk.flow_id))!, { branch }));
+    expect((v.config.human_delivery as { heads: object }).heads).toEqual({ 'demo-web': head });
+
+    // given up while the check runs: its result is refused, round 2 goes on on the branch
+    expect((await at(tk.id, 'takeover/cancel', undefined, strangerAuth)).status).toBe(403);
+    expect((await at(tk.id, 'takeover/cancel')).status).toBe(200);
+    expect((await done(v, {})).status).toBe(409);
+    const d = await detail(tk.id);
+    expect(d).toMatchObject({ status: 'fixing', current_round: 2 });
+    expect(d.rounds).toMatchObject([
+      { status: 'stopped', executor: 'human' },
+      { status: 'fixing', executor: 'bot', cause: 'manual_restart', takeover: null },
+    ]);
+    expect((await at(tk.id, 'self-delivery', TEXT)).status).toBe(409);
+    const again = (await take(d.rounds[1]!.flow_id))!;
+    expect(again.config).toEqual({ branch });
+    const { rows } = await su.query('select 1 from eval_cases where ticket_id = $1', [tk.id]);
+    expect(rows).toEqual([]);
+  });
+
+  it('还没领到活就接手：活不再派出；首轮分支名被占时让到下一个空名', async () => {
+    const tk = await create('takeover before anything ran');
+    heads.set(`21:fix/main/${tk.no}`, sha());
+    const taken = await at(tk.id, 'takeover');
+    expect((taken.body as unknown as Detail).rounds[0]!.takeover!.branch).toBe(
+      `fix/main/${tk.no}-2`,
+    );
+    expect(await take(tk.flow_id)).toBeUndefined();
+  });
+
+  it('接手的瞬间交付正在核对：那份交付不落下', async () => {
+    const tk = await create('takeover while delivering');
+    const branch = `fix/main/${tk.no}`;
+    const head = sha();
+    heads.set(`21:${branch}`, head);
+    let open = () => {};
+    let reached = () => {};
+    const asked = new Promise<void>((r) => (reached = r));
+    const gate = new Promise<void>((r) => (open = r));
+    const real = fake.branchHead;
+    fake.branchHead = async (...a) => {
+      if (a[3] === branch) {
+        reached();
+        await gate;
+      }
+      return real(...a);
+    };
+    try {
+      await playRound(tk.flow_id, {
+        prepare: { branch },
+        fix: { delivery: TEXT, changes: changed(head), touched_tests: [] },
+        verify: () => ({
+          verdict: { typecheck: true, tests: true },
+          pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+        }),
+      });
+      await asked;
+      expect((await at(tk.id, 'takeover')).status).toBe(200);
+    } finally {
+      open();
+      fake.branchHead = real;
+    }
+    const items = async () =>
+      (
+        await su.query<{ status: string }>(
+          `select w.status from work_items w join rounds r on w.singleton_key = 'round_deliver:' || r.id
+            where r.ticket_id = $1`,
+          [tk.id],
+        )
+      ).rows.map((x) => x.status);
+    expect(await items()).toEqual(['cancelled']);
+    await new Promise((r) => setTimeout(r, 1500));
+    const d = await detail(tk.id);
+    expect([d.status, d.rounds[0]!.executor, d.rounds[0]!.delivery]).toEqual([
+      'fixing',
+      'human',
+      null,
+    ]);
+    const info = (await call('GET', `${ws()}/tickets/${tk.id}/takeover`)).body as unknown as {
+      repos: { remote_head: string; bot_files: string[] }[];
+    };
+    expect(info.repos[0]).toMatchObject({ remote_head: head, bot_files: ['M src/sort.ts'] });
+  });
+
+  it('取消工单：已领走的步骤写回被拒', async () => {
+    const tk = await create('cancelled while fixing');
+    const prepare = (await take(tk.flow_id))!;
+    await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
+      const [row] = await tx.select().from(tickets).where(eq(tickets.id, tk.id));
+      await cancelTicket(tx, ctx, row!);
+    });
+    expect((await done(prepare, {})).status).toBe(409);
+    expect((await detail(tk.id)).rounds[0]!.status).toBe('stopped');
   });
 });

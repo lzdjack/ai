@@ -10,6 +10,7 @@ import {
   DeleteConfigQuery,
   CompleteTicketRequest,
   ReviewRequest,
+  SelfDeliveryRequest,
   UpdateConnectorRequest,
   UpdateEnvAccountRequest,
   UpdateRepoRequest,
@@ -26,6 +27,7 @@ import { evidenceFile } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
 import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
 import * as src from '../service/source-service.ts';
+import * as takeover from '../service/takeover-service.ts';
 import * as tk from '../service/ticket-service.ts';
 
 const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
@@ -333,6 +335,31 @@ export function sourceRoutes(
         id,
         req.body as Static<typeof CompleteTicketRequest>,
       );
+    },
+  );
+  // 我来接手 (06 §3.1, §5.6)
+  app.get('/v1/workspaces/:ws/tickets/:id/takeover', { schema: { params: Item } }, async (req) => {
+    const { ws, id } = p<Static<typeof Item>>(req);
+    return takeover.takeoverInfo(db, s, user(req), ws, id);
+  });
+  app.post('/v1/workspaces/:ws/tickets/:id/takeover', { schema: { params: Item } }, async (req) => {
+    const { ws, id } = p<Static<typeof Item>>(req);
+    return takeover.takeOver(db, s, user(req), ws, id);
+  });
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/takeover/cancel',
+    { schema: { params: Item } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return takeover.cancelTakeover(db, user(req), ws, id);
+    },
+  );
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/self-delivery',
+    { schema: { params: Item, body: SelfDeliveryRequest } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return takeover.selfDeliver(db, s, user(req), ws, id, req.body as SelfDeliveryRequest);
     },
   );
   // 我已在原单确认 (05 step 13, 06 §2.7)

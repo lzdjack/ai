@@ -10,6 +10,7 @@ export * from './api-ops.ts';
 export * from './api-org.ts';
 export * from './api-settings.ts';
 export * from './api-tickets.ts';
+export * from './api-takeover.ts';
 export * from './permissions.ts';
 export * from './browser-repro.ts';
 export * from './connectors.ts';

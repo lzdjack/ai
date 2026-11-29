@@ -72,7 +72,8 @@ export function buildApp(o: {
       const key = `error.${err.code}`;
       return send(err.status, {
         code: err.code,
-        message: hasText(key) ? tr(key) : err.code,
+        // a text may name what the failure carries ({branch}, {error_raw})
+        message: hasText(key) ? tr(key, err.data as Record<string, string> | undefined) : err.code,
         ...(err.data === undefined ? {} : { data: err.data }),
       });
     }
