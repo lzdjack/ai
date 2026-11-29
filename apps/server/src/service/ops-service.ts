@@ -113,9 +113,9 @@ export function opsMetrics(
 
 // ---------- the watch (cc-sys) ----------
 
-/** One watch item per workspace that has none queued (sys_ensure_ops_watch, a definer function). */
+/** One watch item per workspace that has none queued (sys_ensure_workspace_item, a definer function). */
 export async function ensureOpsWatch(db: Db) {
-  await db.pool.query('select sys_ensure_ops_watch($1)', [OPS_WATCH]);
+  await db.pool.query('select sys_ensure_workspace_item($1)', [OPS_WATCH]);
 }
 
 /**

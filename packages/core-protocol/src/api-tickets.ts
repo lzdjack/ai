@@ -201,7 +201,21 @@ export interface TicketSummary {
   source: TicketSource | null;
   /** collected without every fixer found: an identity issue is open (06 §4.4, 01 §10.16) */
   missing_fixer: boolean;
+  /** approved on review, still waiting for 「我已在原单确认」 on its source (06 §2.7; group 待原平台确认) */
+  platform_pending: boolean;
   updated_at: string;
+}
+
+/**
+ * 待原平台确认 (06 §2.7, 05 step 13): made when a ticket collected from a platform that wants it
+ * (manifest capabilities.requires_external_confirm) passes review; null for every other ticket.
+ */
+export interface PlatformConfirmView {
+  status: 'pending' | 'confirmed';
+  confirmed_by_name: string | null;
+  confirmed_at: string | null;
+  /** the source connector's name, as on the source pill */
+  platform: string;
 }
 
 export interface TicketDetail {
@@ -230,9 +244,13 @@ export interface TicketDetail {
     prod_live: boolean;
     /** a release of this ticket is on its way (completing waits for it) */
     releasing: boolean;
+    /** the source platform was confirmed; null: this ticket needs no confirmation */
+    platform_confirmed: boolean | null;
     /** the caller holds core:tickets:complete */
     can: boolean;
   } | null;
+  /** 回原平台确认: only an assignee confirms it (POST …/platform-confirm, no body) */
+  platform_confirm: PlatformConfirmView | null;
   rounds: {
     round_no: number;
     started_at: string;

@@ -138,6 +138,81 @@ interface ReviewActions {
   onAnswer?: (questionId: string, text: string) => Promise<void>;
   /** asks this ticket's AI */
   onAsk?: (text: string) => Promise<void>;
+  /** 我已在原单确认 (05 step 13) */
+  onPlatformConfirm?: (() => Promise<void>) | undefined;
+}
+
+/**
+ * 还差一件事：回原平台确认 (design PC-工单-待原平台确认): open the source in a new window, confirm there
+ * the platform's own way, then click here — opening the link alone is not a confirmation.
+ */
+function PlatformConfirm({
+  item,
+  onConfirm,
+}: {
+  item: Extract<FlowItemVM, { kind: 'platform' }>;
+  onConfirm: ReviewActions['onPlatformConfirm'];
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const confirm = async () => {
+    if (!onConfirm) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await onConfirm();
+    } catch (e) {
+      setFailed(e instanceof Error && e.message ? e.message : t('wb.platform.failed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const platform = item.platform;
+  return (
+    <div className="row g10" style={{ alignItems: 'flex-start' }}>
+      <span className="wb-botav">
+        <BotIcon width={16} height={16} />
+      </span>
+      <div className="card grow wb-platform">
+        <div className="row g8">
+          <span className="wb-icbox is-purple" style={{ width: 26, height: 26, borderRadius: 8 }}>
+            <CheckIcon width={15} height={15} strokeWidth={2.4} />
+          </span>
+          <span className="f15 w7 grow">{t('wb.platform.title', { platform })}</span>
+          <span className="f12 t3">{t('wb.platform.when')}</span>
+        </div>
+        <div className="col g8" style={{ marginTop: 12 }}>
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="row g10 f13">
+              <span className="wb-platform-no">{n}</span>
+              {t(`wb.platform.step${n}`, { platform })}
+            </div>
+          ))}
+        </div>
+        {item.canConfirm ? (
+          <div className="row g8" style={{ marginTop: 14 }}>
+            {item.url ? (
+              <a className="cc-btn cc-btn-sec" href={item.url} target="_blank" rel="noreferrer">
+                {t('wb.open_source', { source: platform })}
+              </a>
+            ) : null}
+            <Button variant="pri" disabled={busy} onClick={() => void confirm()}>
+              <CheckIcon width={14} height={14} strokeWidth={2.6} />
+              {t('wb.rail.confirmed_on_source')}
+            </Button>
+            <span className="grow" />
+            <span className="f12 t3">{t('wb.platform.link_not_enough')}</span>
+          </div>
+        ) : null}
+        {failed ? (
+          <div className="f12" style={{ marginTop: 8, color: 'var(--ink-red)' }}>
+            {failed}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 function Question({
@@ -267,6 +342,8 @@ function Flow({
         onCite={(c) => c.to && c.round !== null && actions.onOpenRound?.(c.round, c.to)}
       />
     );
+  if (item.kind === 'platform')
+    return <PlatformConfirm item={item} onConfirm={actions.onPlatformConfirm} />;
   if (item.kind === 'nofixer')
     return (
       <div className="row g10" style={{ alignItems: 'flex-start' }}>
@@ -489,6 +566,7 @@ export function TicketView(
                     onFixer: p.onFixer,
                     onOpenRound: p.onOpenRound,
                     onAnswer: p.onAnswer,
+                    onPlatformConfirm: p.onPlatformConfirm,
                     sending,
                     send,
                   }}

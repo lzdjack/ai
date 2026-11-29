@@ -23,6 +23,14 @@ export interface ConnectorManifest {
    * Stored under the shared connector, usable only by that person, never inherited.
    */
   personalAuthSchema?: TSchema;
+  /** what the core does on this platform's behalf; the core reads these bits, never the plugin id */
+  capabilities?: {
+    /**
+     * Tickets it collected need a person to close them on the source after review passes (Tita
+     * 「已完成」, a Jira transition): approving one leaves a 「待原平台确认」 item (06 §2.7, §3.4).
+     */
+    requires_external_confirm?: boolean;
+  };
   /**
    * Release connectors: JSON Schema of where one repository lives on this platform (app id, artifact
    * location…), rendered in 设置 → 项目 → 发布配置; `default`s fill what people leave alone. Stored

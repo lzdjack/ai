@@ -41,11 +41,13 @@ import {
 } from '../db/client.ts';
 import {
   botQuestions,
+  connectors,
   environments,
   evidences,
   flowInstances,
   identityIssues,
   nodeRuns,
+  platformConfirms,
   projects,
   repos,
   releaseTasks,
@@ -77,6 +79,7 @@ import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { roundSkills } from './skill-service.ts';
+import { connectorOf, type ConnectorRegistry } from './plugins.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import {
   compileRound,
@@ -498,6 +501,105 @@ export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inf
   return closed;
 }
 
+/** The ticket's 待原平台确认 with the source connector's name and who confirmed it (06 §2.7). */
+async function platformConfirmOf(tx: Tx, ticketId: string) {
+  const [r] = await tx
+    .select({
+      status: platformConfirms.status,
+      confirmedAt: platformConfirms.confirmedAt,
+      by: users.displayName,
+      platform: connectors.name,
+    })
+    .from(platformConfirms)
+    .innerJoin(connectors, eq(connectors.id, platformConfirms.connectorId))
+    .leftJoin(users, eq(users.id, platformConfirms.confirmedBy))
+    .where(and(eq(platformConfirms.ticketId, ticketId), isNull(platformConfirms.deletedAt)));
+  return r ?? null;
+}
+
+const platformConfirmView = (r: Awaited<ReturnType<typeof platformConfirmOf>>) =>
+  r && {
+    status: r.status as 'pending' | 'confirmed',
+    confirmed_by_name: r.by ?? null,
+    confirmed_at: r.confirmedAt?.toISOString() ?? null,
+    platform: r.platform,
+  };
+
+/**
+ * Approving a collected ticket leaves a 待原平台确认 when its source connector's plugin declares
+ * capabilities.requires_external_confirm (06 §2.7, §3.4): manual and derived tickets, and platforms
+ * that close their own tickets, get none. One per ticket — approved again after a send-back, the
+ * first one stands. Not a delivery step: it runs alongside the release and blocks nothing.
+ */
+async function openPlatformConfirm(
+  tx: Tx,
+  ctx: ActorCtx,
+  reg: ConnectorRegistry,
+  t: typeof tickets.$inferSelect,
+) {
+  if (t.sourceType !== 'connector' || !t.connectorId) return;
+  const [c] = await tx
+    .select({ pluginId: connectors.pluginId })
+    .from(connectors)
+    .where(eq(connectors.id, t.connectorId));
+  if (!c || !reg.has(c.pluginId)) return;
+  if (!connectorOf(reg, c.pluginId).manifest.capabilities?.requires_external_confirm) return;
+  const [had] = await tx
+    .select({ id: platformConfirms.id })
+    .from(platformConfirms)
+    .where(eq(platformConfirms.ticketId, t.id));
+  if (had) return;
+  await insertRow(tx, ctx, platformConfirms, {
+    projectId: t.projectId,
+    ticketId: t.id,
+    connectorId: t.connectorId,
+  });
+}
+
+/**
+ * 我已在原单确认 (05 step 13): only an assignee, only the click — opening the source link never
+ * counts. Who and when are kept; confirming again returns the ticket as it is.
+ */
+export function confirmPlatform(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+): Promise<TicketDetail> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [t] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
+      .for('update');
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    const [mine] = await tx
+      .select({ id: ticketAssignees.id })
+      .from(ticketAssignees)
+      .where(and(eq(ticketAssignees.ticketId, t.id), eq(ticketAssignees.userId, userId)));
+    if (!mine) throw new ApiFailure(403, 'review.not_assignee');
+    const [pc] = await tx
+      .select()
+      .from(platformConfirms)
+      .where(and(eq(platformConfirms.ticketId, t.id), isNull(platformConfirms.deletedAt)));
+    if (!pc) throw new ApiFailure(409, 'ticket.platform_confirm_none');
+    if (pc.status === 'confirmed') return;
+    await updateRow(tx, ctx, platformConfirms, pc.id, {
+      status: 'confirmed',
+      confirmedBy: userId,
+      confirmedAt: new Date(),
+    } as never);
+    await publish(tx, ctx, {
+      entity: 'ticket',
+      entityId: t.id,
+      op: 'upsert',
+      rev: t.rev,
+      projectId: t.projectId,
+      row: ticketSummary(t),
+    });
+  }).then(() => ticketDetail(db, userId, ws, ticketId));
+}
+
 // a release that only waits for someone's click (waiting_human) or failed does not hold completion
 const IN_FLIGHT = ['waiting_lock', 'running', 'paused'];
 
@@ -539,8 +641,13 @@ export function completeTicket(
     if (t.status !== 'approved') throw new ApiFailure(409, 'ticket.complete_not_approved');
     const facts = await releaseFacts(tx, t.id);
     if (facts.releasing) throw new ApiFailure(409, 'ticket.complete_releasing');
-    if (!facts.prod_live && !req.confirm_unfinished)
-      throw new ApiFailure(409, 'ticket.complete_unfinished', { prod_live: false });
+    const pc = await platformConfirmOf(tx, t.id);
+    const confirmed = pc ? pc.status === 'confirmed' : null;
+    if ((!facts.prod_live || confirmed === false) && !req.confirm_unfinished)
+      throw new ApiFailure(409, 'ticket.complete_unfinished', {
+        prod_live: facts.prod_live,
+        platform_confirmed: confirmed,
+      });
     const waiting = await tx
       .select({ id: flowInstances.id })
       .from(flowInstances)
@@ -633,7 +740,15 @@ export function listTickets(db: Db, userId: string, ws: string) {
     ws,
     async (tx) => {
       const rows = await tx
-        .select({ t: tickets, reporter: users.displayName, reason: rounds.helpReason })
+        .select({
+          t: tickets,
+          reporter: users.displayName,
+          reason: rounds.helpReason,
+          platformPending: sql<boolean>`exists (
+            select 1 from platform_confirms pc
+             where pc.ticket_id = ${tickets.id} and pc.status = 'pending'
+               and pc.deleted_at is null)`,
+        })
         .from(tickets)
         .leftJoin(users, eq(users.id, tickets.createdBy))
         .leftJoin(
@@ -667,6 +782,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           waiting_on_me: waiting.get(r.t.id) ?? null,
           source: sourceOf(r.t),
           missing_fixer: missing.has(r.t.id),
+          platform_pending: r.platformPending,
           updated_at: r.t.updatedAt.toISOString(),
         })),
         next_cursor: null,
@@ -753,6 +869,7 @@ export function ticketDetail(
         .where(eq(ticketAssignees.ticketId, id))
         .orderBy(asc(ticketAssignees.createdAt));
       const missing = await missingFixers(tx, id);
+      const pc = await platformConfirmOf(tx, id);
       const flowIds = rs.flatMap((r) => (r.flowInstanceId ? [r.flowInstanceId] : []));
       const flows = flowIds.length
         ? await tx.select().from(flowInstances).where(inArray(flowInstances.id, flowIds))
@@ -800,9 +917,11 @@ export function ticketDetail(
           t.status === 'approved'
             ? {
                 ...(await releaseFacts(tx, id)),
+                platform_confirmed: pc ? pc.status === 'confirmed' : null,
                 can: grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:complete'),
               }
             : null,
+        platform_confirm: platformConfirmView(pc),
         rounds: rs.map((r) => {
           const rv = rvs.find((x) => x.roundId === r.id);
           return {
@@ -845,6 +964,7 @@ export function reviewTicket(
   ws: string,
   id: string,
   req: ReviewRequest,
+  reg: ConnectorRegistry,
 ): Promise<TicketDetail> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const [t] = await tx
@@ -933,6 +1053,7 @@ export function reviewTicket(
       status: empty ? 'done' : 'approved',
     } as never);
     if (empty) await freezeApprovedRound(tx, ctx, round.id);
+    await openPlatformConfirm(tx, ctx, reg, t);
     await publish(tx, ctx, {
       entity: 'ticket',
       entityId: fresh.id,

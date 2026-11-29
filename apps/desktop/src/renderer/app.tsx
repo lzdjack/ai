@@ -378,6 +378,11 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
     setDetail(await calls.complete(detail.id, confirmed ? { confirm_unfinished: true } : {}));
     void loadList();
   };
+  const platformConfirm = async () => {
+    if (!detail) return;
+    setDetail(await calls.platformConfirm(detail.id));
+    void loadList();
+  };
   const retry = async (note: string) => {
     if (!detail) return;
     setDetail(await calls.retry(detail.id, note ? { note } : {}));
@@ -758,12 +763,13 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
             onOpenRound={reviewTabs.openRound}
             onAnswer={answer}
             onAsk={ask}
+            onPlatformConfirm={platformConfirm}
             panel={tab === 'release' ? release.panel : reviewTabs.panel}
           />
           {onRelease ? (
             release.rail
           ) : reviewTabs.panel ? null : (
-            <TicketRail rail={vm.rail} onComplete={complete} />
+            <TicketRail rail={vm.rail} onComplete={complete} onPlatformConfirm={platformConfirm} />
           )}
         </>
       ) : (

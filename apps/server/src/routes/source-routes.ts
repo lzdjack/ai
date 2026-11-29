@@ -311,7 +311,14 @@ export function sourceRoutes(
     { schema: { params: Item, body: ReviewRequest } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return tk.reviewTicket(db, user(req), ws, id, req.body as Static<typeof ReviewRequest>);
+      return tk.reviewTicket(
+        db,
+        user(req),
+        ws,
+        id,
+        req.body as Static<typeof ReviewRequest>,
+        s.connectors,
+      );
     },
   );
   app.post(
@@ -326,6 +333,15 @@ export function sourceRoutes(
         id,
         req.body as Static<typeof CompleteTicketRequest>,
       );
+    },
+  );
+  // 我已在原单确认 (05 step 13, 06 §2.7)
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/platform-confirm',
+    { schema: { params: Item } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return tk.confirmPlatform(db, user(req), ws, id);
     },
   );
   // what a round left for its reviewer: changes, screenshots, step logs (06 §6.2)

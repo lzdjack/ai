@@ -461,6 +461,9 @@ export function ticketCalls(ws: string) {
     /** 修复完成: closes an approved ticket; confirm_unfinished after the not-live reminder */
     complete: (id: string, body: { confirm_unfinished?: boolean }) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/complete`, body),
+    /** 我已在原单确认: a fixer confirms the source platform was closed by hand (05 step 13) */
+    platformConfirm: (id: string) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/platform-confirm`),
     /** an assignee sends a stuck round back to the step that stopped, with an optional note */
     retry: (id: string, body: RetryRoundRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/retry`, body),

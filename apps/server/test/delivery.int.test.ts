@@ -16,6 +16,7 @@ import {
   type ReleaseSettingsView,
   type StepAssignment,
   type StepSecrets,
+  type TicketSourceConnector,
 } from '@cloudcraft/core-protocol';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import pg from 'pg';
@@ -29,6 +30,8 @@ import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { deliveryStepInterrupted } from '../src/service/release-step-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
+import { ensureDigests, runDigests } from '../src/service/platform-digest-service.ts';
+import { createCollectedTicket } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -177,6 +180,23 @@ let A: Space;
 let sys: SysLoop;
 let server: ReturnType<typeof buildApp>;
 let owner = '';
+/** ticket sources: one whose tickets are closed on the platform by a person, one that needs nothing */
+const ticketSource = (id: string, confirm: boolean): TicketSourceConnector => ({
+  manifest: {
+    id,
+    name: id,
+    category: 'ticket_source',
+    configSchema: {} as never,
+    authSchema: {} as never,
+    triggerSchema: Type.Object({}),
+    ...(confirm ? { capabilities: { requires_external_confirm: true } } : {}),
+  },
+  verify: code.verify,
+  listRemoteProjects: async () => [],
+  queryText: () => '',
+  collect: async () => ({ items: [], total: 0 }),
+});
+
 let botAuth = '';
 let relAuth = '';
 let relKey = '';
@@ -185,9 +205,11 @@ let relConn = '';
 let repoId = '';
 const { settings } = testAccounts();
 const sources = testSources(
-  new Map<string, CodeSourceConnector | ReleaseProviderConnector>([
+  new Map<string, CodeSourceConnector | ReleaseProviderConnector | TicketSourceConnector>([
     ['connector-code', code],
     ['connector-release', release],
+    ['connector-confirm-src', ticketSource('connector-confirm-src', true)],
+    ['connector-plain-src', ticketSource('connector-plain-src', false)],
   ]) as never,
 );
 
@@ -828,7 +850,12 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     // 修复完成 (05 step 14): the card sees production live; the ticket still waits for the click
     const before = (await call('GET', `${ws()}/tickets/${id}`)).body;
     expect(before.status).toBe('approved');
-    expect(before.completion).toEqual({ prod_live: true, releasing: false, can: true });
+    expect(before.completion).toEqual({
+      prod_live: true,
+      releasing: false,
+      platform_confirmed: null,
+      can: true,
+    });
 
     // the view is one moment in time: a release that commits while it is being read shows up in all
     // of it or in none of it. Holding release_configs parks the read between the live versions and
@@ -863,7 +890,12 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
   it('修复完成：没发正式先提醒一次，确认后照样完成，等人点的发布一并取消；完成后不能再点', async () => {
     const { id } = await approvedTicket('只修测试环境的单');
     const d = (await call('GET', `${ws()}/tickets/${id}`)).body;
-    expect(d.completion).toEqual({ prod_live: false, releasing: false, can: true });
+    expect(d.completion).toEqual({
+      prod_live: false,
+      releasing: false,
+      platform_confirmed: null,
+      can: true,
+    });
     const complete = (body: Record<string, unknown>) =>
       call('POST', `${ws()}/tickets/${id}/complete`, body);
     const reminded = await complete({});
@@ -1519,5 +1551,191 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     await releaseAndVerify(flowId, p);
     v = await waitNode(id, 'retest', 'waiting_human');
     expect(v.bundles[0]!.units.map((u) => u.status)).toEqual(['done', 'done']);
+  }, 60_000);
+});
+
+describe('待原平台确认（M1a，05 第 13 步）', () => {
+  /** A ticket collected from `connectorId`, fixed by the owner: its round 1 is waiting to be taken. */
+  async function collected(connectorId: string, key: string) {
+    const { ticket, flowId } = await withWorkspaceTx(
+      db,
+      { userId: A.userId, workspaceId: A.workspaceId },
+      (tx, ctx) =>
+        createCollectedTicket(tx, ctx, {
+          projectId: A.projectId,
+          connectorId,
+          triggerId: null,
+          reopenSeq: 0,
+          item: {
+            external_id: key,
+            key,
+            url: `http://platform.test/${key}`,
+            title: `采集来的 ${key}`,
+            delivery_key: key,
+            entered_at: new Date().toISOString(),
+            still_in_target: true,
+            priority_raw: null,
+            env_raw: null,
+            fixers: [],
+            testers: [],
+            matched: [],
+            snapshot: {
+              body: 'x',
+              environment: null,
+              affected_version: null,
+              comments: [],
+              attachments: [],
+            },
+          },
+          priority: 'P2',
+          envCode: null,
+          assignees: [A.userId],
+          reporterId: null,
+        }),
+    );
+    return { id: ticket.id, branch: `fix/main/M-${ticket.seqNo}`, flowId: flowId! };
+  }
+  const source = async (plugin_id: string, name: string) =>
+    (
+      await call('POST', `${ws()}/connectors`, {
+        plugin_id,
+        name,
+        config: {},
+        credential: { token: 'tok-src' },
+      })
+    ).body.id as string;
+  const detail = async (id: string) => (await call('GET', `${ws()}/tickets/${id}`)).body;
+  const listed = async (id: string) =>
+    ((await call('GET', `${ws()}/tickets`)).body.items as Record<string, unknown>[]).find(
+      (x) => x.id === id,
+    )!;
+
+  it('外部单审核通过生成一条待确认，只有修复人点「我已在原单确认」才算；打回再通过不重复生成；没确认时修复完成先提醒', async () => {
+    const tita = await source('connector-confirm-src', 'Tita');
+    const plain = await source('connector-plain-src', 'Plain');
+
+    // the platform wants it: approving leaves one pending item, and the list groups it there
+    const c = await collected(tita, 'OKR-412');
+    const head = await finishRound(await take(botAuth, c.flowId), c.branch);
+    await approve(c.id, 1);
+    let d = await detail(c.id);
+    expect(d.status).toBe('approved');
+    expect(d.platform_confirm).toEqual({
+      status: 'pending',
+      confirmed_by_name: null,
+      confirmed_at: null,
+      platform: 'Tita',
+    });
+    expect(d.completion).toMatchObject({ prod_live: false, platform_confirmed: false });
+    expect(await listed(c.id)).toMatchObject({ status: 'approved', platform_pending: true });
+
+    // a manual ticket and a platform that closes its own tickets: nothing to confirm
+    const manual = await approvedTicket('手动单不用回原平台');
+    const p = await collected(plain, 'PLAIN-1');
+    await finishRound(await take(botAuth, p.flowId), p.branch);
+    await approve(p.id, 1);
+    for (const id of [manual.id, p.id]) {
+      d = await detail(id);
+      expect(d.platform_confirm).toBeNull();
+      expect(d.completion).toMatchObject({ platform_confirmed: null });
+      expect(await listed(id)).toMatchObject({ platform_pending: false });
+    }
+    const none = await call('POST', `${ws()}/tickets/${manual.id}/platform-confirm`);
+    expect(none.status).toBe(409);
+    expect(none.body.code).toBe('ticket.platform_confirm_none');
+
+    // sent back at the MR review, fixed and approved again: still the one item, still pending
+    expect(
+      (await call('POST', `${ws()}/tickets/${c.id}/delivery/test`, { round_no: 1 })).status,
+    ).toBe(200);
+    await waitNode(c.id, 'test_mr_review', 'waiting_human');
+    const back = await call('POST', `${ws()}/tickets/${c.id}/delivery/merge-review`, {
+      decision: 'reject',
+      expected_head_sha: head,
+      comment: '写法不对',
+    });
+    expect(back.status).toBe(200);
+    const r2 = ((await detail(c.id)).rounds as { flow_id: string }[])[1]!;
+    await finishRound(await take(botAuth, r2.flow_id), c.branch);
+    await approve(c.id, 2);
+    const rows = await su.query(
+      'select status, confirmed_by from platform_confirms where ticket_id = $1',
+      [c.id],
+    );
+    expect(rows.rows).toEqual([{ status: 'pending', confirmed_by: null }]);
+
+    // not confirmed: 修复完成 reminds once, naming what is left
+    const reminded = await call('POST', `${ws()}/tickets/${c.id}/complete`, {});
+    expect(reminded.status).toBe(409);
+    expect(reminded.body).toMatchObject({
+      code: 'ticket.complete_unfinished',
+      data: { prod_live: false, platform_confirmed: false },
+    });
+
+    // the daily digest: approved after today's digest hour waits for tomorrow's; one notice a day
+    const digest = async () => {
+      await ensureDigests(db);
+      await su.query("update work_items set run_after = now() where kind = 'digest'");
+      await runDigests(db, 'test');
+      const r = await su.query(
+        "select title, body, ref_id from notifications where user_id = $1 and event_type = 'platform_confirm'",
+        [A.userId],
+      );
+      return r.rows as { title: string; body: string; ref_id: string }[];
+    };
+    const prefs = await call('PUT', `${ws()}/notify-settings`, { digest_hour: 0 });
+    expect(prefs.status).toBe(200);
+    expect(await digest()).toEqual([]);
+    await su.query(
+      "update platform_confirms set created_at = created_at - interval '1 day' where ticket_id = $1",
+      [c.id],
+    );
+    const told = await digest();
+    expect(told).toEqual([
+      {
+        title: '有 1 张单等你回原平台确认',
+        body: 'Tita OKR-412 采集来的 OKR-412',
+        ref_id: c.id,
+      },
+    ]);
+    expect(await digest()).toEqual(told);
+
+    // only a fixer confirms; who and when are kept; confirming again changes nothing
+    const member = await invitedMember('dl-pc-member', [A.projectId]);
+    const denied = await call(
+      'POST',
+      `${ws()}/tickets/${c.id}/platform-confirm`,
+      undefined,
+      member,
+    );
+    expect(denied.status).toBe(403);
+    expect(denied.body.code).toBe('review.not_assignee');
+    const ok = await call('POST', `${ws()}/tickets/${c.id}/platform-confirm`);
+    expect(ok.status).toBe(200);
+    const pc = ok.body.platform_confirm as Record<string, unknown>;
+    expect(pc).toMatchObject({ status: 'confirmed', confirmed_by_name: expect.any(String) });
+    expect(pc.confirmed_at).toEqual(expect.any(String));
+    expect(ok.body.completion).toMatchObject({ platform_confirmed: true });
+    const again = await call('POST', `${ws()}/tickets/${c.id}/platform-confirm`);
+    expect(again.status).toBe(200);
+    expect(again.body.platform_confirm).toEqual(pc);
+    expect(await listed(c.id)).toMatchObject({ platform_pending: false });
+    // confirmed: nothing left to remind about
+    await su.query("delete from notifications where event_type = 'platform_confirm'");
+    expect(await digest()).toEqual([]);
+    const by = await su.query('select confirmed_by from platform_confirms where ticket_id = $1', [
+      c.id,
+    ]);
+    expect(by.rows).toEqual([{ confirmed_by: A.userId }]);
+
+    // confirmed but production not live: still one reminder, then it completes
+    const left = await call('POST', `${ws()}/tickets/${c.id}/complete`, {});
+    expect(left.body).toMatchObject({ data: { prod_live: false, platform_confirmed: true } });
+    const done = await call('POST', `${ws()}/tickets/${c.id}/complete`, {
+      confirm_unfinished: true,
+    });
+    expect(done.status).toBe(200);
+    expect(done.body).toMatchObject({ status: 'done', completion: null });
+    expect((done.body.platform_confirm as { status: string }).status).toBe('confirmed');
   }, 60_000);
 });

@@ -311,6 +311,17 @@ drop trigger if exists cc_append_only on outbox;
 drop trigger if exists cc_visible_to_creator on outbox;
 drop trigger if exists cc_audit_probe on outbox;
 
+-- platform_confirms (project, audit)
+alter table platform_confirms enable row level security;
+alter table platform_confirms force row level security;
+drop policy if exists cc_tenant on platform_confirms;
+create policy cc_tenant on platform_confirms using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on platform_confirms;
+drop trigger if exists cc_append_only on platform_confirms;
+drop trigger if exists cc_visible_to_creator on platform_confirms;
+drop trigger if exists cc_audit_probe on platform_confirms;
+create trigger cc_audit_probe after insert or update or delete on platform_confirms for each row execute function cc_audit_probe('workspace_id');
+
 -- project_skills (project, audit)
 alter table project_skills enable row level security;
 alter table project_skills force row level security;
