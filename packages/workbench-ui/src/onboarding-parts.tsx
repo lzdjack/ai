@@ -2,6 +2,7 @@
 // small marks (plugin icon, repository tile).
 import type {
   ConnectorRow,
+  DeleteResult,
   CreateEnvAccountRequest,
   EnvAccountRow,
   EnvironmentRow,
@@ -42,7 +43,8 @@ export interface OnboardingCalls {
     id: string,
     body: UpdateConnectorRequest,
   ): Promise<ConnectorRow & { verify?: VerifyResult }>;
-  deleteConnector(id: string): Promise<unknown>;
+  /** the delete's event id comes back for the 5-second undo */
+  deleteConnector(id: string): Promise<DeleteResult>;
   remoteRepos(connectorId: string, q: string): Promise<{ items: RemoteRepo[]; has_more: boolean }>;
   attach(connectorId: string, remoteIds: string[]): Promise<RepoRow[]>;
   repos(): Promise<RepoRow[]>;
