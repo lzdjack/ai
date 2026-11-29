@@ -3,11 +3,14 @@
 // workbench (01 §3). 设置 → 项目 reopens the wizard at a step and comes back to itself when it is done.
 // Over all of them, the card of an invitation (06 §10.1): copied (read when the client starts or comes
 // back to the front), opened as a link, or typed in the avatar menu, which also switches workspaces.
-import type { Me } from '@cloudcraft/core-protocol';
+// Signed out, an invitation turns sign-up into joining it (design PC-邀请注册); signing in instead
+// keeps it, and the card asks once signed in.
+import type { InvitationPreview, Me } from '@cloudcraft/core-protocol';
 import {
   AccountMenu,
   AuthScreen,
   createInviteWatcher,
+  InviteDeadCard,
   InviteFlow,
   OnboardingScreen,
   storedSeenInvitations,
@@ -58,6 +61,11 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   const [invite, setInvite] = useState<Invite | null>(null);
   /** 退出并用 … 登录: the address the sign-in card starts with */
   const [signInAs, setSignInAs] = useState<string | null>(null);
+  /** signed out: what the server says about the invitation on screen */
+  const [outPreview, setOutPreview] = useState<{
+    invitation: string;
+    preview: InvitationPreview | 'dead';
+  } | null>(null);
   useEffect(() => {
     if (me === 'loading') api.me().then(setMe, () => setMe(null));
   }, [me]);
@@ -99,9 +107,11 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     () => onLink('join', (l) => offerRef.current({ invitation: l.invitation, source: 'link' })),
     [],
   );
-  // the clipboard is looked at only while the client is in front: on sign-in, and on coming back
+  // the clipboard is looked at only while the client is in front: on start, on signing in or out,
+  // and on coming back
+  const signedIn = me === 'loading' ? null : !!me;
   useEffect(() => {
-    if (!user) return;
+    if (signedIn === null) return;
     void watcher.check();
     const back = () => {
       if (document.visibilityState === 'visible') void watcher.check();
@@ -112,7 +122,28 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       window.removeEventListener('focus', back);
       document.removeEventListener('visibilitychange', back);
     };
-  }, [user, watcher]);
+  }, [signedIn, watcher]);
+  // signed out: preview it to show the invitation on the sign-up card (no sign-in needed)
+  const outInvitation = !me && invite ? invite.invitation : null;
+  useEffect(() => {
+    if (!outInvitation) return;
+    let alive = true;
+    inviteCalls.preview(outInvitation).then(
+      (preview) => {
+        if (alive) setOutPreview({ invitation: outInvitation, preview });
+      },
+      (e: { code?: string }) => {
+        if (!alive) return;
+        if (e.code === 'invitation.not_found')
+          return setOutPreview({ invitation: outInvitation, preview: 'dead' });
+        watcher.released(outInvitation);
+        setInvite(null);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [outInvitation, watcher]);
 
   const choose = (id: string, who: Me) => {
     setPicked(id);
@@ -130,31 +161,62 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   };
 
   if (me === 'loading') return null;
-  if (!me)
+  if (!me) {
+    const seen = outInvitation && outPreview?.invitation === outInvitation ? outPreview : null;
+    const authInvite =
+      seen && seen.preview !== 'dead'
+        ? { invitation: seen.invitation, preview: seen.preview }
+        : undefined;
     return (
-      <AuthScreen
-        key={signInAs ?? ''}
-        initialMode={
-          !signInAs && new URLSearchParams(location.search).get('auth') === 'register'
-            ? 'register'
-            : 'login'
-        }
-        defaultEmail={signInAs ?? undefined}
-        calls={{
-          login: async (e, p, r) => {
-            await api.login(e, p, r);
-            setSignInAs(null);
-            setMe('loading');
-          },
-          requestCode: api.requestCode,
-          register: async (v) => {
-            await api.register(v);
-            setSignInAs(null);
-            setMe('loading');
-          },
-        }}
-      />
+      <>
+        <AuthScreen
+          key={`${signInAs ?? ''} ${authInvite?.invitation ?? ''}`}
+          initialMode={
+            signInAs
+              ? 'login'
+              : new URLSearchParams(location.search).get('auth') === 'register'
+                ? 'register'
+                : undefined
+          }
+          defaultEmail={signInAs ?? undefined}
+          invite={authInvite}
+          calls={{
+            login: async (e, p, r) => {
+              await api.login(e, p, r);
+              setSignInAs(null);
+              setMe('loading');
+            },
+            requestCode: api.requestCode,
+            register: async (v) => {
+              try {
+                await api.register(v);
+              } catch (e) {
+                if (v.invitation && (e as { code?: string }).code === 'invitation.not_found')
+                  setOutPreview({ invitation: v.invitation, preview: 'dead' });
+                throw e;
+              }
+              if (v.invitation) {
+                void watcher.answered(v.invitation);
+                setInvite(null);
+              }
+              setSignInAs(null);
+              setMe('loading');
+            },
+          }}
+        />
+        {seen?.preview === 'dead' ? (
+          <InviteDeadCard
+            invitation={seen.invitation}
+            back="login"
+            onBack={() => {
+              void watcher.answered(seen.invitation);
+              setInvite(null);
+            }}
+          />
+        ) : null}
+      </>
     );
+  }
 
   const card = invite ? (
     <InviteFlow

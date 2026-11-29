@@ -1,10 +1,15 @@
 // Sign-in and sign-up (01 §9; approved designs PC-登录 / PC-注册). Pure views: the app passes the
 // calls (login, request a code, register) and shows what they return; errors stay on the field
-// ("邮箱或密码不对" under the password box), never a dialog.
+// ("邮箱或密码不对" under the password box), never a dialog. Opened with an invitation while signed
+// out, sign-up is the same card with the invitation on top (design PC-邀请注册, 06 §10.1): the
+// address the invitation is bound to is locked, the email code is still asked for.
+import type { InvitationPreview } from '@cloudcraft/core-protocol';
 import {
+  Avatar,
   EnterIcon,
   EyeIcon,
   LayersIcon,
+  LinkIcon,
   LockIcon,
   MailIcon,
   PlugIcon,
@@ -13,6 +18,7 @@ import {
   UserIcon,
   CheckIcon,
   useT,
+  type Translate,
 } from '@cloudcraft/ui-kit';
 import logo from '@cloudcraft/ui-kit/assets/app-logo.svg';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
@@ -26,7 +32,15 @@ export interface AuthCalls {
     displayName: string;
     password: string;
     workspaceName: string;
+    /** registering joins this invitation's workspace instead of creating one */
+    invitation?: string;
   }): Promise<void>;
+}
+
+/** An invitation opened while signed out, already previewed. */
+export interface AuthInvite {
+  invitation: string;
+  preview: InvitationPreview;
 }
 
 /** An error the call threw: `code` is the server's ApiError code, `message` already in the user's language. */
@@ -35,20 +49,22 @@ export interface AuthError {
   message: string;
 }
 
-function Shell(p: { children: ReactNode; footer: string }) {
+function Shell(p: { children: ReactNode; footer?: string; invite?: boolean }) {
   return (
     <div className="au-root">
       <div className="au-ring" style={{ width: 620, height: 620 }} />
       <div className="au-ring" style={{ width: 900, height: 900 }} />
       <div className="au-aura" style={{ width: 420, height: 420 }} />
       <span className="au-ver">{useT()('auth.version')}</span>
-      <div className="au-card glass">{p.children}</div>
-      <div className="au-ft">
-        <span className="pill glass">
-          <PlugIcon />
-          {p.footer}
-        </span>
-      </div>
+      <div className={`au-card glass${p.invite ? ' is-invite' : ''}`}>{p.children}</div>
+      {p.footer ? (
+        <div className="au-ft">
+          <span className="pill glass">
+            <PlugIcon />
+            {p.footer}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -98,10 +114,18 @@ export function AuthScreen(p: {
   calls: AuthCalls;
   initialMode?: 'login' | 'register';
   defaultEmail?: string;
+  /** opened with an invitation: sign-up joins it (signing in keeps it for the card after) */
+  invite?: AuthInvite;
 }) {
-  const [mode, setMode] = useState(p.initialMode ?? 'login');
+  const [mode, setMode] = useState(p.initialMode ?? (p.invite ? 'register' : 'login'));
   return mode === 'login' ? (
-    <LoginCard calls={p.calls} onMode={setMode} defaultEmail={p.defaultEmail} />
+    <LoginCard
+      calls={p.calls}
+      onMode={setMode}
+      defaultEmail={p.defaultEmail ?? p.invite?.preview.invited_email ?? undefined}
+    />
+  ) : p.invite ? (
+    <InviteRegisterCard calls={p.calls} onMode={setMode} invite={p.invite} />
   ) : (
     <RegisterCard calls={p.calls} onMode={setMode} />
   );
@@ -212,15 +236,9 @@ function LoginCard(p: {
   );
 }
 
-function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') => void }) {
-  const t = useT();
-  const [v, setV] = useState({
-    email: '',
-    code: '',
-    displayName: '',
-    password: '',
-    workspaceName: '',
-  });
+/** the fields of sign-up, the code's resend countdown and the call; shared by both sign-up cards */
+function useRegister(calls: AuthCalls, email: string, invitation?: string) {
+  const [v, setV] = useState({ email, code: '', displayName: '', password: '', workspaceName: '' });
   const [wait, setWait] = useState(0);
   const [error, setError] = useState<AuthError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -234,7 +252,7 @@ function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') =
   const sendCode = async () => {
     setError(null);
     try {
-      await p.calls.requestCode(v.email);
+      await calls.requestCode(v.email);
       setWait(60);
     } catch (x) {
       setError(errOf(x));
@@ -245,13 +263,167 @@ function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') =
     setBusy(true);
     setError(null);
     try {
-      await p.calls.register(v);
+      await calls.register(invitation ? { ...v, workspaceName: '', invitation } : v);
     } catch (x) {
       setError(errOf(x));
     } finally {
       setBusy(false);
     }
   };
+  return { v, set, wait, error, busy, sendCode, submit };
+}
+
+function CodeField(p: { r: ReturnType<typeof useRegister>; hint?: boolean }) {
+  const t = useT();
+  const { v, set, wait, error, sendCode } = p.r;
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div className="au-lab">
+        {t('auth.code')}
+        {p.hint ? <em>{t('auth.code.hint')}</em> : null}
+      </div>
+      <label className={`au-inp${error?.code === 'auth.code_invalid' ? ' is-error' : ''}`}>
+        <ShieldCheckIcon />
+        <input
+          className="is-code"
+          inputMode="numeric"
+          pattern="[0-9]{6}"
+          maxLength={6}
+          required
+          value={v.code}
+          onChange={set('code')}
+        />
+        <button type="button" className="au-cbtn" disabled={!!wait || !v.email} onClick={sendCode}>
+          {wait ? t('auth.code.resend_in', { s: wait }) : t('auth.code.send')}
+        </button>
+      </label>
+    </div>
+  );
+}
+
+function NameAndPassword(p: { r: ReturnType<typeof useRegister> }) {
+  const t = useT();
+  const { v, set } = p.r;
+  return (
+    <div className="au-grid" style={{ marginTop: 10 }}>
+      <div>
+        <div className="au-lab">{t('auth.nickname')}</div>
+        <label className="au-inp">
+          <UserIcon />
+          <input required maxLength={40} value={v.displayName} onChange={set('displayName')} />
+        </label>
+      </div>
+      <div>
+        <div className="au-lab">{t('auth.set_password')}</div>
+        <label className="au-inp">
+          <LockIcon />
+          <input
+            type="password"
+            autoComplete="new-password"
+            minLength={8}
+            required
+            value={v.password}
+            onChange={set('password')}
+            placeholder={t('auth.set_password.placeholder')}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+const roleName = (t: Translate, p: InvitationPreview) => p.role_name ?? t(`ik.role.${p.role_key}`);
+const hoursLeft = (iso: string) =>
+  Math.max(1, Math.round((new Date(iso).getTime() - Date.now()) / 3_600_000));
+
+/** Sign-up opened with an invitation (design PC-邀请注册): no workspace name, it joins that one. */
+function InviteRegisterCard(p: {
+  calls: AuthCalls;
+  onMode: (m: 'login' | 'register') => void;
+  invite: AuthInvite;
+}) {
+  const t = useT();
+  const { preview, invitation } = p.invite;
+  const bound = preview.invited_email;
+  const r = useRegister(p.calls, bound ?? '', invitation);
+  const name = preview.workspace_name;
+  const role = roleName(t, preview);
+  return (
+    <Shell invite>
+      <form onSubmit={r.submit} style={{ display: 'contents' }}>
+        <div className="row" style={{ marginBottom: 2 }}>
+          <span className="cc-tag cc-tag-b au-inv-tg">
+            <LinkIcon width={12} height={12} />
+            {t('auth.inv.tag', { h: hoursLeft(preview.expires_at) })}
+          </span>
+          <span className="grow" />
+          <button type="button" className="au-lnk f12" onClick={() => p.onMode('login')}>
+            {t('auth.inv.to_login')}
+          </button>
+        </div>
+        <div className="au-brand" style={{ marginTop: 2 }}>
+          <img src={logo} width={66} height={66} alt="" style={{ margin: '-2px 0 0' }} />
+          <div className="au-inv-title">{t('auth.inv.title', { name })}</div>
+        </div>
+        <div className="au-ctx">
+          <div className="row g10">
+            <Avatar
+              name={preview.inviter_name}
+              label={preview.inviter_name.slice(0, 1)}
+              size={36}
+              fontSize={14}
+            />
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="f13 w7 ell">
+                {t('auth.inv.by', { name: preview.inviter_name, ws: name })}
+              </div>
+              <div className="f12 t2" style={{ marginTop: 2 }}>
+                {preview.org_unit_name
+                  ? t('auth.inv.dept_role', { dept: preview.org_unit_name, role })
+                  : t('auth.inv.role', { role })}
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ marginTop: 14 }}>
+          <div className="au-lab">
+            {t('auth.work_email')}
+            {bound ? (
+              <span className="cc-tag cc-tag-g au-inv-bound">{t('auth.inv.bound')}</span>
+            ) : null}
+          </div>
+          <label className={`au-inp${bound ? ' is-ro' : ''}`}>
+            <MailIcon />
+            <input
+              type="email"
+              autoComplete="email"
+              required
+              readOnly={!!bound}
+              value={r.v.email}
+              onChange={r.set('email')}
+              placeholder={t('auth.email.placeholder')}
+            />
+            {bound ? <LockIcon width={15} height={15} /> : null}
+          </label>
+        </div>
+        <CodeField r={r} />
+        <NameAndPassword r={r} />
+        {r.error ? <div className="au-err">{r.error.message}</div> : null}
+        <button type="submit" className="au-btn" style={{ marginTop: 16 }} disabled={r.busy}>
+          {t('auth.inv.submit', { name })}
+        </button>
+        <div className="f12 t3" style={{ marginTop: 10, textAlign: 'center' }}>
+          {t('auth.inv.note', { name })}
+        </div>
+      </form>
+    </Shell>
+  );
+}
+
+function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') => void }) {
+  const t = useT();
+  const r = useRegister(p.calls, '');
+  const { v, set, error, busy, submit } = r;
   return (
     <Shell footer={t('auth.footer.register')}>
       <form onSubmit={submit} style={{ display: 'contents' }}>
@@ -279,56 +451,8 @@ function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') =
             />
           </label>
         </div>
-        <div style={{ marginTop: 10 }}>
-          <div className="au-lab">
-            {t('auth.code')}
-            <em>{t('auth.code.hint')}</em>
-          </div>
-          <label className={`au-inp${error?.code === 'auth.code_invalid' ? ' is-error' : ''}`}>
-            <ShieldCheckIcon />
-            <input
-              className="is-code"
-              inputMode="numeric"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              required
-              value={v.code}
-              onChange={set('code')}
-            />
-            <button
-              type="button"
-              className="au-cbtn"
-              disabled={!!wait || !v.email}
-              onClick={sendCode}
-            >
-              {wait ? t('auth.code.resend_in', { s: wait }) : t('auth.code.send')}
-            </button>
-          </label>
-        </div>
-        <div className="au-grid" style={{ marginTop: 10 }}>
-          <div>
-            <div className="au-lab">{t('auth.nickname')}</div>
-            <label className="au-inp">
-              <UserIcon />
-              <input required maxLength={40} value={v.displayName} onChange={set('displayName')} />
-            </label>
-          </div>
-          <div>
-            <div className="au-lab">{t('auth.set_password')}</div>
-            <label className="au-inp">
-              <LockIcon />
-              <input
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                required
-                value={v.password}
-                onChange={set('password')}
-                placeholder={t('auth.set_password.placeholder')}
-              />
-            </label>
-          </div>
-        </div>
+        <CodeField r={r} hint />
+        <NameAndPassword r={r} />
         <div style={{ marginTop: 10 }}>
           <div className="au-lab">
             {t('auth.workspace')}

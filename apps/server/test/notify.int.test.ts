@@ -8,7 +8,7 @@ import type {
   NotificationList,
   NotifySettingsView,
 } from '@cloudcraft/core-protocol';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
@@ -247,7 +247,10 @@ describe('通知防轰炸（P10c）', () => {
 
     // the hour passes: the summary pops up once
     await asOwner((tx) =>
-      tx.update(workItems).set({ runAfter: new Date() }).where(eq(workItems.id, digest!.id)),
+      tx
+        .update(workItems)
+        .set({ runAfter: sql`now()` })
+        .where(eq(workItems.id, digest!.id)),
     );
     await runNotifyDigests(db, 'test');
     await runNotifyDigests(db, 'test');

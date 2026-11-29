@@ -74,7 +74,7 @@ def pc_wrap(title, card_html, foot_text):
   <div class="aura" style="width:420px;height:420px;left:510px;top:240px"></div>
   <span class="ver">v1.0 · 一期</span>
   {card_html}
-  <div class="ft"><span class="pill glass">{PLUG}{foot_text}</span></div>
+  {f'<div class="ft"><span class="pill glass">{PLUG}{foot_text}</span></div>' if foot_text else ''}
 </div>''' + TAIL
 
 
@@ -185,9 +185,9 @@ invite_reg_card = f'''<div class="card glass" style="width:460px;padding:26px 36
     <div><div class="lab">设置密码</div><div class="inp">{LOCK}<span class="grow t3" style="font-size:13px">8 位以上字母数字</span></div></div>
   </div>
   <button class="btnL pri" style="margin-top:16px">验证并加入「星辰研发中心」</button>
-  <div class="f12 t3" style="margin-top:10px;text-align:center">同时为你建一个个人空间 · 注册即同意服务条款与隐私政策</div>
+  <div class="f12 t3" style="margin-top:10px;text-align:center">注册后直接进入「星辰研发中心」 · 注册即同意服务条款与隐私政策</div>
 </div>'''
-invite_reg_pc = pc_wrap("邀请注册 · PC", invite_reg_card, "邀请没有指定邮箱时，邮箱可以填你自己的工作邮箱")
+invite_reg_pc = pc_wrap("邀请注册 · PC", invite_reg_card, "")
 
 
 # ============ 3. 移动端 重设密码与邀请（3 屏 1440×1000） ============
