@@ -3,7 +3,8 @@
 // parameters, and facts the model claims (files must really exist). Facts such as changed files and
 // commit SHAs are never taken from the model; the executor reads them from git afterwards.
 // ask_user (P11c): the step stops and the flow waits for a person's answer (06 §5.6).
-// submit_diagnosis (M1d): no code has to change. report_progress and ack_supplement come with theirs.
+// submit_diagnosis (M1d): no code has to change. ack_supplement: what the
+// model does with a person's note that came while it ran (06 §5.5). report_progress comes with its own.
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -21,6 +22,7 @@ export const SUBMIT_DIAGNOSIS = 'submit_diagnosis';
 export const READ_SKILL = 'read_skill';
 export const STOP_FOR_PEOPLE = 'stop_for_people';
 export const ASK_USER = 'ask_user';
+export const ACK_SUPPLEMENT = 'ack_supplement';
 
 export const SubmitDeliveryParams = Type.Object({
   root_cause: Type.String({
@@ -70,6 +72,10 @@ export interface ToolRound {
   browserRepos?: string[];
   /** Skills the step may read on demand (docs/06 §5.9): `ref` is the version id */
   skills?: { ref: string; name: string; summary: string; body: string }[];
+  /** screenshots of the ticket the step may refer to; `ref` is what the model is given */
+  evidence?: { ref: string; id: string }[];
+  /** people's notes the step has been given while it ran */
+  supplements?: Set<string>;
 }
 
 export type ToolResult = { ok: true; text: string; record?: unknown } | { ok: false; text: string };
@@ -294,6 +300,13 @@ export const AskUserParams = Type.Object({
     maxItems: 4,
     description: 'Up to 4 short ready answers a person can pick with one click; may be empty.',
   }),
+  evidence: Type.Optional(
+    Type.Array(Type.String({ minLength: 1, maxLength: 80 }), {
+      maxItems: 3,
+      description:
+        'Refs of screenshots from the list in your task that show what the question is about.',
+    }),
+  ),
 });
 export type AskUser = Static<typeof AskUserParams>;
 
@@ -310,13 +323,54 @@ const askUser: HostTool = {
     parameters: AskUserParams,
   },
   once: true,
-  handle(params: AskUser) {
+  handle(params: AskUser, round) {
+    const known = new Map((round.evidence ?? []).map((e) => [e.ref, e.id]));
+    const unknown = (params.evidence ?? []).filter((r) => !known.has(r));
+    if (unknown.length)
+      return {
+        ok: false,
+        text: `no such screenshot: ${unknown.join(', ')}; available: ${[...known.keys()].join(', ') || 'none'}`,
+      };
     const options = [...new Set(params.options.map((o) => o.trim()).filter(Boolean))];
     return {
       ok: true,
       text: 'Question sent. Stop here; this step runs again with the answer.',
-      record: { ...params, options },
+      record: {
+        ...params,
+        options,
+        evidence: [...new Set((params.evidence ?? []).map((r) => known.get(r)!))],
+      },
     };
+  },
+};
+
+export const AckSupplementParams = Type.Object({
+  id: Type.String({ minLength: 1, maxLength: 80, description: 'The id of the <supplement>.' }),
+  adopted: Type.Boolean({
+    description: 'true: you do what it says in this run; false: you do not, and note says why.',
+  }),
+  note: Type.String({
+    minLength: 2,
+    maxLength: 300,
+    description: 'One sentence for the person: what you will do about it, or why not now.',
+  }),
+});
+export type AckSupplement = Static<typeof AckSupplementParams>;
+
+// a person's note reached the running step (06 §5.5); the host tells them what the model said
+const ackSupplement: HostTool = {
+  decl: {
+    name: ACK_SUPPLEMENT,
+    label: 'Answer a note',
+    description:
+      'Call once for each <supplement> a person sends while you work, right after reading it.',
+    parameters: AckSupplementParams,
+  },
+  once: false,
+  handle(params: AckSupplement, round) {
+    if (!round.supplements?.has(params.id))
+      return { ok: false, text: `no such supplement: ${params.id}` };
+    return { ok: true, text: 'Noted. Go on.', record: params };
   },
 };
 
@@ -327,6 +381,7 @@ export const HOST_TOOLS: Record<string, HostTool> = {
   [READ_SKILL]: readSkill as HostTool,
   [STOP_FOR_PEOPLE]: stopForPeople as HostTool,
   [ASK_USER]: askUser as HostTool,
+  [ACK_SUPPLEMENT]: ackSupplement as HostTool,
 };
 
 /**

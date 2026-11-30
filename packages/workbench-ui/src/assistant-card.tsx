@@ -1,8 +1,10 @@
 // The confirm card of the global assistant (06 §11.3; 01 §4): what it would change, one line per
 // ticket, and what became of it. The card shows what the database says each time it is read; the
-// caller confirms or cancels with the card's own token.
+// caller confirms or cancels with the card's own token. The ticket's AI shows the same card for what it
+// would tell the Bot (bot_instruct): one ticket, the one it is on, so without the list of tickets.
 import type { AssistantActionItem, AssistantActionView } from '@cloudcraft/core-protocol';
 import {
+  BotIcon,
   Button,
   CheckBoldIcon,
   CloseIcon,
@@ -57,7 +59,7 @@ export function ConfirmCard(p: {
   onResolve: (decision: 'confirm' | 'cancel') => Promise<void>;
   /** its time is up while it is on screen: read it again */
   onExpire: () => void;
-  onOpenTicket: (id: string) => void;
+  onOpenTicket?: (id: string) => void;
 }) {
   const t = useT();
   const a = p.action;
@@ -92,8 +94,23 @@ export function ConfirmCard(p: {
   const again = included.filter(
     (i) => i.result === 'pending' || (i.result === 'failed' && i.error !== CHANGED),
   ).length;
+  // what the Bot is told, and the way it reaches it
+  const how = a.action_type === 'bot_instruct' ? included[0]?.how : undefined;
+  const bot = a.action_type === 'bot_instruct';
+  const failed = bot ? included.find((i) => i.result === 'failed' || i.result === 'skipped') : null;
   let foot: ReactNode = null;
-  if (a.status === 'executed') foot = t('ast.card.foot.executed', { n: done });
+  if (bot)
+    foot =
+      a.status === 'executed'
+        ? t(`ast.card.bot.executed.${how}`)
+        : a.status === 'cancelled'
+          ? t('ast.card.bot.cancelled')
+          : changed
+            ? t('ast.card.bot.changed')
+            : a.status === 'expired' || !live
+              ? t('ast.card.bot.expired')
+              : null;
+  else if (a.status === 'executed') foot = t('ast.card.foot.executed', { n: done });
   else if (a.status === 'cancelled')
     foot = t(done ? 'ast.card.foot.cancelled_part' : 'ast.card.foot.cancelled', { done, left });
   else if (a.status === 'expired')
@@ -103,15 +120,24 @@ export function ConfirmCard(p: {
   return (
     <div className="card ast-card">
       <div className="row g8">
-        <span className="wb-icbox is-red" style={{ width: 26, height: 26, borderRadius: 8 }}>
-          <UndoIcon width={14} height={14} strokeWidth={2.2} />
+        <span
+          className={`wb-icbox ${bot && how !== 'reject' ? 'is-blue' : 'is-red'}`}
+          style={{ width: 26, height: 26, borderRadius: 8 }}
+        >
+          {bot ? (
+            <BotIcon width={14} height={14} />
+          ) : (
+            <UndoIcon width={14} height={14} strokeWidth={2.2} />
+          )}
         </span>
-        <span className="f14 w7 grow">{t('ast.card.reject', { n: included.length })}</span>
+        <span className="f14 w7 grow">
+          {bot ? t('ast.card.bot.title') : t('ast.card.reject', { n: included.length })}
+        </span>
         <span className={`cc-tag cc-tag-${TAG[a.status]}`}>{t(`ast.card.status.${a.status}`)}</span>
       </div>
       {a.comment ? (
         <div className="ast-card-cm">
-          <div className="f11 t3">{t('ast.card.comment')}</div>
+          <div className="f11 t3">{t(bot ? 'ast.card.bot.comment' : 'ast.card.comment')}</div>
           <div className="f13" style={{ marginTop: 3 }}>
             {a.comment}
           </div>
@@ -123,42 +149,56 @@ export function ConfirmCard(p: {
           <span>{t('ast.card.off_target')}</span>
         </div>
       ) : null}
-      <div className="col ast-card-items">
-        {a.items.map((i) => {
-          const why = note(i, !live, t);
-          return (
-            <div key={i.target_id} className="row g8 ast-card-it">
-              <Mark item={i} />
-              <span className="col grow" style={{ minWidth: 0 }}>
-                <span className="row g6">
-                  <span className={`f13 w6 ell${i.included ? '' : ' t3'}`}>{i.label}</span>
-                  {i.off_target ? (
-                    <span className="cc-tag cc-tag-r">{t('ast.card.off_tag')}</span>
+      {bot ? (
+        live ? (
+          <div className="f12 t2" style={{ marginTop: 10, lineHeight: 1.6 }}>
+            {t(`ast.card.bot.way.${how}`)}
+          </div>
+        ) : null
+      ) : (
+        <div className="col ast-card-items">
+          {a.items.map((i) => {
+            const why = note(i, !live, t);
+            return (
+              <div key={i.target_id} className="row g8 ast-card-it">
+                <Mark item={i} />
+                <span className="col grow" style={{ minWidth: 0 }}>
+                  <span className="row g6">
+                    <span className={`f13 w6 ell${i.included ? '' : ' t3'}`}>{i.label}</span>
+                    {i.off_target ? (
+                      <span className="cc-tag cc-tag-r">{t('ast.card.off_tag')}</span>
+                    ) : null}
+                  </span>
+                  {why ? (
+                    <span
+                      className={`f12 ${i.result === 'failed' ? 'ast-red' : i.result === 'done' ? 'ast-green' : 't3'}`}
+                    >
+                      {why}
+                    </span>
                   ) : null}
                 </span>
-                {why ? (
-                  <span
-                    className={`f12 ${i.result === 'failed' ? 'ast-red' : i.result === 'done' ? 'ast-green' : 't3'}`}
-                  >
-                    {why}
-                  </span>
-                ) : null}
-              </span>
-              <button
-                type="button"
-                className="f12 wb-link rv-plain"
-                onClick={() => p.onOpenTicket(i.target_id)}
-              >
-                {t('ast.row.open')}
-              </button>
-            </div>
-          );
-        })}
-      </div>
+                <button
+                  type="button"
+                  className="f12 wb-link rv-plain"
+                  onClick={() => p.onOpenTicket?.(i.target_id)}
+                >
+                  {t('ast.row.open')}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {live && failed ? (
+        <div className="cc-banner cc-banner-err" style={{ marginTop: 10 }}>
+          <WarnIcon width={14} height={14} />
+          <span>{itemError(failed.error, t)}</span>
+        </div>
+      ) : null}
       {live && a.drifted ? (
         <div className="cc-banner cc-banner-warn" style={{ marginTop: 10 }}>
           <WarnIcon width={14} height={14} />
-          <span>{t('ast.card.drifted')}</span>
+          <span>{t(bot ? 'ast.card.bot.drifted' : 'ast.card.drifted')}</span>
         </div>
       ) : null}
       {live && error ? (
@@ -171,7 +211,7 @@ export function ConfirmCard(p: {
         <div className="row g8" style={{ marginTop: 12 }}>
           <Button
             size="sm"
-            variant="red"
+            variant={bot && how !== 'reject' ? 'pri' : 'red'}
             disabled={!!busy || a.drifted}
             onClick={() => void run('confirm')}
           >
@@ -179,14 +219,18 @@ export function ConfirmCard(p: {
             {t(
               busy === 'confirm'
                 ? 'ast.card.running'
-                : retry
-                  ? 'ast.card.retry'
-                  : 'ast.card.confirm',
+                : bot
+                  ? retry
+                    ? 'ast.card.bot.again'
+                    : `ast.card.bot.confirm.${how}`
+                  : retry
+                    ? 'ast.card.retry'
+                    : 'ast.card.confirm',
               { n: retry ? again : included.length },
             )}
           </Button>
           <Button size="sm" disabled={!!busy} onClick={() => void run('cancel')}>
-            {t(retry ? 'ast.card.cancel_left' : 'ast.card.cancel')}
+            {t(retry && !bot ? 'ast.card.cancel_left' : 'ast.card.cancel')}
           </Button>
           <span className="grow" />
           <span className="f12 t3">{t('ast.card.valid', { at: shortTime(a.expires_at, t) })}</span>

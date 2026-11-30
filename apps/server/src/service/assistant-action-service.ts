@@ -1,5 +1,5 @@
-// Confirm cards (docs/06 §2.8 assistant_actions, §11.3): a write the global assistant's model asked for
-// waits here until its person confirms it.
+// Confirm cards (docs/06 §2.8 assistant_actions, §11.3): a write the model of the global assistant or of
+// a ticket's AI asked for waits here until its person confirms it.
 //   made:      one card per answer; what the ticket looked like is kept per item (digest) and over the
 //              whole card (state_digest); the token is derived on the server, only its hash is stored,
 //              and the model never sees it
@@ -14,12 +14,15 @@ import {
   type AssistantActionStatus,
   type AssistantActionType,
   type AssistantActionView,
+  type BotInstructWay,
   type ResolveAssistantActionRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   assistantActions,
+  botQuestions,
+  flowInstances,
   rounds,
   ticketAssignees,
   tickets,
@@ -29,7 +32,8 @@ import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { tr } from './i18n.ts';
 import type { ConnectorRegistry } from './plugins.ts';
-import { reviewIn, ticketNo } from './ticket-service.ts';
+import { addSupplement } from './supplement-service.ts';
+import { retryIn, reviewIn, ticketNo } from './ticket-service.ts';
 
 /** 06 §11.3: a card holds 20 items at most and can be confirmed for 15 minutes. */
 export const ACTION_ITEMS = 20;
@@ -111,6 +115,7 @@ const fingerprint = (
         i.delivery_digest ?? null,
         i.review_rev ?? null,
         i.comment ?? null,
+        ...(i.how ? [i.how] : []),
       ]),
   ]);
 
@@ -187,6 +192,101 @@ export async function draftReviewReject(
       };
     }),
   };
+}
+
+/** How the Bot can be told something about this ticket now; null: it cannot, with why. */
+export async function botWayOf(
+  tx: Tx,
+  userId: string,
+  t: Ticket,
+): Promise<{ how: BotInstructWay; round: Round } | { how: null; why: string }> {
+  const no = (why: string) => ({ how: null, why: `bot_instruct.${why}` }) as const;
+  const [mine] = await tx
+    .select({ id: ticketAssignees.id })
+    .from(ticketAssignees)
+    .where(and(eq(ticketAssignees.ticketId, t.id), eq(ticketAssignees.userId, userId)));
+  if (!mine) return no('not_assignee');
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  if (!round) return no('not_now');
+  if (round.executorType === 'human') return no('taken_over');
+  if (t.status === 'fixing' && round.status === 'fixing') return { how: 'supplement', round };
+  if (t.status === 'in_review' && round.status === 'delivered' && round.deliveryDigest)
+    return { how: 'reject', round };
+  if (t.status === 'needs_help' && round.status === 'needs_help' && round.flowInstanceId) {
+    const [asked] = await tx
+      .select({ id: botQuestions.id })
+      .from(botQuestions)
+      .where(and(eq(botQuestions.roundId, round.id), eq(botQuestions.status, 'open')));
+    if (asked) return no('question_open');
+    const [flow] = await tx
+      .select({ status: flowInstances.status })
+      .from(flowInstances)
+      .where(eq(flowInstances.id, round.flowInstanceId));
+    if (flow?.status === 'running') return { how: 'retry', round };
+  }
+  return no('not_now');
+}
+
+/** The card for telling the Bot what to do next with a ticket; null when it cannot be told now. */
+export async function draftBotInstruct(
+  tx: Tx,
+  userId: string,
+  t: Ticket,
+  text: string,
+): Promise<DraftAction | null> {
+  const way = await botWayOf(tx, userId, t);
+  if (!way.how) return null;
+  const states = await statesOf(tx, [t.id]);
+  return {
+    type: 'bot_instruct',
+    items: [
+      {
+        target_id: t.id,
+        label: `${ticketName(t)} ${t.title}`,
+        included: true,
+        off_target: false,
+        result: 'pending',
+        error: null,
+        digest: states.get(t.id)?.digest ?? '',
+        how: way.how,
+        round_no: way.round.roundNo,
+        comment: text,
+        ...(way.how === 'reject'
+          ? { delivery_digest: way.round.deliveryDigest!, review_rev: way.round.reviewRev }
+          : {}),
+      },
+    ],
+  };
+}
+
+/** Runs one item of a confirmed card with the service a person's click runs. */
+async function runItem(
+  tx: Tx,
+  ctx: ActorCtx,
+  connectors: ConnectorRegistry,
+  userId: string,
+  i: StoredActionItem,
+) {
+  if (i.how === 'supplement')
+    return addSupplement(tx, ctx, userId, i.target_id, i.round_no!, i.comment!);
+  if (i.how === 'retry') return retryIn(tx, ctx, userId, i.target_id, { note: i.comment! });
+  return reviewIn(
+    tx,
+    ctx,
+    userId,
+    i.target_id,
+    {
+      decision: 'reject',
+      round_no: i.round_no!,
+      delivery_digest: i.delivery_digest!,
+      review_rev: i.review_rev!,
+      comment: i.comment!,
+    },
+    connectors,
+  );
 }
 
 /**
@@ -291,6 +391,7 @@ export async function actionViews(
             off_target: i.off_target,
             result: i.result,
             error: i.error,
+            ...(i.how ? { how: i.how } : {}),
           })),
           expires_at: a.expiresAt.toISOString(),
           token: live ? tokenOf(secret, a.id, a.rev) : null,
@@ -310,13 +411,13 @@ export async function resolveAction(
   id: string,
   req: ResolveAssistantActionRequest,
 ): Promise<AssistantActionView> {
-  const opId = await inWorkspace(db, userId, ws, async (tx) => {
+  const held = await inWorkspace(db, userId, ws, async (tx) => {
     const [a] = await tx
-      .select({ opId: assistantActions.opId })
+      .select({ opId: assistantActions.opId, type: assistantActions.actionType })
       .from(assistantActions)
       .where(eq(assistantActions.id, id));
     if (!a) throw new ApiFailure(404, 'assistant_action.not_found');
-    return a.opId;
+    return a;
   });
   const refused = await inWorkspace(
     db,
@@ -372,22 +473,7 @@ export async function resolveAction(
       const results = new Map<string, string | null>();
       for (const i of todo)
         try {
-          await tx.transaction((sp) =>
-            reviewIn(
-              sp,
-              ctx,
-              userId,
-              i.target_id,
-              {
-                decision: 'reject',
-                round_no: i.round_no!,
-                delivery_digest: i.delivery_digest!,
-                review_rev: i.review_rev!,
-                comment: i.comment!,
-              },
-              o.connectors,
-            ),
-          );
+          await tx.transaction((sp) => runItem(sp, ctx, o.connectors, userId, i));
           results.set(i.target_id, null);
         } catch (e) {
           if (!(e instanceof ApiFailure)) console.error('assistant action', (e as Error).message);
@@ -418,7 +504,10 @@ export async function resolveAction(
       return null;
     },
     undefined,
-    { clientSource: 'global_ai', requestId: opId },
+    {
+      clientSource: held.type === 'bot_instruct' ? 'ticket_ai' : 'global_ai',
+      requestId: held.opId,
+    },
   );
   if (refused) throw refused;
   return inWorkspace(db, userId, ws, async (tx) =>

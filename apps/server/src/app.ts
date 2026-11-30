@@ -105,7 +105,7 @@ export function buildApp(o: {
   hostRoutes(app, o.db, evidenceDir);
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
-  skillRoutes(app, o.db, o.accounts);
+  skillRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
   oplogRoutes(app, o.db, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);

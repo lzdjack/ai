@@ -41,7 +41,8 @@ import { codeSourceOf } from './plugins.ts';
 import { openSecret, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 import { usedSkills } from './skill-service.ts';
-import { answersFor, retryNotesFor } from './bot-question-service.ts';
+import { applySupplementAcks, supplementsFor, unreadSupplements } from './supplement-service.ts';
+import { answersFor, evidenceFor, retryNotesFor } from './bot-question-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import {
   deliveryStepFinished,
@@ -134,6 +135,11 @@ export async function heartbeatAndPoll(
   auth: { runnerId: string; secret: string },
   req: HeartbeatRequest,
 ): Promise<HeartbeatResponse> {
+  // first and on its own: it locks rounds, which a write-back locks after the work item
+  if (req.supplements?.length)
+    await withRunnerTx(db, auth, (tx, ctx) =>
+      applySupplementAcks(tx, ctx, auth.runnerId, req.supplements!),
+    );
   return withRunnerTx(db, auth, async (tx, ctx) => {
     await touchRunner(tx, auth.runnerId, req.host);
     const renewed = await renewLeases(tx, auth.runnerId, req.leases, s.leaseSeconds);
@@ -142,7 +148,14 @@ export async function heartbeatAndPoll(
     const runner = await getRunner(tx, auth.runnerId);
     const assigned: StepAssignment[] = [];
     if (!runner.drainMode) assigned.push(...(await claimSteps(tx, ctx, s, runner, req.free_slots)));
-    return { lost, assigned, poll_ms: s.pollMs, ...(runner.drainMode ? { drain_mode: true } : {}) };
+    const supplements = await unreadSupplements(tx, [...renewed]);
+    return {
+      lost,
+      assigned,
+      poll_ms: s.pollMs,
+      ...(runner.drainMode ? { drain_mode: true } : {}),
+      ...(supplements.length ? { supplements } : {}),
+    };
   });
 }
 
@@ -237,16 +250,22 @@ async function assignment(
     const gateway = await gatewayOf(tx);
     if (gateway) config = { ...config, gateway };
     // what this step asked people and was answered, for the attempt the answer started (06 §5.6)
-    const answers =
-      flow.kind === 'round'
-        ? [
-            ...(await answersFor(tx, flow.id, run.nodeKey)),
-            ...(await retryNotesFor(tx, flow.id, run.nodeKey)),
-          ]
-        : [];
-    if (answers.length) {
-      const material = (config.material ?? {}) as Record<string, unknown>;
-      config = { ...config, material: { ...material, answers } };
+    if (flow.kind === 'round') {
+      const answers = [
+        ...(await answersFor(tx, flow.id, run.nodeKey)),
+        ...(await retryNotesFor(tx, flow.id, run.nodeKey)),
+      ];
+      const supplements = await supplementsFor(tx, flow.id);
+      const evidence = await evidenceFor(tx, flow.id);
+      config = {
+        ...config,
+        material: {
+          ...((config.material ?? {}) as Record<string, unknown>),
+          ...(answers.length ? { answers } : {}),
+          ...(supplements.length ? { supplements } : {}),
+          ...(evidence.length ? { evidence } : {}),
+        },
+      };
     }
   }
   const taken = await updateRow(tx, ctx, nodeRuns, run.id, { executorId: runnerId });
@@ -304,6 +323,13 @@ export async function completeRoundStep(
     // the round was taken over after this step was queued (06 §3.1 我来接手)
     if (step?.fence != null && p.fence_token !== undefined && step.fence !== p.fence_token)
       throw new LeaseLostError();
+    if (req.supplements?.length)
+      await applySupplementAcks(
+        tx,
+        ctx,
+        auth.runnerId,
+        req.supplements.map((s) => ({ work_item_id: item.id, ...s })),
+      );
     const snapshot = step?.snapshot as SkillsSnapshot | null | undefined;
     const used = step ? usedSkills(snapshot?.[step.key], req.output.skills_read) : [];
     await updateRow(tx, ctx, nodeRuns, p.node_run_id, {

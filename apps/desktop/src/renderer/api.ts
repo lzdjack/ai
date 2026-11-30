@@ -80,7 +80,9 @@ import type {
   RunnerEnrollment,
   RunnerStep,
   RunnerSummary,
+  SkillAiDraft,
   SkillDetail,
+  SkillLinkFile,
   SkillList,
 } from '@cloudcraft/core-protocol';
 import type {
@@ -468,6 +470,8 @@ export function skillCalls(ws: string): SkillCalls {
     create: (body) => call<SkillDetail>('POST', w, body),
     saveDraft: (id, body) => call<SkillDetail>('PUT', `${w}/${id}/draft`, body),
     copy: (id) => call<SkillDetail>('POST', `${w}/${id}/copy`),
+    readLink: (url) => call<SkillLinkFile>('POST', `${w}/read-link`, { url }),
+    aiDraft: (body) => call<SkillAiDraft>('POST', `${w}/ai-draft`, body),
     rollout: (id, body) => call<SkillDetail>('POST', `${w}/${id}/rollout`, body),
   };
 }
@@ -518,6 +522,9 @@ export function ticketCalls(ws: string) {
     ai: (id: string) => call<TicketAiThread>('GET', `${w}/tickets/${id}/ai`),
     ask: (id: string, text: string) =>
       call<TicketAiThread>('POST', `${w}/tickets/${id}/ai`, { text }),
+    /** the caller's answer to a card of the ticket's AI */
+    resolve: (id: string, body: ResolveAssistantActionRequest) =>
+      call<AssistantActionView>('POST', `${w}/assistant/actions/${id}/resolve`, body),
     create: (projectId: string, body: { title: string; body: string; priority: string }) =>
       call<TicketSummary>('POST', `${w}/projects/${projectId}/tickets`, body),
     /** what a round left for its reviewer: changes, evidence, logs, the caller's marks */

@@ -1,5 +1,6 @@
 // 宿主侧工具与事实覆写（docs/06 §5.4、§11.4）。E2：工具端与 submit_delivery。
 export {
+  ACK_SUPPLEMENT,
   ASK_USER,
   FINISHING_TOOLS,
   HOST_TOOLS,
@@ -9,6 +10,7 @@ export {
   SUBMIT_DIAGNOSIS,
   SubmitDeliveryParams,
   workFile,
+  type AckSupplement,
   type AskUser,
   type HostTool,
   type StopForPeople,

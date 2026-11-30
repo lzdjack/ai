@@ -41,6 +41,8 @@ export const botQuestions = projectTable(
     why: text().notNull(),
     tried: text(),
     options: jsonb().$type<string[]>().notNull().default([]),
+    /** screenshots it refers to (evidences.id), checked by the host and again by the server */
+    evidenceRefs: jsonb().$type<string[]>().notNull().default([]),
     status: text().notNull().default('open'),
     answer: text(),
     answeredBy: uuid().references(() => users.id),
@@ -139,15 +141,15 @@ export interface StoredActionItem extends AssistantActionItem {
   round_no?: number;
   delivery_digest?: string;
   review_rev?: number;
-  /** review_reject: the comment handed to the Bot (the same on every item) */
+  /** review_reject, bot_instruct: the words handed to the Bot (the same on every item) */
   comment?: string;
 }
 
 /**
- * A confirm card of the global assistant (06 §2.8 assistant_actions, §11.3): a write the model asked
- * for, held until its person confirms it with the card's one-time token. Only its person reads it.
- * The writes it runs leave their own events (client_source 'global_ai'); the card itself, like the
- * conversation, does not.
+ * A confirm card of the global assistant or a ticket's AI (06 §2.8 assistant_actions, §11.3): a write
+ * the model asked for, held until its person confirms it with the card's one-time token. Only its
+ * person reads it. The writes it runs leave their own events (client_source 'global_ai' or
+ * 'ticket_ai'); the card itself, like the conversation, does not.
  */
 export const assistantActions = workspaceTable(
   'assistant_actions',

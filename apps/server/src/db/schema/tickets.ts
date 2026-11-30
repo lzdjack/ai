@@ -23,6 +23,7 @@ import {
   ROUND_STATUSES,
   type SecondReview,
   TICKET_STATUSES,
+  type SupplementStatus,
 } from '@cloudcraft/core-protocol';
 
 export const environments = projectTable(
@@ -160,6 +161,16 @@ export const ticketAssignees = projectTable(
   ],
 );
 
+/** A person's note to the Bot while the round runs (06 §5.5), and what it said about it. */
+export interface StoredSupplement {
+  id: string;
+  text: string;
+  by: string;
+  at: string;
+  status: SupplementStatus;
+  note: string | null;
+}
+
 export const rounds = projectTable(
   'rounds',
   {
@@ -185,6 +196,8 @@ export const rounds = projectTable(
     helpReason: text(),
     /** notes people gave with 「补充后让 Bot 重试」: [{node_key, reason, note, by, at}] (06 §3.1) */
     retryNotes: jsonb().notNull().default([]),
+    /** notes people sent to the Bot while the round ran (06 §5.5), and what it said about each */
+    supplements: jsonb().$type<StoredSupplement[]>().notNull().default([]),
     deliveryMode: text(),
     deliveryPayload: jsonb(),
     deliveryDigest: text(),

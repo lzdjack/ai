@@ -1,8 +1,10 @@
 // /v1 routes of Skills (docs/06 §5.9; 01 §12.6 流程模板 → 节点 Skills, §13 Dock「Skills」).
 import {
   CreateSkillRequest,
+  ImportSkillLinkRequest,
   SaveSkillDraftRequest,
   SetProjectSkillRequest,
+  SkillAiRequest,
   SkillRolloutRequest,
   SkillVersionRequest,
 } from '@cloudcraft/core-protocol';
@@ -12,7 +14,10 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
+import type { ModelProxy } from '../service/model-proxy.ts';
+import * as assist from '../service/skill-assist-service.ts';
 import * as sk from '../service/skill-service.ts';
+import type { SourceSettings } from '../service/source-service.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 const Workspace = Type.Object({ ws: uuid });
@@ -21,7 +26,13 @@ const Skill = Type.Object({ ws: uuid, sid: uuid });
 const ProjectSkill = Type.Object({ ws: uuid, id: uuid, sid: uuid });
 type P = Partial<Static<typeof ProjectSkill>> & { ws: string };
 
-export function skillRoutes(app: FastifyInstance, db: Db, a: AccountSettings) {
+export function skillRoutes(
+  app: FastifyInstance,
+  db: Db,
+  a: AccountSettings,
+  s: SourceSettings,
+  proxy?: ModelProxy,
+) {
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -40,7 +51,17 @@ export function skillRoutes(app: FastifyInstance, db: Db, a: AccountSettings) {
       sk.setProjectSkill(db, user(req), p(req).ws, p(req).id!, p(req).sid!, req.body as never),
   );
   app.get('/v1/workspaces/:ws/skills', { schema: { params: Workspace } }, async (req) =>
-    sk.workspaceSkillList(db, user(req), p(req).ws),
+    sk.workspaceSkillList(db, user(req), p(req).ws, (tx) => assist.linkSourcesOf(tx, s, user(req))),
+  );
+  app.post(
+    '/v1/workspaces/:ws/skills/read-link',
+    { schema: { params: Workspace, body: ImportSkillLinkRequest } },
+    async (req) => assist.readSkillLink(db, s, user(req), p(req).ws, req.body as never),
+  );
+  app.post(
+    '/v1/workspaces/:ws/skills/ai-draft',
+    { schema: { params: Workspace, body: SkillAiRequest } },
+    async (req) => assist.draftSkill(db, s, proxy, user(req), p(req).ws, req.body as never),
   );
   app.put(
     '/v1/workspaces/:ws/skills/:sid/draft',

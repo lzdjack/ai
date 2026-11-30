@@ -27,6 +27,8 @@ const detail = (over: Record<string, unknown>) =>
         started_at: '2026-11-29T01:00:00Z',
         steps: [],
         auto_retries: [],
+        supplements: [],
+        skills: [],
         takeover: null,
         review: null,
         delivery: {

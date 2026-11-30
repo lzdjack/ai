@@ -187,6 +187,53 @@
 }
 
 /* rail */
+.sk-ai {
+  position: relative;
+  flex: none;
+  padding: 14px 14px 12px;
+  background: var(--glass-2);
+  border-radius: 18px;
+  box-shadow: 0 12px 30px -14px rgba(120, 80, 220, 0.55);
+}
+.sk-ai::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 19.5px;
+  padding: 1.5px;
+  background: linear-gradient(90deg, #4f8bff, #9b5cff, #ff5fa8);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.sk-ai-ic {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+}
+.sk-ai-me {
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 10px 0 0 auto;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.sk-ai-note {
+  margin-top: 10px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.wb-field.sk-ai-in {
+  margin-top: 10px;
+  min-height: 56px;
+  resize: none;
+  font-size: 13px;
+}
 .sk-card {
   padding: 12px 14px;
 }
@@ -255,6 +302,15 @@
 }
 .sk-imp-seg {
   margin-top: 16px;
+}
+.sk-link {
+  margin-top: 12px;
+}
+.sk-link .cc-btn {
+  flex: none;
+}
+.sk-drop.is-static {
+  cursor: default;
 }
 .sk-drop {
   margin-top: 12px;

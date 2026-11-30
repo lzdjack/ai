@@ -1,6 +1,7 @@
 // From the ticket API (core-protocol DTOs) to the workbench view models (types.ts). Pure functions:
 // the app passes the translator and what it fetched (evidence images as object URLs).
 import type {
+  AssistantActionView,
   Citation,
   DeliveryCard,
   EnvironmentRow,
@@ -237,10 +238,13 @@ const AI_ERRORS = ['no_model', 'proxy_offline', 'model_failed', 'lost'];
 
 /** The caller's conversation with the ticket AI, as the bottom of the conversation. */
 function aiFlow(thread: TicketAiThread, t: Translate): FlowItemVM[] {
+  const cardOf = (m: TicketAiThread['items'][number]): AssistantActionView | undefined =>
+    m.blocks.flatMap((b) => (b.block_type === 'confirm_card' && b.action ? [b.action] : []))[0];
   return thread.items.map((m): FlowItemVM => {
-    const text = m.blocks.map((b) => (b.block_type === 'text' ? b.text : '')).join('\n');
+    const text = m.blocks.flatMap((b) => (b.block_type === 'text' ? [b.text] : [])).join('\n');
     const at = shortTime(m.created_at, t);
     if (m.role === 'user') return { kind: 'user', text, note: t('wb.ai.asked_note', { at }) };
+    const card = cardOf(m);
     const code = m.error?.replace(/^ticket_ai\./, '') ?? '';
     return {
       kind: 'ai',
@@ -259,8 +263,62 @@ function aiFlow(thread: TicketAiThread, t: Translate): FlowItemVM[] {
           : [],
       ),
       at,
+      ...(card ? { card } : {}),
     };
   });
+}
+
+const SUPPLEMENT_TONE = { adopted: 'g', declined: 'o', read: 'b', sent: 'n', late: 'o' } as const;
+
+/** The last word on a note to the Bot: one it had not read when the round ended was too late. */
+const supplementState = (
+  r: TicketDetail['rounds'][number],
+  s: TicketDetail['rounds'][number]['supplements'][number],
+) => (s.status === 'sent' && r.status !== 'fixing' ? 'late' : s.status);
+
+/** Notes sent while a round ran, each with what the Bot made of it. */
+function supplementFlow(r: TicketDetail['rounds'][number], t: Translate): FlowItemVM[] {
+  return r.supplements.map((s): FlowItemVM => {
+    const state = supplementState(r, s);
+    const at = shortTime(s.at, t);
+    return {
+      kind: 'supplement',
+      text: s.text,
+      by: s.by_me
+        ? t('wb.supplement.mine', { at })
+        : t('wb.supplement.other', { name: s.by_name, at }),
+      state: { tone: SUPPLEMENT_TONE[state], text: t(`wb.supplement.${state}`) },
+      reply: s.note ?? t(`wb.supplement.${state}.text`),
+    };
+  });
+}
+
+/** 本轮采用: the round's material, the caller's and others' notes, the rules it loaded. */
+function usedVM(
+  d: TicketDetail,
+  r: TicketDetail['rounds'][number],
+  t: Translate,
+): NonNullable<TicketDetailVM['rail']['used']> {
+  const last = r.supplements[r.supplements.length - 1];
+  const state = last && supplementState(r, last);
+  return {
+    material: t(d.source ? 'wb.rail.used.material.source' : 'wb.rail.used.material.manual'),
+    mine:
+      last && state
+        ? {
+            text: t('wb.rail.used.count', {
+              n: r.supplements.length,
+              status: t(`wb.supplement.${state}`),
+            }),
+            tone: state === 'adopted' ? 'ok' : 'muted',
+          }
+        : { text: t('wb.rail.used.none'), tone: 'muted' },
+    rules: r.skills.length
+      ? r.skills.length > 1
+        ? t('wb.rail.used.rules_more', { name: r.skills[0]!, n: r.skills.length })
+        : r.skills[0]!
+      : null,
+  };
 }
 
 export function ticketVM(
@@ -331,6 +389,16 @@ export function ticketVM(
         title: q.title,
         why: q.why,
         tried: q.tried,
+        shots: q.evidence.map((e) => ({
+          id: e.id,
+          label: t(e.side === 'base' ? 'wb.question.shot_base' : 'wb.question.shot_head', {
+            round: e.round_no,
+          }),
+          round: e.round_no,
+          gone: !e.available,
+          ...(o.images[e.id] ? { image: o.images[e.id]! } : {}),
+        })),
+        ruleSaved: !!q.rule_skill_id,
         options: q.options,
         by: q.step_title ? `Bot · ${q.step_title}` : 'Bot',
         at: shortTime(q.asked_at, t),
@@ -353,6 +421,8 @@ export function ticketVM(
     ];
     // what was asked and answered comes before what the round went on to do
     flow.push(...questions.filter((q) => q !== asking).flatMap(question));
+    const running = r === last && r.status === 'fixing' && !delivered;
+    if (!running) flow.push(...supplementFlow(r, t));
     const paused = !!asking && r === last;
     const reviewable =
       r === last && d.status === 'in_review' && d.is_assignee && r.status === 'delivered';
@@ -418,6 +488,7 @@ export function ticketVM(
           }
         : {}),
     });
+    if (running) flow.push(...supplementFlow(r, t));
     // steps that could not be run and started over by themselves (06 §5.8)
     for (const a of r.auto_retries)
       flow.push({
@@ -620,6 +691,9 @@ export function ticketVM(
     composer: {
       answering: asking && d.is_assignee ? asking.id : null,
       busy: !!o.ai?.busy,
+      ...(asking && d.is_assignee
+        ? { rule: { project: o.projectName, question: asking.title } }
+        : {}),
     },
     rail: {
       ...(d.completion?.can
@@ -684,6 +758,7 @@ export function ticketVM(
           ? { confirm: { url: d.source?.url ?? null } }
           : {}),
       },
+      ...(last?.executor === 'bot' && d.status !== 'done' ? { used: usedVM(d, last, t) } : {}),
       ...(canTake
         ? {
             next: {

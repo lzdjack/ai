@@ -9,6 +9,7 @@ import type {
   AgentStartContext,
   AgentStopReason,
 } from '@cloudcraft/core-protocol';
+import type { SupplementInbox } from './supplements.ts';
 
 export interface DriveLimits {
   timeoutMs: number;
@@ -52,6 +53,8 @@ export async function driveAgent(o: {
   limits?: Partial<DriveLimits>;
   signal: AbortSignal;
   onEvent?: (e: AgentEvent) => void;
+  /** people's notes while it runs */
+  inbox?: SupplementInbox;
 }): Promise<DriveResult> {
   const limits = { ...DEFAULT_DRIVE_LIMITS, ...o.limits };
   const r: DriveResult = {
@@ -79,7 +82,10 @@ export async function driveAgent(o: {
   let failing = { key: '', count: 0 };
   session.on((e) => {
     o.onEvent?.(e);
-    if (e.type === 'turn_end' && ++r.turns >= limits.maxTurns) halt('max_turns');
+    if (e.type === 'turn_end') {
+      o.inbox?.turnEnded();
+      if (++r.turns >= limits.maxTurns) halt('max_turns');
+    }
     if (e.type === 'tool_start') lastStart.set(e.tool, `${e.tool} ${e.summary}`);
     if (e.type === 'tool_end') {
       r.tool_calls += 1;
@@ -118,6 +124,7 @@ export async function driveAgent(o: {
     ]);
 
   try {
+    o.inbox?.attach(session.steer ? (text) => session.steer!(text) : null);
     let end = state.stop ? null : await run(o.task);
     if (end && !state.stop && end.reason === 'crashed') {
       r.error = end.error;
@@ -133,6 +140,7 @@ export async function driveAgent(o: {
     }
     r.stop_reason = state.stop ?? (o.finished() ? 'delivered' : 'no_delivery');
   } finally {
+    o.inbox?.attach(null);
     clearTimeout(timer);
     o.signal.removeEventListener('abort', onAbort);
     await session.close().catch(() => {});

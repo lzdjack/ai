@@ -85,6 +85,20 @@ const fake: CodeSourceConnector = {
   getMergeRequest: () => Promise.reject(new Error('not used here')),
   mergeMergeRequest: () => Promise.reject(new Error('not used here')),
   isAncestor: () => Promise.resolve(false),
+  // links look like http://git.test/<path>
+  readLink: async (_c, _k, url) => {
+    if (!url.startsWith('http://git.test/')) return null;
+    const path = url.slice('http://git.test/'.length);
+    return {
+      path,
+      text:
+        path === 'team/rules.md'
+          ? '# 团队规范\n1. 先写测试。\n密码: hunter2\n'
+          : path.endsWith('long.md')
+            ? 'x'.repeat(20_001)
+            : null,
+    };
+  },
 };
 
 let t: TestDb;
@@ -1428,6 +1442,280 @@ describe('Bot 提问与本单 AI（P11c）', () => {
   });
 });
 
+describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2e）', () => {
+  it('修复中从输入框让 Bot 改做：确认后才送到正在跑的步骤，Bot 的回执显示在单子上；它带截图提问、回答存成草稿规则，启用后下一轮才用；待审核时同一句话是打回', async () => {
+    const reporter = (
+      await su.query<{ id: string }>(
+        `insert into users (email, display_name) values ('tk-bot-other@test.local', 'other') returning id`,
+      )
+    ).rows[0]!.id;
+    await su.query(`insert into workspace_members (workspace_id, user_id) values ($1, $2)`, [
+      A.workspaceId,
+      reporter,
+    ]);
+    await su.query(
+      `insert into role_bindings (workspace_id, user_id, role_id)
+       select $1, $2, id from roles where workspace_id = $1 and is_owner`,
+      [A.workspaceId, reporter],
+    );
+    const otherAuth = `Bearer ${signAccessToken(settings, reporter)}`;
+    const heartbeat = async (body: Record<string, unknown>) =>
+      (
+        await call(
+          'POST',
+          RUNNER_PATHS.heartbeatAndPoll,
+          { free_slots: 0, leases: [], ...body },
+          runnerAuth,
+        )
+      ).body as unknown as HeartbeatResponse;
+    const complete = async (
+      s: StepAssignment,
+      outcome: string,
+      output: Record<string, unknown>,
+      extra: Record<string, unknown> = {},
+    ) => {
+      const r = await call(
+        'POST',
+        RUNNER_PATHS.completeRoundStep,
+        {
+          work_item_id: s.work_item_id,
+          lease_token: s.lease_token,
+          fence: s.fence,
+          outcome,
+          output,
+          take_next: true,
+          ...extra,
+        },
+        runnerAuth,
+      );
+      expect(r.status).toBe(200);
+      return r.body.next as StepAssignment;
+    };
+    const start = async (flowId: string) => {
+      const hb = await heartbeat({ free_slots: 8 });
+      const prepare = hb.assigned.find((s) => s.flow_instance_id === flowId)!;
+      return complete(prepare, 'done', {});
+    };
+    const shot = async (s: StepAssignment, name: string) => {
+      const data = crypto.randomBytes(64);
+      return (
+        await call(
+          'POST',
+          RUNNER_PATHS.uploadEvidence,
+          {
+            work_item_id: s.work_item_id,
+            lease_token: s.lease_token,
+            fence: s.fence,
+            name,
+            sha256: crypto.createHash('sha256').update(data).digest('hex'),
+            content_type: EVIDENCE_TYPES.screenshot,
+            data_base64: data.toString('base64'),
+          },
+          runnerAuth,
+        )
+      ).body.id as string;
+    };
+
+    // a screenshot of another ticket, which may never show up under this one's question
+    const foreign = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '别的单',
+      body: 'x',
+    });
+    const foreignShot = await shot(await start(foreign.body.flow_id as string), 'base-other.png');
+
+    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '考勤入口点不动',
+      body: '员工账号点了没反应',
+    });
+    const id = created.body.id as string;
+    const fix = await start(created.body.flow_id as string);
+    expect(fix.node_key).toBe('fix');
+    const ownShot = await shot(fix, 'base-entry.png');
+
+    type Round = {
+      supplements: {
+        id: string;
+        text: string;
+        status: string;
+        note: string | null;
+        by_me: boolean;
+      }[];
+    };
+    const roundOf = async (n = 1) =>
+      ((await call('GET', `${ws()}/tickets/${id}`)).body.rounds as Round[])[n - 1]!;
+    const say = async (text: string, auth?: string) => {
+      await call('POST', `${ws()}/tickets/${id}/ai`, { text }, auth);
+      for (let i = 0; i < 100; i++) {
+        const th = (await call('GET', `${ws()}/tickets/${id}/ai`, undefined, auth))
+          .body as unknown as TicketAiThread;
+        if (!th.busy) return th.items.at(-1)!;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error('the answer never came');
+    };
+    const cardOf = (m: TicketAiThread['items'][number]) => {
+      const b = m.blocks.find((x) => x.block_type === 'confirm_card');
+      return b?.block_type === 'confirm_card' ? b.action! : null;
+    };
+    const confirm = (a: { id: string; token: string | null }, auth?: string) =>
+      call(
+        'POST',
+        `${ws()}/assistant/actions/${a.id}/resolve`,
+        { decision: 'confirm', token: a.token },
+        auth,
+      );
+
+    // ---- while it works: nothing reaches the Bot before the person confirms ----
+    const words = '我已在群里和后端确认：schedule 字段会修好；前端只要兜住空值。';
+    reply = () => ({ answer: '等你确认后转给 Bot。', sources: [], bot: words });
+    const notMine = await say('让 Bot 改', otherAuth);
+    expect(cardOf(notMine)).toBeNull();
+    expect(modelCalls.at(-1)!.body.messages[0]!.content).toContain('cannot be told anything');
+    const card = cardOf(await say('告诉 Bot 前端只要兜住空值'))!;
+    expect(card).toMatchObject({
+      action_type: 'bot_instruct',
+      status: 'pending',
+      comment: words,
+      items: [{ how: 'supplement' }],
+    });
+    const leases = [{ work_item_id: fix.work_item_id, lease_token: fix.lease_token }];
+    expect((await heartbeat({ leases })).supplements).toBeUndefined();
+    expect((await confirm(card)).body.status).toBe('executed');
+    // pressing again gives the same result and sends nothing twice
+    await confirm(card);
+    const sent = (await heartbeat({ leases })).supplements!;
+    expect(sent).toEqual([{ work_item_id: fix.work_item_id, id: expect.any(String), text: words }]);
+    const note = sent[0]!.id;
+
+    // the Bot's word on it, only ever forward; a report for work the runner does not hold is ignored
+    const told = (status: string, extra: Record<string, unknown> = {}) => ({
+      work_item_id: fix.work_item_id,
+      id: note,
+      status,
+      ...extra,
+    });
+    await heartbeat({
+      leases,
+      supplements: [{ ...told('adopted'), work_item_id: crypto.randomUUID() }],
+    });
+    expect((await roundOf()).supplements[0]).toMatchObject({ status: 'sent', by_me: true });
+    expect((await heartbeat({ leases, supplements: [told('read')] })).supplements).toBeUndefined();
+    await heartbeat({
+      leases,
+      supplements: [told('adopted', { note: '只改前端空值兜底。' })],
+    });
+    await heartbeat({ leases, supplements: [told('read')] });
+    expect((await roundOf()).supplements[0]).toMatchObject({
+      text: words,
+      status: 'adopted',
+      note: '只改前端空值兜底。',
+    });
+
+    // ---- it asks, with a screenshot ----
+    await complete(fix, 'asked', {
+      question: {
+        title: '应当用哪种账号复现？',
+        why: '同一版本下管理员可以打开',
+        tried: '管理员、普通员工',
+        options: ['用员工账号'],
+        evidence: [ownShot, foreignShot],
+      },
+    });
+    const d = await waitStatus(id, 'needs_help');
+    const q = (d.questions as { id: string; evidence: unknown }[])[0]!;
+    expect(q.evidence).toEqual([
+      { id: ownShot, round_no: 1, side: 'base', name: 'base-entry.png', available: true },
+    ]);
+    // while it waits for the answer the Bot is not told anything else
+    expect(cardOf(await say('让 Bot 换个办法'))).toBeNull();
+
+    // ---- the answer, kept as a rule ----
+    const answered = await call('POST', `${ws()}/tickets/${id}/questions/${q.id}/answer`, {
+      answer: '先用普通员工账号复现',
+      save_rule: true,
+    });
+    expect(answered.status).toBe(200);
+    const ruleId = (answered.body.questions as { rule_skill_id: string }[])[0]!.rule_skill_id;
+    const rule = (await call('GET', `${ws()}/skills/${ruleId}`)).body as unknown as {
+      rev: number;
+      status: string;
+      origin: unknown;
+      latest: { body: string };
+    };
+    expect(rule).toMatchObject({
+      status: 'draft',
+      origin: { via: 'answer', question_id: q.id, ticket_no: created.body.no },
+    });
+    expect(rule.latest.body).toContain('先用普通员工账号复现');
+
+    const hb = await heartbeat({ free_slots: 8 });
+    const again = hb.assigned.find((s) => s.flow_instance_id === created.body.flow_id)!;
+    const material = again.config.material as {
+      supplements: unknown;
+      evidence: { ref: string; id: string }[];
+    };
+    expect(material.supplements).toEqual([{ id: note, text: words }]);
+    expect(material.evidence).toMatchObject([{ ref: 'E1', id: ownShot }]);
+    const rulesOf = (s: StepAssignment) => JSON.stringify(s.config.skills ?? {});
+    expect(rulesOf(again)).not.toContain('先用普通员工账号复现');
+    expect(
+      (
+        await call('POST', `${ws()}/skills/${ruleId}/rollout`, {
+          rev: rule.rev,
+          projects: [{ project_id: A.projectId, enabled: true }],
+        })
+      ).body.status,
+    ).toBe('active');
+
+    // ---- delivered: the same words send it back ----
+    const branch = `fix/main/${created.body.no as string}`;
+    const head = sha();
+    const verify = await complete(again, 'done', {
+      delivery: { root_cause: 'a', summary: 'b', verification: 'c' },
+      changes: [
+        {
+          repo: 'demo-web',
+          base_sha: 'b'.repeat(40),
+          head_sha: head,
+          files: ['M src/Entry.tsx'],
+          added: 1,
+          deleted: 0,
+        },
+      ],
+      touched_tests: [],
+    });
+    heads.set(`21:${branch}`, head);
+    await complete(verify, 'done', {
+      verdict: {
+        repro_fails_before: true,
+        repro_passes_after: true,
+        typecheck: true,
+        tests: true,
+      },
+      pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+      digests: {},
+    });
+    await waitStatus(id, 'in_review');
+    reply = () => ({ answer: '等你确认后打回。', sources: [], bot: '加上加载中的状态' });
+    const back = cardOf(await say('让 Bot 再加上加载中的状态'))!;
+    expect(back.items[0]!.how).toBe('reject');
+    expect((await confirm(back)).body.status).toBe('executed');
+    const second = (await call('GET', `${ws()}/tickets/${id}`)).body;
+    expect(second).toMatchObject({ status: 'fixing', current_round: 2 });
+    const flow2 = (second.rounds as { flow_id: string }[])[1]!.flow_id;
+    const fix2 = await start(flow2);
+    expect((fix2.config.material as { review: { comment: string } }).review.comment).toBe(
+      '加上加载中的状态',
+    );
+    expect(rulesOf(fix2)).toContain('先用普通员工账号复现');
+    const ev = await su.query(
+      `select distinct client_source from events where entity_type = 'reviews' and entity_id in
+       (select id from reviews where comment = '加上加载中的状态')`,
+    );
+    expect(ev.rows).toEqual([{ client_source: 'ticket_ai' }]);
+  }, 60_000);
+});
+
 describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目各用各的版本', () => {
   type Detail = {
     id: string;
@@ -1568,6 +1856,94 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     const used = (await get(d.id)).rounds.find((r) => r.ticket_no === tk.body.no);
     expect(used).toMatchObject({ round_no: 1, version_no: 2, running: true });
   });
+
+  it('M2k-2：贴文件链接导入成草稿，非本平台 / 非文本 / 找不到 / 太长都说清楚；AI 起草和改只给结果不落库，采用后仍是草稿，启用前任何轮次不带、启用后下一轮才带', async () => {
+    expect(((await call('GET', sk())).body as { link_sources: string[] }).link_sources).toEqual([
+      'Fake',
+    ]);
+    const read = (url: string) => call('POST', sk('read-link'), { url });
+    const f = await read('http://git.test/team/rules.md');
+    expect(f.body).toMatchObject({ file_name: 'rules.md', path: 'team/rules.md' });
+    for (const [url, code] of [
+      ['http://other.test/team/rules.md', 'skill.link_unknown'],
+      ['http://git.test/src/a.ts', 'skill.link_not_text'],
+      ['http://git.test/team/none.md', 'skill.link_not_found'],
+      ['http://git.test/team/long.md', 'skill.link_too_big'],
+    ] as const)
+      expect((await read(url)).body.code).toBe(code);
+    const linked = (
+      await call('POST', sk(), {
+        name: '团队规范',
+        kind: 'coding',
+        load_mode: 'on_demand',
+        summary: '团队规范',
+        body: f.body.text,
+        draft: true,
+        origin: { via: 'link', file_name: 'rules.md', url: 'http://git.test/team/rules.md' },
+      })
+    ).body as unknown as Detail;
+    expect(linked).toMatchObject({
+      status: 'draft',
+      provenance: 'imported',
+      trust_tier: 'T2',
+      origin: { via: 'link', file_name: 'rules.md' },
+    });
+    expect(linked.latest.body).toContain('密码: ********');
+
+    // drafting reads the repositories' own notes; the model's reply is only shown
+    const before = (await call('GET', sk())).body.items as unknown[];
+    reply = () => ({
+      name: '提交前自查',
+      description: '提交前',
+      body: '# 提交前自查\n1. 跑 vite build。\n密码: hunter3',
+    });
+    const at = modelCalls.length;
+    const ai = await call('POST', sk('ai-draft'), {
+      instruction: '按仓库说明写一条提交前自查',
+      kind: 'coding',
+    });
+    expect(ai.status).toBe(200);
+    expect(ai.body).toMatchObject({ name: '提交前自查' });
+    expect(ai.body.read).toEqual(['demo/demo-web/package.json']);
+    expect(ai.body.body).toContain('密码: ********');
+    expect(modelCalls[at]!.body.messages[0]!.content).toContain('vite build');
+    expect(((await call('GET', sk())).body.items as unknown[]).length).toBe(before.length);
+    const same = await call('POST', sk('ai-draft'), {
+      instruction: '改一下',
+      kind: 'coding',
+      current: { name: '提交前自查', body: ai.body.body },
+    });
+    expect(same.body.code).toBe('skill.ai_unchanged');
+
+    // taken: a draft; a round started before it is enabled goes without it, the next one carries it
+    let d = (
+      await call('POST', sk(), {
+        name: ai.body.name,
+        kind: 'coding',
+        load_mode: 'on_demand',
+        description: ai.body.description,
+        summary: ai.body.description,
+        body: ai.body.body,
+        draft: true,
+        origin: { via: 'ai' },
+      })
+    ).body as unknown as Detail;
+    expect(d).toMatchObject({ status: 'draft', provenance: 'ai_draft', trust_tier: 'T1' });
+    const round = async (title: string) =>
+      (await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' })).body
+        .no as string;
+    const first = await round('m2k2 启用前');
+    d = (
+      await call('POST', `${sk(d.id)}/rollout`, {
+        rev: d.rev,
+        projects: [{ project_id: A.projectId, enabled: true }],
+      })
+    ).body as unknown as Detail;
+    const second = await round('m2k2 启用后');
+    const carried = (await get(d.id)).rounds.map((r) => r.ticket_no);
+    expect(carried).toContain(second);
+    expect(carried).not.toContain(first);
+  }, 30_000);
 });
 
 describe('我来接手（M1b）', () => {

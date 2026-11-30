@@ -184,6 +184,34 @@ export function TicketRail({
               </Card>
             </>
           )}
+          {rail.used ? (
+            <Card style={{ padding: '8px 14px' }}>
+              <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
+                {t('wb.rail.used')}
+              </div>
+              <div className="wb-kv">
+                <span className="t2">{t('wb.rail.used.material')}</span>
+                <span className="f12 t3">{rail.used.material}</span>
+              </div>
+              <div className="wb-kv">
+                <span className="t2">{t('wb.rail.used.mine')}</span>
+                <span
+                  className={`f12${rail.used.mine.tone === 'ok' ? '' : ' t3'}`}
+                  style={rail.used.mine.tone === 'ok' ? { color: 'var(--ink-green)' } : undefined}
+                >
+                  {rail.used.mine.text}
+                </span>
+              </div>
+              {rail.used.rules ? (
+                <div className="wb-kv">
+                  <span className="t2">{t('wb.rail.used.rules')}</span>
+                  <span className="f12 ell" style={{ marginLeft: 12 }}>
+                    {rail.used.rules}
+                  </span>
+                </div>
+              ) : null}
+            </Card>
+          ) : null}
           {rail.next && onTakeover ? (
             <Card style={{ padding: '12px 14px' }}>
               <div className="wb-mini">{t('wb.rail.next')}</div>

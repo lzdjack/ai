@@ -13,8 +13,11 @@ export const SKILL_STATUSES = ['draft', 'active', 'archived'] as const;
 /** where a loaded Skill came from: P1 workspace default, P2 project rule, P3 the step's mount */
 export const SKILL_LAYERS = ['workspace', 'project', 'node'] as const;
 export const SKILL_MOUNT_MODES = ['merge', 'override'] as const;
-/** how a Skill came in (01 §13): written on the page, a file, pasted text, a copy of another Skill */
-export const SKILL_ORIGINS = ['online', 'file', 'paste', 'copy'] as const;
+/**
+ * how a Skill came in (01 §13): written on the page, a file, a file link of a connected code source,
+ * pasted text, a copy of another Skill, an answer to the Bot (06 §5.6), drafted by AI and taken by a person
+ */
+export const SKILL_ORIGINS = ['online', 'file', 'link', 'paste', 'copy', 'answer', 'ai'] as const;
 
 export type SkillKind = (typeof SKILL_KINDS)[number];
 export type SkillLoadMode = (typeof SKILL_LOAD_MODES)[number];
@@ -174,6 +177,11 @@ export type ProjectSkillList = Static<typeof ProjectSkillList>;
 export const SkillOriginView = Type.Object({
   via: Type.Enum(SKILL_ORIGINS),
   file_name: Type.Optional(Type.String()),
+  /** link: the address it was read from */
+  url: Type.Optional(Type.String()),
+  /** answer: the Bot's question it was kept from, and its ticket */
+  question_id: Type.Optional(Type.String()),
+  ticket_no: Type.Optional(Type.String()),
   from_skill_id: Type.Optional(Type.String()),
   from_name: Type.Optional(Type.String()),
   from_version_no: Type.Optional(Type.Integer()),
@@ -217,6 +225,8 @@ export const SkillList = Type.Object({
   has_more: Type.Boolean(),
   /** ids → display names of the people named in drafts and versions */
   people: Type.Record(Type.String(), Type.String()),
+  /** platforms connected here whose file links the caller may import */
+  link_sources: Type.Array(Type.String()),
 });
 export type SkillList = Static<typeof SkillList>;
 
@@ -283,12 +293,19 @@ export const CreateSkillRequest = Type.Object(
     summary: Type.Optional(Summary),
     /** true: a draft Skill that applies nowhere until it is enabled to a project (01 §13) */
     draft: Type.Optional(Type.Boolean()),
-    /** how it came in; `file` and `paste` make it an imported Skill (T2) */
+    /** how it came in; `file`, `link` and `paste` make it an imported Skill (T2), `ai` an AI draft */
     origin: Type.Optional(
       Type.Object(
         {
-          via: Type.Union([Type.Literal('online'), Type.Literal('file'), Type.Literal('paste')]),
+          via: Type.Union([
+            Type.Literal('online'),
+            Type.Literal('file'),
+            Type.Literal('link'),
+            Type.Literal('paste'),
+            Type.Literal('ai'),
+          ]),
           file_name: Type.Optional(Type.String({ maxLength: 200 })),
+          url: Type.Optional(Type.String({ maxLength: 1000, pattern: '^https?://' })),
         },
         { additionalProperties: false },
       ),
@@ -297,6 +314,46 @@ export const CreateSkillRequest = Type.Object(
   { additionalProperties: false },
 );
 export type CreateSkillRequest = Static<typeof CreateSkillRequest>;
+
+/** 文件链接: reads the file with the connector the link belongs to; nothing is stored. */
+export const ImportSkillLinkRequest = Type.Object(
+  { url: Type.String({ minLength: 1, maxLength: 1000 }) },
+  { additionalProperties: false },
+);
+export type ImportSkillLinkRequest = Static<typeof ImportSkillLinkRequest>;
+
+export const SkillLinkFile = Type.Object({
+  file_name: Type.String(),
+  path: Type.String(),
+  text: Type.String(),
+});
+export type SkillLinkFile = Static<typeof SkillLinkFile>;
+
+/** AI 帮你改 (with the rule as it stands in the editor) or AI 起草 (without). */
+export const SkillAiRequest = Type.Object(
+  {
+    instruction: Type.String({ minLength: 1, maxLength: 1000, pattern: '\\S' }),
+    kind: Type.Enum(SKILL_KINDS),
+    current: Type.Optional(
+      Type.Object(
+        { name: Type.String({ maxLength: 40 }), body: Type.String({ maxLength: 20000 }) },
+        { additionalProperties: false },
+      ),
+    ),
+  },
+  { additionalProperties: false },
+);
+export type SkillAiRequest = Static<typeof SkillAiRequest>;
+
+/** What the AI proposes; it is kept only when the person takes it. */
+export const SkillAiDraft = Type.Object({
+  name: Type.String(),
+  description: Type.String(),
+  body: Type.String(),
+  /** files of the repositories it looked at, as repository/path */
+  read: Type.Array(Type.String()),
+});
+export type SkillAiDraft = Static<typeof SkillAiDraft>;
 
 export const SkillVersionRequest = Type.Object(
   {
