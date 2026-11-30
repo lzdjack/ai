@@ -435,6 +435,7 @@ export function OpLogDrawer(p: {
             </div>
           </ScrollArea>
           {preview &&
+          restorable &&
           (preview.data.warnings.length || preview.data.event.revert_mode !== 'restore_before') ? (
             <Card className="ol-note">
               <div className="row g6 ol-note-hd">
