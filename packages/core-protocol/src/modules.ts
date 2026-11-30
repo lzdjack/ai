@@ -25,6 +25,16 @@ export const PLUGIN_SLOTS = [
 ] as const;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
 
+/**
+ * Pages the core draws itself for a Dock view (06 §12.2 原生轨道): the plugin answers the tools the
+ * page reads and acts through. Whatever plugin declares the page and its tools is drawn the same way.
+ */
+export const VIEW_PAGES = ['rollback'] as const;
+export type ViewPage = (typeof VIEW_PAGES)[number];
+export const VIEW_PAGE_TOOLS: Record<ViewPage, readonly string[]> = {
+  rollback: ['targets', 'history', 'preview', 'records', 'status', 'rollback', 'verify', 'cancel'],
+};
+
 export const PLUGIN_RISK_LEVELS = ['normal', 'high'] as const;
 export type PluginRiskLevel = (typeof PLUGIN_RISK_LEVELS)[number];
 const Risk = Type.Union([Type.Literal('normal'), Type.Literal('high')]);
@@ -71,6 +81,8 @@ export const PluginContributes = Type.Object({
         title: Type.Optional(Type.String({ minLength: 1, maxLength: 20 })),
         /** an action of this manifest's `permissions`; the view shows only to who holds it */
         required_permission: Type.Optional(Action),
+        /** dock.items only: a page of the core's own instead of a card from `onView` */
+        page: Type.Optional(Type.Enum(VIEW_PAGES)),
       }),
     ),
   ),
@@ -142,7 +154,8 @@ export interface ManifestIssue {
 /**
  * Validates a manifest and its cross references: permission actions unique and outside reserved
  * namespaces, every `required_permission` declared, writing tools and commands bound to one; events
- * subscribed to exist and come with `tickets:read`, since they tell about tickets.
+ * subscribed to exist and come with `tickets:read`, since they tell about tickets; a page of the core's
+ * comes with every tool it works through.
  */
 export function parseManifest(
   raw: unknown,
@@ -170,9 +183,17 @@ export function parseManifest(
       issues.push({ path, code: 'manifest.unknown_permission' });
   };
   const c = m.contributes ?? {};
-  (c.views ?? []).forEach((v, i) =>
-    bound(`/contributes/views/${i}/required_permission`, v.required_permission),
+  const tools = new Set(
+    (c.capabilities ?? []).filter((x) => x.kind !== 'event').map((x) => x.name),
   );
+  (c.views ?? []).forEach((v, i) => {
+    bound(`/contributes/views/${i}/required_permission`, v.required_permission);
+    if (!v.page) return;
+    const path = `/contributes/views/${i}/page`;
+    if (v.slot !== 'dock.items') issues.push({ path, code: 'manifest.page_slot' });
+    if (VIEW_PAGE_TOOLS[v.page].some((x) => !tools.has(x)))
+      issues.push({ path, code: 'manifest.page_tools' });
+  });
   const names = new Set<string>();
   (c.capabilities ?? []).forEach((cap, i) => {
     if (names.has(cap.name))

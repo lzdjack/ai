@@ -5,6 +5,8 @@
 // environment must still run what the person saw.
 import {
   isReleaseProvider,
+  extKey,
+  pluginEventType,
   ROLLBACK_OPEN,
   type RollbackDiffRow,
   type RollbackFailure,
@@ -34,8 +36,11 @@ import {
   releaseTasks,
   repos,
   repoTargets,
+  roleBindings,
   rollbacks,
+  roles,
   tickets,
+  users,
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
@@ -43,10 +48,14 @@ import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { cancelWork, registerEffect } from '../orchestrator/queue.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
+import { permissionsOf, rolePermissions } from './iam-service.ts';
+import { keyGate, manifestOf, moduleRows, type ModuleEntity } from './module-keys.ts';
+import { notify } from './notify-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 import { lockReleases, openReleaseStep, pauseRelease, type ReleaseTask } from './release-pause.ts';
 import { ticketNo } from './ticket-service.ts';
+import { membersSeeing } from '../repo/module-repo.ts';
 
 type Rollback = typeof rollbacks.$inferSelect;
 type Flow = typeof flowInstances.$inferSelect;
@@ -76,6 +85,8 @@ interface StepConfig {
   live_revision?: string;
   title?: string;
   reason?: string;
+  /** the plugin it was asked through and the kind of notice its result is */
+  notify?: { module_id: string; kind: string };
 }
 const stepOf = (flow: Flow) => (flow.plan as Plan).nodes[0]!.config as unknown as StepConfig;
 
@@ -106,7 +117,8 @@ async function rollable(tx: Tx, reg: ConnectorRegistry, projectId: string) {
     const plugin = reg.get(r.conn.pluginId);
     if (!plugin || !isReleaseProvider(plugin) || !plugin.rollback) return [];
     const where = plugin.rollback.scopeOf(r.rc.targetRef as Record<string, unknown>);
-    return [{ ...r, scope: `${r.conn.id}:${where.scope}`, keys: where.keys }];
+    const labels = where.labels ?? [];
+    return [{ ...r, scope: `${r.conn.id}:${where.scope}`, keys: where.keys, labels }];
   });
 }
 
@@ -162,9 +174,9 @@ export async function rollbackTargets(
     .select()
     .from(rollbacks)
     .where(and(eq(rollbacks.projectId, projectId), inArray(rollbacks.status, ROLLBACK_OPEN)));
-  const ready = new Map<string, boolean>();
+  const accounts = new Map<string, Awaited<ReturnType<typeof personalAccountOf>>>();
   for (const id of new Set(all.map((x) => x.conn.id)))
-    ready.set(id, !!(await personalAccountOf(tx, id, userId)));
+    accounts.set(id, await personalAccountOf(tx, id, userId));
   return all.flatMap((x) =>
     envs.map((e) => ({
       repo_id: x.repo.id,
@@ -172,9 +184,13 @@ export async function rollbackTargets(
       environment_id: e.id,
       environment_name: e.name,
       env_tier: e.envTier,
+      env_code: e.envCode,
       connector_id: x.conn.id,
       connector_name: x.conn.name,
-      account_ready: ready.get(x.conn.id) === true,
+      labels: x.labels,
+      account_ready: !!accounts.get(x.conn.id),
+      account_name:
+        (accounts.get(x.conn.id)?.c.config as { identity?: string } | undefined)?.identity ?? null,
       running_rollback_id:
         open.find((o) => o.environmentId === e.id && o.scopeRepoIds.includes(x.repo.id))?.id ??
         null,
@@ -298,6 +314,17 @@ async function historyOf(
           ),
         )
     : [];
+  // put back by publishing again, the provider does not know that a version was taken off
+  const takenOff = await tx
+    .select({ revision: sql<string | null>`${rollbacks.beforeSnapshot}->>'revision'` })
+    .from(rollbacks)
+    .where(
+      and(
+        eq(rollbacks.environmentId, c.environment_id),
+        eq(rollbacks.status, 'done'),
+        sql`${c.repo_id}::uuid = any(${rollbacks.scopeRepoIds})`,
+      ),
+    );
   const items = records.map((r): RollbackHistoryEntry => {
     const mine = tasks.filter((x) => x.rt.version === r.version && x.rt.buildCommit === r.commit);
     const task = mine.find((x) => x.rt.status === 'effective') ?? mine[0];
@@ -306,13 +333,14 @@ async function historyOf(
       : [];
     return {
       ...r,
+      withdrawn: !r.active && (r.withdrawn || takenOff.some((x) => x.revision === r.revision)),
       release_no: task ? `R-${task.rt.seqNo}` : null,
       ticket_no: task ? ticketNo(task.ticketSeq) : null,
       verified: task?.rt.status === 'effective',
       bundle_repos: bundle.length > 1 ? bundle.sort() : [],
     };
   });
-  const rank = (e: RollbackHistoryEntry) => (e.active ? 0 : e.verified ? 1 : 2);
+  const rank = (e: RollbackHistoryEntry) => (e.active ? 0 : e.withdrawn ? 3 : e.verified ? 1 : 2);
   return {
     items: items.sort((a, b) => rank(a) - rank(b)),
     empty_reason: !items.length
@@ -387,10 +415,14 @@ export async function startRollback(
   projectId: string,
   who: Caller,
   req: StartRollbackRequest,
+  m: ModuleEntity,
 ): Promise<RollbackRow> {
   const same = and(eq(rollbacks.operatorId, who.userId), eq(rollbacks.requestKey, req.request_key));
   const [again] = await tx.select().from(rollbacks).where(same);
   if (again) return wire(tx, again);
+  const kind = req.notify_kind;
+  if (kind && !manifestOf(m).notify_kinds?.some((k) => k.key === kind))
+    throw new ApiFailure(400, 'notify.unknown_kind', { key: kind });
   const reason = req.reason.trim();
   if (!reason) throw new ApiFailure(400, 'rollback.reason_required');
 
@@ -449,6 +481,7 @@ export async function startRollback(
     live_revision: live.revision,
     title,
     reason,
+    ...(kind ? { notify: { module_id: m.moduleId, kind } } : {}),
   });
   const changes = (out.rows as RollbackDiffRow[]).filter((r) => r.kind !== 'same');
   const row = await insertRow(tx, ctx, rollbacks, {
@@ -568,7 +601,7 @@ export async function rollbackStepFinished(
     })
     .where(and(eq(effects.nodeRunId, nodeRunId), eq(effects.status, 'pending')));
   const readback = (output.readback ?? 'unknown') as RollbackVerification['readback'];
-  await updateRow(tx, ctx, rollbacks, row.id, {
+  const after = await updateRow(tx, ctx, rollbacks, row.id, {
     finishedAt: sql`now()`,
     ...(outcome === 'done'
       ? {
@@ -590,19 +623,87 @@ export async function rollbackStepFinished(
           errorRaw: error ?? 'failed',
         }),
   } as never);
+  await tellResult(tx, ctx, flowId, after);
 }
 
 /** The executor died while it was rolling back: nobody knows how far it got. */
 export async function rollbackInterrupted(tx: Tx, ctx: ActorCtx, flowId: string) {
   const row = await byFlow(tx, flowId);
   if (!row) return;
-  await updateRow(tx, ctx, rollbacks, row.id, {
+  const after = await updateRow(tx, ctx, rollbacks, row.id, {
     status: 'interrupted',
     errorRaw: 'interrupted',
     finishedAt: sql`now()`,
     verification: { readback: 'unknown', business: 'pending' } satisfies RollbackVerification,
   } as never);
+  await tellResult(tx, ctx, flowId, after);
   await pgOrchestrator.signal(tx, ctx, flowId, { type: 'cancel' });
+}
+
+/** Who can roll back in this project through that plugin, as its keys were given to people. */
+async function operatorsOf(tx: Tx, m: ModuleEntity, projectId: string) {
+  const action = manifestOf(m).contributes?.capabilities?.find((c) =>
+    c.craft?.includes('rollback'),
+  )?.required_permission;
+  if (!action) return [];
+  const key = extKey(m.moduleId, action);
+  const holding = await tx
+    .selectDistinct({ userId: roleBindings.userId })
+    .from(roleBindings)
+    .leftJoin(roles, and(eq(roles.id, roleBindings.roleId), isNull(roles.deletedAt)))
+    .where(
+      and(
+        isNull(roleBindings.deletedAt),
+        sql`(${roleBindings.permissionKey} = ${key} or ${key} = any(${rolePermissions}))`,
+      ),
+    );
+  const out: string[] = [];
+  for (const { userId } of holding)
+    if (keyGate('enabled', m, key, await permissionsOf(tx, userId, projectId)).allowed)
+      out.push(userId);
+  return out;
+}
+
+/**
+ * The result, told to who did it and to everyone who can roll back there: under the plugin's own
+ * kind, and one that did not work goes through do-not-disturb like a failed release (06 §3.7 D10).
+ */
+async function tellResult(tx: Tx, ctx: ActorCtx, flowId: string, row: Rollback) {
+  const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
+  const by = stepOf(flow!).notify;
+  if (!by) return;
+  const m = (await moduleRows(tx)).find((x) => x.moduleId === by.module_id);
+  if (!m) return;
+  const r = await wire(tx, row);
+  const ok = r.status === 'done' && r.verification.readback === 'matched';
+  const what = ok ? 'done' : r.status === 'done' ? 'unmatched' : r.status;
+  const people = await membersSeeing(
+    tx,
+    [...new Set([r.operator_id, ...(await operatorsOf(tx, m, row.projectId))])],
+    row.projectId,
+  );
+  for (const u of people)
+    await notify(tx, ctx, u, {
+      eventType: pluginEventType(by.module_id, by.kind),
+      dedupeKey: `rollback:${row.id}:${u}`,
+      title: tr(`notify.rollback_${what}.title`, {
+        repo: r.repo_path,
+        env: r.environment_name,
+        to: r.to.version ?? r.to.revision,
+      }),
+      body: tr('notify.rollback.body', {
+        by: r.operator_name,
+        from: r.from.version ?? r.from.revision,
+        to: r.to.version ?? r.to.revision,
+        reason: r.reason,
+      }),
+      refType: 'rollback',
+      refId: row.id,
+      severity: ok ? 'normal' : 'critical',
+      plugin: {
+        desktop: manifestOf(m).notify_kinds?.find((k) => k.key === by.kind)?.desktop ?? true,
+      },
+    });
 }
 
 // ---------- after it ----------
@@ -685,6 +786,10 @@ export async function verifyRollback(
 async function wire(tx: Tx, r: Rollback): Promise<RollbackRow> {
   const [repo] = await tx.select().from(repos).where(eq(repos.id, r.repoId));
   const [env] = await tx.select().from(environments).where(eq(environments.id, r.environmentId));
+  const [by] = await tx
+    .select({ name: users.displayName })
+    .from(users)
+    .where(eq(users.id, r.operatorId!));
   const to = r.targetSnapshot as RollbackRow['to'] & {
     changes: RollbackDiffRow[];
     affected_repos: string[];
@@ -707,6 +812,7 @@ async function wire(tx: Tx, r: Rollback): Promise<RollbackRow> {
     verification: r.verification as RollbackVerification,
     reason: r.reason,
     operator_id: r.operatorId!,
+    operator_name: by?.name ?? '',
     ticket_id: r.ticketId,
     paused_releases: r.pausedReleases,
     created_at: r.createdAt.toISOString(),

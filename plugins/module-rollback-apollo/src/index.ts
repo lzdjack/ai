@@ -143,12 +143,17 @@ async function run(call: PluginCall, host: HostAccess): Promise<McpToolResult> {
           preview_id: a.preview_id,
           reason: str(a.reason) ?? ' ',
           request_key: str(a.request_key) ?? call.id,
+          notify_kind: 'result',
           ...(call.ticket ? { ticket_id: call.ticket.id } : {}),
         }),
       );
     }
   }
 }
+
+/** 红色倒转时钟 (01 §3.2) */
+const ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44"><defs><linearGradient id="g" x1=".33" y1="0" x2=".67" y2="1"><stop offset="0" stop-color="#ff8a7a"/><stop offset=".55" stop-color="#ff453a"/><stop offset="1" stop-color="#e0281e"/></linearGradient></defs><rect width="44" height="44" fill="url(#g)"/><g transform="translate(10 10)" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.8v4.4h4.4"/><path d="M4.2 9.2A8.3 8.3 0 1 1 3.9 13.6"/><path d="M12 8v4.2l2.7 1.7"/></g></svg>';
 
 const id = { type: 'string', format: 'uuid' };
 const place = { repo_id: id, environment_id: id };
@@ -170,13 +175,18 @@ export default {
   manifest: {
     id: 'module-rollback-apollo',
     name: t.manifest.name,
-    version: '1.0.0',
+    version: '1.1.0',
     permissions: [
       { action: 'view', name: t.manifest.perm_view },
       { action: 'run', name: t.manifest.perm_run, risk_level: 'high' },
     ],
     host_scopes: ['releases:read', 'releases.rollback'],
+    icon: ICON,
+    notify_kinds: [{ key: 'result', name: t.manifest.notify_result, hint: t.manifest.notify_hint }],
     contributes: {
+      views: [
+        { id: 'rollback', slot: 'dock.items', required_permission: 'view', page: 'rollback' },
+      ],
       capabilities: [
         {
           name: 'targets',

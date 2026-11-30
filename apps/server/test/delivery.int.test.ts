@@ -1996,6 +1996,19 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       request_key: key(),
       ...over,
     });
+  const docked = async () =>
+    ((await call('GET', `${ws()}/views`)).body.items as { module_id: string; page: string }[])
+      .filter((x) => x.module_id === PLUGIN)
+      .map((x) => x.page);
+  /** what people were told about a rollback */
+  const told = async (id: string) =>
+    (
+      await su.query<{ event_type: string; user_id: string; severity: string; title: string }>(
+        `select event_type, user_id, severity, title from notifications
+          where ref_type = 'rollback' and ref_id = $1`,
+        [id],
+      )
+    ).rows;
   const rowOf = async (id: string) => data(await press('status', { rollback_id: id }));
   const flowOf = async (id: string) =>
     (await su.query(`select flow_instance_id from rollbacks where id = $1`, [id])).rows[0]
@@ -2080,6 +2093,8 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       [A.projectId],
     );
     place = { repo_id: repoId, environment_id: env.rows[0]!.id };
+    // its Dock page shows to who holds its key in a project only, too
+    expect(await docked()).toEqual(['rollback']);
     await ship('回滚之前的上一版');
     await ship('有问题的这一版');
   }, 120_000);
@@ -2088,6 +2103,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     const targets = data(await press('targets')).items as Record<string, unknown>[];
     expect(targets.find((x) => x.environment_id === place.environment_id)).toMatchObject({
       account_ready: true,
+      env_code: 'prod',
       running_rollback_id: null,
     });
     const record = (x: (typeof shipped)[0], active: boolean) => ({
@@ -2144,8 +2160,30 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       method: 'rollback',
       verification: { readback: 'matched', business: 'pending' },
     });
+    expect(await told(String(row.id))).toEqual([
+      expect.objectContaining({
+        event_type: `ext:${PLUGIN}:result`,
+        user_id: A.userId,
+        severity: 'normal',
+      }),
+    ]);
     const checked = data(await press('verify', { rollback_id: row.id, result: 'passed' }));
     expect(checked.verification).toMatchObject({ readback: 'matched', business: 'passed' });
+    // published again instead of rolled back there: the version taken off is still marked, and last
+    const after = await reading('history', place, {
+      items: [
+        { ...record(shipped[1]!, true), revision: 'again' },
+        record(shipped[0]!, false),
+        record(shipped[1]!, false),
+      ],
+    });
+    expect(
+      (data(after.r).items as Record<string, unknown>[]).map((x) => [x.version, x.withdrawn]),
+    ).toEqual([
+      [shipped[1]!.version, false],
+      [shipped[1]!.version, false],
+      [shipped[0]!.version, true],
+    ]);
     const seen = await su.query(
       `select 1 from events where entity_type = 'rollbacks' and event_category = 'security_audit'`,
     );
@@ -2204,6 +2242,11 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       status: 'interrupted',
       verification: { readback: 'unknown' },
     });
+    // a rollback that did not work goes through do-not-disturb
+    for (const x of [changed, cut])
+      expect(await told(String(x.id))).toEqual([
+        expect.objectContaining({ user_id: A.userId, severity: 'critical' }),
+      ]);
 
     const waiting = data(await confirm((await previewed()).preview.preview_id));
     expect(data(await press('cancel', { rollback_id: waiting.id })).status).toBe('cancelled');
@@ -2299,6 +2342,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     const off = await call('PUT', `${ws()}/modules/${PLUGIN}/state`, { state: 'disabled' });
     expect(off.status).toBe(200);
     expect((await confirm(preview.preview_id)).status).toBe(403);
+    expect(await docked()).toEqual([]);
     await ship('停用插件后照常发布');
   }, 90_000);
 });

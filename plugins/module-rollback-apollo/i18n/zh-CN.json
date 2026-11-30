@@ -46,6 +46,8 @@
     "name": "紧急回滚",
     "perm_view": "查看发布历史和回滚记录",
     "perm_run": "执行紧急回滚",
+    "notify_result": "紧急回滚结果",
+    "notify_hint": "执行完、没成功或中断了",
     "targets": "能回滚的应用和环境",
     "history": "发布历史",
     "preview": "预览回滚会改动什么",

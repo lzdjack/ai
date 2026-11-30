@@ -267,6 +267,7 @@ const connector: ReleaseProviderConnector = {
       return {
         scope: [t.app_id, t.cluster ?? 'default', t.namespace ?? 'application'].join('/'),
         keys: [t.config_key],
+        labels: [t.cluster ?? 'default', t.namespace ?? 'application'],
       };
     },
 
