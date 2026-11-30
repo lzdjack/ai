@@ -10,8 +10,8 @@ import type {
   TicketAiThread,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
+import { helpReasonText } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
-import { helpReasonText } from './round-map.ts';
 import type {
   CitationVM,
   DeliveryVM,
@@ -105,10 +105,13 @@ export function groupTickets(
           : confirm
             ? 'platform_confirm'
             : (GROUP[x.status] ?? 'queued');
+    // a collected ticket goes by the platform's key and reporter (定稿图), its own number elsewhere
+    const no = x.source?.external_key ?? x.no;
+    const reporter = x.reporter_name ?? src?.name ?? no;
     const row: TicketRowVM = {
       id: x.id,
       title: x.title,
-      reporter: { name: x.reporter_name ?? x.no, label: (x.reporter_name ?? x.no).slice(0, 2) },
+      reporter: { name: reporter, label: reporter.slice(0, 2) },
       status: nofixer
         ? 'red'
         : x.waiting_on_me || asking
@@ -120,14 +123,14 @@ export function groupTickets(
       note: nofixer
         ? t('wb.list.nofixer')
         : x.waiting_on_me
-          ? `${x.no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
+          ? `${no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
           : confirm
             ? t('wb.list.platform_pending', { platform: src?.name ?? '' })
             : x.status === 'done' && x.close_reason === 'no_code_fix'
-              ? `${x.no} · ${t('wb.status.done_no_code')}`
+              ? `${no} · ${t('wb.status.done_no_code')}`
               : x.status === 'needs_help' && x.help_reason
-                ? `${x.no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
-                : `${x.no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
+                ? `${no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
+                : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
       ...(asking
         ? { noteTone: 'orange' as const }
         : x.status === 'needs_help' || nofixer
@@ -567,7 +570,7 @@ export function ticketVM(
     });
   const fixers = d.assignees.map((a) => a.display_name).join(t('ob.list_sep'));
   return {
-    id: d.no,
+    id: d.source?.external_key ?? d.no,
     ...(d.source && o.source
       ? {
           source: {

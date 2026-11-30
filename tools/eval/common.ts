@@ -1,0 +1,46 @@
+// 评测共用（pnpm eval 题库、pnpm eval:cases 用例回放）：用量与花费的算法和写法。
+import type { Config } from '@cloudcraft/config';
+import type { Usage } from '../runner/fix-round.ts';
+
+export interface Pricing {
+  input: number;
+  cached: number;
+  output: number;
+}
+
+/** 美元 / 百万 token；没配单价时 null */
+export function pricing(cfg: Config): Pricing | null {
+  if (cfg.CC_LLM_PRICE_INPUT === undefined || cfg.CC_LLM_PRICE_OUTPUT === undefined) return null;
+  return {
+    input: cfg.CC_LLM_PRICE_INPUT,
+    cached: cfg.CC_LLM_PRICE_CACHED ?? cfg.CC_LLM_PRICE_INPUT,
+    output: cfg.CC_LLM_PRICE_OUTPUT,
+  };
+}
+
+/** 美元；没配单价时 null。OpenAI 两种协议的输入含缓存命中，Anthropic 的不含 */
+export function costOf(u: Usage | null, price: Pricing | null, api: string): number | null {
+  if (!u || !price) return null;
+  const uncached = api === 'anthropic-messages' ? u.input : Math.max(0, u.input - u.cacheRead);
+  return (uncached * price.input + u.cacheRead * price.cached + u.output * price.output) / 1e6;
+}
+
+export const k = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)} 万` : String(n));
+export const usd = (v: number | null) => (v === null ? '—' : `$${v.toFixed(3)}`);
+export const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
+export const avg = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
+
+/** 几轮用量相加 */
+export function addUsage(us: (Usage | null)[]): Usage {
+  const sum = (f: (u: Usage) => number) => us.reduce((s, u) => s + (u ? f(u) : 0), 0);
+  return {
+    requests: sum((u) => u.requests),
+    input: sum((u) => u.input),
+    output: sum((u) => u.output),
+    cacheRead: sum((u) => u.cacheRead),
+  };
+}
+
+/** 「N 次请求，输入 …（缓存 …），输出 …」 */
+export const usageText = (u: Usage) =>
+  `${k(u.requests)} 次请求，输入 ${k(u.input)}（缓存命中 ${pct(u.cacheRead, u.input)}），输出 ${k(u.output)}`;

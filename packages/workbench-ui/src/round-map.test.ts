@@ -2,14 +2,8 @@ import type { RoundImage, RoundRecord, StepLogSection } from '@cloudcraft/core-p
 import { createTranslate } from '@cloudcraft/ui-kit';
 import { describe, expect, it } from 'vitest';
 import zh from '../../../i18n/zh-CN.json';
-import {
-  helpReasonText,
-  imagePairs,
-  keyLines,
-  openingStep,
-  reasonText,
-  verifyRows,
-} from './round-map.ts';
+import { helpReasonText, reasonText } from '@cloudcraft/core-protocol';
+import { imagePairs, keyLines, openingStep, verifyRows } from './round-map.ts';
 
 const t = createTranslate(zh, 'zh-CN');
 const image = (name: string): RoundImage => ({

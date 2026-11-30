@@ -6,6 +6,7 @@ import type {
   RoundRecord,
   StepLog,
 } from '@cloudcraft/core-protocol';
+import { ASKED_ERROR, reasonText } from '@cloudcraft/core-protocol';
 import {
   Button,
   CheckBoldIcon,
@@ -20,15 +21,7 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
-import {
-  ASKED_ERROR,
-  inheritedRound,
-  keyLines,
-  logRows,
-  logTone,
-  openingStep,
-  reasonText,
-} from './round-map.ts';
+import { inheritedRound, keyLines, logRows, logTone, openingStep } from './round-map.ts';
 import { Nothing, useFiles, type ReviewCalls } from './review-parts.tsx';
 import { shortTime } from './ticket-map.ts';
 

@@ -56,6 +56,19 @@ export interface RunResult {
 
 const MAX_OUTPUT = 1024 * 1024;
 
+/**
+ * The container ends itself this long after the host should have killed it: when the executor is gone,
+ * nobody else would. The host's kill comes first, so what it reports does not change.
+ */
+const SELF_LIMIT_MARGIN_S = 60;
+
+/** `timeout` in front of a container's command (coreutils, in the sandbox and the browser image). */
+export const selfLimited = (timeoutMs: number) => [
+  'timeout',
+  '--kill-after=10',
+  String(Math.ceil(timeoutMs / 1000) + SELF_LIMIT_MARGIN_S),
+];
+
 function containerArgs(opts: RunOptions, name: string, interactive: boolean): string[] {
   const limits = { ...DEFAULT_LIMITS, ...opts.limits };
   const env: Record<string, string> = {
@@ -66,6 +79,8 @@ function containerArgs(opts: RunOptions, name: string, interactive: boolean): st
   return [
     'run',
     '--rm',
+    // timeout does not reap what its command leaves behind, an init does
+    '--init',
     ...(interactive ? ['-i'] : []),
     '--name',
     name,
@@ -85,6 +100,7 @@ function containerArgs(opts: RunOptions, name: string, interactive: boolean): st
     ...Object.entries(env).flatMap(([k, v]) => ['--env', `${k}=${v}`]),
     `--workdir=${opts.workdir ?? '/work'}`,
     opts.image,
+    ...selfLimited(limits.timeoutMs),
     'sh',
     '-c',
     opts.script,

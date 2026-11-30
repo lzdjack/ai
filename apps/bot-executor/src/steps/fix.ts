@@ -237,7 +237,7 @@ export function fixStep(o: FixOptions): StepHandler {
     const cfg = step.config as FixConfig;
     let prepared;
     try {
-      // run again by itself: what the failed attempt committed halfway must not be in this one's delivery
+      // run again: what the attempt before committed halfway must not be in this one's delivery
       if (cfg.fresh_workspace) o.workspaces.release(step.flow_instance_id);
       prepared = await o.workspaces.ensure(step, signal);
     } catch (e) {
@@ -273,13 +273,6 @@ export function fixStep(o: FixOptions): StepHandler {
     });
     await new Promise<void>((r) => host.server.listen(0, '127.0.0.1', r));
     const info = await o.proxy.info();
-    const net = await openRoundNetwork({
-      image: o.image,
-      contextDir: o.sandboxDir,
-      routes: { '/llm': info.port, '/tools': (host.server.address() as AddressInfo).port },
-      token,
-      labels: o.labels,
-    });
     const limits: Partial<DriveLimits> = {
       ...(cfg.limits?.timeout_minutes ? { timeoutMs: cfg.limits.timeout_minutes * 60_000 } : {}),
       ...(cfg.limits?.max_turns ? { maxTurns: cfg.limits.max_turns } : {}),
@@ -287,6 +280,15 @@ export function fixStep(o: FixOptions): StepHandler {
         ? { maxConsecutiveToolErrors: cfg.limits.max_consecutive_tool_errors }
         : {}),
     };
+    const containerMs = (limits.timeoutMs ?? 60 * 60_000) + 5 * 60_000;
+    const net = await openRoundNetwork({
+      image: o.image,
+      contextDir: o.sandboxDir,
+      routes: { '/llm': info.port, '/tools': (host.server.address() as AddressInfo).port },
+      token,
+      labels: o.labels,
+      timeoutMs: containerMs,
+    });
     const stateDir = path.join(ws.dir, 'engine', `${step.node_key}-${step.attempt_no}`);
     const resume = fs.existsSync(stateDir);
     fs.mkdirSync(stateDir, { recursive: true });
@@ -302,7 +304,7 @@ export function fixStep(o: FixOptions): StepHandler {
           script: s.command,
           labels: o.labels,
           signal,
-          limits: { timeoutMs: (limits.timeoutMs ?? 60 * 60_000) + 5 * 60_000 },
+          limits: { timeoutMs: containerMs },
         });
         return {
           stdin: c.child.stdin,

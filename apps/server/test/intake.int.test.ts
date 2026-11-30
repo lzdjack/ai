@@ -291,6 +291,14 @@ describe('intake (06 §4)', () => {
 
     const mine = report({
       tags: ['a'],
+      snapshot: {
+        body: 'mine',
+        reporter: 'Wang',
+        environment: null,
+        affected_version: null,
+        comments: [],
+        attachments: [],
+      },
       fixers: [{ external_id: 'u-lin', display: 'Lin' }],
       testers: [{ external_id: 'u-lin', display: 'Lin' }],
     });
@@ -316,6 +324,13 @@ describe('intake (06 §4)', () => {
     const [tGhost] = await ticketsOf(ghost.external_id);
     expect(tGhost).toMatchObject({ priority: 'P2', created_by: null });
     expect(await assignees(tGhost!.id)).toEqual([]);
+    // the list names who reported it on the platform, not the fixer found; unknown stays empty
+    const listed = (await call('GET', `${ws()}/tickets`)).body.items as {
+      id: string;
+      reporter_name: string | null;
+    }[];
+    expect(listed.find((x) => x.id === tMine!.id)?.reporter_name).toBe('Wang');
+    expect(listed.find((x) => x.id === tGhost!.id)?.reporter_name).toBeNull();
     const r1 = await recent();
     expect(r1.find((x) => x.key === mine.key)).toMatchObject({
       result: 'created',

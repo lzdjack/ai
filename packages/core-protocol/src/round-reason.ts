@@ -1,0 +1,76 @@
+// Why a step stopped, in words (06 §3.1, §5.7): the reasons the server and the executor write in a fixed
+// form, shared by the workbench and the server's notices. Each side passes its own lookup of
+// i18n/zh-CN.json; anything not known points to the 执行日志 tab instead of showing the raw text.
+
+/** Looks up a text of i18n/zh-CN.json. */
+export type ReasonTranslate = (key: string, values?: Record<string, string | number>) => string;
+
+/** The error of an attempt that stopped to ask people (the server's orchestrator, 06 §5.6). */
+export const ASKED_ERROR = 'asked';
+
+const STOPS = new Set([
+  'no_delivery',
+  'model_unreachable',
+  'timeout',
+  'max_turns',
+  'tool_errors',
+  'engine_crashed',
+  'aborted',
+]);
+
+/** Reasons the server and the executor write in a fixed form (06 §3.1, §5.7), in words; null if not one. */
+function knownReason(error: string, t: ReasonTranslate): string | null {
+  if (error === 'facts.no_changes' || error.startsWith('delivered without changing any file'))
+    return t('wb.reason.no_changes');
+  const head = /^facts\.head_mismatch:(.+)$/.exec(error);
+  if (head) return t('wb.reason.head_mismatch', { repo: head[1]! });
+  if (error === 'human.no_changes') return t('wb.reason.human_no_changes');
+  const moved = /^human\.head_moved:(.+)$/.exec(error);
+  if (moved) return t('wb.reason.human_head_moved', { repo: moved[1]! });
+  if (error === 'gate.touched_existing_tests') return t('wb.reason.touched_tests');
+  if (error === 'executor_lost') return t('wb.reason.executor_lost');
+  if (error.startsWith('workspace_lost')) return t('wb.reason.workspace_lost');
+  if (error.startsWith('replay failed: container error')) return t('wb.reason.container');
+  if (error === 'interrupted') return t('wb.reason.interrupted');
+  const stop = /^stopped: ([a-z_]+)/.exec(error);
+  if (stop && STOPS.has(stop[1]!)) return t(`wb.reason.stop.${stop[1]}`);
+  if (error.startsWith('model proxy not reachable')) return t('wb.reason.no_model');
+  if (error.startsWith('diagnosis contradicted')) return t('wb.reason.diagnosis_contradicted');
+  if (error.startsWith('diagnosis with code changes')) return t('wb.reason.diagnosis_with_changes');
+  const build = /^build failed: ([^\n]+)/.exec(error);
+  if (build) return t('wb.reason.build_failed', { repo: build[1]! });
+  return null;
+}
+
+/**
+ * Why a round needs help, for the ticket list and the conversation: what is known in words, anything
+ * else points to the 执行日志 tab, where the executor's own text is.
+ */
+export function helpReasonText(reason: string, t: ReasonTranslate): string {
+  const again = /^after (\d+) auto retries: ([\s\S]*)/.exec(reason);
+  if (again)
+    return t('wb.reason.auto_retried', { n: again[1]!, reason: helpReasonText(again[2]!, t) });
+  const known = knownReason(reason, t);
+  if (known) return known;
+  const text = reasonText(reason, t);
+  return text === reason ? t('wb.reason.other') : text;
+}
+
+/** What a failed step reports, in words: the replay lists the checks that did not hold. */
+export function reasonText(error: string, t: ReasonTranslate): string {
+  if (error === ASKED_ERROR) return t('rv.log.asked');
+  const known = knownReason(error, t);
+  if (known) return known;
+  const files = /^stopped for people: (\d+) files changed, at most (\d+)/.exec(error);
+  if (files) return t('rv.log.too_many_files', { n: files[1]!, max: files[2]! });
+  const people = /^stopped for people: ([\s\S]+)/.exec(error);
+  if (people) return t('rv.log.asked_people', { reason: people[1]! });
+  const m = /^replay failed: ([^\n]+)/.exec(error);
+  if (!m) return error;
+  const names = m[1]!.split(', ').map((k) => {
+    const phase = /^((?:base|head)-(?:build|repro|typecheck|tests))-(.+)$/.exec(k);
+    if (phase) return `${t(`rv.log.section.${phase[1]}`)} · ${phase[2]}`;
+    return k === 'container error' ? t('rv.log.section.container') : t(`wb.check.${k}`);
+  });
+  return t('rv.log.not_passed', { names: names.join(t('rv.log.sep')) });
+}
