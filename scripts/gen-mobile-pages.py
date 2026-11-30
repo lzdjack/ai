@@ -566,7 +566,7 @@ def m_empty_ai():
   <div class="gh" style="margin-top:14px">可以这样问</div>
   <div class="grp glass">
     {ask("查", "blue", "哪几张在等我审核？")}
-    {ask("办", "purple", "把 TK-20871 发到测试")}
+    {ask("办", "purple", "把 TK-20871 打回，写明还差什么")}
     {ask("查", "blue", "今天 Tita 收单正常吗？")}
     {ask("问", "teal", "TK-20855 为什么打包失败")}
   </div>

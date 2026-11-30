@@ -99,6 +99,8 @@ export function TicketCode(p: {
   onVs: (v: DiffBase) => void;
   /** picks another round, drawn first in the bar */
   roundPick: ReactNode;
+  /** open on this file ("<repo>/<path>"), when the round has it */
+  file?: string | null;
   /** the caller reviews this round: a line can go with the send-back */
   attached: CodeLocation | null;
   onAttach?: (l: CodeLocation | null) => void;
@@ -110,7 +112,7 @@ export function TicketCode(p: {
   const vs = r.prev_round_no === null ? 'base' : p.vs;
   const tree = useTree(r, vs, p.calls);
   const files = tree.flatMap((x) => x.files);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(p.file ?? null);
   const [view, setView] = useState<'split' | 'unified'>('unified');
   const file = files.find((f) => f.key === picked) ?? files[0] ?? null;
   const repo = tree.find((x) => x.repo === file?.repo) ?? tree[0];
