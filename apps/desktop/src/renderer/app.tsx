@@ -824,6 +824,8 @@ function LiveApp({
             platform={platform}
             plugins={settings.plugins}
             password={password}
+            market={market}
+            follow={followModules}
             me={me}
             workspaceId={ws}
             nav={nav}
@@ -831,7 +833,7 @@ function LiveApp({
             onChanged={changed}
           />
         ) : settingsSection === 'notify' ? (
-          <NotifySettings calls={notices} nav={nav} device={thisDevice(t)} />
+          <NotifySettings calls={notices} nav={nav} device={thisDevice(t)} follow={followModules} />
         ) : settingsSection === 'members' ? (
           <IntakeMembers
             calls={settings}
@@ -840,6 +842,8 @@ function LiveApp({
             nav={nav}
             meId={me.id}
             follow={followOrg}
+            modules={market.modules}
+            onMarket={() => setDock('market')}
             onChanged={changed}
           />
         ) : (

@@ -187,6 +187,12 @@ const approve = (who: Who, keys: string[]) =>
   call(who, 'POST', `/modules/${ID}/permissions/approve`, { keys });
 
 describe('the plugin lifecycle (06 §12.2)', () => {
+  /** the plugin's own switches in 设置 → 通知 */
+  const notices = async () =>
+    (
+      (await ok('member', 'GET', '/notify-settings')).kinds as { key: string; source: string }[]
+    ).filter((k) => k.source === 'plugin');
+
   it('not installed: nothing shows, nothing is grantable, only plugin managers install', async () => {
     const m = await module('owner');
     expect(m).toMatchObject({ state: 'not_installed', installed_version: null, projected: false });
@@ -235,6 +241,10 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     for (const r of (await ok('owner', 'GET', '/roles')).items as Role[])
       expect(r.permissions.filter((k) => k.startsWith('ext:'))).toEqual([]);
 
+    expect(await notices()).toMatchObject([
+      { name: '部署结果', locked: false, desktop: true, mobile: false },
+    ]);
+
     // the project lead manages neither roles nor plugins
     expect((await grant('lead', 'ops', [VIEW])).status).toBe(403);
     // a built-in role takes plugin keys on top; its core keys stay fixed
@@ -282,6 +292,7 @@ describe('the plugin lifecycle (06 §12.2)', () => {
       [WRITE]: 'PLUGIN_DISABLED',
       [DEPLOY]: 'PLUGIN_DISABLED',
     });
+    expect(await notices()).toEqual([]);
     const refused = await write('custom');
     expect([refused.status, refused.body.code]).toEqual([403, 'module.disabled']);
     const history = await read('member', `?ticket_id=${ticketId}`);
@@ -365,6 +376,7 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     const days = (new Date(gone.snapshot_expires_at!).getTime() - Date.now()) / 86_400_000;
     expect(Math.round(days)).toBe(30);
     expect(Object.values(await gates('custom'))).toEqual(all('PLUGIN_NOT_INSTALLED'));
+    expect(await notices()).toEqual([]);
     expect((await write('custom')).body.code).toBe('module.not_installed');
     expect((await read('custom')).body.code).toBe('module.not_installed');
     expect((await role('ops')).permissions).toEqual(['core:tickets:view']);

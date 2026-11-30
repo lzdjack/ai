@@ -102,15 +102,23 @@ const burstText = (t: Translate, sec: number) =>
       ? t('nt.set.burst_hour')
       : t('nt.set.burst_min', { n: sec / 60 });
 
-export function NotifySettings(p: { calls: NotifyCalls; nav: SettingsNav; device: NotifyDevice }) {
+export function NotifySettings(p: {
+  calls: NotifyCalls;
+  nav: SettingsNav;
+  device: NotifyDevice;
+  /** reads again whenever a plugin is installed, switched or removed: its kinds come and go */
+  follow?: (read: () => Promise<unknown>) => () => void;
+}) {
   const t = useT();
-  const { calls } = p;
+  const { calls, follow } = p;
   const [s, setS] = useState<NotifySettingsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tested, setTested] = useState(false);
   useEffect(() => {
-    calls.settings().then(setS, (e: Error) => setError(e.message));
-  }, [calls]);
+    const read = () => calls.settings().then(setS, (e: Error) => setError(e.message));
+    if (follow) return follow(read);
+    void read();
+  }, [calls, follow]);
 
   /** shows the change at once, keeps what the server answers, goes back on a refusal */
   const save = useCallback(

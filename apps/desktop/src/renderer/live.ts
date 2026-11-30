@@ -20,9 +20,9 @@ export interface Live {
 
 /** any ticket of the workspace: the list and its counts */
 export const aboutTickets = (c: ChangeData) => c.entity === 'ticket' || c.entity === 'node_run';
-/** members, roles and departments: 设置 → 成员与身份 */
+/** members, roles, departments, and the plugins whose permissions roles carry: 设置 → 成员与身份 */
 export const aboutOrg = (c: ChangeData) =>
-  c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit';
+  c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit' || c.entity === 'module';
 /** the caller's notices (the stream only carries one's own): the bell's list and unread mark */
 export const aboutNotices = (c: ChangeData) => c.entity === 'notification';
 /** a plugin installed, switched on or off, or set up again: its slots read again */

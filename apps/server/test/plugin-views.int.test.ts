@@ -215,6 +215,7 @@ describe('plugin views, settings and confirmation cards', () => {
       ['token', 'workspace', true],
       ['env', 'project', false],
       ['label', 'user', false],
+      ['my_token', 'user', true],
       ['notify', 'user', false],
     ]);
     expect(view.fields[2]!.enum).toEqual(['测试', '正式']);
@@ -272,8 +273,18 @@ describe('plugin views, settings and confirmation cards', () => {
     expect((await save('member', { scope: 'user', values: { nope: 1 } })).body.code).toBe(
       'plugin_settings.unknown_field',
     );
+    // 设置 → 我的账号: a person's own secret is a personal credential of theirs
+    const mine = await save('member', { scope: 'user', values: { my_token: 'personal-5678' } });
+    expect((mine.body as PluginSettingsView).user.secrets).toEqual({ my_token: '5678' });
+    expect(
+      (
+        await su.query(
+          `select credential_class, owner_user_id from secret_items where hint = '5678'`,
+        )
+      ).rows,
+    ).toEqual([{ credential_class: 'personal_exec', owner_user_id: userId.member }]);
     // another person's level is not theirs
-    expect((await settingsOf('ops')).user.values).toEqual({});
+    expect((await settingsOf('ops')).user).toMatchObject({ values: {}, secrets: {} });
 
     // a run gets them merged: the workspace's, the project's, the person's; the secret opened
     expect(await content('member', 'summary')).toMatchObject({
@@ -293,7 +304,7 @@ describe('plugin views, settings and confirmation cards', () => {
         .rows[0].ciphertext,
     ).toBeNull();
     // emptied, the level goes to the recycle bin
-    await save('member', { scope: 'user', values: { label: null, notify: null } });
+    await save('member', { scope: 'user', values: { label: null, notify: null, my_token: null } });
     expect(
       (
         await su.query(
