@@ -33,7 +33,12 @@ import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
-import { codeSourceOf, connectorOf, type ConnectorRegistry } from './plugins.ts';
+import {
+  codeSourceOf,
+  connectorOf,
+  type ConnectorRegistry,
+  type ModuleManifests,
+} from './plugins.ts';
 import { probeRepo } from './probe.ts';
 import { openSecret, sealSecret } from './secrets.ts';
 import { grants } from '@cloudcraft/core-protocol';
@@ -41,6 +46,10 @@ import { grants } from '@cloudcraft/core-protocol';
 export interface SourceSettings {
   masterKey: Buffer;
   connectors: ConnectorRegistry;
+  /** plugins other than connectors on offer to workspaces (06 §12.2) */
+  modules?: ModuleManifests;
+  /** days an uninstalled plugin keeps its grants snapshot (default 30) */
+  moduleSnapshotDays?: number;
 }
 
 const CACHE_MS = 5 * 60_000;

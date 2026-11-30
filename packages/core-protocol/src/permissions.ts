@@ -11,6 +11,8 @@ export const CORE_PERMISSIONS = [
   'core:members:manage',
   'core:roles:manage',
   'core:connectors:manage',
+  /** install, enable, disable and uninstall plugins, review their permissions, grant their keys */
+  'core:plugins:manage',
   'core:projects:create',
   'core:projects:manage',
   /** sees every project of the workspace without a per-project binding */
@@ -55,6 +57,7 @@ export const BUILTIN_ROLES: BuiltinRole[] = [
       'core:members:manage',
       'core:roles:manage',
       'core:connectors:manage',
+      'core:plugins:manage',
       'core:projects:create',
       'core:projects:manage',
       'core:projects:view_all',
