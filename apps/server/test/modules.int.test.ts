@@ -214,13 +214,21 @@ describe('the plugin lifecycle (06 §12.2)', () => {
       'module.already_installed',
     );
     // what it may reach is approved by name: nothing comes with the install itself
-    expect(await scopes()).toEqual({ 'tickets:read': false, 'storage.get': false });
+    expect(await scopes()).toEqual({
+      'tickets:read': false,
+      'storage.get': false,
+      'tickets.requestConfirm': false,
+    });
     expect((await approveScopes('member', ['tickets:read'])).status).toBe(403);
     expect((await approveScopes('owner', ['notify.send'])).body.code).toBe(
       'module.scope_not_declared',
     );
     expect((await approveScopes('admin', ['tickets:read', 'storage.get'])).status).toBe(200);
-    expect(await scopes()).toEqual({ 'tickets:read': true, 'storage.get': true });
+    expect(await scopes()).toEqual({
+      'tickets:read': true,
+      'storage.get': true,
+      'tickets.requestConfirm': false,
+    });
     for (const who of ['owner', 'admin', 'member', 'lead', 'custom'] as const)
       expect(Object.values(await gates(who))).toEqual(all('RBAC_DENIED'));
     expect((await write('owner')).body.code).toBe('auth.forbidden');
@@ -329,7 +337,11 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     await ok('owner', 'POST', `/modules/${ID}/upgrade`);
     const back = await module('owner');
     expect(back.permissions.find((p) => p.key === DEPLOY)?.pending).toBe(true);
-    expect(await scopes()).toEqual({ 'tickets:read': true, 'storage.get': false });
+    expect(await scopes()).toEqual({
+      'tickets:read': true,
+      'storage.get': false,
+      'tickets.requestConfirm': false,
+    });
     expect((await role('ops')).permissions).not.toContain(AUDIT);
     expect((await approve('owner', [DEPLOY])).status).toBe(200);
     expect((await gates('custom'))[DEPLOY]).toBe('RBAC_DENIED');
@@ -358,7 +370,11 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     expect((await role('ops')).permissions).toEqual(['core:tickets:view']);
 
     await ok('owner', 'POST', `/modules/${ID}/install`);
-    expect(await scopes()).toEqual({ 'tickets:read': false, 'storage.get': false });
+    expect(await scopes()).toEqual({
+      'tickets:read': false,
+      'storage.get': false,
+      'tickets.requestConfirm': false,
+    });
     for (const who of ['custom', 'member', 'denied'] as const)
       expect(Object.values(await gates(who))).toEqual(all('RBAC_DENIED'));
     // what was written before is there again for whoever is given the key

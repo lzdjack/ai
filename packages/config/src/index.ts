@@ -92,6 +92,10 @@ export const ConfigSchema = Type.Object({
   CC_PLUGIN_EVENT_ATTEMPTS: Type.Integer({ minimum: 1, default: 5 }),
   CC_PLUGIN_RETRY_SECONDS: Type.Integer({ minimum: 1, default: 10 }),
   CC_PLUGIN_CONCURRENCY: Type.Integer({ minimum: 1, default: 8 }),
+  /** a step of a flow or a craft slot run by a plugin may take longer than a button */
+  CC_PLUGIN_STEP_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 60_000 }),
+  /** times a flow step is handed over again after the service went down under it */
+  CC_PLUGIN_STEP_ATTEMPTS: Type.Integer({ minimum: 1, default: 3 }),
   CC_PLUGIN_MEMORY_MB: Type.Integer({ minimum: 16, default: 128 }),
 });
 

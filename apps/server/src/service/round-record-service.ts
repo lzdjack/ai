@@ -258,6 +258,10 @@ export function roundRecord(
                   ofRun(r.id, 'log').find(
                     (f) => f.name === STEP_LOG_NAME && f.storageState === 'active',
                   )?.id ?? null,
+                output:
+                  n.node_kind === 'plugin_step'
+                    ? ((r.structuredOutput as { text?: string } | null)?.text ?? null)
+                    : null,
                 images: ofRun(r.id, 'screenshot').map(image),
               })),
             };

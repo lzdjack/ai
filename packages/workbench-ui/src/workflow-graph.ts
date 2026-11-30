@@ -13,7 +13,7 @@ import {
 } from '@cloudcraft/core-protocol';
 
 /** Kinds the ＋ on an edge can insert; plugin steps come with installed plugins. */
-export type InsertKind = 'ai_agent' | 'deterministic_verify' | 'human_gate';
+export type InsertKind = 'ai_agent' | 'deterministic_verify' | 'human_gate' | 'plugin_step';
 
 const KEY_PREFIX: Record<WorkflowNodeKind, string> = {
   host_prepare: 'prepare',
@@ -52,6 +52,8 @@ function defaults(kind: InsertKind): Pick<WorkflowNode, 'config' | 'stage_mode' 
       };
     case 'human_gate':
       return { config: { gate: 'approval' }, stage_mode: null, retry_policy: { max_attempts: 1 } };
+    case 'plugin_step':
+      return { config: { arguments: {} }, stage_mode: null, retry_policy: { max_attempts: 1 } };
   }
 }
 
@@ -62,6 +64,8 @@ export function insertNode(
   to: string,
   kind: InsertKind,
   title: string,
+  /** a plugin step: which plugin's tool (plugin_id, step_id) */
+  config: Record<string, unknown> = {},
 ): { graph: WorkflowGraph; key: string } {
   const before = g.nodes.find((n) => n.key === from)!;
   const key = freeKey(g, kind);
@@ -77,6 +81,7 @@ export function insertNode(
     position: before.position,
     ...defaults(kind),
   };
+  node.config = { ...node.config, ...config };
   const at = g.nodes.indexOf(before) + 1;
   const graph: WorkflowGraph = {
     ...g,

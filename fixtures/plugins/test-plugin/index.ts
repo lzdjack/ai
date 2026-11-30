@@ -1,6 +1,105 @@
 // 插件底座的测试插件（docs/07 §9.2 M2b）：只给测试用，不进市场，也不在默认的 CC_MODULE_PLUGINS 里。
-// 五个贡献点各声明一项；权限有只读、普通写、高危三种。
+// 五个贡献点各声明一项；权限有只读、普通写、高危三种。M2b-3 起它的工具和命令能被调用：
+// 按钮、流程里的插件节点、`craft rollback` 都走 onCall。M2b-4 起每个插槽都挂一个视图（onView 回一张原生卡片），
+// 「慢标签」永远不回、用来看超时；设置里三个级别各有字段，`token` 是密钥；工具 `ask` 在铃铛里请人确认部署。
+interface Call {
+  id: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+  source: string;
+  project_id: string;
+  ticket: { id: string; no: string } | null;
+  actor: { user_id: string | null };
+}
+
+interface Host {
+  url: string;
+  token: string;
+  settings: Record<string, unknown>;
+}
+
+interface View {
+  view_id: string;
+  slot: string;
+  ticket: { id: string; no: string } | null;
+}
+
+/** never answers, and keeps its thread busy as a stuck service would */
+const hang = () => new Promise<never>(() => setInterval(() => {}, 1000));
+
+const text = (t: string) => [{ type: 'text' as const, text: t }];
+
+/** One native card per slot; the settings say what it shows. */
+function onView(v: View, host: Host) {
+  const where = host.settings.label ? String(host.settings.label) : '测试';
+  switch (v.view_id) {
+    case 'slow':
+      return hang();
+    case 'usage':
+      return { text: `${where} 12`, tone: 'info' };
+    case 'usage2':
+      return { text: '队列 3', tone: 'neutral' };
+    case 'usage3':
+      return { text: '告警 0', tone: 'success' };
+    case 'banner':
+      return v.ticket ? { text: `${v.ticket.no} 在测试插件里有一条提醒`, tone: 'warning' } : null;
+    case 'actions':
+      return {
+        actions: [
+          { label: '执行部署', tool: 'deploy', arguments: { env: 'test' } },
+          { label: '请人确认', tool: 'ask' },
+        ],
+      };
+    default:
+      return {
+        title: `${where}状态`,
+        text: v.ticket ? `${v.ticket.no} 一切正常` : '一切正常',
+        fields: [
+          { label: '环境', value: String(host.settings.env ?? '测试') },
+          { label: '密钥', value: host.settings.token ? '已配' : '没配' },
+        ],
+        actions: [{ label: '查看状态', tool: 'status', primary: true }],
+      };
+  }
+}
+
+
+async function onCall(call: Call, host: Host) {
+  if (call.tool === 'ask') {
+    const r = await fetch(`${host.url}/tickets/${call.ticket!.id}/confirm`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${host.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        // a decided key can't be asked again: each ask is its own card unless the caller names one
+        key: (call.arguments.key as string | undefined) ?? `deploy-prod-${Date.now()}`,
+        title: '测试插件想部署到正式环境',
+        body: '确认时按最新数据再核对一次',
+        tool: 'deploy',
+        arguments: { env: 'prod' },
+        confirm_label: '确认部署',
+        ...(call.arguments.user_ids ? { user_ids: call.arguments.user_ids } : {}),
+      }),
+    });
+    if (!r.ok) return { content: text(`没有发出确认：${r.status}`), isError: true };
+    return { content: text('已请人确认') };
+  }
+  const seen = { id: call.id, source: call.source, actor: call.actor.user_id };
+  if (call.tool === 'status')
+    return {
+      content: text(`状态正常 ${call.ticket?.no ?? ''}`.trim()),
+      structuredContent: seen,
+    };
+  if (call.arguments.fail === true) return { content: text('执行失败：目标拒绝'), isError: true };
+  if (call.arguments.hang === true) return hang();
+  return {
+    content: text(`已执行 ${String(call.arguments.env ?? call.arguments.slot ?? '')}`.trim()),
+    structuredContent: { ...seen, arguments: call.arguments },
+  };
+}
+
 export default {
+  onCall,
+  onView,
   manifest: {
     id: 'test-plugin',
     name: '测试插件',
@@ -10,18 +109,62 @@ export default {
       { action: 'records:write', name: '写记录' },
       { action: 'deploy', name: '执行高危操作', risk_level: 'high' },
     ],
-    host_scopes: ['tickets:read', 'storage.get'],
+    host_scopes: ['tickets:read', 'storage.get', 'tickets.requestConfirm'],
     contributes: {
       connectors: [{ category: 'notify' }],
       runtimes: [{ id: 'test-runtime' }],
       themes: [{ id: 'test-theme', name: '测试主题' }],
-      views: [{ id: 'status', slot: 'ticket.tabs', required_permission: 'records:view' }],
+      views: [
+        { id: 'board', slot: 'dock.items', title: '测试看板' },
+        // five Dock entries: the fifth folds into 「+1」
+        { id: 'board2', slot: 'dock.items', title: '看板二' },
+        { id: 'board3', slot: 'dock.items', title: '看板三' },
+        { id: 'board4', slot: 'dock.items', title: '看板四' },
+        { id: 'board5', slot: 'dock.items', title: '看板五' },
+        { id: 'status', slot: 'ticket.tabs', title: '测试状态', required_permission: 'records:view' },
+        { id: 'slow', slot: 'ticket.tabs', title: '慢标签' },
+        { id: 'summary', slot: 'ticket.sidebar.cards' },
+        { id: 'timeline', slot: 'ticket.timeline.cards' },
+        { id: 'actions', slot: 'ticket.actions' },
+        { id: 'banner', slot: 'ticket.header.banner' },
+        { id: 'usage', slot: 'topbar.widgets' },
+        { id: 'usage2', slot: 'topbar.widgets' },
+        { id: 'usage3', slot: 'topbar.widgets' },
+      ],
       capabilities: [
-        { name: 'status', kind: 'tool', read_only: true },
-        { name: 'deploy', kind: 'command', required_permission: 'deploy' },
+        {
+          name: 'status',
+          kind: 'tool',
+          read_only: true,
+          title: '查看状态',
+          description: '读工单或项目在这个插件里的状态',
+        },
+        {
+          name: 'deploy',
+          kind: 'command',
+          required_permission: 'deploy',
+          title: '执行部署',
+          input_schema: { type: 'object', properties: { env: { type: 'string' } } },
+          craft: ['rollback'],
+        },
+        {
+          name: 'ask',
+          kind: 'tool',
+          required_permission: 'records:write',
+          title: '请人确认部署',
+        },
         { name: 'ticket.code_approved', kind: 'event' },
       ],
-      configuration: { type: 'object', properties: { endpoint: { type: 'string' } } },
+      configuration: {
+        type: 'object',
+        properties: {
+          endpoint: { type: 'string', title: '服务地址', description: '测试服务的根地址' },
+          token: { type: 'string', format: 'secret', title: '访问令牌' },
+          env: { type: 'string', enum: ['测试', '正式'], title: '默认环境', scope: 'project' },
+          label: { type: 'string', title: '我的称呼', scope: 'user' },
+          notify: { type: 'boolean', title: '出错时提醒我', scope: 'user' },
+        },
+      },
     },
   },
 };

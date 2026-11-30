@@ -2,6 +2,7 @@
 // edited as a draft and published as immutable versions. A round binds the version current when it
 // starts; the delivery of an approved round goes on with that same version (06 §5.1a, D1).
 import { Type, type Static } from 'typebox';
+import { pluginStepKey, WorkflowPluginStep } from './capabilities.ts';
 import { SkillMount } from './skills.ts';
 
 export const WORKFLOW_NODE_KINDS = [
@@ -87,7 +88,7 @@ export const WorkflowNode = Type.Object(
     /**
      * By kind — ai_agent: milestones, require_repro, allowed_tools; deterministic_verify: checks,
      * gate (hard / soft); human_gate: gate (code_review / approval); release_deploy: stage
-     * (test / production), retest, merge_main; cr_merge: direction; plugin_step: plugin_id, step_id.
+     * (test / production), retest, merge_main; cr_merge: direction; plugin_step: plugin_id, step_id, arguments.
      */
     config: Type.Record(Type.String(), Type.Unknown()),
     skill_bindings: Type.Object(
@@ -198,6 +199,7 @@ export function workflowChain(g: WorkflowGraph): WorkflowNode[] | null {
  */
 export function validateWorkflow(
   g: WorkflowGraph,
+  /** pluginStepKey of the steps enabled plugins offer */
   o: { plugins: ReadonlySet<string> },
 ): WorkflowIssue[] {
   const issues: WorkflowIssue[] = [];
@@ -209,7 +211,10 @@ export function validateWorkflow(
       issues.push({ code: 'stage_mode_not_ai', node_key: n.key });
     if (n.node_kind === 'ai_agent' && n.stage_mode === null)
       issues.push({ code: 'stage_mode_missing', node_key: n.key });
-    if (n.node_kind === 'plugin_step' && !o.plugins.has(String(n.config.plugin_id ?? '')))
+    if (
+      n.node_kind === 'plugin_step' &&
+      !o.plugins.has(pluginStepKey(n.config.plugin_id, n.config.step_id))
+    )
       issues.push({ code: 'plugin_missing', node_key: n.key });
   }
   for (const e of g.edges)
@@ -233,7 +238,7 @@ export function validateWorkflow(
   for (const n of [chain[review]!, ...delivery])
     if (n.phase !== 'delivery') issues.push({ code: 'phase_order', node_key: n.key });
   for (const n of exec)
-    if (!['host_prepare', 'ai_agent', 'deterministic_verify'].includes(n.node_kind))
+    if (!['host_prepare', 'ai_agent', 'deterministic_verify', 'plugin_step'].includes(n.node_kind))
       issues.push({ code: 'kind_not_in_execution', node_key: n.key });
   // an AI step ends by submitting what it did; no other finishing tool exists yet
   for (const n of exec)
@@ -270,7 +275,7 @@ export function validateWorkflow(
     const at = delivery.findIndex((n) => n.key === r.on_retest_fail);
     const ok =
       exec.some((n) => n.key === r.on_retest_fail) ||
-      (at >= 0 && at <= test && delivery[at]!.node_kind !== 'human_gate');
+      (at >= 0 && at <= test && !['human_gate', 'plugin_step'].includes(delivery[at]!.node_kind));
     if (!ok) issues.push({ code: 'routing_invalid', node_key: r.on_retest_fail });
   }
   return issues;
@@ -291,7 +296,9 @@ export const isApproval = (n: WorkflowNode) =>
  * comes last and runs a main that has the fix: merged by itself (`merge_main`) or by the merge step
  * before it. An empty delivery is allowed: the ticket is done once approved.
  */
-function deliveryIssues(delivery: WorkflowNode[]): WorkflowIssue[] {
+function deliveryIssues(all: WorkflowNode[]): WorkflowIssue[] {
+  // plugin steps may stand anywhere and change nothing about the order of the core's own
+  const delivery = all.filter((n) => n.node_kind !== 'plugin_step');
   const issues: WorkflowIssue[] = [];
   for (const n of delivery)
     if (!isTestRelease(n) && !isProdRelease(n) && !isMainMerge(n) && !isApproval(n))
@@ -360,6 +367,8 @@ export const WorkflowTemplateView = Type.Object({
   draft_issues: Type.Array(
     Type.Object({ code: Type.String(), node_key: Type.Optional(Type.String()) }),
   ),
+  /** what enabled plugins offer as steps */
+  plugin_steps: Type.Array(WorkflowPluginStep),
   /** optimistic lock for draft edits */
   rev: Type.Integer(),
   /** open tickets whose current round runs an older version (they keep it to the end) */

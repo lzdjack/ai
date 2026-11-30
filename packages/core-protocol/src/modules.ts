@@ -4,6 +4,7 @@
 // existing role, and decides every gate from the module's state in the workspace.
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
+import { CraftSlotSchema } from './capabilities.ts';
 import { HOST_EVENTS, HostScopeSchema } from './host-api.ts';
 import { ActionGate } from './permissions.ts';
 
@@ -66,6 +67,8 @@ export const PluginContributes = Type.Object({
       Type.Object({
         id: Id,
         slot: Slot,
+        /** what the slot calls it (a tab, a Dock label); the plugin's name when left out */
+        title: Type.Optional(Type.String({ minLength: 1, maxLength: 20 })),
         /** an action of this manifest's `permissions`; the view shows only to who holds it */
         required_permission: Type.Optional(Action),
       }),
@@ -80,6 +83,14 @@ export const PluginContributes = Type.Object({
         /** writing tools and commands must name one of this manifest's `permissions` */
         required_permission: Type.Optional(Action),
         read_only: Type.Optional(Type.Boolean()),
+        /** as MCP describes a tool: what people and models read, and what it takes */
+        title: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+        description: Type.Optional(Type.String({ maxLength: 500 })),
+        input_schema: Type.Optional(
+          Type.Object({ type: Type.Literal('object') }, { additionalProperties: true }),
+        ),
+        /** craft slots it can fill (06 §7.1) */
+        craft: Type.Optional(Type.Array(CraftSlotSchema, { uniqueItems: true })),
       }),
     ),
   ),
@@ -162,7 +173,11 @@ export function parseManifest(
   (c.views ?? []).forEach((v, i) =>
     bound(`/contributes/views/${i}/required_permission`, v.required_permission),
   );
+  const names = new Set<string>();
   (c.capabilities ?? []).forEach((cap, i) => {
+    if (names.has(cap.name))
+      issues.push({ path: `/contributes/capabilities/${i}/name`, code: 'manifest.duplicate_name' });
+    names.add(cap.name);
     const path = `/contributes/capabilities/${i}/required_permission`;
     bound(path, cap.required_permission);
     const name = `/contributes/capabilities/${i}/name`;

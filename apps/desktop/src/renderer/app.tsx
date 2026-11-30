@@ -83,6 +83,7 @@ import { AssistantPage } from './assistant-page.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
 import { aboutNotices, aboutOrg, aboutTicket, aboutTickets, useLive } from './live.ts';
+import { usePluginSlots } from './plugin-slots.tsx';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
 import { useReviewTabs } from './review-tab.tsx';
@@ -126,8 +127,12 @@ function Shell(p: {
   status: StatusPillProps[];
   chatBadge?: number;
   releaseBadge?: number;
-  active: DockKind;
+  /** null: a plugin's Dock page is open */
+  active: DockKind | null;
   onDock: (k: DockKind) => void;
+  /** plugins' Dock entries and top-bar capsules (not in the demo) */
+  plugins?: ReactNode;
+  widgets?: ReactNode;
   /** the notification bell (not in the demo) */
   bell?: ReactNode;
   /** the avatar's account menu (not in the demo) */
@@ -143,12 +148,14 @@ function Shell(p: {
           user={{ name: p.me.display_name, initial: p.me.display_name.slice(0, 1) }}
           bell={p.bell}
           account={p.account}
+          widgets={p.widgets}
         />
       }
       dock={
         <Dock
           active={p.active}
           onSelect={p.onDock}
+          plugins={p.plugins}
           top={[{ kind: 'ai', label: t('shell.dock.ai') }]}
           modules={[
             { kind: 'chat', label: t('shell.dock.chat'), badge: p.chatBadge },
@@ -620,6 +627,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
     },
   });
   const onRelease = tab === 'release' && !!release.panel;
+  const slots = usePluginSlots({ ws, me, live, detail, tab, setTab });
   const releaseWaiting = releases?.items.filter((x) => x.group === 'waiting').length ?? 0;
   // a notice clicked in the drawer: its ticket (the release tab for a release step), or the page
   // where a broken connector is fixed
@@ -662,17 +670,36 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
   const shell = {
     me,
     forcedTheme,
-    bell: <NotifyBell calls={notices} follow={followNotices} onOpen={openNotice} />,
+    bell: (
+      <NotifyBell
+        calls={notices}
+        follow={followNotices}
+        onOpen={openNotice}
+        onDecide={slots.bell.onDecide}
+        pluginMark={slots.bell.pluginMark}
+      />
+    ),
+    plugins: slots.dockItems,
+    widgets: slots.widgets,
     account,
     status: sourcePills(t, sources),
     chatBadge: waiting || undefined,
     releaseBadge: releaseWaiting || undefined,
-    active: dock,
+    active: slots.page ? null : dock,
     onDock: (d: DockKind) => {
       setWorkflowOf(null);
+      slots.closePage();
       setDock(d);
     },
   };
+
+  if (slots.page)
+    return (
+      <Shell {...shell}>
+        {slots.page}
+        {slots.drawer}
+      </Shell>
+    );
 
   if (dock === 'settings' && workflowOf)
     return (
@@ -841,7 +868,9 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       {vm ? (
         <>
           <TicketView
-            ticket={vm}
+            ticket={
+              slots.ticket ? { ...vm, extraTabs: [...vm.extraTabs, ...slots.ticket.tabs] } : vm
+            }
             tab={tab}
             onTab={setTab}
             busy={busy}
@@ -854,13 +883,19 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
             onPlatformConfirm={platformConfirm}
             onTakeover={askTakeover}
             takeover={takeoverCalls}
-            panel={tab === 'release' ? release.panel : reviewTabs.panel}
+            panel={slots.ticket?.panel ?? (tab === 'release' ? release.panel : reviewTabs.panel)}
+            banner={slots.ticket?.banner}
+            badges={slots.ticket?.badges}
+            moreTabs={slots.ticket?.moreTabs}
+            tools={slots.ticket?.tools}
+            timeline={slots.ticket?.timeline}
           />
           {onRelease ? (
             release.rail
           ) : reviewTabs.panel ? null : (
             <TicketRail
               rail={vm.rail}
+              cards={slots.ticket?.rail}
               onComplete={complete}
               onPlatformConfirm={platformConfirm}
               onTakeover={askTakeover}
@@ -939,6 +974,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       ) : null}
       {release.dialogs}
       {reviewTabs.dialog}
+      {slots.drawer}
       {fixer && fixerIssue ? (
         <FixerDialog
           issue={fixerIssue}

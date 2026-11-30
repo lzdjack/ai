@@ -124,6 +124,8 @@ export interface RoundLogAttempt {
   /** why it did not run: a condition, or kept from an earlier round (round:<no>) */
   skip_reason: string | null;
   log_id: string | null;
+  /** what a plugin step said back (06 §12.2); it has no log of its own */
+  output: string | null;
   /** screenshots taken in this attempt */
   images: RoundImage[];
 }

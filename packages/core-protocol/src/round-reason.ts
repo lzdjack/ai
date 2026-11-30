@@ -29,6 +29,9 @@ function knownReason(error: string, t: ReasonTranslate): string | null {
   if (moved) return t('wb.reason.human_head_moved', { repo: moved[1]! });
   if (error === 'gate.touched_existing_tests') return t('wb.reason.touched_tests');
   if (error === 'executor_lost') return t('wb.reason.executor_lost');
+  // a plugin step the core did not hand over: the plugin's state, or the person's keys (06 §12.2)
+  const refused = /^plugin_refused:([a-z_.]+)$/.exec(error);
+  if (refused) return t('wb.reason.plugin_refused', { reason: t(`error.${refused[1]}`) });
   if (error.startsWith('workspace_lost')) return t('wb.reason.workspace_lost');
   if (error.startsWith('replay failed: container error')) return t('wb.reason.container');
   if (error === 'interrupted') return t('wb.reason.interrupted');

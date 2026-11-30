@@ -29,6 +29,7 @@ import type { AccountSettings } from './service/account-service.ts';
 import { ApiFailure } from './service/errors.ts';
 import { hasText, tr } from './service/i18n.ts';
 import { OutputTooLargeError, type RunnerSettings } from './service/runner-service.ts';
+import type { PluginSettings } from './service/plugin-event-service.ts';
 
 /** Error body for every failed request (07 §2 contract rules): code is `domain.reason`. */
 export interface ApiError {
@@ -52,6 +53,8 @@ export function buildApp(o: {
   ops?: OpsSettings;
   /** the model proxy (main: over its control socket); without it 全局 AI shows it as not running */
   modelProxy?: ModelProxy;
+  /** running plugins' tools (06 §12.2); without it a call answers capability.unavailable */
+  plugins?: PluginSettings;
   logger?: boolean;
 }) {
   const evidenceDir = o.evidenceDir ?? path.join(os.tmpdir(), 'cc-evidence');
@@ -98,7 +101,7 @@ export function buildApp(o: {
   accountRoutes(app, o.db, o.accounts);
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
-  moduleRoutes(app, o.db, o.accounts, o.sources);
+  moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins);
   hostRoutes(app, o.db, evidenceDir);
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);

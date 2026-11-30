@@ -5,6 +5,7 @@
 import {
   WORKFLOW_PRESETS,
   grants,
+  pluginStepKey,
   validateWorkflow,
   workflowChain,
   type ActivateWorkflowVersionRequest,
@@ -32,21 +33,23 @@ import { insertRow, updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { pluginSteps } from './plugin-call-service.ts';
 import { skillIssues } from './skill-service.ts';
 import { DEFAULT_PRESET, presetGraph } from './workflow-presets.ts';
 
 const MANAGE = 'core:projects:manage';
-/** Plugins that contribute workflow steps; the plugin market brings them (06 §13.6 item 5, M2). */
-const STEP_PLUGINS: ReadonlySet<string> = new Set();
-
 type Template = typeof workflowTemplates.$inferSelect;
 type Version = typeof workflowTemplateVersions.$inferSelect;
 
-export const workflowIssues = (g: WorkflowGraph) => validateWorkflow(g, { plugins: STEP_PLUGINS });
+export const workflowIssues = (g: WorkflowGraph, plugins: ReadonlySet<string> = new Set()) =>
+  validateWorkflow(g, { plugins });
 
 /** The graph's own issues and the Skills its steps mount (06 §5.9). */
 const draftIssues = async (tx: Tx, projectId: string, g: WorkflowGraph) => [
-  ...workflowIssues(g),
+  ...workflowIssues(
+    g,
+    new Set((await pluginSteps(tx)).map((x) => pluginStepKey(x.plugin_id, x.step_id))),
+  ),
   ...(await skillIssues(tx, projectId, g)),
 ];
 
@@ -255,6 +258,7 @@ async function view(tx: Tx, ctx: ActorCtx, userId: string, projectId: string) {
     graph: await versionGraph(tx, v!),
     draft,
     draft_issues: draft ? await draftIssues(tx, projectId, draft) : [],
+    plugin_steps: await pluginSteps(tx),
     rev: t.rev,
     tickets_on_older: n,
     can_edit: await canEdit(tx, userId),

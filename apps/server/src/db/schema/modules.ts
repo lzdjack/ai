@@ -13,7 +13,8 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { deletion, enumCheck, projects, users, workspaceTable } from './tenant.ts';
-import { tickets } from './tickets.ts';
+import { repos } from './sources.ts';
+import { environments, tickets } from './tickets.ts';
 
 /**
  * A plugin installed in a workspace (06 §12.2 四态生命周期). Not installed has no row; a connector
@@ -88,6 +89,53 @@ export const moduleRecords = workspaceTable(
     index('module_records_module_idx').on(t.workspaceId, t.moduleId, t.ticketId, t.createdAt),
   ],
   { audit: false, mixedProject: true },
+);
+
+/**
+ * Which plugin capability a craft slot runs (06 §7.1), at three levels: the workspace (nothing set), a
+ * project, a repository in an environment. The closest one counts.
+ */
+export const craftMappings = workspaceTable(
+  'craft_mappings',
+  {
+    slot: text().notNull(),
+    projectId: uuid(),
+    repoId: uuid(),
+    envId: uuid(),
+    moduleId: text().notNull(),
+    tool: text().notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'craft_mappings_project_fk',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'craft_mappings_repo_fk',
+      columns: [t.workspaceId, t.repoId],
+      foreignColumns: [repos.workspaceId, repos.id],
+    }),
+    foreignKey({
+      name: 'craft_mappings_env_fk',
+      columns: [t.workspaceId, t.envId],
+      foreignColumns: [environments.workspaceId, environments.id],
+    }),
+    check(
+      'craft_mappings_level_check',
+      sql`(repo_id is null) = (env_id is null) and (repo_id is null or project_id is not null)`,
+    ),
+    uniqueIndex('craft_mappings_level_key')
+      .on(
+        t.workspaceId,
+        t.slot,
+        sql`coalesce(${t.projectId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+        sql`coalesce(${t.repoId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+        sql`coalesce(${t.envId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      )
+      .where(sql`${t.deletedAt} is null`),
+  ],
+  { mixedProject: true },
 );
 
 /**

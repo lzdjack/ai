@@ -99,6 +99,8 @@ export const nodeRuns = projectTable(
     autoRetryNo: integer().notNull().default(0),
     /** per_repo fan-out (06 §5.1a); the repos table and its FK come with P3 */
     repoId: uuid(),
+    /** the person whose action opened this run, null when the flow went on by itself */
+    actorUserId: uuid(),
     runMode: text().notNull().default('full'),
     status: text().notNull().default('pending'),
     skipReason: text(),

@@ -56,6 +56,8 @@ export const pluginSettings = (c: Config): PluginSettings => ({
   retrySeconds: c.CC_PLUGIN_RETRY_SECONDS,
   concurrency: c.CC_PLUGIN_CONCURRENCY,
   memoryMb: c.CC_PLUGIN_MEMORY_MB,
+  stepTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
+  stepAttempts: c.CC_PLUGIN_STEP_ATTEMPTS,
 });
 
 /** Alert thresholds of the operations metrics (06 §13.5). */

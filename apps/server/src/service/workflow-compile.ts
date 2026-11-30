@@ -10,6 +10,7 @@ import {
   type NodeSkills,
   type RunWhenFacts,
   type WorkflowGraph,
+  type WorkflowNode,
 } from '@cloudcraft/core-protocol';
 import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
 
@@ -58,6 +59,13 @@ export const roundConditions = (
   'round.cause': cause,
 });
 
+/** What a plugin step runs, frozen into the plan. */
+export const pluginStepConfig = (n: WorkflowNode) => ({
+  plugin_id: String(n.config.plugin_id ?? ''),
+  step_id: String(n.config.step_id ?? ''),
+  arguments: (n.config.arguments as Record<string, unknown> | undefined) ?? {},
+});
+
 /** The execution segment of the version: prepare … AI … machine check, then the code review. */
 export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
   const chain = workflowChain(g)!;
@@ -97,7 +105,8 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
       // run again by itself when it could not be run (06 §5.8)
       ...(n.node_kind === 'host_prepare' ||
       n.node_kind === 'ai_agent' ||
-      n.node_kind === 'deterministic_verify'
+      n.node_kind === 'deterministic_verify' ||
+      n.node_kind === 'plugin_step'
         ? { hold_on_fail: true, auto_retry: f.autoRetry }
         : {}),
     };
@@ -142,6 +151,8 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             ...(kept ? { inherited: { delivery: kept.delivery, changes: kept.changes } } : {}),
           },
         };
+      case 'plugin_step':
+        return { ...base, kind: 'auto', config: pluginStepConfig(n) };
       default:
         return { ...base, kind: 'human' };
     }

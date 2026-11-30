@@ -1,0 +1,236 @@
+// What plugins put in the interface (docs/06 §12.2 `views`, §12.3 item 5; design PC-插件运行态规范):
+// the slots a person sees, each view drawn now by the plugin's `onView` in a thread of its own and
+// given up after CC_PLUGIN_TIMEOUT_MS (5 s) — only that slot shows 「暂时打不开 · 重试」 — and the
+// confirmation cards a plugin leaves in the bell, run as the person who confirms them.
+import {
+  CONFIRM_ENTITY,
+  PluginViewContent,
+  extKey,
+  type ConfirmState,
+  type McpToolResult,
+  type PluginSlot,
+  type PluginViewList,
+  type PluginViewRequest,
+  type RenderViewResult,
+} from '@cloudcraft/core-protocol';
+import { and, eq, isNull } from 'drizzle-orm';
+import { Value } from 'typebox/value';
+import { LeaseLostError, withLeaseTx, type Db, type Lease, type Tx } from '../db/client.ts';
+import { moduleRecords, tickets } from '../db/schema/index.ts';
+import { redact } from '../db/write.ts';
+import { completeWork } from '../orchestrator/queue.ts';
+import { publish } from './changes.ts';
+import { ApiFailure } from './errors.ts';
+import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { keyGate, manifestOf, moduleRows } from './module-keys.ts';
+import { confirmCards, type ConfirmData } from './module-records.ts';
+import { readNoticesAbout } from './notify-service.ts';
+import { PLUGIN_VIEW, callCapability, leasedItem } from './plugin-call-service.ts';
+import { runPlugin, tokenOf, type PluginSettings } from './plugin-event-service.ts';
+import { settingFields, settingsFor } from './plugin-settings-service.ts';
+import type { SourceSettings } from './source-service.ts';
+import { ticketNo } from './ticket-service.ts';
+
+/** The views of enabled plugins the caller may see, in the order of the plugins. */
+export function listViews(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+): Promise<PluginViewList> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const perms = await permissionsOf(tx, userId);
+    const items: PluginViewList['items'] = [];
+    const mods = (await moduleRows(tx))
+      .filter((m) => m.status === 'enabled' && s.moduleEntries?.has(m.moduleId))
+      .sort((a, b) => a.moduleId.localeCompare(b.moduleId));
+    for (const m of mods) {
+      const man = manifestOf(m);
+      for (const v of man.contributes?.views ?? []) {
+        // a view behind a key of the plugin shows to who holds it somewhere (inside a ticket the
+        // render checks the ticket's project)
+        if (
+          v.required_permission &&
+          !keyGate('enabled', m, extKey(m.moduleId, v.required_permission), perms).allowed
+        )
+          continue;
+        items.push({
+          module_id: m.moduleId,
+          module_name: man.name,
+          module_version: man.version,
+          icon: man.icon ?? null,
+          view_id: v.id,
+          slot: v.slot,
+          title: v.title ?? man.name,
+          has_settings: settingFields(m).length > 0,
+        });
+      }
+    }
+    return { items };
+  });
+}
+
+const TIMEOUT = 'no answer within';
+
+/** Draws one view for the caller now; 504 when the plugin did not answer in time, 502 when it failed. */
+export async function renderView(
+  db: Db,
+  s: SourceSettings,
+  o: PluginSettings | undefined,
+  userId: string,
+  ws: string,
+  moduleId: string,
+  viewId: string,
+  req: { ticket_id?: string },
+): Promise<RenderViewResult> {
+  if (!o) throw new ApiFailure(503, 'capability.unavailable');
+  const job = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
+    if (!m || m.status === 'uninstalled') throw new ApiFailure(403, 'module.not_installed');
+    const entry = s.moduleEntries?.get(moduleId);
+    if (m.status !== 'enabled' || !entry) throw new ApiFailure(403, 'module.disabled');
+    const v = manifestOf(m).contributes?.views?.find((x) => x.id === viewId);
+    if (!v) throw new ApiFailure(404, 'view.not_found');
+    const [t] = req.ticket_id
+      ? await tx
+          .select({ id: tickets.id, projectId: tickets.projectId, seqNo: tickets.seqNo })
+          .from(tickets)
+          .where(and(eq(tickets.id, req.ticket_id), isNull(tickets.deletedAt)))
+      : [];
+    if (req.ticket_id && !t) throw new ApiFailure(404, 'ticket.not_found');
+    const projectId = t?.projectId ?? null;
+    if (v.required_permission) {
+      const key = extKey(moduleId, v.required_permission);
+      const perms = await permissionsOf(tx, userId, projectId ?? undefined);
+      if (!keyGate('enabled', m, key, perms).allowed)
+        throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+    }
+    // the Host API is about one project: a view outside a ticket draws without it
+    const lease = projectId
+      ? (
+          await leasedItem(
+            tx,
+            ctx,
+            PLUGIN_VIEW,
+            { module_id: moduleId, project_id: projectId, actor_user_id: userId },
+            Math.ceil(o.timeoutMs / 1000) + 30,
+          )
+        ).lease
+      : null;
+    const view: PluginViewRequest = {
+      view_id: viewId,
+      slot: v.slot as PluginSlot,
+      workspace_id: ctx.workspaceId,
+      project_id: projectId,
+      ticket: t ? { id: t.id, no: ticketNo(t.seqNo) } : null,
+      actor: { user_id: userId },
+    };
+    const settings = await settingsFor(tx, s.masterKey, m, projectId, userId);
+    return { entry, lease, view, settings };
+  });
+  const r = await runPlugin(
+    o,
+    job.entry,
+    { view: job.view },
+    { url: o.hostUrl, token: job.lease ? tokenOf(job.lease) : '', settings: job.settings },
+  );
+  if (job.lease) await finish(db, job.lease, r.error);
+  if (r.error !== null) {
+    if (r.error.startsWith(TIMEOUT)) throw new ApiFailure(504, 'view.timeout');
+    throw new ApiFailure(502, 'view.failed', {
+      error: (redact(r.error) as string).slice(0, 500),
+    });
+  }
+  const content = r.result ?? null;
+  if (content !== null && !Value.Check(PluginViewContent, content))
+    throw new ApiFailure(502, 'view.failed', { error: 'not a card' });
+  return { content: content as RenderViewResult['content'] };
+}
+
+async function finish(db: Db, lease: Lease, error: string | null) {
+  await withLeaseTx(db, lease, (tx) =>
+    completeWork(tx, lease, error === null ? 'done' : 'failed', error ?? undefined),
+  ).catch((e: unknown) => {
+    if (!(e instanceof LeaseLostError)) throw e;
+  });
+}
+
+// ---------- confirmation cards ----------
+
+/** Writes a card's state; every recipient's bell reads again (theirs shows who answered it). */
+async function setState(
+  tx: Tx,
+  ctx: Parameters<typeof publish>[1],
+  row: typeof moduleRecords.$inferSelect,
+  state: ConfirmState,
+  by: string | null,
+) {
+  const d = row.data as ConfirmData;
+  const [next] = await tx
+    .update(moduleRecords)
+    .set({ data: { ...d, state, decided_by: by }, rev: row.rev + 1 })
+    .where(eq(moduleRecords.id, row.id))
+    .returning();
+  for (const u of d.user_ids)
+    await publish(tx, ctx, {
+      entity: 'notification',
+      entityId: row.id,
+      op: 'upsert',
+      rev: next!.rev,
+      recipientUserId: u,
+    });
+  return next!;
+}
+
+/**
+ * Answers a plugin's confirmation card: declined, or approved and run now as the caller, the
+ * plugin's state and the caller's keys checked again (the plugin checks its own data again when it
+ * runs). One answer settles it for everyone it was asked of.
+ */
+export async function decideConfirm(
+  db: Db,
+  s: SourceSettings,
+  o: PluginSettings | undefined,
+  userId: string,
+  ws: string,
+  id: string,
+  approve: boolean,
+): Promise<{ state: ConfirmState; result: McpToolResult | null }> {
+  const row = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [r] = await tx
+      .select()
+      .from(moduleRecords)
+      .where(
+        and(
+          eq(moduleRecords.id, id),
+          eq(moduleRecords.entityType, CONFIRM_ENTITY),
+          isNull(moduleRecords.deletedAt),
+        ),
+      )
+      .for('update');
+    const d = r?.data as ConfirmData | undefined;
+    if (!r || !d?.user_ids.includes(userId)) throw new ApiFailure(404, 'confirm.not_found');
+    if (d.state !== 'pending') {
+      const by = (await confirmCards(tx, [r.id])).get(r.id)?.decided_by ?? null;
+      throw new ApiFailure(409, 'confirm.already_decided', { by });
+    }
+    await readNoticesAbout(tx, ctx, userId, r.id);
+    return setState(tx, ctx, r, approve ? 'approved' : 'declined', userId);
+  });
+  if (!approve) return { state: 'declined', result: null };
+  const d = row.data as ConfirmData;
+  try {
+    const result = await callCapability(db, s, o, userId, ws, row.moduleId, d.tool, {
+      ticket_id: row.ticketId!,
+      arguments: d.arguments,
+    });
+    return { state: 'approved', result };
+  } catch (e) {
+    // not done: it waits for an answer again
+    await inWorkspace(db, userId, ws, async (tx, ctx) => {
+      const [r] = await tx.select().from(moduleRecords).where(eq(moduleRecords.id, id));
+      if (r) await setState(tx, ctx, r, 'pending', null);
+    });
+    throw e;
+  }
+}

@@ -24,6 +24,9 @@ export const BOT_STEP = 'bot_step';
 /** work for the release executor: merges and craft publish / release / verify (06 §1.2, §7.1) */
 export const RELEASE_STEP = 'release_step';
 
+/** a plugin's tool as a step of a flow (06 §12.2), run by cc-sys in a thread */
+export const PLUGIN_STEP = 'plugin_step';
+
 /** Node kinds that run in the code sandbox of a Bot executor (06 §5.1). */
 export const BOT_NODE_KINDS = new Set(['host_prepare', 'ai_agent', 'deterministic_verify']);
 /** craft slots the release executor runs; build runs in a build sandbox, notify in cc-sys */
@@ -41,6 +44,7 @@ export function workKindFor(node: PlanNode | undefined) {
   if (kind === 'release_deploy' && c.slot === 'build') return BOT_STEP;
   if (kind === 'release_deploy' && RELEASE_SLOTS.has(String(c.slot))) return RELEASE_STEP;
   if (kind === 'cr_merge' && c.step === 'merge') return RELEASE_STEP;
+  if (kind === 'plugin_step') return PLUGIN_STEP;
   return RUN_NODE;
 }
 
@@ -136,6 +140,7 @@ async function signal(
           autoRetryNo: c.autoRetryNo,
           repoId: c.repoId,
           status: c.status,
+          actorUserId: ctx.actorUserId,
           startedAt: sql`now()`,
           ...(c.skip
             ? {
@@ -172,12 +177,12 @@ async function signal(
         break;
       }
       case 'close_node': {
-        // a step that is stopped gives its work back. A leased sandbox step is cut off; a step with
+        // a step that is stopped gives its work back. A leased sandbox or plugin step is cut off; a step with
         // outside effects (merge, publish, release) is left to write back what it did. The work
         // item goes first: executors lock it before the node run, too
         if (c.status === 'cancelled') {
           const key = `node_run:${c.nodeRunId}`;
-          await cancelWork(tx, { singletonKey: key, kinds: [BOT_STEP] });
+          await cancelWork(tx, { singletonKey: key, kinds: [BOT_STEP, PLUGIN_STEP] });
           await cancelWork(tx, { singletonKey: key, queuedOnly: true });
         }
         const run = await updateRow(tx, ctx, nodeRuns, c.nodeRunId, {

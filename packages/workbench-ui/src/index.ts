@@ -38,3 +38,5 @@ export * from './settings-accounts.tsx';
 export * from './settings-executors.tsx';
 export * from './settings-ai.tsx';
 export * from './assistant-view.tsx';
+export * from './plugin-slots.tsx';
+export * from './plugin-settings.tsx';

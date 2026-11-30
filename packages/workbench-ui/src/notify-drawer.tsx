@@ -8,7 +8,7 @@ import type {
   UpdateNotifySettings,
 } from '@cloudcraft/core-protocol';
 import { BellIcon, DockTile, ScrollArea, useT, type DockKind } from '@cloudcraft/ui-kit';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ago } from './intake-parts.tsx';
 
 /** The caller's notices and notification settings in one workspace (06 §2.8, §3.7). */
@@ -45,6 +45,10 @@ export function NotifyBell(p: {
   follow: (read: () => Promise<unknown>) => () => void;
   /** a clicked notice: open what it is about */
   onOpen: (n: NotificationItem) => void;
+  /** answers a plugin's confirmation card (06 §12.3 item 5) */
+  onDecide?: (id: string, approve: boolean) => Promise<unknown>;
+  /** a plugin's own mark, for the notices it sent */
+  pluginMark?: (moduleId: string) => ReactNode;
 }) {
   const t = useT();
   const { calls, follow } = p;
@@ -63,6 +67,22 @@ export function NotifyBell(p: {
   const unread = list?.unread ?? 0;
   const items = (list?.items ?? []).filter((n) => only === 'all' || (n.actionable && !n.read_at));
   const minutes = Math.round((list?.burst_window_sec ?? 300) / 60);
+  // the confirmation card being answered, and what went wrong answering one
+  const [deciding, setDeciding] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<{ id: string; text: string } | null>(null);
+  const decide = (n: NotificationItem, approve: boolean) => {
+    if (!p.onDecide || !n.confirm || deciding) return;
+    setDeciding(n.confirm.id);
+    setRefusal(null);
+    p.onDecide(n.confirm.id, approve)
+      .catch((e: unknown) =>
+        setRefusal({ id: n.id, text: (e as { message?: string }).message ?? String(e) }),
+      )
+      .finally(() => {
+        setDeciding(null);
+        void load();
+      });
+  };
   const click = (n: NotificationItem) => {
     if (!n.read_at) void calls.markRead(n.id).then(load, () => {});
     setOpen(false);
@@ -111,41 +131,52 @@ export function NotifyBell(p: {
             <ScrollArea style={{ flex: 1, minHeight: 0 }}>
               {items.length ? (
                 <div className="col">
-                  {items.map((n) => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      className={`nt-row${n.severity === 'critical' ? ' is-critical' : ''}${n.read_at ? ' is-read' : ''}`}
-                      onClick={() => click(n)}
-                    >
-                      <DockTile kind={noticeSource(n)} />
-                      <div className="col grow" style={{ minWidth: 0 }}>
-                        <div className="row g6">
-                          <span className="f12 w7 grow ell">
-                            {n.count > 1
-                              ? t('nt.merged.title', { title: n.title, count: n.count })
-                              : n.title}
-                          </span>
-                          <span className="f11 t3" style={{ flex: 'none' }}>
-                            {ago(t, n.created_at)}
-                          </span>
-                          {n.read_at ? null : (
-                            <span className="nt-unread" aria-label={t('nt.unread')} />
-                          )}
-                        </div>
-                        <div className="row g6" style={{ marginTop: 3 }}>
-                          <span className={`f11 grow ell ${n.count > 1 ? 't3' : 't2'}`}>
-                            {n.count > 1 ? t('nt.merged.hint', { minutes }) : n.body}
-                          </span>
-                          {n.severity === 'critical' ? (
-                            <span className="cc-tag cc-tag-r" style={{ flex: 'none' }}>
-                              {t('nt.critical')}
+                  {items.map((n) =>
+                    n.confirm ? (
+                      <ConfirmRow
+                        key={n.id}
+                        n={n}
+                        mark={p.pluginMark?.(n.confirm.module_id)}
+                        busy={deciding === n.confirm.id}
+                        refusal={refusal?.id === n.id ? refusal.text : null}
+                        onDecide={p.onDecide ? (approve) => decide(n, approve) : undefined}
+                      />
+                    ) : (
+                      <button
+                        key={n.id}
+                        type="button"
+                        className={`nt-row${n.severity === 'critical' ? ' is-critical' : ''}${n.read_at ? ' is-read' : ''}`}
+                        onClick={() => click(n)}
+                      >
+                        <DockTile kind={noticeSource(n)} />
+                        <div className="col grow" style={{ minWidth: 0 }}>
+                          <div className="row g6">
+                            <span className="f12 w7 grow ell">
+                              {n.count > 1
+                                ? t('nt.merged.title', { title: n.title, count: n.count })
+                                : n.title}
                             </span>
-                          ) : null}
+                            <span className="f11 t3" style={{ flex: 'none' }}>
+                              {ago(t, n.created_at)}
+                            </span>
+                            {n.read_at ? null : (
+                              <span className="nt-unread" aria-label={t('nt.unread')} />
+                            )}
+                          </div>
+                          <div className="row g6" style={{ marginTop: 3 }}>
+                            <span className={`f11 grow ell ${n.count > 1 ? 't3' : 't2'}`}>
+                              {n.count > 1 ? t('nt.merged.hint', { minutes }) : n.body}
+                            </span>
+                            {n.severity === 'critical' ? (
+                              <span className="cc-tag cc-tag-r" style={{ flex: 'none' }}>
+                                {t('nt.critical')}
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
-                      </div>
-                    </button>
-                  ))}
+                      </button>
+                    ),
+                  )}
                 </div>
               ) : (
                 <div className="f12 t3 nt-empty">
@@ -168,6 +199,65 @@ export function NotifyBell(p: {
           </div>
         </>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * A plugin asks to confirm one of its actions (design tile 3): 不同意 / its own label. Once someone
+ * answered, it stays struck through with who did, for everyone it was asked of.
+ */
+function ConfirmRow(p: {
+  n: NotificationItem;
+  mark: ReactNode;
+  busy: boolean;
+  refusal: string | null;
+  onDecide?: (approve: boolean) => void;
+}) {
+  const t = useT();
+  const c = p.n.confirm!;
+  const done = c.state !== 'pending';
+  return (
+    <div className={`nt-row nt-confirm${done ? ' is-gone' : ''}`}>
+      {p.mark ?? <DockTile kind="market" />}
+      <div className="col grow" style={{ minWidth: 0 }}>
+        <div className="row g6">
+          <span className="f12 w7 grow ell nt-confirm-t">{p.n.title}</span>
+          <span className="f11 t3" style={{ flex: 'none' }}>
+            {ago(t, p.n.created_at)}
+          </span>
+        </div>
+        <div className="row g8" style={{ marginTop: 4 }}>
+          <span className="f11 t2 grow" style={{ minWidth: 0 }}>
+            {done
+              ? t(c.state === 'approved' ? 'nt.confirm.approved' : 'nt.confirm.declined', {
+                  name: c.decided_by ?? '',
+                })
+              : p.n.body}
+          </span>
+          {done || !p.onDecide ? null : (
+            <>
+              <button
+                type="button"
+                className="cc-btn cc-btn-xs cc-btn-sec"
+                disabled={p.busy}
+                onClick={() => p.onDecide?.(false)}
+              >
+                {t('nt.confirm.decline')}
+              </button>
+              <button
+                type="button"
+                className="cc-btn cc-btn-xs cc-btn-pri"
+                disabled={p.busy}
+                onClick={() => p.onDecide?.(true)}
+              >
+                {c.confirm_label ?? t('nt.confirm.approve')}
+              </button>
+            </>
+          )}
+        </div>
+        {p.refusal ? <div className="f11 nt-confirm-err">{p.refusal}</div> : null}
+      </div>
     </div>
   );
 }

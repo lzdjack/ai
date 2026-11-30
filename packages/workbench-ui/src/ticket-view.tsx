@@ -571,9 +571,17 @@ export function TicketView(
     panel?: ReactNode;
     /**
      * The plugin slot ticket.header.banner (06 §12.2 views, §14.6 item 6): a strip under the tabs that
-     * takes no space while nothing fills it. Plugins fill it from M2b-4.
+     * takes no space while nothing fills it.
      */
     banner?: ReactNode;
+    /** plugins' badges on this ticket, by its state */
+    badges?: ReactNode;
+    /** plugin tabs past the second (ticket.tabs), at the end of the tab row */
+    moreTabs?: ReactNode;
+    /** plugins' buttons on the ticket (ticket.actions), right of the tabs */
+    tools?: ReactNode;
+    /** plugins' cards in the conversation (ticket.timeline.cards and what they posted) */
+    timeline?: ReactNode;
   } & ReviewActions,
 ) {
   const t = useT();
@@ -638,6 +646,7 @@ export function TicketView(
               ) : null}
             </div>
           </div>
+          {p.badges}
           <Pill tone={k.state.tone}>{k.state.text}</Pill>
         </div>
         <div className="row" style={{ marginTop: 10 }}>
@@ -652,7 +661,9 @@ export function TicketView(
               ...k.extraTabs,
             ]}
           />
+          {p.moreTabs}
           <span className="grow" />
+          {p.tools}
           {k.source?.url ? (
             <a className="f12 wb-link" href={k.source.url} target="_blank" rel="noreferrer">
               {t('wb.open_source', { source: k.source.platform })}
@@ -690,6 +701,7 @@ export function TicketView(
                   }}
                 />
               ))}
+              {p.timeline}
               <div ref={end} />
             </div>
           </ScrollArea>

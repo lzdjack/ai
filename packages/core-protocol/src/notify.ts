@@ -4,6 +4,7 @@
 // kind, do-not-disturb in their time zone (critical notices go through), and bursts — the same kind
 // of notice about the same thing within the window — merge into one entry that pops up once.
 import { Type, type Static } from 'typebox';
+import { ConfirmCard } from './plugin-views.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 
@@ -97,6 +98,8 @@ export const NotificationItem = Type.Object({
   read_at: Type.Union([Type.String(), Type.Null()]),
   /** the latest of the merged notices */
   created_at: Type.String(),
+  /** a plugin asks to confirm one of its actions (ref_type plugin_confirm) */
+  confirm: Type.Union([ConfirmCard, Type.Null()]),
 });
 export type NotificationItem = Static<typeof NotificationItem>;
 

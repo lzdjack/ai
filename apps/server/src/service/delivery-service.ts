@@ -96,10 +96,15 @@ import {
   ticketNo,
   ticketSummary,
 } from './ticket-service.ts';
-import { restartChoices, roundConditions, type RestartAt } from './workflow-compile.ts';
+import {
+  pluginStepConfig,
+  restartChoices,
+  roundConditions,
+  type RestartAt,
+} from './workflow-compile.ts';
 import { graphOfVersion } from './workflow-service.ts';
 
-export type Stage = 'test' | 'retest' | 'main' | 'production' | 'approval';
+export type Stage = 'test' | 'retest' | 'main' | 'production' | 'approval' | 'plugin';
 
 /**
  * What a delivery node's frozen config holds: the repo it is about — the target, or in a cross-repo
@@ -120,6 +125,10 @@ export interface DeliveryNodeConfig {
   tester_id?: string;
   /** approval: who may let it go on (06 §2.4 actor policy); default anyone who may release */
   approvers?: ActorPolicy;
+  /** plugin_step: which tool of which plugin (06 §12.2) */
+  plugin_id?: string;
+  step_id?: string;
+  arguments?: Record<string, unknown>;
   /** a bundle's per-unit node: what the unit does */
   unit?: BundleUnitRole;
   /** a bundle's MR to the test environment: the unit's test branch */
@@ -192,7 +201,7 @@ export function compileDelivery(o: {
         env_id:
           c.stage === 'production' || c.stage === 'main'
             ? o.prodEnvId
-            : c.stage === 'approval'
+            : c.stage === 'approval' || c.stage === 'plugin'
               ? null
               : o.testEnvId,
         template_key: s.key,
@@ -241,6 +250,10 @@ export function compileDelivery(o: {
           }),
         );
       tested ||= !skip;
+    } else if (s.node_kind === 'plugin_step') {
+      nodes.push(
+        node(`plugin_${s.key}`, 'auto', 'plugin_step', { stage: 'plugin', ...pluginStepConfig(s) }),
+      );
     } else if (isApproval(s)) {
       nodes.push(
         node(`gate_${s.key}`, 'human', 'human_gate', {
@@ -1269,7 +1282,11 @@ export function retryDelivery(
     const c = cfgOf(node);
     const rc = await releaseConfig(tx, c.release_config_id);
     // the retry runs with the retrier's own account (06 §7.4 item 1)
-    if (node.node_kind === 'cr_merge') {
+    if (node.node_kind === 'plugin_step') {
+      // what the plugin's tool itself needs is decided when it runs, for the person retrying
+      if (!(await allowed(tx, userId, { type: 'anyone' }, t, 'core:releases:run')))
+        throw new ApiFailure(403, 'delivery.not_allowed');
+    } else if (node.node_kind === 'cr_merge') {
       const policy = c.direction === 'to_main' ? rc.mainBranchReviewers : rc.testBranchReviewers;
       if (!(await allowed(tx, userId, policy, t, 'core:tickets:review')))
         throw new ApiFailure(403, 'merge.not_reviewer');
