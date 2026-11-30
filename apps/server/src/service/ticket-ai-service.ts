@@ -216,7 +216,11 @@ Name as sources only the refs your answer relies on, at most 5.`;
 export const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n…` : s);
 export const fence = (s: string) => s.replace(/<\/?material/gi, (m) => m.replace('<', '‹'));
 
-function readEvidence<T>(dir: string, ws: string, e: typeof evidences.$inferSelect): T | null {
+export function readEvidence<T>(
+  dir: string,
+  ws: string,
+  e: typeof evidences.$inferSelect,
+): T | null {
   try {
     const file = path.join(dir, ws, evidenceFileName(e.sha256, e.contentType));
     return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
@@ -225,7 +229,7 @@ function readEvidence<T>(dir: string, ws: string, e: typeof evidences.$inferSele
   }
 }
 
-const logText = (log: StepLog) =>
+export const logText = (log: StepLog) =>
   log.sections
     .map((s) => {
       const head = [s.kind, s.repo, s.exit_code === undefined ? '' : `exit ${s.exit_code}`]

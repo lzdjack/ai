@@ -224,6 +224,24 @@ export interface DeliveryCard {
   diagnosis?: DiagnosisFacts;
 }
 
+/** A doubt another model has about a delivery; location: in the change, line of the new file. */
+export interface SecondReviewFinding {
+  id: string;
+  doubt: string;
+  basis: string;
+  location: { repo: string; path: string; line: number | null } | null;
+}
+
+/** The second look at a delivery by another model (06 §5.7 item 6). Decides nothing. */
+export interface SecondReview {
+  status: 'pending' | 'done' | 'failed';
+  model: string | null;
+  findings: SecondReviewFinding[];
+  /** failed: no_model, same_model, timeout, model_failed, proxy_offline, answer_unreadable, lost */
+  error: string | null;
+  at: string;
+}
+
 /** GET /v1/workspaces/:ws/tickets item (newest change first). */
 /** Where a collected ticket came from (06 §4.3); manual tickets have none. */
 export interface TicketSource {
@@ -342,6 +360,8 @@ export interface TicketDetail {
     }[];
     review_rev: number;
     delivery: DeliveryCard | null;
+    /** null: none was asked for */
+    second_review: SecondReview | null;
     review: {
       result: 'approved' | 'rejected';
       reviewer_id: string;

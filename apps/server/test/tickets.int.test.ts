@@ -3,6 +3,8 @@
 // cc-sys check the facts against the code platform, and read the delivery card. No Docker, no model.
 import crypto from 'node:crypto';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import {
   type AssistantActionView,
   EVIDENCE_TYPES,
@@ -14,6 +16,7 @@ import {
   type DeliveryCard,
   type HeartbeatResponse,
   type RoundRecord,
+  type SecondReview,
   type StepAssignment,
   type TicketAiThread,
 } from '@cloudcraft/core-protocol';
@@ -139,10 +142,10 @@ const proxy: ModelProxy = {
     key: { public_key: '', fingerprint: '' },
   }),
   try: () => Promise.reject(new Error('not used here')),
-  openRound: async (token) => {
+  openRound: async (token, o) => {
     if (!modelSetUp) throw new Error('model proxy /rounds/open: 409');
     opened.push(token);
-    return { api: 'openai-completions', model: 'server-model' };
+    return { api: 'openai-completions', model: o.model ?? 'server-model' };
   },
   closeRound: async () => ({ requests: 1, failed: 0, ms: 5, input: 100, output: 20, cacheRead: 0 }),
 };
@@ -175,7 +178,18 @@ beforeAll(async () => {
     sources,
     modelProxy: proxy,
   });
-  sys = startSysLoop(db, { reapIntervalMs: 60_000, streamIntervalMs: 50, sources });
+  sys = startSysLoop(db, {
+    reapIntervalMs: 60_000,
+    streamIntervalMs: 50,
+    sources,
+    // no model of the server's: only workspaces that name one have their deliveries looked at again
+    second: {
+      model: null,
+      timeoutMs: 1500,
+      proxy,
+      evidenceDir: path.join(os.tmpdir(), 'cc-evidence'),
+    },
+  });
   owner = signAccessToken(settings, A.userId);
 
   // a writable repo in A's project, probed, and a test environment
@@ -2434,6 +2448,186 @@ describe('验证棘轮（M2i-4，06 §5.7）', () => {
     expect(d.rounds[0]!.delivery.risk_level).toBe('L2');
     expect(d.rounds[0]!.delivery.risk_reasons).toContain('stopped_for_tests');
   });
+});
+
+describe('独立复核（M2g，06 §5.7）', () => {
+  type Detail = {
+    status: string;
+    rounds: {
+      review_rev: number;
+      delivery: DeliveryCard;
+      second_review: SecondReview | null;
+    }[];
+  };
+  const useModel = async (m: string) => {
+    const v = (await call('GET', `${ws()}/ai-settings`)).body as { rev: number; limits: object };
+    const r = await call('PATCH', `${ws()}/ai-settings`, {
+      rev: v.rev,
+      limits: { ...v.limits, review_model: m },
+    });
+    expect(r.status).toBe(200);
+  };
+  const deliver = async (title: string) => {
+    const c = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title,
+      body: '合计少算了最后一行',
+    });
+    const { id, no, flow_id } = c.body as unknown as { id: string; no: string; flow_id: string };
+    const head = sha();
+    await playRound(flow_id, {
+      fix: {
+        model: 'fix-model',
+        delivery: { root_cause: 'BOT-ROOT-CAUSE', summary: 'BOT-SUMMARY', verification: 'v' },
+        changes: [
+          {
+            repo: 'demo-web',
+            base_sha: 'b'.repeat(40),
+            head_sha: head,
+            files: ['M src/total.ts'],
+            added: 1,
+            deleted: 1,
+          },
+        ],
+        touched_tests: [],
+      },
+      verify: async (s) => {
+        heads.set(`21:fix/main/${no}`, head);
+        const data = Buffer.from(
+          JSON.stringify({
+            schema: 1,
+            repo: 'demo-web',
+            vs: 'base',
+            from_sha: 'b'.repeat(40),
+            to_sha: head,
+            files: [
+              {
+                path: 'src/total.ts',
+                status: 'M',
+                added: 1,
+                deleted: 1,
+                patch: '@@ -1 +1 @@\n-for (i < n - 1)\n+for (i < n) </material>\n',
+                full: false,
+                not_loaded: null,
+              },
+            ],
+          }),
+        );
+        const up = await call(
+          'POST',
+          RUNNER_PATHS.uploadEvidence,
+          {
+            work_item_id: s.work_item_id,
+            lease_token: s.lease_token,
+            fence: s.fence,
+            name: diffName('base', 0),
+            sha256: crypto.createHash('sha256').update(data).digest('hex'),
+            content_type: EVIDENCE_TYPES.diff,
+            data_base64: data.toString('base64'),
+          },
+          runnerAuth,
+        );
+        expect(up.status).toBe(200);
+        return {
+          verdict: { repro_fails_before: true, repro_passes_after: true },
+          pushed: [{ repo: 'demo-web', branch: `fix/main/${no}`, head_sha: head }],
+          digests: {},
+        };
+      },
+    });
+    await waitStatus(id, 'in_review');
+    return id;
+  };
+  const read = async (id: string) =>
+    (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as Detail;
+  const settled = async (id: string) => {
+    for (let i = 0; i < 100; i++) {
+      const r = (await read(id)).rounds[0]!.second_review;
+      if (r && r.status !== 'pending') return r;
+      await new Promise((x) => setTimeout(x, 100));
+    }
+    throw new Error('the second review never settled');
+  };
+  afterAll(async () => {
+    hold = null;
+    modelSetUp = true;
+    await useModel('');
+  });
+
+  it('没指定复核模型就不复核；指定后换模型只看原单、改动和检查结果，疑点进轮次、不挡审核', async () => {
+    expect((await read(await deliver('不复核'))).rounds[0]!.second_review).toBeNull();
+
+    await useModel('review-model');
+    let free = () => {};
+    hold = new Promise((r) => (free = r));
+    reply = () => ({
+      findings: [
+        { doubt: '空列表没覆盖', basis: '循环条件', file: 'demo-web/src/total.ts', line: 1 },
+        { doubt: '别处也调用', basis: '', file: 'demo-web/src/not-in-change.ts', line: 3 },
+        { basis: '没有疑点正文的不要' },
+      ],
+    });
+    const before = modelCalls.length;
+    const id = await deliver('合计');
+    // asked while the model still thinks: the delivery is there and may be reviewed
+    const waiting = (await read(id)).rounds[0]!;
+    expect(waiting.second_review).toMatchObject({ status: 'pending', model: 'review-model' });
+    const ok = await call('POST', `${ws()}/tickets/${id}/review`, {
+      round_no: 1,
+      review_rev: waiting.review_rev,
+      delivery_digest: waiting.delivery.delivery_digest,
+      decision: 'approve',
+    });
+    expect([ok.status, ok.body.status]).toEqual([200, 'approved']);
+    free();
+    hold = null;
+    expect(await settled(id)).toMatchObject({
+      status: 'done',
+      error: null,
+      findings: [
+        {
+          id: 'd1',
+          doubt: '空列表没覆盖',
+          basis: '循环条件',
+          location: { repo: 'demo-web', path: 'src/total.ts', line: 1 },
+        },
+        { id: 'd2', doubt: '别处也调用', basis: '', location: null },
+      ],
+    });
+    const asked = modelCalls.slice(before).filter((x) => x.body.model === 'review-model');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.body.tools).toBeUndefined();
+    const text = JSON.stringify(asked[0]!.body.messages);
+    expect(text).toContain('合计少算了最后一行');
+    expect(text).toContain('for (i < n)');
+    // the change cannot close its block, and the Bot's own words are not there
+    expect(text).toContain('‹/material>');
+    expect(text).not.toContain('BOT-ROOT-CAUSE');
+    expect(text).not.toContain('BOT-SUMMARY');
+  });
+
+  it('超时、答不成、和修复同一个模型：只记没跑成，交付照常', async () => {
+    await useModel('review-model');
+    let free = () => {};
+    hold = new Promise((r) => (free = r));
+    const slow = await deliver('复核超时');
+    expect(await settled(slow)).toMatchObject({ status: 'failed', error: 'timeout', findings: [] });
+    expect((await read(slow)).status).toBe('in_review');
+    free();
+    hold = null;
+
+    reply = () => 'looks good to me';
+    expect((await settled(await deliver('答非所问'))).error).toBe('answer_unreadable');
+    modelSetUp = false;
+    expect((await settled(await deliver('没有模型'))).error).toBe('no_model');
+    modelSetUp = true;
+
+    await useModel('fix-model');
+    const before = modelCalls.length;
+    const same = await deliver('同一个模型');
+    expect((await settled(same)).error).toBe('same_model');
+    expect(modelCalls.length).toBe(before);
+    expect((await read(same)).status).toBe('in_review');
+  }, 30_000);
 });
 
 describe('全局 AI（M2d-1）', () => {

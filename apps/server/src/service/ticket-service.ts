@@ -95,6 +95,11 @@ import {
   roundConditions,
   type InheritedRun,
 } from './workflow-compile.ts';
+import {
+  queueSecondReview,
+  secondReviewView,
+  type SecondReviewSettings,
+} from './second-review-service.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
@@ -933,6 +938,12 @@ export function ticketDetail(
         .innerJoin(users, eq(users.id, ticketAssignees.userId))
         .where(eq(ticketAssignees.ticketId, id))
         .orderBy(asc(ticketAssignees.createdAt));
+      const checks = await tx
+        .select({ roundId: verifyRuns.roundId, second: verifyRuns.secondReview })
+        .from(verifyRuns)
+        .innerJoin(rounds, eq(rounds.id, verifyRuns.roundId))
+        .where(eq(rounds.ticketId, id))
+        .orderBy(desc(verifyRuns.createdAt));
       const takerIds = rs.flatMap((r) => (r.takenOverBy ? [r.takenOverBy] : []));
       const takers = takerIds.length
         ? await tx
@@ -1049,6 +1060,7 @@ export function ticketDetail(
             auto_retries: autoRetriesOf(r.flowInstanceId),
             review_rev: r.reviewRev,
             delivery: (r.deliveryPayload as DeliveryCard | null) ?? null,
+            second_review: secondReviewView(checks.find((x) => x.roundId === r.id)?.second ?? null),
             review: rv
               ? {
                   result: rv.result as 'approved' | 'rejected',
@@ -1669,7 +1681,12 @@ export function riskOf(
 }
 
 /** cc-sys: finishes queued deliveries. Network only between the two lease transactions. */
-export async function deliverRounds(db: Db, sources: SourceSettings, owner: string) {
+export async function deliverRounds(
+  db: Db,
+  sources: SourceSettings,
+  owner: string,
+  second?: SecondReviewSettings,
+) {
   const leases = await claimWork(db, {
     kinds: [ROUND_DELIVER],
     limit: 5,
@@ -1677,7 +1694,7 @@ export async function deliverRounds(db: Db, sources: SourceSettings, owner: stri
     leaseSeconds: 120,
   });
   for (const lease of leases)
-    await deliverOne(db, sources, lease).catch((e: unknown) => {
+    await deliverOne(db, sources, lease, second).catch((e: unknown) => {
       // a person took the round over in the meantime: their work takes its place
       if (!(e instanceof LeaseLostError)) throw e;
     });
@@ -1707,7 +1724,12 @@ interface Pending {
   rules: RiskRules;
 }
 
-async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
+async function deliverOne(
+  db: Db,
+  sources: SourceSettings,
+  lease: Lease,
+  second?: SecondReviewSettings,
+) {
   // 1. read what the executor reported, in the lease's workspace
   const pending = await withLeaseTx(db, lease, async (tx): Promise<Pending | null> => {
     const [item] = (
@@ -1876,7 +1898,7 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
         else if (pending.card.touched_tests.length && pending.card.executor !== 'human') {
           await raiseToHighRisk(tx, ctx, fresh.id);
           await needsHelp(tx, ctx, fresh, 'gate.touched_existing_tests');
-        } else await recordDelivery(tx, ctx, fresh, pending);
+        } else await recordDelivery(tx, ctx, fresh, pending, second);
       }
     }
     await completeWork(tx, {
@@ -1906,6 +1928,7 @@ async function recordDelivery(
   ctx: ActorCtx,
   round: typeof rounds.$inferSelect,
   p: Pending,
+  second?: SecondReviewSettings,
 ) {
   const noCode = !!p.card.diagnosis;
   // closing without a change is a person's judgement, never the quick review of small changes (L0)
@@ -1946,7 +1969,7 @@ async function recordDelivery(
       headSha: f.head_sha,
     });
   }
-  await insertRow(tx, ctx, verifyRuns, {
+  const check = await insertRow(tx, ctx, verifyRuns, {
     projectId: round.projectId,
     roundId: round.id,
     nodeRunId: p.verifyNodeRunId,
@@ -1961,6 +1984,7 @@ async function recordDelivery(
     deliveryDigest: digest,
     riskLevel: risk.level,
   } as never);
+  if (!noCode) await queueSecondReview(tx, ctx, second, check.id);
   const t = await updateRow(tx, ctx, tickets, round.ticketId, { status: 'in_review' } as never);
   await publish(tx, ctx, {
     entity: 'ticket',

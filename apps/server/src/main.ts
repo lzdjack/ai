@@ -10,6 +10,7 @@ import {
   accountSettings,
   opsSettings,
   pluginSettings,
+  secondReviewSettings,
   sourceSettings,
 } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
@@ -39,6 +40,7 @@ if (role === 'sys' || role === 'all')
   startSysLoop(db, {
     reapIntervalMs: c.CC_SYS_REAP_INTERVAL_MS,
     sources,
+    second: secondReviewSettings(c),
     ops: opsSettings(c),
     plugins: pluginSettings(c),
     onError: (e) => console.error('cc-sys', e),

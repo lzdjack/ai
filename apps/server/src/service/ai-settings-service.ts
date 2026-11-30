@@ -58,6 +58,16 @@ const own = (r: Awaited<ReturnType<typeof rowOf>>): ModelGateway | null =>
 /** The workspace's own model for one AI step, as the executor passes it on; null: the server's. */
 export const gatewayOf = async (tx: Tx): Promise<ModelGateway | null> => own(await rowOf(tx));
 
+/**
+ * The workspace's own gateway and the model it names for the second look at deliveries (06 §5.7 item 6;
+ * undefined: the server's choice, '': none).
+ */
+export async function aiModels(tx: Tx): Promise<{ gateway: ModelGateway | null; review?: string }> {
+  const r = await rowOf(tx);
+  const review = r?.s.limits?.review_model;
+  return { gateway: own(r), ...(review === undefined ? {} : { review: review.trim() }) };
+}
+
 /** What a round's AI steps carry from these settings; frozen when the round starts. */
 export async function aiStepConfig(tx: Tx): Promise<Record<string, unknown>> {
   const r = await rowOf(tx);

@@ -5,8 +5,10 @@ import type { Config } from '@cloudcraft/config';
 import type { AccountSettings } from './account-service.ts';
 import type { OpsSettings } from './ops-service.ts';
 import { smtpMailer } from './mailer.ts';
+import { modelProxy } from './model-proxy.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import { loadConnectors, loadModules } from './plugins.ts';
+import type { SecondReviewSettings } from './second-review-service.ts';
 import type { SourceSettings } from './source-service.ts';
 
 export function accountSettings(c: Config, over: Partial<AccountSettings> = {}): AccountSettings {
@@ -58,6 +60,14 @@ export const pluginSettings = (c: Config): PluginSettings => ({
   memoryMb: c.CC_PLUGIN_MEMORY_MB,
   stepTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
   stepAttempts: c.CC_PLUGIN_STEP_ATTEMPTS,
+});
+
+/** The second look at deliveries (06 §5.7 item 6). */
+export const secondReviewSettings = (c: Config): SecondReviewSettings => ({
+  model: c.CC_REVIEW_MODEL ?? null,
+  timeoutMs: c.CC_REVIEW_TIMEOUT_SECONDS * 1000,
+  proxy: modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock')),
+  evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
 });
 
 /** Alert thresholds of the operations metrics (06 §13.5). */
