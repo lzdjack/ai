@@ -2760,7 +2760,10 @@ describe('全局 AI（M2d-1）', () => {
     // late or cancelled cards are over
     const d = await delivered('卡片用例四');
     const late = cardOf((await ask(`打回 ${d.no}`, [reject(d.no)])).answer.blocks);
-    await su.query(`update assistant_actions set expires_at = now() where id = $1`, [late.id]);
+    await su.query(
+      `update assistant_actions set expires_at = now() - interval '1 second' where id = $1`,
+      [late.id],
+    );
     expect((await resolve(late)).body.code).toBe('assistant_action.expired');
     const dropped = cardOf((await ask(`打回 ${d.no}`, [reject(d.no)])).answer.blocks);
     expect(dropped.id).not.toBe(late.id);
