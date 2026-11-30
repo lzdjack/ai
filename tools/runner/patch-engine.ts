@@ -3,7 +3,7 @@
 // calls submit_delivery through the relay, the way an agent would. Loaded by the executor through
 // CC_AGENT_RUNTIME like any engine (docs/06 §11.4); it only proves the host side, not an agent.
 // With `ask` it first asks people through ask_user (06 §5.6) and patches only once the task it is
-// given carries an answer. With `diagnosis` it changes nothing but its `patches` (new test files) and
+// given carries an answer. With `supplement` it waits for a person's note first and answers it. With `diagnosis` it changes nothing but its `patches` (new test files) and
 // calls submit_diagnosis (06 §5.7) instead of submit_delivery — until a reviewer sends the round back.
 import fs from 'node:fs';
 import type { AgentEvent, AgentRuntimePlugin } from '@cloudcraft/core-protocol';
@@ -17,6 +17,8 @@ interface PatchEngineConfig {
   diagnosis?: { patches?: Record<string, string>; submit: unknown };
   /** ask_user parameters: asked until the task brings an answer */
   ask?: unknown;
+  /** waits for a person's note while it runs (06 §5.5) and answers it with this, then goes on */
+  supplement?: { adopted: boolean; note: string };
 }
 
 const b64 = (v: unknown) =>
@@ -28,6 +30,14 @@ fetch(process.env.CC_RELAY + "/tools/ask_user", {
   headers: { "content-type": "application/json", authorization: "Bearer " + process.env.CC_TOKEN },
   body: Buffer.from(process.env.CC_ASK, "base64").toString(),
 }).then(async (r) => { console.log("ASK " + r.status + " " + (await r.text()).slice(0, 300)); process.exit(r.ok ? 0 : 1); });
+'`;
+
+const ACK_SCRIPT = `exec 2>&1; node -e '
+fetch(process.env.CC_RELAY + "/tools/ack_supplement", {
+  method: "POST",
+  headers: { "content-type": "application/json", authorization: "Bearer " + process.env.CC_TOKEN },
+  body: Buffer.from(process.env.CC_ACK, "base64").toString(),
+}).then(async (r) => { console.log("ACK " + r.status + " " + (await r.text()).slice(0, 300)); process.exit(r.ok ? 0 : 1); });
 '`;
 
 const SCRIPT = `exec 2>&1; node -e '
@@ -56,7 +66,7 @@ const plugin: AgentRuntimePlugin = {
     version: '0',
     configSchema: {} as never,
     capabilities: {
-      supportsMidRunSteer: false,
+      supportsMidRunSteer: true,
       supportsThinkingStream: false,
       supportsExactTokenCost: false,
       supportsCrossNodeResume: false,
@@ -77,8 +87,28 @@ const plugin: AgentRuntimePlugin = {
     const listeners = new Set<(e: AgentEvent) => void>();
     const emit = (e: AgentEvent) => listeners.forEach((l) => l(e));
     let kill: (() => void) | null = null;
+    let steered!: (id: string) => void;
+    const note = new Promise<string>((ok) => (steered = ok));
+    const supplementId = (text: string) => /<supplement id="([^"]+)">/.exec(text)?.[1];
     return {
+      async steer(message) {
+        const id = supplementId(message);
+        if (id) steered(id);
+      },
       async run(message) {
+        if (cfg.supplement) {
+          const id = supplementId(message) ?? (await note);
+          const p = ctx.sandbox.start({
+            command: ACK_SCRIPT,
+            env: {
+              CC_ACK: b64({ id, ...cfg.supplement }),
+              CC_RELAY: ctx.relay.url,
+              CC_TOKEN: ctx.relay.token,
+            },
+          });
+          kill = p.kill;
+          await p.exited;
+        }
         const ask = !!cfg.ask && !message.includes('<material source="answer">');
         const diagnosis = message.includes('<material source="review">') ? null : cfg.diagnosis;
         const tool = ask ? 'ask_user' : diagnosis ? 'submit_diagnosis' : 'submit_delivery';

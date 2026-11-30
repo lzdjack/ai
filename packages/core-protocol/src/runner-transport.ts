@@ -91,12 +91,33 @@ export const RunnerHost = Type.Object({
 });
 export type RunnerHost = Static<typeof RunnerHost>;
 
+/**
+ * What became of a person's note sent while the step runs (06 §5.5). read: the engine has it and
+ * the AI has not said more; adopted / declined: what it answered with ack_supplement.
+ */
+export const SUPPLEMENT_STATUSES = ['sent', 'read', 'adopted', 'declined'] as const;
+export type SupplementStatus = (typeof SUPPLEMENT_STATUSES)[number];
+
+export const SupplementAck = Type.Object({
+  id: Type.String({ format: 'uuid' }),
+  status: Type.Union([Type.Literal('read'), Type.Literal('adopted'), Type.Literal('declined')]),
+  note: Type.Optional(Type.String({ maxLength: 500 })),
+});
+export type SupplementAck = Static<typeof SupplementAck>;
+
 export const HeartbeatRequest = Type.Object({
   /** steps the runner can take on now; 0 just renews */
   free_slots: Type.Integer({ minimum: 0, maximum: 32 }),
   /** leases the runner is still working on */
   leases: Type.Array(LeaseRef, { maxItems: 64 }),
   host: Type.Optional(RunnerHost),
+  /** what became of people's notes in the steps it holds */
+  supplements: Type.Optional(
+    Type.Array(
+      Type.Object({ work_item_id: Type.String({ format: 'uuid' }), ...SupplementAck.properties }),
+      { maxItems: 100 },
+    ),
+  ),
 });
 export type HeartbeatRequest = Static<typeof HeartbeatRequest>;
 
@@ -157,6 +178,16 @@ export const HeartbeatResponse = Type.Object({
    * its running steps are written back. Optional so older executors keep working.
    */
   drain_mode: Type.Optional(Type.Boolean()),
+  /** people's notes for AI steps it runs (06 §5.5), until it reports them read */
+  supplements: Type.Optional(
+    Type.Array(
+      Type.Object({
+        work_item_id: Type.String({ format: 'uuid' }),
+        id: Type.String({ format: 'uuid' }),
+        text: Type.String(),
+      }),
+    ),
+  ),
 });
 export type HeartbeatResponse = Static<typeof HeartbeatResponse>;
 
@@ -183,6 +214,8 @@ export const CompleteStepRequest = Type.Object({
    * opened one: a segment of execution nodes stays on one runner (06 §2.12). False while draining.
    */
   take_next: Type.Optional(Type.Boolean()),
+  /** what became of people's notes the step got, not yet told with a heartbeat (06 §5.5) */
+  supplements: Type.Optional(Type.Array(SupplementAck, { maxItems: 100 })),
 });
 export type CompleteStepRequest = Static<typeof CompleteStepRequest>;
 

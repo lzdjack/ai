@@ -39,6 +39,10 @@ export const ConfigSchema = Type.Object({
   CC_LLM_BASE_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   CC_LLM_MODEL: Type.Optional(Type.String({ minLength: 1 })),
   CC_LLM_API_KEY: Type.Optional(Type.String()),
+  // 独立复核（06 §5.7）：交付后换一个模型只读看一遍、列出疑点，不挡审核。填了才复核，填成和修复同一个
+  // 模型不算数；空间用自己的模型网关时由空间自己指定复核模型。超时只影响复核，不影响交付
+  CC_REVIEW_MODEL: Type.Optional(Type.String({ minLength: 1 })),
+  CC_REVIEW_TIMEOUT_SECONDS: Type.Integer({ minimum: 5, maximum: 600, default: 120 }),
   CC_LLM_DAILY_BUDGET_USD: Type.Number({ minimum: 0, default: 5 }),
   // 模型单价（美元 / 百万 token）：pnpm eval 用它算花费（06 §2 ai_settings.model_pricing_override 的
   // 本地版）。不填只报用量；缓存命中的单价不填时按输入单价算

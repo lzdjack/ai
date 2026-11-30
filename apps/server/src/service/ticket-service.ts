@@ -27,12 +27,14 @@ import {
   type RestartChoices,
   type ReviewRequest,
   type RiskLevel,
+  type RatchetTest,
   type RiskRules,
   type RoundExecutor,
   type TicketDetail,
   workflowChain,
   type WorkflowGraph,
   type UsedSkill,
+  type SkillsSnapshot,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
@@ -85,7 +87,7 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
-import { roundSkills } from './skill-service.ts';
+import { roundSkills, saveAnswerRule } from './skill-service.ts';
 import { connectorOf, type ConnectorRegistry } from './plugins.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import {
@@ -94,6 +96,11 @@ import {
   roundConditions,
   type InheritedRun,
 } from './workflow-compile.ts';
+import {
+  queueSecondReview,
+  secondReviewView,
+  type SecondReviewSettings,
+} from './second-review-service.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
@@ -130,6 +137,16 @@ const sourceOf = (t: typeof tickets.$inferSelect) =>
   t.connectorId
     ? { connector_id: t.connectorId, external_key: t.externalKey, url: t.sourceUrl }
     : null;
+
+/** The rules a round's AI steps loaded, by name (06 §5.9). */
+const skillNames = (s: SkillsSnapshot | null | undefined) => [
+  ...new Set(
+    Object.values(s ?? {})
+      .flat()
+      .filter((e) => e.loaded)
+      .map((e) => e.name),
+  ),
+];
 
 /** Tickets with an open identity issue (06 §4.4): collected without every fixer found. */
 async function missingFixers(tx: Tx, ticketId?: string) {
@@ -207,6 +224,10 @@ export async function startRound(
         skillsSnapshot: skills.snapshot,
       });
   const prevHeads = o.roundNo > 1 ? await lastDeliveredHeads(tx, o.ticket.id, o.repoSpecs) : {};
+  const ratchet =
+    o.roundNo > 1
+      ? await ratchetTests(tx, o.ticket.id, o.repoSpecs, o.project.riskRules as RiskRules)
+      : [];
   const plan = compileRound(workflow.graph, {
     skills: skills.byNode,
     ai: await aiStepConfig(tx),
@@ -231,6 +252,7 @@ export async function startRound(
     },
     envUrl: env?.entryUrl ?? null,
     ...(Object.keys(prevHeads).length ? { prevHeads } : {}),
+    ...(ratchet.length ? { ratchet } : {}),
   });
   const flowId = await pgOrchestrator.startFlow(tx, ctx, {
     projectId: o.project.id,
@@ -260,6 +282,51 @@ async function lastDeliveredHeads(tx: Tx, ticketId: string, specs: Plan['repos']
     if (spec) out[spec.name] = r.head;
   }
   return out;
+}
+
+/** How many tests of earlier rounds a round carries at most (the newest rounds' first). */
+const RATCHET_MAX = 50;
+
+/**
+ * The verifier ratchet (06 §5.7 item 3): repro tests the Bot delivered in earlier rounds that the host
+ * saw fail before the fix and pass after it. Their fingerprints come from that replay. Not those of a
+ * round sent back for a reason the project leaves out (by default: the approach itself was turned down).
+ */
+async function ratchetTests(
+  tx: Tx,
+  ticketId: string,
+  specs: Plan['repos'],
+  rules: RiskRules,
+): Promise<RatchetTest[]> {
+  const r = { ...DEFAULT_RISK_RULES, ...rules };
+  if (!r.ratchet) return [];
+  const rows = await tx
+    .select({ round: rounds, verify: verifyRuns, category: reviews.rejectCategory })
+    .from(rounds)
+    .innerJoin(verifyRuns, eq(verifyRuns.roundId, rounds.id))
+    .leftJoin(reviews, eq(reviews.roundId, rounds.id))
+    .where(and(eq(rounds.ticketId, ticketId), eq(verifyRuns.passed, true)))
+    .orderBy(asc(rounds.roundNo), asc(verifyRuns.createdAt));
+  const out: RatchetTest[] = [];
+  for (const { round, verify, category } of rows) {
+    const card = round.deliveryPayload as DeliveryCard | null;
+    const verdict = verify.verdict as Record<string, boolean>;
+    if (!card || card.diagnosis || round.executorType === 'human') continue;
+    if (!verdict.repro_fails_before || !verdict.repro_passes_after) continue;
+    if (category && (r.ratchet_skip as string[]).includes(category)) continue;
+    const digests = verify.digests as Record<string, string>;
+    for (const full of card.repro.tests) {
+      const [repo, ...rest] = full.split('/');
+      const path = rest.join('/');
+      const commit = card.repos.find((x) => x.repo === repo)?.head_sha;
+      const sha256 = digests[full];
+      if (!commit || !sha256 || !(specs ?? []).some((x) => x.name === repo)) continue;
+      // unchanged since an earlier round: once is enough
+      if (out.some((x) => x.repo === repo && x.path === path && x.sha256 === sha256)) continue;
+      out.push({ repo: repo!, path, commit, sha256, round_no: round.roundNo });
+    }
+  }
+  return out.slice(-RATCHET_MAX);
 }
 
 /** The latest finished run of each step of a flow: what a later round may keep (skipped_inherited). */
@@ -882,12 +949,25 @@ export function ticketDetail(
         .innerJoin(users, eq(users.id, ticketAssignees.userId))
         .where(eq(ticketAssignees.ticketId, id))
         .orderBy(asc(ticketAssignees.createdAt));
+      const checks = await tx
+        .select({ roundId: verifyRuns.roundId, second: verifyRuns.secondReview })
+        .from(verifyRuns)
+        .innerJoin(rounds, eq(rounds.id, verifyRuns.roundId))
+        .where(eq(rounds.ticketId, id))
+        .orderBy(desc(verifyRuns.createdAt));
       const takerIds = rs.flatMap((r) => (r.takenOverBy ? [r.takenOverBy] : []));
       const takers = takerIds.length
         ? await tx
             .select({ id: users.id, name: users.displayName })
             .from(users)
             .where(inArray(users.id, takerIds))
+        : [];
+      const writerIds = [...new Set(rs.flatMap((r) => r.supplements.map((s) => s.by)))];
+      const writers = writerIds.length
+        ? await tx
+            .select({ id: users.id, name: users.displayName })
+            .from(users)
+            .where(inArray(users.id, writerIds))
         : [];
       const missing = await missingFixers(tx, id);
       const pc = await platformConfirmOf(tx, id);
@@ -993,11 +1073,22 @@ export function ticketDetail(
                   checking: r.status === 'fixing' && handedOver(r.flowInstanceId),
                 }
               : null,
+            supplements: r.supplements.map((s) => ({
+              id: s.id,
+              text: s.text,
+              by_name: writers.find((u) => u.id === s.by)?.name ?? '',
+              by_me: s.by === userId,
+              at: s.at,
+              status: s.status,
+              note: s.note,
+            })),
+            skills: skillNames(r.skillsSnapshot as SkillsSnapshot | null),
             flow_id: r.flowInstanceId,
             steps: stepsOf(r.flowInstanceId),
             auto_retries: autoRetriesOf(r.flowInstanceId),
             review_rev: r.reviewRev,
             delivery: (r.deliveryPayload as DeliveryCard | null) ?? null,
+            second_review: secondReviewView(checks.find((x) => x.roundId === r.id)?.second ?? null),
             review: rv
               ? {
                   result: rv.result as 'approved' | 'rejected',
@@ -1320,6 +1411,7 @@ export async function roundStepFinished(
   const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flowId));
   if (!round || round.status !== 'fixing') return;
   const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, nodeRunId));
+  if (outcome === 'done') await keepAtlasKeys(tx, flowId, run?.structuredOutput);
   const q = outcome === 'asked' && run ? questionOf(run.structuredOutput) : null;
   if (q) {
     const row = await recordQuestion(tx, ctx, round, run!, q);
@@ -1330,6 +1422,7 @@ export async function roundStepFinished(
   }
   if (outcome !== 'done') {
     const reason = (run?.errorRaw ?? 'step failed').slice(0, 300);
+    if (reason.startsWith(WEAKENED_TESTS)) await raiseToHighRisk(tx, ctx, round.id);
     const retries = (run?.autoRetryNo ?? 0) + (o.retries ?? 0);
     return needsHelp(
       tx,
@@ -1352,6 +1445,34 @@ export async function roundStepFinished(
       },
     });
 }
+
+/**
+ * Which Repo Atlas of each repository is the latest one (06 §5.7 item 4), as the prepared step reports
+ * it. A cache position, not a setting: no revision, no record.
+ */
+async function keepAtlasKeys(tx: Tx, flowId: string, output: unknown) {
+  const made = (output as { atlas?: unknown } | null)?.atlas;
+  if (!Array.isArray(made) || !made.length) return;
+  const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
+  const specs = (flow?.plan as Plan | undefined)?.repos ?? [];
+  for (const a of made as { repo?: unknown; key?: unknown }[]) {
+    const spec = specs.find((x) => x.name === a.repo);
+    if (!spec || typeof a.key !== 'string' || a.key.length > 200) continue;
+    await tx
+      .update(repos)
+      .set({ atlasSnapshotKey: a.key })
+      .where(and(eq(repos.id, spec.id), sql`atlas_snapshot_key is distinct from ${a.key}`));
+  }
+}
+
+/** The executor's error when the Bot made tests easier to pass (test-guard). */
+const WEAKENED_TESTS = 'gate.weakened_tests';
+/** a risk reason: this round was stopped once because of its tests */
+const STOPPED_FOR_TESTS = 'stopped_for_tests';
+
+/** 强升 L2 (06 §5.7 item 3): stays with the round, whatever it delivers after it was stopped. */
+const raiseToHighRisk = (tx: Tx, ctx: ActorCtx, roundId: string) =>
+  updateRow(tx, ctx, rounds, roundId, { riskLevel: 'L2' } as never);
 
 /** A stopped step in a notice: the reason in the same words as the workbench (06 §5.7). */
 const failedBody = (reason: string, retries: number) =>
@@ -1441,6 +1562,7 @@ export function answerQuestion(
       answeredBy: userId,
       answeredAt: new Date(),
     } as never);
+    if (req.save_rule) await saveAnswerRule(tx, ctx, t, { ...q, answer });
     await updateRow(tx, ctx, rounds, round.id, { status: 'fixing', helpReason: null } as never);
     const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
     const [flow] = await tx
@@ -1478,84 +1600,95 @@ export function retryRound(
   ticketId: string,
   req: RetryRoundRequest,
 ): Promise<TicketDetail> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
-      .for('update');
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    const [mine] = await tx
-      .select({ id: ticketAssignees.id })
-      .from(ticketAssignees)
-      .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
-    if (!mine) throw new ApiFailure(403, 'ticket.retry_not_assignee');
-    const [round] = await tx
-      .select()
-      .from(rounds)
-      .where(and(eq(rounds.ticketId, ticketId), eq(rounds.status, 'needs_help')));
-    if (!round?.flowInstanceId || t.status !== 'needs_help')
-      throw new ApiFailure(409, 'ticket.retry_not_stuck');
-    // the Bot does not go on with what a person works on; 放弃接手 gives it back
-    if (round.executorType === 'human') throw new ApiFailure(409, 'ticket.retry_taken_over');
-    const [open] = await tx
-      .select({ id: botQuestions.id })
-      .from(botQuestions)
-      .where(and(eq(botQuestions.roundId, round.id), eq(botQuestions.status, 'open')));
-    if (open) throw new ApiFailure(409, 'ticket.retry_question_open');
-    const [flow] = await tx
-      .select()
-      .from(flowInstances)
-      .where(eq(flowInstances.id, round.flowInstanceId));
-    // rounds that stopped before steps held on failure have a finished flow: nothing to resume
-    if (flow?.status !== 'running') throw new ApiFailure(409, 'ticket.retry_unavailable');
-    const runs = await tx
-      .select()
-      .from(nodeRuns)
-      .where(eq(nodeRuns.flowInstanceId, flow.id))
-      .orderBy(asc(nodeRuns.createdAt));
-    const last = runs.at(-1);
-    const plan = flow.plan as Plan;
-    const lastAi = plan.nodes.filter((n) => n.node_kind === 'ai_agent' && !n.skip).at(-1);
-    const failed =
-      last?.status === 'failed' && last.errorRaw !== ASKED
-        ? plan.nodes.find((n) => n.key === last.nodeKey)
-        : undefined;
-    const from = failed ?? lastAi;
-    if (!from) throw new ApiFailure(409, 'ticket.retry_unavailable');
-    // a check only judges what the AI steps left: what is run again is their work
-    const to = retryAt(plan, from, from.node_kind === 'deterministic_verify').key;
-    const stopped = from.node_kind === 'deterministic_verify' ? (lastAi ?? from) : from;
-    const note = req.note?.trim();
-    await updateRow(tx, ctx, rounds, round.id, {
-      status: 'fixing',
-      helpReason: null,
-      ...(note
-        ? {
-            retryNotes: [
-              ...((round.retryNotes as unknown[]) ?? []),
-              {
-                node_key: stopped.key,
-                reason: round.helpReason ?? '',
-                note,
-                by: userId,
-                at: new Date().toISOString(),
-              },
-            ],
-          }
-        : {}),
-    } as never);
-    const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
-    await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
-    await publish(tx, ctx, {
-      entity: 'ticket',
-      entityId: fresh.id,
-      op: 'upsert',
-      rev: fresh.rev,
-      projectId: fresh.projectId,
-      row: ticketSummary(fresh),
-    });
-  }).then(() => ticketDetail(db, userId, ws, ticketId));
+  return inWorkspace(db, userId, ws, (tx, ctx) => retryIn(tx, ctx, userId, ticketId, req)).then(
+    () => ticketDetail(db, userId, ws, ticketId),
+  );
+}
+
+/** retryRound inside a transaction of the caller's (a person's click, a confirmed AI card). */
+export async function retryIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ticketId: string,
+  req: RetryRoundRequest,
+): Promise<void> {
+  const [t] = await tx
+    .select()
+    .from(tickets)
+    .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
+    .for('update');
+  if (!t) throw new ApiFailure(404, 'ticket.not_found');
+  const [mine] = await tx
+    .select({ id: ticketAssignees.id })
+    .from(ticketAssignees)
+    .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
+  if (!mine) throw new ApiFailure(403, 'ticket.retry_not_assignee');
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, ticketId), eq(rounds.status, 'needs_help')));
+  if (!round?.flowInstanceId || t.status !== 'needs_help')
+    throw new ApiFailure(409, 'ticket.retry_not_stuck');
+  // the Bot does not go on with what a person works on; 放弃接手 gives it back
+  if (round.executorType === 'human') throw new ApiFailure(409, 'ticket.retry_taken_over');
+  const [open] = await tx
+    .select({ id: botQuestions.id })
+    .from(botQuestions)
+    .where(and(eq(botQuestions.roundId, round.id), eq(botQuestions.status, 'open')));
+  if (open) throw new ApiFailure(409, 'ticket.retry_question_open');
+  const [flow] = await tx
+    .select()
+    .from(flowInstances)
+    .where(eq(flowInstances.id, round.flowInstanceId));
+  // rounds that stopped before steps held on failure have a finished flow: nothing to resume
+  if (flow?.status !== 'running') throw new ApiFailure(409, 'ticket.retry_unavailable');
+  const runs = await tx
+    .select()
+    .from(nodeRuns)
+    .where(eq(nodeRuns.flowInstanceId, flow.id))
+    .orderBy(asc(nodeRuns.createdAt));
+  const last = runs.at(-1);
+  const plan = flow.plan as Plan;
+  const lastAi = plan.nodes.filter((n) => n.node_kind === 'ai_agent' && !n.skip).at(-1);
+  const failed =
+    last?.status === 'failed' && last.errorRaw !== ASKED
+      ? plan.nodes.find((n) => n.key === last.nodeKey)
+      : undefined;
+  const from = failed ?? lastAi;
+  if (!from) throw new ApiFailure(409, 'ticket.retry_unavailable');
+  // a check only judges what the AI steps left: what is run again is their work
+  const to = retryAt(plan, from, from.node_kind === 'deterministic_verify').key;
+  const stopped = from.node_kind === 'deterministic_verify' ? (lastAi ?? from) : from;
+  const note = req.note?.trim();
+  await updateRow(tx, ctx, rounds, round.id, {
+    status: 'fixing',
+    helpReason: null,
+    ...(note
+      ? {
+          retryNotes: [
+            ...((round.retryNotes as unknown[]) ?? []),
+            {
+              node_key: stopped.key,
+              reason: round.helpReason ?? '',
+              note,
+              by: userId,
+              at: new Date().toISOString(),
+            },
+          ],
+        }
+      : {}),
+  } as never);
+  const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
+  await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: fresh.id,
+    op: 'upsert',
+    rev: fresh.rev,
+    projectId: fresh.projectId,
+    row: ticketSummary(fresh),
+  });
 }
 
 const DEPS = /(^|\/)(package\.json|pnpm-lock\.yaml|yarn\.lock|package-lock\.json)$/;
@@ -1588,7 +1721,12 @@ export function riskOf(
 }
 
 /** cc-sys: finishes queued deliveries. Network only between the two lease transactions. */
-export async function deliverRounds(db: Db, sources: SourceSettings, owner: string) {
+export async function deliverRounds(
+  db: Db,
+  sources: SourceSettings,
+  owner: string,
+  second?: SecondReviewSettings,
+) {
   const leases = await claimWork(db, {
     kinds: [ROUND_DELIVER],
     limit: 5,
@@ -1596,7 +1734,7 @@ export async function deliverRounds(db: Db, sources: SourceSettings, owner: stri
     leaseSeconds: 120,
   });
   for (const lease of leases)
-    await deliverOne(db, sources, lease).catch((e: unknown) => {
+    await deliverOne(db, sources, lease, second).catch((e: unknown) => {
       // a person took the round over in the meantime: their work takes its place
       if (!(e instanceof LeaseLostError)) throw e;
     });
@@ -1626,7 +1764,12 @@ interface Pending {
   rules: RiskRules;
 }
 
-async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
+async function deliverOne(
+  db: Db,
+  sources: SourceSettings,
+  lease: Lease,
+  second?: SecondReviewSettings,
+) {
   // 1. read what the executor reported, in the lease's workspace
   const pending = await withLeaseTx(db, lease, async (tx): Promise<Pending | null> => {
     const [item] = (
@@ -1792,9 +1935,10 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
       if (fresh.status === 'fixing' && fresh.fenceToken === pending.round.fenceToken) {
         if (mismatch) await needsHelp(tx, ctx, fresh, mismatch);
         // the Bot may not touch the tests that judge it; a person may, at the highest risk level
-        else if (pending.card.touched_tests.length && pending.card.executor !== 'human')
+        else if (pending.card.touched_tests.length && pending.card.executor !== 'human') {
+          await raiseToHighRisk(tx, ctx, fresh.id);
           await needsHelp(tx, ctx, fresh, 'gate.touched_existing_tests');
-        else await recordDelivery(tx, ctx, fresh, pending);
+        } else await recordDelivery(tx, ctx, fresh, pending, second);
       }
     }
     await completeWork(tx, {
@@ -1824,12 +1968,18 @@ async function recordDelivery(
   ctx: ActorCtx,
   round: typeof rounds.$inferSelect,
   p: Pending,
+  second?: SecondReviewSettings,
 ) {
   const noCode = !!p.card.diagnosis;
   // closing without a change is a person's judgement, never the quick review of small changes (L0)
-  const risk = noCode
-    ? { level: 'L1' as const, reasons: ['no_code_fix'] }
+  const risk: { level: RiskLevel; reasons: string[] } = noCode
+    ? { level: 'L1', reasons: ['no_code_fix'] }
     : riskOf(p.card.repos, p.card.touched_tests, p.rules);
+  // the round was stopped for its tests before: whatever it delivers now is looked at closely
+  if (!noCode && round.riskLevel === 'L2') {
+    risk.level = 'L2';
+    risk.reasons.push(STOPPED_FOR_TESTS);
+  }
   const digest = crypto
     .createHash('sha256')
     .update(
@@ -1859,7 +2009,7 @@ async function recordDelivery(
       headSha: f.head_sha,
     });
   }
-  await insertRow(tx, ctx, verifyRuns, {
+  const check = await insertRow(tx, ctx, verifyRuns, {
     projectId: round.projectId,
     roundId: round.id,
     nodeRunId: p.verifyNodeRunId,
@@ -1874,6 +2024,7 @@ async function recordDelivery(
     deliveryDigest: digest,
     riskLevel: risk.level,
   } as never);
+  if (!noCode) await queueSecondReview(tx, ctx, second, check.id);
   const t = await updateRow(tx, ctx, tickets, round.ticketId, { status: 'in_review' } as never);
   await publish(tx, ctx, {
     entity: 'ticket',

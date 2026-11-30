@@ -29,7 +29,8 @@ export interface ModelProxy {
   /** registers a round token; rejects when no model is set up (409) or the seal cannot be opened */
   openRound(
     token: string,
-    o: { max_requests: number; gateway?: ModelGateway },
+    /** model: another one of the server's own gateway (not with gateway, which names its own) */
+    o: { max_requests: number; gateway?: ModelGateway; model?: string },
   ): Promise<{ api: LlmApi; model: string }>;
   /** what the round used; null when the token was not open */
   closeRound(token: string): Promise<ModelUsage | null>;

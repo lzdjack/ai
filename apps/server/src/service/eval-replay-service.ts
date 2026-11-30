@@ -124,7 +124,7 @@ export function replayPlanOf(c: FrozenCase, t: ReplayTarget): Plan {
       case 'host_prepare':
         return { ...base, config: { branch: t.branch, fresh: true } };
       case 'ai_agent': {
-        const rest = omit(cfg, 'material');
+        const rest = omit(cfg, 'material', 'ratchet');
         return {
           ...base,
           config: {
@@ -136,7 +136,7 @@ export function replayPlanOf(c: FrozenCase, t: ReplayTarget): Plan {
         };
       }
       default: {
-        const rest = omit(cfg, 'env_url', 'prev_heads');
+        const rest = omit(cfg, 'env_url', 'prev_heads', 'ratchet');
         return { ...base, config: { ...rest, ...(t.envUrl ? { env_url: t.envUrl } : {}) } };
       }
     }

@@ -75,7 +75,7 @@ left = f'''<section class="glass pn" style="width:296px;flex:none;padding:16px 1
   {mrow("Pi 修复引擎", "AI 引擎 · 多模型、实时输出", SVG_PI, "linear-gradient(155deg,#5E8BFF,#8B5CF6)", "核心默认", "tg-b")}
 
   <div class="g10h">可安装 · 扩展生态<span>4</span></div>
-  {mrow("Token 费用检测", "顶栏显示费用 · 超预算自动暂停", SVG_WAVE, "linear-gradient(155deg,#34D399,#059669)", "", "", action_txt="安装")}
+  {mrow("Token 费用检测", "每单、每天花了多少 · 顶栏显示", SVG_WAVE, "linear-gradient(160deg,#F9A8D4,#EC4899 55%,#DB2777)", "", "", action_txt="安装")}
   {mrow("高对比暗夜主题", "主题 · 装好后在「我的账号 → 外观与语言」切换", SVG_TERM, "linear-gradient(155deg,#A855F7,#6366F1)", "", "", action_txt="安装")}
   {mrow("外部 CLI 引擎（ACP）", "AI 引擎 · 复用 Claude Code / Codex", SVG_PLUG, "linear-gradient(155deg,#64748B,#334155)", "", "", action_txt="安装")}
   {mrow("飞书 / 钉钉审批联动", "连接器 · 在群里发审批卡", SVG_MSG, "linear-gradient(155deg,#60A5FA,#4F46E5)", "", "", action_txt="安装")}

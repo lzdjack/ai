@@ -1,9 +1,17 @@
 // The Bot's questions as rows (docs/06 §5.6; design PC-Bot提问回复). What they do to the round and
 // the ticket (waiting, answering, starting the step again) is in ticket-service.ts.
-import type { BotQuestionView } from '@cloudcraft/core-protocol';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import type { BotQuestionView, QuestionEvidence } from '@cloudcraft/core-protocol';
+import { and, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
-import { botQuestions, flowInstances, nodeRuns, rounds, users } from '../db/schema/index.ts';
+import {
+  botQuestions,
+  evidences,
+  flowInstances,
+  nodeRuns,
+  rounds,
+  skills,
+  users,
+} from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 
@@ -14,7 +22,14 @@ interface AskUser {
   why: string;
   tried?: string;
   options: string[];
+  /** evidences.id of what it refers to, as the host resolved them */
+  evidence: string[];
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** screenshots an AI step is told of at most: its round's and the one before */
+const STEP_SHOTS = 8;
+const QUESTION_SHOTS = 3;
 
 /** What the step asked, as the host tool checked it (at most 4 options, no repeats). */
 export function questionOf(output: unknown): AskUser | null {
@@ -28,16 +43,75 @@ export function questionOf(output: unknown): AskUser | null {
       .filter((o: unknown): o is string => typeof o === 'string' && !!o.trim())
       .slice(0, 4)
       .map((o: string) => o.slice(0, 40)),
+    evidence: (Array.isArray(q.evidence) ? q.evidence : [])
+      .filter((x: unknown): x is string => typeof x === 'string' && UUID.test(x))
+      .slice(0, QUESTION_SHOTS),
   };
 }
 
-export function recordQuestion(
+/** Which of the ticket's screenshots are what a side of the replay showed (evidenceName). */
+const sideOf = (name: string): QuestionEvidence['side'] =>
+  name.startsWith('base-') ? 'base' : 'head';
+
+/**
+ * Screenshots an AI step may put under a question (06 §11.3): of the replays of its round and of the
+ * round before, the latest of each name, by a short ref the model can repeat.
+ */
+export async function evidenceFor(tx: Tx, flowId: string) {
+  const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flowId));
+  if (!round) return [];
+  const rows = await tx
+    .select({ id: evidences.id, name: evidences.name, roundNo: rounds.roundNo })
+    .from(evidences)
+    .innerJoin(rounds, eq(rounds.id, evidences.roundId))
+    .where(
+      and(
+        eq(rounds.ticketId, round.ticketId),
+        lte(rounds.roundNo, round.roundNo),
+        sql`${rounds.roundNo} >= ${round.roundNo - 1}`,
+        eq(evidences.kind, 'screenshot'),
+        eq(evidences.storageState, 'active'),
+        isNull(evidences.deletedAt),
+      ),
+    )
+    .orderBy(desc(rounds.roundNo), desc(evidences.createdAt), asc(evidences.name));
+  const seen = new Set<string>();
+  return rows
+    .filter((r) => {
+      const key = `${r.roundNo}:${r.name}`;
+      return !seen.has(key) && seen.add(key);
+    })
+    .slice(0, STEP_SHOTS)
+    .map((r, i) => ({
+      ref: `E${i + 1}`,
+      id: r.id,
+      label: `round ${r.roundNo}, ${sideOf(r.name) === 'base' ? 'before' : 'after'} the fix: ${r.name}`,
+    }));
+}
+
+export async function recordQuestion(
   tx: Tx,
   ctx: ActorCtx,
   round: typeof rounds.$inferSelect,
   run: typeof nodeRuns.$inferSelect,
   q: AskUser,
 ): Promise<Question> {
+  // whatever a step says, only this ticket's screenshots go under it
+  const known = q.evidence.length
+    ? (
+        await tx
+          .select({ id: evidences.id })
+          .from(evidences)
+          .innerJoin(rounds, eq(rounds.id, evidences.roundId))
+          .where(
+            and(
+              inArray(evidences.id, q.evidence),
+              eq(rounds.ticketId, round.ticketId),
+              eq(evidences.kind, 'screenshot'),
+            ),
+          )
+      ).map((e) => e.id)
+    : [];
   return insertRow(tx, ctx, botQuestions, {
     projectId: round.projectId,
     ticketId: round.ticketId,
@@ -48,6 +122,7 @@ export function recordQuestion(
     why: q.why,
     tried: q.tried ?? null,
     options: q.options,
+    evidenceRefs: q.evidence.filter((e) => known.includes(e)),
   });
 }
 
@@ -66,6 +141,26 @@ export async function questionsOf(tx: Tx, ticketId: string): Promise<BotQuestion
     .leftJoin(users, eq(users.id, botQuestions.answeredBy))
     .where(eq(botQuestions.ticketId, ticketId))
     .orderBy(asc(botQuestions.createdAt));
+  const refs = [...new Set(rows.flatMap(({ q }) => q.evidenceRefs))];
+  const shots = refs.length
+    ? await tx
+        .select({ e: evidences, roundNo: rounds.roundNo })
+        .from(evidences)
+        .innerJoin(rounds, eq(rounds.id, evidences.roundId))
+        .where(inArray(evidences.id, refs))
+    : [];
+  const kept = rows.some(({ q }) => q.status === 'answered')
+    ? await tx
+        .select({ id: skills.id, questionId: sql<string | null>`${skills.origin}->>'question_id'` })
+        .from(skills)
+        .where(
+          and(
+            eq(skills.projectId, rows[0]!.q.projectId!),
+            sql`${skills.origin}->>'via' = 'answer'`,
+            isNull(skills.deletedAt),
+          ),
+        )
+    : [];
   return rows.map(({ q, roundNo, plan, by }) => ({
     id: q.id,
     round_no: roundNo,
@@ -74,11 +169,26 @@ export async function questionsOf(tx: Tx, ticketId: string): Promise<BotQuestion
     why: q.why,
     tried: q.tried,
     options: q.options,
+    evidence: q.evidenceRefs.flatMap((id): QuestionEvidence[] => {
+      const s = shots.find((x) => x.e.id === id);
+      return s
+        ? [
+            {
+              id,
+              round_no: s.roundNo,
+              side: sideOf(s.e.name),
+              name: s.e.name,
+              available: s.e.storageState === 'active' && !s.e.deletedAt,
+            },
+          ]
+        : [];
+    }),
     status: q.status as BotQuestionView['status'],
     answer: q.answer,
     answered_by: by ?? null,
     asked_at: q.createdAt.toISOString(),
     answered_at: q.answeredAt?.toISOString() ?? null,
+    rule_skill_id: kept.find((s) => s.questionId === q.id)?.id ?? null,
   }));
 }
 

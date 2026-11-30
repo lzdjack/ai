@@ -34,8 +34,9 @@ export function assistantRoutes(
   app: FastifyInstance,
   db: Db,
   a: AccountSettings,
-  deps: TicketAiDeps & { connectors: ConnectorRegistry },
+  deps: Omit<TicketAiDeps, 'secret'> & { connectors: ConnectorRegistry },
 ) {
+  // confirm cards' tokens of both AIs
   const global: GlobalAiDeps = { ...deps, secret: a.authSecret };
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
@@ -59,11 +60,11 @@ export function assistantRoutes(
   });
   app.get(`${T}/ai`, { schema: { params: Item } }, async (req) => {
     const { ws, id } = req.params as Static<typeof Item>;
-    return ticketAiThread(db, user(req), ws, id);
+    return ticketAiThread(db, global, user(req), ws, id);
   });
   app.post(`${T}/ai`, { schema: { params: Item, body: AskTicketAiRequest } }, async (req) => {
     const { ws, id } = req.params as Static<typeof Item>;
-    return askTicketAi(db, deps, user(req), ws, id, req.body as AskTicketAiRequest);
+    return askTicketAi(db, global, user(req), ws, id, req.body as AskTicketAiRequest);
   });
 
   // ---------- the global assistant (M2d-1) ----------

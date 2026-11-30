@@ -482,7 +482,12 @@ async function usageMap(tx: Tx, list: Skill[]) {
 }
 
 /** The Skills page (Dock「Skills」, 01 §13): every Skill of the workspace and where it is used. */
-export function workspaceSkillList(db: Db, userId: string, ws: string) {
+export function workspaceSkillList(
+  db: Db,
+  userId: string,
+  ws: string,
+  linkSources: (tx: Tx) => Promise<string[]>,
+) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await ensureBuiltinSkills(tx, ctx);
     const manage = await canManage(tx, userId);
@@ -526,7 +531,13 @@ export function workspaceSkillList(db: Db, userId: string, ws: string) {
       ...items.map((i) => i.draft?.saved_by),
       ...items.map((i) => i.latest.created_by),
     ]);
-    return { items, next_cursor: null, has_more: false, people } satisfies SkillList;
+    return {
+      items,
+      next_cursor: null,
+      has_more: false,
+      people,
+      link_sources: await linkSources(tx),
+    } satisfies SkillList;
   });
 }
 
@@ -642,7 +653,8 @@ async function freeKey(tx: Tx, base: string, projectId: string | null) {
 }
 
 /**
- * A Skill written by a person (T1) or imported from a file or pasted text (T2). `draft`: it applies
+ * A Skill written by a person (T1), drafted by AI and taken by a person (T1), or imported from a file,
+ * a file link or pasted text (T2). `draft`: it applies
  * nowhere and cannot be mounted until it is enabled to a project (01 §13.2). Lines that look like
  * credentials never reach it.
  */
@@ -663,7 +675,8 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
         ),
       );
     if (taken) throw new ApiFailure(409, 'skill.key_taken');
-    const imported = req.origin?.via === 'file' || req.origin?.via === 'paste';
+    const via = req.origin?.via;
+    const imported = via === 'file' || via === 'link' || via === 'paste';
     const body = maskSecrets(req.body).text;
     const s = await insertRow(tx, ctx, skills, {
       projectId: req.project_id ?? null,
@@ -672,7 +685,7 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
       kind: req.kind,
       description: req.description?.trim() ?? '',
       loadMode: req.load_mode,
-      provenance: imported ? 'imported' : 'manual',
+      provenance: imported ? 'imported' : via === 'ai' ? 'ai_draft' : 'manual',
       trustTier: imported ? 'T2' : 'T1',
       status: req.draft ? 'draft' : 'active',
       defaultOn: !req.project_id && !req.draft && (req.default_on ?? false),
@@ -689,6 +702,47 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
       createdBy: userId,
     });
     return detail(tx, userId, s);
+  });
+}
+
+/**
+ * 「同时保存为项目规则」(06 §5.6): an answer to the Bot's question, kept as a draft rule of the project.
+ * Anyone who may answer may keep it: a draft applies nowhere, whoever manages the project enables it,
+ * and rounds after that load it. On demand, its summary being the whole rule when that is short.
+ */
+export async function saveAnswerRule(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: { projectId: string | null; seqNo: number | null; externalKey: string | null },
+  q: { id: string; title: string; answer: string },
+) {
+  if (!t.projectId) throw new ApiFailure(409, 'question.rule_no_project');
+  await ensureBuiltinSkills(tx, ctx);
+  const body = maskSecrets(tr('question.rule_text', { question: q.title, answer: q.answer })).text;
+  const name = maskSecrets(q.title).text.slice(0, 40);
+  const no = t.externalKey ?? ticketNo(t.seqNo);
+  const s = await insertRow(tx, ctx, skills, {
+    projectId: t.projectId,
+    skillKey: await freeKey(tx, name.trim().toLowerCase(), t.projectId),
+    name,
+    kind: 'coding',
+    description: summaryOf(body),
+    loadMode: 'on_demand',
+    provenance: 'manual',
+    trustTier: 'T1',
+    status: 'draft',
+    defaultOn: false,
+    origin: { via: 'answer', question_id: q.id, ticket_no: no } satisfies SkillOriginView,
+    createdBy: ctx.actorUserId,
+  });
+  await insertRow(tx, ctx, skillVersions, {
+    projectId: t.projectId,
+    skillId: s.id,
+    versionNo: 1,
+    body,
+    summary: summaryOf(body),
+    tokenEstimate: estimateTokens(body),
+    createdBy: ctx.actorUserId,
   });
 }
 

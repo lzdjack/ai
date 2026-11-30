@@ -21,7 +21,9 @@ import {
   ENV_CREDENTIAL_TYPES,
   ENV_LOGIN_STATES,
   ROUND_STATUSES,
+  type SecondReview,
   TICKET_STATUSES,
+  type SupplementStatus,
 } from '@cloudcraft/core-protocol';
 
 export const environments = projectTable(
@@ -159,6 +161,16 @@ export const ticketAssignees = projectTable(
   ],
 );
 
+/** A person's note to the Bot while the round runs (06 §5.5), and what it said about it. */
+export interface StoredSupplement {
+  id: string;
+  text: string;
+  by: string;
+  at: string;
+  status: SupplementStatus;
+  note: string | null;
+}
+
 export const rounds = projectTable(
   'rounds',
   {
@@ -184,6 +196,8 @@ export const rounds = projectTable(
     helpReason: text(),
     /** notes people gave with 「补充后让 Bot 重试」: [{node_key, reason, note, by, at}] (06 §3.1) */
     retryNotes: jsonb().notNull().default([]),
+    /** notes people sent to the Bot while the round ran (06 §5.5), and what it said about each */
+    supplements: jsonb().$type<StoredSupplement[]>().notNull().default([]),
     deliveryMode: text(),
     deliveryPayload: jsonb(),
     deliveryDigest: text(),
@@ -258,6 +272,8 @@ export const verifyRuns = projectTable(
     passed: boolean().notNull(),
     /** how isolated the sandbox that replayed it was (06 §5.3; set once there is more than one tier, M3) */
     isolationTier: text(),
+    /** another model's doubts about the delivery (06 §5.7 item 6); null: none was asked for */
+    secondReview: jsonb().$type<SecondReview>(),
     /** the remote executor's signature over the verdict, checked before it is accepted (06 §5.7, M3) */
     attestation: jsonb(),
   },

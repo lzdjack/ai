@@ -2,6 +2,7 @@
 import { Type, type Static } from 'typebox';
 import type { BotQuestionView } from './api-assistant.ts';
 import type { PluginBadge, PluginCard } from './host-api.ts';
+import type { SupplementStatus } from './runner-transport.ts';
 import type { UsedSkill } from './skills.ts';
 
 export const TICKET_STATUSES = [
@@ -125,6 +126,24 @@ export interface RiskRules {
   l1_max_files?: number;
   /** path segments (directory or file name) that make a change L2 */
   high_risk_paths?: string[];
+  /**
+   * the verifier ratchet (06 §5.7 item 3): rounds sent back for one of these reasons do not have their
+   * repro tests frozen; every other sent-back round does
+   */
+  ratchet_skip?: RejectCategory[];
+  /** false: no repro tests are frozen */
+  ratchet?: boolean;
+}
+
+/** A repro test of an earlier round the host keeps running; frozen into the round's plan. */
+export interface RatchetTest {
+  repo: string;
+  /** inside the repository */
+  path: string;
+  /** what it was delivered in, and its fingerprint when the host replayed it */
+  commit: string;
+  sha256: string;
+  round_no: number;
 }
 export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   l0_max_lines: 30,
@@ -132,6 +151,9 @@ export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   l1_max_lines: 300,
   l1_max_files: 15,
   high_risk_paths: ['auth', 'rbac', 'pay', 'salary', 'migration', 'migrations', 'Dockerfile'],
+  // the tests of an approach the reviewer turned down say how it was done, not what must hold
+  ratchet_skip: ['approach_rejected'],
+  ratchet: true,
 };
 
 /** One repo's facts of a delivery: read by the host from git and checked against the remote branch. */
@@ -201,6 +223,24 @@ export interface DeliveryCard {
   skills?: UsedSkill[];
   /** no code has to change (rounds.delivery_mode no_code_fix); absent: a code fix */
   diagnosis?: DiagnosisFacts;
+}
+
+/** A doubt another model has about a delivery; location: in the change, line of the new file. */
+export interface SecondReviewFinding {
+  id: string;
+  doubt: string;
+  basis: string;
+  location: { repo: string; path: string; line: number | null } | null;
+}
+
+/** The second look at a delivery by another model (06 §5.7 item 6). Decides nothing. */
+export interface SecondReview {
+  status: 'pending' | 'done' | 'failed';
+  model: string | null;
+  findings: SecondReviewFinding[];
+  /** failed: no_model, same_model, timeout, model_failed, proxy_offline, answer_unreadable, lost */
+  error: string | null;
+  at: string;
 }
 
 /** GET /v1/workspaces/:ws/tickets item (newest change first). */
@@ -307,6 +347,19 @@ export interface TicketDetail {
       /** handed over, the machine gate has not said yet */
       checking: boolean;
     } | null;
+    /** notes people sent to the Bot while it ran (06 §5.5), oldest first */
+    supplements: {
+      id: string;
+      text: string;
+      by_name: string;
+      by_me: boolean;
+      at: string;
+      status: SupplementStatus;
+      /** what the Bot said about it */
+      note: string | null;
+    }[];
+    /** names of the rules its AI steps loaded */
+    skills: string[];
     flow_id: string | null;
     /** the round's automatic steps as its workflow version names them, with the latest attempt */
     steps: { key: string; title: string | null; status: string }[];
@@ -321,6 +374,8 @@ export interface TicketDetail {
     }[];
     review_rev: number;
     delivery: DeliveryCard | null;
+    /** null: none was asked for */
+    second_review: SecondReview | null;
     review: {
       result: 'approved' | 'rejected';
       reviewer_id: string;

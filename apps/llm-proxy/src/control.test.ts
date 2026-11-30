@@ -99,6 +99,42 @@ describe('模型代理的控制口', () => {
     expect(usage.ms).toBeGreaterThanOrEqual(0);
   });
 
+  it('复核用服务器地址和密钥换一个模型：只放行登记的那个', async () => {
+    const own = await startLlmProxy({
+      upstream: { api: 'openai-completions', baseUrl: base, apiKey: 'server-key', model: 'main' },
+      port: 0,
+      controlSocket: `${sock}.2`,
+    });
+    try {
+      const t = token();
+      const body = JSON.stringify({ token: t, max_requests: 1, model: 'second' });
+      const opened = await new Promise<string>((resolve, reject) => {
+        const req = http.request(
+          { socketPath: `${sock}.2`, method: 'POST', path: '/rounds/open' },
+          (res) => {
+            let text = '';
+            res.on('data', (d: Buffer) => (text += d.toString()));
+            res.on('end', () => resolve(text));
+          },
+        );
+        req.on('error', reject);
+        req.end(body);
+      });
+      expect(JSON.parse(opened)).toEqual({ api: 'openai-completions', model: 'second' });
+      const post = (model: string) =>
+        fetch(`http://127.0.0.1:${own.info.port}/llm/chat/completions`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ model }),
+        });
+      expect((await post('main')).status).toBe(400);
+      await (await post('second')).text();
+      expect(seen.at(-1)).toMatchObject({ auth: 'Bearer server-key', model: 'second' });
+    } finally {
+      await own.close();
+    }
+  });
+
   it('换了密钥对就打不开，轮次拒绝；试一下报连不上的原因且不带出密钥', async () => {
     const stranger = crypto
       .generateKeyPairSync('x25519')

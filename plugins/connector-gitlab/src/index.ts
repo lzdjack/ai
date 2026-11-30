@@ -173,6 +173,35 @@ const connector: CodeSourceConnector = {
     return res.text();
   },
 
+  // 依据：文件页地址 {实例}/{项目路径}/-/blob/{ref}/{文件路径}（raw 同形；老版本没有 /-/）
+  async readLink(config, credential, link) {
+    const base = new URL(String((config as unknown as Config).base_url));
+    const root = base.pathname.replace(/\/$/, '');
+    let repo: string;
+    let rest: string[];
+    try {
+      const u = new URL(link);
+      if (u.origin !== base.origin || !u.pathname.startsWith(`${root}/`)) return null;
+      const p = u.pathname.slice(root.length + 1);
+      const m =
+        /^(.+?)\/-\/(?:blob|raw)\/(.+)$/.exec(p) ??
+        /^([^/]+(?:\/[^/]+)+?)\/(?:blob|raw)\/(.+)$/.exec(p);
+      if (!m) return null;
+      repo = decodeURIComponent(m[1]!);
+      rest = m[2]!.split('/').map(decodeURIComponent);
+    } catch {
+      return null;
+    }
+    if (rest.length < 2) return null;
+    // a branch name may hold slashes: the shortest reading that has the file
+    for (let i = 1; i < Math.min(rest.length, 5); i++) {
+      const path = rest.slice(i).join('/');
+      const text = await this.readFile(config, credential, repo, path, rest.slice(0, i).join('/'));
+      if (text !== null) return { path, text };
+    }
+    return { path: rest.slice(1).join('/'), text: null };
+  },
+
   // 依据：Branches API —— List repository branches（search 按名称子串）
   async listBranches(config, credential, remoteId, q) {
     const params = new URLSearchParams({

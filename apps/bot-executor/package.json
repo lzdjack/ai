@@ -14,6 +14,7 @@
     "@cloudcraft/core-protocol": "workspace:*",
     "@cloudcraft/mcp-tool-host": "workspace:*",
     "@cloudcraft/runtime-pi": "workspace:*",
-    "typebox": "1.4.7"
+    "typebox": "1.4.7",
+    "typescript": "6.0.3"
   }
 }

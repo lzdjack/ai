@@ -4,7 +4,12 @@
 // its workspace); when the segment ends, onSegmentEnd lets the executor drop the workspace. A lease
 // reported lost aborts its step (its containers are killed); a refused write-back is dropped —
 // another runner owns that step now.
-import type { RunnerHost, StepAssignment, StepLogSection } from '@cloudcraft/core-protocol';
+import type {
+  RunnerHost,
+  StepAssignment,
+  StepLogSection,
+  SupplementAck,
+} from '@cloudcraft/core-protocol';
 import { RunnerApiError, type RunnerCredentials, type RunnerTransport } from './transport.ts';
 
 export interface StepResult {
@@ -18,7 +23,51 @@ export interface StepResult {
   log?: StepLogSection[];
 }
 
-export type StepHandler = (step: StepAssignment, signal: AbortSignal) => Promise<StepResult>;
+/** What a running step exchanges with people through the heartbeat (06 §5.5). */
+export interface StepIo {
+  /** told of each note to the step, again and again until it is reported read */
+  onSupplement(fn: (s: { id: string; text: string }) => void): void;
+  ackSupplement(a: SupplementAck): void;
+}
+
+export type StepHandler = (
+  step: StepAssignment,
+  signal: AbortSignal,
+  io?: StepIo,
+) => Promise<StepResult>;
+
+/** One running step: what the heartbeat and the write-back need of it. */
+class Running {
+  readonly step: StepAssignment;
+  readonly abort: AbortController;
+  /** the latest about each note; all of it goes with the write-back */
+  readonly acks = new Map<string, SupplementAck>();
+  /** not yet told with a heartbeat */
+  readonly fresh = new Set<string>();
+  #listener: ((s: { id: string; text: string }) => void) | null = null;
+  readonly io: StepIo = {
+    onSupplement: (fn) => {
+      this.#listener = fn;
+    },
+    ackSupplement: (a) => {
+      // an answer is not taken back by "read"
+      const had = this.acks.get(a.id)?.status;
+      if (a.status === 'read' && had && had !== 'read') return;
+      this.acks.set(a.id, a);
+      this.fresh.add(a.id);
+    },
+  };
+
+  constructor(step: StepAssignment, abort: AbortController) {
+    this.step = step;
+    this.abort = abort;
+  }
+
+  /** nobody listens yet (it is preparing) or takes notes: it comes again until it is read */
+  receive(s: { id: string; text: string }) {
+    this.#listener?.(s);
+  }
+}
 
 export interface RunnerLoop {
   /** resolves when the loop stopped and running steps settled */
@@ -40,7 +89,7 @@ export function startRunnerLoop(o: {
   log?: (msg: string) => void;
 }): RunnerLoop {
   const log = o.log ?? (() => {});
-  const active = new Map<string, { step: StepAssignment; abort: AbortController }>();
+  const active = new Map<string, Running>();
   /** running segments by their abort controller; a segment's entry in `active` moves step to step */
   const segments = new Map<AbortController, Promise<void>>();
   let stopped = false;
@@ -51,12 +100,13 @@ export function startRunnerLoop(o: {
   let ticking: Promise<void> = Promise.resolve();
 
   /** Runs one step and writes it back; returns the next step of the segment, if one was handed over. */
-  async function runOne(step: StepAssignment, abort: AbortController) {
+  async function runOne(running: Running) {
+    const { step, abort } = running;
     const handler = o.handlerFor(step);
     let result: StepResult;
     try {
       result = handler
-        ? await handler(step, abort.signal)
+        ? await handler(step, abort.signal, running.io)
         : { outcome: 'failed', output: {}, error: `no handler for ${step.node_kind}` };
     } catch (e) {
       result = {
@@ -79,6 +129,7 @@ export function startRunnerLoop(o: {
         fence: step.fence,
         ...written,
         take_next: !stopped,
+        ...(running.acks.size ? { supplements: [...running.acks.values()] } : {}),
       });
       log(`step ${step.node_key}#${step.attempt_no} ${result.outcome}`);
       return r.next ?? null;
@@ -92,24 +143,29 @@ export function startRunnerLoop(o: {
   }
 
   /** A slot works through a segment: the first step, then each step the write-back hands over. */
-  async function run(first: StepAssignment, abort: AbortController) {
-    let step: StepAssignment | null = first;
+  async function run(first: Running) {
+    let running: Running | null = first;
     let last = first;
-    while (step) {
-      last = step;
-      const next: StepAssignment | null = await runOne(step, abort);
+    while (running) {
+      last = running;
+      const step: StepAssignment | null = await runOne(running);
+      const next: Running | null = step && new Running(step, first.abort);
       // the slot passes to the next step before the finished one leaves (no free slot in between)
       if (next) {
-        log(`continuing with ${next.node_key}#${next.attempt_no} (fence ${next.fence})`);
-        active.set(next.work_item_id, { step: next, abort });
+        const s = next.step;
+        log(`continuing with ${s.node_key}#${s.attempt_no} (fence ${s.fence})`);
+        active.set(s.work_item_id, next);
       }
-      active.delete(step.work_item_id);
-      step = next;
+      active.delete(running.step.work_item_id);
+      running = next;
     }
-    o.onSegmentEnd?.(last);
+    o.onSegmentEnd?.(last.step);
   }
 
   async function tick(): Promise<number> {
+    const told = [...active.values()].flatMap((a) =>
+      [...a.fresh].map((id) => ({ running: a, ack: a.acks.get(id)! })),
+    );
     const r = await o.transport.heartbeatAndPoll(o.creds, {
       free_slots: stopped ? 0 : Math.max(0, o.slots - active.size),
       leases: [...active.values()].map((a) => ({
@@ -117,7 +173,19 @@ export function startRunnerLoop(o: {
         lease_token: a.step.lease_token,
       })),
       ...(o.host ? { host: o.host() } : {}),
+      ...(told.length
+        ? {
+            supplements: told.map((t) => ({
+              work_item_id: t.running.step.work_item_id,
+              ...t.ack,
+            })),
+          }
+        : {}),
     });
+    for (const t of told)
+      if (t.running.acks.get(t.ack.id) === t.ack) t.running.fresh.delete(t.ack.id);
+    for (const s of r.supplements ?? [])
+      active.get(s.work_item_id)?.receive({ id: s.id, text: s.text });
     for (const id of r.lost) {
       const a = active.get(id);
       if (!a) continue;
@@ -129,10 +197,11 @@ export function startRunnerLoop(o: {
     for (const step of r.assigned) {
       log(`took ${step.node_key}#${step.attempt_no} (fence ${step.fence})`);
       const abort = new AbortController();
-      active.set(step.work_item_id, { step, abort });
+      const running = new Running(step, abort);
+      active.set(step.work_item_id, running);
       segments.set(
         abort,
-        run(step, abort).finally(() => segments.delete(abort)),
+        run(running).finally(() => segments.delete(abort)),
       );
     }
     // an admin drained this runner (06 §13.5): the server hands out nothing; say when it is safe to restart
