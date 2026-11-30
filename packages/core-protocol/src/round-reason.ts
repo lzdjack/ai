@@ -28,6 +28,17 @@ function knownReason(error: string, t: ReasonTranslate): string | null {
   const moved = /^human\.head_moved:(.+)$/.exec(error);
   if (moved) return t('wb.reason.human_head_moved', { repo: moved[1]! });
   if (error === 'gate.touched_existing_tests') return t('wb.reason.touched_tests');
+  const weak = /^gate\.weakened_tests: (.+)$/.exec(error);
+  if (weak)
+    return t('wb.reason.weakened_tests', {
+      files: weak[1]!
+        .split(', ')
+        .map((x) => {
+          const [, by, file] = /^([a-z]+) (.+)$/.exec(x) ?? [];
+          return by ? `${file} ${t(`wb.weakened.${by}`)}` : x;
+        })
+        .join(t('rv.log.sep')),
+    });
   if (error === 'executor_lost') return t('wb.reason.executor_lost');
   // a plugin step the core did not hand over: the plugin's state, or the person's keys (06 §12.2)
   const refused = /^plugin_refused:([a-z_.]+)$/.exec(error);
@@ -71,7 +82,7 @@ export function reasonText(error: string, t: ReasonTranslate): string {
   const m = /^replay failed: ([^\n]+)/.exec(error);
   if (!m) return error;
   const names = m[1]!.split(', ').map((k) => {
-    const phase = /^((?:base|head)-(?:build|repro|typecheck|tests))-(.+)$/.exec(k);
+    const phase = /^((?:base|head)-(?:build|repro|typecheck|tests|ratchet))-(.+)$/.exec(k);
     if (phase) return `${t(`rv.log.section.${phase[1]}`)} · ${phase[2]}`;
     return k === 'container error' ? t('rv.log.section.container') : t(`wb.check.${k}`);
   });

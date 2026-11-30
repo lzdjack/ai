@@ -125,6 +125,24 @@ export interface RiskRules {
   l1_max_files?: number;
   /** path segments (directory or file name) that make a change L2 */
   high_risk_paths?: string[];
+  /**
+   * the verifier ratchet (06 §5.7 item 3): rounds sent back for one of these reasons do not have their
+   * repro tests frozen; every other sent-back round does
+   */
+  ratchet_skip?: RejectCategory[];
+  /** false: no repro tests are frozen */
+  ratchet?: boolean;
+}
+
+/** A repro test of an earlier round the host keeps running; frozen into the round's plan. */
+export interface RatchetTest {
+  repo: string;
+  /** inside the repository */
+  path: string;
+  /** what it was delivered in, and its fingerprint when the host replayed it */
+  commit: string;
+  sha256: string;
+  round_no: number;
 }
 export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   l0_max_lines: 30,
@@ -132,6 +150,9 @@ export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   l1_max_lines: 300,
   l1_max_files: 15,
   high_risk_paths: ['auth', 'rbac', 'pay', 'salary', 'migration', 'migrations', 'Dockerfile'],
+  // the tests of an approach the reviewer turned down say how it was done, not what must hold
+  ratchet_skip: ['approach_rejected'],
+  ratchet: true,
 };
 
 /** One repo's facts of a delivery: read by the host from git and checked against the remote branch. */

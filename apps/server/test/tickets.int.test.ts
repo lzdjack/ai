@@ -2293,6 +2293,149 @@ describe('无代码结单（M1d，06 §3.1）', () => {
   });
 });
 
+describe('验证棘轮（M2i-4，06 §5.7）', () => {
+  const FROZEN = 'demo-web/src/total.test.ts';
+  const sum = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
+  type Detail = {
+    status: string;
+    rounds: { flow_id: string; delivery: DeliveryCard }[];
+  };
+  const setup = async (title: string) => {
+    const c = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' });
+    expect(c.status).toBe(201);
+    const { id, no, flow_id } = c.body as unknown as { id: string; no: string; flow_id: string };
+    const branch = `fix/main/${no}`;
+    const play = (flow: string, head: string, o: { tests?: string[]; touched?: string[] } = {}) =>
+      playRound(flow, {
+        prepare: {
+          atlas: [
+            { repo: 'demo-web', sha: 'b'.repeat(40), key: `v1/demo-web/${no}`, cached: false },
+            { repo: 'nobody', sha: 'x', key: 'v1/nobody', cached: false },
+          ],
+        },
+        fix: {
+          delivery: {
+            root_cause: 'r',
+            summary: 's',
+            verification: 'v',
+            repro_tests: o.tests ?? [FROZEN],
+          },
+          changes: [
+            {
+              repo: 'demo-web',
+              base_sha: 'b'.repeat(40),
+              head_sha: head,
+              files: ['M src/total.ts', 'A src/total.test.ts'],
+              added: 2,
+              deleted: 0,
+            },
+          ],
+          touched_tests: o.touched ?? [],
+        },
+        verify: () => {
+          heads.set(`21:${branch}`, head);
+          return {
+            verdict: { repro_fails_before: true, repro_passes_after: true },
+            pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+            digests: Object.fromEntries((o.tests ?? [FROZEN]).map((x) => [x, sum(x)])),
+          };
+        },
+      });
+    const reject = async (round_no: number, category: string) => {
+      const d = (await waitStatus(id, 'in_review')) as unknown as Detail;
+      const r = await call('POST', `${ws()}/tickets/${id}/review`, {
+        round_no,
+        review_rev: 0,
+        delivery_digest: d.rounds[round_no - 1]!.delivery.delivery_digest,
+        decision: 'reject',
+        comment: '还不对',
+        reject_category: category,
+      });
+      expect(r.status).toBe(200);
+      return (r.body as unknown as Detail).rounds.at(-1)!.flow_id;
+    };
+    const riskLevel = async (n: number) =>
+      (
+        await su.query<{ risk_level: string | null }>(
+          'select risk_level from rounds where ticket_id = $1 and round_no = $2',
+          [id, n],
+        )
+      ).rows[0]!.risk_level;
+    return { id, no, flow: flow_id, play, reject, riskLevel };
+  };
+  const step = (seen: StepAssignment[], key: string) =>
+    seen.find((x) => x.node_key === key)!.config;
+
+  it('打回后下一轮带上已证实的复现测试；否定思路的那一轮不带；准备步写下图谱缓存键', async () => {
+    const tk = await setup('合计算错');
+    const head1 = sha();
+    const first = await tk.play(tk.flow, head1);
+    expect(step(first, 'fix').ratchet).toBeUndefined();
+    expect(step(first, 'verify').ratchet).toBeUndefined();
+    const flow2 = await tk.reject(1, 'regression');
+    const kept = await su.query<{ atlas_snapshot_key: string | null }>(
+      `select atlas_snapshot_key from repos where workspace_id = $1 and atlas_snapshot_key = $2`,
+      [A.workspaceId, `v1/demo-web/${tk.no}`],
+    );
+    expect(kept.rowCount).toBe(1);
+
+    const other = 'demo-web/src/other.test.ts';
+    const second = await tk.play(flow2, sha(), { tests: [other] });
+    expect(step(second, 'fix').ratchet).toEqual([FROZEN]);
+    expect(step(second, 'verify').ratchet).toEqual([
+      {
+        repo: 'demo-web',
+        path: 'src/total.test.ts',
+        commit: head1,
+        sha256: sum(FROZEN),
+        round_no: 1,
+      },
+    ]);
+    const third = await tk.play(await tk.reject(2, 'approach_rejected'), sha());
+    expect(step(third, 'fix').ratchet).toEqual([FROZEN]);
+  });
+
+  it('弱化测试当场停下并升到最高风险，重试后再交付仍要细审', async () => {
+    const tk = await setup('删断言');
+    const hb = (
+      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 8, leases: [] }, runnerAuth)
+    ).body as unknown as HeartbeatResponse;
+    let s = hb.assigned.find((x) => x.flow_instance_id === tk.flow);
+    while (s) {
+      const bad = s.node_key === 'verify';
+      const r = await call(
+        'POST',
+        RUNNER_PATHS.completeRoundStep,
+        {
+          work_item_id: s.work_item_id,
+          lease_token: s.lease_token,
+          fence: s.fence,
+          outcome: bad ? 'failed' : 'done',
+          output: s.node_key === 'fix' ? { changes: [], touched_tests: [] } : {},
+          ...(bad ? { error: 'gate.weakened_tests: deleted demo-web/src/old.test.ts' } : {}),
+          take_next: true,
+        },
+        runnerAuth,
+      );
+      expect(r.status).toBe(200);
+      s = r.body.next as StepAssignment | undefined;
+    }
+    expect((await waitStatus(tk.id, 'needs_help')).status).toBe('needs_help');
+    expect(await tk.riskLevel(1)).toBe('L2');
+    const n = await su.query<{ body: string }>(
+      `select body from notifications where ref_id = $1 and dedupe_key like 'round_needs_help:%'`,
+      [tk.id],
+    );
+    expect(n.rows.some((x) => x.body.includes('demo-web/src/old.test.ts'))).toBe(true);
+
+    expect((await call('POST', `${ws()}/tickets/${tk.id}/retry`, {})).status).toBe(200);
+    await tk.play(tk.flow, sha());
+    const d = (await waitStatus(tk.id, 'in_review')) as unknown as Detail;
+    expect(d.rounds[0]!.delivery.risk_level).toBe('L2');
+    expect(d.rounds[0]!.delivery.risk_reasons).toContain('stopped_for_tests');
+  });
+});
+
 describe('全局 AI（M2d-1）', () => {
   const G = () => `${ws()}/assistant`;
   type Block = GlobalAiThread['items'][number]['blocks'][number];

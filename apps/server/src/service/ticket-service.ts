@@ -27,6 +27,7 @@ import {
   type RestartChoices,
   type ReviewRequest,
   type RiskLevel,
+  type RatchetTest,
   type RiskRules,
   type RoundExecutor,
   type TicketDetail,
@@ -207,6 +208,10 @@ export async function startRound(
         skillsSnapshot: skills.snapshot,
       });
   const prevHeads = o.roundNo > 1 ? await lastDeliveredHeads(tx, o.ticket.id, o.repoSpecs) : {};
+  const ratchet =
+    o.roundNo > 1
+      ? await ratchetTests(tx, o.ticket.id, o.repoSpecs, o.project.riskRules as RiskRules)
+      : [];
   const plan = compileRound(workflow.graph, {
     skills: skills.byNode,
     ai: await aiStepConfig(tx),
@@ -231,6 +236,7 @@ export async function startRound(
     },
     envUrl: env?.entryUrl ?? null,
     ...(Object.keys(prevHeads).length ? { prevHeads } : {}),
+    ...(ratchet.length ? { ratchet } : {}),
   });
   const flowId = await pgOrchestrator.startFlow(tx, ctx, {
     projectId: o.project.id,
@@ -260,6 +266,51 @@ async function lastDeliveredHeads(tx: Tx, ticketId: string, specs: Plan['repos']
     if (spec) out[spec.name] = r.head;
   }
   return out;
+}
+
+/** How many tests of earlier rounds a round carries at most (the newest rounds' first). */
+const RATCHET_MAX = 50;
+
+/**
+ * The verifier ratchet (06 §5.7 item 3): repro tests the Bot delivered in earlier rounds that the host
+ * saw fail before the fix and pass after it. Their fingerprints come from that replay. Not those of a
+ * round sent back for a reason the project leaves out (by default: the approach itself was turned down).
+ */
+async function ratchetTests(
+  tx: Tx,
+  ticketId: string,
+  specs: Plan['repos'],
+  rules: RiskRules,
+): Promise<RatchetTest[]> {
+  const r = { ...DEFAULT_RISK_RULES, ...rules };
+  if (!r.ratchet) return [];
+  const rows = await tx
+    .select({ round: rounds, verify: verifyRuns, category: reviews.rejectCategory })
+    .from(rounds)
+    .innerJoin(verifyRuns, eq(verifyRuns.roundId, rounds.id))
+    .leftJoin(reviews, eq(reviews.roundId, rounds.id))
+    .where(and(eq(rounds.ticketId, ticketId), eq(verifyRuns.passed, true)))
+    .orderBy(asc(rounds.roundNo), asc(verifyRuns.createdAt));
+  const out: RatchetTest[] = [];
+  for (const { round, verify, category } of rows) {
+    const card = round.deliveryPayload as DeliveryCard | null;
+    const verdict = verify.verdict as Record<string, boolean>;
+    if (!card || card.diagnosis || round.executorType === 'human') continue;
+    if (!verdict.repro_fails_before || !verdict.repro_passes_after) continue;
+    if (category && (r.ratchet_skip as string[]).includes(category)) continue;
+    const digests = verify.digests as Record<string, string>;
+    for (const full of card.repro.tests) {
+      const [repo, ...rest] = full.split('/');
+      const path = rest.join('/');
+      const commit = card.repos.find((x) => x.repo === repo)?.head_sha;
+      const sha256 = digests[full];
+      if (!commit || !sha256 || !(specs ?? []).some((x) => x.name === repo)) continue;
+      // unchanged since an earlier round: once is enough
+      if (out.some((x) => x.repo === repo && x.path === path && x.sha256 === sha256)) continue;
+      out.push({ repo: repo!, path, commit, sha256, round_no: round.roundNo });
+    }
+  }
+  return out.slice(-RATCHET_MAX);
 }
 
 /** The latest finished run of each step of a flow: what a later round may keep (skipped_inherited). */
@@ -1331,6 +1382,7 @@ export async function roundStepFinished(
   }
   if (outcome !== 'done') {
     const reason = (run?.errorRaw ?? 'step failed').slice(0, 300);
+    if (reason.startsWith(WEAKENED_TESTS)) await raiseToHighRisk(tx, ctx, round.id);
     const retries = (run?.autoRetryNo ?? 0) + (o.retries ?? 0);
     return needsHelp(
       tx,
@@ -1372,6 +1424,15 @@ async function keepAtlasKeys(tx: Tx, flowId: string, output: unknown) {
       .where(and(eq(repos.id, spec.id), sql`atlas_snapshot_key is distinct from ${a.key}`));
   }
 }
+
+/** The executor's error when the Bot made tests easier to pass (test-guard). */
+const WEAKENED_TESTS = 'gate.weakened_tests';
+/** a risk reason: this round was stopped once because of its tests */
+const STOPPED_FOR_TESTS = 'stopped_for_tests';
+
+/** 强升 L2 (06 §5.7 item 3): stays with the round, whatever it delivers after it was stopped. */
+const raiseToHighRisk = (tx: Tx, ctx: ActorCtx, roundId: string) =>
+  updateRow(tx, ctx, rounds, roundId, { riskLevel: 'L2' } as never);
 
 /** A stopped step in a notice: the reason in the same words as the workbench (06 §5.7). */
 const failedBody = (reason: string, retries: number) =>
@@ -1812,9 +1873,10 @@ async function deliverOne(db: Db, sources: SourceSettings, lease: Lease) {
       if (fresh.status === 'fixing' && fresh.fenceToken === pending.round.fenceToken) {
         if (mismatch) await needsHelp(tx, ctx, fresh, mismatch);
         // the Bot may not touch the tests that judge it; a person may, at the highest risk level
-        else if (pending.card.touched_tests.length && pending.card.executor !== 'human')
+        else if (pending.card.touched_tests.length && pending.card.executor !== 'human') {
+          await raiseToHighRisk(tx, ctx, fresh.id);
           await needsHelp(tx, ctx, fresh, 'gate.touched_existing_tests');
-        else await recordDelivery(tx, ctx, fresh, pending);
+        } else await recordDelivery(tx, ctx, fresh, pending);
       }
     }
     await completeWork(tx, {
@@ -1847,9 +1909,14 @@ async function recordDelivery(
 ) {
   const noCode = !!p.card.diagnosis;
   // closing without a change is a person's judgement, never the quick review of small changes (L0)
-  const risk = noCode
-    ? { level: 'L1' as const, reasons: ['no_code_fix'] }
+  const risk: { level: RiskLevel; reasons: string[] } = noCode
+    ? { level: 'L1', reasons: ['no_code_fix'] }
     : riskOf(p.card.repos, p.card.touched_tests, p.rules);
+  // the round was stopped for its tests before: whatever it delivers now is looked at closely
+  if (!noCode && round.riskLevel === 'L2') {
+    risk.level = 'L2';
+    risk.reasons.push(STOPPED_FOR_TESTS);
+  }
   const digest = crypto
     .createHash('sha256')
     .update(
