@@ -52,6 +52,11 @@ export interface TenantTableMeta {
    * Writes only check the workspace; a new project joins its creator's visible set (functions.sql).
    */
   visibleColumn?: string;
+  /**
+   * rows sit at one level named by the columns scope / scope_id (module_configs): a project's are for
+   * who sees the project, a person's for that person only, the workspace's for everyone in it
+   */
+  levelled?: boolean;
 }
 
 export const TENANT_TABLES: TenantTableMeta[] = [];
@@ -75,6 +80,7 @@ export interface TenantOptions {
   ownerColumn?: string;
   ownerNullable?: boolean;
   visibleColumn?: string;
+  levelled?: boolean;
 }
 
 const ts = () => timestamp({ withTimezone: true });
@@ -98,6 +104,7 @@ export function registerTenantTable(
     ownerColumn: o.ownerColumn,
     ownerNullable: o.ownerNullable,
     visibleColumn: o.visibleColumn,
+    levelled: o.levelled,
   });
 }
 

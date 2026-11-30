@@ -1,8 +1,17 @@
 // Plugin data (docs/06 §2.4 module_configs, §12.2, §12.3, §13.6 item 5). workspace_modules is what a
 // workspace installed and in which lifecycle state; module_records is each plugin's own documents;
-// module_configs its settings (the 「插件设置」 drawer, written from M2b-4).
+// module_configs its settings (the 「插件设置」 drawer reads and writes them, M2b-4).
 import { sql } from 'drizzle-orm';
-import { foreignKey, index, jsonb, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  check,
+  foreignKey,
+  index,
+  jsonb,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 import { deletion, enumCheck, projects, users, workspaceTable } from './tenant.ts';
 import { tickets } from './tickets.ts';
 
@@ -89,5 +98,17 @@ export const moduleConfigs = workspaceTable(
       .notNull()
       .default(sql`'{}'::uuid[]`),
   },
-  () => [enumCheck('module_configs_scope_check', 'scope', ['workspace', 'project', 'user'])],
+  (t) => [
+    enumCheck('module_configs_scope_check', 'scope', ['workspace', 'project', 'user']),
+    check('module_configs_scope_id_check', sql`(scope = 'workspace') = (scope_id is null)`),
+    uniqueIndex('module_configs_level_key')
+      .on(
+        t.workspaceId,
+        t.moduleId,
+        t.scope,
+        sql`coalesce(${t.scopeId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      )
+      .where(sql`${t.deletedAt} is null`),
+  ],
+  { levelled: true },
 );

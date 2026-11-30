@@ -9,6 +9,8 @@
 //     mixed:     … and (project_id is null or project_id = ANY(app.visible_project_ids))
 //     visibleColumn (projects: id): reading also needs that project visible; writes check the
 //       workspace only, and a trigger adds a new project to its creator's visible set (functions.sql)
+//   levelled (module_configs): scope / scope_id say whose the row is: the workspace's, a project's
+//     (visible to who sees it) or one person's
 //   definerAccess: policy cc_definer for cc_migrator, which owns the SECURITY DEFINER functions
 //     (claim work, enter a workspace); FORCE would otherwise lock even them out.
 //   appendOnly: runtime account loses UPDATE/DELETE/TRUNCATE and a trigger rejects them anyway.
@@ -42,7 +44,11 @@ function predicate(t: TenantTableMeta, forRead = true): string {
   if (t.scope === 'project') return `${ws} and project_id = any(${VISIBLE})${own}`;
   if (t.scope === 'mixed')
     return `${ws} and (project_id is null or project_id = any(${VISIBLE}))${own}`;
-  return `${ws}${own}${seen}`;
+  // nobody writes another person's level, nor one of a project they do not see
+  const level = t.levelled
+    ? ` and (scope = 'workspace' or (scope = 'project' and scope_id = any(${VISIBLE})) or (scope = 'user' and scope_id = ${USER}))`
+    : '';
+  return `${ws}${own}${seen}${level}`;
 }
 
 export function securitySql(): string {
