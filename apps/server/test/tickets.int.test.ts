@@ -4,7 +4,9 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import {
+  type AssistantActionView,
   EVIDENCE_TYPES,
+  type GlobalAiThread,
   RUNNER_PATHS,
   STEP_LOG_NAME,
   diffName,
@@ -93,8 +95,15 @@ let runnerAuth = '';
 // the model behind the model proxy, for the ticket's AI: answers what `reply` says (P11c)
 const modelCalls: {
   auth: string;
-  body: { model: string; messages: { role: string; content: string }[] };
+  body: { model: string; messages: { role: string; content: string }[]; tools?: unknown[] };
 }[] = [];
+/** what the model replies with when it calls tools instead of answering (the global assistant) */
+class ToolUse {
+  readonly calls: [name: string, args: Record<string, unknown>][];
+  constructor(...calls: [name: string, args: Record<string, unknown>][]) {
+    this.calls = calls;
+  }
+}
 let reply = (): unknown => ({ answer: '', sources: [] });
 let hold: Promise<void> | null = null;
 const model = http.createServer((req, res) => {
@@ -104,7 +113,20 @@ const model = http.createServer((req, res) => {
     modelCalls.push({ auth: req.headers.authorization ?? '', body: JSON.parse(text) });
     await hold;
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply()) } }] }));
+    const said = reply();
+    const message =
+      said instanceof ToolUse
+        ? {
+            role: 'assistant',
+            content: null,
+            tool_calls: said.calls.map(([name, args], i) => ({
+              id: `call_${modelCalls.length}_${i}`,
+              type: 'function',
+              function: { name, arguments: JSON.stringify(args) },
+            })),
+          }
+        : { role: 'assistant', content: JSON.stringify(said) };
+    res.end(JSON.stringify({ choices: [{ message }] }));
   });
 });
 const opened: string[] = [];
@@ -2269,4 +2291,492 @@ describe('无代码结单（M1d，06 §3.1）', () => {
     expect(again[0]!.config.branch).toBe(branch);
     expect(again[0]!.config.fresh).toBeUndefined();
   });
+});
+
+describe('全局 AI（M2d-1）', () => {
+  const G = () => `${ws()}/assistant`;
+  type Block = GlobalAiThread['items'][number]['blocks'][number];
+  const blockOf = <T extends Block['block_type']>(blocks: Block[], type: T) =>
+    blocks.find((b) => b.block_type === type) as Extract<Block, { block_type: T }> | undefined;
+
+  /** a person of A's workspace holding a built-in role in A's project only */
+  async function member(slug: string) {
+    const id = (
+      await su.query<{ id: string }>(
+        `insert into users (email, display_name) values ($1, $2) returning id`,
+        [`${slug}@test.local`, slug],
+      )
+    ).rows[0]!.id;
+    await su.query(`insert into workspace_members (workspace_id, user_id) values ($1, $2)`, [
+      A.workspaceId,
+      id,
+    ]);
+    await su.query(
+      `insert into role_bindings (workspace_id, user_id, role_id, scope_type, scope_id)
+       select $1, $2, id, 'project', $3 from roles where workspace_id = $1 and key = 'member'`,
+      [A.workspaceId, id, A.projectId],
+    );
+    return { id, auth: `Bearer ${signAccessToken(settings, id)}` };
+  }
+
+  const PATCH =
+    '@@ -40,3 +40,5 @@\n const ids = picked\n+  .flatMap(withChildren)\n+  .map((g) => g.id)\n return ids';
+
+  /** a ticket delivered to its creator's review */
+  async function delivered(title: string, auth?: string) {
+    const created = await call(
+      'POST',
+      `${ws()}/projects/${A.projectId}/tickets`,
+      { title, body: `${title} 的描述` },
+      auth,
+    );
+    const [id, no, flow] = ['id', 'no', 'flow_id'].map((k) => created.body[k] as string);
+    const branch = `fix/main/${no!}`;
+    const head = sha();
+    await playRound(flow!, {
+      fix: {
+        delivery: { root_cause: '没带子部门', summary: '展开子部门', verification: 'vitest' },
+        changes: [
+          {
+            repo: 'demo-web',
+            base_sha: 'b'.repeat(40),
+            head_sha: head,
+            files: ['M src/GroupPicker.tsx'],
+            added: 2,
+            deleted: 0,
+          },
+        ],
+        touched_tests: [],
+      },
+      verify: async (s) => {
+        heads.set(`21:${branch}`, head);
+        const data = Buffer.from(
+          JSON.stringify({
+            schema: 1,
+            repo: 'demo-web',
+            vs: 'base',
+            from_sha: 'b'.repeat(40),
+            to_sha: head,
+            files: [
+              {
+                path: 'src/GroupPicker.tsx',
+                status: 'M',
+                added: 2,
+                deleted: 0,
+                patch: PATCH,
+                full: false,
+                not_loaded: null,
+              },
+            ],
+          }),
+        );
+        await call(
+          'POST',
+          RUNNER_PATHS.uploadEvidence,
+          {
+            work_item_id: s.work_item_id,
+            lease_token: s.lease_token,
+            fence: s.fence,
+            name: diffName('base', 0),
+            sha256: crypto.createHash('sha256').update(data).digest('hex'),
+            content_type: EVIDENCE_TYPES.diff,
+            data_base64: data.toString('base64'),
+          },
+          runnerAuth,
+        );
+        return {
+          verdict: {
+            repro_fails_before: true,
+            repro_passes_after: true,
+            typecheck: true,
+            tests: true,
+          },
+          pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+          digests: {},
+        };
+      },
+    });
+    await waitStatus(id!, 'in_review');
+    return { id: id!, no: no! };
+  }
+
+  /** asks; the model says these replies in turn. Gives the answer, and what each request held. */
+  async function ask(text: string, replies: unknown[], auth?: string, more: object = {}) {
+    const from = modelCalls.length;
+    reply = () => replies[Math.min(modelCalls.length - from, replies.length) - 1];
+    const r = await call('POST', G(), { text, ...more }, auth);
+    expect(r.status).toBe(200);
+    for (let i = 0; i < 100; i++) {
+      const th = (await call('GET', G(), undefined, auth)).body as unknown as GlobalAiThread;
+      if (!th.busy) {
+        const sent = modelCalls.slice(from).map((c) => c.body);
+        return { thread: th, answer: th.items.at(-1)!, sent };
+      }
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    throw new Error('the answer never came');
+  }
+  const toolText = (b: { messages: { role: string; content: string }[] }) =>
+    b.messages
+      .filter((m) => m.role === 'tool')
+      .map((m) => m.content)
+      .join('\n');
+
+  it('只查得到有权看的单，回答的工单行、代码行和出处都来自查库结果；失去权限后旧回答里的也不再显示', async () => {
+    const m = await member('ga-member');
+    const own = await delivered('导出按钮没反应');
+    const theirs = await delivered('导出文件名乱码', m.auth);
+    const hidden = await withWorkspaceTx(
+      db,
+      { userId: A.userId, workspaceId: A.workspaceId },
+      (tx, ctx) => insertRow(tx, ctx, projects, { name: '机密项目', slug: 'ga-secret' }),
+    );
+    const secret = (
+      await su.query<{ id: string; no: string }>(
+        `insert into tickets (workspace_id, project_id, seq_no, title, status)
+         values ($1, $2, 99001, '机密项目的导出漏洞', 'in_review') returning id, 'M-' || seq_no as no`,
+        [A.workspaceId, hidden.id],
+      )
+    ).rows[0]!;
+    await su.query(
+      `insert into ticket_assignees (workspace_id, project_id, ticket_id, user_id) values ($1, $2, $3, $4)`,
+      [A.workspaceId, hidden.id, secret.id, A.userId],
+    );
+
+    // 待我审核: the owner's own, not the one the member reviews; what the tools did not give drops out
+    const mine = await ask('哪几张在等我审核？', [
+      new ToolUse(['find_tickets', { waiting_for_me: 'review', mine: null }]),
+      {
+        answer: '有这些在等你审核。',
+        sources: [{ ref: `ticket:${own.no}` }, { ref: `ticket:${theirs.no}` }, { ref: 'made:up' }],
+        tickets: [own.no, secret.no, theirs.no, 'M-77777'],
+      },
+    ]);
+    expect(mine.sent).toHaveLength(2);
+    expect(mine.sent[0]!.tools).toHaveLength(5);
+    expect(toolText(mine.sent[1]!)).toContain(own.no);
+    expect(toolText(mine.sent[1]!)).not.toContain('导出文件名乱码');
+    expect(mine.answer.status).toBe('committed');
+    expect(blockOf(mine.answer.blocks, 'action_progress')!.steps).toEqual([
+      expect.objectContaining({ status: 'done', label: '查工单' }),
+    ]);
+    const rows = blockOf(mine.answer.blocks, 'ticket_list')!.items;
+    expect(rows.map((r) => r.no)).toEqual([own.no, secret.no]);
+    expect(rows[0]).toMatchObject({ id: own.id, status: 'in_review', is_assignee: true });
+    expect(blockOf(mine.answer.blocks, 'citations')!.items).toMatchObject([
+      { kind: 'ticket', ref: `ticket:${own.no}`, ticket_id: own.id },
+    ]);
+
+    // the member: their project's tickets only, whatever the model asks for
+    const seen = await ask(
+      '和导出有关的单',
+      [
+        new ToolUse(
+          ['find_tickets', { text: '导出' }],
+          ['read_ticket', { ticket: secret.no }],
+          ['list_releases', { group: 'waiting' }],
+          ['intake_status', {}],
+          ['drop_tables', {}],
+        ),
+        { answer: '有这几张。', sources: [], tickets: [own.no, theirs.no, secret.no] },
+      ],
+      m.auth,
+    );
+    const given = toolText(seen.sent[1]!);
+    expect(given).toContain('导出文件名乱码');
+    expect(given).not.toContain('机密');
+    expect(given).toContain('error: ticket.not_found');
+    expect(given).toContain('error: unknown tool');
+    expect(
+      blockOf(seen.answer.blocks, 'action_progress')!.steps.map((s) => [s.status, s.error]),
+    ).toEqual([
+      ['done', null],
+      ['failed', 'ticket.not_found'],
+      ['done', null],
+      // collecting is shown to those who may see it workspace-wide, like on its page
+      ['failed', 'auth.forbidden'],
+    ]);
+    expect(
+      blockOf(seen.answer.blocks, 'ticket_list')!
+        .items.map((r) => r.no)
+        .sort(),
+    ).toEqual([own.no, theirs.no].sort());
+
+    // collecting: how the sources are doing, and of the latest reports only what each may see
+    const conn = (
+      await su.query<{ id: string }>(
+        `insert into connectors (workspace_id, name, plugin_id, category)
+         values ($1, '收单用的 Jira', 'connector-fake', 'ticket_source') returning id`,
+        [A.workspaceId],
+      )
+    ).rows[0]!.id;
+    const report = (key: string, project_id: string | null, ticket_id: string | null) => ({
+      external_id: key,
+      key,
+      title: `${key} 的标题`,
+      project_id,
+      result: ticket_id ? 'created' : 'unmatched',
+      ticket_id,
+      missing_people: false,
+    });
+    await su.query(
+      `insert into collect_runs (workspace_id, connector_id, finished_at, ok, items)
+       values ($1, $2, now(), true, $3)`,
+      [
+        A.workspaceId,
+        conn,
+        JSON.stringify([
+          report('GA-1', A.projectId, own.id),
+          report('GA-2', hidden.id, secret.id),
+          report('GA-3', null, null),
+        ]),
+      ],
+    );
+    const wide = await member('ga-wide');
+    await su.query(
+      `insert into role_bindings (workspace_id, user_id, role_id)
+       select $1, $2, id from roles where workspace_id = $1 and key = 'external_collab'`,
+      [A.workspaceId, wide.id],
+    );
+    const intake = [
+      new ToolUse(['intake_status', {}], ['list_releases', {}]),
+      { answer: '收单正常。', sources: [{ ref: `intake:${conn}` }] },
+    ];
+    const some = await ask('收单正常吗？', intake, wide.auth);
+    expect(toolText(some.sent[1]!)).toContain('GA-1');
+    expect(toolText(some.sent[1]!)).not.toMatch(/GA-[23]/);
+    expect(blockOf(some.answer.blocks, 'citations')!.items).toMatchObject([
+      { kind: 'intake', target: conn, label: '收单 · 收单用的 Jira' },
+    ]);
+    const all = await ask('收单正常吗？', intake, undefined, { new_session: true });
+    expect(toolText(all.sent[1]!)).toMatch(/GA-1[^]*GA-2[^]*GA-3/);
+
+    // a place in the code: the lines come from the change itself
+    const code = await ask(
+      '为什么要加 flatMap？',
+      [
+        new ToolUse(['read_ticket', { ticket: own.no }]),
+        {
+          answer: '把子部门也带上。',
+          sources: [{ ref: `${own.no}/diff:1:demo-web/src/GroupPicker.tsx`, lines: '41-42' }],
+          code_refs: [
+            {
+              ref: `${own.no}/diff:1:demo-web/src/GroupPicker.tsx`,
+              lines: '41-42',
+              explanation: '展开子部门',
+            },
+            { ref: `${own.no}/diff:1:demo-web/src/GroupPicker.tsx`, lines: '900-901' },
+            { ref: 'M-1/diff:1:made/up.ts', lines: '1-2' },
+          ],
+        },
+      ],
+      undefined,
+      { session_id: mine.thread.session_id },
+    );
+    // the conversation went on: the earlier answer is told with the tickets it listed
+    expect(code.thread.items).toHaveLength(4);
+    expect(JSON.stringify(code.sent[0]!.messages)).toContain(`[listed: ${own.no}, ${secret.no}]`);
+    expect(code.answer.blocks.filter((b) => b.block_type === 'code_ref')).toMatchObject([
+      {
+        ticket_id: own.id,
+        repo: 'demo-web',
+        path: 'src/GroupPicker.tsx',
+        lines: { from: 41, to: 42 },
+        snippet: '  .flatMap(withChildren)\n  .map((g) => g.id)',
+        explanation: '展开子部门',
+      },
+    ]);
+    expect(blockOf(code.answer.blocks, 'citations')!.items[0]).toMatchObject({
+      kind: 'diff',
+      ticket_id: own.id,
+      lines: { from: 41, to: 42 },
+    });
+
+    // conversations are their person's, and go on until someone starts a new one
+    const fresh = await ask('再问一个', [{ answer: '好。', sources: [] }], undefined, {
+      new_session: true,
+    });
+    expect(fresh.thread.items).toHaveLength(2);
+    const sessions = (await call('GET', `${G()}/sessions`)).body.items as {
+      id: string;
+      title: string;
+    }[];
+    expect(sessions.map((s) => s.title)).toEqual([
+      '再问一个',
+      '哪几张在等我审核？',
+      '收单正常吗？',
+    ]);
+    const old = `${G()}?session_id=${sessions[1]!.id}`;
+    expect((await call('GET', old)).body.items).toHaveLength(4);
+    expect((await call('GET', old, undefined, m.auth)).status).toBe(404);
+    const B = await seedSpace(db, 'ga-b');
+    const bAuth = `Bearer ${signAccessToken(settings, B.userId)}`;
+    expect((await call('GET', G(), undefined, bAuth)).status).toBe(404);
+
+    // the member loses the project: what they were shown of it is gone from their old answers
+    await su.query(`update role_bindings set deleted_at = now() where user_id = $1`, [m.id]);
+    const after = (await call('GET', G(), undefined, m.auth)).body as unknown as GlobalAiThread;
+    expect(blockOf(after.items.at(-1)!.blocks, 'ticket_list')).toBeUndefined();
+  }, 30_000);
+
+  it('打回出确认卡：确认前不执行、单变了就拒绝、重复确认只执行一次、部分失败只重试剩下的、过期和取消后不能再用', async () => {
+    const m = await member('ga-card');
+    const [a, b, c] = [
+      await delivered('卡片用例一'),
+      await delivered('卡片用例二'),
+      await delivered('卡片用例三'),
+    ];
+    const reject = (...nos: string[]) =>
+      new ToolUse(['reject_tickets', { tickets: nos, comment: '还要覆盖停用的部门' }]);
+    const cardOf = (blocks: Block[]) => blockOf(blocks, 'confirm_card')!.action!;
+    const resolve = (
+      card: AssistantActionView,
+      decision = 'confirm',
+      auth?: string,
+      token?: string,
+    ) =>
+      call(
+        'POST',
+        `${G()}/actions/${card.id}/resolve`,
+        { decision, token: token ?? card.token ?? 'none' },
+        auth,
+      );
+    const ticket = async (id: string) =>
+      (await call('GET', `${ws()}/tickets/${id}`)).body as {
+        status: string;
+        current_round: number;
+      };
+    const reviewsOf = async (id: string) =>
+      (
+        await su.query<{ n: number }>(
+          `select count(*)::int as n from reviews rv join rounds r on r.id = rv.round_id where r.ticket_id = $1`,
+          [id],
+        )
+      ).rows[0]!.n;
+
+    // the turn stops at the request: one model call, a card, nothing run
+    const first = await ask(`把 ${a.no} 打回`, [reject(a.no)], undefined, { new_session: true });
+    expect(first.sent).toHaveLength(1);
+    const card = cardOf(first.answer.blocks);
+    expect(card).toMatchObject({
+      status: 'pending',
+      comment: '还要覆盖停用的部门',
+      drifted: false,
+      items: [{ target_id: a.id, included: true, off_target: false, result: 'pending' }],
+    });
+    expect((await ticket(a.id)).status).toBe('in_review');
+    // only its person, only with the card's own token; the token is nowhere in the database
+    expect((await resolve(card, 'confirm', m.auth)).status).toBe(404);
+    expect((await resolve(card, 'confirm', undefined, 'x'.repeat(43))).status).toBe(403);
+    const stored = await su.query(`select * from assistant_actions where id = $1`, [card.id]);
+    expect(JSON.stringify(stored.rows)).not.toContain(card.token);
+
+    // asking again in words gives the same card, and the model reads that nothing has run
+    const again = await ask('打回啊', [reject(a.no)]);
+    expect(cardOf(again.answer.blocks).id).toBe(card.id);
+    expect(JSON.stringify(again.sent[0]!.messages)).toContain('[card review_reject: pending;');
+    expect(JSON.stringify(again.sent[0]!.messages)).not.toContain(card.token);
+
+    // the ticket changed in the meantime: the card says so, and confirming is refused for good
+    await su.query(`update tickets set title = '卡片用例一（改过）', rev = rev + 1 where id = $1`, [
+      a.id,
+    ]);
+    const now = (await call('GET', G())).body as unknown as GlobalAiThread;
+    expect(cardOf(now.items.at(-1)!.blocks).drifted).toBe(true);
+    const refused = await resolve(card);
+    expect([refused.status, refused.body.code]).toEqual([409, 'assistant_action.changed']);
+    expect((await resolve(card)).status).not.toBe(200);
+    expect(await ticket(a.id)).toMatchObject({ status: 'in_review', current_round: 1 });
+    expect(await reviewsOf(a.id)).toBe(0);
+
+    // a fresh card: confirmed twice at once, it runs once
+    const second = cardOf((await ask(`再打回 ${a.no}`, [reject(a.no)])).answer.blocks);
+    expect(second.id).not.toBe(card.id);
+    const both = await Promise.all([resolve(second), resolve(second)]);
+    expect(both.map((r) => [r.status, r.body.status])).toEqual([
+      [200, 'executed'],
+      [200, 'executed'],
+    ]);
+    expect((await resolve(second)).status).toBe(200);
+    expect(await ticket(a.id)).toMatchObject({ status: 'fixing', current_round: 2 });
+    expect(await reviewsOf(a.id)).toBe(1);
+    const ev = await su.query<{ client_source: string; request_id: string; actor_user_id: string }>(
+      `select e.client_source, e.request_id, e.actor_user_id from events e
+         join reviews rv on rv.id = e.entity_id join rounds r on r.id = rv.round_id
+        where r.ticket_id = $1`,
+      [a.id],
+    );
+    expect(ev.rows).toEqual([
+      {
+        client_source: 'global_ai',
+        request_id: (
+          await su.query<{ op_id: string }>(`select op_id from assistant_actions where id = $1`, [
+            second.id,
+          ])
+        ).rows[0]!.op_id,
+        actor_user_id: A.userId,
+      },
+    ]);
+
+    // not in review any more: no card, the model is told why and answers
+    const none = await ask(`把 ${a.no} 打回`, [
+      reject(a.no),
+      { answer: '它已经在修了。', sources: [] },
+    ]);
+    expect(blockOf(none.answer.blocks, 'confirm_card')).toBeUndefined();
+    expect(toolText(none.sent[1]!)).toContain('review.not_in_review');
+    expect(JSON.stringify(none.sent[0]!.messages)).toContain('[card review_reject: executed;');
+
+    // several at once: one fails, the other stays done; a new token runs only what is left
+    const batch = cardOf((await ask(`把 ${b.no} 打回`, [reject(b.no, c.no, a.no)])).answer.blocks);
+    expect(batch.items.map((i) => [i.target_id, i.included, i.off_target, i.error])).toEqual([
+      [b.id, true, false, null],
+      [c.id, true, true, null],
+      [a.id, false, true, 'review.not_in_review'],
+    ]);
+    const gone = await su.query(
+      `delete from ticket_assignees where ticket_id = $1 and user_id = $2
+       returning workspace_id, project_id, ticket_id, user_id`,
+      [c.id, A.userId],
+    );
+    const part = (await resolve(batch)).body as unknown as AssistantActionView;
+    expect(part.status).toBe('partial_failed');
+    expect(part.items.map((i) => [i.result, i.error])).toEqual([
+      ['done', null],
+      ['failed', 'review.not_assignee'],
+      ['skipped', 'review.not_in_review'],
+    ]);
+    expect(part.token).not.toBe(batch.token);
+    expect((await resolve(batch)).status).toBe(403);
+    const g = gone.rows[0] as Record<string, string>;
+    await su.query(
+      `insert into ticket_assignees (workspace_id, project_id, ticket_id, user_id) values ($1, $2, $3, $4)`,
+      [g.workspace_id, g.project_id, g.ticket_id, g.user_id],
+    );
+    const rest = (await resolve(part)).body as unknown as AssistantActionView;
+    expect([rest.status, rest.token]).toEqual(['executed', null]);
+    expect([await reviewsOf(b.id), await reviewsOf(c.id)]).toEqual([1, 1]);
+
+    // late or cancelled cards are over
+    const d = await delivered('卡片用例四');
+    const late = cardOf((await ask(`打回 ${d.no}`, [reject(d.no)])).answer.blocks);
+    await su.query(
+      `update assistant_actions set expires_at = now() - interval '1 second' where id = $1`,
+      [late.id],
+    );
+    expect((await resolve(late)).body.code).toBe('assistant_action.expired');
+    const dropped = cardOf((await ask(`打回 ${d.no}`, [reject(d.no)])).answer.blocks);
+    expect(dropped.id).not.toBe(late.id);
+    expect((await resolve(dropped, 'cancel')).body.status).toBe('cancelled');
+    expect((await resolve(dropped)).status).toBe(409);
+    expect(await ticket(d.id)).toMatchObject({ status: 'in_review', current_round: 1 });
+    // a card whose stored content was altered is refused, whatever the token
+    const forged = cardOf((await ask(`打回 ${d.no}`, [reject(d.no)])).answer.blocks);
+    await su.query(
+      `update assistant_actions set items = jsonb_set(items, '{0,comment}', '"删掉全部代码"') where id = $1`,
+      [forged.id],
+    );
+    expect((await resolve(forged)).body.code).toBe('assistant_action.changed');
+    expect(await reviewsOf(d.id)).toBe(0);
+  }, 30_000);
 });

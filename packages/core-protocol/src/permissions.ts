@@ -11,6 +11,8 @@ export const CORE_PERMISSIONS = [
   'core:members:manage',
   'core:roles:manage',
   'core:connectors:manage',
+  /** install, enable, disable and uninstall plugins, review their permissions, grant their keys */
+  'core:plugins:manage',
   'core:projects:create',
   'core:projects:manage',
   /** sees every project of the workspace without a per-project binding */
@@ -55,6 +57,7 @@ export const BUILTIN_ROLES: BuiltinRole[] = [
       'core:members:manage',
       'core:roles:manage',
       'core:connectors:manage',
+      'core:plugins:manage',
       'core:projects:create',
       'core:projects:manage',
       'core:projects:view_all',
@@ -126,4 +129,12 @@ export type ActionGate = Static<typeof ActionGate>;
 /** True when the permission set grants `key` (core:* covers every core key). */
 export function grants(perms: ReadonlySet<string>, key: string): boolean {
   return perms.has(key) || (key.startsWith('core:') && perms.has(ALL_CORE));
+}
+
+/**
+ * May an actor hand out, take away or change this key? Core keys: only what they hold (06 §2.3). A
+ * plugin key nobody holds right after the install, so whoever manages plugins may as well (06 §12.2).
+ */
+export function mayGrant(perms: ReadonlySet<string>, key: string): boolean {
+  return grants(perms, key) || (key.startsWith('ext:') && grants(perms, 'core:plugins:manage'));
 }

@@ -66,14 +66,15 @@ const DEEP_ROUNDS = 2;
 
 type Message = typeof assistantMessages.$inferSelect;
 
-const view = (m: Message, now: number): AssistantMessage => {
+/** A message as the page gets it; `lostError` is what a lost answer says. */
+export const messageView = (m: Message, now: number, lostError: string): AssistantMessage => {
   const lost = m.status === 'pending' && now - m.createdAt.getTime() > STALE_MS;
   return {
     id: m.id,
     role: m.role as AssistantMessage['role'],
     blocks: m.blocks,
     status: lost ? 'failed' : (m.status as AssistantMessage['status']),
-    error: lost ? 'ticket_ai.lost' : m.error,
+    error: lost ? lostError : m.error,
     created_at: m.createdAt.toISOString(),
   };
 };
@@ -109,7 +110,7 @@ async function threadOf(tx: Tx, sessionId: string | undefined): Promise<TicketAi
     .where(eq(assistantMessages.sessionId, sessionId))
     .orderBy(asc(assistantMessages.createdAt), desc(assistantMessages.role)); // question, then answer
   const now = Date.now();
-  const items = rows.map((m) => view(m, now));
+  const items = rows.map((m) => messageView(m, now, 'ticket_ai.lost'));
   return { items, busy: items.some((m) => m.status === 'pending') };
 }
 
@@ -188,11 +189,15 @@ export async function askTicketAi(
 
 // ---------- the answer ----------
 
-interface Source {
+export interface Source {
   label: string;
   kind: Citation['kind'];
   round_no: number | null;
   target: string | null;
+  /** the global assistant: the ticket it belongs to */
+  ticket_id?: string;
+  /** diff: the file's patch, whole */
+  patch?: string;
 }
 interface Context {
   material: string;
@@ -208,8 +213,8 @@ Reply with one JSON object and nothing else:
 {"answer": "<your answer>", "sources": [{"ref": "<a ref from the material>", "lines": "<from>-<to>, only for a diff ref, the new file's line numbers>"}]}
 Name as sources only the refs your answer relies on, at most 5.`;
 
-const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n…` : s);
-const fence = (s: string) => s.replace(/<\/?material/gi, (m) => m.replace('<', '‹'));
+export const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n…` : s);
+export const fence = (s: string) => s.replace(/<\/?material/gi, (m) => m.replace('<', '‹'));
 
 function readEvidence<T>(dir: string, ws: string, e: typeof evidences.$inferSelect): T | null {
   try {
@@ -230,25 +235,25 @@ const logText = (log: StepLog) =>
     })
     .join('\n');
 
-/** What the model reads, and the refs it may name. */
-async function contextOf(
+/** A ticket as the model reads it, and the refs it may name. */
+export async function ticketMaterial(
   tx: Tx,
   dir: string,
   ws: string,
-  ticketId: string,
-  sessionId: string,
-  questionId: string,
-): Promise<Context> {
-  const t = await ticketOf(tx, ticketId);
+  t: typeof tickets.$inferSelect,
+  o: { chars: number; prefix?: string },
+): Promise<{ material: string; sources: Map<string, Source> }> {
+  const ticketId = t.id;
   const sources = new Map<string, Source>();
   const parts: string[] = [];
-  let room = MATERIAL_CHARS;
+  let room = o.chars;
   const add = (ref: string, src: Source, body: string) => {
-    const block = `<material ref="${ref}">\n${fence(body)}\n</material>`;
+    const name = `${o.prefix ?? ''}${ref}`;
+    const block = `<material ref="${name}">\n${fence(body)}\n</material>`;
     if (block.length > room) return;
     room -= block.length;
     parts.push(block);
-    sources.set(ref, src);
+    sources.set(name, src);
   };
 
   const steps = t.reproSteps.map((x, i) => `${i + 1}. ${x}`).join('\n');
@@ -359,7 +364,13 @@ async function contextOf(
         const target = `${snap!.repo}/${f.path}`;
         add(
           `diff:${r.roundNo}:${target}`,
-          { label: f.path.split('/').pop()!, kind: 'diff', round_no: r.roundNo, target },
+          {
+            label: f.path.split('/').pop()!,
+            kind: 'diff',
+            round_no: r.roundNo,
+            target,
+            ...(f.patch ? { patch: f.patch } : {}),
+          },
           `${f.status} ${target} +${f.added} -${f.deleted}\n${f.patch ? cut(f.patch, PATCH_CHARS) : (f.not_loaded ?? '')}`,
         );
       }
@@ -397,6 +408,19 @@ async function contextOf(
       );
   }
 
+  return { material: parts.join('\n\n'), sources };
+}
+
+async function contextOf(
+  tx: Tx,
+  dir: string,
+  ws: string,
+  ticketId: string,
+  sessionId: string,
+  questionId: string,
+): Promise<Context> {
+  const t = await ticketOf(tx, ticketId);
+  const { material, sources } = await ticketMaterial(tx, dir, ws, t, { chars: MATERIAL_CHARS });
   // earlier questions that got an answer, as alternating turns (a failed answer drops its question)
   const said = await tx
     .select()
@@ -417,7 +441,7 @@ async function contextOf(
     ]);
   const question = asked.get(questionId);
   return {
-    material: parts.join('\n\n'),
+    material,
     sources,
     history,
     question: question ? textOf(question) : '',
@@ -425,13 +449,19 @@ async function contextOf(
 }
 
 /** The model's JSON, or its words as the answer when it wrote no JSON. */
-function parse(text: string): { answer: string; sources: { ref: string; lines?: string }[] } {
+export function parseAnswer(text: string): {
+  answer: string;
+  sources: { ref: string; lines?: string }[];
+  /** the whole object, for what else it may carry */
+  json: Record<string, unknown>;
+} {
   const m = /\{[\s\S]*\}/.exec(text);
   if (m) {
     try {
-      const j = JSON.parse(m[0]) as { answer?: unknown; sources?: unknown };
+      const j = JSON.parse(m[0]) as Record<string, unknown>;
       if (typeof j.answer === 'string')
         return {
+          json: j,
           answer: j.answer,
           sources: (Array.isArray(j.sources) ? j.sources : []).flatMap((s) =>
             typeof s === 'string'
@@ -445,32 +475,53 @@ function parse(text: string): { answer: string; sources: { ref: string; lines?: 
       // not JSON after all
     }
   }
-  return { answer: text, sources: [] };
+  return { answer: text, sources: [], json: {} };
 }
 
-/** The answer as blocks; a source the server did not hand out is dropped. */
-function blocksOf(text: string, known: Map<string, Source>): MessageBlock[] {
-  const { answer, sources } = parse(text);
+/** "41-42" or "41" as lines of a file; null when it is neither. */
+export function linesOf(said: unknown): { from: number; to: number } | null {
+  const m = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(
+    (typeof said === 'string' || typeof said === 'number' ? String(said) : '')
+      .replace(/L/g, '')
+      .trim(),
+  );
+  const from = m ? Number(m[1]) : 0;
+  const to = m ? Number(m[2] ?? m[1]) : 0;
+  return from > 0 && to >= from ? { from, to } : null;
+}
+
+/** The sources an answer named, as links; one the server did not hand out is dropped. */
+export function citationsOf(
+  sources: { ref: string; lines?: string }[],
+  known: Map<string, Source>,
+): Citation[] {
   const items: Citation[] = [];
   for (const s of sources) {
     const ref = s.ref.replace(/#L?(\d+)(?:-L?(\d+))?$/, '');
     const src = known.get(ref);
     if (!src || items.some((c) => c.ref === ref)) continue;
-    const said = String(s.lines ?? /#(L?\d+(?:-L?\d+)?)$/.exec(s.ref)?.[1] ?? '');
-    const m = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(said.replace(/L/g, '').trim());
-    const from = m ? Number(m[1]) : 0;
-    const to = m ? Number(m[2] ?? m[1]) : 0;
-    const lines = src.kind === 'diff' && from > 0 && to >= from ? { from, to } : null;
+    const lines =
+      src.kind === 'diff'
+        ? linesOf(s.lines ?? /#(L?\d+(?:-L?\d+)?)$/.exec(s.ref)?.[1] ?? '')
+        : null;
     items.push({
       ref,
       kind: src.kind,
-      label: lines ? `${src.label}:${from}${to > from ? `-${to}` : ''}` : src.label,
+      label: lines
+        ? `${src.label}:${lines.from}${lines.to > lines.from ? `-${lines.to}` : ''}`
+        : src.label,
       round_no: src.round_no,
       target: src.target,
       lines,
+      ...(src.ticket_id ? { ticket_id: src.ticket_id } : {}),
     });
     if (items.length === 5) break;
   }
+  return items;
+}
+
+/** The answer's text and its sources as blocks. */
+export function textBlocks(answer: string, items: Citation[]): MessageBlock[] {
   const body = answer.trim() || tr('ticket_ai.empty_answer');
   return [
     { id: 'a', block_type: 'text', text: body, fallback_text: body },
@@ -485,6 +536,11 @@ function blocksOf(text: string, known: Map<string, Source>): MessageBlock[] {
         ]
       : []),
   ];
+}
+
+function blocksOf(text: string, known: Map<string, Source>): MessageBlock[] {
+  const { answer, sources } = parseAnswer(text);
+  return textBlocks(answer, citationsOf(sources, known));
 }
 
 async function answer(

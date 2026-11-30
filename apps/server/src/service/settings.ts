@@ -5,7 +5,7 @@ import type { Config } from '@cloudcraft/config';
 import type { AccountSettings } from './account-service.ts';
 import type { OpsSettings } from './ops-service.ts';
 import { smtpMailer } from './mailer.ts';
-import { loadConnectors } from './plugins.ts';
+import { loadConnectors, loadModules } from './plugins.ts';
 import type { SourceSettings } from './source-service.ts';
 
 export function accountSettings(c: Config, over: Partial<AccountSettings> = {}): AccountSettings {
@@ -24,8 +24,8 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
 }
 
 /**
- * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5) and the connector
- * plugins named in CC_CONNECTOR_PLUGINS.
+ * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5), the connector
+ * plugins named in CC_CONNECTOR_PLUGINS and the other plugins in CC_MODULE_PLUGINS.
  */
 export async function sourceSettings(c: Config): Promise<SourceSettings> {
   const keyFile = path.join(c.CC_DATA_DIR, 'keys', 'dev-master.key');
@@ -36,6 +36,12 @@ export async function sourceSettings(c: Config): Promise<SourceSettings> {
         .map((x) => x.trim())
         .filter(Boolean),
     ),
+    modules: await loadModules(
+      c.CC_MODULE_PLUGINS.split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ),
+    moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
   };
 }
 

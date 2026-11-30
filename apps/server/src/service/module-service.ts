@@ -1,0 +1,636 @@
+// Plugins in a workspace (docs/06 §12.2): the built-in provider projected over workspace_modules, the
+// four-state lifecycle, upgrades held for review, and a plugin's own records (module_records). New
+// keys are granted to no role; uninstalling takes the grants away and keeps a snapshot, from which a
+// reinstall puts back the deny rules only. Every change of authorisation is recorded as
+// events(security_audit) in the same transaction. Lifecycle writes take cc:modules and cc:roles.
+import {
+  extKey,
+  isReadKey,
+  manifestKeys,
+  type AddModuleRecordRequest,
+  type ApproveModulePermissionsRequest,
+  type ModuleList,
+  type ModuleRecordList,
+  type ModuleRecordQuery,
+  type ModuleRecordRow,
+  type ModuleRow,
+  type ModuleState,
+  type PluginManifest,
+  type SetModuleStateRequest,
+} from '@cloudcraft/core-protocol';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import {
+  connectors,
+  moduleRecords,
+  roleBindings,
+  roles,
+  tickets,
+  workspaceModules,
+} from '../db/schema/index.ts';
+import { insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
+import { sha256 } from './auth-crypto.ts';
+import { publish } from './changes.ts';
+import { ApiFailure } from './errors.ts';
+import { gate, inWorkspace, permissionsOf, rolePermissions } from './iam-service.ts';
+import {
+  approvedOf,
+  keyGate,
+  lockModules,
+  manifestOf,
+  moduleRows,
+  pendingKeys,
+  type Approved,
+  type ModuleEntity,
+} from './module-keys.ts';
+import { bumpEpoch } from './org-service.ts';
+import { catalogOf } from './plugins.ts';
+import { actorPerms, lockRoles } from './role-service.ts';
+import type { SourceSettings } from './source-service.ts';
+
+const MANAGE = 'core:plugins:manage';
+const SNAPSHOT_DAYS = 30;
+
+/** A deny rule as kept over an uninstall; a denied role is spelled out key by key. */
+interface DenyRule {
+  user_id: string;
+  permission_key: string;
+  scope_type: string;
+  scope_id: string | null;
+  expires_at: string | null;
+}
+interface GrantsSnapshot {
+  manifest_sha256: string;
+  roles: { role_id: string; keys: string[] }[];
+  allows: DenyRule[];
+  denies: DenyRule[];
+}
+
+/** One plugin as this workspace sees it. */
+interface Module {
+  id: string;
+  /** on offer (loaded from config); null when a once installed plugin is no longer loaded */
+  offer: PluginManifest | null;
+  row: ModuleEntity | null;
+  state: ModuleState;
+  projected: boolean;
+}
+
+/** Key order does not change what a manifest says, so it does not change its hash. */
+function manifestHash(m: PluginManifest): string {
+  const sorted = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(sorted)
+      : v && typeof v === 'object'
+        ? Object.fromEntries(
+            Object.entries(v)
+              .sort(([a], [b]) => (a < b ? -1 : 1))
+              .map(([k, x]) => [k, sorted(x)]),
+          )
+        : v;
+  return sha256(JSON.stringify(sorted(m)));
+}
+
+const snapshotExpiry = (s: SourceSettings, row: ModuleEntity) =>
+  row.uninstalledAt
+    ? new Date(row.uninstalledAt.getTime() + (s.moduleSnapshotDays ?? SNAPSHOT_DAYS) * 86_400_000)
+    : null;
+
+/** Connector plugins with live shared connectors count as installed (06 §12.2, §13.6 item 5). */
+async function connectedPlugins(tx: Tx): Promise<Set<string>> {
+  const rows = await tx
+    .selectDistinct({ id: connectors.pluginId })
+    .from(connectors)
+    .where(and(isNull(connectors.deletedAt), eq(connectors.scope, 'workspace')));
+  return new Set(rows.map((r) => r.id));
+}
+
+function stateOf(
+  s: SourceSettings,
+  row: ModuleEntity | null,
+  connected: boolean,
+  offered: boolean,
+) {
+  // a plugin that is no longer loaded cannot act; its history stays readable
+  if (row?.status === 'enabled') return offered ? 'enabled' : 'disabled';
+  if (row?.status === 'disabled') return 'disabled';
+  if (connected) return 'enabled';
+  return row && snapshotExpiry(s, row)!.getTime() > Date.now() ? 'uninstalled' : 'not_installed';
+}
+
+/** StaticBuiltinPluginProvider: what is loaded, seen through workspace_modules. */
+async function modulesOf(tx: Tx, s: SourceSettings): Promise<Map<string, Module>> {
+  const offers = catalogOf(s.connectors, s.modules);
+  const rows = new Map((await moduleRows(tx)).map((m) => [m.moduleId, m]));
+  const connected = await connectedPlugins(tx);
+  const out = new Map<string, Module>();
+  for (const id of [...new Set([...offers.keys(), ...rows.keys()])].sort()) {
+    const offer = offers.get(id) ?? null;
+    const row = rows.get(id) ?? null;
+    const state = stateOf(s, row, connected.has(id), !!offer);
+    out.set(id, {
+      id,
+      offer,
+      row,
+      state,
+      projected: state === 'enabled' && row?.status !== 'enabled',
+    });
+  }
+  return out;
+}
+
+async function moduleOf(tx: Tx, s: SourceSettings, id: string): Promise<Module> {
+  const m = (await modulesOf(tx, s)).get(id);
+  if (!m) throw new ApiFailure(404, 'module.not_found');
+  return m;
+}
+
+const GATE_CODE = {
+  PLUGIN_NOT_INSTALLED: 'module.not_installed',
+  PLUGIN_DISABLED: 'module.disabled',
+} as const;
+
+/** 403 unless the gate of the plugin key is open. */
+function need(m: Module, key: string, perms: ReadonlySet<string>) {
+  const g = keyGate(m.state, m.row, key, perms);
+  if (g.allowed) return;
+  const layer0 = GATE_CODE[g.reason_code as keyof typeof GATE_CODE];
+  throw new ApiFailure(403, layer0 ?? 'auth.forbidden', layer0 ? { gate: g } : { permission: key });
+}
+
+function toWire(s: SourceSettings, m: Module, perms: Set<string>): ModuleRow {
+  const installed = m.state === 'enabled' || m.state === 'disabled';
+  // what is in force here once installed, else what is on offer
+  const shown = installed && m.row ? manifestOf(m.row) : (m.offer ?? manifestOf(m.row!));
+  const pending = m.row && installed ? pendingKeys(m.row) : new Set<string>();
+  const expires =
+    m.state === 'uninstalled' && m.row ? snapshotExpiry(s, m.row)!.toISOString() : null;
+  return {
+    id: m.id,
+    name: shown.name,
+    icon: shown.icon ?? null,
+    version: (m.offer ?? shown).version,
+    installed_version: installed ? shown.version : null,
+    state: m.state,
+    projected: m.projected,
+    contributes: shown.contributes ?? {},
+    permissions: (shown.permissions ?? []).map((p) => {
+      const key = extKey(m.id, p.action);
+      return {
+        key,
+        name: p.name,
+        risk_level: p.risk_level ?? 'normal',
+        pending: pending.has(key),
+        gate: keyGate(m.state, m.row, key, perms),
+      };
+    }),
+    snapshot_expires_at: expires,
+    upgradable: !!m.row && installed && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256,
+    manage: gate(perms, MANAGE),
+    rev: m.row?.rev ?? null,
+  };
+}
+
+/** Every member sees the list; what they may do is in the gates. */
+export function listModules(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+): Promise<ModuleList> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const perms = await permissionsOf(tx, userId);
+    const items = [...(await modulesOf(tx, s)).values()].map((m) => toWire(s, m, perms));
+    return { items, next_cursor: null, has_more: false };
+  });
+}
+
+// ---------- lifecycle ----------
+
+type Binding = typeof roleBindings.$inferSelect;
+const prefixOf = (id: string) => extKey(id, '');
+
+const toRule = (b: Binding, key: string): DenyRule => ({
+  user_id: b.userId,
+  permission_key: key,
+  scope_type: b.scopeType,
+  scope_id: b.scopeId,
+  expires_at: b.expiresAt?.toISOString() ?? null,
+});
+
+/** Live roles and bindings that carry a key of the plugin, by role or by single key. */
+async function grantsOf(tx: Tx, id: string) {
+  const prefix = prefixOf(id);
+  const own = (keys: readonly string[]) => keys.filter((k) => k.startsWith(prefix));
+  const rs = (
+    await tx
+      .select({ id: roles.id, stored: roles.permissions, perms: rolePermissions })
+      .from(roles)
+      .where(isNull(roles.deletedAt))
+  ).filter((r) => own(r.stored).length);
+  const keysOfRole = new Map(rs.map((r) => [r.id, own(r.perms)]));
+  const bs = (await tx.select().from(roleBindings).where(isNull(roleBindings.deletedAt))).filter(
+    (b) => (b.roleId ? keysOfRole.has(b.roleId) : b.permissionKey!.startsWith(prefix)),
+  );
+  return { roles: rs, keysOfRole, bindings: bs, holders: new Set(bs.map((b) => b.userId)) };
+}
+
+/**
+ * Takes the plugin's keys off every role and single-key binding and returns what there was. With
+ * `keys` only those go, and only where they are allowed: a deny rule outlives the key (upgrade).
+ */
+async function takeGrants(
+  tx: Tx,
+  ctx: ActorCtx,
+  id: string,
+  sha: string,
+  keys?: ReadonlySet<string>,
+): Promise<{ snapshot: GrantsSnapshot; holders: Set<string> }> {
+  const g = await grantsOf(tx, id);
+  const hit = (k: string) => k.startsWith(prefixOf(id)) && (!keys || keys.has(k));
+  const snapshot: GrantsSnapshot = { manifest_sha256: sha, roles: [], allows: [], denies: [] };
+  for (const b of g.bindings) {
+    const ruled = (b.roleId ? g.keysOfRole.get(b.roleId)! : [b.permissionKey!]).filter(hit);
+    if (b.effect === 'deny') snapshot.denies.push(...ruled.map((k) => toRule(b, k)));
+    else if (!b.roleId) snapshot.allows.push(...ruled.map((k) => toRule(b, k)));
+    if (!b.roleId && ruled.length && (!keys || b.effect === 'allow'))
+      await softDelete(tx, ctx, roleBindings, b.id);
+  }
+  for (const r of g.roles) {
+    const gone = r.stored.filter(hit);
+    if (!gone.length) continue;
+    snapshot.roles.push({ role_id: r.id, keys: gone });
+    await updateRow(tx, ctx, roles, r.id, { permissions: r.stored.filter((k) => !hit(k)) });
+  }
+  return { snapshot, holders: g.holders };
+}
+
+/** Deny rules come back as they were, unless their time ran out; allowed keys never do. */
+async function restoreDenies(tx: Tx, ctx: ActorCtx, denies: DenyRule[]) {
+  const back = denies.filter((d) => !d.expires_at || new Date(d.expires_at) > new Date());
+  for (const d of back)
+    await insertRow(tx, ctx, roleBindings, {
+      userId: d.user_id,
+      permissionKey: d.permission_key,
+      scopeType: d.scope_type,
+      scopeId: d.scope_id,
+      effect: 'deny',
+      expiresAt: d.expires_at ? new Date(d.expires_at) : null,
+    });
+  return back;
+}
+
+/** Runs one lifecycle write: permission, locks, the write, the audit event, the change push. */
+function lifecycle(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  write: (
+    tx: Tx,
+    ctx: ActorCtx,
+    m: Module,
+  ) => Promise<{
+    row: ModuleEntity;
+    change: string;
+    before?: Record<string, unknown>;
+    after?: Record<string, unknown>;
+    affected: Iterable<string>;
+  }>,
+): Promise<ModuleRow> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await actorPerms(tx, userId, MANAGE);
+    await lockModules(tx, ctx);
+    await lockRoles(tx, ctx);
+    const m = await moduleOf(tx, s, id);
+    const done = await write(tx, ctx, m);
+    await recordEvent(tx, ctx, {
+      category: 'security_audit',
+      action: m.row ? 'update' : 'create',
+      entityType: 'workspace_modules',
+      entityId: done.row.id,
+      display: manifestOf(done.row).name,
+      before: { state: m.state, ...done.before },
+      after: {
+        state: done.row.status,
+        change: done.change,
+        module_id: id,
+        version: done.row.version,
+        manifest_sha256: done.row.manifestSha256,
+        ...done.after,
+      },
+    });
+    await bumpEpoch(tx, ctx, done.affected);
+    await publish(tx, ctx, {
+      entity: 'module',
+      entityId: done.row.id,
+      op: 'upsert',
+      rev: done.row.rev,
+      row: { module_id: id, status: done.row.status },
+    });
+    return toWire(s, await moduleOf(tx, s, id), await permissionsOf(tx, userId));
+  });
+}
+
+const offered = (m: Module): PluginManifest => {
+  if (!m.offer) throw new ApiFailure(409, 'module.not_offered');
+  return m.offer;
+};
+
+/** Not installed or uninstalled → enabled, with every declared key registered and none granted. */
+export function installModule(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    const manifest = offered(m);
+    if (m.state === 'enabled' || m.state === 'disabled')
+      throw new ApiFailure(409, 'module.already_installed');
+    // anything left over in a role from before is not a grant of this install
+    const { holders } = await takeGrants(tx, ctx, id, '');
+    const kept =
+      m.state === 'uninstalled' ? (m.row!.grantsSnapshot as GrantsSnapshot | null) : null;
+    const values = {
+      version: manifest.version,
+      status: 'enabled',
+      manifestJson: manifest,
+      manifestSha256: manifestHash(manifest),
+      approvedPermissions: Object.fromEntries(manifestKeys(manifest)) as Approved,
+      installedBy: userId,
+      uninstalledAt: null,
+      grantsSnapshot: null,
+    };
+    const row = m.row
+      ? await updateRow(tx, ctx, workspaceModules, m.row.id, values)
+      : await insertRow(tx, ctx, workspaceModules, { moduleId: id, ...values });
+    const denies = kept ? await restoreDenies(tx, ctx, kept.denies) : [];
+    return {
+      row,
+      change: kept ? 'reinstall' : 'install',
+      after: { registered: values.approvedPermissions, restored_denies: denies },
+      affected: [...holders, ...denies.map((d) => d.user_id)],
+    };
+  });
+}
+
+/** Connectors are stopped and removed in 设置 → 连接器 first, so nothing in use goes dark here. */
+async function assertNotConnected(tx: Tx, id: string) {
+  if ((await connectedPlugins(tx)).has(id)) throw new ApiFailure(409, 'module.in_use');
+}
+
+/** Enabled ⇄ disabled; roles and bindings stay as they are. */
+export function setModuleState(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: SetModuleStateRequest,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (m.projected) await assertNotConnected(tx, id);
+    if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
+    if (req.state === 'enabled') offered(m);
+    else await assertNotConnected(tx, id);
+    const row = await updateRow(
+      tx,
+      ctx,
+      workspaceModules,
+      m.row.id,
+      { status: req.state },
+      { expectedRev: req.rev },
+    );
+    return {
+      row,
+      change: req.state === 'enabled' ? 'enable' : 'disable',
+      affected: (await grantsOf(tx, id)).holders,
+    };
+  });
+}
+
+/** Grants go, their snapshot stays for CC_MODULE_SNAPSHOT_DAYS; the plugin's records stay. */
+export function uninstallModule(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  rev?: number,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (m.projected) await assertNotConnected(tx, id);
+    if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
+    await assertNotConnected(tx, id);
+    const { snapshot, holders } = await takeGrants(tx, ctx, id, m.row.manifestSha256);
+    const row = await updateRow(
+      tx,
+      ctx,
+      workspaceModules,
+      m.row.id,
+      {
+        status: 'uninstalled',
+        uninstalledAt: sql`now()` as never,
+        approvedPermissions: {},
+        grantsSnapshot: snapshot,
+      },
+      { expectedRev: rev },
+    );
+    return { row, change: 'uninstall', before: { grants: snapshot }, affected: holders };
+  });
+}
+
+/**
+ * Takes the version on offer. Keys it adds or raises to high wait for a review (pendingKeys); keys it
+ * drops lose their allowed grants now, so a later version bringing one back starts from nothing.
+ */
+export function upgradeModule(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  rev?: number,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
+    const manifest = offered(m);
+    const sha = manifestHash(manifest);
+    if (sha === m.row.manifestSha256) throw new ApiFailure(409, 'module.up_to_date');
+    const next = manifestKeys(manifest);
+    const before = approvedOf(m.row);
+    const dropped = new Set(
+      [...manifestKeys(manifestOf(m.row)).keys()].filter((k) => !next.has(k)),
+    );
+    const { snapshot, holders } = await takeGrants(tx, ctx, id, sha, dropped);
+    const row = await updateRow(
+      tx,
+      ctx,
+      workspaceModules,
+      m.row.id,
+      {
+        version: manifest.version,
+        manifestJson: manifest,
+        manifestSha256: sha,
+        // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review
+        approvedPermissions: Object.fromEntries(
+          Object.entries(before)
+            .filter(([k]) => next.has(k))
+            .map(([k, risk]) => [k, next.get(k) === 'normal' ? 'normal' : risk]),
+        ),
+      },
+      { expectedRev: rev },
+    );
+    return {
+      row,
+      change: 'upgrade',
+      before: { version: m.row.version, manifest_sha256: m.row.manifestSha256 },
+      after: { pending: [...pendingKeys(row)], dropped: [...dropped], taken: snapshot.roles },
+      affected: holders,
+    };
+  });
+}
+
+/** The review of keys an upgrade added or raised: from now on roles may be given them. */
+export function approvePermissions(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: ApproveModulePermissionsRequest,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (m.state !== 'enabled' || !m.row)
+      throw new ApiFailure(
+        409,
+        m.state === 'disabled' ? 'module.disabled' : 'module.not_installed',
+      );
+    const pending = pendingKeys(m.row);
+    const stray = req.keys.filter((k) => !pending.has(k));
+    if (stray.length) throw new ApiFailure(400, 'module.key_not_pending', { keys: stray });
+    const risk = manifestKeys(manifestOf(m.row));
+    const approved = Object.fromEntries(req.keys.map((k) => [k, risk.get(k)!]));
+    const row = await updateRow(tx, ctx, workspaceModules, m.row.id, {
+      approvedPermissions: { ...approvedOf(m.row), ...approved },
+    });
+    return {
+      row,
+      change: 'approve',
+      after: { approved },
+      affected: (await grantsOf(tx, id)).holders,
+    };
+  });
+}
+
+// ---------- the plugin's own records (06 §12.3) ----------
+
+const wireRecord = (r: typeof moduleRecords.$inferSelect): ModuleRecordRow => ({
+  id: r.id,
+  ticket_id: r.ticketId,
+  entity_type: r.entityType,
+  data: r.data,
+  created_at: r.createdAt.toISOString(),
+  updated_at: r.updatedAt.toISOString(),
+});
+
+/** The caller's keys where the record is: in the ticket's project, else the workspace. */
+async function recordScope(tx: Tx, userId: string, ticketId: string | undefined) {
+  if (!ticketId) return { projectId: null, perms: await permissionsOf(tx, userId) };
+  const [t] = await tx
+    .select({ projectId: tickets.projectId })
+    .from(tickets)
+    .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)));
+  if (!t) throw new ApiFailure(404, 'ticket.not_found');
+  return { projectId: t.projectId, perms: await permissionsOf(tx, userId, t.projectId) };
+}
+
+/**
+ * Reading needs one of the plugin's reading keys; a plugin that declares none is read by whoever
+ * holds any key of it. Open while the plugin is disabled.
+ */
+function needRead(m: Module, perms: ReadonlySet<string>) {
+  const keys = m.row ? [...manifestKeys(manifestOf(m.row)).keys()] : [];
+  const reading = keys.filter(isReadKey);
+  if (m.state === 'enabled' || m.state === 'disabled') {
+    const open = reading.length
+      ? reading.some((k) => keyGate(m.state, m.row, k, perms).allowed)
+      : keys.some((k) => perms.has(k));
+    if (open) return;
+    throw new ApiFailure(403, 'auth.forbidden', { permission: reading[0] ?? keys[0] ?? null });
+  }
+  throw new ApiFailure(403, 'module.not_installed');
+}
+
+export function listRecords(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  q: ModuleRecordQuery,
+): Promise<ModuleRecordList> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const m = await moduleOf(tx, s, id);
+    const { perms } = await recordScope(tx, userId, q.ticket_id);
+    needRead(m, perms);
+    const limit = q.limit ?? 50;
+    const rows = await tx
+      .select()
+      .from(moduleRecords)
+      .where(
+        and(
+          eq(moduleRecords.moduleId, id),
+          isNull(moduleRecords.deletedAt),
+          q.ticket_id ? eq(moduleRecords.ticketId, q.ticket_id) : isNull(moduleRecords.ticketId),
+          q.entity_type ? eq(moduleRecords.entityType, q.entity_type) : undefined,
+          q.cursor
+            ? sql`(${moduleRecords.createdAt}, ${moduleRecords.id}) < (select c.created_at, c.id from module_records c where c.id = ${q.cursor}::uuid)`
+            : undefined,
+        ),
+      )
+      .orderBy(desc(moduleRecords.createdAt), desc(moduleRecords.id))
+      .limit(limit + 1);
+    const shown = rows.slice(0, limit);
+    const more = rows.length > limit;
+    return {
+      items: shown.map(wireRecord),
+      next_cursor: more ? shown.at(-1)!.id : null,
+      has_more: more,
+    };
+  });
+}
+
+/** Writing goes under one of the plugin's writing keys, refused at layer 0 while it is disabled. */
+export function addRecord(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: AddModuleRecordRequest,
+): Promise<ModuleRecordRow> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const m = await moduleOf(tx, s, id);
+    const key = extKey(id, req.action);
+    if (isReadKey(key)) throw new ApiFailure(400, 'module.action_read_only');
+    const { projectId, perms } = await recordScope(tx, userId, req.ticket_id);
+    need(m, key, perms);
+    const [row] = await tx
+      .insert(moduleRecords)
+      .values({
+        workspaceId: ctx.workspaceId,
+        moduleId: id,
+        projectId,
+        ticketId: req.ticket_id ?? null,
+        entityType: req.entity_type,
+        data: req.data,
+        createdBy: userId,
+      })
+      .returning();
+    return wireRecord(row!);
+  });
+}

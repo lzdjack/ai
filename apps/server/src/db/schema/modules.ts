@@ -1,9 +1,83 @@
-// Plugin data (docs/06 §2.4 module_configs, §12.2「capabilities + configuration」, §13.6 item 5).
-// M2a only reserves the table; reading and writing it, the「插件设置」drawer and the other plugin
-// tables (workspace_modules, module_records) come with M2b.
+// Plugin data (docs/06 §2.4 module_configs, §12.2, §12.3, §13.6 item 5). workspace_modules is what a
+// workspace installed and in which lifecycle state; module_records is each plugin's own documents;
+// module_configs its settings (the 「插件设置」 drawer reads and writes them, M2b-4).
 import { sql } from 'drizzle-orm';
-import { jsonb, text, uuid } from 'drizzle-orm/pg-core';
-import { deletion, enumCheck, workspaceTable } from './tenant.ts';
+import {
+  check,
+  foreignKey,
+  index,
+  jsonb,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { deletion, enumCheck, projects, users, workspaceTable } from './tenant.ts';
+import { tickets } from './tickets.ts';
+
+/**
+ * A plugin installed in a workspace (06 §12.2 四态生命周期). Not installed has no row; a connector
+ * plugin whose connectors the workspace already uses counts as installed without one (the built-in
+ * provider projects it, module-service.ts). Uninstalled keeps the row and the grants snapshot for
+ * CC_MODULE_SNAPSHOT_DAYS so a reinstall can put the deny rules back.
+ */
+export const workspaceModules = workspaceTable(
+  'workspace_modules',
+  {
+    moduleId: text().notNull(),
+    version: text().notNull(),
+    status: text().notNull(),
+    /** the manifest as installed, and its pinned hash (06 §12.2 manifest_sha256) */
+    manifestJson: jsonb().notNull(),
+    manifestSha256: text().notNull(),
+    /** registered keys a role may be given, with the risk level that was reviewed: {key: risk} */
+    approvedPermissions: jsonb().notNull().default({}),
+    /** Host API scopes approved at install (06 §12.2, used from M2b-2) */
+    approvedHostScopes: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    installedBy: uuid().references(() => users.id),
+    uninstalledAt: timestamp({ withTimezone: true }),
+    /** at uninstall: which roles held its keys and the single-key bindings, deny ones included */
+    grantsSnapshot: jsonb(),
+  },
+  (t) => [
+    uniqueIndex('workspace_modules_module_key').on(t.workspaceId, t.moduleId),
+    enumCheck('workspace_modules_status_check', 'status', ['enabled', 'disabled', 'uninstalled']),
+  ],
+);
+
+/**
+ * A plugin's own document (06 §12.3 module_records): only that plugin reads and writes its rows.
+ * Rows about a ticket carry its project and follow project visibility. Plugin data, not a setting:
+ * no operation-log events (like conversations).
+ */
+export const moduleRecords = workspaceTable(
+  'module_records',
+  {
+    moduleId: text().notNull(),
+    projectId: uuid(),
+    ticketId: uuid(),
+    entityType: text().notNull(),
+    data: jsonb().notNull().default({}),
+    createdBy: uuid().references(() => users.id),
+  },
+  (t) => [
+    foreignKey({
+      name: 'module_records_project_fk',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    foreignKey({
+      name: 'module_records_ticket_fk',
+      columns: [t.workspaceId, t.ticketId],
+      foreignColumns: [tickets.workspaceId, tickets.id],
+    }),
+    index('module_records_module_idx').on(t.workspaceId, t.moduleId, t.ticketId, t.createdAt),
+  ],
+  { audit: false, mixedProject: true },
+);
 
 /**
  * A plugin's settings at one level (configuration schema fields by their `scope`): the workspace, a
@@ -24,5 +98,17 @@ export const moduleConfigs = workspaceTable(
       .notNull()
       .default(sql`'{}'::uuid[]`),
   },
-  () => [enumCheck('module_configs_scope_check', 'scope', ['workspace', 'project', 'user'])],
+  (t) => [
+    enumCheck('module_configs_scope_check', 'scope', ['workspace', 'project', 'user']),
+    check('module_configs_scope_id_check', sql`(scope = 'workspace') = (scope_id is null)`),
+    uniqueIndex('module_configs_level_key')
+      .on(
+        t.workspaceId,
+        t.moduleId,
+        t.scope,
+        sql`coalesce(${t.scopeId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      )
+      .where(sql`${t.deletedAt} is null`),
+  ],
+  { levelled: true },
 );

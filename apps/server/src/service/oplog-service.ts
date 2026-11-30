@@ -52,6 +52,7 @@ import {
 } from '../db/schema/index.ts';
 import { restore, updateRow, type TenantTable } from '../db/write.ts';
 import { ApiFailure, pgCode } from './errors.ts';
+import { assertConnectable } from './module-keys.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 
 export interface OplogSettings {
@@ -555,6 +556,8 @@ export function restoreOperation(
     const p = await planOf(tx, s, eventId);
     const { ev, a } = p;
     if (TABLES[ev.entityType]) await need(tx, userId, manageOf(ev.entityType));
+    if (ev.entityType === 'connectors' && a.current)
+      await assertConnectable(tx, ctx, a.current.pluginId as string);
     // a person's own connection is theirs alone
     if (a.current?.scope === 'user' && a.current.ownerUserId !== userId)
       throw new ApiFailure(403, 'auth.forbidden', { permission: 'personal_exec' });

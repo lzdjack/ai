@@ -5,6 +5,7 @@ import {
   ALL_CORE,
   CORE_PERMISSIONS,
   grants,
+  mayGrant,
   type ActionGate,
   type OrgUnitProjectGrant,
   type CreateInvitationRequest,
@@ -14,6 +15,7 @@ import {
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import { withWorkspaceTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import type { ClientSource } from '../db/events.ts';
 import {
   orgUnitMembers,
   orgUnits,
@@ -43,9 +45,16 @@ export async function inWorkspace<T>(
   workspaceId: string,
   fn: (tx: Tx, ctx: ActorCtx) => Promise<T>,
   config?: PgTransactionConfig,
+  /** what the writes are recorded as coming from, and under which request */
+  via: { clientSource?: ClientSource; requestId?: string } = {},
 ): Promise<T> {
   try {
-    return await withWorkspaceTx(db, { userId, workspaceId, clientSource: 'pc_ui' }, fn, config);
+    return await withWorkspaceTx(
+      db,
+      { userId, workspaceId, clientSource: 'pc_ui', ...via },
+      fn,
+      config,
+    );
   } catch (e) {
     if (pgCode(e) === '42501' || pgCode(e) === '22P02')
       throw new ApiFailure(404, 'workspace.not_found');
@@ -247,8 +256,8 @@ export function createInvitation(
       .from(roles)
       .where(and(eq(roles.key, req.role_key), isNull(roles.deletedAt)));
     if (!role) throw new ApiFailure(400, 'invitation.role_unknown');
-    // no escalation (06 §2.3): never the owner role, never more than the inviter holds
-    if (role.isOwner || role.permissions.some((k) => !grants(perms, k)))
+    // no escalation (06 §2.3): never the owner role, never more than the inviter may grant
+    if (role.isOwner || role.permissions.some((k) => !mayGrant(perms, k)))
       throw new ApiFailure(403, 'invitation.role_too_high');
     const visible = (
       await tx.execute<{ ids: string }>(

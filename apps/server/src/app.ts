@@ -15,6 +15,7 @@ import { settingsRoutes } from './routes/settings-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
 import { opsRoutes } from './routes/ops-routes.ts';
+import { moduleRoutes } from './routes/module-routes.ts';
 import { notifyRoutes } from './routes/notify-routes.ts';
 import type { ModelProxy } from './service/model-proxy.ts';
 import { OPS_DEFAULTS, type OpsSettings } from './service/ops-service.ts';
@@ -96,6 +97,7 @@ export function buildApp(o: {
   accountRoutes(app, o.db, o.accounts);
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
+  moduleRoutes(app, o.db, o.accounts, o.sources);
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts);
@@ -103,7 +105,11 @@ export function buildApp(o: {
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
-  assistantRoutes(app, o.db, o.accounts, { evidenceDir, proxy: o.modelProxy });
+  assistantRoutes(app, o.db, o.accounts, {
+    evidenceDir,
+    proxy: o.modelProxy,
+    connectors: o.sources.connectors,
+  });
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');
