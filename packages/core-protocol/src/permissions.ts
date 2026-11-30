@@ -130,3 +130,11 @@ export type ActionGate = Static<typeof ActionGate>;
 export function grants(perms: ReadonlySet<string>, key: string): boolean {
   return perms.has(key) || (key.startsWith('core:') && perms.has(ALL_CORE));
 }
+
+/**
+ * May an actor hand out, take away or change this key? Core keys: only what they hold (06 §2.3). A
+ * plugin key nobody holds right after the install, so whoever manages plugins may as well (06 §12.2).
+ */
+export function mayGrant(perms: ReadonlySet<string>, key: string): boolean {
+  return grants(perms, key) || (key.startsWith('ext:') && grants(perms, 'core:plugins:manage'));
+}

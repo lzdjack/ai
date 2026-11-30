@@ -22,8 +22,8 @@ export const PLUGIN_SLOTS = [
 ] as const;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
 
-export const RISK_LEVELS = ['normal', 'high'] as const;
-export type RiskLevel = (typeof RISK_LEVELS)[number];
+export const PLUGIN_RISK_LEVELS = ['normal', 'high'] as const;
+export type PluginRiskLevel = (typeof PLUGIN_RISK_LEVELS)[number];
 const Risk = Type.Union([Type.Literal('normal'), Type.Literal('high')]);
 const Slot = Type.Union([
   Type.Literal('dock.items'),
@@ -153,7 +153,7 @@ export function parseManifest(
 }
 
 /** The registered keys of a manifest with their risk levels. */
-export function manifestKeys(m: PluginManifest): Map<string, RiskLevel> {
+export function manifestKeys(m: PluginManifest): Map<string, PluginRiskLevel> {
   return new Map(
     (m.permissions ?? []).map((p) => [extKey(m.id, p.action), p.risk_level ?? 'normal']),
   );
@@ -196,7 +196,9 @@ export const ModuleRow = Type.Object({
   permissions: Type.Array(ModulePermissionRow),
   /** uninstalled: when the kept grants snapshot expires */
   snapshot_expires_at: Type.Union([Type.String(), Type.Null()]),
-  /** install, enable, disable, uninstall and review */
+  /** the version on offer is not the installed one */
+  upgradable: Type.Boolean(),
+  /** install, enable, disable, uninstall, upgrade and review */
   manage: ActionGate,
   rev: Type.Union([Type.Integer(), Type.Null()]),
 });
@@ -208,6 +210,10 @@ export const ModuleList = Type.Object({
   has_more: Type.Boolean(),
 });
 export type ModuleList = Static<typeof ModuleList>;
+
+/** Uninstalling, upgrading and installing again name the revision they were decided on. */
+export const ModuleRevQuery = Type.Object({ rev: Type.Optional(Type.Integer()) });
+export type ModuleRevQuery = Static<typeof ModuleRevQuery>;
 
 export const SetModuleStateRequest = Type.Object({
   state: Type.Union([Type.Literal('enabled'), Type.Literal('disabled')]),
@@ -233,15 +239,25 @@ export type ModuleRecordRow = Static<typeof ModuleRecordRow>;
 
 export const ModuleRecordList = Type.Object({
   items: Type.Array(ModuleRecordRow),
-  next_cursor: Type.Null(),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
   has_more: Type.Boolean(),
 });
+export type ModuleRecordList = Static<typeof ModuleRecordList>;
 
-export const PutModuleRecordRequest = Type.Object({
+/** One ticket's records, or without a ticket the plugin's records about no ticket; newest first. */
+export const ModuleRecordQuery = Type.Object({
+  ticket_id: Type.Optional(Type.String({ format: 'uuid' })),
+  entity_type: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+  cursor: Type.Optional(Type.String({ format: 'uuid' })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+});
+export type ModuleRecordQuery = Static<typeof ModuleRecordQuery>;
+
+export const AddModuleRecordRequest = Type.Object({
   /** the writing action of the plugin this is done under (its `ext:` key is checked) */
   action: Action,
   entity_type: Type.String({ minLength: 1, maxLength: 64 }),
   ticket_id: Type.Optional(Type.String({ format: 'uuid' })),
   data: Type.Unknown(),
 });
-export type PutModuleRecordRequest = Static<typeof PutModuleRecordRequest>;
+export type AddModuleRecordRequest = Static<typeof AddModuleRecordRequest>;
