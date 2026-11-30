@@ -40,18 +40,24 @@ import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { cfgOf, stageTask, stepFailed } from './delivery-service.ts';
 import { ApiFailure } from './errors.ts';
 import { openPersonal } from './personal-accounts.ts';
+import {
+  isExecutorDeliveryStep,
+  lockReleases,
+  pauseRelease,
+  type ReleaseTask,
+} from './release-pause.ts';
+import {
+  isRollbackStep,
+  rollbackAccount,
+  rollbackInterrupted,
+  rollbackOpenFor,
+} from './rollback-service.ts';
 import { sealToRunner } from './secrets.ts';
 import { openConnector, opened, type SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
 
 type Run = typeof nodeRuns.$inferSelect;
 type Flow = typeof flowInstances.$inferSelect;
-
-/** Delivery steps an executor runs (the rest of a delivery flow is people or cc-sys). */
-export const isExecutorDeliveryStep = (n: PlanNode | undefined) =>
-  (n?.node_kind === 'release_deploy' &&
-    ['build', 'publish', 'release', 'verify'].includes(String(cfgOf(n).slot))) ||
-  (n?.node_kind === 'cr_merge' && cfgOf(n).step === 'merge');
 
 const effectKind = (n: PlanNode) =>
   n.node_kind === 'cr_merge'
@@ -64,11 +70,15 @@ const effectKind = (n: PlanNode) =>
  * The serial lock (06 §7.3): one running release per target and environment. Taken when a step of a
  * release runs; held until it is effective, failed or cancelled. False: someone else holds it.
  */
-async function takeLock(tx: Tx, ctx: ActorCtx, task: typeof releaseTasks.$inferSelect) {
+async function takeLock(tx: Tx, ctx: ActorCtx, task: ReleaseTask) {
+  await lockReleases(tx, [task.repoId], task.environmentId);
+  // an emergency rollback goes before every release (06 §7.4 item 4)
+  if (await rollbackOpenFor(tx, task)) {
+    if (!['waiting_lock', 'running'].includes(task.status))
+      await updateRow(tx, ctx, releaseTasks, task.id, { status: 'waiting_lock' } as never);
+    return false;
+  }
   if (task.status === 'running') return true;
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtext('cc:release_lock'), hashtext(${`${task.repoId}:${task.environmentId}`}))`,
-  );
   const others = await tx
     .select({ id: releaseTasks.id })
     .from(releaseTasks)
@@ -109,7 +119,7 @@ async function linkedRefs(tx: Tx, flow: Flow, c: ReturnType<typeof cfgOf>) {
 }
 
 /** Puts a just-claimed item back in the queue for a while (lock busy). */
-async function defer(tx: Tx, workItemId: string, seconds: number) {
+export async function defer(tx: Tx, workItemId: string, seconds: number) {
   await tx
     .update(workItems)
     .set({
@@ -320,6 +330,9 @@ export async function deliveryStepFinished(
   }
   const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);
   if (!task) return;
+  // a rollback that came meanwhile: the release stops before its next step
+  if (task.pausedReason && !(await pauseRelease(tx, ctx, task)))
+    await updateRow(tx, ctx, releaseTasks, task.id, { pausedReason: null } as never);
   if (c.slot === 'publish')
     await updateRow(tx, ctx, releaseTasks, task.id, { artifactLocation: output.location } as never);
   if (c.slot === 'verify')
@@ -335,6 +348,8 @@ export async function deliveryStepInterrupted(
   flowId: string,
   nodeRunId: string,
 ) {
+  const { flow } = await getNodeRunWithFlow(tx, nodeRunId);
+  if (isRollbackStep(flow)) return rollbackInterrupted(tx, ctx, flowId);
   const [step] = await tx.select().from(releaseSteps).where(eq(releaseSteps.nodeRunId, nodeRunId));
   if (step)
     await updateRow(tx, ctx, releaseSteps, step.id, {
@@ -347,23 +362,57 @@ export async function deliveryStepInterrupted(
 
 // ---------- runner calls ----------
 
-async function heldDeliveryStep(tx: Tx, runnerId: string, l: HeldLease) {
+async function heldStep(tx: Tx, runnerId: string, l: HeldLease) {
   const item = await lockHeldLease(tx, runnerId, l);
   if (!item) throw new LeaseLostError();
   const { run, flow } = await getNodeRunWithFlow(
     tx,
     (item.payload as { node_run_id: string }).node_run_id,
   );
+  return { item, run, flow };
+}
+
+async function heldDeliveryStep(tx: Tx, runnerId: string, l: HeldLease) {
+  const { item, run, flow } = await heldStep(tx, runnerId, l);
   const node = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey);
   if (flow.kind !== 'delivery' || !isExecutorDeliveryStep(node))
     throw new ApiFailure(403, 'runner.not_a_delivery_step');
   return { item, run, flow, node: node!, c: cfgOf(node) };
 }
 
+/** Whose account a delivery step runs with, and on which connector. */
+async function deliveryAccount(tx: Tx, runnerId: string, req: HeldLease) {
+  const { flow, node, c } = await heldDeliveryStep(tx, runnerId, req);
+  if (node.node_kind === 'release_deploy' && c.slot === 'build')
+    throw new ApiFailure(403, 'runner.credential_not_in_step');
+  if (node.node_kind === 'cr_merge') {
+    const [mr] = await tx
+      .select()
+      .from(mergeRequests)
+      .where(
+        and(
+          eq(mergeRequests.flowInstanceId, flow.id),
+          eq(mergeRequests.repoId, c.repo_id),
+          eq(mergeRequests.direction, c.direction!),
+        ),
+      );
+    const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
+    return { connectorId: repo!.connectorId!, userId: mr?.mergedBy ?? null };
+  }
+  const rc = (
+    await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, c.release_config_id))
+  )[0]!;
+  return {
+    connectorId: rc.providerConnectorId,
+    userId: (await stageTask(tx, flow.id, c.env_id, c.repo_id))?.triggeredBy ?? null,
+  };
+}
+
 /**
  * What a release step needs from connectors, sealed to this runner's release_exec key: the shared
  * connector and the acting person's own account — the merger for a merge, whoever clicked release or
- * retry for the craft slots. A bot_exec key never gets one (06 §2.10).
+ * retry for the craft slots, whoever rolls back or looks at the history for a rollback. A bot_exec
+ * key never gets one (06 §2.10).
  */
 export async function fetchStepSecrets(
   db: Db,
@@ -372,32 +421,10 @@ export async function fetchStepSecrets(
   req: HeldLease,
 ): Promise<CredentialEnvelope> {
   return withRunnerTx(db, auth, async (tx) => {
-    const { item, flow, node, c } = await heldDeliveryStep(tx, auth.runnerId, req);
-    if (node.node_kind === 'release_deploy' && c.slot === 'build')
-      throw new ApiFailure(403, 'runner.credential_not_in_step');
-    let connectorId: string;
-    let userId: string | null;
-    if (node.node_kind === 'cr_merge') {
-      const [mr] = await tx
-        .select()
-        .from(mergeRequests)
-        .where(
-          and(
-            eq(mergeRequests.flowInstanceId, flow.id),
-            eq(mergeRequests.repoId, c.repo_id),
-            eq(mergeRequests.direction, c.direction!),
-          ),
-        );
-      const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
-      connectorId = repo!.connectorId!;
-      userId = mr?.mergedBy ?? null;
-    } else {
-      const rc = (
-        await tx.select().from(releaseConfigs).where(eq(releaseConfigs.id, c.release_config_id))
-      )[0]!;
-      connectorId = rc.providerConnectorId;
-      userId = (await stageTask(tx, flow.id, c.env_id, c.repo_id))?.triggeredBy ?? null;
-    }
+    const { item, flow } = await heldStep(tx, auth.runnerId, req);
+    const { connectorId, userId } = isRollbackStep(flow)
+      ? rollbackAccount(flow)
+      : await deliveryAccount(tx, auth.runnerId, req);
     const shared = await openConnector(tx, s, connectorId);
     const personal = userId ? await openPersonal(tx, s, connectorId, userId) : null;
     if (!personal)

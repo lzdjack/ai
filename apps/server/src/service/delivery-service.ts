@@ -912,7 +912,13 @@ async function sendBack(
     .where(
       and(
         eq(releaseTasks.flowInstanceId, flow.id),
-        inArray(releaseTasks.status, ['waiting_human', 'waiting_lock', 'failed', 'running']),
+        inArray(releaseTasks.status, [
+          'waiting_human',
+          'waiting_lock',
+          'failed',
+          'paused',
+          'running',
+        ]),
       ),
     );
   for (const rt of tasks)
@@ -937,7 +943,7 @@ async function rerunTest(
   if (!olds.length) throw new ApiFailure(409, 'delivery.not_running');
   // a bundle releases every unit again, upstream first, and sends one notice once all are live
   for (const old of olds) {
-    if (['waiting_human', 'waiting_lock', 'failed', 'running'].includes(old.status))
+    if (['waiting_human', 'waiting_lock', 'failed', 'paused', 'running'].includes(old.status))
       await updateRow(tx, ctx, releaseTasks, old.id, { status: 'cancelled' } as never);
     await insertRow(tx, ctx, releaseTasks, {
       projectId: t.projectId,
@@ -1326,6 +1332,7 @@ export function retryDelivery(
           triggeredBy: userId,
           // the step takes the serial lock again when it runs (06 §7.3)
           status: 'waiting_lock',
+          pausedReason: null,
         } as never);
     }
     await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: node.key });
@@ -1580,6 +1587,8 @@ export async function stepFailed(
   flowId: string,
   nodeRunId: string,
   error: string,
+  /** stopped for an emergency rollback (release-pause.ts): nothing went wrong, the retry goes on */
+  o: { paused?: boolean } = {},
 ) {
   const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
   if (flow?.kind !== 'delivery') return;
@@ -1592,7 +1601,7 @@ export async function stepFailed(
     c.stage === 'retest' ? null : c.env_id,
     c.slot === 'notify' ? undefined : c.repo_id,
   );
-  if (task && !['effective', 'cancelled', 'retest_rejected'].includes(task.status))
+  if (task && !o.paused && !['effective', 'cancelled', 'retest_rejected'].includes(task.status))
     await updateRow(tx, ctx, releaseTasks, task.id, {
       status: error.startsWith('superseded') ? 'superseded' : 'failed',
     } as never);
@@ -1610,7 +1619,9 @@ export async function stepFailed(
       event: 'delivery_failed',
       key: `delivery_failed:${nodeRunId}`,
       ticket: t,
-      title: tr('notify.delivery_failed.title', { no: ticketNo(t.seqNo) }),
+      title: tr(o.paused ? 'notify.release_paused.title' : 'notify.delivery_failed.title', {
+        no: ticketNo(t.seqNo),
+      }),
       body: error.slice(0, 300),
       severity: env?.envTier === 'production' ? 'critical' : 'normal',
     },

@@ -4,20 +4,30 @@ import {
   ModuleRecordQuery,
   PostCardRequest,
   RequestConfirmRequest,
+  RollbackQuery,
   SendNotifyRequest,
   SetBadgeRequest,
+  StartRollbackReadRequest,
+  StartRollbackRequest,
   StorageGetQuery,
   StoragePutRequest,
   TriggerReworkRequest,
+  VerifyRollbackRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
 import type { Db } from '../db/client.ts';
+import type { ConnectorRegistry } from '../service/plugins.ts';
 import * as host from '../service/host-service.ts';
 
-const Ticket = Type.Object({ id: Type.String({ format: 'uuid' }) });
+const Id = Type.Object({ id: Type.String({ format: 'uuid' }) });
 
-export function hostRoutes(app: FastifyInstance, db: Db, evidenceDir: string) {
+export function hostRoutes(
+  app: FastifyInstance,
+  db: Db,
+  evidenceDir: string,
+  reg: ConnectorRegistry,
+) {
   const c = (req: FastifyRequest): host.HostCall => ({
     db,
     token: /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '',
@@ -28,33 +38,29 @@ export function hostRoutes(app: FastifyInstance, db: Db, evidenceDir: string) {
   app.get('/v1/host/tickets', { schema: { querystring: HostPageQuery } }, (req) =>
     host.hostTickets(c(req), req.query as HostPageQuery),
   );
-  app.get('/v1/host/tickets/:id', { schema: { params: Ticket } }, (req) =>
+  app.get('/v1/host/tickets/:id', { schema: { params: Id } }, (req) =>
     host.hostTicket(c(req), id(req)),
   );
-  app.get('/v1/host/tickets/:id/diff', { schema: { params: Ticket } }, (req) =>
+  app.get('/v1/host/tickets/:id/diff', { schema: { params: Id } }, (req) =>
     host.hostDiff(c(req), evidenceDir, id(req)),
   );
   app.get('/v1/host/projects', (req) => host.hostProjects(c(req)));
   app.get('/v1/host/members', (req) => host.hostMembers(c(req)));
 
-  app.put(
-    '/v1/host/tickets/:id/cards',
-    { schema: { params: Ticket, body: PostCardRequest } },
-    (req) => host.hostPostCard(c(req), id(req), req.body as PostCardRequest),
+  app.put('/v1/host/tickets/:id/cards', { schema: { params: Id, body: PostCardRequest } }, (req) =>
+    host.hostPostCard(c(req), id(req), req.body as PostCardRequest),
   );
-  app.put(
-    '/v1/host/tickets/:id/badge',
-    { schema: { params: Ticket, body: SetBadgeRequest } },
-    (req) => host.hostSetBadge(c(req), id(req), req.body as SetBadgeRequest),
+  app.put('/v1/host/tickets/:id/badge', { schema: { params: Id, body: SetBadgeRequest } }, (req) =>
+    host.hostSetBadge(c(req), id(req), req.body as SetBadgeRequest),
   );
   app.post(
     '/v1/host/tickets/:id/rework',
-    { schema: { params: Ticket, body: TriggerReworkRequest } },
+    { schema: { params: Id, body: TriggerReworkRequest } },
     (req) => host.hostRework(c(req), id(req), req.body as TriggerReworkRequest),
   );
   app.post(
     '/v1/host/tickets/:id/confirm',
-    { schema: { params: Ticket, body: RequestConfirmRequest } },
+    { schema: { params: Id, body: RequestConfirmRequest } },
     (req) => host.hostRequestConfirm(c(req), id(req), req.body as RequestConfirmRequest),
   );
   app.post('/v1/host/notify', { schema: { body: SendNotifyRequest } }, (req) =>
@@ -69,5 +75,29 @@ export function hostRoutes(app: FastifyInstance, db: Db, evidenceDir: string) {
   );
   app.get('/v1/host/storage/query', { schema: { querystring: ModuleRecordQuery } }, (req) =>
     host.storageQuery(c(req), req.query as ModuleRecordQuery),
+  );
+
+  const R = '/v1/host/rollbacks';
+  app.get(`${R}/targets`, (req) => host.hostRollbackTargets(c(req), reg));
+  app.post(`${R}/reads`, { schema: { body: StartRollbackReadRequest } }, (req) =>
+    host.hostStartRollbackRead(c(req), reg, req.body as StartRollbackReadRequest),
+  );
+  app.get(`${R}/reads/:id`, { schema: { params: Id } }, (req) =>
+    host.hostRollbackRead(c(req), reg, id(req)),
+  );
+  app.get(R, { schema: { querystring: RollbackQuery } }, (req) =>
+    host.hostRollbacks(c(req), req.query as RollbackQuery),
+  );
+  app.post(R, { schema: { body: StartRollbackRequest } }, (req) =>
+    host.hostStartRollback(c(req), reg, req.body as StartRollbackRequest),
+  );
+  app.get(`${R}/:id`, { schema: { params: Id } }, (req) => host.hostRollback(c(req), id(req)));
+  app.post(`${R}/:id/cancel`, { schema: { params: Id } }, (req) =>
+    host.hostCancelRollback(c(req), id(req)),
+  );
+  app.post(
+    `${R}/:id/verification`,
+    { schema: { params: Id, body: VerifyRollbackRequest } },
+    (req) => host.hostVerifyRollback(c(req), id(req), req.body as VerifyRollbackRequest),
   );
 }

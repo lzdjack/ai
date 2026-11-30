@@ -12,6 +12,7 @@ import {
   type DeliveryView,
   type HeartbeatResponse,
   type HostEvent,
+  type McpToolResult,
   type MergeRequestInfo,
   type ReleaseList,
   type ReleaseProviderConnector,
@@ -26,10 +27,13 @@ import { Type } from 'typebox';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
-import { projects } from '../src/db/schema/index.ts';
+import { projects, roleBindings, roles } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
+import { PLAN_SCHEMA_VERSION } from '../src/orchestrator/advance.ts';
+import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import type { PluginSettings } from '../src/service/plugin-event-service.ts';
 import { deliveryStepInterrupted } from '../src/service/release-step-service.ts';
 import { loadModules } from '../src/service/plugins.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
@@ -174,6 +178,15 @@ const release: ReleaseProviderConnector = {
     throw new Error('runs in the release executor');
   },
   current: async () => null,
+  // only where a target's version lives is asked of the server; the rest runs in the executor
+  rollback: {
+    scopeOf: (target) => ({ scope: String(target.app_id), keys: ['demo-web'] }),
+    history: async () => [],
+    snapshot: async () => null,
+    rollback: async () => {
+      throw new Error('runs in the release executor');
+    },
+  },
 };
 
 let t: TestDb;
@@ -182,6 +195,16 @@ let su: pg.Client;
 let A: Space;
 let sys: SysLoop;
 let server: ReturnType<typeof buildApp>;
+const plugins: PluginSettings = {
+  hostUrl: '',
+  timeoutMs: 5000,
+  attempts: 2,
+  retrySeconds: 1,
+  concurrency: 4,
+  memoryMb: 64,
+  stepTimeoutMs: 20_000,
+  stepAttempts: 2,
+};
 let owner = '';
 /** ticket sources: one whose tickets are closed on the platform by a person, one that needs nothing */
 const ticketSource = (id: string, confirm: boolean): TicketSourceConnector => ({
@@ -259,7 +282,15 @@ beforeAll(async () => {
   su = new pg.Client({ connectionString: t.superUrl });
   await su.connect();
   A = await seedSpace(db, 'dl-a');
-  server = buildApp({ db, runner: { leaseSeconds: 30, pollMs: 100 }, accounts: settings, sources });
+  server = buildApp({
+    db,
+    runner: { leaseSeconds: 30, pollMs: 100 },
+    accounts: settings,
+    sources,
+    plugins,
+  });
+  // plugins run in their own threads and call back over the network
+  plugins.hostUrl = `${await server.listen({ port: 0, host: '127.0.0.1' })}/v1/host`;
   sys = startSysLoop(db, { reapIntervalMs: 60_000, streamIntervalMs: 50, sources });
   owner = signAccessToken(settings, A.userId);
 
@@ -1881,4 +1912,393 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     expect(done.body).toMatchObject({ status: 'done', completion: null });
     expect((done.body.platform_confirm as { status: string }).status).toBe('confirmed');
   }, 60_000);
+});
+
+describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
+  const PLUGIN = 'module-rollback-apollo';
+  const scopes = ['releases:read', 'releases.rollback'];
+  let place = {} as { repo_id: string; environment_id: string };
+  /** production versions shipped below, newest first */
+  const shipped: { version: string; commit: string; revision: string }[] = [];
+  let seq = 60;
+
+  const press = async (tool: string, args: object = {}, auth = `Bearer ${owner}`) => {
+    const r = await call(
+      'POST',
+      `${ws()}/modules/${PLUGIN}/tools/${tool}/call`,
+      { project_id: A.projectId, arguments: args },
+      auth,
+    );
+    return { status: r.status, code: r.body.code, result: r.body as unknown as McpToolResult };
+  };
+  const data = (r: { result: McpToolResult }) => {
+    expect(r.result.structuredContent, JSON.stringify(r)).toBeTruthy();
+    return r.result.structuredContent as Record<string, unknown>;
+  };
+  /** what a refused Host API call answered, as the plugin passes it on */
+  const refusal = (r: { result: McpToolResult }) => {
+    const { code, data: d } = r.result as unknown as { code: string; data: { error: string } };
+    expect(code, JSON.stringify(r)).toBe('capability.failed');
+    return d.error.split(':')[0];
+  };
+  async function rollbackFlow(done: string[]) {
+    for (let i = 0; i < 100; i++) {
+      const r = await su.query<{ id: string }>(
+        `select id from flow_instances where kind = 'rollback' and not (id = any($1)) limit 1`,
+        [done],
+      );
+      if (r.rows[0]) return r.rows[0].id;
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    throw new Error('no rollback flow');
+  }
+  const flows = async () =>
+    (
+      await su.query<{ id: string }>(`select id from flow_instances where kind = 'rollback'`)
+    ).rows.map((x) => x.id);
+  /** Presses a tool that reads the provider and plays the release executor's answer. */
+  async function reading(tool: string, args: object, output: Record<string, unknown>) {
+    const before = await flows();
+    const pressed = press(tool, args);
+    const s = await take(relAuth, await rollbackFlow(before));
+    const secrets = openFromServer(
+      relKey,
+      (await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(s), relAuth)).body as never,
+    ) as unknown as StepSecrets;
+    await complete(relAuth, s, output);
+    return { r: await pressed, s, secrets };
+  }
+  const point = (x: { version: string; commit: string; revision: string }) => ({ ...x });
+  async function previewed(to = shipped[1]!, live = shipped[0]!) {
+    const { r, s, secrets } = await reading(
+      'preview',
+      { ...place, target_revision: to.revision },
+      {
+        live: point(live),
+        target: point(to),
+        rows: [
+          { key: 'demo-web', kind: 'own', now: live.version, target: to.version },
+          { key: 'feature.x', kind: 'with_it', now: 'on', target: 'off' },
+        ],
+        more: 0,
+        unpublished: [],
+        changed_keys: ['demo-web', 'feature.x'],
+      },
+    );
+    return { preview: data(r) as { preview_id: string; affected_repos: string[] }, s, secrets };
+  }
+  const key = () => `req-${crypto.randomUUID()}`;
+  const confirm = (preview_id: string, over: object = {}) =>
+    press('rollback', {
+      preview_id,
+      env_code: 'prod',
+      reason: '登录页白屏',
+      request_key: key(),
+      ...over,
+    });
+  const rowOf = async (id: string) => data(await press('status', { rollback_id: id }));
+  const flowOf = async (id: string) =>
+    (await su.query(`select flow_instance_id from rollbacks where id = $1`, [id])).rows[0]
+      .flow_instance_id as string;
+  const matched = { method: 'rollback', command: 'PUT rollback', readback: 'matched' };
+  async function finish(id: string) {
+    const s = await take(relAuth, await flowOf(id));
+    await complete(relAuth, s, matched);
+    return s;
+  }
+
+  /** A ticket merged into main, its production release asked for and not built yet. */
+  async function toProduction(title: string) {
+    const { id, head } = await approvedTicket(title);
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(r.status).toBe(200);
+    const flowId = r.body.flow_id as string;
+    await waitNode(id, 'main_mr_review', 'waiting_human');
+    await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
+      decision: 'approve',
+      expected_head_sha: head,
+    });
+    const merge = await playMerge(flowId, () => {});
+    await waitNode(id, 'prod_request', 'waiting_human');
+    expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).status).toBe(200);
+    return { id, flowId, merge };
+  }
+  async function verified(
+    x: { id: string; flowId: string },
+    p: { version: string; commit: string },
+  ) {
+    const revision = String(++seq);
+    const vs = await take(relAuth, x.flowId);
+    await complete(relAuth, vs, { version: p.version, commit: p.commit, revision });
+    for (let i = 0; i < 100 && (await view(x.id)).flow?.status !== 'done'; i++)
+      await new Promise((ok) => setTimeout(ok, 50));
+    expect((await view(x.id)).flow?.status).toBe('done');
+    shipped.unshift({ version: p.version, commit: p.commit, revision });
+  }
+  async function ship(title: string) {
+    const x = await toProduction(title);
+    const p = await playRelease(x.flowId, 'main', x.merge);
+    await complete(relAuth, p.rel, { revision: String(seq + 1) });
+    await verified(x, p);
+  }
+
+  beforeAll(async () => {
+    const url = `${ws()}/projects/${A.projectId}/workflow`;
+    const w = (await call('GET', url)).body as { rev: number };
+    const d = await call('POST', `${url}/preset`, { preset_key: 'single_trunk', rev: w.rev });
+    await call('POST', `${url}/publish`, { rev: d.body.rev });
+    await call('PUT', `${ws()}/me/accounts/${relConn}`, {
+      credential: { username: 'lin.x', password: 'right' },
+    });
+    await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
+    const entry = path.resolve(
+      import.meta.dirname,
+      '../../../plugins/module-rollback-apollo/src/index.ts',
+    );
+    const loaded = await loadModules([entry]);
+    sources.modules = loaded.manifests;
+    sources.moduleEntries = loaded.entries;
+    const inst = await call('POST', `${ws()}/modules/${PLUGIN}/install`, { host_scopes: scopes });
+    expect(inst.status).toBe(201);
+    // no role has the plugin's keys until someone grants them, the owner's included
+    expect((await press('targets')).status).toBe(403);
+    await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
+      const role = await insertRow(tx, ctx, roles, {
+        key: 'rollback',
+        name: '回滚',
+        permissions: [`ext:${PLUGIN}:view`, `ext:${PLUGIN}:run`],
+      });
+      await insertRow(tx, ctx, roleBindings, {
+        userId: A.userId,
+        roleId: role.id,
+        scopeType: 'project',
+        scopeId: A.projectId,
+      });
+    });
+    const env = await su.query<{ id: string }>(
+      `select id from environments where project_id = $1 and env_code = 'prod'`,
+      [A.projectId],
+    );
+    place = { repo_id: repoId, environment_id: env.rows[0]!.id };
+    await ship('回滚之前的上一版');
+    await ship('有问题的这一版');
+  }, 120_000);
+
+  it('发两次正式后回滚到上一次：历史带发布单号，预览是本人账号读的，确认码不对和没看过预览被拒，回读和业务验证分开记', async () => {
+    const targets = data(await press('targets')).items as Record<string, unknown>[];
+    expect(targets.find((x) => x.environment_id === place.environment_id)).toMatchObject({
+      account_ready: true,
+      running_rollback_id: null,
+    });
+    const record = (x: (typeof shipped)[0], active: boolean) => ({
+      ...point(x),
+      title: x.version,
+      by: 'lin.x',
+      at: new Date().toISOString(),
+      active,
+      withdrawn: false,
+    });
+    const h = await reading('history', place, {
+      items: [record(shipped[0]!, true), record(shipped[1]!, false)],
+    });
+    expect(h.s.config).toMatchObject({ action: 'rollback_history', provider_env: 'PRO' });
+    expect(h.secrets.personal).toEqual({ username: 'lin.x', password: 'right' });
+    const items = data(h.r).items as Record<string, unknown>[];
+    expect(items.map((x) => [x.version, x.active, x.verified])).toEqual([
+      [shipped[0]!.version, true, true],
+      [shipped[1]!.version, false, true],
+    ]);
+    expect(items.every((x) => /^R-\d+$/.test(String(x.release_no)))).toBe(true);
+
+    const { preview } = await previewed();
+    expect(preview.affected_repos).toEqual(['demo/demo-web']);
+    expect(refusal(await confirm(crypto.randomUUID()))).toBe('rollback.preview_missing');
+    expect(refusal(await confirm(preview.preview_id, { env_code: 'test' }))).toBe(
+      'rollback.env_code_mismatch',
+    );
+    expect(refusal(await confirm(preview.preview_id, { reason: undefined }))).toBe(
+      'rollback.reason_required',
+    );
+    expect((await su.query(`select 1 from rollbacks`)).rows).toEqual([]);
+
+    const request_key = key();
+    const row = data(await confirm(preview.preview_id, { request_key }));
+    expect(row).toMatchObject({
+      status: 'queued',
+      from: { version: shipped[0]!.version },
+      to: { version: shipped[1]!.version },
+      paused_releases: [],
+    });
+    // the answer was lost and the person pressed again: the same rollback
+    expect(data(await confirm(preview.preview_id, { request_key })).id).toBe(row.id);
+    expect(refusal(await confirm(preview.preview_id))).toBe('rollback.already_running');
+    const s = await finish(String(row.id));
+    expect(s.config).toMatchObject({
+      action: 'rollback_run',
+      target_revision: shipped[1]!.revision,
+      live_revision: shipped[0]!.revision,
+      provider_env: 'PRO',
+    });
+    expect(await rowOf(String(row.id))).toMatchObject({
+      status: 'done',
+      method: 'rollback',
+      verification: { readback: 'matched', business: 'pending' },
+    });
+    const checked = data(await press('verify', { rollback_id: row.id, result: 'passed' }));
+    expect(checked.verification).toMatchObject({ readback: 'matched', business: 'passed' });
+    const seen = await su.query(
+      `select 1 from events where entity_type = 'rollbacks' and event_category = 'security_audit'`,
+    );
+    expect(seen.rows.length).toBe(1);
+  }, 60_000);
+
+  it('进行中的发布做完这一步就停、排队的马上停，回滚先走；点重试才继续', async () => {
+    const running = await toProduction('正在发的单');
+    const p = await playRelease(running.flowId, 'main', running.merge);
+    const queued = await toProduction('排在后面的单');
+
+    const { preview } = await previewed();
+    const row = data(await confirm(preview.preview_id));
+    expect((row.paused_releases as string[]).length).toBe(2);
+    expect((await view(queued.id)).release_tasks[0]!.status).toBe('paused');
+    // the executor is publishing: the rollback waits for that step to end
+    const flowId = await flowOf(String(row.id));
+    const hb = (
+      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, relAuth)
+    ).body as unknown as HeartbeatResponse;
+    expect(hb.assigned.map((x) => x.flow_instance_id)).not.toContain(flowId);
+    await complete(relAuth, p.rel, { revision: String(seq + 1) });
+    const v = await view(running.id);
+    expect(v.release_tasks[0]!.status).toBe('paused');
+    expect(v.nodes.find((n) => n.key === 'prod_verify')).toMatchObject({ status: 'failed' });
+    await finish(String(row.id));
+
+    // nothing goes on by itself; a person's retry continues from where it stopped
+    const retry = (id: string, node_key: string) =>
+      call('POST', `${ws()}/tickets/${id}/delivery/retry`, { node_key });
+    expect((await retry(running.id, 'prod_verify')).status).toBe(200);
+    await verified(running, p);
+    expect((await retry(queued.id, 'prod_build')).status).toBe(200);
+    const q = await playRelease(queued.flowId, 'main', queued.merge);
+    await complete(relAuth, q.rel, { revision: String(seq + 1) });
+    await verified(queued, q);
+  }, 90_000);
+
+  it('线上已经不是确认时的版本：不回滚；执行器中途没了标「执行中断」；还没开始的可以取消', async () => {
+    const changed = data(await confirm((await previewed()).preview.preview_id));
+    const s = await take(relAuth, await flowOf(String(changed.id)));
+    await complete(relAuth, s, { failure: 'live_changed' }, 'PRO runs something else now');
+    expect(await rowOf(String(changed.id))).toMatchObject({
+      status: 'failed',
+      failure: 'live_changed',
+    });
+
+    const cut = data(await confirm((await previewed()).preview.preview_id));
+    const died = await take(relAuth, await flowOf(String(cut.id)));
+    await su.query(
+      `update work_items set lease_expires_at = now() - interval '1 second' where id = $1`,
+      [died.work_item_id],
+    );
+    await reapExpiredLeases(db, { owner: 'test', onInterrupted: deliveryStepInterrupted });
+    expect(await rowOf(String(cut.id))).toMatchObject({
+      status: 'interrupted',
+      verification: { readback: 'unknown' },
+    });
+
+    const waiting = data(await confirm((await previewed()).preview.preview_id));
+    expect(data(await press('cancel', { rollback_id: waiting.id })).status).toBe('cancelled');
+    expect(refusal(await press('cancel', { rollback_id: cut.id }))).toBe(
+      'rollback.already_started',
+    );
+  }, 60_000);
+
+  it('回滚期间新发起的发布等回滚结束再走', async () => {
+    const row = data(await confirm((await previewed()).preview.preview_id));
+    const s = await take(relAuth, await flowOf(String(row.id)));
+    const late = await toProduction('回滚期间发起的单');
+    const hb = (
+      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, botAuth)
+    ).body as unknown as HeartbeatResponse;
+    expect(hb.assigned.map((x) => x.flow_instance_id)).not.toContain(late.flowId);
+    expect((await view(late.id)).release_tasks[0]!.status).toBe('waiting_lock');
+    await complete(relAuth, s, matched);
+    // looks again in a few seconds; the test does not wait for it
+    await su.query(
+      `update work_items w set run_after = now() from node_runs n
+        where w.singleton_key = 'node_run:' || n.id and n.flow_instance_id = $1`,
+      [late.flowId],
+    );
+    const p = await playRelease(late.flowId, 'main', late.merge);
+    await complete(relAuth, p.rel, { revision: String(seq + 1) });
+    await verified(late, p);
+  }, 60_000);
+
+  it('没有权限、没有本人账号、不是人点的都拒绝；插件停用后回滚 403，内置发布照常', async () => {
+    const { preview } = await previewed();
+    const member = await invitedMember('rb-member', [A.projectId]);
+    expect((await press('rollback', { ...place }, member)).status).toBe(403);
+
+    await call('DELETE', `${ws()}/me/accounts/${relConn}`);
+    expect(refusal(await confirm(preview.preview_id))).toBe('delivery.account_missing');
+    expect(refusal(await press('preview', { ...place, target_revision: '1' }))).toBe(
+      'delivery.account_missing',
+    );
+    await call('PUT', `${ws()}/me/accounts/${relConn}`, {
+      credential: { username: 'lin.x', password: 'right' },
+    });
+
+    // a step of a flow has nobody's click behind it
+    const runsPlugins = startSysLoop(db, {
+      reapIntervalMs: 60_000,
+      streamIntervalMs: 50,
+      sources,
+      plugins,
+    });
+    const flowId = await withWorkspaceTx(
+      db,
+      { userId: A.userId, workspaceId: A.workspaceId },
+      (tx, ctx) =>
+        pgOrchestrator.startFlow(tx, ctx, {
+          projectId: A.projectId,
+          kind: 'round',
+          plan: {
+            plan_schema_version: PLAN_SCHEMA_VERSION,
+            nodes: [
+              {
+                key: 'plugin_rollback',
+                kind: 'auto',
+                node_kind: 'plugin_step',
+                config: {
+                  plugin_id: PLUGIN,
+                  step_id: 'rollback',
+                  arguments: {
+                    preview_id: preview.preview_id,
+                    env_code: 'prod',
+                    reason: 'x',
+                    request_key: key(),
+                  },
+                },
+                hold_on_fail: true,
+              },
+            ],
+          },
+        }),
+    );
+    let run: { status: string; error_raw: string | null } | undefined;
+    for (let i = 0; i < 200 && run?.status !== 'failed'; i++) {
+      run = (
+        await su.query(`select status, error_raw from node_runs where flow_instance_id = $1`, [
+          flowId,
+        ])
+      ).rows[0];
+      await new Promise((ok) => setTimeout(ok, 50));
+    }
+    await runsPlugins.stop();
+    expect(run?.error_raw).toContain('rollback.person_only');
+
+    const off = await call('PUT', `${ws()}/modules/${PLUGIN}/state`, { state: 'disabled' });
+    expect(off.status).toBe(200);
+    expect((await confirm(preview.preview_id)).status).toBe(403);
+    await ship('停用插件后照常发布');
+  }, 90_000);
 });

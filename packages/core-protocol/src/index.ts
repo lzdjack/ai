@@ -4,6 +4,7 @@ export * from './agent-runtime.ts';
 export * from './api-accounts.ts';
 export * from './api-assistant.ts';
 export * from './api-delivery.ts';
+export * from './api-rollback.ts';
 export * from './api-env-accounts.ts';
 export * from './api-oplog.ts';
 export * from './api-ops.ts';

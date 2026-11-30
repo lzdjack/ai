@@ -15,6 +15,7 @@ import {
   type StepSecrets,
 } from '@cloudcraft/core-protocol';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
+import { rollbackHandlers } from './rollback-steps.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import type { RunnerCredentials, RunnerTransport } from '../runner/transport.ts';
 
@@ -31,7 +32,7 @@ const lease = (s: StepAssignment) => ({
   fence: s.fence,
 });
 
-async function secretsOf(d: ReleaseStepDeps, step: StepAssignment) {
+export async function secretsOf(d: ReleaseStepDeps, step: StepAssignment) {
   const env = await d.transport.fetchStepSecrets(d.creds, lease(step));
   const s = openFromServer(fs.readFileSync(d.keyFile, 'utf8'), env) as unknown as StepSecrets;
   const plugin = d.plugins.get(s.plugin_id);
@@ -39,7 +40,7 @@ async function secretsOf(d: ReleaseStepDeps, step: StepAssignment) {
   return { s, plugin };
 }
 
-const failed = (error: string, output: Record<string, unknown> = {}): StepResult => ({
+export const failed = (error: string, output: Record<string, unknown> = {}): StepResult => ({
   outcome: 'failed',
   output,
   error: error.slice(0, 4000),
@@ -73,7 +74,7 @@ function merge(d: ReleaseStepDeps): StepHandler {
   };
 }
 
-function releaseCtx(s: StepSecrets, step: StepAssignment): ReleaseContext {
+export function releaseCtx(s: StepSecrets, step: StepAssignment): ReleaseContext {
   return {
     config: s.config,
     credential: s.credential,
@@ -187,5 +188,11 @@ function verify(d: ReleaseStepDeps): StepHandler {
 }
 
 export function releaseHandlers(d: ReleaseStepDeps): Record<string, StepHandler> {
-  return { merge: merge(d), publish: publish(d), release: release(d), verify: verify(d) };
+  return {
+    merge: merge(d),
+    publish: publish(d),
+    release: release(d),
+    verify: verify(d),
+    ...rollbackHandlers(d),
+  };
 }

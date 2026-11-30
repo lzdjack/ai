@@ -13,6 +13,7 @@ import {
   createDb,
   issueEnrollToken,
   pgOrchestrator,
+  pluginSettings,
   schema,
   startSysLoop,
   withWorkspaceTx,
@@ -157,20 +158,24 @@ export async function startHarness(
   const team = await demoTeam(c);
   const db = createDb(databaseUrls(c).app, { max: 6 });
   const sources = await sourceSettings(c);
+  const plugins = pluginSettings(c);
   const app = buildApp({
     db,
     runner: { leaseSeconds: o.leaseSeconds, pollMs: 500 },
     accounts: accountSettings(c),
     sources,
+    plugins,
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
   });
   await app.listen({ host: '127.0.0.1', port: 0 });
   const addr = app.server.address();
   const server = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+  plugins.hostUrl = `${server}/v1/host`;
   const sys = startSysLoop(db, {
     reapIntervalMs: 1000,
     sources,
+    plugins,
     ...(o.second ? { second: o.second } : {}),
     onError: (e) => console.error(e),
   });

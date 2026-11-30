@@ -10,6 +10,7 @@
     "@cloudcraft/config": "workspace:*",
     "@cloudcraft/connector-jira": "workspace:*",
     "@cloudcraft/connector-tita": "workspace:*",
+    "@cloudcraft/connector-tita-apollo": "workspace:*",
     "@cloudcraft/core-protocol": "workspace:*",
     "@cloudcraft/llm-proxy": "workspace:*",
     "@cloudcraft/server": "workspace:*",
