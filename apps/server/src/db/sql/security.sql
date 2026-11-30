@@ -235,12 +235,22 @@ create trigger cc_audit_probe after insert or update or delete on merge_requests
 alter table module_configs enable row level security;
 alter table module_configs force row level security;
 drop policy if exists cc_tenant on module_configs;
-create policy cc_tenant on module_configs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+create policy cc_tenant on module_configs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (scope = 'workspace' or (scope = 'project' and scope_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) or (scope = 'user' and scope_id = nullif(current_setting('app.current_user_id', true), '')::uuid))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (scope = 'workspace' or (scope = 'project' and scope_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) or (scope = 'user' and scope_id = nullif(current_setting('app.current_user_id', true), '')::uuid)));
 drop policy if exists cc_definer on module_configs;
 drop trigger if exists cc_append_only on module_configs;
 drop trigger if exists cc_visible_to_creator on module_configs;
 drop trigger if exists cc_audit_probe on module_configs;
 create trigger cc_audit_probe after insert or update or delete on module_configs for each row execute function cc_audit_probe('workspace_id');
+
+-- module_records (mixed)
+alter table module_records enable row level security;
+alter table module_records force row level security;
+drop policy if exists cc_tenant on module_records;
+create policy cc_tenant on module_records using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
+drop policy if exists cc_definer on module_records;
+drop trigger if exists cc_append_only on module_records;
+drop trigger if exists cc_visible_to_creator on module_records;
+drop trigger if exists cc_audit_probe on module_records;
 
 -- node_runs (project, audit)
 alter table node_runs enable row level security;
@@ -710,6 +720,17 @@ drop trigger if exists cc_append_only on workspace_members;
 drop trigger if exists cc_visible_to_creator on workspace_members;
 drop trigger if exists cc_audit_probe on workspace_members;
 create trigger cc_audit_probe after insert or update or delete on workspace_members for each row execute function cc_audit_probe('workspace_id');
+
+-- workspace_modules (workspace, audit)
+alter table workspace_modules enable row level security;
+alter table workspace_modules force row level security;
+drop policy if exists cc_tenant on workspace_modules;
+create policy cc_tenant on workspace_modules using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on workspace_modules;
+drop trigger if exists cc_append_only on workspace_modules;
+drop trigger if exists cc_visible_to_creator on workspace_modules;
+drop trigger if exists cc_audit_probe on workspace_modules;
+create trigger cc_audit_probe after insert or update or delete on workspace_modules for each row execute function cc_audit_probe('workspace_id');
 
 -- workspaces (workspace, audit, definer)
 alter table workspaces enable row level security;

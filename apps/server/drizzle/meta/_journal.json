@@ -204,6 +204,13 @@
       "when": 1795981865100,
       "tag": "0028_m2a_reserve",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796000058301,
+      "tag": "0029_plugin_base",
+      "breakpoints": true
     }
   ]
 }

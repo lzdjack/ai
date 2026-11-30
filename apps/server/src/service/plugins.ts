@@ -1,7 +1,11 @@
-// Built-in plugin provider for connectors (docs/06 §12, §13): loaded by module name from config, never
-// imported statically by core code. M1 ships connector-gitlab (code source) and connector-tita-apollo
-// (release provider), P7 connector-jira (ticket source); the market adds more later. Plugins are told apart by manifest.category only.
+// Built-in plugin provider (docs/06 §12, §13; StaticBuiltinPluginProvider): plugins are loaded by
+// module name from config, never imported statically by core code. M1 ships connector-gitlab (code
+// source) and connector-tita-apollo (release provider), P7 connector-jira (ticket source); other
+// plugins come with a manifest (06 §12.2). What a workspace has installed is projected from
+// workspace_modules (module-service.ts). Plugins are told apart by manifest.category only.
 import {
+  parseManifest,
+  type PluginManifest,
   isCodeSource,
   isReleaseProvider,
   isTicketSource,
@@ -24,6 +28,37 @@ export async function loadConnectors(specifiers: string[]): Promise<ConnectorReg
     reg.set(p.manifest.id, p);
   }
   return reg;
+}
+
+/** Plugins other than connectors, by id: their manifests as offered to workspaces. */
+export type ModuleManifests = Map<string, PluginManifest>;
+
+export async function loadModules(specifiers: string[]): Promise<ModuleManifests> {
+  const out: ModuleManifests = new Map();
+  for (const s of specifiers) {
+    const mod = (await import(s)) as { default?: { manifest?: unknown } };
+    const parsed = parseManifest(mod.default?.manifest);
+    if (!parsed.ok)
+      throw new Error(`${s} has an invalid plugin manifest: ${JSON.stringify(parsed.issues)}`);
+    out.set(parsed.manifest.id, parsed.manifest);
+  }
+  return out;
+}
+
+/** Connector plugins seen as plugins: one `connectors` contribution, no permissions of their own. */
+const BUILTIN_VERSION = '1.0.0';
+export function catalogOf(connectors: ConnectorRegistry, modules?: ModuleManifests) {
+  const out: ModuleManifests = new Map();
+  for (const p of connectors.values())
+    out.set(p.manifest.id, {
+      id: p.manifest.id,
+      name: p.manifest.name,
+      version: BUILTIN_VERSION,
+      ...(p.manifest.icon ? { icon: p.manifest.icon } : {}),
+      contributes: { connectors: [{ category: p.manifest.category }] },
+    });
+  for (const m of modules?.values() ?? []) out.set(m.id, m);
+  return out;
 }
 
 export function connectorOf(reg: ConnectorRegistry, pluginId: string): ConnectorPlugin {

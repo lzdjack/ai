@@ -83,6 +83,10 @@ export const ConfigSchema = Type.Object({
     default:
       '@cloudcraft/connector-gitlab,@cloudcraft/connector-tita-apollo,@cloudcraft/connector-jira,@cloudcraft/connector-tita',
   }),
+  // 其他插件（06 §12.2）：按模块名加载，逗号分隔，默认导出带 manifest；连接器插件不用再列
+  CC_MODULE_PLUGINS: Type.String({ default: '' }),
+  // 卸载插件后保留授权快照的天数，期内重装恢复拒绝规则（06 §12.2）
+  CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),
 });
 
 export type Config = Static<typeof ConfigSchema>;
