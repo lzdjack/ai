@@ -89,6 +89,16 @@ export interface CodeSourceConnector {
     path: string,
     ref: string,
   ): Promise<string | null>;
+  /**
+   * The file a link copied from the platform's own page points to (06 §5.9 导入): null when the link is
+   * not one of this connector's addresses or not of a file, text null when there is no such file or the
+   * credential may not read it. Only the configured address is ever called.
+   */
+  readLink?(
+    config: Record<string, unknown>,
+    credential: Record<string, unknown>,
+    url: string,
+  ): Promise<{ path: string; text: string | null } | null>;
   /** remote branches for the 主干 / 测试分支 dropdowns (06 §10.3 item 4), filtered by name */
   listBranches(
     config: Record<string, unknown>,

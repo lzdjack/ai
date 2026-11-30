@@ -1,14 +1,18 @@
 // Dock「Skills」(01 §13; designs PC-Skills, PC-Skills-版本历史, PC-Skills-导入): every Skill of the
 // workspace on the left, the editor (or a Skill's version history) in the middle, and on the right
 // where it is enabled. Edits are kept as a draft; enabling to a project publishes the draft as the
-// next version there. Rounds already running keep the versions they froze (06 §5.9).
+// next version there. 「AI 帮你改」 proposes a text that is shown as a diff and goes into the editor only
+// when the person takes it. Rounds already running keep the versions they froze (06 §5.9).
 import {
   SECRET_MASK,
   maskSecrets,
   type CreateSkillRequest,
   type SaveSkillDraftRequest,
+  type SkillAiDraft,
+  type SkillAiRequest,
   type SkillDetail,
   type SkillKind,
+  type SkillLinkFile,
   type SkillList,
   type SkillListItem,
   type SkillOriginView,
@@ -26,8 +30,11 @@ import {
   LayersIcon,
   PencilIcon,
   PlusIcon,
+  LinkIcon,
+  LoaderIcon,
   ScrollArea,
   Seg,
+  SparkleOutlineIcon,
   WarnIcon,
   useT,
   type Translate,
@@ -44,12 +51,22 @@ export interface SkillCalls {
   saveDraft: (id: string, body: SaveSkillDraftRequest) => Promise<SkillDetail>;
   copy: (id: string) => Promise<SkillDetail>;
   rollout: (id: string, body: SkillRolloutRequest) => Promise<SkillDetail>;
+  readLink: (url: string) => Promise<SkillLinkFile>;
+  aiDraft: (body: SkillAiRequest) => Promise<SkillAiDraft>;
 }
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 type Filter = 'all' | SkillKind;
 type Form = { name: string; kind: SkillKind; description: string; body: string };
 const NEW = 'new';
+
+/** What the page reaches of the open editor. */
+interface EditorHandle {
+  save: () => Promise<SkillDetail | null | undefined>;
+  form: () => Form;
+  /** puts what the AI wrote into the fields; `drafted`: the rule was not there before */
+  apply: (d: SkillAiDraft, drafted: boolean) => void;
+}
 
 const KindIcon = (p: { kind: SkillKind; size?: number }) =>
   p.kind === 'verify' ? (
@@ -69,6 +86,7 @@ function sourceText(s: Pick<SkillListItem, 'provenance' | 'origin'>, t: Translat
   if (s.origin?.via === 'copy') return t('sk.src.copy');
   if (s.provenance === 'imported') return t('sk.src.imported');
   if (s.provenance === 'ai_draft') return t('sk.src.ai_draft');
+  if (s.origin?.via === 'answer') return t('sk.src.answer');
   return t('sk.src.online');
 }
 
@@ -321,8 +339,12 @@ function SkillEditor(p: {
   onCreated: (d: SkillDetail) => void;
   onCopied: (d: SkillDetail) => void;
   onHistory: () => void;
-  /** tells the page whether there are unsaved edits and how to save them (for 「确认启用」) */
-  register: (save: () => Promise<SkillDetail | null | undefined>, dirty: boolean) => void;
+  /** tells the page whether there are unsaved edits and how to reach them (「确认启用」, AI) */
+  register: (h: EditorHandle, dirty: boolean) => void;
+  /** what the AI would write, to look at before it is taken */
+  proposal: SkillAiDraft | null;
+  /** the AI is at work or waits for an answer: the fields stay as they are */
+  locked: boolean;
 }) {
   const t = useT();
   const d = p.detail;
@@ -332,7 +354,8 @@ function SkillEditor(p: {
   const [form, setForm] = useState<Form>(saved);
   const [busy, setBusy] = useState<'save' | 'copy' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const editable = d ? d.editable : true;
+  const [drafted, setDrafted] = useState(false);
+  const editable = (d ? d.editable : true) && !p.locked;
   const dirty = !same(form, saved);
   const ready = !!form.name.trim() && !!form.body.trim();
 
@@ -357,7 +380,29 @@ function SkillEditor(p: {
   const saveRef = useRef(save);
   saveRef.current = save;
   const { register } = p;
-  useEffect(() => register(() => saveRef.current(), dirty), [register, dirty]);
+  const written = !!form.body.trim();
+  const formRef = useRef(form);
+  formRef.current = form;
+  useEffect(
+    () =>
+      register(
+        {
+          save: () => saveRef.current(),
+          form: () => formRef.current,
+          apply: (a, isNew) => {
+            setForm((f) => ({
+              ...f,
+              name: f.name.trim() ? f.name : a.name,
+              description: f.description.trim() ? f.description : a.description,
+              body: a.body,
+            }));
+            if (isNew) setDrafted(true);
+          },
+        },
+        dirty,
+      ),
+    [register, dirty, written],
+  );
   useEffect(() => {
     if (!d || !editable || !dirty || !ready || busy) return;
     const h = setTimeout(() => void saveRef.current(), 1500);
@@ -378,7 +423,7 @@ function SkillEditor(p: {
           body: form.body,
           load_mode: 'on_demand',
           draft: true,
-          origin: { via: 'online' },
+          origin: { via: drafted ? 'ai' : 'online' },
         }),
       );
     } catch (e) {
@@ -398,6 +443,11 @@ function SkillEditor(p: {
     }
   };
 
+  // a proposal fills what is still empty, as taking it would
+  const shown = {
+    name: form.name || (p.proposal?.name ?? ''),
+    description: form.description || (p.proposal?.description ?? ''),
+  };
   const src = d ? copyFrom(d.origin, p.list) : null;
   const sub = !d
     ? [t('sk.head.kind', { kind: t(`sk.kind.${form.kind}`) }), t('sk.head.unsaved')]
@@ -429,7 +479,7 @@ function SkillEditor(p: {
         <div className="row g10">
           <SkillIcon kind={form.kind} big />
           <div className="col grow" style={{ minWidth: 0 }}>
-            <h1 className="ell">{form.name || t('sk.head.new')}</h1>
+            <h1 className="ell">{shown.name || t('sk.head.new')}</h1>
             <div className="f12 t3 ell" style={{ marginTop: 2 }}>
               {sub.join(' · ')}
             </div>
@@ -440,7 +490,7 @@ function SkillEditor(p: {
               {t('sk.versions')}
             </button>
           ) : null}
-          {d && !editable ? (
+          {d && !d.editable ? (
             d.provenance === 'official' ? (
               <button
                 type="button"
@@ -456,7 +506,7 @@ function SkillEditor(p: {
             <button
               type="button"
               className="cc-btn cc-btn-pri"
-              disabled={!!busy || !ready || (!!d && !dirty)}
+              disabled={!!busy || p.locked || !ready || (!!d && !dirty)}
               onClick={() => void (d ? save() : create())}
             >
               {t('sk.save')}
@@ -470,7 +520,7 @@ function SkillEditor(p: {
             <span className="wb-flabel">{t('sk.f.name')}</span>
             <input
               className="wb-input sk-input"
-              value={form.name}
+              value={shown.name}
               maxLength={40}
               readOnly={!editable}
               placeholder={t('sk.f.name_ph')}
@@ -496,7 +546,7 @@ function SkillEditor(p: {
           <span className="wb-flabel">{t('sk.f.desc')}</span>
           <input
             className="wb-input sk-input"
-            value={form.description}
+            value={shown.description}
             maxLength={200}
             readOnly={!editable}
             placeholder={t('sk.f.desc_ph')}
@@ -509,19 +559,172 @@ function SkillEditor(p: {
               {t('sk.f.body')}
             </span>
             <span className="f12 t3">
-              {t('sk.f.lines', { n: form.body ? form.body.split('\n').length : 0 })}
+              {t('sk.f.lines', { n: bodyLines(p.proposal?.body ?? form.body) })}
             </span>
           </div>
-          <BodyEditor
-            value={form.body}
-            base={d ? d.latest.body : undefined}
-            placeholder={t('sk.f.body_ph')}
-            onChange={editable ? (body) => setForm({ ...form, body }) : undefined}
-          />
+          {p.proposal ? (
+            <ScrollArea className="grow sk-code">
+              <ProposalLines before={form.body} after={p.proposal.body} />
+            </ScrollArea>
+          ) : (
+            <BodyEditor
+              value={form.body}
+              base={d ? d.latest.body : undefined}
+              placeholder={t('sk.f.body_ph')}
+              onChange={editable ? (body) => setForm({ ...form, body }) : undefined}
+            />
+          )}
           {error ? <div className="wb-err">{error}</div> : null}
         </div>
       </div>
     </main>
+  );
+}
+
+// ---------- AI 帮你改 (PC-Skills, the rail's first card) ----------
+
+const bodyLines = (s: string) => (s ? s.split('\n').length : 0);
+
+const proposalDiff = (before: string, after: string) =>
+  before.trim()
+    ? lineDiff(before, after)
+    : after.split('\n').map((text, i) => ({ kind: 'add' as const, text, no: i + 1 }));
+
+function ProposalLines(p: { before: string; after: string }) {
+  const lines = useMemo(() => proposalDiff(p.before, p.after), [p.before, p.after]);
+  return (
+    <div className="sk-code-in">
+      {lines.map((l, i) => (
+        <div key={i} className={`sk-ln${l.kind === 'same' ? '' : ` is-${l.kind}`}`}>
+          <span className="n">{l.kind === 'del' ? '' : l.no}</span>
+          <span className="s">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ''}</span>
+          <span className={`c${/^#{1,6}\s/.test(l.text) ? ' is-h' : ''}`}>{l.text || '​'}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Where the proposal differs from the text in the editor, in words. */
+function proposalText(before: string, after: string, t: Translate) {
+  if (!before.trim()) return t('sk.ai.drafted', { n: bodyLines(after) });
+  const d = proposalDiff(before, after);
+  const adds = d.filter((l) => l.kind === 'add').map((l) => l.no);
+  const dels = d.filter((l) => l.kind === 'del').length;
+  if (dels) return t('sk.ai.changed', { adds: adds.length, dels });
+  const from = adds[0] ?? 1;
+  return adds.length === 1
+    ? t('sk.ai.added_one', { n: from })
+    : adds.at(-1)! - from === adds.length - 1
+      ? t('sk.ai.added_range', { from, to: adds.at(-1)! })
+      : t('sk.ai.added', { n: adds.length });
+}
+
+export interface AiState {
+  asked: string;
+  busy: boolean;
+  proposal: SkillAiDraft | null;
+  /** the text it was asked about */
+  before: string;
+  error: string | null;
+}
+
+function AiCard(p: {
+  ai: AiState | null;
+  /** nothing written yet: it drafts */
+  empty: boolean;
+  onAsk: (instruction: string) => void;
+  onTake: () => void;
+  onDrop: () => void;
+}) {
+  const t = useT();
+  const [text, setText] = useState('');
+  const { ai } = p;
+  const open = !!ai && (ai.busy || !!ai.proposal);
+  const ask = () => {
+    const v = text.trim();
+    if (!v) return;
+    p.onAsk(v);
+    setText('');
+  };
+  return (
+    <div className="sk-ai">
+      <div className="row g8">
+        <span className="wb-aiav sk-ai-ic">
+          <SparkleOutlineIcon width={12} height={12} />
+        </span>
+        <span className="f13 w7 grow">
+          {t(p.empty && !open ? 'sk.ai.title_new' : 'sk.ai.title')}
+        </span>
+      </div>
+      {open ? (
+        <>
+          <div className="wb-me sk-ai-me">{ai.asked}</div>
+          {ai.proposal ? (
+            <>
+              <div className="f12 t2 sk-ai-note">
+                {proposalText(ai.before, ai.proposal.body, t)}
+                {!ai.before.trim() ? (
+                  <>
+                    <br />
+                    {ai.proposal.read.length
+                      ? t('sk.ai.read', { list: ai.proposal.read.join(t('ob.list_sep')) })
+                      : t('sk.ai.read_none')}
+                  </>
+                ) : null}
+              </div>
+              <div className="row g8" style={{ marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-sm cc-btn-pri grow"
+                  onClick={p.onTake}
+                >
+                  {t('sk.ai.take')}
+                </button>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-sm cc-btn-sec grow"
+                  onClick={p.onDrop}
+                >
+                  {t('sk.ai.drop')}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="row g6 f12 t2 sk-ai-note">
+              <LoaderIcon width={13} height={13} className="ast-spin" />
+              {t(p.empty ? 'sk.ai.drafting' : 'sk.ai.changing')}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <textarea
+            className="wb-field is-well sk-ai-in"
+            value={text}
+            rows={2}
+            maxLength={1000}
+            placeholder={t(p.empty ? 'sk.ai.ph_new' : 'sk.ai.ph')}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              ask();
+            }}
+          />
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm cc-btn-pri sk-wide"
+            style={{ marginTop: 8 }}
+            disabled={!text.trim()}
+            onClick={ask}
+          >
+            {t(p.empty ? 'sk.ai.go_new' : 'sk.ai.go')}
+          </button>
+          {ai?.error ? <div className="wb-err">{ai.error}</div> : null}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -546,6 +749,8 @@ function EditorRail(p: {
   dirty: boolean;
   onDone: (d: SkillDetail) => void;
   onHistory: () => void;
+  /** AI 帮你改, for a Skill the caller may edit */
+  ai: ReactNode;
 }) {
   const t = useT();
   const d = p.detail;
@@ -566,6 +771,7 @@ function EditorRail(p: {
   if (!d)
     return (
       <aside className="glass panel col g12 wb-rail">
+        {p.ai}
         <div className="card sk-card">
           <div className="wb-mini">{t('sk.rail.enable')}</div>
           <div className="f12 t3">{t('sk.rail.save_first')}</div>
@@ -627,6 +833,7 @@ function EditorRail(p: {
   const who = (id: string | null) => (id ? (d.people[id] ?? t('sk.someone')) : t('sk.platform'));
   return (
     <aside className="glass panel col g12 wb-rail">
+      {p.ai}
       <div className="card sk-card">
         <div className="wb-mini">{t('sk.rail.enable')}</div>
         {d.projects.length ? (
@@ -728,6 +935,9 @@ function versionNote(d: SkillDetail, v: SkillVersionView, t: Translate) {
   if (v.version_no === 1 && d.origin) {
     if (d.origin.via === 'file') return t('sk.h.note.file', { file: d.origin.file_name ?? '' });
     if (d.origin.via === 'paste') return t('sk.h.note.paste');
+    if (d.origin.via === 'link') return t('sk.h.note.link', { file: d.origin.file_name ?? '' });
+    if (d.origin.via === 'ai') return t('sk.h.note.ai');
+    if (d.origin.via === 'answer') return t('sk.h.note.answer', { no: d.origin.ticket_no ?? '' });
     if (d.origin.via === 'copy')
       return t('sk.h.note.copy', {
         name: d.origin.from_name ?? '',
@@ -1030,7 +1240,7 @@ function SkillHistory(p: {
           </div>
           <div className="f12 t3" style={{ lineHeight: 1.6 }}>
             {[
-              d.origin?.file_name,
+              d.origin?.file_name ?? d.origin?.ticket_no,
               t('sk.ver.who', { who: who(v1.created_by), at: shortTime(v1.created_at, t) }),
             ]
               .filter(Boolean)
@@ -1052,12 +1262,17 @@ function SkillHistory(p: {
 
 function ImportDialog(p: {
   list: SkillListItem[];
+  /** connected platforms whose file links can be read */
+  linkSources: string[];
   calls: SkillCalls;
   onClose: () => void;
   onDone: (d: SkillDetail) => void;
 }) {
   const t = useT();
-  const [via, setVia] = useState<'file' | 'paste'>('file');
+  const [via, setVia] = useState<'file' | 'link' | 'paste'>('file');
+  const [url, setUrl] = useState('');
+  const [linked, setLinked] = useState<(SkillLinkFile & { url: string }) | null>(null);
+  const [reading, setReading] = useState(false);
   const [file, setFile] = useState<{ name: string; size: number } | null>(null);
   const [raw, setRaw] = useState('');
   const [form, setForm] = useState<Form>({ name: '', kind: 'coding', description: '', body: '' });
@@ -1077,6 +1292,25 @@ function ImportDialog(p: {
     setError(null);
     setFile({ name: f.name, size: f.size });
     take(await f.text());
+  };
+  const readLink = async () => {
+    const at = url.trim();
+    if (!at || reading) return;
+    setReading(true);
+    setError(null);
+    try {
+      const f = await p.calls.readLink(at);
+      setLinked({ ...f, url: at });
+      take(f.text);
+      if (!readImport(f.text).name)
+        setForm((x) => ({ ...x, name: f.file_name.replace(/\.[^.]+$/, '').slice(0, 40) }));
+    } catch (e) {
+      setLinked(null);
+      setRaw('');
+      setError(errText(e));
+    } finally {
+      setReading(false);
+    }
   };
   const masked = useMemo(() => maskSecrets(raw.replace(/\r\n?/g, '\n')), [raw]);
   const similar = useMemo(() => {
@@ -1118,7 +1352,12 @@ function ImportDialog(p: {
             body: masked.text,
             load_mode: 'on_demand',
             draft: true,
-            origin: via === 'file' && file ? { via, file_name: file.name } : { via: 'paste' },
+            origin:
+              via === 'file' && file
+                ? { via, file_name: file.name }
+                : via === 'link' && linked
+                  ? { via, file_name: linked.file_name, url: linked.url }
+                  : { via: 'paste' },
           }),
         );
     } catch (e) {
@@ -1162,6 +1401,17 @@ function ImportDialog(p: {
           }}
           items={[
             { key: 'file', label: t('sk.imp.file') },
+            ...(p.linkSources.length
+              ? [
+                  {
+                    key: 'link' as const,
+                    label:
+                      p.linkSources.length === 1
+                        ? t('sk.imp.link', { name: p.linkSources[0]! })
+                        : t('sk.imp.link_any'),
+                  },
+                ]
+              : []),
             { key: 'paste', label: t('sk.imp.paste') },
           ]}
         />
@@ -1197,6 +1447,44 @@ function ImportDialog(p: {
             onChange={(e) => void read(e.target.files?.[0])}
           />
         </div>
+      ) : via === 'link' ? (
+        <>
+          <div className="row g8 sk-link">
+            <input
+              className="wb-input sk-input grow"
+              value={url}
+              maxLength={1000}
+              placeholder={t('sk.imp.link_ph')}
+              aria-label={t('sk.imp.link_ph')}
+              onChange={(e) => setUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                void readLink();
+              }}
+            />
+            <button
+              type="button"
+              className="cc-btn cc-btn-sec"
+              disabled={reading || !url.trim()}
+              onClick={() => void readLink()}
+            >
+              {t(reading ? 'sk.imp.link_reading' : 'sk.imp.link_read')}
+            </button>
+          </div>
+          {linked ? (
+            <div className="row g10 sk-drop is-read is-static">
+              <LinkIcon width={18} height={18} style={{ color: 'var(--ink-blue)', flex: 'none' }} />
+              <div className="col grow" style={{ minWidth: 0 }}>
+                <span className="f13 w6 ell">{linked.file_name}</span>
+                <span className="f12 t3 ell">
+                  {t('sk.imp.link_meta', { path: linked.path, n: raw.split('\n').length })}
+                </span>
+              </div>
+              <span className="cc-tag cc-tag-g">{t('sk.imp.read')}</span>
+            </div>
+          ) : null}
+        </>
       ) : (
         <textarea
           className="wb-field is-well sk-paste"
@@ -1309,15 +1597,21 @@ export function SkillsPage(p: { calls: SkillCalls }) {
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // the editor's unsaved state, for the rail's 「确认启用」
-  const editorSave = useRef<(() => Promise<SkillDetail | null | undefined>) | null>(null);
+  const editor = useRef<EditorHandle | null>(null);
   const [dirty, setDirty] = useState(false);
-  const register = useCallback(
-    (save: () => Promise<SkillDetail | null | undefined>, d: boolean) => {
-      editorSave.current = save;
-      setDirty(d);
-    },
-    [],
-  );
+  const register = useCallback((h: EditorHandle, d: boolean) => {
+    editor.current = h;
+    setDirty(d);
+    setWritten(!!h.form().body.trim());
+  }, []);
+  // AI 帮你改: one request at a time, on the Skill that is open
+  const [written, setWritten] = useState(false);
+  const [ai, setAi] = useState<AiState | null>(null);
+  const aiAsk = useRef(0);
+  const dropAi = () => {
+    aiAsk.current++;
+    setAi(null);
+  };
 
   const loadList = useCallback(
     () =>
@@ -1357,6 +1651,7 @@ export function SkillsPage(p: { calls: SkillCalls }) {
     setSelected(id);
     setMode('edit');
     setDirty(false);
+    dropAi();
   };
   const landed = (d: SkillDetail) => {
     setDetail(d);
@@ -1369,6 +1664,28 @@ export function SkillsPage(p: { calls: SkillCalls }) {
     setDetail(d);
     setMode('edit');
     setDirty(false);
+    dropAi();
+  };
+  const askAi = async (instruction: string) => {
+    const f = editor.current?.form();
+    if (!f) return;
+    const mine = ++aiAsk.current;
+    const state = { asked: instruction, before: f.body, proposal: null, error: null };
+    setAi({ ...state, busy: true });
+    try {
+      const proposal = await calls.aiDraft({
+        instruction,
+        kind: f.kind,
+        ...(f.body.trim() ? { current: { name: f.name, body: f.body } } : {}),
+      });
+      if (mine === aiAsk.current) setAi({ ...state, busy: false, proposal });
+    } catch (e) {
+      if (mine === aiAsk.current) setAi({ ...state, busy: false, error: errText(e) });
+    }
+  };
+  const takeAi = () => {
+    if (ai?.proposal) editor.current?.apply(ai.proposal, !ai.before.trim());
+    dropAi();
   };
 
   const items = list?.items ?? [];
@@ -1384,7 +1701,13 @@ export function SkillsPage(p: { calls: SkillCalls }) {
     />
   );
   const dialog = importing ? (
-    <ImportDialog list={items} calls={calls} onClose={() => setImporting(false)} onDone={opened} />
+    <ImportDialog
+      list={items}
+      linkSources={list?.link_sources ?? []}
+      calls={calls}
+      onClose={() => setImporting(false)}
+      onDone={opened}
+    />
   ) : null;
 
   const builtins = items.filter((x) => x.provenance === 'official');
@@ -1442,6 +1765,8 @@ export function SkillsPage(p: { calls: SkillCalls }) {
         onCopied={opened}
         onHistory={() => setMode('history')}
         register={register}
+        proposal={ai?.proposal ?? null}
+        locked={!!ai && (ai.busy || !!ai.proposal)}
       />
       <EditorRail
         key={`rail-${detail?.id ?? NEW}`}
@@ -1449,9 +1774,20 @@ export function SkillsPage(p: { calls: SkillCalls }) {
         list={items}
         calls={calls}
         dirty={dirty}
-        saveFirst={() => editorSave.current?.() ?? Promise.resolve(detail)}
+        saveFirst={() => editor.current?.save() ?? Promise.resolve(detail)}
         onDone={landed}
         onHistory={() => setMode('history')}
+        ai={
+          !detail || detail.editable ? (
+            <AiCard
+              ai={ai}
+              empty={ai?.busy || ai?.proposal ? !ai.before.trim() : !written}
+              onAsk={(v) => void askAi(v)}
+              onTake={takeAi}
+              onDrop={dropAi}
+            />
+          ) : null
+        }
       />
       {dialog}
     </>

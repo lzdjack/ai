@@ -82,6 +82,20 @@ const fake: CodeSourceConnector = {
   getMergeRequest: () => Promise.reject(new Error('not used here')),
   mergeMergeRequest: () => Promise.reject(new Error('not used here')),
   isAncestor: () => Promise.resolve(false),
+  // links look like http://git.test/<path>
+  readLink: async (_c, _k, url) => {
+    if (!url.startsWith('http://git.test/')) return null;
+    const path = url.slice('http://git.test/'.length);
+    return {
+      path,
+      text:
+        path === 'team/rules.md'
+          ? '# 团队规范\n1. 先写测试。\n密码: hunter2\n'
+          : path.endsWith('long.md')
+            ? 'x'.repeat(20_001)
+            : null,
+    };
+  },
 };
 
 let t: TestDb;
@@ -1828,6 +1842,94 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     const used = (await get(d.id)).rounds.find((r) => r.ticket_no === tk.body.no);
     expect(used).toMatchObject({ round_no: 1, version_no: 2, running: true });
   });
+
+  it('M2k-2：贴文件链接导入成草稿，非本平台 / 非文本 / 找不到 / 太长都说清楚；AI 起草和改只给结果不落库，采用后仍是草稿，启用前任何轮次不带、启用后下一轮才带', async () => {
+    expect(((await call('GET', sk())).body as { link_sources: string[] }).link_sources).toEqual([
+      'Fake',
+    ]);
+    const read = (url: string) => call('POST', sk('read-link'), { url });
+    const f = await read('http://git.test/team/rules.md');
+    expect(f.body).toMatchObject({ file_name: 'rules.md', path: 'team/rules.md' });
+    for (const [url, code] of [
+      ['http://other.test/team/rules.md', 'skill.link_unknown'],
+      ['http://git.test/src/a.ts', 'skill.link_not_text'],
+      ['http://git.test/team/none.md', 'skill.link_not_found'],
+      ['http://git.test/team/long.md', 'skill.link_too_big'],
+    ] as const)
+      expect((await read(url)).body.code).toBe(code);
+    const linked = (
+      await call('POST', sk(), {
+        name: '团队规范',
+        kind: 'coding',
+        load_mode: 'on_demand',
+        summary: '团队规范',
+        body: f.body.text,
+        draft: true,
+        origin: { via: 'link', file_name: 'rules.md', url: 'http://git.test/team/rules.md' },
+      })
+    ).body as unknown as Detail;
+    expect(linked).toMatchObject({
+      status: 'draft',
+      provenance: 'imported',
+      trust_tier: 'T2',
+      origin: { via: 'link', file_name: 'rules.md' },
+    });
+    expect(linked.latest.body).toContain('密码: ********');
+
+    // drafting reads the repositories' own notes; the model's reply is only shown
+    const before = (await call('GET', sk())).body.items as unknown[];
+    reply = () => ({
+      name: '提交前自查',
+      description: '提交前',
+      body: '# 提交前自查\n1. 跑 vite build。\n密码: hunter3',
+    });
+    const at = modelCalls.length;
+    const ai = await call('POST', sk('ai-draft'), {
+      instruction: '按仓库说明写一条提交前自查',
+      kind: 'coding',
+    });
+    expect(ai.status).toBe(200);
+    expect(ai.body).toMatchObject({ name: '提交前自查' });
+    expect(ai.body.read).toEqual(['demo/demo-web/package.json']);
+    expect(ai.body.body).toContain('密码: ********');
+    expect(modelCalls[at]!.body.messages[0]!.content).toContain('vite build');
+    expect(((await call('GET', sk())).body.items as unknown[]).length).toBe(before.length);
+    const same = await call('POST', sk('ai-draft'), {
+      instruction: '改一下',
+      kind: 'coding',
+      current: { name: '提交前自查', body: ai.body.body },
+    });
+    expect(same.body.code).toBe('skill.ai_unchanged');
+
+    // taken: a draft; a round started before it is enabled goes without it, the next one carries it
+    let d = (
+      await call('POST', sk(), {
+        name: ai.body.name,
+        kind: 'coding',
+        load_mode: 'on_demand',
+        description: ai.body.description,
+        summary: ai.body.description,
+        body: ai.body.body,
+        draft: true,
+        origin: { via: 'ai' },
+      })
+    ).body as unknown as Detail;
+    expect(d).toMatchObject({ status: 'draft', provenance: 'ai_draft', trust_tier: 'T1' });
+    const round = async (title: string) =>
+      (await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' })).body
+        .no as string;
+    const first = await round('m2k2 启用前');
+    d = (
+      await call('POST', `${sk(d.id)}/rollout`, {
+        rev: d.rev,
+        projects: [{ project_id: A.projectId, enabled: true }],
+      })
+    ).body as unknown as Detail;
+    const second = await round('m2k2 启用后');
+    const carried = (await get(d.id)).rounds.map((r) => r.ticket_no);
+    expect(carried).toContain(second);
+    expect(carried).not.toContain(first);
+  }, 30_000);
 });
 
 describe('我来接手（M1b）', () => {

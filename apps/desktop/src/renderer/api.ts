@@ -80,7 +80,9 @@ import type {
   RunnerEnrollment,
   RunnerStep,
   RunnerSummary,
+  SkillAiDraft,
   SkillDetail,
+  SkillLinkFile,
   SkillList,
 } from '@cloudcraft/core-protocol';
 import type {
@@ -468,6 +470,8 @@ export function skillCalls(ws: string): SkillCalls {
     create: (body) => call<SkillDetail>('POST', w, body),
     saveDraft: (id, body) => call<SkillDetail>('PUT', `${w}/${id}/draft`, body),
     copy: (id) => call<SkillDetail>('POST', `${w}/${id}/copy`),
+    readLink: (url) => call<SkillLinkFile>('POST', `${w}/read-link`, { url }),
+    aiDraft: (body) => call<SkillAiDraft>('POST', `${w}/ai-draft`, body),
     rollout: (id, body) => call<SkillDetail>('POST', `${w}/${id}/rollout`, body),
   };
 }
