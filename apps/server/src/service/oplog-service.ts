@@ -33,6 +33,7 @@ import { events } from '../db/events.ts';
 import { RESTORE_FIELDS, SOFT_DELETABLE, VERSION_FIELDS } from '../db/revert-policy.ts';
 import {
   aiSettings,
+  moduleConfigs,
   connectors,
   envAccounts,
   environments,
@@ -83,12 +84,14 @@ const TABLES: Record<string, TenantTable> = {
   project_skills: projectSkills,
   release_configs: releaseConfigs,
   ai_settings: aiSettings,
+  module_configs: moduleConfigs,
 };
 
 /** The permission that edits the target; a restore needs it on top of ops_log:restore. */
 const MANAGE: Record<string, string> = {
   connectors: 'core:connectors:manage',
   ai_settings: 'core:workspace:manage',
+  module_configs: 'core:plugins:manage',
 };
 const manageOf = (type: string) => MANAGE[type] ?? 'core:projects:manage';
 

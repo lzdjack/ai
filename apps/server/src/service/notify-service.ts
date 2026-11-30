@@ -31,6 +31,7 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 import { manifestOf, moduleRows } from './module-keys.ts';
+import { CONFIRM_REF, confirmCards } from './module-records.ts';
 import type { SourceSettings } from './source-service.ts';
 
 export const NOTIFY_DIGEST = 'notify_digest';
@@ -294,10 +295,16 @@ export function listNotifications(db: Db, userId: string, wsId: string): Promise
       if (g) g.push(r);
       else groups.set(k, [r]);
     }
-    const items: NotificationItem[] = [...groups.values()].slice(0, 100).map((g) => {
+    const shown = [...groups.values()].slice(0, 100);
+    const cards = await confirmCards(
+      tx,
+      shown.flatMap((g) => (g[0]!.refType === CONFIRM_REF && g[0]!.refId ? [g[0]!.refId] : [])),
+    );
+    const items: NotificationItem[] = shown.map((g) => {
       const latest = g[0]!;
       const spec = kindOfEvent(latest.eventType);
       const read = isRead(g);
+      const confirm = latest.refType === CONFIRM_REF ? (cards.get(latest.refId!) ?? null) : null;
       return {
         id: latest.id,
         event_type: latest.eventType,
@@ -308,10 +315,11 @@ export function listNotifications(db: Db, userId: string, wsId: string): Promise
         ref_type: latest.refType,
         ref_id: latest.refId,
         severity: g.some((r) => r.severity === 'critical') ? 'critical' : 'normal',
-        actionable: !!spec?.actionable,
+        actionable: confirm ? confirm.state === 'pending' : !!spec?.actionable,
         count: g.length,
         read_at: read ? latest.readAt!.toISOString() : null,
         created_at: latest.createdAt.toISOString(),
+        confirm,
       };
     });
     const unread = items.filter((i) => !i.read_at);
@@ -350,6 +358,15 @@ async function markRead(
  * Read on one device — the whole burst when the entry merges several: every other device of the
  * user gets the change and drops its unread mark.
  */
+/** The caller's notices about one thing, read (a confirmation card they answered). */
+export async function readNoticesAbout(tx: Tx, ctx: ActorCtx, userId: string, refId: string) {
+  const rows = await tx
+    .select()
+    .from(notifications)
+    .where(and(eq(notifications.refId, refId), isNull(notifications.deletedAt)));
+  await markRead(tx, ctx, userId, rows);
+}
+
 export function markNotificationRead(db: Db, userId: string, wsId: string, id: string) {
   return inWorkspace(db, userId, wsId, async (tx, ctx) => {
     const [n] = await tx.select().from(notifications).where(eq(notifications.id, id));

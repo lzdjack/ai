@@ -3,6 +3,7 @@ import {
   HostPageQuery,
   ModuleRecordQuery,
   PostCardRequest,
+  RequestConfirmRequest,
   SendNotifyRequest,
   SetBadgeRequest,
   StorageGetQuery,
@@ -50,6 +51,11 @@ export function hostRoutes(app: FastifyInstance, db: Db, evidenceDir: string) {
     '/v1/host/tickets/:id/rework',
     { schema: { params: Ticket, body: TriggerReworkRequest } },
     (req) => host.hostRework(c(req), id(req), req.body as TriggerReworkRequest),
+  );
+  app.post(
+    '/v1/host/tickets/:id/confirm',
+    { schema: { params: Ticket, body: RequestConfirmRequest } },
+    (req) => host.hostRequestConfirm(c(req), id(req), req.body as RequestConfirmRequest),
   );
   app.post('/v1/host/notify', { schema: { body: SendNotifyRequest } }, (req) =>
     host.hostNotify(c(req), req.body as SendNotifyRequest),

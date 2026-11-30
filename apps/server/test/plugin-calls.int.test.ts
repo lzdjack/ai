@@ -206,6 +206,7 @@ describe('plugin capabilities (06 §12.2)', () => {
     expect(mine.items.map((c) => [c.id, c.gate.reason_code])).toEqual([
       [`${ID}.status`, null],
       [`${ID}.deploy`, 'RBAC_DENIED'],
+      [`${ID}.ask`, 'RBAC_DENIED'],
     ]);
     expect(mine.items[1]).toMatchObject({
       kind: 'command',
@@ -218,7 +219,8 @@ describe('plugin capabilities (06 §12.2)', () => {
         annotations: { readOnlyHint: false },
       },
     });
-    expect((await list('ops')).items.every((c) => c.gate.allowed)).toBe(true);
+    // ops holds the deploy key, not the one that asks people to confirm
+    expect((await list('ops')).items.map((c) => c.gate.allowed)).toEqual([true, true, false]);
 
     // a reading tool is open to the project's members, about a ticket
     const read = await press('member', 'status', { ticket_id: ticketId });

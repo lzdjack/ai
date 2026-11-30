@@ -1,0 +1,174 @@
+// What plugins show in the interface (docs/06 §12.2 `views`, §12.3 item 5; design PC-插件运行态规范):
+// a view sits in one of the slots and is drawn by the core as a native card from what the plugin's
+// `onView` answers; the 「插件设置」 drawer is drawn from `contributes.configuration`; an action a plugin
+// wants done waits in the bell as a confirmation card. Sandboxed micro-apps (L3) are not in phase one.
+import { Type, type Static } from 'typebox';
+import { BADGE_TONES } from './host-api.ts';
+import type { PluginSlot } from './modules.ts';
+
+const Uuid = Type.String({ format: 'uuid' });
+const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(t: T) =>
+  Type.Union([t, Type.Null()]);
+
+/** How many entries of a slot stand on their own; the rest fold into 「+N」 (01 §3.2, 02). */
+export const SLOT_LIMITS: Partial<Record<PluginSlot, number>> = {
+  'dock.items': 4,
+  'ticket.tabs': 2,
+  'topbar.widgets': 2,
+};
+
+// ---------- a view's content ----------
+
+/** A button on a card: runs one of the plugin's own tools through the registry (its key applies). */
+export const PluginViewAction = Type.Object({
+  label: Type.String({ minLength: 1, maxLength: 20 }),
+  tool: Type.String({ minLength: 1, maxLength: 64 }),
+  arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  primary: Type.Optional(Type.Boolean()),
+});
+export type PluginViewAction = Static<typeof PluginViewAction>;
+
+/**
+ * One native card. Every slot reads the parts it has room for: a top-bar capsule the text and tone,
+ * the header banner the text, the action area the buttons, the rest all of it. Plain text only.
+ */
+export const PluginViewContent = Type.Object({
+  title: Type.Optional(Type.String({ maxLength: 60 })),
+  text: Type.Optional(Type.String({ maxLength: 2000 })),
+  tone: Type.Optional(Type.Enum(BADGE_TONES)),
+  fields: Type.Optional(
+    Type.Array(
+      Type.Object({
+        label: Type.String({ minLength: 1, maxLength: 30 }),
+        value: Type.String({ maxLength: 200 }),
+      }),
+      { maxItems: 12 },
+    ),
+  ),
+  actions: Type.Optional(Type.Array(PluginViewAction, { maxItems: 3 })),
+});
+export type PluginViewContent = Static<typeof PluginViewContent>;
+
+/** What a plugin's `onView` is handed. */
+export interface PluginViewRequest {
+  view_id: string;
+  slot: PluginSlot;
+  workspace_id: string;
+  /** the ticket's project inside a ticket; else null */
+  project_id: string | null;
+  ticket: { id: string; no: string } | null;
+  /** who is looking */
+  actor: { user_id: string };
+}
+
+// ---------- the slots ----------
+
+export const PluginViewItem = Type.Object({
+  module_id: Type.String(),
+  module_name: Type.String(),
+  module_version: Type.String(),
+  /** the plugin's own icon (a data: or https: image), else null: drawn from its name */
+  icon: Nullable(Type.String()),
+  view_id: Type.String(),
+  slot: Type.String(),
+  /** the view's name (a tab, a Dock label); the plugin's name when it gives none */
+  title: Type.String(),
+  /** whether the plugin has settings: the view offers ⚙️ */
+  has_settings: Type.Boolean(),
+});
+export type PluginViewItem = Static<typeof PluginViewItem>;
+
+export const PluginViewList = Type.Object({ items: Type.Array(PluginViewItem) });
+export type PluginViewList = Static<typeof PluginViewList>;
+
+export const RenderViewRequest = Type.Object({ ticket_id: Type.Optional(Uuid) });
+export type RenderViewRequest = Static<typeof RenderViewRequest>;
+/** null: nothing to show now (a banner or a card takes no room) */
+export const RenderViewResult = Type.Object({ content: Nullable(PluginViewContent) });
+export type RenderViewResult = Static<typeof RenderViewResult>;
+
+// ---------- 「插件设置」 ----------
+
+export const PLUGIN_SETTING_SCOPES = ['workspace', 'project', 'user'] as const;
+export type PluginSettingScope = (typeof PLUGIN_SETTING_SCOPES)[number];
+
+/** One field of `contributes.configuration.properties`, as the drawer draws it. */
+export const PluginSettingField = Type.Object({
+  key: Type.String(),
+  title: Type.String(),
+  description: Type.String(),
+  type: Type.Union([Type.Literal('string'), Type.Literal('number'), Type.Literal('boolean')]),
+  /** choices for a string */
+  enum: Nullable(Type.Array(Type.String())),
+  /** `format: "secret"`: sealed like a connector's credential, never sent back */
+  secret: Type.Boolean(),
+  scope: Type.Enum(PLUGIN_SETTING_SCOPES),
+});
+export type PluginSettingField = Static<typeof PluginSettingField>;
+
+const Scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean()]);
+/** Values of one level; a secret shows as its hint (last characters) or '' when set without one. */
+export const PluginSettingLevel = Type.Object({
+  values: Type.Record(Type.String(), Scalar),
+  secrets: Type.Record(Type.String(), Type.String()),
+  /** whether the caller may change this level */
+  editable: Type.Boolean(),
+});
+export type PluginSettingLevel = Static<typeof PluginSettingLevel>;
+
+export const PluginSettingsView = Type.Object({
+  module_id: Type.String(),
+  module_name: Type.String(),
+  fields: Type.Array(PluginSettingField),
+  workspace: PluginSettingLevel,
+  /** the project asked for; null when none was */
+  project: Nullable(PluginSettingLevel),
+  user: PluginSettingLevel,
+});
+export type PluginSettingsView = Static<typeof PluginSettingsView>;
+
+export const PluginSettingsQuery = Type.Object({ project_id: Type.Optional(Uuid) });
+export type PluginSettingsQuery = Static<typeof PluginSettingsQuery>;
+
+/** A level's values; a key left out stays, null clears it, a secret's '' keeps what is stored. */
+export const SavePluginSettingsRequest = Type.Object({
+  scope: Type.Enum(PLUGIN_SETTING_SCOPES),
+  project_id: Type.Optional(Uuid),
+  // checked against the plugin's own schema by the server: a request schema would coerce types
+  // (null and '' to false, true to 'true') where a secret's '' and null mean different things
+  values: Type.Record(Type.String(), Type.Unknown()),
+});
+export type SavePluginSettingsRequest = Static<typeof SavePluginSettingsRequest>;
+
+// ---------- confirmation cards (the bell) ----------
+
+/** Host API: a plugin asks people to confirm one of its tools being run about a ticket. */
+export const RequestConfirmRequest = Type.Object({
+  /** the same key replaces the card while nobody has answered it */
+  key: Type.String({ minLength: 1, maxLength: 120 }),
+  title: Type.String({ minLength: 1, maxLength: 120 }),
+  body: Type.Optional(Type.String({ maxLength: 1000 })),
+  tool: Type.String({ minLength: 1, maxLength: 64 }),
+  arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  confirm_label: Type.Optional(Type.String({ minLength: 1, maxLength: 12 })),
+  /** people who can see the ticket; left out: who fixes it */
+  user_ids: Type.Optional(Type.Array(Uuid, { minItems: 1, maxItems: 50 })),
+});
+export type RequestConfirmRequest = Static<typeof RequestConfirmRequest>;
+
+export const CONFIRM_STATES = ['pending', 'approved', 'declined'] as const;
+export type ConfirmState = (typeof CONFIRM_STATES)[number];
+
+/** A confirmation card in the bell, as its notice carries it. */
+export const ConfirmCard = Type.Object({
+  id: Uuid,
+  module_id: Type.String(),
+  state: Type.Enum(CONFIRM_STATES),
+  confirm_label: Nullable(Type.String()),
+  /** who answered it; null while pending */
+  decided_by: Nullable(Type.String()),
+});
+export type ConfirmCard = Static<typeof ConfirmCard>;
+
+export const DecideConfirmRequest = Type.Object({ approve: Type.Boolean() });
+export type DecideConfirmRequest = Static<typeof DecideConfirmRequest>;

@@ -14,11 +14,14 @@ export const SOFT_DELETABLE = [
   'triggers',
   'workflow_templates',
   'skills',
+  'module_configs',
 ] as const;
 
 /** Flat configuration: the fields a restore_before writes back (column names). */
 export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   projects: ['risk_rules'],
+  // a plugin's settings (「插件设置」); a secret comes back only while it was not cleared
+  module_configs: ['config_json'],
   environments: ['name', 'env_tier', 'entry_url', 'sort_order'],
   repo_targets: ['package_dir', 'test_branch', 'manual_overrides'],
   // an environment's release settings: reviewers, who releases, retest, the provider target

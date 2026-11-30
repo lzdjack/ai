@@ -4,9 +4,13 @@
 import {
   BADGE_ENTITY,
   CARD_ENTITY,
+  CONFIRM_ENTITY,
   CORE_ENTITY,
+  pluginEventType,
   HOST_DATA_LIMIT,
   type BadgeTone,
+  type ConfirmCard,
+  type ConfirmState,
   type ModuleRecordList,
   type ModuleRecordQuery,
   type ModuleRecordRow,
@@ -16,7 +20,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, notLike, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
-import { moduleRecords } from '../db/schema/index.ts';
+import { moduleRecords, users } from '../db/schema/index.ts';
 import { lockModuleRecords } from '../repo/module-repo.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
@@ -206,4 +210,59 @@ export async function onTicket(
       badges.push({ ...of, ...(r.data as Pick<PluginBadge, 'text' | 'tone'>) });
   }
   return { cards, badges };
+}
+
+// ---------- confirmation cards (06 §12.6 tile 3) ----------
+
+/** notices about a confirmation card point at its record */
+export const CONFIRM_REF = 'plugin_confirm';
+export const confirmEventType = (moduleId: string) => pluginEventType(moduleId, 'core:confirm');
+
+export interface ConfirmData {
+  title: string;
+  body: string | null;
+  tool: string;
+  arguments: Record<string, unknown>;
+  confirm_label: string | null;
+  user_ids: string[];
+  state: ConfirmState;
+  decided_by: string | null;
+}
+
+/** The cards behind some notices, as their recipients see them. */
+export async function confirmCards(tx: Tx, ids: string[]): Promise<Map<string, ConfirmCard>> {
+  if (!ids.length) return new Map();
+  const rows = await tx
+    .select()
+    .from(moduleRecords)
+    .where(and(inArray(moduleRecords.id, ids), eq(moduleRecords.entityType, CONFIRM_ENTITY)));
+  const deciders = rows
+    .map((r) => (r.data as ConfirmData).decided_by)
+    .filter((x): x is string => !!x);
+  const names = new Map(
+    deciders.length
+      ? (
+          await tx
+            .select({ id: users.id, name: users.displayName })
+            .from(users)
+            .where(inArray(users.id, deciders))
+        ).map((u) => [u.id, u.name])
+      : [],
+  );
+  return new Map(
+    rows.map((r) => {
+      const d = r.data as ConfirmData;
+      return [
+        r.id,
+        {
+          id: r.id,
+          module_id: r.moduleId,
+          // a card whose record went (the plugin uninstalled) can no longer be answered
+          state: r.deletedAt && d.state === 'pending' ? 'declined' : d.state,
+          confirm_label: d.confirm_label,
+          decided_by: d.decided_by ? (names.get(d.decided_by) ?? null) : null,
+        },
+      ];
+    }),
+  );
 }

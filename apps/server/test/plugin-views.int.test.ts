@@ -1,0 +1,355 @@
+// What plugins show (docs/06 §12.2 views, §12.3 item 5; M2b-4). The test plugin hangs a view in every
+// slot; a view behind a key shows only to who holds it; a view that does not answer in time fails
+// alone while the others draw. 「插件设置」 keeps three levels, each changed only by who may, a secret
+// only sealed; a plugin run gets them merged. A plugin's confirmation card in the bell is answered
+// once, by someone who may run the action, and runs as them.
+import type {
+  NotificationList,
+  PluginSettingsView,
+  PluginViewList,
+  RenderViewResult,
+} from '@cloudcraft/core-protocol';
+import { eq } from 'drizzle-orm';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.ts';
+import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
+import { roleBindings, roles, tickets, users, workspaceMembers } from '../src/db/schema/index.ts';
+import { insertRow } from '../src/db/write.ts';
+import { signAccessToken } from '../src/service/auth-crypto.ts';
+import type { PluginSettings } from '../src/service/plugin-event-service.ts';
+import { loadModules } from '../src/service/plugins.ts';
+import type { SourceSettings } from '../src/service/source-service.ts';
+import { createTestDb, type TestDb } from './db.ts';
+import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+
+const ID = 'test-plugin';
+const PLUGIN = path.resolve(import.meta.dirname, '../../../fixtures/plugins/test-plugin/index.ts');
+const ext = (a: string) => `ext:${ID}:${a}`;
+
+let t: TestDb;
+let db: Db;
+let A: Space;
+let sources: SourceSettings;
+let server: ReturnType<typeof buildApp>;
+let ticketId = '';
+const { settings } = testAccounts();
+type Who = 'owner' | 'ops' | 'member';
+const token = {} as Record<Who, string>;
+const userId = {} as Record<Who, string>;
+const plugins: PluginSettings = {
+  hostUrl: '',
+  timeoutMs: 1500,
+  attempts: 2,
+  retrySeconds: 1,
+  concurrency: 4,
+  memoryMb: 64,
+  stepTimeoutMs: 2000,
+  stepAttempts: 2,
+};
+
+beforeAll(async () => {
+  t = await createTestDb();
+  db = createDb(t.appUrl, { max: 6 });
+  A = await seedSpace(db, 'view-a');
+  sources = testSources();
+  const loaded = await loadModules([PLUGIN]);
+  sources.modules = loaded.manifests;
+  sources.moduleEntries = loaded.entries;
+  server = buildApp({
+    db,
+    runner: { leaseSeconds: 30, pollMs: 100 },
+    accounts: settings,
+    sources,
+    plugins,
+  });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  plugins.hostUrl = `http://127.0.0.1:${(server.server.address() as AddressInfo).port}/v1/host`;
+  token.owner = signAccessToken(settings, A.userId);
+  userId.owner = A.userId;
+  await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
+    const [member] = await tx.select().from(roles).where(eq(roles.key, 'member'));
+    const ops = await insertRow(tx, ctx, roles, {
+      key: 'ops',
+      name: '运维',
+      permissions: ['core:tickets:view'],
+    });
+    for (const [who, roleId] of [
+      ['ops', ops.id],
+      ['member', member!.id],
+    ] as const) {
+      const [u] = await db.orm
+        .insert(users)
+        .values({ email: `${who}@views.test`, displayName: who })
+        .returning();
+      await insertRow(tx, ctx, workspaceMembers, { userId: u!.id });
+      await insertRow(tx, ctx, roleBindings, { userId: u!.id, roleId, scopeType: 'workspace' });
+      await insertRow(tx, ctx, roleBindings, {
+        userId: u!.id,
+        roleId,
+        scopeType: 'project',
+        scopeId: A.projectId,
+      });
+      token[who] = signAccessToken(settings, u!.id);
+      userId[who] = u!.id;
+    }
+    ticketId = (await insertRow(tx, ctx, tickets, { projectId: A.projectId, title: 'x', seqNo: 7 }))
+      .id;
+  });
+  await ok('owner', 'POST', `/modules/${ID}/install`, {
+    host_scopes: ['tickets:read', 'tickets.requestConfirm'],
+  });
+  const ops = (
+    (await ok('owner', 'GET', '/roles')).items as {
+      id: string;
+      key: string;
+      rev: number;
+      permissions: string[];
+    }[]
+  ).find((r) => r.key === 'ops')!;
+  await ok('owner', 'PATCH', `/roles/${ops.id}`, {
+    rev: ops.rev,
+    permissions: [...ops.permissions, ext('records:view'), ext('records:write'), ext('deploy')],
+  });
+});
+afterAll(async () => {
+  await server?.close();
+  await db?.close();
+  await t?.drop();
+});
+
+async function call(who: Who, method: string, url: string, payload?: unknown) {
+  const res = await server.inject({
+    method: method as 'GET',
+    url: `/v1/workspaces/${A.workspaceId}${url}`,
+    payload: payload as object,
+    headers: { authorization: `Bearer ${token[who]}` },
+  });
+  return {
+    status: res.statusCode,
+    body: (res.body ? res.json() : {}) as Record<string, unknown>,
+  };
+}
+async function ok(who: Who, method: string, url: string, payload?: unknown) {
+  const r = await call(who, method, url, payload);
+  if (r.status >= 300) throw new Error(`${method} ${url}: ${r.status} ${JSON.stringify(r.body)}`);
+  return r.body;
+}
+const render = (who: Who, view: string, ticket = true) =>
+  call(who, 'POST', `/modules/${ID}/views/${view}/render`, ticket ? { ticket_id: ticketId } : {});
+const content = async (who: Who, view: string, ticket = true) => {
+  const r = await render(who, view, ticket);
+  if (r.status !== 200) throw new Error(`${view}: ${r.status} ${JSON.stringify(r.body)}`);
+  return (r.body as RenderViewResult).content;
+};
+const settingsOf = async (who: Who, project = false) =>
+  (await ok(
+    who,
+    'GET',
+    `/modules/${ID}/settings${project ? `?project_id=${A.projectId}` : ''}`,
+  )) as PluginSettingsView;
+const save = (who: Who, body: object) => call(who, 'PUT', `/modules/${ID}/settings`, body);
+
+describe('plugin views, settings and confirmation cards', () => {
+  it('every slot shows its view; a view behind a key only to who holds it', async () => {
+    const seen = async (who: Who) =>
+      ((await ok(who, 'GET', '/views')) as PluginViewList).items.map(
+        (v) => `${v.slot}/${v.view_id}`,
+      );
+    const all = await seen('ops');
+    expect(all).toEqual([
+      'dock.items/board',
+      'ticket.tabs/status',
+      'ticket.tabs/slow',
+      'ticket.sidebar.cards/summary',
+      'ticket.timeline.cards/timeline',
+      'ticket.actions/actions',
+      'ticket.header.banner/banner',
+      'topbar.widgets/usage',
+      'topbar.widgets/usage2',
+      'topbar.widgets/usage3',
+    ]);
+    expect(await seen('member')).toEqual(all.filter((x) => x !== 'ticket.tabs/status'));
+    const tab = ((await ok('ops', 'GET', '/views')) as PluginViewList).items[1]!;
+    expect(tab).toMatchObject({ title: '测试状态', module_name: '测试插件', has_settings: true });
+
+    expect(await content('ops', 'status')).toMatchObject({
+      title: '测试状态',
+      text: 'M-7 一切正常',
+      fields: [
+        { label: '环境', value: '测试' },
+        { label: '密钥', value: '没配' },
+      ],
+    });
+    expect((await render('member', 'status')).body).toMatchObject({
+      code: 'auth.forbidden',
+      data: { permission: ext('records:view') },
+    });
+    expect(await content('member', 'usage', false)).toEqual({ text: '测试 12', tone: 'info' });
+    expect(await content('member', 'banner', false)).toBeNull();
+    expect(await content('member', 'banner')).toMatchObject({ tone: 'warning' });
+    expect((await call('member', 'POST', `/modules/${ID}/views/nope/render`, {})).status).toBe(404);
+  });
+
+  it('a view that does not answer fails alone, in time', async () => {
+    const started = Date.now();
+    const [slow, other] = await Promise.all([
+      render('member', 'slow'),
+      content('member', 'summary'),
+    ]);
+    expect([slow.status, slow.body.code]).toEqual([504, 'view.timeout']);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(other).toMatchObject({ title: '测试状态' });
+  });
+
+  it('settings: three levels, each changed by who may; a secret is only sealed', async () => {
+    const view = await settingsOf('owner', true);
+    expect(view.fields.map((f) => [f.key, f.scope, f.secret])).toEqual([
+      ['endpoint', 'workspace', false],
+      ['token', 'workspace', true],
+      ['env', 'project', false],
+      ['label', 'user', false],
+      ['notify', 'user', false],
+    ]);
+    expect(view.fields[2]!.enum).toEqual(['测试', '正式']);
+    expect([view.workspace.editable, view.project!.editable, view.user.editable]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    const m = await settingsOf('member', true);
+    expect([m.workspace.editable, m.project!.editable, m.user.editable]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(
+      (await save('member', { scope: 'workspace', values: { endpoint: 'https://x' } })).body.code,
+    ).toBe('auth.forbidden');
+
+    const SECRET = 'secret-value-1234';
+    const ws = (await save('owner', {
+      scope: 'workspace',
+      values: { endpoint: 'https://svc.test', token: SECRET },
+    })) as { status: number; body: PluginSettingsView };
+    expect(ws.status).toBe(200);
+    expect(ws.body.workspace).toMatchObject({
+      values: { endpoint: 'https://svc.test' },
+      secrets: { token: '1234' },
+    });
+    const su = new pg.Client({ connectionString: t.superUrl });
+    await su.connect();
+    const stored = (
+      await su.query(`select config_json, secret_ids from module_configs where scope = 'workspace'`)
+    ).rows[0];
+    expect(JSON.stringify(stored.config_json)).not.toContain(SECRET);
+    expect(stored.config_json.token.$secret).toBe(stored.secret_ids[0]);
+    const sealed = (
+      await su.query(`select ciphertext, credential_class from secret_items where id = $1`, [
+        stored.secret_ids[0],
+      ])
+    ).rows[0];
+    expect(sealed.credential_class).toBe('workspace_secret');
+    expect(sealed.ciphertext).not.toContain(SECRET);
+
+    expect(
+      (await save('owner', { scope: 'project', project_id: A.projectId, values: { env: '正式' } }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await save('owner', { scope: 'project', project_id: A.projectId, values: { env: '别的' } }))
+        .body.code,
+    ).toBe('plugin_settings.invalid');
+    expect(
+      (await save('member', { scope: 'user', values: { label: '小明', notify: true } })).status,
+    ).toBe(200);
+    expect((await save('member', { scope: 'user', values: { nope: 1 } })).body.code).toBe(
+      'plugin_settings.unknown_field',
+    );
+    // another person's level is not theirs
+    expect((await settingsOf('ops')).user.values).toEqual({});
+
+    // a run gets them merged: the workspace's, the project's, the person's; the secret opened
+    expect(await content('member', 'summary')).toMatchObject({
+      title: '小明状态',
+      fields: [
+        { label: '环境', value: '正式' },
+        { label: '密钥', value: '已配' },
+      ],
+    });
+    // '' keeps a secret, null takes it away (destroyed)
+    await save('owner', { scope: 'workspace', values: { token: '' } });
+    expect((await settingsOf('owner')).workspace.secrets).toEqual({ token: '1234' });
+    await save('owner', { scope: 'workspace', values: { token: null } });
+    expect((await settingsOf('owner')).workspace.secrets).toEqual({});
+    expect(
+      (await su.query(`select ciphertext from secret_items where id = $1`, [stored.secret_ids[0]]))
+        .rows[0].ciphertext,
+    ).toBeNull();
+    // emptied, the level goes to the recycle bin
+    await save('member', { scope: 'user', values: { label: null, notify: null } });
+    expect(
+      (
+        await su.query(
+          `select count(*)::int as n from module_configs where scope = 'user' and deleted_at is not null`,
+        )
+      ).rows[0].n,
+    ).toBe(1);
+    await su.end();
+  });
+
+  it('a confirmation card is answered once, run as who confirms it', async () => {
+    const asked = await call('ops', 'POST', `/modules/${ID}/tools/ask/call`, {
+      ticket_id: ticketId,
+      arguments: { user_ids: [userId.ops, userId.member] },
+    });
+    expect(asked.status).toBe(200);
+    const card = async (who: Who) => {
+      const list = (await ok(who, 'GET', '/notifications')) as NotificationList;
+      return list.items.find((n) => n.confirm)!;
+    };
+    const m = await card('member');
+    expect(m).toMatchObject({
+      title: '测试插件想部署到正式环境',
+      actionable: true,
+      confirm: { state: 'pending', confirm_label: '确认部署', decided_by: null },
+    });
+    const decide = (who: Who, approve: boolean) =>
+      call(who, 'POST', `/confirmations/${m.confirm!.id}/decide`, { approve });
+    // the member may not deploy: refused, and the card waits again
+    expect((await decide('member', true)).body).toMatchObject({
+      code: 'auth.forbidden',
+      data: { permission: ext('deploy') },
+    });
+    expect((await card('member')).confirm!.state).toBe('pending');
+    const done = await decide('ops', true);
+    expect(done.status).toBe(200);
+    expect(done.body).toMatchObject({
+      state: 'approved',
+      result: { content: [{ type: 'text', text: '已执行 prod' }] },
+    });
+    expect(await card('member')).toMatchObject({
+      actionable: false,
+      confirm: { state: 'approved', decided_by: 'ops' },
+    });
+    expect((await decide('member', false)).body).toMatchObject({
+      code: 'confirm.already_decided',
+      data: { by: 'ops' },
+    });
+    expect(
+      (await call('owner', 'POST', `/confirmations/${m.confirm!.id}/decide`, { approve: false }))
+        .status,
+    ).toBe(404);
+  });
+
+  it('a disabled plugin shows nothing and draws nothing', async () => {
+    await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'disabled' });
+    expect(((await ok('ops', 'GET', '/views')) as PluginViewList).items).toEqual([]);
+    expect((await render('ops', 'summary')).body.code).toBe('module.disabled');
+    expect((await save('owner', { scope: 'workspace', values: { endpoint: 'x' } })).body.code).toBe(
+      'module.disabled',
+    );
+  });
+});

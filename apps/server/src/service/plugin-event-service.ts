@@ -12,6 +12,7 @@ import {
   type HostEvent,
   type HostEventTopic,
   type PluginCall,
+  type PluginViewRequest,
 } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
 import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
@@ -19,6 +20,7 @@ import { outbox, workItems, workspaceModules } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { claimWork, completeWork, enqueueOutbox, enqueueWork } from '../orchestrator/queue.ts';
 import { manifestOf, moduleRows, scopesOf, type ModuleEntity } from './module-keys.ts';
+import { settingsFor } from './plugin-settings-service.ts';
 import type { SourceSettings } from './source-service.ts';
 
 export const OUTBOX_DELIVER = 'outbox_deliver';
@@ -125,7 +127,7 @@ export function leaseOfToken(token: string): Lease | null {
 export function runPlugin(
   o: { timeoutMs: number; memoryMb: number },
   specifier: string,
-  work: { event: HostEvent } | { call: PluginCall },
+  work: { event: HostEvent } | { call: PluginCall } | { view: PluginViewRequest },
   host: HostAccess,
 ): Promise<{ error: string | null; result?: unknown }> {
   return new Promise((resolve) => {
@@ -163,14 +165,15 @@ async function deliverOne(db: Db, s: SourceSettings, o: PluginSettings, lease: L
       await completeWork(tx, lease, 'failed', 'the plugin does not take this event any more');
       return null;
     }
-    return { event: { ...x.event, id: x.row.id }, entry };
+    const settings = await settingsFor(tx, s.masterKey, x.module, x.event.project_id, null);
+    return { event: { ...x.event, id: x.row.id }, entry, settings };
   });
   if (!job) return;
   const { error } = await runPlugin(
     o,
     job.entry,
     { event: job.event },
-    { url: o.hostUrl, token: tokenOf(lease) },
+    { url: o.hostUrl, token: tokenOf(lease), settings: job.settings },
   );
   await withLeaseTx(db, lease, async (tx, ctx) => {
     const [row] = await tx

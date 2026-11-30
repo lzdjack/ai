@@ -4,6 +4,10 @@ import {
   CallCapabilityRequest,
   CapabilityQuery,
   CraftSlotSchema,
+  DecideConfirmRequest,
+  PluginSettingsQuery,
+  RenderViewRequest,
+  SavePluginSettingsRequest,
   RunCraftRequest,
   SetCraftMappingRequest,
   type CraftPluginSlot,
@@ -21,6 +25,8 @@ import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as mod from '../service/module-service.ts';
 import * as cap from '../service/plugin-call-service.ts';
+import * as cfg from '../service/plugin-settings-service.ts';
+import * as view from '../service/plugin-view-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
@@ -35,6 +41,12 @@ const Tool = Type.Object({
   tool: Type.String({ minLength: 1, maxLength: 64 }),
 });
 const Slot = Type.Object({ ws: uuid, slot: CraftSlotSchema });
+const View = Type.Object({
+  ws: uuid,
+  id: Type.String({ minLength: 1, maxLength: 64 }),
+  view: Type.String({ minLength: 1, maxLength: 64 }),
+});
+const Confirm = Type.Object({ ws: uuid, id: uuid });
 
 export function moduleRoutes(
   app: FastifyInstance,
@@ -177,6 +189,64 @@ export function moduleRoutes(
     async (req) => {
       const x = req.params as { ws: string; slot: CraftPluginSlot };
       return cap.runCraft(db, s, plugins, user(req), x.ws, x.slot, req.body as RunCraftRequest);
+    },
+  );
+
+  // what plugins show (06 §12.2 views): the slots, one view drawn now, 「插件设置」, bell cards
+  app.get('/v1/workspaces/:ws/views', { schema: { params: Workspace } }, async (req) =>
+    view.listViews(db, s, user(req), p(req).ws),
+  );
+  app.post(
+    '/v1/workspaces/:ws/modules/:id/views/:view/render',
+    { schema: { params: View, body: RenderViewRequest } },
+    async (req) => {
+      const x = req.params as Static<typeof View>;
+      return view.renderView(
+        db,
+        s,
+        plugins,
+        user(req),
+        x.ws,
+        x.id,
+        x.view,
+        req.body as RenderViewRequest,
+      );
+    },
+  );
+  app.get(
+    '/v1/workspaces/:ws/modules/:id/settings',
+    { schema: { params: Module, querystring: PluginSettingsQuery } },
+    async (req) =>
+      cfg.getPluginSettings(
+        db,
+        s.modules,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.query as PluginSettingsQuery,
+      ),
+  );
+  app.put(
+    '/v1/workspaces/:ws/modules/:id/settings',
+    { schema: { params: Module, body: SavePluginSettingsRequest } },
+    async (req) =>
+      cfg.savePluginSettings(
+        db,
+        s.modules,
+        s.masterKey,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.body as SavePluginSettingsRequest,
+      ),
+  );
+  app.post(
+    '/v1/workspaces/:ws/confirmations/:id/decide',
+    { schema: { params: Confirm, body: DecideConfirmRequest } },
+    async (req) => {
+      const x = req.params as Static<typeof Confirm>;
+      const b = req.body as DecideConfirmRequest;
+      return view.decideConfirm(db, s, plugins, user(req), x.ws, x.id, b.approve);
     },
   );
 }

@@ -67,6 +67,8 @@ export const PluginContributes = Type.Object({
       Type.Object({
         id: Id,
         slot: Slot,
+        /** what the slot calls it (a tab, a Dock label); the plugin's name when left out */
+        title: Type.Optional(Type.String({ minLength: 1, maxLength: 20 })),
         /** an action of this manifest's `permissions`; the view shows only to who holds it */
         required_permission: Type.Optional(Action),
       }),

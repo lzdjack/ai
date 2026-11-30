@@ -4,6 +4,7 @@
 // decided anew each time. Plugins act as themselves: no person's name goes on what they do, and the
 // reviews, test results and statuses people and the state machine decide are not theirs to write.
 import {
+  CONFIRM_ENTITY,
   pluginEventType,
   type DeliveryCard,
   type HostDiff,
@@ -18,6 +19,7 @@ import {
   type ModuleRecordQuery,
   type ModuleRecordRow,
   type PostCardRequest,
+  type RequestConfirmRequest,
   type SendNotifyRequest,
   type SetBadgeRequest,
   type StorageGetQuery,
@@ -42,8 +44,11 @@ import { readEvidenceJson } from './evidence-service.ts';
 import { tr } from './i18n.ts';
 import { manifestOf, scopesOf, type ModuleEntity } from './module-keys.ts';
 import {
+  CONFIRM_REF,
+  confirmEventType,
   putBadge,
   putCard,
+  type ConfirmData,
   putRecord,
   recordOf,
   recordPage,
@@ -307,6 +312,56 @@ export function hostNotify(c: HostCall, req: SendNotifyRequest): Promise<{ notif
         plugin: { desktop: kind.desktop ?? true },
       });
     return { notified: seeing.size };
+  });
+}
+
+/**
+ * A card in the bell asking people to confirm one of the plugin's tools being run about the ticket
+ * (06 §12.6 tile 3). Whoever answers first runs it as themselves; the others see who did.
+ */
+export function hostRequestConfirm(
+  c: HostCall,
+  ticketId: string,
+  req: RequestConfirmRequest,
+): Promise<{ id: string }> {
+  return asPlugin(c, 'tickets.requestConfirm', async (tx, ctx, m, projectId) => {
+    const cap = manifestOf(m).contributes?.capabilities?.find(
+      (x) => (x.kind === 'tool' || x.kind === 'command') && x.name === req.tool,
+    );
+    if (!cap) throw new ApiFailure(400, 'capability.not_found');
+    const t = await ticketOf(tx, ticketId);
+    const asked = [...new Set(req.user_ids ?? (await assigneeIds(tx, t.id)))];
+    const seeing = [...(await membersSeeing(tx, asked, projectId))];
+    const stray = asked.filter((u) => !seeing.includes(u));
+    if (req.user_ids && stray.length)
+      throw new ApiFailure(400, 'host.recipient_unknown', { user_ids: stray });
+    const ref = { moduleId: m.moduleId, entityType: CONFIRM_ENTITY, key: req.key, ticketId: t.id };
+    const was = await recordOf(tx, ref);
+    if (was && (was.data as ConfirmData).state !== 'pending')
+      throw new ApiFailure(409, 'confirm.already_decided');
+    const data: ConfirmData = {
+      title: req.title,
+      body: req.body ?? null,
+      tool: req.tool,
+      arguments: req.arguments ?? {},
+      confirm_label: req.confirm_label ?? null,
+      user_ids: seeing,
+      state: 'pending',
+      decided_by: null,
+    };
+    const row = await putRecord(tx, ctx, { ...ref, projectId: t.projectId }, data);
+    for (const u of seeing)
+      await notify(tx, ctx, u, {
+        eventType: confirmEventType(m.moduleId),
+        // asked again with something new: a new notice
+        dedupeKey: `${confirmEventType(m.moduleId)}:${row.id}:${row.rev}:${u}`,
+        title: req.title,
+        body: req.body ?? t.title,
+        refType: CONFIRM_REF,
+        refId: row.id,
+        plugin: { desktop: true },
+      });
+    return { id: row.id };
   });
 }
 

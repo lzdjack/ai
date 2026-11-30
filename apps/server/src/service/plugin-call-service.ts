@@ -53,6 +53,7 @@ import { stepFailed } from './delivery-service.ts';
 import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import { keyGate, manifestOf, moduleRows, type ModuleEntity } from './module-keys.ts';
+import { settingsFor } from './plugin-settings-service.ts';
 import {
   eventOfLease,
   OUTBOX_DELIVER,
@@ -65,6 +66,8 @@ import { roundStepFinished, ticketNo } from './ticket-service.ts';
 
 /** A call from a button or a craft slot, run by the caller's process; after a crash by cc-sys. */
 export const PLUGIN_CALL = 'plugin_call';
+/** A view drawn for someone (plugin-view-service); held only for its Host API credential. */
+export const PLUGIN_VIEW = 'plugin_view';
 
 type Cap = NonNullable<NonNullable<PluginManifest['contributes']>['capabilities']>[number];
 
@@ -215,13 +218,14 @@ function outcomeOf(r: { error: string | null; result?: unknown }) {
 const textOf = (r: McpToolResult) => r.content.map((c) => c.text).join('\n');
 
 /** The leased work item a button's or craft slot's call runs under, in the caller's transaction. */
-async function leasedCall(tx: Tx, ctx: ActorCtx, p: CallPayload, seconds: number) {
+/** A work item this process holds from the start: its lease is the plugin's Host API credential. */
+export async function leasedItem(tx: Tx, ctx: ActorCtx, kind: string, p: object, seconds: number) {
   const leaseToken = crypto.randomUUID();
   const [row] = await tx
     .insert(workItems)
     .values({
       workspaceId: ctx.workspaceId,
-      kind: PLUGIN_CALL,
+      kind,
       payload: p,
       status: 'leased',
       leaseToken,
@@ -253,7 +257,7 @@ async function runNow(
       { timeoutMs: o.stepTimeoutMs, memoryMb: o.memoryMb },
       entry,
       { call },
-      { url: o.hostUrl, token: tokenOf(lease) },
+      { url: o.hostUrl, token: tokenOf(lease), settings: job.settings },
     ),
   );
   await withLeaseTx(db, lease, (tx) =>
@@ -269,19 +273,21 @@ interface Prepared {
   moduleId: string;
   lease: Lease;
   call: PluginCall;
+  settings: Record<string, unknown>;
 }
 
 async function prepare(
   tx: Tx,
   ctx: ActorCtx,
   o: PluginSettings,
+  masterKey: Buffer,
   userId: string,
   target: { moduleId: string; tool: string },
   source: 'ui' | 'craft',
   r: { ticket_id?: string; project_id?: string; arguments?: Record<string, unknown> },
 ): Promise<Prepared> {
   const { projectId, ticket } = await callScope(tx, r);
-  await usable(tx, target.moduleId, target.tool, userId, projectId);
+  const { m } = await usable(tx, target.moduleId, target.tool, userId, projectId);
   const p: CallPayload = {
     module_id: target.moduleId,
     tool: target.tool,
@@ -291,11 +297,12 @@ async function prepare(
     ticket_id: ticket?.id ?? null,
     actor_user_id: userId,
   };
-  const { lease } = await leasedCall(tx, ctx, p, leaseSeconds(o));
+  const { lease } = await leasedItem(tx, ctx, PLUGIN_CALL, p, leaseSeconds(o));
   return {
     moduleId: target.moduleId,
     lease,
     call: callOf(lease.workItemId, p, ctx.workspaceId, ticket),
+    settings: await settingsFor(tx, masterKey, m, projectId, userId),
   };
 }
 
@@ -333,7 +340,7 @@ export async function callCapability(
 ): Promise<McpToolResult> {
   const plugins = needPlugins(o);
   const job = await inWorkspace(db, userId, ws, (tx, ctx) =>
-    prepare(tx, ctx, plugins, userId, { moduleId, tool }, 'ui', req),
+    prepare(tx, ctx, plugins, s.masterKey, userId, { moduleId, tool }, 'ui', req),
   );
   return runNow(db, s, plugins, job);
 }
@@ -481,6 +488,7 @@ export async function runCraft(
       tx,
       ctx,
       plugins,
+      s.masterKey,
       userId,
       { moduleId: mapped.moduleId, tool: mapped.tool },
       'craft',
@@ -502,8 +510,8 @@ export async function accessOfLease(tx: Tx, workItemId: string) {
   }
   let moduleId: string;
   let projectId: string;
-  if (item.kind === PLUGIN_CALL) {
-    const p = item.payload as CallPayload;
+  if (item.kind === PLUGIN_CALL || item.kind === PLUGIN_VIEW) {
+    const p = item.payload as { module_id: string; project_id: string };
     moduleId = p.module_id;
     projectId = p.project_id;
   } else if (item.kind === PLUGIN_STEP) {
@@ -558,11 +566,12 @@ async function actorOf(tx: Tx, run: typeof nodeRuns.$inferSelect) {
 }
 
 type StepJob =
-  | { kind: 'call'; entry: string; call: PluginCall }
+  | { kind: 'call'; entry: string; call: PluginCall; settings: Record<string, unknown> }
   | {
       kind: 'step';
       entry: string;
       call: PluginCall;
+      settings: Record<string, unknown>;
       flowId: string;
       runId: string;
       module: string;
@@ -571,6 +580,11 @@ type StepJob =
 /** What a claimed item runs; null when it ended here (refused, used up). */
 async function stepJob(tx: Tx, ctx: ActorCtx, s: SourceSettings, o: PluginSettings, lease: Lease) {
   const [item] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
+  // a view is drawn while someone waits for it; after a crash nobody does
+  if (item!.kind === PLUGIN_VIEW) {
+    await completeWork(tx, lease, 'failed', EXECUTOR_LOST);
+    return null;
+  }
   if (item!.kind === PLUGIN_CALL) {
     const p = item!.payload as CallPayload;
     const entry = s.moduleEntries?.get(p.module_id);
@@ -582,7 +596,13 @@ async function stepJob(tx: Tx, ctx: ActorCtx, s: SourceSettings, o: PluginSettin
       ? await tx.select().from(tickets).where(eq(tickets.id, p.ticket_id))
       : [];
     const ticket = t ? { id: t.id, no: ticketNo(t.seqNo) } : null;
-    return { kind: 'call', entry, call: callOf(item!.id, p, ctx.workspaceId, ticket) } as StepJob;
+    const m = (await moduleRows(tx)).find((x) => x.moduleId === p.module_id);
+    return {
+      kind: 'call',
+      entry,
+      call: callOf(item!.id, p, ctx.workspaceId, ticket),
+      settings: m ? await settingsFor(tx, s.masterKey, m, p.project_id, p.actor_user_id) : {},
+    } as StepJob;
   }
   const runId = (item!.payload as { node_run_id: string }).node_run_id;
   const { run, flow } = await getNodeRunWithFlow(tx, runId);
@@ -608,8 +628,10 @@ async function stepJob(tx: Tx, ctx: ActorCtx, s: SourceSettings, o: PluginSettin
   const [t] = flow.ticketId
     ? await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId))
     : [];
+  const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
   return {
     kind: 'step',
+    settings: m ? await settingsFor(tx, s.masterKey, m, flow.projectId, actor) : {},
     entry: entry!,
     flowId: flow.id,
     runId,
@@ -671,7 +693,7 @@ async function runOne(db: Db, s: SourceSettings, o: PluginSettings, lease: Lease
       { timeoutMs: o.stepTimeoutMs, memoryMb: o.memoryMb },
       job.entry,
       { call: job.call },
-      { url: o.hostUrl, token: tokenOf(lease) },
+      { url: o.hostUrl, token: tokenOf(lease), settings: job.settings },
     ),
   );
   await withLeaseTx(db, lease, (tx, ctx) =>
@@ -694,7 +716,7 @@ export async function startPluginSteps(
 ): Promise<Promise<void>[]> {
   if (free <= 0) return [];
   const leases = await claimWork(db, {
-    kinds: [PLUGIN_STEP, PLUGIN_CALL],
+    kinds: [PLUGIN_STEP, PLUGIN_CALL, PLUGIN_VIEW],
     limit: free,
     owner,
     leaseSeconds: leaseSeconds(o),

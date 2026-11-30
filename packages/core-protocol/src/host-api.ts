@@ -4,6 +4,7 @@
 // event delivery and inside the project that event is about.
 import { Type, type Static } from 'typebox';
 import type { McpToolResult, PluginCall } from './capabilities.ts';
+import type { PluginViewContent, PluginViewRequest } from './plugin-views.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 
@@ -21,6 +22,8 @@ export const HOST_SCOPES = [
   'tickets.triggerRework',
   'tickets.setBadge',
   'notify.send',
+  /** ask people in the bell to confirm one of its tools being run (06 §12.6 tile 3) */
+  'tickets.requestConfirm',
   'storage.put',
   'storage.get',
   'storage.query',
@@ -50,8 +53,13 @@ export interface HostEvent {
 export interface HostAccess {
   /** e.g. http://127.0.0.1:4710/v1/host */
   url: string;
-  /** Bearer credential; it ends with this delivery or call */
+  /** Bearer credential; it ends with this delivery or call ('' when the call is about no project) */
   token: string;
+  /**
+   * The plugin's settings in force for this run: the workspace's, overridden by the project's, then
+   * by the acting person's own; secrets opened (「插件设置」, 06 §12.2)
+   */
+  settings: Record<string, unknown>;
 }
 
 /** What a plugin module may export next to its manifest. */
@@ -60,6 +68,11 @@ export interface PluginEntry {
   onEvent?: (event: HostEvent, host: HostAccess) => unknown;
   /** runs one of its tools or commands; a flow step that was cut off is handed over again */
   onCall?: (call: PluginCall, host: HostAccess) => McpToolResult | Promise<McpToolResult>;
+  /** what one of its views shows now, as a native card; null shows nothing */
+  onView?: (
+    view: PluginViewRequest,
+    host: HostAccess,
+  ) => PluginViewContent | null | Promise<PluginViewContent | null>;
 }
 
 // ---------- reading ----------
@@ -177,6 +190,8 @@ export type SendNotifyRequest = Static<typeof SendNotifyRequest>;
 /** Documents the core keeps for a plugin (its cards and badges) have types of their own. */
 export const CORE_ENTITY = 'core:';
 export const CARD_ENTITY = 'core:card';
+/** a confirmation card waiting in people's bells (RequestConfirmRequest) */
+export const CONFIRM_ENTITY = 'core:confirm';
 export const BADGE_ENTITY = 'core:badge';
 
 /** one stored document, as JSON */
