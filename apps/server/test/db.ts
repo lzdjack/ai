@@ -99,7 +99,11 @@ export async function createTestDb(): Promise<TestDb> {
     async drop() {
       const a = await superClient();
       try {
-        await a.query(`drop database if exists ${name} with (force)`);
+        // a pool says it ended before its sockets are closed; forcing at once kills them in the middle and
+        // fails the run. Postgres waits 5 seconds for them by itself; force only what stays.
+        await a
+          .query(`drop database if exists ${name}`)
+          .catch(() => a.query(`drop database if exists ${name} with (force)`));
       } finally {
         await a.end();
       }
