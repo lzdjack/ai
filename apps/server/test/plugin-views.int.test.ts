@@ -161,6 +161,10 @@ describe('plugin views, settings and confirmation cards', () => {
     const all = await seen('ops');
     expect(all).toEqual([
       'dock.items/board',
+      'dock.items/board2',
+      'dock.items/board3',
+      'dock.items/board4',
+      'dock.items/board5',
       'ticket.tabs/status',
       'ticket.tabs/slow',
       'ticket.sidebar.cards/summary',
@@ -172,7 +176,7 @@ describe('plugin views, settings and confirmation cards', () => {
       'topbar.widgets/usage3',
     ]);
     expect(await seen('member')).toEqual(all.filter((x) => x !== 'ticket.tabs/status'));
-    const tab = ((await ok('ops', 'GET', '/views')) as PluginViewList).items[1]!;
+    const tab = ((await ok('ops', 'GET', '/views')) as PluginViewList).items[5]!;
     expect(tab).toMatchObject({ title: '测试状态', module_name: '测试插件', has_settings: true });
 
     expect(await content('ops', 'status')).toMatchObject({

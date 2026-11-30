@@ -44,7 +44,12 @@ function onView(v: View, host: Host) {
     case 'banner':
       return v.ticket ? { text: `${v.ticket.no} 在测试插件里有一条提醒`, tone: 'warning' } : null;
     case 'actions':
-      return { actions: [{ label: '执行部署', tool: 'deploy', arguments: { env: 'test' } }] };
+      return {
+        actions: [
+          { label: '执行部署', tool: 'deploy', arguments: { env: 'test' } },
+          { label: '请人确认', tool: 'ask' },
+        ],
+      };
     default:
       return {
         title: `${where}状态`,
@@ -65,7 +70,8 @@ async function onCall(call: Call, host: Host) {
       method: 'POST',
       headers: { authorization: `Bearer ${host.token}`, 'content-type': 'application/json' },
       body: JSON.stringify({
-        key: 'deploy-prod',
+        // a decided key can't be asked again: each ask is its own card unless the caller names one
+        key: (call.arguments.key as string | undefined) ?? `deploy-prod-${Date.now()}`,
         title: '测试插件想部署到正式环境',
         body: '确认时按最新数据再核对一次',
         tool: 'deploy',
@@ -110,6 +116,11 @@ export default {
       themes: [{ id: 'test-theme', name: '测试主题' }],
       views: [
         { id: 'board', slot: 'dock.items', title: '测试看板' },
+        // five Dock entries: the fifth folds into 「+1」
+        { id: 'board2', slot: 'dock.items', title: '看板二' },
+        { id: 'board3', slot: 'dock.items', title: '看板三' },
+        { id: 'board4', slot: 'dock.items', title: '看板四' },
+        { id: 'board5', slot: 'dock.items', title: '看板五' },
         { id: 'status', slot: 'ticket.tabs', title: '测试状态', required_permission: 'records:view' },
         { id: 'slow', slot: 'ticket.tabs', title: '慢标签' },
         { id: 'summary', slot: 'ticket.sidebar.cards' },
