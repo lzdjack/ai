@@ -22,7 +22,17 @@ export function prepareStep(workspaces: Workspaces): StepHandler {
       const { ws, timings } = await workspaces.ensure(step, signal);
       return {
         outcome: 'done',
-        output: { branch: ws.state.branch, timings },
+        output: {
+          branch: ws.state.branch,
+          timings,
+          // the server remembers the latest one of each repository (repos.atlas_snapshot_key)
+          atlas: (ws.state.atlas ?? []).map(({ repo, sha, key, cached }) => ({
+            repo,
+            sha,
+            key,
+            cached,
+          })),
+        },
         log: [prepareLog(timings)],
       };
     } catch (e) {

@@ -1320,6 +1320,7 @@ export async function roundStepFinished(
   const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flowId));
   if (!round || round.status !== 'fixing') return;
   const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, nodeRunId));
+  if (outcome === 'done') await keepAtlasKeys(tx, flowId, run?.structuredOutput);
   const q = outcome === 'asked' && run ? questionOf(run.structuredOutput) : null;
   if (q) {
     const row = await recordQuestion(tx, ctx, round, run!, q);
@@ -1351,6 +1352,25 @@ export async function roundStepFinished(
         fence_token: round.fenceToken,
       },
     });
+}
+
+/**
+ * Which Repo Atlas of each repository is the latest one (06 §5.7 item 4), as the prepared step reports
+ * it. A cache position, not a setting: no revision, no record.
+ */
+async function keepAtlasKeys(tx: Tx, flowId: string, output: unknown) {
+  const made = (output as { atlas?: unknown } | null)?.atlas;
+  if (!Array.isArray(made) || !made.length) return;
+  const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
+  const specs = (flow?.plan as Plan | undefined)?.repos ?? [];
+  for (const a of made as { repo?: unknown; key?: unknown }[]) {
+    const spec = specs.find((x) => x.name === a.repo);
+    if (!spec || typeof a.key !== 'string' || a.key.length > 200) continue;
+    await tx
+      .update(repos)
+      .set({ atlasSnapshotKey: a.key })
+      .where(and(eq(repos.id, spec.id), sql`atlas_snapshot_key is distinct from ${a.key}`));
+  }
 }
 
 /** A stopped step in a notice: the reason in the same words as the workbench (06 §5.7). */

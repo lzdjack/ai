@@ -29,6 +29,7 @@ import {
   RUNNER_LABEL,
   sweepOrphans,
 } from './sandbox/orphans.ts';
+import { ATLAS_DEFAULTS } from './steps/atlas.ts';
 import { envLogin } from './steps/env-login.ts';
 import { fixStep } from './steps/fix.ts';
 import { prepareStep } from './steps/prepare.ts';
@@ -50,6 +51,11 @@ const Env = Type.Object({
   CC_AGENT_RUNTIME: Type.String({ default: '@cloudcraft/runtime-pi' }),
   /** the model proxy's control socket; defaults to <data dir>/run/llm-proxy.sock */
   CC_LLM_PROXY_SOCKET: Type.Optional(Type.String()),
+  /** the Repo Atlas of each repository the AI step starts with (06 §5.7 item 4); 0 lines: none */
+  CC_ATLAS_MAX_LINES: Type.Integer({ minimum: 0, default: ATLAS_DEFAULTS.maxLines }),
+  CC_ATLAS_MAX_TOKENS: Type.Integer({ minimum: 0, default: ATLAS_DEFAULTS.maxTokens }),
+  /** commits of a repository whose atlas is kept (06 §3.6) */
+  CC_ATLAS_KEEP: Type.Integer({ minimum: 1, default: ATLAS_DEFAULTS.keep }),
 });
 type Env = Static<typeof Env>;
 
@@ -106,7 +112,21 @@ const gitAuth = gitAuthSource({
   keyFile: path.join(dir, 'bot_exec.key'),
   fallbackToken: env.CC_RUNNER_GIT_TOKEN,
 });
-const workspaces = new Workspaces({ image: image.tag, root: workRoot, cacheRoot, gitAuth, labels });
+const workspaces = new Workspaces({
+  image: image.tag,
+  root: workRoot,
+  cacheRoot,
+  gitAuth,
+  labels,
+  atlas: {
+    dir: path.join(env.CC_DATA_DIR, 'repo-atlas'),
+    limits: {
+      maxLines: env.CC_ATLAS_MAX_LINES,
+      maxTokens: env.CC_ATLAS_MAX_TOKENS,
+      keep: env.CC_ATLAS_KEEP,
+    },
+  },
+});
 const uploadEvidence = async (
   step: StepAssignment,
   name: string,
