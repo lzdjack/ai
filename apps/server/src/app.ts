@@ -105,7 +105,11 @@ export function buildApp(o: {
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
-  assistantRoutes(app, o.db, o.accounts, { evidenceDir, proxy: o.modelProxy });
+  assistantRoutes(app, o.db, o.accounts, {
+    evidenceDir,
+    proxy: o.modelProxy,
+    connectors: o.sources.connectors,
+  });
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

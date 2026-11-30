@@ -1,7 +1,10 @@
-// /v1 routes of the ticket's AI and the Bot's questions (docs/06 §5.6, §6.2, §11.3; 01 §3.4).
+// /v1 routes of the ticket's AI, the global assistant and the Bot's questions (docs/06 §2.8, §5.6, §6.2,
+// §11.3; 01 §3.4, §4).
 import {
   AnswerQuestionRequest,
+  AskGlobalAiRequest,
   AskTicketAiRequest,
+  ResolveAssistantActionRequest,
   RetryRoundRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -10,10 +13,20 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { resolveAction } from '../service/assistant-action-service.ts';
+import {
+  askGlobalAi,
+  globalAiSessions,
+  globalAiThread,
+  type GlobalAiDeps,
+} from '../service/global-ai-service.ts';
+import type { ConnectorRegistry } from '../service/plugins.ts';
 import { askTicketAi, ticketAiThread, type TicketAiDeps } from '../service/ticket-ai-service.ts';
 import { answerQuestion, retryRound } from '../service/ticket-service.ts';
 
 const uuid = Type.String({ format: 'uuid' });
+const Ws = Type.Object({ ws: uuid });
+const Session = Type.Object({ session_id: Type.Optional(uuid) });
 const Item = Type.Object({ ws: uuid, id: uuid });
 const Question = Type.Object({ ws: uuid, id: uuid, qid: uuid });
 
@@ -21,8 +34,9 @@ export function assistantRoutes(
   app: FastifyInstance,
   db: Db,
   a: AccountSettings,
-  deps: TicketAiDeps,
+  deps: TicketAiDeps & { connectors: ConnectorRegistry },
 ) {
+  const global: GlobalAiDeps = { ...deps, secret: a.authSecret };
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -51,4 +65,39 @@ export function assistantRoutes(
     const { ws, id } = req.params as Static<typeof Item>;
     return askTicketAi(db, deps, user(req), ws, id, req.body as AskTicketAiRequest);
   });
+
+  // ---------- the global assistant (M2d-1) ----------
+  const G = '/v1/workspaces/:ws/assistant';
+  app.get(G, { schema: { params: Ws, querystring: Session } }, async (req) => {
+    const { ws } = req.params as Static<typeof Ws>;
+    const { session_id } = req.query as Static<typeof Session>;
+    return globalAiThread(db, global, user(req), ws, session_id);
+  });
+  app.get(`${G}/sessions`, { schema: { params: Ws } }, async (req) =>
+    globalAiSessions(db, user(req), (req.params as Static<typeof Ws>).ws),
+  );
+  app.post(G, { schema: { params: Ws, body: AskGlobalAiRequest } }, async (req) =>
+    askGlobalAi(
+      db,
+      global,
+      user(req),
+      (req.params as Static<typeof Ws>).ws,
+      req.body as AskGlobalAiRequest,
+    ),
+  );
+  app.post(
+    `${G}/actions/:id/resolve`,
+    { schema: { params: Item, body: ResolveAssistantActionRequest } },
+    async (req) => {
+      const { ws, id } = req.params as Static<typeof Item>;
+      return resolveAction(
+        db,
+        global,
+        user(req),
+        ws,
+        id,
+        req.body as ResolveAssistantActionRequest,
+      );
+    },
+  );
 }

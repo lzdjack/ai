@@ -82,7 +82,7 @@ async function catalog(): Promise<{ tenant: CatalogTable[]; others: string[] }> 
   return { tenant: tenant.sort((a, b) => a.name.localeCompare(b.name)), others };
 }
 
-/** A value satisfying NOT NULL and CHECK (… = ANY (ARRAY['x'::text, …])) for a synthetic row. */
+/** A value satisfying NOT NULL and CHECK (… = ANY (ARRAY['x'::text, …]) or = 'x'::text) for a synthetic row. */
 function valueFor(table: CatalogTable, col: Column, space: Space): string | null {
   if (col.name === table.wsColumn) return space.workspaceId;
   if (col.name === 'project_id') return space.projectId;
@@ -90,7 +90,12 @@ function valueFor(table: CatalogTable, col: Column, space: Space): string | null
   if (col.name === TENANT_TABLES.find((x) => x.name === table.name)?.ownerColumn)
     return space.userId;
   const allowed = table.checks
-    .find((d) => d.includes(`(${col.name} = ANY`) || d.includes(`((${col.name})::text = ANY`))
+    .find(
+      (d) =>
+        d.includes(`(${col.name} = ANY`) ||
+        d.includes(`((${col.name})::text = ANY`) ||
+        d.includes(`(${col.name} = '`),
+    )
     ?.match(/'([^']+)'/)?.[1];
   if (allowed) return allowed;
   if (col.type === 'uuid') return crypto.randomUUID();

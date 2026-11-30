@@ -211,6 +211,13 @@
       "when": 1796000058301,
       "tag": "0029_plugin_base",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796001111344,
+      "tag": "0030_assistant_actions",
+      "breakpoints": true
     }
   ]
 }
