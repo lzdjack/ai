@@ -6,6 +6,7 @@ import {
   isReadKey,
   manifestKeys,
   type ActionGate,
+  type HostScope,
   type ModuleState,
   type PluginManifest,
   type PluginRiskLevel,
@@ -26,6 +27,10 @@ export const lockModules = (tx: Tx, ctx: ActorCtx) =>
 
 export const manifestOf = (m: ModuleEntity) => m.manifestJson as PluginManifest;
 export const approvedOf = (m: ModuleEntity) => m.approvedPermissions as Approved;
+
+/** The Host API scopes in force: approved here and still asked for by the installed version. */
+export const scopesOf = (m: ModuleEntity): HostScope[] =>
+  (manifestOf(m).host_scopes ?? []).filter((x) => m.approvedHostScopes.includes(x));
 
 export function moduleRows(tx: Tx): Promise<ModuleEntity[]> {
   return tx.select().from(workspaceModules).where(isNull(workspaceModules.deletedAt));

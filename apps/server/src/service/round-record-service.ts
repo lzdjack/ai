@@ -53,6 +53,33 @@ const image = (e: Evidence): RoundImage => ({
   purged: e.storageState !== 'active',
 });
 
+/** The diff snapshots against the base of a delivered round, in the order of its card's repos. */
+export async function deliveredDiffs(
+  tx: Tx,
+  round: typeof rounds.$inferSelect,
+): Promise<(Evidence | null)[]> {
+  const count = (round.deliveryPayload as DeliveryCard | null)?.repos.length ?? 0;
+  if (!round.flowInstanceId || !count) return [];
+  const files = await tx
+    .select({ e: evidences })
+    .from(evidences)
+    .innerJoin(nodeRuns, eq(nodeRuns.id, evidences.nodeRunId))
+    .where(
+      and(
+        eq(nodeRuns.flowInstanceId, round.flowInstanceId),
+        eq(nodeRuns.status, 'done'),
+        eq(evidences.kind, 'diff'),
+        eq(evidences.storageState, 'active'),
+        isNull(evidences.deletedAt),
+      ),
+    )
+    .orderBy(desc(nodeRuns.attemptNo));
+  return Array.from(
+    { length: count },
+    (_, i) => files.find((f) => f.e.name === diffName('base', i))?.e ?? null,
+  );
+}
+
 export function roundRecord(
   db: Db,
   userId: string,

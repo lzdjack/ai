@@ -1,0 +1,2 @@
+ALTER TABLE "module_records" ADD COLUMN "record_key" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "module_records_key" ON "module_records" USING btree ("workspace_id","module_id","entity_type",coalesce("ticket_id", '00000000-0000-0000-0000-000000000000'::uuid),"record_key") WHERE "module_records"."record_key" is not null and "module_records"."deleted_at" is null;

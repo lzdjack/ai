@@ -5,6 +5,7 @@ import type { Config } from '@cloudcraft/config';
 import type { AccountSettings } from './account-service.ts';
 import type { OpsSettings } from './ops-service.ts';
 import { smtpMailer } from './mailer.ts';
+import type { PluginSettings } from './plugin-event-service.ts';
 import { loadConnectors, loadModules } from './plugins.ts';
 import type { SourceSettings } from './source-service.ts';
 
@@ -28,6 +29,11 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
  * plugins named in CC_CONNECTOR_PLUGINS and the other plugins in CC_MODULE_PLUGINS.
  */
 export async function sourceSettings(c: Config): Promise<SourceSettings> {
+  const modules = await loadModules(
+    c.CC_MODULE_PLUGINS.split(',')
+      .map((x) => x.trim())
+      .filter(Boolean),
+  );
   const keyFile = path.join(c.CC_DATA_DIR, 'keys', 'dev-master.key');
   return {
     masterKey: Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'base64'),
@@ -36,14 +42,21 @@ export async function sourceSettings(c: Config): Promise<SourceSettings> {
         .map((x) => x.trim())
         .filter(Boolean),
     ),
-    modules: await loadModules(
-      c.CC_MODULE_PLUGINS.split(',')
-        .map((x) => x.trim())
-        .filter(Boolean),
-    ),
+    modules: modules.manifests,
+    moduleEntries: modules.entries,
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
   };
 }
+
+/** How plugins are handed events, and where they reach the Host API (06 §12.3). */
+export const pluginSettings = (c: Config): PluginSettings => ({
+  hostUrl: `http://127.0.0.1:${c.CC_APP_PORT}/v1/host`,
+  timeoutMs: c.CC_PLUGIN_TIMEOUT_MS,
+  attempts: c.CC_PLUGIN_EVENT_ATTEMPTS,
+  retrySeconds: c.CC_PLUGIN_RETRY_SECONDS,
+  concurrency: c.CC_PLUGIN_CONCURRENCY,
+  memoryMb: c.CC_PLUGIN_MEMORY_MB,
+});
 
 /** Alert thresholds of the operations metrics (06 §13.5). */
 export function opsSettings(c: Config): OpsSettings {
