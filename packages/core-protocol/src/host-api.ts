@@ -24,6 +24,10 @@ export const HOST_SCOPES = [
   'notify.send',
   /** ask people in the bell to confirm one of its tools being run (06 §12.6 tile 3) */
   'tickets.requestConfirm',
+  /** release targets, their history and what a rollback would change, read with the caller's account */
+  'releases:read',
+  /** roll an environment back, as the person who typed its code (06 §7.4 item 4) */
+  'releases.rollback',
   'storage.put',
   'storage.get',
   'storage.query',

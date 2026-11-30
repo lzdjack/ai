@@ -1,6 +1,11 @@
 // The delivery segment (docs/06 §2.6, §3.3, §2.4 release_configs): what cr_merge, release_deploy and
 // the retest gate of a delivery flow produce. node_runs stay the progress; these are the records.
-import { MR_STATES, RELEASE_SLOTS, RELEASE_STATUSES } from '@cloudcraft/core-protocol';
+import {
+  MR_STATES,
+  RELEASE_SLOTS,
+  RELEASE_STATUSES,
+  ROLLBACK_STATUSES,
+} from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import {
   foreignKey,
@@ -270,16 +275,22 @@ export const testRecords = projectTable(
 );
 
 /**
- * One emergency rollback (06 §2.6 rollbacks, §7.4 item 4, §13.6 item 6). Reserved in M2a; the optional
- * rollback plugin writes it from M2c-1 (its states come with it). The text the operator was shown is
- * kept as it was (06 §9.4), like reviews.
+ * One emergency rollback (06 §2.6 rollbacks, §7.4 item 4), written through the Host API by a rollback
+ * plugin for the person who typed the environment's code. The text the operator was shown is kept as
+ * it was (06 §9.4), like reviews.
  */
 export const rollbacks = projectTable(
   'rollbacks',
   {
+    repoId: uuid().notNull(),
     environmentId: uuid().notNull(),
+    status: text().notNull().default('queued'),
+    failure: text(),
+    errorRaw: text(),
+    method: text(),
+    command: text(),
     targetRef: jsonb().notNull().default({}),
-    /** what was live before, and the version it went back to */
+    /** what was live before, and the version it went back to (no values of passwords or keys) */
     beforeSnapshot: jsonb(),
     targetSnapshot: jsonb(),
     /** the commit taken off the environment: it must be reverted before it goes to production again */
@@ -287,12 +298,33 @@ export const rollbacks = projectTable(
     operatorId: uuid().references(() => users.id),
     /** the env_code the operator typed to confirm */
     confirmEnvCode: text(),
+    reason: text().notNull().default(''),
+    /** the operator's click: pressing again finds this row */
+    requestKey: text(),
+    flowInstanceId: uuid(),
+    /** every repository whose version lives in the same place: their releases wait for this one */
+    scopeRepoIds: uuid()
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    /** R-<seq_no> of the releases it paused */
+    pausedReleases: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     /** read-back and business checks, including re-checks, manual recovery and going further back */
     verification: jsonb(),
     ticketId: uuid(),
     textSnapshot: text(),
+    startedAt: ts(),
+    finishedAt: ts(),
   },
   (t) => [
+    foreignKey({
+      name: 'rollbacks_repo_fk',
+      columns: [t.workspaceId, t.repoId],
+      foreignColumns: [repos.workspaceId, repos.id],
+    }),
     foreignKey({
       name: 'rollbacks_env_fk',
       columns: [t.workspaceId, t.environmentId],
@@ -304,5 +336,10 @@ export const rollbacks = projectTable(
       foreignColumns: [tickets.workspaceId, tickets.id],
     }),
     index('rollbacks_env_idx').on(t.environmentId, t.createdAt),
+    uniqueIndex('rollbacks_open_key')
+      .on(t.repoId, t.environmentId)
+      .where(sql`status in ('queued', 'running')`),
+    uniqueIndex('rollbacks_request_key').on(t.workspaceId, t.operatorId, t.requestKey),
+    enumCheck('rollbacks_status_check', 'status', ROLLBACK_STATUSES),
   ],
 );

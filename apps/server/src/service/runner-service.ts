@@ -44,11 +44,9 @@ import { usedSkills } from './skill-service.ts';
 import { applySupplementAcks, supplementsFor, unreadSupplements } from './supplement-service.ts';
 import { answersFor, evidenceFor, retryNotesFor } from './bot-question-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
-import {
-  deliveryStepFinished,
-  isExecutorDeliveryStep,
-  prepareDeliveryStep,
-} from './release-step-service.ts';
+import { defer, deliveryStepFinished, prepareDeliveryStep } from './release-step-service.ts';
+import { isExecutorDeliveryStep } from './release-pause.ts';
+import { isRollbackStep, prepareRollbackStep, rollbackStepFinished } from './rollback-service.ts';
 import { insertRow, updateRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { BOT_STEP, RELEASE_STEP, pgOrchestrator, publishNodeRun } from '../orchestrator/flow.ts';
@@ -226,6 +224,11 @@ async function assignment(
     if (!extra) return null;
     config = { ...config, ...extra };
   }
+  // a rollback waits while a release is changing the same place
+  if (isRollbackStep(flow) && !(await prepareRollbackStep(tx, ctx, run, flow))) {
+    await defer(tx, item.id, 3);
+    return null;
+  }
   // a step run again after its workspace was dropped builds it on the branch this round's prepare
   // took: the plan names fix/<project>/M-n, prepare may have moved to -2 when that name was taken
   if (flow.kind === 'round' && node.node_kind === 'ai_agent') {
@@ -365,6 +368,15 @@ export async function completeRoundStep(
       p.node_run_id,
       // only a round's AI step asks people
       req.outcome === 'asked' ? 'failed' : req.outcome,
+      req.output,
+      req.error,
+    );
+    await rollbackStepFinished(
+      tx,
+      ctx,
+      p.flow_instance_id,
+      p.node_run_id,
+      req.outcome === 'done' ? 'done' : 'failed',
       req.output,
       req.error,
     );

@@ -500,20 +500,28 @@ export async function runCraft(
 
 // ---------- the Host API credential ----------
 
-/** The plugin and project a held lease (an event's delivery or a call) lets a plugin act in. */
+/**
+ * The plugin and project a held lease (an event's delivery or a call) lets a plugin act in. `caller`:
+ * the person whose own click or command it is, with what they sent; null for events, views and flows.
+ */
 export async function accessOfLease(tx: Tx, workItemId: string) {
   const [item] = await tx.select().from(workItems).where(eq(workItems.id, workItemId));
   if (!item) return null;
   if (item.kind === OUTBOX_DELIVER) {
     const x = await eventOfLease(tx, workItemId);
-    return x ? { module: x.module, projectId: x.event.project_id } : null;
+    return x ? { module: x.module, projectId: x.event.project_id, caller: null } : null;
   }
   let moduleId: string;
   let projectId: string;
+  let caller: { userId: string; arguments: Record<string, unknown> } | null = null;
   if (item.kind === PLUGIN_CALL || item.kind === PLUGIN_VIEW) {
     const p = item.payload as { module_id: string; project_id: string };
     moduleId = p.module_id;
     projectId = p.project_id;
+    if (item.kind === PLUGIN_CALL) {
+      const { actor_user_id, arguments: args } = item.payload as CallPayload;
+      caller = { userId: actor_user_id, arguments: args };
+    }
   } else if (item.kind === PLUGIN_STEP) {
     const { run, flow } = await getNodeRunWithFlow(
       tx,
@@ -524,7 +532,7 @@ export async function accessOfLease(tx: Tx, workItemId: string) {
     projectId = flow.projectId;
   } else return null;
   const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
-  return m ? { module: m, projectId } : null;
+  return m ? { module: m, projectId, caller } : null;
 }
 
 // ---------- flow steps and calls cut off (cc-sys) ----------

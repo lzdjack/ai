@@ -20,11 +20,15 @@ import {
   type ModuleRecordRow,
   type PostCardRequest,
   type RequestConfirmRequest,
+  type RollbackQuery,
   type SendNotifyRequest,
   type SetBadgeRequest,
+  type StartRollbackReadRequest,
+  type StartRollbackRequest,
   type StorageGetQuery,
   type StoragePutRequest,
   type TriggerReworkRequest,
+  type VerifyRollbackRequest,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { LeaseLostError, withLeaseTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
@@ -58,6 +62,9 @@ import { notify } from './notify-service.ts';
 import { accessOfLease } from './plugin-call-service.ts';
 import { leaseOfToken, reposOf } from './plugin-event-service.ts';
 import { deliveredDiffs } from './round-record-service.ts';
+import * as rb from './rollback-service.ts';
+import type { Caller } from './rollback-service.ts';
+import type { ConnectorRegistry } from './plugins.ts';
 import { reworkInReview, ticketNo } from './ticket-service.ts';
 
 export interface HostCall {
@@ -70,7 +77,13 @@ export interface HostCall {
 async function asPlugin<T>(
   c: HostCall,
   scope: HostScope,
-  fn: (tx: Tx, ctx: ActorCtx, m: ModuleEntity, projectId: string) => Promise<T>,
+  fn: (
+    tx: Tx,
+    ctx: ActorCtx,
+    m: ModuleEntity,
+    projectId: string,
+    caller: Caller | null,
+  ) => Promise<T>,
 ): Promise<T> {
   const lease = leaseOfToken(c.token);
   if (!lease) throw new ApiFailure(401, 'host.unauthorized');
@@ -89,7 +102,7 @@ async function asPlugin<T>(
         requestId: c.requestId,
         moduleId: x.module.moduleId,
       };
-      return fn(tx, ctx, x.module, x.projectId);
+      return fn(tx, ctx, x.module, x.projectId, x.caller);
     });
   } catch (e) {
     if (e instanceof LeaseLostError) throw new ApiFailure(401, 'host.unauthorized');
@@ -407,3 +420,59 @@ export function storageGet(c: HostCall, q: StorageGetQuery): Promise<ModuleRecor
 export function storageQuery(c: HostCall, q: ModuleRecordQuery): Promise<ModuleRecordList> {
   return asPlugin(c, 'storage.query', (tx, _ctx, m) => recordPage(tx, m.moduleId, q));
 }
+
+// ---------- emergency rollback (06 §7.4 item 4) ----------
+
+/** In the name of the person whose own call this is; events, views and flows (AI) have none. */
+function asPerson<T>(
+  c: HostCall,
+  scope: HostScope,
+  fn: (tx: Tx, ctx: ActorCtx, projectId: string, who: Caller) => Promise<T>,
+): Promise<T> {
+  return asPlugin(c, scope, (tx, ctx, _m, projectId, caller) => {
+    if (!caller) throw new ApiFailure(403, 'rollback.person_only');
+    return fn(tx, { ...ctx, actorUserId: caller.userId }, projectId, caller);
+  });
+}
+
+export const hostRollbackTargets = (c: HostCall, reg: ConnectorRegistry) =>
+  asPerson(c, 'releases:read', async (tx, _ctx, projectId, who) => ({
+    items: await rb.rollbackTargets(tx, reg, projectId, who.userId),
+  }));
+
+export const hostStartRollbackRead = (
+  c: HostCall,
+  reg: ConnectorRegistry,
+  req: StartRollbackReadRequest,
+) =>
+  asPerson(c, 'releases:read', (tx, ctx, projectId, who) =>
+    rb.startRollbackRead(tx, ctx, reg, projectId, who, req),
+  );
+
+export const hostRollbackRead = (c: HostCall, reg: ConnectorRegistry, id: string) =>
+  asPerson(c, 'releases:read', (tx, _ctx, projectId, who) =>
+    rb.rollbackRead(tx, reg, projectId, who, id),
+  );
+
+export const hostRollbacks = (c: HostCall, q: RollbackQuery) =>
+  asPerson(c, 'releases:read', async (tx, _ctx, projectId) => ({
+    items: await rb.rollbackRows(tx, projectId, q),
+  }));
+
+export const hostRollback = (c: HostCall, id: string) =>
+  asPerson(c, 'releases:read', (tx, _ctx, projectId) => rb.rollbackRow(tx, projectId, id));
+
+export const hostStartRollback = (c: HostCall, reg: ConnectorRegistry, req: StartRollbackRequest) =>
+  asPerson(c, 'releases.rollback', (tx, ctx, projectId, who) =>
+    rb.startRollback(tx, ctx, reg, projectId, who, req),
+  );
+
+export const hostCancelRollback = (c: HostCall, id: string) =>
+  asPerson(c, 'releases.rollback', (tx, ctx, projectId) =>
+    rb.cancelRollback(tx, ctx, projectId, id),
+  );
+
+export const hostVerifyRollback = (c: HostCall, id: string, req: VerifyRollbackRequest) =>
+  asPerson(c, 'releases.rollback', (tx, ctx, projectId, who) =>
+    rb.verifyRollback(tx, ctx, projectId, who, id, req),
+  );

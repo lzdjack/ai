@@ -30,7 +30,7 @@ export const PLUGIN_STEP = 'plugin_step';
 /** Node kinds that run in the code sandbox of a Bot executor (06 §5.1). */
 export const BOT_NODE_KINDS = new Set(['host_prepare', 'ai_agent', 'deterministic_verify']);
 /** craft slots the release executor runs; build runs in a build sandbox, notify in cc-sys */
-const RELEASE_SLOTS = new Set(['publish', 'release', 'verify']);
+const RELEASE_SLOTS = new Set(['publish', 'release', 'verify', 'rollback']);
 
 /**
  * Who runs an auto node: the Bot executor for sandbox nodes and craft build (no credentials, no
@@ -86,7 +86,7 @@ export interface OrchestratorPort {
     ctx: ActorCtx,
     f: {
       projectId: string;
-      kind: 'round' | 'delivery' | 'bundle' | 'eval' | 'trial_build' | 'health_check';
+      kind: 'round' | 'delivery' | 'bundle' | 'eval' | 'trial_build' | 'health_check' | 'rollback';
       plan: Plan;
     },
   ): Promise<string>;

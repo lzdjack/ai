@@ -102,7 +102,7 @@ export function buildApp(o: {
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins);
-  hostRoutes(app, o.db, evidenceDir);
+  hostRoutes(app, o.db, evidenceDir, o.sources.connectors);
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
