@@ -82,6 +82,8 @@ export const RoleRow = Type.Object({
   is_owner: Type.Boolean(),
   /** what the role grants now (built-in roles: the code's keys plus plugin keys stored on top) */
   permissions: Type.Array(Type.String()),
+  /** the role a custom role was copied from, as it is called now (deleted ones included) */
+  copied_from: Nullable(Type.Object({ key: Type.String(), name: Nullable(Type.String()) })),
   /** members bound to it across the workspace */
   member_count: Type.Integer(),
   rev: Type.Integer(),

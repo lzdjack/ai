@@ -49,6 +49,17 @@
   width: 100%;
   min-width: 0;
 }
+.ot-item.has-sub {
+  height: auto;
+  min-height: 31px;
+  padding: 5px 8px;
+}
+.ot-sub {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--text-3);
+}
 .ot-item:not(.on):hover {
   background: var(--hover-tint);
 }
@@ -182,6 +193,13 @@ button.admin-portal {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.pcard.is-dim {
+  background: var(--well);
+}
+.pcard.is-dim > .ph0,
+.pcard.is-dim .org-perm > .col {
+  opacity: 0.68;
 }
 .org-perm {
   padding: 6px 0;

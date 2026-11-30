@@ -110,6 +110,9 @@ export default {
       { action: 'deploy', name: '执行高危操作', risk_level: 'high' },
     ],
     host_scopes: ['tickets:read', 'storage.get', 'tickets.requestConfirm'],
+    notify_kinds: [
+      { key: 'deploy_done', name: '部署结果', hint: '已装插件 · 部署结束后', mobile: false },
+    ],
     contributes: {
       connectors: [{ category: 'notify' }],
       runtimes: [{ id: 'test-runtime' }],
@@ -162,6 +165,7 @@ export default {
           token: { type: 'string', format: 'secret', title: '访问令牌' },
           env: { type: 'string', enum: ['测试', '正式'], title: '默认环境', scope: 'project' },
           label: { type: 'string', title: '我的称呼', scope: 'user' },
+          my_token: { type: 'string', format: 'secret', title: '我的令牌', scope: 'user' },
           notify: { type: 'boolean', title: '出错时提醒我', scope: 'user' },
         },
       },

@@ -1,6 +1,6 @@
 // 设置 → 我的账号 (P11b; design PC-设置-我的账号, 01 §10.14): who one is, one's own accounts on the connected
-// systems (the form comes from each plugin's personal_auth_schema), the look of this device, and what
-// one may do in each project.
+// systems (the form comes from each plugin's personal_auth_schema) and in plugins that take a secret of
+// one's own (plugin-account.tsx), the look of this device, and what one may do in each project.
 import {
   CAPABILITIES,
   type CapabilityState,
@@ -27,6 +27,8 @@ import { ago } from './intake-parts.tsx';
 import { fieldsOf, type FieldSchema } from './onboarding-drawers.tsx';
 import { Mark, errText } from './onboarding-parts.tsx';
 import { PasswordDialog, type PasswordCalls } from './password-dialog.tsx';
+import { PluginAccountCard, readPluginAccounts, type PluginAccount } from './plugin-account.tsx';
+import type { MarketCalls } from './plugin-market.tsx';
 import { PageHead, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -36,6 +38,9 @@ export function SettingsAccounts(p: {
   platform: PlatformCalls;
   plugins: () => Promise<PluginInfo[]>;
   password: PasswordCalls;
+  market: Pick<MarketCalls, 'modules' | 'settings' | 'saveSettings'>;
+  /** reads again whenever a plugin is installed, switched or removed */
+  follow?: (read: () => Promise<unknown>) => () => void;
   me: Me;
   workspaceId: string;
   nav: SettingsNav;
@@ -43,9 +48,10 @@ export function SettingsAccounts(p: {
   onChanged?: () => void;
 }) {
   const t = useT();
-  const { platform, plugins: readPlugins } = p;
+  const { platform, plugins: readPlugins, market, follow } = p;
   const [accounts, setAccounts] = useState<PersonalAccountRow[] | null>(null);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  const [own, setOwn] = useState<PluginAccount[]>([]);
   const [can, setCan] = useState<MyCapabilities['items'] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pw, setPw] = useState<'open' | 'done' | null>(null);
@@ -58,6 +64,14 @@ export function SettingsAccounts(p: {
     readPlugins().then(setPlugins, () => setPlugins([]));
   }, [platform, readPlugins]);
   useEffect(load, [load]);
+  const loadOwn = useCallback(
+    () => readPluginAccounts(market).then(setOwn, (e) => setError(errText(e))),
+    [market],
+  );
+  useEffect(() => {
+    if (follow) return follow(loadOwn);
+    void loadOwn();
+  }, [follow, loadOwn]);
 
   const space = p.me.workspaces.find((w) => w.id === p.workspaceId)?.name ?? '';
   const identities = [
@@ -101,7 +115,7 @@ export function SettingsAccounts(p: {
                 {t('pw.title')}
               </button>
             </Card>
-            {accounts?.length ? (
+            {accounts && accounts.length + own.length > 0 ? (
               <div className="cn-grid">
                 {accounts.map((a) => (
                   <AccountCard
@@ -113,6 +127,14 @@ export function SettingsAccounts(p: {
                       load();
                       p.onChanged?.();
                     }}
+                  />
+                ))}
+                {own.map((a) => (
+                  <PluginAccountCard
+                    key={a.module.id}
+                    account={a}
+                    calls={market}
+                    onChanged={() => void loadOwn()}
                   />
                 ))}
               </div>

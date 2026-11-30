@@ -8,6 +8,8 @@ import type {
   IdentityIssueRow,
   IdentityRow,
   Member,
+  ModuleList,
+  ModuleRow,
   OrgUnitRow,
   PluginInfo,
   ProjectRow,
@@ -65,14 +67,18 @@ export function IntakeMembers(p: {
   meId: string;
   /** reads again whenever a member, role or department changes (the change stream) */
   follow?: (read: () => Promise<unknown>) => () => void;
+  /** the installed plugins, whose permissions roles can be given */
+  modules: () => Promise<ModuleList>;
+  onMarket: () => void;
   onChanged?: () => void;
 }) {
   const t = useT();
-  const { calls, intake, org } = p;
+  const { calls, intake, org, modules: readModules } = p;
   const [tab, setTab] = useState<Tab>('members');
   const [ws, setWs] = useState<WorkspaceDetail | null>(null);
   const [members, setMembers] = useState<Member[] | null>(null);
   const [roles, setRoles] = useState<RoleRow[]>([]);
+  const [modules, setModules] = useState<ModuleRow[]>([]);
   const [units, setUnits] = useState<OrgUnitRow[]>([]);
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [identities, setIdentities] = useState<IdentityRow[]>([]);
@@ -86,23 +92,25 @@ export function IntakeMembers(p: {
   const [fixer, setFixer] = useState<{ issue: IdentityIssueRow; way: FixerWay } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // members, roles and departments: what the change stream announces
+  // members, roles, departments and plugins: what the change stream announces
   const loadOrg = useCallback(async () => {
     try {
-      const [w, ms, rs, us] = await Promise.all([
+      const [w, ms, rs, us, pls] = await Promise.all([
         org.workspace(),
         org.members(),
         org.roles(),
         org.orgUnits(),
+        readModules(),
       ]);
       setWs(w);
       setRoles(rs);
+      setModules(pls.items);
       setUnits(us);
       setMembers(ms);
     } catch (e) {
       setError(errText(e));
     }
-  }, [org]);
+  }, [org, readModules]);
   // identities, connectors, projects and the open fixer issues
   const loadRest = useCallback(async () => {
     try {
@@ -671,10 +679,12 @@ export function IntakeMembers(p: {
             roles={roles}
             members={members ?? []}
             units={units}
+            modules={modules}
             canManage={canRoles}
             selected={roleId}
             onSelect={setRoleId}
             onChanged={() => void loadOrg()}
+            onMarket={p.onMarket}
           />
         )}
       </main>

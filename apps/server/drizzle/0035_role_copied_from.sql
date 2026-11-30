@@ -1,0 +1,2 @@
+ALTER TABLE "roles" ADD COLUMN "copied_from_id" uuid;--> statement-breakpoint
+ALTER TABLE "roles" ADD CONSTRAINT "roles_copied_from_fk" FOREIGN KEY ("workspace_id","copied_from_id") REFERENCES "public"."roles"("workspace_id","id") ON DELETE no action ON UPDATE no action;
