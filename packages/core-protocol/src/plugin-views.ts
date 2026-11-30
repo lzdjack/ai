@@ -3,6 +3,7 @@
 // `onView` answers; the 「插件设置」 drawer is drawn from `contributes.configuration`; an action a plugin
 // wants done waits in the bell as a confirmation card. Sandboxed micro-apps (L3) are not in phase one.
 import { Type, type Static } from 'typebox';
+import { PluginActionField } from './capabilities.ts';
 import { BADGE_TONES } from './host-api.ts';
 import { VIEW_PAGES, type PluginSlot } from './modules.ts';
 
@@ -25,6 +26,10 @@ export const PluginViewAction = Type.Object({
   tool: Type.String({ minLength: 1, maxLength: 64 }),
   arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   primary: Type.Optional(Type.Boolean()),
+  /** asked for in a dialog first; what is filled in joins `arguments` */
+  fields: Type.Optional(Type.Array(PluginActionField, { maxItems: 20 })),
+  /** asked whether to go on: it changes something */
+  confirm: Type.Optional(Type.String({ maxLength: 200 })),
 });
 export type PluginViewAction = Static<typeof PluginViewAction>;
 
@@ -86,7 +91,16 @@ export type PluginViewList = Static<typeof PluginViewList>;
 export const RenderViewRequest = Type.Object({ ticket_id: Type.Optional(Uuid) });
 export type RenderViewRequest = Static<typeof RenderViewRequest>;
 /** null: nothing to show now (a banner or a card takes no room) */
-export const RenderViewResult = Type.Object({ content: Nullable(PluginViewContent) });
+export const RenderViewResult = Type.Object({
+  content: Nullable(
+    Type.Object({
+      ...PluginViewContent.properties,
+      // what a plugin draws is three at most; a service the workspace took in has a button for each
+      // capability, folded into a menu where there is no room
+      actions: Type.Optional(Type.Array(PluginViewAction)),
+    }),
+  ),
+});
 export type RenderViewResult = Static<typeof RenderViewResult>;
 
 // ---------- 「插件设置」 ----------

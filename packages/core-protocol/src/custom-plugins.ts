@@ -1,0 +1,205 @@
+// Plugins a workspace makes itself (docs/06 §12.1 L1 and L2): a YAML file of commands and steps, run on
+// the workspace's own executors, or an MCP service that is already there, called through the host. Both
+// become a manifest like any other plugin's, so the market, keys, buttons, flow steps and the assistant
+// treat them alike.
+import { Type, type Static } from 'typebox';
+import type { PluginActionField } from './capabilities.ts';
+
+/** Ids of a workspace's own plugins; no loaded plugin may take one. */
+export const CUSTOM_PREFIX = 'own-';
+export const isCustomId = (id: string) => id.startsWith(CUSTOM_PREFIX);
+
+export const CUSTOM_KINDS = ['yaml', 'mcp'] as const;
+export type CustomKind = (typeof CUSTOM_KINDS)[number];
+/** 「放到哪」: steps of a flow, buttons on a ticket, or both */
+export const CUSTOM_PLACES = ['both', 'flow', 'ticket'] as const;
+export type CustomPlace = (typeof CUSTOM_PLACES)[number];
+
+// ---------- L1: YAML ----------
+
+/** What a command may name in {{ }}; filled in by the core with checked values, never with free text. */
+export const YAML_VARS = ['app', 'env'] as const;
+export type YamlVar = (typeof YAML_VARS)[number];
+
+export type YamlStep =
+  | { kind: 'run'; command: string; title: string; script: string }
+  | { kind: 'wait'; role: string; title: string };
+
+/** A checked file. */
+export interface YamlSpec {
+  name: string;
+  version: string;
+  description: string;
+  craft: string[];
+  vars: YamlVar[];
+  steps: YamlStep[];
+}
+
+export const YAML_LIMIT = 20_000;
+const Source = Type.String({ minLength: 1, maxLength: YAML_LIMIT });
+
+/** One thing to change: the line it is on (from 1) and why; `params` fill its text. */
+export const YamlIssue = Type.Object({
+  line: Type.Integer(),
+  code: Type.String(),
+  params: Type.Record(Type.String(), Type.String()),
+});
+export type YamlIssue = Static<typeof YamlIssue>;
+
+export const YamlStepRow = Type.Object({
+  kind: Type.Union([Type.Literal('run'), Type.Literal('wait')]),
+  title: Type.String(),
+  /** the command as written, or the role that is waited for */
+  detail: Type.String(),
+});
+export type YamlStepRow = Static<typeof YamlStepRow>;
+
+export const CheckYamlRequest = Type.Object(
+  { source: Source, id: Type.Optional(Type.String()) },
+  { additionalProperties: false },
+);
+export type CheckYamlRequest = Static<typeof CheckYamlRequest>;
+export const CheckYamlResult = Type.Object({
+  issues: Type.Array(YamlIssue),
+  steps: Type.Array(YamlStepRow),
+});
+export type CheckYamlResult = Static<typeof CheckYamlResult>;
+
+const Place = Type.Enum(CUSTOM_PLACES);
+export const SaveYamlRequest = Type.Object(
+  { source: Source, place: Place, rev: Type.Optional(Type.Integer()) },
+  { additionalProperties: false },
+);
+export type SaveYamlRequest = Static<typeof SaveYamlRequest>;
+
+// ---------- L2: MCP ----------
+
+/** 怎么登录: each with their own account, one account for everybody, or none */
+export const MCP_WHO = ['person', 'shared', 'none'] as const;
+export type McpWho = (typeof MCP_WHO)[number];
+/** 登录方式: a token people fill in, or one the core signs for the single call */
+export const MCP_HOW = ['token', 'signed'] as const;
+export type McpHow = (typeof MCP_HOW)[number];
+/** the marks an MCP plugin can be given */
+export const MCP_LOOKS = ['approval', 'data', 'deploy', 'message', 'service'] as const;
+export type McpLook = (typeof MCP_LOOKS)[number];
+
+const Url = Type.String({ minLength: 1, maxLength: 500, pattern: '^https?://[^\\s]+$' });
+const Token = Type.String({ minLength: 1, maxLength: 4000 });
+
+const Reach = {
+  url: Url,
+  who: Type.Enum(MCP_WHO),
+  how: Type.Enum(MCP_HOW),
+  /** one's own (or the shared) token; left out: the saved one of the plugin being changed */
+  token: Type.Optional(Token),
+};
+export const ProbeMcpRequest = Type.Object(
+  { ...Reach, id: Type.Optional(Type.String()) },
+  { additionalProperties: false },
+);
+export type ProbeMcpRequest = Static<typeof ProbeMcpRequest>;
+
+/** A capability the service offers, as the drawer lists it. */
+export const McpOffer = Type.Object({
+  /** its name at the service */
+  name: Type.String(),
+  title: Type.String(),
+  description: Type.String(),
+  read_only: Type.Boolean(),
+});
+export type McpOffer = Static<typeof McpOffer>;
+export const ProbeMcpResult = Type.Object({ tools: Type.Array(McpOffer) });
+export type ProbeMcpResult = Static<typeof ProbeMcpResult>;
+
+export const SaveMcpRequest = Type.Object(
+  {
+    ...Reach,
+    name: Type.String({ minLength: 1, maxLength: 40 }),
+    look: Type.Enum(MCP_LOOKS),
+    place: Place,
+    /** names at the service of what to use */
+    tools: Type.Array(Type.String({ minLength: 1, maxLength: 200 }), {
+      minItems: 1,
+      maxItems: 40,
+      uniqueItems: true,
+    }),
+    rev: Type.Optional(Type.Integer()),
+  },
+  { additionalProperties: false },
+);
+export type SaveMcpRequest = Static<typeof SaveMcpRequest>;
+
+// ---------- one as its makers see it ----------
+
+const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(t: T) =>
+  Type.Union([t, Type.Null()]);
+
+export const CustomPlugin = Type.Object({
+  id: Type.String(),
+  kind: Type.Enum(CUSTOM_KINDS),
+  name: Type.String(),
+  place: Place,
+  rev: Type.Integer(),
+  source: Nullable(Type.String()),
+  mcp: Nullable(
+    Type.Object({
+      url: Type.String(),
+      who: Type.Enum(MCP_WHO),
+      how: Type.Enum(MCP_HOW),
+      look: Type.Enum(MCP_LOOKS),
+      tools: Type.Array(Type.String()),
+      /** how: signed — the key the service checks the tokens with */
+      signing_key: Nullable(Type.String()),
+    }),
+  ),
+});
+export type CustomPlugin = Static<typeof CustomPlugin>;
+
+/** The order a service listed the fields of a capability in, kept beside them: jsonb sorts keys. */
+export const FIELD_ORDER = 'x-order';
+
+/** The plain fields of a tool's input schema; anything nested is left to the one who calls. */
+export function fieldsOfSchema(schema: unknown): PluginActionField[] {
+  const s = (schema ?? {}) as {
+    properties?: Record<string, unknown>;
+    required?: unknown;
+    [FIELD_ORDER]?: unknown;
+  };
+  const required = Array.isArray(s.required) ? (s.required as unknown[]) : [];
+  const order = Array.isArray(s[FIELD_ORDER]) ? (s[FIELD_ORDER] as unknown[]) : [];
+  const at = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length);
+  const fields = Object.entries(s.properties ?? {}).sort(([a], [b]) => at(a) - at(b));
+  return fields.flatMap(([name, raw]) => {
+    const f = (raw ?? {}) as {
+      type?: string;
+      title?: string;
+      description?: string;
+      enum?: unknown[];
+      default?: unknown;
+    };
+    const type =
+      f.type === 'integer' || f.type === 'number'
+        ? 'number'
+        : f.type === 'boolean'
+          ? 'boolean'
+          : f.type === 'string'
+            ? 'string'
+            : null;
+    if (!type) return [];
+    const options =
+      type === 'string' && Array.isArray(f.enum) && f.enum.every((x) => typeof x === 'string')
+        ? (f.enum as string[]).slice(0, 50)
+        : null;
+    return [
+      {
+        name: name.slice(0, 64),
+        title: (f.title ?? name).slice(0, 60),
+        hint: (f.description ?? '').slice(0, 200),
+        type,
+        required: required.includes(name),
+        options,
+      } as PluginActionField,
+    ];
+  });
+}

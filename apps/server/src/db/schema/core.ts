@@ -84,6 +84,7 @@ export const flowInstances = projectTable(
       'trial_build',
       'health_check',
       'rollback',
+      'plugin_run',
     ]),
     enumCheck('flow_instances_status_check', 'status', FLOW_STATUSES),
   ],

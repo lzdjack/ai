@@ -14,7 +14,7 @@ import {
   type SavePluginSettingsRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import { readAs, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import { moduleConfigs, projects, secretItems } from '../db/schema/index.ts';
 import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
@@ -201,84 +201,93 @@ export function savePluginSettings(
   moduleId: string,
   req: SavePluginSettingsRequest,
 ): Promise<PluginSettingsView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const m = await moduleOf(tx, moduleId);
-    if (m.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
-    if ((req.scope === 'project') !== !!req.project_id)
-      throw new ApiFailure(400, 'plugin_settings.level_invalid');
-    if (req.project_id) await projectOf(tx, req.project_id);
-    if (req.scope !== 'user') {
-      const key = req.scope === 'project' ? MANAGE_PROJECT : MANAGE_PLUGINS;
-      if (!gate(await permissionsOf(tx, userId, req.project_id), key).allowed)
-        throw new ApiFailure(403, 'auth.forbidden', { permission: key });
-    }
-    const fields = new Map(
-      settingFields(m)
-        .filter((f) => f.scope === req.scope)
-        .map((f) => [f.key, f]),
-    );
-    for (const k of Object.keys(req.values))
-      if (!fields.has(k)) throw new ApiFailure(400, 'plugin_settings.unknown_field', { key: k });
+  return inWorkspace(db, userId, ws, (tx, ctx) =>
+    saveSettingsIn(tx, ctx, masterKey, userId, moduleId, req),
+  ).then(() => getPluginSettings(db, loaded, userId, ws, moduleId, { project_id: req.project_id }));
+}
 
-    const scopeId = req.scope === 'workspace' ? null : (req.project_id ?? userId);
-    const row = await rowOf(tx, moduleId, req.scope, scopeId);
-    const next: Stored = { ...((row?.configJson ?? {}) as Stored) };
-    for (const [k, v] of Object.entries(req.values)) {
-      const f = fields.get(k)!;
-      const old = next[k];
-      if (v === null || (v === '' && !f.secret)) {
-        if (isRef(old)) await purgeSecret(tx, ctx, old.$secret);
-        delete next[k];
-        continue;
-      }
-      const value = valueOf(f, v);
-      if (!f.secret) {
-        next[k] = value;
-        continue;
-      }
-      if (value === '') continue; // keeps the stored secret
-      const sealed = sealSecret(masterKey, { value });
-      if (isRef(old)) {
-        const [cur] = await tx.select().from(secretItems).where(eq(secretItems.id, old.$secret));
-        if (cur?.ciphertext) {
-          await updateRow(tx, ctx, secretItems, cur.id, {
-            ciphertext: sealed.ciphertext,
-            wrappedDek: sealed.wrappedDek,
-            hint: sealed.hint,
-            keyEpoch: cur.keyEpoch + 1,
-          } as never);
-          continue;
-        }
-      }
-      const secret = await insertRow(tx, ctx, secretItems, {
-        credentialClass: req.scope === 'user' ? 'personal_exec' : 'workspace_secret',
-        ownerUserId: req.scope === 'user' ? userId : null,
-        ciphertext: sealed.ciphertext,
-        wrappedDek: sealed.wrappedDek,
-        hint: sealed.hint,
-      });
-      next[k] = { $secret: secret.id };
-    }
-    const secretIds = Object.values(next).flatMap((v) => (isRef(v) ? [v.$secret] : []));
-    if (!Object.keys(next).length) {
-      if (row) await softDelete(tx, ctx, moduleConfigs, row.id);
-    } else if (row)
-      await updateRow(tx, ctx, moduleConfigs, row.id, {
-        configJson: next,
-        secretIds,
-      } as never);
-    else
-      await insertRow(tx, ctx, moduleConfigs, {
-        moduleId,
-        scope: req.scope,
-        scopeId,
-        configJson: next,
-        secretIds,
-      } as never);
-    return null;
-  }).then(() =>
-    getPluginSettings(db, loaded, userId, ws, moduleId, { project_id: req.project_id }),
+/** The same in the caller's transaction. */
+export async function saveSettingsIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  masterKey: Buffer,
+  userId: string,
+  moduleId: string,
+  req: SavePluginSettingsRequest,
+): Promise<void> {
+  const m = await moduleOf(tx, moduleId);
+  if (m.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
+  if ((req.scope === 'project') !== !!req.project_id)
+    throw new ApiFailure(400, 'plugin_settings.level_invalid');
+  if (req.project_id) await projectOf(tx, req.project_id);
+  if (req.scope !== 'user') {
+    const key = req.scope === 'project' ? MANAGE_PROJECT : MANAGE_PLUGINS;
+    if (!gate(await permissionsOf(tx, userId, req.project_id), key).allowed)
+      throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+  }
+  const fields = new Map(
+    settingFields(m)
+      .filter((f) => f.scope === req.scope)
+      .map((f) => [f.key, f]),
   );
+  for (const k of Object.keys(req.values))
+    if (!fields.has(k)) throw new ApiFailure(400, 'plugin_settings.unknown_field', { key: k });
+
+  const scopeId = req.scope === 'workspace' ? null : (req.project_id ?? userId);
+  const row = await rowOf(tx, moduleId, req.scope, scopeId);
+  const next: Stored = { ...((row?.configJson ?? {}) as Stored) };
+  for (const [k, v] of Object.entries(req.values)) {
+    const f = fields.get(k)!;
+    const old = next[k];
+    if (v === null || (v === '' && !f.secret)) {
+      if (isRef(old)) await purgeSecret(tx, ctx, old.$secret);
+      delete next[k];
+      continue;
+    }
+    const value = valueOf(f, v);
+    if (!f.secret) {
+      next[k] = value;
+      continue;
+    }
+    if (value === '') continue; // keeps the stored secret
+    const sealed = sealSecret(masterKey, { value });
+    if (isRef(old)) {
+      const [cur] = await tx.select().from(secretItems).where(eq(secretItems.id, old.$secret));
+      if (cur?.ciphertext) {
+        await updateRow(tx, ctx, secretItems, cur.id, {
+          ciphertext: sealed.ciphertext,
+          wrappedDek: sealed.wrappedDek,
+          hint: sealed.hint,
+          keyEpoch: cur.keyEpoch + 1,
+        } as never);
+        continue;
+      }
+    }
+    const secret = await insertRow(tx, ctx, secretItems, {
+      credentialClass: req.scope === 'user' ? 'personal_exec' : 'workspace_secret',
+      ownerUserId: req.scope === 'user' ? userId : null,
+      ciphertext: sealed.ciphertext,
+      wrappedDek: sealed.wrappedDek,
+      hint: sealed.hint,
+    });
+    next[k] = { $secret: secret.id };
+  }
+  const secretIds = Object.values(next).flatMap((v) => (isRef(v) ? [v.$secret] : []));
+  if (!Object.keys(next).length) {
+    if (row) await softDelete(tx, ctx, moduleConfigs, row.id);
+  } else if (row)
+    await updateRow(tx, ctx, moduleConfigs, row.id, {
+      configJson: next,
+      secretIds,
+    } as never);
+  else
+    await insertRow(tx, ctx, moduleConfigs, {
+      moduleId,
+      scope: req.scope,
+      scopeId,
+      configJson: next,
+      secretIds,
+    } as never);
 }
 
 /**
@@ -299,7 +308,9 @@ export async function settingsFor(
   if (projectId) levels.push(['project', projectId]);
   if (userId) levels.push(['user', userId]);
   for (const [scope, id] of levels) {
-    const stored = ((await rowOf(tx, m.moduleId, scope, id))?.configJson ?? {}) as Stored;
+    const own = () => rowOf(tx, m.moduleId, scope, id);
+    const row = await (scope === 'user' ? readAs(tx, id!, own) : own());
+    const stored = (row?.configJson ?? {}) as Stored;
     for (const f of fields) {
       if (f.scope !== scope) continue;
       const v = stored[f.key];

@@ -227,6 +227,10 @@ export interface ConfirmData {
   user_ids: string[];
   state: ConfirmState;
   decided_by: string | null;
+  /** the step of a flow that waits for the answer, instead of a tool run by the answer itself */
+  node_run_id?: string;
+  /** whoever answers must hold this role */
+  role_id?: string;
 }
 
 /** The cards behind some notices, as their recipients see them. */

@@ -25,7 +25,10 @@ import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { keyGate, manifestOf, moduleRows } from './module-keys.ts';
 import { confirmCards, type ConfirmData } from './module-records.ts';
 import { readNoticesAbout } from './notify-service.ts';
-import { PLUGIN_VIEW, callCapability, leasedItem } from './plugin-call-service.ts';
+import { customView } from './custom-view.ts';
+import { targetsOf } from './custom-plugins.ts';
+import { PLUGIN_VIEW, callCapability, leasedItem, needPlugins } from './plugin-call-service.ts';
+import { answerAsked, lockAsked } from './plugin-run-service.ts';
 import { runPlugin, tokenOf, type PluginSettings } from './plugin-event-service.ts';
 import { settingFields, settingsFor } from './plugin-settings-service.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -53,8 +56,9 @@ export function listViews(
       );
     for (const g of given) if (g.id) perms.push(await permissionsOf(tx, userId, g.id));
     const items: PluginViewList['items'] = [];
+    const target = await targetsOf(tx, s);
     const mods = (await moduleRows(tx))
-      .filter((m) => m.status === 'enabled' && s.moduleEntries?.has(m.moduleId))
+      .filter((m) => m.status === 'enabled' && target(m.moduleId))
       .sort((a, b) => a.moduleId.localeCompare(b.moduleId));
     for (const m of mods) {
       const man = manifestOf(m);
@@ -93,12 +97,11 @@ export async function renderView(
   viewId: string,
   req: { ticket_id?: string },
 ): Promise<RenderViewResult> {
-  if (!o) throw new ApiFailure(503, 'capability.unavailable');
   const job = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
     if (!m || m.status === 'uninstalled') throw new ApiFailure(403, 'module.not_installed');
-    const entry = s.moduleEntries?.get(moduleId);
-    if (m.status !== 'enabled' || !entry) throw new ApiFailure(403, 'module.disabled');
+    const target = (await targetsOf(tx, s))(moduleId);
+    if (m.status !== 'enabled' || !target) throw new ApiFailure(403, 'module.disabled');
     const v = manifestOf(m).contributes?.views?.find((x) => x.id === viewId);
     if (!v) throw new ApiFailure(404, 'view.not_found');
     const [t] = req.ticket_id
@@ -115,6 +118,10 @@ export async function renderView(
       if (!keyGate('enabled', m, key, perms).allowed)
         throw new ApiFailure(403, 'auth.forbidden', { permission: key });
     }
+    // a plugin made here has no code to draw with: its buttons are what its manifest says
+    if (target.kind !== 'thread')
+      return { own: await customView(tx, m, target, userId, projectId) };
+    const plugins = needPlugins(o);
     // the Host API is about one project: a view outside a ticket draws without it
     const lease = projectId
       ? (
@@ -123,7 +130,7 @@ export async function renderView(
             ctx,
             PLUGIN_VIEW,
             { module_id: moduleId, project_id: projectId, actor_user_id: userId },
-            Math.ceil(o.timeoutMs / 1000) + 30,
+            Math.ceil(plugins.timeoutMs / 1000) + 30,
           )
         ).lease
       : null;
@@ -136,13 +143,18 @@ export async function renderView(
       actor: { user_id: userId },
     };
     const settings = await settingsFor(tx, s.masterKey, m, projectId, userId);
-    return { entry, lease, view, settings };
+    return { own: undefined, plugins, entry: target.entry, lease, view, settings };
   });
+  if (job.own !== undefined) return { content: job.own };
   const r = await runPlugin(
-    o,
+    job.plugins,
     job.entry,
     { view: job.view },
-    { url: o.hostUrl, token: job.lease ? tokenOf(job.lease) : '', settings: job.settings },
+    {
+      url: job.plugins.hostUrl,
+      token: job.lease ? tokenOf(job.lease) : '',
+      settings: job.settings,
+    },
   );
   if (job.lease) await finish(db, job.lease, r.error);
   if (r.error !== null) {
@@ -206,18 +218,17 @@ export async function decideConfirm(
   id: string,
   approve: boolean,
 ): Promise<{ state: ConfirmState; result: McpToolResult | null }> {
-  const row = await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [r] = await tx
-      .select()
-      .from(moduleRecords)
-      .where(
-        and(
-          eq(moduleRecords.id, id),
-          eq(moduleRecords.entityType, CONFIRM_ENTITY),
-          isNull(moduleRecords.deletedAt),
-        ),
-      )
-      .for('update');
+  const { row, done } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const card = and(
+      eq(moduleRecords.id, id),
+      eq(moduleRecords.entityType, CONFIRM_ENTITY),
+      isNull(moduleRecords.deletedAt),
+    );
+    const [seen] = await tx.select().from(moduleRecords).where(card);
+    const waits =
+      seen && (seen.data as ConfirmData).node_run_id ? (seen.data as ConfirmData) : null;
+    if (waits) await lockAsked(tx, waits);
+    const [r] = await tx.select().from(moduleRecords).where(card).for('update');
     const d = r?.data as ConfirmData | undefined;
     if (!r || !d?.user_ids.includes(userId)) throw new ApiFailure(404, 'confirm.not_found');
     if (d.state !== 'pending') {
@@ -225,8 +236,11 @@ export async function decideConfirm(
       throw new ApiFailure(409, 'confirm.already_decided', { by });
     }
     await readNoticesAbout(tx, ctx, userId, r.id);
-    return setState(tx, ctx, r, approve ? 'approved' : 'declined', userId);
+    const row = await setState(tx, ctx, r, approve ? 'approved' : 'declined', userId);
+    // a flow waits for it: the answer moves the flow, in the same transaction
+    return { row, done: waits ? await answerAsked(tx, ctx, row, userId, approve) : null };
   });
+  if (done) return done;
   if (!approve) return { state: 'declined', result: null };
   const d = row.data as ConfirmData;
   try {

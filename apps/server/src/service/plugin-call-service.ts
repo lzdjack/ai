@@ -9,6 +9,8 @@ import crypto from 'node:crypto';
 import {
   assistantToolsOf,
   extKey,
+  fieldsOfSchema,
+  isCustomId,
   McpToolResult,
   type ActionGate,
   type CallCapabilityRequest,
@@ -50,6 +52,15 @@ import { EXECUTOR_LOST } from '../orchestrator/effects.ts';
 import { PLUGIN_STEP, pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
+import {
+  fillText,
+  notForFlows,
+  reachOf,
+  runMcp,
+  targetsOf,
+  type McpSpec,
+  type Target,
+} from './custom-plugins.ts';
 import { stepFailed } from './delivery-service.ts';
 import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
@@ -68,6 +79,14 @@ import {
   tokenOf,
   type PluginSettings,
 } from './plugin-event-service.ts';
+import {
+  askBeforeCall,
+  runEnd,
+  startedText,
+  startRun,
+  type StepNews,
+} from './plugin-run-service.ts';
+import type { McpTarget } from './mcp-client.ts';
 import type { SourceSettings } from './source-service.ts';
 import { roundStepFinished, ticketNo } from './ticket-service.ts';
 
@@ -94,9 +113,10 @@ const isCallable = (c: Cap) => c.kind === 'tool' || c.kind === 'command';
 
 /** Enabled plugins whose code is loaded, with the tools and commands they offer. */
 async function offered(tx: Tx, s: SourceSettings) {
+  const target = await targetsOf(tx, s);
   const out: { m: ModuleEntity; caps: Cap[] }[] = [];
   for (const m of await moduleRows(tx)) {
-    if (m.status !== 'enabled' || !s.moduleEntries?.has(m.moduleId)) continue;
+    if (m.status !== 'enabled' || !target(m.moduleId)) continue;
     const caps = (manifestOf(m).contributes?.capabilities ?? []).filter(isCallable);
     if (caps.length) out.push({ m, caps });
   }
@@ -106,8 +126,9 @@ async function offered(tx: Tx, s: SourceSettings) {
 /** Tools of enabled plugins as a workflow can use them; the flow checks the plugin again when it runs. */
 export async function pluginSteps(tx: Tx): Promise<WorkflowPluginStep[]> {
   const out: WorkflowPluginStep[] = [];
+  const elsewhere = await notForFlows(tx);
   for (const m of await moduleRows(tx)) {
-    if (m.status !== 'enabled') continue;
+    if (m.status !== 'enabled' || elsewhere.has(m.moduleId)) continue;
     const man = manifestOf(m);
     for (const c of (man.contributes?.capabilities ?? []).filter(isCallable))
       out.push({
@@ -116,6 +137,7 @@ export async function pluginSteps(tx: Tx): Promise<WorkflowPluginStep[]> {
         plugin_name: man.name,
         title: c.title ?? c.name,
         description: c.description ?? '',
+        fields: isCustomId(m.moduleId) ? fieldsOfSchema(c.input_schema) : [],
       });
   }
   return out;
@@ -249,19 +271,30 @@ export async function leasedItem(tx: Tx, ctx: ActorCtx, kind: string, p: object,
 
 const leaseSeconds = (o: PluginSettings) => Math.ceil(o.stepTimeoutMs / 1000) + 30;
 
-/** Runs a prepared call now and writes its end down. */
-export async function runCall(db: Db, s: SourceSettings, o: PluginSettings, job: Prepared) {
-  const { lease, call } = job;
-  const entry = s.moduleEntries?.get(job.moduleId);
-  if (!entry) throw new ApiFailure(403, 'module.disabled');
-  const out = outcomeOf(
+/** Where a call runs and what it runs with. */
+type Work =
+  | { kind: 'thread'; entry: string; settings: Record<string, unknown> }
+  | { kind: 'mcp'; spec: McpSpec; reach: McpTarget }
+  /** done already, in the transaction that prepared it */
+  | { kind: 'ready'; result: McpToolResult };
+
+async function runWork(o: PluginSettings, w: Work, call: PluginCall, lease: Lease) {
+  if (w.kind === 'ready') return outcomeOf({ error: null, result: w.result });
+  if (w.kind === 'mcp') return outcomeOf(await runMcp(w.spec, w.reach, call, o.stepTimeoutMs));
+  return outcomeOf(
     await runPlugin(
       { timeoutMs: o.stepTimeoutMs, memoryMb: o.memoryMb },
-      entry,
+      w.entry,
       { call },
-      { url: o.hostUrl, token: tokenOf(lease), settings: job.settings },
+      { url: o.hostUrl, token: tokenOf(lease), settings: w.settings },
     ),
   );
+}
+
+/** Runs a prepared call now and writes its end down. */
+export async function runCall(db: Db, o: PluginSettings, job: Prepared) {
+  const { lease, call } = job;
+  const out = await runWork(o, job.work, call, lease);
   await withLeaseTx(db, lease, (tx) =>
     completeWork(tx, lease, out.error === null ? 'done' : 'failed', out.error ?? undefined),
   ).catch((e: unknown) => {
@@ -271,13 +304,8 @@ export async function runCall(db: Db, s: SourceSettings, o: PluginSettings, job:
 }
 
 /** The same for a caller who waits for the result: 502 when the plugin did not succeed. */
-async function runNow(
-  db: Db,
-  s: SourceSettings,
-  o: PluginSettings,
-  job: Prepared,
-): Promise<McpToolResult> {
-  const out = await runCall(db, s, o, job);
+async function runNow(db: Db, o: PluginSettings, job: Prepared): Promise<McpToolResult> {
+  const out = await runCall(db, o, job);
   if (out.error !== null) throw new ApiFailure(502, 'capability.failed', { error: out.error });
   return out.result!;
 }
@@ -286,14 +314,14 @@ export interface Prepared {
   moduleId: string;
   lease: Lease;
   call: PluginCall;
-  settings: Record<string, unknown>;
+  work: Work;
 }
 
 async function prepare(
   tx: Tx,
   ctx: ActorCtx,
+  s: SourceSettings,
   o: PluginSettings,
-  masterKey: Buffer,
   userId: string,
   target: { moduleId: string; tool: string },
   source: CallPayload['source'],
@@ -301,6 +329,8 @@ async function prepare(
 ): Promise<Prepared> {
   const { projectId, ticket } = await callScope(tx, r);
   const { m } = await usable(tx, target.moduleId, target.tool, userId, projectId);
+  const at = (await targetsOf(tx, s))(target.moduleId);
+  if (!at) throw new ApiFailure(403, 'module.disabled');
   const p: CallPayload = {
     module_id: target.moduleId,
     tool: target.tool,
@@ -315,8 +345,45 @@ async function prepare(
     moduleId: target.moduleId,
     lease,
     call: callOf(lease.workItemId, p, ctx.workspaceId, ticket),
-    settings: await settingsFor(tx, masterKey, m, projectId, userId),
+    work: await workOf(tx, ctx, s, m, at, {
+      projectId,
+      ticketId: ticket?.id ?? null,
+      userId,
+      arguments: p.arguments,
+    }),
   };
+}
+
+/** A person's call made ready: a file's run starts here and now, in their name. */
+async function workOf(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  m: ModuleEntity,
+  at: Target,
+  p: {
+    projectId: string;
+    ticketId: string | null;
+    userId: string;
+    arguments: Record<string, unknown>;
+  },
+): Promise<Work> {
+  if (at.kind === 'yaml') {
+    await startRun(tx, ctx, { moduleId: m.moduleId, spec: at.spec, actor: p.userId, ...p });
+    return { kind: 'ready', result: startedText(at.spec) };
+  }
+  const settings = await settingsFor(tx, s.masterKey, m, p.projectId, p.userId);
+  if (at.kind === 'thread') return { kind: 'thread', entry: at.entry, settings };
+  const reach = await reachOf(
+    tx,
+    s.masterKey,
+    ctx.workspaceId,
+    m.moduleId,
+    at.spec,
+    settings,
+    p.userId,
+  );
+  return { kind: 'mcp', spec: at.spec, reach };
 }
 
 const callOf = (
@@ -353,9 +420,9 @@ export async function callCapability(
 ): Promise<McpToolResult> {
   const plugins = needPlugins(o);
   const job = await inWorkspace(db, userId, ws, (tx, ctx) =>
-    prepare(tx, ctx, plugins, s.masterKey, userId, { moduleId, tool }, 'ui', req),
+    prepare(tx, ctx, s, plugins, userId, { moduleId, tool }, 'ui', req),
   );
-  return runNow(db, s, plugins, job);
+  return runNow(db, plugins, job);
 }
 
 // ---------- the global assistant (06 §11.3) ----------
@@ -410,8 +477,7 @@ export function prepareAssistantCall(
   target: { moduleId: string; tool: string },
   r: { ticket_id?: string; project_id?: string; arguments?: Record<string, unknown> },
 ): Promise<Prepared> {
-  if (!s.moduleEntries?.has(target.moduleId)) throw new ApiFailure(403, 'module.disabled');
-  return prepare(tx, ctx, o, s.masterKey, userId, target, 'assistant', r);
+  return prepare(tx, ctx, s, o, userId, target, 'assistant', r);
 }
 
 // ---------- craft slots (06 §7.1) ----------
@@ -556,15 +622,15 @@ export async function runCraft(
     return prepare(
       tx,
       ctx,
+      s,
       plugins,
-      s.masterKey,
       userId,
       { moduleId: mapped.moduleId, tool: mapped.tool },
       'craft',
       { ...req, arguments: { ...req.arguments, slot, repo_id: req.repo_id, env_id: req.env_id } },
     );
   });
-  return runNow(db, s, plugins, job);
+  return runNow(db, plugins, job);
 }
 
 // ---------- the Host API credential ----------
@@ -624,6 +690,7 @@ async function stepAllowed(
   );
   if (!c) throw new ApiFailure(404, 'capability.not_found');
   if (c.required_permission) throw new ApiFailure(403, 'capability.no_actor');
+  return { m, c };
 }
 
 /** Who a flow's step is done for: who opened it, else whoever last moved the flow. */
@@ -643,88 +710,158 @@ async function actorOf(tx: Tx, run: typeof nodeRuns.$inferSelect) {
   return last?.id ?? null;
 }
 
-type StepJob =
-  | { kind: 'call'; entry: string; call: PluginCall; settings: Record<string, unknown> }
-  | {
-      kind: 'step';
-      entry: string;
-      call: PluginCall;
-      settings: Record<string, unknown>;
-      flowId: string;
-      runId: string;
-      module: string;
-    };
+type StepJob = { call: PluginCall; work: Work } & (
+  { kind: 'call' } | { kind: 'step'; flowId: string; runId: string }
+);
 
-/** What a claimed item runs; null when it ended here (refused, used up). */
-async function stepJob(tx: Tx, ctx: ActorCtx, s: SourceSettings, o: PluginSettings, lease: Lease) {
+/** What a claimed item runs; null when it ended here (refused, used up, waiting for people). */
+async function stepJob(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  o: PluginSettings,
+  lease: Lease,
+): Promise<StepJob | null> {
   const [item] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
   // a view is drawn while someone waits for it; after a crash nobody does
   if (item!.kind === PLUGIN_VIEW) {
     await completeWork(tx, lease, 'failed', EXECUTOR_LOST);
     return null;
   }
-  if (item!.kind === PLUGIN_CALL) {
-    const p = item!.payload as CallPayload;
-    const entry = s.moduleEntries?.get(p.module_id);
-    if (!entry || item!.attempts > o.stepAttempts) {
-      await completeWork(tx, lease, 'failed', EXECUTOR_LOST);
-      return null;
-    }
-    const [t] = p.ticket_id
-      ? await tx.select().from(tickets).where(eq(tickets.id, p.ticket_id))
-      : [];
-    const ticket = t ? { id: t.id, no: ticketNo(t.seqNo) } : null;
-    const m = (await moduleRows(tx)).find((x) => x.moduleId === p.module_id);
-    return {
-      kind: 'call',
-      entry,
-      call: callOf(item!.id, p, ctx.workspaceId, ticket),
-      settings: m ? await settingsFor(tx, s.masterKey, m, p.project_id, p.actor_user_id) : {},
-    } as StepJob;
-  }
-  const runId = (item!.payload as { node_run_id: string }).node_run_id;
+  if (item!.kind === PLUGIN_CALL) return cutOffCall(tx, ctx, s, o, lease, item!);
+  const payload = item!.payload as { node_run_id: string } & StepNews;
+  const runId = payload.node_run_id;
   const { run, flow } = await getNodeRunWithFlow(tx, runId);
   const node = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey);
   const c = (node?.config ?? {}) as { plugin_id?: string; step_id?: string; arguments?: object };
   const moduleId = String(c.plugin_id ?? '');
   const tool = String(c.step_id ?? '');
-  const fail = (error: string) => finishStep(tx, ctx, lease, flow.id, runId, null, error);
-  if (item!.attempts > o.stepAttempts) {
-    await fail(EXECUTOR_LOST);
+  const end = async (result: McpToolResult | null, error: string | null) => {
+    await finishStep(tx, ctx, lease, flow.id, runId, result, error);
     return null;
+  };
+  if (item!.attempts > o.stepAttempts) return end(null, EXECUTOR_LOST);
+  if (payload.ended_run) {
+    const r = await runEnd(tx, payload.ended_run);
+    return end(r.result, r.error);
   }
-  const entry = s.moduleEntries?.get(moduleId);
-  const actor = await actorOf(tx, run);
-  try {
-    if (!entry) throw new ApiFailure(403, 'module.disabled');
-    await stepAllowed(tx, moduleId, tool, actor, flow.projectId);
-  } catch (e) {
-    if (!(e instanceof ApiFailure)) throw e;
-    await fail(`plugin_refused:${e.code}`);
-    return null;
-  }
+  if (payload.declined_by) return end(null, 'plugin_refused:custom.declined');
+  const actor = payload.confirmed_by ?? (await actorOf(tx, run));
   const [t] = flow.ticketId
     ? await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId))
     : [];
-  const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
+  const ticket = t ? { id: t.id, no: ticketNo(t.seqNo) } : null;
+  let args = (c.arguments as Record<string, unknown> | undefined) ?? {};
+  try {
+    const at = (await targetsOf(tx, s))(moduleId);
+    if (!at) throw new ApiFailure(403, 'module.disabled');
+    const { m, c: cap } = await stepAllowed(tx, moduleId, tool, actor, flow.projectId);
+    if (at.kind === 'yaml') {
+      await startRun(tx, ctx, {
+        moduleId,
+        spec: at.spec,
+        arguments: args,
+        projectId: flow.projectId,
+        ticketId: t?.id ?? null,
+        actor: actor!,
+        parent: {
+          nodeRunId: runId,
+          repoIds: ((flow.plan as Plan).repos ?? []).map((r) => r.id),
+        },
+      });
+      // the step stays open until its run ends
+      await completeWork(tx, lease, 'done');
+      return null;
+    }
+    const settings = await settingsFor(tx, s.masterKey, m, flow.projectId, actor);
+    let work: Work;
+    if (at.kind === 'thread') work = { kind: 'thread', entry: at.entry, settings };
+    else {
+      const [project] = await tx
+        .select({ name: projects.name })
+        .from(projects)
+        .where(eq(projects.id, flow.projectId));
+      args = fillText(args, {
+        ticket: ticket?.no ?? '',
+        title: t?.title ?? '',
+        project: project?.name ?? '',
+      }) as Record<string, unknown>;
+      const reach = await reachOf(
+        tx,
+        s.masterKey,
+        ctx.workspaceId,
+        moduleId,
+        at.spec,
+        settings,
+        actor,
+      );
+      if (!cap.read_only && !payload.confirmed_by) {
+        await askBeforeCall(tx, ctx, {
+          moduleId,
+          pluginName: manifestOf(m).name,
+          tool,
+          title: cap.title ?? cap.name,
+          arguments: args,
+          nodeRunId: runId,
+          projectId: flow.projectId,
+          ticket: t ? { id: t.id, title: t.title } : null,
+          actor: actor!,
+        });
+        await completeWork(tx, lease, 'done');
+        return null;
+      }
+      // what a service did before this process went down is not known: it is not done twice by itself
+      if (!cap.read_only && item!.attempts > 1) return end(null, EXECUTOR_LOST);
+      work = { kind: 'mcp', spec: at.spec, reach };
+    }
+    return {
+      kind: 'step',
+      work,
+      flowId: flow.id,
+      runId,
+      call: {
+        id: runId,
+        tool,
+        arguments: args,
+        source: 'flow',
+        workspace_id: ctx.workspaceId,
+        project_id: flow.projectId,
+        ticket,
+        actor: { user_id: actor },
+      },
+    };
+  } catch (e) {
+    if (!(e instanceof ApiFailure)) throw e;
+    return end(null, `plugin_refused:${e.code}`);
+  }
+}
+
+/** A call whose process went down: a plugin resumes it by its id; a service cannot, nor a run. */
+async function cutOffCall(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  o: PluginSettings,
+  lease: Lease,
+  item: typeof workItems.$inferSelect,
+): Promise<StepJob | null> {
+  const p = item.payload as CallPayload;
+  const at = (await targetsOf(tx, s))(p.module_id);
+  if (at?.kind !== 'thread' || item.attempts > o.stepAttempts) {
+    await completeWork(tx, lease, 'failed', EXECUTOR_LOST);
+    return null;
+  }
+  const [t] = p.ticket_id ? await tx.select().from(tickets).where(eq(tickets.id, p.ticket_id)) : [];
+  const m = (await moduleRows(tx)).find((x) => x.moduleId === p.module_id);
   return {
-    kind: 'step',
-    settings: m ? await settingsFor(tx, s.masterKey, m, flow.projectId, actor) : {},
-    entry: entry!,
-    flowId: flow.id,
-    runId,
-    module: moduleId,
-    call: {
-      id: runId,
-      tool,
-      arguments: (c.arguments as Record<string, unknown> | undefined) ?? {},
-      source: 'flow',
-      workspace_id: ctx.workspaceId,
-      project_id: flow.projectId,
-      ticket: t ? { id: t.id, no: ticketNo(t.seqNo) } : null,
-      actor: { user_id: actor },
+    kind: 'call',
+    call: callOf(item.id, p, ctx.workspaceId, t ? { id: t.id, no: ticketNo(t.seqNo) } : null),
+    work: {
+      kind: 'thread',
+      entry: at.entry,
+      settings: m ? await settingsFor(tx, s.masterKey, m, p.project_id, p.actor_user_id) : {},
     },
-  } as StepJob;
+  };
 }
 
 /** A flow's plugin step ended: what it said goes on its node run, then the flow goes on. */
@@ -766,14 +903,7 @@ async function finishStep(
 async function runOne(db: Db, s: SourceSettings, o: PluginSettings, lease: Lease) {
   const job = await withLeaseTx(db, lease, (tx, ctx) => stepJob(tx, ctx, s, o, lease));
   if (!job) return;
-  const out = outcomeOf(
-    await runPlugin(
-      { timeoutMs: o.stepTimeoutMs, memoryMb: o.memoryMb },
-      job.entry,
-      { call: job.call },
-      { url: o.hostUrl, token: tokenOf(lease), settings: job.settings },
-    ),
-  );
+  const out = await runWork(o, job.work, job.call, lease);
   await withLeaseTx(db, lease, (tx, ctx) =>
     job.kind === 'step'
       ? finishStep(tx, ctx, lease, job.flowId, job.runId, out.result, out.error)

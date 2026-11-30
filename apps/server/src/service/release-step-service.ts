@@ -52,6 +52,7 @@ import {
   rollbackInterrupted,
   rollbackOpenFor,
 } from './rollback-service.ts';
+import { commandInterrupted, isPluginRun } from './plugin-run-service.ts';
 import { sealToRunner } from './secrets.ts';
 import { openConnector, opened, type SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
@@ -350,6 +351,7 @@ export async function deliveryStepInterrupted(
 ) {
   const { flow } = await getNodeRunWithFlow(tx, nodeRunId);
   if (isRollbackStep(flow)) return rollbackInterrupted(tx, ctx, flowId);
+  if (isPluginRun(flow)) return commandInterrupted(tx, ctx, flowId);
   const [step] = await tx.select().from(releaseSteps).where(eq(releaseSteps.nodeRunId, nodeRunId));
   if (step)
     await updateRow(tx, ctx, releaseSteps, step.id, {

@@ -6,6 +6,7 @@ import { flowInstances, nodeRuns, rounds } from '../db/schema/index.ts';
 import { NotFoundError, insertRow, updateRow } from '../db/write.ts';
 import { publish } from '../service/changes.ts';
 import { freezeApprovedRound } from '../service/eval-case-service.ts';
+import { stopRunsOf } from '../service/plugin-run-service.ts';
 import {
   PLAN_SCHEMA_VERSION,
   advance,
@@ -28,7 +29,13 @@ export const RELEASE_STEP = 'release_step';
 export const PLUGIN_STEP = 'plugin_step';
 
 /** Node kinds that run in the code sandbox of a Bot executor (06 §5.1). */
-export const BOT_NODE_KINDS = new Set(['host_prepare', 'ai_agent', 'deterministic_verify']);
+export const BOT_NODE_KINDS = new Set([
+  'host_prepare',
+  'ai_agent',
+  'deterministic_verify',
+  // a command of a workspace's own YAML plugin (06 §12.1 L1)
+  'plugin_command',
+]);
 /** craft slots the release executor runs; build runs in a build sandbox, notify in cc-sys */
 const RELEASE_SLOTS = new Set(['publish', 'release', 'verify', 'rollback']);
 
@@ -86,8 +93,18 @@ export interface OrchestratorPort {
     ctx: ActorCtx,
     f: {
       projectId: string;
-      kind: 'round' | 'delivery' | 'bundle' | 'eval' | 'trial_build' | 'health_check' | 'rollback';
+      kind:
+        | 'round'
+        | 'delivery'
+        | 'bundle'
+        | 'eval'
+        | 'trial_build'
+        | 'health_check'
+        | 'rollback'
+        | 'plugin_run';
       plan: Plan;
+      /** what it was started by */
+      parent?: { type: string; id: string };
     },
   ): Promise<string>;
   signal(tx: Tx, ctx: ActorCtx, flowInstanceId: string, signal: Signal): Promise<Command[]>;
@@ -184,6 +201,14 @@ async function signal(
           const key = `node_run:${c.nodeRunId}`;
           await cancelWork(tx, { singletonKey: key, kinds: [BOT_STEP, PLUGIN_STEP] });
           await cancelWork(tx, { singletonKey: key, queuedOnly: true });
+          if (
+            (flow.plan as Plan).nodes.some(
+              (n) =>
+                n.node_kind === 'plugin_step' &&
+                runs.some((r) => r.id === c.nodeRunId && r.nodeKey === n.key),
+            )
+          )
+            await stopRunsOf(tx, ctx, c.nodeRunId);
         }
         const run = await updateRow(tx, ctx, nodeRuns, c.nodeRunId, {
           status: c.status,
@@ -212,6 +237,7 @@ export const pgOrchestrator: OrchestratorPort = {
       kind: f.kind,
       plan: f.plan,
       planSchemaVersion: PLAN_SCHEMA_VERSION,
+      ...(f.parent ? { parentRefType: f.parent.type, parentRefId: f.parent.id } : {}),
     });
     await signal(tx, ctx, flow.id, { type: 'start' });
     return flow.id;

@@ -5,6 +5,7 @@
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { CraftSlotSchema } from './capabilities.ts';
+import { CUSTOM_KINDS, CUSTOM_PLACES } from './custom-plugins.ts';
 import { HOST_EVENTS, HostScopeSchema, PERSON_SCOPES } from './host-api.ts';
 import { ActionGate } from './permissions.ts';
 
@@ -283,6 +284,11 @@ export const ModuleRow = Type.Object({
   upgradable: Type.Boolean(),
   /** install, enable, disable, uninstall, upgrade and review */
   manage: ActionGate,
+  /** made by this workspace itself (06 §12.1 L1, L2); null: a plugin that came with the deployment */
+  custom: Type.Union([
+    Type.Object({ kind: Type.Enum(CUSTOM_KINDS), place: Type.Enum(CUSTOM_PLACES) }),
+    Type.Null(),
+  ]),
   rev: Type.Union([Type.Integer(), Type.Null()]),
 });
 export type ModuleRow = Static<typeof ModuleRow>;

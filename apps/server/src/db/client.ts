@@ -109,6 +109,20 @@ export async function withLeaseTx<T>(
   }
 }
 
+/**
+ * Reads a person's own rows in a system task done in their name (a step of a flow they moved). The
+ * transaction's own user comes back after; what `read` throws ends the transaction.
+ */
+export async function readAs<T>(tx: Tx, userId: string, read: () => Promise<T>): Promise<T> {
+  const { rows } = await tx.execute<{ was: string | null }>(
+    sql`select current_setting('app.current_user_id', true) as was`,
+  );
+  await tx.execute(sql`select set_config('app.current_user_id', ${userId}, true)`);
+  const out = await read();
+  await tx.execute(sql`select set_config('app.current_user_id', ${rows[0]?.was ?? ''}, true)`);
+  return out;
+}
+
 /** The runner's long-term secret did not match (or the runner was revoked). */
 export class RunnerAuthError extends Error {
   readonly code = 'runner.unauthorized';

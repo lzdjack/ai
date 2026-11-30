@@ -1,0 +1,349 @@
+// What a workspace's own plugins are made of (docs/06 §12.1 L1, L2): the manifest each gives, read by
+// everything that reads manifests, and where a call to one goes. Loaded plugins run in a thread; an MCP
+// service is called through the host; a YAML file runs as a flow of its own.
+import crypto from 'node:crypto';
+import {
+  extKey,
+  isCustomId,
+  type CustomKind,
+  type CustomPlace,
+  type McpHow,
+  type McpLook,
+  type McpToolResult,
+  type McpWho,
+  type PluginCall,
+  type PluginManifest,
+  type YamlSpec,
+} from '@cloudcraft/core-protocol';
+import { eq, isNull } from 'drizzle-orm';
+import type { Tx } from '../db/client.ts';
+import { customPlugins, users } from '../db/schema/index.ts';
+import { ApiFailure } from './errors.ts';
+import { tr } from './i18n.ts';
+import { mcpCall, McpError, type McpTarget, type RemoteTool } from './mcp-client.ts';
+import type { SourceSettings } from './source-service.ts';
+
+export type CustomEntity = typeof customPlugins.$inferSelect;
+
+/** A capability taken over from an MCP service; `name` is its name here, `remote` at the service. */
+export interface McpTool extends Omit<RemoteTool, 'name'> {
+  name: string;
+  remote: string;
+}
+
+export interface McpSpec {
+  url: string;
+  who: McpWho;
+  how: McpHow;
+  look: McpLook;
+  tools: McpTool[];
+  /** how: signed — which signing key is in use; null otherwise */
+  kid: string | null;
+}
+
+export const placeOf = (r: CustomEntity) => r.place as CustomPlace;
+export const yamlOf = (r: CustomEntity) => r.spec as YamlSpec;
+export const mcpOf = (r: CustomEntity) => r.spec as McpSpec;
+
+export const customRows = (tx: Tx): Promise<CustomEntity[]> =>
+  tx.select().from(customPlugins).where(isNull(customPlugins.deletedAt));
+
+export async function customRow(tx: Tx, moduleId: string): Promise<CustomEntity | null> {
+  const [r] = await tx.select().from(customPlugins).where(eq(customPlugins.moduleId, moduleId));
+  return r && !r.deletedAt ? r : null;
+}
+
+/** The workspace's own plugins as they are on offer to it, with what each was made from. */
+export async function customOffers(tx: Tx) {
+  return new Map(
+    (await customRows(tx)).map((r) => [
+      r.moduleId,
+      {
+        kind: r.kind as CustomKind,
+        place: placeOf(r),
+        manifest: r.manifestJson as PluginManifest,
+      },
+    ]),
+  );
+}
+
+// ---------- manifests ----------
+
+const mark = (bg: string, path: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${bg}"/><path d="${path}" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+const YAML_MARK = mark(
+  '#0E7FA8',
+  'M11 7h7l5 5v13H9V9a2 2 0 0 1 2-2zM18 7v5h5M12.5 16l2.5 2-2.5 2M17 20.5h3',
+);
+const LOOKS: Record<McpLook, string> = {
+  approval: mark('#7A5AF0', 'M9 8h14v17H9zM13 8V6h6v2M12.5 17l2.5 2.5 5-5.5'),
+  data: mark(
+    '#1C7C54',
+    'M9 10c0-4 14-4 14 0v12c0 4-14 4-14 0zM9 10c0 4 14 4 14 0M9 16c0 4 14 4 14 0',
+  ),
+  deploy: mark('#C2540A', 'M16 6c5 3 6 8 5 13h-10c-1-5 0-10 5-13zM13 19l-3 6M19 19l3 6M16 12v2'),
+  message: mark('#0A6BD6', 'M7 9h18v12H15l-5 4v-4H7zM12 13.5h8M12 17h5'),
+  service: mark('#4B5563', 'M8 8h16v7H8zM8 17h16v7H8zM12 11.5h.1M12 20.5h.1'),
+};
+
+const atTicket = (p: CustomPlace) => p !== 'flow';
+/** One entry on a ticket for each plugin, whatever it has; `permission`: all of it is under this key. */
+const views = (place: CustomPlace, id: string, title: string, permission?: string) =>
+  atTicket(place)
+    ? [
+        {
+          id,
+          slot: 'ticket.actions' as const,
+          title: title.slice(0, 20),
+          ...(permission ? { required_permission: permission } : {}),
+        },
+      ]
+    : [];
+
+/** What a file becomes: one command, the whole run, under one key. */
+export const YAML_TOOL = 'run';
+export function yamlManifest(id: string, s: YamlSpec, place: CustomPlace): PluginManifest {
+  return {
+    id,
+    name: s.name,
+    version: s.version,
+    icon: YAML_MARK,
+    permissions: [{ action: YAML_TOOL, name: tr('yp.permission'), risk_level: 'high' }],
+    contributes: {
+      views: views(place, YAML_TOOL, s.name, YAML_TOOL),
+      capabilities: [
+        {
+          name: YAML_TOOL,
+          kind: 'command',
+          required_permission: YAML_TOOL,
+          title: s.name,
+          ...(s.description ? { description: s.description } : {}),
+          input_schema: {
+            type: 'object',
+            properties: {
+              app: { type: 'string', title: tr('yp.app'), description: tr('yp.app_hint') },
+              ...(s.vars.includes('env')
+                ? { env: { type: 'string', title: tr('yp.env'), description: tr('yp.env_hint') } }
+                : {}),
+            },
+          } as { type: 'object' },
+          ...(s.craft.length ? { craft: s.craft as ['rollback'] } : {}),
+        },
+      ],
+    },
+  };
+}
+
+/** Names as a manifest takes them, for names a service made up; taken ones get a number. */
+export function toolNames(remote: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const r of remote) {
+    const plain = r
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^[^a-z]+|-+$/g, '')
+      .slice(0, 55);
+    const base = plain.length > 1 ? plain : 'tool';
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
+    taken.add(name);
+    out.set(r, name);
+  }
+  return out;
+}
+
+/** The one entry of a service on a ticket: what of it the viewer may use. */
+const MCP_VIEW = 'tools';
+/** Where a person's own (or the shared) token is kept, in the plugin's settings. */
+export const TOKEN_FIELD = 'token';
+export const tokenScope = (who: McpWho) => (who === 'person' ? 'user' : 'workspace');
+/** Reading through an account that is not the reader's own takes a key. */
+const VIEW = 'view';
+const actionOf = (t: McpTool) => `do_${t.name.replace(/-/g, '_')}`;
+
+export function mcpManifest(
+  id: string,
+  name: string,
+  version: string,
+  s: McpSpec,
+  place: CustomPlace,
+): PluginManifest {
+  const ownAccount = s.who === 'person';
+  const keyOf = (t: McpTool) => (!t.readOnly ? actionOf(t) : ownAccount ? null : VIEW);
+  return {
+    id,
+    name,
+    version,
+    icon: LOOKS[s.look],
+    permissions: [
+      ...(s.tools.some((t) => keyOf(t) === VIEW)
+        ? [{ action: VIEW, name: tr('mcp.permission_view') }]
+        : []),
+      ...s.tools
+        .filter((t) => !t.readOnly)
+        .map((t) => ({
+          action: actionOf(t),
+          name: t.title,
+          risk_level: t.destructive ? ('high' as const) : ('normal' as const),
+        })),
+    ],
+    contributes: {
+      views: views(place, MCP_VIEW, name),
+      capabilities: s.tools.map((t) => {
+        const key = keyOf(t);
+        return {
+          name: t.name,
+          kind: 'tool' as const,
+          read_only: t.readOnly,
+          ...(key ? { required_permission: key } : {}),
+          title: t.title,
+          ...(t.description ? { description: t.description } : {}),
+          input_schema: t.inputSchema,
+        };
+      }),
+      ...(s.who !== 'none' && s.how === 'token'
+        ? {
+            configuration: {
+              type: 'object',
+              properties: {
+                [TOKEN_FIELD]: {
+                  type: 'string',
+                  format: 'secret',
+                  title: tr('mcp.token'),
+                  description: tr(`mcp.token_hint.${s.who}`),
+                  scope: tokenScope(s.who),
+                },
+              },
+            },
+          }
+        : {}),
+    },
+  };
+}
+
+// ---------- where a call goes ----------
+
+export type Target =
+  | { kind: 'thread'; entry: string }
+  | { kind: 'mcp'; spec: McpSpec }
+  | { kind: 'yaml'; spec: YamlSpec };
+
+/** Where calls to each plugin go now; null: its code is not loaded, or its makers removed it. */
+export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string) => Target | null> {
+  const own = new Map((await customRows(tx)).map((r) => [r.moduleId, r]));
+  return (id) => {
+    const entry = s.moduleEntries?.get(id);
+    if (entry) return { kind: 'thread', entry };
+    const r = isCustomId(id) ? own.get(id) : undefined;
+    if (!r) return null;
+    return r.kind === 'mcp' ? { kind: 'mcp', spec: mcpOf(r) } : { kind: 'yaml', spec: yamlOf(r) };
+  };
+}
+
+/** Plugins of the workspace's own that are not for the steps of a flow. */
+export async function notForFlows(tx: Tx): Promise<Set<string>> {
+  return new Set(
+    (await customRows(tx)).filter((r) => placeOf(r) === 'ticket').map((r) => r.moduleId),
+  );
+}
+
+// ---------- calling an MCP service ----------
+
+/** Each plugin's own key, and a new one when its makers change it; never stored. */
+export function signingKey(masterKey: Buffer, workspaceId: string, moduleId: string, kid: string) {
+  return crypto
+    .createHmac('sha256', masterKey)
+    .update(`mcp-signing:${workspaceId}:${moduleId}:${kid}`)
+    .digest('base64url');
+}
+
+const SIGNED_SECONDS = 60;
+
+/** A token for one call in one person's name, which the service checks with the plugin's key. */
+function signToken(
+  key: string,
+  kid: string,
+  claims: Record<string, unknown>,
+  now = Math.floor(Date.now() / 1000),
+) {
+  const part = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url');
+  const head = part({ alg: 'HS256', typ: 'JWT', kid });
+  const body = part({
+    iss: 'cloudcraft',
+    ...claims,
+    iat: now,
+    exp: now + SIGNED_SECONDS,
+    jti: crypto.randomUUID(),
+  });
+  const sig = crypto.createHmac('sha256', key).update(`${head}.${body}`).digest('base64url');
+  return `${head}.${body}.${sig}`;
+}
+
+/**
+ * How a service is reached for one person: with their own token (or the shared one), or with a token
+ * signed for this call. 409 when there is none to use.
+ */
+export async function reachOf(
+  tx: Tx,
+  masterKey: Buffer,
+  workspaceId: string,
+  moduleId: string,
+  spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid'>,
+  settings: Record<string, unknown>,
+  userId: string | null,
+): Promise<McpTarget> {
+  if (spec.who === 'none') return { url: spec.url, token: null };
+  if (spec.who === 'person' && spec.how === 'signed') {
+    const [u] = userId
+      ? await tx
+          .select({ email: users.email, name: users.displayName })
+          .from(users)
+          .where(eq(users.id, userId))
+      : [];
+    if (!u || !spec.kid) throw new ApiFailure(409, 'custom.token_missing');
+    const key = signingKey(masterKey, workspaceId, moduleId, spec.kid);
+    const aud = new URL(spec.url).origin;
+    return {
+      url: spec.url,
+      token: signToken(key, spec.kid, { sub: userId, email: u.email, name: u.name, aud }),
+    };
+  }
+  const token = settings[TOKEN_FIELD];
+  if (typeof token !== 'string' || !token) throw new ApiFailure(409, 'custom.token_missing');
+  return { url: spec.url, token };
+}
+
+/** `{{ticket}}`, `{{title}}` and `{{project}}` in a step's texts, as the ticket has them. */
+export const fillText = (v: unknown, values: Record<string, string>): unknown =>
+  typeof v === 'string'
+    ? v.replace(/\{\{\s*(\w+)\s*\}\}/g, (all, k: string) => values[k] ?? all)
+    : Array.isArray(v)
+      ? v.map((x) => fillText(x, values))
+      : v && typeof v === 'object'
+        ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillText(x, values)]))
+        : v;
+
+/** One call at the service, as a plugin's run answers (plugin-call-service outcomeOf). */
+export async function runMcp(
+  spec: McpSpec,
+  reach: McpTarget,
+  call: Pick<PluginCall, 'tool' | 'arguments'>,
+  timeoutMs: number,
+): Promise<{ error: string | null; result?: McpToolResult }> {
+  const tool = spec.tools.find((t) => t.name === call.tool);
+  if (!tool) return { error: 'capability.not_found' };
+  try {
+    return { error: null, result: await mcpCall(reach, timeoutMs, tool.remote, call.arguments) };
+  } catch (e) {
+    if (!(e instanceof McpError)) throw e;
+    return { error: tr(`mcp.err.${e.code}`) };
+  }
+}
+
+/** The key a capability of the plugin is under, or null. */
+export const permissionOf = (m: PluginManifest, tool: string) => {
+  const p = m.contributes?.capabilities?.find((c) => c.name === tool)?.required_permission;
+  return p ? extKey(m.id, p) : null;
+};
