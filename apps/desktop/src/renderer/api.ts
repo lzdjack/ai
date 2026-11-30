@@ -522,6 +522,7 @@ export function marketCalls(ws: string): MarketCalls {
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),
     upgrade: (id, rev) => call<ModuleRow>('POST', `${of(id)}/upgrade${at(rev)}`),
     approve: (id, body) => call<ModuleRow>('POST', `${of(id)}/permissions/approve`, body),
+    setAssistantReads: (id, body) => call<ModuleRow>('PUT', `${of(id)}/assistant-reads`, body),
     uninstall: (id, rev) => call<ModuleRow>('DELETE', `${of(id)}${at(rev)}`),
   };
 }

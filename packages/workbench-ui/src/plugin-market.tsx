@@ -8,6 +8,7 @@ import type {
   InstallModuleRequest,
   ModuleList,
   ModuleRow,
+  SetAssistantReadsRequest,
   SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
 import {
@@ -33,6 +34,7 @@ export interface MarketCalls extends PluginSettingsCalls {
   upgrade(id: string, rev: number | null): Promise<ModuleRow>;
   approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
   uninstall(id: string, rev: number | null): Promise<ModuleRow>;
+  setAssistantReads(id: string, body: SetAssistantReadsRequest): Promise<ModuleRow>;
 }
 
 type Filter = 'all' | 'installed' | 'private';
@@ -189,6 +191,9 @@ export function PluginMarket(p: {
             m={open}
             onAct={(kind) => setAct({ kind, id: open.id })}
             onConnectors={p.onConnectors}
+            calls={calls}
+            onRow={done}
+            onFailed={load}
           />
           <Rail m={open} onReview={() => setAct({ kind: 'review', id: open.id })} />
         </>
@@ -296,7 +301,14 @@ function Place(p: { tone: string; tag: string; title: string; sub: string; onOpe
   );
 }
 
-function Detail(p: { m: ModuleRow; onAct: (k: Act) => void; onConnectors: () => void }) {
+function Detail(p: {
+  m: ModuleRow;
+  onAct: (k: Act) => void;
+  onConnectors: () => void;
+  calls: MarketCalls;
+  onRow: (m: ModuleRow) => void;
+  onFailed: () => Promise<unknown>;
+}) {
   const t = useT();
   const { m } = p;
   const c = m.contributes;
@@ -459,11 +471,82 @@ function Detail(p: { m: ModuleRow; onAct: (k: Act) => void; onConnectors: () => 
                   </span>
                 ))}
               </div>
+              <AssistantReads m={m} calls={p.calls} onRow={p.onRow} onFailed={p.onFailed} />
             </div>
           ) : null}
         </div>
       </ScrollArea>
     </main>
+  );
+}
+
+/**
+ * Which reading tools the global assistant runs without asking (06 §11.3). Everybody reads it; who
+ * manages plugins answers for a tool's word that it only reads.
+ */
+function AssistantReads(p: {
+  m: ModuleRow;
+  calls: MarketCalls;
+  onRow: (m: ModuleRow) => void;
+  onFailed: () => Promise<unknown>;
+}) {
+  const t = useT();
+  const { m } = p;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reads = m.assistant_reads;
+  const tools = capsOf(m).filter((x) => x.read_only && !x.craft?.length);
+  if (!reads || m.state !== 'enabled' || !tools.length) return null;
+  const flip = (name: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    p.calls
+      .setAssistantReads(m.id, {
+        tools: reads.includes(name) ? reads.filter((x) => x !== name) : [...reads, name],
+        ...(m.rev === null ? {} : { rev: m.rev }),
+      })
+      .then(p.onRow, (e: unknown) => {
+        setError(errText(e));
+        return p.onFailed();
+      })
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div style={{ marginTop: 14 }}>
+      <div className="row g8" style={{ marginBottom: 4 }}>
+        <span className="f13 w7" style={{ flex: 'none' }}>
+          {t('mk.ai')}
+        </span>
+        <span className="grow" />
+        <span className="f12 t3">{t('mk.ai_sub')}</span>
+      </div>
+      {tools.map((x) => {
+        const on = reads.includes(x.name);
+        return (
+          <div key={x.name} className="wb-kv">
+            <span className="row g6" style={{ minWidth: 0 }}>
+              <span className="ell">{x.title ?? x.name}</span>
+            </span>
+            <span className="row g8" style={{ flex: 'none' }}>
+              <span className="f12 t3">{t(on ? 'mk.ai_on' : 'mk.ai_off')}</span>
+              {m.manage.allowed ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={on}
+                  aria-label={`${t('mk.ai')} ${x.title ?? x.name}`}
+                  disabled={busy}
+                  className={`cc-switch${on ? ' on' : ''}`}
+                  onClick={() => flip(x.name)}
+                />
+              ) : null}
+            </span>
+          </div>
+        );
+      })}
+      {error ? <div className="wb-err">{error}</div> : null}
+    </div>
   );
 }
 

@@ -246,8 +246,10 @@ export function doneInThread(
         const n = a.items.filter((i) => i.included).length;
         out.push({
           key: a.id,
-          title: t('ast.done.reject', { n }),
-          note: t(`ast.done.card.${a.status}`, { done, n }),
+          title: a.plugin
+            ? t('ast.done.plugin', { name: a.plugin.module_name, title: a.plugin.title })
+            : t('ast.done.reject', { n }),
+          note: t(`ast.done.${a.plugin ? 'plugin_card' : 'card'}.${a.status}`, { done, n }),
           tone: {
             pending: 'teal',
             executed: 'green',
