@@ -152,8 +152,15 @@ export const roles = workspaceTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /** the role a custom role was copied from; null for built-in roles and those made before */
+    copiedFromId: uuid(),
   },
   (t) => [
+    foreignKey({
+      name: 'roles_copied_from_fk',
+      columns: [t.workspaceId, t.copiedFromId],
+      foreignColumns: [t.workspaceId, t.id],
+    }),
     uniqueIndex('roles_key')
       .on(t.workspaceId, t.key)
       .where(sql`deleted_at is null`),

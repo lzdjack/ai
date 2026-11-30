@@ -15,6 +15,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import crypto from 'node:crypto';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { roleBindings, roles, workspaceInvitations, workspaceMembers } from '../db/schema/index.ts';
 import { NotFoundError, insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
@@ -40,6 +41,8 @@ export async function actorPerms(tx: Tx, userId: string, key: string) {
 export function within(perms: Set<string>, keys: Iterable<string>, code = 'role.too_high') {
   if ([...keys].some((k) => !mayGrant(perms, k))) throw new ApiFailure(403, code);
 }
+
+const source = alias(roles, 'copied_from');
 
 const workspaceBinding = and(
   eq(roleBindings.scopeType, 'workspace'),
@@ -75,9 +78,12 @@ async function roleRows(tx: Tx, ids?: string[]) {
       isOwner: roles.isOwner,
       stored: roles.permissions,
       perms: rolePermissions,
+      fromKey: source.key,
+      fromName: source.name,
       rev: roles.rev,
     })
     .from(roles)
+    .leftJoin(source, eq(source.id, roles.copiedFromId))
     .where(and(isNull(roles.deletedAt), ids ? inArray(roles.id, ids) : undefined))
     .orderBy(asc(roles.createdAt));
 }
@@ -117,6 +123,7 @@ const toWire = (r: Role, count: number): RoleRow => ({
   is_builtin: r.isBuiltin,
   is_owner: r.isOwner,
   permissions: [...r.perms].sort(),
+  copied_from: r.fromKey === null ? null : { key: r.fromKey, name: r.fromName },
   member_count: count,
   rev: r.rev,
 });
@@ -150,6 +157,7 @@ export function createRole(db: Db, userId: string, wsId: string, req: CreateRole
       key: `custom_${crypto.randomBytes(4).toString('hex')}`,
       name: req.name.trim(),
       permissions: [...from.perms].sort(),
+      copiedFromId: from.id,
     });
     const copied = r.permissions.filter((k) => extPluginOf(k));
     if (copied.length)

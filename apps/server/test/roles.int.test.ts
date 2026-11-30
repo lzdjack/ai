@@ -143,7 +143,14 @@ describe('built-in roles follow the code (06 §2.3)', () => {
 
 describe('custom roles and members’ roles (06 §2.3, P10b)', () => {
   const owner = () => signAccessToken(settings, A.userId);
-  type Role = { id: string; key: string; permissions: string[]; rev: number; member_count: number };
+  type Role = {
+    id: string;
+    key: string;
+    permissions: string[];
+    copied_from: { key: string; name: string | null } | null;
+    rev: number;
+    member_count: number;
+  };
   const list = async () => (await call('GET', `${ws()}/roles`, owner())).body.items as Role[];
   const byKey = async (key: string) => (await list()).find((r) => r.key === key)!;
   const setRoles = (tok: string, user: string, ids: string[]) =>
@@ -181,6 +188,8 @@ describe('custom roles and members’ roles (06 §2.3, P10b)', () => {
       })
     ).body as Role;
     expect(qa.permissions).toEqual([...builtin('member')].sort());
+    expect(qa.copied_from).toEqual({ key: 'member', name: null });
+    expect(memberRole.copied_from).toBeNull();
     for (const bad of ['core:*', 'ext:plugin-demo:run'])
       expect(
         (
