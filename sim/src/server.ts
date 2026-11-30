@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { ApolloSim } from './apollo/index.ts';
+import { ApprovalSim } from './approval/index.ts';
 import { EnvSites, type LiveRelease } from './envsite/index.ts';
 import { Faults } from './faults.ts';
 import { GitlabSim } from './gitlab/index.ts';
@@ -48,6 +49,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   jira.seed();
   const tita = new TitaSim(store);
   tita.seed();
+  const approval = new ApprovalSim(store);
   const oss = new OssSim(path.join(opts.dataDir, 'sim', 'oss'));
 
   const envs = new EnvSites(path.join(opts.dataDir, 'sim', 'envs'), (name) =>
@@ -60,6 +62,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   apollo.register(app);
   jira.register(app);
   tita.register(app);
+  approval.register(app);
   oss.register(app);
   envs.register(app);
 

@@ -24,9 +24,11 @@ import {
   useT,
   type Tone,
 } from '@cloudcraft/ui-kit';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { errText } from './onboarding-parts.tsx';
+import { PluginFields, fieldArguments, fieldsFilled, type FieldValues } from './plugin-fields.tsx';
 import type { PluginSettingsCalls } from './plugin-settings.tsx';
+import { SmallDialog } from './settings-parts.tsx';
 
 /** What the slots call (06 §12.2): the views, drawing one now and running a card's button. */
 export interface PluginCalls extends PluginSettingsCalls {
@@ -123,9 +125,14 @@ export function useView(
 ) {
   const [drawn, setDrawn] = useState<Drawn>({ kind: 'loading' });
   const [round, setRound] = useState(0);
+  /** what is shown now; drawn again, it stays until the new content comes */
+  const shown = useRef('');
   useEffect(() => {
     let live = true;
-    setDrawn({ kind: 'loading' });
+    const about = `${v.module_id}/${v.view_id}/${ticketId ?? ''}`;
+    const again = shown.current === about;
+    shown.current = about;
+    setDrawn((d) => (again && d.kind === 'ok' ? d : { kind: 'loading' }));
     const once = () => calls.render(v.module_id, v.view_id, ticketId);
     const timedOut = (e: unknown) => (e as { status?: number }).status === 504;
     once()
@@ -151,18 +158,25 @@ function Actions(p: {
   actions: PluginViewAction[];
   ticketId?: string;
   size?: 'xs' | 'sm';
+  /** beside the tabs: more than two buttons are one, and an answer longer than a line has a dialog */
+  narrow?: boolean;
   onDone?: () => void;
 }) {
   const t = useT();
   const [busy, setBusy] = useState<number | null>(null);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const run = (a: PluginViewAction, i: number) => {
+  const [note, setNote] = useState<{ ok: boolean; text: string; of?: string } | null>(null);
+  const [open, setOpen] = useState(false);
+  /** the button that asks first, and what is filled in */
+  const [asking, setAsking] = useState<{ i: number; values: FieldValues } | null>(null);
+  const run = (a: PluginViewAction, i: number, filled?: FieldValues) => {
+    setAsking(null);
     setBusy(i);
     setNote(null);
+    const args = a.arguments || filled ? { ...a.arguments, ...filled } : null;
     p.calls
       .callTool(p.v.module_id, a.tool, {
         ...(p.ticketId ? { ticket_id: p.ticketId } : {}),
-        ...(a.arguments ? { arguments: a.arguments } : {}),
+        ...(args ? { arguments: args } : {}),
       })
       .then(
         (r) => {
@@ -171,35 +185,104 @@ function Actions(p: {
             .join('\n')
             .trim();
           setNote({
+            of: a.label,
             ok: !r.isError,
             text: text || t(r.isError ? 'pl.action.failed' : 'pl.action.done'),
           });
           p.onDone?.();
         },
-        (e: unknown) => setNote({ ok: false, text: errText(e) }),
+        (e: unknown) => setNote({ of: a.label, ok: false, text: errText(e) }),
       )
       .finally(() => setBusy(null));
   };
+  const ask = asking ? p.actions[asking.i] : undefined;
+  const press = (a: PluginViewAction, i: number) => {
+    setOpen(false);
+    if (a.fields?.length || a.confirm) setAsking({ i, values: {} });
+    else run(a, i);
+  };
+  const long = p.narrow && note && (note.text.length > 20 || note.text.includes('\n'));
   return (
     <>
       <div className="row g8 pl-actions">
-        {p.actions.map((a, i) => (
-          <button
-            key={i}
-            type="button"
-            className={`cc-btn cc-btn-${p.size ?? 'sm'} ${a.primary ? 'cc-btn-pri' : 'cc-btn-sec'}`}
-            disabled={busy !== null}
-            onClick={() => run(a, i)}
-          >
-            {busy === i ? <LoaderIcon className="pl-spin" width={12} height={12} /> : null}
-            {a.label}
-          </button>
-        ))}
+        {p.narrow && p.actions.length > 2 ? (
+          <span className="own-menu">
+            <button
+              type="button"
+              className={`cc-btn cc-btn-${p.size ?? 'sm'} cc-btn-sec`}
+              disabled={busy !== null}
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {busy !== null ? <LoaderIcon className="pl-spin" width={12} height={12} /> : null}
+              {p.v.title}
+              <ChevronDownIcon width={12} height={12} />
+            </button>
+            {open ? (
+              <>
+                <div className="ik-popscrim" onClick={() => setOpen(false)} />
+                <div className="cc-menu ik-pop" style={{ right: 0, minWidth: 160 }}>
+                  {p.actions.map((a, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      className="cc-menu-item"
+                      onClick={() => press(a, i)}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : null}
+          </span>
+        ) : (
+          p.actions.map((a, i) => (
+            <button
+              key={i}
+              type="button"
+              className={`cc-btn cc-btn-${p.size ?? 'sm'} ${a.primary ? 'cc-btn-pri' : 'cc-btn-sec'}`}
+              disabled={busy !== null}
+              onClick={() => press(a, i)}
+            >
+              {busy === i ? <LoaderIcon className="pl-spin" width={12} height={12} /> : null}
+              {a.label}
+            </button>
+          ))
+        )}
       </div>
-      {note ? (
+      {note && long ? (
+        <SmallDialog
+          title={note.of ?? p.v.title}
+          body={<div className={`f13 pl-answer${note.ok ? '' : ' is-bad'}`}>{note.text}</div>}
+          action={t('pl.action.ok')}
+          cancel={t('pl.action.cancel')}
+          onClose={() => setNote(null)}
+        />
+      ) : note ? (
         <div className={`f12 pl-note${note.ok ? '' : ' is-bad'}`} role="status">
           {note.text}
         </div>
+      ) : null}
+      {ask && asking ? (
+        <SmallDialog
+          title={ask.label}
+          body={
+            <div className="col mk-dlg-body">
+              {ask.confirm ? <div className="f13 t2">{ask.confirm}</div> : null}
+              <PluginFields
+                fields={ask.fields ?? []}
+                values={asking.values}
+                onChange={(values) => setAsking({ ...asking, values })}
+              />
+            </div>
+          }
+          action={t('pl.action.go')}
+          cancel={t('pl.action.cancel')}
+          disabled={!fieldsFilled(ask.fields ?? [], asking.values)}
+          onClose={() => setAsking(null)}
+          onSubmit={() => run(ask, asking.i, fieldArguments(ask.fields ?? [], asking.values))}
+        />
       ) : null}
     </>
   );
@@ -509,6 +592,7 @@ export function PluginActions(p: {
         actions={drawn.content!.actions!}
         ticketId={p.ticketId}
         size="xs"
+        narrow
         onDone={retry}
       />
     </span>

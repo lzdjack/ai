@@ -229,6 +229,9 @@ html.dark .wf-node {
 
 /* insert menu */
 .wf-add {
+  max-height: 320px;
+  overflow-y: auto;
+  scrollbar-width: none;
   position: absolute;
   width: 208px;
   padding: 6px;

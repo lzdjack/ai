@@ -206,7 +206,7 @@ function LinkEdge(p: EdgeProps<Edge<LinkData, 'link'>>) {
           </button>
           {open ? (
             <div
-              className="wf-add nodrag nopan"
+              className="wf-add nodrag nopan nowheel"
               style={{ transform: `translate(-50%, 0) translate(${lx}px, ${ly + 22}px)` }}
             >
               <div className="f11 w6 t3" style={{ padding: '4px 8px 6px' }}>

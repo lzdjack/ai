@@ -125,6 +125,18 @@ export const RunCraftRequest = Type.Object({
 });
 export type RunCraftRequest = Static<typeof RunCraftRequest>;
 
+/** What a button asks for before it runs: one plain value. */
+export const PluginActionField = Type.Object({
+  name: Type.String({ minLength: 1, maxLength: 64 }),
+  title: Type.String({ minLength: 1, maxLength: 60 }),
+  hint: Type.Optional(Type.String({ maxLength: 200 })),
+  type: Type.Union([Type.Literal('string'), Type.Literal('number'), Type.Literal('boolean')]),
+  required: Type.Boolean(),
+  /** choices for a string */
+  options: Type.Optional(Type.Union([Type.Array(Type.String(), { maxItems: 50 }), Type.Null()])),
+});
+export type PluginActionField = Static<typeof PluginActionField>;
+
 /** A capability a workflow template can use as a step. */
 export const WorkflowPluginStep = Type.Object({
   plugin_id: Type.String(),
@@ -132,6 +144,8 @@ export const WorkflowPluginStep = Type.Object({
   plugin_name: Type.String(),
   title: Type.String(),
   description: Type.String(),
+  /** what it can be given in the step's settings */
+  fields: Type.Array(PluginActionField),
 });
 export type WorkflowPluginStep = Static<typeof WorkflowPluginStep>;
 

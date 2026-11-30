@@ -267,6 +267,13 @@
       "when": 1796045037438,
       "tag": "0037_assistant_plugins",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796056253786,
+      "tag": "0038_custom_plugins",
+      "breakpoints": true
     }
   ]
 }

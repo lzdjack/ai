@@ -46,6 +46,7 @@ import { answersFor, evidenceFor, retryNotesFor } from './bot-question-service.t
 import { roundStepFinished } from './ticket-service.ts';
 import { defer, deliveryStepFinished, prepareDeliveryStep } from './release-step-service.ts';
 import { isExecutorDeliveryStep } from './release-pause.ts';
+import { commandFinished, isPluginRun, prepareCommand } from './plugin-run-service.ts';
 import { isRollbackStep, prepareRollbackStep, rollbackStepFinished } from './rollback-service.ts';
 import { insertRow, updateRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
@@ -271,6 +272,8 @@ async function assignment(
       };
     }
   }
+  let repos = plan.repos ?? [];
+  if (isPluginRun(flow)) ({ config, repos } = await prepareCommand(tx, ctx, run, flow, node));
   const taken = await updateRow(tx, ctx, nodeRuns, run.id, { executorId: runnerId });
   // handing a delivery step out also starts its release record
   await publishNodeRun(tx, ctx, flow.ticketId, taken);
@@ -286,7 +289,7 @@ async function assignment(
     attempt_no: run.attemptNo,
     repo_id: run.repoId,
     config,
-    repos: plan.repos ?? [],
+    repos,
   };
 }
 
@@ -380,6 +383,7 @@ export async function completeRoundStep(
       req.output,
       req.error,
     );
+    await commandFinished(tx, ctx, p.flow_instance_id, p.node_run_id, req.outcome === 'done');
     if (!req.take_next) return null;
     const runner = await getRunner(tx, auth.runnerId);
     if (runner.drainMode) return null;

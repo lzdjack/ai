@@ -26,4 +26,5 @@ export * from './host-api.ts';
 export * from './modules.ts';
 export * from './capabilities.ts';
 export * from './plugin-views.ts';
+export * from './custom-plugins.ts';
 export * from './round-reason.ts';

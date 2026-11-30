@@ -208,7 +208,6 @@ export async function runUse(
     });
     const out = await runCall(
       c.db,
-      c.sources,
       { ...o, stepTimeoutMs: Math.min(o.stepTimeoutMs, READ_MS) },
       job,
     );

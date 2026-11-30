@@ -1,0 +1,259 @@
+// The MCP client of the host (docs/06 §12.3 item 4): Streamable HTTP, one short exchange per call —
+// initialize, then tools/list or tools/call — with the credential of the person it is for in that one
+// exchange. Nothing is kept open and no session outlives it; what the service answers is data of a
+// stranger and is cut to size.
+import { FIELD_ORDER, type McpToolResult } from '@cloudcraft/core-protocol';
+
+const PROTOCOL = '2025-06-18';
+const MAX_BODY = 2 * 1024 * 1024;
+
+export interface McpTarget {
+  url: string;
+  /** sent as a bearer token; null: none */
+  token: string | null;
+}
+
+/** `code` says what people can do about it; `detail` is for the one who set it up. */
+export class McpError extends Error {
+  readonly code: 'unreachable' | 'timeout' | 'sign_in' | 'not_mcp' | 'refused' | 'too_large';
+  constructor(code: McpError['code'], detail: string) {
+    super(detail.slice(0, 500));
+    this.code = code;
+  }
+}
+
+/** Addresses no service of a company sits at, and where a cloud machine's own credentials are. */
+export function mcpUrlAllowed(raw: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return false;
+  const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return (
+    !/^169\.254\./.test(h) &&
+    !/^0\./.test(h) &&
+    !h.startsWith('fe80:') &&
+    !h.startsWith('::ffff:') &&
+    h !== 'fd00:ec2::254' &&
+    h !== 'metadata.google.internal'
+  );
+}
+
+interface Reply {
+  id?: unknown;
+  result?: unknown;
+  error?: { code?: number; message?: string };
+}
+
+/** The whole body, or an error once it is larger than it may be. */
+async function bodyOf(res: Response): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const c of res.body ?? []) {
+    size += c.byteLength;
+    if (size > MAX_BODY) throw new McpError('too_large', 'the answer is too large');
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/** The reply to request `id`: a JSON body, or the event of a stream that carries it. */
+async function replyOf(res: Response, id: number): Promise<Reply> {
+  const type = res.headers.get('content-type') ?? '';
+  const mine = (s: string): Reply | null => {
+    try {
+      const v = JSON.parse(s) as Reply | Reply[];
+      return (Array.isArray(v) ? v : [v]).find((x) => x?.id === id) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  if (type.includes('text/event-stream')) {
+    // the stream may stay open after the reply: read until it is there
+    let text = '';
+    let size = 0;
+    const dec = new TextDecoder();
+    for await (const c of res.body ?? []) {
+      size += c.byteLength;
+      if (size > MAX_BODY) throw new McpError('too_large', 'the answer is too large');
+      text += dec.decode(c, { stream: true });
+      const events = text.split(/\r?\n\r?\n/);
+      text = events.pop()!;
+      for (const e of events) {
+        const data = e
+          .split(/\r?\n/)
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).trimStart())
+          .join('\n');
+        const hit = data && mine(data);
+        if (hit) return hit;
+      }
+    }
+  } else {
+    const hit = mine(await bodyOf(res));
+    if (hit) return hit;
+  }
+  throw new McpError('not_mcp', `no MCP answer (${res.status} ${type || 'no type'})`);
+}
+
+async function exchange<T>(
+  target: McpTarget,
+  timeoutMs: number,
+  fn: (ask: (method: string, params: object) => Promise<unknown>) => Promise<T>,
+): Promise<T> {
+  if (!mcpUrlAllowed(target.url)) throw new McpError('refused', 'this address is not allowed');
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), timeoutMs);
+  let session: string | null = null;
+  let n = 0;
+  const post = async (body: object) => {
+    const res = await fetch(target.url, {
+      method: 'POST',
+      // a redirect could carry the credential somewhere else
+      redirect: 'error',
+      signal: stop.signal,
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': PROTOCOL,
+        ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
+        ...(session ? { 'mcp-session-id': session } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    if (res.status === 401 || res.status === 403) {
+      await res.body?.cancel();
+      throw new McpError('sign_in', `signed in: ${res.status}`);
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new McpError('not_mcp', `HTTP ${res.status}`);
+    }
+    return res;
+  };
+  const ask = async (method: string, params: object) => {
+    const id = ++n;
+    const res = await post({ jsonrpc: '2.0', id, method, params });
+    session ??= res.headers.get('mcp-session-id');
+    const r = await replyOf(res, id);
+    stop.signal.throwIfAborted();
+    if (r.error) throw new McpError('refused', r.error.message ?? `error ${r.error.code}`);
+    return r.result;
+  };
+  try {
+    await ask('initialize', {
+      protocolVersion: PROTOCOL,
+      capabilities: {},
+      clientInfo: { name: 'cloudcraft', version: '1.0.0' },
+    });
+    const res = await post({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    await res.body?.cancel();
+    return await fn(ask);
+  } catch (e) {
+    if (e instanceof McpError) throw e;
+    if (stop.signal.aborted) throw new McpError('timeout', `no answer within ${timeoutMs} ms`);
+    throw new McpError('unreachable', e instanceof Error ? e.message : String(e));
+  } finally {
+    clearTimeout(timer);
+    stop.abort();
+    // the session ends with the exchange; a service that does not know how is left alone
+    if (session)
+      void fetch(target.url, {
+        method: 'DELETE',
+        redirect: 'error',
+        signal: AbortSignal.timeout(2000),
+        headers: {
+          'mcp-session-id': session,
+          'mcp-protocol-version': PROTOCOL,
+          ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
+        },
+      }).then(
+        (r) => r.body?.cancel(),
+        () => undefined,
+      );
+  }
+}
+
+export interface RemoteTool {
+  name: string;
+  title: string;
+  description: string;
+  readOnly: boolean;
+  destructive: boolean;
+  inputSchema: Record<string, unknown> & { type: 'object' };
+}
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+/** Every tool the service offers; a page it cannot read ends the list. */
+export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTool[]> {
+  return exchange(target, timeoutMs, async (ask) => {
+    const out: RemoteTool[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = (await ask('tools/list', cursor ? { cursor } : {})) as {
+        tools?: unknown;
+        nextCursor?: unknown;
+      } | null;
+      if (!Array.isArray(page?.tools)) throw new McpError('not_mcp', 'no list of tools');
+      for (const raw of page.tools as Record<string, unknown>[]) {
+        const name = str(raw?.name, 200);
+        if (!name || out.some((x) => x.name === name)) continue;
+        const hints = (raw.annotations ?? {}) as Record<string, unknown>;
+        const schema = raw.inputSchema as { type?: unknown; properties?: object } | undefined;
+        const fits = schema?.type === 'object' && JSON.stringify(schema).length <= 20_000;
+        out.push({
+          name,
+          title: str(raw.title, 40) || str(hints.title, 40) || name.slice(0, 40),
+          description: str(raw.description, 500),
+          // what a service says of itself; an unsaid one changes something
+          readOnly: hints.readOnlyHint === true,
+          destructive: hints.readOnlyHint !== true && hints.destructiveHint !== false,
+          inputSchema: (fits
+            ? { ...schema, [FIELD_ORDER]: Object.keys(schema.properties ?? {}) }
+            : { type: 'object' }) as RemoteTool['inputSchema'],
+        });
+      }
+      cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
+    } while (cursor && out.length < 200);
+    return out.slice(0, 200);
+  });
+}
+
+/** One call. Only text comes back to people and models; anything else is left out. */
+export function mcpCall(
+  target: McpTarget,
+  timeoutMs: number,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<McpToolResult> {
+  return exchange(target, timeoutMs, async (ask) => {
+    const r = (await ask('tools/call', { name, arguments: args })) as {
+      content?: unknown;
+      structuredContent?: unknown;
+      isError?: unknown;
+    } | null;
+    if (!r || typeof r !== 'object') throw new McpError('not_mcp', 'no result');
+    const content = (Array.isArray(r.content) ? (r.content as Record<string, unknown>[]) : [])
+      .flatMap((c) => {
+        const res = c?.resource as { text?: unknown } | undefined;
+        const text = c?.type === 'text' ? c.text : c?.type === 'resource' ? res?.text : undefined;
+        return typeof text === 'string'
+          ? [{ type: 'text' as const, text: text.slice(0, 20_000) }]
+          : [];
+      })
+      .slice(0, 20);
+    const data = r.structuredContent;
+    const plain = !!data && typeof data === 'object' && !Array.isArray(data);
+    return {
+      content,
+      ...(plain && JSON.stringify(data).length <= 60_000
+        ? { structuredContent: data as Record<string, unknown> }
+        : {}),
+      ...(r.isError === true ? { isError: true } : {}),
+    };
+  });
+}

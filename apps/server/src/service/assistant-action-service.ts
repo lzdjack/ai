@@ -722,7 +722,7 @@ async function runHeld(
   id: string,
   job: Prepared,
 ) {
-  const out = await runCall(db, s, o, job);
+  const out = await runCall(db, o, job);
   await inWorkspace(db, userId, ws, async (tx) => {
     const [a] = await tx
       .select()

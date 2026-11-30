@@ -6,7 +6,10 @@
 import {
   assistantToolsOf,
   extKey,
+  isCustomId,
   isReadKey,
+  type CustomKind,
+  type CustomPlace,
   manifestKeys,
   type AddModuleRecordRequest,
   type ApproveModulePermissionsRequest,
@@ -51,6 +54,7 @@ import {
 } from './module-keys.ts';
 import { recordPage, wireRecord } from './module-records.ts';
 import { bumpEpoch } from './org-service.ts';
+import { customOffers } from './custom-plugins.ts';
 import { catalogOf } from './plugins.ts';
 import { actorPerms, lockRoles } from './role-service.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -81,6 +85,8 @@ interface Module {
   row: ModuleEntity | null;
   state: ModuleState;
   projected: boolean;
+  /** made by this workspace; null: it came with the deployment */
+  custom: { kind: CustomKind; place: CustomPlace } | null;
 }
 
 /** Key order does not change what a manifest says, so it does not change its hash. */
@@ -127,7 +133,9 @@ function stateOf(
 
 /** StaticBuiltinPluginProvider: what is loaded, seen through workspace_modules. */
 async function modulesOf(tx: Tx, s: SourceSettings): Promise<Map<string, Module>> {
+  const own = await customOffers(tx);
   const offers = catalogOf(s.connectors, s.modules);
+  for (const [id, x] of own) offers.set(id, x.manifest);
   const rows = new Map((await moduleRows(tx)).map((m) => [m.moduleId, m]));
   const connected = await connectedPlugins(tx);
   const out = new Map<string, Module>();
@@ -135,12 +143,16 @@ async function modulesOf(tx: Tx, s: SourceSettings): Promise<Map<string, Module>
     const offer = offers.get(id) ?? null;
     const row = rows.get(id) ?? null;
     const state = stateOf(s, row, connected.has(id), !!offer);
+    const mine = own.get(id);
+    // one its makers removed: nothing left to install
+    if (!offer && isCustomId(id) && row?.status === 'uninstalled') continue;
     out.set(id, {
       id,
       offer,
       row,
       state,
       projected: state === 'enabled' && row?.status !== 'enabled',
+      custom: mine ? { kind: mine.kind, place: mine.place } : null,
     });
   }
   return out;
@@ -203,9 +215,14 @@ function toWire(s: SourceSettings, m: Module, perms: Set<string>): ModuleRow {
     snapshot_expires_at: expires,
     upgradable: !!m.row && installed && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256,
     manage: gate(perms, MANAGE),
+    custom: m.custom,
     rev: m.row?.rev ?? null,
   };
 }
+
+/** One plugin as its manager sees it, in the caller's transaction. */
+export const moduleState = async (tx: Tx, s: SourceSettings, id: string) =>
+  (await moduleOf(tx, s, id)).state;
 
 /** Every member sees the list; what they may do is in the gates. */
 export function listModules(
@@ -296,57 +313,67 @@ async function restoreDenies(tx: Tx, ctx: ActorCtx, denies: DenyRule[]) {
   return back;
 }
 
+type Write = (
+  tx: Tx,
+  ctx: ActorCtx,
+  m: Module,
+) => Promise<{
+  row: ModuleEntity;
+  change: string;
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  affected: Iterable<string>;
+}>;
+
 /** Runs one lifecycle write: permission, locks, the write, the audit event, the change push. */
-function lifecycle(
+const lifecycle = (
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   id: string,
-  write: (
-    tx: Tx,
-    ctx: ActorCtx,
-    m: Module,
-  ) => Promise<{
-    row: ModuleEntity;
-    change: string;
-    before?: Record<string, unknown>;
-    after?: Record<string, unknown>;
-    affected: Iterable<string>;
-  }>,
+  write: Write,
+): Promise<ModuleRow> =>
+  inWorkspace(db, userId, ws, (tx, ctx) => lifecycleIn(tx, ctx, s, userId, id, write));
+
+async function lifecycleIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  userId: string,
+  id: string,
+  write: Write,
 ): Promise<ModuleRow> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await actorPerms(tx, userId, MANAGE);
-    await lockModules(tx, ctx);
-    await lockRoles(tx, ctx);
-    const m = await moduleOf(tx, s, id);
-    const done = await write(tx, ctx, m);
-    await recordEvent(tx, ctx, {
-      category: 'security_audit',
-      action: m.row ? 'update' : 'create',
-      entityType: 'workspace_modules',
-      entityId: done.row.id,
-      display: manifestOf(done.row).name,
-      before: { state: m.state, ...done.before },
-      after: {
-        state: done.row.status,
-        change: done.change,
-        module_id: id,
-        version: done.row.version,
-        manifest_sha256: done.row.manifestSha256,
-        ...done.after,
-      },
-    });
-    await bumpEpoch(tx, ctx, done.affected);
-    await publish(tx, ctx, {
-      entity: 'module',
-      entityId: done.row.id,
-      op: 'upsert',
-      rev: done.row.rev,
-      row: { module_id: id, status: done.row.status },
-    });
-    return toWire(s, await moduleOf(tx, s, id), await permissionsOf(tx, userId));
+  await actorPerms(tx, userId, MANAGE);
+  await lockModules(tx, ctx);
+  await lockRoles(tx, ctx);
+  const m = await moduleOf(tx, s, id);
+  const done = await write(tx, ctx, m);
+  await recordEvent(tx, ctx, {
+    category: 'security_audit',
+    action: m.row ? 'update' : 'create',
+    entityType: 'workspace_modules',
+    entityId: done.row.id,
+    display: manifestOf(done.row).name,
+    before: { state: m.state, ...done.before },
+    after: {
+      state: done.row.status,
+      change: done.change,
+      module_id: id,
+      version: done.row.version,
+      manifest_sha256: done.row.manifestSha256,
+      ...done.after,
+    },
   });
+  await bumpEpoch(tx, ctx, done.affected);
+  await publish(tx, ctx, {
+    entity: 'module',
+    entityId: done.row.id,
+    op: 'upsert',
+    rev: done.row.rev,
+    row: { module_id: id, status: done.row.status },
+  });
+  return toWire(s, await moduleOf(tx, s, id), await permissionsOf(tx, userId));
 }
 
 const offered = (m: Module): PluginManifest => {
@@ -364,15 +391,27 @@ function assertDeclared(m: PluginManifest, scopes: readonly HostScope[]) {
  * Not installed or uninstalled → enabled, with every declared key registered and none granted. Of the
  * Host API scopes it asks for, only the ones named in the request are approved.
  */
-export function installModule(
+export const installModule = (
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   id: string,
   req: InstallModuleRequest,
-): Promise<ModuleRow> {
-  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, installing(userId, id, req));
+
+/** The same in the caller's transaction. */
+export const installIn = (
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  userId: string,
+  id: string,
+): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, installing(userId, id, {}));
+
+const installing =
+  (userId: string, id: string, req: InstallModuleRequest): Write =>
+  async (tx, ctx, m) => {
     const manifest = offered(m);
     if (m.state === 'enabled' || m.state === 'disabled')
       throw new ApiFailure(409, 'module.already_installed');
@@ -408,8 +447,7 @@ export function installModule(
       },
       affected: [...holders, ...denies.map((d) => d.user_id)],
     };
-  });
-}
+  };
 
 /** Connectors are stopped and removed in 设置 → 连接器 first, so nothing in use goes dark here. */
 async function assertNotConnected(tx: Tx, id: string) {
@@ -484,15 +522,27 @@ export function uninstallModule(
  * drops lose their allowed grants now, so a later version bringing one back starts from nothing.
  * Host API scopes go the same way: dropped ones are taken back, new ones wait for the review.
  */
-export function upgradeModule(
+export const upgradeModule = (
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   id: string,
   rev?: number,
-): Promise<ModuleRow> {
-  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, upgrading(id, rev));
+
+/** The same in the caller's transaction. */
+export const upgradeIn = (
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  userId: string,
+  id: string,
+): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, upgrading(id));
+
+const upgrading =
+  (id: string, rev?: number): Write =>
+  async (tx, ctx, m) => {
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     const manifest = offered(m);
     const sha = manifestHash(manifest);
@@ -538,8 +588,7 @@ export function upgradeModule(
       },
       affected: holders,
     };
-  });
-}
+  };
 
 /**
  * Which reading tools the global assistant runs without a confirm card (06 §11.3). A plugin's word that

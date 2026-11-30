@@ -348,6 +348,9 @@ importers:
       typebox:
         specifier: 1.4.7
         version: 1.4.7
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
     devDependencies:
       '@types/nodemailer':
         specifier: 8.0.2

@@ -43,4 +43,5 @@ export * from './plugin-slots.tsx';
 export * from './rollback-page.tsx';
 export type { RollbackPageCalls } from './rollback-data.ts';
 export * from './plugin-settings.tsx';
+export type { OwnPluginCalls } from './own-plugin-drawers.tsx';
 export * from './plugin-market.tsx';

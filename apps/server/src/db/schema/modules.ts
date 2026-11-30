@@ -52,6 +52,32 @@ export const workspaceModules = workspaceTable(
 );
 
 /**
+ * A plugin a workspace made itself (06 §12.1 L1, L2): what it was made from and the manifest it gives,
+ * which workspace_modules takes like a loaded plugin's. Versions go up with every change; what is kept
+ * here is the newest one. Soft-deleted when its makers remove it.
+ */
+export const customPlugins = workspaceTable(
+  'custom_plugins',
+  {
+    ...deletion(),
+    moduleId: text().notNull(),
+    kind: text().notNull(),
+    /** yaml: the file as it was written */
+    source: text(),
+    /** yaml: the checked steps; mcp: address, sign-in and the capabilities taken over */
+    spec: jsonb().notNull(),
+    place: text().notNull().default('both'),
+    manifestJson: jsonb().notNull(),
+  },
+  (t) => [
+    uniqueIndex('custom_plugins_module_key').on(t.workspaceId, t.moduleId),
+    enumCheck('custom_plugins_kind_check', 'kind', ['mcp', 'yaml']),
+    enumCheck('custom_plugins_place_check', 'place', ['both', 'flow', 'ticket']),
+    check('custom_plugins_source_check', sql`(kind = 'yaml') = (source is not null)`),
+  ],
+);
+
+/**
  * A plugin's own document (06 §12.3 module_records): only that plugin reads and writes its rows.
  * Rows about a ticket carry its project and follow project visibility. Plugin data, not a setting:
  * no operation-log events (like conversations).
