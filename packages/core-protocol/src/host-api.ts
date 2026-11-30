@@ -33,6 +33,8 @@ export const HOST_SCOPES = [
   'storage.query',
 ] as const;
 export type HostScope = (typeof HOST_SCOPES)[number];
+/** Open only in a call the person made by their own hand: never to a flow, an event or the AI (06 §7.4). */
+export const PERSON_SCOPES: readonly HostScope[] = ['releases:read', 'releases.rollback'];
 export const HostScopeSchema = Type.Enum(HOST_SCOPES);
 
 /** One event as handed to a subscriber. A ticket spanning repositories names each of them. */

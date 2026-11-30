@@ -97,9 +97,10 @@ export interface CodeRef {
 
 /**
  * review_reject (the global assistant): send tickets back on their code review. bot_instruct (the
- * ticket's AI): hand the Bot what it should do next, the way the ticket's status allows.
+ * ticket's AI): hand the Bot what it should do next, the way the ticket's status allows. plugin_call
+ * (the global assistant): run one tool of a plugin, about one ticket or project.
  */
-export const ASSISTANT_ACTION_TYPES = ['review_reject', 'bot_instruct'] as const;
+export const ASSISTANT_ACTION_TYPES = ['review_reject', 'bot_instruct', 'plugin_call'] as const;
 export type AssistantActionType = (typeof ASSISTANT_ACTION_TYPES)[number];
 
 export const ASSISTANT_ACTION_STATUSES = [
@@ -112,7 +113,7 @@ export const ASSISTANT_ACTION_STATUSES = [
 export type AssistantActionStatus = (typeof ASSISTANT_ACTION_STATUSES)[number];
 
 export interface AssistantActionItem {
-  /** the ticket */
+  /** the ticket; plugin_call about no ticket: the project */
   target_id: string;
   label: string;
   /** not included: held out when the card was made (not in review, not the caller's to review) */
@@ -123,6 +124,8 @@ export interface AssistantActionItem {
   result: 'pending' | 'done' | 'failed' | 'skipped';
   /** failed or skipped: why, as a code */
   error: string | null;
+  /** plugin_call that ended: the plugin's own words, plain text (failed: what went wrong) */
+  output?: string;
   /** bot_instruct: how it reaches the Bot */
   how?: BotInstructWay;
 }
@@ -133,6 +136,19 @@ export interface AssistantActionItem {
  */
 export type BotInstructWay = 'supplement' | 'reject' | 'retry';
 
+/** What a plugin_call card runs, as the plugin's manifest names it. */
+export interface AssistantPluginCall {
+  module_name: string;
+  title: string;
+  /** what the plugin says of itself; nothing checks it */
+  read_only: boolean;
+  /** about a ticket, else about a project */
+  about: 'ticket' | 'project';
+  arguments: { name: string; value: string }[];
+  /** confirmed, and the plugin has not answered yet */
+  running: boolean;
+}
+
 export interface AssistantActionView {
   id: string;
   action_type: AssistantActionType;
@@ -140,6 +156,8 @@ export interface AssistantActionView {
   /** the words handed to the Bot */
   comment: string | null;
   items: AssistantActionItem[];
+  /** plugin_call */
+  plugin?: AssistantPluginCall;
   expires_at: string;
   /**
    * pending or partial_failed: the one-time token that confirms this card (a new one after a partial

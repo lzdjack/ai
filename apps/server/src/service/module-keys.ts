@@ -2,6 +2,7 @@
 // from the plugin's state first (layer 0: installed, enabled, reviewed) and only then from the keys
 // the user holds. Roles keep their keys while a plugin is disabled; keeping one opens nothing.
 import {
+  assistantToolsOf,
   extPluginOf,
   isReadKey,
   manifestKeys,
@@ -31,6 +32,15 @@ export const approvedOf = (m: ModuleEntity) => m.approvedPermissions as Approved
 /** The Host API scopes in force: approved here and still asked for by the installed version. */
 export const scopesOf = (m: ModuleEntity): HostScope[] =>
   (manifestOf(m).host_scopes ?? []).filter((x) => m.approvedHostScopes.includes(x));
+
+/** Tools the global assistant may run without a card: still declared reading, for this very manifest. */
+export function assistantReadsOf(m: ModuleEntity): string[] {
+  const kept = m.assistantReads;
+  if (kept?.manifest_sha256 !== m.manifestSha256) return [];
+  return assistantToolsOf(manifestOf(m))
+    .filter((c) => c.read_only && kept.tools.includes(c.name))
+    .map((c) => c.name);
+}
 
 export function moduleRows(tx: Tx): Promise<ModuleEntity[]> {
   return tx.select().from(workspaceModules).where(isNull(workspaceModules.deletedAt));

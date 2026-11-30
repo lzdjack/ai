@@ -5,7 +5,7 @@
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { CraftSlotSchema } from './capabilities.ts';
-import { HOST_EVENTS, HostScopeSchema } from './host-api.ts';
+import { HOST_EVENTS, HostScopeSchema, PERSON_SCOPES } from './host-api.ts';
 import { ActionGate } from './permissions.ts';
 
 const ID = /^[a-z][a-z0-9-]{1,62}$/;
@@ -143,6 +143,16 @@ export const extPluginOf = (key: string) => (key.startsWith('ext:') ? key.split(
 /** Reading keys stay usable while the plugin is disabled (history is read-only, 06 §12.2). */
 export const isReadKey = (key: string) => /:(view|read)$/.test(key);
 
+/**
+ * The tools of a plugin the global assistant can be offered (06 §11.3). Not: anything of a plugin that
+ * reaches for person-only scopes, which a call by the AI would be refused, and what fills a craft slot,
+ * which is run from its own page.
+ */
+export function assistantToolsOf(m: PluginManifest) {
+  if (m.host_scopes?.some((x) => PERSON_SCOPES.includes(x))) return [];
+  return (m.contributes?.capabilities ?? []).filter((c) => c.kind !== 'event' && !c.craft?.length);
+}
+
 /** Reserved prefixes a plugin may not claim (06 §12.2). */
 const RESERVED = /^(core|admin|system|ext)(:|$)/;
 
@@ -262,6 +272,11 @@ export const ModuleRow = Type.Object({
   permissions: Type.Array(ModulePermissionRow),
   /** the Host API scopes it asks for, and whether this workspace approved them (06 §12.3) */
   host_scopes: Type.Array(Type.Object({ scope: HostScopeSchema, approved: Type.Boolean() })),
+  /**
+   * reading tools the global assistant runs without a confirm card (06 §11.3); they hold for the
+   * installed manifest only. null: none of its tools is offered to the assistant
+   */
+  assistant_reads: Type.Union([Type.Array(Type.String()), Type.Null()]),
   /** uninstalled: when the kept grants snapshot expires */
   snapshot_expires_at: Type.Union([Type.String(), Type.Null()]),
   /** the version on offer is not the installed one */
@@ -301,6 +316,13 @@ export const ApproveModulePermissionsRequest = Type.Object({
   host_scopes: Type.Optional(Type.Array(HostScopeSchema, { minItems: 1, uniqueItems: true })),
 });
 export type ApproveModulePermissionsRequest = Static<typeof ApproveModulePermissionsRequest>;
+
+/** The reading tools the global assistant may run without asking first; the whole list. */
+export const SetAssistantReadsRequest = Type.Object({
+  tools: Type.Array(Type.String({ maxLength: 64 }), { maxItems: 50, uniqueItems: true }),
+  rev: Type.Optional(Type.Integer()),
+});
+export type SetAssistantReadsRequest = Static<typeof SetAssistantReadsRequest>;
 
 /** One document of a plugin's own data (module_records, 06 §12.3). */
 export const ModuleRecordRow = Type.Object({

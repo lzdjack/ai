@@ -15,6 +15,7 @@ import {
   InstallModuleRequest,
   ModuleRecordQuery,
   ModuleRevQuery,
+  SetAssistantReadsRequest,
   SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -107,6 +108,19 @@ export function moduleRoutes(
         p(req).ws,
         p(req).id,
         req.body as ApproveModulePermissionsRequest,
+      ),
+  );
+  app.put(
+    '/v1/workspaces/:ws/modules/:id/assistant-reads',
+    { schema: { params: Module, body: SetAssistantReadsRequest } },
+    async (req) =>
+      mod.setAssistantReads(
+        db,
+        s,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.body as SetAssistantReadsRequest,
       ),
   );
   app.delete(

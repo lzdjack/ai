@@ -260,6 +260,13 @@
       "when": 1796038886991,
       "tag": "0036_rollbacks",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796045037438,
+      "tag": "0037_assistant_plugins",
+      "breakpoints": true
     }
   ]
 }

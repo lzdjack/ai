@@ -155,6 +155,10 @@ export default {
           kind: 'tool',
           required_permission: 'records:write',
           title: '请人确认部署',
+          input_schema: {
+            type: 'object',
+            properties: { key: { type: 'string', title: '确认编号' } },
+          },
         },
         { name: 'ticket.code_approved', kind: 'event' },
       ],

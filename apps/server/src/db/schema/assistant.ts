@@ -143,6 +143,24 @@ export interface StoredActionItem extends AssistantActionItem {
   review_rev?: number;
   /** review_reject, bot_instruct: the words handed to the Bot (the same on every item) */
   comment?: string;
+  /** plugin_call: what is run */
+  plugin?: StoredPluginCall;
+  /** plugin_call, confirmed: the work item it runs under, also the call's id */
+  call_id?: string;
+}
+
+export interface StoredPluginCall {
+  module_id: string;
+  module_name: string;
+  tool: string;
+  title: string;
+  read_only: boolean;
+  ticket_id: string | null;
+  project_id: string;
+  /** JSON text: what the card shows is what runs, to the letter */
+  arguments: string;
+  /** what the plugin calls its arguments, by name */
+  titles: Record<string, string>;
 }
 
 /**
