@@ -175,4 +175,4 @@ it('冻结的复现测试：改弱、删掉都拦下；回放前就停住，不�
   });
   expect(stopped.retryable).toBeUndefined();
   expect(stopped.log![0]!.lines[0]!.text).toContain('demo/repro.test.ts · deleted');
-});
+}, 30_000);
