@@ -34,11 +34,13 @@ import {
 import {
   WORKFLOW_NODE_SIZE,
   WORKFLOW_PRESETS,
+  pluginStepKey,
   validateWorkflow,
   type ProjectSkillView,
   type WorkflowGraph,
   type WorkflowIssue,
   type WorkflowNode,
+  type WorkflowPluginStep,
   type WorkflowPreset,
   type WorkflowTemplateView,
   type WorkflowVersionView,
@@ -78,15 +80,18 @@ import {
   type InsertKind,
 } from './workflow-graph.ts';
 
-const NO_PLUGINS: ReadonlySet<string> = new Set();
 const { width: NW, height: NH } = WORKFLOW_NODE_SIZE;
+const pluginKeys = (xs: WorkflowPluginStep[] = []): ReadonlySet<string> =>
+  new Set(xs.map((x) => pluginStepKey(x.plugin_id, x.step_id)));
 
 interface CanvasCtx {
   editable: boolean;
   hoverEdge: string | null;
   openEdge: string | null;
   setOpenEdge: (id: string | null) => void;
-  insert: (from: string, to: string, kind: InsertKind) => void;
+  insert: (from: string, to: string, kind: InsertKind, step?: WorkflowPluginStep) => void;
+  /** steps enabled plugins offer (06 §12.2) */
+  pluginSteps: WorkflowPluginStep[];
   copy: (key: string) => void;
   remove: (key: string) => void;
   canRemove: boolean;
@@ -226,20 +231,47 @@ function LinkEdge(p: EdgeProps<Edge<LinkData, 'link'>>) {
                   </span>
                 </button>
               ))}
-              <button
-                type="button"
-                className="wf-add-item"
-                disabled
-                title={t('wfe.insert.plugin_none')}
-              >
-                <span className="wf-ic is-plain" style={{ width: 26, height: 26, borderRadius: 8 }}>
-                  <BoxIcon width={14} height={14} />
-                </span>
-                <span className="col" style={{ minWidth: 0 }}>
-                  <span className="f13 w6">{t('wfe.insert.plugin')}</span>
-                  <span className="f11 t3 ell">{t('wfe.insert.plugin_none')}</span>
-                </span>
-              </button>
+              {c.pluginSteps.length ? (
+                c.pluginSteps.map((s) => (
+                  <button
+                    key={pluginStepKey(s.plugin_id, s.step_id)}
+                    type="button"
+                    className="wf-add-item"
+                    onClick={() => c.insert(d.from, d.to, 'plugin_step', s)}
+                  >
+                    <span
+                      className="wf-ic is-plain"
+                      style={{ width: 26, height: 26, borderRadius: 8 }}
+                    >
+                      <BoxIcon width={14} height={14} />
+                    </span>
+                    <span className="col" style={{ minWidth: 0 }}>
+                      <span className="f13 w6 ell">{s.title}</span>
+                      <span className="f11 t3 ell">
+                        {s.description ? `${s.plugin_name} · ${s.description}` : s.plugin_name}
+                      </span>
+                    </span>
+                  </button>
+                ))
+              ) : (
+                <button
+                  type="button"
+                  className="wf-add-item"
+                  disabled
+                  title={t('wfe.insert.plugin_none')}
+                >
+                  <span
+                    className="wf-ic is-plain"
+                    style={{ width: 26, height: 26, borderRadius: 8 }}
+                  >
+                    <BoxIcon width={14} height={14} />
+                  </span>
+                  <span className="col" style={{ minWidth: 0 }}>
+                    <span className="f13 w6">{t('wfe.insert.plugin')}</span>
+                    <span className="f11 t3 ell">{t('wfe.insert.plugin_none')}</span>
+                  </span>
+                </button>
+              )}
             </div>
           ) : null}
         </EdgeLabelRenderer>
@@ -543,8 +575,9 @@ function Editor(p: WorkflowEditorProps) {
   const editable = !!view?.can_edit && !viewing;
   const shown = viewing?.graph ?? graph;
   const issues = useMemo(
-    () => (graph && !viewing ? validateWorkflow(graph, { plugins: NO_PLUGINS }) : []),
-    [graph, viewing],
+    () =>
+      graph && !viewing ? validateWorkflow(graph, { plugins: pluginKeys(view?.plugin_steps) }) : [],
+    [graph, viewing, view?.plugin_steps],
   );
 
   const flow = useMemo(
@@ -576,9 +609,15 @@ function Editor(p: WorkflowEditorProps) {
       openEdge,
       setOpenEdge,
       canRemove: (graph?.nodes.length ?? 0) > 1,
-      insert: (from, to, kind) => {
+      pluginSteps: view?.plugin_steps ?? [],
+      insert: (from, to, kind, step) => {
         if (!graph) return;
-        const r = insertNode(graph, from, to, kind, t(`wfe.new.${kind}`));
+        const r = step
+          ? insertNode(graph, from, to, kind, step.title, {
+              plugin_id: step.plugin_id,
+              step_id: step.step_id,
+            })
+          : insertNode(graph, from, to, kind, t(`wfe.new.${kind}`));
         setOpenEdge(null);
         setSel(r.key);
         edit(r.graph);
@@ -595,7 +634,7 @@ function Editor(p: WorkflowEditorProps) {
         edit(removeNode(graph, key));
       },
     }),
-    [editable, hoverEdge, openEdge, graph, edit, t],
+    [editable, hoverEdge, openEdge, graph, edit, t, view?.plugin_steps],
   );
 
   const publish = async () => {
@@ -896,6 +935,7 @@ function Editor(p: WorkflowEditorProps) {
         editable={editable}
         versionNo={view.current.version_no}
         skills={skills}
+        pluginSteps={view.plugin_steps}
         onChange={edit}
       />
     </>

@@ -8,10 +8,12 @@ import {
   isCodeReview,
   isProdRelease,
   isTestRelease,
+  pluginStepKey,
   type ProjectSkillView,
   type SkillMount,
   type WorkflowGraph,
   type WorkflowNode,
+  type WorkflowPluginStep,
 } from '@cloudcraft/core-protocol';
 import {
   CheckIcon,
@@ -353,6 +355,8 @@ export function NodePanel(p: {
   versionNo: number;
   /** the project's Skills a step may mount; null while loading */
   skills: ProjectSkillView[] | null;
+  /** steps enabled plugins offer */
+  pluginSteps: WorkflowPluginStep[];
   onChange: (g: WorkflowGraph) => void;
 }) {
   const t = useT();
@@ -524,8 +528,18 @@ export function NodePanel(p: {
             onChange={(on) => conf({ merge_main: on })}
           />
         ) : null;
-      case 'plugin_step':
-        return <div className="f12 t3">{t('wfe.p.plugin_none')}</div>;
+      case 'plugin_step': {
+        const s = p.pluginSteps.find(
+          (x) => pluginStepKey(x.plugin_id, x.step_id) === pluginStepKey(c.plugin_id, c.step_id),
+        );
+        return s ? (
+          <Field title={s.plugin_name} hint={s.description || undefined}>
+            <div className="f13">{s.title}</div>
+          </Field>
+        ) : (
+          <div className="f12 t3">{t('wfe.p.plugin_none')}</div>
+        );
+      }
       default:
         return null;
     }

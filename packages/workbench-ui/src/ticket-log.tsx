@@ -209,7 +209,11 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
         `[${sectionName(x.section.kind, t)}${x.section.repo ? ` ${x.section.repo}` : ''}]\n${x.lines.map((l) => l.text).join('\n')}`,
     );
     void navigator.clipboard?.writeText(
-      [...parts, ...(a.error ? [reasonText(a.error, t)] : [])].join('\n\n'),
+      [
+        ...parts,
+        ...(a.output ? [a.output] : []),
+        ...(a.error ? [reasonText(a.error, t)] : []),
+      ].join('\n\n'),
     );
   };
   return (
@@ -248,7 +252,9 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
           <div className="rv-err">
             {got === 'loading' ? <div className="d">{t('rv.loading')}</div> : null}
             {got === 'failed' ? <div className="w">{t('rv.log.read_failed')}</div> : null}
-            {got === null ? (
+            {got === null && a.output ? (
+              a.output.split('\n').map((line, k) => <div key={k}>{line || ' '}</div>)
+            ) : got === null ? (
               <div className="d">
                 {t(a.status === 'running' ? 'rv.log.while_running' : 'rv.log.no_log')}
               </div>
@@ -282,7 +288,7 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
             ) : null}
           </div>
           <div className="row g8">
-            <Button size="sm" onClick={copy} disabled={!shown.length && !a.error}>
+            <Button size="sm" onClick={copy} disabled={!shown.length && !a.error && !a.output}>
               <CopyIcon width={13} height={13} />
               {t(failed ? 'rv.log.copy_error' : 'rv.log.copy')}
             </Button>
