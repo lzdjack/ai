@@ -1298,7 +1298,8 @@ def p_notify():
       {dev("phone","iPad","3 天前","没开推送权限","orange","怎么打开 ›")}</div>
     <div class="card" style="width:300px;flex:none;padding:12px 16px"><div class="row"><span class="sec grow">免打扰</span>{T(True)}</div>
       <div class="row g8" style="margin-top:12px"><span class="chip2 mono">22:00</span><span class="t3">到</span><span class="chip2 mono">08:00</span><span class="f12 t3">每天</span></div>
-      <div class="f12 t2" style="margin-top:12px;line-height:1.6">这段时间只推 <b>P1 单</b>和<b>发布失败</b>，其余早上 8 点汇总成一条。</div></div>
+      <div class="f12 t2" style="margin-top:12px;line-height:1.6">这段时间只推 <b>P1 单</b>和<b>发布失败</b>，其余早上 8 点汇总成一条。</div>
+      <div class="row g8" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--hair)"><div class="col grow" style="gap:1px"><span class="f13 w6">短时间重复的合并</span><span class="f11 t3">同一件事只推一次</span></div><span class="cc-select cc-select-sm" style="width:100px;flex:none"><span class="cc-sel-val">5 分钟</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",12)}</span></span></div></div>
   </div>
 </div>
 </main>'''
