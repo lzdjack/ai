@@ -1,14 +1,21 @@
 // 设置 → 执行器 (P11b; design PC-设置-执行器, 01 §10): the machines that do the work — what each reported with
 // its heartbeats and what it is on —, adding one with a one-time token, renaming, pausing and unbinding.
-import type { RunnerEnrollment, RunnerStep, RunnerSummary } from '@cloudcraft/core-protocol';
+import type {
+  OpsMetrics,
+  RunnerEnrollment,
+  RunnerStep,
+  RunnerSummary,
+} from '@cloudcraft/core-protocol';
 import {
   BoltIcon,
   BoxIcon,
   Card,
   CopyIcon,
+  LoaderIcon,
   PlusIcon,
   RefreshIcon,
   ScrollArea,
+  Seg,
   ServerIcon,
   ShieldIcon,
   TerminalIcon,
@@ -19,10 +26,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { ago, dayTime, hm } from './intake-parts.tsx';
 import { Drawer } from './onboarding-drawers.tsx';
 import { errText } from './onboarding-parts.tsx';
-import { PageHead, SmallDialog, refused, type PlatformCalls } from './settings-parts.tsx';
+import { OpsPanel, OpsRail } from './settings-ops.tsx';
+import { SmallDialog, refused, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
 const EVERY_MS = 10_000;
+const OPS_EVERY_MS = 60_000;
 const isRelease = (r: RunnerSummary) => r.roles.includes('release');
 
 function stateOf(t: Translate, r: RunnerSummary): [tone: string, text: string] {
@@ -34,7 +43,7 @@ function stateOf(t: Translate, r: RunnerSummary): [tone: string, text: string] {
         ? t('ex.st.offline_at', { ago: ago(t, r.last_heartbeat_at) })
         : t('ex.st.offline'),
     ];
-  if (r.drain_mode) return ['orange', t(r.running_steps ? 'ex.st.draining' : 'ex.st.paused')];
+  if (r.drain_mode) return ['orange', t(r.running_steps ? 'ex.st.draining' : 'ex.st.drained')];
   return ['green', t(r.running_steps ? 'ex.st.busy' : 'ex.st.idle')];
 }
 const ink = (tone: string) => (tone === 'text-3' ? 'var(--text-3)' : `var(--ink-${tone})`);
@@ -45,10 +54,15 @@ export function SettingsExecutors(p: {
   /** what an executor connects to */
   serverUrl: string;
   onOpenTicket?: (id: string) => void;
+  /** 看排队: the tickets, where the waiting ones are */
+  onShowTickets?: () => void;
   onChanged?: () => void;
 }) {
   const t = useT();
   const { platform } = p;
+  const [view, setView] = useState<'runners' | 'ops'>('runners');
+  const [ops, setOps] = useState<OpsMetrics | null>(null);
+  const [opsError, setOpsError] = useState<string | null>(null);
   const [runners, setRunners] = useState<RunnerSummary[] | null>(null);
   const [denied, setDenied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,18 +89,43 @@ export function SettingsExecutors(p: {
     const id = setInterval(() => void load(), EVERY_MS);
     return () => clearInterval(id);
   }, [load]);
+  const loadOps = useCallback(
+    () =>
+      platform.opsMetrics().then(
+        (m) => {
+          setOps(m);
+          setOpsError(null);
+        },
+        (e) => setOpsError(errText(e)),
+      ),
+    [platform],
+  );
+  useEffect(() => {
+    void loadOps();
+    const id = setInterval(() => void loadOps(), OPS_EVERY_MS);
+    return () => clearInterval(id);
+  }, [loadOps, view]);
+  const refresh = () => {
+    setReading(true);
+    void (view === 'ops' ? loadOps() : load()).finally(() => setReading(false));
+  };
   const changed = () => {
     void load();
     p.onChanged?.();
   };
   const drain = (r: RunnerSummary) =>
     platform.drainRunner(r.id, !r.drain_mode).then(
-      () => void load(),
+      () => {
+        void load();
+        void loadOps();
+      },
       (e) => setError(errText(e)),
     );
 
   // the ones at work first; the server's order within
   const list = [...(runners ?? [])].sort((a, b) => Number(b.online) - Number(a.online));
+  const fixers = list.filter((r) => r.online && !isRelease(r));
+  const draining = list.some((r) => r.drain_mode);
   const shown = list.find((r) => r.id === selected) ?? list.find((r) => r.online) ?? list[0];
 
   const card = (r: RunnerSummary) => {
@@ -110,18 +149,26 @@ export function SettingsExecutors(p: {
               ...(h.engine ? [`${h.engine.name} ${h.engine.version}`] : []),
             ].join(' · ')
           : t('ex.no_host');
+    const drained = r.drain_mode && !r.running_steps;
     const doing =
       r.status === 'pending'
         ? t('ex.pending.sub')
-        : r.running_tickets.length
-          ? t('ex.doing', { tickets: r.running_tickets.join(t('ik.sep')) })
-          : r.running_steps
-            ? t('ex.doing_other', { n: r.running_steps })
-            : t(isRelease(r) ? 'ex.free.release' : 'ex.free.bot');
+        : drained && r.online
+          ? t('ex.drained.sub')
+          : r.drain
+            ? t(r.drain.by ? 'ex.drain.by' : 'ex.drain.at', {
+                at: whenOf(r.drain.at),
+                name: r.drain.by ?? '',
+              })
+            : r.running_tickets.length
+              ? t('ex.doing', { tickets: r.running_tickets.join(t('ik.sep')) })
+              : r.running_steps
+                ? t('ex.doing_other', { n: r.running_steps })
+                : t(isRelease(r) ? 'ex.free.release' : 'ex.free.bot');
     return (
       <div
         key={r.id}
-        className={`card st-run${shown?.id === r.id ? ' is-sel' : ''}`}
+        className={`card st-run${r.drain_mode && !drained ? ' is-drain' : shown?.id === r.id ? ' is-sel' : ''}`}
         onClick={() => setSelected(r.id)}
       >
         <div className="row g12" style={{ alignItems: 'flex-start' }}>
@@ -138,7 +185,11 @@ export function SettingsExecutors(p: {
               <span className={`cc-tag cc-tag-${isRelease(r) ? 'b' : 'g'}`}>
                 {t(isRelease(r) ? 'ex.kind.release' : 'ex.kind.bot')}
               </span>
-              {r.drain_mode ? <span className="cc-tag cc-tag-o">{t('ex.tag.paused')}</span> : null}
+              {r.drain_mode && (drained || !r.online) ? (
+                <span className="cc-tag cc-tag-o">
+                  {t(drained ? 'ex.tag.drained' : 'ex.tag.draining')}
+                </span>
+              ) : null}
               <span className="grow" />
               <span className="row g6 f12 w6" style={{ color: ink(tone), whiteSpace: 'nowrap' }}>
                 <span className="cc-dot" style={{ background: `var(--${tone})` }} />
@@ -146,6 +197,28 @@ export function SettingsExecutors(p: {
               </span>
             </div>
             <div className="f12 t2 ell">{meta}</div>
+            {r.drain_mode && !drained ? (
+              <div className="row g10 st-drain" onClick={(e) => e.stopPropagation()}>
+                <LoaderIcon width={14} height={14} />
+                <div className="col grow" style={{ gap: 1, minWidth: 0 }}>
+                  <span className="f12 w7">{t('ex.drain.left', { n: r.running_steps })}</span>
+                  <span className="f12 t2">
+                    {t('ex.drain.then', {
+                      steps: r.running
+                        .map((x) => (x.ticket_no ? `${x.ticket_no} ${x.title}` : x.title))
+                        .join(t('ik.sep')),
+                    })}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-xs cc-btn-pri"
+                  onClick={() => void drain(r)}
+                >
+                  {t('ex.resume')}
+                </button>
+              </div>
+            ) : null}
             <div className="row g8 st-run-ft" onClick={(e) => e.stopPropagation()}>
               <span className="f12 t3 grow ell">{doing}</span>
               {r.status === 'pending' ? null : (
@@ -157,13 +230,15 @@ export function SettingsExecutors(p: {
                   >
                     {t('ex.steps')}
                   </button>
-                  <button
-                    type="button"
-                    className="cc-btn cc-btn-xs cc-btn-sec"
-                    onClick={() => void drain(r)}
-                  >
-                    {t(r.drain_mode ? 'ex.resume' : 'ex.pause')}
-                  </button>
+                  {r.drain_mode && !drained ? null : (
+                    <button
+                      type="button"
+                      className={`cc-btn cc-btn-xs ${drained ? 'cc-btn-pri' : 'cc-btn-sec'}`}
+                      onClick={() => void drain(r)}
+                    >
+                      {t(drained ? 'ex.resume' : 'ex.drain')}
+                    </button>
+                  )}
                 </>
               )}
               <button
@@ -204,90 +279,130 @@ export function SettingsExecutors(p: {
     <>
       <SettingsLeft nav={p.nav} />
       <main className="glass panel col grow wb-main">
-        <PageHead title={t('set.nav.executors')} sub={t('ex.sub')}>
-          <button
-            type="button"
-            className="cc-btn cc-btn-md cc-btn-sec"
-            disabled={reading}
-            onClick={() => {
-              setReading(true);
-              void load().finally(() => setReading(false));
-            }}
-          >
-            <RefreshIcon width={13} height={13} />
-            {t('ex.refresh')}
-          </button>
-          <button
-            type="button"
-            className="cc-btn cc-btn-md cc-btn-pri"
-            onClick={() => setAdding(true)}
-          >
-            <PlusIcon width={14} height={14} strokeWidth={2.4} />
-            {t('ex.add')}
-          </button>
-        </PageHead>
-        <ScrollArea style={{ flex: 1, minHeight: 0 }}>
-          <div className="col g12" style={{ padding: '14px 22px 22px' }}>
-            {error ? <div className="ob-err">{error}</div> : null}
-            <Card className="row g12 cn-hint" style={{ padding: '11px 16px' }}>
-              <span className="st-ic is-pri">
-                <BoltIcon width={15} height={15} />
-              </span>
-              <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
-                <span className="f13 w7">{t('ex.plan')}</span>
-                <span className="f12 t2">{t('ex.plan.sub')}</span>
+        <header className="wb-head">
+          <div className="row g10">
+            <div className="col grow" style={{ minWidth: 0 }}>
+              <h1>{t('set.nav.executors')}</h1>
+              <div className="f12 t3" style={{ marginTop: 2 }}>
+                {t(view === 'ops' ? 'op.sub' : 'ex.sub')}
               </div>
-            </Card>
-            {!runners ? (
-              error ? null : (
-                <div className="f13 t3">{t('set.loading')}</div>
-              )
-            ) : list.length ? (
-              list.map(card)
-            ) : (
-              <Card className="col g6" style={{ padding: '22px 16px', alignItems: 'center' }}>
-                <span className="f14 w7">{t('ex.empty')}</span>
-                <span className="f12 t3">{t('ex.empty.sub')}</span>
-                <button
-                  type="button"
-                  className="cc-btn cc-btn-sm cc-btn-pri"
-                  style={{ marginTop: 8 }}
-                  onClick={() => setAdding(true)}
-                >
-                  {t('ex.add')}
-                </button>
-              </Card>
-            )}
-            <div className="row g8 f12 t3" style={{ padding: '2px 4px' }}>
-              <ShieldIcon width={13} height={13} />
-              <span>{t('ex.note')}</span>
             </div>
+            {view === 'ops' && ops ? (
+              <span className="f12 t3">{t('op.at', { ago: ago(t, ops.measured_at) })}</span>
+            ) : null}
+            <button
+              type="button"
+              className="cc-btn cc-btn-md cc-btn-sec"
+              disabled={reading}
+              onClick={refresh}
+            >
+              <RefreshIcon width={13} height={13} />
+              {t(view === 'ops' ? 'op.refresh' : 'ex.refresh')}
+            </button>
+            {view === 'runners' ? (
+              <button
+                type="button"
+                className="cc-btn cc-btn-md cc-btn-pri"
+                onClick={() => setAdding(true)}
+              >
+                <PlusIcon width={14} height={14} strokeWidth={2.4} />
+                {t('ex.add')}
+              </button>
+            ) : null}
           </div>
-        </ScrollArea>
+          <div className="row" style={{ marginTop: 10 }}>
+            <Seg
+              size="sm"
+              value={view}
+              onChange={setView}
+              items={[
+                { key: 'runners', label: t('set.nav.executors') },
+                { key: 'ops', label: t('op.tab') },
+              ]}
+            />
+          </div>
+        </header>
+        {view === 'ops' ? (
+          <OpsPanel
+            data={ops}
+            error={opsError}
+            onQueue={p.onShowTickets}
+            onConnectors={p.nav.onNav && (() => p.nav.onNav!('connectors'))}
+          />
+        ) : (
+          <ScrollArea style={{ flex: 1, minHeight: 0 }}>
+            <div className="col g12" style={{ padding: '14px 22px 22px' }}>
+              {error ? <div className="ob-err">{error}</div> : null}
+              {draining ? null : (
+                <Card className="row g12 cn-hint" style={{ padding: '11px 16px' }}>
+                  <span className="st-ic is-pri">
+                    <BoltIcon width={15} height={15} />
+                  </span>
+                  <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
+                    <span className="f13 w7">{t('ex.plan')}</span>
+                    <span className="f12 t2">{t('ex.plan.sub')}</span>
+                  </div>
+                </Card>
+              )}
+              {!runners ? (
+                error ? null : (
+                  <div className="f13 t3">{t('set.loading')}</div>
+                )
+              ) : list.length ? (
+                list.map(card)
+              ) : (
+                <Card className="col g6" style={{ padding: '22px 16px', alignItems: 'center' }}>
+                  <span className="f14 w7">{t('ex.empty')}</span>
+                  <span className="f12 t3">{t('ex.empty.sub')}</span>
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-sm cc-btn-pri"
+                    style={{ marginTop: 8 }}
+                    onClick={() => setAdding(true)}
+                  >
+                    {t('ex.add')}
+                  </button>
+                </Card>
+              )}
+              <div className="row g8 f12 t3" style={{ padding: '2px 4px' }}>
+                <ShieldIcon width={13} height={13} />
+                <span>{t('ex.note')}</span>
+              </div>
+            </div>
+          </ScrollArea>
+        )}
       </main>
       <aside className="glass panel col g12 wb-rail">
-        {shown?.host ? <Resources runner={shown} /> : null}
-        <Card style={{ padding: '12px 14px' }}>
-          <div className="wb-mini">{t('ex.quick')}</div>
-          <div className="f12 t2" style={{ marginTop: 6, lineHeight: 1.6 }}>
-            {t('ex.quick.sub')}
-          </div>
-          <button
-            type="button"
-            className="cc-btn cc-btn-md cc-btn-sec"
-            style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
-            onClick={() => setAdding(true)}
-          >
-            <TerminalIcon width={13} height={13} />
-            {t('ex.quick.go')}
-          </button>
-        </Card>
-        <Card style={{ padding: '12px 14px' }}>
-          <div className="wb-mini">{t('ex.swap')}</div>
-          <div className="f12 t2" style={{ marginTop: 6, lineHeight: 1.6 }}>
-            {t('ex.swap.sub')}
-          </div>
-        </Card>
+        {view === 'ops' ? (
+          <OpsRail />
+        ) : draining ? (
+          <DrainRail fixers={fixers} waiting={queued(ops)} />
+        ) : (
+          <>
+            {shown?.host ? <Resources runner={shown} /> : null}
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('ex.quick')}</div>
+              <div className="f12 t2" style={{ marginTop: 6, lineHeight: 1.6 }}>
+                {t('ex.quick.sub')}
+              </div>
+              <button
+                type="button"
+                className="cc-btn cc-btn-md cc-btn-sec"
+                style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
+                onClick={() => setAdding(true)}
+              >
+                <TerminalIcon width={13} height={13} />
+                {t('ex.quick.go')}
+              </button>
+            </Card>
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('ex.swap')}</div>
+              <div className="f12 t2" style={{ marginTop: 6, lineHeight: 1.6 }}>
+                {t('ex.swap.sub')}
+              </div>
+            </Card>
+          </>
+        )}
       </aside>
       {adding ? (
         <AddDialog
@@ -327,6 +442,53 @@ export function SettingsExecutors(p: {
           onClose={() => setSteps(null)}
         />
       ) : null}
+    </>
+  );
+}
+
+const queued = (ops: OpsMetrics | null) =>
+  ops?.items.find((m) => m.key === 'queue_length')?.value ?? 0;
+/** today by the clock, earlier with its date */
+const whenOf = (iso: string) =>
+  new Date(iso).toDateString() === new Date().toDateString() ? hm(iso) : dayTime(iso);
+
+/** While a machine is set aside: what that means, what can still take work, who may do it. */
+function DrainRail(p: { fixers: RunnerSummary[]; waiting: number }) {
+  const t = useT();
+  const taking = p.fixers.filter((r) => !r.drain_mode);
+  const slots = taking.reduce((n, r) => n + (r.host?.slots ?? 0), 0);
+  const row = (label: string, value: string, warn = false) => (
+    <div className="row st-kv">
+      <span className="f13 t2 grow">{label}</span>
+      <span className={`f13 w6${warn ? ' st-todo' : ''}`}>{value}</span>
+    </div>
+  );
+  const n = (x: number) => t('ex.n', { n: x });
+  return (
+    <>
+      <Card style={{ padding: '12px 14px' }}>
+        <div className="wb-mini">{t('ex.rail.what')}</div>
+        <div className="f12 t2 st-rail-text">{t('ex.rail.what.sub')}</div>
+      </Card>
+      <Card style={{ padding: '12px 14px' }}>
+        <div className="wb-mini">{t('ex.rail.now')}</div>
+        {row(t('ex.rail.online'), n(p.fixers.length))}
+        {row(
+          t('ex.rail.draining'),
+          n(p.fixers.length - taking.length),
+          p.fixers.length > taking.length,
+        )}
+        {row(t('ex.rail.taking'), t('ex.rail.taking.n', { n: taking.length, slots }))}
+        {p.waiting ? (
+          <div className="f12 st-todo" style={{ marginTop: 8, lineHeight: 1.6 }}>
+            {t(taking.length ? 'ex.rail.waiting' : 'ex.rail.stuck', { n: p.waiting })}
+          </div>
+        ) : null}
+      </Card>
+      <Card style={{ padding: '12px 14px' }}>
+        <div className="wb-mini">{t('ex.rail.who')}</div>
+        <div className="f12 t2 st-rail-text">{t('ex.rail.who.sub')}</div>
+      </Card>
     </>
   );
 }

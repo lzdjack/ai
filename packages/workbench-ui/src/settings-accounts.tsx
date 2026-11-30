@@ -16,6 +16,7 @@ import {
   Card,
   CheckBoldIcon,
   CloseIcon,
+  LockIcon,
   RocketIcon,
   ScrollArea,
   useT,
@@ -25,6 +26,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ago } from './intake-parts.tsx';
 import { fieldsOf, type FieldSchema } from './onboarding-drawers.tsx';
 import { Mark, errText } from './onboarding-parts.tsx';
+import { PasswordDialog, type PasswordCalls } from './password-dialog.tsx';
 import { PageHead, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -33,6 +35,7 @@ const isSecret = (key: string) => /pass|token|secret|key/i.test(key);
 export function SettingsAccounts(p: {
   platform: PlatformCalls;
   plugins: () => Promise<PluginInfo[]>;
+  password: PasswordCalls;
   me: Me;
   workspaceId: string;
   nav: SettingsNav;
@@ -45,6 +48,7 @@ export function SettingsAccounts(p: {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [can, setCan] = useState<MyCapabilities['items'] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pw, setPw] = useState<'open' | 'done' | null>(null);
   const load = useCallback(() => {
     platform.accounts().then(setAccounts, (e) => setError(errText(e)));
     platform.capabilities().then(
@@ -87,7 +91,15 @@ export function SettingsAccounts(p: {
                 </span>
                 <span className="f12 t3 ell">{t('ac.space', { name: space })}</span>
               </div>
-              <span className="cc-tag cc-tag-b">{t('ac.by_platform')}</span>
+              {pw === 'done' ? <span className="f12 w6 st-yes">{t('pw.done')}</span> : null}
+              <button
+                type="button"
+                className="cc-btn cc-btn-xs cc-btn-glass"
+                onClick={() => setPw('open')}
+              >
+                <LockIcon width={12} height={12} />
+                {t('pw.title')}
+              </button>
             </Card>
             {accounts?.length ? (
               <div className="cn-grid">
@@ -184,6 +196,14 @@ export function SettingsAccounts(p: {
             </Card>
           </div>
         </ScrollArea>
+        {pw === 'open' ? (
+          <PasswordDialog
+            calls={p.password}
+            email={p.me.email}
+            onClose={() => setPw(null)}
+            onDone={() => setPw('done')}
+          />
+        ) : null}
       </main>
       <aside className="glass panel col g12 wb-rail">
         <Card style={{ padding: '12px 14px 6px' }}>

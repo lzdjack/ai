@@ -653,6 +653,9 @@
 .wb-icbox.is-red {
   background: linear-gradient(160deg, #ff8a7a, #e0281e);
 }
+.wb-icbox.is-purple {
+  background: linear-gradient(155deg, #a86bff, #6d3df0);
+}
 .wb-icbox.is-blue {
   background: linear-gradient(155deg, #5aa0ff, #1f6fff);
 }

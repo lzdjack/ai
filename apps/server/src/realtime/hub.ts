@@ -3,14 +3,14 @@
 // connection of that workspace then reads the changes after its last sequence number inside the
 // user's own RLS context, so a client only ever receives rows it could have queried. Reconnecting
 // with `since` replays the gap; a gap beyond the window asks the client to reload (resync_required).
-// A password reset NOTIFYs `cc_signed_out`: the user's connections are cut and access tokens issued
+// A password reset or change NOTIFYs `cc_signed_out`: the user's connections are cut and access tokens issued
 // before it stop being accepted (06 §10.1), without asking the database on each request.
 import type { WsEnvelope } from '@cloudcraft/core-protocol';
 import { and, asc, eq, gt, max } from 'drizzle-orm';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../db/client.ts';
 import { changeStream, wsTickets } from '../db/schema/index.ts';
-import { consumeWsTicket, recentPasswordResets } from '../repo/account-repo.ts';
+import { consumeWsTicket, recentSignOuts } from '../repo/account-repo.ts';
 import { ACCESS_TTL_SECONDS, randomToken, sha256 } from '../service/auth-crypto.ts';
 import { pgCode } from '../service/errors.ts';
 
@@ -55,7 +55,7 @@ export async function startHub(db: Db): Promise<Hub> {
     for (const [u, a] of signedOutAt) if (a < oldest) signedOutAt.delete(u);
     signedOutAt.set(userId, at);
   };
-  for (const r of await recentPasswordResets(db.orm, ACCESS_TTL_SECONDS)) signOut(r.user_id, r.at);
+  for (const r of await recentSignOuts(db.orm, ACCESS_TTL_SECONDS)) signOut(r.user_id, r.at);
 
   const pump = (c: Conn) => {
     c.pumping = c.pumping.then(async () => {

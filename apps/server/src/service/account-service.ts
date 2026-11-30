@@ -4,14 +4,16 @@
 import crypto from 'node:crypto';
 import {
   isStrongPassword,
+  type ChangePasswordRequest,
   type Me,
+  type MySessions,
   type OtpRequest,
   type RegisterRequest,
   type ResetPasswordRequest,
   type TokenPair,
 } from '@cloudcraft/core-protocol';
-import { and, eq, isNull, sql } from 'drizzle-orm';
-import type { Db } from '../db/client.ts';
+import { and, count, eq, gt, isNull, sql } from 'drizzle-orm';
+import type { Db, Tx } from '../db/client.ts';
 import { refreshTokens, userAuthTokens, users, wsTickets } from '../db/schema/index.ts';
 import { createWorkspace } from '../db/write.ts';
 import {
@@ -236,23 +238,77 @@ export async function resetPassword(
       .where(and(sql`lower(${users.email}) = ${email}`, eq(users.status, 'active')))
       .returning({ id: users.id });
     if (!user) throw new ApiFailure(400, 'auth.code_invalid');
-    // expired as well: the other devices will still try to refresh, and that must not count as a
-    // replayed token, which would end the session opened below too
-    await tx
-      .update(refreshTokens)
-      .set({
-        revokedAt: sql`coalesce(${refreshTokens.revokedAt}, now())`,
-        expiresAt: sql`least(${refreshTokens.expiresAt}, ${refreshTokens.createdAt})`,
-      })
-      .where(eq(refreshTokens.userId, user.id));
-    await tx
-      .update(wsTickets)
-      .set({ usedAt: sql`now()` })
-      .where(and(eq(wsTickets.userId, user.id), isNull(wsTickets.usedAt)));
-    await announceSignOut(tx, user.id, Date.now());
+    await endSessions(tx, user.id);
     return user.id;
   });
   return issueTokens(db, s, userId);
+}
+
+/** Ends every sign-in of the user: refresh tokens, unused ws tickets, live connections, access tokens. */
+async function endSessions(tx: Tx, userId: string): Promise<void> {
+  // expired as well: the other devices will still try to refresh, and that must not count as a
+  // replayed token, which would end the session opened right after too
+  await tx
+    .update(refreshTokens)
+    .set({
+      revokedAt: sql`coalesce(${refreshTokens.revokedAt}, now())`,
+      expiresAt: sql`least(${refreshTokens.expiresAt}, ${refreshTokens.createdAt})`,
+    })
+    .where(eq(refreshTokens.userId, userId));
+  await tx
+    .update(wsTickets)
+    .set({ usedAt: sql`now()` })
+    .where(and(eq(wsTickets.userId, userId), isNull(wsTickets.usedAt)));
+  await announceSignOut(tx, userId, Date.now());
+}
+
+/** 改密码 while signed in: proves the current one, ends the other sign-ins, opens this one anew. */
+export async function changePassword(
+  db: Db,
+  s: AccountSettings,
+  userId: string,
+  req: ChangePasswordRequest,
+  ip: string,
+): Promise<TokenPair> {
+  await limit(db, s, 'password_change', [`ip:${ip}`, `user:${userId}`]);
+  const [user] = await db.orm.select().from(users).where(eq(users.id, userId));
+  if (!user || user.status !== 'active') throw new ApiFailure(401, 'auth.unauthenticated');
+  if (!(await verifyPassword(req.current_password, user.passwordHash)))
+    throw new ApiFailure(400, 'auth.password_wrong');
+  if (!isStrongPassword(req.password)) throw new ApiFailure(400, 'auth.password_weak');
+  const passwordHash = await hashPassword(req.password);
+  await db.orm.transaction(async (tx) => {
+    // only over the password proven above: a reset that came in between wins
+    const changed = await tx
+      .update(users)
+      .set({ passwordHash, rev: sql`${users.rev} + 1`, updatedAt: sql`now()` })
+      .where(
+        and(
+          eq(users.id, userId),
+          eq(users.status, 'active'),
+          sql`${users.passwordHash} = ${user.passwordHash}`,
+        ),
+      )
+      .returning({ id: users.id });
+    if (!changed.length) throw new ApiFailure(400, 'auth.password_wrong');
+    await endSessions(tx, userId);
+  });
+  return issueTokens(db, s, userId);
+}
+
+/** My sign-ins that are still live, without the one asking (it always holds exactly one). */
+export async function mySessions(db: Db, userId: string): Promise<MySessions> {
+  const [r] = await db.orm
+    .select({ n: count() })
+    .from(refreshTokens)
+    .where(
+      and(
+        eq(refreshTokens.userId, userId),
+        isNull(refreshTokens.revokedAt),
+        gt(refreshTokens.expiresAt, sql`now()`),
+      ),
+    );
+  return { others: Math.max(0, (r?.n ?? 0) - 1) };
 }
 
 export async function login(

@@ -3,6 +3,7 @@
 import websocket from '@fastify/websocket';
 import {
   AcceptInvitationRequest,
+  ChangePasswordRequest,
   CreateInvitationRequest,
   CreateOrgUnitRequest,
   CreateRoleRequest,
@@ -95,6 +96,16 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     return reply.code(204).send();
   });
   app.get('/v1/me', async (req) => accounts.me(db, user(req)));
+  app.get('/v1/me/sessions', async (req) => accounts.mySessions(db, user(req)));
+  app.post('/v1/me/password', { schema: { body: ChangePasswordRequest } }, async (req) =>
+    accounts.changePassword(
+      db,
+      s,
+      user(req),
+      req.body as Static<typeof ChangePasswordRequest>,
+      req.ip,
+    ),
+  );
 
   app.post('/v1/workspaces', { schema: { body: CreateWorkspaceRequest } }, async (req, reply) =>
     reply

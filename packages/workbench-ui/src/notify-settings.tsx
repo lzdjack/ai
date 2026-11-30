@@ -10,6 +10,7 @@ import type {
 import { LockIcon, MonitorIcon, ScrollArea, useT, type Translate } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useState } from 'react';
 import type { NotifyCalls } from './notify-drawer.tsx';
+import { Pick as Select } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
 /** This device and whether it may show system notifications; null while unknown. */
@@ -61,6 +62,9 @@ function Switch(p: {
   );
 }
 
+/** 短时间重复的合并: what the menu offers, in seconds (the server takes 1 minute to 1 hour) */
+const BURSTS = [60, 180, 300, 600, 1800, 3600];
+
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** HH:MM, 24-hour whatever the system's locale; saved when it leaves the box, if it is a time. */
@@ -90,6 +94,13 @@ function ClockInput(p: {
     />
   );
 }
+
+const burstText = (t: Translate, sec: number) =>
+  sec % 60
+    ? t('nt.set.burst_sec', { n: sec })
+    : sec === 3600
+      ? t('nt.set.burst_hour')
+      : t('nt.set.burst_min', { n: sec / 60 });
 
 export function NotifySettings(p: { calls: NotifyCalls; nav: SettingsNav; device: NotifyDevice }) {
   const t = useT();
@@ -257,6 +268,25 @@ export function NotifySettings(p: { calls: NotifyCalls; nav: SettingsNav; device
                     </div>
                     <div className="f12 t3" style={{ marginTop: 6 }}>
                       {t('nt.set.zone', { zone: zoneName(s.timezone) })}
+                    </div>
+                    <div className="row g8 nts-burst">
+                      <div className="col grow" style={{ gap: 1 }}>
+                        <span className="f13 w6">{t('nt.set.burst')}</span>
+                        <span className="f11 t3">{t('nt.set.burst_hint')}</span>
+                      </div>
+                      <Select
+                        value={String(s.burst_window_sec)}
+                        options={(BURSTS.includes(s.burst_window_sec)
+                          ? BURSTS
+                          : [...BURSTS, s.burst_window_sec].sort((a, b) => a - b)
+                        ).map((n) => [String(n), burstText(t, n)] as const)}
+                        label={t('nt.set.burst')}
+                        style={{ width: 100, flex: 'none' }}
+                        onChange={(v) => {
+                          const n = Number(v);
+                          save({ burst_window_sec: n }, (x) => ({ ...x, burst_window_sec: n }));
+                        }}
+                      />
                     </div>
                   </div>
                 </div>

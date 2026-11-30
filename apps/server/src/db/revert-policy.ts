@@ -62,3 +62,21 @@ export function updateRevertMode(table: string, changed: readonly string[]): Rev
   if (hit(RESTORE_FIELDS[table])) return 'restore_before';
   return 'non_revertible';
 }
+
+/**
+ * What a flow writes about itself while it runs, whoever set it off: 操作记录 counts these as system
+ * records and leaves them out unless asked (06 §2.11, item 5). A person's own decisions (the ticket, a
+ * review, a release, a retest) are in their own tables and stay listed.
+ */
+export const PROCESS_TYPES = [
+  'flow_instances',
+  'node_runs',
+  'rounds',
+  'round_repo_slices',
+  'evidences',
+  'verify_runs',
+  'release_steps',
+  'notifications',
+  'workflow_nodes',
+  'workflow_edges',
+] as const;

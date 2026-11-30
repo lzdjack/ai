@@ -118,6 +118,11 @@
   flex: none;
   padding: 12px 16px;
 }
+.nts-burst {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}
 .nts-time {
   width: 64px;
   text-align: center;

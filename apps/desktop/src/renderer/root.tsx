@@ -15,6 +15,7 @@ import {
   OnboardingScreen,
   storedSeenInvitations,
   type InviteSource,
+  type PasswordCalls,
 } from '@cloudcraft/workbench-ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, inviteCalls, onboardingCalls, onSignedOut, orgCalls } from './api.ts';
@@ -61,6 +62,8 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   const [invite, setInvite] = useState<Invite | null>(null);
   /** 退出并用 … 登录: the address the sign-in card starts with */
   const [signInAs, setSignInAs] = useState<string | null>(null);
+  /** 忘了现在的密码: the sign-in card opens at the reset */
+  const [forgot, setForgot] = useState(false);
   /** signed out: what the server says about the invitation on screen */
   const [outPreview, setOutPreview] = useState<{
     invitation: string;
@@ -169,6 +172,19 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     }
   };
   const logout = () => api.logout();
+  const myEmail = user?.email;
+  const password = useMemo<PasswordCalls>(
+    () => ({
+      otherSessions: api.otherSessions,
+      changePassword: api.changePassword,
+      onForgot: () => {
+        setSignInAs(myEmail ?? null);
+        setForgot(true);
+        void api.logout();
+      },
+    }),
+    [myEmail],
+  );
 
   if (me === 'loading') return null;
   if (!me) {
@@ -182,11 +198,13 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
         <AuthScreen
           key={`${signInAs ?? ''} ${authInvite?.invitation ?? ''}`}
           initialMode={
-            signInAs
-              ? 'login'
-              : new URLSearchParams(location.search).get('auth') === 'register'
-                ? 'register'
-                : undefined
+            forgot
+              ? 'reset'
+              : signInAs
+                ? 'login'
+                : new URLSearchParams(location.search).get('auth') === 'register'
+                  ? 'register'
+                  : undefined
           }
           defaultEmail={signInAs ?? undefined}
           invite={authInvite}
@@ -194,12 +212,14 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
             login: async (e, p, r) => {
               await api.login(e, p, r);
               setSignInAs(null);
+              setForgot(false);
               setMe('loading');
             },
             requestCode: api.requestCode,
             resetPassword: async (v) => {
               await api.resetPassword(v);
               setSignInAs(null);
+              setForgot(false);
               setMe('loading');
             },
             register: async (v) => {
@@ -215,6 +235,7 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
                 setInvite(null);
               }
               setSignInAs(null);
+              setForgot(false);
               setMe('loading');
             },
           }}
@@ -301,6 +322,7 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
           setReopen({ step, back: { dock: 'settings', projectId } });
           setWizard(true);
         }}
+        password={password}
         account={
           <AccountMenu
             me={me}

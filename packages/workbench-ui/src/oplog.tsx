@@ -9,6 +9,7 @@ import type {
   RestoreResult,
 } from '@cloudcraft/core-protocol';
 import {
+  BotIcon,
   Card,
   ChevronDownIcon,
   HistoryIcon,
@@ -21,6 +22,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { ago, dayTime, hm } from './intake-parts.tsx';
 import { Drawer } from './onboarding-drawers.tsx';
 import { errText } from './onboarding-parts.tsx';
+import { diffRows, type DiffRow } from './oplog-diff.ts';
 import { Pick } from './workflow-panel.tsx';
 
 type Translate = ReturnType<typeof useT>;
@@ -37,10 +39,10 @@ export interface OpLogCalls {
 
 const SOURCES = ['pc_ui', 'mobile_ui', 'global_ai', 'ticket_ai', 'api', 'system_sync'];
 const VERSION_FIELDS = ['current_version_id', 'version_id'];
-const SECONDS = ['poll_interval_sec', 'stale_after_sec'];
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WHOLE_ROW = ['deleted_at', ...VERSION_FIELDS];
 const DAY = 86_400_000;
 const PAGE = 30;
+type Day = 'today' | 'yesterday' | 'earlier';
 
 /** t(key), or t(fallback) when the key has no text. */
 const textOr = (t: Translate, key: string, fallback: string, values?: Record<string, unknown>) => {
@@ -53,6 +55,7 @@ const sourceName = (t: Translate, s: string) => textOr(t, `ol.src.${s}`, 'ol.src
 
 /** 已删除 / 改版本 / 已修改 / 已恢复 / 仅记录 */
 function kindOf(i: OpLogItem): { key: string; tone: string } {
+  if (i.system) return { key: 'system', tone: 'n' };
   if (i.action === 'soft_delete') return { key: 'deleted', tone: 'r' };
   if (i.action === 'restore' || i.action === 'revert_patch') return { key: 'restored', tone: 'g' };
   if (i.revert_mode === 'version_pointer') return { key: 'version', tone: 'p' };
@@ -69,10 +72,24 @@ function hintOf(t: Translate, i: OpLogItem) {
   return t(i.revert_mode === 'version_pointer' ? 'ol.hint.version' : 'ol.hint.write_back');
 }
 
-const titleOf = (t: Translate, i: OpLogItem) =>
-  i.entity_display
+/** TK-20871 · 浏览器验证完成 for a flow step, otherwise the kind of thing and its name. */
+const titleOf = (t: Translate, i: OpLogItem) => {
+  if (i.step?.title) {
+    const what = textOr(t, `ol.run.${i.step.status ?? ''}`, 'ol.run.other', {
+      step: i.step.title,
+    });
+    return i.step.ticket_no ? `${i.step.ticket_no} · ${what}` : what;
+  }
+  return i.entity_display
     ? `${typeName(t, i.entity_type)} · ${i.entity_display}`
     : typeName(t, i.entity_type);
+};
+
+const midnight = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.toISOString();
+};
 
 const dayKey = (iso: string) => new Date(iso).toDateString();
 
@@ -84,39 +101,25 @@ function whenOf(t: Translate, iso: string) {
 }
 
 const subOf = (t: Translate, i: OpLogItem) =>
-  t('ol.sub', {
+  t(i.system ? 'ol.sub.system' : 'ol.sub', {
     name: i.actor?.name ?? t('ol.system'),
     src: sourceName(t, i.client_source),
     time: whenOf(t, i.created_at),
   });
 
-/** A value as people read it: no column names, no ids. */
-function valueText(
+/** The two whole-row changes that are not a setting: in the recycle bin, or an earlier version. */
+function rowText(
   t: Translate,
   field: string,
   v: unknown,
   side: 'restored' | 'current',
   keep: number,
 ) {
-  if (field === 'deleted_at') {
-    if (side === 'restored' || !v) return t('ol.val.in_use');
-    const left = Math.max(0, keep - Math.floor((Date.now() - new Date(String(v)).getTime()) / DAY));
-    return t('ol.val.in_recycle', { n: left });
-  }
-  if (VERSION_FIELDS.includes(field))
+  if (field !== 'deleted_at')
     return t(side === 'restored' ? 'ol.val.old_version' : 'ol.val.now_version');
-  if (v === null || v === undefined || v === '') return '—';
-  if (typeof v === 'boolean') return t(v ? 'ol.val.on' : 'ol.val.off');
-  if (typeof v === 'number') return SECONDS.includes(field) ? t('ol.val.sec', { n: v }) : String(v);
-  if (typeof v === 'string') return UUID.test(v) ? t('ol.val.set') : v;
-  if (Array.isArray(v)) {
-    if (!v.length) return '—';
-    return v.every((x) => typeof x === 'string' && !UUID.test(x) && x.length <= 24)
-      ? v.join(t('ol.val.sep'))
-      : t('ol.val.items', { n: v.length });
-  }
-  const n = Object.keys(v as object).length;
-  return n ? t('ol.val.settings', { n }) : '—';
+  if (side === 'restored' || !v) return t('ol.val.in_use');
+  const left = Math.max(0, keep - Math.floor((Date.now() - new Date(String(v)).getTime()) / DAY));
+  return t('ol.val.in_recycle', { n: left });
 }
 
 /**
@@ -186,8 +189,10 @@ export function OpLogDrawer(p: {
   const [segment, setSegment] = useState<'all' | 'deleted'>('all');
   const [projectId, setProjectId] = useState<string | null>(p.projectId ?? null);
   const [source, setSource] = useState<string | null>(null);
+  const [system, setSystem] = useState(false);
   const [list, setList] = useState<OpLogList | null>(null);
   const [items, setItems] = useState<OpLogItem[]>([]);
+  const [counts, setCounts] = useState<OpLogList['system_count']>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ data: RestorePreview; key: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -198,10 +203,12 @@ export function OpLogDrawer(p: {
     (): OpLogQuery => ({
       segment,
       limit: PAGE,
+      include_system: system,
+      day_start: midnight(),
       ...(projectId ? { project_id: projectId } : {}),
       ...(source ? { client_source: source } : {}),
     }),
-    [segment, projectId, source],
+    [segment, projectId, source, system],
   );
 
   const load = useCallback(
@@ -210,6 +217,7 @@ export function OpLogDrawer(p: {
       try {
         const r = await calls.operationLogs(query);
         setList(r);
+        setCounts(r.system_count);
         setItems(r.items);
         setSelected(keep && r.items.some((i) => i.id === keep) ? keep : (r.items[0]?.id ?? null));
       } catch (e) {
@@ -274,16 +282,18 @@ export function OpLogDrawer(p: {
   const groups = useMemo(() => {
     const today = dayKey(new Date().toISOString());
     const yesterday = new Date(Date.now() - DAY).toDateString();
-    const out: { label: string; items: OpLogItem[] }[] = [];
+    const out: { label: Day; items: OpLogItem[] }[] = [];
     for (const i of items) {
       const d = dayKey(i.created_at);
-      const label = d === today ? 'today' : d === yesterday ? 'yesterday' : 'earlier';
+      const label: Day = d === today ? 'today' : d === yesterday ? 'yesterday' : 'earlier';
       const last = out[out.length - 1];
       if (last?.label === label) last.items.push(i);
       else out.push({ label, items: [i] });
     }
+    // nobody changed anything today, yet the system did: the day still says how much is put away
+    if (counts?.today && out[0]?.label !== 'today') out.unshift({ label: 'today', items: [] });
     return out;
-  }, [items]);
+  }, [items, counts]);
 
   const ev = preview?.data.event;
   const restorable = !!ev?.restorable && !done;
@@ -307,7 +317,7 @@ export function OpLogDrawer(p: {
           </span>
         </div>
       }
-      sub={t('ol.sub.head', { n: keepDays })}
+      sub={t('ol.sub.head')}
       onClose={p.onClose}
       footer={
         <>
@@ -360,19 +370,40 @@ export function OpLogDrawer(p: {
           ]}
         />
         <span className="grow" />
-        <span className="f11 t3">{t('ol.keep', { d: keepDays, k: list?.keep_days ?? 180 })}</span>
+        {segment === 'all' ? (
+          <label className="row g8 f12 t2 ol-sys">
+            {t('ol.system.show')}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={system}
+              aria-label={t('ol.system.show')}
+              className={`cc-switch${system ? ' on' : ''}`}
+              onClick={() => setSystem(!system)}
+            />
+          </label>
+        ) : (
+          <span className="f11 t3">{t('ol.keep', { d: keepDays, k: list?.keep_days ?? 180 })}</span>
+        )}
       </div>
       <div className="row g12 ol-cols">
         <ScrollArea className="ol-list">
           <div className="col g8">
-            {list && !items.length ? (
+            {list && !items.length && !groups.length ? (
               <div className="f12 t3 ol-empty">
                 {t(segment === 'deleted' ? 'ol.empty.deleted' : 'ol.empty.all')}
               </div>
             ) : null}
             {groups.map((g) => (
-              <div key={g.label + g.items[0]!.id} className="col g8">
-                <div className="f11 t3 w7 ol-day">{t(`ol.day.${g.label}`)}</div>
+              <div key={g.label + (g.items[0]?.id ?? '')} className="col g8">
+                <div className="row f11 t3 w7 ol-day">
+                  <span className="grow">{t(`ol.day.${g.label}`)}</span>
+                  {counts?.[g.label] ? (
+                    <span>
+                      {t(system ? 'ol.system.with' : 'ol.system.without', { n: counts[g.label] })}
+                    </span>
+                  ) : null}
+                </div>
                 {g.items.map((i) => (
                   <OpRow
                     key={i.id}
@@ -403,19 +434,23 @@ export function OpLogDrawer(p: {
               ) : null}
             </div>
           </ScrollArea>
-          <Card className="ol-note">
-            <div className="row g6 ol-note-hd">
-              <ShieldIcon width={14} height={14} />
-              <span className="f12 w7">{t('ol.note.title')}</span>
-            </div>
-            <ul className="f11 t2 ol-note-list">
-              {(preview?.data.warnings ?? []).map((w) => (
-                <li key={w}>{t(`ol.warn.${w}`)}</li>
-              ))}
-              <li>{t('ol.note.perm')}</li>
-              <li>{t('ol.note.ai')}</li>
-            </ul>
-          </Card>
+          {preview &&
+          restorable &&
+          (preview.data.warnings.length || preview.data.event.revert_mode !== 'restore_before') ? (
+            <Card className="ol-note">
+              <div className="row g6 ol-note-hd">
+                <ShieldIcon width={14} height={14} />
+                <span className="f12 w7">{t('ol.note.title')}</span>
+              </div>
+              <ul className="f11 t2 ol-note-list">
+                {preview.data.warnings.map((w) => (
+                  <li key={w}>{t(`ol.warn.${w}`)}</li>
+                ))}
+                <li>{t('ol.note.perm')}</li>
+                <li>{t('ol.note.ai')}</li>
+              </ul>
+            </Card>
+          ) : null}
         </div>
       </div>
     </Drawer>
@@ -426,8 +461,17 @@ function OpRow(p: { t: Translate; item: OpLogItem; on: boolean; onClick: () => v
   const { t, item: i } = p;
   const k = kindOf(i);
   return (
-    <button type="button" className={`col g4 ol-row${p.on ? ' is-on' : ''}`} onClick={p.onClick}>
+    <button
+      type="button"
+      className={`col g4 ol-row${p.on ? ' is-on' : ''}${i.system ? ' is-system' : ''}`}
+      onClick={p.onClick}
+    >
       <span className="row g6">
+        {i.system ? (
+          <span className="ol-bot">
+            <BotIcon width={11} height={11} />
+          </span>
+        ) : null}
         <span className="mono f10 t3 w7">#{i.seq}</span>
         <span className={`cc-tag cc-tag-${k.tone} ol-tag`}>{t(`ol.kind.${k.key}`)}</span>
         <span className="f12 w7 grow ell">{titleOf(t, i)}</span>
@@ -448,6 +492,18 @@ function Detail(p: { t: Translate; data: RestorePreview; keep: number; done: boo
   const k = kindOf(ev);
   const ok = ev.restorable && !p.done;
   const what = typeName(t, ev.entity_type);
+  const whole = data.changes.filter((c) => WHOLE_ROW.includes(c.field));
+  const rows = useMemo(
+    () =>
+      diffRows(
+        t,
+        data.changes.filter((c) => !WHOLE_ROW.includes(c.field)),
+        { names: data.names, plugin: data.plugin_id },
+      ),
+    [t, data],
+  );
+  const changed = rows.filter((r) => !r.group && r.changed).length;
+  const after = `ol.after.${ev.entity_type}`;
   return (
     <>
       <Card className="col g6 ol-head">
@@ -460,32 +516,38 @@ function Detail(p: { t: Translate; data: RestorePreview; keep: number; done: boo
         </div>
         <div className="f11 t3">
           {subOf(t, ev)}
+          {changed ? ` · ${t('ol.changed', { n: changed })}` : ''}
           {ok ? '' : ` · ${p.done ? t('ol.block.already_restored') : hintOf(t, ev)}`}
         </div>
       </Card>
-      {data.changes.length ? (
+      {whole.length ? (
         <Card className="ol-diff">
-          <div className="ol-diff-row ol-diff-hd">
-            <span>{t('ol.diff.field')}</span>
-            <span>{t('ol.diff.restored')}</span>
-            <span>{t('ol.diff.current')}</span>
-          </div>
-          {data.changes.map((c) => (
+          <DiffHead t={t} />
+          {whole.map((c) => (
             <div key={c.field} className="ol-diff-row">
               <span className="t3">{textOr(t, `ol.field.${c.field}`, 'ol.field.other')}</span>
               <span className="ol-v-new">
-                {valueText(t, c.field, c.restored, 'restored', p.keep)}
+                {rowText(t, c.field, c.restored, 'restored', p.keep)}
               </span>
               <span
                 className={`ol-v-cur${c.field === 'deleted_at' && c.current ? ' is-warn' : ''}`}
               >
-                {valueText(t, c.field, c.current, 'current', p.keep)}
+                {rowText(t, c.field, c.current, 'current', p.keep)}
               </span>
             </div>
           ))}
         </Card>
       ) : null}
-      {ok && data.steps.length ? (
+      {rows.length ? <DiffTable key={ev.id} t={t} rows={rows} changed={changed} /> : null}
+      {ok && changed ? (
+        <Card className="ol-steps">
+          <div className="f12 w7">{t('ol.steps')}</div>
+          <div className="f12 t2 ol-after">
+            {t('ol.step.write_back', { n: changed })}
+            {t(after) === after ? '' : t(after)}
+          </div>
+        </Card>
+      ) : ok && data.steps.length ? (
         <Card className="col g12 ol-steps">
           <div className="f12 w7">{t('ol.steps')}</div>
           {data.steps.map((s, n) => (
@@ -495,6 +557,67 @@ function Detail(p: { t: Translate; data: RestorePreview; keep: number; done: boo
             </div>
           ))}
         </Card>
+      ) : null}
+    </>
+  );
+}
+
+const DiffHead = (p: { t: Translate }) => (
+  <div className="ol-diff-row ol-diff-hd">
+    <span>{p.t('ol.diff.field')}</span>
+    <span>{p.t('ol.diff.restored')}</span>
+    <span>{p.t('ol.diff.current')}</span>
+  </div>
+);
+
+/** One line per setting, folded by group; what did not change is grey and can be left out. */
+function DiffTable(p: { t: Translate; rows: DiffRow[]; changed: number }) {
+  const { t } = p;
+  const [only, setOnly] = useState(false);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const fold = (id: string) => {
+    const next = new Set(folded);
+    if (!next.delete(id)) next.add(id);
+    setFolded(next);
+  };
+  const shown = p.rows.filter((r) =>
+    r.group
+      ? !only || p.rows.some((x) => x.parent === r.id && x.changed)
+      : (!only || r.changed) && !(r.parent && folded.has(r.parent)),
+  );
+  const same = p.rows.some((r) => !r.group && !r.changed);
+  return (
+    <>
+      <Card className="ol-diff is-tree">
+        <DiffHead t={t} />
+        {shown.map((r) =>
+          r.group ? (
+            <button
+              key={r.id}
+              type="button"
+              className="row g6 f12 w7 ol-diff-group"
+              aria-expanded={!folded.has(r.id)}
+              onClick={() => fold(r.id)}
+            >
+              <ChevronDownIcon width={12} height={12} />
+              {r.label}
+            </button>
+          ) : (
+            <div
+              key={r.id}
+              className={`ol-diff-row${r.parent ? ' is-child' : ''}${r.changed ? '' : ' is-same'}`}
+            >
+              <span className="t2">{r.label}</span>
+              <span className="ol-v-new">{r.restored}</span>
+              <span className="ol-v-cur">{r.current}</span>
+            </div>
+          ),
+        )}
+      </Card>
+      {same && p.changed ? (
+        <button type="button" className="f12 w6 ol-only" onClick={() => setOnly(!only)}>
+          {t(only ? 'ol.diff.all' : 'ol.diff.only', { n: p.changed })}
+        </button>
       ) : null}
     </>
   );

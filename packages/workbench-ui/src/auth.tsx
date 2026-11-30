@@ -117,7 +117,7 @@ const errOf = (e: unknown): AuthError => {
 
 export function AuthScreen(p: {
   calls: AuthCalls;
-  initialMode?: 'login' | 'register';
+  initialMode?: 'login' | 'register' | 'reset';
   defaultEmail?: string;
   /** opened with an invitation: sign-up joins it (signing in keeps it for the card after) */
   invite?: AuthInvite;

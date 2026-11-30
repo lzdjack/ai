@@ -35,6 +35,18 @@ export const ResetPasswordRequest = Type.Object({
 });
 export type ResetPasswordRequest = Static<typeof ResetPasswordRequest>;
 
+/** 设置 → 我的账号 → 改密码: answers a fresh token pair, every other sign-in ends */
+export const ChangePasswordRequest = Type.Object({
+  current_password: Type.String({ minLength: 1, maxLength: 200 }),
+  password: Type.String({ minLength: 1, maxLength: 200 }),
+});
+export type ChangePasswordRequest = Static<typeof ChangePasswordRequest>;
+
+/** how many other sign-ins of mine are live (they end when the password changes) */
+export interface MySessions {
+  others: number;
+}
+
 export const LoginRequest = Type.Object({
   email: Email,
   password: Type.String({ minLength: 1, maxLength: 200 }),

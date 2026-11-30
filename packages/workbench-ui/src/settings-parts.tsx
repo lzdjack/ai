@@ -5,6 +5,7 @@ import type {
   AiTryResult,
   CreateRunnerRequest,
   MyCapabilities,
+  OpsMetrics,
   PersonalAccountCheck,
   PersonalAccountRow,
   RevokeRunnerResult,
@@ -15,7 +16,7 @@ import type {
   UpdateAiSettingsRequest,
 } from '@cloudcraft/core-protocol';
 import { ChevronDownIcon } from '@cloudcraft/ui-kit';
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 export interface PlatformCalls {
   runners(): Promise<RunnerSummary[]>;
@@ -24,6 +25,7 @@ export interface PlatformCalls {
   drainRunner(id: string, on: boolean): Promise<unknown>;
   revokeRunner(id: string, rev: number): Promise<RevokeRunnerResult>;
   runnerSteps(id: string): Promise<RunnerStep[]>;
+  opsMetrics(): Promise<OpsMetrics>;
   accounts(): Promise<PersonalAccountRow[]>;
   saveAccount(connectorId: string, credential: Record<string, unknown>): Promise<unknown>;
   verifyAccount(connectorId: string): Promise<PersonalAccountCheck>;
@@ -52,6 +54,21 @@ export function PageHead(p: { title: string; sub: ReactNode; children?: ReactNod
   );
 }
 
+/** whether a menu hanging under its button is cut off below, and there is room for it above */
+function cutBelow(menu: HTMLElement) {
+  const m = menu.getBoundingClientRect();
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let e = menu.parentElement; e; e = e.parentElement) {
+    if (getComputedStyle(e).overflowY === 'visible') continue;
+    const r = e.getBoundingClientRect();
+    top = Math.max(top, r.top);
+    bottom = Math.min(bottom, r.bottom);
+  }
+  const anchor = menu.parentElement!.getBoundingClientRect();
+  return m.bottom > bottom && anchor.top - m.height - 6 >= top;
+}
+
 /** A select of the design (cc-select) with its menu. */
 export function Pick<K extends string>(p: {
   value: K;
@@ -65,6 +82,9 @@ export function Pick<K extends string>(p: {
   onChange: (v: K) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => setUp(open && !!menu.current && cutBelow(menu.current)), [open]);
   const shown = p.options.find(([k]) => k === p.value)?.[1] ?? p.value;
   return (
     <span style={{ position: 'relative', ...p.style }}>
@@ -89,7 +109,11 @@ export function Pick<K extends string>(p: {
       {open ? (
         <>
           <div className="ik-popscrim" onClick={() => setOpen(false)} />
-          <div className="cc-menu ik-pop" style={{ right: 0, minWidth: '100%' }}>
+          <div
+            ref={menu}
+            className={`cc-menu ik-pop${up ? ' is-up' : ''}`}
+            style={{ right: 0, minWidth: '100%' }}
+          >
             {p.options.map(([k, label]) => (
               <button
                 key={k}

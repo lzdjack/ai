@@ -137,6 +137,13 @@ export async function listRunnerRows(tx: Tx) {
     online: boolean;
     running_steps: number;
     running_tickets: number[];
+    running: {
+      seq_no: number | null;
+      node_key: string;
+      node_kind: string;
+      nodes: { key: string; title?: string }[] | null;
+    }[];
+    drain: { by: string | null; at: string } | null;
     host: RunnerHost | null;
     enroll_expires_at: Date | null;
     rev: number;
@@ -148,6 +155,20 @@ export async function listRunnerRows(tx: Tx) {
               join tickets t on t.id = f.ticket_id
              where w.status = 'leased' and w.lease_expires_at > now()
                and w.lease_owner = ${leaseOwner('')} || r.id::text) as running_tickets,
+           (select coalesce(json_agg(json_build_object(
+                     'seq_no', t.seq_no, 'node_key', n.node_key, 'node_kind', n.node_kind,
+                     'nodes', f.plan->'nodes') order by n.started_at), '[]') from work_items w
+              join node_runs n on n.id = (w.payload->>'node_run_id')::uuid
+              join flow_instances f on f.id = n.flow_instance_id
+              left join tickets t on t.id = f.ticket_id
+             where w.status = 'leased' and w.lease_expires_at > now()
+               and w.lease_owner = ${leaseOwner('')} || r.id::text) as running,
+           case when r.drain_mode then
+             (select json_build_object('by', u.display_name, 'at', e.created_at) from events e
+                left join users u on u.id = e.actor_user_id
+               where e.entity_type = 'runners' and e.entity_id = r.id
+                 and 'drain_mode' = any(e.changed_fields)
+               order by e.seq desc limit 1) end as drain,
            coalesce(r.last_heartbeat_at > now() - interval '1 minute', false) as online,
            (select count(*)::int from work_items w
              where w.status = 'leased' and w.lease_expires_at > now()
