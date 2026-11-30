@@ -653,9 +653,7 @@ function AiCard(p: {
         <span className="wb-aiav sk-ai-ic">
           <SparkleOutlineIcon width={12} height={12} />
         </span>
-        <span className="f13 w7 grow">
-          {t(p.empty && !open ? 'sk.ai.title_new' : 'sk.ai.title')}
-        </span>
+        <span className="f13 w7 grow">{t(p.empty ? 'sk.ai.title_new' : 'sk.ai.title')}</span>
       </div>
       {open ? (
         <>

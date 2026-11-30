@@ -231,6 +231,7 @@
 .wb-field.sk-ai-in {
   margin-top: 10px;
   min-height: 56px;
+  resize: none;
   font-size: 13px;
 }
 .sk-card {

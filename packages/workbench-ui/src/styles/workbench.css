@@ -476,6 +476,7 @@
   cursor: default;
 }
 .wb-question-tried {
+  white-space: pre-line;
   flex: 1;
   min-width: 160px;
   line-height: 1.6;

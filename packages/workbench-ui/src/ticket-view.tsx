@@ -682,12 +682,14 @@ export function TicketView(
         : (p.onAsk?.(v) ?? Promise.resolve()),
     );
   };
-  // the newest round is at the bottom: open each ticket there
+  // the newest round is at the bottom: open each ticket there; an answer grows when it comes in
   const end = useRef<HTMLDivElement>(null);
+  const newest = k.flow.at(-1);
+  const tail = newest?.kind === 'ai' ? newest.state : '';
   useEffect(() => {
     // braces: scrollIntoView returns a promise in newer browsers, never hand it to React
     void end.current?.scrollIntoView({ block: 'end' });
-  }, [k.id, k.flow.length]);
+  }, [k.id, k.flow.length, tail]);
   return (
     <main className="glass panel col grow wb-main">
       <header className="wb-head">
