@@ -566,6 +566,8 @@ describe('插件收到事件', () => {
         retrySeconds: 1,
         concurrency: 4,
         memoryMb: 64,
+        stepTimeoutMs: 2000,
+        stepAttempts: 2,
       },
       onError: (e) => sysErrors.push(e),
     });

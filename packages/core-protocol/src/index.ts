@@ -23,4 +23,5 @@ export * from './host-platform.ts';
 export * from './notify.ts';
 export * from './host-api.ts';
 export * from './modules.ts';
+export * from './capabilities.ts';
 export * from './round-reason.ts';

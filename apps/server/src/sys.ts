@@ -4,7 +4,8 @@
 // delivery segment's cc-sys steps (open MRs, notify) and interrupted release steps; P7: ticket collection;
 // Q1: the ops watch (health numbers past their thresholds go to workspace admins); P10c: the summary
 // of notices held back by someone's quiet hours, when they end; M1a: the daily 待原平台确认 digest.
-// M2b: events handed to the plugins subscribed to them, on their own so a plugin holds nothing up.
+// M2b: events handed to the plugins subscribed to them, on their own so a plugin holds nothing up;
+// M2b-3: the plugin steps of flows, and plugin calls whose process went down, in the same pool.
 // Dispatch, collection and the other system tasks join this loop with their own steps.
 import os from 'node:os';
 import type { Db } from './db/client.ts';
@@ -14,6 +15,7 @@ import type { SourceSettings } from './service/source-service.ts';
 import { runDeliveryNodes } from './service/delivery-service.ts';
 import { runCollections } from './service/intake-service.ts';
 import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
+import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
 import { runNotifyDigests } from './service/notify-service.ts';
 import { ensureDigests, runDigests } from './service/platform-digest-service.ts';
@@ -114,7 +116,15 @@ export function startSysLoop(
           handing = handing.then(async () => {
             try {
               const free = plugins.concurrency - handling.size;
-              for (const p of await startOutboxDeliveries(db, sources, plugins, owner, free)) {
+              const steps = await startPluginSteps(db, sources, plugins, owner, free);
+              const events = await startOutboxDeliveries(
+                db,
+                sources,
+                plugins,
+                owner,
+                free - steps.length,
+              );
+              for (const p of [...steps, ...events]) {
                 const run: Promise<void> = p
                   .catch((e: unknown) => o.onError?.(e))
                   .finally(() => handling.delete(run));

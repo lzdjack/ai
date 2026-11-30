@@ -217,7 +217,8 @@ export interface DeliveryNodeView {
   /** open / review / merge / request (cr_merge, release_deploy) or the craft slot */
   step: string;
   /** environment the node is about (test / production stage) */
-  stage: 'test' | 'retest' | 'main' | 'production' | 'approval';
+  /** plugin: a plugin's tool as a step of the delivery (06 §12.2) */
+  stage: 'test' | 'retest' | 'main' | 'production' | 'approval' | 'plugin';
   /** the step of the workflow template this node belongs to */
   template_key: string | null;
   /** the step's title in the template version */

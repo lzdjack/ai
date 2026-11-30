@@ -50,7 +50,8 @@ import {
   wireRecord,
 } from './module-records.ts';
 import { notify } from './notify-service.ts';
-import { eventOfLease, leaseOfToken, reposOf } from './plugin-event-service.ts';
+import { accessOfLease } from './plugin-call-service.ts';
+import { leaseOfToken, reposOf } from './plugin-event-service.ts';
 import { deliveredDiffs } from './round-record-service.ts';
 import { reworkInReview, ticketNo } from './ticket-service.ts';
 
@@ -60,7 +61,7 @@ export interface HostCall {
   requestId?: string;
 }
 
-/** One call: the credential, the plugin's state, the scope, then `fn` inside the event's project. */
+/** One call: the credential, the plugin's state, the scope, then `fn` inside the event's or call's project. */
 async function asPlugin<T>(
   c: HostCall,
   scope: HostScope,
@@ -70,12 +71,12 @@ async function asPlugin<T>(
   if (!lease) throw new ApiFailure(401, 'host.unauthorized');
   try {
     return await withLeaseTx(c.db, lease, async (tx) => {
-      const x = await eventOfLease(tx, lease.workItemId);
+      const x = await accessOfLease(tx, lease.workItemId);
       if (!x) throw new ApiFailure(401, 'host.unauthorized');
       if (x.module.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
       if (!scopesOf(x.module).includes(scope))
         throw new ApiFailure(403, 'host.scope_denied', { scope });
-      await onlyProject(tx, x.event.project_id);
+      await onlyProject(tx, x.projectId);
       const ctx: ActorCtx = {
         workspaceId: x.module.workspaceId,
         actorUserId: null,
@@ -83,7 +84,7 @@ async function asPlugin<T>(
         requestId: c.requestId,
         moduleId: x.module.moduleId,
       };
-      return fn(tx, ctx, x.module, x.event.project_id);
+      return fn(tx, ctx, x.module, x.projectId);
     });
   } catch (e) {
     if (e instanceof LeaseLostError) throw new ApiFailure(401, 'host.unauthorized');

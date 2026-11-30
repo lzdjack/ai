@@ -29,6 +29,7 @@ if (role === 'app' || role === 'all') {
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
     ops: opsSettings(c),
     modelProxy: modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock')),
+    plugins: pluginSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
   });

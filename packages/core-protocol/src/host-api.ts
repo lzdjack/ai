@@ -3,6 +3,7 @@
 // A plugin reaches the core only through these; each call runs under the short-lived credential of one
 // event delivery and inside the project that event is about.
 import { Type, type Static } from 'typebox';
+import type { McpToolResult, PluginCall } from './capabilities.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 
@@ -45,11 +46,11 @@ export interface HostEvent {
   reason_code?: string;
 }
 
-/** How a subscriber reaches the Host API while it handles one event. */
+/** How a plugin reaches the Host API while it handles one event or call. */
 export interface HostAccess {
   /** e.g. http://127.0.0.1:4710/v1/host */
   url: string;
-  /** Bearer credential; it ends with this delivery */
+  /** Bearer credential; it ends with this delivery or call */
   token: string;
 }
 
@@ -57,6 +58,8 @@ export interface HostAccess {
 export interface PluginEntry {
   manifest: unknown;
   onEvent?: (event: HostEvent, host: HostAccess) => unknown;
+  /** runs one of its tools or commands; a flow step that was cut off is handed over again */
+  onCall?: (call: PluginCall, host: HostAccess) => McpToolResult | Promise<McpToolResult>;
 }
 
 // ---------- reading ----------

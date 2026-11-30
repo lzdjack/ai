@@ -121,6 +121,17 @@ drop trigger if exists cc_visible_to_creator on connectors;
 drop trigger if exists cc_audit_probe on connectors;
 create trigger cc_audit_probe after insert or update or delete on connectors for each row execute function cc_audit_probe('workspace_id');
 
+-- craft_mappings (mixed, audit)
+alter table craft_mappings enable row level security;
+alter table craft_mappings force row level security;
+drop policy if exists cc_tenant on craft_mappings;
+create policy cc_tenant on craft_mappings using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
+drop policy if exists cc_definer on craft_mappings;
+drop trigger if exists cc_append_only on craft_mappings;
+drop trigger if exists cc_visible_to_creator on craft_mappings;
+drop trigger if exists cc_audit_probe on craft_mappings;
+create trigger cc_audit_probe after insert or update or delete on craft_mappings for each row execute function cc_audit_probe('workspace_id');
+
 -- credential_envelopes (workspace)
 alter table credential_envelopes enable row level security;
 alter table credential_envelopes force row level security;

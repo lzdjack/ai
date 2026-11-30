@@ -11,6 +11,7 @@ import {
   type HostAccess,
   type HostEvent,
   type HostEventTopic,
+  type PluginCall,
 } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
 import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
@@ -34,6 +35,10 @@ export interface PluginSettings {
   /** attempts running at the same time */
   concurrency: number;
   memoryMb: number;
+  /** a step of a flow or a craft slot */
+  stepTimeoutMs: number;
+  /** times such a step is handed over, the first included */
+  stepAttempts: number;
 }
 
 // ---------- queueing ----------
@@ -105,7 +110,7 @@ export async function eventOfLease(tx: Tx, workItemId: string) {
 
 // ---------- the credential of one delivery ----------
 
-const tokenOf = (l: Lease) => `${l.workItemId}.${l.leaseToken}`;
+export const tokenOf = (l: Lease) => `${l.workItemId}.${l.leaseToken}`;
 
 /** The lease a Host API credential stands for; whether it still holds is app_enter_lease's to say. */
 export function leaseOfToken(token: string): Lease | null {
@@ -116,32 +121,34 @@ export function leaseOfToken(token: string): Lease | null {
 
 // ---------- delivering (cc-sys) ----------
 
-/** Runs the handler; null when it finished, else what went wrong. Never throws, always in time. */
-function runHandler(
-  o: PluginSettings,
+/** Runs the handler of an event or a call in a thread. Never throws, always in time. */
+export function runPlugin(
+  o: { timeoutMs: number; memoryMb: number },
   specifier: string,
-  event: HostEvent,
+  work: { event: HostEvent } | { call: PluginCall },
   host: HostAccess,
-): Promise<string | null> {
+): Promise<{ error: string | null; result?: unknown }> {
   return new Promise((resolve) => {
     const w = new Worker(path.join(import.meta.dirname, 'plugin-worker.ts'), {
-      workerData: { specifier, event, host },
+      workerData: { specifier, ...work, host },
       env: {},
       execArgv: [],
       stdout: true,
       stderr: true,
       resourceLimits: { maxOldGenerationSizeMb: o.memoryMb },
     });
-    const done = (error: string | null) => {
+    const done = (error: string | null, result?: unknown) => {
       clearTimeout(timer);
-      resolve(error);
+      resolve({ error, result });
       void w.terminate();
     };
     const timer = setTimeout(() => done(`no answer within ${o.timeoutMs} ms`), o.timeoutMs);
     // what a plugin prints is not the server's log
     w.stdout.resume();
     w.stderr.resume();
-    w.on('message', (m: { ok: boolean; error?: string }) => done(m.ok ? null : (m.error ?? '?')));
+    w.on('message', (m: { ok: boolean; error?: string; result?: unknown }) =>
+      done(m.ok ? null : (m.error ?? '?'), m.result),
+    );
     w.on('error', (e: unknown) => done(e instanceof Error ? e.message : String(e)));
     w.on('exit', (code) => done(`the plugin's thread exited with ${code}`));
   });
@@ -159,10 +166,12 @@ async function deliverOne(db: Db, s: SourceSettings, o: PluginSettings, lease: L
     return { event: { ...x.event, id: x.row.id }, entry };
   });
   if (!job) return;
-  const error = await runHandler(o, job.entry, job.event, {
-    url: o.hostUrl,
-    token: tokenOf(lease),
-  });
+  const { error } = await runPlugin(
+    o,
+    job.entry,
+    { event: job.event },
+    { url: o.hostUrl, token: tokenOf(lease) },
+  );
   await withLeaseTx(db, lease, async (tx, ctx) => {
     const [row] = await tx
       .update(outbox)

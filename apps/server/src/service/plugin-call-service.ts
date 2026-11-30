@@ -1,0 +1,707 @@
+// The capability registry and calls into plugins (docs/06 §12.1 ②, §12.2 item 5, §7.1). What enabled
+// plugins can do is read from their manifests once, as MCP tools, and used alike by buttons, by the
+// `plugin_step` nodes of a flow and by craft slots. A call runs the plugin in a thread of its own
+// (plugin-worker.ts) under a work item lease that is also its Host API credential, like an event's
+// delivery; writing tools are bound to their `required_permission`, checked for the person the call
+// is done for. A flow's step is a work item cc-sys takes: cut off with the service, it is handed over
+// again with the same call id (the plugin resumes by it), a limited number of times.
+import crypto from 'node:crypto';
+import {
+  extKey,
+  McpToolResult,
+  type ActionGate,
+  type CallCapabilityRequest,
+  type CapabilityList,
+  type CapabilityQuery,
+  type CapabilityRow,
+  type CraftMapping,
+  type CraftMappingList,
+  type CraftPluginSlot,
+  type PluginCall,
+  type PluginManifest,
+  type RunCraftRequest,
+  type SetCraftMappingRequest,
+  type WorkflowPluginStep,
+} from '@cloudcraft/core-protocol';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { Value } from 'typebox/value';
+import {
+  LeaseLostError,
+  withLeaseTx,
+  type ActorCtx,
+  type Db,
+  type Lease,
+  type Tx,
+} from '../db/client.ts';
+import {
+  craftMappings,
+  environments,
+  flowInstances,
+  nodeRuns,
+  projects,
+  repos,
+  tickets,
+  workItems,
+} from '../db/schema/index.ts';
+import { insertRow, redact, updateRow } from '../db/write.ts';
+import type { Plan } from '../orchestrator/advance.ts';
+import { EXECUTOR_LOST } from '../orchestrator/effects.ts';
+import { PLUGIN_STEP, pgOrchestrator } from '../orchestrator/flow.ts';
+import { claimWork, completeWork } from '../orchestrator/queue.ts';
+import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
+import { stepFailed } from './delivery-service.ts';
+import { ApiFailure } from './errors.ts';
+import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
+import { keyGate, manifestOf, moduleRows, type ModuleEntity } from './module-keys.ts';
+import {
+  eventOfLease,
+  OUTBOX_DELIVER,
+  runPlugin,
+  tokenOf,
+  type PluginSettings,
+} from './plugin-event-service.ts';
+import type { SourceSettings } from './source-service.ts';
+import { roundStepFinished, ticketNo } from './ticket-service.ts';
+
+/** A call from a button or a craft slot, run by the caller's process; after a crash by cc-sys. */
+export const PLUGIN_CALL = 'plugin_call';
+
+type Cap = NonNullable<NonNullable<PluginManifest['contributes']>['capabilities']>[number];
+
+interface CallPayload {
+  module_id: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+  source: 'ui' | 'craft';
+  project_id: string;
+  ticket_id: string | null;
+  actor_user_id: string;
+}
+
+// ---------- the registry ----------
+
+const isCallable = (c: Cap) => c.kind === 'tool' || c.kind === 'command';
+
+/** Enabled plugins whose code is loaded, with the tools and commands they offer. */
+async function offered(tx: Tx, s: SourceSettings) {
+  const out: { m: ModuleEntity; caps: Cap[] }[] = [];
+  for (const m of await moduleRows(tx)) {
+    if (m.status !== 'enabled' || !s.moduleEntries?.has(m.moduleId)) continue;
+    const caps = (manifestOf(m).contributes?.capabilities ?? []).filter(isCallable);
+    if (caps.length) out.push({ m, caps });
+  }
+  return out.sort((a, b) => a.m.moduleId.localeCompare(b.m.moduleId));
+}
+
+/** Tools of enabled plugins as a workflow can use them; the flow checks the plugin again when it runs. */
+export async function pluginSteps(tx: Tx): Promise<WorkflowPluginStep[]> {
+  const out: WorkflowPluginStep[] = [];
+  for (const m of await moduleRows(tx)) {
+    if (m.status !== 'enabled') continue;
+    const man = manifestOf(m);
+    for (const c of (man.contributes?.capabilities ?? []).filter(isCallable))
+      out.push({
+        plugin_id: m.moduleId,
+        step_id: c.name,
+        plugin_name: man.name,
+        title: c.title ?? c.name,
+        description: c.description ?? '',
+      });
+  }
+  return out;
+}
+
+const OPEN: ActionGate = { visible: true, allowed: true, reason_code: null };
+
+/** A reading tool without a key of its own is open to whoever sees the project. */
+const capGate = (m: ModuleEntity, c: Cap, perms: ReadonlySet<string>): ActionGate =>
+  c.required_permission
+    ? keyGate('enabled', m, extKey(m.moduleId, c.required_permission), perms)
+    : OPEN;
+
+const toRow = (m: ModuleEntity, c: Cap, g: ActionGate): CapabilityRow => {
+  const man = manifestOf(m);
+  return {
+    id: `${m.moduleId}.${c.name}`,
+    module_id: m.moduleId,
+    module_name: man.name,
+    kind: c.kind as 'tool' | 'command',
+    tool: {
+      name: c.name,
+      ...(c.title ? { title: c.title } : {}),
+      ...(c.description ? { description: c.description } : {}),
+      inputSchema: c.input_schema ?? { type: 'object' },
+      annotations: { readOnlyHint: c.read_only === true },
+    },
+    craft: c.craft ?? [],
+    required_permission: c.required_permission ? extKey(m.moduleId, c.required_permission) : null,
+    gate: g,
+  };
+};
+
+export function listCapabilities(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  q: CapabilityQuery,
+): Promise<CapabilityList> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    if (q.project_id) await projectOf(tx, q.project_id);
+    const perms = await permissionsOf(tx, userId, q.project_id);
+    const items = (await offered(tx, s)).flatMap(({ m, caps }) =>
+      caps.map((c) => toRow(m, c, capGate(m, c, perms))),
+    );
+    return { items, next_cursor: null, has_more: false };
+  });
+}
+
+async function projectOf(tx: Tx, id: string) {
+  const [p] = await tx
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.id, id), isNull(projects.deletedAt)));
+  if (!p) throw new ApiFailure(404, 'project.not_found');
+  return p.id;
+}
+
+/** The project a call is about: the ticket's, or the one named. */
+async function callScope(tx: Tx, r: { ticket_id?: string; project_id?: string }) {
+  if (r.ticket_id) {
+    const [t] = await tx
+      .select({ id: tickets.id, projectId: tickets.projectId, seqNo: tickets.seqNo })
+      .from(tickets)
+      .where(and(eq(tickets.id, r.ticket_id), isNull(tickets.deletedAt)));
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    if (r.project_id && r.project_id !== t.projectId)
+      throw new ApiFailure(400, 'capability.project_mismatch');
+    return { projectId: t.projectId, ticket: { id: t.id, no: ticketNo(t.seqNo) } };
+  }
+  if (!r.project_id) throw new ApiFailure(400, 'capability.project_required');
+  return { projectId: await projectOf(tx, r.project_id), ticket: null };
+}
+
+/** The capability as the plugin's state and the caller's keys in the project allow it; else 403/404. */
+async function usable(tx: Tx, moduleId: string, tool: string, userId: string, projectId: string) {
+  const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
+  if (!m) throw new ApiFailure(403, 'module.not_installed');
+  if (m.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
+  const c = (manifestOf(m).contributes?.capabilities ?? []).find(
+    (x) => isCallable(x) && x.name === tool,
+  );
+  if (!c) throw new ApiFailure(404, 'capability.not_found');
+  const g = capGate(m, c, await permissionsOf(tx, userId, projectId));
+  if (!g.allowed)
+    throw new ApiFailure(403, 'auth.forbidden', {
+      permission: c.required_permission ? extKey(moduleId, c.required_permission) : null,
+    });
+  return { m, c };
+}
+
+// ---------- running a call ----------
+
+/** What a plugin gave back, or why the call did not succeed. */
+function outcomeOf(r: { error: string | null; result?: unknown }) {
+  if (r.error !== null) return { result: null, error: (redact(r.error) as string).slice(0, 1000) };
+  if (!Value.Check(McpToolResult, r.result))
+    return { result: null, error: 'the plugin answered with something that is not a tool result' };
+  const result = r.result;
+  return {
+    result,
+    error: result.isError ? textOf(result).slice(0, 1000) || 'the tool reported an error' : null,
+  };
+}
+
+const textOf = (r: McpToolResult) => r.content.map((c) => c.text).join('\n');
+
+/** The leased work item a button's or craft slot's call runs under, in the caller's transaction. */
+async function leasedCall(tx: Tx, ctx: ActorCtx, p: CallPayload, seconds: number) {
+  const leaseToken = crypto.randomUUID();
+  const [row] = await tx
+    .insert(workItems)
+    .values({
+      workspaceId: ctx.workspaceId,
+      kind: PLUGIN_CALL,
+      payload: p,
+      status: 'leased',
+      leaseToken,
+      leaseOwner: `cc-app:${process.pid}`,
+      leaseExpiresAt: sql`now() + make_interval(secs => ${seconds})`,
+      attempts: 1,
+      fence: 1,
+    })
+    .returning();
+  return {
+    lease: { workspaceId: ctx.workspaceId, workItemId: row!.id, leaseToken, fence: 1 } as Lease,
+  };
+}
+
+const leaseSeconds = (o: PluginSettings) => Math.ceil(o.stepTimeoutMs / 1000) + 30;
+
+/** Runs a prepared call now and writes its end down; 502 when the plugin did not succeed. */
+async function runNow(
+  db: Db,
+  s: SourceSettings,
+  o: PluginSettings,
+  job: Prepared,
+): Promise<McpToolResult> {
+  const { lease, call } = job;
+  const entry = s.moduleEntries?.get(job.moduleId);
+  if (!entry) throw new ApiFailure(403, 'module.disabled');
+  const out = outcomeOf(
+    await runPlugin(
+      { timeoutMs: o.stepTimeoutMs, memoryMb: o.memoryMb },
+      entry,
+      { call },
+      { url: o.hostUrl, token: tokenOf(lease) },
+    ),
+  );
+  await withLeaseTx(db, lease, (tx) =>
+    completeWork(tx, lease, out.error === null ? 'done' : 'failed', out.error ?? undefined),
+  ).catch((e: unknown) => {
+    if (!(e instanceof LeaseLostError)) throw e;
+  });
+  if (out.error !== null) throw new ApiFailure(502, 'capability.failed', { error: out.error });
+  return out.result!;
+}
+
+interface Prepared {
+  moduleId: string;
+  lease: Lease;
+  call: PluginCall;
+}
+
+async function prepare(
+  tx: Tx,
+  ctx: ActorCtx,
+  o: PluginSettings,
+  userId: string,
+  target: { moduleId: string; tool: string },
+  source: 'ui' | 'craft',
+  r: { ticket_id?: string; project_id?: string; arguments?: Record<string, unknown> },
+): Promise<Prepared> {
+  const { projectId, ticket } = await callScope(tx, r);
+  await usable(tx, target.moduleId, target.tool, userId, projectId);
+  const p: CallPayload = {
+    module_id: target.moduleId,
+    tool: target.tool,
+    arguments: r.arguments ?? {},
+    source,
+    project_id: projectId,
+    ticket_id: ticket?.id ?? null,
+    actor_user_id: userId,
+  };
+  const { lease } = await leasedCall(tx, ctx, p, leaseSeconds(o));
+  return {
+    moduleId: target.moduleId,
+    lease,
+    call: callOf(lease.workItemId, p, ctx.workspaceId, ticket),
+  };
+}
+
+const callOf = (
+  id: string,
+  p: CallPayload,
+  workspaceId: string,
+  ticket: PluginCall['ticket'],
+): PluginCall => ({
+  id,
+  tool: p.tool,
+  arguments: p.arguments,
+  source: p.source,
+  workspace_id: workspaceId,
+  project_id: p.project_id,
+  ticket,
+  actor: { user_id: p.actor_user_id },
+});
+
+const needPlugins = (o: PluginSettings | undefined) => {
+  if (!o) throw new ApiFailure(503, 'capability.unavailable');
+  return o;
+};
+
+/** A button: the caller runs one tool of a plugin about a ticket or a project. */
+export async function callCapability(
+  db: Db,
+  s: SourceSettings,
+  o: PluginSettings | undefined,
+  userId: string,
+  ws: string,
+  moduleId: string,
+  tool: string,
+  req: CallCapabilityRequest,
+): Promise<McpToolResult> {
+  const plugins = needPlugins(o);
+  const job = await inWorkspace(db, userId, ws, (tx, ctx) =>
+    prepare(tx, ctx, plugins, userId, { moduleId, tool }, 'ui', req),
+  );
+  return runNow(db, s, plugins, job);
+}
+
+// ---------- craft slots (06 §7.1) ----------
+
+const MANAGE_PLUGINS = 'core:plugins:manage';
+const MANAGE_PROJECT = 'core:projects:manage';
+
+const wireMapping = (r: typeof craftMappings.$inferSelect): CraftMapping => ({
+  id: r.id,
+  slot: r.slot as CraftPluginSlot,
+  project_id: r.projectId,
+  repo_id: r.repoId,
+  env_id: r.envId,
+  module_id: r.moduleId,
+  tool: r.tool,
+});
+
+export function listCraftMappings(db: Db, userId: string, ws: string): Promise<CraftMappingList> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const rows = await tx
+      .select()
+      .from(craftMappings)
+      .where(isNull(craftMappings.deletedAt))
+      .orderBy(asc(craftMappings.createdAt));
+    return { items: rows.map(wireMapping), next_cursor: null, has_more: false };
+  });
+}
+
+/** The level a mapping is at must belong together: a repository's environment of a project. */
+async function levelOf(tx: Tx, r: SetCraftMappingRequest) {
+  if ((r.repo_id === undefined) !== (r.env_id === undefined))
+    throw new ApiFailure(400, 'craft.level_invalid');
+  if (r.repo_id && !r.project_id) throw new ApiFailure(400, 'craft.level_invalid');
+  if (r.project_id) await projectOf(tx, r.project_id);
+  if (r.repo_id) {
+    const [repo] = await tx
+      .select({ id: repos.id })
+      .from(repos)
+      .where(and(eq(repos.id, r.repo_id), isNull(repos.deletedAt)));
+    const [env] = await tx
+      .select({ id: environments.id })
+      .from(environments)
+      .where(
+        and(
+          eq(environments.id, r.env_id!),
+          eq(environments.projectId, r.project_id!),
+          isNull(environments.deletedAt),
+        ),
+      );
+    if (!repo || !env) throw new ApiFailure(400, 'craft.level_invalid');
+  }
+  return { projectId: r.project_id ?? null, repoId: r.repo_id ?? null, envId: r.env_id ?? null };
+}
+
+const sameLevel = (l: { projectId: string | null; repoId: string | null; envId: string | null }) =>
+  and(
+    isNull(craftMappings.deletedAt),
+    l.projectId ? eq(craftMappings.projectId, l.projectId) : isNull(craftMappings.projectId),
+    l.repoId ? eq(craftMappings.repoId, l.repoId) : isNull(craftMappings.repoId),
+    l.envId ? eq(craftMappings.envId, l.envId) : isNull(craftMappings.envId),
+  );
+
+/** Sets (or with capability null takes away) which capability a craft slot runs at one level. */
+export function setCraftMapping(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  slot: CraftPluginSlot,
+  req: SetCraftMappingRequest,
+): Promise<CraftMapping | null> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const level = await levelOf(tx, req);
+    const perms = await permissionsOf(tx, userId, level.projectId ?? undefined);
+    const key = level.projectId ? MANAGE_PROJECT : MANAGE_PLUGINS;
+    if (!gate(perms, key).allowed) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+    if (req.capability) {
+      const cap = (await offered(tx, s))
+        .find((x) => x.m.moduleId === req.capability!.module_id)
+        ?.caps.find((c) => c.name === req.capability!.tool);
+      if (!cap) throw new ApiFailure(404, 'capability.not_found');
+      if (!(cap.craft ?? []).includes(slot)) throw new ApiFailure(400, 'craft.slot_not_offered');
+    }
+    const [old] = await tx
+      .select()
+      .from(craftMappings)
+      .where(and(eq(craftMappings.slot, slot), sameLevel(level)));
+    if (!req.capability) {
+      if (old) await updateRow(tx, ctx, craftMappings, old.id, { deletedAt: sql`now()` } as never);
+      return null;
+    }
+    const values = { moduleId: req.capability.module_id, tool: req.capability.tool };
+    const row = old
+      ? await updateRow(tx, ctx, craftMappings, old.id, values as never)
+      : await insertRow(tx, ctx, craftMappings, { slot, ...level, ...values } as never);
+    return wireMapping(row as typeof craftMappings.$inferSelect);
+  });
+}
+
+/** The closest mapping: the repository in its environment, then the project, then the workspace. */
+async function mappingFor(
+  tx: Tx,
+  slot: CraftPluginSlot,
+  at: { projectId: string; repoId?: string; envId?: string },
+) {
+  const rows = await tx
+    .select()
+    .from(craftMappings)
+    .where(and(eq(craftMappings.slot, slot), isNull(craftMappings.deletedAt)));
+  const rank = (r: (typeof rows)[number]) =>
+    r.repoId
+      ? r.projectId === at.projectId && r.repoId === at.repoId && r.envId === at.envId
+        ? 3
+        : 0
+      : r.projectId
+        ? r.projectId === at.projectId
+          ? 2
+          : 0
+        : 1;
+  return rows.filter((r) => rank(r) > 0).sort((a, b) => rank(b) - rank(a))[0] ?? null;
+}
+
+/** `craft <slot>`: runs the capability mapped to it for the caller. */
+export async function runCraft(
+  db: Db,
+  s: SourceSettings,
+  o: PluginSettings | undefined,
+  userId: string,
+  ws: string,
+  slot: CraftPluginSlot,
+  req: RunCraftRequest,
+): Promise<McpToolResult> {
+  const plugins = needPlugins(o);
+  const job = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const { projectId } = await callScope(tx, req);
+    const mapped = await mappingFor(tx, slot, {
+      projectId,
+      repoId: req.repo_id,
+      envId: req.env_id,
+    });
+    if (!mapped) throw new ApiFailure(404, 'craft.not_mapped', { slot });
+    return prepare(
+      tx,
+      ctx,
+      plugins,
+      userId,
+      { moduleId: mapped.moduleId, tool: mapped.tool },
+      'craft',
+      { ...req, arguments: { ...req.arguments, slot, repo_id: req.repo_id, env_id: req.env_id } },
+    );
+  });
+  return runNow(db, s, plugins, job);
+}
+
+// ---------- the Host API credential ----------
+
+/** The plugin and project a held lease (an event's delivery or a call) lets a plugin act in. */
+export async function accessOfLease(tx: Tx, workItemId: string) {
+  const [item] = await tx.select().from(workItems).where(eq(workItems.id, workItemId));
+  if (!item) return null;
+  if (item.kind === OUTBOX_DELIVER) {
+    const x = await eventOfLease(tx, workItemId);
+    return x ? { module: x.module, projectId: x.event.project_id } : null;
+  }
+  let moduleId: string;
+  let projectId: string;
+  if (item.kind === PLUGIN_CALL) {
+    const p = item.payload as CallPayload;
+    moduleId = p.module_id;
+    projectId = p.project_id;
+  } else if (item.kind === PLUGIN_STEP) {
+    const { run, flow } = await getNodeRunWithFlow(
+      tx,
+      (item.payload as { node_run_id: string }).node_run_id,
+    );
+    const node = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey);
+    moduleId = String(node?.config?.plugin_id ?? '');
+    projectId = flow.projectId;
+  } else return null;
+  const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
+  return m ? { module: m, projectId } : null;
+}
+
+// ---------- flow steps and calls cut off (cc-sys) ----------
+
+/** A flow's step runs for its person's keys; with nobody to act for, only a reading tool runs. */
+async function stepAllowed(
+  tx: Tx,
+  moduleId: string,
+  tool: string,
+  actor: string | null,
+  projectId: string,
+) {
+  if (actor) return usable(tx, moduleId, tool, actor, projectId);
+  const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
+  if (!m) throw new ApiFailure(403, 'module.not_installed');
+  if (m.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
+  const c = (manifestOf(m).contributes?.capabilities ?? []).find(
+    (x) => isCallable(x) && x.name === tool,
+  );
+  if (!c) throw new ApiFailure(404, 'capability.not_found');
+  if (c.required_permission) throw new ApiFailure(403, 'capability.no_actor');
+}
+
+/** Who a flow's step is done for: who opened it, else whoever last moved the flow. */
+async function actorOf(tx: Tx, run: typeof nodeRuns.$inferSelect) {
+  if (run.actorUserId) return run.actorUserId;
+  const [last] = await tx
+    .select({ id: nodeRuns.actorUserId })
+    .from(nodeRuns)
+    .where(
+      and(
+        eq(nodeRuns.flowInstanceId, run.flowInstanceId),
+        sql`${nodeRuns.actorUserId} is not null`,
+      ),
+    )
+    .orderBy(sql`${nodeRuns.createdAt} desc`)
+    .limit(1);
+  return last?.id ?? null;
+}
+
+type StepJob =
+  | { kind: 'call'; entry: string; call: PluginCall }
+  | {
+      kind: 'step';
+      entry: string;
+      call: PluginCall;
+      flowId: string;
+      runId: string;
+      module: string;
+    };
+
+/** What a claimed item runs; null when it ended here (refused, used up). */
+async function stepJob(tx: Tx, ctx: ActorCtx, s: SourceSettings, o: PluginSettings, lease: Lease) {
+  const [item] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
+  if (item!.kind === PLUGIN_CALL) {
+    const p = item!.payload as CallPayload;
+    const entry = s.moduleEntries?.get(p.module_id);
+    if (!entry || item!.attempts > o.stepAttempts) {
+      await completeWork(tx, lease, 'failed', EXECUTOR_LOST);
+      return null;
+    }
+    const [t] = p.ticket_id
+      ? await tx.select().from(tickets).where(eq(tickets.id, p.ticket_id))
+      : [];
+    const ticket = t ? { id: t.id, no: ticketNo(t.seqNo) } : null;
+    return { kind: 'call', entry, call: callOf(item!.id, p, ctx.workspaceId, ticket) } as StepJob;
+  }
+  const runId = (item!.payload as { node_run_id: string }).node_run_id;
+  const { run, flow } = await getNodeRunWithFlow(tx, runId);
+  const node = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey);
+  const c = (node?.config ?? {}) as { plugin_id?: string; step_id?: string; arguments?: object };
+  const moduleId = String(c.plugin_id ?? '');
+  const tool = String(c.step_id ?? '');
+  const fail = (error: string) => finishStep(tx, ctx, lease, flow.id, runId, null, error);
+  if (item!.attempts > o.stepAttempts) {
+    await fail(EXECUTOR_LOST);
+    return null;
+  }
+  const entry = s.moduleEntries?.get(moduleId);
+  const actor = await actorOf(tx, run);
+  try {
+    if (!entry) throw new ApiFailure(403, 'module.disabled');
+    await stepAllowed(tx, moduleId, tool, actor, flow.projectId);
+  } catch (e) {
+    if (!(e instanceof ApiFailure)) throw e;
+    await fail(`plugin_refused:${e.code}`);
+    return null;
+  }
+  const [t] = flow.ticketId
+    ? await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId))
+    : [];
+  return {
+    kind: 'step',
+    entry: entry!,
+    flowId: flow.id,
+    runId,
+    module: moduleId,
+    call: {
+      id: runId,
+      tool,
+      arguments: (c.arguments as Record<string, unknown> | undefined) ?? {},
+      source: 'flow',
+      workspace_id: ctx.workspaceId,
+      project_id: flow.projectId,
+      ticket: t ? { id: t.id, no: ticketNo(t.seqNo) } : null,
+      actor: { user_id: actor },
+    },
+  } as StepJob;
+}
+
+/** A flow's plugin step ended: what it said goes on its node run, then the flow goes on. */
+async function finishStep(
+  tx: Tx,
+  ctx: ActorCtx,
+  lease: Lease,
+  flowId: string,
+  runId: string,
+  result: McpToolResult | null,
+  error: string | null,
+) {
+  const outcome = error === null ? 'done' : 'failed';
+  await updateRow(tx, ctx, nodeRuns, runId, {
+    ...(result
+      ? {
+          structuredOutput: {
+            text: textOf(result).slice(0, 20_000),
+            ...(result.structuredContent ? { structured: result.structuredContent } : {}),
+          },
+        }
+      : {}),
+    ...(error !== null ? { errorRaw: error } : {}),
+  } as never);
+  await completeWork(tx, lease, outcome, error ?? undefined);
+  const commands = await pgOrchestrator.signal(tx, ctx, flowId, {
+    type: 'node_finished',
+    nodeRunId: runId,
+    outcome,
+  });
+  const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
+  if (flow?.kind === 'round')
+    await roundStepFinished(tx, ctx, flowId, runId, outcome, {
+      retried: outcome === 'failed' && commands.some((c) => c.type === 'open_node'),
+    });
+  else if (outcome === 'failed') await stepFailed(tx, ctx, flowId, runId, error!);
+}
+
+async function runOne(db: Db, s: SourceSettings, o: PluginSettings, lease: Lease) {
+  const job = await withLeaseTx(db, lease, (tx, ctx) => stepJob(tx, ctx, s, o, lease));
+  if (!job) return;
+  const out = outcomeOf(
+    await runPlugin(
+      { timeoutMs: o.stepTimeoutMs, memoryMb: o.memoryMb },
+      job.entry,
+      { call: job.call },
+      { url: o.hostUrl, token: tokenOf(lease) },
+    ),
+  );
+  await withLeaseTx(db, lease, (tx, ctx) =>
+    job.kind === 'step'
+      ? finishStep(tx, ctx, lease, job.flowId, job.runId, out.result, out.error)
+      : completeWork(tx, lease, out.error === null ? 'done' : 'failed', out.error ?? undefined),
+  );
+}
+
+/**
+ * Takes up to `free` due plugin steps of flows, and calls whose process went down under them, and
+ * starts them; returns them running. A step stopped by a person meanwhile loses its lease and ends.
+ */
+export async function startPluginSteps(
+  db: Db,
+  s: SourceSettings,
+  o: PluginSettings,
+  owner: string,
+  free: number,
+): Promise<Promise<void>[]> {
+  if (free <= 0) return [];
+  const leases = await claimWork(db, {
+    kinds: [PLUGIN_STEP, PLUGIN_CALL],
+    limit: free,
+    owner,
+    leaseSeconds: leaseSeconds(o),
+  });
+  return leases.map((l) =>
+    runOne(db, s, o, l).catch((e: unknown) => {
+      if (!(e instanceof LeaseLostError)) throw e;
+    }),
+  );
+}
