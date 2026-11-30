@@ -483,7 +483,7 @@ export function AssistantMain(
     input.current?.focus();
   };
 
-  const first = !!p.sessions && !p.sessions.length && !messages.length;
+  const first = !p.failed && !!p.sessions && !p.sessions.length && !messages.length;
   const suggestions = suggestionsOf(t);
   const compose = (
     <div className={`row g10 ast-box${first ? ' is-first' : ''}`}>

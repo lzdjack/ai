@@ -38,7 +38,8 @@ export function AssistantPage(p: {
   const calls = useMemo(() => assistantCalls(p.ws), [p.ws]);
   const [sessions, setSessions] = useState<GlobalAiSession[] | null>(null);
   const [thread, setThread] = useState<GlobalAiThread | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  // reads of it that failed in a row
+  const [failed, setFailed] = useState(0);
   const [notReady, setNotReady] = useState<'no_model' | 'proxy_offline' | null>(null);
   // the conversation on screen: an id, a new one, or whichever was used last (until it is read)
   const [picked, setPicked] = useState<string | 'new' | null>(null);
@@ -53,9 +54,9 @@ export function AssistantPage(p: {
       const got = await calls.thread(want ?? undefined);
       if (shown.current !== want) return;
       setThread(got);
-      setFailed(null);
-    } catch (e) {
-      if (shown.current === want) setFailed(e instanceof Error ? e.message : String(e));
+      setFailed(0);
+    } catch {
+      if (shown.current === want) setFailed((n) => n + 1);
     }
   }, [calls]);
   useEffect(() => {
@@ -74,10 +75,14 @@ export function AssistantPage(p: {
     [live, hasCard, loadThread],
   );
   useEffect(() => {
-    if (!thread?.busy) return;
-    const id = setTimeout(() => void loadThread(), 1500);
+    if (!thread?.busy && !failed) return;
+    const id = setTimeout(() => {
+      void loadThread();
+      // offline from the start: the list of conversations was not read either
+      if (failed) void loadSessions().catch(() => {});
+    }, 1500);
     return () => clearTimeout(id);
-  }, [thread, loadThread]);
+  }, [thread, failed, loadThread, loadSessions]);
   // is there a model at all; whoever may not look finds out from the answer
   const { platform } = p;
   useEffect(() => {
@@ -132,7 +137,7 @@ export function AssistantPage(p: {
         }}
         onNew={() => {
           setThread(NEW);
-          setFailed(null);
+          setFailed(0);
           setPicked('new');
         }}
       />
