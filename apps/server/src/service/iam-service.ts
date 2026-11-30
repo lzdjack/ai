@@ -5,6 +5,7 @@ import {
   ALL_CORE,
   CORE_PERMISSIONS,
   grants,
+  mayGrant,
   type ActionGate,
   type OrgUnitProjectGrant,
   type CreateInvitationRequest,
@@ -247,8 +248,8 @@ export function createInvitation(
       .from(roles)
       .where(and(eq(roles.key, req.role_key), isNull(roles.deletedAt)));
     if (!role) throw new ApiFailure(400, 'invitation.role_unknown');
-    // no escalation (06 §2.3): never the owner role, never more than the inviter holds
-    if (role.isOwner || role.permissions.some((k) => !grants(perms, k)))
+    // no escalation (06 §2.3): never the owner role, never more than the inviter may grant
+    if (role.isOwner || role.permissions.some((k) => !mayGrant(perms, k)))
       throw new ApiFailure(403, 'invitation.role_too_high');
     const visible = (
       await tx.execute<{ ids: string }>(

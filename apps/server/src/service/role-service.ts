@@ -1,10 +1,13 @@
 // Custom roles and members' roles (docs/06 §2.3, 01 §10.7 「角色与权限」). Built-in roles follow the
-// code and are not edited; a custom role starts as a copy of a template and holds core keys (plugin
-// keys it already has are kept). Nobody grants, takes away or edits more than they hold, and the
-// workspace always keeps an owner. Role and binding writes take the advisory lock cc:roles.
+// code: only plugin keys are granted on top of them. A custom role starts as a copy of a template and
+// holds core keys and plugin keys. Plugin keys are those registered in the workspace (06 §12.2,
+// module-keys.ts). Nobody grants, takes away or edits more than they may grant, and the workspace
+// always keeps an owner. Role and binding writes take the advisory lock cc:roles.
 import {
   CORE_PERMISSIONS,
+  extPluginOf,
   grants,
+  mayGrant,
   type CreateRoleRequest,
   type RoleRow,
   type SetMemberRolesRequest,
@@ -14,10 +17,11 @@ import crypto from 'node:crypto';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { roleBindings, roles, workspaceInvitations, workspaceMembers } from '../db/schema/index.ts';
-import { NotFoundError, insertRow, softDelete, updateRow } from '../db/write.ts';
+import { NotFoundError, insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf, rolePermissions } from './iam-service.ts';
+import { assertGrantable } from './module-keys.ts';
 import { bumpEpoch } from './org-service.ts';
 
 const CORE = new Set<string>(CORE_PERMISSIONS);
@@ -32,9 +36,9 @@ export async function actorPerms(tx: Tx, userId: string, key: string) {
   return perms;
 }
 
-/** No escalation: the actor holds every key of what they hand out, take away or change. */
+/** No escalation: the actor may grant every key of what they hand out, take away or change. */
 export function within(perms: Set<string>, keys: Iterable<string>, code = 'role.too_high') {
-  if ([...keys].some((k) => !grants(perms, k))) throw new ApiFailure(403, code);
+  if ([...keys].some((k) => !mayGrant(perms, k))) throw new ApiFailure(403, code);
 }
 
 const workspaceBinding = and(
@@ -147,6 +151,16 @@ export function createRole(db: Db, userId: string, wsId: string, req: CreateRole
       name: req.name.trim(),
       permissions: [...from.perms].sort(),
     });
+    const copied = r.permissions.filter((k) => extPluginOf(k));
+    if (copied.length)
+      await recordEvent(tx, ctx, {
+        category: 'security_audit',
+        action: 'create',
+        entityType: 'roles',
+        entityId: r.id,
+        display: r.name,
+        after: { granted: copied, copied_from: from.key },
+      });
     await publishRole(tx, ctx, r);
     return toWire(await oneRole(tx, r.id), 0);
   });
@@ -163,15 +177,26 @@ export function updateRole(
     const perms = await actorPerms(tx, userId, 'core:roles:manage');
     await lockRoles(tx, ctx);
     const before = await oneRole(tx, id);
-    if (before.isBuiltin) throw new ApiFailure(400, 'role.builtin_fixed');
-    within(perms, before.perms);
+    if (before.isBuiltin && (req.name !== undefined || !req.permissions))
+      throw new ApiFailure(400, 'role.builtin_fixed');
+    if (!before.isBuiltin) within(perms, before.perms);
     let next: string[] | undefined;
+    const ext = { added: [] as string[], removed: [] as string[] };
     if (req.permissions) {
       next = [...new Set(req.permissions)].sort();
-      // core keys, or plugin keys the role already holds (plugins register theirs later, 06 §12)
-      const unknown = next.filter((k) => !CORE.has(k) && !before.stored.includes(k));
-      if (unknown.length) throw new ApiFailure(400, 'role.permission_unknown', { keys: unknown });
-      within(perms, next);
+      ext.added = next.filter((k) => extPluginOf(k) && !before.perms.includes(k));
+      ext.removed = before.perms.filter((k) => extPluginOf(k) && !next!.includes(k));
+      await assertGrantable(tx, ext);
+      if (before.isBuiltin) {
+        const core = (keys: string[]) => keys.filter((k) => !extPluginOf(k)).sort();
+        if (core(next).join() !== core(before.perms).join())
+          throw new ApiFailure(400, 'role.builtin_fixed');
+        within(perms, [...ext.added, ...ext.removed]);
+      } else {
+        const unknown = next.filter((k) => !extPluginOf(k) && !CORE.has(k));
+        if (unknown.length) throw new ApiFailure(400, 'role.permission_unknown', { keys: unknown });
+        within(perms, next);
+      }
     }
     const r = await updateRow(
       tx,
@@ -180,7 +205,10 @@ export function updateRole(
       id,
       {
         ...(req.name !== undefined ? { name: req.name.trim() } : {}),
-        ...(next ? { permissions: next } : {}),
+        // a built-in role stores only what is granted on top of the code
+        ...(next
+          ? { permissions: before.isBuiltin ? next.filter((k) => extPluginOf(k)) : next }
+          : {}),
       },
       { expectedRev: req.rev },
     );
@@ -195,6 +223,16 @@ export function updateRole(
         bound.map((b) => b.userId),
       );
     }
+    if (ext.added.length || ext.removed.length)
+      await recordEvent(tx, ctx, {
+        category: 'security_audit',
+        action: 'update',
+        entityType: 'roles',
+        entityId: id,
+        display: r.name ?? r.key,
+        before: { granted: before.perms.filter((k) => extPluginOf(k)) },
+        after: { granted: next!.filter((k) => extPluginOf(k)) },
+      });
     await publishRole(tx, ctx, r);
     return toWire(await oneRole(tx, id), (await boundCounts(tx)).get(id) ?? 0);
   });

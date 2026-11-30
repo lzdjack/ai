@@ -32,6 +32,7 @@ import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { assertConnectable } from './module-keys.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
 import {
   codeSourceOf,
@@ -114,6 +115,7 @@ export async function createConnector(
   if (!check.ok)
     throw new ApiFailure(400, 'connector.verify_failed', { error_raw: check.error_raw });
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await assertConnectable(tx, ctx, plugin.manifest.id);
     const sealed = sealSecret(s.masterKey, req.credential);
     const secret = await insertRow(tx, ctx, secretItems, {
       // a release provider's credential (upload key) is a workspace secret, never a bot's
