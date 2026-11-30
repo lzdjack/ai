@@ -13,8 +13,11 @@ export const SKILL_STATUSES = ['draft', 'active', 'archived'] as const;
 /** where a loaded Skill came from: P1 workspace default, P2 project rule, P3 the step's mount */
 export const SKILL_LAYERS = ['workspace', 'project', 'node'] as const;
 export const SKILL_MOUNT_MODES = ['merge', 'override'] as const;
-/** how a Skill came in (01 §13): written on the page, a file, pasted text, a copy of another Skill */
-export const SKILL_ORIGINS = ['online', 'file', 'paste', 'copy'] as const;
+/**
+ * how a Skill came in (01 §13): written on the page, a file, a file link of a connected code source,
+ * pasted text, a copy of another Skill, an answer to the Bot (06 §5.6)
+ */
+export const SKILL_ORIGINS = ['online', 'file', 'link', 'paste', 'copy', 'answer'] as const;
 
 export type SkillKind = (typeof SKILL_KINDS)[number];
 export type SkillLoadMode = (typeof SKILL_LOAD_MODES)[number];
@@ -174,6 +177,11 @@ export type ProjectSkillList = Static<typeof ProjectSkillList>;
 export const SkillOriginView = Type.Object({
   via: Type.Enum(SKILL_ORIGINS),
   file_name: Type.Optional(Type.String()),
+  /** link: the address it was read from */
+  url: Type.Optional(Type.String()),
+  /** answer: the Bot's question it was kept from, and its ticket */
+  question_id: Type.Optional(Type.String()),
+  ticket_no: Type.Optional(Type.String()),
   from_skill_id: Type.Optional(Type.String()),
   from_name: Type.Optional(Type.String()),
   from_version_no: Type.Optional(Type.Integer()),

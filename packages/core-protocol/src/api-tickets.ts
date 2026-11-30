@@ -2,6 +2,7 @@
 import { Type, type Static } from 'typebox';
 import type { BotQuestionView } from './api-assistant.ts';
 import type { PluginBadge, PluginCard } from './host-api.ts';
+import type { SupplementStatus } from './runner-transport.ts';
 import type { UsedSkill } from './skills.ts';
 
 export const TICKET_STATUSES = [
@@ -307,6 +308,19 @@ export interface TicketDetail {
       /** handed over, the machine gate has not said yet */
       checking: boolean;
     } | null;
+    /** notes people sent to the Bot while it ran (06 §5.5), oldest first */
+    supplements: {
+      id: string;
+      text: string;
+      by_name: string;
+      by_me: boolean;
+      at: string;
+      status: SupplementStatus;
+      /** what the Bot said about it */
+      note: string | null;
+    }[];
+    /** names of the rules its AI steps loaded */
+    skills: string[];
     flow_id: string | null;
     /** the round's automatic steps as its workflow version names them, with the latest attempt */
     steps: { key: string; title: string | null; status: string }[];

@@ -95,8 +95,11 @@ export interface CodeRef {
 
 // ---------- confirm cards (assistant_actions, 06 §2.8, §11.3) ----------
 
-/** What a confirm card may do; each kind runs the same service a person's click runs. */
-export const ASSISTANT_ACTION_TYPES = ['review_reject'] as const;
+/**
+ * review_reject (the global assistant): send tickets back on their code review. bot_instruct (the
+ * ticket's AI): hand the Bot what it should do next, the way the ticket's status allows.
+ */
+export const ASSISTANT_ACTION_TYPES = ['review_reject', 'bot_instruct'] as const;
 export type AssistantActionType = (typeof ASSISTANT_ACTION_TYPES)[number];
 
 export const ASSISTANT_ACTION_STATUSES = [
@@ -120,13 +123,21 @@ export interface AssistantActionItem {
   result: 'pending' | 'done' | 'failed' | 'skipped';
   /** failed or skipped: why, as a code */
   error: string | null;
+  /** bot_instruct: how it reaches the Bot */
+  how?: BotInstructWay;
 }
+
+/**
+ * supplement: to the Bot working on the round now (06 §5.5); reject: sends the round back, the next
+ * round answers it; retry: the stopped step runs again with it.
+ */
+export type BotInstructWay = 'supplement' | 'reject' | 'retry';
 
 export interface AssistantActionView {
   id: string;
   action_type: AssistantActionType;
   status: AssistantActionStatus;
-  /** review_reject: the comment handed to the Bot */
+  /** the words handed to the Bot */
   comment: string | null;
   items: AssistantActionItem[];
   expires_at: string;
@@ -206,6 +217,17 @@ export type AskTicketAiRequest = Static<typeof AskTicketAiRequest>;
 export const BOT_QUESTION_STATUSES = ['open', 'answered', 'cancelled'] as const;
 export type BotQuestionStatus = (typeof BOT_QUESTION_STATUSES)[number];
 
+/** A screenshot under a question: what it shows is said by the host, not by the model. */
+export interface QuestionEvidence {
+  id: string;
+  round_no: number;
+  /** before the fix or after it (the replay's side) */
+  side: 'base' | 'head';
+  /** the replay's own name of it */
+  name: string;
+  available: boolean;
+}
+
 export interface BotQuestionView {
   id: string;
   round_no: number;
@@ -216,16 +238,22 @@ export interface BotQuestionView {
   tried: string | null;
   /** at most 4 ready answers */
   options: string[];
+  /** screenshots it refers to, checked to be this ticket's; url-less when the file was cleared */
+  evidence: QuestionEvidence[];
   status: BotQuestionStatus;
   answer: string | null;
   answered_by: string | null;
   asked_at: string;
   answered_at: string | null;
+  /** 「同时保存为项目规则」: the draft Skill kept from the answer, null: not kept or deleted */
+  rule_skill_id: string | null;
 }
 
 /** POST /v1/workspaces/:ws/tickets/:id/questions/:qid/answer */
 export const AnswerQuestionRequest = Type.Object({
   answer: Type.String({ minLength: 1, maxLength: 2000 }),
+  /** keep question and answer as a draft rule of the project; nothing loads it until it is enabled */
+  save_rule: Type.Optional(Type.Boolean()),
 });
 export type AnswerQuestionRequest = Static<typeof AnswerQuestionRequest>;
 

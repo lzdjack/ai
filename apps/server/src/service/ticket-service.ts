@@ -33,6 +33,7 @@ import {
   workflowChain,
   type WorkflowGraph,
   type UsedSkill,
+  type SkillsSnapshot,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
@@ -85,7 +86,7 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
-import { roundSkills } from './skill-service.ts';
+import { roundSkills, saveAnswerRule } from './skill-service.ts';
 import { connectorOf, type ConnectorRegistry } from './plugins.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import {
@@ -130,6 +131,16 @@ const sourceOf = (t: typeof tickets.$inferSelect) =>
   t.connectorId
     ? { connector_id: t.connectorId, external_key: t.externalKey, url: t.sourceUrl }
     : null;
+
+/** The rules a round's AI steps loaded, by name (06 §5.9). */
+const skillNames = (s: SkillsSnapshot | null | undefined) => [
+  ...new Set(
+    Object.values(s ?? {})
+      .flat()
+      .filter((e) => e.loaded)
+      .map((e) => e.name),
+  ),
+];
 
 /** Tickets with an open identity issue (06 §4.4): collected without every fixer found. */
 async function missingFixers(tx: Tx, ticketId?: string) {
@@ -889,6 +900,13 @@ export function ticketDetail(
             .from(users)
             .where(inArray(users.id, takerIds))
         : [];
+      const writerIds = [...new Set(rs.flatMap((r) => r.supplements.map((s) => s.by)))];
+      const writers = writerIds.length
+        ? await tx
+            .select({ id: users.id, name: users.displayName })
+            .from(users)
+            .where(inArray(users.id, writerIds))
+        : [];
       const missing = await missingFixers(tx, id);
       const pc = await platformConfirmOf(tx, id);
       const plugins = await onTicket(tx, id);
@@ -993,6 +1011,16 @@ export function ticketDetail(
                   checking: r.status === 'fixing' && handedOver(r.flowInstanceId),
                 }
               : null,
+            supplements: r.supplements.map((s) => ({
+              id: s.id,
+              text: s.text,
+              by_name: writers.find((u) => u.id === s.by)?.name ?? '',
+              by_me: s.by === userId,
+              at: s.at,
+              status: s.status,
+              note: s.note,
+            })),
+            skills: skillNames(r.skillsSnapshot as SkillsSnapshot | null),
             flow_id: r.flowInstanceId,
             steps: stepsOf(r.flowInstanceId),
             auto_retries: autoRetriesOf(r.flowInstanceId),
@@ -1441,6 +1469,7 @@ export function answerQuestion(
       answeredBy: userId,
       answeredAt: new Date(),
     } as never);
+    if (req.save_rule) await saveAnswerRule(tx, ctx, t, { ...q, answer });
     await updateRow(tx, ctx, rounds, round.id, { status: 'fixing', helpReason: null } as never);
     const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
     const [flow] = await tx
@@ -1478,84 +1507,95 @@ export function retryRound(
   ticketId: string,
   req: RetryRoundRequest,
 ): Promise<TicketDetail> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
-      .for('update');
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    const [mine] = await tx
-      .select({ id: ticketAssignees.id })
-      .from(ticketAssignees)
-      .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
-    if (!mine) throw new ApiFailure(403, 'ticket.retry_not_assignee');
-    const [round] = await tx
-      .select()
-      .from(rounds)
-      .where(and(eq(rounds.ticketId, ticketId), eq(rounds.status, 'needs_help')));
-    if (!round?.flowInstanceId || t.status !== 'needs_help')
-      throw new ApiFailure(409, 'ticket.retry_not_stuck');
-    // the Bot does not go on with what a person works on; 放弃接手 gives it back
-    if (round.executorType === 'human') throw new ApiFailure(409, 'ticket.retry_taken_over');
-    const [open] = await tx
-      .select({ id: botQuestions.id })
-      .from(botQuestions)
-      .where(and(eq(botQuestions.roundId, round.id), eq(botQuestions.status, 'open')));
-    if (open) throw new ApiFailure(409, 'ticket.retry_question_open');
-    const [flow] = await tx
-      .select()
-      .from(flowInstances)
-      .where(eq(flowInstances.id, round.flowInstanceId));
-    // rounds that stopped before steps held on failure have a finished flow: nothing to resume
-    if (flow?.status !== 'running') throw new ApiFailure(409, 'ticket.retry_unavailable');
-    const runs = await tx
-      .select()
-      .from(nodeRuns)
-      .where(eq(nodeRuns.flowInstanceId, flow.id))
-      .orderBy(asc(nodeRuns.createdAt));
-    const last = runs.at(-1);
-    const plan = flow.plan as Plan;
-    const lastAi = plan.nodes.filter((n) => n.node_kind === 'ai_agent' && !n.skip).at(-1);
-    const failed =
-      last?.status === 'failed' && last.errorRaw !== ASKED
-        ? plan.nodes.find((n) => n.key === last.nodeKey)
-        : undefined;
-    const from = failed ?? lastAi;
-    if (!from) throw new ApiFailure(409, 'ticket.retry_unavailable');
-    // a check only judges what the AI steps left: what is run again is their work
-    const to = retryAt(plan, from, from.node_kind === 'deterministic_verify').key;
-    const stopped = from.node_kind === 'deterministic_verify' ? (lastAi ?? from) : from;
-    const note = req.note?.trim();
-    await updateRow(tx, ctx, rounds, round.id, {
-      status: 'fixing',
-      helpReason: null,
-      ...(note
-        ? {
-            retryNotes: [
-              ...((round.retryNotes as unknown[]) ?? []),
-              {
-                node_key: stopped.key,
-                reason: round.helpReason ?? '',
-                note,
-                by: userId,
-                at: new Date().toISOString(),
-              },
-            ],
-          }
-        : {}),
-    } as never);
-    const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
-    await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
-    await publish(tx, ctx, {
-      entity: 'ticket',
-      entityId: fresh.id,
-      op: 'upsert',
-      rev: fresh.rev,
-      projectId: fresh.projectId,
-      row: ticketSummary(fresh),
-    });
-  }).then(() => ticketDetail(db, userId, ws, ticketId));
+  return inWorkspace(db, userId, ws, (tx, ctx) => retryIn(tx, ctx, userId, ticketId, req)).then(
+    () => ticketDetail(db, userId, ws, ticketId),
+  );
+}
+
+/** retryRound inside a transaction of the caller's (a person's click, a confirmed AI card). */
+export async function retryIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ticketId: string,
+  req: RetryRoundRequest,
+): Promise<void> {
+  const [t] = await tx
+    .select()
+    .from(tickets)
+    .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
+    .for('update');
+  if (!t) throw new ApiFailure(404, 'ticket.not_found');
+  const [mine] = await tx
+    .select({ id: ticketAssignees.id })
+    .from(ticketAssignees)
+    .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
+  if (!mine) throw new ApiFailure(403, 'ticket.retry_not_assignee');
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, ticketId), eq(rounds.status, 'needs_help')));
+  if (!round?.flowInstanceId || t.status !== 'needs_help')
+    throw new ApiFailure(409, 'ticket.retry_not_stuck');
+  // the Bot does not go on with what a person works on; 放弃接手 gives it back
+  if (round.executorType === 'human') throw new ApiFailure(409, 'ticket.retry_taken_over');
+  const [open] = await tx
+    .select({ id: botQuestions.id })
+    .from(botQuestions)
+    .where(and(eq(botQuestions.roundId, round.id), eq(botQuestions.status, 'open')));
+  if (open) throw new ApiFailure(409, 'ticket.retry_question_open');
+  const [flow] = await tx
+    .select()
+    .from(flowInstances)
+    .where(eq(flowInstances.id, round.flowInstanceId));
+  // rounds that stopped before steps held on failure have a finished flow: nothing to resume
+  if (flow?.status !== 'running') throw new ApiFailure(409, 'ticket.retry_unavailable');
+  const runs = await tx
+    .select()
+    .from(nodeRuns)
+    .where(eq(nodeRuns.flowInstanceId, flow.id))
+    .orderBy(asc(nodeRuns.createdAt));
+  const last = runs.at(-1);
+  const plan = flow.plan as Plan;
+  const lastAi = plan.nodes.filter((n) => n.node_kind === 'ai_agent' && !n.skip).at(-1);
+  const failed =
+    last?.status === 'failed' && last.errorRaw !== ASKED
+      ? plan.nodes.find((n) => n.key === last.nodeKey)
+      : undefined;
+  const from = failed ?? lastAi;
+  if (!from) throw new ApiFailure(409, 'ticket.retry_unavailable');
+  // a check only judges what the AI steps left: what is run again is their work
+  const to = retryAt(plan, from, from.node_kind === 'deterministic_verify').key;
+  const stopped = from.node_kind === 'deterministic_verify' ? (lastAi ?? from) : from;
+  const note = req.note?.trim();
+  await updateRow(tx, ctx, rounds, round.id, {
+    status: 'fixing',
+    helpReason: null,
+    ...(note
+      ? {
+          retryNotes: [
+            ...((round.retryNotes as unknown[]) ?? []),
+            {
+              node_key: stopped.key,
+              reason: round.helpReason ?? '',
+              note,
+              by: userId,
+              at: new Date().toISOString(),
+            },
+          ],
+        }
+      : {}),
+  } as never);
+  const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
+  await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: fresh.id,
+    op: 'upsert',
+    rev: fresh.rev,
+    projectId: fresh.projectId,
+    row: ticketSummary(fresh),
+  });
 }
 
 const DEPS = /(^|\/)(package\.json|pnpm-lock\.yaml|yarn\.lock|package-lock\.json)$/;

@@ -692,6 +692,47 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
   });
 }
 
+/**
+ * 「同时保存为项目规则」(06 §5.6): an answer to the Bot's question, kept as a draft rule of the project.
+ * Anyone who may answer may keep it: a draft applies nowhere, whoever manages the project enables it,
+ * and rounds after that load it. On demand, its summary being the whole rule when that is short.
+ */
+export async function saveAnswerRule(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: { projectId: string | null; seqNo: number | null; externalKey: string | null },
+  q: { id: string; title: string; answer: string },
+) {
+  if (!t.projectId) throw new ApiFailure(409, 'question.rule_no_project');
+  await ensureBuiltinSkills(tx, ctx);
+  const body = maskSecrets(tr('question.rule_text', { question: q.title, answer: q.answer })).text;
+  const name = maskSecrets(q.title).text.slice(0, 40);
+  const no = t.externalKey ?? ticketNo(t.seqNo);
+  const s = await insertRow(tx, ctx, skills, {
+    projectId: t.projectId,
+    skillKey: await freeKey(tx, name.trim().toLowerCase(), t.projectId),
+    name,
+    kind: 'coding',
+    description: summaryOf(body),
+    loadMode: 'on_demand',
+    provenance: 'manual',
+    trustTier: 'T1',
+    status: 'draft',
+    defaultOn: false,
+    origin: { via: 'answer', question_id: q.id, ticket_no: no } satisfies SkillOriginView,
+    createdBy: ctx.actorUserId,
+  });
+  await insertRow(tx, ctx, skillVersions, {
+    projectId: t.projectId,
+    skillId: s.id,
+    versionNo: 1,
+    body,
+    summary: summaryOf(body),
+    tokenEstimate: estimateTokens(body),
+    createdBy: ctx.actorUserId,
+  });
+}
+
 /** 复制一份来改: a draft copy of a Skill (an official one included) starting from its latest text. */
 export function copySkill(db: Db, userId: string, ws: string, skillId: string) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {

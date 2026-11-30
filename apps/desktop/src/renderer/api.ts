@@ -518,6 +518,9 @@ export function ticketCalls(ws: string) {
     ai: (id: string) => call<TicketAiThread>('GET', `${w}/tickets/${id}/ai`),
     ask: (id: string, text: string) =>
       call<TicketAiThread>('POST', `${w}/tickets/${id}/ai`, { text }),
+    /** the caller's answer to a card of the ticket's AI */
+    resolve: (id: string, body: ResolveAssistantActionRequest) =>
+      call<AssistantActionView>('POST', `${w}/assistant/actions/${id}/resolve`, body),
     create: (projectId: string, body: { title: string; body: string; priority: string }) =>
       call<TicketSummary>('POST', `${w}/projects/${projectId}/tickets`, body),
     /** what a round left for its reviewer: changes, evidence, logs, the caller's marks */

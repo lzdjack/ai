@@ -3,6 +3,7 @@
 // with the before / after screenshots, and the assignee approves or sends back from the review row.
 // ?demo=1 keeps U1's sample data of the approved design for side-by-side checks.
 import type {
+  AssistantActionView,
   ConnectorRow,
   EnvironmentRow,
   IdentityIssueRow,
@@ -378,9 +379,33 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       throw e;
     }
   };
-  const answer = async (questionId: string, text: string) => {
+  // what a card of the ticket's AI would tell the Bot; after it, the conversation says what became of it
+  const resolve = async (a: AssistantActionView, decision: 'confirm' | 'cancel') => {
+    if (!selected) return;
+    try {
+      await calls.resolve(a.id, { decision, token: a.token ?? '' });
+    } finally {
+      await loadThread(selected);
+      void loadDetail(selected);
+      void loadList();
+    }
+  };
+  // a card says whether the ticket changed since: read again when it does
+  const hasCard = !!thread?.items.some((m) =>
+    m.blocks.some((b) => b.block_type === 'confirm_card' && !!b.action?.token),
+  );
+  useEffect(() => {
+    if (!selected || !hasCard) return;
+    return live.follow(() => loadThread(selected), aboutTicket(selected));
+  }, [live, selected, hasCard, loadThread]);
+  const answer = async (questionId: string, text: string, saveRule: boolean) => {
     if (!detail) return;
-    setDetail(await calls.answer(detail.id, questionId, { answer: text }));
+    setDetail(
+      await calls.answer(detail.id, questionId, {
+        answer: text,
+        ...(saveRule ? { save_rule: true } : {}),
+      }),
+    );
     void loadList();
   };
   const complete = async (confirmed: boolean) => {
@@ -514,6 +539,11 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
     const ids = (detail?.rounds ?? [])
       .flatMap((r) => r.delivery?.screenshots ?? [])
       .map((s) => s.evidence_id)
+      .concat(
+        (detail?.questions ?? []).flatMap((q) =>
+          q.evidence.filter((e) => e.available).map((e) => e.id),
+        ),
+      )
       .filter((x): x is string => !!x && !images[x]);
     for (const id of ids)
       calls.image(id).then(
@@ -880,6 +910,8 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
             onOpenRound={reviewTabs.openRound}
             onAnswer={answer}
             onAsk={ask}
+            onResolve={resolve}
+            onExpire={() => selected && void loadThread(selected)}
             onPlatformConfirm={platformConfirm}
             onTakeover={askTakeover}
             takeover={takeoverCalls}

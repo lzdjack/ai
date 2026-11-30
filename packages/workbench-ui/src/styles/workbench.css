@@ -462,6 +462,50 @@
   line-height: 1.7;
   white-space: pre-wrap;
 }
+.wb-question-shots {
+  margin-top: 10px;
+  align-items: flex-start;
+}
+.wb-question-shot {
+  width: 180px;
+  height: 100px;
+  flex: none;
+  cursor: pointer;
+}
+.wb-question-shot:disabled {
+  cursor: default;
+}
+.wb-question-tried {
+  flex: 1;
+  min-width: 160px;
+  line-height: 1.6;
+}
+.wb-ack {
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  align-items: flex-start;
+  min-width: 0;
+}
+.wb-ack .cc-tag {
+  flex: none;
+}
+.wb-keep {
+  padding: 4px 6px 8px;
+}
+.wb-keep .rv-check {
+  min-width: 0;
+}
+.wb-keep .rv-check .t2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-keep .cc-checkbox,
+.wb-keep-note {
+  flex: none;
+}
 .wb-qr {
   display: inline-flex;
   align-items: center;

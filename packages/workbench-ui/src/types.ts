@@ -1,6 +1,8 @@
 // View models of the workbench panels. P4 maps the API's ticket DTOs (core-protocol) onto these; U1
 // feeds them sample data shaped like the approved design.
 
+import type { AssistantActionView } from '@cloudcraft/core-protocol';
+
 /** Status colours of 01 §3.3: review blue, blocked / asking orange, fixing teal, passed green, action red. */
 export type StatusTone = 'blue' | 'orange' | 'teal' | 'green' | 'red' | 'gray';
 
@@ -88,6 +90,14 @@ export interface CitationVM {
 export type FlowItemVM =
   | { kind: 'divider'; text: string }
   | { kind: 'user'; text: string; note: string }
+  /** a note sent to the Bot while it works, and what became of it (PC-工单-修复中) */
+  | {
+      kind: 'supplement';
+      text: string;
+      by: string;
+      state: { tone: 'g' | 'o' | 'b' | 'n'; text: string };
+      reply: string;
+    }
   | {
       kind: 'bot';
       steps: string[];
@@ -108,6 +118,10 @@ export type FlowItemVM =
       title: string;
       why: string;
       tried: string | null;
+      /** screenshots it refers to; no image: not read yet or cleared */
+      shots: { id: string; label: string; image?: string; round: number; gone: boolean }[];
+      /** the answer was kept as a draft rule */
+      ruleSaved: boolean;
       options: string[];
       by: string;
       at: string;
@@ -124,6 +138,8 @@ export type FlowItemVM =
       text: string;
       sources: CitationVM[];
       at: string;
+      /** what it would tell the Bot, waiting for the caller */
+      card?: AssistantActionView;
     }
   /** a collected report whose assignee matches no member (06 §4.4): the three ways out */
   | { kind: 'nofixer'; body: string; hasOwner: boolean }
@@ -160,7 +176,12 @@ export interface TicketDetailVM {
   extraTabs: { key: string; label: string }[];
   flow: FlowItemVM[];
   /** the bottom bar: answers the Bot's open question when the caller may, otherwise asks the AI */
-  composer: { answering: string | null; busy: boolean };
+  composer: {
+    answering: string | null;
+    busy: boolean;
+    /** the answer may be kept as a rule of this project, about this question */
+    rule?: { project: string; question: string };
+  };
   rail: {
     /** approved and the caller may close it: 「修复完成 · 由你点」 (05 step 14) */
     completion?: {
@@ -185,6 +206,12 @@ export interface TicketDetailVM {
       platformPending?: boolean;
       /** the fixer may confirm here: the source link to open */
       confirm?: { url: string | null };
+    };
+    /** 本轮采用: what the round works with */
+    used?: {
+      material: string;
+      mine: { text: string; tone: 'ok' | 'muted' };
+      rules: string | null;
     };
     /** 接下来: the round is on its way or stuck, and the caller may take it over */
     next?: { round: number; now: 'fixing' | 'stuck' | 'asking' };

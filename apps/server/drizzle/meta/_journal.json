@@ -232,6 +232,13 @@
       "when": 1796006012964,
       "tag": "0032_plugin_capabilities",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796020513214,
+      "tag": "0033_supplements",
+      "breakpoints": true
     }
   ]
 }

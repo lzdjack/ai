@@ -33,6 +33,10 @@ export function createToolHost(o: {
   round: ToolRound;
   allowed: string[];
   token: string;
+  /** told of every accepted call */
+  onCall?: (tool: string, record: unknown) => void;
+  /** notes the engine has not had: put after the next answer, before a finishing tool is taken */
+  notices?: () => string[];
 }): ToolHost {
   const tools = o.allowed.flatMap((n) => (HOST_TOOLS[n] ? [[n, HOST_TOOLS[n]] as const] : []));
   const byName = new Map(tools);
@@ -76,10 +80,18 @@ export function createToolHost(o: {
         );
         return reply(400, `invalid parameters: ${errs.join('; ')}`, name);
       }
+      const notices = o.notices?.() ?? [];
+      if (notices.length && FINISHING_TOOLS.includes(name))
+        return reply(
+          409,
+          `Not yet: people sent this while you worked. Act on it, then call ${name} again.\n\n${notices.join('\n\n')}`,
+          name,
+        );
       const r = tool.handle(params as never, o.round);
       if (!r.ok) return reply(400, r.text, name);
       if (r.record !== undefined) results.set(name, r.record);
-      reply(200, r.text, name, r.record);
+      o.onCall?.(name, r.record);
+      reply(200, [r.text, ...notices].join('\n\n'), name, r.record);
     });
   });
   return { server, decls: tools.map(([, t]) => t.decl), results, calls };

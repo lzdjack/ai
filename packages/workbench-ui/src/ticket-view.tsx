@@ -20,8 +20,11 @@ import {
   UsersIcon,
   useT,
 } from '@cloudcraft/ui-kit';
+import { ConfirmCard } from './assistant-card.tsx';
+import { Checkbox } from './review-parts.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
+import type { AssistantActionView } from '@cloudcraft/core-protocol';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   CitationVM,
@@ -204,9 +207,13 @@ interface ReviewActions {
   /** from a delivery card to the round's change or screenshots */
   onOpenRound?: (round: number, what: 'code' | 'prev' | 'evidence' | 'log') => void;
   /** answers the Bot's open question (a quick answer or what was typed) */
-  onAnswer?: (questionId: string, text: string) => Promise<void>;
+  onAnswer?: (questionId: string, text: string, saveRule: boolean) => Promise<void>;
   /** asks this ticket's AI */
   onAsk?: (text: string) => Promise<void>;
+  /** confirms or cancels what the ticket's AI would tell the Bot, and reads the conversation again */
+  onResolve?:
+    ((a: AssistantActionView, decision: 'confirm' | 'cancel') => Promise<void>) | undefined;
+  onExpire?: (() => void) | undefined;
   /** 我已在原单确认 (05 step 13) */
   onPlatformConfirm?: (() => Promise<void>) | undefined;
   /** 我来接手 (asks first), and what its card does */
@@ -329,6 +336,8 @@ function PlatformConfirm({
 type FlowActions = ReviewActions & {
   sending: boolean;
   send: (run: () => Promise<void>) => void;
+  /** 同时保存为项目规则 */
+  saveRule: boolean;
   /** starts the caller's answer with these words */
   prefill: (text: string) => void;
 };
@@ -353,9 +362,35 @@ function Question({
         </span>
       </div>
       <div className="f13 t2 wb-question-body">{item.why}</div>
-      {item.tried ? (
+      {item.shots.length ? (
+        <div className="row g14 wrap wb-question-shots">
+          {item.shots.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className="shot wb-shot wb-question-shot rv-plain"
+              aria-label={s.label}
+              disabled={s.gone || !actions.onOpenRound}
+              onClick={() => actions.onOpenRound?.(s.round, 'evidence')}
+            >
+              {s.image ? <img src={s.image} alt="" /> : null}
+              <span className="wb-shot-tag">{s.gone ? t('wb.question.shot_gone') : s.label}</span>
+            </button>
+          ))}
+          {item.tried ? (
+            <span className="f12 t3 wb-question-tried">
+              {t('wb.question.tried', { text: item.tried })}
+            </span>
+          ) : null}
+        </div>
+      ) : item.tried ? (
         <div className="f12 t3" style={{ marginTop: 6 }}>
           {t('wb.question.tried', { text: item.tried })}
+        </div>
+      ) : null}
+      {item.ruleSaved ? (
+        <div className="f12 t3" style={{ marginTop: 8 }}>
+          {t('wb.question.rule_saved')}
         </div>
       ) : null}
       {item.canAnswer ? (
@@ -372,7 +407,9 @@ function Question({
                   className="wb-qr"
                   disabled={actions.sending}
                   onClick={() =>
-                    actions.send(() => actions.onAnswer?.(item.id, o) ?? Promise.resolve())
+                    actions.send(
+                      () => actions.onAnswer?.(item.id, o, actions.saveRule) ?? Promise.resolve(),
+                    )
                   }
                 >
                   {o}
@@ -407,9 +444,11 @@ function Question({
 function AiAnswer({
   item,
   onCite,
+  actions,
 }: {
   item: Extract<FlowItemVM, { kind: 'ai' }>;
   onCite: (c: CitationVM) => void;
+  actions: FlowActions;
 }) {
   const t = useT();
   return (
@@ -417,36 +456,46 @@ function AiAnswer({
       <span className="wb-aiav">
         <SparkleOutlineIcon />
       </span>
-      <div className="card grow wb-ai">
-        {item.state === 'pending' ? (
-          <span className="f13 t3">{t('wb.ai.thinking')}</span>
-        ) : (
-          <div className={`f13 wb-ai-text${item.state === 'failed' ? ' is-failed' : ''}`}>
-            {item.text}
+      <div className="col g10 grow" style={{ minWidth: 0 }}>
+        <div className="card wb-ai">
+          {item.state === 'pending' ? (
+            <span className="f13 t3">{t('wb.ai.thinking')}</span>
+          ) : (
+            <div className={`f13 wb-ai-text${item.state === 'failed' ? ' is-failed' : ''}`}>
+              {item.text}
+            </div>
+          )}
+          {item.sources.length ? (
+            <div className="row g6 wrap f12 t3 wb-ai-src">
+              <span>{t('wb.ai.sources')}</span>
+              {item.sources.map((c, i) =>
+                c.to ? (
+                  <button
+                    key={i}
+                    type="button"
+                    className="wb-link rv-plain"
+                    onClick={() => onCite(c)}
+                  >
+                    {c.label}
+                  </button>
+                ) : (
+                  <span key={i}>{c.label}</span>
+                ),
+              )}
+            </div>
+          ) : null}
+          <div className="f11 t3" style={{ marginTop: 6 }}>
+            {t('wb.ai.answered_note', { at: item.at })}
           </div>
-        )}
-        {item.sources.length ? (
-          <div className="row g6 wrap f12 t3 wb-ai-src">
-            <span>{t('wb.ai.sources')}</span>
-            {item.sources.map((c, i) =>
-              c.to ? (
-                <button
-                  key={i}
-                  type="button"
-                  className="wb-link rv-plain"
-                  onClick={() => onCite(c)}
-                >
-                  {c.label}
-                </button>
-              ) : (
-                <span key={i}>{c.label}</span>
-              ),
-            )}
-          </div>
-        ) : null}
-        <div className="f11 t3" style={{ marginTop: 6 }}>
-          {t('wb.ai.answered_note', { at: item.at })}
         </div>
+        {item.card && actions.onResolve ? (
+          <ConfirmCard
+            key={item.card.id}
+            action={item.card}
+            onResolve={(d) => actions.onResolve!(item.card!, d)}
+            onExpire={actions.onExpire ?? (() => {})}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -465,6 +514,7 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
     return (
       <AiAnswer
         item={item}
+        actions={actions}
         onCite={(c) => c.to && c.round !== null && actions.onOpenRound?.(c.round, c.to)}
       />
     );
@@ -529,6 +579,24 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
         <span className="f11 t3">{item.note}</span>
       </div>
     );
+  if (item.kind === 'supplement')
+    return (
+      <>
+        <div className="col" style={{ alignItems: 'flex-end', gap: 4 }}>
+          <span className="f11 t3">{item.by}</span>
+          <div className="wb-me">{item.text}</div>
+        </div>
+        <div className="row g10" style={{ alignItems: 'flex-start' }}>
+          <span className="wb-botav">
+            <BotIcon width={16} height={16} />
+          </span>
+          <div className="row g8 wb-ack">
+            <span className={`cc-tag cc-tag-${item.state.tone}`}>{item.state.text}</span>
+            <span className="f13">{item.reply}</span>
+          </div>
+        </div>
+      </>
+    );
   return (
     <div className="row g10" style={{ alignItems: 'flex-start' }}>
       <span className="wb-botav">
@@ -588,6 +656,7 @@ export function TicketView(
   const k = p.ticket;
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [saveRule, setSaveRule] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   // a draft belongs to its ticket
   useEffect(() => setText(''), [k.id]);
@@ -600,13 +669,16 @@ export function TicketView(
       .finally(() => setSending(false));
   };
   const answering = k.composer.answering;
+  const rule = k.composer.rule;
+  // each question asks again whether its answer is worth keeping
+  useEffect(() => setSaveRule(false), [answering]);
   const blocked = sending || (!answering && k.composer.busy);
   const submit = () => {
     const v = text.trim();
     if (!v || blocked) return;
     send(() =>
       answering
-        ? (p.onAnswer?.(answering, v) ?? Promise.resolve())
+        ? (p.onAnswer?.(answering, v, saveRule && !!rule) ?? Promise.resolve())
         : (p.onAsk?.(v) ?? Promise.resolve()),
     );
   };
@@ -689,6 +761,9 @@ export function TicketView(
                     onFixer: p.onFixer,
                     onOpenRound: p.onOpenRound,
                     onAnswer: p.onAnswer,
+                    onResolve: p.onResolve,
+                    onExpire: p.onExpire,
+                    saveRule: saveRule && !!rule,
                     onPlatformConfirm: p.onPlatformConfirm,
                     onTakeover: p.onTakeover,
                     takeover: p.takeover,
@@ -706,6 +781,29 @@ export function TicketView(
             </div>
           </ScrollArea>
           <div className="wb-composer">
+            {answering && rule ? (
+              <div className="row g8 wb-keep">
+                <Checkbox
+                  on={saveRule}
+                  onChange={setSaveRule}
+                  label={
+                    text.trim()
+                      ? t('wb.question.save_rule', {
+                          project: rule.project,
+                          rule: t('question.rule_text', {
+                            question: rule.question,
+                            answer: text.trim(),
+                          }),
+                        })
+                      : t('wb.question.save_rule_empty', { project: rule.project })
+                  }
+                />
+                <span className="grow" />
+                <span className="f12 t3 wb-keep-note">
+                  {t(saveRule ? 'wb.question.save_rule_on' : 'wb.question.save_rule_off')}
+                </span>
+              </div>
+            ) : null}
             <div className="row g10 wb-composer-box">
               <span className="row g6 wb-composer-tag">
                 <span>
