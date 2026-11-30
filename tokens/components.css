@@ -190,7 +190,7 @@ html.dark .cc-menu-item.is-selected .cc-tag-b,html.dark .cc-menu-item[aria-selec
   background:var(--glass-2);border:1.5px solid var(--border-ctl-hover);color:#fff;cursor:pointer;
   transition:background var(--dur-fast) var(--ease-std),border-color var(--dur-fast) var(--ease-std);
 }
-.cc-checkbox{border-radius:5px}
+.cc-checkbox{border-radius:5px;padding:0}
 .cc-radio{border-radius:50%}
 .cc-checkbox.is-checked,.cc-checkbox.is-indeterminate{background:var(--btn-pri-bg);border-color:transparent}
 .cc-radio.is-checked{border-color:var(--btn-pri-bg);background:var(--btn-pri-bg)}
