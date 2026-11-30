@@ -240,7 +240,12 @@ export interface ConfigSnapshot {
 /** What a provider can roll an environment back with; runs in the release executor like the rest. */
 export interface ReleaseRollback {
   /** where the target's version lives: targets with the same scope are rolled back together */
-  scopeOf(target: Record<string, unknown>): { scope: string; keys: string[] };
+  scopeOf(target: Record<string, unknown>): {
+    scope: string;
+    keys: string[];
+    /** the place in words, as the provider calls it (cluster, namespace) */
+    labels?: string[];
+  };
   /** newest first */
   history(ctx: ReleaseContext, env: string, limit: number): Promise<ReleaseRecord[]>;
   /** revision null: what is live; the result is null when there is no such version */

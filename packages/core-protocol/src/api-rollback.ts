@@ -33,10 +33,16 @@ export interface RollbackTarget {
   environment_id: string;
   environment_name: string;
   env_tier: string;
+  /** what the person types to confirm */
+  env_code: string;
   connector_id: string;
   connector_name: string;
+  /** where on the provider the version lives (cluster, namespace), as the provider calls it */
+  labels: string[];
   /** the caller's own account on that connector is set up */
   account_ready: boolean;
+  /** its name there; null when not set up or the connector names none */
+  account_name: string | null;
   /** one under way right now */
   running_rollback_id: string | null;
 }
@@ -63,7 +69,7 @@ export interface RollbackHistoryEntry extends ReleaseRecord {
 }
 
 export interface RollbackHistory {
-  /** the live one first, then the verified ones, then the rest; newest first within each */
+  /** the live one first, then the verified ones, the rest, and the ones taken off; newest first within each */
   items: RollbackHistoryEntry[];
   /** why there is nothing to go back to */
   empty_reason: 'never_released' | 'only_one' | null;
@@ -107,6 +113,8 @@ export const StartRollbackRequest = Type.Object(
     /** the same key finds the rollback that was already started */
     request_key: Type.String({ minLength: 8, maxLength: 100 }),
     ticket_id: Type.Optional(Uuid),
+    /** which of the plugin's notice kinds the result is told under; left out: nobody is told */
+    notify_kind: Type.Optional(Type.String({ maxLength: 32 })),
   },
   { additionalProperties: false },
 );
@@ -159,6 +167,7 @@ export interface RollbackRow {
   verification: RollbackVerification;
   reason: string;
   operator_id: string;
+  operator_name: string;
   ticket_id: string | null;
   /** releases it paused, by number (R-12) */
   paused_releases: string[];

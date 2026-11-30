@@ -16,7 +16,7 @@ import {
 import { and, eq, isNull } from 'drizzle-orm';
 import { Value } from 'typebox/value';
 import { LeaseLostError, withLeaseTx, type Db, type Lease, type Tx } from '../db/client.ts';
-import { moduleRecords, tickets } from '../db/schema/index.ts';
+import { moduleRecords, roleBindings, tickets } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
@@ -39,7 +39,19 @@ export function listViews(
   ws: string,
 ): Promise<PluginViewList> {
   return inWorkspace(db, userId, ws, async (tx) => {
-    const perms = await permissionsOf(tx, userId);
+    const perms = [await permissionsOf(tx, userId)];
+    // given for one project only: there
+    const given = await tx
+      .selectDistinct({ id: roleBindings.scopeId })
+      .from(roleBindings)
+      .where(
+        and(
+          eq(roleBindings.userId, userId),
+          eq(roleBindings.scopeType, 'project'),
+          isNull(roleBindings.deletedAt),
+        ),
+      );
+    for (const g of given) if (g.id) perms.push(await permissionsOf(tx, userId, g.id));
     const items: PluginViewList['items'] = [];
     const mods = (await moduleRows(tx))
       .filter((m) => m.status === 'enabled' && s.moduleEntries?.has(m.moduleId))
@@ -49,11 +61,8 @@ export function listViews(
       for (const v of man.contributes?.views ?? []) {
         // a view behind a key of the plugin shows to who holds it somewhere (inside a ticket the
         // render checks the ticket's project)
-        if (
-          v.required_permission &&
-          !keyGate('enabled', m, extKey(m.moduleId, v.required_permission), perms).allowed
-        )
-          continue;
+        const key = v.required_permission && extKey(m.moduleId, v.required_permission);
+        if (key && !perms.some((x) => keyGate('enabled', m, key, x).allowed)) continue;
         items.push({
           module_id: m.moduleId,
           module_name: man.name,
@@ -63,6 +72,7 @@ export function listViews(
           slot: v.slot,
           title: v.title ?? man.name,
           has_settings: settingFields(m).length > 0,
+          page: v.page ?? null,
         });
       }
     }

@@ -3,7 +3,8 @@
 // conversation cards, the bell's confirmation cards and the 「插件设置」 drawer. Everything is read
 // again when a plugin is installed, switched or set up; the open ticket's slots draw again when the
 // ticket changes.
-import type { Me, PluginViewItem, TicketDetail } from '@cloudcraft/core-protocol';
+import type { Me, NotificationItem, PluginViewItem, TicketDetail } from '@cloudcraft/core-protocol';
+import { extPluginOf } from '@cloudcraft/core-protocol';
 import { Pill } from '@cloudcraft/ui-kit';
 import {
   MoreTabs,
@@ -13,11 +14,13 @@ import {
   PluginCapsules,
   PluginCard,
   PluginDockItems,
+  PluginDockPages,
   PluginDockPage,
   PluginMark,
   PluginPanel,
   PluginSettingsDrawer,
   PostedCard,
+  RollbackPage,
   TICKET_TABS,
   toneOf,
   useDockOrder,
@@ -36,6 +39,8 @@ export function usePluginSlots(o: {
   detail: TicketDetail | null;
   tab: TicketTab;
   setTab: (t: TicketTab) => void;
+  projects: { id: string; name: string }[];
+  onAccounts: () => void;
 }) {
   const { ws, me, live, detail, tab, setTab } = o;
   const calls = useMemo(() => pluginCalls(ws), [ws]);
@@ -47,12 +52,18 @@ export function usePluginSlots(o: {
   const dock = useDockOrder(views.of('dock.items'), ws, me.id);
   // the open Dock page (a view key), and the plugin whose settings are open
   const [page, setPage] = useState<string | null>(null);
+  // what that page opens on (a notice's rollback)
+  const [focus, setFocus] = useState<string | null>(null);
   const [settings, setSettings] = useState<{ v: PluginViewItem; projectId?: string } | null>(null);
   const byModule = useMemo(() => new Map(views.items.map((v) => [v.module_id, v])), [views.items]);
 
   const open = views.of('dock.items').find((v) => viewKey(v) === page) ?? null;
   const ticketId = detail?.id;
   const version = detail ? `${detail.id}:${detail.rev}` : undefined;
+  const openPage = (v: PluginViewItem, on: string | null = null) => {
+    setPage(viewKey(v));
+    setFocus(on);
+  };
   const openSettings = (v: PluginViewItem) =>
     setSettings({ v, ...(detail ? { projectId: detail.project_id } : {}) });
 
@@ -141,19 +152,44 @@ export function usePluginSlots(o: {
     /** the Dock's plugin entries */
     dockItems: views.items.length ? (
       <PluginDockItems
-        outside={dock.outside}
+        outside={dock.outside.filter((v) => !v.page)}
         folded={dock.folded}
         active={open ? page : null}
-        onOpen={(v) => setPage(viewKey(v))}
+        onOpen={openPage}
         onPin={dock.pin}
       />
     ) : null,
+    /** those that stand with the core's modules: their page is the core's */
+    dockPages: (
+      <PluginDockPages
+        views={dock.outside.filter((v) => v.page)}
+        active={open ? page : null}
+        onOpen={openPage}
+      />
+    ),
     widgets: <PluginCapsules calls={calls} views={views.of('topbar.widgets')} />,
     /** a plugin's Dock page is open (null once its plugin is gone) */
-    page: open ? (
+    page: !open ? null : open.page === 'rollback' ? (
+      <RollbackPage
+        key={`${viewKey(open)}:${focus}`}
+        calls={calls}
+        v={open}
+        projects={o.projects}
+        focus={focus}
+        onAccounts={o.onAccounts}
+      />
+    ) : (
       <PluginDockPage key={viewKey(open)} calls={calls} v={open} onSettings={openSettings} />
-    ) : null,
+    ),
     closePage: () => setPage(null),
+    /** the page of the plugin a notice comes from, on what it is about; false when it has none now */
+    openNotice: (n: NotificationItem) => {
+      const by = extPluginOf(n.event_type);
+      const v = views.of('dock.items').find((x) => x.module_id === by);
+      if (!v) return false;
+      openPage(v, n.ref_id);
+      return true;
+    },
     ticket,
     ticketId,
     drawer: settings ? (

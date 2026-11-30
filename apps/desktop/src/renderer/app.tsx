@@ -143,6 +143,7 @@ function Shell(p: {
   onDock: (k: DockKind) => void;
   /** plugins' Dock entries and top-bar capsules (not in the demo) */
   plugins?: ReactNode;
+  pluginPages?: ReactNode;
   widgets?: ReactNode;
   /** the notification bell (not in the demo) */
   bell?: ReactNode;
@@ -167,11 +168,11 @@ function Shell(p: {
           active={p.active}
           onSelect={p.onDock}
           plugins={p.plugins}
+          pluginPages={p.pluginPages}
           top={[{ kind: 'ai', label: t('shell.dock.ai') }]}
           modules={[
             { kind: 'chat', label: t('shell.dock.chat'), badge: p.chatBadge },
             { kind: 'release', label: t('shell.dock.release'), badge: p.releaseBadge },
-            { kind: 'rollback', label: t('shell.dock.rollback') },
             { kind: 'skills', label: t('shell.dock.skills') },
           ]}
           bottom={[
@@ -682,15 +683,32 @@ function LiveApp({
     },
   });
   const onRelease = tab === 'release' && !!release.panel;
-  const slots = usePluginSlots({ ws, me, live, detail, tab, setTab });
+  const slots = usePluginSlots({
+    ws,
+    me,
+    live,
+    detail,
+    tab,
+    setTab,
+    projects,
+    onAccounts: () => {
+      slots.closePage();
+      setSettingsSection('accounts');
+      setDock('settings');
+    },
+  });
   const releaseWaiting = releases?.items.filter((x) => x.group === 'waiting').length ?? 0;
   // a notice clicked in the drawer: its ticket (the release tab for a release step), or the page
   // where a broken connector is fixed
   const openNotice = (n: NotificationItem) => {
     setWorkflowOf(null);
     if (n.ref_type === 'ticket' && n.ref_id) {
+      slots.closePage();
       openTicket(n.ref_id, noticeSource(n) === 'release' ? 'release' : 'chat');
+    } else if (slots.openNotice(n)) {
+      return;
     } else if (n.ref_type === 'connector') {
+      slots.closePage();
       setSettingsSection('connectors');
       setDock('settings');
     }
@@ -735,6 +753,7 @@ function LiveApp({
       />
     ),
     plugins: slots.dockItems,
+    pluginPages: slots.dockPages,
     widgets: slots.widgets,
     account,
     status: sourcePills(t, sources),

@@ -1,6 +1,6 @@
 // Manifest parsing (docs/06 §12.2): what a plugin declares is checked before any workspace sees it.
 import { describe, expect, it } from 'vitest';
-import { manifestKeys, parseManifest } from './modules.ts';
+import { VIEW_PAGE_TOOLS, manifestKeys, parseManifest } from './modules.ts';
 
 const base = { id: 'demo', name: 'Demo', version: '1.0.0' };
 const codes = (raw: unknown) => {
@@ -65,6 +65,21 @@ describe('parseManifest', () => {
     ]);
     const slot = { contributes: { views: [{ id: 'page', slot: 'settings.menu' }] } };
     expect(codes({ ...base, ...slot })).not.toEqual([]);
+  });
+
+  it('a page of the core sits in the Dock and comes with the tools it works through', () => {
+    const page = (slot: string, names: string[]) => ({
+      ...base,
+      contributes: {
+        views: [{ id: 'main', slot, page: 'rollback' }],
+        capabilities: names.map((name) => ({ name, kind: 'tool', read_only: true })),
+      },
+    });
+    const at = '/contributes/views/0/page';
+    const tools = [...VIEW_PAGE_TOOLS.rollback];
+    expect(codes(page('dock.items', tools))).toEqual([]);
+    expect(codes(page('ticket.tabs', tools))).toEqual([`${at} manifest.page_slot`]);
+    expect(codes(page('dock.items', tools.slice(1)))).toEqual([`${at} manifest.page_tools`]);
   });
 
   it('refuses events that do not exist or come without tickets:read, unknown scopes, dotted command names', () => {

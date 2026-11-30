@@ -427,11 +427,11 @@ export function storageQuery(c: HostCall, q: ModuleRecordQuery): Promise<ModuleR
 function asPerson<T>(
   c: HostCall,
   scope: HostScope,
-  fn: (tx: Tx, ctx: ActorCtx, projectId: string, who: Caller) => Promise<T>,
+  fn: (tx: Tx, ctx: ActorCtx, projectId: string, who: Caller, m: ModuleEntity) => Promise<T>,
 ): Promise<T> {
-  return asPlugin(c, scope, (tx, ctx, _m, projectId, caller) => {
+  return asPlugin(c, scope, (tx, ctx, m, projectId, caller) => {
     if (!caller) throw new ApiFailure(403, 'rollback.person_only');
-    return fn(tx, { ...ctx, actorUserId: caller.userId }, projectId, caller);
+    return fn(tx, { ...ctx, actorUserId: caller.userId }, projectId, caller, m);
   });
 }
 
@@ -463,8 +463,8 @@ export const hostRollback = (c: HostCall, id: string) =>
   asPerson(c, 'releases:read', (tx, _ctx, projectId) => rb.rollbackRow(tx, projectId, id));
 
 export const hostStartRollback = (c: HostCall, reg: ConnectorRegistry, req: StartRollbackRequest) =>
-  asPerson(c, 'releases.rollback', (tx, ctx, projectId, who) =>
-    rb.startRollback(tx, ctx, reg, projectId, who, req),
+  asPerson(c, 'releases.rollback', (tx, ctx, projectId, who, m) =>
+    rb.startRollback(tx, ctx, reg, projectId, who, req, m),
   );
 
 export const hostCancelRollback = (c: HostCall, id: string) =>

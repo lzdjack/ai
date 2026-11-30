@@ -1,5 +1,5 @@
 // PC shell (01 §3, approved design PC-主界面): top bar 64px, icon-only Dock, three glass panels.
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import chatIcon from './assets/dock-chat.svg';
 import releaseIcon from './assets/dock-release.svg';
 import settingsIcon from './assets/dock-settings.svg';
@@ -8,7 +8,6 @@ import {
   BotIcon,
   DockAiIcon,
   DockMarketIcon,
-  DockRollbackIcon,
   DockSkillsIcon,
   LogoIcon,
   SearchIcon,
@@ -83,13 +82,12 @@ export function TopBar(p: {
   );
 }
 
-export type DockKind = 'ai' | 'chat' | 'release' | 'rollback' | 'skills' | 'market' | 'settings';
+export type DockKind = 'ai' | 'chat' | 'release' | 'skills' | 'market' | 'settings';
 
 const DOCK_ICON: Record<DockKind, () => ReactNode> = {
   ai: () => <DockAiIcon />,
   chat: () => <img src={chatIcon} alt="" />,
   release: () => <img src={releaseIcon} alt="" width={24} height={24} />,
-  rollback: () => <DockRollbackIcon />,
   skills: () => <DockSkillsIcon />,
   market: () => <DockMarketIcon />,
   settings: () => <img src={settingsIcon} alt="" width={24} height={24} />,
@@ -118,6 +116,8 @@ export function Dock(p: {
   onSelect: (k: DockKind) => void;
   /** plugins' entries (dock.items), under the work modules */
   plugins?: ReactNode;
+  /** plugins' entries whose page the core draws, right under the release module (01 §3.2) */
+  pluginPages?: ReactNode;
 }) {
   const t = useT();
   const item = (d: DockItemProps) => (
@@ -137,7 +137,12 @@ export function Dock(p: {
     <nav className="glass cc-dock" aria-label={t('shell.dock.label')}>
       {p.top.map(item)}
       <span className="cc-dock-sep" />
-      {p.modules.map(item)}
+      {p.modules.map((d) => (
+        <Fragment key={d.kind}>
+          {item(d)}
+          {d.kind === 'release' ? p.pluginPages : null}
+        </Fragment>
+      ))}
       {p.plugins}
       <span className="grow" />
       {p.bottom.map(item)}

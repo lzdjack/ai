@@ -4,7 +4,7 @@
 // wants done waits in the bell as a confirmation card. Sandboxed micro-apps (L3) are not in phase one.
 import { Type, type Static } from 'typebox';
 import { BADGE_TONES } from './host-api.ts';
-import type { PluginSlot } from './modules.ts';
+import { VIEW_PAGES, type PluginSlot } from './modules.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(t: T) =>
@@ -75,6 +75,8 @@ export const PluginViewItem = Type.Object({
   title: Type.String(),
   /** whether the plugin has settings: the view offers ⚙️ */
   has_settings: Type.Boolean(),
+  /** a page the core draws through the plugin's tools; null: a card from `onView` */
+  page: Nullable(Type.Enum(VIEW_PAGES)),
 });
 export type PluginViewItem = Static<typeof PluginViewItem>;
 

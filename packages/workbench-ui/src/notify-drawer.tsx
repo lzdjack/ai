@@ -7,6 +7,7 @@ import type {
   NotifySettingsView,
   UpdateNotifySettings,
 } from '@cloudcraft/core-protocol';
+import { extPluginOf } from '@cloudcraft/core-protocol';
 import { BellIcon, DockTile, ScrollArea, useT, type DockKind } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ago } from './intake-parts.tsx';
@@ -83,6 +84,11 @@ export function NotifyBell(p: {
         void load();
       });
   };
+  // a plugin's own notice carries the plugin's mark
+  const pluginTile = (n: NotificationItem) => {
+    const by = n.ref_type === 'ticket' ? null : extPluginOf(n.event_type);
+    return by ? p.pluginMark?.(by) : undefined;
+  };
   const click = (n: NotificationItem) => {
     if (!n.read_at) void calls.markRead(n.id).then(load, () => {});
     setOpen(false);
@@ -148,7 +154,7 @@ export function NotifyBell(p: {
                         className={`nt-row${n.severity === 'critical' ? ' is-critical' : ''}${n.read_at ? ' is-read' : ''}`}
                         onClick={() => click(n)}
                       >
-                        <DockTile kind={noticeSource(n)} />
+                        {pluginTile(n) ?? <DockTile kind={noticeSource(n)} />}
                         <div className="col grow" style={{ minWidth: 0 }}>
                           <div className="row g6">
                             <span className="f12 w7 grow ell">
