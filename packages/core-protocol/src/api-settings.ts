@@ -99,6 +99,8 @@ export const AiLimits = Type.Object(
     max_tokens: Type.Union([Type.Integer({ minimum: 10_000, maximum: 100_000_000 }), Type.Null()]),
     /** how often a step that could not be run is run again before people are asked (06 §5.8) */
     auto_retry: Type.Integer({ minimum: 0, maximum: 3 }),
+    /** the model that takes a second look at deliveries (06 §5.7); left out: the server's, '': none */
+    review_model: Type.Optional(Type.String({ maxLength: 200 })),
   },
   closed,
 );

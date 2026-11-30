@@ -4,6 +4,8 @@
 // repo's base build, then its fix build swapped in: it must stop on an assertion before and pass
 // after, with the four replacement invariants holding both times. The repro files and the test config
 // are fingerprinted (sha256) at this first replay so later rounds can tell when the bot touched them.
+// The Bot's tests may not have got weaker (test-guard), and the repro tests frozen in earlier rounds must
+// still pass (ratchet); a person's change is not held to either, it counts as high risk instead.
 // Only a passing replay pushes the fix/ branch (checks before push). A diagnosis (no code has to change)
 // pushes nothing: its tests, if any, must pass on the code as it is.
 import crypto from 'node:crypto';
@@ -19,6 +21,7 @@ import {
   type AgentSandbox,
   type BrowserRepro,
   type HumanDelivery,
+  type RatchetTest,
   type RepoSpec,
   type StepAssignment,
   type StepLogSection,
@@ -28,7 +31,9 @@ import { ensureImage, runContainer, startContainer } from '../sandbox/docker.ts'
 import type { GitAuth } from '../runner/credentials.ts';
 import { diffSnapshot } from './diff-snapshot.ts';
 import { git } from './git.ts';
+import { runRatchet } from './ratchet.ts';
 import { browserSection, SECTION_BYTES, textSection } from './step-log.ts';
+import { weakenedError, weakenedTests } from './test-guard.ts';
 import {
   changesOf,
   isTestConfig,
@@ -116,6 +121,21 @@ export function replayStep(o: ReplayOptions): StepHandler {
         return fail(`${browser.repo} is not set up for browser verification`);
       if (!envUrl) return fail('browser repro without a test environment (config.env_url)');
     }
+
+    const frozen = human ? [] : ((step.config as { ratchet?: RatchetTest[] }).ratchet ?? []);
+    const weakened = human ? [] : await weakenedTests(ws, changes, frozen);
+    if (weakened.length)
+      return fail(weakenedError(weakened), { weakened_tests: weakened.slice(0, 50) }, [
+        textSection(
+          { kind: 'test-guard', ok: false },
+          weakened
+            .map(
+              (w) =>
+                `error: ${w.file} · ${w.by === 'deleted' ? 'deleted' : `${w.by} ${w.from} -> ${w.to}`}`,
+            )
+            .join('\n'),
+        ),
+      ]);
 
     const repro = new Map<string, string[]>();
     for (const p of (delivery as { repro_tests?: string[] }).repro_tests ?? []) {
@@ -274,6 +294,20 @@ export function replayStep(o: ReplayOptions): StepHandler {
             .catch(() => {});
     }
 
+    // last, and only when the rest could be run: the work tree is on the branch again
+    const ratchet =
+      frozen.length && r.exitCode === 0
+        ? await runRatchet({
+            ws,
+            tests: frozen,
+            image: o.image,
+            outDir,
+            labels: o.labels,
+            signal,
+            auth: (repo) => o.gitAuth(step, repo),
+          })
+        : null;
+
     const verdict = {
       ...(repos.length
         ? {
@@ -297,6 +331,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
       tests: changes.every(
         (c) => !spec.get(c.repo)!.test_command || passes(`head-tests-${c.repo}`),
       ),
+      ...(ratchet && ratchet.ok !== null ? { ratchet: ratchet.ok } : {}),
     };
     const ok = r.exitCode !== null && Object.values(verdict).every(Boolean);
     const output: Record<string, unknown> = {
@@ -333,6 +368,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
           text,
         );
       }),
+      ...(ratchet?.log ?? []),
       ...(runs ? [browserSection('base', runs.base), browserSection('head', runs.head)] : []),
       // what stopped the container itself: a time limit, a git error
       ...(r.ok
@@ -356,6 +392,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
         ...Object.entries(verdict)
           .filter(([k, v]) => !v && k.startsWith('browser_'))
           .map(([k]) => k),
+        ...(ratchet?.failed ?? []).map((x) => `head-ratchet-${x}`),
         ...(browser && runs && !verdict.replacement_invariants ? ['replacement_invariants'] : []),
       ];
       return fail(
@@ -366,7 +403,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
         },
         log,
         // the container broke before the checks could tell; one that ran out of time may be the fix's doing
-        !bad.length && !r.timedOut,
+        !bad.length && !r.timedOut && !ratchet?.broken,
       );
     }
 

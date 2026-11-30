@@ -10,6 +10,7 @@ import type { SubmitDelivery, SubmitDiagnosis } from '@cloudcraft/mcp-tool-host'
 import type { GitAuth } from '../runner/credentials.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
 import type { Mount } from '../sandbox/docker.ts';
+import { repoAtlas, type Atlas, type AtlasLimits } from './atlas.ts';
 import { BOT_AUTHOR, clone, git } from './git.ts';
 import { SECTION_BYTES } from './step-log.ts';
 
@@ -32,6 +33,8 @@ export interface WorkspaceState {
   /** instead of a delivery: no code has to change */
   diagnosis?: SubmitDiagnosis;
   changes?: RepoChange[];
+  /** the Repo Atlas of each repository as it was checked out */
+  atlas?: Atlas[];
 }
 
 export interface Workspace {
@@ -49,6 +52,8 @@ export interface WorkspaceOptions {
   cacheRoot: string;
   gitAuth: GitAuth;
   labels?: Record<string, string>;
+  /** the Repo Atlas of the checked-out repositories (06 §5.7 item 4); without it none is made */
+  atlas?: { dir: string; limits: AtlasLimits };
 }
 
 export class WorkspaceError extends Error {
@@ -143,6 +148,22 @@ export class Workspaces {
     }
     timings.push({ label: 'clone', ms: Date.now() - t0 });
 
+    const atlas: Atlas[] = [];
+    if (this.o.atlas) {
+      const t1 = Date.now();
+      for (const repo of step.repos) {
+        const a = await repoAtlas({
+          repo,
+          dir: path.join(workDir, repo.name),
+          cacheDir: this.o.atlas.dir,
+          limits: this.o.atlas.limits,
+          signal,
+        });
+        if (a) atlas.push(a);
+      }
+      timings.push({ label: 'atlas', ms: Date.now() - t1 });
+    }
+
     const deps = await installRoundDeps({
       image: this.o.image,
       workDir,
@@ -163,7 +184,10 @@ export class Workspaces {
     // keep node_modules and caches out of the change set
     for (const r of step.repos)
       fs.appendFileSync(path.join(workDir, r.name, '.git', 'info', 'exclude'), '\nnode_modules/\n');
-    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ branch, mounts: deps.mounts }));
+    fs.writeFileSync(
+      path.join(dir, 'state.json'),
+      JSON.stringify({ branch, mounts: deps.mounts, atlas }),
+    );
     return { ws: this.open(dir, step.repos)!, timings };
   }
 

@@ -4,6 +4,7 @@ export { buildApp, type ApiError } from './app.ts';
 export { startSysLoop, type SysLoop } from './sys.ts';
 export { accountSettings, sourceSettings } from './service/settings.ts';
 export { signAccessToken } from './service/auth-crypto.ts';
+export { modelProxy } from './service/model-proxy.ts';
 export { openSecret } from './service/secrets.ts';
 export { listRunners, setRunnerDrain } from './service/runner-admin-service.ts';
 export {

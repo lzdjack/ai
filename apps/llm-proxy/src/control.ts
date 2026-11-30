@@ -100,6 +100,8 @@ export async function startLlmProxy(o: {
         max_requests?: unknown;
         max_tokens?: unknown;
         gateway?: GatewayRef;
+        /** another model of the server's own upstream (the second look at deliveries, 06 §5.7) */
+        model?: unknown;
       };
       try {
         p = JSON.parse(body) as typeof p;
@@ -122,16 +124,20 @@ export async function startLlmProxy(o: {
       if (typeof p.token !== 'string' || !TOKEN.test(p.token))
         return json(400, { error: 'bad token' });
       if (req.method === 'POST' && req.url === '/rounds/open') {
+        const u =
+          own ??
+          (o.upstream && typeof p.model === 'string' && p.model
+            ? { ...o.upstream, model: p.model }
+            : o.upstream);
         const opened = proxy.openRound(
           p.token,
           {
             ...(typeof p.max_requests === 'number' ? { maxRequests: p.max_requests } : {}),
             ...(typeof p.max_tokens === 'number' ? { maxTokens: p.max_tokens } : {}),
           },
-          own,
+          u ?? undefined,
         );
-        if (!opened) return json(409, { error: 'no model is set up' });
-        const u = own ?? o.upstream!;
+        if (!opened || !u) return json(409, { error: 'no model is set up' });
         return json(200, { api: u.api, model: u.model });
       }
       if (req.method === 'POST' && req.url === '/rounds/close')

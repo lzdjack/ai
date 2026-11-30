@@ -150,7 +150,10 @@ export async function waitFor<T>(what: string, fn: () => Promise<T | null | fals
   }
 }
 
-export async function startHarness(c: Config, o: { leaseSeconds: number }) {
+export async function startHarness(
+  c: Config,
+  o: { leaseSeconds: number; second?: Parameters<typeof startSysLoop>[1]['second'] },
+) {
   const team = await demoTeam(c);
   const db = createDb(databaseUrls(c).app, { max: 6 });
   const sources = await sourceSettings(c);
@@ -165,7 +168,12 @@ export async function startHarness(c: Config, o: { leaseSeconds: number }) {
   await app.listen({ host: '127.0.0.1', port: 0 });
   const addr = app.server.address();
   const server = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
-  const sys = startSysLoop(db, { reapIntervalMs: 1000, sources, onError: (e) => console.error(e) });
+  const sys = startSysLoop(db, {
+    reapIntervalMs: 1000,
+    sources,
+    ...(o.second ? { second: o.second } : {}),
+    onError: (e) => console.error(e),
+  });
   const asOwner = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
     withWorkspaceTx(db, { userId: team.user, workspaceId: team.ws }, fn);
   const runnerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-runner-'));

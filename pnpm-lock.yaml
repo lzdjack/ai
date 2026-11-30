@@ -248,6 +248,9 @@ importers:
       typebox:
         specifier: 1.4.7
         version: 1.4.7
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
 
   apps/desktop:
     dependencies:

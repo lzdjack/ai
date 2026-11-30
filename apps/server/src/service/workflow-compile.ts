@@ -8,6 +8,7 @@ import {
   workflowChain,
   type RestartChoices,
   type NodeSkills,
+  type RatchetTest,
   type RunWhenFacts,
   type WorkflowGraph,
   type WorkflowNode,
@@ -26,6 +27,8 @@ export interface RoundFacts {
   envUrl: string | null;
   /** later rounds: what the last delivered round ended at, by repository name (06 §6.2) */
   prevHeads?: Record<string, string>;
+  /** repro tests of sent-back rounds the machine check keeps running (06 §5.7 item 3) */
+  ratchet?: RatchetTest[];
   /** what the steps' conditions test (06 §5.1a run_when) */
   conditions: RunWhenFacts;
   /**
@@ -133,6 +136,9 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             allowed_tools: tools.filter((t) => HOST_TOOLS.has(t)),
             ...(instructions ? { instructions } : {}),
             ...f.ai,
+            ...(f.ratchet?.length
+              ? { ratchet: [...new Set(f.ratchet.map((x) => `${x.repo}/${x.path}`))] }
+              : {}),
             ...(skills && (skills.rules.length || skills.catalog.length) ? { skills } : {}),
           },
         };
@@ -148,6 +154,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             gate: n.config.gate ?? 'hard',
             ...(f.envUrl ? { env_url: f.envUrl } : {}),
             ...(f.prevHeads ? { prev_heads: f.prevHeads } : {}),
+            ...(f.ratchet?.length ? { ratchet: f.ratchet } : {}),
             ...(kept ? { inherited: { delivery: kept.delivery, changes: kept.changes } } : {}),
           },
         };

@@ -30,6 +30,7 @@ import type { ProxyClient, RoundUsage, SealedGateway } from '../agent/proxy-clie
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { startContainer } from '../sandbox/docker.ts';
 import { openRoundNetwork } from '../sandbox/relay.ts';
+import { atlasPrompt, type Atlas } from './atlas.ts';
 import { prepareLog } from './prepare.ts';
 import { agentSection, textSection } from './step-log.ts';
 import {
@@ -86,6 +87,8 @@ interface FixConfig {
   shared_prompt?: string;
   /** when to stop and leave it to people (全局 AI 「什么时候停下来找人」) */
   stop?: { max_files?: number; when?: string[] };
+  /** repro tests of earlier rounds the host keeps running (06 §5.7 item 3), as repo/path */
+  ratchet?: string[];
   /** start over in a clean workspace (06 §5.8) */
   fresh_workspace?: boolean;
 }
@@ -132,7 +135,17 @@ once with the reason, and do not deliver.
 ${when.map((w) => `- ${w.replace(/\s+/g, ' ')}`).join('\n')}`;
 }
 
-function systemPrompt(step: StepAssignment, cfg: FixConfig): string {
+function ratchetPrompt(tests: string[] | undefined): string {
+  if (!tests?.length) return '';
+  return `
+
+Tests of earlier rounds of this bug are frozen. The host runs its own copies of them, and stops the
+round when one was deleted, skipped or made easier to pass. Keep them as they are, make them pass, and
+write this round's repro test in a new file.
+${tests.map((x) => `- ${x.replace(/\s+/g, ' ')}`).join('\n')}`;
+}
+
+function systemPrompt(step: StepAssignment, cfg: FixConfig, atlas?: Atlas[]): string {
   const browserNames = new Set(browserRepos(step, cfg).map((r) => r.name));
   const repos = step.repos
     .map(
@@ -176,7 +189,7 @@ ${repos}
   what the expected behavior is), call ${ASK_USER} once instead and stop, before changing code; this
   step starts over with the answer. Do not ask what the code or the report can tell you.${stopPrompt(cfg)}${
     cfg.shared_prompt ? `\n\nFor every fix of this team:\n${cfg.shared_prompt}` : ''
-  }${skillsPrompt(cfg.skills)}${cfg.instructions ? `\n\n${cfg.instructions}` : ''}`;
+  }${ratchetPrompt(cfg.ratchet)}${skillsPrompt(cfg.skills)}${atlasPrompt(atlas)}${cfg.instructions ? `\n\n${cfg.instructions}` : ''}`;
 }
 
 const CATEGORY: Record<string, string> = {
@@ -331,7 +344,7 @@ export function fixStep(o: FixOptions): StepHandler {
           relay: { url: net.relayUrl, token },
           model: { api: model.api, id: model.model },
           tools: host.decls,
-          systemPrompt: systemPrompt(step, cfg),
+          systemPrompt: systemPrompt(step, cfg, ws.state.atlas),
           stateDir,
           resume,
           config: cfg.engine ?? {},

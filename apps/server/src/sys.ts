@@ -20,6 +20,7 @@ import { startOutboxDeliveries, type PluginSettings } from './service/plugin-eve
 import { runNotifyDigests } from './service/notify-service.ts';
 import { ensureDigests, runDigests } from './service/platform-digest-service.ts';
 import { deliveryStepInterrupted } from './service/release-step-service.ts';
+import { runSecondReviews, type SecondReviewSettings } from './service/second-review-service.ts';
 import { deliverRounds, roundStepFinished } from './service/ticket-service.ts';
 
 export interface SysLoop {
@@ -35,6 +36,8 @@ export function startSysLoop(
     collectIntervalMs?: number;
     /** needed to check deliveries against the code platforms (round_deliver) */
     sources?: SourceSettings;
+    /** another model's look at deliveries (06 §5.7 item 6); without it none is asked for */
+    second?: SecondReviewSettings;
     /** health numbers and their alerts (06 §13.5); without it nothing is watched */
     ops?: OpsSettings;
     /** how often cc-sys looks for due ops watch items (each workspace has its own period) */
@@ -63,10 +66,21 @@ export function startSysLoop(
   const deliver = o.sources
     ? setInterval(() => {
         delivering = delivering.then(async () => {
-          await deliverRounds(db, o.sources!, owner).catch((e: unknown) => o.onError?.(e));
+          await deliverRounds(db, o.sources!, owner, o.second).catch((e: unknown) =>
+            o.onError?.(e),
+          );
           // delivery segment steps cc-sys runs: opening MRs, notifications (06 §3.3)
           await runDeliveryNodes(db, o.sources!, owner).catch((e: unknown) => o.onError?.(e));
         });
+      }, 1000)
+    : null;
+  // the second look at deliveries (06 §5.7 item 6): slow, so nothing above waits for it
+  let looking: Promise<unknown> = Promise.resolve();
+  const look = o.second
+    ? setInterval(() => {
+        looking = looking.then(() =>
+          runSecondReviews(db, o.second!, owner).catch((e: unknown) => o.onError?.(e)),
+        );
       }, 1000)
     : null;
   // ticket collection (06 §4.1): each connector's pull is a work item that queues its next one
@@ -152,6 +166,7 @@ export function startSysLoop(
       clearInterval(timer);
       clearInterval(relay);
       if (deliver) clearInterval(deliver);
+      if (look) clearInterval(look);
       if (collect) clearInterval(collect);
       if (watch) clearInterval(watch);
       clearInterval(digest);
@@ -164,6 +179,7 @@ export function startSysLoop(
       await collecting;
       await relaying;
       await delivering;
+      await looking;
     },
   };
 }

@@ -21,6 +21,7 @@ import {
   ENV_CREDENTIAL_TYPES,
   ENV_LOGIN_STATES,
   ROUND_STATUSES,
+  type SecondReview,
   TICKET_STATUSES,
 } from '@cloudcraft/core-protocol';
 
@@ -258,6 +259,8 @@ export const verifyRuns = projectTable(
     passed: boolean().notNull(),
     /** how isolated the sandbox that replayed it was (06 §5.3; set once there is more than one tier, M3) */
     isolationTier: text(),
+    /** another model's doubts about the delivery (06 §5.7 item 6); null: none was asked for */
+    secondReview: jsonb().$type<SecondReview>(),
     /** the remote executor's signature over the verdict, checked before it is accepted (06 §5.7, M3) */
     attestation: jsonb(),
   },
