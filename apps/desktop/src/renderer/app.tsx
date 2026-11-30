@@ -29,6 +29,7 @@ import {
   type StatusPillProps,
 } from '@cloudcraft/ui-kit';
 import {
+  type AssistantTarget,
   type CodeLocation,
   FixerDialog,
   IntakeMembers,
@@ -78,6 +79,7 @@ import {
   settingsCalls,
   ticketCalls,
 } from './api.ts';
+import { AssistantPage } from './assistant-page.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
 import { aboutNotices, aboutOrg, aboutTicket, aboutTickets, useLive } from './live.ts';
@@ -419,7 +421,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       }
     : undefined;
   useEffect(() => {
-    if (dock !== 'chat') return;
+    if (dock !== 'chat' && dock !== 'ai') return;
     setup.connectors().then(setConnectors, () => {});
     setup.plugins().then(setPlugins, () => {});
   }, [setup, dock]);
@@ -567,6 +569,15 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
     onTakeover: askTakeover,
   });
 
+  // a place in a round asked for from another page, opened once its ticket is here
+  const [place, setPlace] = useState<Extract<AssistantTarget, { kind: 'round' }> | null>(null);
+  const { openRound } = reviewTabs;
+  useEffect(() => {
+    if (!place || detail?.id !== place.id) return;
+    openRound(place.round, place.what, place.file);
+    setPlace(null);
+  }, [place, detail]);
+
   const sourceConnector = detail?.source
     ? connectors.find((c) => c.id === detail.source!.connector_id)
     : undefined;
@@ -615,13 +626,37 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
   const openNotice = (n: NotificationItem) => {
     setWorkflowOf(null);
     if (n.ref_type === 'ticket' && n.ref_id) {
-      if (!groups.some((g) => g.items.some((x) => x.id === n.ref_id))) setScope('all');
-      setWanted(n.ref_id);
-      setTab(noticeSource(n) === 'release' ? 'release' : 'chat');
-      setDock('chat');
+      openTicket(n.ref_id, noticeSource(n) === 'release' ? 'release' : 'chat');
     } else if (n.ref_type === 'connector') {
       setSettingsSection('connectors');
       setDock('settings');
+    }
+  };
+  const openTicket = (id: string, at: TicketTab) => {
+    setPlace(null);
+    if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
+    setWanted(id);
+    setTab(at);
+    setDock('chat');
+  };
+  // a link in an answer of the global assistant
+  const openFromAssistant = (to: AssistantTarget) => {
+    switch (to.kind) {
+      case 'ticket':
+        return openTicket(to.id, 'chat');
+      case 'release':
+        return openTicket(to.id, 'release');
+      case 'round':
+        openTicket(to.id, to.what);
+        return setPlace(to);
+      case 'list':
+        return setDock('chat');
+      case 'intake':
+        setSettingsSection('sources');
+        return setDock('settings');
+      case 'settings_ai':
+        setSettingsSection('ai');
+        return setDock('settings');
     }
   };
   const shell = {
@@ -733,6 +768,27 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
       </Shell>
     );
   }
+
+  if (dock === 'ai')
+    return (
+      <Shell {...shell}>
+        <AssistantPage
+          key={ws}
+          ws={ws}
+          me={me}
+          live={live}
+          items={items}
+          sources={sourceNames}
+          projects={projects.map((x) => x.name)}
+          platform={platform}
+          onOpen={openFromAssistant}
+          onChanged={() => {
+            void loadList();
+            void loadReleases();
+          }}
+        />
+      </Shell>
+    );
 
   if (dock === 'skills')
     return (

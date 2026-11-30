@@ -40,6 +40,11 @@ import type {
   SelfDeliveryRequest,
   SetReviewMark,
   AnswerQuestionRequest,
+  AskGlobalAiRequest,
+  AssistantActionView,
+  GlobalAiSession,
+  GlobalAiThread,
+  ResolveAssistantActionRequest,
   RetryRoundRequest,
   TicketAiThread,
   TakeoverInfo,
@@ -492,6 +497,20 @@ export function ticketCalls(ws: string) {
   };
 }
 export type TicketCalls = ReturnType<typeof ticketCalls>;
+
+/** The global assistant (Dock 全局 AI; 06 §11.3): the caller's own conversations and confirm cards. */
+export function assistantCalls(ws: string) {
+  const a = `/v1/workspaces/${ws}/assistant`;
+  return {
+    /** a conversation; without an id the last one, when it was used within 24 hours */
+    thread: (id?: string) =>
+      call<GlobalAiThread>('GET', id ? `${a}?session_id=${encodeURIComponent(id)}` : a),
+    sessions: () => call<Page<GlobalAiSession>>('GET', `${a}/sessions`).then((r) => r.items),
+    ask: (body: AskGlobalAiRequest) => call<GlobalAiThread>('POST', a, body),
+    resolve: (id: string, body: ResolveAssistantActionRequest) =>
+      call<AssistantActionView>('POST', `${a}/actions/${id}/resolve`, body),
+  };
+}
 
 /** A ticket's release tab (06 §3.3; 05 steps 5–12) and the caller's own accounts (设置 → 我的账号). */
 export function deliveryCalls(ws: string) {

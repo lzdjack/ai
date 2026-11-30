@@ -41,6 +41,8 @@ export function useReviewTabs(o: {
   const [records, setRecords] = useState<Record<string, RoundRecord>>({});
   const [failed, setFailed] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
+  // the file a link of the global assistant is about
+  const [file, setFile] = useState<{ round: number; key: string } | null>(null);
   const [vs, setVs] = useState<DiffBase>('base');
   const [attached, setAttached] = useState<CodeLocation | null>(null);
   const [preview, setPreview] = useState<PreviewStart | null>(null);
@@ -53,6 +55,7 @@ export function useReviewTabs(o: {
   const newest = `${id}:${detail?.current_round ?? 0}`;
   useEffect(() => {
     setPicked(null);
+    setFile(null);
     setAttached(null);
     setPreview(null);
     setVs('base');
@@ -117,7 +120,8 @@ export function useReviewTabs(o: {
         />
       ) : o.tab === 'code' ? (
         <TicketCode
-          key={key}
+          key={`${key}:${file?.key ?? ''}`}
+          file={file && file.round === no ? file.key : null}
           record={record}
           calls={calls}
           vs={vs}
@@ -207,8 +211,9 @@ export function useReviewTabs(o: {
         ? { round: delivered.at(-1)!, marks: records[`${id}:${delivered.at(-1)}`]!.seen }
         : null,
     /** from a delivery card or an AI answer's source: the round's change, screenshots or logs */
-    openRound: (round: number, what: 'code' | 'prev' | 'evidence' | 'log') => {
+    openRound: (round: number, what: 'code' | 'prev' | 'evidence' | 'log', file?: string) => {
       setPicked(round);
+      setFile(file ? { round, key: file } : null);
       setVs(what === 'prev' ? 'prev' : 'base');
       o.onTab(what === 'prev' ? 'code' : what);
     },
