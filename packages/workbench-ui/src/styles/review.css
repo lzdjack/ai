@@ -75,6 +75,17 @@
   width: 330px;
   flex: none;
 }
+/* beside the card there is little room: the step's name keeps its line, the attempts go to the next */
+.rv-step-hd {
+  flex-wrap: wrap;
+}
+.rv-step-hd > :not(.grow) {
+  flex: none;
+  max-width: 100%;
+}
+.rv-step-hd > .cc-seg {
+  overflow-x: auto;
+}
 .rv-need {
   padding: 14px 16px;
   gap: 10px;

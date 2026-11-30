@@ -218,8 +218,8 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
   };
   return (
     <div className="col g10" style={{ minWidth: 0 }}>
-      <div className="row g8">
-        <span className={`f15 w7${failed ? ' rv-red' : ''}`}>
+      <div className="row g8 rv-step-hd">
+        <span className={`f15 w7 ell${failed ? ' rv-red' : ''}`}>
           {t(failed ? 'rv.log.title_failed' : 'rv.log.title', { step: titleOf(step, t) })}
         </span>
         {exit !== undefined && failed ? (
