@@ -73,6 +73,7 @@
 .cc-menu-item{
   display:flex;align-items:center;gap:var(--sp-2);padding:7px 10px;border-radius:var(--r-sm);
   font-size:var(--fs-md);color:var(--text);min-width:0;cursor:pointer;user-select:none;
+  border:0;background:transparent;font-family:inherit;text-align:left;
   transition:background var(--dur-fast) var(--ease-std),color var(--dur-fast) var(--ease-std);
 }
 .cc-menu-item:hover:not(.is-disabled):not([aria-disabled="true"]),

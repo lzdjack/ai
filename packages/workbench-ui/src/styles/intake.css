@@ -149,6 +149,10 @@ html.dark .ik-sec {
   top: calc(100% + 6px);
   z-index: calc(var(--z-popover) + 1);
 }
+.ik-pop.is-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
 .ik-pop-note {
   padding: 7px 10px;
 }
