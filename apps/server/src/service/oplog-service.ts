@@ -30,13 +30,19 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
-import { RESTORE_FIELDS, SOFT_DELETABLE, VERSION_FIELDS } from '../db/revert-policy.ts';
+import {
+  PROCESS_TYPES,
+  RESTORE_FIELDS,
+  SOFT_DELETABLE,
+  VERSION_FIELDS,
+} from '../db/revert-policy.ts';
 import {
   aiSettings,
   moduleConfigs,
   connectors,
   envAccounts,
   environments,
+  flowInstances,
   operationReverts,
   projectSkills,
   projects,
@@ -46,6 +52,7 @@ import {
   secretItems,
   skillVersions,
   skills,
+  tickets,
   triggers,
   users,
   workflowTemplateVersions,
@@ -55,6 +62,7 @@ import { restore, updateRow, type TenantTable } from '../db/write.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { assertConnectable } from './module-keys.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { ticketNo } from './ticket-service.ts';
 
 export interface OplogSettings {
   /** a delete can be restored for this many days */
@@ -231,7 +239,53 @@ async function versionExists(tx: Tx, type: string, id: string) {
   return !!r;
 }
 
-function itemOf(ev: Ev, actor: string | null, a: Assessment, batchSize: number): OpLogItem {
+/** Nobody asked for this one change (06 §2.11, item 5). Deletes and restores are always a person's. */
+const isSystem = (ev: Ev) =>
+  !ev.actorUserId ||
+  ev.clientSource === 'system_sync' ||
+  (PROCESS_TYPES as readonly string[]).includes(ev.entityType);
+const systemSql = sql`(${events.actorUserId} is null or ${events.clientSource} = 'system_sync'
+  or ${inArray(events.entityType, [...PROCESS_TYPES])})`;
+
+/** Whose ticket and which step a node_runs event is about: its own row only has ids. */
+async function stepsOf(tx: Tx, evs: Ev[]): Promise<Map<string, OpLogItem['step']>> {
+  const out = new Map<string, OpLogItem['step']>();
+  const runs = evs.filter((e) => e.entityType === 'node_runs');
+  const snap = (e: Ev) => (e.afterSnapshot ?? {}) as Record<string, string | null>;
+  const ids = [
+    ...new Set(runs.map((e) => snap(e).flow_instance_id).filter((x) => !!x)),
+  ] as string[];
+  if (!ids.length) return out;
+  const flows = await tx
+    .select({
+      id: flowInstances.id,
+      plan: flowInstances.plan,
+      key: tickets.externalKey,
+      seq: tickets.seqNo,
+    })
+    .from(flowInstances)
+    .leftJoin(tickets, eq(tickets.id, flowInstances.ticketId))
+    .where(inArray(flowInstances.id, ids));
+  for (const e of runs) {
+    const s = snap(e);
+    const f = flows.find((x) => x.id === s.flow_instance_id);
+    const plan = f?.plan as { nodes?: { key: string; title?: string }[] } | undefined;
+    out.set(e.id, {
+      ticket_no: f?.key ?? (f?.seq ? ticketNo(f.seq) : null),
+      title: plan?.nodes?.find((n) => n.key === s.node_key)?.title ?? null,
+      status: s.status ?? null,
+    });
+  }
+  return out;
+}
+
+function itemOf(
+  ev: Ev,
+  actor: string | null,
+  a: Assessment,
+  batchSize: number,
+  step: OpLogItem['step'] = null,
+): OpLogItem {
   return {
     id: ev.id,
     seq: ev.seq!,
@@ -248,6 +302,8 @@ function itemOf(ev: Ev, actor: string | null, a: Assessment, batchSize: number):
     restorable: a.block === null,
     block: a.block,
     batch_size: batchSize,
+    system: isSystem(ev),
+    step,
   };
 }
 
@@ -294,6 +350,10 @@ export function listOperationLogs(
     ];
     if (q.project_id) where.push(eq(events.projectId, q.project_id));
     if (q.client_source) where.push(eq(events.clientSource, q.client_source));
+    // counted before the page and the switch narrow it: 「已收起 / 含系统记录 N 条」 is the scope's number
+    const counted = [...where, systemSql];
+    // a delete is a person's, so that segment has nothing to leave out
+    if (!q.include_system && q.segment !== 'deleted') where.push(sql`not ${systemSql}`);
     const deletes = [
       ...visible(s),
       eq(events.actionKind, 'soft_delete'),
@@ -312,10 +372,14 @@ export function listOperationLogs(
       // the deleted list drops deletes that are back already, so it reads further
       .limit(q.segment === 'deleted' ? 200 : limit + 1);
     const items: OpLogItem[] = [];
+    const steps = await stepsOf(
+      tx,
+      page.map((x) => x.e),
+    );
     for (const { e, actor } of page) {
       const a = await assess(tx, e, s);
       if (q.segment === 'deleted' && a.block !== null && a.block !== 'parent_deleted') continue;
-      items.push(itemOf(e, actor, a, await batchSize(tx, e)));
+      items.push(itemOf(e, actor, a, await batchSize(tx, e), steps.get(e.id)));
     }
     const shown = items.slice(0, limit);
     const candidates = await tx
@@ -334,8 +398,26 @@ export function listOperationLogs(
       deleted_count: deleted,
       recycle_keep_days: s.recycleDays,
       keep_days: s.keepDays,
+      system_count:
+        q.cursor || q.segment === 'deleted' ? null : await systemCount(tx, counted, q.day_start),
     };
   });
+}
+
+async function systemCount(tx: Tx, where: SQL[], dayStart?: string) {
+  const today = dayStart ? sql`${dayStart}::timestamptz` : sql`date_trunc('day', now())`;
+  const n = (cond: SQL) => sql<number>`count(*) filter (where ${cond})::int`;
+  const [r] = await tx
+    .select({
+      today: n(sql`${events.createdAt} >= ${today}`),
+      yesterday: n(
+        sql`${events.createdAt} < ${today} and ${events.createdAt} >= ${today} - interval '1 day'`,
+      ),
+      earlier: n(sql`${events.createdAt} < ${today} - interval '1 day'`),
+    })
+    .from(events)
+    .where(and(...where));
+  return r!;
 }
 
 async function eventOf(tx: Tx, s: OplogSettings, id: string) {
@@ -458,6 +540,26 @@ async function conflicts(tx: Tx, ctx: ActorCtx, p: Plan): Promise<boolean> {
   return false;
 }
 
+const UUIDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/** The people the two sides mention by id, as names (who reviews, who releases). */
+async function namesIn(tx: Tx, changes: RestorePreview['changes']) {
+  const ids = [...new Set(JSON.stringify(changes).match(UUIDS) ?? [])];
+  if (!ids.length) return {};
+  const rows = await tx
+    .select({ id: users.id, name: users.displayName })
+    .from(users)
+    .where(inArray(users.id, ids));
+  return Object.fromEntries(rows.map((r) => [r.id, r.name]));
+}
+
+async function pluginOf(tx: Tx, type: string, row: Row | null): Promise<string | null> {
+  if (type === 'module_configs') return (row?.moduleId as string) ?? null;
+  const id = row?.[type === 'release_configs' ? 'providerConnectorId' : 'connectorId'];
+  if ((type !== 'release_configs' && type !== 'triggers') || typeof id !== 'string') return null;
+  return ((await rowOf(tx, 'connectors', id))?.pluginId as string) ?? null;
+}
+
 async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> {
   const { ev, a } = p;
   const changes: RestorePreview['changes'] = [];
@@ -507,8 +609,10 @@ async function preview(tx: Tx, ctx: ActorCtx, p: Plan): Promise<RestorePreview> 
     )
     .digest('hex');
   return {
-    event: itemOf(ev, p.actor, a, await batchSize(tx, ev)),
+    event: itemOf(ev, p.actor, a, await batchSize(tx, ev), (await stepsOf(tx, [ev])).get(ev.id)),
     changes,
+    names: await namesIn(tx, changes),
+    plugin_id: await pluginOf(tx, ev.entityType, a.current),
     steps,
     warnings,
     state_digest: digest,

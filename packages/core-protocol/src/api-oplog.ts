@@ -15,6 +15,10 @@ export const OpLogQuery = Type.Object(
     /** the seq of the last item of the previous page */
     cursor: Type.Optional(Type.String({ pattern: '^[0-9]+$' })),
     limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+    /** also what the system did by itself (流程步骤、证据、通知…); left out, only people's changes */
+    include_system: Type.Optional(Type.Boolean()),
+    /** the reader's midnight today: system_count is split at it */
+    day_start: Type.Optional(Type.String({ format: 'date-time' })),
   },
   { additionalProperties: false },
 );
@@ -54,6 +58,10 @@ export interface OpLogItem {
   block: RestoreBlock | null;
   /** the delete took these too (a parent's batch) */
   batch_size: number;
+  /** nobody asked for this one change: a step of a flow, a notice, what a machine reported */
+  system: boolean;
+  /** a flow step: whose ticket, which step and how it stands */
+  step: { ticket_no: string | null; title: string | null; status: string | null } | null;
 }
 
 export interface OpLogList {
@@ -64,6 +72,8 @@ export interface OpLogList {
   deleted_count: number;
   recycle_keep_days: number;
   keep_days: number;
+  /** system records in this scope and source, whether shown or not; first page only */
+  system_count: { today: number; yesterday: number; earlier: number } | null;
 }
 
 /** What a restore would do, step by step (i18n oplog.step.*). */
@@ -83,6 +93,10 @@ export interface RestorePreview {
   event: OpLogItem;
   /** 恢复后 vs 现在, by column */
   changes: Array<{ field: string; restored: unknown; current: unknown }>;
+  /** names of the people those values mention by id */
+  names: Record<string, string>;
+  /** whose fields `target_ref`, `condition` or `config_json` are: the plugin's own field names apply */
+  plugin_id: string | null;
   steps: RestoreStep[];
   /** 恢复前请留意 (i18n oplog.warn.*) */
   warnings: Array<'key_conflict' | 'later_changes' | 'secret_purged'>;

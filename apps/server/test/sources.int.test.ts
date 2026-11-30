@@ -828,5 +828,27 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       const refused = await restore(mine[0]!.id, tpv.state_digest, 'k-ticket');
       expect([refused.status, refused.body.code]).toEqual([409, 'oplog.not_restorable']);
     });
+
+    it('默认只列人做的：流程步骤、证据、通知收起来只报条数，打开开关才列出', async () => {
+      type L = {
+        items: (Item & { system: boolean })[];
+        system_count: { today: number; yesterday: number; earlier: number };
+      };
+      const read = async (q: string) =>
+        (await call('GET', `${ws()}/operation-logs?limit=100${q}`, owner)).body as unknown as L;
+      const people = await read('');
+      expect(people.items.length).toBeGreaterThan(0);
+      expect(people.items.some((x) => x.system)).toBe(false);
+      expect(people.items.some((x) => x.entity_type === 'tickets')).toBe(true);
+      const all = await read('&include_system=true');
+      const system = all.items.filter((x) => x.system);
+      expect(system.map((x) => x.entity_type)).toContain('flow_instances');
+      const n = Object.values(people.system_count).reduce((a, b) => a + b, 0);
+      expect(n).toBeGreaterThanOrEqual(system.length);
+      expect(all.system_count).toEqual(people.system_count);
+      // the reader's own midnight splits the days
+      const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+      expect((await read(`&day_start=${tomorrow}`)).system_count).toMatchObject({ today: 0 });
+    });
   });
 });

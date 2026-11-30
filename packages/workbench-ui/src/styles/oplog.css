@@ -70,6 +70,24 @@
   border-color: var(--focus-ring);
   box-shadow: 0 0 0 2px var(--focus-halo);
 }
+.ol-row.is-system {
+  opacity: 0.72;
+}
+.ol-bot {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: var(--text-3);
+}
+.ol-sys {
+  cursor: pointer;
+  white-space: nowrap;
+}
 .ol-hint {
   font-size: var(--fs-sm);
 }
@@ -132,6 +150,59 @@
 }
 .ol-v-cur.is-warn {
   color: var(--ink-red);
+}
+.ol-diff.is-tree .ol-diff-row {
+  grid-template-columns: 150px 1fr 1fr;
+  padding: 6px 12px;
+}
+.ol-diff.is-tree .ol-diff-hd {
+  padding: 8px 12px;
+}
+.ol-diff.is-tree .ol-v-new,
+.ol-diff.is-tree .ol-v-cur {
+  padding: 3px 8px;
+}
+.ol-diff.is-tree .ol-v-new {
+  background: color-mix(in srgb, var(--green) 9%, transparent);
+}
+.ol-diff.is-tree .ol-v-cur {
+  color: var(--ink-orange);
+  background: color-mix(in srgb, var(--orange) 10%, transparent);
+}
+.ol-diff.is-tree .is-same .ol-v-new,
+.ol-diff.is-tree .is-same .ol-v-cur {
+  color: var(--text-3);
+  background: var(--well);
+}
+.ol-diff-row.is-child > :first-child {
+  padding-left: 14px;
+}
+.ol-diff-group {
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-top: 1px solid var(--hair);
+  background: var(--well);
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ol-diff-group[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.ol-only {
+  align-self: flex-start;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--ink-blue);
+  font-family: inherit;
+  cursor: pointer;
+}
+.ol-after {
+  margin-top: 6px;
+  line-height: 1.6;
 }
 .ol-steps.card {
   padding: 14px 16px;
