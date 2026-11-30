@@ -2,6 +2,7 @@
 // its platform; the core never branches on which platform it is. Credentials reach a connector in
 // memory for one call and are stored only as envelopes (06 §2.10).
 import { Type, type Static, type TSchema } from 'typebox';
+import type { RollbackMethod } from './api-rollback.ts';
 import type { TicketSourceConnector } from './intake.ts';
 import type { PluginNotifyKind } from './notify.ts';
 
@@ -209,6 +210,52 @@ export interface LiveVersion {
   revision: string;
 }
 
+/** One published version of an environment, whoever published it (06 §7.4 item 4). */
+export interface ReleaseRecord {
+  revision: string;
+  /** null: what was published names no version of this target */
+  version: string | null;
+  commit: string | null;
+  title: string;
+  by: string;
+  at: string;
+  /** what the environment runs now */
+  active: boolean;
+  /** taken off by an earlier rollback */
+  withdrawn: boolean;
+}
+
+/** Everything one published version configures: the whole namespace, not only this target's item. */
+export interface ConfigSnapshot {
+  revision: string;
+  version: string | null;
+  commit: string | null;
+  items: Record<string, string>;
+  /** the items that switch this target's own version; the others come back with it */
+  own_keys: string[];
+  /** changed by someone on the provider but not published (only of what is live) */
+  unpublished: string[];
+}
+
+/** What a provider can roll an environment back with; runs in the release executor like the rest. */
+export interface ReleaseRollback {
+  /** where the target's version lives: targets with the same scope are rolled back together */
+  scopeOf(target: Record<string, unknown>): { scope: string; keys: string[] };
+  /** newest first */
+  history(ctx: ReleaseContext, env: string, limit: number): Promise<ReleaseRecord[]>;
+  /** revision null: what is live; the result is null when there is no such version */
+  snapshot(
+    ctx: ReleaseContext,
+    env: string,
+    revision: string | null,
+  ): Promise<ConfigSnapshot | null>;
+  /** rolled back on the provider, or (when it can't go to that version) its configuration published again */
+  rollback(
+    ctx: ReleaseContext,
+    r: { env: string; to_revision: string; title: string; reason: string },
+  ): Promise<{ method: RollbackMethod; command: string }>;
+}
+
 /**
  * A release provider plugin (06 §7.1 slots publish / release / verify). It runs only in the release
  * executor, with the acting person's account; it never runs repository code.
@@ -243,6 +290,8 @@ export interface ReleaseProviderConnector {
   ): Promise<{ revision: string; command: string }>;
   /** craft verify --env: what the environment runs now; null when nothing was released yet */
   current(ctx: ReleaseContext, env: string): Promise<LiveVersion | null>;
+  /** left out: environments of this provider can't be rolled back from here */
+  rollback?: ReleaseRollback;
 }
 
 /** Any installed connector plugin, told apart by manifest.category. */

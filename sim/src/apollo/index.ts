@@ -1,7 +1,7 @@
 // 模拟 Apollo 配置中心（07 §5.1；06 §7.4「个人账号三段写回」）。
 // 依据：apollo-portal 的 Portal 接口（ItemController、ReleaseController、NamespaceController），
 //   https://github.com/apolloconfig/apollo/tree/master/apollo-portal 。只做发布用到的子集：
-//   读命名空间配置、改一个配置项、发布、读当前生效的发布。
+//   读命名空间配置、改 / 删一个配置项、发布、读当前生效的发布、发布历史、回滚一条发布。
 // 假设：登录方式（06 §15 第 4 项未实测）——按 Portal 默认的表单登录 POST /signin 拿 Cookie；
 //   报文字段取官方结构的子集。权限只按「用户 × 应用 × 环境」区分。
 import crypto from 'node:crypto';
@@ -29,6 +29,8 @@ export interface ApolloRelease {
   configurations: Record<string, string>;
   released_by: string;
   released_at: string;
+  /** 被回滚撤下 */
+  abandoned?: boolean;
 }
 
 export interface ApolloState {
@@ -66,6 +68,9 @@ interface NsParams {
   ns: string;
 }
 
+type Wrap = (
+  fn: (req: Req, reply: FastifyReply) => unknown,
+) => (req: Req, reply: FastifyReply) => Promise<unknown>;
 type Req = FastifyRequest<{ Params: Record<string, string>; Body: Record<string, unknown> }>;
 
 export class ApolloSim {
@@ -105,10 +110,16 @@ export class ApolloSim {
   /** 某环境某命名空间当前生效的发布；环境站点按它决定显示哪个版本 */
   active(app: string, env: string, cluster: string, ns: string): ApolloRelease | null {
     const k = nsKey(app, env, cluster, ns);
-    const list = this.s.releases.filter(
-      (r) => nsKey(r.app_id, r.env, r.cluster, r.namespace) === k,
-    );
-    return list.at(-1) ?? null;
+    return this.all(k).findLast((r) => !r.abandoned) ?? null;
+  }
+
+  private all(k: string): ApolloRelease[] {
+    return this.s.releases.filter((r) => nsKey(r.app_id, r.env, r.cluster, r.namespace) === k);
+  }
+
+  /** 配置项 ID：同一个键始终是同一个 */
+  private itemId(key: string): number {
+    return crypto.createHash('sha256').update(key).digest().readUInt32BE(0);
   }
 
   private user(req: FastifyRequest): ApolloUser {
@@ -125,21 +136,22 @@ export class ApolloSim {
   }
 
   register(app: FastifyInstance): void {
-    const wrap =
-      (fn: (req: Req, reply: FastifyReply) => unknown) => async (req: Req, reply: FastifyReply) => {
-        try {
-          return await fn(req, reply);
-        } catch (e) {
-          if (e instanceof HttpError) return reply.code(e.status).send(e.body);
-          throw e;
-        }
-      };
+    const wrap: Wrap = (fn) => async (req: Req, reply: FastifyReply) => {
+      try {
+        return await fn(req, reply);
+      } catch (e) {
+        if (e instanceof HttpError) return reply.code(e.status).send(e.body);
+        throw e;
+      }
+    };
 
     app.addContentTypeParser(
       'application/x-www-form-urlencoded',
       { parseAs: 'string' },
       (_req, body, done) => done(null, Object.fromEntries(new URLSearchParams(String(body)))),
     );
+
+    this.registerRollback(app, wrap);
 
     // 控制面
     app.get('/__sim/apollo', async () => ({
@@ -191,7 +203,9 @@ export class ApolloSim {
         const items = this.s.items[nsKey(appId, env, cluster, ns)] ?? {};
         return {
           baseInfo: { appId, clusterName: cluster, namespaceName: ns },
-          items: Object.entries(items).map(([key, value]) => ({ item: { key, value } })),
+          items: Object.entries(items).map(([key, value]) => ({
+            item: { id: this.itemId(key), key, value },
+          })),
         };
       }),
     );
@@ -209,6 +223,23 @@ export class ApolloSim {
         this.s.items[k] = { ...this.s.items[k], [b.key]: b.value };
         this.store.save();
         return { key: b.key, value: b.value, dataChangeLastModifiedBy: u.username };
+      }),
+    );
+    // 依据：ItemController DELETE .../items/{itemId} —— 删一个配置项
+    app.delete(
+      `${P}/items/:itemId`,
+      wrap((req) => {
+        const { appId, env, cluster, ns } = req.params as unknown as NsParams;
+        const u = this.user(req);
+        this.allowed(u, appId, env);
+        const k = nsKey(appId, env, cluster, ns);
+        const key = Object.keys(this.s.items[k] ?? {}).find(
+          (x) => String(this.itemId(x)) === req.params.itemId,
+        );
+        if (!key) throw new HttpError(404, { status: 404, message: 'item not found' });
+        delete this.s.items[k]![key];
+        this.store.save();
+        return {};
       }),
     );
     // 依据：ReleaseController POST .../releases —— 把当前草稿发布成新版本
@@ -263,6 +294,44 @@ export class ApolloSim {
     );
   }
 
+  // 依据：ReleaseController GET .../releases/all（从新到旧，分页）与 PUT /envs/{env}/releases/{id}/rollback
+  // （撤下这条发布，上一条没撤下的重新生效；草稿不变；不支持指定回到哪一条）
+  private registerRollback(app: FastifyInstance, wrap: Wrap): void {
+    app.get(
+      '/envs/:env/apps/:appId/clusters/:cluster/namespaces/:ns/releases/all',
+      wrap((req) => {
+        const { appId, env, cluster, ns } = req.params as unknown as NsParams;
+        this.user(req);
+        const q = req.query as { page?: string; size?: string };
+        const size = Number(q.size ?? 5);
+        const from = Number(q.page ?? 0) * size;
+        return this.all(nsKey(appId, env, cluster, ns))
+          .toReversed()
+          .slice(from, from + size)
+          .map((r) => this.releaseDto(r));
+      }),
+    );
+    app.put(
+      '/envs/:env/releases/:id/rollback',
+      wrap((req) => {
+        const u = this.user(req);
+        const r = this.s.releases.find(
+          (x) => String(x.id) === req.params.id && x.env === req.params.env!.toUpperCase(),
+        );
+        if (!r) throw new HttpError(404, { status: 404, message: 'release not found' });
+        this.allowed(u, r.app_id, r.env);
+        const alive = this.all(nsKey(r.app_id, r.env, r.cluster, r.namespace)).filter(
+          (x) => !x.abandoned,
+        );
+        if (alive.at(-1)?.id !== r.id || alive.length < 2)
+          throw new HttpError(400, { status: 400, message: 'release can not be rolled back' });
+        r.abandoned = true;
+        this.store.save();
+        return {};
+      }),
+    );
+  }
+
   private releaseDto(r: ApolloRelease) {
     return {
       id: r.id,
@@ -274,6 +343,7 @@ export class ApolloSim {
       configurations: JSON.stringify(r.configurations),
       dataChangeCreatedBy: r.released_by,
       dataChangeCreatedTime: r.released_at,
+      isAbandoned: r.abandoned === true,
     };
   }
 }

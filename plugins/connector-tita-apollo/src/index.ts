@@ -56,6 +56,56 @@ function nsPath(t: Target, env: string) {
   return `/apps/${encodeURIComponent(t.app_id)}/envs/${encodeURIComponent(env)}/clusters/${t.cluster ?? 'default'}/namespaces/${t.namespace ?? 'application'}`;
 }
 
+/** the open API addresses releases the other way round */
+const relPath = (t: Target, env: string) =>
+  `/envs/${encodeURIComponent(env)}/apps/${encodeURIComponent(t.app_id)}/clusters/${t.cluster ?? 'default'}/namespaces/${t.namespace ?? 'application'}/releases`;
+
+interface ApolloRelease {
+  id: number;
+  name?: string;
+  configurations: string;
+  dataChangeCreatedBy?: string;
+  dataChangeCreatedTime?: string;
+  isAbandoned?: boolean;
+}
+
+/** The version a published configuration names for this target; nulls when it names none. */
+function versionIn(items: Record<string, string>, key: string) {
+  try {
+    const v = JSON.parse(items[key] ?? '') as { Version?: string; CommitId?: string };
+    return { version: v.Version ?? null, commit: v.CommitId ?? null };
+  } catch {
+    return { version: null, commit: null };
+  }
+}
+
+const itemsOf = (r: ApolloRelease) => JSON.parse(r.configurations) as Record<string, string>;
+
+/** newest first; Apollo pages them */
+async function releases(
+  config: Record<string, unknown>,
+  cookie: string,
+  t: Target,
+  env: string,
+  kind: 'all' | 'active',
+  limit: number,
+) {
+  return (await apollo(
+    config,
+    cookie,
+    `${relPath(t, env)}/${kind}?page=0&size=${limit}`,
+  )) as ApolloRelease[];
+}
+
+interface DraftItem {
+  item: { id: number; key: string; value: string };
+}
+const draft = async (config: Record<string, unknown>, cookie: string, ns: string) =>
+  ((await apollo(config, cookie, ns)) as { items: DraftItem[] }).items.map((i) => i.item);
+
+/** how far back a version is looked for */
+const DEPTH = 100;
+
 async function apollo(
   config: Record<string, unknown>,
   cookie: string,
@@ -64,11 +114,16 @@ async function apollo(
 ) {
   const res = await fetch(`${trim(cfg(config).apollo_url)}${path}`, {
     ...init,
-    headers: { cookie, 'content-type': 'application/json', ...init.headers },
+    headers: {
+      cookie,
+      ...(init?.body ? { 'content-type': 'application/json' } : {}),
+      ...init.headers,
+    },
     signal: AbortSignal.timeout(TIMEOUT),
   });
   if (!res.ok) throw new Error(`Apollo ${res.status} ${(await res.text()).slice(0, 300)}`);
-  return res.json() as Promise<unknown>;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : null) as unknown;
 }
 
 const failed = (t0: number, error: string): VerifyResult => ({
@@ -199,18 +254,108 @@ const connector: ReleaseProviderConnector = {
   async current(ctx, env): Promise<LiveVersion | null> {
     const t = tgt(ctx.target);
     const cookie = await login(ctx.config, ctx.personal);
-    const list = (await apollo(
-      ctx.config,
-      cookie,
-      `/envs/${encodeURIComponent(env)}/apps/${encodeURIComponent(t.app_id)}/clusters/${t.cluster ?? 'default'}/namespaces/${t.namespace ?? 'application'}/releases/active?page=0&size=1`,
-    )) as { id: number; configurations: string }[];
-    const r = list[0];
+    const [r] = await releases(ctx.config, cookie, t, env, 'active', 1);
     if (!r) return null;
-    const raw = (JSON.parse(r.configurations) as Record<string, string>)[t.config_key];
-    if (!raw) return null;
-    const v = JSON.parse(raw) as { Version?: string; CommitId?: string };
-    if (!v.Version || !v.CommitId) return null;
-    return { version: v.Version, commit: v.CommitId, revision: String(r.id) };
+    const v = versionIn(itemsOf(r), t.config_key);
+    if (!v.version || !v.commit) return null;
+    return { version: v.version, commit: v.commit, revision: String(r.id) };
+  },
+
+  rollback: {
+    scopeOf(target) {
+      const t = tgt(target);
+      return {
+        scope: [t.app_id, t.cluster ?? 'default', t.namespace ?? 'application'].join('/'),
+        keys: [t.config_key],
+      };
+    },
+
+    async history(ctx, env, limit) {
+      const t = tgt(ctx.target);
+      const cookie = await login(ctx.config, ctx.personal);
+      const [live] = await releases(ctx.config, cookie, t, env, 'active', 1);
+      const all = await releases(ctx.config, cookie, t, env, 'all', limit);
+      return all.map((r) => ({
+        revision: String(r.id),
+        ...versionIn(itemsOf(r), t.config_key),
+        title: r.name ?? '',
+        by: r.dataChangeCreatedBy ?? '',
+        at: r.dataChangeCreatedTime ?? '',
+        active: r.id === live?.id,
+        withdrawn: r.isAbandoned === true,
+      }));
+    },
+
+    async snapshot(ctx, env, revision) {
+      const t = tgt(ctx.target);
+      const cookie = await login(ctx.config, ctx.personal);
+      const r =
+        revision === null
+          ? (await releases(ctx.config, cookie, t, env, 'active', 1))[0]
+          : (await releases(ctx.config, cookie, t, env, 'all', DEPTH)).find(
+              (x) => String(x.id) === revision,
+            );
+      if (!r) return null;
+      const items = itemsOf(r);
+      let unpublished: string[] = [];
+      if (revision === null) {
+        const now = await draft(ctx.config, cookie, nsPath(t, env));
+        const keys = new Set([...now.map((i) => i.key), ...Object.keys(items)]);
+        unpublished = [...keys].filter((k) => now.find((i) => i.key === k)?.value !== items[k]);
+      }
+      return {
+        revision: String(r.id),
+        ...versionIn(items, t.config_key),
+        items,
+        own_keys: [t.config_key],
+        unpublished,
+      };
+    },
+
+    async rollback(ctx, r) {
+      const t = tgt(ctx.target);
+      const cookie = await login(ctx.config, ctx.personal);
+      const [live, before] = (await releases(ctx.config, cookie, t, r.env, 'all', DEPTH)).filter(
+        (x) => !x.isAbandoned,
+      );
+      // Apollo takes the live release off, which leaves the one before it. Going further back with
+      // it depends on the portal's version, so an older one is published again instead (06 §7.4).
+      if (live && before && String(before.id) === r.to_revision) {
+        await apollo(
+          ctx.config,
+          cookie,
+          `/envs/${encodeURIComponent(r.env)}/releases/${live.id}/rollback`,
+          { method: 'PUT' },
+        );
+        return {
+          method: 'rollback',
+          command: `apollo rollback --app ${t.app_id} --env ${r.env} --release ${live.id}`,
+        };
+      }
+      const target = (await releases(ctx.config, cookie, t, r.env, 'all', DEPTH)).find(
+        (x) => String(x.id) === r.to_revision,
+      );
+      if (!target) throw new Error(`Apollo has no release ${r.to_revision} any more`);
+      const want = itemsOf(target);
+      const ns = nsPath(t, r.env);
+      const now = await draft(ctx.config, cookie, ns);
+      for (const [key, value] of Object.entries(want))
+        if (now.find((i) => i.key === key)?.value !== value)
+          await apollo(ctx.config, cookie, `${ns}/item`, {
+            method: 'PUT',
+            body: JSON.stringify({ key, value }),
+          });
+      for (const i of now.filter((x) => !(x.key in want)))
+        await apollo(ctx.config, cookie, `${ns}/items/${i.id}`, { method: 'DELETE' });
+      await apollo(ctx.config, cookie, `${ns}/releases`, {
+        method: 'POST',
+        body: JSON.stringify({ releaseTitle: r.title, releaseComment: r.reason }),
+      });
+      return {
+        method: 'republish',
+        command: `apollo publish --app ${t.app_id} --env ${r.env} --as-release ${r.to_revision}`,
+      };
+    },
   },
 };
 
