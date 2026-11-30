@@ -4,6 +4,9 @@
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
   CapabilityList,
+  CheckYamlResult,
+  CustomPlugin,
+  ProbeMcpResult,
   ChangePasswordRequest,
   CollectStatus,
   ConnectorRow,
@@ -99,6 +102,7 @@ import type {
   OrgCalls,
   PlatformCalls,
   MarketCalls,
+  OwnPluginCalls,
   RollbackPageCalls,
   SettingsCalls,
   SkillCalls,
@@ -509,6 +513,25 @@ export function pluginCalls(ws: string): RollbackPageCalls {
   };
 }
 
+function ownPluginCalls(ws: string): OwnPluginCalls {
+  const w = `/v1/workspaces/${ws}/own-plugins`;
+  const of = (id: string) => `${w}/${encodeURIComponent(id)}`;
+  return {
+    one: (id) => call<CustomPlugin>('GET', of(id)),
+    checkYaml: (body) => call<CheckYamlResult>('POST', `${w}/yaml/check`, body),
+    saveYaml: (id, body) =>
+      id
+        ? call<CustomPlugin>('PUT', `${w}/yaml/${encodeURIComponent(id)}`, body)
+        : call<CustomPlugin>('POST', `${w}/yaml`, body),
+    probeMcp: (body) => call<ProbeMcpResult>('POST', `${w}/mcp/probe`, body),
+    saveMcp: (id, body) =>
+      id
+        ? call<CustomPlugin>('PUT', `${w}/mcp/${encodeURIComponent(id)}`, body)
+        : call<CustomPlugin>('POST', `${w}/mcp`, body),
+    remove: (id) => call<void>('DELETE', of(id)),
+  };
+}
+
 export function marketCalls(ws: string): MarketCalls {
   const w = `/v1/workspaces/${ws}/modules`;
   const of = (id: string) => `${w}/${encodeURIComponent(id)}`;
@@ -517,6 +540,7 @@ export function marketCalls(ws: string): MarketCalls {
   return {
     settings,
     saveSettings,
+    own: ownPluginCalls(ws),
     modules: () => call<ModuleList>('GET', w),
     install: (id, body) => call<ModuleRow>('POST', `${of(id)}/install`, body),
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),

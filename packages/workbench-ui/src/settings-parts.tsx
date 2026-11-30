@@ -72,7 +72,7 @@ function cutBelow(menu: HTMLElement) {
 /** A select of the design (cc-select) with its menu. */
 export function Pick<K extends string>(p: {
   value: K;
-  options: readonly (readonly [K, string])[];
+  options: readonly (readonly [K, ReactNode])[];
   /** shown before the chosen option */
   prefix?: string;
   disabled?: boolean;

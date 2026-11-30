@@ -360,6 +360,17 @@ span.pl-fold-it {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.pl-answer {
+  max-height: 46vh;
+  overflow-y: auto;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+.pl-answer.is-bad {
+  color: var(--ink-red);
+}
 .pl-moretabs.is-on {
   color: var(--ink-blue);
 }

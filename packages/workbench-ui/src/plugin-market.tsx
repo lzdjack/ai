@@ -2,19 +2,22 @@
 // open one adds in the middle, what it may reach and which events it hears on the right. Installing,
 // switching on and off, upgrading and uninstalling need `core:plugins:manage` (the row's `manage`
 // gate); everybody else reads. What a plugin shows elsewhere follows by itself (aboutModules).
-import type {
-  ApproveModulePermissionsRequest,
-  HostScope,
-  InstallModuleRequest,
-  ModuleList,
-  ModuleRow,
-  SetAssistantReadsRequest,
-  SetModuleStateRequest,
+import {
+  CUSTOM_KINDS,
+  type ApproveModulePermissionsRequest,
+  type CustomKind,
+  type HostScope,
+  type InstallModuleRequest,
+  type ModuleList,
+  type ModuleRow,
+  type SetAssistantReadsRequest,
+  type SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
 import {
   CheckBoldIcon,
   ChevronRightIcon,
   ScrollArea,
+  PlusIcon,
   SearchIcon,
   Seg,
   useT,
@@ -22,12 +25,14 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { errText } from './onboarding-parts.tsx';
+import { KindMark, OwnPluginDrawer, type OwnPluginCalls } from './own-plugin-drawers.tsx';
 import { PluginSettingsDrawer, type PluginSettingsCalls } from './plugin-settings.tsx';
 import { PluginMark } from './plugin-slots.tsx';
 import { Dialog } from './review-dialogs.tsx';
 import { SmallDialog } from './settings-parts.tsx';
 
 export interface MarketCalls extends PluginSettingsCalls {
+  own: OwnPluginCalls;
   modules(): Promise<ModuleList>;
   install(id: string, body: InstallModuleRequest): Promise<ModuleRow>;
   setState(id: string, body: SetModuleStateRequest): Promise<ModuleRow>;
@@ -56,6 +61,7 @@ function kindsOf(m: ModuleRow, t: Translate) {
   const c = m.contributes;
   const caps = capsOf(m).length;
   return [
+    ...(m.custom ? [t(`mk.own.kind.${m.custom.kind}`)] : []),
     ...(c.connectors ?? []).map((x) => t(`mk.kind.connector.${x.category}`)),
     ...(c.runtimes?.length ? [t('mk.kind.runtime')] : []),
     ...(c.themes?.length ? [t('mk.kind.theme')] : []),
@@ -86,6 +92,8 @@ export function PluginMarket(p: {
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const [act, setAct] = useState<{ kind: Act; id: string } | null>(null);
+  /** a plugin of the workspace's own that is made or changed */
+  const [making, setMaking] = useState<{ kind: CustomKind; id: string | null } | null>(null);
 
   const load = useCallback(
     () =>
@@ -107,15 +115,17 @@ export function PluginMarket(p: {
   const word = q.trim().toLowerCase();
   const shown = all.filter(
     (m) =>
-      (filter === 'all' || (filter === 'installed' && installed(m))) &&
+      (filter === 'all' || (filter === 'installed' ? installed(m) : !!m.custom)) &&
       (!word || `${m.name} ${m.id} ${kindsOf(m, t)}`.toLowerCase().includes(word)),
   );
   const groups = [
-    { key: 'installed', items: shown.filter(installed) },
-    { key: 'available', items: shown.filter((m) => !installed(m)) },
+    { key: 'installed', items: shown.filter((m) => installed(m) && !m.custom) },
+    { key: 'own', items: shown.filter((m) => m.custom) },
+    { key: 'available', items: shown.filter((m) => !installed(m) && !m.custom) },
   ].filter((g) => g.items.length);
   const open =
     all.find((m) => m.id === picked) ?? groups[0]?.items[0] ?? (word ? null : (all[0] ?? null));
+  const canMake = all.some((m) => m.manage.allowed);
   const acting = act ? all.find((m) => m.id === act.id) : undefined;
 
   /** what came back takes the row's place; the live event reads the list again after it */
@@ -130,6 +140,14 @@ export function PluginMarket(p: {
       <section className="glass panel col wb-list mk-list">
         <div className="row" style={{ padding: '0 8px 8px' }}>
           <span className="f18 w7 grow">{t('mk.title')}</span>
+          {canMake ? (
+            <MakeMenu
+              label={t('mk.own.add')}
+              className="cc-btn cc-btn-sm cc-btn-sec"
+              plus
+              onPick={(kind) => setMaking({ kind, id: null })}
+            />
+          ) : null}
         </div>
         <label className="cc-search cc-search-sm mk-search">
           <SearchIcon width={14} height={14} />
@@ -190,12 +208,17 @@ export function PluginMarket(p: {
             key={open.id}
             m={open}
             onAct={(kind) => setAct({ kind, id: open.id })}
+            onEdit={() => open.custom && setMaking({ kind: open.custom.kind, id: open.id })}
             onConnectors={p.onConnectors}
             calls={calls}
             onRow={done}
             onFailed={load}
           />
-          <Rail m={open} onReview={() => setAct({ kind: 'review', id: open.id })} />
+          <Rail
+            m={open}
+            onReview={() => setAct({ kind: 'review', id: open.id })}
+            onMake={canMake ? (kind) => setMaking({ kind, id: null }) : undefined}
+          />
         </>
       ) : (
         <main className="glass panel col grow wb-main" />
@@ -208,10 +231,78 @@ export function PluginMarket(p: {
           calls={calls}
           onDone={done}
           onFailed={load}
+          onGone={() => {
+            setItems((xs) => xs?.filter((x) => x.id !== acting.id) ?? null);
+            setPicked(null);
+            setAct(null);
+          }}
           onClose={() => setAct(null)}
         />
       ) : null}
+      {making ? (
+        <OwnPluginDrawer
+          kind={making.kind}
+          id={making.id}
+          calls={calls.own}
+          onSaved={(x) =>
+            void load().then(() => {
+              setPicked(x.id);
+              setMaking(null);
+            })
+          }
+          onClose={() => setMaking(null)}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** 「私有插件」: which of the two ways. */
+function MakeMenu(p: {
+  label: string;
+  className: string;
+  plus?: boolean;
+  up?: boolean;
+  onPick: (kind: CustomKind) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="own-menu">
+      <button
+        type="button"
+        className={p.className}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {p.plus ? <PlusIcon width={13} height={13} strokeWidth={2.3} /> : null}
+        {p.label}
+      </button>
+      {open ? (
+        <>
+          <div className="ik-popscrim" onClick={() => setOpen(false)} />
+          <div className={`cc-menu ik-pop${p.up ? ' is-up' : ''}`}>
+            {CUSTOM_KINDS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                className="cc-menu-item"
+                onClick={() => {
+                  setOpen(false);
+                  p.onPick(k);
+                }}
+              >
+                <KindMark kind={k} size="sm" />
+                <span className="col">
+                  <span className="f13 w6">{t(`mk.own.${k}`)}</span>
+                  <span className="f12 t3">{t(`mk.own.${k}_sub`)}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </>
+      ) : null}
+    </span>
   );
 }
 
@@ -304,6 +395,8 @@ function Place(p: { tone: string; tag: string; title: string; sub: string; onOpe
 function Detail(p: {
   m: ModuleRow;
   onAct: (k: Act) => void;
+  /** one of the workspace's own */
+  onEdit: () => void;
   onConnectors: () => void;
   calls: MarketCalls;
   onRow: (m: ModuleRow) => void;
@@ -325,6 +418,17 @@ function Detail(p: {
         sub={t(`mk.slot_sub.${v.slot}`)}
       />
     )),
+    ...(m.custom && m.custom.place !== 'ticket'
+      ? [
+          <Place
+            key="flow"
+            tone="b"
+            tag={t('mk.place.flow')}
+            title={m.name}
+            sub={t('mk.place.flow_sub')}
+          />,
+        ]
+      : []),
     ...(c.connectors ?? []).map((x) => (
       <Place
         key={x.category}
@@ -369,7 +473,7 @@ function Detail(p: {
       <div className="row g14 mk-head">
         <PluginMark item={markOf(m)} size={52} />
         <div className="col grow" style={{ gap: 5 }}>
-          <div className="row g8">
+          <div className="row g8 mk-title">
             <h1 className="mk-name ell">{m.name}</h1>
             <span className={`cc-tag ${m.state === 'enabled' ? 'cc-tag-g' : 'cc-tag-n'}`}>
               {t(`mk.state.${m.state}`)}
@@ -391,10 +495,30 @@ function Detail(p: {
               {t('mk.settings')}
             </button>
           ) : null}
-          {!can ? null : !installed(m) ? (
-            <button type="button" className="cc-btn cc-btn-pri" onClick={() => p.onAct('install')}>
-              {t(m.state === 'uninstalled' ? 'mk.reinstall' : 'mk.install')}
+          {can && m.custom && installed(m) ? (
+            <button type="button" className="cc-btn mk-set" onClick={p.onEdit}>
+              {t('mk.own.edit')}
             </button>
+          ) : null}
+          {!can ? null : !installed(m) ? (
+            <>
+              <button
+                type="button"
+                className="cc-btn cc-btn-pri"
+                onClick={() => p.onAct('install')}
+              >
+                {t(m.state === 'uninstalled' ? 'mk.reinstall' : 'mk.install')}
+              </button>
+              {m.custom ? (
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-red"
+                  onClick={() => p.onAct('delete')}
+                >
+                  {t('mk.own.delete')}
+                </button>
+              ) : null}
+            </>
           ) : (
             <>
               {m.upgradable && !m.projected ? (
@@ -552,7 +676,7 @@ function AssistantReads(p: {
 
 // ---------- what it may reach, what it hears ----------
 
-function Rail(p: { m: ModuleRow; onReview: () => void }) {
+function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKind) => void }) {
   const t = useT();
   const { m } = p;
   const events = (m.contributes.capabilities ?? []).filter((c) => c.kind === 'event');
@@ -624,6 +748,20 @@ function Rail(p: { m: ModuleRow; onReview: () => void }) {
               <div className="f13 t2">{t('mk.events_none')}</div>
             )}
           </div>
+          {p.onMake ? (
+            <div className="card mk-rcard">
+              <div className="wb-mini">{t('mk.own.card')}</div>
+              <div className="f12 t2" style={{ lineHeight: 1.6, marginBottom: 11 }}>
+                {t('mk.own.card_sub')}
+              </div>
+              <MakeMenu
+                label={t('mk.own.card_import')}
+                className="cc-btn cc-btn-sm cc-btn-pri own-import"
+                up
+                onPick={p.onMake}
+              />
+            </div>
+          ) : null}
         </div>
       </ScrollArea>
     </aside>
@@ -632,7 +770,7 @@ function Rail(p: { m: ModuleRow; onReview: () => void }) {
 
 // ---------- what is done to it ----------
 
-type Act = 'install' | 'review' | 'upgrade' | 'enable' | 'off' | 'settings';
+type Act = 'install' | 'review' | 'upgrade' | 'enable' | 'off' | 'settings' | 'delete';
 
 function ActDialog(p: {
   kind: Act;
@@ -641,6 +779,8 @@ function ActDialog(p: {
   onDone: (m: ModuleRow) => void;
   /** someone else may have changed it: the list is read again */
   onFailed: () => Promise<unknown>;
+  /** its makers removed it */
+  onGone: () => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -651,11 +791,11 @@ function ActDialog(p: {
     m.state === 'disabled' ? 'uninstall' : 'disable',
   );
   const rev = m.rev === null ? {} : { rev: m.rev };
-  const run = (send: () => Promise<ModuleRow>) => {
+  const run = <T,>(send: () => Promise<T>, then: (r: T) => void) => {
     if (busy) return;
     setBusy(true);
     setError(null);
-    send().then(p.onDone, (e: unknown) => {
+    send().then(then, (e: unknown) => {
       setError(errText(e));
       setBusy(false);
       void p.onFailed();
@@ -675,13 +815,15 @@ function ActDialog(p: {
           error={error}
           onClose={p.onClose}
           onSubmit={(scopes, keys) =>
-            run(() =>
-              p.kind === 'install'
-                ? calls.install(m.id, { host_scopes: scopes })
-                : calls.approve(m.id, {
-                    ...(scopes.length ? { host_scopes: scopes } : {}),
-                    ...(keys.length ? { keys } : {}),
-                  }),
+            run(
+              () =>
+                p.kind === 'install'
+                  ? calls.install(m.id, { host_scopes: scopes })
+                  : calls.approve(m.id, {
+                      ...(scopes.length ? { host_scopes: scopes } : {}),
+                      ...(keys.length ? { keys } : {}),
+                    }),
+              p.onDone,
             )
           }
         />
@@ -698,10 +840,12 @@ function ActDialog(p: {
           error={error}
           onClose={p.onClose}
           onSubmit={() =>
-            run(() =>
-              p.kind === 'enable'
-                ? calls.setState(m.id, { state: 'enabled', ...rev })
-                : calls.upgrade(m.id, m.rev),
+            run(
+              () =>
+                p.kind === 'enable'
+                  ? calls.setState(m.id, { state: 'enabled', ...rev })
+                  : calls.upgrade(m.id, m.rev),
+              p.onDone,
             )
           }
         />
@@ -740,12 +884,28 @@ function ActDialog(p: {
           error={error}
           onClose={p.onClose}
           onSubmit={() =>
-            run(() =>
-              how === 'disable'
-                ? calls.setState(m.id, { state: 'disabled', ...rev })
-                : calls.uninstall(m.id, m.rev),
+            run(
+              () =>
+                how === 'disable'
+                  ? calls.setState(m.id, { state: 'disabled', ...rev })
+                  : calls.uninstall(m.id, m.rev),
+              p.onDone,
             )
           }
+        />
+      );
+    case 'delete':
+      return (
+        <SmallDialog
+          title={t('mk.own.delete_ask', { name: m.name })}
+          body={<div className="f13 t2 mk-dlg-body">{t('mk.own.delete_sub')}</div>}
+          action={t('mk.own.delete')}
+          cancel={t('mk.cancel')}
+          danger
+          busy={busy}
+          error={error}
+          onClose={p.onClose}
+          onSubmit={() => run(() => calls.own.remove(m.id), p.onGone)}
         />
       );
   }

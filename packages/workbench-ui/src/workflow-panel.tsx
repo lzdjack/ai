@@ -25,8 +25,12 @@ import {
   Seg,
   useT,
 } from '@cloudcraft/ui-kit';
+import { PluginFields, fieldArguments, type FieldValues } from './plugin-fields.tsx';
 import { KindIcon, PHASE_DOT } from './workflow-node.tsx';
 import { chainOrder, gateNode, patchNode, setGateFail } from './workflow-graph.ts';
+
+/** what a step's texts may name; filled in with the ticket's own when the step runs */
+const STEP_VARS = '{{ticket}} {{title}} {{project}}';
 
 export interface Choice {
   key: string | null;
@@ -535,6 +539,19 @@ export function NodePanel(p: {
         return s ? (
           <Field title={s.plugin_name} hint={s.description || undefined}>
             <div className="f13">{s.title}</div>
+            {s.fields.length ? (
+              <>
+                <div className="f12 t3" style={{ marginTop: 6 }}>
+                  {t('wfe.p.plugin_args_hint', { vars: STEP_VARS })}
+                </div>
+                <PluginFields
+                  fields={s.fields}
+                  values={(c.arguments as FieldValues | undefined) ?? {}}
+                  disabled={!editable}
+                  onChange={(v) => conf({ arguments: fieldArguments(s.fields, v) })}
+                />
+              </>
+            ) : null}
           </Field>
         ) : (
           <div className="f12 t3">{t('wfe.p.plugin_none')}</div>

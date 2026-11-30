@@ -57,8 +57,13 @@
   border-bottom: 1px solid var(--hair);
 }
 .mk-name {
+  max-width: 100%;
   font-size: 19px;
   font-weight: 700;
+}
+.mk-title {
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 .mk-body {
   gap: 12px;
@@ -204,4 +209,231 @@ button.mk-place:hover {
 .mk-opt.is-on {
   background: color-mix(in srgb, var(--blue) 10%, transparent);
   border-color: color-mix(in srgb, var(--blue) 35%, transparent);
+}
+
+/* —— 私有插件：导入 YAML、接入 MCP（定稿图 PC-插件市场-导入YAML / 接入MCP）—— */
+.own-mark.is-yaml {
+  background: linear-gradient(155deg, #34d0b6, #0e9f8a);
+}
+.own-mark.is-mcp {
+  background: linear-gradient(155deg, #a86bff, #6d3df0);
+}
+.own-mark.is-sm {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+.own-drop {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1.5px dashed color-mix(in srgb, var(--text) 20%, transparent);
+}
+.own-code {
+  border-radius: 14px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  overflow: hidden;
+}
+.own-code:focus-within {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+.own-code-scroll {
+  --own-line: 21px;
+  position: relative;
+  display: flex;
+  margin: 10px 0;
+  max-height: 336px;
+  overflow: auto;
+  scrollbar-width: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: var(--own-line);
+}
+.own-code-nums {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  width: 42px;
+  padding-left: 12px;
+  color: var(--text-3);
+  user-select: none;
+  pointer-events: none;
+}
+.own-code-nums .is-bad {
+  color: var(--ink-red);
+  box-shadow: inset 2px 0 0 var(--red);
+  margin-left: -12px;
+  padding-left: 12px;
+}
+.own-code textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px 0 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  white-space: pre;
+  field-sizing: content;
+}
+.own-code-bad {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--own-line);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  pointer-events: none;
+}
+.own-issue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 12px 6px 42px;
+  border: 0;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-red);
+  background: color-mix(in srgb, var(--red) 7%, transparent);
+  cursor: pointer;
+}
+.own-issue svg {
+  flex: none;
+}
+.own-left {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: color-mix(in srgb, var(--red) 6%, var(--glass-2));
+}
+.own-left .w7 {
+  color: var(--ink-red);
+}
+.own-step {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+.own-step-n {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+}
+.own-step-n.is-run {
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+  color: var(--ink-blue);
+}
+.own-step-n.is-wait {
+  background: color-mix(in srgb, var(--orange) 16%, transparent);
+  color: var(--ink-orange);
+}
+.own-place,
+.own-note {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--well);
+}
+.own-note {
+  line-height: 1.55;
+}
+.own-note svg {
+  flex: none;
+  color: var(--ink-blue);
+}
+.own-2 > div {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.own-look {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.own-look.is-approval {
+  background: #7a5af0;
+}
+.own-look.is-data {
+  background: #1c7c54;
+}
+.own-look.is-deploy {
+  background: #c2540a;
+}
+.own-look.is-message {
+  background: #0a6bd6;
+}
+.own-look.is-service {
+  background: #4b5563;
+}
+.own-conn {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--well);
+}
+.own-conn.is-ok {
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.own-conn.is-bad {
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  color: var(--ink-red);
+}
+.own-conn .ob-lnk:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.own-tick {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: var(--btn-ok-bg);
+}
+.own-tool {
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.own-menu {
+  position: relative;
+}
+.own-menu .own-import {
+  width: 100%;
+}
+.own-menu:has(.own-import) {
+  display: block;
+}
+.own-menu .ik-pop {
+  right: 0;
+  min-width: 230px;
+}
+.own-menu .cc-menu-item {
+  height: auto;
+  padding: 8px 10px;
+  gap: 10px;
+  text-align: left;
+}
+
+/* —— 插件按钮要填的内容 —— */
+.pl-field {
+  margin-top: 10px;
 }
