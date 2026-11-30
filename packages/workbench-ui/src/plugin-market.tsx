@@ -1,0 +1,777 @@
+// Dock「插件市场」(01 §15.1; design PC-插件市场): every plugin of the workspace on the left, what the
+// open one adds in the middle, what it may reach and which events it hears on the right. Installing,
+// switching on and off, upgrading and uninstalling need `core:plugins:manage` (the row's `manage`
+// gate); everybody else reads. What a plugin shows elsewhere follows by itself (aboutModules).
+import type {
+  ApproveModulePermissionsRequest,
+  HostScope,
+  InstallModuleRequest,
+  ModuleList,
+  ModuleRow,
+  SetModuleStateRequest,
+} from '@cloudcraft/core-protocol';
+import {
+  CheckBoldIcon,
+  ChevronRightIcon,
+  ScrollArea,
+  SearchIcon,
+  Seg,
+  useT,
+  type Translate,
+} from '@cloudcraft/ui-kit';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { errText } from './onboarding-parts.tsx';
+import { PluginSettingsDrawer, type PluginSettingsCalls } from './plugin-settings.tsx';
+import { PluginMark } from './plugin-slots.tsx';
+import { Dialog } from './review-dialogs.tsx';
+import { SmallDialog } from './settings-parts.tsx';
+
+export interface MarketCalls extends PluginSettingsCalls {
+  modules(): Promise<ModuleList>;
+  install(id: string, body: InstallModuleRequest): Promise<ModuleRow>;
+  setState(id: string, body: SetModuleStateRequest): Promise<ModuleRow>;
+  upgrade(id: string, rev: number | null): Promise<ModuleRow>;
+  approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
+  uninstall(id: string, rev: number | null): Promise<ModuleRow>;
+}
+
+type Filter = 'all' | 'installed' | 'private';
+
+const installed = (m: ModuleRow) => m.state === 'enabled' || m.state === 'disabled';
+const markOf = (m: ModuleRow) => ({ module_id: m.id, module_name: m.name, icon: m.icon });
+/** what it may be allowed yet: scopes left out so far and permissions an upgrade added or raised */
+const waiting = (m: ModuleRow) => ({
+  scopes: m.state === 'enabled' ? m.host_scopes.filter((x) => !x.approved) : [],
+  keys: m.state === 'enabled' ? m.permissions.filter((x) => x.pending) : [],
+});
+const waitingCount = (m: ModuleRow) => waiting(m).scopes.length + waiting(m).keys.length;
+
+const capsOf = (m: ModuleRow) =>
+  (m.contributes.capabilities ?? []).filter((c) => c.kind !== 'event');
+
+/** What it adds, as one line: there is no written description in a manifest. */
+function kindsOf(m: ModuleRow, t: Translate) {
+  const c = m.contributes;
+  const caps = capsOf(m).length;
+  return [
+    ...(c.connectors ?? []).map((x) => t(`mk.kind.connector.${x.category}`)),
+    ...(c.runtimes?.length ? [t('mk.kind.runtime')] : []),
+    ...(c.themes?.length ? [t('mk.kind.theme')] : []),
+    ...(c.views?.length ? [t('mk.kind.views', { n: c.views.length })] : []),
+    ...(caps ? [t('mk.kind.caps', { n: caps })] : []),
+  ].join(' · ');
+}
+
+/** The installed ones stay together by what they are: extensions, connectors, engines, themes. */
+const rank = (m: ModuleRow) => {
+  const c = m.contributes;
+  if (c.views?.length || c.capabilities?.length) return 0;
+  return c.connectors?.length ? 1 : c.runtimes?.length ? 2 : 3;
+};
+
+export function PluginMarket(p: {
+  calls: MarketCalls;
+  /** runs a read now and again whenever a plugin changes; returns the stop */
+  follow: (read: () => Promise<unknown>) => () => void;
+  /** 设置 → 连接器 */
+  onConnectors: () => void;
+}) {
+  const t = useT();
+  const { calls, follow } = p;
+  const [items, setItems] = useState<ModuleRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState<string | null>(null);
+  const [act, setAct] = useState<{ kind: Act; id: string } | null>(null);
+
+  const load = useCallback(
+    () =>
+      calls.modules().then(
+        (r) => {
+          setItems(r.items);
+          setError(null);
+        },
+        (e: unknown) => setError(errText(e)),
+      ),
+    [calls],
+  );
+  useEffect(() => follow(load), [follow, load]);
+
+  const all = useMemo(
+    () => [...(items ?? [])].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)),
+    [items],
+  );
+  const word = q.trim().toLowerCase();
+  const shown = all.filter(
+    (m) =>
+      (filter === 'all' || (filter === 'installed' && installed(m))) &&
+      (!word || `${m.name} ${m.id} ${kindsOf(m, t)}`.toLowerCase().includes(word)),
+  );
+  const groups = [
+    { key: 'installed', items: shown.filter(installed) },
+    { key: 'available', items: shown.filter((m) => !installed(m)) },
+  ].filter((g) => g.items.length);
+  const open =
+    all.find((m) => m.id === picked) ?? groups[0]?.items[0] ?? (word ? null : (all[0] ?? null));
+  const acting = act ? all.find((m) => m.id === act.id) : undefined;
+
+  /** what came back takes the row's place; the live event reads the list again after it */
+  const done = (m: ModuleRow) => {
+    setItems((xs) => xs?.map((x) => (x.id === m.id ? m : x)) ?? null);
+    setPicked(m.id);
+    setAct(null);
+  };
+
+  return (
+    <>
+      <section className="glass panel col wb-list mk-list">
+        <div className="row" style={{ padding: '0 8px 8px' }}>
+          <span className="f18 w7 grow">{t('mk.title')}</span>
+        </div>
+        <label className="cc-search cc-search-sm mk-search">
+          <SearchIcon width={14} height={14} />
+          <input
+            value={q}
+            placeholder={t('mk.search')}
+            aria-label={t('mk.search')}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </label>
+        <div className="sk-filter mk-filter">
+          <Seg
+            size="sm"
+            value={filter}
+            onChange={setFilter}
+            items={[
+              { key: 'all', label: t('mk.filter.all', { n: all.length }) },
+              {
+                key: 'installed',
+                label: t('mk.filter.installed', { n: all.filter(installed).length }),
+              },
+              { key: 'private', label: t('mk.filter.private') },
+            ]}
+          />
+        </div>
+        <ScrollArea className="grow">
+          {groups.map((g) => (
+            <div key={g.key}>
+              <div className="wb-group">
+                {t(`mk.group.${g.key}`)}
+                <span>{g.items.length}</span>
+              </div>
+              {g.items.map((m) => (
+                <Row
+                  key={m.id}
+                  m={m}
+                  on={open?.id === m.id}
+                  onSelect={() => setPicked(m.id)}
+                  onInstall={() => setAct({ kind: 'install', id: m.id })}
+                />
+              ))}
+            </div>
+          ))}
+          {!items ? (
+            <div className="f12 t3 mk-none">{error ?? t('set.loading')}</div>
+          ) : groups.length ? null : (
+            <div className="f12 t3 mk-none">
+              {t(
+                word ? 'mk.none.search' : filter === 'private' ? 'mk.none.private' : 'mk.none.all',
+              )}
+            </div>
+          )}
+        </ScrollArea>
+      </section>
+      {open ? (
+        <>
+          <Detail
+            key={open.id}
+            m={open}
+            onAct={(kind) => setAct({ kind, id: open.id })}
+            onConnectors={p.onConnectors}
+          />
+          <Rail m={open} onReview={() => setAct({ kind: 'review', id: open.id })} />
+        </>
+      ) : (
+        <main className="glass panel col grow wb-main" />
+      )}
+      {act && acting ? (
+        <ActDialog
+          key={act.kind + act.id}
+          kind={act.kind}
+          m={acting}
+          calls={calls}
+          onDone={done}
+          onFailed={load}
+          onClose={() => setAct(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: () => void }) {
+  const t = useT();
+  const { m } = p;
+  const badge: [string, string] | null =
+    m.state === 'disabled'
+      ? ['n', 'mk.badge.disabled']
+      : waitingCount(m)
+        ? ['o', 'mk.badge.waiting']
+        : m.upgradable
+          ? ['o', 'mk.badge.upgrade']
+          : m.state === 'enabled'
+            ? ['g', 'mk.badge.enabled']
+            : m.state === 'uninstalled'
+              ? ['n', 'mk.badge.uninstalled']
+              : null;
+  return (
+    <div
+      className={`wb-row mk-row${p.on ? ' is-on' : ''}`}
+      role="button"
+      tabIndex={0}
+      aria-current={p.on ? 'true' : undefined}
+      onClick={p.onSelect}
+      onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && p.onSelect()}
+    >
+      <PluginMark item={markOf(m)} size={34} />
+      <div className="grow">
+        <div className="row g6">
+          <span className="wb-row-title ell grow">{m.name}</span>
+          {badge ? (
+            <span className={`cc-tag ${p.on ? 'sk-tag-on' : `cc-tag-${badge[0]}`}`}>
+              {t(badge[1])}
+            </span>
+          ) : null}
+          {!installed(m) && m.manage.allowed ? (
+            <button
+              type="button"
+              className={`cc-btn cc-btn-xs mk-inst${p.on ? ' is-on' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                p.onInstall();
+              }}
+            >
+              {t(m.state === 'uninstalled' ? 'mk.reinstall' : 'mk.install')}
+            </button>
+          ) : null}
+        </div>
+        <div className="f12 t3 ell mk-sub">{kindsOf(m, t)}</div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- the open plugin ----------
+
+const SLOT_TONE = {
+  'dock.items': 'r',
+  'ticket.tabs': 'p',
+  'ticket.sidebar.cards': 'o',
+  'ticket.timeline.cards': 'g',
+  'ticket.actions': 'b',
+  'ticket.header.banner': 'o',
+  'topbar.widgets': 't',
+} as const;
+
+function Place(p: { tone: string; tag: string; title: string; sub: string; onOpen?: () => void }) {
+  const head = (
+    <>
+      <div className="row g6">
+        <span className={`cc-tag cc-tag-${p.tone}`}>{p.tag}</span>
+        <span className="f13 w6 ell">{p.title}</span>
+        {p.onOpen ? <ChevronRightIcon width={13} height={13} className="mk-go" /> : null}
+      </div>
+      <div className="f12 t3" style={{ marginTop: 5 }}>
+        {p.sub}
+      </div>
+    </>
+  );
+  return p.onOpen ? (
+    <button type="button" className="mk-place" onClick={p.onOpen}>
+      {head}
+    </button>
+  ) : (
+    <div className="mk-place">{head}</div>
+  );
+}
+
+function Detail(p: { m: ModuleRow; onAct: (k: Act) => void; onConnectors: () => void }) {
+  const t = useT();
+  const { m } = p;
+  const c = m.contributes;
+  const can = m.manage.allowed;
+  const caps = capsOf(m);
+  const craft = caps.flatMap((x) => (x.craft ?? []).map((slot) => ({ slot, cap: x })));
+  const places: ReactNode[] = [
+    ...(c.views ?? []).map((v) => (
+      <Place
+        key={v.id}
+        tone={SLOT_TONE[v.slot]}
+        tag={t(`mk.slot.${v.slot}`)}
+        title={v.title ?? m.name}
+        sub={t(`mk.slot_sub.${v.slot}`)}
+      />
+    )),
+    ...(c.connectors ?? []).map((x) => (
+      <Place
+        key={x.category}
+        tone="p"
+        tag={t('mk.place.connector')}
+        title={t(
+          `cn.f.${x.category === 'code_source' ? 'code' : x.category === 'ticket_source' ? 'ticket' : 'other'}`,
+        )}
+        sub={t('mk.place.connector_sub')}
+        onOpen={p.onConnectors}
+      />
+    )),
+    ...(c.runtimes ?? []).map((x) => (
+      <Place
+        key={x.id}
+        tone="b"
+        tag={t('mk.place.runtime')}
+        title={m.name}
+        sub={t('mk.place.runtime_sub')}
+      />
+    )),
+    ...(c.themes ?? []).map((x) => (
+      <Place
+        key={x.id}
+        tone="t"
+        tag={t('mk.place.theme')}
+        title={x.name}
+        sub={t('mk.place.theme_sub')}
+      />
+    )),
+  ];
+  const note =
+    m.state === 'disabled'
+      ? t('mk.note.disabled')
+      : m.state === 'uninstalled'
+        ? t('mk.note.uninstalled')
+        : m.projected
+          ? t('mk.note.in_use')
+          : null;
+  return (
+    <main className="glass panel col grow wb-main mk-main">
+      <div className="row g14 mk-head">
+        <PluginMark item={markOf(m)} size={52} />
+        <div className="col grow" style={{ gap: 5 }}>
+          <div className="row g8">
+            <h1 className="mk-name ell">{m.name}</h1>
+            <span className={`cc-tag ${m.state === 'enabled' ? 'cc-tag-g' : 'cc-tag-n'}`}>
+              {t(`mk.state.${m.state}`)}
+            </span>
+            <span className="cc-tag cc-tag-n mono">v{m.installed_version ?? m.version}</span>
+            {installed(m) ? (
+              <span className="cc-tag cc-tag-n" title={t('mk.projects_tip')}>
+                {t('mk.projects')}
+              </span>
+            ) : null}
+          </div>
+          <div className="f12 t2" style={{ lineHeight: 1.5 }}>
+            {[kindsOf(m, t), note, can ? null : t('mk.read_only')].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+        <div className="row g8" style={{ flex: 'none' }}>
+          {m.state === 'enabled' && c.configuration ? (
+            <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('settings')}>
+              {t('mk.settings')}
+            </button>
+          ) : null}
+          {!can ? null : !installed(m) ? (
+            <button type="button" className="cc-btn cc-btn-pri" onClick={() => p.onAct('install')}>
+              {t(m.state === 'uninstalled' ? 'mk.reinstall' : 'mk.install')}
+            </button>
+          ) : (
+            <>
+              {m.upgradable && !m.projected ? (
+                <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('upgrade')}>
+                  {t('mk.upgrade', { v: m.version })}
+                </button>
+              ) : null}
+              {m.state === 'disabled' ? (
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-pri"
+                  onClick={() => p.onAct('enable')}
+                >
+                  {t('mk.enable')}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="cc-btn cc-btn-red"
+                disabled={m.projected}
+                onClick={() => p.onAct('off')}
+              >
+                {t(m.state === 'disabled' ? 'mk.uninstall' : 'mk.off')}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      <ScrollArea className="grow">
+        <div className="col mk-body">
+          <div className="card mk-card">
+            <div className="row">
+              <span className="mk-sec">{t('mk.places')}</span>
+              <span className="grow" />
+              <span className="f12 t3">{t('mk.places_sub')}</span>
+            </div>
+            {places.length ? (
+              <div className="mk-places">{places}</div>
+            ) : (
+              <div className="f12 t3" style={{ marginTop: 8 }}>
+                {t('mk.places_none')}
+              </div>
+            )}
+          </div>
+          {craft.length ? (
+            <div className="card mk-card">
+              <div className="row" style={{ marginBottom: 9 }}>
+                <span className="mk-sec">{t('mk.craft')}</span>
+                <span className="grow" />
+                <span className="f12 t3">{t('mk.craft_sub')}</span>
+              </div>
+              {craft.map((x) => (
+                <div key={`${x.slot}/${x.cap.name}`} className="mk-cmd">
+                  <span className="mk-cmd-k">craft {x.slot}</span>
+                  <span className="mk-cmd-v ell">{x.cap.name}</span>
+                  <span className="mk-cmd-n">{x.cap.title ?? ''}</span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {caps.length ? (
+            <div className="card mk-card">
+              <div className="row" style={{ marginBottom: 8 }}>
+                <span className="mk-sec">{t('mk.caps')}</span>
+                <span className="grow" />
+                <span className="f12 t3">{t('mk.caps_sub')}</span>
+              </div>
+              <div className="row g8 wrap">
+                {caps.map((x) => (
+                  <span key={x.name} className="mk-cap" title={x.description ?? x.title}>
+                    ✦ {x.name}
+                    {x.title ? <em>{x.title}</em> : null}
+                    {x.read_only ? null : <i>{t('mk.caps_write')}</i>}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </ScrollArea>
+    </main>
+  );
+}
+
+// ---------- what it may reach, what it hears ----------
+
+function Rail(p: { m: ModuleRow; onReview: () => void }) {
+  const t = useT();
+  const { m } = p;
+  const events = (m.contributes.capabilities ?? []).filter((c) => c.kind === 'event');
+  const on = installed(m);
+  const left = waitingCount(m);
+  return (
+    <aside className="glass panel col wb-rail mk-rail">
+      <ScrollArea className="grow">
+        <div className="col g12">
+          <div className="card mk-rcard">
+            <div className="wb-mini">{t('mk.perm')}</div>
+            {m.host_scopes.map((x) => (
+              <div key={x.scope} className="wb-kv">
+                <span className="t2">{t(`mk.scope.${x.scope}`)}</span>
+                {!on ? (
+                  <span className="f12 w6 t2">{t('mk.perm.needed')}</span>
+                ) : x.approved ? (
+                  <span className="f12 w6 mk-ok">✓ {t('mk.perm.allowed')}</span>
+                ) : (
+                  <span className="f12 w6 mk-wait">{t('mk.perm.not_allowed')}</span>
+                )}
+              </div>
+            ))}
+            {m.permissions.map((x) => (
+              <div key={x.key} className="wb-kv">
+                <span className="t2 row g6">
+                  {x.name}
+                  {x.risk_level === 'high' ? (
+                    <span className="cc-tag cc-tag-r">{t('mk.perm.high')}</span>
+                  ) : null}
+                </span>
+                {x.pending ? (
+                  <span className="f12 w6 mk-wait">{t('mk.perm.pending')}</span>
+                ) : (
+                  <span className="f12 t3">{t('mk.perm.by_role')}</span>
+                )}
+              </div>
+            ))}
+            {m.host_scopes.length || m.permissions.length ? null : (
+              <div className="f13 t2">{t('mk.perm.none')}</div>
+            )}
+            {left && m.manage.allowed ? (
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-pri mk-review"
+                onClick={p.onReview}
+              >
+                {t('mk.review', { n: left })}
+              </button>
+            ) : null}
+            <div className="f12 t3 mk-foot">{t('mk.perm.foot')}</div>
+          </div>
+          <div className="card mk-rcard">
+            <div className="wb-mini">{t('mk.events')}</div>
+            {events.length ? (
+              events.map((e, i) => (
+                <div key={e.name} className="wb-tl">
+                  <div className="wb-tl-rail">
+                    <span className="wb-tl-bul" style={{ background: 'var(--green)' }} />
+                    {i < events.length - 1 ? <i /> : null}
+                  </div>
+                  <div style={{ paddingBottom: i < events.length - 1 ? 10 : 0, minWidth: 0 }}>
+                    <div className="f13 w6 mono ell">{e.name}</div>
+                    <div className="f12 t3">{t(`mk.event.${e.name}`)}</div>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="f13 t2">{t('mk.events_none')}</div>
+            )}
+          </div>
+        </div>
+      </ScrollArea>
+    </aside>
+  );
+}
+
+// ---------- what is done to it ----------
+
+type Act = 'install' | 'review' | 'upgrade' | 'enable' | 'off' | 'settings';
+
+function ActDialog(p: {
+  kind: Act;
+  m: ModuleRow;
+  calls: MarketCalls;
+  onDone: (m: ModuleRow) => void;
+  /** someone else may have changed it: the list is read again */
+  onFailed: () => Promise<unknown>;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const { m, calls } = p;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [how, setHow] = useState<'disable' | 'uninstall'>(
+    m.state === 'disabled' ? 'uninstall' : 'disable',
+  );
+  const rev = m.rev === null ? {} : { rev: m.rev };
+  const run = (send: () => Promise<ModuleRow>) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    send().then(p.onDone, (e: unknown) => {
+      setError(errText(e));
+      setBusy(false);
+      void p.onFailed();
+    });
+  };
+
+  switch (p.kind) {
+    case 'settings':
+      return <PluginSettingsDrawer calls={calls} plugin={markOf(m)} onClose={p.onClose} />;
+    case 'install':
+    case 'review':
+      return (
+        <AllowDialog
+          m={m}
+          review={p.kind === 'review'}
+          busy={busy}
+          error={error}
+          onClose={p.onClose}
+          onSubmit={(scopes, keys) =>
+            run(() =>
+              p.kind === 'install'
+                ? calls.install(m.id, { host_scopes: scopes })
+                : calls.approve(m.id, {
+                    ...(scopes.length ? { host_scopes: scopes } : {}),
+                    ...(keys.length ? { keys } : {}),
+                  }),
+            )
+          }
+        />
+      );
+    case 'enable':
+    case 'upgrade':
+      return (
+        <SmallDialog
+          title={t(`mk.ask.${p.kind}`, { name: m.name, v: m.version })}
+          body={<div className="f13 t2 mk-dlg-body">{t(`mk.ask.${p.kind}_sub`)}</div>}
+          action={t(p.kind === 'enable' ? 'mk.enable' : 'mk.upgrade', { v: m.version })}
+          cancel={t('mk.cancel')}
+          busy={busy}
+          error={error}
+          onClose={p.onClose}
+          onSubmit={() =>
+            run(() =>
+              p.kind === 'enable'
+                ? calls.setState(m.id, { state: 'enabled', ...rev })
+                : calls.upgrade(m.id, m.rev),
+            )
+          }
+        />
+      );
+    case 'off':
+      return (
+        <SmallDialog
+          title={t(m.state === 'disabled' ? 'mk.ask.uninstall' : 'mk.ask.off', { name: m.name })}
+          body={
+            <div className="col g8 mk-dlg-body" role="radiogroup">
+              {(m.state === 'disabled'
+                ? (['uninstall'] as const)
+                : (['disable', 'uninstall'] as const)
+              ).map((x) => (
+                <button
+                  key={x}
+                  type="button"
+                  role="radio"
+                  aria-checked={how === x}
+                  className={`row g10 mk-opt${how === x ? ' is-on' : ''}`}
+                  onClick={() => setHow(x)}
+                >
+                  <span className={`cc-radio${how === x ? ' is-checked' : ''}`} aria-hidden />
+                  <span className="col grow" style={{ gap: 3 }}>
+                    <span className="f13 w7">{t(`mk.${x}`)}</span>
+                    <span className="f12 t2">{t(`mk.ask.${x}_sub`)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          }
+          action={t(`mk.${how}`)}
+          cancel={t('mk.cancel')}
+          danger
+          busy={busy}
+          error={error}
+          onClose={p.onClose}
+          onSubmit={() =>
+            run(() =>
+              how === 'disable'
+                ? calls.setState(m.id, { state: 'disabled', ...rev })
+                : calls.uninstall(m.id, m.rev),
+            )
+          }
+        />
+      );
+  }
+}
+
+/**
+ * Installing: the Host API scopes it asks for, each one allowed or left out, and the permissions it
+ * brings, which no role holds afterwards. Reviewing: what is left to allow, nothing ticked.
+ */
+function AllowDialog(p: {
+  m: ModuleRow;
+  review: boolean;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSubmit: (scopes: HostScope[], keys: string[]) => void;
+}) {
+  const t = useT();
+  const { m, review } = p;
+  const scopes = review ? waiting(m).scopes : m.host_scopes;
+  const perms = review ? waiting(m).keys : m.permissions;
+  const [on, setOn] = useState<ReadonlySet<string>>(
+    () => new Set(review ? [] : scopes.map((x) => x.scope)),
+  );
+  const flip = (k: string) => {
+    const next = new Set(on);
+    if (!next.delete(k)) next.add(k);
+    setOn(next);
+  };
+  const tick = (k: string, label: string) => (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={on.has(k)}
+      aria-label={label}
+      className={`cc-checkbox${on.has(k) ? ' is-checked' : ''}`}
+      onClick={() => flip(k)}
+    >
+      {on.has(k) ? <CheckBoldIcon width={11} height={11} /> : null}
+    </button>
+  );
+  return (
+    <Dialog
+      width={520}
+      icon={<PluginMark item={markOf(m)} size={36} />}
+      iconClass="mk-dlg-ic"
+      title={t(review ? 'mk.ask.review' : 'mk.ask.install', { name: m.name })}
+      sub={t(review ? 'mk.ask.review_sub' : 'mk.ask.install_sub')}
+      onClose={p.onClose}
+      footer={
+        <>
+          <span className="grow" />
+          <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
+            {t('mk.cancel')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-md cc-btn-pri"
+            disabled={p.busy || (review && !on.size)}
+            onClick={() =>
+              p.onSubmit(
+                scopes.map((x) => x.scope).filter((x) => on.has(x)),
+                review ? perms.map((x) => x.key).filter((x) => on.has(x)) : [],
+              )
+            }
+          >
+            {t(review ? 'mk.allow' : m.state === 'uninstalled' ? 'mk.reinstall' : 'mk.install')}
+          </button>
+        </>
+      }
+    >
+      <div className="col mk-dlg-body">
+        {scopes.length ? (
+          <>
+            <div className="wb-mini">{t('mk.ask.scopes')}</div>
+            {scopes.map((x) => (
+              <div key={x.scope} className="wb-kv">
+                <span>{t(`mk.scope.${x.scope}`)}</span>
+                {tick(x.scope, t(`mk.scope.${x.scope}`))}
+              </div>
+            ))}
+          </>
+        ) : null}
+        {perms.length ? (
+          <>
+            <div className="wb-mini" style={{ marginTop: scopes.length ? 12 : 0 }}>
+              {t(review ? 'mk.ask.keys' : 'mk.ask.perms')}
+            </div>
+            {perms.map((x) => (
+              <div key={x.key} className="wb-kv">
+                <span className="row g6">
+                  {x.name}
+                  {x.risk_level === 'high' ? (
+                    <span className="cc-tag cc-tag-r">{t('mk.perm.high')}</span>
+                  ) : null}
+                </span>
+                {review ? tick(x.key, x.name) : null}
+              </div>
+            ))}
+          </>
+        ) : null}
+        {scopes.length || perms.length ? null : <div className="f13 t2">{t('mk.perm.none')}</div>}
+        {m.state === 'uninstalled' && m.snapshot_expires_at ? (
+          <div className="f12 t3" style={{ marginTop: 10 }}>
+            {t('mk.ask.reinstall_sub')}
+          </div>
+        ) : null}
+        {p.error ? <div className="wb-err">{p.error}</div> : null}
+      </div>
+    </Dialog>
+  );
+}

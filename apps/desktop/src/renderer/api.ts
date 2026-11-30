@@ -28,6 +28,8 @@ import type {
   FlowStatus,
   Me,
   PluginInfo,
+  ModuleList,
+  ModuleRow,
   ProjectSkillList,
   ProjectRow,
   OtpRequest,
@@ -95,6 +97,7 @@ import type {
   OnboardingCalls,
   OrgCalls,
   PlatformCalls,
+  MarketCalls,
   PluginCalls,
   SettingsCalls,
   SkillCalls,
@@ -500,6 +503,23 @@ export function pluginCalls(ws: string): PluginCalls {
       ),
     saveSettings: (id, body) =>
       call<PluginSettingsView>('PUT', `${w}/modules/${encodeURIComponent(id)}/settings`, body),
+  };
+}
+
+export function marketCalls(ws: string): MarketCalls {
+  const w = `/v1/workspaces/${ws}/modules`;
+  const of = (id: string) => `${w}/${encodeURIComponent(id)}`;
+  const at = (rev: number | null) => (rev === null ? '' : `?rev=${rev}`);
+  const { settings, saveSettings } = pluginCalls(ws);
+  return {
+    settings,
+    saveSettings,
+    modules: () => call<ModuleList>('GET', w),
+    install: (id, body) => call<ModuleRow>('POST', `${of(id)}/install`, body),
+    setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),
+    upgrade: (id, rev) => call<ModuleRow>('POST', `${of(id)}/upgrade${at(rev)}`),
+    approve: (id, body) => call<ModuleRow>('POST', `${of(id)}/permissions/approve`, body),
+    uninstall: (id, rev) => call<ModuleRow>('DELETE', `${of(id)}${at(rev)}`),
   };
 }
 
