@@ -299,3 +299,47 @@
 .st-log + .st-log {
   border-top: 1px solid var(--hair);
 }
+
+/* —— 改密码（定稿图 PC-设置-我的账号-改密码） —— */
+.cc-dialog.pw-dlg {
+  width: min(480px, calc(100vw - 32px));
+  padding: 22px 24px;
+}
+.pw-field {
+  display: block;
+  margin-top: 13px;
+}
+.pw-field > .wb-flabel {
+  display: block;
+}
+.pw-field > .cc-field-help,
+.pw-field > .cc-field-err {
+  margin-top: 5px;
+}
+.pw-field > .cc-field-help {
+  display: block;
+}
+.pw-eye {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text-3);
+  display: inline-flex;
+  flex: none;
+  cursor: pointer;
+}
+.pw-note {
+  margin-top: 14px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+.pw-note > svg {
+  color: var(--ink-blue);
+  flex: none;
+}
+.pw-ft {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hair);
+}

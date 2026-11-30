@@ -48,6 +48,7 @@ import {
   SettingsProjects,
   SkillsPage,
   platformOf,
+  type PasswordCalls,
   TicketList,
   TicketRail,
   TicketView,
@@ -227,6 +228,8 @@ export interface AppProps {
   onOpenWizard: (step: WizardStep, projectId: string | null) => void;
   /** the avatar's account menu */
   account: ReactNode;
+  /** 设置 → 我的账号 → 改密码 */
+  password: PasswordCalls;
 }
 
 export function App(p: AppProps) {
@@ -235,7 +238,15 @@ export function App(p: AppProps) {
   return <LiveApp {...p} />;
 }
 
-function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, account }: AppProps) {
+function LiveApp({
+  forcedTheme,
+  me,
+  workspaceId: ws,
+  entry,
+  onOpenWizard,
+  account,
+  password,
+}: AppProps) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(ws), [ws]);
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
@@ -794,6 +805,7 @@ function LiveApp({ forcedTheme, me, workspaceId: ws, entry, onOpenWizard, accoun
           <SettingsAccounts
             platform={platform}
             plugins={settings.plugins}
+            password={password}
             me={me}
             workspaceId={ws}
             nav={nav}

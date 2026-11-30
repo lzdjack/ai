@@ -618,6 +618,60 @@ describe('账号与空间（P2）', () => {
     ).toBe(200);
   });
 
+  it('改密码：旧密码错不收；改好后别的登录退出、这台换新令牌接着用，重启的进程也认', async () => {
+    const email = 'chpw@test.local';
+    const old = 'correct horse battery 9';
+    const u = await signUp(email, 'Pia');
+    const other = await call('POST', '/v1/auth/login', { email, password: old });
+    const change = (body: object, token: string) => call('POST', '/v1/me/password', body, token);
+    expect((await call('GET', '/v1/me/sessions', undefined, u.token)).body).toEqual({ others: 1 });
+
+    const wrong = await change({ current_password: 'nope', password: 'newpass123' }, u.token);
+    expect([wrong.status, wrong.body.code]).toEqual([400, 'auth.password_wrong']);
+    const weak = await change({ current_password: old, password: 'onlyletters' }, u.token);
+    expect([weak.status, weak.body.code]).toEqual([400, 'auth.password_weak']);
+    expect((await change({ current_password: old, password: 'newpass123' }, 'x')).status).toBe(401);
+    // refused ones changed nothing
+    expect((await call('GET', '/v1/me', undefined, other.body.access_token as string)).status).toBe(
+      200,
+    );
+
+    const live = await connect(u.token, u.workspaceId);
+    const cut = new Promise<number>((r) => (live.ws.onclose = (e) => r(e.code)));
+    const r = await change({ current_password: old, password: 'newpass123' }, u.token);
+    expect(r.status).toBe(200);
+    const fresh = r.body.access_token as string;
+    expect(await cut).toBe(4001);
+    for (const token of [u.token, other.body.access_token as string]) {
+      const me = await call('GET', '/v1/me', undefined, token);
+      expect([me.status, me.body.code]).toEqual([401, 'auth.session_expired']);
+    }
+    expect((await call('GET', '/v1/me', undefined, fresh)).status).toBe(200);
+    expect((await call('GET', '/v1/me/sessions', undefined, fresh)).body).toEqual({ others: 0 });
+
+    const app = buildApp({
+      db,
+      runner: { leaseSeconds: 60, pollMs: 5000 },
+      accounts: settings,
+      sources: testSources(),
+    });
+    const meOn = (token: string) =>
+      app.inject({ url: '/v1/me', headers: { authorization: `Bearer ${token}` } });
+    expect((await meOn(other.body.access_token as string)).statusCode).toBe(401);
+    expect((await meOn(fresh)).statusCode).toBe(200);
+    await app.close();
+
+    for (const refresh_token of [u.refresh, other.body.refresh_token as string])
+      expect((await call('POST', '/v1/auth/refresh', { refresh_token })).status).toBe(401);
+    expect(
+      (await call('POST', '/v1/auth/refresh', { refresh_token: r.body.refresh_token })).status,
+    ).toBe(200);
+    expect((await call('POST', '/v1/auth/login', { email, password: old })).status).toBe(401);
+    expect((await call('POST', '/v1/auth/login', { email, password: 'newpass123' })).status).toBe(
+      200,
+    );
+  });
+
   it('限流：同一邮箱一小时内超过上限就 429，并带 Retry-After', async () => {
     const tight = testAccounts({ rateLimitPerHour: 2 });
     const app = buildApp({

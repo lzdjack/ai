@@ -3,6 +3,7 @@
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
+  ChangePasswordRequest,
   CollectStatus,
   ConnectorRow,
   IdentityIssueRow,
@@ -34,6 +35,7 @@ import type {
   ReleaseSettingsView,
   RemoteRepo,
   RepoRow,
+  MySessions,
   ResetPasswordRequest,
   ReviewRequest,
   RoundRecord,
@@ -168,7 +170,17 @@ async function raw(
 
 // one refresh at a time: the token works once, and calls that expired together share its result
 let refreshing: Promise<boolean> | null = null;
-const refresh = () => (refreshing ??= doRefresh().finally(() => (refreshing = null)));
+// while the password changes, the server ends this session before its new tokens arrive: calls it
+// refuses meanwhile wait for them instead of refreshing with the ended one
+let changing: Promise<unknown> | null = null;
+async function refresh(): Promise<boolean> {
+  if (changing) {
+    const before = session;
+    await changing;
+    if (session !== before) return !!session;
+  }
+  return (refreshing ??= doRefresh().finally(() => (refreshing = null)));
+}
 
 async function doRefresh(): Promise<boolean> {
   if (!session) return false;
@@ -184,6 +196,16 @@ async function doRefresh(): Promise<boolean> {
   return true;
 }
 
+function failure(r: Response, text: string): ApiError {
+  const json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  return new ApiError(
+    r.status,
+    String(json.code ?? 'common.internal'),
+    String(json.message ?? r.statusText),
+    (json.data as Record<string, unknown> | undefined) ?? undefined,
+  );
+}
+
 export async function call<T>(
   method: string,
   path: string,
@@ -195,13 +217,7 @@ export async function call<T>(
     r = await raw(method, path, body, true, headers);
   const text = await r.text();
   const json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  if (!r.ok)
-    throw new ApiError(
-      r.status,
-      String(json.code ?? 'common.internal'),
-      String(json.message ?? r.statusText),
-      (json.data as Record<string, unknown> | undefined) ?? undefined,
-    );
+  if (!r.ok) throw failure(r, text);
   return json as T;
 }
 
@@ -251,6 +267,29 @@ export const api = {
     );
   },
   me: () => call<Me>('GET', '/v1/me'),
+  otherSessions: () => call<MySessions>('GET', '/v1/me/sessions').then((r) => r.others),
+  async changePassword(body: ChangePasswordRequest) {
+    // a token about to expire is renewed first: no refresh may overlap the change
+    await call('GET', '/v1/me');
+    await refreshing;
+    const run = async () => {
+      const r = await raw('POST', '/v1/me/password', body);
+      if (!r.ok) return failure(r, await r.text());
+      const t = (await r.json()) as TokenPair;
+      save(
+        (session = {
+          access: t.access_token,
+          refresh: t.refresh_token,
+          remember: session?.remember ?? true,
+        }),
+      );
+      return null;
+    };
+    const done = run().finally(() => (changing = null));
+    changing = done.catch(() => {});
+    const failed = await done;
+    if (failed) throw failed;
+  },
   async logout() {
     if (session)
       await raw('POST', '/v1/auth/logout', { refresh_token: session.refresh }, false).catch(

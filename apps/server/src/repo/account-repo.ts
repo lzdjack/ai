@@ -94,17 +94,23 @@ export async function announceSignOut(db: Exec, userId: string, at: number): Pro
 }
 
 /**
- * Password resets whose older access tokens may still be unexpired, for a process that just started.
+ * Password resets and changes whose older access tokens may still be unexpired, for a process that
+ * just started. A sign-in ended by either has a refresh token that expired when it was created.
  * `at` is on this process's clock, like the issue time in the tokens: the database's clock may run
  * ahead by more than the reset takes, which would end the session the reset itself opened.
  */
-export async function recentPasswordResets(db: Exec, withinSeconds: number) {
+export async function recentSignOuts(db: Exec, withinSeconds: number) {
   const asked = Date.now();
   const r = await db.execute<{ user_id: string; ago: string }>(sql`
-    select user_id, extract(epoch from clock_timestamp() - max(used_at)) * 1000 as ago
-    from user_auth_tokens
-    where purpose = 'self_password_reset_otp' and user_id is not null
-      and used_at > now() - make_interval(secs => ${withinSeconds})
+    select user_id, extract(epoch from clock_timestamp() - max(at)) * 1000 as ago
+    from (
+      select user_id, used_at as at from user_auth_tokens
+      where purpose = 'self_password_reset_otp' and user_id is not null
+        and used_at > now() - make_interval(secs => ${withinSeconds})
+      union all
+      select user_id, revoked_at from refresh_tokens
+      where expires_at <= created_at and revoked_at > now() - make_interval(secs => ${withinSeconds})
+    ) t
     group by user_id`);
   return r.rows.map((x) => ({ user_id: x.user_id, at: asked - Number(x.ago) }));
 }
