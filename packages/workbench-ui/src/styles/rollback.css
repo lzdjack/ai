@@ -1,0 +1,384 @@
+/* 紧急回滚（定稿图 PC-紧急回滚、PC-空状态-2 第 2 格；scripts/pages_pc.py p_rollback）。 */
+.rb-left {
+  width: 300px;
+  flex: none;
+  padding: 16px 12px 12px;
+  border-radius: 24px;
+  overflow: hidden;
+}
+.rb-left-h {
+  padding: 0 6px 10px;
+}
+.rb-label {
+  padding: 0 6px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.rb-label.is-next {
+  margin-top: 12px;
+}
+.rb-label.is-field {
+  display: block;
+  padding: 0;
+  margin-top: 10px;
+}
+.rb-pick {
+  position: relative;
+  margin: 0 4px;
+}
+.rb-app {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--r-md);
+  background: var(--glass-2);
+  border: 1px solid var(--border-ctl);
+  box-shadow: var(--shadow-ctl);
+  text-align: left;
+  cursor: pointer;
+}
+.rb-app:hover {
+  border-color: var(--border-ctl-hover);
+}
+.rb-app-ic,
+.rb-head-ic {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.rb-app-ic {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: linear-gradient(160deg, #5aa0ff, #1f6fff);
+}
+.rb-head-ic {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: linear-gradient(160deg, #ff8a7a, #e0281e);
+}
+.rb-menu {
+  left: 0;
+  right: 0;
+  max-height: 320px;
+  overflow: auto;
+}
+.rb-envs {
+  display: flex;
+  margin: 0 4px;
+}
+.rb-envs > span {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  align-content: center;
+  text-align: center;
+}
+.rb-envs > span.is-prod {
+  color: var(--ink-red);
+}
+.rb-labels {
+  padding: 8px 8px 0;
+  flex-wrap: wrap;
+}
+.rb-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--fill);
+}
+.rb-group {
+  padding: 16px 6px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.rb-group > span {
+  margin-left: auto;
+}
+.rb-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  padding: 10px;
+  border-radius: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.rb-row:disabled {
+  cursor: default;
+}
+.rb-row:not(.is-on):not(:disabled):hover {
+  background: var(--hover-tint);
+}
+.rb-row-sub {
+  opacity: 0.75;
+}
+.rb-row.is-on {
+  color: #fff;
+  background: linear-gradient(180deg, var(--btn-pri-bg), var(--btn-pri-active));
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--btn-pri-bg) 88%, transparent);
+}
+.rb-row.is-on .wb-tag {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.22);
+}
+.rb-row.is-on .cc-radio {
+  border-color: #fff;
+}
+.rb-row:disabled .cc-radio {
+  visibility: hidden;
+}
+.rb-ph {
+  height: 46px;
+  margin: 6px 4px 0;
+  border: 1.5px dashed var(--hair);
+  border-radius: 12px;
+}
+.rb-foot {
+  padding: 8px 6px 0;
+  line-height: 1.5;
+}
+
+/* —— 中间 —— */
+.rb-head {
+  padding: 14px 22px 12px;
+  border-bottom: 1px solid var(--hair);
+}
+.rb-head h1 {
+  font-size: 19px;
+  font-weight: 700;
+}
+.rb-steps {
+  margin-top: 12px;
+}
+.rb-dot {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-3);
+  background: var(--fill);
+}
+.rb-dot.is-on {
+  color: #fff;
+  background: var(--btn-pri-bg);
+}
+.rb-dot.is-ok {
+  color: #fff;
+  background: var(--green);
+}
+.rb-line {
+  width: 40px;
+  height: 2px;
+  background: var(--hair);
+}
+.rb-body {
+  padding: 16px 22px;
+}
+.rb-card {
+  padding: 12px 14px;
+  min-width: 0;
+}
+.rb-card.is-table {
+  padding-bottom: 4px;
+}
+.rb-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+}
+.rb-tbl th {
+  padding: 6px 8px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.rb-tbl td {
+  padding: 9px 8px;
+  border-top: 1px solid var(--hair);
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.rb-tbl tr.is-own {
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+}
+.rb-tbl tr.is-with_it {
+  background: color-mix(in srgb, var(--orange) 10%, transparent);
+}
+.rb-tbl .rb-now {
+  color: var(--ink-red);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--red) 50%, transparent);
+}
+.rb-tbl .rb-target {
+  color: var(--ink-green);
+}
+.rb-tbl tr.is-same .rb-now {
+  color: var(--text-3);
+  text-decoration: none;
+}
+.rb-tbl tr.is-same .rb-target {
+  color: inherit;
+}
+.rb-more {
+  padding: 6px 8px 8px;
+}
+.rb-note {
+  padding: 12px 14px;
+  border-radius: 14px;
+  line-height: 1.55;
+}
+.rb-note > svg {
+  flex: none;
+}
+.rb-note.is-orange {
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+}
+.rb-note.is-orange > svg {
+  color: var(--ink-orange);
+}
+.rb-note.is-red {
+  background: color-mix(in srgb, var(--red) 11%, transparent);
+}
+.rb-note.is-green {
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+}
+.rb-note.is-blue {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.rb-note.is-gray {
+  background: var(--fill);
+}
+.rb-raw {
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+.rb-pair {
+  align-items: stretch;
+}
+.rb-pair > .rb-card {
+  flex: 1 1 0;
+}
+.rb-kv {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+.rb-kv + .rb-kv {
+  border-top: 1px solid var(--hair);
+}
+.rb-warn {
+  color: var(--ink-orange);
+}
+.rb-good {
+  color: var(--ink-green);
+}
+.rb-verify {
+  flex-wrap: wrap;
+}
+.rb-busy {
+  padding: 10px;
+}
+.rb-busy.is-page {
+  flex: 1;
+  min-height: 160px;
+  justify-content: center;
+}
+
+/* —— 空状态 —— */
+.rb-empty {
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 26px;
+}
+.rb-empty-ic {
+  width: 52px;
+  height: 52px;
+  border-radius: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: linear-gradient(160deg, #b7bdc8, #8a92a0);
+}
+.rb-empty-h {
+  margin-top: 12px;
+  font-size: 19px;
+  font-weight: 800;
+}
+.rb-empty-b {
+  margin-top: 6px;
+  line-height: 1.65;
+  max-width: 460px;
+  white-space: pre-line;
+}
+.rb-empty-note {
+  margin-top: 14px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+
+/* —— 右侧 —— */
+.rb-right {
+  min-height: 0;
+  overflow: auto;
+}
+.rb-side {
+  padding: 14px 16px;
+}
+.rb-reason {
+  width: 100%;
+  min-height: 58px;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.rb-go {
+  width: 100%;
+  height: 40px;
+  margin-top: 12px;
+  justify-content: center;
+}
+.rb-wide {
+  width: 100%;
+  margin-top: 10px;
+  justify-content: center;
+}
+.rb-hint {
+  margin-top: 8px;
+  line-height: 1.5;
+}
+.rb-said {
+  margin-top: 8px;
+  color: var(--ink-red);
+  overflow-wrap: anywhere;
+}
+.rb-judge {
+  margin-top: 10px;
+}
+.rb-judge > .cc-btn {
+  justify-content: center;
+}

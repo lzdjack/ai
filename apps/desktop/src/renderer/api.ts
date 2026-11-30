@@ -3,6 +3,7 @@
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
+  CapabilityList,
   ChangePasswordRequest,
   CollectStatus,
   ConnectorRow,
@@ -98,7 +99,7 @@ import type {
   OrgCalls,
   PlatformCalls,
   MarketCalls,
-  PluginCalls,
+  RollbackPageCalls,
   SettingsCalls,
   SkillCalls,
 } from '@cloudcraft/workbench-ui';
@@ -479,10 +480,12 @@ export function platformCalls(ws: string): PlatformCalls {
 }
 
 /** What plugins put into the interface (06 §12.2 views, §12.3 item 5). */
-export function pluginCalls(ws: string): PluginCalls {
+export function pluginCalls(ws: string): RollbackPageCalls {
   const w = `/v1/workspaces/${ws}`;
   return {
     views: () => call<PluginViewList>('GET', `${w}/views`),
+    capabilities: (projectId) =>
+      call<CapabilityList>('GET', `${w}/capabilities?project_id=${projectId}`),
     render: (id, view, ticketId) =>
       call<RenderViewResult>(
         'POST',

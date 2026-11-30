@@ -306,9 +306,6 @@ html.dark .cc-dock-ic.is-chat {
 .cc-dock-ic.is-release {
   background: linear-gradient(160deg, #ffc54d 0%, #ff9a1f 55%, #ff7a00 100%);
 }
-.cc-dock-ic.is-rollback {
-  background: linear-gradient(160deg, #ff8a7a 0%, #ff453a 55%, #e0281e 100%);
-}
 .cc-dock-ic.is-skills {
   background: linear-gradient(160deg, #c58bff 0%, #8e5cff 55%, #6a3df0 100%);
 }

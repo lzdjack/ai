@@ -615,6 +615,32 @@ export function useDockOrder(views: PluginViewItem[], ws: string, userId: string
 
 const DRAG = 'application/x-cc-plugin-view';
 
+function DockEntry(p: { v: PluginViewItem; on: boolean; onOpen: (v: PluginViewItem) => void }) {
+  return (
+    <button
+      type="button"
+      className={`cc-dock-item${p.on ? ' is-on' : ''}`}
+      aria-label={p.v.title}
+      title={p.v.title}
+      aria-current={p.on ? 'page' : undefined}
+      onClick={() => p.onOpen(p.v)}
+    >
+      <PluginMark item={p.v} />
+    </button>
+  );
+}
+
+/** The entries whose page the core draws: they stand with the core modules, in their place. */
+export function PluginDockPages(p: {
+  views: PluginViewItem[];
+  active: string | null;
+  onOpen: (v: PluginViewItem) => void;
+}) {
+  return p.views.map((v) => (
+    <DockEntry key={viewKey(v)} v={v} on={p.active === viewKey(v)} onOpen={p.onOpen} />
+  ));
+}
+
 export function PluginDockItems(p: {
   outside: PluginViewItem[];
   folded: PluginViewItem[];
@@ -625,19 +651,6 @@ export function PluginDockItems(p: {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [over, setOver] = useState(false);
-  const item = (v: PluginViewItem) => (
-    <button
-      key={viewKey(v)}
-      type="button"
-      className={`cc-dock-item${p.active === viewKey(v) ? ' is-on' : ''}`}
-      aria-label={v.title}
-      title={v.title}
-      aria-current={p.active === viewKey(v) ? 'page' : undefined}
-      onClick={() => p.onOpen(v)}
-    >
-      <PluginMark item={v} />
-    </button>
-  );
   // a padded grid: the empty places say there is room
   const places = Math.max(3, Math.ceil(p.folded.length / 3) * 3);
   return (
@@ -658,7 +671,9 @@ export function PluginDockItems(p: {
         setOpen(false);
       }}
     >
-      {p.outside.map(item)}
+      {p.outside.map((v) => (
+        <DockEntry key={viewKey(v)} v={v} on={p.active === viewKey(v)} onOpen={p.onOpen} />
+      ))}
       {p.folded.length ? (
         <span style={{ position: 'relative' }}>
           <button
