@@ -6,7 +6,12 @@ import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { buildApp } from './app.ts';
 import { createDb } from './db/client.ts';
 import { modelProxy } from './service/model-proxy.ts';
-import { accountSettings, opsSettings, sourceSettings } from './service/settings.ts';
+import {
+  accountSettings,
+  opsSettings,
+  pluginSettings,
+  sourceSettings,
+} from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
 
 const role = process.argv[2] ?? 'all';
@@ -34,5 +39,6 @@ if (role === 'sys' || role === 'all')
     reapIntervalMs: c.CC_SYS_REAP_INTERVAL_MS,
     sources,
     ops: opsSettings(c),
+    plugins: pluginSettings(c),
     onError: (e) => console.error('cc-sys', e),
   });

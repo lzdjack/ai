@@ -37,3 +37,4 @@ export * from './settings-connectors.tsx';
 export * from './settings-accounts.tsx';
 export * from './settings-executors.tsx';
 export * from './settings-ai.tsx';
+export * from './assistant-view.tsx';

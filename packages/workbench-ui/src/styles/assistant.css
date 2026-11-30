@@ -1,0 +1,430 @@
+/* AI 助手页（01 §4、§10.10，定稿图 PC-AI助手、PC-空状态-2）；数值取自 reference/src/v5/pc.css 的 .orb / .gbord / .sug / .go / .aid / .ask。 */
+
+.ast-list {
+  width: 270px;
+  flex: none;
+  padding: 16px 10px 10px;
+  border-radius: 24px;
+  overflow: hidden;
+}
+.ast-sess {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.ast-sess:hover {
+  background: var(--fill);
+}
+.ast-sess .cc-tag {
+  height: 18px;
+  font-size: 10.5px;
+}
+.ast-sess-at {
+  color: var(--text-3);
+}
+.ast-sess.is-on {
+  background: linear-gradient(180deg, var(--btn-pri-bg), var(--btn-pri-active));
+  color: #fff;
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--btn-pri-bg) 88%, transparent);
+}
+.ast-sess.is-on .cc-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+.ast-sess.is-on .ast-sess-at {
+  color: rgba(255, 255, 255, 0.85);
+}
+.ast-sess:focus-visible,
+.ast-sug:focus-visible,
+.ast-go:focus-visible,
+.ast-ex:focus-visible,
+.ast-send:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* —— 光球与三色渐变 —— */
+.ast-orb {
+  flex: none;
+  border-radius: 50%;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.7) 0, rgba(255, 255, 255, 0) 35%),
+    conic-gradient(from 210deg, #4f8bff, #9b5cff, #ff5fa8, #ffb14a, #4fd1ff, #4f8bff);
+  box-shadow:
+    0 12px 30px -8px rgba(155, 92, 255, 0.7),
+    0 0 40px -6px rgba(255, 95, 168, 0.5);
+}
+.ast-box {
+  position: relative;
+  height: 54px;
+  padding: 0 7px 0 18px;
+  background: var(--glass-2);
+  border-radius: 18px;
+  box-shadow: 0 12px 30px -14px rgba(120, 80, 220, 0.55);
+}
+.ast-box::before {
+  content: '';
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 19.5px;
+  padding: 1.5px;
+  background: linear-gradient(90deg, #4f8bff, #9b5cff, #ff5fa8);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.ast-box:focus-within {
+  box-shadow:
+    0 12px 30px -14px rgba(120, 80, 220, 0.55),
+    0 0 0 4px var(--focus-halo);
+}
+.ast-input {
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+}
+.ast-input::placeholder {
+  color: var(--text-3);
+}
+.ast-send {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 0;
+  padding: 0;
+  border-radius: 13px;
+  color: #fff;
+  background: linear-gradient(135deg, #4f8bff, #9b5cff 55%, #ff5fa8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.ast-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ast-sug {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 16px;
+  font-size: 13px;
+  color: var(--text-2);
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ast-sug svg {
+  color: var(--ink-purple);
+}
+.ast-sug:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-ctl-hover);
+}
+.ast-sug:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* —— 中间：对话 —— */
+.ast-head {
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--hair);
+}
+.ast-flow-scroll {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 60px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 60px);
+}
+.cc-scroll.ast-flow-scroll > .scroll-viewport > div {
+  min-height: 100%;
+  display: flex !important;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.ast-flow {
+  padding: 60px 40px 8px;
+}
+.ast-flow .wb-me {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ast-aid {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  flex: none;
+  color: #fff;
+  background: linear-gradient(135deg, #5e8bff, #b157f0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ast-text {
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ast-rows {
+  padding: 4px;
+  width: 640px;
+  max-width: 100%;
+}
+.ast-row {
+  display: flex;
+  gap: 11px;
+  padding: 10px;
+  border-radius: 14px;
+  align-items: center;
+}
+.ast-row > .grow {
+  min-width: 0;
+}
+.ast-tag {
+  height: 17px;
+  font-size: 10.5px;
+}
+.ast-go {
+  flex: none;
+  height: var(--ctl-xs);
+  padding: 0 11px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--btn-pri-bg);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.ast-go.is-sec {
+  background: var(--fill);
+  color: var(--text);
+}
+.ast-steps {
+  gap: 6px 10px;
+}
+.ast-steps-ln {
+  width: 28px;
+  height: 2px;
+  background: var(--hair);
+}
+.ast-steps-ln.is-on {
+  background: var(--green);
+}
+.ast-step {
+  font-weight: 600;
+}
+.ast-step.is-done {
+  color: var(--ink-green);
+}
+.ast-step.is-running {
+  color: var(--ink-teal);
+}
+.ast-step.is-failed {
+  color: var(--ink-red);
+}
+.ast-step.is-pending {
+  color: var(--text-3);
+  font-weight: 400;
+}
+.ast-ck {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex: none;
+  color: #fff;
+  background: var(--fill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ast-ck.is-done {
+  background: var(--green);
+}
+.ast-ck.is-failed {
+  background: var(--red);
+}
+.ast-ck.is-running {
+  background: var(--btn-run-bg);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--teal) 22%, transparent);
+}
+.ast-spin {
+  animation: ast-spin 1s linear infinite;
+}
+@keyframes ast-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ast-spin {
+    animation: none;
+  }
+}
+.ast-red {
+  color: var(--ink-red);
+}
+.ast-green {
+  color: var(--ink-green);
+}
+.ast-orange {
+  color: var(--ink-orange);
+}
+.ast-foot {
+  padding: 6px 40px 18px;
+}
+.ast-foot-sug {
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.ast-notice {
+  align-items: center;
+  margin-bottom: 10px;
+}
+.ast-notice svg {
+  flex: none;
+}
+.ast-hello {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 40px;
+}
+.ast-hello-sug {
+  justify-content: center;
+  margin-top: 18px;
+}
+
+/* —— 确认卡与代码位置 —— */
+.ast-card {
+  width: 640px;
+  max-width: 100%;
+  padding: 14px 16px;
+}
+.ast-card .cc-banner svg {
+  flex: none;
+  margin-top: 2px;
+}
+.ast-card-cm {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ast-card-items {
+  margin-top: 8px;
+}
+.ast-card-it {
+  min-height: 40px;
+  padding: 6px 0;
+}
+.ast-card-it + .ast-card-it {
+  border-top: 1px solid var(--hair);
+}
+.ast-code {
+  width: 640px;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+.ast-code-hd {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hair);
+}
+.ast-code-hd > .mono {
+  min-width: 0;
+}
+.ast-code-ln {
+  padding: 6px 0;
+  overflow-x: auto;
+}
+.ast-code-ln .rv-cl {
+  cursor: default;
+}
+.ast-code-ex {
+  padding: 10px 14px;
+  border-top: 1px solid var(--hair);
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+/* —— 第一次打开 —— */
+.ast-first {
+  align-items: center;
+  justify-content: center;
+}
+.ast-first-in {
+  width: 520px;
+  max-width: 100%;
+  padding: 0 26px;
+  box-sizing: border-box;
+}
+.ast-first-h {
+  font-size: 19px;
+  font-weight: 800;
+  margin-top: 12px;
+}
+.ast-first-ex {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 14px 0 16px;
+}
+.ast-ex {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+.ast-ex:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--border-ctl-hover);
+}
+.ast-ex .cc-tag {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+
+/* —— 右侧 —— */
+.ast-mini {
+  padding: 12px 14px;
+}
+.ast-ic {
+  background: linear-gradient(160deg, #5e8bff, #b157f0);
+}
+.ast-bul-run {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--teal) 20%, transparent);
+}

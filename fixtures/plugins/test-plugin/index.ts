@@ -10,6 +10,7 @@ export default {
       { action: 'records:write', name: '写记录' },
       { action: 'deploy', name: '执行高危操作', risk_level: 'high' },
     ],
+    host_scopes: ['tickets:read', 'storage.get'],
     contributes: {
       connectors: [{ category: 'notify' }],
       runtimes: [{ id: 'test-runtime' }],
@@ -18,7 +19,7 @@ export default {
       capabilities: [
         { name: 'status', kind: 'tool', read_only: true },
         { name: 'deploy', kind: 'command', required_permission: 'deploy' },
-        { name: 'ticket-code-approved', kind: 'event' },
+        { name: 'ticket.code_approved', kind: 'event' },
       ],
       configuration: { type: 'object', properties: { endpoint: { type: 'string' } } },
     },

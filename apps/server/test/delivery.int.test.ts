@@ -5,11 +5,13 @@
 // key); cc-sys opens the MRs and notifies. A release step that dies mid-way is marked interrupted,
 // waits for a person, and its retry reads back first. No Docker, no network.
 import crypto from 'node:crypto';
+import path from 'node:path';
 import {
   RUNNER_PATHS,
   type CodeSourceConnector,
   type DeliveryView,
   type HeartbeatResponse,
+  type HostEvent,
   type MergeRequestInfo,
   type ReleaseList,
   type ReleaseProviderConnector,
@@ -29,6 +31,7 @@ import { insertRow } from '../src/db/write.ts';
 import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { deliveryStepInterrupted } from '../src/service/release-step-service.ts';
+import { loadModules } from '../src/service/plugins.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { ensureDigests, runDigests } from '../src/service/platform-digest-service.ts';
 import { createCollectedTicket } from '../src/service/ticket-service.ts';
@@ -1230,6 +1233,104 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     });
     expect(pass.status).toBe(200);
     await waitNode(id, 'main_request', 'waiting_human');
+  }, 60_000);
+
+  it('插件（M2b-2）：复测通过发出事件；插件在 MR 审核、复测两步打回，不留人的结论，原来的发布作废', async () => {
+    const probe = path.resolve(
+      import.meta.dirname,
+      '../../../fixtures/plugins/host-probe/index.ts',
+    );
+    sources.modules = (await loadModules([probe])).manifests;
+    const scopes = ['tickets:read', 'tickets.triggerRework'];
+    const inst = await call('POST', `${ws()}/modules/host-probe/install`, { host_scopes: scopes });
+    expect(inst.status).toBe(201);
+    /** The latest delivery of a topic about the ticket, claimed as cc-sys would: its credential. */
+    const topicOf = async (id: string, topic: string) => {
+      const r = await su.query<{ event: HostEvent; token: string }>(
+        `with mine as (
+           update work_items w
+              set status = 'leased', lease_token = gen_random_uuid(),
+                  lease_expires_at = now() + interval '1 minute'
+             from outbox o
+            where w.kind = 'outbox_deliver' and (w.payload->>'outbox_id')::uuid = o.id
+              and o.topic = $2 and o.payload->'event'->>'ticket_id' = $1
+            returning w.id, w.lease_token, o.payload->'event' as event)
+         select event, id || '.' || lease_token as token from mine`,
+        [id, topic],
+      );
+      return r.rows[0];
+    };
+    const rework = async (id: string, token: string, reason_code: string) =>
+      call(
+        'POST',
+        `/v1/host/tickets/${id}/rework`,
+        { reason_code, note: '接口返回 500' },
+        `Bearer ${token}`,
+      );
+    const verdicts = async (id: string) =>
+      (
+        await su.query(
+          `select r.result from reviews r join rounds x on x.id = r.round_id
+            where x.ticket_id = $1 and r.result = 'rejected'
+           union all select label from eval_cases where ticket_id = $1 and label = 'rejected'`,
+          [id],
+        )
+      ).rows;
+
+    // sent back while the MR into the test branch waits for its reviewer
+    const a = await approvedTicket('详情页打不开');
+    const ta = (await topicOf(a.id, 'ticket.code_approved'))!;
+    expect(ta.event.repos).toMatchObject([{ branch: a.branch, commit_sha: a.head }]);
+    expect((await rework(a.id, ta.token, 'mr_rejected')).body.code).toBe('host.rework_not_here');
+    await call('POST', `${ws()}/tickets/${a.id}/delivery/test`, { round_no: 1 });
+    await waitNode(a.id, 'test_mr_review', 'waiting_human');
+    expect((await rework(a.id, ta.token, 'mr_rejected')).status).toBe(200);
+    expect(await detail(a.id)).toMatchObject({ status: 'fixing', current_round: 2 });
+    const va = (await call('GET', `${ws()}/tickets/${a.id}/delivery?round_no=1`))
+      .body as unknown as DeliveryView;
+    expect(va.flow?.status).toBe('cancelled');
+    expect(va.release_tasks.map((x) => x.status)).toEqual(['cancelled']);
+    expect(await verdicts(a.id)).toEqual([]);
+
+    // sent back while it waits for the retest
+    const b = await approvedTicket('搜索结果重复');
+    const tb = (await topicOf(b.id, 'ticket.code_approved'))!;
+    const onTest = await toTestBranch(b.id, b.head);
+    await shipTest(onTest.flowId, onTest.testMerge);
+    await waitNode(b.id, 'retest', 'waiting_human');
+    expect((await rework(b.id, tb.token, 'code_rejected')).body.code).toBe('host.rework_not_here');
+    expect((await rework(b.id, tb.token, 'test_rejected')).status).toBe(200);
+    const db2 = (await detail(b.id)) as { rounds: { cause: string }[] };
+    expect(db2).toMatchObject({ status: 'fixing', current_round: 2 });
+    expect(db2.rounds[1]!.cause).toBe('test_rejected');
+    const vb = (await call('GET', `${ws()}/tickets/${b.id}/delivery?round_no=1`))
+      .body as unknown as DeliveryView;
+    expect(vb.test_records).toEqual([]);
+    expect(vb.release_tasks.map((x) => x.status)).toEqual(['cancelled']);
+    expect(await verdicts(b.id)).toEqual([]);
+    expect((await rework(b.id, tb.token, 'test_rejected')).body.code).toBe('host.rework_not_here');
+
+    // a pass tells the plugin what passed, and who said so
+    const c = await approvedTicket('分页跳错');
+    const onTestC = await toTestBranch(c.id, c.head);
+    await shipTest(onTestC.flowId, onTestC.testMerge);
+    const vc = await waitNode(c.id, 'retest', 'waiting_human');
+    expect(await topicOf(c.id, 'test.passed')).toBeUndefined();
+    const pass = await call('POST', `${ws()}/tickets/${c.id}/delivery/retest`, {
+      decision: 'pass',
+      release_task_id: vc.release_tasks.at(-1)!.id,
+    });
+    expect(pass.status).toBe(200);
+    expect((await topicOf(c.id, 'test.passed'))!.event).toMatchObject({
+      topic: 'test.passed',
+      ticket_id: c.id,
+      round_no: 1,
+      repos: [{ branch: c.branch, commit_sha: c.head }],
+      actor: { user_id: A.userId, module_id: null },
+    });
+    expect(
+      (await call('PUT', `${ws()}/modules/host-probe/state`, { state: 'disabled' })).status,
+    ).toBe(200);
   }, 60_000);
 
   it('极简单主干：不发测试、不复测，修复分支一个 MR 合进主干，再发到正式环境', async () => {

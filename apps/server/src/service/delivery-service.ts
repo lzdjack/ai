@@ -32,6 +32,7 @@ import {
   type ApprovalRequest,
   type BundleUnitRole,
   type BundleView,
+  type DeliveryCard,
   type DeliveryNodeView,
   type DeliveryView,
   type MergeReviewRequest,
@@ -87,7 +88,14 @@ import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
 import { opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
-import { pickRestart, restartRound, ticketNo, ticketSummary } from './ticket-service.ts';
+import { emitEvent, reposOf } from './plugin-event-service.ts';
+import {
+  eventSubject,
+  pickRestart,
+  restartRound,
+  ticketNo,
+  ticketSummary,
+} from './ticket-service.ts';
 import { restartChoices, roundConditions, type RestartAt } from './workflow-compile.ts';
 import { graphOfVersion } from './workflow-service.ts';
 
@@ -309,7 +317,7 @@ async function latestFlow(tx: Tx, ticketId: string) {
   return f ?? null;
 }
 
-async function lockedTicket(tx: Tx, id: string) {
+export async function lockedTicket(tx: Tx, id: string) {
   const [t] = await tx
     .select()
     .from(tickets)
@@ -941,6 +949,70 @@ async function rerunTest(
   await touchTicket(tx, ctx, t);
 }
 
+/**
+ * A plugin sends back what waits for an MR review or a retest (06 §12.3 triggerRework). It stands in
+ * for no reviewer or tester: an open MR is rejected with no reviewer, a retest nobody decided is
+ * withdrawn, and the version waiting for it counts as taken back, not as failed by its tester.
+ */
+export async function reworkInDelivery(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: typeof tickets.$inferSelect,
+  cause: 'mr_rejected' | 'test_rejected',
+  comment: string,
+) {
+  const flow = await latestFlow(tx, t.id);
+  const gate =
+    flow?.status === 'running'
+      ? await waitingNode(tx, flow.id, (k) =>
+          cause === 'test_rejected' ? k === 'retest' : deliveryStepKey(k).endsWith('_mr_review'),
+        )
+      : null;
+  if (!flow || !gate) throw new ApiFailure(409, 'host.rework_not_here');
+  const at = cause === 'test_rejected' ? 'retest' : 'merge_review';
+  const restartFrom = pickRestart(await choicesOf(tx, flow, at), undefined);
+  if (cause === 'mr_rejected') {
+    const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === gate.nodeKey));
+    const open = await tx
+      .select()
+      .from(mergeRequests)
+      .where(
+        and(
+          eq(mergeRequests.flowInstanceId, flow.id),
+          eq(mergeRequests.repoId, c.repo_id),
+          eq(mergeRequests.direction, c.direction!),
+          eq(mergeRequests.state, 'open'),
+        ),
+      );
+    for (const mr of open)
+      await updateRow(tx, ctx, mergeRequests, mr.id, { state: 'rejected', comment } as never);
+  } else {
+    const pending = await tx
+      .select({ recId: testRecords.id, taskId: releaseTasks.id })
+      .from(testRecords)
+      .innerJoin(releaseTasks, eq(releaseTasks.id, testRecords.releaseTaskId))
+      .where(
+        and(
+          eq(releaseTasks.flowInstanceId, flow.id),
+          eq(testRecords.result, 'pending'),
+          isNull(testRecords.deletedAt),
+        ),
+      );
+    for (const x of pending) {
+      await updateRow(
+        tx,
+        ctx,
+        testRecords,
+        x.recId,
+        { deletedAt: sql`now()` },
+        { revertMode: 'non_revertible' },
+      );
+      await updateRow(tx, ctx, releaseTasks, x.taskId, { status: 'cancelled' } as never);
+    }
+  }
+  await sendBack(tx, ctx, t, flow, cause, comment, restartFrom);
+}
+
 // ---------- 9 复测 ----------
 
 export function retest(db: Db, userId: string, ws: string, ticketId: string, req: RetestRequest) {
@@ -956,7 +1028,13 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
       .select({ rec: testRecords, rt: releaseTasks })
       .from(testRecords)
       .innerJoin(releaseTasks, eq(releaseTasks.id, testRecords.releaseTaskId))
-      .where(and(eq(releaseTasks.flowInstanceId, flow.id), eq(testRecords.result, 'pending')));
+      .where(
+        and(
+          eq(releaseTasks.flowInstanceId, flow.id),
+          eq(testRecords.result, 'pending'),
+          isNull(testRecords.deletedAt),
+        ),
+      );
     const asked = pending.find((x) => x.rt.id === req.release_task_id);
     if (!asked) throw new ApiFailure(409, 'retest.not_waiting');
     // only this version's tester (05 step 9)
@@ -989,6 +1067,26 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
           no: ticketNo(t.seqNo),
           version: rt.version ?? '',
         }),
+      });
+      const tested = await tx
+        .select({ path: repos.path, head: releaseTasks.testedFixHeadSha })
+        .from(releaseTasks)
+        .innerJoin(repos, eq(repos.id, releaseTasks.repoId))
+        .where(
+          inArray(
+            releaseTasks.id,
+            pending.map((x) => x.rt.id),
+          ),
+        );
+      const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId!));
+      await emitEvent(tx, ctx, 'test.passed', {
+        ...eventSubject(t),
+        round_no: round?.roundNo ?? t.currentRound,
+        // the fix branches, at the commit that was tested
+        repos: reposOf(round?.deliveryPayload as DeliveryCard | null).map((r) => ({
+          ...r,
+          commit_sha: tested.find((x) => x.path.split('/').pop() === r.repo)?.head ?? r.commit_sha,
+        })),
       });
       await touchTicket(tx, ctx, t);
       return { ok: true };
@@ -1542,7 +1640,7 @@ async function releaseHistory(tx: Tx, ticketId: string) {
     ? await tx
         .select()
         .from(testRecords)
-        .where(inArray(testRecords.releaseTaskId, taskIds))
+        .where(and(inArray(testRecords.releaseTaskId, taskIds), isNull(testRecords.deletedAt)))
         .orderBy(desc(testRecords.createdAt))
     : [];
   return {

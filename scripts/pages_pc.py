@@ -2031,7 +2031,7 @@ def p_empty2():
   <div class="f13 t2" style="margin-top:6px">能做的和页面上一样，按你的权限来</div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px">
     {ask("查","b","哪几张在等我审核？")}
-    {ask("办","p","把 TK-20871 发到测试")}
+    {ask("办","p","把 TK-20871 打回，写明还差什么")}
     {ask("查","b","今天 Tita 收单正常吗？")}
     {ask("问","t","TK-20855 为什么打包失败")}
   </div>

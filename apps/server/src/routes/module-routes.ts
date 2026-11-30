@@ -2,6 +2,7 @@
 import {
   AddModuleRecordRequest,
   ApproveModulePermissionsRequest,
+  InstallModuleRequest,
   ModuleRecordQuery,
   ModuleRevQuery,
   SetModuleStateRequest,
@@ -35,9 +36,21 @@ export function moduleRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/install',
-    { schema: { params: Module } },
+    // no body: installed with no Host API scope approved
+    { schema: { params: Module, body: Type.Union([InstallModuleRequest, Type.Null()]) } },
     async (req, reply) =>
-      reply.code(201).send(await mod.installModule(db, s, user(req), p(req).ws, p(req).id)),
+      reply
+        .code(201)
+        .send(
+          await mod.installModule(
+            db,
+            s,
+            user(req),
+            p(req).ws,
+            p(req).id,
+            (req.body as InstallModuleRequest | null) ?? {},
+          ),
+        ),
   );
   app.put(
     '/v1/workspaces/:ws/modules/:id/state',

@@ -87,6 +87,12 @@ export const ConfigSchema = Type.Object({
   CC_MODULE_PLUGINS: Type.String({ default: '' }),
   // 卸载插件后保留授权快照的天数，期内重装恢复拒绝规则（06 §12.2）
   CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),
+  // 插件事件（06 §12.3）：一次最多跑多久、失败共试几次、第一次隔多久重试（之后翻倍）、同时投几个、每个最多用多少内存
+  CC_PLUGIN_TIMEOUT_MS: Type.Integer({ minimum: 100, default: 5000 }),
+  CC_PLUGIN_EVENT_ATTEMPTS: Type.Integer({ minimum: 1, default: 5 }),
+  CC_PLUGIN_RETRY_SECONDS: Type.Integer({ minimum: 1, default: 10 }),
+  CC_PLUGIN_CONCURRENCY: Type.Integer({ minimum: 1, default: 8 }),
+  CC_PLUGIN_MEMORY_MB: Type.Integer({ minimum: 16, default: 128 }),
 });
 
 export type Config = Static<typeof ConfigSchema>;

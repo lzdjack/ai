@@ -58,7 +58,7 @@ let customRole = '';
 let ticketId = '';
 
 const offer = async (file: 'index.ts' | 'next.ts') => {
-  sources.modules = await loadModules([path.join(PLUGIN_DIR, file)]);
+  sources.modules = (await loadModules([path.join(PLUGIN_DIR, file)])).manifests;
 };
 
 beforeAll(async () => {
@@ -178,6 +178,11 @@ async function grant(who: Who, key: string, keys: string[]) {
     permissions: [...new Set([...r.permissions, ...keys])],
   });
 }
+/** the host scopes it asks for → approved */
+const scopes = async () =>
+  Object.fromEntries((await module('owner')).host_scopes.map((x) => [x.scope, x.approved]));
+const approveScopes = (who: Who, host_scopes: string[]) =>
+  call(who, 'POST', `/modules/${ID}/permissions/approve`, { host_scopes });
 const approve = (who: Who, keys: string[]) =>
   call(who, 'POST', `/modules/${ID}/permissions/approve`, { keys });
 
@@ -194,6 +199,10 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     expect((await call('member', 'POST', `/modules/${ID}/install`)).status).toBe(403);
     expect((await module('member')).manage.allowed).toBe(false);
     expect((await call('owner', 'POST', '/modules/nope/install')).status).toBe(404);
+    const over = await call('owner', 'POST', `/modules/${ID}/install`, {
+      host_scopes: ['notify.send'],
+    });
+    expect([over.status, over.body.code]).toEqual([400, 'module.scope_not_declared']);
   });
 
   it('enabled: no role is given its keys; who manages plugins grants them', async () => {
@@ -204,6 +213,14 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     expect((await call('admin', 'POST', `/modules/${ID}/install`)).body.code).toBe(
       'module.already_installed',
     );
+    // what it may reach is approved by name: nothing comes with the install itself
+    expect(await scopes()).toEqual({ 'tickets:read': false, 'storage.get': false });
+    expect((await approveScopes('member', ['tickets:read'])).status).toBe(403);
+    expect((await approveScopes('owner', ['notify.send'])).body.code).toBe(
+      'module.scope_not_declared',
+    );
+    expect((await approveScopes('admin', ['tickets:read', 'storage.get'])).status).toBe(200);
+    expect(await scopes()).toEqual({ 'tickets:read': true, 'storage.get': true });
     for (const who of ['owner', 'admin', 'member', 'lead', 'custom'] as const)
       expect(Object.values(await gates(who))).toEqual(all('RBAC_DENIED'));
     expect((await write('owner')).body.code).toBe('auth.forbidden');
@@ -288,6 +305,8 @@ describe('the plugin lifecycle (06 §12.2)', () => {
       [WRITE]: true,
       [AUDIT]: true,
     });
+    // a new scope waits for its review, a dropped one is taken back
+    expect(await scopes()).toEqual({ 'tickets:read': true, 'notify.send': false });
     // held, but closed until the raised risk is reviewed
     expect(await gates('custom')).toEqual({
       [VIEW]: 'ok',
@@ -310,6 +329,7 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     await ok('owner', 'POST', `/modules/${ID}/upgrade`);
     const back = await module('owner');
     expect(back.permissions.find((p) => p.key === DEPLOY)?.pending).toBe(true);
+    expect(await scopes()).toEqual({ 'tickets:read': true, 'storage.get': false });
     expect((await role('ops')).permissions).not.toContain(AUDIT);
     expect((await approve('owner', [DEPLOY])).status).toBe(200);
     expect((await gates('custom'))[DEPLOY]).toBe('RBAC_DENIED');
@@ -338,6 +358,7 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     expect((await role('ops')).permissions).toEqual(['core:tickets:view']);
 
     await ok('owner', 'POST', `/modules/${ID}/install`);
+    expect(await scopes()).toEqual({ 'tickets:read': false, 'storage.get': false });
     for (const who of ['custom', 'member', 'denied'] as const)
       expect(Object.values(await gates(who))).toEqual(all('RBAC_DENIED'));
     // what was written before is there again for whoever is given the key
@@ -383,6 +404,7 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     const changes = rows.filter((r) => r.entity_type === 'workspace_modules');
     expect(changes.map((r) => r.after_snapshot.change)).toEqual([
       'install',
+      'approve',
       'disable',
       'enable',
       'upgrade',

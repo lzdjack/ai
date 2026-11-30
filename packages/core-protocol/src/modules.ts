@@ -4,9 +4,11 @@
 // existing role, and decides every gate from the module's state in the workspace.
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
+import { HOST_EVENTS, HostScopeSchema } from './host-api.ts';
 import { ActionGate } from './permissions.ts';
 
-const Id = Type.String({ pattern: '^[a-z][a-z0-9-]{1,62}$' });
+const ID = /^[a-z][a-z0-9-]{1,62}$/;
+const Id = Type.String({ pattern: ID.source });
 /** `records:write`, `run`: lower-case words joined by `:`; never a wildcard */
 const Action = Type.String({ pattern: '^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$', maxLength: 80 });
 
@@ -72,7 +74,8 @@ export const PluginContributes = Type.Object({
   capabilities: Type.Optional(
     Type.Array(
       Type.Object({
-        name: Id,
+        /** an event's name is its topic (HOST_EVENTS); tools and commands are named like ids */
+        name: Type.String({ pattern: '^[a-z][a-z0-9._-]{1,62}$' }),
         kind: Type.Union([Type.Literal('tool'), Type.Literal('command'), Type.Literal('event')]),
         /** writing tools and commands must name one of this manifest's `permissions` */
         required_permission: Type.Optional(Action),
@@ -91,6 +94,21 @@ export const PluginManifest = Type.Object({
   version: Type.String({ pattern: '^\\d+\\.\\d+\\.\\d+' }),
   icon: Type.Optional(Type.String()),
   permissions: Type.Optional(Type.Array(PluginPermission, { maxItems: 50 })),
+  /** Host API scopes it asks for (06 §12.3); it calls none a workspace did not approve */
+  host_scopes: Type.Optional(Type.Array(HostScopeSchema, { uniqueItems: true })),
+  /** kinds of its own notices, switched by each person in 设置 → 通知; never locked */
+  notify_kinds: Type.Optional(
+    Type.Array(
+      Type.Object({
+        key: Type.String({ pattern: '^[a-z][a-z0-9_]{0,31}$' }),
+        name: Type.String({ minLength: 1, maxLength: 40 }),
+        hint: Type.String({ maxLength: 120 }),
+        desktop: Type.Optional(Type.Boolean()),
+        mobile: Type.Optional(Type.Boolean()),
+      }),
+      { maxItems: 20 },
+    ),
+  ),
   contributes: Type.Optional(PluginContributes),
 });
 export type PluginManifest = Static<typeof PluginManifest>;
@@ -112,7 +130,8 @@ export interface ManifestIssue {
 
 /**
  * Validates a manifest and its cross references: permission actions unique and outside reserved
- * namespaces, every `required_permission` declared, writing tools and commands bound to one.
+ * namespaces, every `required_permission` declared, writing tools and commands bound to one; events
+ * subscribed to exist and come with `tickets:read`, since they tell about tickets.
  */
 export function parseManifest(
   raw: unknown,
@@ -146,6 +165,13 @@ export function parseManifest(
   (c.capabilities ?? []).forEach((cap, i) => {
     const path = `/contributes/capabilities/${i}/required_permission`;
     bound(path, cap.required_permission);
+    const name = `/contributes/capabilities/${i}/name`;
+    if (cap.kind !== 'event') {
+      if (!ID.test(cap.name)) issues.push({ path: name, code: 'manifest.invalid' });
+    } else if (!(HOST_EVENTS as readonly string[]).includes(cap.name))
+      issues.push({ path: name, code: 'manifest.unknown_event' });
+    else if (!m.host_scopes?.includes('tickets:read'))
+      issues.push({ path: name, code: 'manifest.scope_required' });
     if (cap.kind !== 'event' && !cap.read_only && !cap.required_permission)
       issues.push({ path, code: 'manifest.permission_required' });
   });
@@ -158,6 +184,10 @@ export function manifestKeys(m: PluginManifest): Map<string, PluginRiskLevel> {
     (m.permissions ?? []).map((p) => [extKey(m.id, p.action), p.risk_level ?? 'normal']),
   );
 }
+
+/** The topics a manifest subscribes to. */
+export const subscribedEvents = (m: PluginManifest): string[] =>
+  (m.contributes?.capabilities ?? []).filter((c) => c.kind === 'event').map((c) => c.name);
 
 // ---------- wire contracts ----------
 
@@ -194,6 +224,8 @@ export const ModuleRow = Type.Object({
   projected: Type.Boolean(),
   contributes: PluginContributes,
   permissions: Type.Array(ModulePermissionRow),
+  /** the Host API scopes it asks for, and whether this workspace approved them (06 §12.3) */
+  host_scopes: Type.Array(Type.Object({ scope: HostScopeSchema, approved: Type.Boolean() })),
   /** uninstalled: when the kept grants snapshot expires */
   snapshot_expires_at: Type.Union([Type.String(), Type.Null()]),
   /** the version on offer is not the installed one */
@@ -221,8 +253,16 @@ export const SetModuleStateRequest = Type.Object({
 });
 export type SetModuleStateRequest = Static<typeof SetModuleStateRequest>;
 
+/** The scopes approved at install; left out, the plugin may call nothing. */
+export const InstallModuleRequest = Type.Object({
+  host_scopes: Type.Optional(Type.Array(HostScopeSchema, { uniqueItems: true })),
+});
+export type InstallModuleRequest = Static<typeof InstallModuleRequest>;
+
+/** The review after an upgrade: keys and Host API scopes; at least one of the two. */
 export const ApproveModulePermissionsRequest = Type.Object({
-  keys: Type.Array(Type.String(), { minItems: 1, maxItems: 50 }),
+  keys: Type.Optional(Type.Array(Type.String(), { minItems: 1, maxItems: 50 })),
+  host_scopes: Type.Optional(Type.Array(HostScopeSchema, { minItems: 1, uniqueItems: true })),
 });
 export type ApproveModulePermissionsRequest = Static<typeof ApproveModulePermissionsRequest>;
 
@@ -231,6 +271,8 @@ export const ModuleRecordRow = Type.Object({
   id: Type.String({ format: 'uuid' }),
   ticket_id: Type.Union([Type.String({ format: 'uuid' }), Type.Null()]),
   entity_type: Type.String(),
+  /** the plugin's handle of it (storage.put); null for one added without */
+  key: Type.Union([Type.String(), Type.Null()]),
   data: Type.Unknown(),
   created_at: Type.String(),
   updated_at: Type.String(),
@@ -256,7 +298,7 @@ export type ModuleRecordQuery = Static<typeof ModuleRecordQuery>;
 export const AddModuleRecordRequest = Type.Object({
   /** the writing action of the plugin this is done under (its `ext:` key is checked) */
   action: Action,
-  entity_type: Type.String({ minLength: 1, maxLength: 64 }),
+  entity_type: Type.String({ minLength: 1, maxLength: 64, pattern: '^(?!core:)' }),
   ticket_id: Type.Optional(Type.String({ format: 'uuid' })),
   data: Type.Unknown(),
 });
