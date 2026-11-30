@@ -1,0 +1,59 @@
+{
+  "empty": {
+    "never_released": "这个环境还没有发布过，没有可以回到的版本",
+    "only_one": "这个环境只发布过一次，没有上一个版本可以回到"
+  },
+  "kind": {
+    "own": "本次要回退",
+    "with_it": "连带恢复",
+    "same": "不变"
+  },
+  "status": {
+    "queued": "已提交，等发布执行器执行",
+    "running": "正在回滚",
+    "done": "配置已回退",
+    "failed": "回滚没有成功",
+    "interrupted": "执行中断，不确定有没有生效，重新预览核对线上版本",
+    "cancelled": "已取消"
+  },
+  "readback": {
+    "pending": "配置还没核对",
+    "matched": "配置核对一致",
+    "mismatch": "配置核对不一致",
+    "unknown": "配置没能核对"
+  },
+  "business": {
+    "pending": "业务恢复待验证",
+    "passed": "业务验证通过",
+    "failed": "业务验证没通过"
+  },
+  "no_executor": "rollback.no_executor: 发布执行器没有应答，确认它在线后再试",
+  "unknown_version": "未知版本",
+  "mark_active": "  当前生效",
+  "mark_verified": "  验证通过",
+  "mark_unverified": "  无验证记录",
+  "mark_withdrawn": "  已被回滚撤下",
+  "absent": "（无）",
+  "preview_id": "预览编号",
+  "no_change": "线上配置已经和这个版本一样，不用回滚",
+  "republished": "这次是把目标版本的配置重新发布了一次",
+  "live_changed": "线上版本在确认之后变了，重新预览再确认",
+  "paused": "已暂停的发布",
+  "need_account": "（先配好你自己的发布账号）",
+  "no_targets": "这个项目没有能回滚的发布目标",
+  "records": "条回滚记录",
+  "manifest": {
+    "name": "紧急回滚",
+    "perm_view": "查看发布历史和回滚记录",
+    "perm_run": "执行紧急回滚",
+    "targets": "能回滚的应用和环境",
+    "history": "发布历史",
+    "preview": "预览回滚会改动什么",
+    "records": "回滚记录",
+    "status": "一次回滚的结果",
+    "rollback": "回滚到这个版本",
+    "rollback_desc": "要先预览，再输入环境码确认；用操作人自己的发布账号执行",
+    "verify": "登记业务验证结果",
+    "cancel": "取消还没开始的回滚"
+  }
+}

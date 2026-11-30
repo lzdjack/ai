@@ -1,0 +1,13 @@
+{
+  "name": "@cloudcraft/module-rollback-apollo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "紧急回滚插件：预览、确认、执行和核对",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@cloudcraft/core-protocol": "workspace:*"
+  }
+}

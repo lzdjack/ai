@@ -324,6 +324,9 @@ importers:
       '@cloudcraft/llm-gateway':
         specifier: workspace:*
         version: link:../../packages/llm-gateway
+      '@cloudcraft/module-rollback-apollo':
+        specifier: workspace:*
+        version: link:../../plugins/module-rollback-apollo
       '@fastify/websocket':
         specifier: 11.3.7
         version: 11.3.7
@@ -473,6 +476,12 @@ importers:
         specifier: 1.4.7
         version: 1.4.7
 
+  plugins/module-rollback-apollo:
+    dependencies:
+      '@cloudcraft/core-protocol':
+        specifier: workspace:*
+        version: link:../../packages/core-protocol
+
   plugins/runtime-pi:
     dependencies:
       '@cloudcraft/core-protocol':
@@ -512,6 +521,9 @@ importers:
       '@cloudcraft/connector-tita':
         specifier: workspace:*
         version: link:../plugins/connector-tita
+      '@cloudcraft/connector-tita-apollo':
+        specifier: workspace:*
+        version: link:../plugins/connector-tita-apollo
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../packages/core-protocol
