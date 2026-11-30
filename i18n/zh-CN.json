@@ -2874,7 +2874,7 @@
   "ast.card.off_target": "有单不是你这次提到的，确认前请看清楚",
   "ast.card.off_tag": "你没有提到",
   "ast.card.item_done": "已打回",
-  "ast.card.item_failed": "没有执行：{why}",
+  "ast.card.item_changed": "单子有变化，没有执行",
   "ast.card.item_skipped": "不会执行：{why}",
   "ast.card.item_not_run": "没有执行",
   "ast.card.drifted": "单子在这之后有变化，这张卡不能再执行。请看过最新情况后再让 AI 准备",

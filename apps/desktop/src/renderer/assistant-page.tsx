@@ -84,7 +84,7 @@ export function AssistantPage(p: {
     platform.ai().then(
       (x) =>
         setNotReady(
-          !x.proxy_online ? 'proxy_offline' : x.gateway || x.server_default ? null : 'no_model',
+          !x.proxy_online ? 'proxy_offline' : x.gateway.source === 'none' ? 'no_model' : null,
         ),
       () => {},
     );

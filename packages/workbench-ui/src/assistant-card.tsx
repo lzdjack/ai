@@ -41,9 +41,12 @@ function Mark({ item }: { item: AssistantActionItem }) {
   return <span className="ast-ck" />;
 }
 
+const CHANGED = 'assistant_action.changed';
+
 function note(item: AssistantActionItem, closed: boolean, t: Translate) {
   if (item.result === 'done') return t('ast.card.item_done');
-  if (item.result === 'failed') return t('ast.card.item_failed', { why: itemError(item.error, t) });
+  if (item.error === CHANGED) return t('ast.card.item_changed');
+  if (item.result === 'failed') return itemError(item.error, t);
   if (item.result === 'skipped')
     return t('ast.card.item_skipped', { why: itemError(item.error, t) });
   return closed ? t('ast.card.item_not_run') : '';
@@ -82,13 +85,12 @@ export function ConfirmCard(p: {
   const included = a.items.filter((i) => i.included);
   const done = included.filter((i) => i.result === 'done').length;
   const left = included.filter((i) => i.result !== 'done').length;
-  const changed = a.items.some((i) => i.error === 'assistant_action.changed');
+  const changed = a.items.some((i) => i.error === CHANGED);
   const off = included.some((i) => i.off_target);
   const retry = a.status === 'partial_failed';
-  // a round that failed only because its ticket changed is not run again (06 §11.3)
+  // an item whose ticket changed is not run again (06 §11.3)
   const again = included.filter(
-    (i) =>
-      i.result === 'pending' || (i.result === 'failed' && i.error !== 'assistant_action.changed'),
+    (i) => i.result === 'pending' || (i.result === 'failed' && i.error !== CHANGED),
   ).length;
   let foot: ReactNode = null;
   if (a.status === 'executed') foot = t('ast.card.foot.executed', { n: done });
@@ -159,7 +161,7 @@ export function ConfirmCard(p: {
           <span>{t('ast.card.drifted')}</span>
         </div>
       ) : null}
-      {error ? (
+      {live && error ? (
         <div className="cc-banner cc-banner-err" style={{ marginTop: 10 }} role="alert">
           <WarnIcon width={14} height={14} />
           <span>{error}</span>

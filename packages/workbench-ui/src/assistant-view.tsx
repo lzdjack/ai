@@ -459,7 +459,7 @@ export function AssistantMain(
   const busy = sending || !!p.thread?.busy;
   const last = messages.at(-1);
   const at = `${p.thread?.session_id}:${last?.id}:${last?.status}`;
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [at]);
+  useEffect(() => void end.current?.scrollIntoView({ block: 'end' }), [at]);
   useEffect(() => setError(null), [p.thread?.session_id]);
 
   const send = async (s: string) => {
