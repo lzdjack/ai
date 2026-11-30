@@ -41,11 +41,13 @@ export function TopBar(p: {
   bell?: ReactNode;
   /** the avatar with its account menu; a plain avatar without it */
   account?: ReactNode;
+  /** plugins' read-only capsules (topbar.widgets), right of the status pills */
+  widgets?: ReactNode;
 }) {
   const t = useT();
   return (
     <div className="row cc-topbar">
-      <div className="row g8" style={{ width: 330 }}>
+      <div className="row g8" style={{ width: 330, flex: 'none' }}>
         <span className="cc-brand">
           <span className="cc-logo">
             <LogoIcon />
@@ -57,20 +59,21 @@ export function TopBar(p: {
           </span>
         </span>
       </div>
-      <div className="grow row" style={{ justifyContent: 'center' }}>
+      <div className="grow row" style={{ justifyContent: 'center', minWidth: 0 }}>
         <div className="row g8 cc-topsearch" role="search">
           <SearchIcon />
           <span className="f13 grow">{t('shell.search.placeholder')}</span>
           <span className="kbd">⌘F</span>
         </div>
       </div>
-      <div className="row g8" style={{ width: 330, justifyContent: 'flex-end' }}>
+      <div className="row g8" style={{ minWidth: 330, flex: 'none', justifyContent: 'flex-end' }}>
         {p.status.map((s) => (
           <span key={s.text} className={`pill glass cc-status-pill${s.warn ? ' is-warn' : ''}`}>
             {s.bot ? <BotIcon /> : <span className="dot" style={{ background: s.dot }} />}
             {s.text}
           </span>
         ))}
+        {p.widgets}
         {p.bell}
         {p.account ?? (
           <Avatar name={p.user.name} label={p.user.initial} size={34} tone={6} fontSize={13} />
@@ -110,8 +113,11 @@ export function Dock(p: {
   top: DockItemProps[];
   modules: DockItemProps[];
   bottom: DockItemProps[];
-  active: DockKind;
+  /** null: a plugin's page is open */
+  active: DockKind | null;
   onSelect: (k: DockKind) => void;
+  /** plugins' entries (dock.items), under the work modules */
+  plugins?: ReactNode;
 }) {
   const t = useT();
   const item = (d: DockItemProps) => (
@@ -132,6 +138,7 @@ export function Dock(p: {
       {p.top.map(item)}
       <span className="cc-dock-sep" />
       {p.modules.map(item)}
+      {p.plugins}
       <span className="grow" />
       {p.bottom.map(item)}
     </nav>

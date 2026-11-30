@@ -150,3 +150,25 @@
   flex: none;
   background: linear-gradient(160deg, #5b8cff, #6a3df0);
 }
+
+/* 插件请人确认（第 3 格）：紫色描边的卡，处理过的划掉、写明谁处理的 */
+.nt-confirm {
+  cursor: default;
+  background: var(--glass-2);
+  border: 1px solid color-mix(in srgb, var(--purple) 34%, transparent);
+}
+.nt-confirm:hover {
+  background: var(--glass-2);
+}
+.nt-confirm.is-gone {
+  border-color: transparent;
+  background: transparent;
+  opacity: 0.45;
+}
+.nt-confirm.is-gone .nt-confirm-t {
+  text-decoration: line-through;
+}
+.nt-confirm-err {
+  margin-top: 4px;
+  color: var(--ink-red);
+}

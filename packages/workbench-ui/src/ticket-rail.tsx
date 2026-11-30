@@ -1,6 +1,6 @@
 // Right-hand info rail (01 §3.5): what happened, environment versions, progress of each step.
 import { Button, Card, CheckIcon, ExternalIcon, Pill, ScrollArea, useT } from '@cloudcraft/ui-kit';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { TicketDetailVM } from './types.ts';
 
 const BUL: Record<string, string> = {
@@ -17,8 +17,11 @@ export function TicketRail({
   onComplete,
   onPlatformConfirm,
   onTakeover,
+  cards,
 }: {
   rail: TicketDetailVM['rail'];
+  /** plugins' cards (ticket.sidebar.cards), under the ticket's own */
+  cards?: ReactNode;
   /** closes the approved ticket; confirmed: the caller saw what is not done yet and goes on */
   onComplete?: ((confirmed: boolean) => Promise<void>) | undefined;
   /** 我已在原单确认 (05 step 13) */
@@ -202,6 +205,7 @@ export function TicketRail({
               </div>
             </Card>
           ) : null}
+          {cards}
         </div>
       </ScrollArea>
     </aside>

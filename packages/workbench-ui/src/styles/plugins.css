@@ -1,0 +1,370 @@
+/* 插件运行态（定稿图 PC-插件运行态规范，reference/src/v5/pc-plugin-runtime.html）：插件在各插槽里画出的
+   原生卡片、没响应时的「暂时打不开 · 重试」、Dock 的「+N」收起与「更多插件」弹层、顶栏只读胶囊、
+   铃铛里的确认卡，以及通用「插件设置」抽屉。 */
+
+/* —— 插件图标：有自带图标用自带的，没有就用名字首字和按名字挑的渐变 —— */
+.pl-ic {
+  flex: none;
+  transform: none;
+}
+.pl-ic b {
+  position: relative;
+  font-weight: 800;
+  color: #fff;
+  line-height: 1;
+}
+.pl-ic img {
+  width: 62%;
+  height: 62%;
+  object-fit: contain;
+}
+.cc-dock-item .pl-ic {
+  transform: scale(0.94);
+}
+.cc-dock-item.is-on .pl-ic {
+  transform: scale(1.16);
+}
+.pl-tone-0 {
+  background: linear-gradient(160deg, #7dd3fc, #3b82f6 55%, #2563eb);
+}
+.pl-tone-1 {
+  background: linear-gradient(160deg, #f9a8d4, #ec4899 55%, #db2777);
+}
+.pl-tone-2 {
+  background: linear-gradient(160deg, #5eead4, #14b8a6 55%, #0d9488);
+}
+.pl-tone-3 {
+  background: linear-gradient(160deg, #a5b4fc, #6366f1 55%, #4f46e5);
+}
+.pl-tone-4 {
+  background: linear-gradient(160deg, #fcd34d, #f59e0b 55%, #ea7a0c);
+}
+/* 小号（16～20px）的图标不要高光和阴影 */
+.pl-card-h .pl-ic,
+.pl-banner .pl-ic,
+.pl-capsule .pl-ic,
+.pl-capsule-row .pl-ic,
+.pl-provided .pl-ic {
+  box-shadow: none;
+}
+.pl-card-h .pl-ic::before,
+.pl-banner .pl-ic::before,
+.pl-capsule .pl-ic::before,
+.pl-capsule-row .pl-ic::before,
+.pl-provided .pl-ic::before {
+  display: none;
+}
+
+/* —— Dock：外面最多 4 个插件，多的收进「+N」 —— */
+.pl-dock {
+  align-items: center;
+  gap: 12px;
+  border-radius: 16px;
+  transition: background var(--dur-base) var(--ease-std);
+}
+.pl-dock.is-drop {
+  background: var(--hover-tint);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+.cc-dock-ic.pl-fold {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 3px;
+  padding: 7px;
+  background: color-mix(in srgb, var(--glass-2) 70%, transparent);
+  border: 1px solid var(--stroke);
+  backdrop-filter: blur(12px);
+}
+.cc-dock-ic.pl-fold::before {
+  display: none;
+}
+.pl-fold .pl-ic {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 4px !important;
+  box-shadow: none;
+  font-size: 0 !important;
+}
+.pl-fold .pl-ic::before {
+  display: none;
+}
+.cc-dock-item > b.pl-fold-n {
+  top: auto;
+  bottom: -3px;
+  right: -5px;
+  min-width: 0;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  z-index: 3;
+}
+html.dark .cc-dock-item > b.pl-fold-n {
+  color: #111;
+}
+html:not(.dark) .cc-dock-item > b.pl-fold-n {
+  color: #fff;
+}
+.pl-fold-pop {
+  position: absolute;
+  /* opens upward from the fold tile: it sits at the Dock's foot */
+  left: calc(100% + 14px);
+  bottom: -10px;
+  width: 262px;
+  padding: 12px 12px 10px;
+  z-index: calc(var(--z-popover) + 1);
+  border-radius: 16px;
+  background: var(--glass-elev);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--shadow-pop);
+  backdrop-filter: var(--blur-elev);
+  -webkit-backdrop-filter: var(--blur-elev);
+}
+.pl-fold-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 72px);
+  gap: 10px 6px;
+  padding: 4px 2px 2px;
+}
+.pl-fold-it {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-2);
+  font-weight: 600;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+span.pl-fold-it {
+  cursor: default;
+  color: var(--text-3);
+  font-weight: 500;
+}
+.pl-fold-it[draggable='true'] {
+  cursor: grab;
+}
+.pl-fold-slot {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1.5px dashed var(--hair);
+}
+.pl-fold-tip {
+  margin-top: 8px;
+  padding: 7px 4px 0;
+  border-top: 1px solid var(--hair);
+}
+
+/* —— 顶栏：最多 2 个只读小胶囊，多的进「+N ▾」 —— */
+.pl-capsule,
+.pl-capsule-more {
+  height: 28px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 0 10px;
+  gap: 5px;
+  max-width: 170px;
+  border: 1px solid var(--stroke);
+  background: var(--glass-2);
+  cursor: default;
+}
+.pl-capsule-more {
+  padding: 0 8px;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.pl-capsule.is-warning,
+.pl-capsule-row.is-warning {
+  color: var(--ink-orange);
+  cursor: pointer;
+}
+.pl-capsule.is-danger {
+  color: var(--ink-red);
+}
+.pl-capsule.is-success {
+  color: var(--ink-green);
+}
+.pl-capsule-row {
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+/* —— 卡片（侧栏、对话里、标签页、Dock 页） —— */
+.pl-card {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pl-card.is-page {
+  padding: 16px 18px;
+  gap: 10px;
+}
+.pl-card-h {
+  min-height: 22px;
+}
+.pl-gear {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 0;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.pl-gear:hover {
+  background: var(--hover-tint);
+  color: var(--text-2);
+}
+.pl-text {
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.pl-actions {
+  flex-wrap: wrap;
+}
+.pl-note {
+  color: var(--text-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.pl-note.is-bad {
+  color: var(--ink-red);
+}
+.pl-spin {
+  animation: cc-spin 0.9s linear infinite;
+}
+.pl-down {
+  color: var(--ink-orange);
+  min-height: 24px;
+}
+.pl-panel {
+  flex: 1;
+  min-height: 0;
+  padding: 16px 18px;
+  gap: 12px;
+  overflow: auto;
+}
+.pl-provided {
+  justify-content: center;
+  margin-top: 4px;
+}
+
+/* 标签页 / Dock 页没响应（第 1 格） */
+.pl-downpage {
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 36px;
+}
+.pl-down-ic {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--orange) 16%, transparent);
+  color: var(--ink-orange);
+}
+.pl-down-h {
+  font-size: 19px;
+  font-weight: 800;
+  margin-top: 12px;
+}
+.pl-down-why {
+  margin-top: 6px;
+  line-height: 1.6;
+}
+.pl-downpage .pl-provided {
+  margin-top: 16px;
+}
+
+/* Dock 插件页 */
+.pl-page-h {
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--hair);
+}
+.pl-page-h h1 {
+  font-size: 17px;
+  font-weight: 800;
+  margin: 0;
+}
+
+/* 工单头部的 0px 横幅插槽：有内容才占地方 */
+.pl-banner {
+  margin-top: 10px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+.pl-banner.is-info {
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+.pl-banner.is-success {
+  background: color-mix(in srgb, var(--green) 8%, transparent);
+}
+.pl-banner.is-warning,
+.pl-banner.is-down {
+  background: color-mix(in srgb, var(--orange) 10%, transparent);
+}
+.pl-banner.is-danger {
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+.pl-banner .pl-actions {
+  flex-wrap: nowrap;
+}
+.pl-ticket-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: 10px;
+}
+.pl-ticket-actions .pl-actions {
+  flex-wrap: nowrap;
+}
+/* a narrow window: the tabs scroll sideways rather than push the buttons out */
+.row:has(> .pl-ticket-actions) > .tab2 {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pl-ticket-actions .pl-note {
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pl-moretabs.is-on {
+  color: var(--ink-blue);
+}
+
+/* 「插件设置」抽屉没有可设的项 */
+.pl-settings-empty {
+  align-items: center;
+  gap: 8px;
+  padding: 36px 0;
+  color: var(--text-3);
+}

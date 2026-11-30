@@ -25,6 +25,8 @@ export const aboutOrg = (c: ChangeData) =>
   c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit';
 /** the caller's notices (the stream only carries one's own): the bell's list and unread mark */
 export const aboutNotices = (c: ChangeData) => c.entity === 'notification';
+/** a plugin installed, switched on or off, or set up again: its slots read again */
+export const aboutModules = (c: ChangeData) => c.entity === 'module';
 /** one ticket: its own row, or a step of one of its flows */
 export const aboutTicket = (id: string) => (c: ChangeData) =>
   (c.entity === 'ticket' && c.entity_id === id) ||

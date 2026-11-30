@@ -66,6 +66,10 @@ import type {
   RoleRow,
   WorkspaceDetail,
   NotificationList,
+  McpToolResult,
+  PluginSettingsView,
+  PluginViewList,
+  RenderViewResult,
   NotifySettingsView,
   InvitationPreview,
   AiSettingsView,
@@ -86,6 +90,7 @@ import type {
   OnboardingCalls,
   OrgCalls,
   PlatformCalls,
+  PluginCalls,
   SettingsCalls,
   SkillCalls,
 } from '@cloudcraft/workbench-ui';
@@ -424,6 +429,34 @@ export function platformCalls(ws: string): PlatformCalls {
     saveAi: (body) => call<AiSettingsView>('PATCH', `${w}/ai-settings`, body),
     setGateway: (body) => call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body),
     tryAi: () => call<AiTryResult>('POST', `${w}/ai-settings/try`),
+  };
+}
+
+/** What plugins put into the interface (06 §12.2 views, §12.3 item 5). */
+export function pluginCalls(ws: string): PluginCalls {
+  const w = `/v1/workspaces/${ws}`;
+  return {
+    views: () => call<PluginViewList>('GET', `${w}/views`),
+    render: (id, view, ticketId) =>
+      call<RenderViewResult>(
+        'POST',
+        `${w}/modules/${encodeURIComponent(id)}/views/${encodeURIComponent(view)}/render`,
+        ticketId ? { ticket_id: ticketId } : {},
+      ),
+    callTool: (id, tool, body) =>
+      call<McpToolResult>(
+        'POST',
+        `${w}/modules/${encodeURIComponent(id)}/tools/${encodeURIComponent(tool)}/call`,
+        body,
+      ),
+    decide: (id, approve) => call<unknown>('POST', `${w}/confirmations/${id}/decide`, { approve }),
+    settings: (id, projectId) =>
+      call<PluginSettingsView>(
+        'GET',
+        `${w}/modules/${encodeURIComponent(id)}/settings${projectId ? `?project_id=${projectId}` : ''}`,
+      ),
+    saveSettings: (id, body) =>
+      call<PluginSettingsView>('PUT', `${w}/modules/${encodeURIComponent(id)}/settings`, body),
   };
 }
 
