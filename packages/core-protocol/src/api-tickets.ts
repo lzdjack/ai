@@ -1,6 +1,7 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
 import type { BotQuestionView } from './api-assistant.ts';
+import type { PluginBadge, PluginCard } from './host-api.ts';
 import type { UsedSkill } from './skills.ts';
 
 export const TICKET_STATUSES = [
@@ -285,6 +286,10 @@ export interface TicketDetail {
   } | null;
   /** 回原平台确认: only an assignee confirms it (POST …/platform-confirm, no body) */
   platform_confirm: PlatformConfirmView | null;
+  /** what plugins put into the conversation, oldest first; stays readable while one is disabled */
+  plugin_cards: PluginCard[];
+  /** one per enabled plugin that set it */
+  plugin_badges: PluginBadge[];
   rounds: {
     round_no: number;
     started_at: string;

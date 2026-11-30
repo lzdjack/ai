@@ -1,0 +1,353 @@
+// The Host API (docs/06 §12.3): what a plugin may ask of the core while it handles an event. The
+// credential is that delivery's lease, so it ends with the delivery. Every call enters the lease's
+// workspace narrowed to the event's project, then needs the plugin enabled and the scope approved —
+// decided anew each time. Plugins act as themselves: no person's name goes on what they do, and the
+// reviews, test results and statuses people and the state machine decide are not theirs to write.
+import {
+  pluginEventType,
+  type DeliveryCard,
+  type HostDiff,
+  type HostList,
+  type HostMember,
+  type HostPageQuery,
+  type HostProject,
+  type HostScope,
+  type HostTicket,
+  type HostTicketDetail,
+  type ModuleRecordList,
+  type ModuleRecordQuery,
+  type ModuleRecordRow,
+  type PostCardRequest,
+  type SendNotifyRequest,
+  type SetBadgeRequest,
+  type StorageGetQuery,
+  type StoragePutRequest,
+  type TriggerReworkRequest,
+} from '@cloudcraft/core-protocol';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { LeaseLostError, withLeaseTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import {
+  projects,
+  rounds,
+  ticketAssignees,
+  tickets,
+  users,
+  workspaceMembers,
+} from '../db/schema/index.ts';
+import { recordEvent } from '../db/write.ts';
+import { membersSeeing, onlyProject } from '../repo/module-repo.ts';
+import { lockedTicket, reworkInDelivery } from './delivery-service.ts';
+import { ApiFailure } from './errors.ts';
+import { readEvidenceJson } from './evidence-service.ts';
+import { tr } from './i18n.ts';
+import { manifestOf, scopesOf, type ModuleEntity } from './module-keys.ts';
+import {
+  putBadge,
+  putCard,
+  putRecord,
+  recordOf,
+  recordPage,
+  wireRecord,
+} from './module-records.ts';
+import { notify } from './notify-service.ts';
+import { eventOfLease, leaseOfToken, reposOf } from './plugin-event-service.ts';
+import { deliveredDiffs } from './round-record-service.ts';
+import { reworkInReview, ticketNo } from './ticket-service.ts';
+
+export interface HostCall {
+  db: Db;
+  token: string;
+  requestId?: string;
+}
+
+/** One call: the credential, the plugin's state, the scope, then `fn` inside the event's project. */
+async function asPlugin<T>(
+  c: HostCall,
+  scope: HostScope,
+  fn: (tx: Tx, ctx: ActorCtx, m: ModuleEntity, projectId: string) => Promise<T>,
+): Promise<T> {
+  const lease = leaseOfToken(c.token);
+  if (!lease) throw new ApiFailure(401, 'host.unauthorized');
+  try {
+    return await withLeaseTx(c.db, lease, async (tx) => {
+      const x = await eventOfLease(tx, lease.workItemId);
+      if (!x) throw new ApiFailure(401, 'host.unauthorized');
+      if (x.module.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
+      if (!scopesOf(x.module).includes(scope))
+        throw new ApiFailure(403, 'host.scope_denied', { scope });
+      await onlyProject(tx, x.event.project_id);
+      const ctx: ActorCtx = {
+        workspaceId: x.module.workspaceId,
+        actorUserId: null,
+        clientSource: 'api',
+        requestId: c.requestId,
+        moduleId: x.module.moduleId,
+      };
+      return fn(tx, ctx, x.module, x.event.project_id);
+    });
+  } catch (e) {
+    if (e instanceof LeaseLostError) throw new ApiFailure(401, 'host.unauthorized');
+    throw e;
+  }
+}
+
+async function ticketOf(tx: Tx, id: string) {
+  const [t] = await tx
+    .select()
+    .from(tickets)
+    .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)));
+  if (!t) throw new ApiFailure(404, 'ticket.not_found');
+  return t;
+}
+
+// ---------- reading ----------
+
+const wireTicket = (t: typeof tickets.$inferSelect): HostTicket => ({
+  id: t.id,
+  no: ticketNo(t.seqNo),
+  title: t.title,
+  status: t.status,
+  priority: t.priority,
+  project_id: t.projectId,
+  current_round: t.currentRound,
+  updated_at: t.updatedAt.toISOString(),
+});
+
+/** Newest first. */
+export function hostTickets(c: HostCall, q: HostPageQuery): Promise<HostList<HostTicket>> {
+  return asPlugin(c, 'tickets:read', async (tx) => {
+    const limit = q.limit ?? 50;
+    const rows = await tx
+      .select()
+      .from(tickets)
+      .where(
+        and(
+          isNull(tickets.deletedAt),
+          q.cursor
+            ? sql`(${tickets.createdAt}, ${tickets.id}) < (select c.created_at, c.id from tickets c where c.id = ${q.cursor}::uuid)`
+            : undefined,
+        ),
+      )
+      .orderBy(desc(tickets.createdAt), desc(tickets.id))
+      .limit(limit + 1);
+    const items = rows.slice(0, limit).map(wireTicket);
+    const more = rows.length > limit;
+    return { items, next_cursor: more ? items.at(-1)!.id : null, has_more: more };
+  });
+}
+
+export function hostTicket(c: HostCall, id: string): Promise<HostTicketDetail> {
+  return asPlugin(c, 'tickets:read', async (tx) => {
+    const t = await ticketOf(tx, id);
+    const rs = await tx
+      .select()
+      .from(rounds)
+      .where(eq(rounds.ticketId, id))
+      .orderBy(asc(rounds.roundNo));
+    return {
+      ...wireTicket(t),
+      body: t.body,
+      assignee_ids: await assigneeIds(tx, id),
+      rounds: rs.map((r) => ({
+        round_no: r.roundNo,
+        cause: r.cause,
+        status: r.status,
+        repos: reposOf(r.deliveryPayload as DeliveryCard | null),
+      })),
+    };
+  });
+}
+
+const assigneeIds = async (tx: Tx, ticketId: string) =>
+  (
+    await tx
+      .select({ id: ticketAssignees.userId })
+      .from(ticketAssignees)
+      .where(eq(ticketAssignees.ticketId, ticketId))
+      .orderBy(asc(ticketAssignees.createdAt))
+  ).map((x) => x.id);
+
+export function hostDiff(c: HostCall, evidenceDir: string, id: string): Promise<HostDiff> {
+  return asPlugin(c, 'git:read_diff', async (tx) => {
+    await ticketOf(tx, id);
+    const [round] = await tx
+      .select()
+      .from(rounds)
+      .where(and(eq(rounds.ticketId, id), sql`${rounds.deliveryPayload} is not null`))
+      .orderBy(desc(rounds.roundNo))
+      .limit(1);
+    if (!round) throw new ApiFailure(404, 'round.not_found');
+    const diffs = await deliveredDiffs(tx, round);
+    return {
+      round_no: round.roundNo,
+      items: (round.deliveryPayload as DeliveryCard).repos.map((r, i) => ({
+        repo: r.repo,
+        branch: r.branch,
+        base_sha: r.base_sha,
+        head_sha: r.head_sha,
+        diff: diffs[i] ? readEvidenceJson(evidenceDir, diffs[i]) : null,
+      })),
+    };
+  });
+}
+
+const all = <T>(items: T[]): HostList<T> => ({ items, next_cursor: null, has_more: false });
+
+/** The event's project: the only one this credential reaches. */
+export function hostProjects(c: HostCall): Promise<HostList<HostProject>> {
+  return asPlugin(c, 'projects:read', async (tx) =>
+    all(
+      await tx
+        .select({ id: projects.id, name: projects.name })
+        .from(projects)
+        .where(isNull(projects.deletedAt)),
+    ),
+  );
+}
+
+/** Active members who can see the event's project. */
+export function hostMembers(c: HostCall): Promise<HostList<HostMember>> {
+  return asPlugin(c, 'members:read', async (tx, _ctx, _m, projectId) => {
+    const rows = await tx
+      .select({ user_id: users.id, display_name: users.displayName })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(isNull(workspaceMembers.deletedAt))
+      .orderBy(asc(users.displayName));
+    const seeing = await membersSeeing(
+      tx,
+      rows.map((r) => r.user_id),
+      projectId,
+    );
+    return all(rows.filter((r) => seeing.has(r.user_id)));
+  });
+}
+
+// ---------- write intents ----------
+
+export function hostPostCard(
+  c: HostCall,
+  ticketId: string,
+  req: PostCardRequest,
+): Promise<{ id: string }> {
+  return asPlugin(c, 'tickets.postCard', async (tx, ctx, m) => {
+    const row = await putCard(tx, ctx, m.moduleId, await ticketOf(tx, ticketId), req);
+    return { id: row.id };
+  });
+}
+
+export function hostSetBadge(
+  c: HostCall,
+  ticketId: string,
+  req: SetBadgeRequest,
+): Promise<{ ok: true }> {
+  return asPlugin(c, 'tickets.setBadge', async (tx, ctx, m) => {
+    await putBadge(tx, ctx, m.moduleId, await ticketOf(tx, ticketId), req.badge);
+    return { ok: true };
+  });
+}
+
+/**
+ * Sends the ticket back for another round, when the reason is about the step it waits at: the code
+ * review, an MR review or the retest. Recorded with the plugin and its reason.
+ */
+export function hostRework(
+  c: HostCall,
+  ticketId: string,
+  req: TriggerReworkRequest,
+): Promise<{ ok: true }> {
+  return asPlugin(c, 'tickets.triggerRework', async (tx, ctx, m) => {
+    if (req.reason_code === 'contract_updated')
+      throw new ApiFailure(400, 'host.rework_reason_reserved');
+    const note = req.note.trim();
+    if (!note) throw new ApiFailure(400, 'review.comment_required');
+    const t = await lockedTicket(tx, ticketId);
+    const comment = tr('plugin.rework_comment', { plugin: manifestOf(m).name, note });
+    await recordEvent(tx, ctx, {
+      action: 'update',
+      entityType: 'tickets',
+      entityId: t.id,
+      projectId: t.projectId,
+      display: t.title,
+      before: { status: t.status, current_round: t.currentRound },
+      after: {
+        change: 'rework',
+        module_id: m.moduleId,
+        module_name: manifestOf(m).name,
+        reason_code: req.reason_code,
+        note,
+      },
+    });
+    if (req.reason_code === 'code_rejected') await reworkInReview(tx, ctx, t, comment);
+    else await reworkInDelivery(tx, ctx, t, req.reason_code, comment);
+    return { ok: true };
+  });
+}
+
+/** Told like any other notice of the person: their switch, quiet hours and bursts (06 §3.7 D10). */
+export function hostNotify(c: HostCall, req: SendNotifyRequest): Promise<{ notified: number }> {
+  return asPlugin(c, 'notify.send', async (tx, ctx, m, projectId) => {
+    const kind = manifestOf(m).notify_kinds?.find((k) => k.key === req.kind);
+    if (!kind) throw new ApiFailure(400, 'notify.unknown_kind', { key: req.kind });
+    const t = await ticketOf(tx, req.ticket_id);
+    const asked = [...new Set(req.user_ids ?? (await assigneeIds(tx, t.id)))];
+    const seeing = await membersSeeing(tx, asked, projectId);
+    const stray = asked.filter((u) => !seeing.has(u));
+    if (req.user_ids && stray.length)
+      throw new ApiFailure(400, 'host.recipient_unknown', { user_ids: stray });
+    for (const u of seeing)
+      await notify(tx, ctx, u, {
+        eventType: pluginEventType(m.moduleId, kind.key),
+        dedupeKey: `${pluginEventType(m.moduleId, req.key)}:${t.id}:${u}`,
+        title: req.title,
+        body: req.body ?? t.title,
+        refType: 'ticket',
+        refId: t.id,
+        plugin: { desktop: kind.desktop ?? true },
+      });
+    return { notified: seeing.size };
+  });
+}
+
+// ---------- storage ----------
+
+/** About a ticket the document is the ticket's project's, else the workspace's. */
+const place = async (tx: Tx, ticketId: string | undefined) => {
+  const t = ticketId ? await ticketOf(tx, ticketId) : null;
+  return { ticketId: t?.id ?? null, projectId: t?.projectId ?? null };
+};
+
+export function storagePut(c: HostCall, req: StoragePutRequest): Promise<ModuleRecordRow> {
+  return asPlugin(c, 'storage.put', async (tx, ctx, m) =>
+    wireRecord(
+      await putRecord(
+        tx,
+        ctx,
+        {
+          moduleId: m.moduleId,
+          entityType: req.entity_type,
+          key: req.key,
+          ...(await place(tx, req.ticket_id)),
+        },
+        req.data,
+      ),
+    ),
+  );
+}
+
+export function storageGet(c: HostCall, q: StorageGetQuery): Promise<ModuleRecordRow> {
+  return asPlugin(c, 'storage.get', async (tx, _ctx, m) => {
+    const row = await recordOf(tx, {
+      moduleId: m.moduleId,
+      entityType: q.entity_type,
+      key: q.key,
+      ticketId: q.ticket_id ?? null,
+    });
+    if (!row) throw new ApiFailure(404, 'host.record_not_found');
+    return wireRecord(row);
+  });
+}
+
+export function storageQuery(c: HostCall, q: ModuleRecordQuery): Promise<ModuleRecordList> {
+  return asPlugin(c, 'storage.query', (tx, _ctx, m) => recordPage(tx, m.moduleId, q));
+}

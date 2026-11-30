@@ -70,6 +70,8 @@ import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { nextTicketNo } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
+import { onTicket } from './module-records.ts';
+import { emitEvent, reposOf } from './plugin-event-service.ts';
 import { aiStepConfig, autoRetryLimit } from './ai-settings-service.ts';
 import {
   cancelOpenQuestions,
@@ -889,6 +891,7 @@ export function ticketDetail(
         : [];
       const missing = await missingFixers(tx, id);
       const pc = await platformConfirmOf(tx, id);
+      const plugins = await onTicket(tx, id);
       const flowIds = rs.flatMap((r) => (r.flowInstanceId ? [r.flowInstanceId] : []));
       const flows = flowIds.length
         ? await tx.select().from(flowInstances).where(inArray(flowInstances.id, flowIds))
@@ -970,6 +973,8 @@ export function ticketDetail(
               }
             : null,
         platform_confirm: platformConfirmView(pc),
+        plugin_cards: plugins.cards,
+        plugin_badges: plugins.badges,
         rounds: rs.map((r) => {
           const rv = rvs.find((x) => x.roundId === r.id);
           return {
@@ -1091,24 +1096,7 @@ export async function reviewIn(
     if (pgCode(e) === '23505') throw new ApiFailure(409, 'review.already_reviewed');
     throw e;
   }
-  // the reviewed flow's human step is over
-  if (round.flowInstanceId) {
-    const [gate] = await tx
-      .select()
-      .from(nodeRuns)
-      .where(
-        and(
-          eq(nodeRuns.flowInstanceId, round.flowInstanceId),
-          eq(nodeRuns.status, 'waiting_human'),
-        ),
-      );
-    if (gate)
-      await pgOrchestrator.signal(tx, ctx, round.flowInstanceId, {
-        type: 'node_finished',
-        nodeRunId: gate.id,
-        outcome: 'done',
-      });
-  }
+  await closeReviewGate(tx, ctx, round.flowInstanceId);
   if (!approve) {
     await restartRound(tx, ctx, t, {
       cause: 'code_rejected',
@@ -1132,6 +1120,11 @@ export async function reviewIn(
   } as never);
   if (empty) await freezeApprovedRound(tx, ctx, round.id);
   await openPlatformConfirm(tx, ctx, reg, t);
+  await emitEvent(tx, ctx, 'ticket.code_approved', {
+    ...eventSubject(t),
+    round_no: round.roundNo,
+    repos: reposOf(round.deliveryPayload as DeliveryCard | null),
+  });
   await publish(tx, ctx, {
     entity: 'ticket',
     entityId: fresh.id,
@@ -1139,6 +1132,57 @@ export async function reviewIn(
     rev: fresh.rev,
     projectId: fresh.projectId,
     row: ticketSummary(fresh),
+  });
+}
+
+/** What every event about a ticket says of it. */
+export const eventSubject = (t: typeof tickets.$inferSelect) => ({
+  project_id: t.projectId,
+  ticket_id: t.id,
+  ticket_no: ticketNo(t.seqNo),
+});
+
+/** The reviewed flow's human step is over. */
+async function closeReviewGate(tx: Tx, ctx: ActorCtx, flowId: string | null) {
+  if (!flowId) return;
+  const [gate] = await tx
+    .select()
+    .from(nodeRuns)
+    .where(and(eq(nodeRuns.flowInstanceId, flowId), eq(nodeRuns.status, 'waiting_human')));
+  if (gate)
+    await pgOrchestrator.signal(tx, ctx, flowId, {
+      type: 'node_finished',
+      nodeRunId: gate.id,
+      outcome: 'done',
+    });
+}
+
+/**
+ * A plugin sends back the delivery under review (06 §12.3 triggerRework). The round's review stays
+ * unwritten: nobody reviewed it. The next round starts where the template says by default.
+ */
+export async function reworkInReview(
+  tx: Tx,
+  ctx: ActorCtx,
+  t: typeof tickets.$inferSelect,
+  comment: string,
+) {
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  if (t.status !== 'in_review' || round?.status !== 'delivered')
+    throw new ApiFailure(409, 'host.rework_not_here');
+  const graph = round.workflowTemplateVersionId
+    ? await graphOfVersion(tx, round.workflowTemplateVersionId)
+    : null;
+  const restartFrom = pickRestart(graph && restartChoices(graph, 'code_review'), undefined);
+  await closeReviewGate(tx, ctx, round.flowInstanceId);
+  await restartRound(tx, ctx, t, {
+    cause: 'code_rejected',
+    comment,
+    roundId: round.id,
+    restartFrom,
   });
 }
 
@@ -1198,13 +1242,20 @@ export async function restartRound(
   },
 ) {
   const [round] = await tx.select().from(rounds).where(eq(rounds.id, o.roundId));
-  // the round sent back is a negative sample of the eval set (06 §8 item 6)
-  await freezeEvalCase(tx, ctx, o.roundId, {
-    label: 'rejected',
-    cause: o.cause,
-    comment: o.comment,
-    category: o.category ?? null,
-    location: o.location ?? null,
+  // the round a person sent back is a negative sample of the eval set (06 §8 item 6)
+  if (!ctx.moduleId)
+    await freezeEvalCase(tx, ctx, o.roundId, {
+      label: 'rejected',
+      cause: o.cause,
+      comment: o.comment,
+      category: o.category ?? null,
+      location: o.location ?? null,
+    });
+  await emitEvent(tx, ctx, 'ticket.reworked', {
+    ...eventSubject(t),
+    round_no: round?.roundNo ?? t.currentRound,
+    repos: reposOf((round?.deliveryPayload as DeliveryCard | null) ?? null),
+    reason_code: o.cause,
   });
   const [project] = await tx.select().from(projects).where(eq(projects.id, t.projectId));
   const repoSpecs = await projectRepoSpecs(tx, t.projectId);

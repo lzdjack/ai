@@ -15,6 +15,7 @@ import { settingsRoutes } from './routes/settings-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
 import { opsRoutes } from './routes/ops-routes.ts';
+import { hostRoutes } from './routes/host-routes.ts';
 import { moduleRoutes } from './routes/module-routes.ts';
 import { notifyRoutes } from './routes/notify-routes.ts';
 import type { ModelProxy } from './service/model-proxy.ts';
@@ -98,6 +99,7 @@ export function buildApp(o: {
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources);
+  hostRoutes(app, o.db, evidenceDir);
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts);

@@ -16,6 +16,7 @@ describe('parseManifest', () => {
         { action: 'run', name: 'Run', risk_level: 'high' },
         { action: 'log:view', name: 'See' },
       ],
+      host_scopes: ['tickets:read'],
       contributes: {
         connectors: [{ category: 'notify' }],
         runtimes: [{ id: 'engine' }],
@@ -24,7 +25,7 @@ describe('parseManifest', () => {
         capabilities: [
           { name: 'run', kind: 'command', required_permission: 'run' },
           { name: 'state', kind: 'tool', read_only: true },
-          { name: 'approved', kind: 'event' },
+          { name: 'ticket.code_approved', kind: 'event' },
         ],
         configuration: { type: 'object' },
       },
@@ -64,5 +65,24 @@ describe('parseManifest', () => {
     ]);
     const slot = { contributes: { views: [{ id: 'page', slot: 'settings.menu' }] } };
     expect(codes({ ...base, ...slot })).not.toEqual([]);
+  });
+
+  it('refuses events that do not exist or come without tickets:read, unknown scopes, dotted command names', () => {
+    const cap = (c: object, scopes?: string[]) => ({
+      ...base,
+      ...(scopes ? { host_scopes: scopes } : {}),
+      contributes: { capabilities: [c] },
+    });
+    const at = '/contributes/capabilities/0/name';
+    const event = { name: 'test.passed', kind: 'event' };
+    expect(codes(cap(event, ['tickets:read']))).toEqual([]);
+    expect(codes(cap(event))).toEqual([`${at} manifest.scope_required`]);
+    expect(codes(cap({ ...event, name: 'user.login' }, ['tickets:read']))).toEqual([
+      `${at} manifest.unknown_event`,
+    ]);
+    expect(codes(cap({ name: 'a.b', kind: 'tool', read_only: true }))).toEqual([
+      `${at} manifest.invalid`,
+    ]);
+    expect(codes({ ...base, host_scopes: ['reviews:write'] })).not.toEqual([]);
   });
 });

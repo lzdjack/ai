@@ -108,8 +108,12 @@ export async function enqueueOutbox(
   ctx: ActorCtx,
   topic: string,
   payload: Record<string, unknown>,
-) {
-  await tx.insert(outbox).values({ workspaceId: ctx.workspaceId, topic, payload });
+): Promise<string> {
+  const [row] = await tx
+    .insert(outbox)
+    .values({ workspaceId: ctx.workspaceId, topic, payload })
+    .returning({ id: outbox.id });
+  return row!.id;
 }
 
 /**

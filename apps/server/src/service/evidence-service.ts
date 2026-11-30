@@ -74,6 +74,12 @@ export function uploadEvidence(
   });
 }
 
+/** A stored JSON evidence (a diff snapshot); null when its file is gone. */
+export function readEvidenceJson(dir: string, e: typeof evidences.$inferSelect): unknown {
+  const file = fileOf(dir, e.workspaceId, e.sha256, e.contentType);
+  return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as unknown) : null;
+}
+
 /** The file of an evidence the user can see (RLS decides), or 404. */
 export function evidenceFile(db: Db, dir: string, userId: string, ws: string, id: string) {
   return inWorkspace(db, userId, ws, async (tx) => {

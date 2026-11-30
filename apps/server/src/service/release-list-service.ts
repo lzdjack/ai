@@ -199,9 +199,12 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             .select()
             .from(testRecords)
             .where(
-              inArray(
-                testRecords.releaseTaskId,
-                tasks.map((x) => x.rt.id),
+              and(
+                inArray(
+                  testRecords.releaseTaskId,
+                  tasks.map((x) => x.rt.id),
+                ),
+                isNull(testRecords.deletedAt),
               ),
             )
         : [];

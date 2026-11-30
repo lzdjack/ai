@@ -39,6 +39,8 @@ export interface ActorCtx {
   actorUserId: string | null;
   clientSource: ClientSource;
   requestId?: string;
+  /** a plugin acting through the Host API (06 §12.3); then there is no acting user */
+  moduleId?: string;
 }
 
 /**

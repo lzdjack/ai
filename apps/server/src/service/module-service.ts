@@ -9,6 +9,8 @@ import {
   manifestKeys,
   type AddModuleRecordRequest,
   type ApproveModulePermissionsRequest,
+  type HostScope,
+  type InstallModuleRequest,
   type ModuleList,
   type ModuleRecordList,
   type ModuleRecordQuery,
@@ -18,7 +20,7 @@ import {
   type PluginManifest,
   type SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
@@ -40,9 +42,11 @@ import {
   manifestOf,
   moduleRows,
   pendingKeys,
+  scopesOf,
   type Approved,
   type ModuleEntity,
 } from './module-keys.ts';
+import { recordPage, wireRecord } from './module-records.ts';
 import { bumpEpoch } from './org-service.ts';
 import { catalogOf } from './plugins.ts';
 import { actorPerms, lockRoles } from './role-service.ts';
@@ -184,6 +188,10 @@ function toWire(s: SourceSettings, m: Module, perms: Set<string>): ModuleRow {
         gate: keyGate(m.state, m.row, key, perms),
       };
     }),
+    host_scopes: (shown.host_scopes ?? []).map((scope) => ({
+      scope,
+      approved: !!m.row && installed && scopesOf(m.row).includes(scope),
+    })),
     snapshot_expires_at: expires,
     upgradable: !!m.row && installed && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256,
     manage: gate(perms, MANAGE),
@@ -338,18 +346,30 @@ const offered = (m: Module): PluginManifest => {
   return m.offer;
 };
 
-/** Not installed or uninstalled → enabled, with every declared key registered and none granted. */
+/** Scopes the manifest does not ask for cannot be approved. */
+function assertDeclared(m: PluginManifest, scopes: readonly HostScope[]) {
+  const stray = scopes.filter((x) => !m.host_scopes?.includes(x));
+  if (stray.length) throw new ApiFailure(400, 'module.scope_not_declared', { scopes: stray });
+}
+
+/**
+ * Not installed or uninstalled → enabled, with every declared key registered and none granted. Of the
+ * Host API scopes it asks for, only the ones named in the request are approved.
+ */
 export function installModule(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   id: string,
+  req: InstallModuleRequest,
 ): Promise<ModuleRow> {
   return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
     const manifest = offered(m);
     if (m.state === 'enabled' || m.state === 'disabled')
       throw new ApiFailure(409, 'module.already_installed');
+    const hostScopes = req.host_scopes ?? [];
+    assertDeclared(manifest, hostScopes);
     // anything left over in a role from before is not a grant of this install
     const { holders } = await takeGrants(tx, ctx, id, '');
     const kept =
@@ -360,6 +380,7 @@ export function installModule(
       manifestJson: manifest,
       manifestSha256: manifestHash(manifest),
       approvedPermissions: Object.fromEntries(manifestKeys(manifest)) as Approved,
+      approvedHostScopes: hostScopes as string[],
       installedBy: userId,
       uninstalledAt: null,
       grantsSnapshot: null,
@@ -371,7 +392,11 @@ export function installModule(
     return {
       row,
       change: kept ? 'reinstall' : 'install',
-      after: { registered: values.approvedPermissions, restored_denies: denies },
+      after: {
+        registered: values.approvedPermissions,
+        host_scopes: hostScopes,
+        restored_denies: denies,
+      },
       affected: [...holders, ...denies.map((d) => d.user_id)],
     };
   });
@@ -435,6 +460,7 @@ export function uninstallModule(
         status: 'uninstalled',
         uninstalledAt: sql`now()` as never,
         approvedPermissions: {},
+        approvedHostScopes: [],
         grantsSnapshot: snapshot,
       },
       { expectedRev: rev },
@@ -446,6 +472,7 @@ export function uninstallModule(
 /**
  * Takes the version on offer. Keys it adds or raises to high wait for a review (pendingKeys); keys it
  * drops lose their allowed grants now, so a later version bringing one back starts from nothing.
+ * Host API scopes go the same way: dropped ones are taken back, new ones wait for the review.
  */
 export function upgradeModule(
   db: Db,
@@ -481,6 +508,9 @@ export function upgradeModule(
             .filter(([k]) => next.has(k))
             .map(([k, risk]) => [k, next.get(k) === 'normal' ? 'normal' : risk]),
         ),
+        approvedHostScopes: m.row.approvedHostScopes.filter((x) =>
+          manifest.host_scopes?.includes(x as HostScope),
+        ),
       },
       { expectedRev: rev },
     );
@@ -488,13 +518,21 @@ export function upgradeModule(
       row,
       change: 'upgrade',
       before: { version: m.row.version, manifest_sha256: m.row.manifestSha256 },
-      after: { pending: [...pendingKeys(row)], dropped: [...dropped], taken: snapshot.roles },
+      after: {
+        pending: [...pendingKeys(row)],
+        dropped: [...dropped],
+        taken: snapshot.roles,
+        host_scopes: row.approvedHostScopes,
+      },
       affected: holders,
     };
   });
 }
 
-/** The review of keys an upgrade added or raised: from now on roles may be given them. */
+/**
+ * The review of what an upgrade added or raised: from now on roles may be given the keys and the
+ * plugin may call the Host API scopes. Scopes left out at install are approved here too.
+ */
 export function approvePermissions(
   db: Db,
   s: SourceSettings,
@@ -509,33 +547,29 @@ export function approvePermissions(
         409,
         m.state === 'disabled' ? 'module.disabled' : 'module.not_installed',
       );
+    const keys = req.keys ?? [];
+    const scopes = req.host_scopes ?? [];
+    if (!keys.length && !scopes.length) throw new ApiFailure(400, 'module.nothing_to_approve');
+    assertDeclared(manifestOf(m.row), scopes);
     const pending = pendingKeys(m.row);
-    const stray = req.keys.filter((k) => !pending.has(k));
+    const stray = keys.filter((k) => !pending.has(k));
     if (stray.length) throw new ApiFailure(400, 'module.key_not_pending', { keys: stray });
     const risk = manifestKeys(manifestOf(m.row));
-    const approved = Object.fromEntries(req.keys.map((k) => [k, risk.get(k)!]));
+    const approved = Object.fromEntries(keys.map((k) => [k, risk.get(k)!]));
     const row = await updateRow(tx, ctx, workspaceModules, m.row.id, {
       approvedPermissions: { ...approvedOf(m.row), ...approved },
+      approvedHostScopes: [...new Set([...m.row.approvedHostScopes, ...scopes])],
     });
     return {
       row,
       change: 'approve',
-      after: { approved },
+      after: { approved, host_scopes: scopes },
       affected: (await grantsOf(tx, id)).holders,
     };
   });
 }
 
 // ---------- the plugin's own records (06 §12.3) ----------
-
-const wireRecord = (r: typeof moduleRecords.$inferSelect): ModuleRecordRow => ({
-  id: r.id,
-  ticket_id: r.ticketId,
-  entity_type: r.entityType,
-  data: r.data,
-  created_at: r.createdAt.toISOString(),
-  updated_at: r.updatedAt.toISOString(),
-});
 
 /** The caller's keys where the record is: in the ticket's project, else the workspace. */
 async function recordScope(tx: Tx, userId: string, ticketId: string | undefined) {
@@ -577,30 +611,8 @@ export function listRecords(
     const m = await moduleOf(tx, s, id);
     const { perms } = await recordScope(tx, userId, q.ticket_id);
     needRead(m, perms);
-    const limit = q.limit ?? 50;
-    const rows = await tx
-      .select()
-      .from(moduleRecords)
-      .where(
-        and(
-          eq(moduleRecords.moduleId, id),
-          isNull(moduleRecords.deletedAt),
-          q.ticket_id ? eq(moduleRecords.ticketId, q.ticket_id) : isNull(moduleRecords.ticketId),
-          q.entity_type ? eq(moduleRecords.entityType, q.entity_type) : undefined,
-          q.cursor
-            ? sql`(${moduleRecords.createdAt}, ${moduleRecords.id}) < (select c.created_at, c.id from module_records c where c.id = ${q.cursor}::uuid)`
-            : undefined,
-        ),
-      )
-      .orderBy(desc(moduleRecords.createdAt), desc(moduleRecords.id))
-      .limit(limit + 1);
-    const shown = rows.slice(0, limit);
-    const more = rows.length > limit;
-    return {
-      items: shown.map(wireRecord),
-      next_cursor: more ? shown.at(-1)!.id : null,
-      has_more: more,
-    };
+    // the plugin's cards and badges are the core's to show
+    return recordPage(tx, id, q);
   });
 }
 

@@ -10,6 +10,7 @@
 import {
   NOTIFY_BURST_WINDOW_DEFAULT,
   NOTIFY_KINDS,
+  pluginEventType,
   type Notification,
   type NotificationItem,
   type NotificationList,
@@ -29,6 +30,7 @@ import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
+import { manifestOf, moduleRows } from './module-keys.ts';
 import type { SourceSettings } from './source-service.ts';
 
 export const NOTIFY_DIGEST = 'notify_digest';
@@ -153,6 +155,8 @@ export interface NotifySpec {
   refId?: string;
   /** critical goes through do-not-disturb (06 §3.7 D10: production release failed, P1 blocked …) */
   severity?: NotifySeverity;
+  /** a plugin's notice (06 §12.3 notify.send): whether its kind pops up unless a person says otherwise */
+  plugin?: { desktop: boolean };
   /** pops up whatever the switches and quiet hours say (「发条测试通知」) */
   alwaysPush?: boolean;
 }
@@ -168,14 +172,16 @@ export async function notify(tx: Tx, ctx: ActorCtx, userId: string, n: NotifySpe
   let push =
     n.alwaysPush || spec?.locked || !kindKey
       ? true
-      : (p.kinds[kindKey]?.desktop ?? spec?.desktop ?? true);
+      : (p.kinds[kindKey]?.desktop ?? spec?.desktop ?? n.plugin?.desktop ?? true);
   const quiet = push && !n.alwaysPush && severity !== 'critical' ? quietUntil(p, now) : null;
   if (quiet) push = false;
   // a burst: same kind, same thing, same window (bucket in the key, 06 §3.7); a critical notice
   // never hides in a burst of ordinary ones
   const bucket = Math.floor(now.getTime() / 1000 / p.burstWindowSec);
   const burstKey =
-    spec?.burst && n.refId ? `burst:${n.eventType}:${n.refId}:${severity}:w${bucket}` : null;
+    (spec?.burst || n.plugin) && n.refId
+      ? `burst:${n.eventType}:${n.refId}:${severity}:w${bucket}`
+      : null;
 
   const row = {
     id: crypto.randomUUID(),
@@ -188,7 +194,7 @@ export async function notify(tx: Tx, ctx: ActorCtx, userId: string, n: NotifySpe
     link: n.link ?? null,
     refType: n.refType ?? null,
     refId: n.refId ?? null,
-    rule: 'core',
+    rule: n.plugin ? 'plugin' : 'core',
     readAt: null,
     severity,
     push,
@@ -394,7 +400,7 @@ interface KindRow {
   mobile: boolean;
 }
 
-/** Core kinds, then the kinds of plugins with an enabled connector in the workspace (06 §12). */
+/** Core kinds, then those of enabled plugins and of connectors in use in the workspace (06 §12). */
 async function kindsOf(tx: Tx, s: SourceSettings): Promise<KindRow[]> {
   const out: KindRow[] = NOTIFY_KINDS.map((k) => ({
     key: k.key,
@@ -421,6 +427,18 @@ async function kindsOf(tx: Tx, s: SourceSettings): Promise<KindRow[]> {
         desktop: k.desktop ?? true,
         mobile: k.mobile ?? true,
       });
+  for (const m of await moduleRows(tx))
+    if (m.status === 'enabled')
+      for (const k of manifestOf(m).notify_kinds ?? [])
+        out.push({
+          key: pluginEventType(m.moduleId, k.key),
+          source: 'plugin',
+          name: k.name,
+          hint: k.hint,
+          locked: false,
+          desktop: k.desktop ?? true,
+          mobile: k.mobile ?? true,
+        });
   return out;
 }
 

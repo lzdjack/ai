@@ -33,14 +33,21 @@ export async function loadConnectors(specifiers: string[]): Promise<ConnectorReg
 /** Plugins other than connectors, by id: their manifests as offered to workspaces. */
 export type ModuleManifests = Map<string, PluginManifest>;
 
-export async function loadModules(specifiers: string[]): Promise<ModuleManifests> {
-  const out: ModuleManifests = new Map();
+/** What is loaded: the manifests on offer, and where each plugin's code is (its event handler). */
+export interface LoadedModules {
+  manifests: ModuleManifests;
+  entries: Map<string, string>;
+}
+
+export async function loadModules(specifiers: string[]): Promise<LoadedModules> {
+  const out: LoadedModules = { manifests: new Map(), entries: new Map() };
   for (const s of specifiers) {
     const mod = (await import(s)) as { default?: { manifest?: unknown } };
     const parsed = parseManifest(mod.default?.manifest);
     if (!parsed.ok)
       throw new Error(`${s} has an invalid plugin manifest: ${JSON.stringify(parsed.issues)}`);
-    out.set(parsed.manifest.id, parsed.manifest);
+    out.manifests.set(parsed.manifest.id, parsed.manifest);
+    out.entries.set(parsed.manifest.id, s);
   }
   return out;
 }

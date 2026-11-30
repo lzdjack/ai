@@ -32,7 +32,7 @@ export const workspaceModules = workspaceTable(
     manifestSha256: text().notNull(),
     /** registered keys a role may be given, with the risk level that was reviewed: {key: risk} */
     approvedPermissions: jsonb().notNull().default({}),
-    /** Host API scopes approved at install (06 §12.2, used from M2b-2) */
+    /** Host API scopes approved at install or in an upgrade's review (06 §12.3) */
     approvedHostScopes: text()
       .array()
       .notNull()
@@ -60,6 +60,8 @@ export const moduleRecords = workspaceTable(
     projectId: uuid(),
     ticketId: uuid(),
     entityType: text().notNull(),
+    /** the plugin's handle: at most one live row per (type, ticket, key) (06 §12.3 storage.put) */
+    recordKey: text(),
     data: jsonb().notNull().default({}),
     createdBy: uuid().references(() => users.id),
   },
@@ -74,6 +76,15 @@ export const moduleRecords = workspaceTable(
       columns: [t.workspaceId, t.ticketId],
       foreignColumns: [tickets.workspaceId, tickets.id],
     }),
+    uniqueIndex('module_records_key')
+      .on(
+        t.workspaceId,
+        t.moduleId,
+        t.entityType,
+        sql`coalesce(${t.ticketId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+        t.recordKey,
+      )
+      .where(sql`${t.recordKey} is not null and ${t.deletedAt} is null`),
     index('module_records_module_idx').on(t.workspaceId, t.moduleId, t.ticketId, t.createdAt),
   ],
   { audit: false, mixedProject: true },
