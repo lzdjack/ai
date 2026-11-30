@@ -75,7 +75,7 @@ export function usePluginViews(
   }, [items]);
 }
 
-/** A plugin's mark: its own icon, else its initial on a colour picked from its name. */
+/** A plugin's mark: the SVG it ships, filling the tile, else its initial on a colour picked from its name. */
 export function PluginMark(p: {
   item: Pick<PluginViewItem, 'icon' | 'module_name' | 'module_id'>;
   size?: number;
@@ -85,7 +85,7 @@ export function PluginMark(p: {
   const size = p.size ?? 44;
   return (
     <span
-      className={`cc-dock-ic pl-ic pl-tone-${h % 5}`}
+      className={`cc-dock-ic pl-ic ${p.item.icon ? 'is-img' : `pl-tone-${h % 5}`}`}
       style={{
         width: size,
         height: size,
@@ -95,7 +95,7 @@ export function PluginMark(p: {
       aria-hidden
     >
       {p.item.icon ? (
-        <img src={p.item.icon} alt="" />
+        <img src={`data:image/svg+xml;utf8,${encodeURIComponent(p.item.icon)}`} alt="" />
       ) : (
         <b>{p.item.module_name.slice(0, 1).toUpperCase()}</b>
       )}

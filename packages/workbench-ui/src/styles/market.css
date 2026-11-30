@@ -1,0 +1,207 @@
+/* Dock「插件市场」（定稿图 PC-插件市场；数值取自 scripts/gen-market.py 的 .mk-* / .slot-* / .cmd-* / .mcp-chip） */
+.mk-search {
+  margin: 0 6px;
+}
+.mk-filter {
+  margin: 10px 6px 2px;
+}
+.mk-row {
+  gap: 10px;
+  padding: 9px 10px;
+  align-items: center;
+}
+.wb-row.mk-row + .wb-row::after {
+  left: 54px;
+}
+.mk-sub {
+  margin-top: 2px;
+}
+.wb-row.is-on .mk-sub {
+  color: rgba(255, 255, 255, 0.84);
+}
+.mk-row .pl-ic,
+.mk-dlg-ic .pl-ic {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 4px 10px -4px rgba(0, 0, 0, 0.3);
+}
+.mk-row .pl-ic::before,
+.mk-dlg-ic .pl-ic::before {
+  display: none;
+}
+.cc-btn.mk-inst,
+.cc-btn.mk-set {
+  color: var(--ink-blue);
+  background: color-mix(in srgb, var(--blue) 13%, transparent);
+}
+.cc-btn.mk-inst:hover,
+.cc-btn.mk-set:hover {
+  background: color-mix(in srgb, var(--blue) 20%, transparent);
+}
+.cc-btn.mk-inst.is-on {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.22);
+}
+.mk-none {
+  padding: 18px 12px;
+  line-height: 1.6;
+}
+
+.mk-main {
+  padding: 18px 22px 0;
+  gap: 12px;
+}
+.mk-head {
+  align-items: flex-start;
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--hair);
+}
+.mk-name {
+  font-size: 19px;
+  font-weight: 700;
+}
+.mk-body {
+  gap: 12px;
+  padding-bottom: 18px;
+}
+.mk-card {
+  padding: 13px 16px;
+}
+.mk-sec {
+  font-size: 15px;
+  font-weight: 700;
+}
+.mk-places {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 10px;
+}
+.mk-place {
+  display: block;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: var(--fill);
+  border: 1px solid var(--hair);
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  color: inherit;
+}
+button.mk-place {
+  cursor: pointer;
+}
+button.mk-place:hover {
+  background: var(--active-tint);
+}
+.mk-go {
+  flex: none;
+  color: var(--text-3);
+}
+.mk-cmd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--fill);
+  font-size: 12.5px;
+}
+.mk-cmd + .mk-cmd {
+  margin-top: 7px;
+}
+.mk-cmd-k,
+.mk-cmd-v {
+  font-family: var(--font-mono);
+}
+.mk-cmd-k {
+  font-weight: 700;
+  color: var(--ink-blue);
+  min-width: 118px;
+  flex: none;
+}
+.mk-cmd-v {
+  flex: 1;
+  min-width: 0;
+}
+.mk-cmd-n {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  flex: none;
+}
+.mk-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--purple) 11%, transparent);
+  color: var(--ink-purple);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.mk-cap em,
+.mk-cap i {
+  font-style: normal;
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.mk-cap i {
+  color: var(--ink-orange);
+}
+
+.mk-rail {
+  width: 288px;
+}
+.mk-rcard {
+  padding: 13px 14px;
+}
+.mk-rcard .wb-kv {
+  gap: 10px;
+}
+.mk-ok {
+  color: var(--ink-green);
+  flex: none;
+}
+.mk-wait {
+  color: var(--ink-orange);
+  flex: none;
+}
+.mk-review {
+  width: 100%;
+  justify-content: center;
+  margin-top: 8px;
+}
+.mk-foot {
+  margin-top: 8px;
+  line-height: 1.55;
+}
+
+.wb-icbox.mk-dlg-ic {
+  background: none;
+}
+.mk-dlg-body {
+  margin-top: 14px;
+  line-height: 1.6;
+}
+.mk-dlg-body .wb-kv {
+  gap: 10px;
+}
+.mk-opt {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: var(--fill);
+  border: 1px solid var(--hair);
+  text-align: left;
+  cursor: pointer;
+}
+.mk-opt.is-on {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 35%, transparent);
+}

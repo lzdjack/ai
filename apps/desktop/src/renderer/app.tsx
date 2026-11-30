@@ -46,6 +46,7 @@ import {
   SettingsConnectors,
   SettingsExecutors,
   SettingsProjects,
+  PluginMarket,
   SkillsPage,
   platformOf,
   type PasswordCalls,
@@ -77,6 +78,7 @@ import {
   onboardingCalls,
   orgCalls,
   platformCalls,
+  marketCalls,
   skillCalls,
   settingsCalls,
   ticketCalls,
@@ -84,7 +86,14 @@ import {
 import { AssistantPage } from './assistant-page.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
-import { aboutNotices, aboutOrg, aboutTicket, aboutTickets, useLive } from './live.ts';
+import {
+  aboutModules,
+  aboutNotices,
+  aboutOrg,
+  aboutTicket,
+  aboutTickets,
+  useLive,
+} from './live.ts';
 import { usePluginSlots } from './plugin-slots.tsx';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
@@ -275,6 +284,7 @@ function LiveApp({
   const notices = useMemo(() => notifyCalls(ws), [ws]);
   const platform = useMemo(() => platformCalls(ws), [ws]);
   const skills = useMemo(() => skillCalls(ws), [ws]);
+  const market = useMemo(() => marketCalls(ws), [ws]);
   const theme = useThemePref();
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('projects');
   // bumped when a settings page resolved something: the menu badges are read again
@@ -314,6 +324,10 @@ function LiveApp({
     [live],
   );
   // the bell's list reads again when one of the caller's notices is written or read on any device
+  const followModules = useCallback(
+    (read: () => Promise<unknown>) => live.follow(read, aboutModules),
+    [live],
+  );
   const followNotices = useCallback(
     (read: () => Promise<unknown>) => live.follow(read, aboutNotices),
     [live],
@@ -867,6 +881,21 @@ function LiveApp({
     return (
       <Shell {...shell}>
         <SkillsPage key={ws} calls={skills} />
+      </Shell>
+    );
+
+  if (dock === 'market')
+    return (
+      <Shell {...shell}>
+        <PluginMarket
+          key={ws}
+          calls={market}
+          follow={followModules}
+          onConnectors={() => {
+            setSettingsSection('connectors');
+            setDock('settings');
+          }}
+        />
       </Shell>
     );
 
