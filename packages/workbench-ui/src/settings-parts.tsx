@@ -5,6 +5,7 @@ import type {
   AiTryResult,
   CreateRunnerRequest,
   MyCapabilities,
+  OpsMetrics,
   PersonalAccountCheck,
   PersonalAccountRow,
   RevokeRunnerResult,
@@ -24,6 +25,7 @@ export interface PlatformCalls {
   drainRunner(id: string, on: boolean): Promise<unknown>;
   revokeRunner(id: string, rev: number): Promise<RevokeRunnerResult>;
   runnerSteps(id: string): Promise<RunnerStep[]>;
+  opsMetrics(): Promise<OpsMetrics>;
   accounts(): Promise<PersonalAccountRow[]>;
   saveAccount(connectorId: string, credential: Record<string, unknown>): Promise<unknown>;
   verifyAccount(connectorId: string): Promise<PersonalAccountCheck>;

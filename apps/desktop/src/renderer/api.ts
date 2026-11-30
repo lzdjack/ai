@@ -59,6 +59,7 @@ import type {
   WorkflowVersionList,
   DeleteResult,
   OpLogList,
+  OpsMetrics,
   RestorePreview,
   RestoreResult,
   CreatedInvitation,
@@ -461,6 +462,7 @@ export function platformCalls(ws: string): PlatformCalls {
       call<RevokeRunnerResult>('POST', `${w}/runners/${id}/revoke`, { rev }),
     runnerSteps: (id) =>
       call<{ items: RunnerStep[] }>('GET', `${w}/runners/${id}/steps`).then((r) => r.items),
+    opsMetrics: () => call<OpsMetrics>('GET', `${w}/ops/metrics`),
     accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
     saveAccount: (id, credential) => call<unknown>('PUT', `${w}/me/accounts/${id}`, { credential }),
     verifyAccount: (id) => call<PersonalAccountCheck>('POST', `${w}/me/accounts/${id}/verify`),

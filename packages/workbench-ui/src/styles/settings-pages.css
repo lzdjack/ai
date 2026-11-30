@@ -115,6 +115,10 @@
   background: var(--btn-pri-bg);
   color: #fff;
 }
+.st-ic.is-bad {
+  background: var(--btn-danger-bg);
+  color: #fff;
+}
 .st-ic.is-blue {
   background: color-mix(in srgb, var(--blue) 13%, transparent);
   color: var(--ink-blue);
@@ -188,6 +192,64 @@
 }
 .st-run.is-sel {
   box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--blue) 45%, transparent);
+}
+.st-run.is-drain {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--orange) 50%, transparent);
+}
+.st-drain {
+  margin-top: 4px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--orange) 10%, transparent);
+  cursor: default;
+}
+.st-drain > svg {
+  flex: none;
+  color: var(--ink-orange);
+}
+.st-kv {
+  padding: 6px 0;
+}
+.st-rail-text {
+  margin-top: 6px;
+  line-height: 1.7;
+  white-space: pre-line;
+}
+/* 运行状况 */
+.op-body {
+  padding: 14px 22px 18px;
+  min-height: 100%;
+  box-sizing: border-box;
+}
+.op-over.card {
+  background: color-mix(in srgb, var(--red) 7%, var(--glass-2));
+}
+.op-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  grid-auto-rows: minmax(120px, 1fr);
+  gap: 12px;
+}
+.op-cell.card {
+  padding: 15px 16px;
+  min-width: 0;
+}
+.op-cell.is-over {
+  background: color-mix(in srgb, var(--red) 6%, var(--glass-2));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--red) 50%, transparent);
+}
+.op-num {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  line-height: 1.2;
+}
+.op-cell.is-over .op-num {
+  color: var(--ink-red);
+}
+.op-note {
+  margin-top: auto;
 }
 .st-run-ft {
   margin-top: 6px;

@@ -37,6 +37,10 @@ export const OpsMetric = Type.Object({
   /** alert above it (below it for pass rate and free space); null: no alert for this metric */
   threshold: Type.Union([Type.Number(), Type.Null()]),
   over: Type.Boolean(),
+  /** what the number is about, by name: the ticket waiting longest, the connector; null: nothing */
+  subject: Type.Union([Type.String(), Type.Null()]),
+  /** how many samples of the last 24 hours it rests on; null: it is not an average or a rate */
+  samples: Type.Union([Type.Integer(), Type.Null()]),
 });
 export type OpsMetric = Static<typeof OpsMetric>;
 
@@ -58,6 +62,21 @@ export const RunnerSummary = Type.Object({
   running_steps: Type.Integer(),
   /** the tickets those steps belong to */
   running_tickets: Type.Array(Type.String()),
+  /** those steps by name */
+  running: Type.Array(
+    Type.Object({
+      ticket_no: Type.Union([Type.String(), Type.Null()]),
+      title: Type.String(),
+    }),
+  ),
+  /** while drain_mode is on: who turned it on and when */
+  drain: Type.Union([
+    Type.Object({
+      by: Type.Union([Type.String(), Type.Null()]),
+      at: Type.String({ format: 'date-time' }),
+    }),
+    Type.Null(),
+  ]),
   /** what its last heartbeat said about its machine; null: it never did */
   host: Type.Union([RunnerHost, Type.Null()]),
   /** a pending one: until when its enrollment token works */

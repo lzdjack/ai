@@ -790,6 +790,10 @@ function LiveApp({
               setTab('chat');
               setDock('chat');
             }}
+            onShowTickets={() => {
+              setScope('all');
+              setDock('chat');
+            }}
             onChanged={changed}
           />
         ) : settingsSection === 'connectors' ? (

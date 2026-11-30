@@ -12,11 +12,19 @@ const num = (v: unknown): number | null => (v === null || v === undefined ? null
 
 /** Executor steps waiting for a runner: how many, and how long the oldest has waited (seconds). */
 export async function queueStats(tx: Tx, kinds: string[]) {
-  const r = await tx.execute<{ n: number; oldest: string | null }>(sql`
-    select count(*)::int as n, extract(epoch from now() - min(run_after)) as oldest
-      from work_items
-     where status = 'queued' and run_after <= now() and kind in (${list(kinds)})`);
-  return { length: r.rows[0]!.n, oldestWait: num(r.rows[0]!.oldest) ?? 0 };
+  const r = await tx.execute<{ n: number; oldest: string | null; seq_no: number | null }>(sql`
+    with waiting as (
+      select run_after, payload from work_items
+       where status = 'queued' and run_after <= now() and kind in (${list(kinds)})
+    )
+    select (select count(*)::int from waiting) as n,
+           (select extract(epoch from now() - min(run_after)) from waiting) as oldest,
+           (select t.seq_no from waiting w
+              join flow_instances f on f.id = (w.payload->>'flow_instance_id')::uuid
+              join tickets t on t.id = f.ticket_id
+             where w.run_after = (select min(run_after) from waiting) limit 1) as seq_no`);
+  const x = r.rows[0]!;
+  return { length: x.n, oldestWait: num(x.oldest) ?? 0, oldestTicket: x.seq_no };
 }
 
 /**
@@ -72,20 +80,20 @@ export async function roundStats(tx: Tx, botKinds: string[]) {
  * connector was set up if it never succeeded.
  */
 export async function collectStats(tx: Tx) {
-  const r = await tx.execute<{ age: string; stale_after: number }>(sql`
-    select age, stale_after from (
-      select extract(epoch from now() - coalesce(
+  const r = await tx.execute<{ age: string; stale_after: number; name: string }>(sql`
+    select age, stale_after, name from (
+      select c.name, extract(epoch from now() - coalesce(
                (select max(cr.finished_at) from collect_runs cr where cr.connector_id = c.id and cr.ok),
                c.created_at)) as age,
              min(t.stale_after_sec)::int as stale_after
         from connectors c
         join triggers t on t.connector_id = c.id and t.deleted_at is null
        where c.deleted_at is null and c.status = 'enabled'
-       group by c.id) x
+       group by c.id, c.name) x
      order by age / stale_after desc
      limit 1`);
   const x = r.rows[0];
-  return x ? { age: Number(x.age), staleAfter: x.stale_after } : null;
+  return x ? { age: Number(x.age), staleAfter: x.stale_after, name: x.name } : null;
 }
 
 /** How long the oldest committed change has waited for its stream number (seconds). */

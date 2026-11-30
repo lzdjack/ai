@@ -41,6 +41,11 @@ const summary = (r: Awaited<ReturnType<typeof listRunnerRows>>[number]): RunnerS
   drain_mode: r.drain_mode,
   running_steps: r.running_steps,
   running_tickets: r.running_tickets.map(ticketNo),
+  running: r.running.map((x) => ({
+    ticket_no: x.seq_no === null ? null : ticketNo(x.seq_no),
+    title: x.nodes?.find((n) => n.key === x.node_key)?.title ?? x.node_kind,
+  })),
+  drain: r.drain ? { by: r.drain.by, at: iso(r.drain.at)! } : null,
   host: r.host,
   enroll_expires_at: iso(r.enroll_expires_at),
   last_heartbeat_at: iso(r.last_heartbeat_at),

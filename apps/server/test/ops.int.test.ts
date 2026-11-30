@@ -201,6 +201,10 @@ describe('运维底线（Q1）', () => {
     // an admin drains it mid-step: the list says one step is still running, so not yet
     const on = await drain(r, true);
     expect(on).toMatchObject({ status: 200, body: { drain_mode: true, running_steps: 1 } });
+    expect(on.body).toMatchObject({
+      running: [{ title: expect.any(String) }],
+      drain: { by: expect.any(String), at: expect.any(String) },
+    });
     const hb = await heartbeat(r, 1, [prep!]);
     expect(hb).toMatchObject({ lost: [], assigned: [], drain_mode: true });
 
@@ -223,7 +227,10 @@ describe('运维底线（Q1）', () => {
     );
 
     // drain off: the flow goes on from the next node, first attempt, nothing failed or re-run
-    expect(await drain(r, false)).toMatchObject({ status: 200, body: { drain_mode: false } });
+    expect(await drain(r, false)).toMatchObject({
+      status: 200,
+      body: { drain_mode: false, drain: null },
+    });
     const back = await heartbeat(r, 1);
     expect(back.drain_mode).toBeUndefined();
     expect(back.assigned).toEqual([
@@ -273,10 +280,13 @@ describe('运维底线（Q1）', () => {
     const items = (res.body as unknown as OpsMetrics).items;
     const q = items.find((m) => m.key === 'queue_length')!;
     expect(q.value).toBeGreaterThan(0);
-    expect(q).toMatchObject({ threshold: 0, over: true, unit: 'count' });
+    expect(q).toMatchObject({ threshold: 0, over: true, unit: 'count', samples: null });
     // no collecting connector, too few replays to judge a rate
     expect(items.find((m) => m.key === 'collect_age')).toMatchObject({ value: null, over: false });
-    expect(items.find((m) => m.key === 'replay_pass_rate')).toMatchObject({ value: null });
+    expect(items.find((m) => m.key === 'replay_pass_rate')).toMatchObject({
+      value: null,
+      samples: expect.any(Number),
+    });
 
     const alerts = () =>
       asUser((tx) =>
