@@ -809,7 +809,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
  * Delivery steps waiting on the caller (05 steps 6, 9, 10): a version to retest, or an open MR whose
  * review is due and whose reviewer policy names them (06 §2.4; "anyone" is not listed for everyone).
  */
-async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
+export async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
   const out = new Map<string, 'retest' | 'merge_review'>();
   const mrs = await tx.execute<{
     ticket_id: string;
@@ -1026,109 +1026,120 @@ export function reviewTicket(
   req: ReviewRequest,
   reg: ConnectorRegistry,
 ): Promise<TicketDetail> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)))
-      .for('update');
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    const [mine] = await tx
-      .select({ id: ticketAssignees.id })
-      .from(ticketAssignees)
-      .where(and(eq(ticketAssignees.ticketId, id), eq(ticketAssignees.userId, userId)));
-    if (!mine) throw new ApiFailure(403, 'review.not_assignee');
-    if (t.status !== 'in_review') throw new ApiFailure(409, 'review.not_in_review');
-    const [round] = await tx
-      .select()
-      .from(rounds)
-      .where(and(eq(rounds.ticketId, id), eq(rounds.roundNo, t.currentRound)));
-    if (
-      !round ||
-      round.status !== 'delivered' ||
-      round.roundNo !== req.round_no ||
-      round.deliveryDigest !== req.delivery_digest ||
-      round.reviewRev !== req.review_rev
-    )
-      throw new ApiFailure(409, 'review.stale');
-    const comment = req.comment?.trim() ?? '';
-    if (req.decision === 'reject' && !comment) throw new ApiFailure(400, 'review.comment_required');
-    const approve = req.decision === 'approve';
-    const graph = round.workflowTemplateVersionId
-      ? await graphOfVersion(tx, round.workflowTemplateVersionId)
-      : null;
-    const restartFrom = approve
-      ? null
-      : pickRestart(graph && restartChoices(graph, 'code_review'), req.restart_from);
-    try {
-      await insertRow(tx, ctx, reviews, {
-        projectId: t.projectId,
-        roundId: round.id,
-        deliveryDigest: round.deliveryDigest!,
-        reviewRev: round.reviewRev,
-        result: approve ? 'approved' : 'rejected',
-        reviewerId: userId,
-        comment: comment || null,
-        rejectCategory: approve ? null : (req.reject_category ?? null),
-        riskLevel: round.riskLevel,
-        location: approve ? null : (req.location ?? null),
-        textSnapshot: comment || null,
-      });
-    } catch (e) {
-      if (pgCode(e) === '23505') throw new ApiFailure(409, 'review.already_reviewed');
-      throw e;
-    }
-    // the reviewed flow's human step is over
-    if (round.flowInstanceId) {
-      const [gate] = await tx
-        .select()
-        .from(nodeRuns)
-        .where(
-          and(
-            eq(nodeRuns.flowInstanceId, round.flowInstanceId),
-            eq(nodeRuns.status, 'waiting_human'),
-          ),
-        );
-      if (gate)
-        await pgOrchestrator.signal(tx, ctx, round.flowInstanceId, {
-          type: 'node_finished',
-          nodeRunId: gate.id,
-          outcome: 'done',
-        });
-    }
-    if (!approve) {
-      await restartRound(tx, ctx, t, {
-        cause: 'code_rejected',
-        comment,
-        roundId: round.id,
-        restartFrom,
-        category: req.reject_category ?? null,
-        location: req.location ?? null,
-      });
-      return null;
-    }
-    if (round.deliveryMode === 'no_code_fix') {
-      await closeTicket(tx, ctx, t, 'no_code_fix');
-      await freezeApprovedRound(tx, ctx, round.id);
-      return null;
-    }
-    // nothing after the review in this version: the ticket is done once approved (06 §5.1a item 1)
-    const empty = graph && !hasDelivery(graph);
-    const fresh = await updateRow(tx, ctx, tickets, t.id, {
-      status: empty ? 'done' : 'approved',
-    } as never);
-    if (empty) await freezeApprovedRound(tx, ctx, round.id);
-    await openPlatformConfirm(tx, ctx, reg, t);
-    await publish(tx, ctx, {
-      entity: 'ticket',
-      entityId: fresh.id,
-      op: 'upsert',
-      rev: fresh.rev,
-      projectId: fresh.projectId,
-      row: ticketSummary(fresh),
+  return inWorkspace(db, userId, ws, (tx, ctx) => reviewIn(tx, ctx, userId, id, req, reg)).then(
+    () => ticketDetail(db, userId, ws, id),
+  );
+}
+
+/** reviewTicket inside a transaction of the caller's (a person's click, a confirmed AI card). */
+export async function reviewIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  id: string,
+  req: ReviewRequest,
+  reg: ConnectorRegistry,
+): Promise<void> {
+  const [t] = await tx
+    .select()
+    .from(tickets)
+    .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)))
+    .for('update');
+  if (!t) throw new ApiFailure(404, 'ticket.not_found');
+  const [mine] = await tx
+    .select({ id: ticketAssignees.id })
+    .from(ticketAssignees)
+    .where(and(eq(ticketAssignees.ticketId, id), eq(ticketAssignees.userId, userId)));
+  if (!mine) throw new ApiFailure(403, 'review.not_assignee');
+  if (t.status !== 'in_review') throw new ApiFailure(409, 'review.not_in_review');
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, id), eq(rounds.roundNo, t.currentRound)));
+  if (
+    !round ||
+    round.status !== 'delivered' ||
+    round.roundNo !== req.round_no ||
+    round.deliveryDigest !== req.delivery_digest ||
+    round.reviewRev !== req.review_rev
+  )
+    throw new ApiFailure(409, 'review.stale');
+  const comment = req.comment?.trim() ?? '';
+  if (req.decision === 'reject' && !comment) throw new ApiFailure(400, 'review.comment_required');
+  const approve = req.decision === 'approve';
+  const graph = round.workflowTemplateVersionId
+    ? await graphOfVersion(tx, round.workflowTemplateVersionId)
+    : null;
+  const restartFrom = approve
+    ? null
+    : pickRestart(graph && restartChoices(graph, 'code_review'), req.restart_from);
+  try {
+    await insertRow(tx, ctx, reviews, {
+      projectId: t.projectId,
+      roundId: round.id,
+      deliveryDigest: round.deliveryDigest!,
+      reviewRev: round.reviewRev,
+      result: approve ? 'approved' : 'rejected',
+      reviewerId: userId,
+      comment: comment || null,
+      rejectCategory: approve ? null : (req.reject_category ?? null),
+      riskLevel: round.riskLevel,
+      location: approve ? null : (req.location ?? null),
+      textSnapshot: comment || null,
     });
-    return null;
-  }).then(() => ticketDetail(db, userId, ws, id));
+  } catch (e) {
+    if (pgCode(e) === '23505') throw new ApiFailure(409, 'review.already_reviewed');
+    throw e;
+  }
+  // the reviewed flow's human step is over
+  if (round.flowInstanceId) {
+    const [gate] = await tx
+      .select()
+      .from(nodeRuns)
+      .where(
+        and(
+          eq(nodeRuns.flowInstanceId, round.flowInstanceId),
+          eq(nodeRuns.status, 'waiting_human'),
+        ),
+      );
+    if (gate)
+      await pgOrchestrator.signal(tx, ctx, round.flowInstanceId, {
+        type: 'node_finished',
+        nodeRunId: gate.id,
+        outcome: 'done',
+      });
+  }
+  if (!approve) {
+    await restartRound(tx, ctx, t, {
+      cause: 'code_rejected',
+      comment,
+      roundId: round.id,
+      restartFrom,
+      category: req.reject_category ?? null,
+      location: req.location ?? null,
+    });
+    return;
+  }
+  if (round.deliveryMode === 'no_code_fix') {
+    await closeTicket(tx, ctx, t, 'no_code_fix');
+    await freezeApprovedRound(tx, ctx, round.id);
+    return;
+  }
+  // nothing after the review in this version: the ticket is done once approved (06 §5.1a item 1)
+  const empty = graph && !hasDelivery(graph);
+  const fresh = await updateRow(tx, ctx, tickets, t.id, {
+    status: empty ? 'done' : 'approved',
+  } as never);
+  if (empty) await freezeApprovedRound(tx, ctx, round.id);
+  await openPlatformConfirm(tx, ctx, reg, t);
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: fresh.id,
+    op: 'upsert',
+    rev: fresh.rev,
+    projectId: fresh.projectId,
+    row: ticketSummary(fresh),
+  });
 }
 
 /** The ticket is done, by a person's decision. Publishes it. */

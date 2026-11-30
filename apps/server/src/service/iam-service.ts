@@ -14,6 +14,7 @@ import {
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import { withWorkspaceTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import type { ClientSource } from '../db/events.ts';
 import {
   orgUnitMembers,
   orgUnits,
@@ -43,9 +44,16 @@ export async function inWorkspace<T>(
   workspaceId: string,
   fn: (tx: Tx, ctx: ActorCtx) => Promise<T>,
   config?: PgTransactionConfig,
+  /** what the writes are recorded as coming from, and under which request */
+  via: { clientSource?: ClientSource; requestId?: string } = {},
 ): Promise<T> {
   try {
-    return await withWorkspaceTx(db, { userId, workspaceId, clientSource: 'pc_ui' }, fn, config);
+    return await withWorkspaceTx(
+      db,
+      { userId, workspaceId, clientSource: 'pc_ui', ...via },
+      fn,
+      config,
+    );
   } catch (e) {
     if (pgCode(e) === '42501' || pgCode(e) === '22P02')
       throw new ApiFailure(404, 'workspace.not_found');

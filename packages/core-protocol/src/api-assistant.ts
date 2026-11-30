@@ -1,12 +1,22 @@
-// The ticket's AI and the Bot's questions (docs/06 §5.6, §11.3; 01 §3.4, §4).
+// The ticket's AI, the global assistant (M2d-1) and the Bot's questions (docs/06 §2.8, §5.6, §11.3; 01 §3.4, §4).
 // Answers are never HTML or markdown from the model: the server assembles MessageBlock[] (a tagged
 // envelope: id, block_type, fallback_text, one typed payload) out of the model's plain text and the
 // sources it named, each source checked against what the server handed it.
 import { Type, type Static } from 'typebox';
+import type { TicketStatus } from './api-tickets.ts';
 
 /** What a source of an answer points at; the page turns it into a link to that place. */
 export type CitationKind =
-  'ticket' | 'delivery' | 'review' | 'diff' | 'log' | 'evidence' | 'question';
+  | 'ticket'
+  | 'delivery'
+  | 'review'
+  | 'diff'
+  | 'log'
+  | 'evidence'
+  | 'question'
+  /** the global assistant (M2d-1): a release row, a ticket source's collection status */
+  | 'release'
+  | 'intake';
 
 export interface Citation {
   /** the id the model was given, e.g. diff:2:demo-web/src/a.ts */
@@ -19,6 +29,8 @@ export interface Citation {
   target: string | null;
   /** diff: the lines the answer is about */
   lines: { from: number; to: number } | null;
+  /** the global assistant: the ticket the source belongs to (the ticket's AI knows its ticket) */
+  ticket_id?: string | null;
 }
 
 interface BlockBase {
@@ -29,7 +41,110 @@ interface BlockBase {
 
 export type MessageBlock =
   | (BlockBase & { block_type: 'text'; text: string })
-  | (BlockBase & { block_type: 'citations'; items: Citation[] });
+  | (BlockBase & { block_type: 'citations'; items: Citation[] })
+  | (BlockBase & { block_type: 'ticket_list'; items: AssistantTicketRow[] })
+  | (BlockBase & { block_type: 'action_progress'; steps: ActionProgressStep[] })
+  | (BlockBase & { block_type: 'code_ref' } & CodeRef)
+  /**
+   * stored with the action's id only; the thread fills `action` from assistant_actions each time it
+   * is read, so the card always shows what the database says (06 §11.3)
+   */
+  | (BlockBase & { block_type: 'confirm_card'; action_id: string; action?: AssistantActionView });
+
+// ---------- the global assistant's blocks (M2d-1, 06 §11.3) ----------
+
+/** A ticket row of an answer: what a lookup tool read from the database, never the model's words. */
+export interface AssistantTicketRow {
+  id: string;
+  no: string;
+  /** collected: what people call it on its source */
+  external_key: string | null;
+  title: string;
+  status: TicketStatus;
+  priority: string;
+  current_round: number;
+  project_name: string | null;
+  /** the caller fixes it: in review it is theirs to review (「去审核」) */
+  is_assignee: boolean;
+  /** a delivery step waits on the caller (retest, merge review) */
+  waiting_on_me: 'retest' | 'merge_review' | null;
+}
+
+/** One step the assistant ran while answering (a lookup), or one item of a confirmed action. */
+export interface ActionProgressStep {
+  key: string;
+  /** what it did, in the reader's words */
+  label: string;
+  status: 'pending' | 'running' | 'done' | 'failed';
+  /** failed: why, as a code */
+  error: string | null;
+}
+
+/** A place in a ticket's code change, with the lines from the real diff and the model's words. */
+export interface CodeRef {
+  ticket_id: string;
+  ticket_no: string;
+  round_no: number;
+  repo: string;
+  path: string;
+  lines: { from: number; to: number } | null;
+  /** the new file's lines as the diff has them (unchanged and added lines) */
+  snippet: string;
+  explanation: string;
+}
+
+// ---------- confirm cards (assistant_actions, 06 §2.8, §11.3) ----------
+
+/** What a confirm card may do; each kind runs the same service a person's click runs. */
+export const ASSISTANT_ACTION_TYPES = ['review_reject'] as const;
+export type AssistantActionType = (typeof ASSISTANT_ACTION_TYPES)[number];
+
+export const ASSISTANT_ACTION_STATUSES = [
+  'pending',
+  'executed',
+  'partial_failed',
+  'expired',
+  'cancelled',
+] as const;
+export type AssistantActionStatus = (typeof ASSISTANT_ACTION_STATUSES)[number];
+
+export interface AssistantActionItem {
+  /** the ticket */
+  target_id: string;
+  label: string;
+  /** not included: held out when the card was made (not in review, not the caller's to review) */
+  included: boolean;
+  /** the question named tickets and this is not one of them: shown as a red warning (06 §11.3) */
+  off_target: boolean;
+  /** included: pending until run; skipped: held out */
+  result: 'pending' | 'done' | 'failed' | 'skipped';
+  /** failed or skipped: why, as a code */
+  error: string | null;
+}
+
+export interface AssistantActionView {
+  id: string;
+  action_type: AssistantActionType;
+  status: AssistantActionStatus;
+  /** review_reject: the comment handed to the Bot */
+  comment: string | null;
+  items: AssistantActionItem[];
+  expires_at: string;
+  /**
+   * pending or partial_failed: the one-time token that confirms this card (a new one after a partial
+   * failure, for the items left); null once resolved. Never handed to the model.
+   */
+  token: string | null;
+  /** pending: a ticket on the card changed since it was made; confirming will be refused */
+  drifted: boolean;
+}
+
+/** POST /v1/workspaces/:ws/assistant/actions/:id/resolve */
+export const ResolveAssistantActionRequest = Type.Object({
+  decision: Type.Union([Type.Literal('confirm'), Type.Literal('cancel')]),
+  token: Type.String({ minLength: 1, maxLength: 128 }),
+});
+export type ResolveAssistantActionRequest = Static<typeof ResolveAssistantActionRequest>;
 
 export const ASSISTANT_MESSAGE_STATUSES = ['pending', 'committed', 'failed'] as const;
 export type AssistantMessageStatus = (typeof ASSISTANT_MESSAGE_STATUSES)[number];
@@ -50,6 +165,34 @@ export interface TicketAiThread {
   items: AssistantMessage[];
   /** an answer is on its way: the page waits for it before taking the next question */
   busy: boolean;
+}
+
+/**
+ * GET /v1/workspaces/:ws/assistant[?session_id=]: the caller's global assistant conversation; without
+ * an id the last one, when it was used within 24 hours.
+ */
+export interface GlobalAiThread {
+  session_id: string | null;
+  items: AssistantMessage[];
+  busy: boolean;
+}
+
+/** POST /v1/workspaces/:ws/assistant */
+export const AskGlobalAiRequest = Type.Object({
+  text: Type.String({ minLength: 1, maxLength: 2000 }),
+  /** go on with this conversation; left out: the last one when it was used within 24 hours */
+  session_id: Type.Optional(Type.String({ format: 'uuid' })),
+  /** start a new conversation instead */
+  new_session: Type.Optional(Type.Boolean()),
+});
+export type AskGlobalAiRequest = Static<typeof AskGlobalAiRequest>;
+
+/** GET /v1/workspaces/:ws/assistant/sessions: the caller's conversations, the latest first. */
+export interface GlobalAiSession {
+  id: string;
+  /** its first question */
+  title: string;
+  updated_at: string;
 }
 
 /** POST /v1/workspaces/:ws/tickets/:id/ai */

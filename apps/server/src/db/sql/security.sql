@@ -13,6 +13,16 @@ drop trigger if exists cc_append_only on ai_settings;
 drop trigger if exists cc_visible_to_creator on ai_settings;
 drop trigger if exists cc_audit_probe on ai_settings;
 
+-- assistant_actions (workspace)
+alter table assistant_actions enable row level security;
+alter table assistant_actions force row level security;
+drop policy if exists cc_tenant on assistant_actions;
+create policy cc_tenant on assistant_actions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and actor_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on assistant_actions;
+drop trigger if exists cc_append_only on assistant_actions;
+drop trigger if exists cc_visible_to_creator on assistant_actions;
+drop trigger if exists cc_audit_probe on assistant_actions;
+
 -- assistant_messages (mixed)
 alter table assistant_messages enable row level security;
 alter table assistant_messages force row level security;
