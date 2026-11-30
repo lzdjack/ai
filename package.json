@@ -44,6 +44,7 @@
     "ratchet:try": "tsx tools/runner/ratchet.ts",
     "intake:try": "tsx tools/runner/intake.ts",
     "release:try": "tsx tools/runner/release.ts",
+    "rollback:try": "tsx tools/runner/rollback.ts",
     "llm-proxy": "node --import tsx apps/llm-proxy/src/main.ts",
     "dev": "turbo run dev"
   },
