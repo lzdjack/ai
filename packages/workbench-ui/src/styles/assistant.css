@@ -336,6 +336,17 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.ast-card-arg {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.ast-card-out {
+  margin-top: 4px;
+  max-height: 220px;
+  overflow: auto;
+}
 .ast-card-items {
   margin-top: 8px;
 }

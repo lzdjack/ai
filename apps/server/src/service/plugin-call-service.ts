@@ -7,6 +7,7 @@
 // again with the same call id (the plugin resumes by it), a limited number of times.
 import crypto from 'node:crypto';
 import {
+  assistantToolsOf,
   extKey,
   McpToolResult,
   type ActionGate,
@@ -52,7 +53,13 @@ import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import { stepFailed } from './delivery-service.ts';
 import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
-import { keyGate, manifestOf, moduleRows, type ModuleEntity } from './module-keys.ts';
+import {
+  assistantReadsOf,
+  keyGate,
+  manifestOf,
+  moduleRows,
+  type ModuleEntity,
+} from './module-keys.ts';
 import { settingsFor } from './plugin-settings-service.ts';
 import {
   eventOfLease,
@@ -69,13 +76,13 @@ export const PLUGIN_CALL = 'plugin_call';
 /** A view drawn for someone (plugin-view-service); held only for its Host API credential. */
 export const PLUGIN_VIEW = 'plugin_view';
 
-type Cap = NonNullable<NonNullable<PluginManifest['contributes']>['capabilities']>[number];
+export type Cap = NonNullable<NonNullable<PluginManifest['contributes']>['capabilities']>[number];
 
 interface CallPayload {
   module_id: string;
   tool: string;
   arguments: Record<string, unknown>;
-  source: 'ui' | 'craft';
+  source: 'ui' | 'craft' | 'assistant';
   project_id: string;
   ticket_id: string | null;
   actor_user_id: string;
@@ -215,7 +222,7 @@ function outcomeOf(r: { error: string | null; result?: unknown }) {
   };
 }
 
-const textOf = (r: McpToolResult) => r.content.map((c) => c.text).join('\n');
+export const textOf = (r: McpToolResult) => r.content.map((c) => c.text).join('\n');
 
 /** The leased work item a button's or craft slot's call runs under, in the caller's transaction. */
 /** A work item this process holds from the start: its lease is the plugin's Host API credential. */
@@ -242,13 +249,8 @@ export async function leasedItem(tx: Tx, ctx: ActorCtx, kind: string, p: object,
 
 const leaseSeconds = (o: PluginSettings) => Math.ceil(o.stepTimeoutMs / 1000) + 30;
 
-/** Runs a prepared call now and writes its end down; 502 when the plugin did not succeed. */
-async function runNow(
-  db: Db,
-  s: SourceSettings,
-  o: PluginSettings,
-  job: Prepared,
-): Promise<McpToolResult> {
+/** Runs a prepared call now and writes its end down. */
+export async function runCall(db: Db, s: SourceSettings, o: PluginSettings, job: Prepared) {
   const { lease, call } = job;
   const entry = s.moduleEntries?.get(job.moduleId);
   if (!entry) throw new ApiFailure(403, 'module.disabled');
@@ -265,11 +267,22 @@ async function runNow(
   ).catch((e: unknown) => {
     if (!(e instanceof LeaseLostError)) throw e;
   });
+  return out;
+}
+
+/** The same for a caller who waits for the result: 502 when the plugin did not succeed. */
+async function runNow(
+  db: Db,
+  s: SourceSettings,
+  o: PluginSettings,
+  job: Prepared,
+): Promise<McpToolResult> {
+  const out = await runCall(db, s, o, job);
   if (out.error !== null) throw new ApiFailure(502, 'capability.failed', { error: out.error });
   return out.result!;
 }
 
-interface Prepared {
+export interface Prepared {
   moduleId: string;
   lease: Lease;
   call: PluginCall;
@@ -283,7 +296,7 @@ async function prepare(
   masterKey: Buffer,
   userId: string,
   target: { moduleId: string; tool: string },
-  source: 'ui' | 'craft',
+  source: CallPayload['source'],
   r: { ticket_id?: string; project_id?: string; arguments?: Record<string, unknown> },
 ): Promise<Prepared> {
   const { projectId, ticket } = await callScope(tx, r);
@@ -322,7 +335,7 @@ const callOf = (
   actor: { user_id: p.actor_user_id },
 });
 
-const needPlugins = (o: PluginSettings | undefined) => {
+export const needPlugins = (o: PluginSettings | undefined) => {
   if (!o) throw new ApiFailure(503, 'capability.unavailable');
   return o;
 };
@@ -343,6 +356,62 @@ export async function callCapability(
     prepare(tx, ctx, plugins, s.masterKey, userId, { moduleId, tool }, 'ui', req),
   );
   return runNow(db, s, plugins, job);
+}
+
+// ---------- the global assistant (06 §11.3) ----------
+
+/** A tool the assistant can be offered, as its person may use it. */
+export interface AssistantTool {
+  id: string;
+  m: ModuleEntity;
+  c: Cap;
+  /** somebody who manages plugins let it run without a confirm card */
+  direct: boolean;
+  /** the projects the person may use it in */
+  projects: { id: string; name: string }[];
+}
+
+/** Read again for every question: a plugin switched off is gone from it at once. */
+export async function assistantCatalog(
+  tx: Tx,
+  s: SourceSettings,
+  userId: string,
+): Promise<AssistantTool[]> {
+  const all = await offered(tx, s);
+  if (!all.length) return [];
+  const seen = await tx
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(isNull(projects.deletedAt))
+    .orderBy(asc(projects.createdAt));
+  const perms = new Map<string, Set<string>>();
+  for (const p of seen) perms.set(p.id, await permissionsOf(tx, userId, p.id));
+  return all.flatMap(({ m }) => {
+    const reads = assistantReadsOf(m);
+    return assistantToolsOf(manifestOf(m)).flatMap((c) => {
+      const where = seen.filter((p) => capGate(m, c, perms.get(p.id)!).allowed);
+      return where.length
+        ? [{ id: `${m.moduleId}.${c.name}`, m, c, direct: reads.includes(c.name), projects: where }]
+        : [];
+    });
+  });
+}
+
+/**
+ * A call the assistant makes for its person, in the caller's transaction: their keys are checked
+ * again, and the Host API never takes it for the person's own hand (person-only scopes stay shut).
+ */
+export function prepareAssistantCall(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  o: PluginSettings,
+  userId: string,
+  target: { moduleId: string; tool: string },
+  r: { ticket_id?: string; project_id?: string; arguments?: Record<string, unknown> },
+): Promise<Prepared> {
+  if (!s.moduleEntries?.has(target.moduleId)) throw new ApiFailure(403, 'module.disabled');
+  return prepare(tx, ctx, o, s.masterKey, userId, target, 'assistant', r);
 }
 
 // ---------- craft slots (06 §7.1) ----------
@@ -502,7 +571,8 @@ export async function runCraft(
 
 /**
  * The plugin and project a held lease (an event's delivery or a call) lets a plugin act in. `caller`:
- * the person whose own click or command it is, with what they sent; null for events, views and flows.
+ * the person whose own click or command it is, with what they sent; null for events, views, flows and
+ * the assistant.
  */
 export async function accessOfLease(tx: Tx, workItemId: string) {
   const [item] = await tx.select().from(workItems).where(eq(workItems.id, workItemId));
@@ -519,8 +589,8 @@ export async function accessOfLease(tx: Tx, workItemId: string) {
     moduleId = p.module_id;
     projectId = p.project_id;
     if (item.kind === PLUGIN_CALL) {
-      const { actor_user_id, arguments: args } = item.payload as CallPayload;
-      caller = { userId: actor_user_id, arguments: args };
+      const { actor_user_id, arguments: args, source } = item.payload as CallPayload;
+      caller = source === 'assistant' ? null : { userId: actor_user_id, arguments: args };
     }
   } else if (item.kind === PLUGIN_STEP) {
     const { run, flow } = await getNodeRunWithFlow(

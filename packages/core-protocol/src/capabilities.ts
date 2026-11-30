@@ -42,7 +42,8 @@ export interface PluginCall {
   id: string;
   tool: string;
   arguments: Record<string, unknown>;
-  source: 'ui' | 'flow' | 'craft';
+  /** assistant: the global assistant, at once (a reading tool let through) or after its confirm card */
+  source: 'ui' | 'flow' | 'craft' | 'assistant';
   workspace_id: string;
   project_id: string;
   ticket: { id: string; no: string } | null;

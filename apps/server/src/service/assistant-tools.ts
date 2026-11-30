@@ -19,7 +19,9 @@ import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { tr } from './i18n.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
+import type { PluginSettings } from './plugin-event-service.ts';
 import { releaseList } from './release-list-service.ts';
+import type { SourceSettings } from './source-service.ts';
 import { fence, ticketMaterial, type Source } from './ticket-ai-service.ts';
 import { ticketNo, waitingOnMe } from './ticket-service.ts';
 
@@ -74,13 +76,16 @@ export interface Seen {
 
 export interface LookupCtx {
   db: Db;
+  /** the plugins loaded, and running their tools */
+  sources: SourceSettings;
+  plugins: PluginSettings | undefined;
   userId: string;
   ws: string;
   evidenceDir: string;
   seen: Seen;
 }
 
-interface Lookup<T extends TObject = TObject> {
+export interface Lookup<T extends TObject = TObject> {
   name: string;
   description: string;
   parameters: T;
@@ -88,9 +93,9 @@ interface Lookup<T extends TObject = TObject> {
   label(args: Static<T>): string;
   run(c: LookupCtx, args: Static<T>): Promise<string>;
 }
-const lookup = <T extends TObject>(l: Lookup<T>) => l as unknown as Lookup;
+export const lookup = <T extends TObject>(l: Lookup<T>) => l as unknown as Lookup;
 
-const inRead = <T>(c: LookupCtx, fn: (tx: Tx) => Promise<T>) =>
+export const inRead = <T>(c: LookupCtx, fn: (tx: Tx) => Promise<T>) =>
   inWorkspace(c.db, c.userId, c.ws, fn, SNAPSHOT_READ);
 
 /** The tickets a person means by these numbers (ours or the source platform's), as far as they see them. */
@@ -166,7 +171,8 @@ function show(seen: Seen, row: AssistantTicketRow): string {
 }
 
 /** Text people or other systems wrote goes to the model fenced, as data. */
-const material = (body: unknown) => `<material>\n${fence(JSON.stringify(body))}\n</material>`;
+export const material = (body: unknown) =>
+  `<material>\n${fence(JSON.stringify(body))}\n</material>`;
 
 const like = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
@@ -402,6 +408,10 @@ const intakeStatus = lookup<typeof IntakeStatus>({
   },
 });
 
+/** models write null for what they leave out */
+export const givenOf = (args: Record<string, unknown> | null) =>
+  args && Object.fromEntries(Object.entries(args).filter(([, v]) => v !== null));
+
 export const LOOKUPS: Lookup[] = [findTickets, readTicket, listReleases, intakeStatus];
 
 /** Runs a lookup with what the model wrote as its arguments; a refusal comes back as a code. */
@@ -410,8 +420,7 @@ export async function runLookup(
   l: Lookup,
   args: Record<string, unknown> | null,
 ): Promise<{ text: string; error: string | null }> {
-  // models write null for what they leave out
-  const given = args && Object.fromEntries(Object.entries(args).filter(([, v]) => v !== null));
+  const given = givenOf(args);
   if (!given || !Value.Check(l.parameters, given))
     return { text: 'error: invalid arguments', error: 'global_ai.bad_args' };
   try {

@@ -7,6 +7,8 @@
 //              every item run in its own savepoint by the service a person's click runs. So pressing
 //              twice runs it once, a changed ticket is refused, and what failed can be tried again with
 //              a new token for the items left
+//   a plugin:  its tool runs outside the transaction, which only makes the work item it runs under; cut
+//              off with the service, the call is handed over again like a button's (plugin-call-service)
 import crypto from 'node:crypto';
 import {
   ASSISTANT_ACTION_STATUSES,
@@ -14,6 +16,7 @@ import {
   type AssistantActionStatus,
   type AssistantActionType,
   type AssistantActionView,
+  type AssistantPluginCall,
   type BotInstructWay,
   type ResolveAssistantActionRequest,
 } from '@cloudcraft/core-protocol';
@@ -23,21 +26,37 @@ import {
   assistantActions,
   botQuestions,
   flowInstances,
+  projects,
   rounds,
   ticketAssignees,
   tickets,
+  workItems,
   type StoredActionItem,
+  type StoredPluginCall,
 } from '../db/schema/index.ts';
+import { recordEvent } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { tr } from './i18n.ts';
+import { moduleRows } from './module-keys.ts';
+import {
+  needPlugins,
+  prepareAssistantCall,
+  runCall,
+  textOf,
+  type Prepared,
+} from './plugin-call-service.ts';
+import type { PluginSettings } from './plugin-event-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
+import type { SourceSettings } from './source-service.ts';
 import { addSupplement } from './supplement-service.ts';
 import { retryIn, reviewIn, ticketNo } from './ticket-service.ts';
 
 /** 06 §11.3: a card holds 20 items at most and can be confirmed for 15 minutes. */
 export const ACTION_ITEMS = 20;
 const ACTION_TTL_MS = 15 * 60_000;
+/** what a plugin said, as kept on its card */
+const OUTPUT_CHARS = 4_000;
 
 /** The ticket changed after the card was made: this item cannot be confirmed any more. */
 const CHANGED = 'assistant_action.changed';
@@ -98,6 +117,54 @@ async function statesOf(tx: Tx, ids: string[], lock = false) {
   );
 }
 
+/**
+ * What a card's items look like now, by item. A plugin's tool is also about the plugin: switched off or
+ * upgraded, the card is not for what would run.
+ */
+async function digestsOf(tx: Tx, items: StoredActionItem[], lock = false) {
+  const about = (i: StoredActionItem) => (i.plugin ? i.plugin.ticket_id : i.target_id);
+  const states = await statesOf(tx, [...new Set(items.flatMap((i) => about(i) ?? []))], lock);
+  const calls = items.filter((i) => i.plugin);
+  const modules = new Map(
+    (calls.length ? await moduleRows(tx) : []).map((m) => [m.moduleId, m] as const),
+  );
+  const seen = calls.length
+    ? new Set(
+        (
+          await tx
+            .select({ id: projects.id })
+            .from(projects)
+            .where(
+              and(
+                inArray(
+                  projects.id,
+                  calls.map((i) => i.plugin!.project_id),
+                ),
+                isNull(projects.deletedAt),
+              ),
+            )
+        ).map((p) => p.id),
+      )
+    : new Set<string>();
+  return new Map(
+    items.flatMap((i): [string, string][] => {
+      const ticket = about(i) ? states.get(about(i)!)?.digest : null;
+      if (ticket === undefined) return [];
+      if (!i.plugin) return [[i.target_id, ticket!]];
+      const m = modules.get(i.plugin.module_id);
+      return seen.has(i.plugin.project_id)
+        ? [[i.target_id, sha([m?.status ?? null, m?.manifestSha256 ?? null, ticket])]]
+        : [];
+    }),
+  );
+}
+
+/** The request a stored call makes. */
+export const callTarget = (p: StoredPluginCall) => ({
+  ...(p.ticket_id ? { ticket_id: p.ticket_id } : { project_id: p.project_id }),
+  arguments: JSON.parse(p.arguments) as Record<string, unknown>,
+});
+
 /** The card's fingerprint: whose it is, what it does, to what, and how that looked. */
 const fingerprint = (
   a: { actorUserId: string; actionType: string },
@@ -116,16 +183,31 @@ const fingerprint = (
         i.review_rev ?? null,
         i.comment ?? null,
         ...(i.how ? [i.how] : []),
+        ...(i.plugin
+          ? [i.plugin.module_id, i.plugin.tool, i.plugin.project_id, i.plugin.arguments]
+          : []),
       ]),
   ]);
 
 /** Still to run when the card is confirmed. */
 const open = (i: StoredActionItem) =>
-  i.included && (i.result === 'pending' || (i.result === 'failed' && i.error !== CHANGED));
+  // a plugin's call that was started is never started again: what it did by then nobody knows
+  i.included &&
+  !i.call_id &&
+  (i.result === 'pending' || (i.result === 'failed' && i.error !== CHANGED));
 
 export interface DraftAction {
   type: AssistantActionType;
   items: StoredActionItem[];
+}
+
+/** The question named tickets, and this is not one of them. */
+function offTarget(question: string) {
+  const named = new Set((question.match(/[a-z][a-z0-9]*-\d+/gi) ?? []).map((x) => x.toUpperCase()));
+  return (t: Ticket) =>
+    named.size > 0 &&
+    !named.has(ticketNo(t.seqNo)) &&
+    !named.has((t.externalKey ?? '').toUpperCase());
 }
 
 /**
@@ -160,7 +242,7 @@ export async function draftReviewReject(
         )
     ).map((x) => x.id),
   );
-  const named = new Set((question.match(/[a-z][a-z0-9]*-\d+/gi) ?? []).map((x) => x.toUpperCase()));
+  const off = offTarget(question);
   return {
     type: 'review_reject',
     items: found.map((t) => {
@@ -174,10 +256,7 @@ export async function draftReviewReject(
         target_id: t.id,
         label: `${ticketName(t)} ${t.title}`,
         included: !why,
-        off_target:
-          named.size > 0 &&
-          !named.has(ticketNo(t.seqNo)) &&
-          !named.has((t.externalKey ?? '').toUpperCase()),
+        off_target: off(t),
         result: why ? 'skipped' : 'pending',
         error: why,
         digest: states.get(t.id)?.digest ?? '',
@@ -262,6 +341,30 @@ export async function draftBotInstruct(
   };
 }
 
+/** The card for running one tool of a plugin. */
+export async function draftPluginCall(
+  tx: Tx,
+  call: StoredPluginCall,
+  label: string,
+  question: string,
+): Promise<DraftAction> {
+  const [t] = call.ticket_id
+    ? await tx.select().from(tickets).where(eq(tickets.id, call.ticket_id))
+    : [];
+  const item: StoredActionItem = {
+    target_id: call.ticket_id ?? call.project_id,
+    label,
+    included: true,
+    off_target: !!t && offTarget(question)(t),
+    result: 'pending',
+    error: null,
+    digest: '',
+    plugin: call,
+  };
+  const digest = (await digestsOf(tx, [item])).get(item.target_id);
+  return { type: 'plugin_call', items: digest ? [{ ...item, digest }] : [] };
+}
+
 /** Runs one item of a confirmed card with the service a person's click runs. */
 async function runItem(
   tx: Tx,
@@ -305,7 +408,11 @@ export async function holdAction(
     draft: DraftAction;
   },
 ): Promise<{ id: string; existing: boolean }> {
-  const targets = new Set(o.draft.items.filter((i) => i.included).map((i) => i.target_id));
+  const keyOf = (i: StoredActionItem) =>
+    i.plugin
+      ? sha([i.target_id, i.plugin.module_id, i.plugin.tool, i.plugin.arguments])
+      : i.target_id;
+  const targets = new Set(o.draft.items.filter((i) => i.included).map(keyOf));
   const waiting = await tx
     .select()
     .from(assistantActions)
@@ -319,14 +426,10 @@ export async function holdAction(
     .for('update');
   for (const a of waiting) {
     const left = a.items.filter(open);
-    if (!left.some((i) => targets.has(i.target_id))) continue;
+    if (!left.some((i) => targets.has(keyOf(i)))) continue;
     if (a.expiresAt.getTime() > Date.now()) {
-      const now = await statesOf(
-        tx,
-        left.map((i) => i.target_id),
-      );
-      if (left.every((i) => now.get(i.target_id)?.digest === i.digest))
-        return { id: a.id, existing: true };
+      const now = await digestsOf(tx, left);
+      if (left.every((i) => now.get(i.target_id) === i.digest)) return { id: a.id, existing: true };
     }
     // it can no longer be confirmed; a fresh card takes its place
     if (a.status === 'pending') await save(tx, a, { status: 'expired' });
@@ -357,6 +460,52 @@ const save = (tx: Tx, a: Action, patch: Partial<typeof assistantActions.$inferIn
     .set({ ...patch, rev: a.rev + 1, updatedAt: new Date() })
     .where(eq(assistantActions.id, a.id));
 
+const FAILED_CALL = 'capability.failed';
+
+/** How started calls ended, as their work items say; the ones still going are left out. */
+async function endedCalls(tx: Tx, ids: string[]) {
+  const rows = ids.length
+    ? await tx
+        .select({ id: workItems.id, status: workItems.status })
+        .from(workItems)
+        .where(inArray(workItems.id, ids))
+    : [];
+  return new Map(
+    rows.flatMap((w): [string, 'done' | 'failed'][] =>
+      w.status === 'queued' || w.status === 'leased'
+        ? []
+        : [[w.id, w.status === 'done' ? 'done' : 'failed']],
+    ),
+  );
+}
+
+/** What a plugin_call card runs, for who still sees what it is about. */
+function pluginView(
+  a: Action,
+  now: Map<string, string>,
+  ended: Map<string, 'done' | 'failed'>,
+): { plugin?: AssistantPluginCall } {
+  const i = a.items[0];
+  if (!i?.plugin) return {};
+  const call = i.plugin;
+  const args = JSON.parse(call.arguments) as Record<string, unknown>;
+  return {
+    plugin: {
+      module_name: i.plugin.module_name,
+      title: i.plugin.title,
+      read_only: i.plugin.read_only,
+      about: i.plugin.ticket_id ? 'ticket' : 'project',
+      arguments: now.has(i.target_id)
+        ? Object.entries(args).map(([name, v]) => ({
+            name: call.titles[name] ?? name,
+            value: typeof v === 'string' ? v : JSON.stringify(v),
+          }))
+        : [],
+      running: !!i.call_id && i.result === 'pending' && !ended.has(i.call_id),
+    },
+  };
+}
+
 /** The cards as their person sees them, from the database as it is now. */
 export async function actionViews(
   tx: Tx,
@@ -366,11 +515,15 @@ export async function actionViews(
   const rows = ids.length
     ? await tx.select().from(assistantActions).where(inArray(assistantActions.id, ids))
     : [];
-  const states = await statesOf(tx, [
-    ...new Set(rows.flatMap((a) => a.items.map((i) => i.target_id))),
-  ]);
+  const ended = await endedCalls(
+    tx,
+    rows.flatMap((a) => a.items.flatMap((i) => i.call_id ?? [])),
+  );
+  const states: Awaited<ReturnType<typeof digestsOf>>[] = [];
+  for (const a of rows) states.push(await digestsOf(tx, a.items));
   return new Map(
-    rows.map((a) => {
+    rows.map((a, n) => {
+      const now = states[n]!;
       const left = a.items.filter(open);
       const late = a.expiresAt.getTime() <= Date.now();
       const stored = ASSISTANT_ACTION_STATUSES.find((s) => s === a.status)!;
@@ -384,18 +537,24 @@ export async function actionViews(
           action_type: a.actionType as AssistantActionType,
           status,
           comment: a.items.find((i) => i.comment)?.comment ?? null,
-          items: a.items.map((i): AssistantActionItem => ({
-            target_id: i.target_id,
-            label: states.has(i.target_id) ? i.label : tr('assistant_action.hidden'),
-            included: i.included,
-            off_target: i.off_target,
-            result: i.result,
-            error: i.error,
-            ...(i.how ? { how: i.how } : {}),
-          })),
+          items: a.items.map((i): AssistantActionItem => {
+            // the service went down before the plugin's answer was written on the card
+            const late = i.result === 'pending' ? ended.get(i.call_id ?? '') : undefined;
+            return {
+              target_id: i.target_id,
+              label: now.has(i.target_id) ? i.label : tr('assistant_action.hidden'),
+              included: i.included,
+              off_target: i.off_target,
+              result: late ?? i.result,
+              error: late === 'failed' ? FAILED_CALL : i.error,
+              ...(i.output && now.has(i.target_id) ? { output: i.output } : {}),
+              ...(i.how ? { how: i.how } : {}),
+            };
+          }),
+          ...pluginView(a, now, ended),
           expires_at: a.expiresAt.toISOString(),
           token: live ? tokenOf(secret, a.id, a.rev) : null,
-          drifted: live && left.some((i) => states.get(i.target_id)?.digest !== i.digest),
+          drifted: live && left.some((i) => now.get(i.target_id) !== i.digest),
         },
       ];
     }),
@@ -405,12 +564,19 @@ export async function actionViews(
 /** Confirms or cancels a card. Confirming a card that already ran gives its result again. */
 export async function resolveAction(
   db: Db,
-  o: { secret: string; connectors: ConnectorRegistry },
+  o: {
+    secret: string;
+    connectors: ConnectorRegistry;
+    sources: SourceSettings;
+    plugins: PluginSettings | undefined;
+  },
   userId: string,
   ws: string,
   id: string,
   req: ResolveAssistantActionRequest,
 ): Promise<AssistantActionView> {
+  // a plugin's call, made in the transaction and run after it
+  let job: Prepared | null = null;
   const held = await inWorkspace(db, userId, ws, async (tx) => {
     const [a] = await tx
       .select({ opId: assistantActions.opId, type: assistantActions.actionType })
@@ -447,13 +613,9 @@ export async function resolveAction(
       }
 
       const todo = a.items.filter(open);
-      const now = await statesOf(
-        tx,
-        todo.map((i) => i.target_id),
-        true,
-      );
+      const now = await digestsOf(tx, todo, true);
       const moved = new Set(
-        todo.filter((i) => now.get(i.target_id)?.digest !== i.digest).map((i) => i.target_id),
+        todo.filter((i) => now.get(i.target_id) !== i.digest).map((i) => i.target_id),
       );
       if (moved.size || fingerprint(a, a.items) !== a.stateDigest || !todo.length) {
         const items = a.items.map((i) =>
@@ -473,7 +635,36 @@ export async function resolveAction(
       const results = new Map<string, string | null>();
       for (const i of todo)
         try {
-          await tx.transaction((sp) => runItem(sp, ctx, o.connectors, userId, i));
+          // a savepoint that fails leaves no call to run
+          job = await tx.transaction(async (sp): Promise<Prepared | null> => {
+            if (!i.plugin) {
+              await runItem(sp, ctx, o.connectors, userId, i);
+              return null;
+            }
+            const call = await prepareAssistantCall(
+              sp,
+              ctx,
+              o.sources,
+              needPlugins(o.plugins),
+              userId,
+              { moduleId: i.plugin.module_id, tool: i.plugin.tool },
+              callTarget(i.plugin),
+            );
+            await recordEvent(sp, ctx, {
+              action: 'create',
+              entityType: 'assistant_actions',
+              entityId: a.id,
+              projectId: i.plugin.project_id,
+              display: `${i.plugin.module_name} · ${i.plugin.title}`,
+              after: {
+                module_id: i.plugin.module_id,
+                tool: i.plugin.tool,
+                about: i.label,
+                arguments: i.plugin.arguments,
+              },
+            });
+            return call;
+          });
           results.set(i.target_id, null);
         } catch (e) {
           if (!(e instanceof ApiFailure)) console.error('assistant action', (e as Error).message);
@@ -489,8 +680,13 @@ export async function resolveAction(
           results.has(i.target_id)
             ? {
                 ...i,
-                result: results.get(i.target_id) ? ('failed' as const) : ('done' as const),
+                result: results.get(i.target_id)
+                  ? ('failed' as const)
+                  : job
+                    ? ('pending' as const)
+                    : ('done' as const),
                 error: results.get(i.target_id) ?? null,
+                ...(job ? { call_id: (job as Prepared).lease.workItemId } : {}),
               }
             : i,
         ),
@@ -510,7 +706,38 @@ export async function resolveAction(
     },
   );
   if (refused) throw refused;
+  if (job) await runHeld(db, o.sources, needPlugins(o.plugins), userId, ws, id, job);
   return inWorkspace(db, userId, ws, async (tx) =>
     (await actionViews(tx, o.secret, [id])).get(id)!,
   );
+}
+
+/** Runs a confirmed plugin call and writes on the card how it ended. */
+async function runHeld(
+  db: Db,
+  s: SourceSettings,
+  o: PluginSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  job: Prepared,
+) {
+  const out = await runCall(db, s, o, job);
+  await inWorkspace(db, userId, ws, async (tx) => {
+    const [a] = await tx
+      .select()
+      .from(assistantActions)
+      .where(eq(assistantActions.id, id))
+      .for('update');
+    if (!a) return;
+    await save(tx, a, {
+      ...(out.error === null ? {} : { status: 'partial_failed' }),
+      items: a.items.map((i) => ({
+        ...i,
+        result: out.error === null ? ('done' as const) : ('failed' as const),
+        error: out.error === null ? null : FAILED_CALL,
+        output: (out.error ?? textOf(out.result!)).slice(0, OUTPUT_CHARS),
+      })),
+    });
+  });
 }

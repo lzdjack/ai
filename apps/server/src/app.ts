@@ -114,6 +114,8 @@ export function buildApp(o: {
     evidenceDir,
     proxy: o.modelProxy,
     connectors: o.sources.connectors,
+    sources: o.sources,
+    plugins: o.plugins,
   });
 
   app.get('/healthz', async () => {

@@ -38,6 +38,8 @@ export const workspaceModules = workspaceTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /** tools the global assistant runs without a confirm card, for this manifest only (06 §11.3) */
+    assistantReads: jsonb().$type<{ manifest_sha256: string; tools: string[] }>(),
     installedBy: uuid().references(() => users.id),
     uninstalledAt: timestamp({ withTimezone: true }),
     /** at uninstall: which roles held its keys and the single-key bindings, deny ones included */

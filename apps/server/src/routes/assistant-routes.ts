@@ -20,8 +20,7 @@ import {
   globalAiThread,
   type GlobalAiDeps,
 } from '../service/global-ai-service.ts';
-import type { ConnectorRegistry } from '../service/plugins.ts';
-import { askTicketAi, ticketAiThread, type TicketAiDeps } from '../service/ticket-ai-service.ts';
+import { askTicketAi, ticketAiThread } from '../service/ticket-ai-service.ts';
 import { answerQuestion, retryRound } from '../service/ticket-service.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -34,7 +33,7 @@ export function assistantRoutes(
   app: FastifyInstance,
   db: Db,
   a: AccountSettings,
-  deps: Omit<TicketAiDeps, 'secret'> & { connectors: ConnectorRegistry },
+  deps: Omit<GlobalAiDeps, 'secret'>,
 ) {
   // confirm cards' tokens of both AIs
   const global: GlobalAiDeps = { ...deps, secret: a.authSecret };

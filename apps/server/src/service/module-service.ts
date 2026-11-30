@@ -4,6 +4,7 @@
 // reinstall puts back the deny rules only. Every change of authorisation is recorded as
 // events(security_audit) in the same transaction. Lifecycle writes take cc:modules and cc:roles.
 import {
+  assistantToolsOf,
   extKey,
   isReadKey,
   manifestKeys,
@@ -18,6 +19,7 @@ import {
   type ModuleRow,
   type ModuleState,
   type PluginManifest,
+  type SetAssistantReadsRequest,
   type SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNull, sql } from 'drizzle-orm';
@@ -37,6 +39,7 @@ import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf, rolePermissions } from './iam-service.ts';
 import {
   approvedOf,
+  assistantReadsOf,
   keyGate,
   lockModules,
   manifestOf,
@@ -192,6 +195,11 @@ function toWire(s: SourceSettings, m: Module, perms: Set<string>): ModuleRow {
       scope,
       approved: !!m.row && installed && scopesOf(m.row).includes(scope),
     })),
+    assistant_reads: assistantToolsOf(shown).length
+      ? installed && m.row
+        ? assistantReadsOf(m.row)
+        : []
+      : null,
     snapshot_expires_at: expires,
     upgradable: !!m.row && installed && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256,
     manage: gate(perms, MANAGE),
@@ -381,6 +389,7 @@ export function installModule(
       manifestSha256: manifestHash(manifest),
       approvedPermissions: Object.fromEntries(manifestKeys(manifest)) as Approved,
       approvedHostScopes: hostScopes as string[],
+      assistantReads: null,
       installedBy: userId,
       uninstalledAt: null,
       grantsSnapshot: null,
@@ -461,6 +470,7 @@ export function uninstallModule(
         uninstalledAt: sql`now()` as never,
         approvedPermissions: {},
         approvedHostScopes: [],
+        assistantReads: null,
         grantsSnapshot: snapshot,
       },
       { expectedRev: rev },
@@ -502,6 +512,8 @@ export function upgradeModule(
         version: manifest.version,
         manifestJson: manifest,
         manifestSha256: sha,
+        // whoever let a tool through read what this version said of it
+        assistantReads: null,
         // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review
         approvedPermissions: Object.fromEntries(
           Object.entries(before)
@@ -525,6 +537,47 @@ export function upgradeModule(
         host_scopes: row.approvedHostScopes,
       },
       affected: holders,
+    };
+  });
+}
+
+/**
+ * Which reading tools the global assistant runs without a confirm card (06 §11.3). A plugin's word that
+ * a tool only reads cannot be checked, so somebody who manages plugins answers for it, and only for the
+ * manifest as installed: after an upgrade every tool asks again.
+ */
+export function setAssistantReads(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: SetAssistantReadsRequest,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (m.state !== 'enabled' || !m.row)
+      throw new ApiFailure(
+        409,
+        m.state === 'disabled' ? 'module.disabled' : 'module.not_installed',
+      );
+    const reading = assistantToolsOf(manifestOf(m.row)).filter((c) => c.read_only);
+    const stray = req.tools.filter((x) => !reading.some((c) => c.name === x));
+    if (stray.length) throw new ApiFailure(400, 'module.not_a_reading_tool', { tools: stray });
+    const before = assistantReadsOf(m.row);
+    const row = await updateRow(
+      tx,
+      ctx,
+      workspaceModules,
+      m.row.id,
+      { assistantReads: { manifest_sha256: m.row.manifestSha256, tools: req.tools } },
+      { expectedRev: req.rev },
+    );
+    return {
+      row,
+      change: 'assistant_reads',
+      before: { assistant_reads: before },
+      after: { assistant_reads: req.tools },
+      affected: [],
     };
   });
 }
