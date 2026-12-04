@@ -1,5 +1,6 @@
 // 模拟服务的持久状态：一个 JSON 文件（<数据目录>/sim/state.json），单进程读写。
 // 故障注入不进这里（重启即清空）。
+import type { DnsState } from './dns/index.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ApolloState } from './apollo/index.ts';
@@ -70,6 +71,7 @@ export interface SimState {
   jira?: JiraState;
   tita?: TitaState;
   approval?: ApprovalState;
+  dns?: DnsState;
 }
 
 const empty = (): SimState => ({
