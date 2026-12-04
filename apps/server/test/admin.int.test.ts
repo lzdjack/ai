@@ -25,6 +25,8 @@ let ownerTok = '';
 let memberTok = '';
 let memberId = '';
 const webDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-admin-web-'));
+const deskDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-desktop-web-'));
+const updDir = path.join(deskDir, 'updates');
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -35,8 +37,13 @@ beforeAll(async () => {
   fs.mkdirSync(path.join(webDir, 'assets'));
   fs.writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>admin</title>');
   fs.writeFileSync(path.join(webDir, 'assets', 'app-1a2b.js'), 'export {};');
+  fs.mkdirSync(path.join(deskDir, 'web', 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(deskDir, 'web', 'index.html'), '<!doctype html><title>desk</title>');
+  fs.writeFileSync(path.join(deskDir, 'web', 'assets', 'main-9z.js'), 'export {};');
   server = buildApp({
     adminWebDir: webDir,
+    desktopWebDir: path.join(deskDir, 'web'),
+    desktopUpdatesDir: updDir,
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
     accounts: settings,
@@ -65,6 +72,7 @@ afterAll(async () => {
   await db?.close();
   await t?.drop();
   fs.rmSync(webDir, { recursive: true, force: true });
+  fs.rmSync(deskDir, { recursive: true, force: true });
 });
 
 type Res = { status: number; body: Record<string, unknown>; cookie: string | undefined };
@@ -294,5 +302,38 @@ describe('/admin page served by cc-app (06 §10.1)', () => {
     expect(api.statusCode).toBe(404);
     expect(api.headers['content-type']).toMatch(/json/);
     expect((await server.inject({ url: '/admin/api/session' })).statusCode).toBe(401);
+  });
+});
+
+describe('desktop client page and update feed served by cc-app (06 §1.3)', () => {
+  it('serves the workbench at the root and its link paths, never cached; /v1 stays the API', async () => {
+    for (const url of ['/', '/join/abc', '/reset/xyz?e=1']) {
+      const page = await server.inject({ url });
+      expect(page.statusCode).toBe(200);
+      expect(page.body).toContain('<title>desk</title>');
+      expect(page.headers['cache-control']).toBe('no-cache');
+      expect(page.headers['x-frame-options']).toBe('DENY');
+      expect(page.headers['content-security-policy']).toContain("media-src 'self' blob:");
+    }
+    const js = await server.inject({ url: '/assets/main-9z.js' });
+    expect(js.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect((await server.inject({ url: '/index.html' })).statusCode).toBe(404);
+    expect((await server.inject({ url: '/elsewhere' })).statusCode).toBe(404);
+    const api = await server.inject({ url: '/v1/nope' });
+    expect(api.statusCode).toBe(404);
+    expect(api.headers['content-type']).toMatch(/json/);
+  });
+
+  it('publishes an update by copying files in, without a restart, and never caches the feed', async () => {
+    expect((await server.inject({ url: '/desktop/updates/latest-mac.yml' })).statusCode).toBe(404);
+    fs.writeFileSync(path.join(updDir, 'latest-mac.yml'), 'version: 0.1.1\n');
+    fs.writeFileSync(path.join(updDir, '.secret'), 'x');
+    const feed = await server.inject({ url: '/desktop/updates/latest-mac.yml' });
+    expect(feed.statusCode).toBe(200);
+    expect(feed.body).toBe('version: 0.1.1\n');
+    expect(feed.headers['cache-control']).toBe('no-cache');
+    expect((await server.inject({ url: '/desktop/updates/.secret' })).statusCode).toBe(404);
+    const up = await server.inject({ url: '/desktop/updates/../web/index.html' });
+    expect(up.body).not.toContain('<title>desk</title>');
   });
 });

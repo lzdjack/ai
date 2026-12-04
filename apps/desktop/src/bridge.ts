@@ -16,8 +16,16 @@ export const CHANNEL = {
   saveFile: 'host:file:save',
 } as const;
 
+/**
+ * Who draws the title bar (07 M2m): on macOS and Windows the page's top bar is the title bar and
+ * the window buttons sit inside it; Linux keeps the system's, its window managers vary too much.
+ */
+export const titleBarOf = (platform: string): 'system' | 'inset' =>
+  platform === 'darwin' || platform === 'win32' ? 'inset' : 'system';
+
 export interface HostBridge {
   platform: 'mac' | 'windows' | 'linux';
+  titleBar: 'system' | 'inset';
   clipboardRead(): Promise<string>;
   clipboardWrite(text: string): Promise<void>;
   storageGet(key: string): Promise<string | null>;

@@ -50,7 +50,7 @@ function desktopHost(b: HostBridge): HostPlatformAdapter {
       available: true,
       save: async (name, data) => b.saveFile(name, new Uint8Array(await data.arrayBuffer())),
     },
-    windowChrome: { available: true, platform: b.platform, titleBar: 'system' },
+    windowChrome: { available: true, platform: b.platform, titleBar: b.titleBar ?? 'system' },
     adminHandoff: adminInBrowser,
     localRunner: missing('later_phase'),
   };

@@ -10,6 +10,7 @@ import { NotFoundError, RevConflictError } from './db/write.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { adminRoutes } from './routes/admin-routes.ts';
 import { adminWebRoutes } from './routes/admin-web.ts';
+import { desktopUpdateRoutes, desktopWebRoutes } from './routes/desktop-web.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { assistantRoutes } from './routes/assistant-routes.ts';
@@ -60,6 +61,10 @@ export function buildApp(o: {
   plugins?: PluginSettings;
   /** apps/web's build, served under /admin/ (main: CC_ADMIN_WEB_DIR or apps/web/dist); none: not served */
   adminWebDir?: string;
+  /** the renderer's build, served at the root (main: CC_DESKTOP_WEB_DIR or apps/desktop/dist); none: not served */
+  desktopWebDir?: string;
+  /** the desktop client's update feed, served under /desktop/updates/ (main: CC_DESKTOP_UPDATES_DIR); none: not served */
+  desktopUpdatesDir?: string;
   logger?: boolean;
 }) {
   const evidenceDir = o.evidenceDir ?? path.join(os.tmpdir(), 'cc-evidence');
@@ -116,6 +121,12 @@ export function buildApp(o: {
       { dir: o.adminWebDir },
       '/admin page not built; run pnpm --filter @cloudcraft/web build',
     );
+  if (o.desktopWebDir && !desktopWebRoutes(app, o.desktopWebDir))
+    app.log.warn(
+      { dir: o.desktopWebDir },
+      'workbench page not built; run pnpm --filter @cloudcraft/desktop build',
+    );
+  if (o.desktopUpdatesDir) desktopUpdateRoutes(app, o.desktopUpdatesDir);
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins);

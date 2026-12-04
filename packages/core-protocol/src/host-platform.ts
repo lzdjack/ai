@@ -51,8 +51,12 @@ export interface HostFileTransfer {
 
 export interface HostWindowChrome {
   platform: 'mac' | 'windows' | 'linux';
-  /** the system draws the title bar and its buttons above the page */
-  titleBar: 'system';
+  /**
+   * system: the system draws the title bar and its buttons above the page. inset: the page's top bar
+   * is the title bar (it drags the window) and the window buttons sit inside it: macOS's at its left,
+   * Windows' over its right end (07 M2m)
+   */
+  titleBar: 'system' | 'inset';
 }
 
 /** M2: opens the enterprise admin (`/admin/#token=…`, signed in by a one-time code) in a browser */

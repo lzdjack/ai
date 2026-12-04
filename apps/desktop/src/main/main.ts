@@ -3,14 +3,18 @@
 // encrypted with the system keychain (safeStorage). The page gets these only through the preload
 // bridge (bridge.ts); it is sandboxed, without Node, and stays on its own origin.
 //
-// The page comes from CC_DESKTOP_URL, else the renderer's dev server (CC_WEB_PORT, default 4300,
-// which also proxies /v1 to cc-app). Packaging comes later; until then this runs next to pnpm dev.
+// The page comes from CC_DESKTOP_URL, else the server a package was built for (its package.json
+// `cloudcraft.server_url`, pnpm desktop:pack; cc-app serves the page at its root), else the
+// renderer's dev server (CC_WEB_PORT, default 4300, which also proxies /v1 to cc-app). A package
+// updates itself (updater.ts). The window draws no system title bar on macOS and Windows: the page's
+// top bar is the title bar, with the window buttons inside it (07 M2m).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
 import {
   BrowserWindow,
+  Menu,
   Notification,
   app,
   clipboard,
@@ -21,12 +25,34 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import messages from '../../../../i18n/zh-CN.json';
-import { CHANNEL } from '../bridge.ts';
+import { CHANNEL, titleBarOf } from '../bridge.ts';
+import { startUpdater, type Updater } from './updater.ts';
 
 const SCHEME = 'cloudcraft';
 
+/** what pnpm desktop:pack writes into the package's package.json */
+interface PackageSetup {
+  server_url?: string;
+  update_hours?: number;
+  /** false for an unsigned macOS package: macOS installs no update into one */
+  updates?: boolean;
+}
+
+function packageSetup(): PackageSetup {
+  if (!app.isPackaged) return {};
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8'));
+    return (pkg as { cloudcraft?: PackageSetup }).cloudcraft ?? {};
+  } catch {
+    return {};
+  }
+}
+
+const SETUP = packageSetup();
+
 function pageUrl(): string {
   if (process.env.CC_DESKTOP_URL) return process.env.CC_DESKTOP_URL;
+  if (SETUP.server_url) return SETUP.server_url;
   // only CC_WEB_PORT is read from the local env file, like the renderer's vite.config.ts
   const envFile = path.join(
     process.env.CC_DATA_DIR || path.join(os.homedir(), '.cloudcraft-dev'),
@@ -195,6 +221,18 @@ handle(CHANNEL.saveFile, async (name: string, data: Uint8Array) => {
 
 // ---------- the window ----------
 
+/** the top bar's height in the page (shell.css .cc-topbar) */
+const TOP_BAR = 64;
+
+/** macOS: the traffic lights inside the top bar; Windows: its buttons drawn over its right end */
+function chrome(): Electron.BrowserWindowConstructorOptions {
+  if (titleBarOf(process.platform) === 'system') return {};
+  if (process.platform === 'darwin')
+    return { titleBarStyle: 'hidden', trafficLightPosition: { x: 20, y: TOP_BAR / 2 - 6 } };
+  // the buttons' colours follow the system's light / dark setting
+  return { titleBarStyle: 'hidden', titleBarOverlay: { height: TOP_BAR } };
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1440,
@@ -203,6 +241,7 @@ function createWindow() {
     minHeight: 760,
     title: messages['app.name'],
     show: false,
+    ...chrome(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -232,8 +271,72 @@ function createWindow() {
   void win.loadURL(PAGE.href);
 }
 
+// ---------- updates and the app menu ----------
+
+let updater: Updater | null = null;
+
+function tell(message: string) {
+  const o = { message, buttons: [messages['desktop.update.ok']] };
+  void (win ? dialog.showMessageBox(win, o) : dialog.showMessageBox(o));
+}
+
+/** macOS: the standard menus, with checking for updates in the app menu */
+function setMenu() {
+  if (process.platform !== 'darwin') return;
+  const ready = updater?.ready();
+  const updates: Electron.MenuItemConstructorOptions[] = ready
+    ? [
+        {
+          label: messages['desktop.update.install'].replace('{version}', ready),
+          click: () => updater?.installNow(),
+        },
+      ]
+    : [
+        {
+          label: messages['desktop.update.check'],
+          enabled: !!updater,
+          click: () => updater?.checkNow(),
+        },
+      ];
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        role: 'appMenu',
+        submenu: [
+          { role: 'about' },
+          ...updates,
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' },
+        ],
+      },
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      { role: 'windowMenu' },
+    ]),
+  );
+}
+
 app.setName(messages['app.name']);
 void app.whenReady().then(() => {
+  if (SETUP.updates !== false)
+    updater = startUpdater({
+      hours: Number(process.env.CC_DESKTOP_UPDATE_HOURS) || SETUP.update_hours || 4,
+      text: {
+        readyTitle: messages['desktop.update.ready.title'],
+        readyBody: messages['desktop.update.ready.body'],
+        latest: messages['desktop.update.latest'],
+        failed: messages['desktop.update.failed'],
+      },
+      changed: setMenu,
+      tell,
+    });
+  setMenu();
   createWindow();
   // macOS: clicking the Dock icon with no window open
   app.on('activate', () => {

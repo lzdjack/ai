@@ -13,12 +13,19 @@ import { createRoot } from 'react-dom/client';
 import en from '../../../../i18n/en-US.json';
 import zh from '../../../../i18n/zh-CN.json';
 import { sessionReady, setRequestLocale } from './api.ts';
+import { host } from './host.ts';
 import { Root } from './root.tsx';
 
 // ?mode=light|dark forces a theme (side-by-side checks against the design renders); otherwise the
 // user's choice or the system's
 const mode = new URLSearchParams(location.search).get('mode');
 if (mode === 'light' || mode === 'dark') applyTheme(mode as ThemePref);
+
+// in the desktop client the page's top bar is the window's title bar (07 M2m): the styles move out of
+// the window buttons' way and let the top bar drag the window
+const chrome = host.windowChrome;
+if (chrome.available && chrome.titleBar === 'inset')
+  document.documentElement.dataset.titlebar = chrome.platform;
 
 // the language (06 §9.1): remembered on this device so the sign-in page has it too; once signed in
 // the account's choice wins (App). A key English lacks shows in Chinese.

@@ -4303,5 +4303,12 @@
   "error.skill.needs_score": "0617f725f11d",
   "rt.cause_seg.any": "5c55a67935af",
   "rt.cause_seg.new": "474dcdc506ac",
-  "rt.cause_seg.rework": "246bed908469"
+  "rt.cause_seg.rework": "246bed908469",
+  "desktop.update.check": "2ba74de12dbb",
+  "desktop.update.install": "5fe5e8ba5646",
+  "desktop.update.ready.title": "d0b5b76b0a19",
+  "desktop.update.ready.body": "8e6f7d295fea",
+  "desktop.update.latest": "a6400966700f",
+  "desktop.update.failed": "b50162e49240",
+  "desktop.update.ok": "f867f3417859"
 }

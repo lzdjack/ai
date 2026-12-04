@@ -4303,5 +4303,12 @@
   "error.skill.needs_score": "Before making a rule always on, run a score for {projects} in the last {days} days",
   "rt.cause_seg.any": "All",
   "rt.cause_seg.new": "First fix",
-  "rt.cause_seg.rework": "Fix after rejection"
+  "rt.cause_seg.rework": "Fix after rejection",
+  "desktop.update.check": "Check for Updates…",
+  "desktop.update.install": "Restart to Install {version}",
+  "desktop.update.ready.title": "A new version is ready",
+  "desktop.update.ready.body": "CloudCraft {version} has been downloaded and installs when you quit; you can also restart now from the menu.",
+  "desktop.update.latest": "You're up to date",
+  "desktop.update.failed": "Couldn't check for updates; it will try again later",
+  "desktop.update.ok": "OK"
 }
