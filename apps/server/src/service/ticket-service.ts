@@ -800,6 +800,10 @@ export function createEnvironment(
       name: req.name,
       envTier: req.env_tier,
       entryUrl: req.entry_url,
+    }).catch((err: unknown) => {
+      if (pgCode(err) === '23505')
+        throw new ApiFailure(409, 'environment.code_taken', { env_code: req.env_code });
+      throw err;
     });
     return {
       id: e.id,

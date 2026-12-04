@@ -534,6 +534,7 @@
   "error.connector.disabled": "This connector is disabled. Enable it to use it.",
   "error.flow.not_found": "Run not found",
   "error.environment.not_found": "Environment not found",
+  "error.environment.code_taken": "This project already has an environment with this code",
   "error.env_account.not_found": "Environment account not found",
   "error.env_account.name_required": "Enter a username to sign in with a password",
   "error.env_account.cookie_unreadable": "Couldn't read the cookie. Paste the raw cookie string or JSON export from your browser.",
