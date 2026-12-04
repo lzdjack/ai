@@ -63,6 +63,7 @@ function Unit({ u, x, y }: { u: BundleUnitVM; x: number; y: number }) {
           u.ver.text
         ) : (
           <>
+            {u.ver.pre ? `${u.ver.pre} · ` : ''}
             {u.ver.from} → {u.ver.strong ? <b>{u.ver.to}</b> : u.ver.to}
           </>
         )}
@@ -192,6 +193,24 @@ export function BundlePanel(p: { vm: ReleaseVM; a: ReleaseActions; side: ReactNo
                   </div>
                 ) : null}
               </>
+            ) : null}
+            {b.relay && !b.failed ? (
+              <div className="card col g8" style={{ padding: '12px 14px' }}>
+                <span className="wb-sec" style={{ color: 'var(--ink-orange)' }}>
+                  {b.relay.title}
+                </span>
+                <div className="f12 t2" style={{ lineHeight: 1.7 }}>
+                  {b.relay.note}
+                </div>
+                {vm.retryKey ? (
+                  <div className="row" style={{ justifyContent: 'flex-end' }}>
+                    <Button variant="pri" disabled={a.busy} onClick={a.onRetry}>
+                      <RefreshIcon width={14} height={14} />
+                      {b.relay.action}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
             {b.open.length ? (
               <div className="card" style={{ padding: '8px 14px 2px' }}>

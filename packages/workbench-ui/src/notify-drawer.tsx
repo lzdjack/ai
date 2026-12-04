@@ -25,6 +25,7 @@ export interface NotifyCalls {
 
 /** steps of the release flow: the notice comes from Dock 发布 */
 const RELEASE_EVENTS = new Set([
+  'release_relay',
   'merge_review',
   'retest_ready',
   'retest_passed',
