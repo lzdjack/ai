@@ -67,6 +67,7 @@ export const GLOBAL_TABLES = [
   'user_auth_tokens',
   'refresh_tokens',
   'ws_tickets',
+  'admin_sessions',
   'auth_rate_limits',
   'organizations',
   'user_auth_methods',

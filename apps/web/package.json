@@ -1,0 +1,24 @@
+{
+  "name": "@cloudcraft/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "企业管理后台 /admin（浏览器打开，Vite + React），视图来自 packages/admin-ui",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@cloudcraft/admin-ui": "workspace:*",
+    "@cloudcraft/core-protocol": "workspace:*",
+    "@cloudcraft/ui-kit": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "vite": "8.3.8"
+  }
+}

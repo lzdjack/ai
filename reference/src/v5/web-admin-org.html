@@ -1,0 +1,121 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>企业管理后台 · 组织架构</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{background:var(--wall);padding:18px;display:flex;flex-direction:column;gap:12px}
+.bwin{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--stroke)}
+.bbar{height:48px;padding:0 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--glass-2) 78%,transparent)}
+.dots{display:flex;gap:7px}.dots i{width:11px;height:11px;border-radius:50%;display:block}
+.urlbox{height:30px;padding:0 12px;border-radius:9px;background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;min-width:340px;font-size:12px;color:var(--text-2)}
+.wbody{flex:1;min-height:0;display:flex}
+.wside{width:254px;flex:none;border-right:1px solid var(--hair);padding:16px 12px;display:flex;flex-direction:column;gap:4px;background:color-mix(in srgb,var(--text) 2%,transparent)}
+.wnav{height:38px;padding:0 10px;border-radius:10px;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text-2);font-weight:500}
+.wnav.on{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue);font-weight:700}
+.wmain{flex:1;min-width:0;padding:18px 22px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.wgrid{flex:1;min-height:0;display:grid;grid-template-columns:1.02fr 1.18fr;gap:14px}
+.wcard{border-radius:16px;padding:14px 16px;background:var(--glass-2);border:1px solid var(--stroke);display:flex;flex-direction:column;gap:10px;min-height:0}
+.tnode{display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:8px;font-size:12.5px}
+.tnode.on{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue);font-weight:700}
+</style></head><body><div class="root">
+  <div class="bwin glass">
+    <div class="bbar">
+      <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+      <div class="urlbox"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span><span class="mono">https://craft.company.com/admin/org</span><span class="tag tg-g" style="height:18px;font-size:10px;margin-left:auto">已登录</span></div>
+      
+      <span class="grow"></span>
+      
+    </div>
+    <div class="wbody">
+      <aside class="wside">
+        <div class="row g10" style="padding:4px 6px 12px;border-bottom:1px solid var(--hair);margin-bottom:6px">
+          <span class="ic-box" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(155deg,#3478F6,#5B21B6)"><i data-i="shield" data-s="16" data-w="2"></i></span>
+          <div class="col"><span class="f13 w7">星辰研发中心</span><span class="f11 t3">网页管理后台</span></div>
+        </div>
+        <div class="wnav on"><i data-i="users" data-s="15"></i><span class="grow ell">组织架构</span><span class="f11 t3 mono">24</span></div><div class="wnav"><i data-i="lock" data-s="15"></i><span class="grow ell">角色策略</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="layers" data-s="15"></i><span class="grow ell">配置下发与锁定</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="globe" data-s="15"></i><span class="grow ell">域名验证</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="shield" data-s="15"></i><span class="grow ell">安全审计</span><span class="f11 t3 mono"></span></div>
+        <span class="grow"></span>
+        <div class="card row g8" style="padding:9px 10px">
+          <span class="av" style="width:30px;height:30px;font-size:12px;background:linear-gradient(150deg,#FFB27A,#F0584A)">林</span>
+          <div class="col grow" style="min-width:0"><span class="f12 w7">林某</span><span class="f11 t3 mono ell">lin@company.com</span></div>
+          <button class="cc-btn cc-btn-xs cc-btn-sec">退出</button>
+        </div>
+      </aside>
+      <main class="wmain"><div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">组织架构</span>
+        <div class="f12 t3" style="margin-top:2px">按部门查看成员和角色。部门、成员在桌面端「设置 → 成员与身份」里调整。</div>
+      </div>
+      <button class="cc-btn cc-btn-sm cc-btn-glass"><i data-i="ext" data-s="13"></i>返回桌面工作台</button>
+    </div>
+    <div class="wgrid" style="grid-template-columns:300px minmax(0,1fr)">
+      <div class="wcard" style="gap:6px">
+        <div class="row g8" style="padding:0 2px 6px"><span class="f14 w7 grow">部门</span><span class="f11 t3">6 个</span></div>
+        <div class="col g2"><div class="tnode" style="padding-left:10px;height:34px;border-radius:10px"><i data-i="chevd" data-s="13"></i><span class="ell">星辰研发中心</span><span class="f11 mono" style="margin-left:auto;color:var(--text-3)">24</span></div><div class="tnode" style="padding-left:28px;height:34px;border-radius:10px"><i data-i="layers" data-s="13"></i><span class="ell">基础架构与安全部</span><span class="f11 mono" style="margin-left:auto;color:var(--text-3)">10</span></div><div class="tnode on" style="padding-left:28px;height:34px;border-radius:10px"><i data-i="chevd" data-s="13"></i><span class="ell">业务产研 · OKR 与审批</span><span class="f11 mono" style="margin-left:auto;color:var(--ink-blue)">9</span></div><div class="tnode" style="padding-left:46px;height:34px;border-radius:10px"><i data-i="users" data-s="13"></i><span class="ell">OKR 前端一组</span><span class="f11 mono" style="margin-left:auto;color:var(--text-3)">2</span></div><div class="tnode" style="padding-left:46px;height:34px;border-radius:10px"><i data-i="users" data-s="13"></i><span class="ell">审批重构组</span><span class="f11 mono" style="margin-left:auto;color:var(--text-3)">2</span></div><div class="tnode" style="padding-left:28px;height:34px;border-radius:10px"><i data-i="layers" data-s="13"></i><span class="ell">外部协作专项池</span><span class="f11 mono" style="margin-left:auto;color:var(--text-3)">3</span></div><div class="tnode" style="padding-left:28px;height:34px;border-radius:10px"><i data-i="user" data-s="13"></i><span class="ell">没有分到部门</span><span class="f11 mono" style="margin-left:auto;color:var(--text-3)">2</span></div></div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="row g10">
+          <div class="col grow">
+            <div class="row g8"><span class="f16 w7">业务产研 · OKR 与审批</span><span class="tag tg-b" style="height:20px;font-size:11px">9 人</span></div>
+            <span class="f11 t3" style="margin-top:3px">负责人 林某 · 含下级部门 2 个 · 借调进来 2 人</span>
+          </div>
+        </div>
+        <div class="col" style="flex:1;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 86%,transparent)"><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;gap:12px;padding:0 6px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6"><span>成员</span><span>角色</span><span>所在部门</span><span>加入时间</span></div><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,#FFB27A,#F0584A)">林</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">林某</span><span class="f11 t3 mono ell">lin@company.com</span></div></div>
+  <div class="row g6" style="min-width:0"><span class="tag tg-p" style="height:20px;font-size:11px">空间管理员</span></div>
+  <div><span class="f12 t2">主部门</span></div>
+  <span class="f11 t3 mono">2026-03-02</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,#7CC6FF,#3478F6)">赵</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">赵磊</span><span class="f11 t3 mono ell">zhao@company.com</span></div></div>
+  <div class="row g6" style="min-width:0"><span class="tag tg-b" style="height:20px;font-size:11px">项目负责人</span></div>
+  <div><span class="f12 t2">主部门</span></div>
+  <span class="f11 t3 mono">2026-03-05</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,#8FE3B0,#22A55A)">王</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">王芳</span><span class="f11 t3 mono ell">wang@company.com</span></div></div>
+  <div class="row g6" style="min-width:0"><span class="tag tg-n" style="height:20px;font-size:11px">成员</span></div>
+  <div><span class="f12 t2">OKR 前端一组</span></div>
+  <span class="f11 t3 mono">2026-04-18</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,#FFD27A,#F59E0B)">陈</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">陈晨</span><span class="f11 t3 mono ell">chen@company.com</span></div></div>
+  <div class="row g6" style="min-width:0"><span class="tag tg-n" style="height:20px;font-size:11px">成员</span><span class="tag tg-n" style="height:20px;font-size:11px">QA 验收员</span></div>
+  <div><span class="tag tg-b" style="height:20px;font-size:11px">借调 · 12/31 到期</span></div>
+  <span class="f11 t3 mono">2026-05-09</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,#C4A5FF,#8B5CF6)">周</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">周婷</span><span class="f11 t3 mono ell">zhou@company.com</span></div></div>
+  <div class="row g6" style="min-width:0"><span class="tag tg-n" style="height:20px;font-size:11px">代码合入协同专员</span></div>
+  <div><span class="f12 t2">审批重构组</span></div>
+  <span class="f11 t3 mono">2026-06-21</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,#7FE0D6,#14A3A3)">孙</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">孙浩</span><span class="f11 t3 mono ell">sun@company.com</span></div></div>
+  <div class="row g6" style="min-width:0"><span class="tag tg-n" style="height:20px;font-size:11px">成员</span></div>
+  <div><span class="f12 t2">OKR 前端一组</span></div>
+  <span class="f11 t3 mono">2026-07-02</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,#A9C4FF,#4F6DF5)">吴</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">吴桐</span><span class="f11 t3 mono ell">wu@company.com</span></div></div>
+  <div class="row g6" style="min-width:0"><span class="tag tg-n" style="height:20px;font-size:11px">成员</span></div>
+  <div><span class="f12 t2">审批重构组</span></div>
+  <span class="f11 t3 mono">2026-08-15</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,#FFC2A8,#F26B3A)">郑</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">郑一</span><span class="f11 t3 mono ell">zheng@partner.com</span></div></div>
+  <div class="row g6" style="min-width:0"><span class="tag tg-n" style="height:20px;font-size:11px">QA 验收员</span></div>
+  <div><span class="tag tg-b" style="height:20px;font-size:11px">借调 · 01/15 到期</span></div>
+  <span class="f11 t3 mono">2026-09-03</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px;align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);opacity:.5;">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,#FF9EC4,#E0457B)">李</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">李娜<span class="tag tg-n" style="height:20px;font-size:11px">已停用</span></span><span class="f11 t3 mono ell">li@company.com</span></div></div>
+  <div class="row g6" style="min-width:0"><span class="tag tg-n" style="height:20px;font-size:11px">成员</span></div>
+  <div><span class="f12 t2">主部门</span></div>
+  <span class="f11 t3 mono">2026-04-01</span>
+</div></div>
+      </div>
+    </div></main>
+    </div>
+  </div>
+</div>
+<script src="icons.js"></script></body></html>

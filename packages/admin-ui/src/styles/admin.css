@@ -1,0 +1,181 @@
+/* 企业管理后台 /admin（设计图 PC-企业管理后台-组织架构 / -进入与失效）：浏览器整页，不画顶栏和 Dock */
+.adm-root {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  background: var(--wall);
+  font-family: var(--font);
+  color: var(--text);
+}
+.adm-win {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.adm-side {
+  width: 254px;
+  flex: none;
+  border-right: 1px solid var(--hair);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+.adm-brand {
+  padding: 4px 6px 12px;
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: 6px;
+}
+.adm-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: linear-gradient(155deg, var(--blue), var(--purple));
+}
+.adm-nav {
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--text-2);
+  font-weight: 500;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.adm-nav.is-on {
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--ink-blue);
+  font-weight: 700;
+}
+.adm-user {
+  padding: 9px 10px;
+  border-radius: 14px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+}
+.adm-main {
+  flex: 1;
+  min-width: 0;
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+}
+.adm-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 14px;
+}
+.adm-card {
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+.adm-card.is-wide {
+  padding: 16px 18px;
+  gap: 12px;
+}
+.adm-node {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding-right: 9px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+.adm-node .adm-n {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.adm-node.is-on {
+  background: color-mix(in srgb, var(--blue) 13%, transparent);
+  color: var(--ink-blue);
+  font-weight: 700;
+}
+.adm-node.is-on .adm-n {
+  color: var(--ink-blue);
+}
+.adm-tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.3fr) 150px 92px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--hair);
+}
+.adm-tr.is-head {
+  padding-bottom: 8px;
+}
+.adm-tr.is-row {
+  height: 52px;
+}
+.adm-tr.is-off {
+  opacity: 0.5;
+}
+.adm-tag {
+  height: 20px;
+  font-size: 11px;
+}
+/* 进入与失效：整页居中的一块 */
+.adm-state {
+  margin: auto;
+  width: min(560px, calc(100% - 48px));
+  border-radius: 22px;
+  padding: 30px 36px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.adm-state-tx {
+  margin-top: 6px;
+  line-height: 1.6;
+}
+.adm-big {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+.adm-big.is-red {
+  background: linear-gradient(160deg, #ff8a7a, #e0281e);
+}
+.adm-big.is-blue {
+  background: linear-gradient(155deg, var(--blue), var(--purple));
+}
+.adm-big.is-orange {
+  background: linear-gradient(160deg, #ffc54d, #ff7a00);
+}

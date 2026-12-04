@@ -1,0 +1,76 @@
+// The enterprise admin's frame (design PC-企业管理后台-组织架构; docs/06 §10.1): the workspace on top
+// of the left column, the sections that exist so far, and who is signed in with 退出 at the bottom.
+// Sections join the list as their tasks land (02 「/admin 口径」).
+import type { AdminSession } from '@cloudcraft/core-protocol';
+import { Avatar, ShieldIcon, UsersIcon, useT } from '@cloudcraft/ui-kit';
+import type { ReactNode } from 'react';
+
+export type AdminSection = 'org';
+
+const NAV: { key: AdminSection; icon: ReactNode }[] = [
+  { key: 'org', icon: <UsersIcon width={15} height={15} /> },
+];
+
+export function AdminShell(p: {
+  session: AdminSession;
+  section: AdminSection;
+  /** a number next to a section (组织架构: active members) */
+  counts?: Partial<Record<AdminSection, number>>;
+  onSection: (s: AdminSection) => void;
+  onLogout: () => void;
+  children: ReactNode;
+}) {
+  const t = useT();
+  const { user, workspace } = p.session;
+  return (
+    <div className="adm-root">
+      <div className="adm-win glass">
+        <aside className="adm-side">
+          <div className="row g10 adm-brand">
+            <span className="adm-logo">
+              <ShieldIcon width={16} height={16} strokeWidth={2} />
+            </span>
+            <div className="col" style={{ minWidth: 0 }}>
+              <span className="f13 w7 ell">{workspace.name}</span>
+              <span className="f11 t3">{t('adm.brand.sub')}</span>
+            </div>
+          </div>
+          <nav className="col g4">
+            {NAV.map((n) => (
+              <button
+                key={n.key}
+                type="button"
+                className={`adm-nav${n.key === p.section ? ' is-on' : ''}`}
+                aria-current={n.key === p.section ? 'page' : undefined}
+                onClick={() => p.onSection(n.key)}
+              >
+                {n.icon}
+                <span className="grow ell">{t(`adm.nav.${n.key}`)}</span>
+                {p.counts?.[n.key] !== undefined ? (
+                  <span className="f11 t3 mono">{p.counts[n.key]}</span>
+                ) : null}
+              </button>
+            ))}
+          </nav>
+          <span className="grow" />
+          <div className="row g8 adm-user">
+            <Avatar
+              name={user.display_name}
+              label={user.display_name.slice(0, 1)}
+              size={30}
+              fontSize={12}
+            />
+            <div className="col grow" style={{ minWidth: 0 }}>
+              <span className="f12 w7 ell">{user.display_name}</span>
+              <span className="f11 t3 mono ell">{user.email}</span>
+            </div>
+            <button type="button" className="cc-btn cc-btn-xs cc-btn-sec" onClick={p.onLogout}>
+              {t('adm.logout')}
+            </button>
+          </div>
+        </aside>
+        <main className="adm-main">{p.children}</main>
+      </div>
+    </div>
+  );
+}

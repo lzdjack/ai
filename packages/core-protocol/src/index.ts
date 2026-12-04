@@ -2,6 +2,7 @@
 // engine plugin interface.
 export * from './agent-runtime.ts';
 export * from './api-accounts.ts';
+export * from './api-admin.ts';
 export * from './api-assistant.ts';
 export * from './api-delivery.ts';
 export * from './api-rollback.ts';

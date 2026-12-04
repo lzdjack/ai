@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>企业管理后台 · 进入与失效</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{background:var(--wall);padding:18px}
+.eb{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:18px;width:100%;height:100%}
+.et{display:flex;flex-direction:column;gap:8px;min-height:0}
+.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.el b{font-size:15px}.el em{font-style:normal;font-size:12.5px;color:var(--text-3)}
+.ep{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 36px;text-align:center}
+.mi{height:36px;padding:0 10px;border-radius:9px;display:flex;align-items:center;gap:10px;font-size:13px}
+</style></head><body><div class="root"><div class="eb"><div class="et"><div class="el"><span class="no">1</span><b>头像菜单里的入口</b><em>当前是团队空间、你有「管理工作空间」权限时才出现</em></div><section class="glass ep"><div class="card col" style="width:340px;padding:12px;gap:4px;text-align:left;border-radius:18px">
+    <div class="row g10" style="padding:4px 6px 10px;border-bottom:1px solid var(--hair)">
+      <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(150deg,#FFB27A,#F0584A)">林</span>
+      <div class="col"><span class="f13 w7">林某</span><span class="f11 t3 mono">lin@company.com</span></div>
+    </div>
+    <div class="f11 t3" style="padding:8px 8px 2px">工作空间</div>
+    <div class="row g10" style="padding:8px 10px;border-radius:11px;background:color-mix(in srgb,var(--blue) 12%,transparent)">
+      <span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#3478F6,#1E5FD8);font-size:12px;font-weight:800">星</span>
+      <div class="col grow"><span class="f12 w7">星辰研发中心</span><span class="f11 t3">团队 · 24 人 · 你是空间管理员</span></div>
+      <span style="color:var(--ink-blue)"><i data-i="check" data-s="14" data-w="2.6"></i></span>
+    </div>
+    <div style="height:1px;background:var(--hair);margin:6px 4px"></div>
+    <div class="mi"><i data-i="user" data-s="15"></i><span>我的账号</span></div>
+    <div class="mi" style="background:var(--fill);font-weight:600"><i data-i="shield" data-s="15"></i><span class="grow">企业管理后台</span><span style="color:var(--ink-blue)"><i data-i="ext" data-s="13"></i></span></div>
+    <div class="mi"><i data-i="ext" data-s="15"></i><span>退出登录</span></div>
+  </div>
+  <div class="f12 t3" style="margin-top:12px;line-height:1.6">点了以后在浏览器里打开管理后台，确认一下就进入，不用再登录。</div></section></div><div class="et"><div class="el"><span class="no">2</span><b>跳转链接已失效</b><em>超过 60 秒、已经用过，或在别的浏览器里打开</em></div><section class="glass ep">
+  <span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(160deg,#FF8A7A,#E0281E)"><i data-i="alert" data-s="24" data-w="2.2"></i></span>
+  <div class="f18 w7" style="margin-top:12px">这个跳转链接已经失效</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">跳转链接只能用一次，60 秒内有效。<br>请回到桌面端，从头像菜单重新进入企业管理后台。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-pri"><i data-i="ext" data-s="14"></i>打开桌面工作台</button></div></section></div><div class="et"><div class="el"><span class="no">3</span><b>还没有进入管理后台</b><em>直接打开网址、退出了，或登录已过期</em></div><section class="glass ep">
+  <span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(155deg,#3478F6,#5B21B6)"><i data-i="lock" data-s="24" data-w="2.2"></i></span>
+  <div class="f18 w7" style="margin-top:12px">请从桌面端进入企业管理后台</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">管理后台不单独登录。在桌面端点右上角头像，<br>选「企业管理后台 ↗」，会自动带上你的登录。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-pri"><i data-i="ext" data-s="14"></i>打开桌面工作台</button></div></section></div><div class="et"><div class="el"><span class="no">4</span><b>没有管理权限</b><em>确认进入时按当前权限核对；进入后权限被收回也会到这里</em></div><section class="glass ep">
+  <span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(160deg,#FFC54D,#FF7A00)"><i data-i="shield" data-s="24" data-w="2.2"></i></span>
+  <div class="f18 w7" style="margin-top:12px">你没有「星辰研发中心」的管理权限</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">进入企业管理后台要有「管理工作空间」权限。<br>请找空间管理员给你加上。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-pri"><i data-i="ext" data-s="14"></i>打开桌面工作台</button></div></section></div></div></div>
+<script src="icons.js"></script></body></html>

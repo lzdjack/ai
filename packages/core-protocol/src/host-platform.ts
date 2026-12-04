@@ -55,9 +55,9 @@ export interface HostWindowChrome {
   titleBar: 'system';
 }
 
-/** M2: opens the enterprise admin (`/admin`) in the system browser, signed in */
+/** M2: opens the enterprise admin (`/admin/#token=…`, signed in by a one-time code) in a browser */
 export interface HostAdminHandoff {
-  open(path: string): Promise<void>;
+  open(url: string): Promise<void>;
 }
 
 /** M3: the runner built into the desktop client; its calls come with it (06 §13.6) */
@@ -75,6 +75,8 @@ export interface HostPlatformAdapter {
 }
 
 export const DEEP_LINK_SCHEME = 'cloudcraft:';
+/** brings the desktop client to the front without pointing anywhere (/admin's 打开桌面工作台) */
+export const DESKTOP_OPEN_LINK = 'cloudcraft://open';
 
 export type DeepLink =
   | { kind: 'ticket'; workspace_id: string; ticket_id: string }

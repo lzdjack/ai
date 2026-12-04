@@ -19,7 +19,13 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, count, eq, getTableColumns, gt, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
-import { refreshTokens, userAuthTokens, users, wsTickets } from '../db/schema/index.ts';
+import {
+  adminSessions,
+  refreshTokens,
+  userAuthTokens,
+  users,
+  wsTickets,
+} from '../db/schema/index.ts';
 import { createWorkspace } from '../db/write.ts';
 import {
   announceSignOut,
@@ -60,6 +66,8 @@ export interface AccountSettings extends AuthSecrets {
   registerMode: 'open' | 'invite_only';
   /** false: nothing is mailed — join by invitation, admins hand out one-time reset links */
   smtpEnabled: boolean;
+  /** how long an /admin session lasts (CC_ADMIN_SESSION_HOURS, default 8) */
+  adminSessionHours?: number;
 }
 
 const RESET_LINK_MINUTES = 30;
@@ -271,7 +279,10 @@ export async function resetPassword(
   return issueTokens(db, s, userId);
 }
 
-/** Ends every sign-in of the user: refresh tokens, unused ws tickets, live connections, access tokens. */
+/**
+ * Ends every sign-in of the user: refresh tokens, unused ws tickets and handoff codes, /admin
+ * sessions, live connections, access tokens.
+ */
 async function endSessions(tx: Tx, userId: string): Promise<void> {
   // expired as well: the other devices will still try to refresh, and that must not count as a
   // replayed token, which would end the session opened right after too
@@ -286,6 +297,10 @@ async function endSessions(tx: Tx, userId: string): Promise<void> {
     .update(wsTickets)
     .set({ usedAt: sql`now()` })
     .where(and(eq(wsTickets.userId, userId), isNull(wsTickets.usedAt)));
+  await tx
+    .update(adminSessions)
+    .set({ revokedAt: sql`now()` })
+    .where(and(eq(adminSessions.userId, userId), isNull(adminSessions.revokedAt)));
   await announceSignOut(tx, userId, Date.now());
 }
 

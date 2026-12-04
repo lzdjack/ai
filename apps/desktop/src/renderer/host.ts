@@ -2,6 +2,7 @@
 // the preload bridge (window.ccHost); opened in a plain browser (development, design checks) it uses
 // what the browser has and says what it lacks.
 import type {
+  HostAdminHandoff,
   HostCapability,
   HostNotificationsDeepLink,
   HostPlatformAdapter,
@@ -16,6 +17,17 @@ declare global {
 
 const missing = (reason: 'not_in_this_host' | 'later_phase') =>
   ({ available: false, reason }) as const;
+
+/**
+ * /admin opens in a browser tab: in the desktop client the main process hands an http(s) window to
+ * the system browser (setWindowOpenHandler), so window.open does it in both hosts.
+ */
+const adminInBrowser: HostCapability<HostAdminHandoff> = {
+  available: true,
+  async open(url) {
+    window.open(url, '_blank', 'noopener');
+  },
+};
 
 function desktopHost(b: HostBridge): HostPlatformAdapter {
   return {
@@ -39,7 +51,7 @@ function desktopHost(b: HostBridge): HostPlatformAdapter {
       save: async (name, data) => b.saveFile(name, new Uint8Array(await data.arrayBuffer())),
     },
     windowChrome: { available: true, platform: b.platform, titleBar: 'system' },
-    adminHandoff: missing('later_phase'),
+    adminHandoff: adminInBrowser,
     localRunner: missing('later_phase'),
   };
 }
@@ -117,7 +129,7 @@ function webHost(): HostPlatformAdapter {
       },
     },
     windowChrome: missing('not_in_this_host'),
-    adminHandoff: missing('later_phase'),
+    adminHandoff: adminInBrowser,
     localRunner: missing('later_phase'),
   };
 }

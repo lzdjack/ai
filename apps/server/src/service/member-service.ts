@@ -28,6 +28,7 @@ import {
   workflowNodes,
   workflowTemplates,
   wsTickets,
+  adminSessions,
 } from '../db/schema/index.ts';
 import { recordEvent, updateRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
@@ -311,6 +312,16 @@ export function deactivateMember(
           eq(wsTickets.userId, userId),
           eq(wsTickets.workspaceId, wsId),
           isNull(wsTickets.usedAt),
+        ),
+      );
+    await tx
+      .update(adminSessions)
+      .set({ revokedAt: sql`now()` })
+      .where(
+        and(
+          eq(adminSessions.userId, userId),
+          eq(adminSessions.workspaceId, wsId),
+          isNull(adminSessions.revokedAt),
         ),
       );
     // expired as well, as on a password reset: an old device refreshing later must not count as a

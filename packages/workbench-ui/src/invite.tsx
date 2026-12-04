@@ -15,6 +15,7 @@ import {
   CloseIcon,
   CopyIcon,
   ExternalIcon,
+  ShieldIcon,
   LayersIcon,
   LinkIcon,
   UserIcon,
@@ -388,6 +389,8 @@ export function AccountMenu(p: {
   onSwitch: (workspaceId: string) => void;
   /** the invitation in a typed short code or link: the app looks it up and shows its card */
   onInvitation: (invitation: string) => void;
+  /** 企业管理后台 ↗: only passed for a team workspace the caller may manage (06 §10.1) */
+  onAdmin?: (() => void) | undefined;
   onLogout: () => void;
 }) {
   const t = useT();
@@ -537,6 +540,21 @@ export function AccountMenu(p: {
             <UserIcon width={15} height={15} />
             <span className="f13 w6 grow">{t('inv.menu.account')}</span>
           </button>
+          {p.onAdmin ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="row g10 inv-mi"
+              onClick={() => {
+                setOpen(false);
+                p.onAdmin!();
+              }}
+            >
+              <ShieldIcon width={15} height={15} />
+              <span className="f13 w6 grow">{t('inv.menu.admin')}</span>
+              <ExternalIcon width={13} height={13} className="inv-ck" />
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitem"

@@ -5,6 +5,15 @@
   "type": "module",
   "description": "纯浏览器视图：组织与权限",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles/admin.css"
+  },
+  "dependencies": {
+    "@cloudcraft/core-protocol": "workspace:*",
+    "@cloudcraft/ui-kit": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0"
   }
 }
