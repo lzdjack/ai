@@ -295,3 +295,44 @@
 .adm-callout.is-deny b {
   color: var(--ink-red);
 }
+
+/* 配置下发与锁定 */
+.adm-cfg-grid {
+  grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr);
+}
+.adm-cfg-stat {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+.adm-cfg-tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 132px 78px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--hair);
+}
+.adm-cfg-tr.is-head {
+  padding-bottom: 8px;
+}
+.adm-cfg-tr.is-row {
+  height: 54px;
+  cursor: default;
+}
+.adm-cfg-tr.is-on {
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+  border-radius: 10px;
+}
+.adm-cfg-prj {
+  height: 52px;
+  border-bottom: 1px solid var(--hair);
+}
+.adm-cfg-person {
+  height: 36px;
+  padding: 0 4px;
+  cursor: pointer;
+}

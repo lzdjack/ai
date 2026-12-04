@@ -7,8 +7,10 @@ import {
   AdminNotice,
   AdminOrgPage,
   AdminPoliciesPage,
+  AdminScopedPage,
   AdminShell,
   type PolicyCalls,
+  type ScopedCalls,
   type AdminNoticeKind,
   type AdminSection,
 } from '@cloudcraft/admin-ui';
@@ -23,6 +25,7 @@ import {
   type PolicyProject,
   type PolicyRule,
   type RoleRow,
+  type ScopedConfig,
 } from '@cloudcraft/core-protocol';
 import { useLiveStream, useT, useTheme } from '@cloudcraft/ui-kit';
 import { useEffect, useState } from 'react';
@@ -138,6 +141,11 @@ const policyCalls: PolicyCalls = {
   check: adminApi.checkPolicy,
 };
 
+const scopedCalls: ScopedCalls = {
+  update: adminApi.updateConfig,
+  projects: adminApi.configProjects,
+};
+
 interface AdminData {
   units: OrgUnitRow[];
   members: Member[];
@@ -145,18 +153,20 @@ interface AdminData {
   rules: PolicyRule[];
   permissions: PolicyPermission[];
   projects: PolicyProject[];
+  configs: ScopedConfig[];
 }
 
 async function loadAll(): Promise<AdminData> {
-  const [units, members, roles, rules, permissions, projects] = await Promise.all([
+  const [units, members, roles, rules, permissions, projects, configs] = await Promise.all([
     adminApi.orgUnits(),
     adminApi.members(),
     adminApi.roles(),
     adminApi.policies(),
     adminApi.policyPermissions(),
     adminApi.projects(),
+    adminApi.configs(),
   ]);
-  return { units, members, roles, rules, permissions, projects };
+  return { units, members, roles, rules, permissions, projects, configs };
 }
 
 function Signed(p: {
@@ -203,6 +213,14 @@ function Signed(p: {
           roles={data.roles}
           selfId={p.session.user.id}
           calls={policyCalls}
+          onChanged={() => void reload().catch(() => {})}
+        />
+      ) : null}
+      {data && section === 'scoped' ? (
+        <AdminScopedPage
+          configs={data.configs}
+          members={data.members}
+          calls={scopedCalls}
           onChanged={() => void reload().catch(() => {})}
         />
       ) : null}

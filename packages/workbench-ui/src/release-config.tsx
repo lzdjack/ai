@@ -124,7 +124,12 @@ interface Form {
   who: Record<PolicyField, ActorPolicyView>;
 }
 
-function formOf(item: Item, envs: EnvironmentRow[], connectors: ConnectorRow[]): Form {
+function formOf(
+  item: Item,
+  envs: EnvironmentRow[],
+  connectors: ConnectorRow[],
+  defaults: ReleaseSettingsView['defaults'],
+): Form {
   const c = item.config;
   const ref = (c?.target_ref ?? {}) as Record<string, unknown>;
   const map = (ref.env_map ?? {}) as Record<string, string>;
@@ -142,11 +147,11 @@ function formOf(item: Item, envs: EnvironmentRow[], connectors: ConnectorRow[]):
     ),
     testBranch: item.test_branch ?? '',
     who: {
-      test_reviewers: c?.test_reviewers ?? POLICY_DEFAULTS.test_reviewers,
-      test_deployers: c?.test_deployers ?? POLICY_DEFAULTS.test_deployers,
-      retest_policy: c?.retest_policy ?? POLICY_DEFAULTS.retest_policy,
-      main_reviewers: c?.main_reviewers ?? POLICY_DEFAULTS.main_reviewers,
-      prod_deployers: c?.prod_deployers ?? POLICY_DEFAULTS.prod_deployers,
+      test_reviewers: c?.test_reviewers ?? defaults.test_reviewers,
+      test_deployers: c?.test_deployers ?? defaults.test_deployers,
+      retest_policy: c?.retest_policy ?? defaults.retest_policy,
+      main_reviewers: c?.main_reviewers ?? defaults.main_reviewers,
+      prod_deployers: c?.prod_deployers ?? defaults.prod_deployers,
     },
   };
 }
@@ -182,7 +187,7 @@ export function ReleaseConfigDrawer(p: {
     [p.connectors],
   );
   const [form, setForm] = useState<Form | null>(() =>
-    item ? formOf(item, envs, relConnectors) : null,
+    item ? formOf(item, envs, relConnectors, settings.defaults) : null,
   );
   const [branches, setBranches] = useState<RemoteBranch[] | null>(null);
   const [more, setMore] = useState(false);
@@ -198,7 +203,7 @@ export function ReleaseConfigDrawer(p: {
   // another repository: its own form and branches
   useEffect(() => {
     const it = settings.items.find((x) => x.repo_id === repoId);
-    setForm(it ? formOf(it, envs, relConnectors) : null);
+    setForm(it ? formOf(it, envs, relConnectors, settings.defaults) : null);
     setError(null);
     setBadFields([]);
     setBranches(null);
@@ -547,14 +552,32 @@ export function ReleaseConfigDrawer(p: {
                 {WHO.map((f) => (
                   <div key={f} className="row g8" style={{ minWidth: 0 }}>
                     <span className="f12 t2 w6 set-flab">{t(`rc.who.${f}`)}</span>
-                    {select(
-                      policyKey(form.who[f]),
-                      (v) => set({ who: { ...form.who, [f]: policyOf(v) } }),
-                      whoOptions(f, form.who[f]),
+                    {settings.locked.includes(f) ? (
+                      <div className="ob-dinp is-md" style={{ flex: 1 }} title={t('rc.locked')}>
+                        <span className="grow ell t2">{policyLabel(t, form.who[f], names)}</span>
+                        <LockIcon
+                          width={12}
+                          height={12}
+                          strokeWidth={2.2}
+                          style={{ color: 'var(--text-3)', flex: 'none' }}
+                        />
+                      </div>
+                    ) : (
+                      select(
+                        policyKey(form.who[f]),
+                        (v) => set({ who: { ...form.who, [f]: policyOf(v) } }),
+                        whoOptions(f, form.who[f]),
+                      )
                     )}
                   </div>
                 ))}
               </div>
+              {settings.locked.length ? (
+                <div className="row g6 f12 t3">
+                  <LockIcon width={12} height={12} strokeWidth={2.2} style={{ flex: 'none' }} />
+                  <span>{t('rc.locked_note', { n: settings.locked.length })}</span>
+                </div>
+              ) : null}
             </div>
             {error ? <div className="ob-err">{error}</div> : null}
           </>

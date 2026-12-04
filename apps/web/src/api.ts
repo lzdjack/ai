@@ -12,6 +12,9 @@ import {
   type PolicyRule,
   type PolicyRuleRequest,
   type RoleRow,
+  type ScopedConfig,
+  type ScopedConfigProject,
+  type ScopedConfigRequest,
   type UpdatePolicyRuleRequest,
 } from '@cloudcraft/core-protocol';
 
@@ -91,6 +94,17 @@ export const adminApi = {
         `/admin/api/policy-check?user_id=${userId}${projectId ? `&project_id=${projectId}` : ''}`,
       ),
     ),
+  // 配置下发与锁定
+  configs: () => items(call<{ items: ScopedConfig[] }>('GET', '/admin/api/configs')),
+  configProjects: (key: string) =>
+    items(
+      call<{ items: ScopedConfigProject[] }>(
+        'GET',
+        `/admin/api/configs/${encodeURIComponent(key)}/projects`,
+      ),
+    ),
+  updateConfig: (key: string, r: ScopedConfigRequest) =>
+    call<ScopedConfig>('PUT', `/admin/api/configs/${encodeURIComponent(key)}`, r),
   /** /admin's own change stream (ws_tickets channel 'admin'), with a ticket good for 15 seconds */
   async streamUrl(): Promise<string> {
     const { ticket } = await call<{ ticket: string }>('POST', '/admin/api/ws-ticket');
