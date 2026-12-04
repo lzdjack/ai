@@ -7,9 +7,11 @@ import {
   AdminNotice,
   AdminOrgPage,
   AdminPoliciesPage,
+  AdminDomainsPage,
   AdminScopedPage,
   AdminShell,
   type PolicyCalls,
+  type DomainCalls,
   type ScopedCalls,
   type AdminNoticeKind,
   type AdminSection,
@@ -26,6 +28,7 @@ import {
   type PolicyRule,
   type RoleRow,
   type ScopedConfig,
+  type WorkspaceDomain,
 } from '@cloudcraft/core-protocol';
 import { useLiveStream, useT, useTheme } from '@cloudcraft/ui-kit';
 import { useEffect, useState } from 'react';
@@ -146,6 +149,12 @@ const scopedCalls: ScopedCalls = {
   projects: adminApi.configProjects,
 };
 
+const domainCalls: DomainCalls = {
+  add: adminApi.addDomain,
+  verify: adminApi.verifyDomain,
+  remove: adminApi.removeDomain,
+};
+
 interface AdminData {
   units: OrgUnitRow[];
   members: Member[];
@@ -154,19 +163,23 @@ interface AdminData {
   permissions: PolicyPermission[];
   projects: PolicyProject[];
   configs: ScopedConfig[];
+  domains: WorkspaceDomain[];
 }
 
 async function loadAll(): Promise<AdminData> {
-  const [units, members, roles, rules, permissions, projects, configs] = await Promise.all([
-    adminApi.orgUnits(),
-    adminApi.members(),
-    adminApi.roles(),
-    adminApi.policies(),
-    adminApi.policyPermissions(),
-    adminApi.projects(),
-    adminApi.configs(),
-  ]);
-  return { units, members, roles, rules, permissions, projects, configs };
+  const [units, members, roles, rules, permissions, projects, configs, domains] = await Promise.all(
+    [
+      adminApi.orgUnits(),
+      adminApi.members(),
+      adminApi.roles(),
+      adminApi.policies(),
+      adminApi.policyPermissions(),
+      adminApi.projects(),
+      adminApi.configs(),
+      adminApi.domains(),
+    ],
+  );
+  return { units, members, roles, rules, permissions, projects, configs, domains };
 }
 
 function Signed(p: {
@@ -221,6 +234,13 @@ function Signed(p: {
           configs={data.configs}
           members={data.members}
           calls={scopedCalls}
+          onChanged={() => void reload().catch(() => {})}
+        />
+      ) : null}
+      {data && section === 'domains' ? (
+        <AdminDomainsPage
+          domains={data.domains}
+          calls={domainCalls}
           onChanged={() => void reload().catch(() => {})}
         />
       ) : null}
