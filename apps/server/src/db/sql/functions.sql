@@ -413,6 +413,25 @@ begin
   end loop;
 end $$;
 
+-- ---------- AI usage outside tickets (06 §12, official Token cost plugin) ----------
+
+-- What the assistant's answers counted in the transaction's workspace since p_since, by day (in
+-- p_timezone) and model: sums only, never a question, an answer or who asked. Conversations are
+-- readable by their own person only (cc_tenant), so a plugin's credential reads them through here.
+drop function if exists app_assistant_usage(timestamptz, text);
+create function app_assistant_usage(p_since timestamptz, p_timezone text)
+returns table (day date, model text, input bigint, output bigint, cache_read bigint)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select (m.created_at at time zone p_timezone)::date, coalesce(m.model, ''),
+         sum(coalesce((m.usage->>'input')::bigint, 0))::bigint,
+         sum(coalesce((m.usage->>'output')::bigint, 0))::bigint,
+         sum(coalesce((m.usage->>'cacheRead')::bigint, 0))::bigint
+  from assistant_messages m
+  where m.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+    and m.usage is not null and jsonb_typeof(m.usage) = 'object' and m.created_at >= p_since
+  group by 1, 2
+$$;
+
 -- ---------- privileges ----------
 
 revoke all on function app_resolve_visibility(uuid, uuid) from public;
@@ -427,10 +446,12 @@ revoke all on function sys_claim_expired(int, text, int) from public;
 revoke all on function app_enter_lease(uuid, uuid) from public;
 revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
+revoke all on function app_assistant_usage(timestamptz, text) from public;
 revoke all on function app_accept_invitation(uuid, text) from public;
 revoke all on function sys_assign_stream_seq(int) from public;
 revoke all on function sys_ensure_workspace_item(text) from public;
 grant execute on function app_preview_invitation(text) to cc_app;
+grant execute on function app_assistant_usage(timestamptz, text) to cc_app;
 revoke all on function app_my_workspaces(uuid) from public;
 grant execute on function app_my_workspaces(uuid) to cc_app;
 grant execute on function app_accept_invitation(uuid, text) to cc_app;

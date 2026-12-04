@@ -29,6 +29,8 @@ import {
   type StoragePutRequest,
   type TriggerReworkRequest,
   type VerifyRollbackRequest,
+  type HostUsage,
+  type HostUsageQuery,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { LeaseLostError, withLeaseTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
@@ -41,6 +43,7 @@ import {
   workspaceMembers,
 } from '../db/schema/index.ts';
 import { recordEvent } from '../db/write.ts';
+import { aiRunsSince, assistantUsageSince } from '../repo/ai-repo.ts';
 import { membersSeeing, onlyProject } from '../repo/module-repo.ts';
 import { lockedTicket, reworkInDelivery } from './delivery-service.ts';
 import { ApiFailure } from './errors.ts';
@@ -419,6 +422,16 @@ export function storageGet(c: HostCall, q: StorageGetQuery): Promise<ModuleRecor
 
 export function storageQuery(c: HostCall, q: ModuleRecordQuery): Promise<ModuleRecordList> {
   return asPlugin(c, 'storage.query', (tx, _ctx, m) => recordPage(tx, m.moduleId, q));
+}
+
+// ---------- AI usage (06 §12, official Token cost plugin) ----------
+
+/** The AI steps of the project's tickets and the workspace's assistant answers since a time. */
+export function hostUsage(c: HostCall, q: HostUsageQuery): Promise<HostUsage> {
+  return asPlugin(c, 'usage:read', async (tx) => ({
+    runs: await aiRunsSince(tx, q.since),
+    assistant: await assistantUsageSince(tx, q.since, q.tz ?? 'Asia/Shanghai'),
+  }));
 }
 
 // ---------- emergency rollback (06 §7.4 item 4) ----------

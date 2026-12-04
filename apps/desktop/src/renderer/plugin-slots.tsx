@@ -22,6 +22,8 @@ import {
   PostedCard,
   RollbackPage,
   TICKET_TABS,
+  TokenCostCapsule,
+  TokenCostPage,
   toneOf,
   useDockOrder,
   usePluginViews,
@@ -167,7 +169,26 @@ export function usePluginSlots(o: {
         onOpen={openPage}
       />
     ),
-    widgets: <PluginCapsules calls={calls} views={views.of('topbar.widgets')} />,
+    widgets: (
+      <>
+        {views
+          .of('topbar.widgets')
+          .filter((v) => v.page === 'token_cost')
+          .map((v) => {
+            const to = views.of('dock.items').find((x) => x.module_id === v.module_id && x.page);
+            return (
+              <TokenCostCapsule
+                key={viewKey(v)}
+                calls={calls}
+                v={v}
+                projects={o.projects}
+                onOpen={() => (to ? openPage(to) : undefined)}
+              />
+            );
+          })}
+        <PluginCapsules calls={calls} views={views.of('topbar.widgets').filter((v) => !v.page)} />
+      </>
+    ),
     /** a plugin's Dock page is open (null once its plugin is gone) */
     page: !open ? null : open.page === 'rollback' ? (
       <RollbackPage
@@ -177,6 +198,14 @@ export function usePluginSlots(o: {
         projects={o.projects}
         focus={focus}
         onAccounts={o.onAccounts}
+      />
+    ) : open.page === 'token_cost' ? (
+      <TokenCostPage
+        key={viewKey(open)}
+        calls={calls}
+        v={open}
+        projects={o.projects}
+        onSettings={openSettings}
       />
     ) : (
       <PluginDockPage key={viewKey(open)} calls={calls} v={open} onSettings={openSettings} />

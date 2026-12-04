@@ -16,3 +16,52 @@ export async function aiUsageToday(tx: Tx, timezone: string) {
      where jsonb_typeof(u) = 'object'`);
   return r.rows[0]!;
 }
+
+/**
+ * The AI steps of the visible tickets since a time, with the model and what the proxy counted for
+ * each (06 §12, Token cost plugin). RLS keeps it to the transaction's projects.
+ */
+export async function aiRunsSince(tx: Tx, since: string) {
+  const r = await tx.execute<{
+    ticket_id: string;
+    ticket_no: string;
+    title: string;
+    round_no: number;
+    model: string;
+    input: number;
+    output: number;
+    cache_read: number;
+    at: Date | string;
+  }>(sql`
+    select t.id as ticket_id,
+           coalesce(t.external_key, 'M-' || t.seq_no::text, '') as ticket_no, t.title, r.round_no,
+           coalesce(n.structured_output->>'model', '') as model,
+           coalesce((n.structured_output->'usage'->>'input')::bigint, 0)::float8 as input,
+           coalesce((n.structured_output->'usage'->>'output')::bigint, 0)::float8 as output,
+           coalesce((n.structured_output->'usage'->>'cacheRead')::bigint, 0)::float8 as cache_read,
+           coalesce(n.finished_at, n.started_at, n.created_at) as at
+      from node_runs n
+      join rounds r on r.flow_instance_id = n.flow_instance_id and r.deleted_at is null
+      join tickets t on t.id = r.ticket_id and t.deleted_at is null
+     where n.structured_output ? 'usage'
+       and jsonb_typeof(n.structured_output->'usage') = 'object'
+       and coalesce(n.finished_at, n.started_at, n.created_at) >= ${since}::timestamptz
+     order by at`);
+  return r.rows.map((x) => ({ ...x, at: new Date(x.at).toISOString() }));
+}
+
+/** The assistant's answers of the transaction's workspace since a time, summed by day and model. */
+export async function assistantUsageSince(tx: Tx, since: string, timezone: string) {
+  const r = await tx.execute<{
+    day: string;
+    model: string;
+    input: number;
+    output: number;
+    cache_read: number;
+  }>(sql`
+    select day::text as day, model, input::float8 as input, output::float8 as output,
+           cache_read::float8 as cache_read
+      from app_assistant_usage(${since}::timestamptz, ${timezone})
+     order by day`);
+  return r.rows;
+}
