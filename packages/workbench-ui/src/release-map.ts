@@ -821,7 +821,7 @@ export function releaseVM(
     node(`${p}_verify`)?.status === 'done' ? 'rel.what.verified' : 'rel.what.verify',
     { env: envName, sha: sha7(task?.build_commit) || t('rel.what.this_build') },
   );
-  const table = {
+  const table: ReleaseVM['table'] = {
     note: d.flow ? t('rel.table.note') : t('rel.table.note_before'),
     rows: [
       mrRow(stage === 'test' ? 'test' : 'main'),
