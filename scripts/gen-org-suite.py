@@ -13,6 +13,7 @@
 11. reference/src/v5/web-admin-policies.html (1440×900)  → PC-企业管理后台-允许与拒绝规则（M2p-2 上线的规则列表与权限模拟）
 12. reference/src/v5/web-admin-policy-edit.html (1440×900) → PC-企业管理后台-新建规则（M2p-2 的新建 / 编辑弹窗）
 13. reference/src/v5/web-admin-scoped.html   (1440×900)  → PC-企业管理后台-配置下发与锁定（M2p-3 空间默认值与锁定）
+14. reference/src/v5/web-admin-domains.html  (1440×900)  → PC-企业管理后台-域名验证（M2p-4 添加域名与 DNS 验证）
 
 用法：python3 scripts/gen-org-suite.py
 """
@@ -1214,6 +1215,83 @@ def build_web_admin_scoped():
     return web_admin_wrap("企业管理后台 · 配置下发与锁定", "/admin/configs", "scoped", body,
                           nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
 
+# ---------- M2p-4：域名验证 ----------
+def build_web_admin_domains():
+    COLS = "grid-template-columns:minmax(0,1fr) 112px 128px 150px"
+    tag = lambda cls, t: f'<span class="tag {cls}" style="height:22px;font-size:11px;width:max-content">{t}</span>'
+
+    def row(domain, st, checked, ops, sel=False):
+        bg = "background:color-mix(in srgb,var(--blue) 7%,transparent);border-radius:10px;" if sel else ""
+        return f'''<div style="display:grid;{COLS};align-items:center;gap:12px;height:54px;padding:0 8px;border-bottom:1px solid var(--hair);{bg}">
+  <span class="mono f13 w6 ell">{domain}</span>
+  {st}
+  <span class="f12 t3">{checked}</span>
+  <div class="row g6" style="justify-content:flex-end">{ops}</div>
+</div>'''
+
+    btn = lambda t, cls="cc-btn-sec": f'<span class="cc-btn cc-btn-sm {cls}">{t}</span>'
+    head = (f'<div style="display:grid;{COLS};gap:12px;padding:0 8px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6">'
+            '<span>域名</span><span>状态</span><span>最近检查</span><span style="text-align:right">操作</span></div>')
+    rows = "".join([
+        row("company.com", tag("tg-g", "已验证"), "12 月 2 日 10:14", btn("重新验证") + btn("删除", "cc-btn-ghost")),
+        row("company.cn", tag("tg-o", "等待验证"), "还没检查", btn("验证", "cc-btn-pri") + btn("删除", "cc-btn-ghost"), sel=True),
+        row("star-old.com", tag("tg-r", "验证失败"), "12 月 4 日 09:30", btn("重新验证") + btn("删除", "cc-btn-ghost")),
+    ])
+    add = f'''<div class="row g8">
+  <div class="cc-input cc-input-sm grow">{I("globe",13,2,"color:var(--text-3);flex:none")}<input placeholder="填公司邮箱 @ 后面的部分，比如 company.com"></div>
+  <span class="cc-btn cc-btn-sm cc-btn-pri">{I("plus",13,2.4)}添加域名</span>
+</div>'''
+
+    def field(label, value):
+        return f'''<div class="col" style="gap:5px">
+  <span class="f11 t3 w6">{label}</span>
+  <div class="row g8" style="min-height:36px;padding:6px 6px 6px 12px;border-radius:10px;background:var(--well);border:1px solid var(--hair)">
+    <span class="mono f12 grow" style="word-break:break-all;line-height:1.45">{value}</span>
+    <span class="cc-btn cc-btn-sm cc-btn-ghost" style="height:26px">{I("copy",12,2.2)}复制</span>
+  </div>
+</div>'''
+
+    body = f'''<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">域名验证</span>
+        <div class="f12 t3" style="margin-top:2px">证明公司的邮箱域名归本空间所有：在域名解析里加一条记录，这里查到就算验证通过。一个域名只能被一个空间验证。改动记进安全审计。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:14px 16px;gap:10px">
+        {add}
+        <div class="col" style="flex:1;min-height:0">{head}{rows}</div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--red) 7%,var(--glass-2));border:1px solid color-mix(in srgb,var(--red) 26%,transparent)">
+          {I("alert",14,2.2,"color:var(--ink-red);flex:none")}
+          <div class="f12 t2" style="line-height:1.55"><b class="mono">star-old.com</b> 上次查不到验证记录了，可能被删掉了。重新加上后点「重新验证」。</div>
+        </div>
+        <div class="f11 t3" style="line-height:1.6">公共邮箱的域名（如 qq.com、163.com、gmail.com）不能验证。</div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:14px">
+        <div class="col"><span class="f16 w7">怎么验证</span><span class="f11 t3 mono" style="margin-top:3px">company.cn</span></div>
+        <div class="row g10" style="align-items:flex-start">
+          <span class="ic-box" style="width:22px;height:22px;border-radius:7px;background:var(--fill);color:var(--text-2);font-size:12px;font-weight:700;flex:none">1</span>
+          <div class="col grow" style="gap:10px;min-width:0">
+            <span class="f13 w6">到域名的解析服务商那里加一条 TXT 记录</span>
+            {field("主机记录", "_cloudcraft-challenge")}
+            {field("记录值", "cloudcraft-verification=7k2m9qx4ta5w8hc3pd6vnr2j")}
+            <span class="f11 t3" style="line-height:1.55">有的服务商要求主机记录填完整的 <span class="mono">_cloudcraft-challenge.company.cn</span>。</span>
+          </div>
+        </div>
+        <div class="row g10" style="align-items:flex-start">
+          <span class="ic-box" style="width:22px;height:22px;border-radius:7px;background:var(--fill);color:var(--text-2);font-size:12px;font-weight:700;flex:none">2</span>
+          <div class="col grow" style="gap:4px;min-width:0">
+            <span class="f13 w6">等记录生效后，点左边的「验证」</span>
+            <span class="f11 t3" style="line-height:1.55">一般几分钟就生效，个别服务商要几个小时。验证通过后这条记录要一直留着，删掉后再验证会失败。</span>
+          </div>
+        </div>
+        <span class="grow"></span>
+        <div class="f11 t3" style="line-height:1.6">记录值只给这个空间用，删掉这个域名再加回来会换一个新的值。</div>
+      </div>
+    </div>'''
+    return web_admin_wrap("企业管理后台 · 域名验证", "/admin/domains", "domains", body,
+                          nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
+
 
 FILES = {
     "pc-org-defaults.html": build_org_defaults(),
@@ -1229,6 +1307,7 @@ FILES = {
     "web-admin-policies.html": build_web_admin_policies(),
     "web-admin-policy-edit.html": build_web_admin_policies(with_dialog=True),
     "web-admin-scoped.html": build_web_admin_scoped(),
+    "web-admin-domains.html": build_web_admin_domains(),
 }
 
 for fn, html in FILES.items():

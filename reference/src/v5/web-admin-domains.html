@@ -1,0 +1,113 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>企业管理后台 · 域名验证</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{background:var(--wall);padding:18px;display:flex;flex-direction:column;gap:12px}
+.bwin{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--stroke)}
+.bbar{height:48px;padding:0 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--glass-2) 78%,transparent)}
+.dots{display:flex;gap:7px}.dots i{width:11px;height:11px;border-radius:50%;display:block}
+.urlbox{height:30px;padding:0 12px;border-radius:9px;background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;min-width:340px;font-size:12px;color:var(--text-2)}
+.wbody{flex:1;min-height:0;display:flex}
+.wside{width:254px;flex:none;border-right:1px solid var(--hair);padding:16px 12px;display:flex;flex-direction:column;gap:4px;background:color-mix(in srgb,var(--text) 2%,transparent)}
+.wnav{height:38px;padding:0 10px;border-radius:10px;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text-2);font-weight:500}
+.wnav.on{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue);font-weight:700}
+.wmain{flex:1;min-width:0;padding:18px 22px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.wgrid{flex:1;min-height:0;display:grid;grid-template-columns:1.02fr 1.18fr;gap:14px}
+.wcard{border-radius:16px;padding:14px 16px;background:var(--glass-2);border:1px solid var(--stroke);display:flex;flex-direction:column;gap:10px;min-height:0}
+.tnode{display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:8px;font-size:12.5px}
+.tnode.on{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue);font-weight:700}
+</style></head><body><div class="root">
+  <div class="bwin glass">
+    <div class="bbar">
+      <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+      <div class="urlbox"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span><span class="mono">https://craft.company.com/admin/domains</span><span class="tag tg-g" style="height:18px;font-size:10px;margin-left:auto">已登录</span></div>
+      
+      <span class="grow"></span>
+      
+    </div>
+    <div class="wbody">
+      <aside class="wside">
+        <div class="row g10" style="padding:4px 6px 12px;border-bottom:1px solid var(--hair);margin-bottom:6px">
+          <span class="ic-box" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(155deg,#3478F6,#5B21B6)"><i data-i="shield" data-s="16" data-w="2"></i></span>
+          <div class="col"><span class="f13 w7">星辰研发中心</span><span class="f11 t3">网页管理后台</span></div>
+        </div>
+        <div class="wnav"><i data-i="users" data-s="15"></i><span class="grow ell">组织架构</span><span class="f11 t3 mono">24</span></div><div class="wnav"><i data-i="lock" data-s="15"></i><span class="grow ell">角色策略</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="layers" data-s="15"></i><span class="grow ell">配置下发与锁定</span><span class="f11 t3 mono"></span></div><div class="wnav on"><i data-i="globe" data-s="15"></i><span class="grow ell">域名验证</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="shield" data-s="15"></i><span class="grow ell">安全审计</span><span class="f11 t3 mono"></span></div>
+        <span class="grow"></span>
+        <div class="card row g8" style="padding:9px 10px">
+          <span class="av" style="width:30px;height:30px;font-size:12px;background:linear-gradient(150deg,#FFB27A,#F0584A)">林</span>
+          <div class="col grow" style="min-width:0"><span class="f12 w7">林某</span><span class="f11 t3 mono ell">lin@company.com</span></div>
+          <button class="cc-btn cc-btn-xs cc-btn-sec">退出</button>
+        </div>
+      </aside>
+      <main class="wmain"><div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">域名验证</span>
+        <div class="f12 t3" style="margin-top:2px">证明公司的邮箱域名归本空间所有：在域名解析里加一条记录，这里查到就算验证通过。一个域名只能被一个空间验证。改动记进安全审计。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:14px 16px;gap:10px">
+        <div class="row g8">
+  <div class="cc-input cc-input-sm grow"><i data-i="globe" data-s="13" data-w="2" style="color:var(--text-3);flex:none"></i><input placeholder="填公司邮箱 @ 后面的部分，比如 company.com"></div>
+  <span class="cc-btn cc-btn-sm cc-btn-pri"><i data-i="plus" data-s="13" data-w="2.4"></i>添加域名</span>
+</div>
+        <div class="col" style="flex:1;min-height:0"><div style="display:grid;grid-template-columns:minmax(0,1fr) 112px 128px 150px;gap:12px;padding:0 8px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6"><span>域名</span><span>状态</span><span>最近检查</span><span style="text-align:right">操作</span></div><div style="display:grid;grid-template-columns:minmax(0,1fr) 112px 128px 150px;align-items:center;gap:12px;height:54px;padding:0 8px;border-bottom:1px solid var(--hair);">
+  <span class="mono f13 w6 ell">company.com</span>
+  <span class="tag tg-g" style="height:22px;font-size:11px;width:max-content">已验证</span>
+  <span class="f12 t3">12 月 2 日 10:14</span>
+  <div class="row g6" style="justify-content:flex-end"><span class="cc-btn cc-btn-sm cc-btn-sec">重新验证</span><span class="cc-btn cc-btn-sm cc-btn-ghost">删除</span></div>
+</div><div style="display:grid;grid-template-columns:minmax(0,1fr) 112px 128px 150px;align-items:center;gap:12px;height:54px;padding:0 8px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--blue) 7%,transparent);border-radius:10px;">
+  <span class="mono f13 w6 ell">company.cn</span>
+  <span class="tag tg-o" style="height:22px;font-size:11px;width:max-content">等待验证</span>
+  <span class="f12 t3">还没检查</span>
+  <div class="row g6" style="justify-content:flex-end"><span class="cc-btn cc-btn-sm cc-btn-pri">验证</span><span class="cc-btn cc-btn-sm cc-btn-ghost">删除</span></div>
+</div><div style="display:grid;grid-template-columns:minmax(0,1fr) 112px 128px 150px;align-items:center;gap:12px;height:54px;padding:0 8px;border-bottom:1px solid var(--hair);">
+  <span class="mono f13 w6 ell">star-old.com</span>
+  <span class="tag tg-r" style="height:22px;font-size:11px;width:max-content">验证失败</span>
+  <span class="f12 t3">12 月 4 日 09:30</span>
+  <div class="row g6" style="justify-content:flex-end"><span class="cc-btn cc-btn-sm cc-btn-sec">重新验证</span><span class="cc-btn cc-btn-sm cc-btn-ghost">删除</span></div>
+</div></div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--red) 7%,var(--glass-2));border:1px solid color-mix(in srgb,var(--red) 26%,transparent)">
+          <i data-i="alert" data-s="14" data-w="2.2" style="color:var(--ink-red);flex:none"></i>
+          <div class="f12 t2" style="line-height:1.55"><b class="mono">star-old.com</b> 上次查不到验证记录了，可能被删掉了。重新加上后点「重新验证」。</div>
+        </div>
+        <div class="f11 t3" style="line-height:1.6">公共邮箱的域名（如 qq.com、163.com、gmail.com）不能验证。</div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:14px">
+        <div class="col"><span class="f16 w7">怎么验证</span><span class="f11 t3 mono" style="margin-top:3px">company.cn</span></div>
+        <div class="row g10" style="align-items:flex-start">
+          <span class="ic-box" style="width:22px;height:22px;border-radius:7px;background:var(--fill);color:var(--text-2);font-size:12px;font-weight:700;flex:none">1</span>
+          <div class="col grow" style="gap:10px;min-width:0">
+            <span class="f13 w6">到域名的解析服务商那里加一条 TXT 记录</span>
+            <div class="col" style="gap:5px">
+  <span class="f11 t3 w6">主机记录</span>
+  <div class="row g8" style="min-height:36px;padding:6px 6px 6px 12px;border-radius:10px;background:var(--well);border:1px solid var(--hair)">
+    <span class="mono f12 grow" style="word-break:break-all;line-height:1.45">_cloudcraft-challenge</span>
+    <span class="cc-btn cc-btn-sm cc-btn-ghost" style="height:26px"><i data-i="copy" data-s="12" data-w="2.2"></i>复制</span>
+  </div>
+</div>
+            <div class="col" style="gap:5px">
+  <span class="f11 t3 w6">记录值</span>
+  <div class="row g8" style="min-height:36px;padding:6px 6px 6px 12px;border-radius:10px;background:var(--well);border:1px solid var(--hair)">
+    <span class="mono f12 grow" style="word-break:break-all;line-height:1.45">cloudcraft-verification=7k2m9qx4ta5w8hc3pd6vnr2j</span>
+    <span class="cc-btn cc-btn-sm cc-btn-ghost" style="height:26px"><i data-i="copy" data-s="12" data-w="2.2"></i>复制</span>
+  </div>
+</div>
+            <span class="f11 t3" style="line-height:1.55">有的服务商要求主机记录填完整的 <span class="mono">_cloudcraft-challenge.company.cn</span>。</span>
+          </div>
+        </div>
+        <div class="row g10" style="align-items:flex-start">
+          <span class="ic-box" style="width:22px;height:22px;border-radius:7px;background:var(--fill);color:var(--text-2);font-size:12px;font-weight:700;flex:none">2</span>
+          <div class="col grow" style="gap:4px;min-width:0">
+            <span class="f13 w6">等记录生效后，点左边的「验证」</span>
+            <span class="f11 t3" style="line-height:1.55">一般几分钟就生效，个别服务商要几个小时。验证通过后这条记录要一直留着，删掉后再验证会失败。</span>
+          </div>
+        </div>
+        <span class="grow"></span>
+        <div class="f11 t3" style="line-height:1.6">记录值只给这个空间用，删掉这个域名再加回来会换一个新的值。</div>
+      </div>
+    </div></main>
+    </div>
+  </div>
+</div>
+<script src="icons.js"></script></body></html>
