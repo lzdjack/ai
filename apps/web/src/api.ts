@@ -6,7 +6,13 @@ import {
   type AdminSession,
   type Member,
   type OrgUnitRow,
+  type PolicyCheck,
+  type PolicyPermission,
+  type PolicyProject,
+  type PolicyRule,
+  type PolicyRuleRequest,
   type RoleRow,
+  type UpdatePolicyRuleRequest,
 } from '@cloudcraft/core-protocol';
 
 export class AdminApiError extends Error {
@@ -68,6 +74,23 @@ export const adminApi = {
   orgUnits: () => items(call<{ items: OrgUnitRow[] }>('GET', '/admin/api/org-units')),
   members: () => items(call<{ items: Member[] }>('GET', '/admin/api/members')),
   roles: () => items(call<{ items: RoleRow[] }>('GET', '/admin/api/roles')),
+  // 角色策略
+  policies: () => items(call<{ items: PolicyRule[] }>('GET', '/admin/api/policies')),
+  policyPermissions: () =>
+    items(call<{ items: PolicyPermission[] }>('GET', '/admin/api/policy-permissions')),
+  projects: () => items(call<{ items: PolicyProject[] }>('GET', '/admin/api/projects')),
+  createPolicy: (r: PolicyRuleRequest) => call<PolicyRule>('POST', '/admin/api/policies', r),
+  updatePolicy: (id: string, r: UpdatePolicyRuleRequest) =>
+    call<PolicyRule>('PUT', `/admin/api/policies/${id}`, r),
+  removePolicy: (id: string, rev: number) =>
+    call<unknown>('DELETE', `/admin/api/policies/${id}?rev=${rev}`),
+  checkPolicy: (userId: string, projectId: string | null) =>
+    items(
+      call<{ items: PolicyCheck[] }>(
+        'GET',
+        `/admin/api/policy-check?user_id=${userId}${projectId ? `&project_id=${projectId}` : ''}`,
+      ),
+    ),
   /** /admin's own change stream (ws_tickets channel 'admin'), with a ticket good for 15 seconds */
   async streamUrl(): Promise<string> {
     const { ticket } = await call<{ ticket: string }>('POST', '/admin/api/ws-ticket');

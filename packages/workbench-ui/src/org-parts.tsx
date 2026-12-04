@@ -82,10 +82,13 @@ export const PERMISSION_GROUPS: { key: 'work' | 'org'; perms: string[] }[] = [
   },
 ];
 
-/** `core:tickets:view` → the i18n key of its name and its one-line description */
-export const permKey = (k: string) => `org.perm.${k.replace(/^core:/, '').replace(/:/g, '.')}`;
-
-export { primaryUnit, unitAndBelow, unitTree, type UnitNode } from '@cloudcraft/core-protocol';
+export {
+  permKey,
+  primaryUnit,
+  unitAndBelow,
+  unitTree,
+  type UnitNode,
+} from '@cloudcraft/core-protocol';
 
 /** yyyy-mm-dd of an ISO time, for date inputs and short labels */
 export const day = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : '');

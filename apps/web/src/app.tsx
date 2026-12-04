@@ -6,7 +6,9 @@ import {
   AdminConfirm,
   AdminNotice,
   AdminOrgPage,
+  AdminPoliciesPage,
   AdminShell,
+  type PolicyCalls,
   type AdminNoticeKind,
   type AdminSection,
 } from '@cloudcraft/admin-ui';
@@ -17,6 +19,9 @@ import {
   type ChangeData,
   type Member,
   type OrgUnitRow,
+  type PolicyPermission,
+  type PolicyProject,
+  type PolicyRule,
   type RoleRow,
 } from '@cloudcraft/core-protocol';
 import { useLiveStream, useT, useTheme } from '@cloudcraft/ui-kit';
@@ -121,8 +126,38 @@ export function AdminApp(p: { forcedTheme: boolean }) {
   );
 }
 
-const aboutOrg = (c: ChangeData) =>
-  c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit';
+// rule writes bump the member's epoch, so a 'member' change covers them; a plugin switched on or
+// off changes which rules wait
+const aboutAdmin = (c: ChangeData) =>
+  c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit' || c.entity === 'module';
+
+const policyCalls: PolicyCalls = {
+  create: adminApi.createPolicy,
+  update: adminApi.updatePolicy,
+  remove: adminApi.removePolicy,
+  check: adminApi.checkPolicy,
+};
+
+interface AdminData {
+  units: OrgUnitRow[];
+  members: Member[];
+  roles: RoleRow[];
+  rules: PolicyRule[];
+  permissions: PolicyPermission[];
+  projects: PolicyProject[];
+}
+
+async function loadAll(): Promise<AdminData> {
+  const [units, members, roles, rules, permissions, projects] = await Promise.all([
+    adminApi.orgUnits(),
+    adminApi.members(),
+    adminApi.roles(),
+    adminApi.policies(),
+    adminApi.policyPermissions(),
+    adminApi.projects(),
+  ]);
+  return { units, members, roles, rules, permissions, projects };
+}
 
 function Signed(p: {
   session: AdminSession;
@@ -130,30 +165,18 @@ function Signed(p: {
   onLogout: () => void;
 }) {
   const [section, setSection] = useState<AdminSection>('org');
-  const [data, setData] = useState<{
-    units: OrgUnitRow[];
-    members: Member[];
-    roles: RoleRow[];
-  } | null>(null);
+  const [data, setData] = useState<AdminData | null>(null);
   const live = useLiveStream<ChangeData>(adminApi.streamUrl, p.session.workspace.id);
-  useEffect(
-    () =>
-      live.follow(async () => {
-        try {
-          const [units, members, roles] = await Promise.all([
-            adminApi.orgUnits(),
-            adminApi.members(),
-            adminApi.roles(),
-          ]);
-          setData({ units, members, roles });
-        } catch (e) {
-          // signed out elsewhere or the permission taken away: say so; otherwise keep what is shown
-          if (noticeOf(e)) p.onRefused(e);
-          throw e;
-        }
-      }, aboutOrg),
-    [live],
-  );
+  const reload = async () => {
+    try {
+      setData(await loadAll());
+    } catch (e) {
+      // signed out elsewhere or the permission taken away: say so; otherwise keep what is shown
+      if (noticeOf(e)) p.onRefused(e);
+      throw e;
+    }
+  };
+  useEffect(() => live.follow(reload, aboutAdmin), [live]);
   return (
     <AdminShell
       session={p.session}
@@ -162,13 +185,25 @@ function Signed(p: {
       onSection={setSection}
       onLogout={p.onLogout}
     >
-      {data ? (
+      {data && section === 'org' ? (
         <AdminOrgPage
           workspaceName={p.session.workspace.name}
           units={data.units}
           members={data.members}
           roles={data.roles}
           onBack={openDesktop}
+        />
+      ) : null}
+      {data && section === 'policies' ? (
+        <AdminPoliciesPage
+          rules={data.rules}
+          permissions={data.permissions}
+          projects={data.projects}
+          members={data.members}
+          roles={data.roles}
+          selfId={p.session.user.id}
+          calls={policyCalls}
+          onChanged={() => void reload().catch(() => {})}
         />
       ) : null}
     </AdminShell>

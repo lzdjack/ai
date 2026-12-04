@@ -42,8 +42,10 @@ end $$;
 
 -- Projects the user may see in the workspace (06 §2.3): every live project when a workspace-wide
 -- allow binding grants core:* or core:projects:view_all, otherwise the projects bound to the user or
--- granted (read / write) by a department they are in; a deny binding on a project hides it either
--- way (Deny-Overrides). Role permissions go through
+-- granted (read / write) by a department they are in. Deny-Overrides: a deny on the project that takes
+-- away seeing its tickets (core:*, core:tickets:view, or a whole role that has them) hides it either
+-- way; a deny of another single key (say core:releases:run) leaves it visible. A workspace-wide deny
+-- of core:* or core:projects:view_all cancels seeing every project. Role permissions go through
 -- app_role_permissions (generated builtin-roles.sql), so built-in roles follow the code.
 create or replace function app_resolve_visibility(p_user uuid, p_workspace uuid) returns uuid[]
 language sql stable security definer set search_path = public, pg_temp as $$
@@ -60,10 +62,13 @@ language sql stable security definer set search_path = public, pg_temp as $$
   from projects p
   where p.workspace_id = p_workspace and p.deleted_at is null
     and not exists (select 1 from b where b.effect = 'deny' and b.scope_type = 'project'
-                    and b.scope_id = p.id)
+                    and b.scope_id = p.id
+                    and b.perms && array['core:*', 'core:tickets:view'])
     and (
-      exists (select 1 from b where b.effect = 'allow' and b.scope_type = 'workspace'
-              and (b.perms && array['core:*', 'core:projects:view_all']))
+      (exists (select 1 from b where b.effect = 'allow' and b.scope_type = 'workspace'
+               and (b.perms && array['core:*', 'core:projects:view_all']))
+       and not exists (select 1 from b where b.effect = 'deny' and b.scope_type = 'workspace'
+                       and (b.perms && array['core:*', 'core:projects:view_all'])))
       or exists (select 1 from b where b.effect = 'allow' and b.scope_type = 'project'
                  and b.scope_id = p.id)
       -- a department the user is in grants the project read or write (default_package, P10)

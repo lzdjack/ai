@@ -86,7 +86,7 @@ import { publish } from './changes.ts';
 import { assertNotRecalled } from './source-recall-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
-import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
 import { opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
@@ -463,10 +463,12 @@ export async function allowed(
   ticket: typeof tickets.$inferSelect,
   permission: string,
 ) {
-  if (policy.type === 'users') return (policy.users ?? []).includes(userId);
-  if (policy.type === 'reporter') return ticket.createdBy === userId;
   if (policy.type === 'anyone')
     return grants(await permissionsOf(tx, userId, ticket.projectId), permission);
+  // whoever the policy names, a deny rule on the permission still wins (06 §2.3)
+  if (await deniedTo(tx, userId, permission, ticket.projectId)) return false;
+  if (policy.type === 'users') return (policy.users ?? []).includes(userId);
+  if (policy.type === 'reporter') return ticket.createdBy === userId;
   const [a] = await tx
     .select({ id: ticketAssignees.id })
     .from(ticketAssignees)

@@ -1035,6 +1035,26 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     await approve(id, 2);
     const now = await view(id);
     expect([now.flow, now.can.start_test]).toEqual([null, true]);
+    // 角色策略 (M2p-2): a deny on this project wins over the owner's every-core-key role; the
+    // button goes off and the API refuses, and taking the rule away gives both back
+    const deny = await withWorkspaceTx(
+      db,
+      { userId: A.userId, workspaceId: A.workspaceId },
+      (tx, ctx) =>
+        insertRow(tx, ctx, roleBindings, {
+          userId: A.userId,
+          permissionKey: 'core:releases:run',
+          scopeType: 'project',
+          scopeId: A.projectId,
+          effect: 'deny',
+        }),
+    );
+    expect((await view(id)).can.start_test).toBe(false);
+    expect(
+      (await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 2 })).body.code,
+    ).toBe('delivery.not_allowed');
+    await su.query(`update role_bindings set deleted_at = now() where id = $1`, [deny.id]);
+    expect((await view(id)).can.start_test).toBe(true);
     // what the earlier round released is still this ticket's history
     expect(now.release_tasks.map((x) => x.status)).toEqual(['cancelled']);
     const first = (await call('GET', `${ws()}/tickets/${id}/delivery?round_no=1`))

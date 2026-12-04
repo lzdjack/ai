@@ -165,3 +165,19 @@ input {
 .cc-av-sys {
   background: linear-gradient(150deg, #c7cbd4, #9298a6);
 }
+
+/* 下拉浮层（Pick 的菜单，桌面端和 /admin 共用） */
+.ik-popscrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-popover);
+}
+.ik-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: calc(var(--z-popover) + 1);
+}
+.ik-pop.is-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}

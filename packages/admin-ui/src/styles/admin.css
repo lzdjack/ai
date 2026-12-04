@@ -179,3 +179,119 @@
 .adm-big.is-orange {
   background: linear-gradient(160deg, #ffc54d, #ff7a00);
 }
+/* 角色策略（设计图 PC-企业管理后台-允许与拒绝规则 / -新建规则） */
+.adm-step {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+.adm-step-no {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.adm-pol-grid {
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+}
+.adm-pol-tr {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 2fr) 96px 64px 40px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--hair);
+}
+.adm-pol-tr.is-head {
+  padding-bottom: 8px;
+}
+.adm-pol-tr.is-row {
+  height: 56px;
+}
+.adm-pol-tr .is-off {
+  opacity: 0.55;
+}
+.adm-av {
+  flex: none;
+}
+.adm-lnk {
+  text-align: right;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+.adm-ink-orange {
+  color: var(--ink-orange);
+}
+.adm-ink-red {
+  color: var(--ink-red);
+}
+.adm-sim-row {
+  height: 46px;
+  border-bottom: 1px solid var(--hair);
+}
+.adm-sim-why {
+  width: 178px;
+  flex: none;
+}
+.adm-dlg {
+  width: min(560px, calc(100vw - 32px));
+  border: 1px solid var(--stroke);
+}
+.adm-dlg-2 {
+  display: grid;
+  gap: 12px;
+}
+/* 到期：日期输入框套在 cc-select 里，整块可点开系统日期面板 */
+.adm-date {
+  position: relative;
+  cursor: pointer;
+}
+.adm-date input {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  outline: none;
+  min-width: 0;
+}
+.adm-date input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  opacity: 0;
+  cursor: pointer;
+}
+.adm-callout {
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--blue) 8%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--blue) 30%, transparent);
+}
+.adm-callout .adm-callout-ic {
+  flex: none;
+  color: var(--ink-blue);
+}
+.adm-callout b {
+  color: var(--ink-blue);
+}
+.adm-callout.is-deny {
+  background: color-mix(in srgb, var(--red) 8%, var(--glass-2));
+  border-color: color-mix(in srgb, var(--red) 30%, transparent);
+}
+.adm-callout.is-deny .adm-callout-ic,
+.adm-callout.is-deny b {
+  color: var(--ink-red);
+}

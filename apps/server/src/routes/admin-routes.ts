@@ -7,9 +7,12 @@
 import {
   ADMIN_CSRF_HEADER,
   AdminHandoffRequest,
+  PolicyRuleRequest,
+  UpdatePolicyRuleRequest,
   type AdminHandoffPreview,
   type AdminSession,
 } from '@cloudcraft/core-protocol';
+import { Type } from 'typebox';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
@@ -18,9 +21,14 @@ import type { AdminCtx } from '../service/admin-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as iam from '../service/iam-service.ts';
 import * as org from '../service/org-service.ts';
+import * as policy from '../service/policy-service.ts';
 import * as rbac from '../service/role-service.ts';
 
 const COOKIE = 'cc_admin';
+const Uuid = Type.String({ format: 'uuid' });
+const IdParams = Type.Object({ id: Uuid });
+const RevQuery = Type.Object({ rev: Type.Integer({ minimum: 0 }) });
+const PolicyCheckQuery = Type.Object({ user_id: Uuid, project_id: Type.Optional(Uuid) });
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 function cookieOf(req: FastifyRequest): string | null {
@@ -95,5 +103,56 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
   app.get(
     '/admin/api/roles',
     read((u, w) => rbac.listRoles(db, u, w)),
+  );
+
+  // 角色策略: allow and deny rules on one member, and what a member may do where
+  app.get(
+    '/admin/api/policies',
+    read((u, w) => policy.listRules(db, u, w)),
+  );
+  app.get(
+    '/admin/api/policy-permissions',
+    read((u, w) => policy.listPermissions(db, u, w)),
+  );
+  app.get(
+    '/admin/api/projects',
+    read((u, w) => policy.listProjects(db, u, w)),
+  );
+  app.get('/admin/api/policy-check', { schema: { querystring: PolicyCheckQuery } }, async (req) => {
+    const a = await auth(req);
+    const q = req.query as { user_id: string; project_id?: string };
+    return page(
+      await policy.checkMember(db, a.userId, a.workspaceId, q.user_id, q.project_id ?? null),
+    );
+  });
+  app.post('/admin/api/policies', { schema: { body: PolicyRuleRequest } }, async (req, reply) => {
+    const a = await auth(req);
+    const r = await policy.createRule(db, a.userId, a.workspaceId, req.body as PolicyRuleRequest);
+    return reply.code(201).send(r);
+  });
+  app.put(
+    '/admin/api/policies/:id',
+    { schema: { params: IdParams, body: UpdatePolicyRuleRequest } },
+    async (req) => {
+      const a = await auth(req);
+      const { id } = req.params as { id: string };
+      return policy.updateRule(
+        db,
+        a.userId,
+        a.workspaceId,
+        id,
+        req.body as UpdatePolicyRuleRequest,
+      );
+    },
+  );
+  app.delete(
+    '/admin/api/policies/:id',
+    { schema: { params: IdParams, querystring: RevQuery } },
+    async (req, reply) => {
+      const a = await auth(req);
+      const { id } = req.params as { id: string };
+      await policy.deleteRule(db, a.userId, a.workspaceId, id, (req.query as { rev: number }).rev);
+      return reply.code(204).send();
+    },
   );
 }

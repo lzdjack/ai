@@ -67,17 +67,8 @@ export const rolePermissions = sql<
   string[]
 >`app_role_permissions(${roles.isBuiltin}, ${roles.key}, ${roles.permissions})`;
 
-/**
- * Permissions of the acting user, allowed keys minus denied ones (Deny-Overrides). Without a project:
- * workspace-wide bindings only. In a project: also the bindings scoped to that project, and when the
- * project reaches the user only through a department granting it read (org_units.default_package,
- * 06 §2.3), only the reading keys (`…:view`, `…:read`) of what the user holds.
- */
-export async function permissionsOf(
-  tx: Tx,
-  userId: string,
-  projectId?: string,
-): Promise<Set<string>> {
+/** The user's live bindings (workspace-wide, and the project's), with what they allow and deny. */
+async function bindingKeys(tx: Tx, userId: string, projectId?: string) {
   const scope = projectId
     ? or(
         eq(roleBindings.scopeType, 'workspace'),
@@ -105,7 +96,30 @@ export async function permissionsOf(
   const deny = new Set<string>();
   for (const r of rows)
     for (const k of r.perms ?? (r.key ? [r.key] : [])) (r.effect === 'deny' ? deny : allow).add(k);
-  for (const k of deny) allow.delete(k);
+  return { rows, allow, deny };
+}
+
+/**
+ * Whether a deny takes `key` away from the user (in the project): it wins even where something other
+ * than permissions lets them act, such as a release policy naming the assignee (Deny-Overrides).
+ */
+export async function deniedTo(tx: Tx, userId: string, key: string, projectId?: string) {
+  return grants((await bindingKeys(tx, userId, projectId)).deny, key);
+}
+
+/**
+ * Permissions of the acting user, allowed keys minus denied ones (Deny-Overrides). Without a project:
+ * workspace-wide bindings only. In a project: also the bindings scoped to that project, and when the
+ * project reaches the user only through a department granting it read (org_units.default_package,
+ * 06 §2.3), only the reading keys (`…:view`, `…:read`) of what the user holds.
+ */
+export async function permissionsOf(
+  tx: Tx,
+  userId: string,
+  projectId?: string,
+): Promise<Set<string>> {
+  const { rows, allow, deny } = await bindingKeys(tx, userId, projectId);
+  denyAll(allow, deny);
   if (!projectId) return allow;
   const bound = rows.some((r) => r.effect === 'allow' && r.scopeType === 'project');
   if (bound || grants(allow, 'core:projects:view_all')) return allow;
@@ -118,6 +132,22 @@ export async function permissionsOf(
 }
 
 const READ_KEY = /:(view|read)$/;
+
+/**
+ * Takes the denied keys out of `allow` (Deny-Overrides). core:* stands for every core key, so a deny
+ * of core:* takes them all, and a deny of one core key spells core:* out into the others.
+ */
+function denyAll(allow: Set<string>, deny: ReadonlySet<string>) {
+  if (deny.has(ALL_CORE)) {
+    for (const k of [...allow]) if (k.startsWith('core:')) allow.delete(k);
+    return;
+  }
+  if (allow.has(ALL_CORE) && [...deny].some((k) => k.startsWith('core:'))) {
+    allow.delete(ALL_CORE);
+    for (const k of CORE_PERMISSIONS) allow.add(k);
+  }
+  for (const k of deny) allow.delete(k);
+}
 
 /** The strongest access the user's departments grant the project: write, read, or null. */
 export async function departmentAccess(tx: Tx, userId: string, projectId: string) {
