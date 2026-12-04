@@ -16,6 +16,8 @@ import {
   diffName,
   type CodeSourceConnector,
   type DeliveryCard,
+  type EngineRouteList,
+  type EngineScoreCompare,
   type HeartbeatResponse,
   type RoundRecord,
   type SecondReview,
@@ -44,6 +46,7 @@ import {
   startEvalRun,
   type EvalStage,
 } from '../src/service/eval-run-service.ts';
+import { routeStepConfig } from '../src/service/engine-route-service.ts';
 import { cancelTicket, roundStepFinished } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -3706,4 +3709,248 @@ describe('全局 AI（M2d-1）', () => {
     expect((await resolve(forged)).body.code).toBe('assistant_action.changed');
     expect(await reviewsOf(d.id)).toBe(0);
   }, 30_000);
+});
+
+describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
+  const RT = () => `${ws()}/engine-routes`;
+  const inA = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
+    withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, fn);
+  /** the executor's heartbeat, saying which engine it loaded */
+  const beat = async (engine: string) =>
+    (
+      await call(
+        'POST',
+        RUNNER_PATHS.heartbeatAndPoll,
+        {
+          free_slots: 8,
+          leases: [],
+          host: {
+            os: 'darwin',
+            arch: 'arm64',
+            cpus: 8,
+            memory_gb: 16,
+            cpu_used: 0.1,
+            memory_used: null,
+            slots: 8,
+            version: '0.1.0',
+            engine: { id: engine, name: engine, version: '1.0.0' },
+          },
+        },
+        runnerAuth,
+      )
+    ).body as unknown as HeartbeatResponse;
+  const scoreRun = async (model: string) => {
+    const c = (await inA((tx) => readEvalCases(tx))).find((x) => x.project_id === A.projectId);
+    const run = await inA((tx, ctx) =>
+      startEvalRun(tx, ctx, {
+        name: `pi · ${model}`,
+        config: {
+          engine: 'runtime-pi',
+          model,
+          api: 'openai-responses',
+          thinking: 'high',
+          skills: 'current',
+        },
+        selection: { cases: [c!.id] },
+      }),
+    );
+    await inA((tx, ctx) =>
+      recordEvalResult(tx, ctx, run, {
+        case_id: c!.id,
+        stage: 'done',
+        reason: null,
+        ms: 50_000,
+        usage: { requests: 8, input: 90_000, output: 2_000, cacheRead: 40_000 },
+        cost_usd: 0.4,
+        bot_files: [],
+        notes: [],
+      }),
+    );
+    await inA((tx, ctx) => finishEvalRun(tx, ctx, run, 'done'));
+    return run;
+  };
+  const delivery = (repo: string, base: string, head: string) => ({
+    model: 'whatever',
+    delivery: {
+      root_cause: 'r',
+      summary: 's',
+      verification: 'vitest',
+      repro_tests: ['demo-web/src/a.test.ts'],
+    },
+    changes: [
+      { repo, base_sha: base, head_sha: head, files: ['M src/a.ts'], added: 1, deleted: 0 },
+    ],
+    touched_tests: [],
+  });
+  const verified = (branch: string, head: string) => () => {
+    heads.set(`21:${branch}`, head);
+    return {
+      verdict: { repro_fails_before: true, repro_passes_after: true, typecheck: true, tests: true },
+      pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+      digests: {},
+    };
+  };
+
+  it('没有近期跑分或引擎不在线存不了；存好后新单首轮、打回重修各按规则选模型，执行器引擎不对就等；Skill 升常驻也要近期跑分', async () => {
+    const repoId = (
+      await su.query<{ id: string }>(`select id from repos where workspace_id = $1`, [
+        A.workspaceId,
+      ])
+    ).rows[0]!.id;
+    const save = (body: Record<string, unknown>, id?: string) =>
+      call(id ? 'PUT' : 'POST', id ? `${RT()}/${id}` : RT(), {
+        rev: 0,
+        project_id: A.projectId,
+        repo_id: null,
+        cause: 'new',
+        engine: 'runtime-pi',
+        model: 'route-new',
+        thinking: 'high',
+        ...body,
+      });
+
+    // no executor runs the engine yet; then one does, but nothing scored this model here
+    expect((await save({})).body.code).toBe('engine_route.engine_offline');
+    await beat('runtime-pi');
+    const none = await save({});
+    expect(none.status).toBe(409);
+    expect(none.body).toMatchObject({ code: 'engine_route.no_score', data: { days: 30 } });
+
+    // a batch of this project's cases with each model lets it be saved
+    const runNew = await scoreRun('route-new');
+    await scoreRun('route-rework');
+    expect((await save({})).body).toMatchObject({ items: [{ model: 'route-new' }] });
+    const saved = await save({
+      repo_id: repoId,
+      cause: 'rework',
+      model: 'route-rework',
+      thinking: 'default',
+    });
+    expect(saved.status).toBe(200);
+    const list = saved.body as unknown as EngineRouteList;
+    const first = list.items[0]!;
+    expect(
+      list.items.map((r) => [r.position, r.cause, r.model, r.score?.run_id === runNew]),
+    ).toEqual([
+      [1, 'new', 'route-new', true],
+      [2, 'rework', 'route-rework', false],
+    ]);
+    expect(list.items[1]!.repo).toMatchObject({ id: repoId });
+    expect(list.fallback.model).toBe('server-model');
+    expect(list.runs.length).toBeGreaterThanOrEqual(2);
+    const cmp = (
+      await call('GET', `${RT()}/score?project_id=${A.projectId}&engine=runtime-pi&model=route-new`)
+    ).body as unknown as EngineScoreCompare;
+    expect(cmp.chosen).toMatchObject({ run_id: runNew, stale: false });
+    expect(cmp.current.model).toBe('server-model');
+    expect(cmp.command).toContain('--model route-new');
+
+    // an executor on another engine does not start the round; it waits for one that runs Pi
+    await beat('runtime-patch');
+    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '按单选模型',
+      body: 'b',
+    });
+    const id = created.body.id as string;
+    const flow = created.body.flow_id as string;
+    expect((await beat('runtime-patch')).assigned.some((s) => s.flow_instance_id === flow)).toBe(
+      false,
+    );
+    expect((await beat('runtime-pi')).assigned.some((s) => s.flow_instance_id === flow)).toBe(
+      false,
+    );
+    await su.query(
+      `update work_items set run_after = now() where workspace_id = $1 and status = 'queued' and run_after > now()`,
+      [A.workspaceId],
+    );
+    const branch = `fix/main/${created.body.no as string}`;
+    const head1 = sha();
+    const base = sha();
+    const r1 = await playRound(flow, {
+      fix: delivery('demo-web', base, head1),
+      verify: verified(branch, head1),
+    });
+    expect(r1.map((s) => s.node_key)).toEqual(['prepare', 'fix', 'verify']);
+    expect(r1[1]!.config).toMatchObject({
+      engine_id: 'runtime-pi',
+      model: 'route-new',
+      engine: { thinking: 'high' },
+      route: { no: 1, repo: null, cause: 'new' },
+    });
+    // no gateway of the workspace's own: the executor asks the model proxy for the route's model
+    expect(r1[1]!.config.gateway).toBeUndefined();
+
+    // sent back: round 2 is a rework, the second route takes it
+    const d = await waitStatus(id, 'in_review');
+    const card = (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery;
+    const rejected = await call('POST', `${ws()}/tickets/${id}/review`, {
+      round_no: 1,
+      delivery_digest: card.delivery_digest,
+      review_rev: 0,
+      decision: 'reject',
+      comment: '还是不对',
+      reject_category: 'still_broken',
+    });
+    expect(rejected.body).toMatchObject({ status: 'fixing', current_round: 2 });
+    const head2 = sha();
+    const flow2 = (rejected.body.rounds as { flow_id: string }[])[1]!.flow_id;
+    const r2 = await playRound(flow2, {
+      fix: delivery('demo-web', base, head2),
+      verify: verified(branch, head2),
+    });
+    const fix2 = r2.find((s) => s.node_key === 'fix')!;
+    expect(fix2.config).toMatchObject({
+      engine_id: 'runtime-pi',
+      model: 'route-rework',
+      route: { no: 2, cause: 'rework', repo: expect.any(String) },
+    });
+    expect(fix2.config.engine).toBeUndefined();
+
+    // scores older than the score days: shown as old, and neither a route nor an always-on Skill saves
+    await su.query(
+      `update eval_runs set finished_at = finished_at - interval '400 days' where workspace_id = $1`,
+      [A.workspaceId],
+    );
+    const old = (await call('GET', RT())).body as unknown as EngineRouteList;
+    expect(old.items[0]!.score?.stale).toBe(true);
+    expect((await save({ model: 'route-new', cause: 'any' })).body.code).toBe(
+      'engine_route.no_score',
+    );
+    const rule = {
+      name: '常驻规则',
+      kind: 'coding',
+      project_id: A.projectId,
+      load_mode: 'always_on',
+      body: '保留旧字段',
+    };
+    const blocked = await call('POST', `${ws()}/skills`, rule);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body).toMatchObject({ code: 'skill.needs_score', data: { days: 30 } });
+    // an on-demand Skill needs none
+    expect(
+      (
+        await call('POST', `${ws()}/skills`, {
+          ...rule,
+          name: '按需',
+          load_mode: 'on_demand',
+          summary: 's',
+        })
+      ).status,
+    ).toBe(201);
+    await su.query(
+      `update eval_runs set finished_at = finished_at + interval '400 days' where workspace_id = $1`,
+      [A.workspaceId],
+    );
+    expect((await call('POST', `${ws()}/skills`, rule)).status).toBe(201);
+
+    // removed: tickets after it fall through to the main model
+    const gone = await call('DELETE', `${RT()}/${first.id}?rev=${first.rev}`);
+    expect(gone.status).toBe(200);
+    const after = gone.body as unknown as EngineRouteList;
+    expect(after.items.map((r) => [r.position, r.model])).toEqual([[1, 'route-rework']]);
+    const plain = await inA((tx) =>
+      routeStepConfig(tx, { projectId: A.projectId, repoIds: [repoId], roundNo: 1 }),
+    );
+    expect(plain).toEqual({});
+  }, 60_000);
 });
