@@ -1,4 +1,5 @@
 // pnpm eval:cases 的纯函数：命令行参数、花钱前的估算、每例结果怎么归类、成功率按口径分栏、改动文件重合。
+import type { EvalStage } from '@cloudcraft/server';
 import type { Usage } from '../runner/fix-round.ts';
 import { costOf, type Pricing } from './common.ts';
 
@@ -15,6 +16,12 @@ export interface CaseArgs {
   thinking: string;
   /** real：真实模型（要花钱，必须 --yes）；drill：演练引擎，不调模型 */
   engine: 'real' | 'drill';
+  /** 换一个模型跑（只对 real）；不填用 CC_LLM_MODEL */
+  model: string | null;
+  /** frozen：用例那一轮当时的 Skill；current：项目现在的 Skill */
+  skills: 'frozen' | 'current';
+  /** 这批成绩叫什么，对比时用；不填按引擎、模型、thinking、Skill 拼 */
+  name: string | null;
   yes: boolean;
 }
 
@@ -26,6 +33,9 @@ const VALUE_FLAGS = new Set([
   '--limit',
   '--thinking',
   '--engine',
+  '--model',
+  '--skills',
+  '--name',
 ]);
 
 export function parseCaseArgs(argv: string[]): CaseArgs {
@@ -39,6 +49,9 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
     limit: 5,
     thinking: 'medium',
     engine: 'real',
+    model: null,
+    skills: 'frozen',
+    name: null,
     yes: false,
   };
   let limitSet = false;
@@ -53,7 +66,12 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
       else if (x === '--as') a.as = v;
       else if (x === '--project') a.project = v;
       else if (x === '--thinking') a.thinking = v;
-      else if (x === '--label') {
+      else if (x === '--model') a.model = v;
+      else if (x === '--name') a.name = v;
+      else if (x === '--skills') {
+        if (v !== 'frozen' && v !== 'current') throw new Error('--skills 只能是 frozen 或 current');
+        a.skills = v;
+      } else if (x === '--label') {
         if (v !== 'approved' && v !== 'rejected')
           throw new Error('--label 只能是 approved 或 rejected');
         a.label = v;
@@ -70,7 +88,15 @@ export function parseCaseArgs(argv: string[]): CaseArgs {
     else throw new Error(`看不懂的参数：${x}`);
   }
   if (a.list && !limitSet) a.limit = 50;
+  if (a.model && a.engine !== 'real') throw new Error('--model 只对真实模型有用');
   return a;
+}
+
+/** 一批成绩的默认名字：引擎或模型、thinking、Skill 用哪版 */
+export function runName(a: CaseArgs, model: string | null) {
+  if (a.name) return a.name;
+  const who = a.engine === 'drill' ? 'drill' : `${model ?? '?'} thinking=${a.thinking}`;
+  return `${who} skills=${a.skills}`;
 }
 
 /** S3 实测（07 S3）每例的平均用量，开跑前估算用 */
@@ -87,22 +113,12 @@ export function estimate(n: number, price: Pricing | null, api: string) {
 }
 
 /**
- * 一例停在哪：
+ * 一例停在哪（存进 eval_results.stage）：
  * - 跑不了（不算失败、不进成功率）：no_plan 当时的计划不在了，no_base 基线提交找不到
  * - 流程没走完：prepare / fix / verify 对应那一步失败，timeout 超时，interrupted 被 Ctrl-C 停下
  * - 平台判定通过：done 复核测试也过了，hidden 复核测试没过，unchecked 没有可用的复核测试
  */
-export type CaseStage =
-  | 'no_plan'
-  | 'no_base'
-  | 'prepare'
-  | 'fix'
-  | 'verify'
-  | 'timeout'
-  | 'interrupted'
-  | 'done'
-  | 'hidden'
-  | 'unchecked';
+export type CaseStage = EvalStage;
 
 export const STAGE_TEXT: Record<CaseStage, string> = {
   no_plan: '跑不了：这一轮的计划不在了',

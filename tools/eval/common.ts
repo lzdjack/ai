@@ -1,5 +1,8 @@
-// 评测共用（pnpm eval 题库、pnpm eval:cases 用例回放）：用量与花费的算法和写法。
-import type { Config } from '@cloudcraft/config';
+// 评测共用（pnpm eval 题库、pnpm eval:cases 用例回放、pnpm eval:compare 对比）：用量与花费的算法和写法，
+// 按名字找空间。
+import { databaseUrls, type Config } from '@cloudcraft/config';
+import pg from 'pg';
+import { fail } from '../runner/harness.ts';
 import type { Usage } from '../runner/fix-round.ts';
 
 export interface Pricing {
@@ -44,3 +47,31 @@ export function addUsage(us: (Usage | null)[]): Usage {
 /** 「N 次请求，输入 …（缓存 …），输出 …」 */
 export const usageText = (u: Usage) =>
   `${k(u.requests)} 次请求，输入 ${k(u.input)}（缓存命中 ${pct(u.cacheRead, u.input)}），输出 ${k(u.output)}`;
+
+/**
+ * 空间和读写评测的身份（不填 as 用最早的成员，即建空间的人）：只查编号（迁移账号，和演练找演示团队一样），
+ * 读写评测本身走空间自己的事务
+ */
+export async function spaceOf(cfg: Config, space: string, as: string | null) {
+  const m = new pg.Client({ connectionString: databaseUrls(cfg).migrator });
+  await m.connect();
+  try {
+    const r = await m.query<{ ws: string; user: string }>(
+      `select w.id as ws, u.id as user
+         from workspaces w
+         join workspace_members wm on wm.workspace_id = w.id and wm.status = 'active'
+              and wm.account_type = 'human' and wm.deleted_at is null
+         join users u on u.id = wm.user_id
+        where (w.slug = $1 or w.name = $1) and ($2::text is null or u.email = $2)
+        order by wm.created_at
+        limit 1`,
+      [space, as],
+    );
+    return (
+      r.rows[0] ??
+      fail(as ? `空间「${space}」里没有 ${as}` : `没有叫「${space}」的空间，或它没有成员`)
+    );
+  } finally {
+    await m.end();
+  }
+}
