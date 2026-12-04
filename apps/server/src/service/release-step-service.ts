@@ -37,7 +37,15 @@ import { insertRow, updateRow } from '../db/write.ts';
 import type { Plan, PlanNode } from '../orchestrator/advance.ts';
 import { registerEffect } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
-import { cfgOf, stageTask, stepFailed } from './delivery-service.ts';
+import {
+  cfgOf,
+  markStale,
+  publishedOf,
+  stageTask,
+  stepFailed,
+  unitBranch,
+  unitHead,
+} from './delivery-service.ts';
 import { ApiFailure } from './errors.ts';
 import { openPersonal } from './personal-accounts.ts';
 import {
@@ -54,7 +62,7 @@ import {
 } from './rollback-service.ts';
 import { commandInterrupted, isPluginRun } from './plugin-run-service.ts';
 import { sealToRunner } from './secrets.ts';
-import { openConnector, opened, type SourceSettings } from './source-service.ts';
+import { openConnector, opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
 
 type Run = typeof nodeRuns.$inferSelect;
@@ -152,7 +160,43 @@ export async function prepareDeliveryStep(
   let extra: Record<string, unknown>;
   let effectKey: string | null = null;
 
-  if (node.node_kind === 'cr_merge') {
+  if (node.node_kind === 'package_publish' || node.node_kind === 'dep_upgrade') {
+    // 04 §5: the package is published from its reviewed fix/ head; a unit depending on it by version
+    // is upgraded on its own fix/ branch, never on the test branch, and only its manifest and lockfile
+    // may change (the executor checks, then builds it before pushing)
+    const branch = await unitBranch(tx, flow.roundId!, c.repo_id);
+    const head = await unitHead(tx, flow, c.repo_id);
+    if (!branch) throw new ApiFailure(409, 'delivery.no_fix_branch');
+    if (node.node_kind === 'package_publish') {
+      const { packages } = await projectRepoGraph(tx, flow.projectId);
+      extra = {
+        action: 'package_publish',
+        target_repo: name,
+        ref: branch,
+        expect_head: head,
+        package: packages[c.repo_id] ?? name,
+      };
+      effectKey = `pkg_publish:${flow.id}:${c.repo_id}:${head}`;
+    } else {
+      const bumps = [];
+      for (const id of c.bumps ?? []) {
+        const pub = await publishedOf(tx, flow, id);
+        if (!pub) throw new ApiFailure(409, 'delivery.package_not_published');
+        bumps.push({ repo: id, package: pub.package, version: pub.version });
+      }
+      const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
+      extra = {
+        action: 'dep_upgrade',
+        target_repo: name,
+        branch,
+        // a unit with no fix of its own gets its fix/ branch from the default branch
+        base_ref: repo!.defaultBranch,
+        expect_head: head,
+        bumps,
+        message: `chore(deps): ${bumps.map((b) => `${b.package}@${b.version}`).join(', ')}\n\n${ticketNo(t!.seqNo)} ${t!.title}`,
+      };
+    }
+  } else if (node.node_kind === 'cr_merge') {
     const [mr] = await tx
       .select()
       .from(mergeRequests)
@@ -310,6 +354,19 @@ export async function deliveryStepFinished(
     } as never);
   if (outcome === 'failed') return stepFailed(tx, ctx, flowId, nodeRunId, error ?? 'failed');
 
+  // a new version of an upstream unit: what was built against the old one is stale (04 §5 rule 2)
+  if (node!.node_kind === 'package_publish')
+    return markStale(tx, ctx, flow, c.repo_id, c.env_id, 'pin');
+  if (node!.node_kind === 'dep_upgrade') {
+    // what is merged and tested from now on is the upgraded head
+    const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);
+    if (task && typeof output.head_sha === 'string')
+      await updateRow(tx, ctx, releaseTasks, task.id, {
+        testedFixHeadSha: output.head_sha,
+      } as never);
+    return;
+  }
+
   if (node!.node_kind === 'cr_merge') {
     const [mr] = await tx
       .select()
@@ -327,6 +384,9 @@ export async function deliveryStepFinished(
         state: 'merged',
         mergeSha: String(output.merge_sha ?? ''),
       } as never);
+    // a unit's change reached the test branch the units linking to it build from
+    if (c.unit && c.direction === 'to_env')
+      await markStale(tx, ctx, flow, c.repo_id, c.env_id, 'link');
     return;
   }
   const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);

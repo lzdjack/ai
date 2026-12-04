@@ -65,6 +65,19 @@ const remoteRepos: Record<string, { name: string; pkg: Record<string, unknown> }
       devDependencies: { vite: '8', vitest: '5', typescript: '6' },
     },
   },
+  // M2j: a component package and two apps depending on it by version
+  '43': {
+    name: 'demo-kit',
+    pkg: { name: '@demo/kit', version: '1.4.2', scripts: { build: 'tsc' } },
+  },
+  '44': {
+    name: 'demo-site',
+    pkg: { scripts: { build: 'vite build' }, dependencies: { '@demo/kit': '^1.4.2' } },
+  },
+  '45': {
+    name: 'demo-admin',
+    pkg: { scripts: { build: 'vite build' }, dependencies: { '@demo/kit': '~1.4.2' } },
+  },
 };
 /** commits known to contain another (descendant → ancestors) */
 const ancestry = new Map<string, Set<string>>();
@@ -1699,6 +1712,307 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     await releaseAndVerify(flowId, p);
     v = await waitNode(id, 'retest', 'waiting_human');
     expect(v.bundles[0]!.units.map((u) => u.status)).toEqual(['done', 'done']);
+  }, 60_000);
+});
+
+describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复分支上出纯升级提交；没权的仓挂起等人接力', () => {
+  let P3 = '';
+  let kitId = '';
+  let siteId = '';
+  let adminId = '';
+  let lead = { auth: '', userId: '' };
+  const REMOTE: Record<string, string> = {
+    'demo-kit': '43',
+    'demo-site': '44',
+    'demo-admin': '45',
+  };
+
+  beforeAll(async () => {
+    P3 = (
+      await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, (tx, ctx) =>
+        insertRow(tx, ctx, projects, { name: 'pin project', slug: 'pins' }),
+      )
+    ).id;
+    const att = await call('POST', `${ws()}/repos/batch-attach`, {
+      connector_id: codeConn,
+      remote_ids: ['43', '44', '45'],
+    });
+    const items = att.body.items as { id: string; path: string }[];
+    const idOf = (name: string) => items.find((x) => x.path === `demo/${name}`)!.id;
+    [kitId, siteId, adminId] = [idOf('demo-kit'), idOf('demo-site'), idOf('demo-admin')];
+    for (const id of [kitId, siteId, adminId])
+      await call('PATCH', `${ws()}/repos/${id}`, { access_mode: 'read_write', project_id: P3 });
+    for (const [code_, tier] of [
+      ['test', 'test_gate'],
+      ['prod', 'production'],
+    ])
+      await call('POST', `${ws()}/projects/${P3}/environments`, {
+        env_code: code_,
+        name: code_,
+        env_tier: tier,
+        entry_url: `http://${code_}.pins.test/`,
+      });
+    // a project lead who alone may release the admin app to test
+    const person = await seedSpace(db, 'm2j-lead');
+    lead = { auth: `Bearer ${signAccessToken(settings, person.userId)}`, userId: person.userId };
+    const inv = await call('POST', `${ws()}/invitations`, {
+      role_key: 'proj_lead',
+      project_ids: [P3],
+    });
+    expect(
+      (await call('POST', '/v1/invitations/accept', { invitation: inv.body.token }, lead.auth))
+        .status,
+    ).toBe(200);
+    // the package has no release settings: it reaches the apps through the registry
+    for (const [repo, app] of [
+      [siteId, 'demo-site'],
+      [adminId, 'demo-admin'],
+    ] as const) {
+      const rc = await call('PUT', `${ws()}/projects/${P3}/release-config`, {
+        repo_id: repo,
+        provider_connector_id: relConn,
+        target_ref: { app_id: app, env_map: { test: 'TEST', prod: 'PRO' } },
+        test_branch: 'test',
+        ...(repo === adminId
+          ? { test_deployers: { type: 'users', users: [lead.userId] } }
+          : { test_deployers: { type: 'anyone' } }),
+      });
+      expect(rc.status).toBe(200);
+    }
+    for (const auth of [`Bearer ${owner}`, lead.auth])
+      await call(
+        'PUT',
+        `${ws()}/me/accounts/${relConn}`,
+        { credential: { username: 'lin.x', password: 'right' } },
+        auth,
+      );
+    await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
+  });
+
+  /** An approved ticket of the project whose round changed only the package on fix/. */
+  async function approvedKit(title: string) {
+    const created = await call('POST', `${ws()}/projects/${P3}/tickets`, { title, body: 'x' });
+    expect(created.status).toBe(201);
+    const id = created.body.id as string;
+    const branch = `fix/main/${created.body.no as string}`;
+    const head = sha();
+    let step: StepAssignment | undefined = await take(botAuth, created.body.flow_id as string);
+    while (step) {
+      const output =
+        step.node_key === 'fix'
+          ? {
+              delivery: { root_cause: 'r', summary: 's', verification: 'v' },
+              changes: [
+                {
+                  repo: 'demo-kit',
+                  base_sha: sha(),
+                  head_sha: head,
+                  files: ['M a.ts'],
+                  added: 1,
+                  deleted: 0,
+                },
+              ],
+              touched_tests: [],
+            }
+          : step.node_key === 'verify'
+            ? (heads.set(`${REMOTE['demo-kit']}:${branch}`, head),
+              {
+                verdict: { repro_fails_before: true, repro_passes_after: true },
+                pushed: [{ repo: 'demo-kit', branch, head_sha: head }],
+              })
+            : {};
+      const r = await call(
+        'POST',
+        RUNNER_PATHS.completeRoundStep,
+        { ...lease(step), outcome: 'done', output, take_next: true },
+        botAuth,
+      );
+      step = r.body.next as StepAssignment | undefined;
+    }
+    await approve(id, 1);
+    return { id, branch, head };
+  }
+
+  const review = (id: string, head: string) =>
+    call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
+      decision: 'approve',
+      expected_head_sha: head,
+    });
+  async function releaseAndVerify(flowId: string, p: Awaited<ReturnType<typeof playRelease>>) {
+    await complete(relAuth, p.rel, { revision: '21', command: 'tita release' });
+    const vs = await take(relAuth, flowId);
+    await complete(relAuth, vs, { version: p.version, commit: p.commit, revision: '21' });
+  }
+
+  /** The Bot publishes the package, then each app gets its upgrade commit on its fix/ branch. */
+  async function publishAndUpgrade(flowId: string, branch: string, head: string) {
+    const pub = await take(botAuth, flowId);
+    expect(pub.config).toMatchObject({
+      action: 'package_publish',
+      target_repo: 'demo-kit',
+      ref: branch,
+      expect_head: head,
+      package: '@demo/kit',
+    });
+    await complete(botAuth, pub, {
+      package: '@demo/kit',
+      version: '1.4.3',
+      from: '1.4.2',
+      commit: head,
+    });
+    const range: Record<string, string> = { 'demo-site': '^1.4.2', 'demo-admin': '~1.4.2' };
+    const up: Record<string, string> = {};
+    const order: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const s = await take(botAuth, flowId);
+      const app = String(s.config.target_repo);
+      expect(s.config).toMatchObject({
+        action: 'dep_upgrade',
+        branch,
+        base_ref: 'main',
+        bumps: [{ repo: kitId, package: '@demo/kit', version: '1.4.3' }],
+      });
+      expect(String(s.config.message)).toMatch(/^chore\(deps\): @demo\/kit@1\.4\.3\n\n/);
+      order.push(app);
+      up[app] = sha();
+      heads.set(`${REMOTE[app]}:${branch}`, up[app]!);
+      await complete(botAuth, s, {
+        head_sha: up[app],
+        base_sha: sha(),
+        changed: true,
+        bumps: [{ repo: kitId, package: '@demo/kit', from: range[app], to: '1.4.3' }],
+      });
+    }
+    expect([...order].sort()).toEqual(['demo-admin', 'demo-site']);
+    return { up, order: order };
+  }
+
+  it('上游组件包发 1.4.3，两个子项目各出纯升级提交、直进 MR 审；没权发的子项目挂起，有权的人接力后整包一次通知', async () => {
+    const { id, branch, head } = await approvedKit('按钮圆角不对');
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    expect(r.status).toBe(200);
+    const flowId = r.body.flow_id as string;
+    const { up, order } = await publishAndUpgrade(flowId, branch, head);
+    const idOf: Record<string, string> = { 'demo-site': siteId, 'demo-admin': adminId };
+    // the units the starter may release go first, the held one last (rule 4)
+    expect(order).toEqual(['demo-site', 'demo-admin']);
+
+    // the upgrades go straight to MR review: no code-review gate, the package itself has no MR
+    let v = await waitNode(id, `test_mr_review@${idOf[order[0]!]}`, 'waiting_human');
+    expect(v.nodes.some((n) => n.key.startsWith('gate_test_upgrade'))).toBe(false);
+    expect(v.nodes.some((n) => n.key === `test_mr_open@${kitId}`)).toBe(false);
+    const units = (x: typeof v) => Object.fromEntries(x.bundles[0]!.units.map((u) => [u.repo, u]));
+    let u = units(v);
+    expect(Object.values(u).map((x) => [x.repo, x.role])).toEqual(
+      expect.arrayContaining([
+        ['demo/demo-kit', 'package'],
+        ['demo/demo-site', 'upgrade'],
+        ['demo/demo-admin', 'upgrade'],
+      ]),
+    );
+    expect(u['demo/demo-kit']!.published).toEqual({ from: '1.4.2', to: '1.4.3' });
+    expect(u['demo/demo-site']!.after).toEqual([kitId]);
+    expect(u['demo/demo-site']!.upgrades).toEqual([
+      { repo: 'demo/demo-kit', package: '@demo/kit', from: '^1.4.2', to: '1.4.3' },
+    ]);
+    expect(u['demo/demo-site']!.upgrade_commit).toBe(up['demo-site']);
+    expect(v.merge_requests.map((m) => [m.repo, m.target_branch, m.head_sha])).toEqual([
+      [`demo/${order[0]}`, 'test', up[order[0]!]],
+    ]);
+
+    // each upgrade commit is reviewed and merged to the test branch like any MR
+    const mergeOf: Record<string, string> = {};
+    for (const app of order) {
+      await waitNode(id, `test_mr_review@${idOf[app]}`, 'waiting_human');
+      expect((await review(id, up[app]!)).status).toBe(200);
+      mergeOf[app] = await playMerge(flowId, () => {});
+    }
+
+    // releases in the same order: whoever started may release the site; only the lead the admin app
+    for (const app of order) {
+      if (app === 'demo-site') {
+        const p = await playRelease(flowId, 'test', mergeOf[app]!, 'demo-site');
+        await releaseAndVerify(flowId, p);
+        continue;
+      }
+      // held for the lead; the bundle is not announced while a unit waits
+      v = await waitNode(id, `test_relay@${adminId}`, 'failed');
+      u = units(v);
+      expect(u['demo/demo-admin']).toMatchObject({ status: 'waiting_human', needs_relay: true });
+      expect(v.can.retry).toBe(`test_relay@${adminId}`);
+      expect(v.bundles[0]!.notify_sent_at).toBeNull();
+      // the site, which the starter may release, went first and is done
+      expect(u['demo/demo-site']).toMatchObject({ status: 'done', needs_relay: false });
+      // the starter may not carry it on themselves
+      const retry = (auth?: string) =>
+        call(
+          'POST',
+          `${ws()}/tickets/${id}/delivery/retry`,
+          { node_key: `test_relay@${adminId}` },
+          auth,
+        );
+      expect((await retry()).body.code).toBe('delivery.not_allowed');
+      // the lead carries it on with their own account
+      expect((await retry(lead.auth)).status).toBe(200);
+      const q = await playRelease(flowId, 'test', mergeOf[app]!, 'demo-admin');
+      await releaseAndVerify(flowId, q);
+    }
+    v = await waitNode(id, 'retest', 'waiting_human');
+    expect(v.bundles[0]!.notify_sent_at).toBeTruthy();
+    expect(Object.values(units(v)).map((x) => x.status)).toEqual(['done', 'done', 'done']);
+  }, 60_000);
+
+  it('模板把升级提交配回代码审查：升级后先等审查人通过，再开 MR', async () => {
+    const wfUrl = `${ws()}/projects/${P3}/workflow`;
+    const w = (await call('GET', wfUrl)).body as {
+      rev: number;
+      graph: { nodes: { node_kind: string; config: Record<string, unknown> }[] };
+    };
+    const graph = structuredClone(w.graph);
+    const rel = graph.nodes.find(
+      (n) => n.node_kind === 'release_deploy' && n.config.stage === 'test',
+    )!;
+    rel.config.upgrade_review = 'code_review';
+    const d = await call('PUT', `${wfUrl}/draft`, { graph, rev: w.rev });
+    expect(d.status).toBe(200);
+    expect((await call('POST', `${wfUrl}/publish`, { rev: d.body.rev })).status).toBe(200);
+
+    const { id, branch, head } = await approvedKit('下拉框被遮住');
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    const flowId = r.body.flow_id as string;
+    const pub = await take(botAuth, flowId);
+    expect(pub.config.action).toBe('package_publish');
+    await complete(botAuth, pub, {
+      package: '@demo/kit',
+      version: '1.4.4',
+      from: '1.4.3',
+      commit: head,
+    });
+    const s = await take(botAuth, flowId);
+    expect(s.config).toMatchObject({ action: 'dep_upgrade', branch });
+    const first = String(s.config.target_repo);
+    const firstId = first === 'demo-site' ? siteId : adminId;
+    const upHead = sha();
+    heads.set(`${REMOTE[first]}:${branch}`, upHead);
+    await complete(botAuth, s, {
+      head_sha: upHead,
+      base_sha: sha(),
+      changed: true,
+      bumps: [{ repo: kitId, package: '@demo/kit', from: '^1.4.3', to: '1.4.4' }],
+    });
+    const v = await waitNode(id, `gate_test_upgrade@${firstId}`, 'waiting_human');
+    expect(v.nodes.find((n) => n.key === `gate_test_upgrade@${firstId}`)).toMatchObject({
+      stage: 'approval',
+    });
+    expect(v.can.approve).toBe(true);
+    expect(
+      (await call('POST', `${ws()}/tickets/${id}/delivery/approval`, { decision: 'approve' }))
+        .status,
+    ).toBe(200);
+    // next the admin app is upgraded, then held at its own gate
+    const s2 = await take(botAuth, flowId);
+    expect(s2.config).toMatchObject({ action: 'dep_upgrade' });
+    expect(s2.config.target_repo).not.toBe(first);
   }, 60_000);
 });
 

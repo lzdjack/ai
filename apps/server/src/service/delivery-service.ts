@@ -32,6 +32,7 @@ import {
   type ApprovalRequest,
   type BundleUnitRole,
   type BundleView,
+  type UnitUpgrade,
   type DeliveryCard,
   type DeliveryNodeView,
   type DeliveryView,
@@ -113,7 +114,21 @@ export type Stage = 'test' | 'retest' | 'main' | 'production' | 'approval' | 'pl
  */
 export interface DeliveryNodeConfig {
   stage: Stage;
-  step?: 'open' | 'review' | 'merge' | 'request' | 'approve';
+  /**
+   * cr_merge: open / review / merge; prod_request: request; approval: approve, or upgrade_review (a
+   * Bot's dependency upgrade sent to code review, 04 §5 rule 3); a bundle unit's relay (it waits for
+   * someone allowed to release it, rule 4); package_publish / dep_upgrade (rules 2, 3)
+   */
+  step?:
+    | 'open'
+    | 'review'
+    | 'merge'
+    | 'request'
+    | 'approve'
+    | 'upgrade_review'
+    | 'relay'
+    | 'pkg_publish'
+    | 'dep_upgrade';
   /** the step of the workflow template the node belongs to */
   template_key: string;
   slot?: 'build' | 'publish' | 'release' | 'verify' | 'notify';
@@ -134,6 +149,8 @@ export interface DeliveryNodeConfig {
   unit?: BundleUnitRole;
   /** a bundle's MR to the test environment: the unit's test branch */
   target_branch?: string;
+  /** dep_upgrade: the package units whose published versions the unit is upgraded to */
+  bumps?: string[];
 }
 
 /** A release unit of a cross-repo bundle as compiled into the plan (dependency order). */
@@ -141,8 +158,10 @@ export interface DeliveryUnit {
   repo_id: string;
   repo: string;
   role: BundleUnitRole;
-  /** units of the bundle it links to (directly or not): released before it */
+  /** units of the bundle it links to or depends on by version (directly or not): released before it */
   after: string[];
+  /** package units it depends on by version: the Bot upgrades them on its fix/ branch (04 §5) */
+  bumps: string[];
   /** the unit's own release settings; a library has none and uses the bundle's */
   release_config_id: string | null;
   test_branch: string;
@@ -176,7 +195,12 @@ export function compileDelivery(o: {
   // the released ones, each unit after the ones it links to (06 §7.4.3: upstream failed, downstream
   // never starts — the flow holds on the failed unit)
   const merging = o.units ? o.units.filter((u) => u.role !== 'rebuild') : [undefined];
-  const releasing = o.units ? o.units.filter((u) => u.role !== 'library') : [undefined];
+  const releasing = o.units
+    ? o.units.filter((u) => u.role !== 'library' && u.role !== 'package')
+    : [undefined];
+  // 04 §5 rules 2, 3: packages are published from their reviewed fix/ head, and the units depending
+  // on them by version upgraded on their own fix/ branch, once, before the first MRs
+  let upgraded = !o.units?.some((u) => u.role === 'package');
   const chain = workflowChain(o.graph) ?? [];
   const steps = chain.slice(chain.findIndex(isCodeReview) + 1);
   const nodes: PlanNode[] = [];
@@ -219,30 +243,108 @@ export function compileDelivery(o: {
       ...(kind === 'auto' ? { hold_on_fail: true } : {}),
       ...(skip ? { skip } : {}),
     });
+    const upgrade = (prefix: string, stage: Stage): PlanNode[] => {
+      if (upgraded) return [];
+      // a skipped stage leaves it to the next one
+      upgraded = !skip;
+      const units = o.units ?? [];
+      return [
+        ...units
+          .filter((u) => u.role === 'package')
+          .map((u) =>
+            node(
+              unitKey(`${prefix}_pkg_publish`, u),
+              'auto',
+              'package_publish',
+              {
+                stage,
+                step: 'pkg_publish',
+              },
+              u,
+            ),
+          ),
+        ...units
+          .filter((u) => u.bumps.length)
+          .flatMap((u) => [
+            node(
+              unitKey(`${prefix}_dep_upgrade`, u),
+              'auto',
+              'dep_upgrade',
+              {
+                stage,
+                step: 'dep_upgrade',
+                bumps: u.bumps,
+              },
+              u,
+            ),
+            // a pure upgrade goes straight to its MR review; a template may send it to code review
+            ...(s.config.upgrade_review === 'code_review'
+              ? [
+                  node(
+                    unitKey(`gate_${prefix}_upgrade`, u),
+                    'human',
+                    'human_gate',
+                    {
+                      stage: 'approval',
+                      step: 'upgrade_review',
+                      approvers: { type: 'anyone' },
+                    },
+                    u,
+                  ),
+                ]
+              : []),
+          ]),
+      ];
+    };
     const mr = (prefix: string, stage: Stage, direction: 'to_env' | 'to_main') =>
-      merging.flatMap((u) => {
-        const c = {
-          stage,
-          direction,
-          ...(u && direction === 'to_env' ? { target_branch: u.test_branch } : {}),
-        };
-        return [
-          node(unitKey(`${prefix}_mr_open`, u), 'auto', 'cr_merge', { ...c, step: 'open' }, u),
-          node(unitKey(`${prefix}_mr_review`, u), 'human', 'cr_merge', { ...c, step: 'review' }, u),
-          node(unitKey(`${prefix}_mr_merge`, u), 'auto', 'cr_merge', { ...c, step: 'merge' }, u),
-        ];
-      });
+      // a package reaches the environment through the registry: merged back to main only
+      merging
+        .filter((u) => direction === 'to_main' || u?.role !== 'package')
+        .flatMap((u) => {
+          const c = {
+            stage,
+            direction,
+            ...(u && direction === 'to_env' ? { target_branch: u.test_branch } : {}),
+          };
+          return [
+            node(unitKey(`${prefix}_mr_open`, u), 'auto', 'cr_merge', { ...c, step: 'open' }, u),
+            node(
+              unitKey(`${prefix}_mr_review`, u),
+              'human',
+              'cr_merge',
+              { ...c, step: 'review' },
+              u,
+            ),
+            node(unitKey(`${prefix}_mr_merge`, u), 'auto', 'cr_merge', { ...c, step: 'merge' }, u),
+          ];
+        });
     // the notice goes out once, for the whole bundle
     const release = (prefix: string, stage: Stage) => [
-      ...releasing.flatMap((u) =>
-        RELEASE_SLOTS.filter((slot) => slot !== 'notify').map((slot) =>
+      ...releasing.flatMap((u) => [
+        // a unit whoever started the stage may not release waits here for someone who may (rule 4)
+        ...(u
+          ? [
+              node(
+                unitKey(`${prefix}_relay`, u),
+                'auto',
+                'release_deploy',
+                { stage, step: 'relay' },
+                u,
+              ),
+            ]
+          : []),
+        ...RELEASE_SLOTS.filter((slot) => slot !== 'notify').map((slot) =>
           node(unitKey(`${prefix}_${slot}`, u), 'auto', 'release_deploy', { stage, slot }, u),
         ),
-      ),
+      ]),
       node(`${prefix}_notify`, 'auto', 'release_deploy', { stage, slot: 'notify' }),
     ];
     if (isTestRelease(s)) {
-      nodes.push(...mr('test', 'test', 'to_env'), ...release('test', 'test'));
+      nodes.push(
+        ...upgrade('test', 'test'),
+        ...mr('test', 'test', 'to_env'),
+        ...release('test', 'test'),
+      );
       if (s.config.retest)
         nodes.push(
           node('retest', 'human', 'human_gate', {
@@ -267,7 +369,7 @@ export function compileDelivery(o: {
       if (isMainMerge(s) || (isProdRelease(s) && s.config.merge_main)) {
         if (tested)
           nodes.push(node('main_request', 'human', 'cr_merge', { stage: 'main', step: 'request' }));
-        nodes.push(...mr('main', 'main', 'to_main'));
+        nodes.push(...upgrade('main', 'main'), ...mr('main', 'main', 'to_main'));
       }
       if (isProdRelease(s))
         nodes.push(
@@ -520,7 +622,7 @@ async function bundleUnits(
   projectId: string,
   changed: Map<string, string>,
 ): Promise<{ units: DeliveryUnit[] | null; specs: Plan['repos'] }> {
-  const { specs, links } = await projectRepoGraph(tx, projectId);
+  const { specs, links, pins } = await projectRepoGraph(tx, projectId);
   const targets = await tx
     .select({ t: repoTargets, rc: releaseConfigs, path: repos.path })
     .from(repoTargets)
@@ -531,20 +633,40 @@ async function bundleUnits(
     )
     .where(and(eq(repoTargets.projectId, projectId), isNull(repoTargets.deletedAt)));
   const of = (id: string) => targets.find((x) => x.t.repoId === id);
-  // everything a repo links to, directly or not
+  // everything a repo links to, directly or not (built together from source)
   const reach = (id: string, seen = new Set<string>()): Set<string> => {
     for (const d of links[id] ?? []) if (!seen.has(d)) reach(d, seen.add(d));
     return seen;
   };
+  // everything it builds on either way: links, and packages it depends on by version
+  const below = (id: string, seen = new Set<string>()): Set<string> => {
+    for (const d of [...(links[id] ?? []), ...(pins[id] ?? [])])
+      if (!seen.has(d)) below(d, seen.add(d));
+    return seen;
+  };
+  // a package another repo depends on by version: published, and the others upgraded to it
+  const pinsChanged = (id: string) => (pins[id] ?? []).filter((d) => changed.has(d));
   const picked = specs.filter(
-    (r) => changed.has(r.id) || (!!of(r.id)?.rc && [...reach(r.id)].some((d) => changed.has(d))),
+    (r) =>
+      changed.has(r.id) ||
+      (!!of(r.id)?.rc &&
+        ([...reach(r.id)].some((d) => changed.has(d)) || pinsChanged(r.id).length > 0)),
   );
   if (picked.length === 1 && of(picked[0]!.id)?.rc) return { units: null, specs };
   const units = picked.map((r): DeliveryUnit => {
     const x = of(r.id);
-    const after = [...reach(r.id)].filter((d) => picked.some((p) => p.id === d));
+    const after = [...below(r.id)].filter((d) => picked.some((p) => p.id === d));
     const linkedBy = picked.some((p) => reach(p.id).has(r.id));
-    const role: BundleUnitRole = !changed.has(r.id) ? 'rebuild' : x?.rc ? 'changed' : 'library';
+    const pinnedBy = picked.some((p) => (pins[p.id] ?? []).includes(r.id));
+    const role: BundleUnitRole = !changed.has(r.id)
+      ? pinsChanged(r.id).length
+        ? 'upgrade'
+        : 'rebuild'
+      : !linkedBy && pinnedBy
+        ? 'package'
+        : x?.rc
+          ? 'changed'
+          : 'library';
     // a changed repo that is neither released nor built into a released one cannot be delivered
     if (role === 'library' && !linkedBy)
       throw new ApiFailure(409, 'delivery.no_release_config', { repo: x?.path ?? r.name });
@@ -553,7 +675,8 @@ async function bundleUnits(
       repo: x?.path ?? r.name,
       role,
       after,
-      release_config_id: x?.rc?.id ?? null,
+      bumps: role === 'package' || role === 'library' ? [] : pinsChanged(r.id),
+      release_config_id: role === 'package' ? null : (x?.rc?.id ?? null),
       test_branch: x?.t.testBranch ?? '',
     };
   });
@@ -563,6 +686,140 @@ async function bundleUnits(
   for (const u of units) u.test_branch ||= main.test_branch;
   return { units, specs };
 }
+
+/** A release still running in its environment (a stale one too, until it is replaced). */
+const LIVE_STATUSES = ['effective', 'effective_pending_retest', 'stale_needs_upgrade'];
+
+// ---------- 跨仓依赖升版（04 §5 rules 2–4, M2j） ----------
+
+/** The structured output of the newest finished run of this node, or null. */
+async function doneOutput(tx: Tx, flowId: string, key: string) {
+  const [r] = await tx
+    .select({ out: nodeRuns.structuredOutput })
+    .from(nodeRuns)
+    .where(
+      and(
+        eq(nodeRuns.flowInstanceId, flowId),
+        eq(nodeRuns.nodeKey, key),
+        eq(nodeRuns.status, 'done'),
+      ),
+    )
+    .orderBy(desc(nodeRuns.attemptNo))
+    .limit(1);
+  return (r?.out ?? null) as Record<string, unknown> | null;
+}
+
+/** The node of this step for this unit in the plan (any stage prefix). */
+const unitNode = (plan: Plan, step: string, repoId: string) =>
+  plan.nodes.find((n) => n.key.endsWith(`@${repoId}`) && cfgOf(n).step === step && !n.skip);
+
+/** What a package unit published in this delivery: {package, version, from}; null: not yet. */
+export async function publishedOf(tx: Tx, flow: typeof flowInstances.$inferSelect, repoId: string) {
+  const n = unitNode(flow.plan as Plan, 'pkg_publish', repoId);
+  const out = n ? await doneOutput(tx, flow.id, n.key) : null;
+  return out?.version
+    ? {
+        package: String(out.package),
+        version: String(out.version),
+        from: (out.from as string | null) ?? null,
+      }
+    : null;
+}
+
+/**
+ * The head a unit's fix/ branch should be at: the Bot's dependency upgrade of this delivery when
+ * there was one (it is what is merged and tested, 04 §5 rule 3), else the reviewed head of the round.
+ */
+export async function unitHead(tx: Tx, flow: typeof flowInstances.$inferSelect, repoId: string) {
+  const n = unitNode(flow.plan as Plan, 'dep_upgrade', repoId);
+  const out = n ? await doneOutput(tx, flow.id, n.key) : null;
+  if (typeof out?.head_sha === 'string') return out.head_sha;
+  const [slice] = await tx
+    .select({ head: roundRepoSlices.headSha })
+    .from(roundRepoSlices)
+    .where(and(eq(roundRepoSlices.roundId, flow.roundId!), eq(roundRepoSlices.repoId, repoId)));
+  return slice?.head ?? null;
+}
+
+/**
+ * The unit's fix/ branch: its own slice's, or — a unit only upgraded, with no fix of its own — the
+ * ticket's branch name the other repos of the round use.
+ */
+export async function unitBranch(tx: Tx, roundId: string, repoId: string) {
+  const slices = await tx
+    .select({ repoId: roundRepoSlices.repoId, branch: roundRepoSlices.branch })
+    .from(roundRepoSlices)
+    .where(eq(roundRepoSlices.roundId, roundId));
+  return (slices.find((x) => x.repoId === repoId) ?? slices[0])?.branch ?? null;
+}
+
+/**
+ * An upstream unit was released again (a package published, or a library merged into the test
+ * branch): the versions of this ticket live in that environment that were built against the old
+ * one are stale until upgraded and released again (04 §5 rule 2). `by`: how they depend on it.
+ */
+export async function markStale(
+  tx: Tx,
+  ctx: ActorCtx,
+  flow: typeof flowInstances.$inferSelect,
+  upstreamId: string,
+  envId: string | null,
+  by: 'link' | 'pin',
+) {
+  if (!envId || !flow.ticketId) return;
+  const { links, pins } = await projectRepoGraph(tx, flow.projectId);
+  const reach = (id: string, seen = new Set<string>()): Set<string> => {
+    for (const d of links[id] ?? []) if (!seen.has(d)) reach(d, seen.add(d));
+    return seen;
+  };
+  const downstream = Object.keys(by === 'pin' ? pins : links).filter((id) =>
+    by === 'pin' ? (pins[id] ?? []).includes(upstreamId) : reach(id).has(upstreamId),
+  );
+  if (!downstream.length) return;
+  const live = await tx
+    .select({ id: releaseTasks.id })
+    .from(releaseTasks)
+    .where(
+      and(
+        eq(releaseTasks.ticketId, flow.ticketId),
+        eq(releaseTasks.environmentId, envId),
+        inArray(releaseTasks.repoId, downstream),
+        inArray(releaseTasks.status, ['effective_pending_retest', 'effective']),
+      ),
+    );
+  for (const x of live)
+    await updateRow(tx, ctx, releaseTasks, x.id, { status: 'stale_needs_upgrade' } as never);
+}
+
+/**
+ * A bundle unit's relay (04 §5 rule 4): goes on when whoever is to release it — the stage's clicker,
+ * or the person who carried it on — may release it; otherwise it waits for someone who may.
+ */
+async function relayStep(
+  tx: Tx,
+  ctx: ActorCtx,
+  lease: Lease,
+  p: RunNodePayload,
+  flow: typeof flowInstances.$inferSelect,
+  node: PlanNode,
+) {
+  const c = cfgOf(node);
+  const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);
+  if (!task) return finish(tx, ctx, lease, p, 'failed', 'release task missing');
+  const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
+  const rc = await releaseConfig(tx, c.release_config_id);
+  const stage = c.stage === 'production' ? 'production' : 'test';
+  const ok =
+    !!task.triggeredBy &&
+    (await allowed(tx, task.triggeredBy, deployers(rc, stage), t!, 'core:releases:run')) &&
+    !!(await personalAccountOf(tx, rc.providerConnectorId, task.triggeredBy));
+  if (ok) return finish(tx, ctx, lease, p, 'done');
+  const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
+  return finish(tx, ctx, lease, p, 'failed', `${RELAY}${repo?.path ?? c.repo_id}`);
+}
+
+/** The error a unit waiting for someone allowed to release it holds with. */
+export const RELAY = 'relay: ';
 
 // ---------- 5 发起发测试 ----------
 
@@ -645,7 +902,9 @@ export function startTestRelease(
       testEnvId: testEnv?.id ?? null,
       prodEnvId: prodEnv?.id ?? null,
       testerId,
-      ...(units ? { units } : {}),
+      // 04 §5 rule 4: the units the clicker may release go first, a held one (and what builds on it)
+      // after them, so one unit waiting for someone allowed does not hold up the others
+      ...(units ? { units: await clickerFirst(tx, userId, t, units) } : {}),
     });
     // what this template's delivery needs (06 §5.1a: no test stage, no retest, a single trunk)
     const test = inPlan(plan, 'test_build');
@@ -656,10 +915,18 @@ export function startTestRelease(
     if (test && !testEnv) throw new ApiFailure(409, 'delivery.no_test_environment');
     if (inPlan(plan, 'prod_build') && !prodEnv)
       throw new ApiFailure(409, 'delivery.no_production_environment');
-    if (!(await allowed(tx, userId, starters(rc, test), t, 'core:releases:run')))
-      throw new ApiFailure(403, 'delivery.not_allowed');
-    // the release runs with the clicker's own account on the provider (06 §7.4 item 1)
-    if (test) await needAccount(tx, userId, providers);
+    // the release runs with the clicker's own account on the provider (06 §7.4 item 1); a bundle
+    // starts when the clicker may release one of its units: the others wait for someone who may
+    // (04 §5 rule 4, the `test_relay@` nodes)
+    if (units && test) {
+      const mine = await releasableUnits(tx, userId, t, plan, 'test');
+      if (!mine.length) throw new ApiFailure(403, 'delivery.not_allowed');
+      await needAccount(tx, userId, mine);
+    } else {
+      if (!(await allowed(tx, userId, starters(rc, test), t, 'core:releases:run')))
+        throw new ApiFailure(403, 'delivery.not_allowed');
+      if (test) await needAccount(tx, userId, providers);
+    }
 
     const flowId = await pgOrchestrator.startFlow(tx, ctx, {
       projectId: t.projectId,
@@ -685,6 +952,59 @@ export function startTestRelease(
       ...(task ? { release_task_id: task.id, release_no: releaseNo(task.seqNo) } : {}),
     };
   });
+}
+
+/** Who may release to an environment of this tier with these release settings. */
+const deployers = (
+  rc: typeof releaseConfigs.$inferSelect,
+  stage: 'test' | 'production',
+): ActorPolicy =>
+  stage === 'production'
+    ? (rc.envDeployerRules.production ?? { type: 'anyone' })
+    : (rc.envDeployerRules.test_gate ?? { type: 'assignee' });
+
+/**
+ * The release connectors of the bundle units this person may release in a stage, by their deployers
+ * (a missing account is asked for, 01 PC-第一次发布-配账号); empty: none.
+ */
+async function releasableUnits(
+  tx: Tx,
+  userId: string,
+  t: typeof tickets.$inferSelect,
+  plan: Plan,
+  stage: 'test' | 'production',
+) {
+  const out = new Set<string>();
+  const ids = new Set(
+    plan.nodes
+      .filter((n) => cfgOf(n).slot === 'build' && cfgOf(n).stage === stage && !n.skip)
+      .map((n) => cfgOf(n).release_config_id),
+  );
+  for (const id of ids) {
+    const rc = await releaseConfig(tx, id);
+    if (await allowed(tx, userId, deployers(rc, stage), t, 'core:releases:run'))
+      out.add(rc.providerConnectorId);
+  }
+  return [...out];
+}
+
+/** The bundle's units with those the clicker may not release to test, and their dependents, last. */
+async function clickerFirst(
+  tx: Tx,
+  userId: string,
+  t: typeof tickets.$inferSelect,
+  units: DeliveryUnit[],
+) {
+  const held = new Set<string>();
+  for (const u of units) {
+    if (!u.release_config_id || u.role === 'library' || u.role === 'package') continue;
+    const rc = await releaseConfig(tx, u.release_config_id);
+    if (!(await allowed(tx, userId, deployers(rc, 'test'), t, 'core:releases:run')))
+      held.add(u.repo_id);
+  }
+  // `after` is transitive: a unit after a held one goes after it too
+  const late = (u: DeliveryUnit) => held.has(u.repo_id) || u.after.some((id) => held.has(id));
+  return [...units.filter((u) => !late(u)), ...units.filter(late)];
 }
 
 /** Who may start the delivery: the test environment's deployers, or the assignee with no test stage. */
@@ -739,8 +1059,12 @@ async function openStageTasks(
         flowInstanceId: flow.id,
         targetRef: rc.targetRef,
         sourceBranch: stage === 'test' ? target!.testBranch! : repo!.defaultBranch,
-        // a repo released again only for what it links to has no reviewed fix of its own
-        testedFixHeadSha: slices.find((x) => x.repoId === c.repo_id)?.headSha ?? null,
+        // a repo released again only for what it links to has no reviewed fix of its own; one the
+        // Bot upgraded is tested at the upgrade (04 §5 rule 3)
+        testedFixHeadSha:
+          (await unitHead(tx, flow, c.repo_id)) ??
+          slices.find((x) => x.repoId === c.repo_id)?.headSha ??
+          null,
         // waits for the MR review or the release click; takes the serial lock when it builds (06 §7.3)
         status: 'waiting_human',
         triggeredBy: userId,
@@ -758,13 +1082,15 @@ async function openStageTasks(
         repo: repo?.path ?? '',
         role: c.unit,
         after: [],
+        bumps: [],
         release_config_id: null,
         test_branch: c.target_branch ?? '',
       });
     }
-    const { links } = await projectRepoGraph(tx, flow.projectId);
+    const { links, pins } = await projectRepoGraph(tx, flow.projectId);
     const reach = (id: string, acc = new Set<string>()): Set<string> => {
-      for (const d of links[id] ?? []) if (!acc.has(d)) reach(d, acc.add(d));
+      for (const d of [...(links[id] ?? []), ...(pins[id] ?? [])])
+        if (!acc.has(d)) reach(d, acc.add(d));
       return acc;
     };
     await insertRow(tx, ctx, bundles, {
@@ -778,6 +1104,7 @@ async function openStageTasks(
         repo: u.repo,
         role: u.role,
         after: [...reach(u.repo_id)].filter((d) => seen.has(d)),
+        bumps: (pins[u.repo_id] ?? []).filter((d) => seen.get(d)?.role === 'package'),
         ...(u.test_branch ? { test_branch: u.test_branch } : {}),
       })),
     });
@@ -1064,6 +1391,9 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
     // a version that was overwritten by another release cannot be passed (06 §3.3)
     if (pending.some((x) => x.rt.status === 'superseded'))
       throw new ApiFailure(409, 'retest.superseded');
+    // built against an upstream released again since: it is upgraded and released again first
+    if (pending.some((x) => x.rt.status === 'stale_needs_upgrade'))
+      throw new ApiFailure(409, 'retest.stale');
     const rt = { ...asked.rt, version: pending.map((x) => x.rt.version ?? '').join(' · ') };
     const rec = asked.rec;
     const comment = req.comment?.trim() ?? '';
@@ -1148,7 +1478,9 @@ export function approveDelivery(
     const gate = await waitingNode(tx, flow.id, isApprovalKey);
     if (!gate) throw new ApiFailure(409, 'approval.not_waiting');
     const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === gate.nodeKey));
-    if (!(await allowed(tx, userId, c.approvers ?? { type: 'anyone' }, t, 'core:releases:run')))
+    // a Bot's dependency upgrade sent to code review is looked at by code reviewers (04 §5 rule 3)
+    const permission = c.step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run';
+    if (!(await allowed(tx, userId, c.approvers ?? { type: 'anyone' }, t, permission)))
       throw new ApiFailure(403, 'approval.not_allowed');
     if (req.decision === 'approve') {
       await pgOrchestrator.signal(tx, ctx, flow.id, {
@@ -1242,17 +1574,16 @@ export function releaseProd(db: Db, userId: string, ws: string, ticketId: string
     assertNotRecalled(t);
     const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'prod_request'));
     const rc = await releaseConfig(tx, c.release_config_id);
-    if (
-      !(await allowed(
-        tx,
-        userId,
-        rc.envDeployerRules.production ?? { type: 'anyone' },
-        t,
-        'core:releases:run',
-      ))
-    )
-      throw new ApiFailure(403, 'delivery.not_allowed');
-    await needAccount(tx, userId, await providersOf(tx, flow.plan as Plan));
+    if (isBundle(flow.plan as Plan)) {
+      // the units the clicker may not release wait for someone who may (04 §5 rule 4)
+      const mine = await releasableUnits(tx, userId, t, flow.plan as Plan, 'production');
+      if (!mine.length) throw new ApiFailure(403, 'delivery.not_allowed');
+      await needAccount(tx, userId, mine);
+    } else {
+      if (!(await allowed(tx, userId, deployers(rc, 'production'), t, 'core:releases:run')))
+        throw new ApiFailure(403, 'delivery.not_allowed');
+      await needAccount(tx, userId, await providersOf(tx, flow.plan as Plan));
+    }
     const tasks = await stageTasks(tx, flow.id, c.env_id);
     if (!tasks.length) throw new ApiFailure(409, 'delivery.prod_not_ready');
     for (const task of tasks)
@@ -1411,6 +1742,8 @@ async function runOne(db: Db, sources: SourceSettings, lease: Lease) {
     return openMr(db, sources, lease, p, flow, node);
   if (node.node_kind === 'release_deploy' && cfgOf(node).slot === 'notify')
     return withLeaseTx(db, lease, (tx, ctx) => notifyStep(tx, ctx, lease, p, flow, node));
+  if (node.node_kind === 'release_deploy' && cfgOf(node).step === 'relay')
+    return withLeaseTx(db, lease, (tx, ctx) => relayStep(tx, ctx, lease, p, flow, node));
   await withLeaseTx(db, lease, (tx, ctx) =>
     finish(tx, ctx, lease, p, 'failed', `no worker for ${node.node_kind}`),
   );
@@ -1428,12 +1761,11 @@ async function openMr(
   const c = cfgOf(node);
   const info = await withLeaseTx(db, lease, async (tx) => {
     const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
-    const [slice] = await tx
-      .select()
-      .from(roundRepoSlices)
-      .where(
-        and(eq(roundRepoSlices.roundId, flow.roundId!), eq(roundRepoSlices.repoId, c.repo_id)),
-      );
+    // the reviewed head, or the Bot's dependency upgrade on top of it (04 §5 rule 3)
+    const slice = {
+      branch: (await unitBranch(tx, flow.roundId!, c.repo_id)) ?? '',
+      headSha: await unitHead(tx, flow, c.repo_id),
+    };
     const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
     const [target] = await tx
       .select()
@@ -1441,7 +1773,7 @@ async function openMr(
       .where(and(eq(repoTargets.repoId, c.repo_id), eq(repoTargets.projectId, flow.projectId)));
     const prod =
       c.direction === 'to_main' ? await stageTask(tx, flow.id, c.env_id, c.repo_id) : null;
-    return { t: t!, slice: slice!, repo: repo!, target: target!, prod };
+    return { t: t!, slice, repo: repo!, target: target!, prod };
   });
   const targetBranch =
     c.direction === 'to_main'
@@ -1605,12 +1937,30 @@ export async function stepFailed(
     c.stage === 'retest' ? null : c.env_id,
     c.slot === 'notify' ? undefined : c.repo_id,
   );
+  const relay = error.startsWith(RELAY);
   if (task && !o.paused && !['effective', 'cancelled', 'retest_rejected'].includes(task.status))
     await updateRow(tx, ctx, releaseTasks, task.id, {
-      status: error.startsWith('superseded') ? 'superseded' : 'failed',
+      status: relay ? 'waiting_human' : error.startsWith('superseded') ? 'superseded' : 'failed',
     } as never);
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
   if (!t) return;
+  if (relay) {
+    // nothing went wrong: the people who may release this unit are asked to carry it on (rule 4)
+    const rc = await releaseConfig(tx, c.release_config_id);
+    const policy = deployers(rc, c.stage === 'production' ? 'production' : 'test');
+    const who = policy.type === 'users' ? (policy.users ?? []) : await assigneesOf(tx, t.id);
+    await notifyAll(tx, ctx, who, {
+      event: 'release_relay',
+      key: `release_relay:${nodeRunId}`,
+      ticket: t,
+      title: tr('notify.release_relay.title', {
+        no: ticketNo(t.seqNo),
+        repo: error.slice(RELAY.length),
+      }),
+    });
+    await touchTicket(tx, ctx, t);
+    return;
+  }
   // a failed step towards production goes through do-not-disturb (06 §3.7 D10)
   const [env] = c.env_id
     ? await tx.select().from(environments).where(eq(environments.id, c.env_id))
@@ -1884,14 +2234,18 @@ export function deliveryView(
           )),
         approve:
           waiting(isApprovalKey) &&
-          (await allowed(
-            tx,
-            userId,
-            cfgOf(plan.nodes.find((n) => isApprovalKey(n.key) && waiting((k) => k === n.key)))
-              .approvers ?? { type: 'anyone' },
-            t,
-            'core:releases:run',
-          )),
+          (await (async () => {
+            const g = cfgOf(
+              plan.nodes.find((n) => isApprovalKey(n.key) && waiting((k) => k === n.key)),
+            );
+            return allowed(
+              tx,
+              userId,
+              g.approvers ?? { type: 'anyone' },
+              t,
+              g.step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run',
+            );
+          })()),
         retry: failed?.key ?? null,
       };
       // the decision waiting here and where sending it back may start again (06 §5.1a)
@@ -1992,12 +2346,36 @@ async function bundleViews(
       })
       .from(releaseTasks)
       .where(
-        and(
-          eq(releaseTasks.environmentId, env.id),
-          inArray(releaseTasks.status, ['effective', 'effective_pending_retest']),
-        ),
+        and(eq(releaseTasks.environmentId, env.id), inArray(releaseTasks.status, LIVE_STATUSES)),
       )
       .orderBy(desc(releaseTasks.updatedAt));
+    const stale = await tx
+      .select({ repoId: releaseTasks.repoId })
+      .from(releaseTasks)
+      .where(
+        and(
+          eq(releaseTasks.ticketId, flow.ticketId!),
+          eq(releaseTasks.environmentId, env.id),
+          eq(releaseTasks.status, 'stale_needs_upgrade'),
+        ),
+      );
+    // the newest run of each node: a relay that holds, what was published and upgraded
+    const last = (key: string) =>
+      runs.filter((r) => r.nodeKey === key).sort((x, y) => y.attemptNo - x.attemptNo)[0];
+    const outOf = (step: string, repoId: string) => {
+      const n = plan.nodes.find(
+        (x) => x.key.endsWith(`@${repoId}`) && cfgOf(x).step === step && !x.skip,
+      );
+      const r = n ? last(n.key) : undefined;
+      return r?.status === 'done' ? ((r.structuredOutput ?? {}) as Record<string, unknown>) : null;
+    };
+    const relayHeld = (repoId: string) =>
+      plan.nodes.some((n) => {
+        if (!n.key.endsWith(`@${repoId}`) || cfgOf(n).step !== 'relay') return false;
+        if (!stages.includes(cfgOf(n).stage)) return false;
+        const r = last(n.key);
+        return r?.status === 'failed' && !!r.errorRaw?.startsWith(RELAY);
+      });
     const standing = (repoId: string): BundleView['units'][number]['status'] => {
       const keys = plan.nodes
         .filter((n) => n.key.endsWith(`@${repoId}`) && stages.includes(cfgOf(n).stage) && !n.skip)
@@ -2012,7 +2390,9 @@ async function bundleViews(
       if (st.every((s) => s === 'done' || s.startsWith('skipped'))) return 'done';
       return st.some((s) => s !== 'pending') ? 'running' : 'pending';
     };
-    const status = new Map(units.map((u) => [u.repo_id, standing(u.repo_id)]));
+    const status = new Map(
+      units.map((u) => [u.repo_id, relayHeld(u.repo_id) ? 'waiting_human' : standing(u.repo_id)]),
+    );
     out.push({
       id: b.id,
       no: bundleNo(b.seqNo),
@@ -2035,6 +2415,24 @@ async function bundleViews(
           version: task?.version ?? null,
           live_version:
             live.find((x) => x.repoId === u.repo_id && x.flow !== flow.id)?.version ?? null,
+          live_stale:
+            stale.some((x) => x.repoId === u.repo_id) &&
+            !['effective', 'effective_pending_retest'].includes(task?.status ?? ''),
+          published: (() => {
+            const out = u.role === 'package' ? outOf('pkg_publish', u.repo_id) : null;
+            return out?.version
+              ? { from: (out.from as string | null) ?? null, to: String(out.version) }
+              : null;
+          })(),
+          upgrades: ((outOf('dep_upgrade', u.repo_id)?.bumps ?? []) as UnitUpgrade[]).map((b) => ({
+            ...b,
+            repo: units.find((x) => x.repo_id === b.repo)?.repo ?? b.repo,
+          })),
+          upgrade_commit: (() => {
+            const out = outOf('dep_upgrade', u.repo_id);
+            return out?.changed ? String(out.head_sha) : null;
+          })(),
+          needs_relay: relayHeld(u.repo_id),
         };
       }),
     });
@@ -2063,7 +2461,7 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
               releaseTasks.environmentId,
               envs.map((e) => e.id),
             ),
-            inArray(releaseTasks.status, ['effective', 'effective_pending_retest']),
+            inArray(releaseTasks.status, LIVE_STATUSES),
           ),
         )
         .orderBy(desc(releaseTasks.updatedAt))

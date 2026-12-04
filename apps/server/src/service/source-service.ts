@@ -423,10 +423,22 @@ export function attachRepos(
   });
 }
 
-/** The probe's guess without the bookkeeping kept next to it (link_deps). */
+/** What the probe keeps next to its guess: how the repo depends on its siblings (04 §5). */
+interface ProbedDeps {
+  /** siblings linked by `link:../<name>` / `file:../<name>` */
+  link_deps?: string[];
+  /** package.json name */
+  package_name?: string | null;
+  /** package names depended on by a version range (npm registry), with the range */
+  version_deps?: Record<string, string>;
+}
+
+/** The probe's guess without the bookkeeping kept next to it. */
 function detectedOf(meta: unknown): RepoSettings {
-  const d = { ...(meta as RepoSettings & { link_deps?: string[] }) };
+  const d = { ...(meta as RepoSettings & ProbedDeps) };
   delete d.link_deps;
+  delete d.package_name;
+  delete d.version_deps;
   return d;
 }
 
@@ -483,7 +495,7 @@ export function listRepos(db: Db, userId: string, ws: string) {
 }
 
 type ProbeResult =
-  | { ok: true; settings: RepoSettings; notes: string[]; linkDeps: string[] }
+  | { ok: true; settings: RepoSettings; notes: string[]; linkDeps: string[]; deps: ProbedDeps }
   | { ok: false; notes: string[] };
 
 /** Reads the repo through its connector and guesses its settings and the sibling repos it links to. */
@@ -505,15 +517,29 @@ async function detect(
         repo.defaultBranch,
       );
     const r = await probeRepo(read, repo.defaultBranch);
-    const pkg = await read('package.json');
-    const linkDeps = pkg
-      ? Object.values({
-          ...(JSON.parse(pkg) as { dependencies?: Record<string, string> }).dependencies,
+    const raw = await read('package.json');
+    const pkg = raw
+      ? (JSON.parse(raw) as {
+          name?: string;
+          dependencies?: Record<string, string>;
+          devDependencies?: Record<string, string>;
         })
-          .map((v) => /^(?:link|file):(?:\.\.\/)+([^/]+)\/?$/.exec(v)?.[1])
-          .filter((x): x is string => !!x)
-      : [];
-    return { ok: true, settings: r.settings, notes: r.notes, linkDeps };
+      : null;
+    const all = { ...pkg?.devDependencies, ...pkg?.dependencies };
+    const linkDeps = Object.values({ ...pkg?.dependencies })
+      .map((v) => /^(?:link|file):(?:\.\.\/)+([^/]+)\/?$/.exec(v)?.[1])
+      .filter((x): x is string => !!x);
+    // a range a registry resolves (1.2.3, ^1.2.3, ~1.2, >=1 <2); not link:, file:, workspace:, git or urls
+    const versionDeps = Object.fromEntries(
+      Object.entries(all).filter(([, v]) => /^[\^~>=<\s\d.x*|-]+$/i.test(v) && /\d/.test(v)),
+    );
+    return {
+      ok: true,
+      settings: r.settings,
+      notes: r.notes,
+      linkDeps,
+      deps: { link_deps: linkDeps, package_name: pkg?.name ?? null, version_deps: versionDeps },
+    };
   } catch (e) {
     return { ok: false, notes: [(e as Error).message.slice(0, 500)] };
   }
@@ -533,7 +559,7 @@ async function saveProbe(
     target.id,
     (r.ok
       ? {
-          autoDetectedMeta: { ...r.settings, link_deps: r.linkDeps },
+          autoDetectedMeta: { ...r.settings, ...r.deps },
           probeState: 'done',
           probedAt: sql`now()`,
           probeNotes: r.notes,
@@ -690,13 +716,21 @@ export async function projectRepoSpecs(tx: Tx, projectId: string): Promise<RepoS
 }
 
 /**
- * The same, with what each repo links to (repo id → ids of the project's repos it links to, from
- * the probe's link_deps): a cross-repo bundle releases a repo only after the ones it links to.
+ * The same, with how the repos depend on each other (repo id → ids of the project's repos): what it
+ * links to (the probe's link_deps), and what it depends on by version through the package registry
+ * (`pins`: its version_deps that name a sibling's package_name, 04 §5). A cross-repo bundle releases
+ * a repo only after the ones it depends on either way.
  */
 export async function projectRepoGraph(
   tx: Tx,
   projectId: string,
-): Promise<{ specs: RepoSpec[]; links: Record<string, string[]> }> {
+): Promise<{
+  specs: RepoSpec[];
+  links: Record<string, string[]>;
+  pins: Record<string, string[]>;
+  /** package.json name of each repo that has one */
+  packages: Record<string, string>;
+}> {
   const rows = await tx
     .select({ r: repos, t: repoTargets, c: connectors })
     .from(repoTargets)
@@ -713,7 +747,8 @@ export async function projectRepoGraph(
     const e = effective(t);
     if (!e?.build_command) throw new ApiFailure(409, 'repo.not_probed', { repo: r.path });
     const name = r.path.split('/').pop()!;
-    const deps = ((t.autoDetectedMeta as { link_deps?: string[] }).link_deps ?? []) as string[];
+    const meta = t.autoDetectedMeta as ProbedDeps;
+    const deps = meta.link_deps ?? [];
     const spec: RepoSpec = {
       id: r.id,
       name,
@@ -728,19 +763,37 @@ export async function projectRepoGraph(
       ...(e.asset_url_patterns.length ? { asset_url_patterns: e.asset_url_patterns } : {}),
       ...(c?.secretId ? { credential_ref: c.secretId } : {}),
     };
-    return { spec, deps };
+    return { spec, deps, pkg: meta.package_name ?? null, ranges: meta.version_deps ?? {} };
   });
+  const byPkg = new Map(specs.flatMap((x) => (x.pkg ? [[x.pkg, x.spec.name] as const] : [])));
+  // what each repo builds after, by repo name: linked siblings and siblings pinned by version
+  const before = (x: (typeof specs)[number]) => [
+    ...x.deps,
+    ...Object.keys(x.ranges).flatMap((p) => byPkg.get(p) ?? []),
+  ];
   const ordered: RepoSpec[] = [];
   const left = [...specs];
   while (left.length) {
-    const i = left.findIndex((x) => x.deps.every((d) => !left.some((y) => y.spec.name === d)));
+    const i = left.findIndex((x) => before(x).every((d) => !left.some((y) => y.spec.name === d)));
     ordered.push(left.splice(i < 0 ? 0 : i, 1)[0]!.spec);
   }
   const idOf = new Map(specs.map((x) => [x.spec.name, x.spec.id]));
   const links = Object.fromEntries(
     specs.map((x) => [x.spec.id, x.deps.flatMap((d) => idOf.get(d) ?? [])]),
   );
-  return { specs: ordered, links };
+  const pins = Object.fromEntries(
+    specs.map((x) => [
+      x.spec.id,
+      Object.keys(x.ranges).flatMap((p) => {
+        const id = idOf.get(byPkg.get(p) ?? '');
+        return id && id !== x.spec.id ? [id] : [];
+      }),
+    ]),
+  );
+  const packages = Object.fromEntries(
+    specs.flatMap((x) => (x.pkg ? [[x.spec.id, x.pkg] as const] : [])),
+  );
+  return { specs: ordered, links, pins, packages };
 }
 
 /** Projects the user can see (role_bindings decide, 06 §2.3), for the wizard and the tune drawer. */

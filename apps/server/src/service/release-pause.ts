@@ -16,7 +16,9 @@ export type ReleaseTask = typeof releaseTasks.$inferSelect;
 export const isExecutorDeliveryStep = (n: PlanNode | undefined) =>
   (n?.node_kind === 'release_deploy' &&
     ['build', 'publish', 'release', 'verify'].includes(String(cfgOf(n).slot))) ||
-  (n?.node_kind === 'cr_merge' && cfgOf(n).step === 'merge');
+  (n?.node_kind === 'cr_merge' && cfgOf(n).step === 'merge') ||
+  n?.node_kind === 'package_publish' ||
+  n?.node_kind === 'dep_upgrade';
 
 /** Held to the end of the transaction: one decision at a time about who may change the place. */
 export async function lockReleases(tx: Tx, repoIds: string[], environmentId: string) {

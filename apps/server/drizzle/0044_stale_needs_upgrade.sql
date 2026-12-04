@@ -1,0 +1,2 @@
+ALTER TABLE "release_tasks" DROP CONSTRAINT "release_tasks_status_check";--> statement-breakpoint
+ALTER TABLE "release_tasks" ADD CONSTRAINT "release_tasks_status_check" CHECK (status in ('waiting_lock', 'waiting_human', 'running', 'paused', 'failed', 'effective_pending_retest', 'effective', 'retest_rejected', 'superseded', 'stale_needs_upgrade', 'cancelled'));

@@ -15,6 +15,11 @@ export const RELEASE_STATUSES = [
   'effective',
   'retest_rejected',
   'superseded',
+  /**
+   * live, but built against an upstream unit of its bundle that was released again since (04 §5
+   * rule 2): it has to be upgraded and released again from its own fix/ branch
+   */
+  'stale_needs_upgrade',
   'cancelled',
 ] as const;
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
@@ -58,11 +63,23 @@ export const DELIVERY_STEPS: Record<ReleaseStage, readonly (readonly string[])[]
 export const deliveryStepKey = (key: string) => key.split('@')[0]!;
 
 /**
- * What a release unit of a bundle does (00 §5.2): changed business code and is released; changed a
- * library the others link to, which is merged and built into them; or changed nothing but links to
- * a changed library, so it is built and released again.
+ * What a release unit of a bundle does (00 §5.2, 04 §5): changed business code and is released;
+ * changed a library the others link to (`link:` / `file:`), which is merged and built into them;
+ * changed nothing but links to a changed library, so it is built and released again; changed a
+ * package the others depend on by version, which is published to the package registry; or changed
+ * nothing but depends on a changed package by version, so the Bot upgrades it on its fix/ branch and
+ * it is released again.
  */
-export type BundleUnitRole = 'changed' | 'library' | 'rebuild';
+export type BundleUnitRole = 'changed' | 'library' | 'rebuild' | 'package' | 'upgrade';
+
+/** A dependency a unit was upgraded to on its fix/ branch (04 §5 rule 3). */
+export interface UnitUpgrade {
+  /** the package unit's repo */
+  repo: string;
+  package: string;
+  from: string | null;
+  to: string;
+}
 
 export interface BundleUnitView {
   repo_id: string;
@@ -79,6 +96,21 @@ export interface BundleUnitView {
   version: string | null;
   /** the version live in the environment before this bundle (from release_tasks) */
   live_version: string | null;
+  /**
+   * the live version was built against an upstream unit released again since: it is upgraded and
+   * released again in this bundle (04 §5 rule 2)
+   */
+  live_stale: boolean;
+  /** a package unit: the version it published to the registry in this bundle (null: not yet) */
+  published: { from: string | null; to: string } | null;
+  /** what the Bot upgraded on the unit's fix/ branch in this bundle, with the commit */
+  upgrades: UnitUpgrade[];
+  upgrade_commit: string | null;
+  /**
+   * waiting_human because whoever started the stage may not release this unit (04 §5 rule 4): it
+   * waits for someone who may to carry it on (DeliveryView.can.retry names the node)
+   */
+  needs_relay: boolean;
 }
 
 export interface BundleView {
@@ -130,7 +162,11 @@ export const ApprovalRequest = Type.Object({
 });
 export type ApprovalRequest = Static<typeof ApprovalRequest>;
 
-/** 「从这一步重试」(06 §3.3): the failed step runs again with the account of whoever clicked. */
+/**
+ * 「从这一步重试」(06 §3.3): the failed step runs again with the account of whoever clicked. A
+ * bundle unit waiting for someone allowed to release it (`<stage>_relay@<repo>`, 04 §5 rule 4) is
+ * carried on the same way: the clicker's account releases that unit.
+ */
 export const RetryDeliveryRequest = Type.Object({
   node_key: Type.String({ minLength: 1, maxLength: 64 }),
 });
@@ -367,6 +403,8 @@ export type ReleaseRowState =
   | 'releasing'
   | 'failed'
   | 'pending_retest'
+  /** an upstream package or library moved on: this version must be upgraded before its retest */
+  | 'stale'
   | 'retest_passed'
   /** retest passed, waiting for someone to ask for the merge back to main */
   | 'main_request'

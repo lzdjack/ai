@@ -86,6 +86,7 @@ function standing(o: {
   if (o.flowStatus !== 'running') return at(o.rejectedMr ? 'review_rejected' : 'cancelled');
   const failed = groups.findIndex((ks) => ks.some((k) => status(k) === 'failed'));
   if (failed >= 0) return at('failed', failed);
+  if (o.taskStatus === 'stale_needs_upgrade') return at('stale');
   if (o.stage === 'test' && status('retest') === 'waiting_human') return at('pending_retest');
   if (o.stage === 'production' && status('main_request') === 'waiting_human')
     return at('main_request');
