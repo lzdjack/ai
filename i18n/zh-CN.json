@@ -534,6 +534,7 @@
   "error.connector.disabled": "这个连接器已停用，启用后才能使用",
   "error.flow.not_found": "没有找到这次运行",
   "error.environment.not_found": "没有找到这个环境",
+  "error.environment.code_taken": "这个项目已有同一代号的环境",
   "error.env_account.not_found": "没有找到这个环境账号",
   "error.env_account.name_required": "用密码登录要填账号名",
   "error.env_account.cookie_unreadable": "没认出 Cookie，请粘贴浏览器里的 Cookie 原始串或导出的 JSON",

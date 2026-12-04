@@ -199,6 +199,15 @@ describe('模拟 GitLab', { timeout: 30_000 }, () => {
       },
     );
     expect(await raw.text()).toBe('line1 fixed\nline2\n');
+    // merge_base：a 是 b 的祖先时返回 a；仓里没有的提交照 GitLab 回 400「Could not find ref」
+    const mb = (a: string, b: string) =>
+      api('GET', `/api/v4/projects/${pid}/repository/merge_base?refs[]=${a}&refs[]=${b}`, bot);
+    const fixA = (await api('GET', `/api/v4/projects/${pid}/repository/branches/fix%2Fa`, bot)).body
+      .commit.id;
+    expect((await mb(fixA, merged.body.merge_commit_sha)).body.id).toBe(fixA);
+    const gone = await mb('f'.repeat(40), 'main');
+    expect(gone.status).toBe(400);
+    expect(gone.body.message).toBe(`Could not find ref: ${'f'.repeat(40)}`);
 
     // Webhook：推送、MR 建立与合并都投递了，带令牌头
     await expect.poll(() => hookEvents.length).toBeGreaterThanOrEqual(6);
