@@ -67,6 +67,8 @@ RENDERS = [
     ("v5/pc-code.html", "", "pages/PC-代码改动"),
     ("v5/web-admin-blueprint.html", "", "pages/PC-企业管理后台-蓝图"),
     ("v5/web-admin-roles.html", "", "pages/PC-企业管理后台-角色策略"),
+    ("v5/web-admin-org.html", "", "pages/PC-企业管理后台-组织架构"),
+    ("v5/web-admin-entry.html", "", "pages/PC-企业管理后台-进入与失效"),
     ("v5/pc-clipboard-invite.html", "", "pages/PC-剪贴板识别邀请"),
     ("v5/pc-release.html", "", "pages/PC-发布"),
     ("v5/pc-pubpassed.html", "", "pages/PC-发布-复测通过"),

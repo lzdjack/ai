@@ -8,6 +8,8 @@
 6. reference/src/v5/m-org-members.html       (1440×1000) → 移动端-组织与成员
 7. reference/src/v5/web-admin-blueprint.html (1440×900)  → PC-企业管理后台-蓝图（M2/M3 Web /admin 组织树）
 8. reference/src/v5/web-admin-roles.html     (1440×900)  → PC-企业管理后台-角色策略（M2/M3 Allow/Deny 规则）
+9. reference/src/v5/web-admin-org.html       (1440×900)  → PC-企业管理后台-组织架构（M2 上线的外壳与导航）
+10. reference/src/v5/web-admin-entry.html    (1440×900)  → PC-企业管理后台-进入与失效（头像菜单入口、交接失效、未进入、无权限）
 
 用法：python3 scripts/gen-org-suite.py
 """
@@ -413,7 +415,30 @@ def build_pc_roles():
 # =====================================================================
 # 6 & 7. PC-企业管理后台（M2/M3 Web /admin 共用浏览器壳）
 # =====================================================================
-def web_admin_wrap(title, url_path, active_nav, body_html):
+WEB_ADMIN_NAV_BLUEPRINT = [
+    ("users", "多级组织架构树与同步", "48", "org"),
+    ("shield", "企业域名验证与 SSO", "2", "sso"),
+    ("lock", "角色策略", "7", "roles"),
+    ("layers", "配置下发与安全锁定", "4", "scoped"),
+    ("zap", "配额账单与安全审计", "", "audit"),
+]
+# M2 实际上线的导航（02「/admin 口径」）：飞书同步、SSO、集团视图留 M3，计费配额不做；每项随对应任务上线
+WEB_ADMIN_NAV_M2 = [
+    ("users", "组织架构", "24", "org"),
+    ("lock", "角色策略", "", "roles"),
+    ("layers", "配置下发与锁定", "", "scoped"),
+    ("globe", "域名验证", "", "domains"),
+    ("shield", "安全审计", "", "audit"),
+]
+WEB_ADMIN_SIDE_BLUEPRINT = '''<div class="card" style="padding:10px 11px;gap:4px">
+          <div class="f11 w7">从工作台进入</div>
+          <div class="f11 t2" style="line-height:1.5">管理员在桌面端「设置」底部点「管理后台」，不用重新登录。</div>
+        </div>'''
+WEB_ADMIN_PILL_BLUEPRINT = "企业管理后台 · 网页版（二期蓝图，不在桌面端设置里）"
+
+
+def web_admin_wrap(title, url_path, active_nav, body_html, nav_items=None, side_bottom=None,
+                   pill=WEB_ADMIN_PILL_BLUEPRINT, back_link=True):
     css = '''
 .root{background:var(--wall);padding:18px;display:flex;flex-direction:column;gap:12px}
 .bwin{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--stroke)}
@@ -430,13 +455,10 @@ def web_admin_wrap(title, url_path, active_nav, body_html):
 .tnode{display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:8px;font-size:12.5px}
 .tnode.on{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue);font-weight:700}
 '''
-    nav_items = [
-        ("users", "多级组织架构树与同步", "48", "org"),
-        ("shield", "企业域名验证与 SSO", "2", "sso"),
-        ("lock", "角色策略", "7", "roles"),
-        ("layers", "配置下发与安全锁定", "4", "scoped"),
-        ("zap", "配额账单与安全审计", "", "audit"),
-    ]
+    nav_items = nav_items or WEB_ADMIN_NAV_BLUEPRINT
+    side_bottom = WEB_ADMIN_SIDE_BLUEPRINT if side_bottom is None else side_bottom
+    pill_html = (f'<span class="pill" style="height:26px;padding:0 12px;border-radius:13px;background:color-mix(in srgb,var(--purple) 14%,transparent);color:var(--ink-purple);font-size:11.5px;font-weight:700">{I("layers",12)}{pill}</span>' if pill else "")
+    back_html = '<span class="f12 lnk w6" style="white-space:nowrap">返回桌面工作台 ↗</span>' if back_link else ""
     side_html = "".join(
         f'<div class="wnav{" on" if key == active_nav else ""}">{I(ic,15)}<span class="grow ell">{t}</span>'
         f'<span class="f11 t3 mono">{cnt}</span></div>' for ic, t, cnt, key in nav_items
@@ -449,9 +471,9 @@ def web_admin_wrap(title, url_path, active_nav, body_html):
     <div class="bbar">
       <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
       <div class="urlbox"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span><span class="mono">https://craft.company.com{url_path}</span><span class="tag tg-g" style="height:18px;font-size:10px;margin-left:auto">已登录</span></div>
-      <span class="pill" style="height:26px;padding:0 12px;border-radius:13px;background:color-mix(in srgb,var(--purple) 14%,transparent);color:var(--ink-purple);font-size:11.5px;font-weight:700">{I("layers",12)}企业管理后台 · 网页版（二期蓝图，不在桌面端设置里）</span>
+      {pill_html}
       <span class="grow"></span>
-      <span class="f12 lnk w6" style="white-space:nowrap">返回桌面工作台 ↗</span>
+      {back_html}
     </div>
     <div class="wbody">
       <aside class="wside">
@@ -461,10 +483,7 @@ def web_admin_wrap(title, url_path, active_nav, body_html):
         </div>
         {side_html}
         <span class="grow"></span>
-        <div class="card" style="padding:10px 11px;gap:4px">
-          <div class="f11 w7">从工作台进入</div>
-          <div class="f11 t2" style="line-height:1.5">管理员在桌面端「设置」底部点「管理后台」，不用重新登录。</div>
-        </div>
+        {side_bottom}
       </aside>
       <main class="wmain">{body_html}</main>
     </div>
@@ -824,6 +843,140 @@ def build_m_org():
 <script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
 
 
+# ---------- M2 /admin：真实上线的外壳（M2p-1） ----------
+def admin_user_card(name="林", full="林某", mail="lin@company.com"):
+    return f'''<div class="card row g8" style="padding:9px 10px">
+          <span class="av" style="width:30px;height:30px;font-size:12px;background:linear-gradient(150deg,#FFB27A,#F0584A)">{name}</span>
+          <div class="col grow" style="min-width:0"><span class="f12 w7">{full}</span><span class="f11 t3 mono ell">{mail}</span></div>
+          <button class="cc-btn cc-btn-xs cc-btn-sec">退出</button>
+        </div>'''
+
+
+def build_web_admin_org():
+    def node(depth, icon, name, cnt, on=False):
+        pad = 10 + depth * 18
+        st = f"padding-left:{pad}px;height:34px;border-radius:10px"
+        num = f'<span class="f11 mono" style="margin-left:auto;{"color:var(--ink-blue)" if on else "color:var(--text-3)"}">{cnt}</span>'
+        return f'<div class="tnode{" on" if on else ""}" style="{st}">{I(icon,13)}<span class="ell">{name}</span>{num}</div>'
+
+    tag = lambda cls, t: f'<span class="tag {cls}" style="height:20px;font-size:11px">{t}</span>'
+    COLS = "grid-template-columns:minmax(0,1.5fr) minmax(0,1.3fr) 150px 92px"
+
+    def mrow(av, grad, name, mail, roles, dept, joined, off=False):
+        op = "opacity:.5;" if off else ""
+        flag = tag("tg-n", "已停用") if off else ""
+        return f'''<div style="display:grid;{COLS};align-items:center;gap:12px;height:52px;padding:0 6px;border-bottom:1px solid var(--hair);{op}">
+  <div class="row g10" style="min-width:0"><span class="av" style="width:30px;height:30px;font-size:12px;flex:none;background:linear-gradient(150deg,{grad})">{av}</span>
+    <div class="col" style="min-width:0"><span class="row g6 f13 w6">{name}{flag}</span><span class="f11 t3 mono ell">{mail}</span></div></div>
+  <div class="row g6" style="min-width:0">{roles}</div>
+  <div>{dept}</div>
+  <span class="f11 t3 mono">{joined}</span>
+</div>'''
+
+    tree = "".join([
+        node(0, "chevd", "星辰研发中心", 24),
+        node(1, "layers", "基础架构与安全部", 10),
+        node(1, "chevd", "业务产研 · OKR 与审批", 9, on=True),
+        node(2, "users", "OKR 前端一组", 2),
+        node(2, "users", "审批重构组", 2),
+        node(1, "layers", "外部协作专项池", 3),
+        node(1, "user", "没有分到部门", 2),
+    ])
+    main_dept = '<span class="f12 t2">主部门</span>'
+    members = "".join([
+        mrow("林", "#FFB27A,#F0584A", "林某", "lin@company.com", tag("tg-p", "空间管理员"), main_dept, "2026-03-02"),
+        mrow("赵", "#7CC6FF,#3478F6", "赵磊", "zhao@company.com", tag("tg-b", "项目负责人"), main_dept, "2026-03-05"),
+        mrow("王", "#8FE3B0,#22A55A", "王芳", "wang@company.com", tag("tg-n", "成员"), '<span class="f12 t2">OKR 前端一组</span>', "2026-04-18"),
+        mrow("陈", "#FFD27A,#F59E0B", "陈晨", "chen@company.com", tag("tg-n", "成员") + tag("tg-n", "QA 验收员"), tag("tg-b", "借调 · 12/31 到期"), "2026-05-09"),
+        mrow("周", "#C4A5FF,#8B5CF6", "周婷", "zhou@company.com", tag("tg-n", "代码合入协同专员"), '<span class="f12 t2">审批重构组</span>', "2026-06-21"),
+        mrow("孙", "#7FE0D6,#14A3A3", "孙浩", "sun@company.com", tag("tg-n", "成员"), '<span class="f12 t2">OKR 前端一组</span>', "2026-07-02"),
+        mrow("吴", "#A9C4FF,#4F6DF5", "吴桐", "wu@company.com", tag("tg-n", "成员"), '<span class="f12 t2">审批重构组</span>', "2026-08-15"),
+        mrow("郑", "#FFC2A8,#F26B3A", "郑一", "zheng@partner.com", tag("tg-n", "QA 验收员"), tag("tg-b", "借调 · 01/15 到期"), "2026-09-03"),
+        mrow("李", "#FF9EC4,#E0457B", "李娜", "li@company.com", tag("tg-n", "成员"), main_dept, "2026-04-01", off=True),
+    ])
+    head = (f'<div style="display:grid;{COLS};gap:12px;padding:0 6px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6">'
+            '<span>成员</span><span>角色</span><span>所在部门</span><span>加入时间</span></div>')
+    body = f'''<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">组织架构</span>
+        <div class="f12 t3" style="margin-top:2px">按部门查看成员和角色。部门、成员在桌面端「设置 → 成员与身份」里调整。</div>
+      </div>
+      <button class="cc-btn cc-btn-sm cc-btn-glass">{I("ext",13)}返回桌面工作台</button>
+    </div>
+    <div class="wgrid" style="grid-template-columns:300px minmax(0,1fr)">
+      <div class="wcard" style="gap:6px">
+        <div class="row g8" style="padding:0 2px 6px"><span class="f14 w7 grow">部门</span><span class="f11 t3">6 个</span></div>
+        <div class="col g2">{tree}</div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="row g10">
+          <div class="col grow">
+            <div class="row g8"><span class="f16 w7">业务产研 · OKR 与审批</span>{tag("tg-b", "9 人")}</div>
+            <span class="f11 t3" style="margin-top:3px">负责人 林某 · 含下级部门 2 个 · 借调进来 2 人</span>
+          </div>
+        </div>
+        <div class="col" style="flex:1;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 86%,transparent)">{head}{members}</div>
+      </div>
+    </div>'''
+    return web_admin_wrap("企业管理后台 · 组织架构", "/admin/org", "org", body,
+                          nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
+
+
+def build_web_admin_entry():
+    css = '''
+.root{background:var(--wall);padding:18px}
+.eb{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:18px;width:100%;height:100%}
+.et{display:flex;flex-direction:column;gap:8px;min-height:0}
+.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.el b{font-size:15px}.el em{font-style:normal;font-size:12.5px;color:var(--text-3)}
+.ep{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 36px;text-align:center}
+.mi{height:36px;padding:0 10px;border-radius:9px;display:flex;align-items:center;gap:10px;font-size:13px}
+'''
+    def tile(no, name, when, body, cls="ep"):
+        return f'<div class="et"><div class="el"><span class="no">{no}</span><b>{name}</b><em>{when}</em></div><section class="glass {cls}">{body}</section></div>'
+
+    menu = f'''<div class="card col" style="width:340px;padding:12px;gap:4px;text-align:left;border-radius:18px">
+    <div class="row g10" style="padding:4px 6px 10px;border-bottom:1px solid var(--hair)">
+      <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(150deg,#FFB27A,#F0584A)">林</span>
+      <div class="col"><span class="f13 w7">林某</span><span class="f11 t3 mono">lin@company.com</span></div>
+    </div>
+    <div class="f11 t3" style="padding:8px 8px 2px">工作空间</div>
+    <div class="row g10" style="padding:8px 10px;border-radius:11px;background:color-mix(in srgb,var(--blue) 12%,transparent)">
+      <span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#3478F6,#1E5FD8);font-size:12px;font-weight:800">星</span>
+      <div class="col grow"><span class="f12 w7">星辰研发中心</span><span class="f11 t3">团队 · 24 人 · 你是空间管理员</span></div>
+      <span style="color:var(--ink-blue)">{I("check",14,2.6)}</span>
+    </div>
+    <div style="height:1px;background:var(--hair);margin:6px 4px"></div>
+    <div class="mi">{I("user",15)}<span>我的账号</span></div>
+    <div class="mi" style="background:var(--fill);font-weight:600">{I("shield",15)}<span class="grow">企业管理后台</span><span style="color:var(--ink-blue)">{I("ext",13)}</span></div>
+    <div class="mi">{I("ext",15)}<span>退出登录</span></div>
+  </div>
+  <div class="f12 t3" style="margin-top:12px;line-height:1.6">点了以后在浏览器里打开管理后台，确认一下就进入，不用再登录。</div>'''
+
+    t1 = tile(1, "头像菜单里的入口", "当前是团队空间、你有「管理工作空间」权限时才出现", menu)
+    t2 = tile(2, "跳转链接已失效", "超过 60 秒、已经用过，或在别的浏览器里打开", f'''
+  <span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(160deg,#FF8A7A,#E0281E)">{I("alert",24,2.2)}</span>
+  <div class="f18 w7" style="margin-top:12px">这个跳转链接已经失效</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">跳转链接只能用一次，60 秒内有效。<br>请回到桌面端，从头像菜单重新进入企业管理后台。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-pri">{I("ext",14)}打开桌面工作台</button></div>''')
+    t3 = tile(3, "还没有进入管理后台", "直接打开网址、退出了，或登录已过期", f'''
+  <span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(155deg,#3478F6,#5B21B6)">{I("lock",24,2.2)}</span>
+  <div class="f18 w7" style="margin-top:12px">请从桌面端进入企业管理后台</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">管理后台不单独登录。在桌面端点右上角头像，<br>选「企业管理后台 ↗」，会自动带上你的登录。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-pri">{I("ext",14)}打开桌面工作台</button></div>''')
+    t4 = tile(4, "没有管理权限", "确认进入时按当前权限核对；进入后权限被收回也会到这里", f'''
+  <span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(160deg,#FFC54D,#FF7A00)">{I("shield",24,2.2)}</span>
+  <div class="f18 w7" style="margin-top:12px">你没有「星辰研发中心」的管理权限</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">进入企业管理后台要有「管理工作空间」权限。<br>请找空间管理员给你加上。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-pri">{I("ext",14)}打开桌面工作台</button></div>''')
+    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>企业管理后台 · 进入与失效</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
+<style>{css}</style></head><body><div class="root"><div class="eb">{t1}{t2}{t3}{t4}</div></div>
+<script src="icons.js"></script></body></html>'''
+
+
 FILES = {
     "pc-org-defaults.html": build_org_defaults(),
     "pc-member-edit.html": build_member_edit(),
@@ -833,6 +986,8 @@ FILES = {
     "m-org-members.html": build_m_org(),
     "web-admin-blueprint.html": build_web_admin(),
     "web-admin-roles.html": build_web_admin_roles(),
+    "web-admin-org.html": build_web_admin_org(),
+    "web-admin-entry.html": build_web_admin_entry(),
 }
 
 for fn, html in FILES.items():
