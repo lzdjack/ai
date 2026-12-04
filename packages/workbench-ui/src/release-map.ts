@@ -30,11 +30,15 @@ export interface ReleaseVM {
     on: boolean;
     tag: { tone: TagTone; text: string };
     from: string;
+    /** the version this ticket released, taken off by an emergency rollback */
+    fromStruck?: boolean;
     /** the new version, or a hint like 打包后读出 */
     to?: { text: string; mono: boolean; struck?: boolean };
     note: string;
   }[];
   steps: { name: string; tone: StepTone; sub: string }[];
+  /** production was rolled back past this ticket's release: what is live instead, and why */
+  rollback: { id: string; title: string; sub: string } | null;
   pkg:
     | {
         kind: 'rows';
@@ -67,7 +71,14 @@ export interface ReleaseVM {
     | { kind: 'notify'; names: string; who: string; note: string };
   table: {
     note: string;
-    rows: { stage: string; what: string; time: string; result: { tone: TagTone; text: string } }[];
+    rows: {
+      stage: string;
+      what: string;
+      time: string;
+      result: { tone: TagTone; text: string };
+      /** a red result that is not a failure of this step (an emergency rollback) */
+      calm?: boolean;
+    }[];
   };
   rail: {
     records: {
@@ -235,6 +246,24 @@ export function releaseVM(
     [...flowTasks].reverse().find((x) => x.environment.id === envId) ?? null;
   const testTask = d.flow ? taskOf(testEnv?.id) : null;
   const prodTask = d.flow ? taskOf(prodEnv?.id) : null;
+  // an emergency rollback took this ticket's change off production
+  const rolled =
+    prodTask?.status === 'effective' && prodEnv?.rolled_back?.covers_ticket
+      ? prodEnv.rolled_back
+      : null;
+  const readback = rolled ? t(`rel.rb.readback.${rolled.readback}`) : '';
+  const rolledNote = rolled
+    ? `${plain(rolled.operator_id)} · ${shortTime(rolled.finished_at, t)}`
+    : '';
+  const rolledCard = (nm: string): ReleaseVM['envs'][number] => ({
+    name: nm,
+    on: true,
+    tag: { tone: 'red', text: t('rel.env.tag.rolled_back') },
+    from: prodTask?.version ?? '',
+    fromStruck: true,
+    to: { text: rolled?.to_version ?? t('rel.env.none'), mono: true },
+    note: rolledNote,
+  });
   const toEnvMr = d.merge_requests.filter((m) => m.direction === 'to_env').at(-1);
   const toMainMr = d.merge_requests.filter((m) => m.direction === 'to_main').at(-1);
 
@@ -392,6 +421,8 @@ export function releaseVM(
       tone: 'orange',
       text: d.can.release_prod ? t('rel.pill.release_you') : t('rel.pill.release_wait'),
     };
+  else if (rolled && stage === 'production')
+    pill = { tone: 'red', text: t('rel.pill.rolled_back') };
   else if (d.flow.status === 'done') pill = { tone: 'green', text: t('rel.pill.effective') };
   else pill = { tone: 'teal', text: t('rel.pill.running', { n: Math.min(done + 1, 5) }) };
 
@@ -421,6 +452,7 @@ export function releaseVM(
   const card = (e: typeof env, primary: boolean): ReleaseVM['envs'][number] => {
     const nm = e?.name ?? t(e === prodEnv ? 'rel.env.prod' : 'rel.env.test');
     const tk = e === testEnv ? testTask : prodTask;
+    if (e === prodEnv && rolled) return rolledCard(nm);
     if (!primary) {
       // the other environment: what has to happen before it moves
       if (e === prodEnv && prodTask?.status === 'effective')
@@ -803,6 +835,40 @@ export function releaseVM(
       rowOf(`${p}_verify`, t('rel.step.verify'), verifyWhat, 'verify'),
     ],
   };
+  if (rolled && stage === 'production') {
+    table.note = t('rel.table.note_rollback');
+    table.rows.push({
+      stage: t('rel.rb.stage'),
+      what: t('rel.rb.what', {
+        who: plain(rolled.operator_id),
+        version: rolled.to_version ?? '',
+        readback,
+      }),
+      time: shortTime(rolled.finished_at, t),
+      result: { tone: 'red', text: t('rel.env.tag.rolled_back') },
+      calm: true,
+    });
+  }
+  const rollback =
+    rolled && stage === 'production'
+      ? {
+          id: rolled.id,
+          title: t('rel.rb.title', {
+            env: prodEnv?.name ?? t('rel.env.prod'),
+            version: rolled.to_version ?? '',
+          }),
+          sub: [
+            t('rel.rb.by', {
+              who: plain(rolled.operator_id),
+              at: shortTime(rolled.finished_at, t),
+            }),
+            rolled.reason ? `“${rolled.reason}”` : '',
+            readback,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        }
+      : null;
 
   // —— rail ——
   const records: ReleaseVM['rail']['records'] = d.test_records.map((r) => ({
@@ -894,6 +960,7 @@ export function releaseVM(
     pill,
     envs,
     steps,
+    rollback,
     pkg,
     side,
     table,

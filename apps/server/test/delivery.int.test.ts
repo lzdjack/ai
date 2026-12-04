@@ -2270,6 +2270,8 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
   let place = {} as { repo_id: string; environment_id: string };
   /** production versions shipped below, newest first */
   const shipped: { version: string; commit: string; revision: string }[] = [];
+  /** the ticket each production version came from */
+  const ticketOf = new Map<string, string>();
   let seq = 60;
 
   const press = async (tool: string, args: object = {}, auth = `Bearer ${owner}`) => {
@@ -2397,6 +2399,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       await new Promise((ok) => setTimeout(ok, 50));
     expect((await view(x.id)).flow?.status).toBe('done');
     shipped.unshift({ version: p.version, commit: p.commit, revision });
+    ticketOf.set(p.version, x.id);
   }
   async function ship(title: string) {
     const x = await toProduction(title);
@@ -2538,6 +2541,37 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       `select 1 from events where entity_type = 'rollbacks' and event_category = 'security_audit'`,
     );
     expect(seen.rows.length).toBe(1);
+  }, 60_000);
+
+  it('回滚后工单发布标签写明正式回滚到了哪一版；回到的那一版的单不算被撤下；再发正式恢复', async () => {
+    const prodOf = async (id: string) =>
+      (await view(id)).environments.find((e) => e.id === place.environment_id)!;
+    const [bad, kept] = [ticketOf.get(shipped[0]!.version)!, ticketOf.get(shipped[1]!.version)!];
+    expect(await prodOf(bad)).toMatchObject({
+      live_version: shipped[1]!.version,
+      previous_version: shipped[0]!.version,
+      rolled_back: {
+        from_version: shipped[0]!.version,
+        to_version: shipped[1]!.version,
+        operator_id: A.userId,
+        reason: '登录页白屏',
+        readback: 'matched',
+        business: 'passed',
+        covers_ticket: true,
+      },
+    });
+    expect((await view(bad)).people[A.userId]).toBeTruthy();
+    expect(await prodOf(kept)).toMatchObject({
+      live_version: shipped[1]!.version,
+      rolled_back: { covers_ticket: false },
+    });
+
+    await ship('回滚后再发一次正式');
+    for (const id of [bad, ticketOf.get(shipped[0]!.version)!])
+      expect(await prodOf(id)).toMatchObject({
+        live_version: shipped[0]!.version,
+        rolled_back: null,
+      });
   }, 60_000);
 
   it('没有在线的发布执行器：读发布历史马上拒绝，回滚页知道最后在线的是哪台；执行器回来后重试能读', async () => {
