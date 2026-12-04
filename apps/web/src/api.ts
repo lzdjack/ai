@@ -14,6 +14,9 @@ import {
   type RoleRow,
   type ScopedConfig,
   type AddDomainRequest,
+  type AuditExportRequest,
+  type AuditPage,
+  type AuditTypeCount,
   type WorkspaceDomain,
   type ScopedConfigProject,
   type ScopedConfigRequest,
@@ -113,6 +116,52 @@ export const adminApi = {
   verifyDomain: (id: string) => call<WorkspaceDomain>('POST', `/admin/api/domains/${id}/verify`),
   removeDomain: (id: string, rev: number) =>
     call<unknown>('DELETE', `/admin/api/domains/${id}?rev=${rev}`),
+  // 安全审计
+  auditTypes: (from: string, to: string) =>
+    items(
+      call<{ items: AuditTypeCount[] }>(
+        'GET',
+        `/admin/api/audit/types?${new URLSearchParams({ from, to }).toString()}`,
+      ),
+    ),
+  audit: (q: { from: string; to: string; types: string[]; cursor?: string }) => {
+    const qs = new URLSearchParams({ from: q.from, to: q.to });
+    if (q.types.length) qs.set('types', q.types.join(','));
+    if (q.cursor) qs.set('cursor', q.cursor);
+    return call<AuditPage>('GET', `/admin/api/audit?${qs.toString()}`);
+  },
+  /** asks for the file and hands it to the browser's download; resolves to its row count */
+  async exportAudit(r: AuditExportRequest): Promise<number> {
+    const res = await fetch('/admin/api/audit/export', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'accept-language': locale,
+        'content-type': 'application/json',
+        [ADMIN_CSRF_HEADER]: csrf,
+      },
+      body: JSON.stringify(r),
+    });
+    if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new AdminApiError(
+        res.status,
+        String(json.code ?? 'common.internal'),
+        String(json.message ?? res.statusText),
+        json.data as Record<string, unknown> | undefined,
+      );
+    }
+    const name =
+      /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ??
+      `security-audit.${r.format}`;
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return Number(res.headers.get('x-audit-count') ?? 0);
+  },
   /** /admin's own change stream (ws_tickets channel 'admin'), with a ticket good for 15 seconds */
   async streamUrl(): Promise<string> {
     const { ticket } = await call<{ ticket: string }>('POST', '/admin/api/ws-ticket');

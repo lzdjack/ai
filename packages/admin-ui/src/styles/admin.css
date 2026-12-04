@@ -388,3 +388,45 @@
 .adm-dom-tr .cc-tag {
   justify-self: start;
 }
+
+/* 安全审计 */
+.adm-aud-filter {
+  flex: none;
+  padding: 12px 16px;
+  gap: 12px;
+}
+.adm-aud-label {
+  width: 34px;
+  flex: none;
+}
+.adm-aud-date {
+  width: 150px;
+}
+.adm-aud-n {
+  opacity: 0.7;
+}
+.adm-aud-list {
+  flex: 1;
+  padding: 14px 16px 10px;
+  gap: 0;
+}
+.adm-aud-tr {
+  display: grid;
+  grid-template-columns: 128px 96px 132px 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--hair);
+}
+.adm-aud-tr.is-head {
+  padding-bottom: 8px;
+}
+.adm-aud-tr.is-row {
+  height: 44px;
+}
+.adm-aud-tr .cc-tag {
+  justify-self: start;
+}
+.adm-aud-num {
+  font-variant-numeric: tabular-nums;
+}

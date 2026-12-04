@@ -115,7 +115,13 @@ export function listAuditTypes(
 }
 
 /** the list, newest first, by `seq` */
-export function listAudit(db: Db, userId: string, wsId: string, q: AuditQuery) {
+export function listAudit(
+  db: Db,
+  max: number | undefined,
+  userId: string,
+  wsId: string,
+  q: AuditQuery,
+) {
   const r = rangeOf(q.from, q.to, typesOf(q.types));
   const limit = q.limit ?? PAGE;
   return asAuditor(db, userId, wsId, async (tx, ctx) => {
@@ -145,7 +151,12 @@ export function listAudit(db: Db, userId: string, wsId: string, q: AuditQuery) {
       detail: detailOf(e),
     }));
     const more = rows.length > limit;
-    return { items, next_cursor: more ? String(shown.at(-1)!.seq) : null, has_more: more };
+    return {
+      items,
+      next_cursor: more ? String(shown.at(-1)!.seq) : null,
+      has_more: more,
+      export_max: max ?? AUDIT_EXPORT_MAX,
+    };
   });
 }
 
@@ -158,12 +169,17 @@ function cell(v: unknown): string {
 
 const typeLabel = (t: string, l: Locale) =>
   hasText(`adm.aud.type.${t}`) ? tr(`adm.aud.type.${t}`, undefined, l) : t;
-const actionLabel = (t: string, a: string, l: Locale) =>
-  hasText(`adm.aud.act.${t}.${a}`)
-    ? tr(`adm.aud.act.${t}.${a}`, undefined, l)
-    : hasText(`adm.aud.act.${a}`)
-      ? tr(`adm.aud.act.${a}`, undefined, l)
-      : a;
+/** a plugin change says which (install, disable…); otherwise by type and action */
+function actionLabel(e: Ev, l: Locale) {
+  const change = detailOf(e)?.change;
+  for (const k of [
+    typeof change === 'string' ? `adm.aud.act.${e.entityType}.${change}` : null,
+    `adm.aud.act.${e.entityType}.${e.actionKind}`,
+    `adm.aud.act.${e.actionKind}`,
+  ])
+    if (k && hasText(k)) return tr(k, undefined, l);
+  return e.actionKind;
+}
 /** lets spreadsheets read the CSV as UTF-8 */
 const BOM = String.fromCharCode(0xfeff);
 const day = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, '');
@@ -222,7 +238,7 @@ export function exportAudit(
             (e.actorUserId ? '' : tr('adm.aud.system', undefined, locale)),
           who(e.actorUserId)?.email,
           typeLabel(e.entityType, locale),
-          actionLabel(e.entityType, e.actionKind, locale),
+          actionLabel(e, locale),
           e.entityDisplay,
           who(subjectOf(e))?.name,
           e.projectId,

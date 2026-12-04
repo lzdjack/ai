@@ -231,7 +231,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
   });
   app.get('/admin/api/audit', { schema: { querystring: AuditQuery } }, async (req) => {
     const a = await auth(req);
-    return audit.listAudit(db, a.userId, a.workspaceId, req.query as AuditQuery);
+    return audit.listAudit(db, s.auditExportMax, a.userId, a.workspaceId, req.query as AuditQuery);
   });
   app.post(
     '/admin/api/audit/export',

@@ -358,10 +358,19 @@ export const AuditEvent = Type.Object({
 });
 export type AuditEvent = Static<typeof AuditEvent>;
 
+/** `GET /admin/api/audit`: a page, and how many rows one export may hold */
+export const AuditPage = Type.Object({
+  items: Type.Array(AuditEvent),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+  export_max: Type.Integer(),
+});
+export type AuditPage = Static<typeof AuditPage>;
+
 export const AuditExportRequest = Type.Object({
   from: AuditFilter.from,
   to: AuditFilter.to,
   types: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 50 }),
-  format: Type.Union(AUDIT_EXPORT_FORMATS.map((f) => Type.Literal(f))),
+  format: Type.Union([Type.Literal('csv'), Type.Literal('json')]),
 });
 export type AuditExportRequest = Static<typeof AuditExportRequest>;
