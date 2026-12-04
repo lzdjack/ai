@@ -12,7 +12,7 @@ import {
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { environments, projects, releaseConfigs, repos, repoTargets } from '../db/schema/index.ts';
-import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
 
 /** With several released repositories the project shows its most limited one. */
@@ -60,7 +60,12 @@ export function myCapabilities(db: Db, userId: string, ws: string): Promise<MyCa
     for (const p of ps) {
       const perms = await permissionsOf(tx, userId, p.id);
       const tiers = envs.filter((e) => e.projectId === p.id).map((e) => e.tier);
+      // a deny rule wins whoever the policy names (06 §2.3)
+      const denied = new Set<string>();
+      for (const k of new Set(Object.values(PERMISSION)))
+        if (await deniedTo(tx, userId, k, p.id)) denied.add(k);
       const may = (policy: ActorPolicy, permission: string): CapabilityState => {
+        if (denied.has(permission)) return 'no';
         if (policy.type === 'users') return (policy.users ?? []).includes(userId) ? 'yes' : 'no';
         if (policy.type === 'reporter') return 'reported';
         if (policy.type === 'assignee') return 'own';
