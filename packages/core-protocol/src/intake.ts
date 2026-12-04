@@ -98,6 +98,21 @@ export interface TicketSourceConnector {
     credential: Record<string, unknown>,
     q: { conditions: IntakeCondition[]; since: string | null; limit: number },
   ): Promise<{ items: IntakeItem[]; total: number }>;
+  /**
+   * Where reports the core still works on stand now (M2k-1): withdrawn (gone, or the platform's own
+   * 撤回) or closed on the platform. Asked once per collection for open tickets only; a report left
+   * out of the answer is taken as open. Without it the core never warns about a recall.
+   */
+  states?(
+    config: Record<string, unknown>,
+    credential: Record<string, unknown>,
+    externalIds: string[],
+  ): Promise<SourceState[]>;
+}
+
+export interface SourceState {
+  external_id: string;
+  state: 'open' | 'recalled' | 'closed';
 }
 
 // ---------- API ----------
