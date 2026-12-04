@@ -5,3 +5,5 @@ export * from './entry.ts';
 export * from './matcher.ts';
 export * from './repro.ts';
 export * from './login.ts';
+export * from './interactive.ts';
+export * from './record.ts';

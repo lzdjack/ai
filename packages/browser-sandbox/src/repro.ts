@@ -1,6 +1,7 @@
 // Host side of one browser repro run (docs/06 §5.2, §5.7): starts the browser container (no network),
-// answers every request it makes through DistAssetMatcher, drives the declarative steps and records
-// screenshots, the replacement invariants and the page's own errors (redacted).
+// answers every request it makes through DistAssetMatcher (mock rules first), drives the declarative
+// steps and records screenshots, the replacement invariants and the page's own errors (redacted); with
+// `record`, also the video, replay.json and, for a run that went against expectation, the trace.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,10 +12,12 @@ import type {
   BrowserStep,
   DistReplaceInvariants,
   MockRule,
+  ReplayFile,
 } from '@cloudcraft/core-protocol';
 import { locatorError } from '@cloudcraft/core-protocol';
 import { INTEGRITY_GUARD, rewriteEntry } from './entry.ts';
 import { DistAssetMatcher } from './matcher.ts';
+import { Recorder, redactTrace, sha256Of } from './record.ts';
 import { fetchUpstream, openBrowser, type Msg } from './session.ts';
 
 export interface BrowserRunOptions {
@@ -29,8 +32,14 @@ export interface BrowserRunOptions {
   prefix: string;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** answers injected for matching requests (06 §14.6 item 6); refused when non-empty until M2i-2 */
+  /** answers injected for matching requests (06 §5.2 route interception, §14.6 item 6) */
   mockRules?: MockRule[];
+  /** record the run (06 §5.2): the video needs ffmpeg on the host, replay.json does not */
+  record?: { ffmpeg: string };
+  /** what this run should do; a trace is kept when it does otherwise (default: pass) */
+  expectPass?: boolean;
+  /** values to take out of the trace wherever they appear (accounts, cookies) */
+  secrets?: string[];
 }
 
 export interface BrowserStepResult {
@@ -40,6 +49,9 @@ export interface BrowserStepResult {
   ms: number;
   error?: string;
   actual?: string | null;
+  /** on the video's clock, when recorded */
+  start_ms?: number;
+  end_ms?: number;
 }
 
 export interface BrowserRunResult {
@@ -57,8 +69,9 @@ export interface BrowserRunResult {
   denied: string[];
   /** old production chunks the page asked for (STALE_PROD_CHUNK_REQUESTED) */
   stale: string[];
-  /** the recorded session's replay.json and, for failed runs, the trace (06 §5.2; written from M2i-1) */
-  replay?: { file: string; sha256: string };
+  /** the recorded session (06 §5.2): video, replay.json, and the trace of a run gone unexpectedly */
+  video?: { file: string; sha256: string };
+  replay?: { file: string; sha256: string; duration_ms: number };
   trace?: { file: string; sha256: string };
   error?: string;
   ms: number;
@@ -95,9 +108,26 @@ const MIME: Record<string, string> = {
   '.map': 'application/json',
 };
 
+/** The mock rule that answers a request: the first whose prefix and method match. */
+export function mockFor(rules: MockRule[], envUrl: string, url: string, method: string) {
+  return rules.find(
+    (r) =>
+      url.startsWith(new URL(r.url, envUrl).href) &&
+      (!r.method || r.method.toUpperCase() === method.toUpperCase()),
+  );
+}
+
+export const mockAnswer = (r: MockRule, origin?: string) => ({
+  status: r.status,
+  headers: {
+    'content-type': r.content_type ?? 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    ...(origin ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {}),
+  },
+  body: Buffer.from(r.body).toString('base64'),
+});
+
 export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunResult> {
-  // a mock that is silently not served would make a repro pass or fail for the wrong reason
-  if (o.mockRules?.length) throw new Error('browser-sandbox: mockRules are not served yet');
   const started = Date.now();
   const m = new DistAssetMatcher({
     distDir: o.distDir,
@@ -128,6 +158,8 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
 
   const answer = async (req: Msg): Promise<Record<string, unknown>> => {
     const url = String(req.url);
+    const mock = mockFor(o.mockRules ?? [], o.envUrl, url, String(req.method));
+    if (mock) return mockAnswer(mock, (req.headers as Record<string, string>).origin);
     const d = m.decide(url, req.nav === true);
     if (d.kind === 'denied') {
       res.denied.push(redactUrl(url));
@@ -170,12 +202,15 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     }
   };
 
+  const rec = o.record ? new Recorder(path.join(o.outDir, `${o.prefix}-frames`)) : null;
+  const replay: ReplayFile['steps'] = [];
   const session = openBrowser({
     sandbox: o.sandbox,
     answer,
-    init: { initScript: INTEGRITY_GUARD },
+    init: { initScript: INTEGRITY_GUARD, trace: !!rec },
     onEvent: (msg) => {
-      if (msg.t === 'console' || msg.t === 'pageerror')
+      if (msg.t === 'frame') rec?.frame(String(msg.data));
+      else if (msg.t === 'console' || msg.t === 'pageerror')
         res.console_errors.push(redactText(String(msg.text)));
       else if (msg.t === 'crash') res.invariants.page_crash = true;
     },
@@ -199,10 +234,13 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
   o.signal?.addEventListener('abort', onAbort, { once: true });
   try {
     await session.ready;
+    if (rec) await cmd({ op: 'record_start' });
     const steps: BrowserStep[] = o.repro.steps;
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i]! as Record<string, unknown>;
       const t0 = Date.now();
+      const at = rec?.now();
+      const errorsBefore = res.console_errors.length;
       const op = Object.keys(s).find((k) =>
         ['goto', 'click', 'fill', 'select', 'expect_text', 'screenshot'].includes(k),
       )!;
@@ -219,8 +257,11 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
         r = await cmd({ op, text: s.expect_text, in: s.in, mode: s.mode });
       else r = await cmd({ op, loc, value: s.value });
 
-      const data = r.data as { ok?: boolean; actual?: string | null } | undefined;
+      const data = r.data as
+        | { ok?: boolean; actual?: string | null; box?: ReplayFile['steps'][number]['box'] }
+        | undefined;
       const ok = r.ok === true && (op !== 'expect_text' || data?.ok === true);
+      const end = rec?.now();
       res.steps.push({
         step: i,
         op,
@@ -228,7 +269,18 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
         ms: Date.now() - t0,
         ...(r.error ? { error: String(r.error) } : {}),
         ...(op === 'expect_text' && data ? { actual: data.actual ?? null } : {}),
+        ...(at !== undefined ? { start_ms: at, end_ms: end! } : {}),
       });
+      if (at !== undefined)
+        replay.push({
+          step: i,
+          op,
+          ok,
+          start_ms: at,
+          end_ms: end!,
+          box: data?.box ?? null,
+          errors: res.console_errors.slice(errorsBefore, errorsBefore + 5),
+        });
       if (!ok) {
         res.failed_step = i;
         res.failed_on_assert = op === 'expect_text' && r.ok === true && !res.invariants.page_crash;
@@ -240,6 +292,7 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
       res.passed = !res.invariants.page_crash;
       await shot('final');
     }
+    if (rec) await recorded(rec);
   } catch (e) {
     res.error = (e as Error).message;
   } finally {
@@ -249,4 +302,33 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
   }
   res.ms = Date.now() - started;
   return res;
+
+  /** the video ends 1.5 s after the last step (06 §5.2), so its outcome stays on screen */
+  async function recorded(r: Recorder) {
+    await new Promise((ok) => setTimeout(ok, 1500));
+    await cmd({ op: 'record_stop' });
+    const duration = r.now();
+    const base = path.join(o.outDir, o.prefix);
+    const video = await r.encode(o.record!.ffmpeg, `${base}-replay.mp4`, duration);
+    if (video) res.video = video;
+    const file: ReplayFile = {
+      schema: 1,
+      duration_ms: duration,
+      viewport: { width: 1280, height: 800 },
+      steps: replay,
+    };
+    fs.writeFileSync(`${base}-replay.json`, JSON.stringify(file));
+    res.replay = {
+      file: `${base}-replay.json`,
+      sha256: sha256Of(`${base}-replay.json`),
+      duration_ms: duration,
+    };
+    const keep = res.passed !== (o.expectPass ?? true) || !!res.error;
+    const t = await cmd({ op: 'trace_stop', keep });
+    if (keep && t.ok && typeof t.data === 'string') {
+      const zip = redactTrace(Buffer.from(t.data, 'base64'), o.secrets ?? [], redactText);
+      fs.writeFileSync(`${base}-trace.zip`, zip);
+      res.trace = { file: `${base}-trace.zip`, sha256: sha256Of(`${base}-trace.zip`) };
+    }
+  }
 }

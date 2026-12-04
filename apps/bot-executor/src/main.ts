@@ -57,6 +57,8 @@ const Env = Type.Object({
   CC_ATLAS_MAX_TOKENS: Type.Integer({ minimum: 0, default: ATLAS_DEFAULTS.maxTokens }),
   /** commits of a repository whose atlas is kept (06 §3.6) */
   CC_ATLAS_KEEP: Type.Integer({ minimum: 1, default: ATLAS_DEFAULTS.keep }),
+  /** encodes the browser runs' videos (06 §5.2); without it a run keeps replay.json and screenshots */
+  CC_FFMPEG: Type.String({ default: 'ffmpeg' }),
 });
 type Env = Static<typeof Env>;
 
@@ -187,6 +189,7 @@ const handlers: Record<string, StepHandler> = {
     gitAuth,
     labels,
     uploadEvidence,
+    ffmpeg: env.CC_FFMPEG,
   }),
 };
 /** By node kind; a deterministic_verify node names its check in config.action. */
