@@ -1,6 +1,9 @@
 // The desktop → /admin handoff and the /admin session (docs/06 §10.1): a 60-second one-time code,
 // traded once for an HttpOnly cookie; /admin never takes a Bearer token, writes need the CSRF token,
 // and the permission to manage the workspace is checked again on every request.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -21,6 +24,7 @@ const { settings } = testAccounts();
 let ownerTok = '';
 let memberTok = '';
 let memberId = '';
+const webDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-admin-web-'));
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -28,7 +32,11 @@ beforeAll(async () => {
   su = new pg.Client({ connectionString: t.superUrl });
   await su.connect();
   A = await seedSpace(db, 'admin-a');
+  fs.mkdirSync(path.join(webDir, 'assets'));
+  fs.writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>admin</title>');
+  fs.writeFileSync(path.join(webDir, 'assets', 'app-1a2b.js'), 'export {};');
   server = buildApp({
+    adminWebDir: webDir,
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
     accounts: settings,
@@ -56,6 +64,7 @@ afterAll(async () => {
   await server?.close();
   await db?.close();
   await t?.drop();
+  fs.rmSync(webDir, { recursive: true, force: true });
 });
 
 type Res = { status: number; body: Record<string, unknown>; cookie: string | undefined };
@@ -261,5 +270,29 @@ describe('/admin session (06 §10.1)', () => {
     });
     expect(changed.status).toBe(200);
     expect((await call('GET', '/admin/api/session', { cookie: again.cookie })).status).toBe(401);
+  });
+});
+
+describe('/admin page served by cc-app (06 §10.1)', () => {
+  it('serves the page on its own paths, never framed or cached, and keeps /admin/api apart', async () => {
+    const page = await server.inject({ url: '/admin/org?x=1' });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).toContain('<title>admin</title>');
+    expect(page.headers['content-type']).toMatch(/^text\/html/);
+    expect(page.headers['cache-control']).toBe('public, max-age=0');
+    expect(page.headers['x-frame-options']).toBe('DENY');
+    expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+    expect(page.headers['content-security-policy']).toContain("script-src 'self';");
+    expect((await server.inject({ url: '/admin/' })).body).toBe(page.body);
+    expect((await server.inject({ url: '/admin' })).headers.location).toBe('/admin/');
+    const js = await server.inject({ url: '/admin/assets/app-1a2b.js' });
+    expect(js.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect((await server.inject({ url: '/admin/assets/gone.js' })).statusCode).toBe(404);
+    expect((await server.inject({ url: '/admin/../package.json' })).body).not.toContain('"name"');
+    // an unknown API path is a 404, not the page; known ones answer as before
+    const api = await server.inject({ url: '/admin/api/nope' });
+    expect(api.statusCode).toBe(404);
+    expect(api.headers['content-type']).toMatch(/json/);
+    expect((await server.inject({ url: '/admin/api/session' })).statusCode).toBe(401);
   });
 });

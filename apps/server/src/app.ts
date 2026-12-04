@@ -9,6 +9,7 @@ import { LeaseLostError, RunnerAuthError, type Db } from './db/client.ts';
 import { NotFoundError, RevConflictError } from './db/write.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { adminRoutes } from './routes/admin-routes.ts';
+import { adminWebRoutes } from './routes/admin-web.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { assistantRoutes } from './routes/assistant-routes.ts';
@@ -57,6 +58,8 @@ export function buildApp(o: {
   modelProxy?: ModelProxy;
   /** running plugins' tools (06 §12.2); without it a call answers capability.unavailable */
   plugins?: PluginSettings;
+  /** apps/web's build, served under /admin/ (main: CC_ADMIN_WEB_DIR or apps/web/dist); none: not served */
+  adminWebDir?: string;
   logger?: boolean;
 }) {
   const evidenceDir = o.evidenceDir ?? path.join(os.tmpdir(), 'cc-evidence');
@@ -108,6 +111,11 @@ export function buildApp(o: {
   runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir);
   accountRoutes(app, o.db, o.accounts);
   adminRoutes(app, o.db, o.accounts);
+  if (o.adminWebDir && !adminWebRoutes(app, o.adminWebDir))
+    app.log.warn(
+      { dir: o.adminWebDir },
+      '/admin page not built; run pnpm --filter @cloudcraft/web build',
+    );
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins);
