@@ -12,6 +12,8 @@
     "prepare": "lefthook install",
     "verify": "node tools/verify.mjs",
     "gen": "node tools/gen.mjs",
+    "i18n:sync": "tsx tools/i18n/sync.ts",
+    "i18n:check": "tsx tools/i18n/check.ts",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint . --max-warnings 0 --cache --cache-location node_modules/.cache/eslint/",
     "format": "prettier --write .",

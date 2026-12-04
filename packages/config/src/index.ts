@@ -39,6 +39,8 @@ export const ConfigSchema = Type.Object({
   CC_LLM_BASE_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   CC_LLM_MODEL: Type.Optional(Type.String({ minLength: 1 })),
   CC_LLM_API_KEY: Type.Optional(Type.String()),
+  // pnpm i18n:sync 补译用的模型（06 §9.2），不填就用 CC_LLM_MODEL；挑一个便宜的轻模型就够
+  I18N_LLM_MODEL: Type.Optional(Type.String({ minLength: 1 })),
   // 独立复核（06 §5.7）：交付后换一个模型只读看一遍、列出疑点，不挡审核。填了才复核，填成和修复同一个
   // 模型不算数；空间用自己的模型网关时由空间自己指定复核模型。超时只影响复核，不影响交付
   CC_REVIEW_MODEL: Type.Optional(Type.String({ minLength: 1 })),
@@ -103,7 +105,8 @@ export const ConfigSchema = Type.Object({
   // 其他插件（06 §12.2）：按模块名加载，逗号分隔，默认导出带 manifest；连接器插件不用再列。
   // 列在这里只是进插件市场，装不装由团队决定
   CC_MODULE_PLUGINS: Type.String({
-    default: '@cloudcraft/module-rollback-apollo,@cloudcraft/module-token-cost',
+    default:
+      '@cloudcraft/module-rollback-apollo,@cloudcraft/module-token-cost,@cloudcraft/theme-high-contrast',
   }),
   // 卸载插件后保留授权快照的天数，期内重装恢复拒绝规则（06 §12.2）
   CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),

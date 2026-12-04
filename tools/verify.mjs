@@ -102,6 +102,8 @@ step('生成物是否最新', () => {
 
 step('测试', () => run(bin('vitest'), ['run', '--reporter=dot']));
 
+step('英文词典', () => run(bin('tsx'), ['tools/i18n/check.ts']));
+
 const changed = changedFiles();
 
 step('设计对照表', () => {
