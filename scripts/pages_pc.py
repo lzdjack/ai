@@ -1112,6 +1112,111 @@ def p_aiset():
   <div class="f13" style="line-height:1.6">林某 加了「要改接口约定或数据库」</div><div class="f12 t3">11-12 10:05</div></div>''')
     return left + main + right
 
+# ---------- 设置 · 全局 AI · 按单选模型（M2f-2）----------
+_RT_GRID = "grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) 168px 44px"
+
+
+def _rt_head(*cols):
+    return f'<div class="f11 t3 w6" style="display:grid;{_RT_GRID};gap:12px;padding:6px 0">{"".join(f"<span>{c}</span>" for c in cols)}</div>'
+
+
+def _rt_row(n, who, sub, use, use_sub, score, score_sub, op="改", last=False):
+    num = f'<span class="ic-box" style="width:20px;height:20px;border-radius:6px;font-size:11px;background:var(--fill);color:var(--text-2)">{n}</span>' if n else '<span style="width:20px"></span>'
+    return f'''<div style="display:grid;{_RT_GRID};gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--hair)">
+  <div class="row g8" style="min-width:0">{num}<div class="col" style="min-width:0"><span class="f13 w6 ell">{who}</span><span class="f11 t3 ell">{sub}</span></div></div>
+  <div class="col" style="min-width:0"><span class="f13 mono ell">{use}</span><span class="f11 t3 ell">{use_sub}</span></div>
+  <div class="col">{score}<span class="f11 t3">{score_sub}</span></div>
+  <span class="f12 lnk" style="text-align:right">{op}</span></div>'''
+
+
+def _aiset_left():
+    nv = "".join(f'<div class="sn{" on" if n=="全局 AI" else ""}"><span class="si" style="background:{bg}">{I(ic,14,2)}</span>{n}<em{" style=\"color:var(--ink-orange)\"" if e=="!" else ""}>{e}</em></div>' for ic, bg, n, e in SET_NAV)
+    return f'''<section class="glass pn" style="width:240px;flex:none;padding:16px 4px 10px">
+  <div class="row" style="padding:0 14px 6px"><span class="f18 w7">设置</span></div>{nv}
+</section>'''
+
+
+def _aiset_main(routes_note=True):
+    G = lambda t: f'<span class="f13 w6" style="color:var(--ink-green)">{t}</span>'
+    O = lambda t: f'<span class="f13 w6" style="color:var(--ink-orange)">{t}</span>'
+    routes = f'''<div class="card" style="padding:12px 16px 8px">
+    <div class="row g8" style="margin-bottom:2px"><span class="sec grow">按单选模型</span><span class="f12 t3">从上往下，第一条对上的生效</span><span class="f12 lnk" style="margin-left:10px">+ 加一条</span></div>
+    {_rt_head("哪些单", "用什么", "最近跑分", "")}
+    {_rt_row(1, "审批 · 全部仓库", "打回后重修", "gpt-6.2-sol", "Pi · 思考深一些", G("修好 9 / 10"), "11-30 · 平均 2 分 10 秒")}
+    {_rt_row(2, "OKR · okr-web", "全部题型", "qwen3-coder-plus", "Pi · 默认思考", O("修好 7 / 10"), "10-21 · 超过 30 天")}
+    {_rt_row(None, "其余的单", "没对上上面任何一条", "主力模型", "上面「连接」里的", '<span class="f13 w6">修好 13 / 15</span>', "11-28 · 题库", op="")}
+  </div>'''
+    runs = f'''<div class="card" style="padding:12px 16px 8px">
+    <div class="row g8" style="margin-bottom:2px"><span class="sec grow">跑分</span><span class="f12 t3">在执行器所在的机器上跑，跑完自动列在这里</span><span class="row g6 f12 lnk" style="margin-left:10px">{I("copy",12,2.2)}复制命令</span></div>
+    <div class="f11 t3 w6" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 92px 92px 70px 64px;gap:12px;padding:6px 0"><span>名称</span><span>引擎 · 模型</span><span>修好</span><span>平均耗时</span><span>花费</span><span style="text-align:right">时间</span></div>
+    {"".join(f'<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 92px 92px 70px 64px;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--hair)"><span class="f13 w6 ell">{a}</span><span class="f12 mono t2 ell">{b}</span><span class="f13">{c}<span class="f11 t3"> · {p}</span></span><span class="f12 t2">{d}</span><span class="f12 t2">{e}</span><span class="f12 t3" style="text-align:right">{f}</span></div>' for a,b,c,p,d,e,f in [
+        ("审批打回单 · 换推理模型", "Pi · gpt-6.2-sol", "9 / 10", "审批", "2 分 10 秒", "$4.12", "11-30"),
+        ("审批打回单 · 现在的", "Pi · 主力模型", "6 / 10", "审批", "1 分 52 秒", "$2.70", "11-30"),
+        ("题库基线", "Pi · 主力模型", "13 / 15", "题库", "1 分 51 秒", "—", "11-28"),
+    ])}
+  </div>'''
+    return f'''<main class="glass pn grow" style="min-width:0">
+<header class="thead"><div class="row g10"><div class="col grow"><h1>全局 AI</h1><div class="f12 t3" style="margin-top:2px">所有项目共用 · 只有管理员能改 · 改了从下一轮开始生效</div></div>
+  <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「打回的单用哪个模型？」</span></div></header>
+<div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 88%,transparent);mask-image:linear-gradient(180deg,#000 88%,transparent)">
+  <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:4px"><span class="sec grow">连接</span><span class="row g6 f12" style="color:var(--ink-green)">{I("check",13,3)}已连通 · 今天 10:12 试过，1.2 秒</span><span class="btn2 sm a-sec" style="background:var(--fill);margin-left:8px">{I("refresh",13)}再试一下</span></div>
+    <div class="kv2"><span class="t2">AI 引擎</span><span class="f13 w6">Pi（默认内置 · 多模型）</span></div>
+    <div class="kv2"><span class="t2">主力模型</span><span class="row g8"><span class="f13 w6 mono">gpt-6.2-mini</span><span class="f12 t3">OpenAI 兼容网关</span></span></div></div>
+  {routes}
+  {runs}
+  <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">Bot 可以自己做的事</span><span class="f12 t3">没勾的要等人点</span></div>
+    <div class="row g10" style="padding:5px 0;border-top:1px solid var(--hair)"><span class="cbx on">{I("check",12,3)}</span><span class="f13 w6" style="width:190px;flex:none">复现问题</span><span class="f12 t3 grow">在目标环境用登记过的账号操作页面</span></div></div>
+</div>
+</main>'''
+
+
+def _aiset_right():
+    return aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">运行情况</div>
+  <div class="kv2"><span class="t2">在线的 Bot</span><span class="f13 w6">3 个</span></div>
+  <div class="kv2"><span class="t2">今天调用</span><span class="f13">126 次</span></div>
+  <div class="kv2"><span class="t2">失败</span><span class="f13" style="color:var(--ink-green)">0 次</span></div>
+  <div class="kv2"><span class="t2">平均响应</span><span class="f13">1.4 秒</span></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">最近改动</div>
+  <div class="f13" style="line-height:1.6">林某 加了按单选模型「审批 · 打回后重修」</div><div class="f12 t3">11-30 17:05 · 依据跑分「审批打回单 · 换推理模型」</div>
+  <div class="hr" style="margin:10px 0"></div>
+  <div class="f13" style="line-height:1.6">林某 把「一次修复的上限」改成 40 分钟</div><div class="f12 t3">11-26 09:40</div></div>''')
+
+
+def p_aiset_routes():
+    return _aiset_left() + _aiset_main() + _aiset_right()
+
+
+def p_aiset_route_dlg():
+    def field(label, body, sub=""):
+        return f'''<div class="row g12" style="padding:7px 0"><span class="f13 t2" style="width:72px;flex:none">{label}</span><div class="grow" style="min-width:0">{body}</div>{f'<span class="f11 t3" style="width:150px;flex:none">{sub}</span>' if sub else ""}</div>'''
+    sel = lambda v, ic="layers": f'<span class="cc-select cc-select-sm" style="width:100%">{I(ic,13)}<span class="cc-sel-val">{v}</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",13)}</span></span>'
+    seg = '<div class="cc-seg cc-seg-sm"><span style="height:100%">全部</span><span style="height:100%">首次修</span><span class="on" style="height:100%">打回后重修</span></div>'
+    model = '<label class="cc-input cc-input-sm" style="width:100%"><span class="f13 mono">qwen3-coder-plus</span></label>'
+    think = '<div class="cc-seg cc-seg-sm"><span style="height:100%">默认</span><span style="height:100%">浅一些</span><span class="on" style="height:100%">深一些</span></div>'
+    sc = lambda name, model, n, sub, color, w="w6": f'''<div style="display:grid;grid-template-columns:96px minmax(0,1fr) 108px;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--hair)"><span class="f12 t3">{name}</span><span class="f12 mono t2 ell">{model}</span><span class="col" style="text-align:right"><span class="f13 {w}" style="color:{color}">{n}</span><span class="f11 t3">{sub}</span></span></div>'''
+    dlg = f'''<div class="scrim"></div>
+<div class="dlg" style="left:50%;top:50%;width:650px;transform:translate(-50%,-50%);padding:20px 22px">
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#B79CFF,#7A55E8)">{I("spark",16,2.2)}</span><div class="col grow"><span class="f18 w7">加一条按单选模型</span><span class="f12 t3">对上的单从下一轮开始用这里的模型；保存前要有这个模型最近 30 天的跑分</span></div><span class="cc-close">{I("x",16,2.2)}</span></div>
+  <div class="f12 t3 w6" style="margin-top:14px">哪些单</div>
+  {field("项目", sel("审批"))}
+  {field("仓库", sel("全部仓库", "git"))}
+  {field("题型", seg, "打回后重修：第 2 轮起")}
+  <div class="f12 t3 w6" style="margin-top:10px">用什么</div>
+  {field("引擎", sel("Pi（默认内置）", "bot"), "只列有执行器在线的引擎")}
+  {field("模型", model, "连接里的网关要有这个模型")}
+  {field("思考", think)}
+  <div class="card" style="margin-top:12px;padding:10px 14px 4px;background:var(--fill)">
+    <div class="row g8"><span class="sec grow">最近跑分 · 审批</span><span class="f12 t3">近 30 天</span></div>
+    {sc("现在用的", "Pi · 主力模型 gpt-6.2-mini", "修好 6 / 10", "11-30 · 1 分 52 秒", "var(--text)")}
+    {sc("新选的", "Pi · qwen3-coder-plus · 深一些", "没有跑分", "先跑一次再保存", "var(--ink-orange)")}
+  </div>
+  <div class="row g8 adm-callout" style="margin-top:12px;padding:9px 12px;border-radius:10px;background:color-mix(in srgb,var(--orange) 9%,transparent)">{I("alert",14,2.2,style="color:var(--ink-orange);flex:none")}<span class="f12 t2" style="line-height:1.55">这个模型在审批项目还没有跑过分，不能保存。在执行器所在的机器上用它跑一批审批的用例，跑完回到这里就能保存。</span><span class="row g6 f12 lnk" style="flex:none">{I("copy",12,2.2)}复制命令</span></div>
+  <div class="row g10" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--hair)"><span class="f12 t3 grow">进行中的单沿用开工时的模型</span><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri" style="padding:0 18px;opacity:.45">{I("check",14,2.6)}保存</span></div>
+</div>'''
+    return _aiset_left() + _aiset_main() + _aiset_right() + '<!--OVERLAY-->' + dlg
+
+
 # =====================================================================
 # 13. 设置 · 来源采集（单子有没有收进来）
 # =====================================================================
@@ -2655,6 +2760,8 @@ PAGES = {
     "relconfig": ("设置 · 项目 · 发布配置", "set", p_relconfig()),
     "relconfig-locked": ("设置 · 项目 · 发布配置", "set", p_relconfig(locked=True)),
     "aiset": ("设置 · 全局 AI", "set", p_aiset()),
+    "aiset-routes": ("设置 · 全局 AI · 按单选模型", "set", p_aiset_routes()),
+    "aiset-route-new": ("设置 · 全局 AI · 加一条按单选模型", "set", p_aiset_route_dlg()),
     "runners": ("设置 · 执行器", "set", p_runners()),
     "connectors": ("设置 · 连接器", "set", p_connectors()),
     "source": ("设置 · 来源采集", "set", p_source()),

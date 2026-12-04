@@ -142,6 +142,8 @@ RENDERS = [
     ("v5/pc-relconfig.html", "", "pages/PC-设置-项目-发布配置"),
     ("v5/pc-relconfig-locked.html", "", "pages/PC-设置-项目-发布配置-企业锁定"),
     ("v5/pc-aiset.html", "", "pages/PC-设置-全局AI"),
+    ("v5/pc-aiset-routes.html", "", "pages/PC-设置-全局AI-按单选模型"),
+    ("v5/pc-aiset-route-new.html", "", "pages/PC-设置-全局AI-加一条按单选模型"),
     ("v5/pc-members.html", "", "pages/PC-设置-成员与身份"),
     ("v5/pc-myacct.html", "", "pages/PC-设置-我的账号"),
     ("v5/pc-runners.html", "", "pages/PC-设置-执行器"),

@@ -1,9 +1,9 @@
 // Eval runs and their scores (docs/06 §8 第 6 项, M2f-1): a replay batch under one configuration keeps
 // one row per case; comparing batches sums those rows in SQL, by the same rules as the replay report
 // (tools/eval/cases-lib.ts tally): passes with hidden tests, passes without, and rejected cases apart.
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
-import { EVAL_STAGES, evalCases, evalResults, evalRuns } from '../db/schema/index.ts';
+import { EVAL_STAGES, evalCases, evalResults, evalRuns, projects } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
 
 export type EvalStage = (typeof EVAL_STAGES)[number];
@@ -255,4 +255,78 @@ export async function evalCasesOfRuns(tx: Tx, runIds: string[]): Promise<EvalCas
     out.set(r.case_id, row);
   }
   return [...out.values()];
+}
+
+export interface EvalRunBrief {
+  id: string;
+  name: string;
+  engine: string | null;
+  model: string | null;
+  /** names of the projects the scored cases came from */
+  projects: string[];
+  /** approved cases fixed (hidden tests passed, or the platform check where there are none) */
+  fixed: number;
+  /** approved cases that ran */
+  of: number;
+  avg_ms: number | null;
+  cost_usd: number | null;
+  finished_at: Date;
+}
+
+/**
+ * Finished runs with their score, newest first (按单选模型, M2f-2): optionally only one engine and
+ * model, and only the cases of one project, which is what a route is judged by.
+ */
+export async function latestEvalScores(
+  tx: Tx,
+  o: { engine?: string; model?: string; projectId?: string; limit: number },
+): Promise<EvalRunBrief[]> {
+  const ran = sql`${evalResults.stage} not in ('no_plan', 'no_base')`;
+  const tested = sql`jsonb_array_length(coalesce(${evalCases.repro}->'tests', '[]'::jsonb)) > 0`;
+  const approved = sql`${evalCases.label} = 'approved'`;
+  const fixed = sql`(case when ${tested} then ${evalResults.stage} = 'done'
+    else ${evalResults.stage} in ('done', 'hidden', 'unchecked') end)`;
+  const rows = await tx
+    .select({
+      id: evalRuns.id,
+      name: evalRuns.name,
+      config: evalRuns.config,
+      finished_at: evalRuns.finishedAt,
+      projects: sql<string[]>`array_agg(distinct ${projects.name})`,
+      of: sql<number>`(count(*) filter (where ${ran} and ${approved}))::int`,
+      fixed: sql<number>`(count(*) filter (where ${ran} and ${approved} and ${fixed}))::int`,
+      avg_ms: sql<number | null>`(avg(${evalResults.ms}) filter (where ${ran}))::float8`,
+      cost_usd: sql<number | null>`sum(${evalResults.costUsd})::float8`,
+    })
+    .from(evalRuns)
+    .innerJoin(evalResults, eq(evalResults.runId, evalRuns.id))
+    .innerJoin(evalCases, eq(evalCases.id, evalResults.caseId))
+    .innerJoin(projects, eq(projects.id, evalResults.projectId))
+    .where(
+      and(
+        eq(evalRuns.status, 'done'),
+        isNotNull(evalRuns.finishedAt),
+        o.engine ? sql`${evalRuns.config}->>'engine' = ${o.engine}` : undefined,
+        o.model ? sql`${evalRuns.config}->>'model' = ${o.model}` : undefined,
+        o.projectId ? eq(evalResults.projectId, o.projectId) : undefined,
+      ),
+    )
+    .groupBy(evalRuns.id)
+    .orderBy(desc(evalRuns.finishedAt))
+    .limit(o.limit);
+  return rows.map((r) => {
+    const c = r.config as Partial<EvalRunConfig>;
+    return {
+      id: r.id,
+      name: r.name,
+      engine: c.engine ?? null,
+      model: c.model ?? null,
+      projects: r.projects,
+      fixed: r.fixed,
+      of: r.of,
+      avg_ms: r.avg_ms === null ? null : Math.round(r.avg_ms),
+      cost_usd: r.cost_usd,
+      finished_at: r.finished_at!,
+    };
+  });
 }

@@ -101,6 +101,8 @@ export const AiLimits = Type.Object(
     auto_retry: Type.Integer({ minimum: 0, maximum: 3 }),
     /** the model that takes a second look at deliveries (06 §5.7); left out: the server's, '': none */
     review_model: Type.Optional(Type.String({ maxLength: 200 })),
+    /** how many days an eval score counts for 按单选模型 and for making a Skill always on (M2f-2) */
+    score_days: Type.Optional(Type.Integer({ minimum: 1, maximum: 365 })),
   },
   closed,
 );
@@ -113,6 +115,7 @@ export const AI_LIMIT_DEFAULTS: AiLimits = {
   max_requests: 200,
   max_tokens: null,
   auto_retry: 1,
+  score_days: 30,
 };
 
 /**

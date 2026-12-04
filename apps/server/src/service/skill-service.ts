@@ -45,6 +45,7 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { ticketNo } from './ticket-service.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { needRecentScore } from './engine-route-service.ts';
 
 const MANAGE = 'core:projects:manage';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -675,6 +676,9 @@ export function createSkill(db: Db, userId: string, ws: string, req: CreateSkill
         ),
       );
     if (taken) throw new ApiFailure(409, 'skill.key_taken');
+    // an always-on rule that applies at once needs a recent eval score (06 §5.9, M2f-2)
+    if (req.load_mode === 'always_on' && !req.draft && (req.project_id || req.default_on))
+      await needRecentScore(tx, req.project_id ? [req.project_id] : null);
     const via = req.origin?.via;
     const imported = via === 'file' || via === 'link' || via === 'paste';
     const body = maskSecrets(req.body).text;
@@ -961,6 +965,11 @@ export function rolloutSkill(
       origin?.via === 'copy' && origin.from_skill_id
         ? ((await tx.select().from(skills).where(eq(skills.id, origin.from_skill_id)))[0] ?? null)
         : null;
+    if (s.loadMode === 'always_on' && s.provenance !== 'official')
+      await needRecentScore(
+        tx,
+        req.projects.filter((p) => p.enabled).map((p) => p.project_id),
+      );
     let any = false;
     for (const p of req.projects) {
       await project(tx, p.project_id);
@@ -998,6 +1007,21 @@ export function setProjectSkill(
     await mustManage(tx, userId, projectId);
     const s = await skillOf(tx, skillId);
     if (s.projectId) throw new ApiFailure(409, 'skill.project_owned');
+    if (req.enabled && s.loadMode === 'always_on' && s.provenance !== 'official') {
+      // only when it starts applying here; pinning another version of one already on does not
+      const [on] = await tx
+        .select({ id: projectSkills.id })
+        .from(projectSkills)
+        .where(
+          and(
+            eq(projectSkills.projectId, projectId),
+            eq(projectSkills.skillId, s.id),
+            eq(projectSkills.enabled, true),
+            isNull(projectSkills.deletedAt),
+          ),
+        );
+      if (!on) await needRecentScore(tx, [projectId]);
+    }
     if (req.version_id) {
       const [v] = await tx
         .select({ id: skillVersions.id })

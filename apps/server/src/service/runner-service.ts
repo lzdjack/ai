@@ -13,6 +13,7 @@ import {
   type HeartbeatResponse,
   type RegisterRunnerRequest,
   type RegisterRunnerResponse,
+  type RunnerHost,
   type SkillsSnapshot,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
@@ -61,6 +62,8 @@ import {
   renewLeases,
   touchRunner,
 } from '../repo/runner-repo.ts';
+/** How long a round waits before it is offered again when this executor runs another engine. */
+const ENGINE_WAIT_SECONDS = 15;
 
 export interface RunnerSettings {
   leaseSeconds: number;
@@ -230,6 +233,22 @@ async function assignment(
     await defer(tx, item.id, 3);
     return null;
   }
+  // 按单选模型 (M2f-2): a round whose route names an engine starts only on an executor that runs it;
+  // the rest of the segment stays there (next)
+  if (flow.kind === 'round' && !next) {
+    const engine = plan.nodes.find((n) => n.node_kind === 'ai_agent' && n.config?.engine_id)?.config
+      ?.engine_id;
+    if (typeof engine === 'string') {
+      const [r] = await tx
+        .select({ host: runners.host })
+        .from(runners)
+        .where(eq(runners.id, runnerId));
+      if ((r?.host as RunnerHost | null)?.engine?.id !== engine) {
+        await defer(tx, item.id, ENGINE_WAIT_SECONDS);
+        return null;
+      }
+    }
+  }
   // a step run again after its workspace was dropped builds it on the branch this round's prepare
   // took: the plan names fix/<project>/M-n, prepare may have moved to -2 when that name was taken
   if (flow.kind === 'round' && node.node_kind === 'ai_agent') {
@@ -252,7 +271,9 @@ async function assignment(
   // the workspace's own model goes with the step, sealed for the model proxy and never stored in the plan
   if (node.node_kind === 'ai_agent') {
     const gateway = await gatewayOf(tx);
-    if (gateway) config = { ...config, gateway };
+    // a route's model replaces the main one; the gateway's credential stays the same (M2f-2)
+    const model = typeof config.model === 'string' ? config.model : null;
+    if (gateway) config = { ...config, gateway: model ? { ...gateway, model } : gateway };
     // what this step asked people and was answered, for the attempt the answer started (06 §5.6)
     if (flow.kind === 'round') {
       const answers = [

@@ -136,7 +136,17 @@ export function replayPlanOf(c: FrozenCase, t: ReplayTarget): Plan {
       case 'host_prepare':
         return { ...base, config: { branch: t.branch, fresh: true } };
       case 'ai_agent': {
-        const rest = omit(cfg, 'material', 'ratchet', ...(t.skills ? ['skills'] : []));
+        // the batch's own engine and model, not what a route chose for the round back then (M2f-2)
+        const rest = omit(
+          cfg,
+          'material',
+          'ratchet',
+          'engine_id',
+          'model',
+          'route',
+          'engine',
+          ...(t.skills ? ['skills'] : []),
+        );
         const skills = t.skills?.[n.key];
         return {
           ...base,
@@ -145,7 +155,7 @@ export function replayPlanOf(c: FrozenCase, t: ReplayTarget): Plan {
             ...(skills ? { skills } : {}),
             branch: t.branch,
             material,
-            ...(t.engine ? { engine: { ...(rest.engine as object), ...t.engine } } : {}),
+            ...(t.engine ? { engine: t.engine } : {}),
           },
         };
       }

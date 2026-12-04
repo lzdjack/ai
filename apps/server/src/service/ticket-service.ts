@@ -75,6 +75,7 @@ import { publish } from './changes.ts';
 import { onTicket } from './module-records.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
 import { aiStepConfig, autoRetryLimit } from './ai-settings-service.ts';
+import { routeStepConfig } from './engine-route-service.ts';
 import {
   cancelOpenQuestions,
   questionOf,
@@ -232,7 +233,15 @@ export async function startRound(
       : [];
   const plan = compileRound(workflow.graph, {
     skills: skills.byNode,
-    ai: await aiStepConfig(tx),
+    // 按单选模型 (M2f-2): the route that matches this round chooses the engine and model, frozen here
+    ai: {
+      ...(await aiStepConfig(tx)),
+      ...(await routeStepConfig(tx, {
+        projectId: o.project.id,
+        repoIds: (o.repoSpecs ?? []).map((r) => r.id),
+        roundNo: o.roundNo,
+      })),
+    },
     autoRetry: await autoRetryLimit(tx),
     repos: o.repoSpecs,
     conditions: roundConditions(o.repoSpecs, o.ticket, o.cause),

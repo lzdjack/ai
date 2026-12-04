@@ -15,8 +15,14 @@
 // CC_PATCH_ENGINE_FILE 就用它，没有就照人工最终改动打补丁，用来走通整条回放。
 import fs from 'node:fs';
 import os from 'node:os';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { ensureSandboxImage, installRoundDeps, runContainer } from '@cloudcraft/bot-executor';
+import {
+  ensureSandboxImage,
+  installRoundDeps,
+  loadRuntime,
+  runContainer,
+} from '@cloudcraft/bot-executor';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import {
@@ -78,7 +84,16 @@ const cases = await inSpace((tx) =>
     limit: a.ids.length ? 200 : a.limit,
   }),
 );
-const model = a.engine === 'real' ? (a.model ?? c.CC_LLM_MODEL ?? null) : null;
+// the drill engine calls no model; --model only names the configuration it stands in for
+const model = a.engine === 'real' ? (a.model ?? c.CC_LLM_MODEL ?? null) : (a.model ?? null);
+// the engine the executor loads, and its id as executors report it (what 按单选模型 matches on)
+const runtimeSpec =
+  a.engine === 'drill'
+    ? path.join(ROOT, 'tools', 'runner', 'patch-engine.ts')
+    : createRequire(path.join(ROOT, 'apps', 'bot-executor', 'package.json')).resolve(
+        process.env.CC_AGENT_RUNTIME ?? '@cloudcraft/runtime-pi',
+      );
+const engineId = (await loadRuntime(runtimeSpec)).manifest.id;
 
 if (a.list || !cases.length) {
   if (!cases.length) console.log('没有符合条件的评测用例');
@@ -124,7 +139,7 @@ if (a.skills === 'current')
   for (const p of new Set(cases.map((x) => x.project_id)))
     skillsNow.set(p, await inSpace((tx, ctx) => currentSkillsOf(tx, ctx, p)));
 const config = {
-  engine: a.engine === 'real' ? 'pi' : 'drill',
+  engine: engineId,
   model,
   api: a.engine === 'real' ? api : null,
   thinking: a.engine === 'real' ? a.thinking : null,
@@ -197,12 +212,8 @@ await withSim(c, async (simBase) => {
       CC_RUNNER_GIT_TOKEN: gitToken,
       CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('eval-cases'),
       CC_LLM_PROXY_SOCKET: path.join(scratch, 'llm-proxy.sock'),
-      ...(a.engine === 'drill'
-        ? {
-            CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-            CC_PATCH_ENGINE_FILE: process.env.CC_PATCH_ENGINE_FILE,
-          }
-        : {}),
+      CC_AGENT_RUNTIME: runtimeSpec,
+      ...(a.engine === 'drill' ? { CC_PATCH_ENGINE_FILE: process.env.CC_PATCH_ENGINE_FILE } : {}),
     });
     for (const x of cases) {
       if (stopping) break;

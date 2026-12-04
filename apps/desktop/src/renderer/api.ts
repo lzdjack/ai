@@ -90,6 +90,8 @@ import type {
   InvitationPreview,
   AiSettingsView,
   AiTryResult,
+  EngineRouteList,
+  EngineScoreCompare,
   MyCapabilities,
   PersonalAccountCheck,
   RevokeRunnerResult,
@@ -522,6 +524,17 @@ export function platformCalls(ws: string): PlatformCalls {
     saveAi: (body) => call<AiSettingsView>('PATCH', `${w}/ai-settings`, body),
     setGateway: (body) => call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body),
     tryAi: () => call<AiTryResult>('POST', `${w}/ai-settings/try`),
+    engineRoutes: () => call<EngineRouteList>('GET', `${w}/engine-routes`),
+    engineScore: (q) =>
+      call<EngineScoreCompare>('GET', `${w}/engine-routes/score?${new URLSearchParams(q)}`),
+    saveEngineRoute: (id, body) =>
+      id
+        ? call<EngineRouteList>('PUT', `${w}/engine-routes/${id}`, body)
+        : call<EngineRouteList>('POST', `${w}/engine-routes`, body),
+    deleteEngineRoute: (id, rev) =>
+      call<EngineRouteList>('DELETE', `${w}/engine-routes/${id}?rev=${rev}`),
+    projects: () => call<Page<ProjectRow>>('GET', `${w}/projects`).then((r) => r.items),
+    repos: () => call<Page<RepoRow>>('GET', `${w}/repos`).then((r) => r.items),
   };
 }
 

@@ -405,3 +405,87 @@
   padding-top: 16px;
   border-top: 1px solid var(--hair);
 }
+
+/* —— 全局 AI · 按单选模型与跑分（定稿图 PC-设置-全局AI-按单选模型、PC-设置-全局AI-加一条按单选模型） —— */
+.rt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 168px 44px;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.rt-row.is-head {
+  padding: 6px 0;
+  border-top: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.rt-no {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  background: var(--fill);
+  color: var(--text-2);
+}
+.rt-no.is-blank {
+  background: none;
+}
+.rt-good {
+  color: var(--ink-green);
+}
+.rt-old {
+  color: var(--ink-orange);
+}
+.rt-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 92px 92px 70px 64px;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.rt-run.is-head {
+  padding: 6px 0;
+  border-top: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.rt-dlg-field {
+  padding: 7px 0;
+}
+.rt-dlg-label {
+  width: 72px;
+  flex: none;
+}
+.rt-dlg-hint {
+  width: 150px;
+  flex: none;
+}
+.rt-score {
+  margin-top: 12px;
+  padding: 10px 14px 4px;
+  border-radius: var(--r-md);
+  background: var(--fill);
+}
+.rt-score-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.rt-callout {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--orange) 9%, transparent);
+}

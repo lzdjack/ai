@@ -1,6 +1,8 @@
 // /v1 routes of the settings pages 执行器, 我的账号 and 全局 AI (docs/01 §10; 06 §2.3, §2.4, §5.4).
 import {
   CreateRunnerRequest,
+  EngineScoreQuery,
+  SaveEngineRouteRequest,
   RenameRunnerRequest,
   RevokeRunnerRequest,
   RunnerEnrollment,
@@ -15,6 +17,7 @@ import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import * as ai from '../service/ai-settings-service.ts';
+import * as routes from '../service/engine-route-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { myCapabilities } from '../service/capability-service.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -108,5 +111,38 @@ export function settingsRoutes(
   );
   app.post(`${AI}/try`, { schema: { params: Ws } }, async (req) =>
     ai.tryAiGateway(db, proxy, user(req), p(req).ws),
+  );
+
+  // ---------- 全局 AI · 按单选模型 (M2f-2) ----------
+  const RT = '/v1/workspaces/:ws/engine-routes';
+  const RevQuery = Type.Object({ rev: Type.Integer({ minimum: 0 }) });
+  app.get(RT, { schema: { params: Ws } }, async (req) =>
+    routes.listEngineRoutes(db, proxy, user(req), p(req).ws),
+  );
+  app.get(`${RT}/score`, { schema: { params: Ws, querystring: EngineScoreQuery } }, async (req) =>
+    routes.compareEngineScores(db, proxy, user(req), p(req).ws, req.query as EngineScoreQuery),
+  );
+  app.post(RT, { schema: { params: Ws, body: SaveEngineRouteRequest } }, async (req) =>
+    routes.createEngineRoute(db, proxy, user(req), p(req).ws, req.body as SaveEngineRouteRequest),
+  );
+  app.put(`${RT}/:id`, { schema: { params: Item, body: SaveEngineRouteRequest } }, async (req) =>
+    routes.updateEngineRoute(
+      db,
+      proxy,
+      user(req),
+      p(req).ws,
+      p(req).id,
+      req.body as SaveEngineRouteRequest,
+    ),
+  );
+  app.delete(`${RT}/:id`, { schema: { params: Item, querystring: RevQuery } }, async (req) =>
+    routes.deleteEngineRoute(
+      db,
+      proxy,
+      user(req),
+      p(req).ws,
+      p(req).id,
+      (req.query as Static<typeof RevQuery>).rev,
+    ),
   );
 }

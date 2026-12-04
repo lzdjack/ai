@@ -15,6 +15,8 @@ export interface RoundOptions {
   max_requests?: number;
   max_tokens?: number | null;
   gateway?: SealedGateway;
+  /** another model of the server's own upstream (a route of 按单选模型, the second look) */
+  model?: string;
 }
 export interface RoundUsage {
   requests: number;

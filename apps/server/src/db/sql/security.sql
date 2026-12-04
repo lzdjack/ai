@@ -164,6 +164,17 @@ drop trigger if exists cc_append_only on effects;
 drop trigger if exists cc_visible_to_creator on effects;
 drop trigger if exists cc_audit_probe on effects;
 
+-- engine_routes (project, audit)
+alter table engine_routes enable row level security;
+alter table engine_routes force row level security;
+drop policy if exists cc_tenant on engine_routes;
+create policy cc_tenant on engine_routes using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on engine_routes;
+drop trigger if exists cc_append_only on engine_routes;
+drop trigger if exists cc_visible_to_creator on engine_routes;
+drop trigger if exists cc_audit_probe on engine_routes;
+create trigger cc_audit_probe after insert or update or delete on engine_routes for each row execute function cc_audit_probe('workspace_id');
+
 -- env_accounts (project, audit)
 alter table env_accounts enable row level security;
 alter table env_accounts force row level security;
