@@ -6,6 +6,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { rewriteEntry } from './entry.ts';
 import { DistAssetMatcher } from './matcher.ts';
+import { mockAnswer, mockFor } from './repro.ts';
 
 function dist(files: Record<string, string>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-dist-'));
@@ -74,5 +75,29 @@ describe('DistAssetMatcher', () => {
     expect(r.html).not.toContain('sha384-old');
     expect(r.html).toContain('sha384-keep');
     expect(r.replaced).toHaveLength(2);
+  });
+});
+
+describe('mockRules（06 §5.2、§14.6）', () => {
+  it('第一条对上地址和方法的规则作答；相对地址按测试环境算；没对上的照常走', () => {
+    const env = 'https://test.demo.local/app/';
+    const rules = [
+      { url: '/api/orders', method: 'post', status: 201, body: '{"id":1}' },
+      { url: '/api/orders', status: 200, body: '[]' },
+      { url: 'https://api.demo.local/v2/', status: 503, content_type: 'text/plain', body: 'down' },
+    ];
+    expect(mockFor(rules, env, 'https://test.demo.local/api/orders?x=1', 'POST')?.status).toBe(201);
+    expect(mockFor(rules, env, 'https://test.demo.local/api/orders', 'GET')?.status).toBe(200);
+    expect(mockFor(rules, env, 'https://api.demo.local/v2/me', 'GET')?.status).toBe(503);
+    expect(mockFor(rules, env, 'https://test.demo.local/api/users', 'GET')).toBeUndefined();
+    const a = mockAnswer(rules[2]!, 'https://test.demo.local');
+    expect(a).toMatchObject({
+      status: 503,
+      headers: {
+        'content-type': 'text/plain',
+        'access-control-allow-origin': 'https://test.demo.local',
+      },
+    });
+    expect(Buffer.from(a.body, 'base64').toString()).toBe('down');
   });
 });

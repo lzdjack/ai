@@ -13,6 +13,7 @@ import { reapExpiredLeases } from './orchestrator/effects.ts';
 import { assignStreamSeq } from './repo/account-repo.ts';
 import type { SourceSettings } from './service/source-service.ts';
 import { runDeliveryNodes } from './service/delivery-service.ts';
+import { purgeExpiredEvidence } from './service/evidence-service.ts';
 import { runCollections } from './service/intake-service.ts';
 import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
 import { startPluginSteps } from './service/plugin-call-service.ts';
@@ -44,6 +45,8 @@ export function startSysLoop(
     opsIntervalMs?: number;
     /** how often cc-sys looks for quiet hours that ended (their held notices' summary) and due digests */
     digestIntervalMs?: number;
+    /** where evidence files are and how long failure traces stay (06 §2.10); without it none expire */
+    evidence?: { dir: string; traceDays: number };
     /** hands events to plugins (06 §12.3); without it none are delivered */
     plugins?: PluginSettings;
     onError?: (e: unknown) => void;
@@ -120,6 +123,16 @@ export function startSysLoop(
       }
     });
   }, o.digestIntervalMs ?? 30_000);
+  // evidence past its keeping time (06 §2.10): hourly is soon enough for days
+  let purging: Promise<unknown> = Promise.resolve();
+  const { evidence } = o;
+  const purge = evidence
+    ? setInterval(() => {
+        purging = purging.then(() =>
+          purgeExpiredEvidence(db, evidence.dir, evidence).catch((e: unknown) => o.onError?.(e)),
+        );
+      }, 60 * 60_000)
+    : null;
   // plugin events: several at a time, none waited for by the loops above
   const handling = new Set<Promise<void>>();
   let handing: Promise<unknown> = Promise.resolve();
@@ -171,6 +184,8 @@ export function startSysLoop(
       if (watch) clearInterval(watch);
       clearInterval(digest);
       if (hand) clearInterval(hand);
+      if (purge) clearInterval(purge);
+      await purging;
       await handing;
       await Promise.all(handling);
       await running;

@@ -5,6 +5,8 @@
 // ask_user (P11c): the step stops and the flow waits for a person's answer (06 §5.6).
 // submit_diagnosis (M1d): no code has to change. ack_supplement: what the
 // model does with a person's note that came while it ran (06 §5.5). report_progress comes with its own.
+// browser_open / browser_snapshot / browser_action (M2i-2): the Bot's own browser on the test
+// environment, run by the executor; here only the parameters are checked and the call handed on.
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -76,16 +78,24 @@ export interface ToolRound {
   evidence?: { ref: string; id: string }[];
   /** people's notes the step has been given while it ran */
   supplements?: Set<string>;
+  /** the Bot's browser on the test environment (06 §5.2), when the step may use one */
+  browser?: RoundBrowser;
 }
 
 export type ToolResult = { ok: true; text: string; record?: unknown } | { ok: false; text: string };
+
+export interface RoundBrowser {
+  open(path: string): Promise<ToolResult>;
+  snapshot(): Promise<ToolResult>;
+  act(a: BrowserAction): Promise<ToolResult>;
+}
 
 export interface HostTool {
   decl: HostToolDecl;
   /** called once per round at most when true; later calls are refused */
   once: boolean;
   /** params already passed the schema */
-  handle(params: never, round: ToolRound): ToolResult;
+  handle(params: never, round: ToolRound): ToolResult | Promise<ToolResult>;
 }
 
 /** A path the model gave, relative to /work; null unless it names a file inside one of the repos. */
@@ -374,6 +384,75 @@ const ackSupplement: HostTool = {
   },
 };
 
+export const BROWSER_OPEN = 'browser_open';
+export const BROWSER_SNAPSHOT = 'browser_snapshot';
+export const BROWSER_ACTION = 'browser_action';
+/** What a node's `browser` tool brings: the three below, registered only with a test environment. */
+export const BROWSER_TOOLS = [BROWSER_OPEN, BROWSER_SNAPSHOT, BROWSER_ACTION];
+
+const noBrowser = { ok: false, text: 'no test environment for a browser in this step' } as const;
+
+export const BrowserOpenParams = Type.Object({
+  path: Type.String({
+    minLength: 1,
+    maxLength: 500,
+    description: 'Path on the test environment, e.g. / or /orders?status=open',
+  }),
+});
+const browserOpen: HostTool = {
+  decl: {
+    name: BROWSER_OPEN,
+    label: 'Open a page',
+    description:
+      'Open a page of the deployed test environment (as it is, without your changes) and get its ' +
+      'accessibility snapshot. Elements carry [ref=…] for browser_action.',
+    parameters: BrowserOpenParams,
+  },
+  once: false,
+  handle: (p: Static<typeof BrowserOpenParams>, round) =>
+    round.browser ? round.browser.open(p.path) : noBrowser,
+};
+
+const browserSnapshot: HostTool = {
+  decl: {
+    name: BROWSER_SNAPSHOT,
+    label: 'Look at the page',
+    description:
+      'The accessibility snapshot of the page as it is now, with new console and request errors.',
+    parameters: Type.Object({}),
+  },
+  once: false,
+  handle: (_p, round) => (round.browser ? round.browser.snapshot() : noBrowser),
+};
+
+export const BrowserActionParams = Type.Object({
+  action: Type.Union([Type.Literal('click'), Type.Literal('fill'), Type.Literal('select')]),
+  ref: Type.String({
+    pattern: '^[a-z]?[0-9]{1,6}$|^f[0-9]+e[0-9]+$',
+    description: 'The [ref=…] of the element in the latest snapshot',
+  }),
+  value: Type.Optional(
+    Type.String({ maxLength: 500, description: 'Text to fill, or the option to select' }),
+  ),
+});
+export type BrowserAction = Static<typeof BrowserActionParams>;
+const browserAction: HostTool = {
+  decl: {
+    name: BROWSER_ACTION,
+    label: 'Act on the page',
+    description:
+      'Click, fill or select an element by its ref, then get the new snapshot. With an account ' +
+      'that may only look, controls that change data are refused.',
+    parameters: BrowserActionParams,
+  },
+  once: false,
+  handle: (p: BrowserAction, round) => {
+    if (p.action !== 'click' && p.value === undefined)
+      return { ok: false, text: `${p.action} needs a value` };
+    return round.browser ? round.browser.act(p) : noBrowser;
+  },
+};
+
 /** Every host tool by name; a node's allowed_tools picks from these. */
 export const HOST_TOOLS: Record<string, HostTool> = {
   [SUBMIT_DELIVERY]: submitDelivery as HostTool,
@@ -382,6 +461,9 @@ export const HOST_TOOLS: Record<string, HostTool> = {
   [STOP_FOR_PEOPLE]: stopForPeople as HostTool,
   [ASK_USER]: askUser as HostTool,
   [ACK_SUPPLEMENT]: ackSupplement as HostTool,
+  [BROWSER_OPEN]: browserOpen as HostTool,
+  [BROWSER_SNAPSHOT]: browserSnapshot,
+  [BROWSER_ACTION]: browserAction as HostTool,
 };
 
 /**

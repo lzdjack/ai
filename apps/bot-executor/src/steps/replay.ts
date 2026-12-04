@@ -14,6 +14,7 @@ import path from 'node:path';
 import { BROWSER_IMAGE, runBrowserRepro, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
 import {
   EVIDENCE_TYPES,
+  RECORDING_NAMES,
   WORKSPACE_LOST,
   diffName,
   evidenceName,
@@ -56,6 +57,8 @@ export interface ReplayOptions {
     contentType: string,
     data: Buffer,
   ) => Promise<void>;
+  /** records the browser runs (06 §5.2): the video needs it, replay.json does not */
+  ffmpeg?: string;
 }
 
 const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -280,18 +283,26 @@ export function replayStep(o: ReplayOptions): StepHandler {
           outDir: path.join(outDir, 'shots'),
           prefix: when,
           signal,
+          mockRules: browser.mock_rules ?? [],
+          record: { ffmpeg: o.ffmpeg ?? 'ffmpeg' },
+          // the bug shows before the fix and is gone after it; a trace is kept when not
+          expectPass: when === 'head',
         });
       runs = { base: await runOn('base'), head: await runOn('head') };
-      for (const side of ['base', 'head'] as const)
-        for (const shot of runs[side].screenshots)
-          await o
-            .uploadEvidence?.(
-              step,
-              evidenceName(side, shot.name),
-              EVIDENCE_TYPES.screenshot,
-              fs.readFileSync(shot.file),
-            )
-            .catch(() => {});
+      const upload = (side: 'base' | 'head', name: string, type: string, file?: string) =>
+        file
+          ? o
+              .uploadEvidence?.(step, evidenceName(side, name), type, fs.readFileSync(file))
+              .catch(() => {})
+          : undefined;
+      for (const side of ['base', 'head'] as const) {
+        const run = runs[side];
+        for (const shot of run.screenshots)
+          await upload(side, shot.name, EVIDENCE_TYPES.screenshot, shot.file);
+        await upload(side, RECORDING_NAMES.video, EVIDENCE_TYPES.video, run.video?.file);
+        await upload(side, RECORDING_NAMES.replay, EVIDENCE_TYPES.replay, run.replay?.file);
+        await upload(side, RECORDING_NAMES.trace, EVIDENCE_TYPES.trace, run.trace?.file);
+      }
     }
 
     // last, and only when the rest could be run: the work tree is on the branch again
@@ -560,6 +571,15 @@ function summary(r: BrowserRunResult) {
     steps: r.steps,
     invariants: r.invariants,
     screenshots: r.screenshots,
+    ...(r.replay
+      ? {
+          recording: {
+            duration_ms: r.replay.duration_ms,
+            video: !!r.video,
+            trace: !!r.trace,
+          },
+        }
+      : {}),
     console_errors: r.console_errors.slice(0, 20),
     network_errors: r.network_errors.slice(0, 20),
     stale: r.stale.slice(0, 20),

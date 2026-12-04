@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { BROWSER_IMAGE, openBotBrowser, type BotBrowser } from '@cloudcraft/browser-sandbox';
 import type {
   AgentRuntimePlugin,
   AgentSandbox,
@@ -15,6 +16,7 @@ import type {
 import {
   ACK_SUPPLEMENT,
   ASK_USER,
+  BROWSER_TOOLS,
   FINISHING_TOOLS,
   READ_SKILL,
   STOP_FOR_PEOPLE,
@@ -23,6 +25,7 @@ import {
   createToolHost,
   type AckSupplement,
   type AskUser,
+  type RoundBrowser,
   type StopForPeople,
   type SubmitDelivery,
   type SubmitDiagnosis,
@@ -31,7 +34,7 @@ import { driveAgent, type DriveLimits, type DriveResult } from '../agent/driver.
 import { SupplementInbox, supplementText, type Supplement } from '../agent/supplements.ts';
 import type { ProxyClient, RoundUsage, SealedGateway } from '../agent/proxy-client.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
-import { startContainer } from '../sandbox/docker.ts';
+import { ensureImage, startContainer } from '../sandbox/docker.ts';
 import { openRoundNetwork } from '../sandbox/relay.ts';
 import { atlasPrompt, type Atlas } from './atlas.ts';
 import { prepareLog } from './prepare.ts';
@@ -90,6 +93,8 @@ interface FixConfig {
   gateway?: SealedGateway;
   /** false: the Bot may not work on the environment's pages, so no browser repro (全局 AI) */
   browser_repro?: boolean;
+  /** the Bot's own browser on the test environment (06 §5.2); production may only be looked at */
+  browser?: { env_url: string; read_only: boolean };
   /** what the workspace adds to every AI step (全局 AI 「共用修复提示词」) */
   shared_prompt?: string;
   /** when to stop and leave it to people (全局 AI 「什么时候停下来找人」) */
@@ -152,8 +157,13 @@ write this round's repro test in a new file.
 ${tests.map((x) => `- ${x.replace(/\s+/g, ' ')}`).join('\n')}`;
 }
 
+/** The step may open the test environment in a browser itself (M2i-2). */
+const hasBrowser = (cfg: FixConfig) =>
+  !!cfg.browser && cfg.browser_repro !== false && !!cfg.allowed_tools?.includes('browser');
+
 function systemPrompt(step: StepAssignment, cfg: FixConfig, atlas?: Atlas[]): string {
   const browserNames = new Set(browserRepos(step, cfg).map((r) => r.name));
+  const own = hasBrowser(cfg);
   const repos = step.repos
     .map(
       (r) =>
@@ -169,8 +179,13 @@ function systemPrompt(step: StepAssignment, cfg: FixConfig, atlas?: Atlas[]): st
   your build of that repository swapped in. It must fail on an expect_text step before your fix
   and pass after it. Only the built front-end files are swapped in; the environment has its own
   backend, so a bug in a dev server, mock API or other code outside the build cannot show there:
-  leave browser_repro out for it. You cannot open the browser yourself; take paths, texts and locators from the
-  source code. The environment is shared and never reset: it may hold more records than the seed
+  leave browser_repro out for it. ${
+    own
+      ? `Before you fix it, see the bug there yourself with browser_open, browser_snapshot and
+  browser_action (the deployed build, without your changes), and take the steps' paths, roles,
+  names and texts from what you saw.`
+      : 'You cannot open the browser yourself; take paths, texts and locators from the source code.'
+  } The environment is shared and never reset: it may hold more records than the seed
   data, and records your steps create in the before run are still there in the after run. Make
   each expect_text hold whatever other records exist: do not expect exact totals or page counts,
   and before checking which record comes first, narrow the list (search or filter) to records
@@ -266,6 +281,58 @@ const modelUnreachable = (
   usage: Pick<RoundUsage, 'last_failed'> | null,
 ) => stop === 'no_delivery' && (usage === null || usage.last_failed === true);
 
+/**
+ * The Bot's own browser (06 §5.2): started on its first call, in the browser image with no network;
+ * the host answers its requests from the environment only. What it hit is counted for the step log.
+ */
+function openOwnBrowser(
+  b: NonNullable<FixConfig['browser']>,
+  signal: AbortSignal,
+  labels?: Record<string, string>,
+) {
+  let bot: BotBrowser | null = null;
+  const stats = { calls: 0, auth_required: 0, read_only_blocked: 0 };
+  const use = () => {
+    if (bot) return bot;
+    ensureImage(BROWSER_IMAGE);
+    const sandbox: AgentSandbox = {
+      start(s) {
+        const c = startContainer({
+          image: BROWSER_IMAGE,
+          network: 'none',
+          mounts: s.mounts ?? [],
+          env: s.env,
+          script: s.command,
+          workdir: '/tmp',
+          labels,
+          signal,
+          limits: { memory: '2g', timeoutMs: 2 * 60 * 60_000 },
+        });
+        return {
+          stdin: c.child.stdin,
+          stdout: c.child.stdout,
+          exited: c.done.then((x) => x.exitCode),
+          kill: c.kill,
+        };
+      },
+    };
+    return (bot = openBotBrowser({ sandbox, envUrl: b.env_url, readOnly: b.read_only }));
+  };
+  const done = async (p: ReturnType<BotBrowser['snapshot']>) => {
+    const r = await p;
+    stats.calls += 1;
+    if (r.code === 'AUTH_REQUIRED') stats.auth_required += 1;
+    if (r.code === 'READ_ONLY_MUTATION_BLOCKED') stats.read_only_blocked += 1;
+    return r.ok ? { ok: true as const, text: r.text } : { ok: false as const, text: r.text };
+  };
+  const tools: RoundBrowser = {
+    open: (p) => done(use().open(p)),
+    snapshot: () => done(use().snapshot()),
+    act: (a) => done(use().act(a)),
+  };
+  return { tools, stats, close: async () => bot?.close() };
+}
+
 export function fixStep(o: FixOptions): StepHandler {
   return async (step, signal, io): Promise<StepResult> => {
     const cfg = step.config as FixConfig;
@@ -288,6 +355,7 @@ export function fixStep(o: FixOptions): StepHandler {
     }
     const { ws } = prepared;
     const token = crypto.randomBytes(32).toString('hex');
+    const own = hasBrowser(cfg) ? openOwnBrowser(cfg.browser!, signal, o.labels) : null;
     const host = createToolHost({
       round: {
         workDir: ws.workDir,
@@ -296,8 +364,10 @@ export function fixStep(o: FixOptions): StepHandler {
         skills: cfg.skills?.catalog ?? [],
         evidence: cfg.material?.evidence ?? [],
         supplements: inbox.given,
+        ...(own ? { browser: own.tools } : {}),
       },
       allowed: [
+        ...(own ? BROWSER_TOOLS : []),
         ...(cfg.allowed_tools ?? [SUBMIT_DELIVERY]),
         ...((cfg.allowed_tools ?? [SUBMIT_DELIVERY]).includes(SUBMIT_DELIVERY)
           ? [SUBMIT_DIAGNOSIS]
@@ -389,6 +459,7 @@ export function fixStep(o: FixOptions): StepHandler {
       });
     } finally {
       usage = await o.proxy.closeRound(token).catch(() => null);
+      await own?.close().catch(() => {});
       net.close();
       host.server.close();
       await new Promise<void>((r) => trajectory.end(r));
@@ -450,6 +521,7 @@ export function fixStep(o: FixOptions): StepHandler {
           ),
         ],
         tool_calls_refused: host.calls.filter((c) => !c.ok).map((c) => `${c.tool} ${c.status}`),
+        ...(own ? { browser: own.stats } : {}),
         usage,
         timings: prepared.timings,
       },

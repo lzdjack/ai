@@ -32,7 +32,7 @@ export const ARTIFACT_LIMIT = 16 * 1024 * 1024;
  * One evidence file (screenshot, diff snapshot, step log) per upload; M1 keeps them on the server's
  * disk (06 §6.2).
  */
-export const EVIDENCE_LIMIT = 4 * 1024 * 1024;
+export const EVIDENCE_LIMIT = 16 * 1024 * 1024;
 
 /** Prefix of the one-time enrollment token; the long-term secret has its own prefix. */
 export const ENROLL_TOKEN_PREFIX = 'cc_run_live_';

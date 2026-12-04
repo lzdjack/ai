@@ -1,13 +1,15 @@
 // A step's log as the reviewer reads it (docs/06 §6.2): sections of lines, colour codes dropped and
-// secrets masked on the host, sent when the step ends. It never holds more than an evidence file may.
+// secrets masked on the host, sent when the step ends. The page reads it whole, so it keeps to 4 MiB
+// (recordings may be bigger: EVIDENCE_LIMIT is the upload cap, not this).
 import { redactText, redactUrl, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
 import {
-  EVIDENCE_LIMIT,
   type AgentEvent,
   type StepLog,
   type StepLogLine,
   type StepLogSection,
 } from '@cloudcraft/core-protocol';
+
+const LOG_LIMIT = 4 * 1024 * 1024;
 
 /** a command's log as kept from the container (tail) */
 export const SECTION_BYTES = 256 * 1024;
@@ -101,12 +103,12 @@ export function browserSection(side: 'base' | 'head', r: BrowserRunResult): Step
   };
 }
 
-/** Serialised within the upload limit: the longest sections give up their oldest lines first. */
+/** Serialised within LOG_LIMIT: the longest sections give up their oldest lines first. */
 export function packLog(sections: StepLogSection[]): Buffer {
   const log: StepLog = { schema: 1, sections: sections.map((s) => ({ ...s })) };
   for (;;) {
     const data = Buffer.from(JSON.stringify(log));
-    if (data.length <= EVIDENCE_LIMIT) return data;
+    if (data.length <= LOG_LIMIT) return data;
     const longest = log.sections.reduce((a, b) => (b.lines.length > a.lines.length ? b : a));
     const drop = Math.ceil(longest.lines.length / 2);
     longest.lines = longest.lines.slice(drop);

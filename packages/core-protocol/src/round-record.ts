@@ -9,12 +9,49 @@ export const EVIDENCE_TYPES = {
   screenshot: 'image/png',
   diff: 'application/vnd.cloudcraft.diff+json',
   log: 'application/vnd.cloudcraft.log+json',
+  /** the browser run as a video, with replay.json beside it (06 §5.2) */
+  video: 'video/mp4',
+  replay: 'application/vnd.cloudcraft.replay+json',
+  /** Playwright trace of a run that did not go as expected; kept for a few days only (06 §2.10) */
+  trace: 'application/zip',
 } as const;
 export type EvidenceKind = keyof typeof EVIDENCE_TYPES;
 
-/** The file an evidence is kept in: its sha256, with .png for images and .json for the rest. */
+const EXT: Record<string, string> = {
+  [EVIDENCE_TYPES.screenshot]: 'png',
+  [EVIDENCE_TYPES.video]: 'mp4',
+  [EVIDENCE_TYPES.trace]: 'zip',
+};
+/** The file an evidence is kept in: its sha256 and an extension by type (.json for the data ones). */
 export const evidenceFileName = (sha256: string, contentType: string) =>
-  `${sha256}.${contentType === EVIDENCE_TYPES.screenshot ? 'png' : 'json'}`;
+  `${sha256}.${EXT[contentType] ?? 'json'}`;
+
+/** Names of a browser run's recording files under its side (evidenceName). */
+export const RECORDING_NAMES = {
+  video: 'replay.mp4',
+  replay: 'replay.json',
+  trace: 'trace.zip',
+} as const;
+
+/**
+ * replay.json (06 §5.2): when each step of the recorded run happened, on the video's clock, and where
+ * it acted (box normalized to the viewport, 0–1), so the page draws click rings over the video itself.
+ */
+export interface ReplayFile {
+  schema: 1;
+  duration_ms: number;
+  viewport: { width: number; height: number };
+  steps: {
+    step: number;
+    op: string;
+    ok: boolean;
+    start_ms: number;
+    end_ms: number;
+    box: { x: number; y: number; w: number; h: number } | null;
+    /** the page's new errors while the step ran (redacted) */
+    errors: string[];
+  }[];
+}
 
 /** Names of the uploaded files that are not screenshots; the number is the repo's place in changes. */
 export const diffName = (vs: 'base' | 'prev', index: number) => `diff-${vs}-${index}`;
@@ -99,11 +136,32 @@ export interface RoundImage {
   purged: boolean;
 }
 
+/** How one step went on one build; start / end on that build's video, null without one. */
+export interface RoundStepRun {
+  ok: boolean;
+  error: string | null;
+  actual: string | null;
+  start_ms: number | null;
+  end_ms: number | null;
+}
+
 /** One step of the browser repro on both builds. */
 export interface RoundBrowserStep {
   plan: BrowserStep;
-  before: { ok: boolean; error: string | null; actual: string | null } | null;
-  after: { ok: boolean; error: string | null; actual: string | null } | null;
+  before: RoundStepRun | null;
+  after: RoundStepRun | null;
+}
+
+/** The recorded browser run of one build (06 §5.2); trace only for a run that went unexpectedly. */
+export interface RoundVideo {
+  side: 'before' | 'after';
+  /** null when the upload did not arrive */
+  video_id: string | null;
+  replay_id: string | null;
+  trace_id: string | null;
+  duration_ms: number;
+  purged: boolean;
+  trace_purged: boolean;
 }
 
 /** One repro test file, run before and after the fix (exit codes of its repository's run). */
@@ -156,6 +214,7 @@ export interface RoundRecord {
   delivered_at: string | null;
   repos: RoundRepoChange[];
   images: RoundImage[];
+  videos: RoundVideo[];
   browser: { repo: string; env_url: string; steps: RoundBrowserStep[] } | null;
   tests: RoundTestRun[];
   /** the host's verdict of the delivery */

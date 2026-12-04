@@ -110,4 +110,4 @@ it('太长时按行数和 token 截断、写明没列出的数量，不报错；
   fs.mkdirSync(dirOf('none'));
   expect(await atlas('none')).toBeNull();
   expect(await atlas('web', { ...ATLAS_DEFAULTS, maxLines: 0 })).toBeNull();
-});
+}, 20_000); // many git calls: over 5 s when the whole suite runs at once

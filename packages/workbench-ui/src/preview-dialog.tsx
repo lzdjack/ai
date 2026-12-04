@@ -1,6 +1,6 @@
 // The large preview over the code and evidence tabs (designs PC-完整文件与证据预览, PC-证据大图对照):
 // the whole fixed file with its changes in place, and the screenshots before / after side by side.
-import type { RoundImage, RoundRecord } from '@cloudcraft/core-protocol';
+import type { ReplayFile, RoundImage, RoundRecord, RoundVideo } from '@cloudcraft/core-protocol';
 import {
   CheckBoldIcon,
   CheckIcon,
@@ -12,6 +12,8 @@ import {
   FileIcon,
   ImageIcon,
   LockIcon,
+  PauseIcon,
+  PlayIcon,
   ScrollArea,
   Seg,
   UndoIcon,
@@ -19,9 +21,9 @@ import {
   WarnIcon,
   type Translate,
 } from '@cloudcraft/ui-kit';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { fileSymbols, fullLines, type DiffLine } from './diff-map.ts';
-import { imageLabel, imagePairs, stepText, type ImagePair } from './round-map.ts';
+import { clock, imageLabel, imagePairs, stepText, videoName, type ImagePair } from './round-map.ts';
 import {
   CodeText,
   FileMark,
@@ -38,9 +40,15 @@ export interface PreviewStart {
   /** file: "<repo>/<path>" */
   file?: string;
   line?: number | null;
-  /** screenshot name */
+  /** screenshot or recording name */
   image?: string;
+  /** where to start a recording, ms */
+  at?: number;
 }
+
+type Side = RoundImage['side'];
+/** the recordings of the round, before / after: one entry in the list, played side by side */
+const VIDEOS = -1;
 
 export function PreviewDialog(p: {
   ticketNo: string;
@@ -64,10 +72,17 @@ export function PreviewDialog(p: {
   const [mode, setMode] = useState(p.start.mode);
   const file = files.find((f) => f.key === p.start.file) ?? files[0] ?? null;
   const [line, setLine] = useState<DiffLine | null>(null);
-  const startPair = pairs.findIndex((x) => [x.before?.name, x.after?.name].includes(p.start.image));
-  const [pair, setPair] = useState(Math.max(0, startPair));
-  const cur = pairs[pair] ?? null;
-  const startSide = cur?.before?.name === p.start.image ? 'before' : 'after';
+  const videos = r.videos;
+  const startVideo = videos.find((v) => videoName(v.side) === p.start.image);
+  const startPair = startVideo
+    ? VIDEOS
+    : pairs.findIndex((x) => [x.before?.name, x.after?.name].includes(p.start.image));
+  const [pair, setPair] = useState(
+    startVideo ? VIDEOS : pairs.length ? Math.max(0, startPair) : VIDEOS,
+  );
+  const isVideo = pair === VIDEOS && videos.length > 0;
+  const cur = isVideo ? null : (pairs[Math.max(0, pair)] ?? null);
+  const startSide = startVideo?.side ?? (cur?.before?.name === p.start.image ? 'before' : 'after');
   const [single, setSingle] = useState<RoundImage['side'] | null>(null);
   const [focus, setFocus] = useState<RoundImage['side']>(startSide);
   const urls = useFiles(
@@ -80,6 +95,22 @@ export function PreviewDialog(p: {
   };
   const focused = cur?.[focus] ?? cur?.after ?? cur?.before ?? null;
   const seen = new Set(r.seen);
+  const evidenceN = r.images.length + videos.length;
+  const [now, setNow] = useState(p.start.at ?? 0);
+  const vid = isVideo ? (videos.find((v) => v.side === focus) ?? videos[0]!) : null;
+  // what the header buttons act on: the focused screenshot or recording
+  const target = vid
+    ? vid.video_id && !vid.purged
+      ? {
+          name: videoName(vid.side),
+          side: vid.side,
+          label: `${t('rv.ev.video')} ${clock(now)}`,
+        }
+      : null
+    : focused && url(focused)
+      ? { name: focused.name, side: focused.side, label: imageLabel(focused, t) }
+      : null;
+  const sideTag = (side: Side) => t(side === 'after' ? 'rv.ev.tag_after' : 'rv.ev.tag_before');
   const lines = useMemo(() => (file?.diff ? fullLines(file.diff) : null), [file?.diff]);
   // opened at a line of the tab: pick the same one here
   useEffect(() => {
@@ -126,17 +157,17 @@ export function PreviewDialog(p: {
               <span className="f14 w7 ell">
                 {t('rv.pv.image_title', { no: p.ticketNo, n: r.round_no })}
               </span>
-              <span className="wb-tag is-gray">{t('rv.pv.count', { n: r.images.length })}</span>
+              <span className="wb-tag is-gray">{t('rv.pv.count', { n: evidenceN })}</span>
             </>
           )}
-          {file && pairs.length ? (
+          {file && evidenceN ? (
             <Seg
               size="sm"
               value={mode}
               onChange={setMode}
               items={[
                 { key: 'code', label: t('rv.pv.code') },
-                { key: 'image', label: t('rv.pv.images_n', { n: r.images.length }) },
+                { key: 'image', label: t('rv.pv.images_n', { n: evidenceN }) },
               ]}
             />
           ) : null}
@@ -155,15 +186,15 @@ export function PreviewDialog(p: {
               {line.new !== null ? t('rv.pv.copy', { n: line.new }) : t('rv.code.copy_ref')}
             </button>
           ) : null}
-          {mode === 'image' && focused && url(focused) ? (
+          {mode === 'image' && target ? (
             <button
               type="button"
               className="cc-btn cc-btn-sm cc-btn-glass"
-              onClick={() => p.onMark(focused.name, !seen.has(`evidence:${focused.name}`))}
+              onClick={() => p.onMark(target.name, !seen.has(`evidence:${target.name}`))}
             >
               <CheckBoldIcon width={13} height={13} />
-              {t(seen.has(`evidence:${focused.name}`) ? 'rv.pv.unmark' : 'rv.pv.mark', {
-                side: t(focused.side === 'after' ? 'rv.ev.tag_after' : 'rv.ev.tag_before'),
+              {t(seen.has(`evidence:${target.name}`) ? 'rv.pv.unmark' : 'rv.pv.mark', {
+                side: sideTag(target.side),
               })}
             </button>
           ) : null}
@@ -181,15 +212,11 @@ export function PreviewDialog(p: {
               {t('rv.pv.reject')}
             </button>
           ) : null}
-          {mode === 'image' && focused && p.onRejectImage ? (
+          {mode === 'image' && target && p.onRejectImage ? (
             <button
               type="button"
               className="cc-btn cc-btn-sm cc-btn-danger-solid"
-              onClick={() =>
-                p.onRejectImage!(
-                  `${t(focused.side === 'after' ? 'rv.ev.tag_after' : 'rv.ev.tag_before')} · ${imageLabel(focused, t)}`,
-                )
-              }
+              onClick={() => p.onRejectImage!(`${sideTag(target.side)} · ${target.label}`)}
             >
               <UndoIcon width={13} height={13} />
               {t('rv.pv.reject')}
@@ -209,7 +236,9 @@ export function PreviewDialog(p: {
               at={p.start.line ?? null}
               strip={pairs[strip] ?? pairs[0] ?? null}
               onImages={
-                pairs.length ? () => (setPair(Math.max(0, strip)), setMode('image')) : undefined
+                evidenceN
+                  ? () => (setPair(pairs.length ? Math.max(0, strip) : VIDEOS), setMode('image'))
+                  : undefined
               }
             />
           ) : (
@@ -226,9 +255,42 @@ export function PreviewDialog(p: {
         ) : (
           <div className="row grow rv-pv-bd">
             <div className="col rv-pv-side">
-              <div className="f11 t3 w7 rv-pv-side-t">{t('rv.pv.all', { n: r.images.length })}</div>
+              <div className="f11 t3 w7 rv-pv-side-t">{t('rv.pv.all', { n: evidenceN })}</div>
               <ScrollArea className="grow" style={{ minHeight: 0 }}>
                 <div className="col g6">
+                  {videos.map((v) => (
+                    <button
+                      key={`video:${v.side}`}
+                      type="button"
+                      className={`rv-ez${isVideo ? ' is-on' : ''}`}
+                      onClick={() => {
+                        setPair(VIDEOS);
+                        setFocus(v.side);
+                        if (single) setSingle(v.side);
+                      }}
+                    >
+                      <span className={`wb-tag is-${v.side === 'after' ? 'green' : 'orange'}`}>
+                        {t(v.side === 'after' ? 'rv.pv.after' : 'rv.pv.before')}
+                      </span>
+                      <span className="col grow" style={{ minWidth: 0 }}>
+                        <span className="f12 w6 ell">
+                          {t('rv.ev.video_tag', {
+                            side: sideTag(v.side),
+                            time: clock(v.duration_ms),
+                          })}
+                        </span>
+                        <span className={`f11 ${isVideo ? 'wb-link' : 't3'}`}>
+                          {isVideo
+                            ? t(v.side === 'after' ? 'rv.pv.on_right' : 'rv.pv.on_left')
+                            : t(
+                                seen.has(`evidence:${videoName(v.side)}`)
+                                  ? 'wb.delivery.seen'
+                                  : 'wb.delivery.unseen',
+                              )}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
                   {r.images.map((x) => {
                     const i = pairs.findIndex((y) => y.before === x || y.after === x);
                     return (
@@ -275,7 +337,9 @@ export function PreviewDialog(p: {
                   ]}
                 />
                 <span className="grow" />
-                {focused && url(focused) ? (
+                {vid ? (
+                  <Downloads ticketNo={p.ticketNo} video={vid} calls={p.calls} />
+                ) : focused && url(focused) ? (
                   <a
                     className="row g6 f12 wb-link"
                     href={url(focused)!}
@@ -286,7 +350,18 @@ export function PreviewDialog(p: {
                   </a>
                 ) : null}
               </div>
-              {cur ? (
+              {isVideo ? (
+                <Player
+                  record={r}
+                  calls={p.calls}
+                  single={single}
+                  focus={focus}
+                  onFocus={setFocus}
+                  seen={seen}
+                  now={now}
+                  onNow={setNow}
+                />
+              ) : cur ? (
                 <div className={`rv-ez-split${single ? ' is-one' : ''}`}>
                   {(single ? [single] : (['before', 'after'] as const)).map((side) => (
                     <Pane
@@ -379,6 +454,286 @@ function Pane(p: {
         </div>
       ) : null}
     </div>
+  );
+}
+
+const RATES = [1, 1.5, 2, 0.5];
+
+/**
+ * The before / after recordings played together on one clock (design PC-证据大图对照): the bar under
+ * them plays, seeks and changes speed for both; where a step acted, a ring is drawn over the page
+ * from replay.json (06 §5.2).
+ */
+function Player(p: {
+  record: RoundRecord;
+  calls: ReviewCalls;
+  single: Side | null;
+  focus: Side;
+  onFocus: (s: Side) => void;
+  seen: Set<string>;
+  now: number;
+  onNow: (ms: number) => void;
+}) {
+  const t = useT();
+  const r = p.record;
+  const live = (v: RoundVideo) => !v.purged && v.video_id !== null;
+  const urls = useFiles(
+    r.videos.map((v) => (live(v) ? v.video_id : null)),
+    p.calls.image,
+  );
+  const readReplay = useCallback(
+    (id: string) =>
+      p.calls
+        .image(id)
+        .then((u) => fetch(u))
+        .then((x) => x.json() as Promise<ReplayFile>),
+    [p.calls],
+  );
+  const replays = useFiles(
+    r.videos.map((v) => (live(v) ? v.replay_id : null)),
+    readReplay,
+  );
+  const els = useRef<Partial<Record<Side, HTMLVideoElement | null>>>({});
+  const at = useRef(p.now);
+  at.current = p.now;
+  const [playing, setPlaying] = useState(false);
+  const [rate, setRate] = useState(1);
+  const total = Math.max(0, ...r.videos.map((v) => v.duration_ms));
+  const each = (f: (v: HTMLVideoElement) => void) =>
+    Object.values(els.current).forEach((v) => v && f(v));
+  const seek = (ms: number) => {
+    each((v) => {
+      v.currentTime = ms / 1000;
+      if (playing && v.paused && v.currentTime < v.duration) void v.play().catch(() => undefined);
+    });
+    p.onNow(ms);
+  };
+  const play = () => {
+    if (playing) {
+      each((v) => v.pause());
+      setPlaying(false);
+      return;
+    }
+    if (at.current >= total - 100) seek(0);
+    each((v) => {
+      v.playbackRate = rate;
+      if (v.currentTime < v.duration) void v.play().catch(() => undefined);
+    });
+    setPlaying(true);
+  };
+  // the clock follows the recording that runs longest; both stopped is the end
+  useEffect(() => {
+    if (!playing) return;
+    let id = 0;
+    const tick = () => {
+      const vs = Object.values(els.current).filter((v): v is HTMLVideoElement => !!v);
+      p.onNow(Math.max(0, ...vs.map((v) => v.currentTime * 1000)));
+      if (vs.length && vs.every((v) => v.paused || v.ended)) setPlaying(false);
+      else id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [playing]);
+  const sides = p.single ? [p.single] : (['before', 'after'] as const);
+  const pct = total ? Math.min(100, (p.now / total) * 100) : 0;
+  return (
+    <>
+      <div className={`rv-ez-split${p.single ? ' is-one' : ''}`}>
+        {sides.map((side) => {
+          const v = r.videos.find((x) => x.side === side) ?? null;
+          const after = side === 'after';
+          const u = v ? urls[v.video_id ?? ''] : undefined;
+          const src = u && u !== 'loading' && u !== 'failed' ? u : null;
+          const rp = v?.replay_id ? replays[v.replay_id] : undefined;
+          const steps = rp && typeof rp === 'object' ? rp.steps : [];
+          const hits = steps.filter((s) => s.box && s.start_ms <= p.now && p.now <= s.end_ms + 800);
+          const step = steps.findLast((s) => s.start_ms <= p.now);
+          const plan = step ? r.browser?.steps[step.step]?.plan : undefined;
+          const name = videoName(side);
+          const seen = p.seen.has(`evidence:${name}`);
+          const note = paneNote(r, side, t);
+          const gone = !v
+            ? 'rv.pv.no_video'
+            : v.purged
+              ? 'rv.ev.video_gone.purged'
+              : !v.video_id
+                ? 'rv.ev.video_gone.lost'
+                : u === 'failed'
+                  ? 'rv.ev.video_gone.failed'
+                  : null;
+          return (
+            <div key={side} className="rv-ez-pane" onClick={() => p.onFocus(side)}>
+              <div className="row g6">
+                <span className={`wb-tag is-${after ? 'green' : 'orange'}`}>
+                  {t(after ? 'rv.ev.tag_after' : 'rv.ev.tag_before')}
+                </span>
+                <span className="f13 w7 ell grow">{t('rv.ev.video')}</span>
+                {v && !gone ? (
+                  <span className={`f11 ${seen ? 't3' : 'w6 wb-link'}`}>
+                    {t(seen ? 'wb.delivery.seen' : 'wb.delivery.unseen')}
+                  </span>
+                ) : null}
+              </div>
+              <div
+                className={`rv-ez-frame${after ? ' is-ok' : ''}${!p.single && p.focus === side ? ' is-focus' : ''}`}
+              >
+                {gone ? (
+                  <span className="col rv-gone">
+                    <PlayIcon width={22} height={22} />
+                    <span className="f13 w6">{t(gone)}</span>
+                  </span>
+                ) : (
+                  <div
+                    className="rv-vid"
+                    style={
+                      rp && typeof rp === 'object'
+                        ? { aspectRatio: `${rp.viewport.width} / ${rp.viewport.height}` }
+                        : undefined
+                    }
+                  >
+                    {src ? (
+                      <video
+                        ref={(el) => {
+                          els.current[side] = el;
+                        }}
+                        src={src}
+                        muted
+                        playsInline
+                        preload="auto"
+                        onLoadedMetadata={(e) => {
+                          e.currentTarget.currentTime = at.current / 1000;
+                        }}
+                      />
+                    ) : null}
+                    {hits.map((s) => (
+                      <span
+                        key={s.step}
+                        className={`rv-hit${s.ok ? '' : ' is-bad'}`}
+                        style={{
+                          left: `${s.box!.x * 100}%`,
+                          top: `${s.box!.y * 100}%`,
+                          width: `${s.box!.w * 100}%`,
+                          height: `${s.box!.h * 100}%`,
+                        }}
+                      />
+                    ))}
+                    <span className={`wb-shot-tag${after ? ' is-ok' : ''}`}>
+                      {t('rv.ev.video_tag', {
+                        side: t(after ? 'rv.ev.tag_after' : 'rv.ev.tag_before'),
+                        time: clock(Math.min(p.now, v!.duration_ms)),
+                      })}
+                      {plan ? ` · ${stepText(plan, t)}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className="wb-shot-play rv-plain"
+                      aria-label={t(playing ? 'rv.pv.pause' : 'rv.pv.play')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        play();
+                      }}
+                    >
+                      {playing ? (
+                        <PauseIcon width={12} height={12} />
+                      ) : (
+                        <PlayIcon width={12} height={12} />
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+              {note ? (
+                <div
+                  className={`row g6 f12 t2 rv-ez-note${note.ok ? ' is-ok' : ''}`}
+                  title={note.text}
+                >
+                  {note.ok ? (
+                    <CheckIcon width={14} height={14} style={{ color: 'var(--ink-green)' }} />
+                  ) : (
+                    <WarnIcon width={14} height={14} style={{ color: 'var(--ink-orange)' }} />
+                  )}
+                  <span className="ell">{note.text}</span>
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <div className="row g12 rv-player">
+        <button
+          type="button"
+          className="rv-player-btn"
+          aria-label={t(playing ? 'rv.pv.pause' : 'rv.pv.play')}
+          onClick={play}
+        >
+          {playing ? <PauseIcon width={14} height={14} /> : <PlayIcon width={14} height={14} />}
+        </button>
+        <span className="mono f14 w7 num">{clock(p.now)}</span>
+        <input
+          type="range"
+          className="grow rv-seek"
+          min={0}
+          max={total}
+          step={100}
+          value={Math.min(p.now, total)}
+          aria-label={t('rv.pv.seek')}
+          style={{ '--p': `${pct}%` } as CSSProperties}
+          onChange={(e) => seek(Number(e.currentTarget.value))}
+        />
+        <span className="mono f13 t3 num">{clock(total)}</span>
+        <button
+          type="button"
+          className="mono f12 w7 rv-rate"
+          aria-label={t('rv.pv.rate')}
+          onClick={() => {
+            const next = RATES[(RATES.indexOf(rate) + 1) % RATES.length]!;
+            setRate(next);
+            each((v) => (v.playbackRate = next));
+          }}
+        >
+          {rate.toFixed(1)}x
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** The focused side's recording, and its trace when the run was kept for a closer look. */
+function Downloads(p: { ticketNo: string; video: RoundVideo; calls: ReviewCalls }) {
+  const t = useT();
+  const v = p.video;
+  const save = (id: string, name: string) =>
+    void p.calls.image(id).then((u) => {
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = `${p.ticketNo}-${name}`;
+      a.click();
+    });
+  const side = v.side === 'before' ? 'base' : 'head';
+  return (
+    <span className="row g12">
+      {v.trace_id && !v.trace_purged ? (
+        <button
+          type="button"
+          className="row g6 f12 wb-link rv-plain"
+          title={t('rv.pv.trace_hint')}
+          onClick={() => save(v.trace_id!, `${side}-trace.zip`)}
+        >
+          <DownloadIcon />
+          {t('rv.pv.download_trace')}
+        </button>
+      ) : null}
+      {v.video_id && !v.purged ? (
+        <button
+          type="button"
+          className="row g6 f12 wb-link rv-plain"
+          onClick={() => save(v.video_id!, `${side}-replay.mp4`)}
+        >
+          <DownloadIcon />
+          {t('rv.pv.download_video')}
+        </button>
+      ) : null}
+    </span>
   );
 }
 

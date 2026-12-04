@@ -151,7 +151,9 @@ export function useReviewTabs(o: {
           calls={calls}
           roundPick={pick}
           onMark={onMarkImage}
-          onZoom={(image) => setPreview({ mode: 'image', image })}
+          onZoom={(image, at) =>
+            setPreview({ mode: 'image', image, ...(at !== undefined ? { at } : {}) })
+          }
           onLog={() => o.onTab('log')}
         />
       ) : (

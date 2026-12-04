@@ -252,6 +252,7 @@ export async function startRound(
       ...(o.review ? { review: o.review } : {}),
     },
     envUrl: env?.entryUrl ?? null,
+    envReadOnly: env?.envTier === 'production',
     ...(Object.keys(prevHeads).length ? { prevHeads } : {}),
     ...(ratchet.length ? { ratchet } : {}),
   });

@@ -6,10 +6,13 @@
 //   out {t:'req', id, url, method, headers, body, nav}   in {t:'res', id, status, headers, body} | {t:'res', id, abort:true}
 //   in  {t:'cmd', cid, op, ...}                          out {t:'done', cid, ok, data?, error?}
 //   out {t:'console', text} | {t:'pageerror', text} | {t:'crash'} | {t:'ready'}
+//   out {t:'frame', data}  a screencast frame (JPEG, base64) while recording; the host stamps the time
+import fs from 'node:fs';
 import readline from 'node:readline';
 import { chromium } from 'playwright-core';
 
 const ACTION_MS = 5000;
+const VIEW = { width: 1280, height: 800 };
 const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
 const pending = new Map();
 let seq = 0;
@@ -24,10 +27,12 @@ const init = JSON.parse(process.env.CC_BROWSER_INIT ?? '{}');
 const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] });
 const ctx = await browser.newContext({
   serviceWorkers: 'block',
-  viewport: { width: 1280, height: 800 },
+  viewport: VIEW,
   locale: init.locale ?? 'zh-CN',
 });
 if (init.initScript) await ctx.addInitScript(init.initScript);
+// kept only when the host asks for it at the end (a run that did not go as expected); no sources
+if (init.trace) await ctx.tracing.start({ screenshots: true, snapshots: true, sources: false });
 /** where the page is being redirected to (see the route below), and the last document's status */
 let redirecting = null;
 let docStatus = 0;
@@ -80,6 +85,98 @@ function locate(l) {
   else if (l.label) x = page.getByLabel(l.label);
   else x = page.locator(l.css);
   return l.nth !== undefined ? x.nth(l.nth) : x.first();
+}
+
+// ---- recording (06 §5.2): CDP screencast while the steps run; the host encodes the video ----
+
+let cast = null;
+async function recordStart() {
+  cast = await ctx.newCDPSession(page);
+  cast.on('Page.screencastFrame', (f) => {
+    send({ t: 'frame', data: f.data });
+    cast?.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
+  });
+  await cast.send('Page.startScreencast', {
+    format: 'jpeg',
+    quality: 70,
+    maxWidth: VIEW.width,
+    maxHeight: VIEW.height,
+  });
+}
+async function recordStop() {
+  const c = cast;
+  cast = null;
+  await c?.send('Page.stopScreencast').catch(() => {});
+  await c?.detach().catch(() => {});
+}
+
+/** Acts on an element and says where it was, as a share of the viewport (for the click ring). */
+async function acting(x, fn) {
+  await x.scrollIntoViewIfNeeded({ timeout: ACTION_MS }).catch(() => {});
+  const b = await x.boundingBox().catch(() => null);
+  await fn(x);
+  return {
+    box: b && {
+      x: b.x / VIEW.width,
+      y: b.y / VIEW.height,
+      w: b.width / VIEW.width,
+      h: b.height / VIEW.height,
+    },
+  };
+}
+
+// ---- the Bot's own browser (06 §5.2, §11.2): an aria snapshot with refs, actions by ref ----
+
+/** A sign-in form or a captcha in the way: the Bot must stop and leave it to people (AUTH_REQUIRED). */
+async function authWall() {
+  if (await page.locator(PASSWORD).count()) return 'login_form';
+  const captcha = await page
+    .locator('iframe[src*="captcha" i], [class*="captcha" i], [id*="captcha" i], .geetest_holder')
+    .count();
+  return captcha ? 'captcha' : null;
+}
+
+/** With an account that may only look: a control whose words say it changes data, or a form submit (06 §5.2). */
+async function writeControl(x) {
+  return x
+    .evaluate((target, words) => {
+      // only what acts like a control: a sortable header or a row that opens details is browsing
+      const el = target.closest(
+        'button, a, input[type=submit], input[type=button], input[type=image], [role=button], [role=menuitem], [role=link]',
+      );
+      if (!el) return null;
+      const text = [el.innerText, el.value, el.getAttribute('aria-label'), el.title]
+        .filter((v) => typeof v === 'string' && v)
+        .join(' ')
+        .trim()
+        .slice(0, 120);
+      const lower = text.toLowerCase();
+      const submits =
+        (el.tagName === 'BUTTON' &&
+          (el.getAttribute('type') ?? 'submit') === 'submit' &&
+          el.form) ||
+        (el.tagName === 'INPUT' && ['submit', 'image'].includes(el.type));
+      return submits || words.some((w) => lower.includes(w)) ? text || el.tagName : null;
+    }, init.writeWords ?? [])
+    .catch(() => null);
+}
+
+async function act(c) {
+  const x = page.locator(`aria-ref=${c.ref}`);
+  if (!(await x.count())) return { missing: true };
+  if (init.readOnly && c.action === 'click') {
+    const w = await writeControl(x);
+    if (w) return { blocked: w };
+  }
+  const r = await acting(x, (el) =>
+    c.action === 'fill'
+      ? el.fill(c.value ?? '')
+      : c.action === 'select'
+        ? el.selectOption(c.value ?? '')
+        : el.click(),
+  );
+  await settle();
+  return { ...r, url: page.url(), auth: await authWall() };
 }
 
 async function expectText(c) {
@@ -191,14 +288,37 @@ async function run(c) {
     case 'probe':
       return probe();
     case 'click':
-      await locate(c.loc).click();
-      return null;
+      return acting(locate(c.loc), (x) => x.click());
     case 'fill':
-      await locate(c.loc).fill(c.value);
-      return null;
+      return acting(locate(c.loc), (x) => x.fill(c.value));
     case 'select':
-      await locate(c.loc).selectOption(c.value);
-      return null;
+      return acting(locate(c.loc), (x) => x.selectOption(c.value));
+    case 'record_start':
+      return recordStart();
+    case 'record_stop':
+      return recordStop();
+    case 'trace_stop': {
+      if (!c.keep) {
+        await ctx.tracing.stop();
+        return null;
+      }
+      await ctx.tracing.stop({ path: '/tmp/trace.zip' });
+      return fs.readFileSync('/tmp/trace.zip').toString('base64');
+    }
+    case 'open': {
+      docStatus = 0;
+      const r = await page.goto(c.url, { waitUntil: 'load', timeout: 15000 });
+      await settle();
+      return { status: docStatus || (r?.status() ?? 0), url: page.url(), auth: await authWall() };
+    }
+    case 'snapshot':
+      return {
+        url: page.url(),
+        title: await page.title(),
+        snapshot: await page.ariaSnapshot({ mode: 'ai' }),
+      };
+    case 'act':
+      return act(c);
     case 'expect_text':
       return expectText(c);
     case 'screenshot':

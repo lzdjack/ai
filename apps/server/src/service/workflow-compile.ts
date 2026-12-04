@@ -16,7 +16,7 @@ import {
 import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
 
 /** Host tools among a node's tools; the engine's own tools are gated by the host per node. */
-const HOST_TOOLS = new Set(['submit_delivery']);
+const HOST_TOOLS = new Set(['submit_delivery', 'browser']);
 
 export interface RoundFacts {
   repos: Plan['repos'];
@@ -25,6 +25,8 @@ export interface RoundFacts {
   fresh: boolean;
   material: Record<string, unknown>;
   envUrl: string | null;
+  /** the environment is production: the Bot's browser may only look (06 §5.2) */
+  envReadOnly?: boolean;
   /** later rounds: what the last delivered round ended at, by repository name (06 §6.2) */
   prevHeads?: Record<string, string>;
   /** repro tests of sent-back rounds the machine check keeps running (06 §5.7 item 3) */
@@ -134,6 +136,10 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             milestones: n.config.milestones ?? [],
             require_repro: n.config.require_repro !== false,
             allowed_tools: tools.filter((t) => HOST_TOOLS.has(t)),
+            // the Bot's own browser (06 §5.2): only with an environment to open
+            ...(tools.includes('browser') && f.envUrl
+              ? { browser: { env_url: f.envUrl, read_only: !!f.envReadOnly } }
+              : {}),
             ...(instructions ? { instructions } : {}),
             ...f.ai,
             ...(f.ratchet?.length

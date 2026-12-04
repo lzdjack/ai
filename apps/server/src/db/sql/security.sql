@@ -209,12 +209,13 @@ create trigger cc_append_only before update or delete on events for each row exe
 drop trigger if exists cc_visible_to_creator on events;
 drop trigger if exists cc_audit_probe on events;
 
--- evidences (project, audit)
+-- evidences (project, audit, definer)
 alter table evidences enable row level security;
 alter table evidences force row level security;
 drop policy if exists cc_tenant on evidences;
 create policy cc_tenant on evidences using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on evidences;
+create policy cc_definer on evidences to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on evidences;
 drop trigger if exists cc_visible_to_creator on evidences;
 drop trigger if exists cc_audit_probe on evidences;

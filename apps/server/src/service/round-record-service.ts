@@ -4,11 +4,13 @@
 import {
   diffName,
   evidenceName,
+  RECORDING_NAMES,
   STEP_LOG_NAME,
   type BrowserRepro,
   type DeliveryCard,
   type RoundImage,
   type RoundRecord,
+  type RoundVideo,
   type SetReviewMark,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
@@ -30,8 +32,17 @@ import { inWorkspace } from './iam-service.ts';
 type Evidence = typeof evidences.$inferSelect;
 
 interface BrowserSide {
-  steps?: { step: number; ok: boolean; error?: string; actual?: string | null }[];
+  steps?: {
+    step: number;
+    ok: boolean;
+    error?: string;
+    actual?: string | null;
+    start_ms?: number;
+    end_ms?: number;
+  }[];
   screenshots?: { name: string; sha256: string }[];
+  /** M2i-1: the run was recorded */
+  recording?: { duration_ms: number; video: boolean; trace: boolean };
 }
 
 async function roundOf(tx: Tx, ticketId: string, no: number) {
@@ -187,7 +198,35 @@ export function roundRecord(
         });
       const stepOf = (s: BrowserSide, i: number) => {
         const r = s.steps?.find((x) => x.step === i);
-        return r ? { ok: r.ok, error: r.error ?? null, actual: r.actual ?? null } : null;
+        return r
+          ? {
+              ok: r.ok,
+              error: r.error ?? null,
+              actual: r.actual ?? null,
+              start_ms: r.start_ms ?? null,
+              end_ms: r.end_ms ?? null,
+            }
+          : null;
+      };
+      // the recorded runs (06 §5.2): the video, its replay.json, the trace of a run gone wrong
+      const video = (side: 'base' | 'head'): RoundVideo[] => {
+        const rec = out.browser?.[side]?.recording;
+        if (!rec || !verify) return [];
+        const file = (kind: string, name: string) =>
+          ofRun(verify.id, kind).find((e) => e.name === evidenceName(side, name));
+        const v = file('video', RECORDING_NAMES.video);
+        const tr = file('trace', RECORDING_NAMES.trace);
+        return [
+          {
+            side: side === 'base' ? 'before' : 'after',
+            video_id: v?.id ?? null,
+            replay_id: file('replay', RECORDING_NAMES.replay)?.id ?? null,
+            trace_id: tr?.id ?? null,
+            duration_ms: rec.duration_ms,
+            purged: !!v && v.storageState !== 'active',
+            trace_purged: !!tr && tr.storageState !== 'active',
+          },
+        ];
       };
       const exit = (when: string, p: string) =>
         out.results?.[`${when}-repro-${p.split('/')[0]}`] ?? null;
@@ -220,6 +259,7 @@ export function roundRecord(
           prev_diff: diff('prev', i),
         })),
         images: [...shots('base', out.browser?.base), ...shots('head', out.browser?.head)],
+        videos: [...video('base'), ...video('head')],
         browser: out.browser
           ? {
               repo: out.browser.repo,

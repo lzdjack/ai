@@ -80,6 +80,8 @@ export const ConfigSchema = Type.Object({
   // 操作记录（06 §2.11）：删除的配置多少天内能恢复、操作记录保留多少天
   CC_RECYCLE_KEEP_DAYS: Type.Integer({ minimum: 1, default: 30 }),
   CC_OPLOG_KEEP_DAYS: Type.Integer({ minimum: 1, default: 180 }),
+  // 证据（06 §2.10）：录屏没按预期时留的 trace.zip 只留几天（里面有页面快照，比截图和录屏敏感）
+  CC_TRACE_KEEP_DAYS: Type.Integer({ minimum: 1, default: 7 }),
   // 备份（06 §13.5）：数据库和文件放 CC_BACKUP_DIR，密钥单独放 CC_BACKUP_KEYS_DIR（不和数据库放一起）；
   // 不填时都在数据目录下。各留最近几份
   CC_BACKUP_DIR: Type.Optional(Type.String({ minLength: 1 })),

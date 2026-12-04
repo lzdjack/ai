@@ -8,6 +8,8 @@ import path from 'node:path';
 import {
   type AssistantActionView,
   EVIDENCE_TYPES,
+  evidenceName,
+  RECORDING_NAMES,
   type GlobalAiThread,
   RUNNER_PATHS,
   STEP_LOG_NAME,
@@ -29,6 +31,7 @@ import { projects, tickets } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { purgeExpiredEvidence } from '../src/service/evidence-service.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { readEvalCases, replayPlanOf } from '../src/service/eval-replay-service.ts';
@@ -552,6 +555,16 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     const png = Buffer.from('89504e470d0a1a0a-not-really-a-png');
     const pngSha = crypto.createHash('sha256').update(png).digest('hex');
     const diffData = Buffer.from('{"schema":1,"files":[]}');
+    const mp4 = Buffer.from('not-really-an-mp4');
+    const replayData = Buffer.from(
+      JSON.stringify({
+        schema: 1,
+        duration_ms: 6400,
+        viewport: { width: 1280, height: 800 },
+        steps: [],
+      }),
+    );
+    const traceData = Buffer.from('PK-not-really-a-zip');
     const round = (head: string) => ({
       fix: {
         model: 'gpt-x',
@@ -590,6 +603,10 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
           ['head-after', EVIDENCE_TYPES.screenshot, png],
           [diffName('base', 0), EVIDENCE_TYPES.diff, diffData],
           [STEP_LOG_NAME, EVIDENCE_TYPES.log, Buffer.from('{"schema":1,"sections":[]}')],
+          // the after side's recording; its trace kept because the run did not go as expected
+          [evidenceName('head', RECORDING_NAMES.video), EVIDENCE_TYPES.video, mp4],
+          [evidenceName('head', RECORDING_NAMES.replay), EVIDENCE_TYPES.replay, replayData],
+          [evidenceName('head', RECORDING_NAMES.trace), EVIDENCE_TYPES.trace, traceData],
         ] as const)
           expect((await send(name, type, data)).status).toBe(200);
         expect((await send('x', 'text/html', png)).status).toBe(400);
@@ -601,7 +618,12 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
             tests: true,
           },
           pushed: [{ repo: 'demo-web', branch, head_sha: head }],
-          browser: { head: { screenshots: [{ name: 'after', sha256: pngSha }] } },
+          browser: {
+            head: {
+              screenshots: [{ name: 'after', sha256: pngSha }],
+              recording: { duration_ms: 6400, video: true, trace: true },
+            },
+          },
           digests: {},
         };
       },
@@ -651,6 +673,26 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     });
     expect(diff.rawPayload.equals(diffData)).toBe(true);
     expect(r1.images).toMatchObject([{ name: 'head-after', side: 'after' }]);
+    expect(r1.videos).toMatchObject([
+      { side: 'after', duration_ms: 6400, purged: false, trace_purged: false },
+    ]);
+    const [v1] = r1.videos;
+    const evidence = (id: string | null) =>
+      server.inject({
+        method: 'GET',
+        url: `${ws()}/evidence/${id}`,
+        headers: { authorization: `Bearer ${owner}` },
+      });
+    expect((await evidence(v1!.video_id)).rawPayload.equals(mp4)).toBe(true);
+    expect(JSON.parse((await evidence(v1!.replay_id)).payload)).toMatchObject({ schema: 1 });
+    expect((await evidence(v1!.trace_id)).statusCode).toBe(200);
+    // the trace outlives its days: the row says so, the file is gone, the recording stays
+    await purgeExpiredEvidence(db, path.join(os.tmpdir(), 'cc-evidence'), { traceDays: 0 });
+    expect((await record(1)).body).toMatchObject({
+      videos: [{ purged: false, trace_purged: true }],
+    });
+    expect((await evidence(v1!.trace_id)).statusCode).toBe(404);
+    expect((await evidence(v1!.video_id)).statusCode).toBe(200);
     expect(r1.steps.map((x) => [x.key, x.attempts.length, !!x.attempts[0]?.log_id])).toEqual([
       ['prepare', 1, false],
       ['fix', 1, false],

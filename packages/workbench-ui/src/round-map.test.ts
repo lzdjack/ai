@@ -20,6 +20,7 @@ const record = (over: Partial<RoundRecord>): RoundRecord => ({
   delivered_at: '2026-11-29T00:00:00Z',
   repos: [],
   images: [],
+  videos: [],
   browser: null,
   tests: [],
   checks: [],
@@ -44,13 +45,19 @@ describe('证据与日志的内容', () => {
           steps: [
             {
               plan: { goto: '/list' },
-              before: { ok: true, error: null, actual: null },
+              before: { ok: true, error: null, actual: null, start_ms: null, end_ms: null },
               after: null,
             },
             {
               plan: { expect_text: '张三', in: { role: 'list', name: '成员' } },
-              before: { ok: false, error: 'not found', actual: '加载中' },
-              after: { ok: true, error: null, actual: null },
+              before: {
+                ok: false,
+                error: 'not found',
+                actual: '加载中',
+                start_ms: null,
+                end_ms: null,
+              },
+              after: { ok: true, error: null, actual: null, start_ms: null, end_ms: null },
             },
           ],
         },
