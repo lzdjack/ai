@@ -45,6 +45,18 @@ export const VIEW_PAGE_SLOTS: Record<ViewPage, readonly PluginSlot[]> = {
 export const PLUGIN_RISK_LEVELS = ['normal', 'high'] as const;
 export type PluginRiskLevel = (typeof PLUGIN_RISK_LEVELS)[number];
 const Risk = Type.Union([Type.Literal('normal'), Type.Literal('high')]);
+const Hex = Type.String({ pattern: '^#[0-9A-Fa-f]{6}$' });
+const ThemeTokens = Type.Record(Type.String({ pattern: '^--[a-z][a-z0-9-]*$' }), Type.String(), {
+  maxProperties: 80,
+});
+/** tokens a skin may not touch: type, sizes, spacing, radii, layers, motion, blur (layout stays) */
+const LAYOUT_TOKEN = /^--(font|brand-cn|brand-en|ctl|sp|r|fs|z|m|dur|ease|sb|blur)(-|$)/;
+/** a colour, gradient or shadow; nothing that loads (url, image-set) or leaves the declaration */
+const SAFE_TOKEN_VALUE =
+  /^(?!.*(url|image|expression|var\(--(font|ctl|sp|r|fs|z|m|dur|ease|sb|blur)))[#a-zA-Z0-9(),.%\s+-]{1,400}$/i;
+export const isThemeToken = (name: string, value: string) =>
+  !LAYOUT_TOKEN.test(name) && SAFE_TOKEN_VALUE.test(value);
+
 const Slot = Type.Union([
   Type.Literal('dock.items'),
   Type.Literal('ticket.tabs'),
@@ -78,7 +90,19 @@ export const PluginContributes = Type.Object({
     ),
   ),
   runtimes: Type.Optional(Type.Array(Type.Object({ id: Id }))),
-  themes: Type.Optional(Type.Array(Type.Object({ id: Id, name: Type.String({ minLength: 1 }) }))),
+  /** skins (06 §12.2 `themes`): colour tokens of tokens/theme.css only, never sizes or layout */
+  themes: Type.Optional(
+    Type.Array(
+      Type.Object({
+        id: Id,
+        name: Type.String({ minLength: 1, maxLength: 30 }),
+        /** the two colours of its swatch in 「我的账号」 */
+        swatch: Type.Tuple([Hex, Hex]),
+        tokens: Type.Object({ light: ThemeTokens, dark: Type.Optional(ThemeTokens) }),
+      }),
+      { maxItems: 8 },
+    ),
+  ),
   views: Type.Optional(
     Type.Array(
       Type.Object({
@@ -202,6 +226,16 @@ export function parseManifest(
   const c = m.contributes ?? {};
   const tools = new Set(
     (c.capabilities ?? []).filter((x) => x.kind !== 'event').map((x) => x.name),
+  );
+  (c.themes ?? []).forEach((th, i) =>
+    (['light', 'dark'] as const).forEach((mode) => {
+      for (const [k, v] of Object.entries(th.tokens[mode] ?? {}))
+        if (!isThemeToken(k, v))
+          issues.push({
+            path: `/contributes/themes/${i}/tokens/${mode}/${k}`,
+            code: 'manifest.theme_token',
+          });
+    }),
   );
   (c.views ?? []).forEach((v, i) => {
     bound(`/contributes/views/${i}/required_permission`, v.required_permission);

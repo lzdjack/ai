@@ -20,7 +20,14 @@ describe('parseManifest', () => {
       contributes: {
         connectors: [{ category: 'notify' }],
         runtimes: [{ id: 'engine' }],
-        themes: [{ id: 'night', name: 'Night' }],
+        themes: [
+          {
+            id: 'night',
+            name: 'Night',
+            swatch: ['#1E1B4B', '#6D28D9'],
+            tokens: { light: { '--blue': '#6D28D9' } },
+          },
+        ],
         views: [{ id: 'tab', slot: 'ticket.tabs', required_permission: 'log:view' }],
         capabilities: [
           { name: 'run', kind: 'command', required_permission: 'run' },

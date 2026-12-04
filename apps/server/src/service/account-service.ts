@@ -7,6 +7,7 @@ import {
   type ChangePasswordRequest,
   type InitialPasswordRequest,
   type Me,
+  type UpdatePreferencesRequest,
   type MySessions,
   type OtpRequest,
   type RegisterRequest,
@@ -608,6 +609,19 @@ export async function logout(db: Db, token: string) {
     .where(and(eq(refreshTokens.tokenHash, sha256(token)), isNull(refreshTokens.revokedAt)));
 }
 
+/** 「我的账号」 language and skin (06 §9.1, §12.2 themes); a skin no longer installed falls back on the client */
+export async function setPreferences(db: Db, userId: string, b: UpdatePreferencesRequest) {
+  await db.orm
+    .update(users)
+    .set({
+      ...(b.locale ? { locale: b.locale } : {}),
+      ...(b.theme_id !== undefined ? { themeId: b.theme_id } : {}),
+      updatedAt: sql`now()`,
+    })
+    .where(eq(users.id, userId));
+  return me(db, userId);
+}
+
 export async function me(db: Db, userId: string): Promise<Me> {
   const [u] = await db.orm.select().from(users).where(eq(users.id, userId));
   if (!u || u.status !== 'active') throw new ApiFailure(401, 'auth.unauthenticated');
@@ -617,6 +631,7 @@ export async function me(db: Db, userId: string): Promise<Me> {
     email: u.email,
     display_name: u.displayName,
     locale: u.locale,
+    theme_id: u.themeId,
     workspaces: ws.map((w) => ({
       id: w.id,
       kind: w.kind as 'personal' | 'organization',

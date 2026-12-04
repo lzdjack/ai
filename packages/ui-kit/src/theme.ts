@@ -55,3 +55,23 @@ export function useTheme() {
     return () => mq.removeEventListener('change', on);
   }, [pref]);
 }
+
+/**
+ * A plugin skin (06 §12.2 themes): its colour tokens over tokens/theme.css, light under :root and
+ * dark under html.dark, in one <style> of its own; null takes the default look back.
+ */
+export function applySkin(
+  tokens: { light: Record<string, string>; dark?: Record<string, string> } | null,
+) {
+  const id = 'cc-skin';
+  document.getElementById(id)?.remove();
+  if (!tokens) return;
+  const block = (sel: string, t: Record<string, string> = {}) =>
+    `${sel}{${Object.entries(t)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(';')}}`;
+  const el = document.createElement('style');
+  el.id = id;
+  el.textContent = block(':root', tokens.light) + block('html.dark', tokens.dark);
+  document.head.append(el);
+}

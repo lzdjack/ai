@@ -28,7 +28,7 @@ import { sourceRoutes } from './routes/source-routes.ts';
 import type { SourceSettings } from './service/source-service.ts';
 import type { AccountSettings } from './service/account-service.ts';
 import { ApiFailure } from './service/errors.ts';
-import { hasText, tr } from './service/i18n.ts';
+import { hasText, localeOf, tr } from './service/i18n.ts';
 import { OutputTooLargeError, type RunnerSettings } from './service/runner-service.ts';
 import type { PluginSettings } from './service/plugin-event-service.ts';
 
@@ -79,7 +79,13 @@ export function buildApp(o: {
       return send(err.status, {
         code: err.code,
         // a text may name what the failure carries ({branch}, {error_raw})
-        message: hasText(key) ? tr(key, err.data as Record<string, string> | undefined) : err.code,
+        message: hasText(key)
+          ? tr(
+              key,
+              err.data as Record<string, string> | undefined,
+              localeOf(req.headers['accept-language']),
+            )
+          : err.code,
         ...(err.data === undefined ? {} : { data: err.data }),
       });
     }

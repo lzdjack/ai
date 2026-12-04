@@ -116,7 +116,14 @@ export default {
     contributes: {
       connectors: [{ category: 'notify' }],
       runtimes: [{ id: 'test-runtime' }],
-      themes: [{ id: 'test-theme', name: '测试主题' }],
+      themes: [
+        {
+          id: 'test-theme',
+          name: '测试主题',
+          swatch: ['#FFFFFF', '#000000'],
+          tokens: { light: { '--blue': '#0055CC' } },
+        },
+      ],
       views: [
         { id: 'board', slot: 'dock.items', title: '测试看板' },
         // five Dock entries: the fifth folds into 「+1」

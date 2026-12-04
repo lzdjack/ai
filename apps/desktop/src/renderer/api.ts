@@ -34,6 +34,7 @@ import type {
   EnvironmentRow,
   FlowStatus,
   Me,
+  UpdatePreferencesRequest,
   PluginInfo,
   ModuleList,
   ModuleRow,
@@ -174,6 +175,7 @@ async function raw(
   return fetch(path, {
     method,
     headers: {
+      'accept-language': requestLocale,
       ...headers,
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...(auth && session ? { authorization: `Bearer ${session.access}` } : {}),
@@ -181,6 +183,12 @@ async function raw(
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 }
+
+// the server writes its error messages in the language on screen (06 §9.3)
+let requestLocale = 'zh-CN';
+export const setRequestLocale = (l: string) => {
+  requestLocale = l;
+};
 
 // one refresh at a time: the token works once, and calls that expired together share its result
 let refreshing: Promise<boolean> | null = null;
@@ -250,6 +258,8 @@ const signedIn = (t: TokenPair, remember = true) =>
   save((session = { access: t.access_token, refresh: t.refresh_token, remember }));
 
 export const api = {
+  /** 「我的账号」 language and skin, kept on the account */
+  setPreferences: (b: UpdatePreferencesRequest) => call<Me>('PATCH', '/v1/me/preferences', b),
   hasSession: () => !!session,
   async bootstrap(): Promise<Bootstrap> {
     boot ??= await call<Bootstrap>('GET', '/v1/bootstrap');

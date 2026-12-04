@@ -1,0 +1,10 @@
+{
+  "name": "@cloudcraft/theme-high-contrast",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "官方主题：亮眼高对比，只改颜色，不动布局",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -109,10 +109,29 @@ export const Me = Type.Object({
   id: Uuid,
   email: Type.String(),
   display_name: Type.String(),
+  /** 'system' follows the device (06 §9.1) */
   locale: Type.String(),
+  /** a plugin skin `<module_id>/<theme id>`; null: the default look */
+  theme_id: Type.Union([Type.String(), Type.Null()]),
   workspaces: Type.Array(WorkspaceSummary),
 });
 export type Me = Static<typeof Me>;
+
+export const LOCALES = ['system', 'zh-CN', 'en-US'] as const;
+export type LocalePref = (typeof LOCALES)[number];
+/** 「我的账号」 language and skin; saved on the account, so every device follows */
+export const UpdatePreferencesRequest = Type.Object(
+  {
+    locale: Type.Optional(
+      Type.Union([Type.Literal('system'), Type.Literal('zh-CN'), Type.Literal('en-US')]),
+    ),
+    theme_id: Type.Optional(
+      Type.Union([Type.String({ pattern: '^[a-z0-9-]{1,64}/[a-z0-9-]{1,64}$' }), Type.Null()]),
+    ),
+  },
+  { additionalProperties: false, minProperties: 1 },
+);
+export type UpdatePreferencesRequest = Static<typeof UpdatePreferencesRequest>;
 
 export const CreateWorkspaceRequest = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 60 }),
