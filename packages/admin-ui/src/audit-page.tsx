@@ -131,6 +131,8 @@ export function AdminAuditPage(p: {
   const [page, setPage] = useState<AuditPage | null>(null);
   const [busy, setBusy] = useState<'export' | 'more' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** bumped after an export: it is recorded, so read again */
+  const [tick, setTick] = useState(0);
 
   // the range as times: from the start of the first day to the start of the day after the last
   const range = useMemo(() => {
@@ -155,7 +157,7 @@ export function AdminAuditPage(p: {
     return () => {
       gone = true;
     };
-  }, [range, picked, p.calls, p.stamp]);
+  }, [range, picked, p.calls, p.stamp, tick]);
 
   const total = types.reduce((n, x) => n + x.count, 0);
   const matched = picked.length
@@ -194,7 +196,10 @@ export function AdminAuditPage(p: {
     setBusy('export');
     setError(null);
     p.calls.exportFile({ ...range, types: picked, format }).then(
-      () => setBusy(null),
+      () => {
+        setBusy(null);
+        setTick((n) => n + 1);
+      },
       (e: unknown) => {
         setBusy(null);
         fail(e);
@@ -228,6 +233,8 @@ export function AdminAuditPage(p: {
         max={ymd(new Date())}
         aria-label={t(which === 'from' ? 'adm.aud.from' : 'adm.aud.to')}
         onChange={(e) => setDay(which, e.target.value)}
+        // the picker opens from anywhere in the box: the browser's own calendar icon is hidden
+        onClick={(e) => e.currentTarget.showPicker?.()}
       />
     </label>
   );

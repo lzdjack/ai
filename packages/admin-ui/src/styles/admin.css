@@ -400,7 +400,13 @@
   flex: none;
 }
 .adm-aud-date {
-  width: 150px;
+  width: 140px;
+}
+.adm-aud-date input {
+  cursor: pointer;
+}
+.adm-aud-date input::-webkit-calendar-picker-indicator {
+  display: none;
 }
 .adm-aud-n {
   opacity: 0.7;
