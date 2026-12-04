@@ -154,3 +154,45 @@ export type MemberHandover = Static<typeof MemberHandover>;
 /** The successor is another active member; the one deactivated loses access at once. */
 export const DeactivateMemberRequest = Type.Object({ successor_user_id: Uuid });
 export type DeactivateMemberRequest = Static<typeof DeactivateMemberRequest>;
+
+// The department tree as both admin screens read it (设置 → 成员与身份 and /admin 组织架构).
+export interface UnitNode {
+  unit: OrgUnitRow;
+  depth: number;
+}
+
+/** Departments as the tree reads top to bottom: parents first, siblings by sort order then name. */
+export function unitTree(units: OrgUnitRow[]): UnitNode[] {
+  const out: UnitNode[] = [];
+  const ids = new Set(units.map((u) => u.id));
+  const walk = (parent: string | null, depth: number) => {
+    units
+      .filter((u) => (u.parent_id && ids.has(u.parent_id) ? u.parent_id : null) === parent)
+      .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name))
+      .forEach((u) => {
+        out.push({ unit: u, depth });
+        walk(u.id, depth + 1);
+      });
+  };
+  walk(null, 0);
+  return out;
+}
+
+/** a department and every department under it */
+export function unitAndBelow(units: OrgUnitRow[], id: string): Set<string> {
+  const all = new Set([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const u of units)
+      if (u.parent_id && all.has(u.parent_id) && !all.has(u.id)) {
+        all.add(u.id);
+        grew = true;
+      }
+  }
+  return all;
+}
+
+/** a member's primary department */
+export const primaryUnit = (m: { org_units: { org_unit_id: string; is_primary: boolean }[] }) =>
+  m.org_units.find((o) => o.is_primary)?.org_unit_id;

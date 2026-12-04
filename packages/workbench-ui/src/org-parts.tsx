@@ -85,44 +85,7 @@ export const PERMISSION_GROUPS: { key: 'work' | 'org'; perms: string[] }[] = [
 /** `core:tickets:view` → the i18n key of its name and its one-line description */
 export const permKey = (k: string) => `org.perm.${k.replace(/^core:/, '').replace(/:/g, '.')}`;
 
-export interface UnitNode {
-  unit: OrgUnitRow;
-  depth: number;
-}
-
-/** Departments as the tree reads top to bottom: parents first, siblings by sort order then name. */
-export function unitTree(units: OrgUnitRow[]): UnitNode[] {
-  const out: UnitNode[] = [];
-  const ids = new Set(units.map((u) => u.id));
-  const walk = (parent: string | null, depth: number) => {
-    units
-      .filter((u) => (u.parent_id && ids.has(u.parent_id) ? u.parent_id : null) === parent)
-      .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name))
-      .forEach((u) => {
-        out.push({ unit: u, depth });
-        walk(u.id, depth + 1);
-      });
-  };
-  walk(null, 0);
-  return out;
-}
-
-/** a department and every department under it */
-export function unitAndBelow(units: OrgUnitRow[], id: string): Set<string> {
-  const all = new Set([id]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const u of units)
-      if (u.parent_id && all.has(u.parent_id) && !all.has(u.id)) {
-        all.add(u.id);
-        grew = true;
-      }
-  }
-  return all;
-}
-
-export const primaryUnit = (m: Member) => m.org_units.find((o) => o.is_primary)?.org_unit_id;
+export { primaryUnit, unitAndBelow, unitTree, type UnitNode } from '@cloudcraft/core-protocol';
 
 /** yyyy-mm-dd of an ISO time, for date inputs and short labels */
 export const day = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : '');
