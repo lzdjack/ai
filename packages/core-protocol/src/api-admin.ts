@@ -36,6 +36,8 @@ export const AdminSession = Type.Object({
   workspace: Type.Object({ id: Uuid, name: Type.String(), slug: Type.String() }),
   csrf_token: Type.String(),
   expires_at: Type.String(),
+  /** may see and export the security audit: the 安全审计 section shows only then */
+  can_audit: Type.Boolean(),
 });
 export type AdminSession = Static<typeof AdminSession>;
 
@@ -305,3 +307,61 @@ export const AddDomainRequest = Type.Object({
   domain: Type.String({ minLength: 1, maxLength: 260 }),
 });
 export type AddDomainRequest = Static<typeof AddDomainRequest>;
+
+// ── 安全审计 (M2p-5, 06 §2.11): the security_audit events, filtered by time and type, exported ──
+
+/** The permission to see and export the security audit; only owners have it by default. */
+export const AUDIT_PERMISSION = 'core:audit:read';
+/** An export is itself recorded under this type. */
+export const AUDIT_EXPORT_TYPE = 'audit_exports';
+export const AUDIT_EXPORT_FORMATS = ['csv', 'json'] as const;
+export type AuditExportFormat = (typeof AUDIT_EXPORT_FORMATS)[number];
+
+const AuditFilter = {
+  /** ISO time, inclusive */
+  from: Type.String({ format: 'date-time' }),
+  /** ISO time, exclusive; later than now counts as now */
+  to: Type.String({ format: 'date-time' }),
+  /** comma-separated types; none: every type */
+  types: Type.Optional(Type.String({ maxLength: 2000 })),
+};
+
+export const AuditTypesQuery = Type.Object({ from: AuditFilter.from, to: AuditFilter.to });
+export type AuditTypesQuery = Static<typeof AuditTypesQuery>;
+
+export const AuditTypeCount = Type.Object({ entity_type: Type.String(), count: Type.Integer() });
+export type AuditTypeCount = Static<typeof AuditTypeCount>;
+
+export const AuditQuery = Type.Object({
+  ...AuditFilter,
+  cursor: Type.Optional(Type.String({ pattern: '^[0-9]{1,18}$' })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+});
+export type AuditQuery = Static<typeof AuditQuery>;
+
+const Person = Type.Union([Type.Object({ id: Uuid, name: Type.String() }), Type.Null()]);
+
+/** One recorded change; `detail` is what it recorded (after the change, or before for a delete). */
+export const AuditEvent = Type.Object({
+  id: Uuid,
+  seq: Type.Integer(),
+  at: Type.String(),
+  /** null: done by the system */
+  actor: Person,
+  entity_type: Type.String(),
+  action: Type.String(),
+  /** the name the change was recorded under, if any */
+  display: Type.Union([Type.String(), Type.Null()]),
+  /** the member the change is about (the rule's holder, whose password was reset) */
+  subject: Person,
+  detail: Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()]),
+});
+export type AuditEvent = Static<typeof AuditEvent>;
+
+export const AuditExportRequest = Type.Object({
+  from: AuditFilter.from,
+  to: AuditFilter.to,
+  types: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 50 }),
+  format: Type.Union(AUDIT_EXPORT_FORMATS.map((f) => Type.Literal(f))),
+});
+export type AuditExportRequest = Static<typeof AuditExportRequest>;

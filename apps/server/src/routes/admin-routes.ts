@@ -7,6 +7,9 @@
 import {
   ADMIN_CSRF_HEADER,
   AddDomainRequest,
+  AuditExportRequest,
+  AuditQuery,
+  AuditTypesQuery,
   AdminHandoffRequest,
   PolicyRuleRequest,
   ScopedConfigRequest,
@@ -19,9 +22,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import * as admin from '../service/admin-service.ts';
+import * as audit from '../service/audit-service.ts';
 import * as domains from '../service/domain-service.ts';
 import type { AdminCtx } from '../service/admin-service.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { localeOf } from '../service/i18n.ts';
 import * as iam from '../service/iam-service.ts';
 import * as org from '../service/org-service.ts';
 import * as policy from '../service/policy-service.ts';
@@ -210,6 +215,43 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
         (req.query as { rev: number }).rev,
       );
       return reply.code(204).send();
+    },
+  );
+
+  // 安全审计: the security_audit events by time and type; an export is recorded itself
+  app.get('/admin/api/audit/types', { schema: { querystring: AuditTypesQuery } }, async (req) => {
+    const a = await auth(req);
+    const items = await audit.listAuditTypes(
+      db,
+      a.userId,
+      a.workspaceId,
+      req.query as AuditTypesQuery,
+    );
+    return page(items);
+  });
+  app.get('/admin/api/audit', { schema: { querystring: AuditQuery } }, async (req) => {
+    const a = await auth(req);
+    return audit.listAudit(db, a.userId, a.workspaceId, req.query as AuditQuery);
+  });
+  app.post(
+    '/admin/api/audit/export',
+    { schema: { body: AuditExportRequest } },
+    async (req, reply) => {
+      const a = await auth(req);
+      const f = await audit.exportAudit(
+        db,
+        s.auditExportMax,
+        a.userId,
+        a.workspaceId,
+        req.body as AuditExportRequest,
+        localeOf(req.headers['accept-language']),
+      );
+      return reply
+        .header('content-type', f.contentType)
+        .header('content-disposition', `attachment; filename="${f.filename}"`)
+        .header('cache-control', 'no-store')
+        .header('x-audit-count', String(f.count))
+        .send(f.body);
     },
   );
 }

@@ -257,7 +257,7 @@ export function memberResetLink(
       action: 'create',
       entityType: 'password_reset_links',
       entityId: userId,
-      after: { expires_at: link.expires_at },
+      after: { user_id: userId, expires_at: link.expires_at },
     });
     return link;
   });

@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import {
   ADMIN_HANDOFF_SECONDS,
   ADMIN_PERMISSION,
+  AUDIT_PERMISSION,
   grants,
   type AdminHandoff,
   type AdminHandoffPreview,
@@ -157,6 +158,7 @@ export function checkCsrf(s: AccountSettings, a: AdminCtx, header: string | unde
 
 export async function sessionView(db: Db, s: AccountSettings, a: AdminCtx): Promise<AdminSession> {
   return asAdmin(db, a.userId, a.workspaceId, async (tx) => {
+    const perms = await permissionsOf(tx, a.userId);
     const [w] = await tx.select().from(workspaces).where(eq(workspaces.id, a.workspaceId));
     const [u] = await tx
       .select({ id: users.id, name: users.displayName, email: users.email })
@@ -167,6 +169,7 @@ export async function sessionView(db: Db, s: AccountSettings, a: AdminCtx): Prom
       workspace: { id: w!.id, name: w!.name, slug: w!.slug },
       csrf_token: csrfToken(s, a.sessionId),
       expires_at: a.expiresAt,
+      can_audit: grants(perms, AUDIT_PERMISSION),
     };
   });
 }
