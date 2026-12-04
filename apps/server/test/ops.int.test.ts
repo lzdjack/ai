@@ -44,8 +44,15 @@ let A: Space;
 let admin: string;
 let member: string;
 const { settings } = testAccounts();
-// one queued step is already too many: the queue alert fires in the watch test
-const OPS: OpsSettings = { ...OPS_DEFAULTS, dataDir: process.cwd(), queueMax: 0 };
+// one queued step is already too many (the watch test wants that alert); free disk and memory of this
+// machine must not add any
+const OPS: OpsSettings = {
+  ...OPS_DEFAULTS,
+  dataDir: process.cwd(),
+  queueMax: 0,
+  diskFreeMin: 0,
+  memoryFreeMin: 0,
+};
 let server: ReturnType<typeof buildApp>;
 
 const SEGMENT: Plan = {
