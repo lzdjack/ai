@@ -14,6 +14,7 @@
 12. reference/src/v5/web-admin-policy-edit.html (1440×900) → PC-企业管理后台-新建规则（M2p-2 的新建 / 编辑弹窗）
 13. reference/src/v5/web-admin-scoped.html   (1440×900)  → PC-企业管理后台-配置下发与锁定（M2p-3 空间默认值与锁定）
 14. reference/src/v5/web-admin-domains.html  (1440×900)  → PC-企业管理后台-域名验证（M2p-4 添加域名与 DNS 验证）
+15. reference/src/v5/web-admin-audit.html    (1440×900)  → PC-企业管理后台-安全审计（M2p-5 按时间 / 类型筛选与导出）
 
 用法：python3 scripts/gen-org-suite.py
 """
@@ -1293,6 +1294,83 @@ def build_web_admin_domains():
                           nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
 
 
+def build_web_admin_audit():
+    COLS = "grid-template-columns:128px 96px 132px 64px minmax(0,1fr)"
+    av = lambda n, c: f'<span class="ic-box" style="width:22px;height:22px;border-radius:50%;background:{c};color:#fff;font-size:10.5px;font-weight:700;flex:none">{n}</span>'
+    tag = lambda t: f'<span class="tag tg-n" style="height:22px;font-size:11px;width:max-content">{t}</span>'
+
+    def row(when, who, color, typ, act, obj):
+        person = (f'<span class="row g6" style="min-width:0">{av(who[0], color)}<span class="f12 ell">{who}</span></span>'
+                  if who else '<span class="f12 t3">系统</span>')
+        return f"""<div style="display:grid;{COLS};align-items:center;gap:12px;height:44px;padding:0 8px;border-bottom:1px solid var(--hair)">
+  <span class="f12 t2" style="font-variant-numeric:tabular-nums">{when}</span>
+  {person}
+  {tag(typ)}
+  <span class="f12 t2">{act}</span>
+  <span class="f12 ell">{obj}</span>
+</div>"""
+
+    B, P, G, O = "#3478F6", "#8E5CF0", "#30A46C", "#E8833A"
+    rows = "".join([
+        row("12 月 4 日 15:42", "林某", B, "导出审计", "导出", "近 30 天 · 全部类型 · 128 条"),
+        row("12 月 4 日 15:30", "林某", B, "进入管理后台", "进入", "—"),
+        row("12 月 4 日 14:08", "周敏", P, "允许与拒绝规则", "新增", "拒绝 王磊 · 发正式环境"),
+        row("12 月 4 日 11:20", "林某", B, "域名验证", "检查", "company.com"),
+        row("12 月 3 日 18:02", "周敏", P, "角色", "修改", "项目负责人"),
+        row("12 月 3 日 16:45", "林某", B, "配置下发与锁定", "修改", "复测"),
+        row("12 月 3 日 10:12", "陈晨", G, "插件", "停用", "高对比主题"),
+        row("12 月 2 日 20:31", "周敏", P, "重置密码", "新增", "王磊"),
+        row("12 月 2 日 09:55", "林某", B, "域名验证", "新增", "company.cn"),
+        row("12 月 1 日 17:26", "王磊", O, "进入管理后台", "进入", "—"),
+        row("12 月 1 日 14:03", "", "", "插件", "修改", "Token 费用"),
+    ])
+    head = (f'<div style="display:grid;{COLS};gap:12px;padding:0 8px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6">'
+            '<span>时间</span><span>操作人</span><span>类型</span><span>动作</span><span>对象</span></div>')
+    seg = lambda items, on: ('<div class="cc-seg cc-seg-sm">' + "".join(
+        f'<span{' class="on"' if i == on else ""}>{t}</span>' for i, t in enumerate(items)) + '</div>')
+
+    def chip(t, n, on=False):
+        return (f'<span class="cc-chip{" is-selected" if on else ""}">{t}'
+                f'<span class="f11 mono" style="opacity:.7;margin-left:5px">{n}</span></span>')
+
+    chips = "".join([
+        chip("全部", 128, True), chip("进入管理后台", 61), chip("域名验证", 14), chip("角色", 12),
+        chip("允许与拒绝规则", 9), chip("插件", 8), chip("配置下发与锁定", 6), chip("重置密码", 3),
+        chip("导出审计", 3), chip("紧急回滚", 2),
+    ])
+    date = lambda d: f'<div class="cc-input cc-input-sm" style="width:128px">{I("clock",13,2,"color:var(--text-3);flex:none")}<input value="{d}"></div>'
+    body = f"""<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">安全审计</span>
+        <div class="f12 t3" style="margin-top:2px">权限、角色、规则、插件、域名、进入管理后台这类敏感改动都记在这里，只能看、不能改。每次导出也会记一条。</div>
+      </div>
+      {seg(["CSV", "JSON"], 0)}
+      <span class="cc-btn cc-btn-pri">{I("download",14,2.2)}导出 128 条</span>
+    </div>
+    <div class="wcard" style="padding:12px 16px;gap:12px;flex:none">
+      <div class="row g10">
+        <span class="f12 t3 w6" style="width:34px">时间</span>
+        {seg(["近 7 天", "近 30 天", "近 90 天", "自定义"], 1)}
+        <span class="grow"></span>
+        {date("2026-11-05")}<span class="t3">—</span>{date("2026-12-04")}
+      </div>
+      <div class="row g10" style="align-items:flex-start">
+        <span class="f12 t3 w6" style="width:34px;line-height:28px">类型</span>
+        <div class="row g6" style="flex-wrap:wrap;flex:1">{chips}</div>
+      </div>
+    </div>
+    <div class="wcard" style="flex:1;padding:14px 16px 10px;gap:0;position:relative;overflow:hidden">
+      {head}
+      <div class="col" style="flex:1;min-height:0;overflow:hidden;-webkit-mask-image:linear-gradient(#000 82%,transparent);mask-image:linear-gradient(#000 82%,transparent)">{rows}</div>
+      <div class="row g10" style="padding-top:10px">
+        <span class="f11 t3 grow">按时间从新到旧，已显示 11 / 128 条。导出包含符合条件的全部记录，一次最多 50000 条，超过请缩小时间范围。</span>
+        <span class="cc-btn cc-btn-sm cc-btn-sec">加载更多</span>
+      </div>
+    </div>"""
+    return web_admin_wrap("企业管理后台 · 安全审计", "/admin/audit", "audit", body,
+                          nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
+
+
 FILES = {
     "pc-org-defaults.html": build_org_defaults(),
     "pc-member-edit.html": build_member_edit(),
@@ -1308,6 +1386,7 @@ FILES = {
     "web-admin-policy-edit.html": build_web_admin_policies(with_dialog=True),
     "web-admin-scoped.html": build_web_admin_scoped(),
     "web-admin-domains.html": build_web_admin_domains(),
+    "web-admin-audit.html": build_web_admin_audit(),
 }
 
 for fn, html in FILES.items():

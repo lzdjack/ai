@@ -13,13 +13,14 @@ import {
 } from '@cloudcraft/ui-kit';
 import type { ReactNode } from 'react';
 
-export type AdminSection = 'org' | 'policies' | 'scoped' | 'domains';
+export type AdminSection = 'org' | 'policies' | 'scoped' | 'domains' | 'audit';
 
 const NAV: { key: AdminSection; icon: ReactNode }[] = [
   { key: 'org', icon: <UsersIcon width={15} height={15} /> },
   { key: 'policies', icon: <LockIcon width={15} height={15} /> },
   { key: 'scoped', icon: <LayersIcon width={15} height={15} /> },
   { key: 'domains', icon: <GlobeIcon width={15} height={15} /> },
+  { key: 'audit', icon: <ShieldIcon width={15} height={15} /> },
 ];
 
 export function AdminShell(p: {
@@ -47,7 +48,7 @@ export function AdminShell(p: {
             </div>
           </div>
           <nav className="col g4">
-            {NAV.map((n) => (
+            {NAV.filter((n) => n.key !== 'audit' || p.session.can_audit).map((n) => (
               <button
                 key={n.key}
                 type="button"

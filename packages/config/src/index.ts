@@ -82,6 +82,8 @@ export const ConfigSchema = Type.Object({
   // 域名验证（06 §10.1）查 TXT 记录用的 DNS 服务器，逗号分隔（如 127.0.0.1:4253）；不填用系统的。
   // 本机 dev:up 写成模拟服务的 DNS
   CC_DNS_SERVERS: Type.Optional(Type.String({ minLength: 1 })),
+  // 安全审计导出（06 §2.11）一次最多多少条；超过就让人缩小时间范围，不截断
+  CC_AUDIT_EXPORT_MAX_ROWS: Type.Integer({ minimum: 100, maximum: 1000000, default: 50000 }),
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist
   // （pnpm --filter @cloudcraft/web build 生成）；目录里没有页面时只提供 /admin/api
   CC_ADMIN_WEB_DIR: Type.Optional(Type.String({ minLength: 1 })),

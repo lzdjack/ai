@@ -7,10 +7,12 @@ import {
   AdminNotice,
   AdminOrgPage,
   AdminPoliciesPage,
+  AdminAuditPage,
   AdminDomainsPage,
   AdminScopedPage,
   AdminShell,
   type PolicyCalls,
+  type AuditCalls,
   type DomainCalls,
   type ScopedCalls,
   type AdminNoticeKind,
@@ -155,6 +157,12 @@ const domainCalls: DomainCalls = {
   remove: adminApi.removeDomain,
 };
 
+const auditCalls: AuditCalls = {
+  types: adminApi.auditTypes,
+  list: adminApi.audit,
+  exportFile: adminApi.exportAudit,
+};
+
 interface AdminData {
   units: OrgUnitRow[];
   members: Member[];
@@ -243,6 +251,9 @@ function Signed(p: {
           calls={domainCalls}
           onChanged={() => void reload().catch(() => {})}
         />
+      ) : null}
+      {section === 'audit' && p.session.can_audit ? (
+        <AdminAuditPage calls={auditCalls} stamp={data} />
       ) : null}
     </AdminShell>
   );

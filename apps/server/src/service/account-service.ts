@@ -70,6 +70,8 @@ export interface AccountSettings extends AuthSecrets {
   adminSessionHours?: number;
   /** DNS servers for 域名验证 (CC_DNS_SERVERS, host or host:port); none: the system's */
   dnsServers?: string[];
+  /** the most rows one security audit export may hold (CC_AUDIT_EXPORT_MAX_ROWS, default 50000) */
+  auditExportMax?: number;
 }
 
 const RESET_LINK_MINUTES = 30;

@@ -28,6 +28,8 @@ export const CORE_PERMISSIONS = [
   'core:ops_log:read',
   /** restore a recorded change; the target's own manage permission is needed as well */
   'core:ops_log:restore',
+  /** see and export the security audit in /admin; no built-in role but the owner has it */
+  'core:audit:read',
 ] as const;
 export type CorePermission = (typeof CORE_PERMISSIONS)[number];
 /** every core permission, present and future */
