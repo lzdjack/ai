@@ -9,6 +9,7 @@ import { Faults } from './faults.ts';
 import { GitlabSim } from './gitlab/index.ts';
 import { JiraSim } from './jira/index.ts';
 import { TitaSim } from './tita/index.ts';
+import { NpmSim } from './npm/index.ts';
 import { OssSim } from './oss/index.ts';
 import { StateStore } from './state.ts';
 
@@ -51,6 +52,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   tita.seed();
   const approval = new ApprovalSim(store);
   const oss = new OssSim(path.join(opts.dataDir, 'sim', 'oss'));
+  const npm = new NpmSim(path.join(opts.dataDir, 'sim', 'npm'));
 
   const envs = new EnvSites(path.join(opts.dataDir, 'sim', 'envs'), (name) =>
     liveRelease(apollo, oss, name),
@@ -64,6 +66,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   tita.register(app);
   approval.register(app);
   oss.register(app);
+  npm.register(app);
   envs.register(app);
 
   // 控制台（07 §5.3）：给质检看状态、开关故障

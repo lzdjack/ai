@@ -381,3 +381,36 @@ describe('模拟 Apollo、OSS 与环境站点（P6）', () => {
     ).toBe(403);
   });
 });
+
+describe('模拟 npm 仓库（M2j）', () => {
+  it('带令牌发版、同版本不能再发、读包信息和压缩包；作用域包名用 %2f', async () => {
+    const name = '@demo/ui-kit';
+    const at = `${base}/npm/${name.replace('/', '%2f')}`;
+    const tgz = Buffer.from('fake tarball');
+    const body = (version: string) =>
+      JSON.stringify({
+        _id: name,
+        name,
+        'dist-tags': { latest: version },
+        versions: { [version]: { name, version, gitHead: 'c'.repeat(40) } },
+        _attachments: {
+          [`${name}-${version}.tgz`]: { data: tgz.toString('base64'), length: tgz.length },
+        },
+      });
+    const put = (version: string, token = 'sim-npm-token') =>
+      fetch(at, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: body(version),
+      });
+    expect((await fetch(at)).status).toBe(404);
+    expect((await put('1.4.3', 'wrong')).status).toBe(401);
+    expect((await put('1.4.3')).status).toBe(201);
+    expect((await put('1.4.3')).status).toBe(409);
+    const p = await (await fetch(at)).json();
+    expect(p['dist-tags'].latest).toBe('1.4.3');
+    expect(p.versions['1.4.3'].gitHead).toBe('c'.repeat(40));
+    const file = await fetch(`${base}/npm/@demo/ui-kit/-/ui-kit-1.4.3.tgz`);
+    expect(Buffer.from(await file.arrayBuffer()).toString()).toBe('fake tarball');
+  });
+});
