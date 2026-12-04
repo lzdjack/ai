@@ -207,6 +207,9 @@ describe('/admin session (06 §10.1)', () => {
     const units = await call('GET', '/admin/api/org-units', { cookie });
     expect(units.status).toBe(200);
     expect((await call('GET', '/admin/api/members', { cookie })).body.items).toHaveLength(2);
+    expect((await call('GET', '/admin/api/roles', { cookie })).body.items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: 'ws_admin' })]),
+    );
   });
 
   it('an /admin WebSocket ticket is not a workbench one', async () => {

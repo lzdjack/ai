@@ -18,6 +18,7 @@ import type { AdminCtx } from '../service/admin-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as iam from '../service/iam-service.ts';
 import * as org from '../service/org-service.ts';
+import * as rbac from '../service/role-service.ts';
 
 const COOKIE = 'cc_admin';
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -75,14 +76,24 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
   });
 
   // 组织架构: read through the admin's own permissions, as the desktop settings page does
-  app.get('/admin/api/org-units', async (req) => {
-    const a = await auth(req);
-    await admin.asAdmin(db, a.userId, a.workspaceId, async () => {});
-    return { items: await org.listOrgUnits(db, a.userId, a.workspaceId) };
-  });
-  app.get('/admin/api/members', async (req) => {
-    const a = await auth(req);
-    await admin.asAdmin(db, a.userId, a.workspaceId, async () => {});
-    return { items: await iam.listMembers(db, a.userId, a.workspaceId) };
-  });
+  const page = <T>(items: T[]) => ({ items, next_cursor: null, has_more: false });
+  const read =
+    <T>(fn: (userId: string, wsId: string) => Promise<T[]>) =>
+    async (req: FastifyRequest) => {
+      const a = await auth(req);
+      await admin.asAdmin(db, a.userId, a.workspaceId, async () => {});
+      return page(await fn(a.userId, a.workspaceId));
+    };
+  app.get(
+    '/admin/api/org-units',
+    read((u, w) => org.listOrgUnits(db, u, w)),
+  );
+  app.get(
+    '/admin/api/members',
+    read((u, w) => iam.listMembers(db, u, w)),
+  );
+  app.get(
+    '/admin/api/roles',
+    read((u, w) => rbac.listRoles(db, u, w)),
+  );
 }
