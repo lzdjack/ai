@@ -734,7 +734,9 @@ def p_bundle():
 # =====================================================================
 # 9. 紧急回滚（Apollo）
 # =====================================================================
-def p_rollback():
+def p_rollback(offline=False):
+    if offline:
+        return p_rollback_offline()
     hist = [("11-20 14:05", "approval-web 3.8.2 上线", "当前生效", "r", False, False),
             ("11-18 21:40", "approval-web 3.8.1", "验证通过 · 7 天", "g", True, True),
             ("11-15 20:10", "approval-web 3.8.0", "验证通过", "g", False, True),
@@ -805,6 +807,39 @@ def p_rollback():
   <div class="kv2"><span class="t2">请求结果</span><span class="f12 t3">Apollo 返回</span></div>
   <div class="kv2"><span class="t2">配置回读</span><span class="f12 t3">读回实际值</span></div>
   <div class="kv2"><span class="t2">业务验证</span><span class="f12 t3">入口加载版本</span></div></div>''')
+    return left + main + right
+
+
+def p_rollback_offline():
+    """紧急回滚 · 没有在线的发布执行器（M2q-1）：不再一直「正在读取」，直接说明并给重试。"""
+    left = f'''<section class="glass pn" style="width:300px;flex:none;padding:16px 12px 12px">
+  <div class="row" style="padding:0 6px 10px"><span class="f18 w7 grow">紧急回滚</span><span class="tag tg-r">值班</span></div>
+  <div class="flabel" style="padding:0 6px">应用</div>
+  <div class="row g10" style="margin:0 4px;padding:9px 10px;border-radius:var(--r-md);background:var(--glass-2);border:1px solid var(--border-ctl);box-shadow:var(--shadow-ctl)"><span class="ic-box" style="width:26px;height:26px;border-radius:7px;background:linear-gradient(160deg,#5AA0FF,#1F6FFF)">{I("globe",14)}</span><div class="col grow"><span class="f13 w6">Tita_Static</span><span class="f11 t3">Apollo 配置中心</span></div>{I("chevd",13,style="color:var(--text-3)")}</div>
+  <div class="flabel" style="padding:0 6px;margin-top:12px">环境 · 集群 · Namespace</div>
+  <div class="cc-seg cc-seg-sm" style="margin:0 4px;display:flex"><span class="on" style="flex:1;color:var(--ink-red)">PRO 正式</span><span style="flex:1">TEST 测试</span></div>
+  <div class="row g6 f12 t2" style="padding:8px 8px 0"><span class="chip2">default</span><span class="chip2">application</span></div>
+  <div class="g10h" style="padding-top:16px">发布历史</div>
+  <div class="row g8 f12 t3" style="margin:2px 4px 0;padding:10px;border-radius:12px;border:1.5px dashed var(--hair)">{I("server",13)}<span class="grow">发布执行器上线后列出</span></div>
+  <span class="grow"></span>
+  <div class="f11 t3" style="padding:8px 6px 0;line-height:1.5">历史和差异由公司内网的执行器从 Apollo 读取，用你自己的发布账号。</div>
+</section>'''
+    main = f'''<main class="glass pn grow" style="min-width:0">
+<div class="col grow" style="align-items:center;justify-content:center;text-align:center;padding:0 60px">
+  <span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(160deg,#B7BDC8,#8A92A0)">{I("server",24,2)}</span>
+  <div style="font-size:19px;font-weight:800;margin-top:12px">没有在线的发布执行器</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.65">发布历史要由能连公司内网的发布执行器从 Apollo 读取，现在一台都不在线。<br>已停止等待，发布执行器上线后点重试。修 Bug 的 Bot 不受影响。</div>
+  <div class="row g8" style="margin-top:14px"><span class="btn2 sm a-pri">{I("refresh",13)}重试</span><span class="btn2 sm a-sec" style="background:var(--fill)">查看执行器</span></div>
+  <div class="row g8 f12 t2" style="margin-top:14px;padding:8px 10px;border-radius:10px;background:var(--fill);text-align:left">{I("msgq",13,style="color:var(--text-3)")}<span>最后在线的发布执行器 rel-01，11-21 08:47 离线</span></div>
+</div>
+</main>'''
+    right = aside(
+        f'''<div class="card" style="padding:14px 16px;opacity:.6">
+  <div class="row g8"><span class="sec grow">确认回滚</span><span class="tag tg-r">PRO 正式环境</span></div>
+  <div class="kv2" style="margin-top:6px"><span class="t2">当前</span><span class="mono f13 t3">—</span></div>
+  <div class="kv2"><span class="t2">目标</span><span class="mono f13 t3">—</span></div>
+  <button class="abtn a-sec" style="width:100%;justify-content:center;height:40px;margin-top:12px;opacity:.6">{I("history",15)}确认回滚</button>
+  <div class="f11 t3" style="margin-top:8px;line-height:1.5">读到发布历史后，在左边选回到哪一次。</div></div>''')
     return left + main + right
 
 
@@ -1928,6 +1963,45 @@ def p_pubpassed():
     return ticket_list("20790") + main + right
 
 
+def p_tkrolledback():
+    """工单 · 发布 · 正式环境已回滚（M2q-2）：写明回滚到哪一版、谁、为什么；再发正式后恢复正常显示。"""
+    head = ticket_head("发布", pill=("p-green", "修复完成"))
+    subrow = f'''  <div class="row g10"><span class="f16 w7">第 2 轮 → 正式环境</span><span class="f12 t3 grow">发布任务 R-0418 · 发起人 林某 · 11-20 14:05 生效</span><span class="f12 lnk">历次发布 3 ›</span>
+    {pill_c("red", "已回滚")}</div>
+'''
+    prod_v = f'''<div class="col g6" style="flex:1;min-width:0">
+  <div class="row g8"><span class="ic-box" style="width:22px;height:22px;border-radius:7px;background:{PROD_G}">{I("server",12)}</span><span class="f13 w7">正式环境</span><span class="tag tg-r">已回滚</span></div>
+  <div class="row g8"><span class="mono f15 w6 t3" style="text-decoration:line-through">2.18.0</span><span class="t3">{I("arrowr",14)}</span><span class="mono f15 w7">2.17.4</span><span class="f12 t3 grow ell" style="text-align:right">林某 · 11-21 09:12</span></div></div>'''
+    env = f'''<div class="card row g16" style="padding:12px 16px;align-items:stretch">{_env("测试环境","2.18.0-fix.2","","复测通过","g","王某 · 11-20 11:20",TEST_G,True)}<span style="width:1px;background:var(--hair)"></span>{prod_v}</div>'''
+    banner = f'''<div class="row g10" style="padding:12px 14px;border-radius:14px;background:color-mix(in srgb,var(--red) 10%,transparent);align-items:flex-start">{I("history",18,style="color:var(--ink-red);margin-top:1px")}<div class="col grow" style="min-width:0">
+  <div class="f13" style="line-height:1.55"><b>正式环境已回滚到 2.17.4，这张单的改动已不在线上</b></div>
+  <div class="f12 t2" style="margin-top:3px;line-height:1.55">林某 11-21 09:12 回滚 · “审批发起页白屏，先回退再让 Bot 查根因” · 配置读回一致</div></div><span class="f12 lnk" style="flex:none;margin-top:2px">看回滚详情 ›</span></div>'''
+    pipe = _pipe([("合回主分支", "ok", "林某审核 MR !322"), ("打包上传", "ok", "tita build · 1 分 5 秒"), ("发布到正式", "ok", "tita release · 7 秒"), ("核对生效", "ok", "提交号对上"), ("通知", "ok", "已通知修复人和测试人")])
+    ok = '<span class="tag tg-g">成功</span>'
+    rows = [("合回主分支", 'MR <span class="mono">!322</span> · 林某审核 · 合入后 <span class="mono">8b03f1d</span>', "11-20 13:52", ok, False),
+            ("打包上传", '<span class="mono">tita build</span> · 产物 <span class="mono">2.18.0</span> 已传 OSS', "13:58 – 13:59", ok, False),
+            ("发布到正式", '<span class="mono">tita release --app www --env PRO</span>', "14:04", ok, False),
+            ("核对生效", 'Apollo PRO 提交号 <span class="mono">8b03f1d</span> · 对上', "14:05", ok, False),
+            ("紧急回滚", '林某 · 回到 <span class="mono">2.17.4</span> · 配置读回一致', "11-21 09:12", '<span class="tag tg-r">已回滚</span>', False)]
+    main = f'''<main class="glass pn grow" style="min-width:0">
+{head}
+<div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
+{subrow}  {env}
+  {banner}
+  {pipe}
+  {_table(rows, note="每步单独记录 · 回滚也记在这里")}
+</div>
+</main>'''
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">测试记录</div>
+  <div class="row g8" style="padding:6px 0"><span class="tag tg-g">通过</span><span class="mono f12">2.18.0-fix.2</span><span class="f12 t3 grow" style="text-align:right">王某 · 11-20</span></div>
+  <div class="row g8" style="padding:6px 0;border-top:1px solid var(--hair)"><span class="tag tg-r">打回</span><span class="mono f12">2.18.0-fix.1</span><span class="f12 t3 grow" style="text-align:right">王某 · 11-19</span></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
+  <div class="log t2"><div class="ln"><span class="ts">09:12:03</span>林某回滚 PRO 到 2.17.4</div><div class="ln"><span class="ts">09:12:09</span>Apollo 已回退 ✓</div><div class="ln"><span class="ts">09:12:11</span>配置读回一致 ✓</div></div>
+  <div class="f12 lnk" style="margin-top:6px">查看完整日志 ›</div></div>''')
+    return ticket_list().replace("第 2 轮交付 · 验证 3/4", "修复完成 · 正式已回滚") + main + right
+
+
 # ---------- Skills · 版本历史 ----------
 def p_skhistory():
     vers = [("v3", "在用 · 审批", "g", "林某 · 11-19", "加：弹窗里的表单也算", True),
@@ -2753,6 +2827,7 @@ PAGES = {
     "pubfail": ("发布 · 失败", "pub", p_pubfail()),
     "bundle": ("大包明细", "pub", p_bundle()),
     "rollback": ("紧急回滚", "rb", p_rollback()),
+    "rollback-offline": ("紧急回滚 · 执行器不在线", "rb", p_rollback(offline=True)),
     "skills": ("Skills", "sk", p_skills()),
     "skhistory": ("Skills · 版本历史", "sk", p_skhistory()),
     "skimport": ("Skills · 导入", "sk", p_skimport()),
@@ -2780,4 +2855,5 @@ PAGES = {
     "nofixer": ("工单 · 缺修复人", "chat", p_nofixer()),
     "fixerpick": ("补上修复人", "chat", p_fixerpick()),
     "pubpassed": ("工单 · 发布 · 复测通过", "chat", p_pubpassed()),
+    "tkrolledback": ("工单 · 发布 · 正式已回滚", "chat", p_tkrolledback()),
 }
