@@ -42,6 +42,9 @@ if (role === 'app' || role === 'all') {
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
     adminWebDir: c.CC_ADMIN_WEB_DIR ?? fileURLToPath(new URL('../../web/dist', import.meta.url)),
+    desktopWebDir:
+      c.CC_DESKTOP_WEB_DIR ?? fileURLToPath(new URL('../../desktop/dist', import.meta.url)),
+    desktopUpdatesDir: c.CC_DESKTOP_UPDATES_DIR ?? path.join(c.CC_DATA_DIR, 'desktop-updates'),
   });
   await app.listen({ host: '127.0.0.1', port: c.CC_APP_PORT });
 }

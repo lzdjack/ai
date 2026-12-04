@@ -87,6 +87,12 @@ export const ConfigSchema = Type.Object({
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist
   // （pnpm --filter @cloudcraft/web build 生成）；目录里没有页面时只提供 /admin/api
   CC_ADMIN_WEB_DIR: Type.Optional(Type.String({ minLength: 1 })),
+  // 工作台网页的构建目录（07 M2m）：接口服务在根路径直接提供，打包的客户端从这里加载页面。不填用仓库里
+  // apps/desktop/dist（pnpm --filter @cloudcraft/desktop build 生成）；没有页面时根路径不提供
+  CC_DESKTOP_WEB_DIR: Type.Optional(Type.String({ minLength: 1 })),
+  // 客户端更新源目录（07 M2m）：接口服务在 /desktop/updates/ 下提供，pnpm desktop:pack 打出的包放这里。
+  // 不填用数据目录下的 desktop-updates
+  CC_DESKTOP_UPDATES_DIR: Type.Optional(Type.String({ minLength: 1 })),
   // 首位管理员（私有部署空库）：库里还没有任何账号时用这对邮箱和密码建出来，登录后先改密码
   CC_INIT_ADMIN_EMAIL: Type.Optional(Type.String({ pattern: '^[^@\\s]+@[^@\\s]+$' })),
   CC_INIT_ADMIN_PASSWORD: Type.Optional(Type.String({ minLength: 8 })),
