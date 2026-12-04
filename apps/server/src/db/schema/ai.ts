@@ -1,10 +1,26 @@
 // The workspace's AI settings (docs/06 §2.4 ai_settings; 01 设置 → 全局 AI): one row per workspace,
 // none until something is changed. The credential of the workspace's own model gateway is sealed to
 // the model proxy's key (secret_items, class llm_gateway): this process cannot open it.
-import { boolean, foreignKey, jsonb, text, unique, uuid } from 'drizzle-orm/pg-core';
-import type { AiLimits, AiStopRule, AiTryResult } from '@cloudcraft/core-protocol';
-import { secretItems } from './sources.ts';
-import { workspaceTable } from './tenant.ts';
+import {
+  boolean,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  text,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import {
+  ENGINE_ROUTE_CAUSES,
+  ENGINE_THINKING,
+  type AiLimits,
+  type AiStopRule,
+  type AiTryResult,
+} from '@cloudcraft/core-protocol';
+import { evalRuns } from './tickets.ts';
+import { repos, secretItems } from './sources.ts';
+import { enumCheck, projectTable, workspaceTable } from './tenant.ts';
 
 export const aiSettings = workspaceTable(
   'ai_settings',
@@ -36,4 +52,40 @@ export const aiSettings = workspaceTable(
   ],
   // last_try is written by itself, without an event; everything else goes through updateRow
   { audit: false },
+);
+
+/**
+ * 按单选模型 (06 §2.13 engine_routes, §8 第 6 项; M2f-2): which engine and model a project's tickets are
+ * fixed with, by repository and by first round or rework. Tried by position, the first that matches
+ * wins; none: the main model. Saved only with a recent eval score of that engine and model in the
+ * project (basis_run_id is the run that let it be saved). A round freezes the route it took.
+ */
+export const engineRoutes = projectTable(
+  'engine_routes',
+  {
+    /** null: every repository of the project */
+    repoId: uuid(),
+    cause: text().notNull().default('any'),
+    position: integer().notNull(),
+    /** the engine plugin's id as executors report it */
+    engine: text().notNull(),
+    model: text().notNull(),
+    thinking: text().notNull().default('default'),
+    basisRunId: uuid(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'engine_routes_repo_fk',
+      columns: [t.workspaceId, t.repoId],
+      foreignColumns: [repos.workspaceId, repos.id],
+    }),
+    foreignKey({
+      name: 'engine_routes_basis_fk',
+      columns: [t.workspaceId, t.basisRunId],
+      foreignColumns: [evalRuns.workspaceId, evalRuns.id],
+    }),
+    index('engine_routes_position_idx').on(t.workspaceId, t.position),
+    enumCheck('engine_routes_cause_check', 'cause', ENGINE_ROUTE_CAUSES),
+    enumCheck('engine_routes_thinking_check', 'thinking', ENGINE_THINKING),
+  ],
 );

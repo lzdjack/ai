@@ -11,7 +11,9 @@ import type {
   AgentRuntimePlugin,
   AgentSandbox,
   NodeSkills,
+  RoundRoute,
   StepAssignment,
+  StepLogSection,
 } from '@cloudcraft/core-protocol';
 import {
   ACK_SUPPLEMENT,
@@ -103,6 +105,29 @@ interface FixConfig {
   ratchet?: string[];
   /** start over in a clean workspace (06 §5.8) */
   fresh_workspace?: boolean;
+  /** 按单选模型 (M2f-2): the model a route chose for this round, and which route it was */
+  model?: string;
+  route?: RoundRoute;
+}
+
+/** Which model the step talked to and why: a route of 按单选模型, or the main model (step log). */
+function modelSection(cfg: FixConfig, model: string): StepLogSection {
+  const r = cfg.route;
+  const thinking = cfg.engine?.thinking;
+  return {
+    kind: 'model',
+    ok: true,
+    lines: [
+      { text: `model: ${model}` },
+      ...(typeof thinking === 'string' ? [{ text: `thinking: ${thinking}` }] : []),
+      {
+        text: r
+          ? `route #${r.no}: ${r.project} · ${r.repo ?? 'all repositories'} · ${r.cause}`
+          : 'route: none matched, the main model',
+      },
+    ],
+    omitted: 0,
+  };
 }
 
 const q = (s: string) => `\`${s}\``;
@@ -436,6 +461,7 @@ export function fixStep(o: FixOptions): StepHandler {
         max_requests: cfg.limits?.max_requests,
         max_tokens: cfg.limits?.max_tokens,
         gateway: cfg.gateway,
+        ...(cfg.model && !cfg.gateway ? { model: cfg.model } : {}),
       });
       drive = await driveAgent({
         runtime: o.runtime,
@@ -503,6 +529,7 @@ export function fixStep(o: FixOptions): StepHandler {
       outcome: asking ? 'asked' : ok ? 'done' : 'failed',
       log: [
         ...(prepared.timings.length ? [prepareLog(prepared.timings)] : []),
+        modelSection(cfg, model.model),
         { ...agentSection(fs.readFileSync(trajectoryFile, 'utf8')), ok },
       ],
       output: {

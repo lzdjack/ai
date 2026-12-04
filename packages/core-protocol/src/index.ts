@@ -11,6 +11,7 @@ export * from './api-oplog.ts';
 export * from './api-ops.ts';
 export * from './api-org.ts';
 export * from './api-settings.ts';
+export * from './engine-routes.ts';
 export * from './api-tickets.ts';
 export * from './api-takeover.ts';
 export * from './permissions.ts';

@@ -28,9 +28,10 @@ import type { ModelGateway, ModelProxy, ModelProxyInfo } from './model-proxy.ts'
 const MANAGE = 'core:workspace:manage';
 const CHANGES_SHOWN = 5;
 
-const canEdit = async (tx: Tx, userId: string) => grants(await permissionsOf(tx, userId), MANAGE);
+export const canEdit = async (tx: Tx, userId: string) =>
+  grants(await permissionsOf(tx, userId), MANAGE);
 
-async function need(tx: Tx, userId: string) {
+export async function need(tx: Tx, userId: string) {
   if (!(await canEdit(tx, userId)))
     throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
 }
@@ -97,11 +98,20 @@ export async function aiStepConfig(tx: Tx): Promise<Record<string, unknown>> {
   };
 }
 
+/** The main model: the workspace's own, else the server's (what tickets no route matches use). */
+export async function mainModel(tx: Tx, info: ModelProxyInfo | null): Promise<string | null> {
+  return (await gatewayOf(tx))?.model ?? info?.model ?? null;
+}
+
+/** How many days an eval score counts for 按单选模型 and for making a Skill always on. */
+export const scoreDays = async (tx: Tx): Promise<number> =>
+  (await rowOf(tx))?.s.limits?.score_days ?? AI_LIMIT_DEFAULTS.score_days!;
+
 /** How often a round's steps are run again by themselves; frozen when the round starts. */
 export const autoRetryLimit = async (tx: Tx): Promise<number> =>
   (await rowOf(tx))?.s.limits?.auto_retry ?? AI_LIMIT_DEFAULTS.auto_retry;
 
-const infoOf = (proxy: ModelProxy | undefined): Promise<ModelProxyInfo | null> =>
+export const infoOf = (proxy: ModelProxy | undefined): Promise<ModelProxyInfo | null> =>
   proxy ? proxy.info().catch(() => null) : Promise.resolve(null);
 
 function gatewayView(
