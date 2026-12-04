@@ -33,6 +33,9 @@ export type CorePermission = (typeof CORE_PERMISSIONS)[number];
 /** every core permission, present and future */
 export const ALL_CORE = 'core:*';
 
+/** `core:tickets:view` → the i18n key of its name; `<key>.sub` is its one-line description */
+export const permKey = (k: string) => `org.perm.${k.replace(/^core:/, '').replace(/:/g, '.')}`;
+
 export interface BuiltinRole {
   key: string;
   /** may not be preset by an invitation; the last owner cannot be removed */

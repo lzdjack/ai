@@ -15,8 +15,7 @@ import type {
   SetAiGatewayRequest,
   UpdateAiSettingsRequest,
 } from '@cloudcraft/core-protocol';
-import { ChevronDownIcon } from '@cloudcraft/ui-kit';
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 export interface PlatformCalls {
   runners(): Promise<RunnerSummary[]>;
@@ -54,85 +53,8 @@ export function PageHead(p: { title: string; sub: ReactNode; children?: ReactNod
   );
 }
 
-/** whether a menu hanging under its button is cut off below, and there is room for it above */
-function cutBelow(menu: HTMLElement) {
-  const m = menu.getBoundingClientRect();
-  let top = 0;
-  let bottom = window.innerHeight;
-  for (let e = menu.parentElement; e; e = e.parentElement) {
-    if (getComputedStyle(e).overflowY === 'visible') continue;
-    const r = e.getBoundingClientRect();
-    top = Math.max(top, r.top);
-    bottom = Math.min(bottom, r.bottom);
-  }
-  const anchor = menu.parentElement!.getBoundingClientRect();
-  return m.bottom > bottom && anchor.top - m.height - 6 >= top;
-}
-
-/** A select of the design (cc-select) with its menu. */
-export function Pick<K extends string>(p: {
-  value: K;
-  options: readonly (readonly [K, ReactNode])[];
-  /** shown before the chosen option */
-  prefix?: string;
-  disabled?: boolean;
-  label?: string;
-  className?: string;
-  style?: CSSProperties;
-  onChange: (v: K) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [up, setUp] = useState(false);
-  const menu = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => setUp(open && !!menu.current && cutBelow(menu.current)), [open]);
-  const shown = p.options.find(([k]) => k === p.value)?.[1] ?? p.value;
-  return (
-    <span style={{ position: 'relative', ...p.style }}>
-      <button
-        type="button"
-        className={`cc-select ${p.className ?? 'cc-select-sm'}`}
-        style={{ width: '100%' }}
-        aria-expanded={open}
-        aria-label={p.label}
-        disabled={p.disabled}
-        onClick={() => setOpen(!open)}
-      >
-        <span className="cc-sel-val">
-          {p.prefix}
-          {shown}
-        </span>
-        <span className="cc-sel-sp" />
-        <span className="cc-sel-caret">
-          <ChevronDownIcon width={13} height={13} />
-        </span>
-      </button>
-      {open ? (
-        <>
-          <div className="ik-popscrim" onClick={() => setOpen(false)} />
-          <div
-            ref={menu}
-            className={`cc-menu ik-pop${up ? ' is-up' : ''}`}
-            style={{ right: 0, minWidth: '100%' }}
-          >
-            {p.options.map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                className={`cc-menu-item${k === p.value ? ' is-selected' : ''}`}
-                onClick={() => {
-                  setOpen(false);
-                  if (k !== p.value) p.onChange(k);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </>
-      ) : null}
-    </span>
-  );
-}
+/** the design's select with its menu, from ui-kit (shared with /admin) */
+export { Pick } from '@cloudcraft/ui-kit';
 
 /** Text entered in a small dialog (a name), or a confirmation when there is no field. */
 export function SmallDialog(p: {
