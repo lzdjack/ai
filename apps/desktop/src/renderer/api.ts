@@ -54,6 +54,8 @@ import type {
   GlobalAiThread,
   ResolveAssistantActionRequest,
   RetryRoundRequest,
+  SourceRecallRequest,
+  MarkFindingRequest,
   TicketAiThread,
   TakeoverInfo,
   TicketDetail,
@@ -597,6 +599,19 @@ export function ticketCalls(ws: string) {
     /** 我已在原单确认: a fixer confirms the source platform was closed by hand (05 step 13) */
     platformConfirm: (id: string) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/platform-confirm`),
+    /** 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1) */
+    sourceRecall: (id: string, body: SourceRecallRequest) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/source-recall`, body),
+    /** 独立复核: 附到打回 / 不是问题 / undo on one doubt (M2g) */
+    markFinding: (id: string, no: number, finding: string, body: MarkFindingRequest) =>
+      call<TicketDetail>(
+        'PUT',
+        `${w}/tickets/${id}/rounds/${no}/second-review/findings/${encodeURIComponent(finding)}`,
+        body,
+      ),
+    /** 独立复核 that could not run: run it again */
+    retrySecondReview: (id: string, no: number) =>
+      call<TicketDetail>('POST', `${w}/tickets/${id}/rounds/${no}/second-review/retry`),
     /** an assignee sends a stuck round back to the step that stopped, with an optional note */
     retry: (id: string, body: RetryRoundRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/retry`, body),

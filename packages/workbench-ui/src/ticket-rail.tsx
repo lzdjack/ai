@@ -1,5 +1,14 @@
 // Right-hand info rail (01 §3.5): what happened, environment versions, progress of each step.
-import { Button, Card, CheckIcon, ExternalIcon, Pill, ScrollArea, useT } from '@cloudcraft/ui-kit';
+import {
+  Button,
+  Card,
+  CheckIcon,
+  ExternalIcon,
+  LockIcon,
+  Pill,
+  ScrollArea,
+  useT,
+} from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
 import type { TicketDetailVM } from './types.ts';
 
@@ -86,7 +95,12 @@ export function TicketRail({
                     className="f13 w6"
                     style={
                       e.current
-                        ? { color: e.tone === 'red' ? 'var(--ink-red)' : 'var(--ink-blue)' }
+                        ? {
+                            color:
+                              e.tone === 'red' || e.tone === 'orange'
+                                ? `var(--ink-${e.tone})`
+                                : 'var(--ink-blue)',
+                          }
                         : undefined
                     }
                   >
@@ -141,9 +155,31 @@ export function TicketRail({
                     <span className="f12 t3">{rail.progress.codeReview}</span>
                   ) : null}
                 </div>
+                {rail.progress.second ? (
+                  <div className="wb-kv">
+                    <span className="t2">{t('wb.rail.second')}</span>
+                    <span
+                      className={`f12${rail.progress.second.tone === 'muted' ? ' t3' : ' w6'}`}
+                      style={
+                        rail.progress.second.tone === 'muted'
+                          ? undefined
+                          : { color: `var(--ink-${rail.progress.second.tone})` }
+                      }
+                    >
+                      {rail.progress.second.text}
+                    </span>
+                  </div>
+                ) : null}
                 <div className="wb-kv">
                   <span className="t2">{t('wb.rail.release')}</span>
-                  <span className="f12 t3">{rail.progress.release}</span>
+                  {rail.progress.releaseLocked ? (
+                    <span className="row g4 f12 w6" style={{ color: 'var(--ink-orange)' }}>
+                      <LockIcon width={12} height={12} />
+                      {rail.progress.release}
+                    </span>
+                  ) : (
+                    <span className="f12 t3">{rail.progress.release}</span>
+                  )}
                 </div>
                 <div className="wb-kv">
                   <span className="t2">{t('wb.rail.platform')}</span>
@@ -223,6 +259,28 @@ export function TicketRail({
               <Button className="wb-next-btn" onClick={onTakeover}>
                 {t('wb.takeover.btn')}
               </Button>
+            </Card>
+          ) : null}
+          {rail.recallTip ? (
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('wb.rail.recall_tip')}</div>
+              <div className="f12 t2" style={{ lineHeight: 1.7 }}>
+                <b style={{ color: 'var(--text)' }}>{t('wb.recall.keep')}</b>
+                {t('wb.rail.recall_tip.keep')}
+                <br />
+                <b style={{ color: 'var(--text)' }}>{t('wb.recall.cancel')}</b>
+                {t('wb.rail.recall_tip.cancel')}
+                <br />
+                {t('wb.rail.recall_tip.closed')}
+              </div>
+            </Card>
+          ) : null}
+          {rail.doubtTip ? (
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('wb.rail.doubt_tip')}</div>
+              <div className="f12 t2" style={{ lineHeight: 1.7 }}>
+                {t('wb.rail.doubt_tip.body')}
+              </div>
             </Card>
           ) : null}
           {rail.afterConfirm ? (

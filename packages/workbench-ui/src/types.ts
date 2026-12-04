@@ -47,6 +47,40 @@ export interface EvidenceShotVM {
   seen: boolean;
 }
 
+/** A doubt of the second review (M2g): a place in the change when it names one. */
+export interface DoubtVM {
+  id: string;
+  /** 1, 2, … as listed */
+  no: number;
+  text: string;
+  /** e.g. GroupPicker.tsx:48 · 依据：… */
+  where: string;
+  /** "<repo>/<path>" of the change, and the line in the new file */
+  file: string | null;
+  line: number | null;
+  /** what a fixer did with it: 不是问题 (faded) or 附到打回 */
+  mark: { kind: 'dismissed' | 'attached'; by: string } | null;
+}
+
+/** 独立复核 of a delivery (M2g, PC-独立复核-四种状态): only shown, never decides. */
+export interface SecondReviewVM {
+  round: number;
+  /** pending: still looking; clean: nothing doubted; failed: could not be run; found: doubts */
+  state: 'pending' | 'clean' | 'failed' | 'found';
+  /** pending: minutes so far; otherwise how long it took */
+  minutes: number;
+  /** clean: what was looked at */
+  files: number;
+  evidence: number;
+  /** failed: why, in words */
+  reason: string;
+  doubts: DoubtVM[];
+  /** doubts nobody marked yet */
+  open: number;
+  /** the caller reviews this round: the doubts may be marked, a failed look run again */
+  canAct: boolean;
+}
+
 export interface DeliveryVM {
   round: number;
   by: string;
@@ -68,6 +102,8 @@ export interface DeliveryVM {
   files: { count: number; add: number; del: number };
   mr: string;
   skills: string[];
+  /** 独立复核 of this delivery, when one was queued */
+  second?: SecondReviewVM;
   /** the Bot's conclusion that no code has to change, in place of a change */
   diagnosis?: {
     /** 数据问题, 配置问题, … */
@@ -88,7 +124,7 @@ export interface CitationVM {
 }
 
 export type FlowItemVM =
-  | { kind: 'divider'; text: string }
+  | { kind: 'divider'; text: string; tone?: 'orange' }
   | { kind: 'user'; text: string; note: string }
   /** a note sent to the Bot while it works, and what became of it (PC-工单-修复中) */
   | {
@@ -110,6 +146,8 @@ export type FlowItemVM =
       stepStates?: ('done' | 'warn' | 'todo')[];
       /** in place of the time taken, e.g. 已暂停 · 等你回复 */
       note?: string;
+      /** 独立复核 as the last step: its state, and how many doubts */
+      second?: { state: SecondReviewVM['state']; count: number };
     }
   /** the Bot's question (01 §3.4 PC-Bot提问回复); quick answers only while it is open */
   | {
@@ -160,8 +198,21 @@ export type FlowItemVM =
   /** 还差一件事：回原平台确认 (05 step 13); once confirmed it is a divider line instead */
   | { kind: 'platform'; platform: string; url: string | null; canConfirm: boolean };
 
+/** 原单撤回提醒 (M2k-1, PC-工单-原单已撤回): only while nobody decided yet. */
+export interface SourceRecallVM {
+  kind: 'recalled' | 'closed';
+  platform: string;
+  /** e.g. 今天 14:38 */
+  at: string;
+  url: string | null;
+  /** a fixer may keep fixing or cancel the ticket */
+  canDecide: boolean;
+}
+
 export interface TicketDetailVM {
   id: string;
+  /** the report was withdrawn or closed on its platform and nobody decided yet */
+  recall?: SourceRecallVM;
   /** a collected ticket: its connector, plugin icon and the report on the platform */
   source?: { code: string; name: string; platform: string; icon?: string; url?: string };
   /** collected without a fixer found: the meta line says 修复人 待指定 */
@@ -201,6 +252,10 @@ export interface TicketDetailVM {
       /** when not waiting: e.g. 已通过 */
       codeReview?: string;
       release: string;
+      /** the release waits for a decision on the withdrawn report (lock, orange) */
+      releaseLocked?: boolean;
+      /** 独立复核 of the last delivery: e.g. 2 个疑点 (orange) */
+      second?: { text: string; tone: 'orange' | 'green' | 'muted' };
       platform: string;
       /** waiting for 我已在原单确认: purple, with the buttons when the caller is a fixer */
       platformPending?: boolean;
@@ -215,6 +270,10 @@ export interface TicketDetailVM {
     };
     /** 接下来: the round is on its way or stuck, and the caller may take it over */
     next?: { round: number; now: 'fixing' | 'stuck' | 'asking' };
+    /** 两种选择: the report was withdrawn or closed and a fixer decides */
+    recallTip?: boolean;
+    /** 疑点怎么用: the caller reviews a delivery with open doubts */
+    doubtTip?: boolean;
     /** 确认之后: what confirming does, for a ticket with a 待原平台确认 (its platform) */
     afterConfirm?: string;
   };

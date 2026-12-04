@@ -16,7 +16,9 @@ import type { Translate } from '@cloudcraft/ui-kit';
 import type {
   CitationVM,
   DeliveryVM,
+  DoubtVM,
   FlowItemVM,
+  SecondReviewVM,
   StatusTone,
   TicketDetailVM,
   TicketGroupKey,
@@ -147,8 +149,66 @@ export function groupTickets(
   };
 }
 
+const SECOND_TONE: Record<SecondReviewVM['state'], StatusTone> = {
+  pending: 'blue',
+  clean: 'green',
+  failed: 'orange',
+  found: 'orange',
+};
+
 const minutesBetween = (a: string, b: string) =>
   Math.max(1, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60_000));
+
+/** 独立复核 of a round's delivery (M2g); none for a conclusion without a change or when not queued. */
+export function secondReviewVM(
+  r: TicketDetail['rounds'][number],
+  canAct: boolean,
+  t: Translate,
+  now = new Date(),
+): SecondReviewVM | undefined {
+  const s = r.second_review;
+  const c = r.delivery;
+  if (!s || !c || c.diagnosis) return undefined;
+  const state: SecondReviewVM['state'] =
+    s.status === 'pending'
+      ? 'pending'
+      : s.status === 'failed'
+        ? 'failed'
+        : s.findings.length
+          ? 'found'
+          : 'clean';
+  const doubts: DoubtVM[] = s.findings.map((f, i) => {
+    const at = f.location
+      ? `${f.location.path.split('/').at(-1)}${f.location.line ? `:${f.location.line}` : ''}`
+      : '';
+    return {
+      id: f.id,
+      no: i + 1,
+      text: f.doubt,
+      where: [at, f.basis ? t('wb.second.basis', { basis: f.basis }) : '']
+        .filter(Boolean)
+        .join(' · '),
+      file: f.location ? `${f.location.repo}/${f.location.path}` : null,
+      line: f.location?.line ?? null,
+      mark: f.mark ? { kind: f.mark.kind, by: f.mark.by_name } : null,
+    };
+  });
+  return {
+    round: r.round_no,
+    state,
+    // pending: since it was queued (again); done: from the delivery to the answer
+    minutes:
+      state === 'pending'
+        ? minutesBetween(s.at, now.toISOString())
+        : minutesBetween(c.delivered_at, s.at),
+    files: c.repos.reduce((n, x) => n + x.files.length, 0),
+    evidence: c.screenshots.length,
+    reason: state === 'failed' ? t(`wb.second.failed.${s.error ?? 'model_failed'}`) : '',
+    doubts,
+    open: doubts.filter((d) => !d.mark).length,
+    canAct,
+  };
+}
 
 function deliveryVM(
   c: DeliveryCard,
@@ -156,6 +216,7 @@ function deliveryVM(
   images: Record<string, string>,
   t: Translate,
   marks?: string[],
+  second?: SecondReviewVM,
 ): DeliveryVM {
   const before = c.screenshots.filter((x) => x.name.startsWith('base-'));
   const after = c.screenshots.filter((x) => x.name.startsWith('head-'));
@@ -215,6 +276,7 @@ function deliveryVM(
       ...(c.skills ?? []).map((k) => t('wb.delivery.skill', { name: k.name, no: k.version_no })),
       t('wb.delivery.risk', { level: c.risk_level }),
     ],
+    ...(second ? { second } : {}),
     ...(c.diagnosis
       ? {
           diagnosis: {
@@ -426,6 +488,7 @@ export function ticketVM(
     const paused = !!asking && r === last;
     const reviewable =
       r === last && d.status === 'in_review' && d.is_assignee && r.status === 'delivered';
+    const second = secondReviewVM(r, reviewable, t);
     flow.push({
       kind: 'bot',
       // the round's own steps as its workflow version names them (rounds before templates: none)
@@ -475,9 +538,11 @@ export function ticketVM(
               o.images,
               t,
               o.seen?.round === r.round_no ? o.seen.marks : undefined,
+              second,
             ),
           }
         : {}),
+      ...(second ? { second: { state: second.state, count: second.doubts.length } } : {}),
       ...(reviewable
         ? {
             review: {
@@ -551,6 +616,29 @@ export function ticketVM(
             }),
           },
     );
+  // 原单撤回提醒 (M2k-1): when the collection found it, and what the fixer decided
+  const sr = d.source_recall;
+  const fixerNames = d.assignees.map((a) => a.display_name).join(t('ob.list_sep'));
+  const recalled = !!sr && !sr.kept_at && d.status !== 'done';
+  if (sr) {
+    flow.push({
+      kind: 'divider',
+      text: t(`wb.recall.flow.${sr.kind}`, {
+        at: shortTime(sr.at, t),
+        platform: sr.platform,
+        names: fixerNames,
+      }),
+      ...(recalled ? { tone: 'orange' as const } : {}),
+    });
+    if (sr.kept_at)
+      flow.push({
+        kind: 'divider',
+        text: t('wb.recall.flow.kept', {
+          at: shortTime(sr.kept_at, t),
+          name: sr.kept_by_name ?? '',
+        }),
+      });
+  }
   // the ticket AI answers below everything else: the newest is at the bottom
   if (o.ai) flow.push(...aiFlow(o.ai, t));
   // 缺修复人 belongs to the moment the report came in: before the rounds (01 §10.16)
@@ -595,6 +683,20 @@ export function ticketVM(
           title: t('wb.rail.taken', { round: r.round_no, name: r.takeover.by_name }),
           sub: shortTime(r.takeover.at, t),
         });
+      // 独立复核 of the round's delivery (M2g), before what the reviewer made of it
+      const sv = secondReviewVM(r, false, t);
+      if (sv)
+        xs.push({
+          tone: SECOND_TONE[sv.state],
+          title: t(`wb.rail.second.${sv.state}`, { n: sv.doubts.length }),
+          sub:
+            sv.state === 'pending'
+              ? t('wb.rail.second.pending_sub', { min: sv.minutes })
+              : t('wb.rail.second.took', {
+                  at: shortTime(r.second_review!.at, t),
+                  min: sv.minutes,
+                }),
+        });
       if (r.review)
         xs.push({
           tone: r.review.result === 'approved' ? 'green' : 'red',
@@ -616,7 +718,7 @@ export function ticketVM(
             tone: 'orange',
             title: t('wb.rail.now.asking'),
             sub: `${asking.title} · ${shortTime(asking.asked_at, t)}`,
-            current: !nofixer,
+            current: !nofixer && !recalled,
           }
         : {
             tone: human ? 'blue' : TONE[d.status],
@@ -629,9 +731,16 @@ export function ticketVM(
               { round: last.round_no },
             ),
             sub: shortTime(card?.delivered_at ?? taken?.at ?? last.started_at, t),
-            current: !nofixer,
+            current: !nofixer && !recalled,
           },
     );
+  if (recalled)
+    timeline.push({
+      tone: 'orange',
+      title: t(`wb.rail.recall.${sr.kind}`),
+      sub: t('wb.rail.recall.sub', { at: shortTime(sr.at, t) }),
+      current: true,
+    });
   if (nofixer)
     timeline.push({
       tone: 'red',
@@ -639,7 +748,14 @@ export function ticketVM(
       sub: t('wb.rail.wait_fixer.sub'),
       current: true,
     });
-  const fixers = d.assignees.map((a) => a.display_name).join(t('ob.list_sep'));
+  const fixers = fixerNames;
+  const lastSecond = last
+    ? secondReviewVM(
+        last,
+        d.status === 'in_review' && d.is_assignee && last.status === 'delivered',
+        t,
+      )
+    : undefined;
   return {
     id: d.source?.external_key ?? d.no,
     ...(d.source && o.source
@@ -654,6 +770,17 @@ export function ticketVM(
         }
       : {}),
     ...(nofixer ? { fixerPending: true } : {}),
+    ...(recalled
+      ? {
+          recall: {
+            kind: sr.kind,
+            platform: sr.platform,
+            at: shortTime(sr.at, t),
+            url: d.source?.url ?? null,
+            canDecide: d.is_assignee,
+          },
+        }
+      : {}),
     title: d.title,
     priority: d.priority,
     metaAfter: !d.source
@@ -734,25 +861,45 @@ export function ticketVM(
           ? { codeReview: t(noCode ? 'wb.rail.code_review_none' : 'wb.rail.code_review_passed') }
           : {}),
         release: t(
-          noCode
-            ? 'wb.rail.release_none'
-            : d.status === 'approved'
-              ? 'wb.rail.release_ready'
-              : 'wb.rail.not_started',
+          recalled
+            ? `wb.rail.release_locked.${sr.kind}`
+            : noCode
+              ? 'wb.rail.release_none'
+              : d.status === 'approved'
+                ? 'wb.rail.release_ready'
+                : 'wb.rail.not_started',
         ),
-        platform: !d.source
-          ? t('wb.rail.platform_none')
-          : pc?.status === 'pending'
-            ? t('wb.rail.platform_waiting')
-            : pc
-              ? t('wb.rail.platform_done', {
-                  at: pc.confirmed_at ? shortTime(pc.confirmed_at, t) : '',
-                })
-              : t(
-                  noCode || d.status === 'approved' || d.status === 'done'
-                    ? 'wb.rail.platform_not_needed'
-                    : 'wb.rail.not_started',
-                ),
+        ...(recalled ? { releaseLocked: true } : {}),
+        ...(lastSecond
+          ? {
+              second: {
+                text: t(`wb.rail.second.progress.${lastSecond.state}`, {
+                  n: lastSecond.doubts.length,
+                }),
+                tone:
+                  lastSecond.state === 'found' || lastSecond.state === 'failed'
+                    ? ('orange' as const)
+                    : lastSecond.state === 'clean'
+                      ? ('green' as const)
+                      : ('muted' as const),
+              },
+            }
+          : {}),
+        platform: recalled
+          ? t('wb.rail.platform_recalled')
+          : !d.source
+            ? t('wb.rail.platform_none')
+            : pc?.status === 'pending'
+              ? t('wb.rail.platform_waiting')
+              : pc
+                ? t('wb.rail.platform_done', {
+                    at: pc.confirmed_at ? shortTime(pc.confirmed_at, t) : '',
+                  })
+                : t(
+                    noCode || d.status === 'approved' || d.status === 'done'
+                      ? 'wb.rail.platform_not_needed'
+                      : 'wb.rail.not_started',
+                  ),
         ...(pc?.status === 'pending' ? { platformPending: true } : {}),
         ...(pc?.status === 'pending' && d.is_assignee
           ? { confirm: { url: d.source?.url ?? null } }
@@ -770,6 +917,10 @@ export function ticketVM(
                   : ('fixing' as const),
             },
           }
+        : {}),
+      ...(recalled && d.is_assignee ? { recallTip: true } : {}),
+      ...(lastSecond?.state === 'found' && lastSecond.canAct && lastSecond.open
+        ? { doubtTip: true }
         : {}),
       ...(pc ? { afterConfirm: pc.platform } : {}),
     },

@@ -291,6 +291,128 @@
   color: var(--ink-orange);
   font-weight: 800;
 }
+/* 独立复核 (M2g): the step chip, the box under a delivery, the strip above the review bar */
+.wb-step-second .ck {
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+}
+.wb-step-second.is-pending .ck {
+  background: var(--btn-pri-bg);
+}
+.wb-step-second.is-found .ck,
+.wb-step-second.is-failed .ck {
+  background: var(--btn-warn-bg);
+}
+.wb-spin {
+  animation: cc-spin 0.9s linear infinite;
+}
+.wb-second-line {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+}
+.wb-second-line.is-blue {
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--blue) 24%, transparent);
+}
+.wb-second-line.is-green {
+  background: color-mix(in srgb, var(--green) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--green) 24%, transparent);
+}
+.wb-second-line.is-orange {
+  background: color-mix(in srgb, var(--orange) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--orange) 24%, transparent);
+}
+.wb-second-line.is-blue .wb-second-ic {
+  color: var(--ink-blue);
+}
+.wb-second-line.is-green .wb-second-ic {
+  color: var(--ink-green);
+}
+.wb-second-line.is-orange .wb-second-ic {
+  color: var(--ink-orange);
+}
+.wb-second-ic {
+  display: flex;
+}
+.wb-doubts {
+  margin-top: 10px;
+  padding: 8px 12px 3px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--orange) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--orange) 26%, transparent);
+}
+.wb-doubts-hd {
+  padding-bottom: 6px;
+}
+.wb-doubt {
+  padding: 7px 0;
+  border-top: 1px solid var(--hair);
+  align-items: flex-start;
+}
+.wb-doubt.is-off {
+  opacity: 0.6;
+}
+.wb-doubt .ck {
+  background: color-mix(in srgb, var(--orange) 18%, transparent);
+  color: var(--ink-orange);
+  font-weight: 800;
+  font-size: 12px;
+  margin-top: 1px;
+}
+.wb-doubt-text {
+  min-width: 0;
+  gap: 1px;
+}
+.wb-doubt-text.is-link {
+  cursor: pointer;
+}
+.wb-doubt-text.is-link:hover .f13 {
+  color: var(--ink-blue);
+}
+.wb-doubt > button {
+  flex: none;
+}
+.wb-doubt-mark {
+  color: var(--text-3);
+}
+.wb-doubt-mark.is-attached {
+  color: var(--ink-red);
+  font-weight: 600;
+}
+.wb-doubt-strip {
+  padding: 8px 22px 4px;
+  border-top: 1px solid var(--hair);
+}
+.rv-cl .rv-doubt-tag {
+  margin: 0 14px 0 auto;
+  align-self: center;
+  font-family: var(--font);
+  flex: none;
+}
+/* 原单撤回提醒 (M2k-1): under the header, until a fixer decides */
+.wb-recall {
+  margin: 12px 22px 0;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--orange) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--orange) 34%, transparent);
+}
+.wb-recall-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--btn-warn-bg);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.wb-divider.is-orange {
+  color: var(--ink-orange);
+}
 .wb-delivery {
   padding: 14px 18px;
   border-radius: 20px;

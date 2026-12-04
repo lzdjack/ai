@@ -2,6 +2,7 @@
 // delivery card, the Bot's questions, the review row, and the ticket AI composer at the bottom — which
 // answers the Bot's open question when the caller may, and otherwise asks this ticket's AI.
 import {
+  WarnIcon,
   ArrowUpIcon,
   BotIcon,
   BranchIcon,
@@ -21,6 +22,7 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { ConfirmCard } from './assistant-card.tsx';
+import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
 import { Checkbox } from './review-parts.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
@@ -31,6 +33,7 @@ import type {
   DeliveryVM,
   EvidenceShotVM,
   FlowItemVM,
+  SourceRecallVM,
   TicketDetailVM,
 } from './types.ts';
 
@@ -126,7 +129,15 @@ function Diagnosis({
   );
 }
 
-function Delivery({ d, onOpen }: { d: DeliveryVM; onOpen: ReviewActions['onOpenRound'] }) {
+function Delivery({
+  d,
+  onOpen,
+  second,
+}: {
+  d: DeliveryVM;
+  onOpen: ReviewActions['onOpenRound'];
+  second?: SecondReviewCalls | undefined;
+}) {
   const t = useT();
   const open = (what: 'code' | 'prev' | 'evidence') =>
     onOpen ? () => onOpen(d.round, what) : undefined;
@@ -178,6 +189,7 @@ function Delivery({ d, onOpen }: { d: DeliveryVM; onOpen: ReviewActions['onOpenR
           ))}
         </div>
       </div>
+      {d.second ? <DoubtBox s={d.second} calls={second} /> : null}
       <div className="row g10 wb-delivery-foot">
         <BranchIcon style={{ color: 'var(--text-3)' }} />
         <button type="button" className="f13 rv-plain" onClick={open('code')}>
@@ -219,6 +231,10 @@ interface ReviewActions {
   /** 我来接手 (asks first), and what its card does */
   onTakeover?: (() => void) | undefined;
   takeover?: TakeoverCalls | undefined;
+  /** 独立复核: mark a doubt, run a failed look again (M2g) */
+  second?: SecondReviewCalls | undefined;
+  /** 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1) */
+  onRecall?: ((decision: 'keep' | 'cancel') => Promise<void>) | undefined;
 }
 
 /** What the reviewer does with a round: 审核通过 a change, or 确认结单 when no code has to change. */
@@ -503,7 +519,10 @@ function AiAnswer({
 
 function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
   const t = useT();
-  if (item.kind === 'divider') return <div className="wb-divider">{item.text}</div>;
+  if (item.kind === 'divider')
+    return (
+      <div className={`wb-divider${item.tone === 'orange' ? ' is-orange' : ''}`}>{item.text}</div>
+    );
   if (item.kind === 'question')
     return (
       <div style={{ marginLeft: 40 }}>
@@ -618,12 +637,76 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
               </span>
             );
           })}
+          {item.second ? <SecondStep s={item.second} /> : null}
           <span className="grow" />
           <span className="f12 t3">{item.note ?? t('wb.flow.took', { min: item.minutes })}</span>
         </div>
-        {item.delivery ? <Delivery d={item.delivery} onOpen={actions.onOpenRound} /> : null}
+        {item.delivery ? (
+          <Delivery d={item.delivery} onOpen={actions.onOpenRound} second={actions.second} />
+        ) : null}
         {item.review ? <ReviewRow sha={item.review.sha} actions={actions} /> : null}
       </div>
+    </div>
+  );
+}
+
+/**
+ * 原单撤回提醒 (M2k-1, design PC-工单-原单已撤回): the Bot goes on, releases wait for a fixer.
+ * 取消这张单 asks once more on the same button before it closes the ticket.
+ */
+function RecallBanner({
+  r,
+  onRecall,
+}: {
+  r: SourceRecallVM;
+  onRecall?: ((decision: 'keep' | 'cancel') => Promise<void>) | undefined;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false);
+  const decide = (d: 'keep' | 'cancel') => {
+    if (!onRecall || busy) return;
+    if (d === 'cancel' && !sure) return setSure(true);
+    setBusy(true);
+    onRecall(d)
+      .catch(() => {})
+      .finally(() => {
+        setBusy(false);
+        setSure(false);
+      });
+  };
+  return (
+    <div className="row g12 wb-recall">
+      <span className="wb-recall-ic">
+        <WarnIcon width={16} height={16} strokeWidth={2.2} />
+      </span>
+      <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
+        <span className="f13 w7">
+          {t(`wb.recall.title.${r.kind}`, { platform: r.platform, at: r.at })}
+        </span>
+        <span className="f12 t2">{t('wb.recall.sub')}</span>
+      </div>
+      {r.url ? (
+        <a
+          className="f12 w6 wb-link"
+          style={{ flex: 'none' }}
+          href={r.url}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {t('wb.recall.open')}
+        </a>
+      ) : null}
+      {r.canDecide && onRecall ? (
+        <>
+          <Button size="sm" variant="sec" disabled={busy} onClick={() => decide('keep')}>
+            {t('wb.recall.keep')}
+          </Button>
+          <Button size="sm" variant="red" disabled={busy} onClick={() => decide('cancel')}>
+            {t(sure ? 'wb.recall.cancel_sure' : 'wb.recall.cancel')}
+          </Button>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -746,6 +829,7 @@ export function TicketView(
         </div>
         {p.banner}
       </header>
+      {k.recall ? <RecallBanner r={k.recall} onRecall={p.onRecall} /> : null}
       {p.panel ? (
         p.panel
       ) : (
@@ -769,6 +853,7 @@ export function TicketView(
                     onPlatformConfirm: p.onPlatformConfirm,
                     onTakeover: p.onTakeover,
                     takeover: p.takeover,
+                    second: p.second,
                     sending,
                     send,
                     prefill: (v) => {
