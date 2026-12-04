@@ -4303,5 +4303,12 @@
   "error.skill.needs_score": "把规则设为常驻前，{projects}最近 {days} 天要先跑一次分",
   "rt.cause_seg.any": "全部",
   "rt.cause_seg.new": "首次修",
-  "rt.cause_seg.rework": "打回后重修"
+  "rt.cause_seg.rework": "打回后重修",
+  "desktop.update.check": "检查更新…",
+  "desktop.update.install": "重启并安装 {version}",
+  "desktop.update.ready.title": "新版本已下载",
+  "desktop.update.ready.body": "云匠 {version} 已下载，退出时自动安装；也可以在菜单里马上重启。",
+  "desktop.update.latest": "已经是最新版本",
+  "desktop.update.failed": "没有检查成功，稍后会自动再试",
+  "desktop.update.ok": "好"
 }

@@ -358,3 +358,23 @@ html.dark .cc-dock-ic.is-chat {
   flex: 1;
   position: relative;
 }
+
+/* 客户端隐藏系统标题栏（07 M2m，定稿图 PC-主界面-隐藏标题栏）：顶栏就是标题栏，整条可拖动窗口，能点的不拖；
+   macOS 红绿灯在顶栏左侧（20px 起、三颗占 52px），品牌右移让位；Windows 的窗口按钮叠在右端，
+   右侧让出它的宽度（--cc-wco，浏览器里和 macOS 上为 0） */
+:root {
+  --cc-wco: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+}
+[data-titlebar] .cc-topbar {
+  -webkit-app-region: drag;
+}
+[data-titlebar] .cc-topbar :is(button, a, input, [role='button'], [role='search'], [tabindex]),
+[data-titlebar] .cc-topbar .pill {
+  -webkit-app-region: no-drag;
+}
+[data-titlebar='mac'] .cc-brand {
+  margin-left: 96px;
+}
+[data-titlebar='windows'] .cc-topbar {
+  padding-right: calc(26px + var(--cc-wco));
+}

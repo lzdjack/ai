@@ -1306,3 +1306,18 @@ button.ob-env:not(.is-add) {
 .ob-dinp input.mono {
   font-family: var(--font-mono);
 }
+
+/* 客户端隐藏系统标题栏（07 M2m）：品牌这一行可拖动窗口；macOS 品牌给红绿灯让位（和主界面顶栏一样从 96px 起），
+   Windows 的窗口按钮叠在右上角，「稍后再填」让开 */
+[data-titlebar] .ob-top {
+  -webkit-app-region: drag;
+}
+[data-titlebar] .ob-top button {
+  -webkit-app-region: no-drag;
+}
+[data-titlebar='mac'] .ob-top {
+  left: 96px;
+}
+[data-titlebar='windows'] .ob-top {
+  right: calc(32px + var(--cc-wco));
+}

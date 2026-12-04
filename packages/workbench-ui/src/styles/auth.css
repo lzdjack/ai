@@ -369,3 +369,17 @@ html.dark .au-sub {
 .au-state-form .au-state-tx {
   text-align: center;
 }
+
+/* 客户端隐藏系统标题栏（07 M2m）：页面顶部一条可拖动窗口；Windows 的窗口按钮叠在右上角，版本号让开 */
+[data-titlebar] .au-root::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 52px;
+  -webkit-app-region: drag;
+}
+[data-titlebar='windows'] .au-ver {
+  right: calc(30px + var(--cc-wco));
+}

@@ -1,13 +1,14 @@
 // Preload (sandboxed, context-isolated): exposes the host calls to the page as `window.ccHost` and
 // nothing else (docs/06 §1.3). Bundled to CommonJS by build-electron.mjs.
 import { contextBridge, ipcRenderer } from 'electron';
-import { CHANNEL, type HostBridge } from '../bridge.ts';
+import { CHANNEL, titleBarOf, type HostBridge } from '../bridge.ts';
 
 const platform =
   process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux';
 
 const bridge: HostBridge = {
   platform,
+  titleBar: titleBarOf(process.platform),
   clipboardRead: () => ipcRenderer.invoke(CHANNEL.clipboardRead),
   clipboardWrite: (text) => ipcRenderer.invoke(CHANNEL.clipboardWrite, text),
   storageGet: (key) => ipcRenderer.invoke(CHANNEL.storageGet, key),
