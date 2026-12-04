@@ -18,6 +18,7 @@
     "@cloudcraft/connector-tita": "workspace:*",
     "@cloudcraft/connector-tita-apollo": "workspace:*",
     "@cloudcraft/module-rollback-apollo": "workspace:*",
+    "@cloudcraft/module-token-cost": "workspace:*",
     "@cloudcraft/core-protocol": "workspace:*",
     "@cloudcraft/llm-gateway": "workspace:*",
     "@fastify/websocket": "11.3.7",

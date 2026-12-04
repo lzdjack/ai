@@ -7,6 +7,7 @@ import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { projects } from '../src/db/schema/index.ts';
 import { findUnmatchedProbes, insertRow } from '../src/db/write.ts';
+import { initInstanceAdmin } from '../src/service/account-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { testAccounts, testSources } from './fixtures.ts';
@@ -707,5 +708,187 @@ describe('账号与空间（P2）', () => {
     const over = await reset();
     expect([over.statusCode, over.json().code]).toEqual([429, 'auth.rate_limited']);
     await app.close();
+  });
+});
+
+describe('私有部署档（M2l，06 §10.1）', () => {
+  it('空实例用初始化变量建第一个管理员和团队空间；登录只拿到改密码的短令牌，改完才进得去', async () => {
+    const t2 = await createTestDb();
+    const db2 = createDb(t2.appUrl, { max: 4 });
+    const app2 = buildApp({
+      db: db2,
+      runner: { leaseSeconds: 60, pollMs: 5000 },
+      accounts: settings,
+      sources: testSources(),
+    });
+    const ask = async (method: string, url: string, payload?: object, token?: string) => {
+      const r = await app2.inject({
+        method: method as 'GET',
+        url,
+        ...(payload ? { payload } : {}),
+        ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+      });
+      return { status: r.statusCode, body: r.json() as Json };
+    };
+    try {
+      const init = { email: 'Root@Init.test', password: 'first pass 1', workspaceName: '' };
+      expect(await initInstanceAdmin(db2, init)).toBeTruthy();
+      // a second start of the same instance makes nobody
+      expect(await initInstanceAdmin(db2, init)).toBeNull();
+      const refused = await ask('POST', '/v1/auth/login', {
+        email: 'root@init.test',
+        password: 'first pass 1',
+      });
+      expect([refused.status, refused.body.code]).toEqual([403, 'auth.password_change_required']);
+      const change = (refused.body.data as Json).change_token as string;
+      const same = await ask('POST', '/v1/auth/initial-password', {
+        change_token: change,
+        password: 'first pass 1',
+      });
+      expect(same.body.code).toBe('auth.password_same');
+      const set = await ask('POST', '/v1/auth/initial-password', {
+        change_token: change,
+        password: 'second pass 2',
+      });
+      expect(set.status).toBe(200);
+      // the short token works once
+      const again = await ask('POST', '/v1/auth/initial-password', {
+        change_token: change,
+        password: 'third pass 3',
+      });
+      expect(again.body.code).toBe('auth.password_change_expired');
+      const me = await ask('GET', '/v1/me', undefined, set.body.access_token as string);
+      expect(me.body.workspaces).toMatchObject([{ kind: 'organization', name: '我的团队' }]);
+      const login = await ask('POST', '/v1/auth/login', {
+        email: 'root@init.test',
+        password: 'second pass 2',
+      });
+      expect(login.status).toBe(200);
+    } finally {
+      await app2.close();
+      await db2.close();
+      await t2.drop();
+    }
+  });
+
+  it('不发邮件：验证码入口都关、没邀请不能注册、凭邀请不填验证码就加入；管理员给一次性重置链接，开了邮件或是 SaaS 就不给', async () => {
+    const pw = 'correct horse battery 9';
+    expect(
+      (await call('POST', '/v1/auth/otp', { email: 'boss@self.test', purpose: 'register' })).status,
+    ).toBe(202);
+    const boss = await call('POST', '/v1/auth/register', {
+      email: 'boss@self.test',
+      code: codeFor('boss@self.test'),
+      password: pw,
+      display_name: 'Boss',
+      workspace_name: 'Self',
+    });
+    const bossToken = (boss.body.tokens as Json).access_token as string;
+    const org = boss.body.workspace_id as string;
+    const inv = await call(
+      'POST',
+      `/v1/workspaces/${org}/invitations`,
+      { role_key: 'member', email: 'dev@self.test' },
+      bossToken,
+    );
+    expect(inv.status).toBe(201);
+    settings.smtpEnabled = false;
+    try {
+      const otp = await call('POST', '/v1/auth/otp', { email: 'x@self.test', purpose: 'register' });
+      expect([otp.status, otp.body.code]).toEqual([409, 'auth.mail_off']);
+      const forgot = await call('POST', '/v1/auth/otp', {
+        email: 'boss@self.test',
+        purpose: 'password_reset',
+      });
+      expect(forgot.body.code).toBe('auth.mail_off');
+      const alone = await call('POST', '/v1/auth/register', {
+        email: 'x@self.test',
+        password: pw,
+        display_name: 'X',
+      });
+      expect([alone.status, alone.body.code]).toEqual([403, 'auth.invite_only']);
+      const joined = await call('POST', '/v1/auth/register', {
+        email: 'dev@self.test',
+        password: pw,
+        display_name: 'Dev',
+        invitation: inv.body.short_code,
+      });
+      expect(joined.status).toBe(201);
+      const dev = joined.body.user_id as string;
+      const devToken = (joined.body.tokens as Json).access_token as string;
+
+      const self = await call(
+        'POST',
+        `/v1/workspaces/${org}/members/${boss.body.user_id as string}/reset-link`,
+        undefined,
+        bossToken,
+      );
+      expect(self.body.code).toBe('member.self_reset');
+      // a member may not make one for anybody
+      const byDev = await call(
+        'POST',
+        `/v1/workspaces/${org}/members/${boss.body.user_id}/reset-link`,
+        undefined,
+        devToken,
+      );
+      expect(byDev.status).toBe(403);
+      const first = await call(
+        'POST',
+        `/v1/workspaces/${org}/members/${dev}/reset-link`,
+        undefined,
+        bossToken,
+      );
+      expect(first.status).toBe(201);
+      const link = await call(
+        'POST',
+        `/v1/workspaces/${org}/members/${dev}/reset-link`,
+        undefined,
+        bossToken,
+      );
+      const tokenOf = (b: Json) => (b.url as string).split('/reset/')[1]!;
+      // a new link takes the earlier one back
+      const old = await call('GET', `/v1/auth/reset-link?token=${tokenOf(first.body)}`);
+      expect([old.status, old.body.code]).toEqual([410, 'auth.reset_link_invalid']);
+      const peek = await call('GET', `/v1/auth/reset-link?token=${tokenOf(link.body)}`);
+      expect(peek.body.email).toBe('dev@self.test');
+      const used = await call('POST', '/v1/auth/reset-link', {
+        token: tokenOf(link.body),
+        password: 'brand new pass 7',
+      });
+      expect(used.status).toBe(200);
+      // once only; the sessions from before are gone
+      const twice = await call('POST', '/v1/auth/reset-link', {
+        token: tokenOf(link.body),
+        password: 'brand new pass 8',
+      });
+      expect(twice.body.code).toBe('auth.reset_link_invalid');
+      expect(
+        (
+          await call('POST', '/v1/auth/login', {
+            email: 'dev@self.test',
+            password: 'brand new pass 7',
+          })
+        ).status,
+      ).toBe(200);
+
+      settings.deployMode = 'saas';
+      const saas = await call(
+        'POST',
+        `/v1/workspaces/${org}/members/${dev}/reset-link`,
+        undefined,
+        bossToken,
+      );
+      expect([saas.status, saas.body.code]).toEqual([403, 'auth.reset_link_forbidden']);
+    } finally {
+      settings.smtpEnabled = true;
+      settings.deployMode = 'self_hosted';
+    }
+    const mailOn = await call(
+      'POST',
+      `/v1/workspaces/${org}/members/${boss.body.user_id}/reset-link`,
+      undefined,
+      bossToken,
+    );
+    expect(mailOn.body.code).toBe('auth.reset_link_forbidden');
   });
 });

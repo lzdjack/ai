@@ -10,6 +10,7 @@ import {
   type MemberHandover,
   type OrgUnitRow,
   type ProjectRow,
+  type ResetLink,
   type RoleRow,
 } from '@cloudcraft/core-protocol';
 import {
@@ -253,6 +254,8 @@ export function MemberDialog(p: {
   canManage: boolean;
   /** offered for an active member who is not the caller */
   onDeactivate?: () => void;
+  /** 生成重置链接: self-hosted without mail, for an active member who is not the caller */
+  onResetLink?: (() => void) | undefined;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -328,14 +331,23 @@ export function MemberDialog(p: {
             <button
               type="button"
               className="cc-btn cc-btn-sm cc-btn-red"
-              style={{ marginRight: 'auto' }}
+              style={p.onResetLink ? undefined : { marginRight: 'auto' }}
               onClick={p.onDeactivate}
             >
               {t('org.mem.deactivate')}
             </button>
-          ) : (
-            <span className="grow" />
-          )}
+          ) : null}
+          {p.onResetLink ? (
+            <button
+              type="button"
+              className="cc-btn cc-btn-sm cc-btn-glass"
+              style={{ marginRight: 'auto' }}
+              onClick={p.onResetLink}
+            >
+              {t('org.mem.reset_link')}
+            </button>
+          ) : null}
+          {!(p.onDeactivate && p.canManage) && !p.onResetLink ? <span className="grow" /> : null}
           <button type="button" className="cc-btn cc-btn-sm cc-btn-glass" onClick={p.onClose}>
             {ro ? t('org.close') : t('org.cancel')}
           </button>
@@ -991,5 +1003,79 @@ export function CloneRoleDialog(p: {
       </div>
       {error ? <div className="ob-err">{error}</div> : null}
     </OrgDialog>
+  );
+}
+
+// ---------- reset link (design PC-私有部署-账号状态 4) ----------
+
+/** A one-time reset link for a member, made on opening: shown only here, 30 minutes, works once. */
+export function ResetLinkDialog(p: {
+  member: Member;
+  make: (userId: string) => Promise<ResetLink>;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const m = p.member;
+  const [link, setLink] = useState<ResetLink | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const { make } = p;
+  useEffect(() => {
+    let alive = true;
+    make(m.user_id).then(
+      (l) => alive && setLink(l),
+      (e) => alive && setError(errText(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [make, m.user_id]);
+  return (
+    <>
+      <div className="cc-scrim" onClick={p.onClose} />
+      <div className="cc-dialog cc-dialog-sm org-dlg org-reset" role="dialog" aria-modal="true">
+        <div className="row g12">
+          <Avatar
+            name={m.display_name}
+            label={m.display_name.slice(0, 1)}
+            size={36}
+            fontSize={14}
+          />
+          <div className="col grow" style={{ minWidth: 0 }}>
+            <div className="org-dlg-t ell">{t('org.reset.title', { name: m.display_name })}</div>
+            <div className="mono f12 t3 ell" style={{ marginTop: 2 }}>
+              {m.email}
+            </div>
+          </div>
+          <span className="cc-tag cc-tag-o">{t('org.reset.ttl')}</span>
+        </div>
+        {error ? (
+          <div className="f12" style={{ color: 'var(--ink-red)', marginTop: 14 }}>
+            {error}
+          </div>
+        ) : (
+          <div className="row g8" style={{ marginTop: 16 }}>
+            <div className="cc-input grow" style={{ minWidth: 0 }}>
+              <span className="mono f13 grow ell">{link?.url ?? ''}</span>
+            </div>
+            <button
+              type="button"
+              className="cc-btn cc-btn-pri"
+              disabled={!link}
+              onClick={() => {
+                if (!link) return;
+                copy(link.url);
+                setCopied(true);
+              }}
+            >
+              {copied ? t('org.reset.copied') : t('org.inv.copy')}
+            </button>
+          </div>
+        )}
+        <div className="f12 t2" style={{ marginTop: 12, lineHeight: 1.6 }}>
+          {t('org.reset.note')}
+        </div>
+      </div>
+    </>
   );
 }

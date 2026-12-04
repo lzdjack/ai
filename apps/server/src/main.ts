@@ -5,6 +5,7 @@ import path from 'node:path';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { buildApp } from './app.ts';
 import { createDb } from './db/client.ts';
+import { initInstanceAdmin } from './service/account-service.ts';
 import { modelProxy } from './service/model-proxy.ts';
 import {
   accountSettings,
@@ -21,6 +22,12 @@ const db = createDb(databaseUrls(c).app);
 
 const sources = await sourceSettings(c);
 if (role === 'app' || role === 'all') {
+  // empty self-hosted instance: the first admin from CC_INIT_ADMIN_* (06 §10.1)
+  await initInstanceAdmin(db, {
+    email: c.CC_INIT_ADMIN_EMAIL,
+    password: c.CC_INIT_ADMIN_PASSWORD,
+    workspaceName: c.CC_INIT_WORKSPACE_NAME,
+  });
   const app = buildApp({
     db,
     logger: true,

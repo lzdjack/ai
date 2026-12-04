@@ -31,6 +31,8 @@ export const HOST_SCOPES = [
   'storage.put',
   'storage.get',
   'storage.query',
+  /** what the AI steps of the project's tickets and the assistant counted (06 §12, Token cost) */
+  'usage:read',
 ] as const;
 export type HostScope = (typeof HOST_SCOPES)[number];
 /** Open only in a call the person made by their own hand: never to a flow, an event or the AI (06 §7.4). */
@@ -217,6 +219,37 @@ export const StorageGetQuery = Type.Object({
   ticket_id: Type.Optional(Uuid),
 });
 export type StorageGetQuery = Static<typeof StorageGetQuery>;
+
+/** GET /v1/host/usage: since when, and the time zone the assistant's days are counted in */
+export const HostUsageQuery = Type.Object({
+  since: Type.String({ format: 'date-time' }),
+  tz: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+});
+export type HostUsageQuery = Static<typeof HostUsageQuery>;
+/** One AI step of a ticket of the credential's project: its model and what it counted. */
+export interface HostUsageRun {
+  ticket_id: string;
+  ticket_no: string;
+  title: string;
+  round_no: number;
+  model: string;
+  input: number;
+  output: number;
+  cache_read: number;
+  at: string;
+}
+/** The assistant's answers of the workspace on one day with one model, summed. */
+export interface HostUsageDay {
+  day: string;
+  model: string;
+  input: number;
+  output: number;
+  cache_read: number;
+}
+export interface HostUsage {
+  runs: HostUsageRun[];
+  assistant: HostUsageDay[];
+}
 
 // ---------- what people see of it ----------
 

@@ -1,0 +1,13 @@
+{
+  "name": "@cloudcraft/module-token-cost",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Token 费用插件：按模型单价算每张单、每天花了多少",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@cloudcraft/core-protocol": "workspace:*"
+  }
+}

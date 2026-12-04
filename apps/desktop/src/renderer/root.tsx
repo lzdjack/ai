@@ -4,8 +4,15 @@
 // Over all of them, the card of an invitation (06 §10.1): copied (read when the client starts or comes
 // back to the front), opened as a link, or typed in the avatar menu, which also switches workspaces.
 // Signed out, an invitation turns sign-up into joining it (design PC-邀请注册); signing in instead
-// keeps it, and the card asks once signed in.
-import { grants, type InvitationPreview, type Me } from '@cloudcraft/core-protocol';
+// keeps it, and the card asks once signed in. Self-hosted without mail (06 §10.1): an admin's
+// one-time reset link opens at /reset/<token>, an invitation link at /join/<token>.
+import {
+  findInvitation,
+  grants,
+  type Bootstrap,
+  type InvitationPreview,
+  type Me,
+} from '@cloudcraft/core-protocol';
 import {
   AccountMenu,
   AuthScreen,
@@ -13,7 +20,9 @@ import {
   InviteDeadCard,
   InviteFlow,
   OnboardingScreen,
+  ResetLinkScreen,
   storedSeenInvitations,
+  type ResetLinkState,
   type InviteSource,
   type PasswordCalls,
 } from '@cloudcraft/workbench-ui';
@@ -52,8 +61,22 @@ interface Invite {
   source: InviteSource;
 }
 
+/** the token of an admin's reset link this page was opened at */
+const resetTokenOf = (path: string) => /^\/reset\/([A-Za-z0-9_-]{20,})\/?$/.exec(path)?.[1] ?? null;
+const leavePath = () => history.replaceState(null, '', `/${location.search}`);
+
 export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   const [me, setMe] = useState<Me | null | 'loading'>(api.hasSession() ? 'loading' : null);
+  const [boot, setBoot] = useState<Bootstrap | null>(null);
+  useEffect(() => {
+    api.bootstrap().then(setBoot, () => {});
+  }, []);
+  const [resetToken, setResetToken] = useState(() => resetTokenOf(location.pathname));
+  const [resetState, setResetState] = useState<ResetLinkState | null>(null);
+  useEffect(() => {
+    if (!resetToken) return;
+    api.resetLinkPreview(resetToken).then(setResetState, () => setResetState('dead'));
+  }, [resetToken]);
   const [wizard, setWizard] = useState<boolean | null>(null);
   /** opened from 设置 → 项目: the step to show, and where to come back to */
   const [reopen, setReopen] = useState<{ step: number; back: AppEntry } | null>(null);
@@ -125,6 +148,13 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     () => onLink('join', (l) => offerRef.current({ invitation: l.invitation, source: 'link' })),
     [],
   );
+  // the web page opened at an invitation link
+  useEffect(() => {
+    if (!location.pathname.startsWith('/join/')) return;
+    const invitation = findInvitation(location.href);
+    leavePath();
+    if (invitation) offerRef.current({ invitation, source: 'link' });
+  }, []);
   // the clipboard is looked at only while the client is in front: on start, on signing in or out,
   // and on coming back
   const signedIn = me === 'loading' ? null : !!me;
@@ -187,6 +217,24 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   );
 
   if (me === 'loading') return null;
+  if (resetToken) {
+    if (!resetState) return null;
+    const leave = () => {
+      leavePath();
+      setResetToken(null);
+    };
+    return (
+      <ResetLinkScreen
+        state={resetState}
+        onBack={leave}
+        onSubmit={async (password) => {
+          await api.applyResetLink(resetToken, password);
+          leave();
+          setMe('loading');
+        }}
+      />
+    );
+  }
   if (!me) {
     const seen = outInvitation && outPreview?.invitation === outInvitation ? outPreview : null;
     const authInvite =
@@ -208,7 +256,14 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
           }
           defaultEmail={signInAs ?? undefined}
           invite={authInvite}
+          mailOff={boot ? !boot.smtp_enabled : undefined}
           calls={{
+            setInitialPassword: async (token, password) => {
+              await api.setInitialPassword(token, password);
+              setSignInAs(null);
+              setForgot(false);
+              setMe('loading');
+            },
             login: async (e, p, r) => {
               await api.login(e, p, r);
               setSignInAs(null);

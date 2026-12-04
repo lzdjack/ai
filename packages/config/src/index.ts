@@ -62,6 +62,19 @@ export const ConfigSchema = Type.Object({
   CC_OTP_PEPPER: Secret,
   CC_AUTH_RATE_LIMIT_PER_HOUR: Type.Integer({ minimum: 1, default: 10 }),
   CC_PUBLIC_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  // 部署档（06 §10.1）：saas 不许管理员给成员生成重置链接；invite_only 只能凭邀请注册；
+  // 没有邮件服务（私有部署）时不发验证码：凭邀请设密加入，忘了密码找管理员要一次性重置链接
+  CC_DEPLOY_MODE: Type.Union([Type.Literal('saas'), Type.Literal('self_hosted')], {
+    default: 'self_hosted',
+  }),
+  CC_REGISTER_MODE: Type.Union([Type.Literal('open'), Type.Literal('invite_only')], {
+    default: 'open',
+  }),
+  CC_SMTP_ENABLED: Type.Boolean({ default: true }),
+  // 首位管理员（私有部署空库）：库里还没有任何账号时用这对邮箱和密码建出来，登录后先改密码
+  CC_INIT_ADMIN_EMAIL: Type.Optional(Type.String({ pattern: '^[^@\\s]+@[^@\\s]+$' })),
+  CC_INIT_ADMIN_PASSWORD: Type.Optional(Type.String({ minLength: 8 })),
+  CC_INIT_WORKSPACE_NAME: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
   // 操作记录（06 §2.11）：删除的配置多少天内能恢复、操作记录保留多少天
   CC_RECYCLE_KEEP_DAYS: Type.Integer({ minimum: 1, default: 30 }),
   CC_OPLOG_KEEP_DAYS: Type.Integer({ minimum: 1, default: 180 }),
@@ -89,7 +102,9 @@ export const ConfigSchema = Type.Object({
   }),
   // 其他插件（06 §12.2）：按模块名加载，逗号分隔，默认导出带 manifest；连接器插件不用再列。
   // 列在这里只是进插件市场，装不装由团队决定
-  CC_MODULE_PLUGINS: Type.String({ default: '@cloudcraft/module-rollback-apollo' }),
+  CC_MODULE_PLUGINS: Type.String({
+    default: '@cloudcraft/module-rollback-apollo,@cloudcraft/module-token-cost',
+  }),
   // 卸载插件后保留授权快照的天数，期内重装恢复拒绝规则（06 §12.2）
   CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),
   // 插件事件（06 §12.3）：一次最多跑多久、失败共试几次、第一次隔多久重试（之后翻倍）、同时投几个、每个最多用多少内存

@@ -85,6 +85,50 @@ export function readAccessToken(
   }
 }
 
+export const PASSWORD_CHANGE_TTL_SECONDS = 10 * 60;
+
+/**
+ * cc-pc.<payload>.<sig>: the change-password-only token of a first admin (06 §10.1). Bound to the
+ * password it was issued over, so it is spent once that password changes; opens nothing else.
+ */
+export function signPasswordChangeToken(
+  s: AuthSecrets,
+  userId: string,
+  passwordHash: string,
+  now = Date.now(),
+): string {
+  const exp = Math.floor(now / 1000) + PASSWORD_CHANGE_TTL_SECONDS;
+  const ph = sha256(passwordHash).slice(0, 16);
+  const payload = b64u(Buffer.from(JSON.stringify({ sub: userId, ph, exp })));
+  const sig = b64u(crypto.createHmac('sha256', s.authSecret).update(`cc-pc.${payload}`).digest());
+  return `cc-pc.${payload}.${sig}`;
+}
+
+/** The user and the password fingerprint it was issued over, or null. */
+export function readPasswordChangeToken(
+  s: AuthSecrets,
+  token: string,
+  now = Date.now(),
+): { userId: string; ph: string } | null {
+  const [v, payload, sig] = token.split('.');
+  if (v !== 'cc-pc' || !payload || !sig) return null;
+  const want = crypto.createHmac('sha256', s.authSecret).update(`cc-pc.${payload}`).digest();
+  const got = Buffer.from(sig, 'base64url');
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(payload, 'base64url').toString()) as {
+      sub: string;
+      ph: string;
+      exp: number;
+    };
+    return p.exp * 1000 <= now ? null : { userId: p.sub, ph: p.ph };
+  } catch {
+    return null;
+  }
+}
+
+export const passwordFingerprint = (passwordHash: string) => sha256(passwordHash).slice(0, 16);
+
 /** The user id, or null when the token is malformed, forged or expired. */
 export const verifyAccessToken = (s: AuthSecrets, token: string, now = Date.now()) =>
   readAccessToken(s, token, now)?.userId ?? null;

@@ -130,7 +130,8 @@ export const assistantMessages = workspaceTable(
     enumCheck('assistant_messages_role_check', 'role', ['user', 'assistant']),
     enumCheck('assistant_messages_status_check', 'status', ASSISTANT_MESSAGE_STATUSES),
   ],
-  { audit: false, ownerColumn: 'user_id', mixedProject: true },
+  // definer: app_assistant_usage sums what the answers counted for a plugin, never their text
+  { audit: false, ownerColumn: 'user_id', mixedProject: true, definerAccess: true },
 );
 
 /** One card item as stored: the view's fields plus what the card was made against. */

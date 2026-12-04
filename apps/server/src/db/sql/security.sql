@@ -23,12 +23,13 @@ drop trigger if exists cc_append_only on assistant_actions;
 drop trigger if exists cc_visible_to_creator on assistant_actions;
 drop trigger if exists cc_audit_probe on assistant_actions;
 
--- assistant_messages (mixed)
+-- assistant_messages (mixed, definer)
 alter table assistant_messages enable row level security;
 alter table assistant_messages force row level security;
 drop policy if exists cc_tenant on assistant_messages;
 create policy cc_tenant on assistant_messages using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
 drop policy if exists cc_definer on assistant_messages;
+create policy cc_definer on assistant_messages to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on assistant_messages;
 drop trigger if exists cc_visible_to_creator on assistant_messages;
 drop trigger if exists cc_audit_probe on assistant_messages;

@@ -22,6 +22,9 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
       from: 'CloudCraft <no-reply@cloudcraft.local>',
     }),
     publicUrl: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
+    deployMode: c.CC_DEPLOY_MODE,
+    registerMode: c.CC_REGISTER_MODE,
+    smtpEnabled: c.CC_SMTP_ENABLED,
     ...over,
   };
 }

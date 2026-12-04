@@ -1,6 +1,7 @@
 // /v1/host routes: the Host API for plugins (docs/06 §12.3). Only what its table lists is here.
 import {
   HostPageQuery,
+  HostUsageQuery,
   ModuleRecordQuery,
   PostCardRequest,
   RequestConfirmRequest,
@@ -72,6 +73,9 @@ export function hostRoutes(
   );
   app.get('/v1/host/storage', { schema: { querystring: StorageGetQuery } }, (req) =>
     host.storageGet(c(req), req.query as StorageGetQuery),
+  );
+  app.get('/v1/host/usage', { schema: { querystring: HostUsageQuery } }, (req) =>
+    host.hostUsage(c(req), req.query as HostUsageQuery),
   );
   app.get('/v1/host/storage/query', { schema: { querystring: ModuleRecordQuery } }, (req) =>
     host.storageQuery(c(req), req.query as ModuleRecordQuery),

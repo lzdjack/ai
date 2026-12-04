@@ -30,10 +30,16 @@ export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
  * Pages the core draws itself for a Dock view (06 §12.2 原生轨道): the plugin answers the tools the
  * page reads and acts through. Whatever plugin declares the page and its tools is drawn the same way.
  */
-export const VIEW_PAGES = ['rollback'] as const;
+export const VIEW_PAGES = ['rollback', 'token_cost'] as const;
 export type ViewPage = (typeof VIEW_PAGES)[number];
 export const VIEW_PAGE_TOOLS: Record<ViewPage, readonly string[]> = {
   rollback: ['targets', 'history', 'preview', 'records', 'status', 'rollback', 'verify', 'cancel'],
+  token_cost: ['summary', 'set-price'],
+};
+/** where each page may be declared: the Dock opens it; a top-bar capsule of the page opens it too */
+export const VIEW_PAGE_SLOTS: Record<ViewPage, readonly PluginSlot[]> = {
+  rollback: ['dock.items'],
+  token_cost: ['dock.items', 'topbar.widgets'],
 };
 
 export const PLUGIN_RISK_LEVELS = ['normal', 'high'] as const;
@@ -82,7 +88,7 @@ export const PluginContributes = Type.Object({
         title: Type.Optional(Type.String({ minLength: 1, maxLength: 20 })),
         /** an action of this manifest's `permissions`; the view shows only to who holds it */
         required_permission: Type.Optional(Action),
-        /** dock.items only: a page of the core's own instead of a card from `onView` */
+        /** a page of the core's own instead of a card from `onView` (VIEW_PAGE_SLOTS) */
         page: Type.Optional(Type.Enum(VIEW_PAGES)),
       }),
     ),
@@ -201,7 +207,8 @@ export function parseManifest(
     bound(`/contributes/views/${i}/required_permission`, v.required_permission);
     if (!v.page) return;
     const path = `/contributes/views/${i}/page`;
-    if (v.slot !== 'dock.items') issues.push({ path, code: 'manifest.page_slot' });
+    if (!VIEW_PAGE_SLOTS[v.page].includes(v.slot))
+      issues.push({ path, code: 'manifest.page_slot' });
     if (VIEW_PAGE_TOOLS[v.page].some((x) => !tools.has(x)))
       issues.push({ path, code: 'manifest.page_tools' });
   });

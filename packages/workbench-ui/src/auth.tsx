@@ -4,13 +4,18 @@
 // dialog. Opened with an invitation while signed
 // out, sign-up is the same card with the invitation on top (design PC-邀请注册, 06 §10.1): the
 // address the invitation is bound to is locked, the email code is still asked for.
+// Self-hosted without mail (designs PC-私有部署-账号状态, PC-邀请加入, PC-邀请失效与切号 4): no codes —
+// an invitation sets the password and joins, a forgotten password goes through an admin's one-time
+// link, and the first admin must replace the initial password before anything else.
 import { isStrongPassword, type InvitationPreview } from '@cloudcraft/core-protocol';
 import {
+  AlertIcon,
   Avatar,
   CheckBoldIcon,
   ChevronLeftIcon,
   EnterIcon,
   EyeIcon,
+  KeyIcon,
   LayersIcon,
   LinkIcon,
   LockIcon,
@@ -19,6 +24,7 @@ import {
   ShieldCheckIcon,
   SparkFillIcon,
   UserIcon,
+  UsersIcon,
   CheckIcon,
   useT,
   type Translate,
@@ -33,6 +39,7 @@ export interface AuthCalls {
   resetPassword(v: { email: string; code: string; password: string }): Promise<void>;
   register(v: {
     email: string;
+    /** empty where no mail is sent: the invitation stands in for it */
     code: string;
     displayName: string;
     password: string;
@@ -40,6 +47,8 @@ export interface AuthCalls {
     /** registering joins this invitation's workspace instead of creating one */
     invitation?: string;
   }): Promise<void>;
+  /** first admin: replaces the initial password with the token of the refused sign-in, signs in */
+  setInitialPassword(changeToken: string, password: string): Promise<void>;
 }
 
 /** An invitation opened while signed out, already previewed. */
@@ -52,9 +61,14 @@ export interface AuthInvite {
 export interface AuthError {
   code: string;
   message: string;
+  data?: Record<string, unknown> | undefined;
 }
 
-function Shell(p: { children: ReactNode; footer?: string; kind?: 'invite' | 'reset' }) {
+function Shell(p: {
+  children: ReactNode;
+  footer?: string | undefined;
+  kind?: 'invite' | 'reset' | 'state';
+}) {
   return (
     <div className="au-root">
       <div className="au-ring" style={{ width: 620, height: 620 }} />
@@ -112,7 +126,7 @@ function Tabs(p: {
 
 const errOf = (e: unknown): AuthError => {
   const x = e as Partial<AuthError>;
-  return { code: x.code ?? 'common.internal', message: x.message ?? String(e) };
+  return { code: x.code ?? 'common.internal', message: x.message ?? String(e), data: x.data };
 };
 
 export function AuthScreen(p: {
@@ -120,13 +134,18 @@ export function AuthScreen(p: {
   initialMode?: 'login' | 'register' | 'reset';
   defaultEmail?: string;
   /** opened with an invitation: sign-up joins it (signing in keeps it for the card after) */
-  invite?: AuthInvite;
+  invite?: AuthInvite | undefined;
+  /** this instance mails nothing (self-hosted without mail): no codes anywhere */
+  mailOff?: boolean | undefined;
 }) {
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>(
     p.initialMode ?? (p.invite ? 'register' : 'login'),
   );
   // carried between sign-in and the forgotten-password card
   const [email, setEmail] = useState(p.defaultEmail ?? p.invite?.preview.invited_email ?? '');
+  /** the first admin signed in with the initial password: only changing it is open */
+  const [first, setFirst] = useState<string | null>(null);
+  if (first) return <FirstPasswordCard calls={p.calls} changeToken={first} />;
   return mode === 'login' ? (
     <LoginCard
       calls={p.calls}
@@ -136,7 +155,10 @@ export function AuthScreen(p: {
         setEmail(e);
         setMode('reset');
       }}
+      onFirst={setFirst}
     />
+  ) : mode === 'reset' && p.mailOff ? (
+    <AskAdminCard onBack={() => setMode('login')} />
   ) : mode === 'reset' ? (
     <ResetCard
       calls={p.calls}
@@ -146,6 +168,8 @@ export function AuthScreen(p: {
         setMode('login');
       }}
     />
+  ) : p.invite && p.mailOff ? (
+    <InviteJoinCard calls={p.calls} onMode={setMode} invite={p.invite} />
   ) : p.invite ? (
     <InviteRegisterCard calls={p.calls} onMode={setMode} invite={p.invite} />
   ) : (
@@ -158,6 +182,7 @@ function LoginCard(p: {
   onMode: (m: 'login' | 'register') => void;
   defaultEmail: string;
   onForgot: (email: string) => void;
+  onFirst: (changeToken: string) => void;
 }) {
   const t = useT();
   const [email, setEmail] = useState(p.defaultEmail);
@@ -173,7 +198,11 @@ function LoginCard(p: {
     try {
       await p.calls.login(email, password, remember);
     } catch (x) {
-      setError(errOf(x));
+      const err = errOf(x);
+      const token = err.data?.change_token;
+      if (err.code === 'auth.password_change_required' && typeof token === 'string')
+        return p.onFirst(token);
+      setError(err);
     } finally {
       setBusy(false);
     }
@@ -642,6 +671,379 @@ function ResetCard(p: { calls: AuthCalls; defaultEmail: string; onBack: (email: 
         </button>
         <div className="f12 t3" style={{ marginTop: 11, textAlign: 'center' }}>
           {t('auth.reset.note')}
+        </div>
+      </form>
+    </Shell>
+  );
+}
+
+/** Two new-password boxes and the rule under them; `ok` once both are filled and agree. */
+function usePasswordPair() {
+  const t = useT();
+  const [v, setV] = useState({ password: '', confirm: '' });
+  const [tried, setTried] = useState(false);
+  const weak = !isStrongPassword(v.password);
+  const differs = v.confirm !== v.password;
+  const problem =
+    tried && weak
+      ? t('auth.reset.weak')
+      : v.confirm && differs && (tried || v.confirm.length >= v.password.length)
+        ? t('auth.reset.differs')
+        : null;
+  const set = (k: 'password' | 'confirm') => (e: { target: { value: string } }) =>
+    setV((x) => ({ ...x, [k]: e.target.value }));
+  return { v, set, weak, differs, problem, tried, setTried, ok: !weak && !differs };
+}
+
+function PasswordRule(p: { r: ReturnType<typeof usePasswordPair> }) {
+  const t = useT();
+  const { problem, ok } = p.r;
+  return (
+    <div className={`au-rule${problem ? ' is-bad' : ok ? ' is-ok' : ''}`}>
+      {!problem && ok ? <CheckBoldIcon width={13} height={13} /> : null}
+      {problem ?? t(ok ? 'auth.reset.ok' : 'auth.reset.rule')}
+    </div>
+  );
+}
+
+/** a password box without a label: the placeholder says what goes in */
+function BarePasswordField(p: {
+  value: string;
+  bad: boolean;
+  placeholder: string;
+  onChange: (e: { target: { value: string } }) => void;
+  autoFocus?: boolean;
+}) {
+  const t = useT();
+  const [show, setShow] = useState(false);
+  return (
+    <label className={`au-inp${p.bad ? ' is-error' : ''}`}>
+      <LockIcon />
+      <input
+        type={show ? 'text' : 'password'}
+        autoComplete="new-password"
+        maxLength={200}
+        required
+        autoFocus={p.autoFocus}
+        value={p.value}
+        placeholder={p.placeholder}
+        onChange={p.onChange}
+      />
+      <button
+        type="button"
+        className="au-eye"
+        aria-label={t('auth.password.show')}
+        onClick={() => setShow((s) => !s)}
+      >
+        <EyeIcon />
+      </button>
+    </label>
+  );
+}
+
+/** a centred state card: the colour tile, a title, what to do (designs PC-私有部署-账号状态 1–3) */
+function StateCard(p: {
+  tone: 'blue' | 'red' | 'orange' | 'purple';
+  icon: ReactNode;
+  title: string;
+  children?: ReactNode;
+}) {
+  return (
+    <Shell kind="state">
+      <div className="au-brand">
+        <span className={`inv-big is-${p.tone}`}>{p.icon}</span>
+        <div className="au-state-title">{p.title}</div>
+      </div>
+      {p.children}
+    </Shell>
+  );
+}
+
+/** Forgot the password where nothing is mailed: an admin makes a one-time link instead. */
+function AskAdminCard(p: { onBack: () => void }) {
+  const t = useT();
+  return (
+    <StateCard
+      tone="orange"
+      icon={<UsersIcon width={24} height={24} />}
+      title={t('auth.ask.title')}
+    >
+      <div className="au-state-tx">
+        {t('auth.ask.body_a')}
+        <br />
+        {t('auth.ask.body_b')}
+      </div>
+      <div className="row au-state-act">
+        <button type="button" className="cc-btn cc-btn-sec" onClick={p.onBack}>
+          {t('auth.back_login')}
+        </button>
+      </div>
+    </StateCard>
+  );
+}
+
+/** The first admin of an empty instance: the initial password goes before anything else opens. */
+function FirstPasswordCard(p: { calls: AuthCalls; changeToken: string }) {
+  const t = useT();
+  const r = usePasswordPair();
+  const [error, setError] = useState<AuthError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    r.setTried(true);
+    if (!r.ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await p.calls.setInitialPassword(p.changeToken, r.v.password);
+    } catch (x) {
+      setError(errOf(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <StateCard
+      tone="purple"
+      icon={<KeyIcon width={24} height={24} />}
+      title={t('auth.first.title')}
+    >
+      <form onSubmit={submit} className="au-state-form">
+        <div className="au-state-tx" style={{ marginTop: 0 }}>
+          {t('auth.first.sub')}
+        </div>
+        <div className="col g10" style={{ marginTop: 16 }}>
+          <BarePasswordField
+            autoFocus
+            value={r.v.password}
+            bad={r.tried && r.weak}
+            placeholder={t('auth.first.password')}
+            onChange={r.set('password')}
+          />
+          <BarePasswordField
+            value={r.v.confirm}
+            bad={r.problem === t('auth.reset.differs')}
+            placeholder={t('auth.first.confirm')}
+            onChange={r.set('confirm')}
+          />
+        </div>
+        <PasswordRule r={r} />
+        {error ? <div className="au-err">{error.message}</div> : null}
+        <button type="submit" className="au-btn" style={{ marginTop: 16 }} disabled={busy}>
+          {t('auth.first.submit')}
+        </button>
+      </form>
+    </StateCard>
+  );
+}
+
+/** What the reset link page shows: the account it is for, or that it no longer works. */
+export type ResetLinkState = { email: string; expires_at: string } | 'dead';
+
+/**
+ * The page of an admin's one-time reset link (design PC-私有部署-账号状态 1, 2): a new password
+ * signs in; an expired or used link says so the same way.
+ */
+export function ResetLinkScreen(p: {
+  state: ResetLinkState;
+  onSubmit: (password: string) => Promise<void>;
+  onBack: () => void;
+}) {
+  const t = useT();
+  const r = usePasswordPair();
+  const [error, setError] = useState<AuthError | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (p.state === 'dead')
+    return (
+      <StateCard tone="red" icon={<AlertIcon width={24} height={24} />} title={t('auth.link.dead')}>
+        <div className="au-state-tx">
+          {t('auth.link.dead_a')}
+          <br />
+          {t('auth.link.dead_b')}
+        </div>
+        <div className="row au-state-act">
+          <button type="button" className="cc-btn cc-btn-pri" onClick={p.onBack}>
+            {t('auth.back_login')}
+          </button>
+        </div>
+      </StateCard>
+    );
+  const minutes = Math.max(
+    1,
+    Math.round((new Date(p.state.expires_at).getTime() - Date.now()) / 60_000),
+  );
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    r.setTried(true);
+    if (!r.ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await p.onSubmit(r.v.password);
+    } catch (x) {
+      setError(errOf(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <StateCard tone="blue" icon={<KeyIcon width={24} height={24} />} title={t('auth.link.title')}>
+      <form onSubmit={submit} className="au-state-form">
+        <div className="au-state-tx" style={{ marginTop: 6 }}>
+          {t('auth.link.account')}
+          <b className="mono">{p.state.email}</b>
+          {t('auth.link.left', { min: minutes })}
+        </div>
+        <div className="col g10" style={{ marginTop: 16 }}>
+          <BarePasswordField
+            autoFocus
+            value={r.v.password}
+            bad={r.tried && r.weak}
+            placeholder={t('auth.reset.password')}
+            onChange={r.set('password')}
+          />
+          <BarePasswordField
+            value={r.v.confirm}
+            bad={r.problem === t('auth.reset.differs')}
+            placeholder={t('auth.reset.confirm')}
+            onChange={r.set('confirm')}
+          />
+        </div>
+        <PasswordRule r={r} />
+        {error ? <div className="au-err">{error.message}</div> : null}
+        <button type="submit" className="au-btn" style={{ marginTop: 16 }} disabled={busy}>
+          {t('auth.link.submit')}
+        </button>
+      </form>
+    </StateCard>
+  );
+}
+
+/**
+ * Opened with an invitation where nothing is mailed (design PC-邀请加入): no code — the address the
+ * inviter assigned is locked, a nickname and a password join the workspace.
+ */
+function InviteJoinCard(p: {
+  calls: AuthCalls;
+  onMode: (m: 'login' | 'register') => void;
+  invite: AuthInvite;
+}) {
+  const t = useT();
+  const { preview, invitation } = p.invite;
+  const bound = preview.invited_email;
+  const [email, setEmail] = useState(bound ?? '');
+  const [name, setName] = useState('');
+  const r = usePasswordPair();
+  const [error, setError] = useState<AuthError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const role = roleName(t, preview);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    r.setTried(true);
+    if (!r.ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await p.calls.register({
+        email,
+        code: '',
+        displayName: name,
+        password: r.v.password,
+        workspaceName: '',
+        invitation,
+      });
+    } catch (x) {
+      setError(errOf(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Shell kind="invite">
+      <form onSubmit={submit} style={{ display: 'contents' }}>
+        <div className="row" style={{ marginBottom: 2 }}>
+          <span className="cc-tag cc-tag-b au-inv-tg">
+            <LinkIcon width={12} height={12} />
+            {t('auth.join.tag', { h: hoursLeft(preview.expires_at) })}
+          </span>
+          <span className="grow" />
+          <button type="button" className="au-lnk f12" onClick={() => p.onMode('login')}>
+            {t('auth.inv.to_login')}
+          </button>
+        </div>
+        <div className="au-brand" style={{ marginTop: 2 }}>
+          <img src={logo} width={66} height={66} alt="" style={{ margin: '-2px 0 0' }} />
+          <div className="au-inv-title">{t('auth.join.title')}</div>
+        </div>
+        <div className="au-ctx">
+          <div className="row g10">
+            <Avatar
+              name={preview.inviter_name}
+              label={preview.inviter_name.slice(0, 1)}
+              size={36}
+              fontSize={14}
+            />
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="f13 w7 ell">
+                {t('auth.inv.by', { name: preview.inviter_name, ws: preview.workspace_name })}
+              </div>
+              <div className="f12 t2" style={{ marginTop: 2 }}>
+                {preview.org_unit_name
+                  ? t('auth.inv.dept_role', { dept: preview.org_unit_name, role })
+                  : t('auth.inv.role', { role })}
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ marginTop: 14 }}>
+          <div className="au-lab">
+            {t('auth.join.email')}
+            {bound ? (
+              <span className="cc-tag cc-tag-g au-inv-bound">{t('auth.join.assigned')}</span>
+            ) : null}
+          </div>
+          <label className={`au-inp${bound ? ' is-ro' : ''}`}>
+            <MailIcon />
+            <input
+              type="email"
+              autoComplete="email"
+              required
+              readOnly={!!bound}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder={t('auth.email.placeholder')}
+            />
+            {bound ? <LockIcon width={15} height={15} /> : null}
+          </label>
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <div className="au-lab">{t('auth.nickname')}</div>
+          <label className="au-inp">
+            <UserIcon />
+            <input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+        </div>
+        <div className="au-grid is-even" style={{ marginTop: 10 }}>
+          <NewPasswordField
+            label={t('auth.join.password')}
+            value={r.v.password}
+            bad={r.tried && r.weak}
+            onChange={r.set('password')}
+          />
+          <NewPasswordField
+            label={t('auth.reset.confirm')}
+            value={r.v.confirm}
+            bad={r.problem === t('auth.reset.differs')}
+            onChange={r.set('confirm')}
+          />
+        </div>
+        <PasswordRule r={r} />
+        {error ? <div className="au-err">{error.message}</div> : null}
+        <button type="submit" className="au-btn" style={{ marginTop: 16 }} disabled={busy}>
+          {t('auth.join.submit')}
+        </button>
+        <div className="f12 t3" style={{ marginTop: 10, textAlign: 'center' }}>
+          {t('auth.join.note')}
         </div>
       </form>
     </Shell>

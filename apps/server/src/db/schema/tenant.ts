@@ -131,11 +131,16 @@ export const users = pgTable(
     /** Argon2id (06 §10.1); null for accounts that have not set one (seeded demo users) */
     passwordHash: text(),
     emailVerifiedAt: ts(),
+    /** first admin of an empty self-hosted instance (06 §10.1): signs in only to set a new password */
+    systemBootstrapState: text(),
     ...audited(),
   },
   (t) => [
     uniqueIndex('users_email_lower_key').on(sql`lower(${t.email})`),
     enumCheck('users_status_check', 'status', ['active', 'disabled']),
+    enumCheck('users_bootstrap_state_check', 'system_bootstrap_state', [
+      'password_change_required',
+    ]),
   ],
 );
 

@@ -9,16 +9,19 @@ import {
   CreateRoleRequest,
   CreateWorkspaceRequest,
   DeactivateMemberRequest,
+  InitialPasswordRequest,
   LoginRequest,
   OtpRequest,
   RefreshRequest,
   RegisterRequest,
+  ResetLinkRequest,
   ResetPasswordRequest,
   SetMemberOrgUnitsRequest,
   SetMemberRolesRequest,
   UpdateOrgUnitRequest,
   UpdateRoleRequest,
   WsTicketRequest,
+  type Bootstrap,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -43,6 +46,7 @@ const MemberParams = Type.Object({
   user: Type.String({ format: 'uuid' }),
 });
 const RevQuery = Type.Object({ rev: Type.Optional(Type.Integer()) });
+const ResetLinkQuery = Type.Object({ token: Type.String({ minLength: 20, maxLength: 200 }) });
 const InvitationQuery = Type.Object({ invitation: Type.String({ minLength: 8, maxLength: 200 }) });
 const WsQuery = Type.Object({
   ticket: Type.String(),
@@ -66,7 +70,11 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     if (t && hub.signedOut(t.userId, t.issuedAt)) throw new ApiFailure(401, 'auth.session_expired');
   });
 
-  app.get('/v1/bootstrap', async () => ({ register_mode: 'open', deploy_mode: 'self_hosted' }));
+  app.get('/v1/bootstrap', async (): Promise<Bootstrap> => ({
+    deploy_mode: s.deployMode,
+    register_mode: s.registerMode,
+    smtp_enabled: s.smtpEnabled,
+  }));
 
   app.post('/v1/auth/otp', { schema: { body: OtpRequest } }, async (req, reply) => {
     await accounts.requestOtp(db, s, req.body as Static<typeof OtpRequest>, req.ip);
@@ -87,6 +95,15 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
   );
   app.post('/v1/auth/password-reset', { schema: { body: ResetPasswordRequest } }, async (req) =>
     accounts.resetPassword(db, s, req.body as Static<typeof ResetPasswordRequest>, req.ip),
+  );
+  app.post('/v1/auth/initial-password', { schema: { body: InitialPasswordRequest } }, async (req) =>
+    accounts.setInitialPassword(db, s, req.body as Static<typeof InitialPasswordRequest>, req.ip),
+  );
+  app.get('/v1/auth/reset-link', { schema: { querystring: ResetLinkQuery } }, async (req) =>
+    accounts.previewResetLink(db, s, (req.query as Static<typeof ResetLinkQuery>).token),
+  );
+  app.post('/v1/auth/reset-link', { schema: { body: ResetLinkRequest } }, async (req) =>
+    accounts.useResetLink(db, s, req.body as Static<typeof ResetLinkRequest>, req.ip),
   );
   app.post('/v1/auth/refresh', { schema: { body: RefreshRequest } }, async (req) =>
     accounts.refresh(db, s, (req.body as Static<typeof RefreshRequest>).refresh_token),
@@ -150,6 +167,15 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     async (req) => {
       const p = req.params as Static<typeof MemberParams>;
       return members.handoverPreview(db, user(req), p.ws, p.user);
+    },
+  );
+
+  app.post(
+    '/v1/workspaces/:ws/members/:user/reset-link',
+    { schema: { params: MemberParams } },
+    async (req, reply) => {
+      const p = req.params as Static<typeof MemberParams>;
+      return reply.code(201).send(await members.memberResetLink(db, s, user(req), p.ws, p.user));
     },
   );
 

@@ -332,3 +332,40 @@ html.dark .au-sub {
 .au-rule.is-bad {
   color: var(--ink-red);
 }
+
+/* self-hosted without mail: centred state cards (design PC-私有部署-账号状态, PC-邀请失效与切号 4) */
+.au-card.is-state {
+  width: 500px;
+  padding: 36px 40px 34px;
+  align-items: center;
+  text-align: center;
+}
+.au-state-title {
+  font-size: 21px;
+  font-weight: 800;
+  margin-top: 14px;
+  color: var(--text);
+}
+.au-state-tx {
+  margin-top: 8px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+.au-state-tx b {
+  color: var(--text);
+  font-weight: 700;
+}
+.au-state-act {
+  justify-content: center;
+  margin-top: 18px;
+}
+.au-state-form {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  text-align: left;
+}
+.au-state-form .au-state-tx {
+  text-align: center;
+}

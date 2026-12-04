@@ -42,6 +42,7 @@ export * from './settings-ai.tsx';
 export * from './assistant-view.tsx';
 export * from './plugin-slots.tsx';
 export * from './rollback-page.tsx';
+export * from './token-cost-page.tsx';
 export type { RollbackPageCalls } from './rollback-data.ts';
 export * from './plugin-settings.tsx';
 export type { OwnPluginCalls } from './own-plugin-drawers.tsx';

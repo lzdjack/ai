@@ -3,6 +3,9 @@
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
+  Bootstrap,
+  ResetLink,
+  ResetLinkPreview,
   CapabilityList,
   CheckYamlResult,
   CustomPlugin,
@@ -241,8 +244,27 @@ export async function streamUrl(workspaceId: string): Promise<string> {
   return `${scheme}://${location.host}/v1/ws?ticket=${encodeURIComponent(ticket)}`;
 }
 
+/** what this instance offers (06 §10.1); read once before signing in */
+let boot: Bootstrap | null = null;
+const signedIn = (t: TokenPair, remember = true) =>
+  save((session = { access: t.access_token, refresh: t.refresh_token, remember }));
+
 export const api = {
   hasSession: () => !!session,
+  async bootstrap(): Promise<Bootstrap> {
+    boot ??= await call<Bootstrap>('GET', '/v1/bootstrap');
+    return boot;
+  },
+  async setInitialPassword(change_token: string, password: string) {
+    signedIn(
+      await call<TokenPair>('POST', '/v1/auth/initial-password', { change_token, password }),
+    );
+  },
+  resetLinkPreview: (token: string) =>
+    call<ResetLinkPreview>('GET', `/v1/auth/reset-link?token=${encodeURIComponent(token)}`),
+  async applyResetLink(token: string, password: string) {
+    signedIn(await call<TokenPair>('POST', '/v1/auth/reset-link', { token, password }));
+  },
   async login(email: string, password: string, remember: boolean) {
     const t = await call<TokenPair>('POST', '/v1/auth/login', { email, password });
     save((session = { access: t.access_token, refresh: t.refresh_token, remember }));
@@ -263,7 +285,7 @@ export const api = {
   }) {
     const r = await call<{ tokens: TokenPair }>('POST', '/v1/auth/register', {
       email: v.email,
-      code: v.code,
+      ...(v.code ? { code: v.code } : {}),
       password: v.password,
       display_name: v.displayName,
       ...(v.workspaceName.trim() ? { workspace_name: v.workspaceName.trim() } : {}),
@@ -443,6 +465,11 @@ export function orgCalls(ws: string): OrgCalls {
     handover: (user) => call<MemberHandover>('GET', `${w}/members/${user}/handover`),
     deactivate: (user, successor_user_id) =>
       call<unknown>('POST', `${w}/members/${user}/deactivate`, { successor_user_id }),
+    // the server refuses it elsewhere too; offered only where the instance mails nothing
+    resetLink:
+      boot?.deploy_mode === 'self_hosted' && !boot.smtp_enabled
+        ? (user) => call<ResetLink>('POST', `${w}/members/${user}/reset-link`)
+        : undefined,
   };
 }
 
