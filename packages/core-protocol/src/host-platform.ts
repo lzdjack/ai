@@ -75,6 +75,8 @@ export interface HostPlatformAdapter {
 }
 
 export const DEEP_LINK_SCHEME = 'cloudcraft:';
+/** brings the desktop client to the front without pointing anywhere (/admin's 打开桌面工作台) */
+export const DESKTOP_OPEN_LINK = 'cloudcraft://open';
 
 export type DeepLink =
   | { kind: 'ticket'; workspace_id: string; ticket_id: string }

@@ -80,6 +80,7 @@ import type {
   OrgUnitRow,
   RoleRow,
   WorkspaceDetail,
+  AdminHandoff,
   NotificationList,
   McpToolResult,
   PluginSettingsView,
@@ -258,6 +259,8 @@ const signedIn = (t: TokenPair, remember = true) =>
   save((session = { access: t.access_token, refresh: t.refresh_token, remember }));
 
 export const api = {
+  /** 企业管理后台 ↗: a 60-second one-time code for `/admin/#token=…` (06 §10.1) */
+  adminHandoff: (ws: string) => call<AdminHandoff>('POST', `/v1/workspaces/${ws}/admin-handoff`),
   /** 「我的账号」 language and skin, kept on the account */
   setPreferences: (b: UpdatePreferencesRequest) => call<Me>('PATCH', '/v1/me/preferences', b),
   hasSession: () => !!session,

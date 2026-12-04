@@ -15,16 +15,23 @@ const envFile = path.join(
 const fileEnv = fs.existsSync(envFile) ? parseEnv(fs.readFileSync(envFile, 'utf8')) : {};
 const port = Number(process.env.CC_WEB_PORT || fileEnv.CC_WEB_PORT || 4300);
 const appPort = Number(process.env.CC_APP_PORT || fileEnv.CC_APP_PORT || 4100);
+const adminPort = Number(process.env.CC_ADMIN_WEB_PORT || fileEnv.CC_ADMIN_WEB_PORT || 4330);
+const app = { target: `http://127.0.0.1:${appPort}`, ws: true };
 
 export default defineConfig({
   root: 'src/renderer',
   plugins: [react()],
-  // /v1 (and its WebSocket) goes to cc-app, so the page and the API share one origin in development
+  // /v1 and /admin/api (with their WebSockets) go to cc-app and the enterprise admin's pages to its
+  // own dev server (apps/web), so the workbench, /admin and the API share one origin in development
   server: {
     host: '127.0.0.1',
     port,
     strictPort: true,
-    proxy: { '/v1': { target: `http://127.0.0.1:${appPort}`, ws: true } },
+    proxy: {
+      '/v1': app,
+      '^/admin/api/': app,
+      '/admin': { target: `http://127.0.0.1:${adminPort}`, ws: true },
+    },
   },
   build: { outDir: '../../dist', emptyOutDir: true },
 });

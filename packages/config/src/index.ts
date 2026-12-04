@@ -28,6 +28,8 @@ export const ConfigSchema = Type.Object({
   /** sim 的正式环境站点（P6 发正式打到这里） */
   CC_SIM_PROD_PORT: Port(4202),
   CC_WEB_PORT: Port(4300),
+  /** 企业管理后台 /admin 的开发服务器；工作台前端把 /admin 转给它，平时从 4300 打开 */
+  CC_ADMIN_WEB_PORT: Port(4330),
   // 模型接入（06 §11.1）：协议 + Base URL + 模型 + 密钥。密钥只有模型代理进程读取
   CC_LLM_API: Type.Optional(
     Type.Union([

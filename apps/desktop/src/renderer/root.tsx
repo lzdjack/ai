@@ -7,6 +7,8 @@
 // keeps it, and the card asks once signed in. Self-hosted without mail (06 §10.1): an admin's
 // one-time reset link opens at /reset/<token>, an invitation link at /join/<token>.
 import {
+  ADMIN_PERMISSION,
+  adminHandoffUrl,
   findInvitation,
   grants,
   type Bootstrap,
@@ -122,6 +124,32 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       () => setWizard(false),
     );
   }, [ws, calls]);
+
+  // 企业管理后台 ↗ (06 §10.1): a team workspace the caller may manage, in a host that opens /admin
+  const [canAdmin, setCanAdmin] = useState(false);
+  const wsKind = user?.workspaces.find((w) => w.id === ws)?.kind;
+  useEffect(() => {
+    setCanAdmin(false);
+    if (!ws || wsKind !== 'organization' || !host.adminHandoff.available) return;
+    let gone = false;
+    orgCalls(ws)
+      .workspace()
+      .then(
+        (d) => !gone && setCanAdmin(grants(new Set(d.permissions), ADMIN_PERMISSION)),
+        () => {},
+      );
+    return () => {
+      gone = true;
+    };
+  }, [ws, wsKind]);
+  const openAdmin = () => {
+    if (!ws || !host.adminHandoff.available) return;
+    const opener = host.adminHandoff;
+    void api
+      .adminHandoff(ws)
+      .then((h) => opener.open(adminHandoffUrl(location.origin, h.token)))
+      .catch(() => setCanAdmin(false));
+  };
 
   const shown = useRef<Invite | null>(null);
   shown.current = invite;
@@ -387,6 +415,7 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
               choose(id, me);
             }}
             onInvitation={(invitation) => offer({ invitation, source: 'typed' })}
+            onAdmin={canAdmin ? openAdmin : undefined}
             onLogout={() => {
               if (invite) watcher.released(invite.invitation);
               setInvite(null);

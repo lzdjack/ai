@@ -1,2 +1,5 @@
-// 占位：实现见 docs/07 §9 台账对应任务。
-export {};
+// Pure-browser views of the enterprise admin /admin (docs/06 §10.1, 07 §2.2): its frame, 组织架构, and
+// the pages around getting in. Styles: import '@cloudcraft/admin-ui/styles.css'.
+export * from './entry.tsx';
+export * from './org-page.tsx';
+export * from './shell.tsx';
