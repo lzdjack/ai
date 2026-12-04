@@ -107,6 +107,12 @@ export const PlayIcon = (p: P) => (
   </svg>
 );
 
+export const PauseIcon = (p: P) => (
+  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...p}>
+    <path d="M6 3h4v18H6zM14 3h4v18h-4z" />
+  </svg>
+);
+
 export const BranchIcon = (p: P) => (
   <svg
     width="15"

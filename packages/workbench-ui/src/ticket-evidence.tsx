@@ -1,10 +1,11 @@
 // The ticket's 证据 tab (design PC-证据): what was reported, the screenshots before and after the fix,
 // and what the verification really ran. What has been looked at is the caller's own note.
-import type { RoundImage, RoundRecord, TicketDetail } from '@cloudcraft/core-protocol';
+import type { RoundImage, RoundRecord, RoundVideo, TicketDetail } from '@cloudcraft/core-protocol';
 import {
   CheckBoldIcon,
   ImageIcon,
   LayersIcon,
+  PlayIcon,
   ScrollArea,
   Seg,
   ServerIcon,
@@ -12,7 +13,7 @@ import {
   WarnIcon,
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
-import { imageLabel, verifyRows, type Verdict } from './round-map.ts';
+import { clock, imageLabel, verifyRows, videoName, type Verdict } from './round-map.ts';
 import { Nothing, useFiles, type ReviewCalls } from './review-parts.tsx';
 
 type Filter = 'all' | 'source' | 'before' | 'after';
@@ -31,22 +32,28 @@ export function TicketEvidence(p: {
   calls: ReviewCalls;
   roundPick: ReactNode;
   onMark: (name: string, seen: boolean) => void;
-  onZoom: (name: string) => void;
+  /** opens the large preview on a screenshot, or on a recording at a time (ms) */
+  onZoom: (name: string, at?: number) => void;
   onLog: () => void;
 }) {
   const t = useT();
   const r = p.record;
   const [filter, setFilter] = useState<Filter>('all');
   const urls = useFiles(
-    r.images.map((x) => (x.purged ? null : x.evidence_id)),
+    [
+      ...r.images.map((x) => (x.purged ? null : x.evidence_id)),
+      ...r.videos.map((x) => (x.purged ? null : x.video_id)),
+    ],
     p.calls.image,
   );
-  const of = (s: RoundImage['side']) => r.images.filter((x) => x.side === s);
+  const of = (s: RoundImage['side']) =>
+    r.images.filter((x) => x.side === s).length + r.videos.filter((x) => x.side === s).length;
   const seen = new Set(r.seen);
   const rows = verifyRows(r, t);
   const count = (v: Verdict) => rows.filter((x) => x.verdict === v).length;
   if (!r.delivered_at) return <Nothing title={t('rv.ev.none')} hint={t('rv.ev.none_hint')} />;
   const shown = r.images.filter((x) => filter === 'all' || filter === x.side);
+  const videos = r.videos.filter((x) => filter === 'all' || filter === x.side);
   return (
     <ScrollArea className="grow" style={{ minHeight: 0 }}>
       <div className="col g16 rv-pad">
@@ -76,10 +83,10 @@ export function TicketEvidence(p: {
             value={filter}
             onChange={setFilter}
             items={[
-              { key: 'all', label: t('rv.ev.all', { n: r.images.length + 1 }) },
+              { key: 'all', label: t('rv.ev.all', { n: r.images.length + r.videos.length + 1 }) },
               { key: 'source', label: t('rv.ev.source', { n: 1 }) },
-              { key: 'before', label: t('rv.ev.before', { n: of('before').length }) },
-              { key: 'after', label: t('rv.ev.after', { n: of('after').length }) },
+              { key: 'before', label: t('rv.ev.before', { n: of('before') }) },
+              { key: 'after', label: t('rv.ev.after', { n: of('after') }) },
             ]}
           />
         </div>
@@ -106,6 +113,16 @@ export function TicketEvidence(p: {
               </div>
             </div>
           ) : null}
+          {videos.map((x) => (
+            <VideoCard
+              key={`video:${x.side}`}
+              video={x}
+              url={x.video_id ? urls[x.video_id] : undefined}
+              seen={seen.has(`evidence:${videoName(x.side)}`)}
+              onMark={(v) => p.onMark(videoName(x.side), v)}
+              onPlay={() => p.onZoom(videoName(x.side), 0)}
+            />
+          ))}
           {shown.map((x) => (
             <ImageCard
               key={`${x.side}:${x.name}`}
@@ -177,13 +194,27 @@ export function TicketEvidence(p: {
                       <button type="button" className="wb-link rv-plain" onClick={p.onLog}>
                         {t('rv.ev.see_log')}
                       </button>
+                    ) : x.evidence.kind === 'video' ? (
+                      <button
+                        type="button"
+                        className="wb-link rv-plain ell"
+                        onClick={() => {
+                          const v = x.evidence as { side: 'before' | 'after'; from: number };
+                          p.onZoom(videoName(v.side), v.from);
+                        }}
+                      >
+                        {t('rv.ev.see_video', {
+                          from: clock(x.evidence.from),
+                          to: clock(Math.max(x.evidence.to, x.evidence.from + 1000)),
+                        })}
+                      </button>
                     ) : r.images.some((i) => i.name === (x.evidence as { name: string }).name) ? (
                       <button
                         type="button"
                         className="wb-link rv-plain ell"
                         onClick={() => p.onZoom((x.evidence as { name: string }).name)}
                       >
-                        {t('rv.ev.see_shot', { name: x.evidence.label })}
+                        {t('rv.ev.see_shot', { name: (x.evidence as { label: string }).label })}
                       </button>
                     ) : (
                       <span className="t3">{t('rv.ev.shot_lost')}</span>
@@ -240,6 +271,63 @@ function ImageCard(p: {
           {t(after ? 'rv.ev.tag_after' : 'rv.ev.tag_before')}
         </span>
         <span className="f12 ell grow">{imageLabel(x, t)}</span>
+        {gone ? null : (
+          <button
+            type="button"
+            className={`f12 rv-plain ${p.seen ? 't3' : 'wb-link w6'}`}
+            title={t(p.seen ? 'rv.ev.unsee' : 'rv.ev.see')}
+            onClick={() => p.onMark(!p.seen)}
+          >
+            {t(p.seen ? 'wb.delivery.seen' : 'wb.delivery.unseen')}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A recorded browser run (design PC-证据): its first frame, how long it is, a play button. */
+function VideoCard(p: {
+  video: RoundVideo;
+  url: string | undefined;
+  seen: boolean;
+  onMark: (v: boolean) => void;
+  onPlay: () => void;
+}) {
+  const t = useT();
+  const x = p.video;
+  const after = x.side === 'after';
+  const side = t(after ? 'rv.ev.tag_after' : 'rv.ev.tag_before');
+  const gone = x.purged ? 'purged' : !x.video_id ? 'lost' : p.url === 'failed' ? 'failed' : null;
+  return (
+    <div className="col g8 rv-card">
+      {gone ? (
+        <div className="col rv-shot rv-gone">
+          <PlayIcon width={22} height={22} />
+          <span className="f13 w6">{t(`rv.ev.video_gone.${gone}`)}</span>
+          <span className="f12 t2">{t(`rv.ev.gone.${gone}_hint`)}</span>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={`shot rv-shot rv-plain${after ? ' is-after' : ''}`}
+          aria-label={t('rv.ev.play', { name: side })}
+          onClick={p.onPlay}
+        >
+          {p.url && p.url !== 'loading' ? (
+            <video src={p.url} muted playsInline preload="metadata" />
+          ) : null}
+          <span className={`wb-shot-tag${after ? ' is-ok' : ''}`}>
+            {t('rv.ev.video_tag', { side, time: clock(x.duration_ms) })}
+          </span>
+          <span className="wb-shot-play">
+            <PlayIcon width={12} height={12} />
+          </span>
+        </button>
+      )}
+      <div className="row g6">
+        <span className={`wb-tag is-${after ? 'green' : 'orange'}`}>{side}</span>
+        <span className="f12 ell grow">{t('rv.ev.video')}</span>
         {gone ? null : (
           <button
             type="button"

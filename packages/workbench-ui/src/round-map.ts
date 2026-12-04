@@ -1,6 +1,7 @@
 // From a round's record (core-protocol round-record.ts) to what the evidence and log tabs say about
 // it. Pure functions.
 import type {
+  RoundBrowserStep,
   BrowserLocator,
   BrowserStep,
   RoundImage,
@@ -10,6 +11,7 @@ import type {
   StepLogLine,
   StepLogSection,
 } from '@cloudcraft/core-protocol';
+import { evidenceName, RECORDING_NAMES } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 
 /** base-group-list → group-list */
@@ -43,8 +45,22 @@ export interface VerifyRow {
   plan: string;
   actual: string;
   verdict: Verdict;
-  /** what to look at: a screenshot of the round, or the log */
-  evidence: { kind: 'image'; name: string; label: string } | { kind: 'log' } | null;
+  /** what to look at: a screenshot of the round, a stretch of a recording, or the log */
+  evidence:
+    | { kind: 'image'; name: string; label: string }
+    | { kind: 'video'; side: 'before' | 'after'; from: number; to: number }
+    | { kind: 'log' }
+    | null;
+}
+
+/** The evidence name of a side's recording, as marks and the preview know it. */
+export const videoName = (side: 'before' | 'after') =>
+  evidenceName(side === 'before' ? 'base' : 'head', RECORDING_NAMES.video);
+
+/** 18 400 ms → 0:18 (a recording's clock) */
+export function clock(ms: number) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /** The checks that the test and browser rows already tell one by one. */
@@ -64,6 +80,16 @@ export function verifyRows(r: RoundRecord, t: Translate): VerifyRow[] {
         : x.actual !== null
           ? t('rv.ev.actual', { text: x.actual.slice(0, 80) })
           : (x.error ?? t('rv.ev.failed')).split('\n')[0]!.slice(0, 120);
+  const recorded = new Set(r.videos.filter((v) => v.video_id && !v.purged).map((v) => v.side));
+  // where the step shows on a recording: after the fix when it ran there, else before it
+  const stretch = (s: RoundBrowserStep) => {
+    for (const side of ['after', 'before'] as const) {
+      const x = s[side];
+      if (x && x.start_ms !== null && x.end_ms !== null && recorded.has(side))
+        return { kind: 'video' as const, side, from: x.start_ms, to: x.end_ms };
+    }
+    return null;
+  };
   r.browser?.steps.forEach((s, i) => {
     const shot = 'screenshot' in s.plan ? s.plan.screenshot : null;
     rows.push({
@@ -74,7 +100,7 @@ export function verifyRows(r: RoundRecord, t: Translate): VerifyRow[] {
         after: side(s.after, 'expect_text' in s.plan),
       }),
       verdict: !s.after ? 'untested' : s.after.ok ? 'pass' : 'fail',
-      evidence: shot ? { kind: 'image', name: `head-${shot}`, label: shot } : null,
+      evidence: shot ? { kind: 'image', name: `head-${shot}`, label: shot } : stretch(s),
     });
   });
   // the tests of a conclusion without a change run once, on the current code: the check row says it

@@ -379,7 +379,8 @@
   border-radius: 14px;
   background: var(--fill);
 }
-.rv-shot img {
+.rv-shot img,
+.rv-shot video {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -748,4 +749,122 @@
 }
 .rv-loc > .mono.w6 {
   flex: none;
+}
+
+/* —— 证据大图里的录屏：前后同一时间轴播放，点击处画圈（PC-证据大图对照） —— */
+.rv-ez-frame:has(.rv-vid) {
+  container-type: size;
+}
+.rv-vid {
+  position: relative;
+  width: min(100cqw, 160cqh);
+  aspect-ratio: 1280 / 800;
+  max-height: 100%;
+}
+.rv-vid video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.rv-vid .wb-shot-play {
+  border: 0;
+  cursor: pointer;
+}
+.rv-hit {
+  position: absolute;
+  border-radius: 8px;
+  border: 2px solid var(--blue);
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  pointer-events: none;
+}
+.rv-hit::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border-radius: 50%;
+  border: 3px solid var(--blue);
+  animation: rv-ring 0.8s ease-out infinite;
+}
+.rv-hit.is-bad,
+.rv-hit.is-bad::after {
+  border-color: var(--orange);
+}
+@keyframes rv-ring {
+  from {
+    transform: scale(0.4);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rv-hit::after {
+    animation: none;
+  }
+}
+.rv-player {
+  flex: none;
+  padding: 12px 20px;
+  border-top: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+.rv-player-btn {
+  flex: none;
+  width: var(--ctl-md);
+  height: var(--ctl-md);
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  background: var(--btn-pri-bg);
+  color: #fff;
+  cursor: pointer;
+}
+.rv-player-btn:hover {
+  background: var(--btn-pri-hover);
+}
+.rv-seek {
+  min-width: 0;
+  height: 18px;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.rv-seek::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: var(--r-full);
+  background:
+    linear-gradient(90deg, var(--blue), var(--green)) 0 0 / var(--p, 0%) 100% no-repeat,
+    var(--well);
+}
+.rv-seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5.5px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--blue);
+}
+.rv-seek:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 4px;
+  border-radius: var(--r-full);
+}
+.rv-rate {
+  flex: none;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 0;
+  background: var(--fill);
+  color: var(--text);
+  cursor: pointer;
 }
