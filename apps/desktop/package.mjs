@@ -43,6 +43,15 @@ const version = a.version ?? pkg.version;
 if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) throw new Error(`not a version: ${version}`);
 const out = path.join(dataDir, 'desktop-dist', version);
 const updatesDir = env('CC_DESKTOP_UPDATES_DIR') || path.join(dataDir, 'desktop-updates');
+// electron-builder reads its signing settings from the environment only: hand it those in .env
+for (const k of [
+  'CSC_LINK',
+  'CSC_KEY_PASSWORD',
+  'CSC_NAME',
+  'WIN_CSC_LINK',
+  'WIN_CSC_KEY_PASSWORD',
+])
+  if (!process.env[k] && fileEnv[k]) process.env[k] = fileEnv[k];
 const signed = Boolean(env('CSC_LINK') || env('CSC_NAME') || env('WIN_CSC_LINK'));
 
 // the main process and the preload, bundled with everything they import but Electron
