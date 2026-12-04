@@ -14,6 +14,12 @@ import type {
   RunnerSummary,
   SetAiGatewayRequest,
   UpdateAiSettingsRequest,
+  EngineRouteList,
+  EngineScoreCompare,
+  EngineScoreQuery,
+  ProjectRow,
+  RepoRow,
+  SaveEngineRouteRequest,
 } from '@cloudcraft/core-protocol';
 import type { ReactNode } from 'react';
 
@@ -34,6 +40,14 @@ export interface PlatformCalls {
   saveAi(body: UpdateAiSettingsRequest): Promise<AiSettingsView>;
   setGateway(body: SetAiGatewayRequest): Promise<AiSettingsView>;
   tryAi(): Promise<AiTryResult>;
+  /** 按单选模型 (M2f-2) */
+  engineRoutes(): Promise<EngineRouteList>;
+  engineScore(q: EngineScoreQuery): Promise<EngineScoreCompare>;
+  saveEngineRoute(id: string | null, body: SaveEngineRouteRequest): Promise<EngineRouteList>;
+  deleteEngineRoute(id: string, rev: number): Promise<EngineRouteList>;
+  /** projects and their repositories, to pick which tickets a route takes */
+  projects(): Promise<ProjectRow[]>;
+  repos(): Promise<RepoRow[]>;
 }
 
 /** 403: the page says who may see it instead of showing an error. */

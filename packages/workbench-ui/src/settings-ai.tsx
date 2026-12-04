@@ -24,6 +24,7 @@ import {
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ago, dayTime } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
+import { EngineRouteCards } from './settings-ai-routes.tsx';
 import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -231,6 +232,7 @@ export function SettingsAi(p: {
                 ),
               )}
             </Card>
+            <EngineRouteCards ai={ai} platform={platform} onError={setError} />
             <Card style={{ padding: '12px 16px 6px' }}>
               <div className="row g8" style={{ marginBottom: 2 }}>
                 <span className="wb-sec grow">{t('ai.ext')}</span>
