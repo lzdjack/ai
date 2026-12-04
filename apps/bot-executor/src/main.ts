@@ -37,6 +37,7 @@ import { prepareStep } from './steps/prepare.ts';
 import { releaseBuild } from './steps/release-build.ts';
 import { replayStep } from './steps/replay.ts';
 import { packLog } from './steps/step-log.ts';
+import { depUpgrade, npmRegistry, packagePublish } from './steps/npm-package.ts';
 import { trialBuild } from './steps/trial-build.ts';
 import { Workspaces } from './steps/workspace.ts';
 
@@ -47,6 +48,10 @@ const Env = Type.Object({
   CC_RUNNER_DIR: Type.Optional(Type.String()),
   CC_RUNNER_ENROLL_TOKEN: Type.Optional(Type.String()),
   CC_RUNNER_GIT_TOKEN: Type.Optional(Type.String()),
+  /** the team's npm registry for bundle packages (04 §5); unset: package_publish fails */
+  CC_NPM_REGISTRY: Type.Optional(Type.String({ pattern: '^https?://' })),
+  /** its publish token; stays on the host, never in a container */
+  CC_NPM_TOKEN: Type.Optional(Type.String()),
   CC_RUNNER_SLOTS: Type.Integer({ minimum: 1, maximum: 32, default: 1 }),
   /** engine plugin to load (module name; its default export is an AgentRuntimePlugin) */
   CC_AGENT_RUNTIME: Type.String({ default: '@cloudcraft/runtime-pi' }),
@@ -146,7 +151,23 @@ const uploadEvidence = async (
     data_base64: data.toString('base64'),
   });
 };
+const npm = {
+  image: image.tag,
+  cacheRoot,
+  workRoot,
+  gitAuth,
+  labels,
+  registry: env.CC_NPM_REGISTRY
+    ? npmRegistry({
+        url: env.CC_NPM_REGISTRY,
+        ...(env.CC_NPM_TOKEN ? { token: env.CC_NPM_TOKEN } : {}),
+      })
+    : null,
+};
 const handlers: Record<string, StepHandler> = {
+  // a bundle's component package and the units upgraded to it (04 §5 rules ②③)
+  package_publish: packagePublish(npm),
+  dep_upgrade: depUpgrade(npm),
   trial_build: trialBuild({
     image: image.tag,
     cacheRoot,

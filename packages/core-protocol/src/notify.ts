@@ -46,7 +46,7 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
     actionable: true,
     desktop: true,
     mobile: true,
-    events: ['round_delivered', 'merge_review'],
+    events: ['round_delivered', 'merge_review', 'release_relay'],
   },
   { key: 'retest', actionable: true, desktop: true, mobile: true, events: ['retest_ready'] },
   { key: 'test_result', desktop: true, mobile: false, events: ['retest_passed'] },

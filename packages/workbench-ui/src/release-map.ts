@@ -101,7 +101,7 @@ export interface BundleUnitVM {
   repo: string;
   kind: string;
   /** library: the branch it merges to; others: live → new version */
-  ver: { from: string; to: string; strong: boolean } | { text: string };
+  ver: { from: string; to: string; strong: boolean; pre?: string } | { text: string };
   tag: { tone: TagTone; text: string };
   tone: 'ok' | 'err' | 'wait' | 'run';
   lines: { tone: 'ok' | 'err' | 'run' | 'off'; text: string }[];
@@ -118,6 +118,8 @@ export interface BundleVM {
   units: BundleUnitVM[];
   /** the unit that failed and the step, for the failure title and the retry button */
   failed: { title: string; retry: string; note: string } | null;
+  /** a unit held until someone who may release it carries it on (rule ④); no design image yet */
+  relay: { title: string; action: string; note: string } | null;
   notify: { sent: boolean; text: string; versions: string };
   open: {
     name: string;
@@ -945,6 +947,12 @@ function bundleVM(
   };
   const rows = new Map<number, number>();
   const tagOf = (u: (typeof b.units)[number]): BundleUnitVM['tag'] =>
+    u.needs_relay
+      ? { tone: 'orange', text: t('bundle.tag.relay') }
+      : u.live_stale && u.status !== 'done' && u.status !== 'failed'
+        ? { tone: 'orange', text: t('bundle.tag.stale') }
+        : tagOfRun(u);
+  const tagOfRun = (u: (typeof b.units)[number]): BundleUnitVM['tag'] =>
     u.status === 'done'
       ? { tone: 'green', text: t('bundle.tag.done') }
       : u.status === 'failed'
@@ -964,18 +972,52 @@ function bundleVM(
   const verOf = (u: (typeof b.units)[number]): BundleUnitVM['ver'] =>
     u.role === 'library'
       ? { text: t('bundle.ver.merge_to', { branch: o.branch }) }
-      : {
-          from: u.live_version ?? t('rel.env.none'),
-          to: u.version ?? t('rel.env.after_build'),
-          strong: !!u.version,
-        };
+      : u.role === 'package'
+        ? {
+            from: u.published?.from ?? '—',
+            to: u.published?.to ?? t('rel.env.after_build'),
+            strong: !!u.published,
+          }
+        : {
+            from: u.live_version ?? t('rel.env.none'),
+            to: u.version ?? t('rel.env.after_build'),
+            strong: !!u.version,
+            ...(u.upgrades.length
+              ? {
+                  pre: u.upgrades.map((x) => `${short(x.repo)} ${x.to}`).join(t('bundle.sep')),
+                }
+              : {}),
+          };
 
   const units: BundleUnitVM[] = b.units.map((u) => {
     const col = depthOf(u.repo_id);
     const row = rows.get(col) ?? 0;
     rows.set(col, row + 1);
     const lines: BundleUnitVM['lines'] = [];
-    if (u.role !== 'rebuild') {
+    if (u.role === 'upgrade' || u.upgrades.length) {
+      const ns = unitNodes(u.repo_id, [`${mrp}_dep_upgrade`, `gate_${mrp}_upgrade`]);
+      const tone = lineTone(ns);
+      lines.push({ tone, text: lineText(tone, 'upgrade') });
+    }
+    if (u.role === 'package') {
+      // a package merges only to main; in the test stage it is published from its fix/ head
+      if (o.stage !== 'test') {
+        const ns = unitNodes(u.repo_id, ['main_mr_open', 'main_mr_review', 'main_mr_merge']);
+        const tone = lineTone(ns);
+        lines.push({ tone, text: lineText(tone, 'merge', { branch: o.branch }) });
+      }
+      const ns = unitNodes(u.repo_id, [`${mrp}_pkg_publish`]);
+      const tone = lineTone(ns);
+      lines.push({ tone, text: lineText(tone, 'pkg', { version: u.published?.to ?? '' }) });
+      const users = b.units
+        .filter((x) => x.upgrades.some((y) => y.repo === u.repo) || x.role === 'upgrade')
+        .map((x) => short(x.repo));
+      if (users.length)
+        lines.push({
+          tone: u.published ? 'ok' : 'off',
+          text: t('bundle.line.reach', { names: users.join(t('bundle.sep')) }),
+        });
+    } else if (u.role !== 'rebuild') {
       const ns = unitNodes(u.repo_id, [`${mrp}_mr_open`, `${mrp}_mr_review`, `${mrp}_mr_merge`]);
       const tone = lineTone(ns);
       lines.push({ tone, text: lineText(tone, 'merge', { branch: o.branch }) });
@@ -1021,6 +1063,14 @@ function bundleVM(
     ? d.nodes.find((n) => n.status === 'failed' && n.key.endsWith(`@${bad.repo_id}`))
     : undefined;
   const stepName = failedNode ? t(`bundle.step.${failedNode.step}`) : '';
+  const held = b.units.find((u) => u.needs_relay);
+  const relay = held
+    ? {
+        title: t('bundle.relay_title', { name: short(held.repo) }),
+        action: t('bundle.relay', { name: short(held.repo) }),
+        note: t('bundle.relay_note', { name: short(held.repo) }),
+      }
+    : null;
   const failed = bad
     ? {
         title: t('bundle.failed', { name: short(bad.repo), step: stepName }),
@@ -1064,6 +1114,7 @@ function bundleVM(
     pill,
     units,
     failed,
+    relay,
     notify: b.notify_sent_at
       ? {
           sent: true,

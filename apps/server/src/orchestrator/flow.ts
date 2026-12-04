@@ -49,6 +49,8 @@ export function workKindFor(node: PlanNode | undefined) {
   const c = node?.config ?? {};
   if (kind && BOT_NODE_KINDS.has(kind)) return BOT_STEP;
   if (kind === 'release_deploy' && c.slot === 'build') return BOT_STEP;
+  // a bundle's package publish and dependency upgrade build repository code (04 §5)
+  if (kind === 'package_publish' || kind === 'dep_upgrade') return BOT_STEP;
   if (kind === 'release_deploy' && RELEASE_SLOTS.has(String(c.slot))) return RELEASE_STEP;
   if (kind === 'cr_merge' && c.step === 'merge') return RELEASE_STEP;
   if (kind === 'plugin_step') return PLUGIN_STEP;

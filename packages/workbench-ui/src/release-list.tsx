@@ -113,6 +113,8 @@ export function releaseRowVM(
         'orange',
         mineNow ? t('rel.list.retest_you') : t('rel.list.retest_wait', { who: who(x.tester_id) }),
       );
+    case 'stale':
+      return out('orange', t('rel.list.stale'));
     case 'main_request':
       return out('orange', t('rel.list.main_request'));
     case 'release_ready':

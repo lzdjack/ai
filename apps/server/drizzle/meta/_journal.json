@@ -309,6 +309,13 @@
       "when": 1796370980764,
       "tag": "0043_eval_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796376745306,
+      "tag": "0044_stale_needs_upgrade",
+      "breakpoints": true
     }
   ]
 }
