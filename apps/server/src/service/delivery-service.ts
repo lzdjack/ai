@@ -2493,7 +2493,8 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
             inArray(releaseTasks.status, LIVE_STATUSES),
           ),
         )
-        .orderBy(desc(releaseTasks.updatedAt))
+        // newest release first by its number: an older one marked superseded is updated later
+        .orderBy(desc(releaseTasks.seqNo))
     : [];
   const [rc] = await tx
     .select({ rc: releaseConfigs, target: repoTargets, repo: repos })
@@ -2511,7 +2512,7 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
       }
     : null;
   const shown = envs.filter((e) => e.envTier === 'test_gate' || e.envTier === 'production');
-  const rolled = await rollbacksAfter(
+  const { rolled, wentBack } = await rollbacksAfter(
     tx,
     t.id,
     shown.map((e) => e.id),
@@ -2530,7 +2531,7 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
         live_version: r ? r.to_version : (live.find((x) => x.env === e.id)?.version ?? null),
         previous_version: r
           ? r.from_version
-          : (live.filter((x) => x.env === e.id)[1]?.version ?? null),
+          : (wentBack.get(e.id) ?? live.filter((x) => x.env === e.id)[1]?.version ?? null),
         rolled_back: r,
       };
     }),
@@ -2570,7 +2571,9 @@ async function rollbacksAfter(
   }[],
 ) {
   const out = new Map<string, EnvRollback>();
-  if (!envIds.length) return out;
+  // a rollback between the last two releases: what the last release replaced is its target
+  const wentBack = new Map<string, string | null>();
+  if (!envIds.length) return { rolled: out, wentBack };
   const rows = await tx
     .select()
     .from(rollbacks)
@@ -2579,9 +2582,15 @@ async function rollbacksAfter(
   for (const envId of envIds) {
     const r = rows.find((x) => x.environmentId === envId);
     const tasks = live.filter((x) => x.env === envId);
-    if (!r?.finishedAt || (tasks[0] && tasks[0].at >= r.finishedAt)) continue;
-    const from = r.beforeSnapshot as { version: string | null; commit: string | null };
+    if (!r?.finishedAt) continue;
     const to = r.targetSnapshot as { version: string | null; commit: string | null };
+    const from = r.beforeSnapshot as { version: string | null; commit: string | null };
+    if (tasks[0] && tasks[0].at >= r.finishedAt) {
+      // it took off the release before the latest one: the latest replaced its target
+      if (tasks[1] && from.version && tasks[1].version === from.version)
+        wentBack.set(envId, to.version);
+      continue;
+    }
     const mine = tasks.find((x) => x.ticketId === ticketId);
     const back = tasks.find(
       (x) => (!!to.commit && x.commit === to.commit) || (!!to.version && x.version === to.version),
@@ -2593,13 +2602,14 @@ async function rollbacksAfter(
       to_version: to.version,
       operator_id: r.operatorId!,
       reason: r.reason,
+      started_at: (r.startedAt ?? r.finishedAt).toISOString(),
       finished_at: r.finishedAt.toISOString(),
       readback: v?.readback ?? 'pending',
       business: v?.business ?? 'pending',
       covers_ticket: !!mine && (!back || back.at < mine.at),
     });
   }
-  return out;
+  return { rolled: out, wentBack };
 }
 
 async function peopleOf(tx: Tx, ids: (string | null | undefined)[]) {

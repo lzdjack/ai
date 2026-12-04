@@ -303,6 +303,8 @@ export interface TicketSummary {
   missing_fixer: boolean;
   /** approved on review, still waiting for 「我已在原单确认」 on its source (06 §2.7; group 待原平台确认) */
   platform_pending: boolean;
+  /** an emergency rollback took its change off production (the release tab's 「已回滚」) */
+  prod_rolled_back: boolean;
   updated_at: string;
 }
 

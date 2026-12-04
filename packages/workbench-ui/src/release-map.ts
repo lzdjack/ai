@@ -264,6 +264,30 @@ export function releaseVM(
     to: { text: rolled?.to_version ?? t('rel.env.none'), mono: true },
     note: rolledNote,
   });
+  // the rollback's own lines at the end of the log: who started it, the provider went back, read back
+  const rollbackLog = (r: NonNullable<typeof rolled>) => {
+    const provider = o.accounts.find(
+      (x) => x.connector_id === cfg?.provider_connector_id,
+    )?.connector_name;
+    return [
+      {
+        ts: hms(r.started_at),
+        text: t('rel.log.rb_start', {
+          who: plain(r.operator_id),
+          env: prodEnv?.env_code ?? prodEnv?.name ?? '',
+          version: r.to_version ?? '',
+        }),
+      },
+      {
+        ts: hms(r.finished_at),
+        text: provider ? t('rel.log.rb_done', { provider }) : t('rel.log.rb_done_plain'),
+      },
+      {
+        ts: hms(r.finished_at),
+        text: `${t(`rel.rb.readback.${r.readback}`)}${r.readback === 'matched' ? ' ✓' : ''}`,
+      },
+    ];
+  };
   const toEnvMr = d.merge_requests.filter((m) => m.direction === 'to_env').at(-1);
   const toMainMr = d.merge_requests.filter((m) => m.direction === 'to_main').at(-1);
 
@@ -917,6 +941,7 @@ export function releaseVM(
         ...(s.status === 'failed' && s.error ? [{ ts: hms(at), text: errLine(s.error) }] : []),
       ];
     })
+    .concat(rolled ? rollbackLog(rolled) : [])
     .slice(-3);
   const rail: ReleaseVM['rail'] = {
     records,

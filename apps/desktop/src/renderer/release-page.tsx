@@ -29,6 +29,8 @@ export function ReleasePage(p: {
   onOpenTicket: (ticketId: string) => void;
   /** a project's release parameters are not filled: 「去配置」 opens its settings */
   onConfigure?: () => void;
+  /** 「看回滚详情 ›」: the emergency rollback page on that rollback; null while no plugin offers it */
+  onRollback?: ((id: string) => void) | null;
 }) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(p.ws), [p.ws]);
@@ -67,6 +69,7 @@ export function ReleasePage(p: {
     active: !!row,
     ...(row ? { roundNo: row.round_no, stage: row.stage } : {}),
     bare: true,
+    onRollback: p.onRollback ?? null,
     onChanged: () => {
       p.onChanged();
       if (ticketId) void loadDetail(ticketId);

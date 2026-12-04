@@ -33,6 +33,7 @@ export interface EnvRollback {
   to_version: string | null;
   operator_id: string;
   reason: string;
+  started_at: string;
   finished_at: string;
   readback: RollbackVerification['readback'];
   business: RollbackVerification['business'];

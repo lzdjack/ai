@@ -133,7 +133,9 @@ export function groupTickets(
               ? `${no} · ${t('wb.status.done_no_code')}`
               : x.status === 'needs_help' && x.help_reason
                 ? `${no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
-                : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
+                : x.prod_rolled_back
+                  ? `${no} · ${t('wb.list.prod_rolled_back', { status: t(`wb.status.${x.status}`, { round: x.current_round }) })}`
+                  : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
       ...(asking
         ? { noteTone: 'orange' as const }
         : x.status === 'needs_help' || nofixer

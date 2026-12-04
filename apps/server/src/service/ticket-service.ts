@@ -70,7 +70,7 @@ import { insertRow, redact, updateRow } from '../db/write.ts';
 import { ASKED, retryAt, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
-import { nextTicketNo } from '../repo/ticket-repo.ts';
+import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
 import { onTicket } from './module-records.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
@@ -872,6 +872,10 @@ export function listTickets(db: Db, userId: string, ws: string) {
       );
       const waiting = await waitingOnMe(tx, userId, mine);
       const missing = await missingFixers(tx);
+      const rolledBack = await ticketsRolledBack(
+        tx,
+        rows.filter((r) => r.t.status === 'approved' || r.t.status === 'done').map((r) => r.t.id),
+      );
       const asking = await ticketsAsking(
         tx,
         rows.filter((r) => r.t.status === 'needs_help').map((r) => r.t.id),
@@ -891,6 +895,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           source: sourceOf(r.t),
           missing_fixer: missing.has(r.t.id),
           platform_pending: r.platformPending,
+          prod_rolled_back: rolledBack.has(r.t.id),
           updated_at: r.t.updatedAt.toISOString(),
         })),
         next_cursor: null,
