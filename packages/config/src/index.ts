@@ -27,6 +27,8 @@ export const ConfigSchema = Type.Object({
   CC_SIM_ENV_PORT: Port(4201),
   /** sim 的正式环境站点（P6 发正式打到这里） */
   CC_SIM_PROD_PORT: Port(4202),
+  /** sim 的 DNS 服务（UDP），域名验证查 TXT 记录用 */
+  CC_SIM_DNS_PORT: Port(4253),
   CC_WEB_PORT: Port(4300),
   /** 企业管理后台 /admin 的开发服务器；工作台前端把 /admin 转给它，平时从 4300 打开 */
   CC_ADMIN_WEB_PORT: Port(4330),
@@ -77,6 +79,9 @@ export const ConfigSchema = Type.Object({
   CC_SMTP_ENABLED: Type.Boolean({ default: true }),
   // 企业管理后台 /admin（06 §10.1）：从桌面进入后，网页里的登录保持多少小时
   CC_ADMIN_SESSION_HOURS: Type.Integer({ minimum: 1, maximum: 72, default: 8 }),
+  // 域名验证（06 §10.1）查 TXT 记录用的 DNS 服务器，逗号分隔（如 127.0.0.1:4253）；不填用系统的。
+  // 本机 dev:up 写成模拟服务的 DNS
+  CC_DNS_SERVERS: Type.Optional(Type.String({ minLength: 1 })),
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist
   // （pnpm --filter @cloudcraft/web build 生成）；目录里没有页面时只提供 /admin/api
   CC_ADMIN_WEB_DIR: Type.Optional(Type.String({ minLength: 1 })),

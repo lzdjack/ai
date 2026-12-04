@@ -218,3 +218,90 @@ export const ScopedConfigProject = Type.Object({
   saved: Type.Unknown(),
 });
 export type ScopedConfigProject = Static<typeof ScopedConfigProject>;
+
+// ---------- 域名验证 (06 §10.1 workspace_domains, M2p-4) ----------
+
+/** The TXT record proving a domain: `<DOMAIN_RECORD_HOST>.<domain>` holds `<DOMAIN_RECORD_PREFIX><token>`. */
+export const DOMAIN_RECORD_HOST = '_cloudcraft-challenge';
+export const DOMAIN_RECORD_PREFIX = 'cloudcraft-verification=';
+
+/** Mail providers anyone can sign up with: owning them proves nothing about a company. */
+export const PUBLIC_EMAIL_DOMAINS: readonly string[] = [
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'msn.com',
+  'yahoo.com',
+  'icloud.com',
+  'me.com',
+  'proton.me',
+  'protonmail.com',
+  'qq.com',
+  'foxmail.com',
+  '163.com',
+  '126.com',
+  'yeah.net',
+  'sina.com',
+  'sina.cn',
+  'sohu.com',
+  'aliyun.com',
+  '139.com',
+  '189.cn',
+  'wo.cn',
+];
+
+/**
+ * The domain as stored (lower case, no trailing dot, punycode), or the reason it cannot be one:
+ * `invalid` (not a host name with a dot, or an address) or `public` (a public mail provider).
+ */
+export function normalizeDomain(
+  input: string,
+): { domain: string } | { error: 'invalid' | 'public' } {
+  let d = input.trim().toLowerCase();
+  const at = d.lastIndexOf('@');
+  if (at >= 0) d = d.slice(at + 1);
+  d = d.replace(/\.$/, '');
+  if (!d || d.length > 253 || /[\s/:?#[\]@]/.test(d)) return { error: 'invalid' };
+  let host: string;
+  try {
+    host = new URL(`http://${d}`).hostname;
+  } catch {
+    return { error: 'invalid' };
+  }
+  const labels = host.split('.');
+  if (
+    labels.length < 2 ||
+    labels.some((l) => !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) ||
+    /^[0-9]+$/.test(labels.at(-1)!)
+  )
+    return { error: 'invalid' };
+  if (PUBLIC_EMAIL_DOMAINS.includes(host)) return { error: 'public' };
+  return { domain: host };
+}
+
+export const WorkspaceDomain = Type.Object({
+  id: Uuid,
+  domain: Type.String(),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('verified'), Type.Literal('failed')]),
+  /** what to add at the DNS provider */
+  record_host: Type.String(),
+  record_value: Type.String(),
+  verified_at: Type.Union([Type.String(), Type.Null()]),
+  checked_at: Type.Union([Type.String(), Type.Null()]),
+  /** why the last check failed: no such record, another value only, or the lookup itself failed */
+  last_error: Type.Union([
+    Type.Literal('not_found'),
+    Type.Literal('mismatch'),
+    Type.Literal('dns_error'),
+    Type.Null(),
+  ]),
+  rev: Type.Integer(),
+});
+export type WorkspaceDomain = Static<typeof WorkspaceDomain>;
+
+export const AddDomainRequest = Type.Object({
+  domain: Type.String({ minLength: 1, maxLength: 260 }),
+});
+export type AddDomainRequest = Static<typeof AddDomainRequest>;

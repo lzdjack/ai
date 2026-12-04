@@ -330,6 +330,13 @@
       "when": 1796385849005,
       "tag": "0046_scoped_configs",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796389673855,
+      "tag": "0047_workspace_domains",
+      "breakpoints": true
     }
   ]
 }

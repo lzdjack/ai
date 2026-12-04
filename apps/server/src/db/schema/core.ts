@@ -301,3 +301,35 @@ export const scopedConfigs = workspaceTable(
     enumCheck('scoped_configs_scope_check', 'scope_type', ['workspace', 'org_unit', 'project']),
   ],
 );
+
+/**
+ * 域名验证 (06 §10.1, M2p-4): a domain the workspace claims, proved by a DNS TXT record. Pending
+ * claims of one domain may sit in several workspaces; only one may hold it verified (the index is
+ * across workspaces, outside RLS). Joining by domain reads `status = 'verified'` (M3).
+ */
+export const workspaceDomains = workspaceTable(
+  'workspace_domains',
+  {
+    domain: text().notNull(),
+    status: text().notNull().default('pending'),
+    /** the value of the TXT record, random per claim */
+    token: text().notNull(),
+    verifiedAt: ts(),
+    checkedAt: ts(),
+    lastError: text(),
+  },
+  (t) => [
+    uniqueIndex('workspace_domains_ws_domain_key')
+      .on(t.workspaceId, t.domain)
+      .where(sql`deleted_at is null`),
+    uniqueIndex('workspace_domains_verified_key')
+      .on(t.domain)
+      .where(sql`deleted_at is null and status = 'verified'`),
+    enumCheck('workspace_domains_status_check', 'status', ['pending', 'verified', 'failed']),
+    enumCheck('workspace_domains_error_check', 'last_error', [
+      'not_found',
+      'mismatch',
+      'dns_error',
+    ]),
+  ],
+);

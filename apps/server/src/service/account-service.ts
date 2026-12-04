@@ -68,6 +68,8 @@ export interface AccountSettings extends AuthSecrets {
   smtpEnabled: boolean;
   /** how long an /admin session lasts (CC_ADMIN_SESSION_HOURS, default 8) */
   adminSessionHours?: number;
+  /** DNS servers for 域名验证 (CC_DNS_SERVERS, host or host:port); none: the system's */
+  dnsServers?: string[];
 }
 
 const RESET_LINK_MINUTES = 30;
