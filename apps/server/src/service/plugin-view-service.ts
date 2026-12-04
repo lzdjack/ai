@@ -80,7 +80,10 @@ export function listViews(
         });
       }
     }
-    return { items };
+    const themes: PluginViewList['themes'] = mods.flatMap((m) =>
+      (manifestOf(m).contributes?.themes ?? []).map((th) => ({ module_id: m.moduleId, ...th })),
+    );
+    return { items, themes };
   });
 }
 

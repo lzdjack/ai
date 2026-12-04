@@ -288,6 +288,13 @@
       "when": 1796347099507,
       "tag": "0040_self_hosted_bootstrap",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796361406973,
+      "tag": "0041_skin_and_locale",
+      "breakpoints": true
     }
   ]
 }

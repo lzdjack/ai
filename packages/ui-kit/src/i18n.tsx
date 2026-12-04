@@ -24,3 +24,20 @@ export function I18nProvider(p: { messages: Messages; locale: string; children: 
 }
 
 export const useT = () => useContext(I18nContext);
+
+/** what the user picked for the language (06 §9.1): 'system' follows the device */
+export type LocalePref = 'system' | 'zh-CN' | 'en-US';
+export const resolveLocale = (pref: string): 'zh-CN' | 'en-US' =>
+  pref === 'en-US' || pref === 'zh-CN'
+    ? pref
+    : /^en\b/i.test(globalThis.navigator?.language ?? '')
+      ? 'en-US'
+      : 'zh-CN';
+
+const LocaleContext = createContext<{ pref: LocalePref; setPref: (p: LocalePref) => void }>({
+  pref: 'system',
+  setPref: () => {},
+});
+export const LocalePrefProvider = LocaleContext.Provider;
+/** the language picked on this device, and the way to switch it at once */
+export const useLocalePref = () => useContext(LocaleContext);

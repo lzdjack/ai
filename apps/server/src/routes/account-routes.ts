@@ -19,6 +19,7 @@ import {
   SetMemberOrgUnitsRequest,
   SetMemberRolesRequest,
   UpdateOrgUnitRequest,
+  UpdatePreferencesRequest,
   UpdateRoleRequest,
   WsTicketRequest,
   type Bootstrap,
@@ -113,6 +114,9 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     return reply.code(204).send();
   });
   app.get('/v1/me', async (req) => accounts.me(db, user(req)));
+  app.patch('/v1/me/preferences', { schema: { body: UpdatePreferencesRequest } }, async (req) =>
+    accounts.setPreferences(db, user(req), req.body as UpdatePreferencesRequest),
+  );
   app.get('/v1/me/sessions', async (req) => accounts.mySessions(db, user(req)));
   app.post('/v1/me/password', { schema: { body: ChangePasswordRequest } }, async (req) =>
     accounts.changePassword(

@@ -125,7 +125,10 @@ export const users = pgTable(
     email: text().notNull(),
     displayName: text().notNull(),
     status: text().notNull().default('active'),
+    /** 'system' follows the device (06 §9.1) */
     locale: varchar({ length: 16 }).notNull().default('zh-CN'),
+    /** a plugin skin `<module_id>/<theme id>` chosen in 「我的账号」; null: the default look */
+    themeId: text(),
     timezone: text().notNull().default('Asia/Shanghai'),
     isInstanceAdmin: boolean().notNull().default(false),
     /** Argon2id (06 §10.1); null for accounts that have not set one (seeded demo users) */
@@ -138,6 +141,7 @@ export const users = pgTable(
   (t) => [
     uniqueIndex('users_email_lower_key').on(sql`lower(${t.email})`),
     enumCheck('users_status_check', 'status', ['active', 'disabled']),
+    enumCheck('users_locale_check', 'locale', ['system', 'zh-CN', 'en-US']),
     enumCheck('users_bootstrap_state_check', 'system_bootstrap_state', [
       'password_change_required',
     ]),

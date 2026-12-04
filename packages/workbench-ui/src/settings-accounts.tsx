@@ -8,6 +8,7 @@ import {
   type MyCapabilities,
   type PersonalAccountRow,
   type PluginInfo,
+  type PluginTheme,
 } from '@cloudcraft/core-protocol';
 import {
   Avatar,
@@ -20,6 +21,7 @@ import {
   RocketIcon,
   ScrollArea,
   useT,
+  type LocalePref,
   type ThemePref,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
@@ -29,7 +31,7 @@ import { Mark, errText } from './onboarding-parts.tsx';
 import { PasswordDialog, type PasswordCalls } from './password-dialog.tsx';
 import { PluginAccountCard, readPluginAccounts, type PluginAccount } from './plugin-account.tsx';
 import type { MarketCalls } from './plugin-market.tsx';
-import { PageHead, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
+import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
 const isSecret = (key: string) => /pass|token|secret|key/i.test(key);
@@ -45,6 +47,14 @@ export function SettingsAccounts(p: {
   workspaceId: string;
   nav: SettingsNav;
   theme: { pref: ThemePref; setPref: (v: ThemePref) => void };
+  /** the language and the plugin skin, kept on the account (06 §9.1, §12.2 themes) */
+  look: {
+    locale: LocalePref;
+    setLocale: (l: LocalePref) => void;
+    themes: PluginTheme[];
+    themeId: string | null;
+    setTheme: (id: string | null) => void;
+  };
   onChanged?: () => void;
 }) {
   const t = useT();
@@ -158,7 +168,16 @@ export function SettingsAccounts(p: {
                   {t('ac.look')}
                 </span>
                 <span className="f12 t3">{t('ac.lang')}</span>
-                <span className="f12 w6">{t('ac.lang.zh')}</span>
+                <Pick
+                  value={p.look.locale}
+                  options={(['system', 'zh-CN', 'en-US'] as const).map(
+                    (l) => [l, t(`ac.lang.${l}`)] as const,
+                  )}
+                  className="cc-select-xs"
+                  label={t('ac.lang')}
+                  style={{ width: 150, flex: 'none' }}
+                  onChange={p.look.setLocale}
+                />
               </div>
               <div className="row g8" role="radiogroup" aria-label={t('ac.look')}>
                 {(['system', 'light', 'dark'] as const).map((k) => (
@@ -176,6 +195,42 @@ export function SettingsAccounts(p: {
                   </button>
                 ))}
               </div>
+              {p.look.themes.length ? (
+                <div
+                  className="row g8"
+                  role="radiogroup"
+                  aria-label={t('ac.skin')}
+                  style={{ marginTop: 8 }}
+                >
+                  {[null, ...p.look.themes].map((x) => {
+                    const id = x && `${x.module_id}/${x.id}`;
+                    const on = p.look.themeId === id;
+                    return (
+                      <button
+                        key={id ?? 'default'}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        className={`row g8 st-look${on ? ' is-on' : ''}`}
+                        onClick={() => p.look.setTheme(id)}
+                      >
+                        <span
+                          className="st-sw"
+                          style={
+                            x
+                              ? {
+                                  background: `linear-gradient(135deg, ${x.swatch[0]}, ${x.swatch[1]})`,
+                                }
+                              : { background: 'var(--brand-grad)' }
+                          }
+                        />
+                        <span className="f12 grow ell">{x ? x.name : t('ac.skin.default')}</span>
+                        {on ? <CheckBoldIcon width={12} height={12} /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </Card>
             <Card style={{ padding: '10px 14px 8px' }}>
               <div className="row g8" style={{ marginBottom: 6 }}>

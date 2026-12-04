@@ -1,10 +1,18 @@
 import '@cloudcraft/ui-kit/styles.css';
 import '@cloudcraft/workbench-ui/styles.css';
-import { I18nProvider, applyTheme, type ThemePref } from '@cloudcraft/ui-kit';
-import { StrictMode } from 'react';
+import {
+  I18nProvider,
+  LocalePrefProvider,
+  applyTheme,
+  resolveLocale,
+  type LocalePref,
+  type ThemePref,
+} from '@cloudcraft/ui-kit';
+import { StrictMode, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import messages from '../../../../i18n/zh-CN.json';
-import { sessionReady } from './api.ts';
+import en from '../../../../i18n/en-US.json';
+import zh from '../../../../i18n/zh-CN.json';
+import { sessionReady, setRequestLocale } from './api.ts';
 import { Root } from './root.tsx';
 
 // ?mode=light|dark forces a theme (side-by-side checks against the design renders); otherwise the
@@ -12,13 +20,37 @@ import { Root } from './root.tsx';
 const mode = new URLSearchParams(location.search).get('mode');
 if (mode === 'light' || mode === 'dark') applyTheme(mode as ThemePref);
 
+// the language (06 §9.1): remembered on this device so the sign-in page has it too; once signed in
+// the account's choice wins (App). A key English lacks shows in Chinese.
+const LOCALE_KEY = 'cc.locale';
+function Localized({ children }: { children: ReactNode }) {
+  const [pref, setPref] = useState<LocalePref>(
+    () => (localStorage.getItem(LOCALE_KEY) as LocalePref | null) ?? 'system',
+  );
+  const locale = resolveLocale(pref);
+  setRequestLocale(locale);
+  useEffect(() => {
+    localStorage.setItem(LOCALE_KEY, pref);
+    document.documentElement.lang = locale;
+  }, [pref, locale]);
+  const messages = useMemo(() => (locale === 'en-US' ? { ...zh, ...en } : zh), [locale]);
+  const value = useMemo(() => ({ pref, setPref }), [pref]);
+  return (
+    <LocalePrefProvider value={value}>
+      <I18nProvider messages={messages} locale={locale}>
+        {children}
+      </I18nProvider>
+    </LocalePrefProvider>
+  );
+}
+
 // the stored session first (the desktop client reads it from the keychain), then the page
 void sessionReady.then(() =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <I18nProvider messages={messages} locale="zh-CN">
+      <Localized>
         <Root forcedTheme={mode === 'light' || mode === 'dark'} />
-      </I18nProvider>
+      </Localized>
     </StrictMode>,
   ),
 );

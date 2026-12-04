@@ -85,7 +85,23 @@ export const PluginViewItem = Type.Object({
 });
 export type PluginViewItem = Static<typeof PluginViewItem>;
 
-export const PluginViewList = Type.Object({ items: Type.Array(PluginViewItem) });
+/** a skin an enabled plugin offers (06 §12.2 themes); chosen in 「我的账号」 */
+export const PluginTheme = Type.Object({
+  module_id: Type.String(),
+  id: Type.String(),
+  name: Type.String(),
+  swatch: Type.Array(Type.String()),
+  tokens: Type.Object({
+    light: Type.Record(Type.String(), Type.String()),
+    dark: Type.Optional(Type.Record(Type.String(), Type.String())),
+  }),
+});
+export type PluginTheme = Static<typeof PluginTheme>;
+
+export const PluginViewList = Type.Object({
+  items: Type.Array(PluginViewItem),
+  themes: Type.Array(PluginTheme),
+});
 export type PluginViewList = Static<typeof PluginViewList>;
 
 export const RenderViewRequest = Type.Object({ ticket_id: Type.Optional(Uuid) });

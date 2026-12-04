@@ -13,6 +13,7 @@ import type {
   Notification as Notice,
   NotificationItem,
   PluginInfo,
+  PluginTheme,
   ReleaseList,
   TicketAiThread,
   TicketDetail,
@@ -23,9 +24,12 @@ import {
   AppShell,
   Dock,
   TopBar,
+  applySkin,
+  useLocalePref,
   useT,
   useTheme,
   useThemePref,
+  type LocalePref,
   type DockKind,
   type StatusPillProps,
 } from '@cloudcraft/ui-kit';
@@ -72,12 +76,14 @@ import {
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  api,
   deliveryCalls,
   intakeCalls,
   notifyCalls,
   onboardingCalls,
   orgCalls,
   platformCalls,
+  pluginCalls,
   marketCalls,
   skillCalls,
   settingsCalls,
@@ -229,6 +235,43 @@ export interface AppEntry {
   projectId?: string | null;
 }
 
+/**
+ * 「我的账号」 language and skin (06 §9.1, §12.2 themes), kept on the account so every device
+ * follows: the language switches at once; the skin comes from an enabled plugin, and one no longer
+ * installed falls back to the default look.
+ */
+function useLook(me: Me, ws: string, follow: (read: () => Promise<unknown>) => () => void) {
+  const locale = useLocalePref();
+  const [themeId, setThemeId] = useState(me.theme_id);
+  const [themes, setThemes] = useState<PluginTheme[]>([]);
+  const views = useMemo(() => pluginCalls(ws), [ws]);
+  const { setPref } = locale;
+  useEffect(() => setPref(me.locale as LocalePref), [me.locale, setPref]);
+  useEffect(() => {
+    const read = () =>
+      views.views().then(
+        (r) => setThemes(r.themes),
+        () => setThemes([]),
+      );
+    return follow(read);
+  }, [views, follow]);
+  const skin = themes.find((x) => `${x.module_id}/${x.id}` === themeId) ?? null;
+  useEffect(() => applySkin(skin?.tokens ?? null), [skin]);
+  return {
+    locale: locale.pref,
+    themes,
+    themeId: skin ? themeId : null,
+    setLocale: (l: LocalePref) => {
+      setPref(l);
+      void api.setPreferences({ locale: l });
+    },
+    setTheme: (id: string | null) => {
+      setThemeId(id);
+      void api.setPreferences({ theme_id: id });
+    },
+  };
+}
+
 export interface AppProps {
   forcedTheme: boolean;
   me: Me;
@@ -329,6 +372,7 @@ function LiveApp({
     (read: () => Promise<unknown>) => live.follow(read, aboutModules),
     [live],
   );
+  const look = useLook(me, ws, followModules);
   const followNotices = useCallback(
     (read: () => Promise<unknown>) => live.follow(read, aboutNotices),
     [live],
@@ -875,6 +919,7 @@ function LiveApp({
             workspaceId={ws}
             nav={nav}
             theme={theme}
+            look={look}
             onChanged={changed}
           />
         ) : settingsSection === 'notify' ? (

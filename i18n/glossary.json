@@ -1,0 +1,21 @@
+{
+  "云匠": "CloudCraft",
+  "工单": "ticket",
+  "原单": "source issue",
+  "修复人": "fixer",
+  "复测": "retest",
+  "发测试": "release to test",
+  "发正式": "release to production",
+  "合回主分支": "merge to main",
+  "打回": "send back",
+  "执行器": "executor",
+  "连接器": "connector",
+  "插件市场": "plugin market",
+  "空间": "workspace",
+  "全局 AI": "global AI",
+  "本单 AI": "ticket AI",
+  "MR": "MR",
+  "Skills": "Skills",
+  "Bot": "Bot",
+  "Dock": "Dock"
+}
