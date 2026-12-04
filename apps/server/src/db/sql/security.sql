@@ -590,6 +590,17 @@ drop trigger if exists cc_append_only on runners;
 drop trigger if exists cc_visible_to_creator on runners;
 drop trigger if exists cc_audit_probe on runners;
 
+-- scoped_configs (workspace, audit)
+alter table scoped_configs enable row level security;
+alter table scoped_configs force row level security;
+drop policy if exists cc_tenant on scoped_configs;
+create policy cc_tenant on scoped_configs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on scoped_configs;
+drop trigger if exists cc_append_only on scoped_configs;
+drop trigger if exists cc_visible_to_creator on scoped_configs;
+drop trigger if exists cc_audit_probe on scoped_configs;
+create trigger cc_audit_probe after insert or update or delete on scoped_configs for each row execute function cc_audit_probe('workspace_id');
+
 -- secret_deliveries (workspace)
 alter table secret_deliveries enable row level security;
 alter table secret_deliveries force row level security;

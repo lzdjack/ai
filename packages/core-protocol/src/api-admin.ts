@@ -125,3 +125,96 @@ export const PolicyCheck = Type.Object({
   rule_id: Nullable(Uuid),
 });
 export type PolicyCheck = Static<typeof PolicyCheck>;
+
+/**
+ * 配置下发与锁定 (06 §2.3 scoped_configs): non-secret settings the workspace hands down. A release key
+ * is one column of every repository's release settings: a project follows the workspace while its
+ * value is the workspace's; a locked key cannot be changed in the project. A uniform key is set only
+ * here and every project uses it as it is. Secrets (AI settings, credentials) are never handed down.
+ */
+export const SCOPED_CONFIG_KEYS = [
+  'release.test_reviewers',
+  'release.test_deployers',
+  'release.retest',
+  'release.main_reviewers',
+  'release.prod_deployers',
+  'risk.l0',
+  'risk.l1',
+  'risk.high_risk_paths',
+] as const;
+export type ScopedConfigKey = (typeof SCOPED_CONFIG_KEYS)[number];
+
+/** the release settings field (ReleaseConfigRequest) each release key is */
+export const RELEASE_CONFIG_FIELDS = {
+  'release.test_reviewers': 'test_reviewers',
+  'release.test_deployers': 'test_deployers',
+  'release.retest': 'retest_policy',
+  'release.main_reviewers': 'main_reviewers',
+  'release.prod_deployers': 'prod_deployers',
+} as const;
+export type ReleaseConfigKey = keyof typeof RELEASE_CONFIG_FIELDS;
+export type ReleasePolicyField = (typeof RELEASE_CONFIG_FIELDS)[ReleaseConfigKey];
+
+/** a size limit of the review levels: up to so many changed lines and files */
+export interface RiskLimit {
+  lines: number;
+  files: number;
+}
+
+/** What applies while the workspace sets nothing (the release settings' and 06 §13.6's defaults). */
+export const SCOPED_CONFIG_DEFAULTS = {
+  'release.test_reviewers': { type: 'assignee' },
+  'release.test_deployers': { type: 'assignee' },
+  'release.retest': { type: 'reporter' },
+  'release.main_reviewers': { type: 'assignee' },
+  'release.prod_deployers': { type: 'anyone' },
+  'risk.l0': { lines: 30, files: 3 },
+  'risk.l1': { lines: 300, files: 15 },
+  'risk.high_risk_paths': [
+    'auth',
+    'rbac',
+    'pay',
+    'salary',
+    'migration',
+    'migrations',
+    'Dockerfile',
+  ],
+} as const satisfies Record<ScopedConfigKey, unknown>;
+
+export const isReleaseConfigKey = (k: string): k is ReleaseConfigKey =>
+  Object.hasOwn(RELEASE_CONFIG_FIELDS, k);
+
+export const ScopedConfig = Type.Object({
+  key: Type.String(),
+  /** null: not set here, the default applies */
+  value: Type.Unknown(),
+  default: Type.Unknown(),
+  locked: Type.Boolean(),
+  /** set only here: every project uses it as it is */
+  uniform: Type.Boolean(),
+  /** release settings (one per repository of a project) whose own value differs */
+  changed: Type.Integer(),
+  /** of the workspace's settings, shared by all keys */
+  rev: Type.Integer(),
+});
+export type ScopedConfig = Static<typeof ScopedConfig>;
+
+/** `PUT /admin/api/configs/:key`: a null value goes back to the default. */
+export const ScopedConfigRequest = Type.Object({
+  value: Type.Unknown(),
+  locked: Type.Boolean(),
+  rev: Type.Integer({ minimum: 0 }),
+});
+export type ScopedConfigRequest = Static<typeof ScopedConfigRequest>;
+
+/** One repository's release settings and where its value of a release key comes from. */
+export const ScopedConfigProject = Type.Object({
+  project_id: Uuid,
+  project_name: Type.String(),
+  repo_path: Type.String(),
+  value: Type.Unknown(),
+  source: Type.Union([Type.Literal('follow'), Type.Literal('own'), Type.Literal('locked')]),
+  /** locked: the project's own value, back once unlocked; null when it followed */
+  saved: Type.Unknown(),
+});
+export type ScopedConfigProject = Static<typeof ScopedConfigProject>;

@@ -968,7 +968,7 @@ def p_settings():
     return left + main + right
 
 
-def p_relconfig():
+def p_relconfig(locked=False):
     """设置 · 项目 · 点「发布配置 → 去配置」打开的抽屉（P6d）。按仓库配：用哪个发布连接器、
     发布目标（字段由发布插件声明，按插件渲染）、项目环境对应发布平台的哪个环境、测试分支、谁来审 / 发 / 复测。"""
     base = p_settings()
@@ -984,7 +984,11 @@ def p_relconfig():
       <span class="f13 w6" style="width:60px;flex:none">{name}</span>
       <span class="mono f12 t3 grow ell">{url}</span>
       {branch}{I("arrowr",13,style="color:var(--text-3);flex:none")}{sel(target, True, 112)}</div>'''
-    def who(label, v):
+    def who(label, v, lk=False):
+        if lk:
+            box = (f'<div class="dsel" style="background:var(--well);box-shadow:none;border-color:var(--hair);color:var(--text-2)">'
+                   f'<span class="grow ell">{v}</span>{I("lock",12,2.2,style="color:var(--text-3);flex:none")}</div>')
+            return f'''<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:76px;flex:none">{label}</span>{box}</div>'''
         return f'''<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:76px;flex:none">{label}</span>{sel(v)}</div>'''
     drw = f'''<style>
 .flab{{font-size:12.5px;font-weight:700;color:var(--text-2);margin-bottom:6px;display:flex;align-items:center;gap:6px}}
@@ -1037,12 +1041,13 @@ def p_relconfig():
     <div class="tsec">
       <div class="tsec-h"><span>谁来做</span><em>审核通过 → 合入测试分支 → 发测试 → 复测 → 合回主分支 → 发正式</em></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
-      {who("合入测试分支", "工单的修复人（默认）")}
-      {who("发测试环境", "工单的修复人（默认）")}
-      {who("复测", "提单人（默认）")}
+      {who("合入测试分支", "工单的修复人（默认）") if not locked else who("合入测试分支", "工单的修复人（默认）")}
+      {who("发测试环境", "工单的修复人（默认）") if not locked else who("发测试环境", "工单的修复人（默认）")}
+      {who("复测", "提单人（默认）", ) if not locked else who("复测", "提单人", lk=True)}
       {who("合回主分支", "指定的人 · 林某")}
-      {who("发正式环境", "有发布权限的人（默认）")}
+      {who("发正式环境", "有发布权限的人（默认）") if not locked else who("发正式环境", "指定的人 · 林某、赵磊", lk=True)}
       </div>
+      {'<div class="row g6 f12 t3">' + I("lock",12,2.2,style="flex:none") + '<span>带锁的两项由企业统一设置，项目里不能改，要改找管理员</span></div>' if locked else ""}
     </div>
   </div>
   <div class="cc-drawer-ft">
@@ -2648,6 +2653,7 @@ PAGES = {
     "skimport": ("Skills · 导入", "sk", p_skimport()),
     "settings": ("设置 · 项目", "set", p_settings()),
     "relconfig": ("设置 · 项目 · 发布配置", "set", p_relconfig()),
+    "relconfig-locked": ("设置 · 项目 · 发布配置", "set", p_relconfig(locked=True)),
     "aiset": ("设置 · 全局 AI", "set", p_aiset()),
     "runners": ("设置 · 执行器", "set", p_runners()),
     "connectors": ("设置 · 连接器", "set", p_connectors()),
