@@ -6,6 +6,7 @@
 // account-routes, next to the hub.
 import {
   ADMIN_CSRF_HEADER,
+  AddDomainRequest,
   AdminHandoffRequest,
   PolicyRuleRequest,
   ScopedConfigRequest,
@@ -18,6 +19,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import * as admin from '../service/admin-service.ts';
+import * as domains from '../service/domain-service.ts';
 import type { AdminCtx } from '../service/admin-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as iam from '../service/iam-service.ts';
@@ -176,6 +178,38 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
       const a = await auth(req);
       const { key } = req.params as { key: string };
       return scoped.updateConfig(db, a.userId, a.workspaceId, key, req.body as ScopedConfigRequest);
+    },
+  );
+
+  // 域名验证: claim a mail domain, prove it with a DNS TXT record
+  app.get(
+    '/admin/api/domains',
+    read((u, w) => domains.listDomains(db, u, w)),
+  );
+  app.post('/admin/api/domains', { schema: { body: AddDomainRequest } }, async (req, reply) => {
+    const a = await auth(req);
+    const r = await domains.addDomain(db, a.userId, a.workspaceId, req.body as AddDomainRequest);
+    return reply.code(201).send(r);
+  });
+  app.post('/admin/api/domains/:id/verify', { schema: { params: IdParams } }, async (req) => {
+    const a = await auth(req);
+    const { id } = req.params as { id: string };
+    return domains.verifyDomain(db, s.dnsServers, a.userId, a.workspaceId, id);
+  });
+  app.delete(
+    '/admin/api/domains/:id',
+    { schema: { params: IdParams, querystring: RevQuery } },
+    async (req, reply) => {
+      const a = await auth(req);
+      const { id } = req.params as { id: string };
+      await domains.deleteDomain(
+        db,
+        a.userId,
+        a.workspaceId,
+        id,
+        (req.query as { rev: number }).rev,
+      );
+      return reply.code(204).send();
     },
   );
 }

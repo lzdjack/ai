@@ -1,5 +1,6 @@
-// Pure-browser views of the enterprise admin /admin (docs/06 §10.1, 07 §2.2): its frame, 组织架构, 角色策略, 配置下发与锁定, and
+// Pure-browser views of the enterprise admin /admin (docs/06 §10.1, 07 §2.2): its frame, 组织架构, 角色策略, 配置下发与锁定, 域名验证, and
 // the pages around getting in. Styles: import '@cloudcraft/admin-ui/styles.css'.
+export * from './domains-page.tsx';
 export * from './entry.tsx';
 export * from './org-page.tsx';
 export * from './policies-page.tsx';

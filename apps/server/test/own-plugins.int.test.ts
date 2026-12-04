@@ -95,6 +95,7 @@ function startSim() {
       CC_SIM_PORT: '0',
       CC_SIM_ENV_PORT: '0',
       CC_SIM_PROD_PORT: '0',
+      CC_SIM_DNS_PORT: '0',
     },
     stdio: ['ignore', 'pipe', 'inherit'],
   });

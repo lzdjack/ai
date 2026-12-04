@@ -2,15 +2,24 @@
 // of the left column, the sections that exist so far, and who is signed in with 退出 at the bottom.
 // Sections join the list as their tasks land (02 「/admin 口径」).
 import type { AdminSession } from '@cloudcraft/core-protocol';
-import { Avatar, LayersIcon, LockIcon, ShieldIcon, UsersIcon, useT } from '@cloudcraft/ui-kit';
+import {
+  Avatar,
+  GlobeIcon,
+  LayersIcon,
+  LockIcon,
+  ShieldIcon,
+  UsersIcon,
+  useT,
+} from '@cloudcraft/ui-kit';
 import type { ReactNode } from 'react';
 
-export type AdminSection = 'org' | 'policies' | 'scoped';
+export type AdminSection = 'org' | 'policies' | 'scoped' | 'domains';
 
 const NAV: { key: AdminSection; icon: ReactNode }[] = [
   { key: 'org', icon: <UsersIcon width={15} height={15} /> },
   { key: 'policies', icon: <LockIcon width={15} height={15} /> },
   { key: 'scoped', icon: <LayersIcon width={15} height={15} /> },
+  { key: 'domains', icon: <GlobeIcon width={15} height={15} /> },
 ];
 
 export function AdminShell(p: {

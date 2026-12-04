@@ -13,6 +13,8 @@ import {
   type PolicyRuleRequest,
   type RoleRow,
   type ScopedConfig,
+  type AddDomainRequest,
+  type WorkspaceDomain,
   type ScopedConfigProject,
   type ScopedConfigRequest,
   type UpdatePolicyRuleRequest,
@@ -105,6 +107,12 @@ export const adminApi = {
     ),
   updateConfig: (key: string, r: ScopedConfigRequest) =>
     call<ScopedConfig>('PUT', `/admin/api/configs/${encodeURIComponent(key)}`, r),
+  // 域名验证
+  domains: () => items(call<{ items: WorkspaceDomain[] }>('GET', '/admin/api/domains')),
+  addDomain: (r: AddDomainRequest) => call<WorkspaceDomain>('POST', '/admin/api/domains', r),
+  verifyDomain: (id: string) => call<WorkspaceDomain>('POST', `/admin/api/domains/${id}/verify`),
+  removeDomain: (id: string, rev: number) =>
+    call<unknown>('DELETE', `/admin/api/domains/${id}?rev=${rev}`),
   /** /admin's own change stream (ws_tickets channel 'admin'), with a ticket good for 15 seconds */
   async streamUrl(): Promise<string> {
     const { ticket } = await call<{ ticket: string }>('POST', '/admin/api/ws-ticket');

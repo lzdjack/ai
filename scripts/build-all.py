@@ -72,6 +72,7 @@ RENDERS = [
     ("v5/web-admin-policies.html", "", "pages/PC-企业管理后台-允许与拒绝规则"),
     ("v5/web-admin-policy-edit.html", "", "pages/PC-企业管理后台-新建规则"),
     ("v5/web-admin-scoped.html", "", "pages/PC-企业管理后台-配置下发与锁定"),
+    ("v5/web-admin-domains.html", "", "pages/PC-企业管理后台-域名验证"),
     ("v5/pc-clipboard-invite.html", "", "pages/PC-剪贴板识别邀请"),
     ("v5/pc-release.html", "", "pages/PC-发布"),
     ("v5/pc-pubpassed.html", "", "pages/PC-发布-复测通过"),

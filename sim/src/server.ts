@@ -4,6 +4,7 @@ import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { ApolloSim } from './apollo/index.ts';
 import { ApprovalSim } from './approval/index.ts';
+import { DnsSim } from './dns/index.ts';
 import { EnvSites, type LiveRelease } from './envsite/index.ts';
 import { Faults } from './faults.ts';
 import { GitlabSim } from './gitlab/index.ts';
@@ -23,6 +24,8 @@ declare module 'fastify' {
   interface FastifyInstance {
     /** 环境站点（envsite/）；端口由调用方 listen */
     envSites: EnvSites;
+    /** 模拟 DNS（dns/）；UDP 端口由调用方 listen */
+    dns: DnsSim;
   }
 }
 
@@ -58,6 +61,8 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
     liveRelease(apollo, oss, name),
   );
   app.decorate('envSites', envs);
+  const dns = new DnsSim(store);
+  app.decorate('dns', dns);
 
   faults.register(app);
   gitlab.register(app);
@@ -68,6 +73,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   oss.register(app);
   npm.register(app);
   envs.register(app);
+  dns.register(app);
 
   // 控制台（07 §5.3）：给质检看状态、开关故障
   const page = fs.readFileSync(path.join(import.meta.dirname, 'console.html'), 'utf8');
@@ -77,6 +83,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
     faults: faults.all(),
     envs: envs.state(),
     apollo: { releases: (store.data.apollo?.releases ?? []).slice(-20) },
+    dns: store.data.dns ?? { txt: {} },
   }));
 
   return app;

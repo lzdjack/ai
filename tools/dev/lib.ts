@@ -83,6 +83,12 @@ export function ensureEnvFile(dir: string): { created: boolean; added: string[] 
   }
   for (const k of GENERATED_SECRETS)
     if (!existing[k]) lines.push(`${k}=${crypto.randomBytes(24).toString('base64url')}`);
+  // 本机的域名验证查模拟服务的 DNS（07 §5），不查外网
+  if (!existing.CC_DNS_SERVERS) {
+    const port = existing.CC_SIM_DNS_PORT || '4253';
+    lines.push('', '# 域名验证查模拟服务的 DNS', `CC_DNS_SERVERS=127.0.0.1:${port}`);
+    if (!created) added.push('CC_DNS_SERVERS');
+  }
   if (lines.length > 0) {
     const prefix = !created && !fs.readFileSync(file, 'utf8').endsWith('\n') ? '\n' : '';
     fs.appendFileSync(file, `${prefix}${lines.join('\n')}\n`, { mode: 0o600 });
