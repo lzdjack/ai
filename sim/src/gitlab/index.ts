@@ -430,9 +430,14 @@ export class GitlabSim {
       const p = this.project(req.params.id);
       const repo = this.repo(p);
       const raw = (req.query as Record<string, string | string[] | undefined>)['refs[]'];
-      const refs = (Array.isArray(raw) ? raw : raw ? [raw] : []).map((r) => repo.resolve(r));
-      if (refs.length !== 2 || refs.some((r) => !r))
-        throw new HttpError(400, { message: 'Provide exactly two refs' });
+      const names = Array.isArray(raw) ? raw : raw ? [raw] : [];
+      if (names.length !== 2) throw new HttpError(400, { message: 'Provide exactly two refs' });
+      const refs = names.map((r) => repo.resolve(r));
+      const unknown = names.filter((_, i) => !refs[i]);
+      if (unknown.length)
+        throw new HttpError(400, {
+          message: `Could not find ${unknown.length > 1 ? 'refs' : 'ref'}: ${unknown.join(', ')}`,
+        });
       const sha = repo.mergeBase(refs[0]!, refs[1]!);
       const c = sha ? repo.commit(sha) : null;
       if (!c) throw notFound('Merge Base');

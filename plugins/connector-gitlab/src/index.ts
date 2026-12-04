@@ -298,6 +298,9 @@ const connector: CodeSourceConnector = {
     q.append('refs[]', descendant);
     const res = await api(config, credential)(`${project(remoteId)}/repository/merge_base?${q}`);
     if (res.status === 404) return false;
+    // a commit this repo does not have (production built from history that is gone): it is no
+    // ancestor of anything here. GitLab answers 400 「Could not find ref: …」
+    if (res.status === 400 && /could not find/i.test(await res.text())) return false;
     if (!res.ok) throw new Error(`GitLab ${res.status}`);
     return ((await res.json()) as { id: string }).id === ancestor;
   },
