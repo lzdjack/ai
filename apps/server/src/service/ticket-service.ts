@@ -86,7 +86,7 @@ import {
 import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
-import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
 import { roundSkills, saveAnswerRule } from './skill-service.ts';
@@ -909,10 +909,11 @@ export async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
   const out = new Map<string, 'retest' | 'merge_review'>();
   const mrs = await tx.execute<{
     ticket_id: string;
+    project_id: string;
     created_by: string | null;
     policy: { type: string; users?: string[] };
   }>(sql`
-    select m.ticket_id, t.created_by,
+    select m.ticket_id, m.project_id, t.created_by,
            case when m.direction = 'to_main' then rc.main_branch_reviewers
                 else rc.test_branch_reviewers end as policy
       from merge_requests m
@@ -926,9 +927,11 @@ export async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
   for (const r of mrs.rows) {
     const p = r.policy;
     if (
-      (p.type === 'users' && (p.users ?? []).includes(userId)) ||
-      (p.type === 'assignee' && mine.has(r.ticket_id)) ||
-      (p.type === 'reporter' && r.created_by === userId)
+      ((p.type === 'users' && (p.users ?? []).includes(userId)) ||
+        (p.type === 'assignee' && mine.has(r.ticket_id)) ||
+        (p.type === 'reporter' && r.created_by === userId)) &&
+      // a deny rule on reviewing takes the MR off them, as it does the button (06 §2.3)
+      !(await deniedTo(tx, userId, 'core:tickets:review', r.project_id))
     )
       out.set(r.ticket_id, 'merge_review');
   }

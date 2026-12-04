@@ -537,6 +537,14 @@ async function touchTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inferSelect
   });
 }
 
+/** Those of `userIds` no deny rule takes `permission` from in the project: who a policy asks to act. */
+async function notDenied(tx: Tx, userIds: string[], permission: string, projectId: string) {
+  const out: string[] = [];
+  for (const u of new Set(userIds))
+    if (!(await deniedTo(tx, u, permission, projectId))) out.push(u);
+  return out;
+}
+
 async function notifyAll(
   tx: Tx,
   ctx: ActorCtx,
@@ -1832,7 +1840,12 @@ async function openMr(
     await finish(tx, ctx, lease, p, 'done');
     const rc = await releaseConfig(tx, c.release_config_id);
     const policy = c.direction === 'to_main' ? rc.mainBranchReviewers : rc.testBranchReviewers;
-    const who = policy.type === 'users' ? (policy.users ?? []) : await assigneesOf(tx, info.t.id);
+    const who = await notDenied(
+      tx,
+      policy.type === 'users' ? (policy.users ?? []) : await assigneesOf(tx, info.t.id),
+      'core:tickets:review',
+      info.t.projectId,
+    );
     await notifyAll(tx, ctx, who, {
       event: 'merge_review',
       key: `merge_review:${p.node_run_id}`,
@@ -1953,7 +1966,12 @@ export async function stepFailed(
     // nothing went wrong: the people who may release this unit are asked to carry it on (rule 4)
     const rc = await releaseConfig(tx, c.release_config_id);
     const policy = deployers(rc, c.stage === 'production' ? 'production' : 'test');
-    const who = policy.type === 'users' ? (policy.users ?? []) : await assigneesOf(tx, t.id);
+    const who = await notDenied(
+      tx,
+      policy.type === 'users' ? (policy.users ?? []) : await assigneesOf(tx, t.id),
+      'core:releases:run',
+      t.projectId,
+    );
     await notifyAll(tx, ctx, who, {
       event: 'release_relay',
       key: `release_relay:${nodeRunId}`,
