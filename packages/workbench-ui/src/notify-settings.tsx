@@ -31,10 +31,14 @@ function kindHint(t: Translate, k: NotifyKindSetting, s: NotifySettingsView) {
   return t(`notify.kind.${k.key}.hint`);
 }
 
-/** 中国标准时间 for Asia/Shanghai; the zone name itself if the runtime does not know it. */
+/** The zone's long name in the page's language (中国标准时间 / China Standard Time for
+ *  Asia/Shanghai); the zone name itself if the runtime does not know it. */
 function zoneName(zone: string) {
   try {
-    const part = new Intl.DateTimeFormat('zh-CN', { timeZone: zone, timeZoneName: 'long' })
+    const part = new Intl.DateTimeFormat(document.documentElement.lang || undefined, {
+      timeZone: zone,
+      timeZoneName: 'long',
+    })
       .formatToParts(new Date())
       .find((x) => x.type === 'timeZoneName');
     return part?.value ?? zone;
