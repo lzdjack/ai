@@ -43,6 +43,7 @@ export function usePluginSlots(o: {
   setTab: (t: TicketTab) => void;
   projects: { id: string; name: string }[];
   onAccounts: () => void;
+  onRunners: () => void;
 }) {
   const { ws, me, live, detail, tab, setTab } = o;
   const calls = useMemo(() => pluginCalls(ws), [ws]);
@@ -198,6 +199,7 @@ export function usePluginSlots(o: {
         projects={o.projects}
         focus={focus}
         onAccounts={o.onAccounts}
+        onRunners={o.onRunners}
       />
     ) : open.page === 'token_cost' ? (
       <TokenCostPage

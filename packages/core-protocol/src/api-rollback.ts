@@ -47,6 +47,19 @@ export interface RollbackTarget {
   running_rollback_id: string | null;
 }
 
+/** Whether a release executor would read the provider now, and the one seen last. */
+export interface ReleaseExecutorState {
+  online: boolean;
+  /** the release executor seen last (the online one when there is one); null when none is enrolled */
+  last_name: string | null;
+  last_seen_at: string | null;
+}
+
+export interface RollbackTargetList {
+  items: RollbackTarget[];
+  release_executor: ReleaseExecutorState;
+}
+
 export const StartRollbackReadRequest = Type.Object(
   {
     repo_id: Uuid,

@@ -766,6 +766,11 @@ function LiveApp({
       setSettingsSection('accounts');
       setDock('settings');
     },
+    onRunners: () => {
+      slots.closePage();
+      setSettingsSection('executors');
+      setDock('settings');
+    },
   });
   const releaseWaiting = releases?.items.filter((x) => x.group === 'waiting').length ?? 0;
   // a notice clicked in the drawer: its ticket (the release tab for a release step), or the page

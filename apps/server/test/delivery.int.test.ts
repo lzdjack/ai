@@ -2540,6 +2540,26 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     expect(seen.rows.length).toBe(1);
   }, 60_000);
 
+  it('没有在线的发布执行器：读发布历史马上拒绝，回滚页知道最后在线的是哪台；执行器回来后重试能读', async () => {
+    await su.query(
+      `update runners set last_heartbeat_at = now() - interval '5 minutes'
+        where 'release' = any(runner_roles)`,
+    );
+    expect(data(await press('targets')).release_executor).toMatchObject({
+      online: false,
+      last_name: expect.any(String),
+      last_seen_at: expect.any(String),
+    });
+    const before = await flows();
+    expect(refusal(await press('history', place))).toBe('rollback.no_executor');
+    expect(await flows()).toEqual(before);
+
+    await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 0, leases: [] }, relAuth);
+    expect(data(await press('targets')).release_executor).toMatchObject({ online: true });
+    const h = await reading('history', place, { items: [] });
+    expect(data(h.r).items).toEqual([]);
+  }, 60_000);
+
   it('进行中的发布做完这一步就停、排队的马上停，回滚先走；点重试才继续', async () => {
     const running = await toProduction('正在发的单');
     const p = await playRelease(running.flowId, 'main', running.merge);

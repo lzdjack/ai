@@ -9,7 +9,9 @@ import {
   HistoryIcon,
   LoaderIcon,
   MessageQuestionIcon,
+  RefreshIcon,
   ScrollArea,
+  ServerIcon,
   useT,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -38,6 +40,8 @@ export interface RollbackPageProps {
   focus?: string | null;
   /** 设置 → 我的账号 */
   onAccounts: () => void;
+  /** 设置 → 执行器 */
+  onRunners: () => void;
 }
 
 export function RollbackPage(p: RollbackPageProps) {
@@ -77,6 +81,9 @@ export function RollbackPage(p: RollbackPageProps) {
 
   const history = useRead(place ? placeKey(place) : null, () => tools.history(place!));
   const items = history.data?.items ?? [];
+  // no release executor would read the provider: said at once, nothing waits (M2q-1)
+  const offline = !row && history.code === 'rollback.no_executor';
+  const lastRunner = all.data?.executor ?? null;
   const [chosen, setChosen] = useState<{ at: string; revision: string } | null>(null);
   const picked =
     items.find((e) => chosen?.at === at && e.revision === chosen.revision && !e.active) ??
@@ -258,6 +265,12 @@ export function RollbackPage(p: RollbackPageProps) {
             {history.loading ? (
               <Busy text={t('rb.reading', { name: place.connector_name })} />
             ) : null}
+            {offline ? (
+              <div className="row g8 f12 t3 rb-ph is-offline">
+                <ServerIcon width={13} height={13} />
+                <span className="grow">{t('rb.no_executor.list')}</span>
+              </div>
+            ) : null}
             {items.map((e) => (
               <HistoryRow
                 key={e.revision}
@@ -274,6 +287,29 @@ export function RollbackPage(p: RollbackPageProps) {
       <main className="glass panel col grow wb-main">
         {!row && history.loading ? (
           <Busy text={t('rb.reading', { name: place.connector_name })} page />
+        ) : offline ? (
+          <Empty
+            icon={<ServerIcon width={24} height={24} strokeWidth={2} />}
+            wide
+            title={t('rb.no_executor.title')}
+            body={t('rb.no_executor.body', { name: place.connector_name })}
+            note={
+              lastRunner?.last_name && lastRunner.last_seen_at
+                ? t('rb.no_executor.last', {
+                    name: lastRunner.last_name,
+                    at: stamp(lastRunner.last_seen_at),
+                  })
+                : t('rb.no_executor.never')
+            }
+          >
+            <button type="button" className="cc-btn cc-btn-sm cc-btn-pri" onClick={history.reload}>
+              <RefreshIcon width={13} height={13} />
+              {t('rb.retry')}
+            </button>
+            <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onRunners}>
+              {t('rb.to_runners')}
+            </button>
+          </Empty>
         ) : !row && history.error ? (
           <Empty title={t('rb.history_failed')} body={history.error}>
             <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={history.reload}>
@@ -420,6 +456,7 @@ export function RollbackPage(p: RollbackPageProps) {
             key={row ? row.id : (preview.data?.preview_id ?? 'none')}
             place={place}
             prod={prod}
+            offline={offline}
             row={row}
             preview={preview.data ?? null}
             tools={tools}
@@ -479,14 +516,22 @@ const Busy = (p: { text: string; page?: boolean }) => (
   </div>
 );
 
-function Empty(p: { title: string; body: string; note?: string; children?: ReactNode }) {
+function Empty(p: {
+  title: string;
+  body: string;
+  note?: string;
+  icon?: ReactNode;
+  /** a body of two long lines */
+  wide?: boolean;
+  children?: ReactNode;
+}) {
   return (
     <div className="col rb-empty">
       <span className="rb-empty-ic">
-        <HistoryIcon width={24} height={24} strokeWidth={2} />
+        {p.icon ?? <HistoryIcon width={24} height={24} strokeWidth={2} />}
       </span>
       <div className="rb-empty-h">{p.title}</div>
-      <div className="f13 t2 rb-empty-b">{p.body}</div>
+      <div className={`f13 t2 rb-empty-b${p.wide ? ' is-wide' : ''}`}>{p.body}</div>
       <div className="row g8" style={{ marginTop: 14 }}>
         {p.children}
       </div>

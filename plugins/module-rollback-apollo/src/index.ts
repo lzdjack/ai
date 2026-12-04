@@ -10,11 +10,11 @@ import type {
   RollbackPreview,
   RollbackRead,
   RollbackRow,
-  RollbackTarget,
+  RollbackTargetList,
 } from '@cloudcraft/core-protocol';
 import t from '../i18n/zh-CN.json' with { type: 'json' };
 
-/** the release executor answers within this, or the person is told it is not there */
+/** an online release executor answers within this (the core refuses at once when none is online) */
 const WAIT_MS = 40_000;
 const POLL_MS = 500;
 
@@ -55,7 +55,7 @@ async function read(host: HostAccess, a: Args): Promise<RollbackRead> {
     if (r.state === 'failed') throw new Refused(r.error ?? 'failed');
     await new Promise((ok) => setTimeout(ok, POLL_MS));
   }
-  throw new Refused(t.no_executor);
+  throw new Refused(t.no_answer);
 }
 
 function historyAnswer(h: RollbackHistory) {
@@ -98,7 +98,7 @@ async function run(call: PluginCall, host: HostAccess): Promise<McpToolResult> {
   const a = call.arguments as Args;
   switch (call.tool) {
     case 'targets': {
-      const r = await api<{ items: RollbackTarget[] }>(host, 'GET', '/targets');
+      const r = await api<RollbackTargetList>(host, 'GET', '/targets');
       return answer(
         r.items
           .map(

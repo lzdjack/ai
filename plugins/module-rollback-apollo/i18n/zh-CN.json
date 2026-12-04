@@ -27,7 +27,7 @@
     "passed": "业务验证通过",
     "failed": "业务验证没通过"
   },
-  "no_executor": "rollback.no_executor: 发布执行器没有应答，确认它在线后再试",
+  "no_answer": "rollback.no_answer: 发布执行器在线，但没有及时应答，稍后再试",
   "unknown_version": "未知版本",
   "mark_active": "  当前生效",
   "mark_verified": "  验证通过",

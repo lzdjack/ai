@@ -21,6 +21,7 @@ import {
   type PostCardRequest,
   type RequestConfirmRequest,
   type RollbackQuery,
+  type RollbackTargetList,
   type SendNotifyRequest,
   type SetBadgeRequest,
   type StartRollbackReadRequest,
@@ -45,6 +46,7 @@ import {
 import { recordEvent } from '../db/write.ts';
 import { aiRunsSince, assistantUsageSince } from '../repo/ai-repo.ts';
 import { membersSeeing, onlyProject } from '../repo/module-repo.ts';
+import { releaseExecutorState } from '../repo/runner-repo.ts';
 import { lockedTicket, reworkInDelivery } from './delivery-service.ts';
 import { ApiFailure } from './errors.ts';
 import { readEvidenceJson } from './evidence-service.ts';
@@ -449,8 +451,9 @@ function asPerson<T>(
 }
 
 export const hostRollbackTargets = (c: HostCall, reg: ConnectorRegistry) =>
-  asPerson(c, 'releases:read', async (tx, _ctx, projectId, who) => ({
+  asPerson(c, 'releases:read', async (tx, _ctx, projectId, who): Promise<RollbackTargetList> => ({
     items: await rb.rollbackTargets(tx, reg, projectId, who.userId),
+    release_executor: await releaseExecutorState(tx),
   }));
 
 export const hostStartRollbackRead = (

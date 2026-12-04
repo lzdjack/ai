@@ -56,6 +56,7 @@ import type { ConnectorRegistry } from './plugins.ts';
 import { lockReleases, openReleaseStep, pauseRelease, type ReleaseTask } from './release-pause.ts';
 import { ticketNo } from './ticket-service.ts';
 import { membersSeeing } from '../repo/module-repo.ts';
+import { releaseExecutorState } from '../repo/runner-repo.ts';
 
 type Rollback = typeof rollbacks.$inferSelect;
 type Flow = typeof flowInstances.$inferSelect;
@@ -224,6 +225,13 @@ export async function startRollbackRead(
 ): Promise<{ id: string }> {
   const t = await targetOf(tx, reg, projectId, req.repo_id, req.environment_id);
   await needAccount(tx, t.conn.id, who.userId);
+  // nobody would pick the reading up: say so now rather than leave the caller waiting
+  const ex = await releaseExecutorState(tx);
+  if (!ex.online)
+    throw new ApiFailure(409, 'rollback.no_executor', {
+      last_name: ex.last_name,
+      last_seen_at: ex.last_seen_at,
+    });
   const id = await startStep(tx, ctx, projectId, {
     action: req.target_revision ? PREVIEW : HISTORY,
     slot: 'rollback',
