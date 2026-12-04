@@ -1,0 +1,158 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>企业管理后台 · 角色策略</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{background:var(--wall);padding:18px;display:flex;flex-direction:column;gap:12px}
+.bwin{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--stroke)}
+.bbar{height:48px;padding:0 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--glass-2) 78%,transparent)}
+.dots{display:flex;gap:7px}.dots i{width:11px;height:11px;border-radius:50%;display:block}
+.urlbox{height:30px;padding:0 12px;border-radius:9px;background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;min-width:340px;font-size:12px;color:var(--text-2)}
+.wbody{flex:1;min-height:0;display:flex}
+.wside{width:254px;flex:none;border-right:1px solid var(--hair);padding:16px 12px;display:flex;flex-direction:column;gap:4px;background:color-mix(in srgb,var(--text) 2%,transparent)}
+.wnav{height:38px;padding:0 10px;border-radius:10px;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text-2);font-weight:500}
+.wnav.on{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue);font-weight:700}
+.wmain{flex:1;min-width:0;padding:18px 22px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.wgrid{flex:1;min-height:0;display:grid;grid-template-columns:1.02fr 1.18fr;gap:14px}
+.wcard{border-radius:16px;padding:14px 16px;background:var(--glass-2);border:1px solid var(--stroke);display:flex;flex-direction:column;gap:10px;min-height:0}
+.tnode{display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:8px;font-size:12.5px}
+.tnode.on{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue);font-weight:700}
+</style></head><body><div class="root">
+  <div class="bwin glass">
+    <div class="bbar">
+      <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+      <div class="urlbox"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span><span class="mono">https://craft.company.com/admin/policies</span><span class="tag tg-g" style="height:18px;font-size:10px;margin-left:auto">已登录</span></div>
+      
+      <span class="grow"></span>
+      
+    </div>
+    <div class="wbody">
+      <aside class="wside">
+        <div class="row g10" style="padding:4px 6px 12px;border-bottom:1px solid var(--hair);margin-bottom:6px">
+          <span class="ic-box" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(155deg,#3478F6,#5B21B6)"><i data-i="shield" data-s="16" data-w="2"></i></span>
+          <div class="col"><span class="f13 w7">星辰研发中心</span><span class="f11 t3">网页管理后台</span></div>
+        </div>
+        <div class="wnav"><i data-i="users" data-s="15"></i><span class="grow ell">组织架构</span><span class="f11 t3 mono">24</span></div><div class="wnav on"><i data-i="lock" data-s="15"></i><span class="grow ell">角色策略</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="layers" data-s="15"></i><span class="grow ell">配置下发与锁定</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="globe" data-s="15"></i><span class="grow ell">域名验证</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="shield" data-s="15"></i><span class="grow ell">安全审计</span><span class="f11 t3 mono"></span></div>
+        <span class="grow"></span>
+        <div class="card row g8" style="padding:9px 10px">
+          <span class="av" style="width:30px;height:30px;font-size:12px;background:linear-gradient(150deg,#FFB27A,#F0584A)">林</span>
+          <div class="col grow" style="min-width:0"><span class="f12 w7">林某</span><span class="f11 t3 mono ell">lin@company.com</span></div>
+          <button class="cc-btn cc-btn-xs cc-btn-sec">退出</button>
+        </div>
+      </aside>
+      <main class="wmain"><div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">角色策略</span>
+        <div class="f12 t3" style="margin-top:2px">在角色之外，给某个人在全空间或某个项目里单独允许或拒绝一项权限。改动记进安全审计。</div>
+      </div>
+      <button class="cc-btn cc-btn-sm cc-btn-pri"><i data-i="plus" data-s="13" data-w="2.4"></i>新建规则</button>
+    </div>
+    <div class="row g8"><div class="row g8" style="flex:1;min-width:0;padding:9px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">
+  <span style="width:20px;height:20px;border-radius:50%;background:var(--btn-purple-bg);color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none">1</span>
+  <div class="col" style="min-width:0"><span class="f12 w7 ell">插件可用</span><span class="f11 t3 ell">插件停用时它的操作都不可用</span></div>
+</div><span style="color:var(--text-3);flex:none"><i data-i="chevr" data-s="13"></i></span><div class="row g8" style="flex:1;min-width:0;padding:9px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">
+  <span style="width:20px;height:20px;border-radius:50%;background:var(--btn-danger-bg);color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none">2</span>
+  <div class="col" style="min-width:0"><span class="f12 w7 ell">安全红线</span><span class="f11 t3 ell">不能审自己的代码，不能代用别人账号</span></div>
+</div><span style="color:var(--text-3);flex:none"><i data-i="chevr" data-s="13"></i></span><div class="row g8" style="flex:1;min-width:0;padding:9px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">
+  <span style="width:20px;height:20px;border-radius:50%;background:var(--btn-warn-bg);color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none">3</span>
+  <div class="col" style="min-width:0"><span class="f12 w7 ell">角色与规则 · 拒绝优先</span><span class="f11 t3 ell">命中任何一条拒绝就不放行</span></div>
+</div><span style="color:var(--text-3);flex:none"><i data-i="chevr" data-s="13"></i></span><div class="row g8" style="flex:1;min-width:0;padding:9px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">
+  <span style="width:20px;height:20px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none">4</span>
+  <div class="col" style="min-width:0"><span class="f12 w7 ell">本人账号</span><span class="f11 t3 ell">要用到的个人账号得自己接好</span></div>
+</div></div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="row g10">
+          <span class="f16 w7 grow">规则</span>
+          <div class="cc-seg cc-seg-xs"><span class="on">全部 5</span><span>拒绝 3</span><span>允许 2</span><span>暂不生效 1</span></div>
+        </div>
+        <div class="col" style="flex:1;min-height:0"><div style="display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,2fr) 96px 64px 40px;gap:12px;padding:0 6px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6"><span>成员</span><span>规则</span><span>范围</span><span>到期</span><span></span></div><div style="display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,2fr) 96px 64px 40px;align-items:center;gap:12px;height:56px;padding:0 6px;border-bottom:1px solid var(--hair)">
+  <div class="row g8" style="min-width:0;"><span class="av" style="width:28px;height:28px;font-size:11px;flex:none;background:linear-gradient(150deg,#FFC2A8,#F26B3A)">郑</span><span class="f13 w6 ell">郑一</span></div>
+  <div class="row g8" style="min-width:0;"><span class="tag tg-r" style="height:20px;font-size:11px;flex:none">拒绝</span><div class="col" style="min-width:0"><span class="f13 w6 ell">发起内置发布任务</span><span class="f11 t3 ell">发测试、合回主分支与发正式</span></div></div>
+  <span class="f12 t2" style="">项目 · 审批</span>
+  <span class="f11 t3 mono" style="">12/31</span>
+  <span class="lnk f12 w6" style="text-align:right">编辑</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,2fr) 96px 64px 40px;align-items:center;gap:12px;height:56px;padding:0 6px;border-bottom:1px solid var(--hair)">
+  <div class="row g8" style="min-width:0;"><span class="av" style="width:28px;height:28px;font-size:11px;flex:none;background:linear-gradient(150deg,#A5B4FC,#6366F1)">宋</span><span class="f13 w6 ell">宋工</span></div>
+  <div class="row g8" style="min-width:0;"><span class="tag tg-r" style="height:20px;font-size:11px;flex:none">拒绝</span><div class="col" style="min-width:0"><span class="f13 w6 ell">查看部门树与同事目录</span><span class="f11 t3 ell">外部协作者只看自己项目里的人</span></div></div>
+  <span class="f12 t2" style="">全空间</span>
+  <span class="f11 t3 mono" style="">不到期</span>
+  <span class="lnk f12 w6" style="text-align:right">编辑</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,2fr) 96px 64px 40px;align-items:center;gap:12px;height:56px;padding:0 6px;border-bottom:1px solid var(--hair)">
+  <div class="row g8" style="min-width:0;"><span class="av" style="width:28px;height:28px;font-size:11px;flex:none;background:linear-gradient(150deg,#7FE0D6,#14A3A3)">孙</span><span class="f13 w6 ell">孙浩</span></div>
+  <div class="row g8" style="min-width:0;"><span class="tag tg-r" style="height:20px;font-size:11px;flex:none">拒绝</span><div class="col" style="min-width:0"><span class="f13 w6 ell">管理项目设置</span><span class="f11 t3 ell">环境、发布配置、流程模板</span></div></div>
+  <span class="f12 t2" style="">项目 · OKR</span>
+  <span class="f11 t3 mono" style="">不到期</span>
+  <span class="lnk f12 w6" style="text-align:right">编辑</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,2fr) 96px 64px 40px;align-items:center;gap:12px;height:56px;padding:0 6px;border-bottom:1px solid var(--hair)">
+  <div class="row g8" style="min-width:0;"><span class="av" style="width:28px;height:28px;font-size:11px;flex:none;background:linear-gradient(150deg,#C4A5FF,#8B5CF6)">周</span><span class="f13 w6 ell">周婷</span></div>
+  <div class="row g8" style="min-width:0;"><span class="tag tg-g" style="height:20px;font-size:11px;flex:none">允许</span><div class="col" style="min-width:0"><span class="f13 w6 ell">审核修复结果</span><span class="f11 t3 ell">代班审核两周</span></div></div>
+  <span class="f12 t2" style="">项目 · OKR</span>
+  <span class="f11 t3 mono" style="">01/15</span>
+  <span class="lnk f12 w6" style="text-align:right">编辑</span>
+</div><div style="display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,2fr) 96px 64px 40px;align-items:center;gap:12px;height:56px;padding:0 6px;border-bottom:1px solid var(--hair)">
+  <div class="row g8" style="min-width:0;opacity:.55;"><span class="av" style="width:28px;height:28px;font-size:11px;flex:none;background:linear-gradient(150deg,#A9C4FF,#4F6DF5)">吴</span><span class="f13 w6 ell">吴桐</span></div>
+  <div class="row g8" style="min-width:0;opacity:.55;"><span class="tag tg-g" style="height:20px;font-size:11px;flex:none">允许</span><div class="col" style="min-width:0"><span class="f13 w6 ell">紧急回滚 · 执行回滚</span><span class="f11" style="color:var(--ink-orange)">插件已停用，暂不生效；重新启用后恢复</span></div></div>
+  <span class="f12 t2" style="opacity:.55;">全空间</span>
+  <span class="f11 t3 mono" style="opacity:.55;">不到期</span>
+  <span class="lnk f12 w6" style="text-align:right">编辑</span>
+</div></div>
+        <div class="f11 t3" style="line-height:1.6">到期的规则自动失效，不用手动删。允许规则只能给出你自己拥有的权限；不能给自己加规则。</div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="col"><span class="f16 w7">权限模拟</span><span class="f11 t3" style="margin-top:3px">选一个人和项目，看他现在能不能做某件事</span></div>
+        <div class="row g8"><div class="cc-select cc-select-sm" style="flex:1;min-width:0"><span class="cc-sel-val">郑一</span><span class=cc-sel-sub>QA 验收员</span><span class="cc-sel-caret"><i data-i="chevd" data-s="12"></i></span></div><div class="cc-select cc-select-sm" style="flex:1;min-width:0"><span class="cc-sel-val">审批</span><span class=cc-sel-sub>项目</span><span class="cc-sel-caret"><i data-i="chevd" data-s="12"></i></span></div></div>
+        <div class="col"><div class="row g10" style="height:46px;border-bottom:1px solid var(--hair)">
+  <span class="f13 w6 grow ell">查看项目与 Bug 单</span><span class="tag tg-g" style="height:20px;font-size:11px;flex:none">允许</span><span class="f11 t3" style="width:178px;flex:none">来自角色「QA 验收员」</span>
+</div><div class="row g10" style="height:46px;border-bottom:1px solid var(--hair)">
+  <span class="f13 w6 grow ell">提单与响应 Bot</span><span class="tag tg-g" style="height:20px;font-size:11px;flex:none">允许</span><span class="f11 t3" style="width:178px;flex:none">来自角色「QA 验收员」</span>
+</div><div class="row g10" style="height:46px;border-bottom:1px solid var(--hair)">
+  <span class="f13 w6 grow ell">审核修复结果</span><span class="tag tg-g" style="height:20px;font-size:11px;flex:none">允许</span><span class="f11 t3" style="width:178px;flex:none">来自角色「QA 验收员」</span>
+</div><div class="row g10" style="height:46px;border-bottom:1px solid var(--hair)">
+  <span class="f13 w6 grow ell">发起内置发布任务</span><span class="tag tg-r" style="height:20px;font-size:11px;flex:none">拒绝</span><span class="f11 t3" style="width:178px;flex:none">规则：在「审批」拒绝，12/31 到期</span>
+</div><div class="row g10" style="height:46px;border-bottom:1px solid var(--hair)">
+  <span class="f13 w6 grow ell">管理项目设置</span><span class="tag tg-n" style="height:20px;font-size:11px;flex:none">没有</span><span class="f11 t3" style="width:178px;flex:none">角色和规则里都没有</span>
+</div><div class="row g10" style="height:46px;border-bottom:1px solid var(--hair)">
+  <span class="f13 w6 grow ell">紧急回滚 · 执行回滚</span><span class="tag tg-n" style="height:20px;font-size:11px;flex:none">不可用</span><span class="f11 t3" style="width:178px;flex:none">插件已停用</span>
+</div></div>
+        <span class="grow"></span>
+        <div class="f11 t3" style="line-height:1.6">这里只算角色、规则和插件；安全红线和本人账号在真正操作时再检查。</div>
+      </div>
+    </div></main>
+    </div>
+  </div>
+</div>
+<div class="scrim"></div><div class="cc-dialog" style="position:absolute;border:1px solid var(--stroke);box-shadow:var(--shadow-dialog);width:560px">
+  <div class="cc-drawer-hd">
+    <div class="col grow"><div class="f17 w7">新建规则</div><div class="f12 t3" style="margin-top:2px">只对这一个人生效，不改他的角色</div></div>
+    <span class="cc-close"><i data-i="x" data-s="15" data-w="2.2"></i></span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:14px">
+    <div class="cc-field"><div class="cc-field-hd">成员</div>
+      <div class="cc-select"><span class="av" style="width:22px;height:22px;font-size:9px;flex:none;background:linear-gradient(150deg,#FFC2A8,#F26B3A)">郑</span><span class="cc-sel-val">郑一</span><span class="cc-sel-sub mono">zheng@partner.com · QA 验收员</span><span class="cc-sel-caret"><i data-i="chevd" data-s="12"></i></span></div>
+    </div>
+    <div style="display:grid;grid-template-columns:150px 1fr;gap:12px">
+      <div class="cc-field"><div class="cc-field-hd">允许还是拒绝</div>
+        <div class="cc-seg" style="width:max-content"><span>允许</span><span class="on" style="color:var(--ink-red)">拒绝</span></div>
+      </div>
+      <div class="cc-field"><div class="cc-field-hd">权限</div>
+        <div class="cc-select"><span class="cc-sel-val">发起内置发布任务</span><span class="cc-sel-sub">发测试、合回主分支与发正式</span><span class="cc-sel-caret"><i data-i="chevd" data-s="12"></i></span></div>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="cc-field"><div class="cc-field-hd">范围</div>
+        <div class="row g8"><div class="cc-seg" style="flex:none"><span>全空间</span><span class="on">一个项目</span></div><div class="cc-select" style="flex:1;min-width:0"><span class="cc-sel-val">审批</span><span class="cc-sel-caret"><i data-i="chevd" data-s="12"></i></span></div></div>
+      </div>
+      <div class="cc-field"><div class="cc-field-hd"><span>到期</span><span class="cc-field-hint">留空就一直有效</span></div>
+        <div class="cc-select"><i data-i="clock" data-s="13" style="color:var(--text-3)"></i><span class="cc-sel-val mono">2026-12-31</span><span class="cc-sel-sub">到期自动失效</span><span class="cc-sel-caret"><i data-i="chevd" data-s="12"></i></span></div>
+      </div>
+    </div>
+    <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--red) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--red) 30%,transparent)">
+      <i data-i="shield" data-s="15" data-w="2.1" style="color:var(--ink-red);flex:none"></i>
+      <div class="f12 t2" style="line-height:1.55">保存后郑一在「审批」里<b style="color:var(--ink-red)">不能发起发布</b>，即使他的角色有这项权限；桌面端对应的按钮会变成不可用。</div>
+    </div>
+  </div>
+  <div class="cc-drawer-ft">
+    <button class="cc-btn cc-btn-sm cc-btn-glass" style="margin-left:auto">取消</button>
+    <button class="cc-btn cc-btn-sm cc-btn-pri"><i data-i="check" data-s="13" data-w="2.6"></i>保存规则</button>
+  </div>
+</div><script src="icons.js"></script></body></html>

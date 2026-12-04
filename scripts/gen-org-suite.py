@@ -10,6 +10,8 @@
 8. reference/src/v5/web-admin-roles.html     (1440×900)  → PC-企业管理后台-角色策略（M2/M3 Allow/Deny 规则）
 9. reference/src/v5/web-admin-org.html       (1440×900)  → PC-企业管理后台-组织架构（M2 上线的外壳与导航）
 10. reference/src/v5/web-admin-entry.html    (1440×900)  → PC-企业管理后台-进入与失效（头像菜单入口、交接失效、未进入、无权限）
+11. reference/src/v5/web-admin-policies.html (1440×900)  → PC-企业管理后台-允许与拒绝规则（M2p-2 上线的规则列表与权限模拟）
+12. reference/src/v5/web-admin-policy-edit.html (1440×900) → PC-企业管理后台-新建规则（M2p-2 的新建 / 编辑弹窗）
 
 用法：python3 scripts/gen-org-suite.py
 """
@@ -977,6 +979,133 @@ def build_web_admin_entry():
 <script src="icons.js"></script></body></html>'''
 
 
+# ---------- M2p-2：角色策略（允许 / 拒绝规则） ----------
+def build_web_admin_policies(with_dialog=False):
+    tag = lambda cls, t: f'<span class="tag {cls}" style="height:20px;font-size:11px;flex:none">{t}</span>'
+    COLS = "grid-template-columns:minmax(0,.8fr) minmax(0,2fr) 96px 64px 40px"
+
+    def av(ch, grad, size=28):
+        return f'<span class="av" style="width:{size}px;height:{size}px;font-size:{int(size*0.42)}px;flex:none;background:linear-gradient(150deg,{grad})">{ch}</span>'
+
+    def rule(ch, grad, name, effect, perm, sub, scope, until, off=None):
+        eff = tag("tg-r", "拒绝") if effect == "deny" else tag("tg-g", "允许")
+        op = "opacity:.55;" if off else ""
+        sub_html = f'<span class="f11" style="color:var(--ink-orange)">{off}</span>' if off else f'<span class="f11 t3 ell">{sub}</span>'
+        return f'''<div style="display:grid;{COLS};align-items:center;gap:12px;height:56px;padding:0 6px;border-bottom:1px solid var(--hair)">
+  <div class="row g8" style="min-width:0;{op}">{av(ch, grad)}<span class="f13 w6 ell">{name}</span></div>
+  <div class="row g8" style="min-width:0;{op}">{eff}<div class="col" style="min-width:0"><span class="f13 w6 ell">{perm}</span>{sub_html}</div></div>
+  <span class="f12 t2" style="{op}">{scope}</span>
+  <span class="f11 t3 mono" style="{op}">{until}</span>
+  <span class="lnk f12 w6" style="text-align:right">编辑</span>
+</div>'''
+
+    head = (f'<div style="display:grid;{COLS};gap:12px;padding:0 6px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6">'
+            '<span>成员</span><span>规则</span><span>范围</span><span>到期</span><span></span></div>')
+    rules = "".join([
+        rule("郑", "#FFC2A8,#F26B3A", "郑一", "deny", "发起内置发布任务", "发测试、合回主分支与发正式", "项目 · 审批", "12/31"),
+        rule("宋", "#A5B4FC,#6366F1", "宋工", "deny", "查看部门树与同事目录", "外部协作者只看自己项目里的人", "全空间", "不到期"),
+        rule("孙", "#7FE0D6,#14A3A3", "孙浩", "deny", "管理项目设置", "环境、发布配置、流程模板", "项目 · OKR", "不到期"),
+        rule("周", "#C4A5FF,#8B5CF6", "周婷", "allow", "审核修复结果", "代班审核两周", "项目 · OKR", "01/15"),
+        rule("吴", "#A9C4FF,#4F6DF5", "吴桐", "allow", "紧急回滚 · 执行回滚", "", "全空间", "不到期",
+             off="插件已停用，暂不生效；重新启用后恢复"),
+    ])
+
+    def step(no, color, title, sub):
+        return f'''<div class="row g8" style="flex:1;min-width:0;padding:9px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">
+  <span style="width:20px;height:20px;border-radius:50%;background:{color};color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none">{no}</span>
+  <div class="col" style="min-width:0"><span class="f12 w7 ell">{title}</span><span class="f11 t3 ell">{sub}</span></div>
+</div>'''
+    arrow = f'<span style="color:var(--text-3);flex:none">{I("chevr",13)}</span>'
+    steps = arrow.join([
+        step(1, "var(--btn-purple-bg)", "插件可用", "插件停用时它的操作都不可用"),
+        step(2, "var(--btn-danger-bg)", "安全红线", "不能审自己的代码，不能代用别人账号"),
+        step(3, "var(--btn-warn-bg)", "角色与规则 · 拒绝优先", "命中任何一条拒绝就不放行"),
+        step(4, "var(--btn-pri-bg)", "本人账号", "要用到的个人账号得自己接好"),
+    ])
+
+    def sim(perm, res, why):
+        cls = {"允许": "tg-g", "拒绝": "tg-r", "没有": "tg-n", "不可用": "tg-n"}[res]
+        return f'''<div class="row g10" style="height:46px;border-bottom:1px solid var(--hair)">
+  <span class="f13 w6 grow ell">{perm}</span>{tag(cls, res)}<span class="f11 t3" style="width:178px;flex:none">{why}</span>
+</div>'''
+    sims = "".join([
+        sim("查看项目与 Bug 单", "允许", "来自角色「QA 验收员」"),
+        sim("提单与响应 Bot", "允许", "来自角色「QA 验收员」"),
+        sim("审核修复结果", "允许", "来自角色「QA 验收员」"),
+        sim("发起内置发布任务", "拒绝", "规则：在「审批」拒绝，12/31 到期"),
+        sim("管理项目设置", "没有", "角色和规则里都没有"),
+        sim("紧急回滚 · 执行回滚", "不可用", "插件已停用"),
+    ])
+    sel = lambda v, sub="": (f'<div class="cc-select cc-select-sm" style="flex:1;min-width:0"><span class="cc-sel-val">{v}</span>'
+                            f'{f"<span class=cc-sel-sub>{sub}</span>" if sub else ""}<span class="cc-sel-caret">{I("chevd",12)}</span></div>')
+
+    body = f'''<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">角色策略</span>
+        <div class="f12 t3" style="margin-top:2px">在角色之外，给某个人在全空间或某个项目里单独允许或拒绝一项权限。改动记进安全审计。</div>
+      </div>
+      <button class="cc-btn cc-btn-sm cc-btn-pri">{I("plus",13,2.4)}新建规则</button>
+    </div>
+    <div class="row g8">{steps}</div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="row g10">
+          <span class="f16 w7 grow">规则</span>
+          <div class="cc-seg cc-seg-xs"><span class="on">全部 5</span><span>拒绝 3</span><span>允许 2</span><span>暂不生效 1</span></div>
+        </div>
+        <div class="col" style="flex:1;min-height:0">{head}{rules}</div>
+        <div class="f11 t3" style="line-height:1.6">到期的规则自动失效，不用手动删。允许规则只能给出你自己拥有的权限；不能给自己加规则。</div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="col"><span class="f16 w7">权限模拟</span><span class="f11 t3" style="margin-top:3px">选一个人和项目，看他现在能不能做某件事</span></div>
+        <div class="row g8">{sel("郑一", "QA 验收员")}{sel("审批", "项目")}</div>
+        <div class="col">{sims}</div>
+        <span class="grow"></span>
+        <div class="f11 t3" style="line-height:1.6">这里只算角色、规则和插件；安全红线和本人账号在真正操作时再检查。</div>
+      </div>
+    </div>'''
+    html = web_admin_wrap("企业管理后台 · 角色策略", "/admin/policies", "roles", body,
+                          nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
+    if not with_dialog:
+        return html
+    dialog = f'''<div class="cc-dialog" style="position:absolute;border:1px solid var(--stroke);box-shadow:var(--shadow-dialog);width:560px">
+  <div class="cc-drawer-hd">
+    <div class="col grow"><div class="f17 w7">新建规则</div><div class="f12 t3" style="margin-top:2px">只对这一个人生效，不改他的角色</div></div>
+    <span class="cc-close">{I("x",15,2.2)}</span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:14px">
+    <div class="cc-field"><div class="cc-field-hd">成员</div>
+      <div class="cc-select">{av("郑", "#FFC2A8,#F26B3A", 22)}<span class="cc-sel-val">郑一</span><span class="cc-sel-sub mono">zheng@partner.com · QA 验收员</span><span class="cc-sel-caret">{I("chevd",12)}</span></div>
+    </div>
+    <div style="display:grid;grid-template-columns:150px 1fr;gap:12px">
+      <div class="cc-field"><div class="cc-field-hd">允许还是拒绝</div>
+        <div class="cc-seg" style="width:max-content"><span>允许</span><span class="on" style="color:var(--ink-red)">拒绝</span></div>
+      </div>
+      <div class="cc-field"><div class="cc-field-hd">权限</div>
+        <div class="cc-select"><span class="cc-sel-val">发起内置发布任务</span><span class="cc-sel-sub">发测试、合回主分支与发正式</span><span class="cc-sel-caret">{I("chevd",12)}</span></div>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="cc-field"><div class="cc-field-hd">范围</div>
+        <div class="row g8"><div class="cc-seg" style="flex:none"><span>全空间</span><span class="on">一个项目</span></div><div class="cc-select" style="flex:1;min-width:0"><span class="cc-sel-val">审批</span><span class="cc-sel-caret">{I("chevd",12)}</span></div></div>
+      </div>
+      <div class="cc-field"><div class="cc-field-hd"><span>到期</span><span class="cc-field-hint">留空就一直有效</span></div>
+        <div class="cc-select">{I("clock",13,style="color:var(--text-3)")}<span class="cc-sel-val mono">2026-12-31</span><span class="cc-sel-sub">到期自动失效</span><span class="cc-sel-caret">{I("chevd",12)}</span></div>
+      </div>
+    </div>
+    <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--red) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--red) 30%,transparent)">
+      {I("shield",15,2.1,"color:var(--ink-red);flex:none")}
+      <div class="f12 t2" style="line-height:1.55">保存后郑一在「审批」里<b style="color:var(--ink-red)">不能发起发布</b>，即使他的角色有这项权限；桌面端对应的按钮会变成不可用。</div>
+    </div>
+  </div>
+  <div class="cc-drawer-ft">
+    <button class="cc-btn cc-btn-sm cc-btn-glass" style="margin-left:auto">取消</button>
+    <button class="cc-btn cc-btn-sm cc-btn-pri">{I("check",13,2.6)}保存规则</button>
+  </div>
+</div>'''
+    return html.replace('<script src="icons.js">', f'<div class="scrim"></div>{dialog}<script src="icons.js">', 1)
+
+
 FILES = {
     "pc-org-defaults.html": build_org_defaults(),
     "pc-member-edit.html": build_member_edit(),
@@ -988,6 +1117,8 @@ FILES = {
     "web-admin-roles.html": build_web_admin_roles(),
     "web-admin-org.html": build_web_admin_org(),
     "web-admin-entry.html": build_web_admin_entry(),
+    "web-admin-policies.html": build_web_admin_policies(),
+    "web-admin-policy-edit.html": build_web_admin_policies(with_dialog=True),
 }
 
 for fn, html in FILES.items():
