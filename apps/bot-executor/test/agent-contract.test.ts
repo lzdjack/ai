@@ -9,12 +9,17 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentRuntimePlugin, AgentSandbox } from '@cloudcraft/core-protocol';
 import {
+  BROWSER_ACTION,
+  BROWSER_OPEN,
+  BROWSER_SNAPSHOT,
+  BROWSER_TOOLS,
   FINISHING_TOOLS,
   STOP_FOR_PEOPLE,
   HOST_TOOLS,
   SUBMIT_DELIVERY,
   SUBMIT_DIAGNOSIS,
   createToolHost,
+  type ToolResult,
 } from '@cloudcraft/mcp-tool-host';
 import { afterAll, describe, expect, it } from 'vitest';
 import { driveAgent, type DriveLimits } from '../src/agent/driver.ts';
@@ -198,7 +203,8 @@ describe('宿主工具端', () => {
   });
 
   it('提交诊断（06 §5.7）：要写试过什么，带的测试要在本轮仓里；和交付只收先到的那个', async () => {
-    const submit = (params: object) => HOST_TOOLS[SUBMIT_DIAGNOSIS]!.handle(params as never, round);
+    const submit = (params: object) =>
+      HOST_TOOLS[SUBMIT_DIAGNOSIS]!.handle(params as never, round) as ToolResult;
     const diagnosis = {
       category: 'data',
       root_cause: '这条审批单的金额录错了',
@@ -230,6 +236,66 @@ describe('宿主工具端', () => {
     host.server.close();
   });
 
+  it('浏览器工具（06 §5.2）：每次调用先过宿主校验，不合格的参数到不了浏览器；页面拦下的写操作照实返回；没有测试环境时说明原因', async () => {
+    const seen: unknown[] = [];
+    const browser = {
+      open: async (p: string) => (seen.push(['open', p]), { ok: true, text: `<page>${p}</page>` }),
+      snapshot: async () => (seen.push(['snapshot']), { ok: true, text: '<page/>' }),
+      act: async (a: { action: string; ref: string; value?: string }) => {
+        seen.push(['act', a.action, a.ref]);
+        return a.ref === 'e9'
+          ? { ok: false, text: 'READ_ONLY_MUTATION_BLOCKED: "删除" would change data' }
+          : { ok: true, text: '<page/>' };
+      },
+    };
+    const start = async (r: typeof round & { browser?: typeof browser }) => {
+      const host = createToolHost({
+        round: r,
+        allowed: [...FINISHING_TOOLS, ...BROWSER_TOOLS],
+        token: 'a'.repeat(64),
+      });
+      await new Promise<void>((ok) => host.server.listen(0, '127.0.0.1', ok));
+      const url = `http://127.0.0.1:${(host.server.address() as AddressInfo).port}`;
+      const post = (tool: string, body: object) =>
+        fetch(`${url}/tools/${tool}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${'a'.repeat(64)}` },
+          body: JSON.stringify(body),
+        }).then(async (x) => [x.status, await x.text()] as const);
+      return { host, post };
+    };
+    const { host, post } = await start({ ...round, browser });
+    expect(await post(BROWSER_OPEN, { path: '/orders' })).toEqual([200, '<page>/orders</page>']);
+    expect((await post(BROWSER_SNAPSHOT, {}))[0]).toBe(200);
+    expect((await post(BROWSER_ACTION, { action: 'click', ref: 'e3' }))[0]).toBe(200);
+    // refused by the host before the browser is touched
+    expect((await post(BROWSER_ACTION, { action: 'click', ref: '../x' }))[0]).toBe(400);
+    expect((await post(BROWSER_ACTION, { action: 'hover', ref: 'e3' }))[0]).toBe(400);
+    expect(await post(BROWSER_ACTION, { action: 'fill', ref: 'e4' })).toEqual([
+      400,
+      'fill needs a value',
+    ]);
+    expect((await post(BROWSER_OPEN, { path: '' }))[0]).toBe(400);
+    const blocked = await post(BROWSER_ACTION, { action: 'click', ref: 'e9' });
+    expect(blocked[0]).toBe(400);
+    expect(blocked[1]).toContain('READ_ONLY_MUTATION_BLOCKED');
+    expect(seen).toEqual([
+      ['open', '/orders'],
+      ['snapshot'],
+      ['act', 'click', 'e3'],
+      ['act', 'click', 'e9'],
+    ]);
+    expect(host.calls.map((c) => c.status)).toEqual([200, 200, 200, 400, 400, 400, 400, 400]);
+    host.server.close();
+
+    const none = await start(round);
+    expect(await none.post(BROWSER_OPEN, { path: '/' })).toEqual([
+      400,
+      'no test environment for a browser in this step',
+    ]);
+    none.host.server.close();
+  });
+
   it('停下来找人：只有设了停下条件的步骤开放这个工具，收下原因、只能用一次', async () => {
     const host = createToolHost({
       round,
@@ -253,7 +319,7 @@ describe('宿主工具端', () => {
 
   it('浏览器复现物（06 §5.7）：只收浏览器验证的仓；定位器只能用一种；空串当没给；复现测试和复现物至少一样', () => {
     const submit = (params: object, r: typeof round & { browserRepos?: string[] }) =>
-      HOST_TOOLS[SUBMIT_DELIVERY]!.handle(params as never, r);
+      HOST_TOOLS[SUBMIT_DELIVERY]!.handle(params as never, r) as ToolResult;
     const browserRound = { ...round, browserRepos: ['demo-web'] };
     // what strict-mode models send: every optional selector filled with ""
     const loose = { css: 'tbody tr', text: '', role: '', name: '', label: '', nth: 0 };

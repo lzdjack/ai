@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type { HostToolDecl } from '@cloudcraft/core-protocol';
 import Value from 'typebox/value';
-import { FINISHING_TOOLS, HOST_TOOLS, type ToolRound } from './tools.ts';
+import { FINISHING_TOOLS, HOST_TOOLS, type ToolResult, type ToolRound } from './tools.ts';
 
 const MAX_BODY = 256 * 1024;
 
@@ -51,11 +51,7 @@ export function createToolHost(o: {
     };
     const chunks: Buffer[] = [];
     let size = 0;
-    req.on('data', (d: Buffer) => {
-      size += d.length;
-      if (size <= MAX_BODY) chunks.push(d);
-    });
-    req.on('end', () => {
+    const answer = async () => {
       const auth = Buffer.from(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '');
       if (auth.length !== expected.length || !crypto.timingSafeEqual(auth, expected))
         return reply(401, 'unauthorized');
@@ -87,12 +83,22 @@ export function createToolHost(o: {
           `Not yet: people sent this while you worked. Act on it, then call ${name} again.\n\n${notices.join('\n\n')}`,
           name,
         );
-      const r = tool.handle(params as never, o.round);
+      let r: ToolResult;
+      try {
+        r = await tool.handle(params as never, o.round);
+      } catch (e) {
+        r = { ok: false, text: `tool failed: ${(e as Error).message}`.slice(0, 500) };
+      }
       if (!r.ok) return reply(400, r.text, name);
       if (r.record !== undefined) results.set(name, r.record);
       o.onCall?.(name, r.record);
       reply(200, [r.text, ...notices].join('\n\n'), name, r.record);
+    };
+    req.on('data', (d: Buffer) => {
+      size += d.length;
+      if (size <= MAX_BODY) chunks.push(d);
     });
+    req.on('end', () => void answer());
   });
   return { server, decls: tools.map(([, t]) => t.decl), results, calls };
 }
