@@ -76,20 +76,10 @@ export const BrowserStep = Type.Union([
 ]);
 export type BrowserStep = Static<typeof BrowserStep>;
 
-export const BrowserRepro = Type.Object(
-  {
-    /** the repository whose build is swapped into the page */
-    repo: Type.String({ minLength: 1, maxLength: 100 }),
-    steps: Type.Array(BrowserStep, { minItems: 2, maxItems: 40 }),
-  },
-  { additionalProperties: false },
-);
-export type BrowserRepro = Static<typeof BrowserRepro>;
-
 /**
  * A canned answer for requests the page makes (06 §5.2 route interception, §14.6 item 6): a contract's
- * mock response injected in the sandbox browser instead of calling the real API. Reserved: the host
- * accepts the field but refuses non-empty lists until M2i-2 serves them.
+ * mock response injected in the sandbox browser instead of calling the real API. The first rule whose
+ * url (and method, when given) matches answers; the page's own environment is never asked.
  */
 export const MockRule = Type.Object(
   {
@@ -103,6 +93,23 @@ export const MockRule = Type.Object(
   { additionalProperties: false },
 );
 export type MockRule = Static<typeof MockRule>;
+
+export const BrowserRepro = Type.Object(
+  {
+    /** the repository whose build is swapped into the page */
+    repo: Type.String({ minLength: 1, maxLength: 100 }),
+    steps: Type.Array(BrowserStep, { minItems: 2, maxItems: 40 }),
+    mock_rules: Type.Optional(
+      Type.Array(MockRule, {
+        maxItems: 20,
+        description:
+          'answers for API requests the environment cannot give (a contract not deployed yet); same rules before and after',
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
+export type BrowserRepro = Static<typeof BrowserRepro>;
 
 /**
  * Models that fill every optional field send "" for the selector kinds they do not use; those mean

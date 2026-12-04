@@ -4,7 +4,6 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { EVIDENCE_LIMIT } from '@cloudcraft/core-protocol';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { diffSnapshot } from '../src/steps/diff-snapshot.ts';
 import { agentSection, packLog, textSection } from '../src/steps/step-log.ts';
@@ -76,6 +75,6 @@ it('步骤日志：去掉颜色码、遮住密钥、只给没过的命令标错�
   ).toEqual(['$ bash pnpm test']);
   const big = textSection({ kind: 'head-tests' }, 'x'.repeat(1900).concat('\n').repeat(4000));
   const packed = packLog([big]);
-  expect(packed.length).toBeLessThanOrEqual(EVIDENCE_LIMIT);
+  expect(packed.length).toBeLessThanOrEqual(4 * 1024 * 1024);
   expect(JSON.parse(packed.toString()).sections[0].omitted).toBeGreaterThan(0);
 });

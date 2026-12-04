@@ -358,6 +358,35 @@ begin
   returning w.workspace_id, w.id, w.lease_token, w.fence;
 end $$;
 
+-- Evidence past its keeping time (06 §2.10): marks the rows purged_by_ttl in every workspace and
+-- returns the files no active row still points at, for the caller to delete from disk.
+create or replace function sys_purge_evidence(p_kind text, p_days int, p_limit int)
+returns table (workspace_id uuid, sha256 text, content_type text)
+language plpgsql security definer set search_path = public, pg_temp as $$
+#variable_conflict use_column
+begin
+  return query
+  with due as (
+    select e.id from evidences e
+    where e.kind = p_kind and e.storage_state = 'active'
+      and e.created_at < now() - make_interval(days => p_days)
+    order by e.created_at
+    limit p_limit
+    for update skip locked
+  ), gone as (
+    update evidences e set storage_state = 'purged_by_ttl', updated_at = now()
+    from due where e.id = due.id
+    returning e.workspace_id, e.sha256, e.content_type
+  )
+  select distinct g.workspace_id, g.sha256, g.content_type from gone g
+  where not exists (
+    select 1 from evidences x
+    where x.workspace_id = g.workspace_id and x.sha256 = g.sha256 and x.storage_state = 'active'
+      -- the statement sees the rows as they were before the update above
+      and x.id not in (select d.id from due d)
+  );
+end $$;
+
 -- One queued item of a kind per workspace (ops watch 06 §13.5, daily digest §2.9): new workspaces and
 -- ones whose item went missing are picked up here. Returns how many were queued.
 drop function if exists sys_ensure_ops_watch(text);
@@ -443,6 +472,7 @@ revoke all on function app_enter_runner(uuid, text) from public;
 revoke all on function sys_claim_work(text[], int, text, int) from public;
 revoke all on function sys_renew_lease(uuid, uuid, int) from public;
 revoke all on function sys_claim_expired(int, text, int) from public;
+revoke all on function sys_purge_evidence(text, int, int) from public;
 revoke all on function app_enter_lease(uuid, uuid) from public;
 revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
@@ -465,5 +495,6 @@ grant execute on function app_enter_runner(uuid, text) to cc_app;
 grant execute on function sys_claim_work(text[], int, text, int) to cc_app;
 grant execute on function sys_renew_lease(uuid, uuid, int) to cc_app;
 grant execute on function sys_claim_expired(int, text, int) to cc_app;
+grant execute on function sys_purge_evidence(text, int, int) to cc_app;
 grant execute on function app_enter_lease(uuid, uuid) to cc_app;
 grant execute on function cc_events_ensure_partitions(int) to cc_app;

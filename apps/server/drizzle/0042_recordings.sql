@@ -1,0 +1,2 @@
+ALTER TABLE "evidences" DROP CONSTRAINT "evidences_kind_check";--> statement-breakpoint
+ALTER TABLE "evidences" ADD CONSTRAINT "evidences_kind_check" CHECK (kind in ('screenshot', 'diff', 'log', 'video', 'replay', 'trace'));

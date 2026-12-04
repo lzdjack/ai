@@ -50,5 +50,6 @@ if (role === 'sys' || role === 'all')
     second: secondReviewSettings(c),
     ops: opsSettings(c),
     plugins: pluginSettings(c),
+    evidence: { dir: path.join(c.CC_DATA_DIR, 'evidence'), traceDays: c.CC_TRACE_KEEP_DAYS },
     onError: (e) => console.error('cc-sys', e),
   });

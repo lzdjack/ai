@@ -350,8 +350,17 @@ export const evidences = projectTable(
     unique('evidences_run_name_key').on(t.nodeRunId, t.name),
     index('evidences_round_idx').on(t.roundId),
     enumCheck('evidences_storage_check', 'storage_state', ['active', 'purged_by_ttl']),
-    enumCheck('evidences_kind_check', 'kind', ['screenshot', 'diff', 'log']),
+    enumCheck('evidences_kind_check', 'kind', [
+      'screenshot',
+      'diff',
+      'log',
+      'video',
+      'replay',
+      'trace',
+    ]),
   ],
+  // definer: sys_purge_evidence marks expired files across workspaces, never reads their content
+  { definerAccess: true },
 );
 
 /**
