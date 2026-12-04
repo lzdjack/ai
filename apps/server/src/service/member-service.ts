@@ -39,6 +39,7 @@ import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { activeMember, publishUnit } from './org-service.ts';
 import { actorPerms, assertOwnerLeft, lockRoles, within } from './role-service.ts';
 import { ticketSummary } from './ticket-service.ts';
+import { handOverConfigs } from './scoped-config-service.ts';
 
 type ActorPolicy = { type: string; users?: string[] };
 
@@ -401,6 +402,8 @@ async function handOver(tx: Tx, ctx: ActorCtx, from: string, to: string, h: Held
   for (const u of h.units)
     await publishUnit(tx, ctx, await updateRow(tx, ctx, orgUnits, u.id, { leadUserId: to }, once));
 
+  // the workspace's release values name the successor too, so the settings that followed still do
+  await handOverConfigs(tx, ctx, from, to);
   for (const { c } of h.configs) {
     const patch: Record<string, unknown> = {};
     for (const col of Object.values(POLICY_COLUMNS))

@@ -63,6 +63,7 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { assertConnectable } from './module-keys.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { ticketNo } from './ticket-service.ts';
+import { assertLockedKept } from './scoped-config-service.ts';
 
 export interface OplogSettings {
   /** a delete can be restored for this many days */
@@ -508,6 +509,8 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
     if (!prop) throw new ApiFailure(422, 'oplog.snapshot_incompatible', { field: f });
     patch[prop] = before[f];
   }
+  if (ev.entityType === 'release_configs')
+    await assertLockedKept(tx, current as never, { ...current, ...patch } as never);
   await updateRow(tx, ctx, table, ev.entityId, patch as never, {
     action: ev.revertMode === 'version_pointer' ? 'version_switch' : 'revert_patch',
     revertMode: 'non_revertible',

@@ -103,6 +103,7 @@ import {
   type SecondReviewSettings,
 } from './second-review-service.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
+import { workspaceRiskRules } from './scoped-config-service.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -1891,7 +1892,8 @@ async function deliverOne(
     return {
       round,
       verifyNodeRunId: verify.id,
-      rules: (project?.rules ?? {}) as RiskRules,
+      // the review levels the workspace sets apply to every project (配置下发)
+      rules: { ...((project?.rules ?? {}) as RiskRules), ...(await workspaceRiskRules(tx)) },
       verdict,
       digests: (vo.digests ?? {}) as Record<string, unknown>,
       checks,

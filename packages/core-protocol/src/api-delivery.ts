@@ -234,6 +234,15 @@ export interface ReleaseSettingsView {
   }[];
   /** the caller may change them (core:projects:manage) */
   can_manage: boolean;
+  /** what a new repository starts with: the workspace's values (配置下发) */
+  defaults: Record<
+    'test_reviewers' | 'main_reviewers' | 'test_deployers' | 'prod_deployers' | 'retest_policy',
+    ActorPolicyView
+  >;
+  /** set by the workspace for every project: shown, not changed */
+  locked: (
+    'test_reviewers' | 'main_reviewers' | 'test_deployers' | 'prod_deployers' | 'retest_policy'
+  )[];
 }
 
 export interface PersonalAccountRow {

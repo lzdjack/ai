@@ -8,6 +8,7 @@ import {
   ADMIN_CSRF_HEADER,
   AdminHandoffRequest,
   PolicyRuleRequest,
+  ScopedConfigRequest,
   UpdatePolicyRuleRequest,
   type AdminHandoffPreview,
   type AdminSession,
@@ -23,11 +24,13 @@ import * as iam from '../service/iam-service.ts';
 import * as org from '../service/org-service.ts';
 import * as policy from '../service/policy-service.ts';
 import * as rbac from '../service/role-service.ts';
+import * as scoped from '../service/scoped-config-service.ts';
 
 const COOKIE = 'cc_admin';
 const Uuid = Type.String({ format: 'uuid' });
 const IdParams = Type.Object({ id: Uuid });
 const RevQuery = Type.Object({ rev: Type.Integer({ minimum: 0 }) });
+const KeyParams = Type.Object({ key: Type.String({ maxLength: 80 }) });
 const PolicyCheckQuery = Type.Object({ user_id: Uuid, project_id: Type.Optional(Uuid) });
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -153,6 +156,26 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
       const { id } = req.params as { id: string };
       await policy.deleteRule(db, a.userId, a.workspaceId, id, (req.query as { rev: number }).rev);
       return reply.code(204).send();
+    },
+  );
+
+  // 配置下发与锁定: non-secret settings the workspace hands down, and which projects may not change
+  app.get(
+    '/admin/api/configs',
+    read((u, w) => scoped.listConfigs(db, u, w)),
+  );
+  app.get('/admin/api/configs/:key/projects', { schema: { params: KeyParams } }, async (req) => {
+    const a = await auth(req);
+    const { key } = req.params as { key: string };
+    return page(await scoped.listConfigProjects(db, a.userId, a.workspaceId, key));
+  });
+  app.put(
+    '/admin/api/configs/:key',
+    { schema: { params: KeyParams, body: ScopedConfigRequest } },
+    async (req) => {
+      const a = await auth(req);
+      const { key } = req.params as { key: string };
+      return scoped.updateConfig(db, a.userId, a.workspaceId, key, req.body as ScopedConfigRequest);
     },
   );
 }

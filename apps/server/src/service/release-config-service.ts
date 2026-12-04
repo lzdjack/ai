@@ -3,7 +3,6 @@
 // (the connector's targetSchema, plus env_map), the test branch and who does each delivery step.
 import {
   grants,
-  type ActorPolicyView,
   type ReleaseConfigRequest,
   type ReleaseSettingsView,
 } from '@cloudcraft/core-protocol';
@@ -23,17 +22,16 @@ import { insertRow, updateRow } from '../db/write.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { releaseProviderOf, type ConnectorRegistry } from './plugins.ts';
+import { releaseDefaults, samePolicy } from './scoped-config-service.ts';
 
 const MANAGE = 'core:projects:manage';
-/** the column defaults of release_configs (06 §2.4), shown before anything is saved */
-const DEFAULTS = {
-  test_reviewers: { type: 'assignee' },
-  main_reviewers: { type: 'assignee' },
-  test_deployers: { type: 'assignee' },
-  prod_deployers: { type: 'anyone' },
-  retest_policy: { type: 'reporter' },
-} as const satisfies Record<string, ActorPolicyView>;
-
+const POLICY_FIELDS = [
+  'test_reviewers',
+  'main_reviewers',
+  'test_deployers',
+  'prod_deployers',
+  'retest_policy',
+] as const;
 export function releaseSettings(
   db: Db,
   userId: string,
@@ -57,6 +55,7 @@ export function releaseSettings(
         ),
       )
       .orderBy(asc(repos.path));
+    const { defaults, locked } = await releaseDefaults(tx);
     const configs = rows.length
       ? await tx
           .select()
@@ -87,20 +86,22 @@ export function releaseSettings(
                 target_ref: rc.targetRef as Record<string, unknown>,
                 test_reviewers: rc.testBranchReviewers,
                 main_reviewers: rc.mainBranchReviewers,
-                test_deployers: rc.envDeployerRules.test_gate ?? DEFAULTS.test_deployers,
-                prod_deployers: rc.envDeployerRules.production ?? DEFAULTS.prod_deployers,
+                test_deployers: rc.envDeployerRules.test_gate ?? defaults.test_deployers,
+                prod_deployers: rc.envDeployerRules.production ?? defaults.prod_deployers,
                 retest_policy: rc.retestPolicy,
               }
             : null,
         };
       }),
       can_manage: grants(await permissionsOf(tx, userId, projectId), MANAGE),
+      defaults,
+      locked,
     };
   });
 }
 
 /** A policy names people of this workspace; the retest one picks a single person, so no "anyone". */
-async function checkPolicy(tx: Tx, field: string, p: ActorPolicy | undefined) {
+export async function checkPolicy(tx: Tx, field: string, p: ActorPolicy | undefined) {
   if (!p) return;
   if (field === 'retest_policy' && p.type === 'anyone')
     throw new ApiFailure(400, 'release_config.policy_invalid', { field });
@@ -179,35 +180,38 @@ export function saveReleaseConfig(
         throw new ApiFailure(400, 'release_config.target_invalid', { fields: [...new Set(bad)] });
     }
     const targetRef = envMap === undefined ? fields : { ...fields, env_map: envMap };
-    for (const f of [
-      'test_reviewers',
-      'main_reviewers',
-      'test_deployers',
-      'prod_deployers',
-      'retest_policy',
-    ] as const)
-      await checkPolicy(tx, f, req[f]);
-
-    await updateRow(tx, ctx, repoTargets, target.id, { testBranch: req.test_branch } as never);
+    const { defaults, locked } = await releaseDefaults(tx);
     const [old] = await tx
       .select()
       .from(releaseConfigs)
       .where(and(eq(releaseConfigs.repoTargetId, target.id), isNull(releaseConfigs.deletedAt)));
+    // a field the workspace locked keeps its value; a new repository starts from the workspace's
+    const policies = {} as Record<(typeof POLICY_FIELDS)[number], ActorPolicy | undefined>;
+    for (const f of POLICY_FIELDS) {
+      const p = req[f];
+      if (locked.includes(f)) {
+        if (p && !samePolicy(p, defaults[f]))
+          throw new ApiFailure(409, 'release_config.locked', { field: f });
+        policies[f] = defaults[f];
+      } else {
+        await checkPolicy(tx, f, p);
+        policies[f] = p ?? (old ? undefined : defaults[f]);
+      }
+    }
+
+    await updateRow(tx, ctx, repoTargets, target.id, { testBranch: req.test_branch } as never);
     const deployers = {
-      ...(old?.envDeployerRules ?? {
-        test_gate: DEFAULTS.test_deployers,
-        production: DEFAULTS.prod_deployers,
-      }),
-      ...(req.test_deployers ? { test_gate: req.test_deployers } : {}),
-      ...(req.prod_deployers ? { production: req.prod_deployers } : {}),
+      ...(old?.envDeployerRules ?? {}),
+      ...(policies.test_deployers ? { test_gate: policies.test_deployers } : {}),
+      ...(policies.prod_deployers ? { production: policies.prod_deployers } : {}),
     };
     const values = {
       providerConnectorId: conn.id,
       targetRef,
       envDeployerRules: deployers,
-      ...(req.test_reviewers ? { testBranchReviewers: req.test_reviewers } : {}),
-      ...(req.main_reviewers ? { mainBranchReviewers: req.main_reviewers } : {}),
-      ...(req.retest_policy ? { retestPolicy: req.retest_policy } : {}),
+      ...(policies.test_reviewers ? { testBranchReviewers: policies.test_reviewers } : {}),
+      ...(policies.main_reviewers ? { mainBranchReviewers: policies.main_reviewers } : {}),
+      ...(policies.retest_policy ? { retestPolicy: policies.retest_policy } : {}),
     };
     try {
       const rc = old

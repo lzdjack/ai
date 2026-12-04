@@ -323,6 +323,13 @@
       "when": 1796379160857,
       "tag": "0045_admin_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796385849005,
+      "tag": "0046_scoped_configs",
+      "breakpoints": true
     }
   ]
 }
