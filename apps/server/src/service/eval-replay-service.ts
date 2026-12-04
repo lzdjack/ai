@@ -2,12 +2,14 @@
 // one workspace through its own transaction (RLS: nothing of another workspace shows) and replays each
 // on the plan its round ran, as if the Bot saw the ticket for the first time. No route, no page, no
 // permission: the full replayer and choosing a route by results are M2 (02 M1 收尾).
-import type { DeliveryRepoFacts, RepoSpec } from '@cloudcraft/core-protocol';
+import type { DeliveryRepoFacts, NodeSkills, RepoSpec } from '@cloudcraft/core-protocol';
 import { and, desc, eq, or, sql, type SQL } from 'drizzle-orm';
-import type { Tx } from '../db/client.ts';
+import type { ActorCtx, Tx } from '../db/client.ts';
 import { evalCases, flowInstances, projects, rounds } from '../db/schema/index.ts';
 import type { Plan, PlanNode } from '../orchestrator/advance.ts';
+import { roundSkills } from './skill-service.ts';
 import { reportOf } from './ticket-service.ts';
+import { currentWorkflow } from './workflow-service.ts';
 
 export interface FrozenTicket {
   title: string;
@@ -22,6 +24,7 @@ export interface FrozenTicket {
 export interface FrozenCase {
   id: string;
   project: string;
+  project_id: string;
   ticket_id: string;
   round_no: number;
   label: 'approved' | 'rejected';
@@ -65,6 +68,7 @@ export async function readEvalCases(tx: Tx, f: CaseFilter = {}): Promise<FrozenC
   return rows.map(({ c, project, plan }) => ({
     id: c.id,
     project,
+    project_id: c.projectId,
     ticket_id: c.ticketId,
     round_no: c.roundNo,
     label: c.label as FrozenCase['label'],
@@ -89,6 +93,14 @@ export interface ReplayTarget {
   envUrl: string | null;
   /** extra settings of every AI step (the drill engine's patches) */
   engine?: Record<string, unknown>;
+  /** the Skills of each AI step by node key, in place of the frozen ones (a step not named has none) */
+  skills?: Record<string, NodeSkills>;
+}
+
+/** The Skills the project's AI steps would get now (an eval run with skills 'current'). */
+export async function currentSkillsOf(tx: Tx, ctx: ActorCtx, projectId: string) {
+  const workflow = await currentWorkflow(tx, ctx, projectId);
+  return (await roundSkills(tx, ctx, projectId, workflow.graph)).byNode;
 }
 
 const RUNS = new Set(['host_prepare', 'ai_agent', 'deterministic_verify']);
@@ -124,11 +136,13 @@ export function replayPlanOf(c: FrozenCase, t: ReplayTarget): Plan {
       case 'host_prepare':
         return { ...base, config: { branch: t.branch, fresh: true } };
       case 'ai_agent': {
-        const rest = omit(cfg, 'material', 'ratchet');
+        const rest = omit(cfg, 'material', 'ratchet', ...(t.skills ? ['skills'] : []));
+        const skills = t.skills?.[n.key];
         return {
           ...base,
           config: {
             ...rest,
+            ...(skills ? { skills } : {}),
             branch: t.branch,
             material,
             ...(t.engine ? { engine: { ...(rest.engine as object), ...t.engine } } : {}),

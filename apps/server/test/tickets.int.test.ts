@@ -35,6 +35,15 @@ import { purgeExpiredEvidence } from '../src/service/evidence-service.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { readEvalCases, replayPlanOf } from '../src/service/eval-replay-service.ts';
+import {
+  evalCasesOfRuns,
+  findEvalRuns,
+  finishEvalRun,
+  recordEvalResult,
+  scoreEvalRuns,
+  startEvalRun,
+  type EvalStage,
+} from '../src/service/eval-run-service.ts';
 import { cancelTicket, roundStepFinished } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -788,15 +797,106 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     const ai = replay.nodes.find((n) => n.node_kind === 'ai_agent')!;
     expect(ai.config!.material).toEqual({ title: '导出按钮没反应', body: expect.any(String) });
     expect(JSON.stringify(replay)).not.toContain('管理员账号点了还是没反应');
+    // M2f-1: each batch keeps its scores under its configuration; batches compare in SQL
+    const inA = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
+      withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, fn);
+    const batch = async (name: string, model: string, stage: EvalStage, cost: number | null) => {
+      const run = await inA((tx, ctx) =>
+        startEvalRun(tx, ctx, {
+          name,
+          config: {
+            engine: 'pi',
+            model,
+            api: 'openai-responses',
+            thinking: 'medium',
+            skills: 'frozen',
+          },
+          selection: { cases: [frozen.id] },
+        }),
+      );
+      await inA((tx, ctx) =>
+        recordEvalResult(tx, ctx, run, {
+          case_id: frozen.id,
+          stage,
+          reason: null,
+          ms: 61_000,
+          usage: { requests: 12, input: 130_000, output: 2_500, cacheRead: 60_000 },
+          cost_usd: cost,
+          bot_files: ['demo-web/src/export.ts'],
+          notes: [],
+        }),
+      );
+      await inA((tx, ctx) => finishEvalRun(tx, ctx, run, 'done'));
+      return run;
+    };
+    const runA = await batch('m-a', 'model-a', 'unchecked', 0.21);
+    const runA2 = await batch('m-a', 'model-a', 'unchecked', 0.2);
+    const runB = await batch('m-b', 'model-b', 'fix', null);
+    // a name means its newest batch; an id prefix means that batch
+    expect(
+      (await inA((tx) => findEvalRuns(tx, { refs: ['m-a', runA.slice(0, 8)] }))).map((r) => [
+        r.id,
+        r.cases,
+      ]),
+    ).toEqual([
+      [runA2, 1],
+      [runA, 1],
+    ]);
+    const scores = await inA((tx) => scoreEvalRuns(tx, [runA, runB]));
+    expect(scores).toEqual([
+      expect.objectContaining({
+        run_id: runA,
+        cases: 1,
+        skipped: 0,
+        verified: { fixed: 0, of: 0 },
+        rejected: { passed: 1, of: 1, by_cause: { code_rejected: { passed: 1, of: 1 } } },
+        avg_ms: 61_000,
+        input_tokens: 130_000,
+        cost_usd: 0.21,
+      }),
+      expect.objectContaining({
+        run_id: runB,
+        rejected: { passed: 0, of: 1, by_cause: { code_rejected: { passed: 0, of: 1 } } },
+        cost_usd: null,
+        priced: 0,
+      }),
+    ]);
+    // the same configuration again: no case differs; another model: this one does
+    const side = await inA((tx) => evalCasesOfRuns(tx, [runA, runA2, runB]));
+    expect(side).toEqual([
+      expect.objectContaining({
+        case_id: frozen.id,
+        reject_cause: 'code_rejected',
+        by_run: {
+          [runA]: expect.objectContaining({ stage: 'unchecked' }),
+          [runA2]: expect.objectContaining({ stage: 'unchecked' }),
+          [runB]: expect.objectContaining({ stage: 'fix' }),
+        },
+      }),
+    ]);
+    // a case is scored once per batch
+    await expect(
+      inA((tx, ctx) =>
+        recordEvalResult(tx, ctx, runA, {
+          case_id: frozen.id,
+          stage: 'done',
+          reason: null,
+          ms: 1,
+          usage: null,
+          cost_usd: null,
+          bot_files: [],
+          notes: [],
+        }),
+      ),
+    ).rejects.toThrow();
+
     // another workspace sees none of them
     const elsewhere = await seedSpace(db, 'evalcases-b');
-    expect(
-      await withWorkspaceTx(
-        db,
-        { userId: elsewhere.userId, workspaceId: elsewhere.workspaceId },
-        (tx) => readEvalCases(tx),
-      ),
-    ).toEqual([]);
+    const inB = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
+      withWorkspaceTx(db, { userId: elsewhere.userId, workspaceId: elsewhere.workspaceId }, fn);
+    expect(await inB((tx) => readEvalCases(tx))).toEqual([]);
+    expect(await inB((tx) => findEvalRuns(tx))).toEqual([]);
+    expect(await inB((tx) => scoreEvalRuns(tx, [runA]))).toEqual([]);
 
     const flow2 = rs[1] as unknown as { flow_id: string };
     const seen = await playRound(flow2.flow_id, round(sha()));

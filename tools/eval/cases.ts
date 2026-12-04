@@ -1,10 +1,12 @@
 // pnpm eval:cases —— 评测用例手动批量回放（docs/06 §8 第 6 项，P10e）：从一个空间冻结的评测用例里选一批，
 // 按每例当时那一轮的计划重跑「准备 → AI 步 → 宿主机回放判定」，像 Bot 第一次看到这张单（不带打回意见、答复、
-// 补充说明），再给报告。完整回放器和按成绩选路由是 M2。
+// 补充说明），再给报告。每批的成绩按配置（引擎、模型、thinking、Skill 版本）记进库里的评测批次（M2f-1），
+// 用 pnpm eval:compare 对比；按成绩选路由是 M2f-2。
 //
 //   pnpm eval:cases --space <空间> --list                     只列用例
 //   pnpm eval:cases --space <空间> [id 前缀…] [--project 名] [--label approved|rejected] [--limit N]
-//                   [--thinking low|medium|high] [--engine real|drill] [--yes] [--as 邮箱]
+//                   [--thinking low|medium|high] [--engine real|drill] [--model 模型]
+//                   [--skills frozen|current] [--name 配置名] [--yes] [--as 邮箱]
 //
 // 隔离：每例把相关仓的基线提交推到模拟 GitLab 的 eval/ 命名空间里本例专用的仓，主分支停在基线；回放推的 fix/
 // 分支只落在那里，不碰原仓，也不改原单、轮次、用例。收尾删掉本次建的仓、工作目录；容器随执行器清掉。
@@ -19,12 +21,16 @@ import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import {
   createDb,
+  currentSkillsOf,
+  finishEvalRun,
   readEvalCases,
+  recordEvalResult,
   replayPlanOf,
+  startEvalRun,
   withWorkspaceTx,
   type FrozenCase,
 } from '@cloudcraft/server';
-import pg from 'pg';
+import type { NodeSkills } from '@cloudcraft/core-protocol';
 import { ROOT, git, withSim } from '../fixtures/lib.ts';
 import { botToken } from '../fixtures/seed.ts';
 import { checkRoundIsolation, type Usage } from '../runner/fix-round.ts';
@@ -37,10 +43,11 @@ import {
   failedStage,
   overlap,
   parseCaseArgs,
+  runName,
   tally,
   type CaseStage,
 } from './cases-lib.ts';
-import { addUsage, costOf, k, pct, pricing, usageText, usd } from './common.ts';
+import { addUsage, costOf, k, pct, pricing, spaceOf, usageText, usd } from './common.ts';
 
 const EVAL_NAMESPACE = 'eval';
 type Out = Record<string, unknown>;
@@ -58,37 +65,12 @@ const api = c.CC_LLM_API ?? 'openai-responses';
 const price = pricing(c);
 const short8 = (id: string) => id.slice(0, 8);
 
-/**
- * 空间和读用例的身份（不填 --as 用最早的成员，即建空间的人）：只查编号（迁移账号，和演练找演示团队一样），
- * 读用例本身走空间自己的事务
- */
-async function spaceOf(space: string, as: string | null) {
-  const m = new pg.Client({ connectionString: databaseUrls(c).migrator });
-  await m.connect();
-  try {
-    const r = await m.query<{ ws: string; user: string }>(
-      `select w.id as ws, u.id as user
-         from workspaces w
-         join workspace_members wm on wm.workspace_id = w.id and wm.status = 'active'
-              and wm.account_type = 'human' and wm.deleted_at is null
-         join users u on u.id = wm.user_id
-        where (w.slug = $1 or w.name = $1) and ($2::text is null or u.email = $2)
-        order by wm.created_at
-        limit 1`,
-      [space, as],
-    );
-    return (
-      r.rows[0] ??
-      fail(as ? `空间「${space}」里没有 ${as}` : `没有叫「${space}」的空间，或它没有成员`)
-    );
-  } finally {
-    await m.end();
-  }
-}
-
-const who = await spaceOf(a.space!, a.as);
+const who = await spaceOf(c, a.space!, a.as);
 const db = createDb(databaseUrls(c).app, { max: 4 });
-const cases = await withWorkspaceTx(db, { userId: who.user, workspaceId: who.ws }, (tx) =>
+/** the workspace's own transaction (RLS applies) */
+const inSpace = <T>(fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
+  withWorkspaceTx(db, { userId: who.user, workspaceId: who.ws }, fn);
+const cases = await inSpace((tx) =>
   readEvalCases(tx, {
     ...(a.ids.length ? { ids: a.ids } : {}),
     ...(a.project ? { project: a.project } : {}),
@@ -96,7 +78,7 @@ const cases = await withWorkspaceTx(db, { userId: who.user, workspaceId: who.ws 
     limit: a.ids.length ? 200 : a.limit,
   }),
 );
-await db.close();
+const model = a.engine === 'real' ? (a.model ?? c.CC_LLM_MODEL ?? null) : null;
 
 if (a.list || !cases.length) {
   if (!cases.length) console.log('没有符合条件的评测用例');
@@ -115,6 +97,7 @@ if (a.list || !cases.length) {
         x.ticket.title.slice(0, 40),
       ].join('  '),
     );
+  await db.close();
   process.exit(0);
 }
 
@@ -130,9 +113,37 @@ if (a.engine === 'real') {
   );
   if (!a.yes) {
     console.log('· 真实模型要花钱，确认后加 --yes 再跑；只想走通流程用 --engine drill');
+    await db.close();
     process.exit(0);
   }
 }
+
+// Skills of each project as they are now (--skills current), by project id
+const skillsNow = new Map<string, Record<string, NodeSkills>>();
+if (a.skills === 'current')
+  for (const p of new Set(cases.map((x) => x.project_id)))
+    skillsNow.set(p, await inSpace((tx, ctx) => currentSkillsOf(tx, ctx, p)));
+const config = {
+  engine: a.engine === 'real' ? 'pi' : 'drill',
+  model,
+  api: a.engine === 'real' ? api : null,
+  thinking: a.engine === 'real' ? a.thinking : null,
+  skills: a.skills,
+};
+const runId = await inSpace((tx, ctx) =>
+  startEvalRun(tx, ctx, {
+    name: runName(a, model),
+    config,
+    selection: {
+      ids: a.ids,
+      project: a.project,
+      label: a.label,
+      limit: a.limit,
+      cases: cases.map((x) => x.id),
+    },
+  }),
+);
+console.log(`· 评测批次 ${short8(runId)}「${runName(a, model)}」`);
 
 interface CaseResult {
   c: FrozenCase;
@@ -157,7 +168,7 @@ await withSim(c, async (simBase) => {
   const proxy = await startLlmProxy({
     upstream:
       a.engine === 'real'
-        ? { api, baseUrl: c.CC_LLM_BASE_URL!, apiKey: c.CC_LLM_API_KEY!, model: c.CC_LLM_MODEL! }
+        ? { api, baseUrl: c.CC_LLM_BASE_URL!, apiKey: c.CC_LLM_API_KEY!, model: model! }
         : // the drill engine never calls it; the executor still needs a proxy to talk to
           { api, baseUrl: 'http://127.0.0.1:9', apiKey: 'drill', model: 'drill' },
     port: 0,
@@ -200,12 +211,27 @@ await withSim(c, async (simBase) => {
       if (!reset.ok) throw new Error(`测试环境数据没能复原（${reset.status}）`);
       const r = await replayCase(x, path.join(scratch, short8(x.id)));
       results.push(r);
+      await inSpace((tx, ctx) =>
+        recordEvalResult(tx, ctx, runId, {
+          case_id: x.id,
+          stage: r.stage,
+          reason: r.reason,
+          ms: r.ms,
+          usage: r.usage,
+          cost_usd: costOf(r.usage, price, api),
+          bot_files: r.bot_files,
+          notes: r.notes,
+        }),
+      );
       console.log(line(r));
     }
   } catch (e) {
     console.error(`\n✗ ${(e as Error).message}`);
     process.exitCode = 1;
   } finally {
+    await inSpace((tx, ctx) =>
+      finishEvalRun(tx, ctx, runId, process.exitCode ? 'failed' : stopping ? 'stopped' : 'done'),
+    ).catch((e: unknown) => console.error(`· 批次状态没写上：${(e as Error).message}`));
     if (results.length) {
       summary(results);
       const out = path.join(
@@ -216,9 +242,13 @@ await withSim(c, async (simBase) => {
       fs.mkdirSync(path.dirname(out), { recursive: true });
       fs.writeFileSync(out, JSON.stringify(report(started, results), null, 2));
       console.log(`\n· 结果另存在 ${out}`);
+      console.log(
+        `· 成绩记在评测批次 ${short8(runId)}，对比：pnpm eval:compare --space ${a.space} ${short8(runId)} <另一批>`,
+      );
     }
     await h.close();
     await proxy.close();
+    await db.close();
     for (const full of made)
       await fetch(`${simBase}/__sim/gitlab/projects?path=${encodeURIComponent(full)}`, {
         method: 'DELETE',
@@ -309,6 +339,7 @@ await withSim(c, async (simBase) => {
         repo: (spec) => ({ clone_url: evalRepo.get(spec.name)!, ref: 'main' }),
         branch: `fix/eval/c${short8(x.id)}`,
         envUrl,
+        ...(a.skills === 'current' ? { skills: skillsNow.get(x.project_id) ?? {} } : {}),
         ...(Object.keys(patches).length
           ? {
               engine: {
@@ -541,10 +572,13 @@ function summary(rs: CaseResult[]) {
 
 function report(started: Date, rs: CaseResult[]) {
   return {
+    run: runId,
+    name: runName(a, model),
+    config,
     started_at: started.toISOString(),
     space: a.space,
     engine: a.engine,
-    model: a.engine === 'real' ? c.CC_LLM_MODEL : null,
+    model,
     api,
     thinking: a.thinking,
     pricing_per_million_usd: price,
@@ -570,7 +604,7 @@ function report(started: Date, rs: CaseResult[]) {
       usage: r.usage,
       cost_usd: costOf(r.usage, price, api),
       frozen_model: r.c.model,
-      this_model: a.engine === 'real' ? c.CC_LLM_MODEL : 'drill',
+      this_model: model ?? 'drill',
       bot_files: r.bot_files,
       human_files: r.human_files,
       overlap: overlap(r.bot_files, r.human_files),
