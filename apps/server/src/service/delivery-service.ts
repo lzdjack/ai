@@ -36,6 +36,8 @@ import {
   type DeliveryCard,
   type DeliveryNodeView,
   type DeliveryView,
+  type EnvRollback,
+  type RollbackVerification,
   type MergeReviewRequest,
   type RetestRequest,
   type RetryDeliveryRequest,
@@ -64,6 +66,7 @@ import {
   repoTargets,
   repos,
   reviews,
+  rollbacks,
   roundRepoSlices,
   rounds,
   testRecords,
@@ -2455,7 +2458,13 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
     .orderBy(asc(environments.sortOrder), asc(environments.createdAt));
   const live = envs.length
     ? await tx
-        .select({ env: releaseTasks.environmentId, version: releaseTasks.version })
+        .select({
+          env: releaseTasks.environmentId,
+          version: releaseTasks.version,
+          commit: releaseTasks.buildCommit,
+          ticketId: releaseTasks.ticketId,
+          at: releaseTasks.updatedAt,
+        })
         .from(releaseTasks)
         .where(
           and(
@@ -2483,19 +2492,30 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
         prod_deployers: rc.rc.envDeployerRules.production ?? { type: 'anyone' as const },
       }
     : null;
+  const shown = envs.filter((e) => e.envTier === 'test_gate' || e.envTier === 'production');
+  const rolled = await rollbacksAfter(
+    tx,
+    t.id,
+    shown.map((e) => e.id),
+    live,
+  );
   return {
     rc: rc?.rc ?? null,
-    environments: envs
-      .filter((e) => e.envTier === 'test_gate' || e.envTier === 'production')
-      .map((e) => ({
+    environments: shown.map((e) => {
+      const r = rolled.get(e.id) ?? null;
+      return {
         id: e.id,
         env_code: e.envCode,
         name: e.name,
         tier: e.envTier,
         entry_url: e.entryUrl,
-        live_version: live.find((x) => x.env === e.id)?.version ?? null,
-        previous_version: live.filter((x) => x.env === e.id)[1]?.version ?? null,
-      })),
+        live_version: r ? r.to_version : (live.find((x) => x.env === e.id)?.version ?? null),
+        previous_version: r
+          ? r.from_version
+          : (live.filter((x) => x.env === e.id)[1]?.version ?? null),
+        rolled_back: r,
+      };
+    }),
     config:
       rc && policies
         ? {
@@ -2509,8 +2529,59 @@ async function viewFacts(tx: Tx, t: typeof tickets.$inferSelect) {
     userIds: [
       ...(await assigneesOf(tx, t.id)),
       ...Object.values(policies ?? {}).flatMap((p) => p.users ?? []),
+      ...[...rolled.values()].map((r) => r.operator_id),
     ],
   };
+}
+
+/**
+ * Per environment, the emergency rollback done after its last release (newest first in `live`):
+ * what is live now came from it. It covers the ticket when it went back to a version released
+ * before the ticket's own (or one released elsewhere), not to the ticket's version or a later one.
+ */
+async function rollbacksAfter(
+  tx: Tx,
+  ticketId: string,
+  envIds: string[],
+  live: {
+    env: string;
+    version: string | null;
+    commit: string | null;
+    ticketId: string;
+    at: Date;
+  }[],
+) {
+  const out = new Map<string, EnvRollback>();
+  if (!envIds.length) return out;
+  const rows = await tx
+    .select()
+    .from(rollbacks)
+    .where(and(inArray(rollbacks.environmentId, envIds), eq(rollbacks.status, 'done')))
+    .orderBy(desc(rollbacks.finishedAt));
+  for (const envId of envIds) {
+    const r = rows.find((x) => x.environmentId === envId);
+    const tasks = live.filter((x) => x.env === envId);
+    if (!r?.finishedAt || (tasks[0] && tasks[0].at >= r.finishedAt)) continue;
+    const from = r.beforeSnapshot as { version: string | null; commit: string | null };
+    const to = r.targetSnapshot as { version: string | null; commit: string | null };
+    const mine = tasks.find((x) => x.ticketId === ticketId);
+    const back = tasks.find(
+      (x) => (!!to.commit && x.commit === to.commit) || (!!to.version && x.version === to.version),
+    );
+    const v = r.verification as RollbackVerification | null;
+    out.set(envId, {
+      id: r.id,
+      from_version: from.version,
+      to_version: to.version,
+      operator_id: r.operatorId!,
+      reason: r.reason,
+      finished_at: r.finishedAt.toISOString(),
+      readback: v?.readback ?? 'pending',
+      business: v?.business ?? 'pending',
+      covers_ticket: !!mine && (!back || back.at < mine.at),
+    });
+  }
+  return out;
 }
 
 async function peopleOf(tx: Tx, ids: (string | null | undefined)[]) {

@@ -13,6 +13,7 @@ import {
   ChevronDownIcon,
   CloseIcon,
   CopyIcon,
+  HistoryIcon,
   KeyIcon,
   LoaderIcon,
   LockIcon,
@@ -83,6 +84,8 @@ export interface ReleaseActions {
   onReleaseProd: () => void;
   /** 改 › next to an account: set it up again */
   onAccount: (which: 'provider' | 'code') => void;
+  /** 看回滚详情 ›: the emergency rollback page on that rollback, when its plugin is on */
+  onRollback?: (id: string) => void;
 }
 
 export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
@@ -337,14 +340,16 @@ export function ReleasePanel({
                   <Tag tone={e.tag.tone}>{e.tag.text}</Tag>
                 </div>
                 <div className="row g8">
-                  <span className="mono f15 w6">{e.from}</span>
+                  <span className={`mono f15 w6${e.fromStruck ? ' wb-env-old' : ''}`}>
+                    {e.from}
+                  </span>
                   {e.to ? (
                     <>
                       <span className="t3">
                         <ArrowRightIcon />
                       </span>
                       <span
-                        className={`${e.to.mono ? 'mono f15 w7' : 'f13 w6'} ${e.to.struck ? 'wb-env-old' : 'wb-env-new'}`}
+                        className={`${e.to.mono ? 'mono f15 w7' : 'f13 w6'} ${e.to.struck ? 'wb-env-old' : e.fromStruck ? '' : 'wb-env-new'}`}
                       >
                         {e.to.text}
                       </span>
@@ -358,6 +363,24 @@ export function ReleasePanel({
             </div>
           ))}
         </Card>
+        {vm.rollback ? (
+          <div className="row g10 wb-rel-rolled">
+            <HistoryIcon width={18} height={18} className="wb-rel-rolled-ic" />
+            <div className="col grow" style={{ minWidth: 0 }}>
+              <b className="f13">{vm.rollback.title}</b>
+              <span className="f12 t2">{vm.rollback.sub}</span>
+            </div>
+            {a.onRollback ? (
+              <button
+                type="button"
+                className="wb-link f12 wb-rel-rolled-go"
+                onClick={() => a.onRollback!(vm.rollback!.id)}
+              >
+                {t('rel.rb.detail')}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {vm.bundle ? (
           <Card style={{ padding: '12px 16px 14px' }}>
             <div className="row g8" style={{ marginBottom: 10 }}>
@@ -401,7 +424,9 @@ export function ReleasePanel({
             <tbody>
               {vm.table.rows.map((r) => (
                 <tr key={r.stage}>
-                  <td className={`w6${r.result.tone === 'red' ? ' is-err' : ''}`}>{r.stage}</td>
+                  <td className={`w6${r.result.tone === 'red' && !r.calm ? ' is-err' : ''}`}>
+                    {r.stage}
+                  </td>
                   <td className="t2" title={r.what}>
                     {r.what}
                   </td>

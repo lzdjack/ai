@@ -146,6 +146,11 @@
   border: 1.5px dashed var(--hair);
   border-radius: 12px;
 }
+.rb-ph.is-offline {
+  height: auto;
+  margin-top: 2px;
+  padding: 10px;
+}
 .rb-foot {
   padding: 8px 6px 0;
   line-height: 1.5;
@@ -335,6 +340,9 @@
   max-width: 460px;
   white-space: pre-line;
 }
+.rb-empty-b.is-wide {
+  max-width: 660px;
+}
 .rb-empty-note {
   margin-top: 14px;
   padding: 8px 10px;
@@ -349,6 +357,9 @@
 }
 .rb-side {
   padding: 14px 16px;
+}
+.rb-side.is-off {
+  opacity: 0.6;
 }
 .rb-reason {
   width: 100%;

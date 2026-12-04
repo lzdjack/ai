@@ -740,19 +740,6 @@ function LiveApp({
       (x.is_assignee && (x.status === 'in_review' || x.status === 'needs_help')) ||
       !!x.waiting_on_me,
   ).length;
-  const release = useReleaseTab({
-    ws,
-    me,
-    live,
-    detail,
-    active: tab === 'release' && dock === 'chat',
-    onChanged: () => {
-      void loadList();
-      void loadReleases();
-      if (selected) void loadDetail(selected);
-    },
-  });
-  const onRelease = tab === 'release' && !!release.panel;
   const slots = usePluginSlots({
     ws,
     me,
@@ -766,7 +753,26 @@ function LiveApp({
       setSettingsSection('accounts');
       setDock('settings');
     },
+    onRunners: () => {
+      slots.closePage();
+      setSettingsSection('executors');
+      setDock('settings');
+    },
   });
+  const release = useReleaseTab({
+    ws,
+    me,
+    live,
+    detail,
+    active: tab === 'release' && dock === 'chat',
+    onRollback: slots.openRollback,
+    onChanged: () => {
+      void loadList();
+      void loadReleases();
+      if (selected) void loadDetail(selected);
+    },
+  });
+  const onRelease = tab === 'release' && !!release.panel;
   const releaseWaiting = releases?.items.filter((x) => x.group === 'waiting').length ?? 0;
   // a notice clicked in the drawer: its ticket (the release tab for a release step), or the page
   // where a broken connector is fixed

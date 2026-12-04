@@ -7,6 +7,29 @@ import { flowInstances, nodeRuns, runners, workItems } from '../db/schema/index.
 
 export const leaseOwner = (runnerId: string) => `runner:${runnerId}`;
 
+/** an executor counts as online while its last heartbeat is this fresh */
+const HEARTBEAT_FRESH = sql`r.last_heartbeat_at > now() - interval '1 minute'`;
+
+/**
+ * Whether a release executor would take a step now (online, not draining) and, either way, the one
+ * seen last: what a page shows instead of waiting for nobody.
+ */
+export async function releaseExecutorState(tx: Tx) {
+  const r = await tx.execute<{ name: string; last_heartbeat_at: Date | null; ready: boolean }>(sql`
+    select r.name, r.last_heartbeat_at,
+           coalesce(r.status = 'online' and not r.drain_mode and ${HEARTBEAT_FRESH}, false) as ready
+      from runners r
+     where r.deleted_at is null and r.status <> 'revoked' and 'release' = any(r.runner_roles)
+     order by 3 desc, r.last_heartbeat_at desc nulls last
+     limit 1`);
+  const x = r.rows[0];
+  return {
+    online: x?.ready ?? false,
+    last_name: x?.name ?? null,
+    last_seen_at: x?.last_heartbeat_at ? new Date(x.last_heartbeat_at).toISOString() : null,
+  };
+}
+
 export async function getRunner(tx: Tx, runnerId: string) {
   const [r] = await tx.select().from(runners).where(eq(runners.id, runnerId));
   return r!;
@@ -169,7 +192,7 @@ export async function listRunnerRows(tx: Tx) {
                where e.entity_type = 'runners' and e.entity_id = r.id
                  and 'drain_mode' = any(e.changed_fields)
                order by e.seq desc limit 1) end as drain,
-           coalesce(r.last_heartbeat_at > now() - interval '1 minute', false) as online,
+           coalesce(${HEARTBEAT_FRESH}, false) as online,
            (select count(*)::int from work_items w
              where w.status = 'leased' and w.lease_expires_at > now()
                and w.lease_owner = ${leaseOwner('')} || r.id::text) as running_steps

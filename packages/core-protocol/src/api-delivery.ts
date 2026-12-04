@@ -2,6 +2,7 @@
 // release to test, retest, merge back to main, release to production. One delivery flow per approved
 // round; its node runs are the progress, merge_requests / release_tasks / test_records the records.
 import { Type, type Static } from 'typebox';
+import type { RollbackVerification } from './api-rollback.ts';
 import { RestartFrom, type RestartChoices } from './api-tickets.ts';
 
 /** release_tasks.status (06 §3.3) */
@@ -25,6 +26,20 @@ export const RELEASE_STATUSES = [
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
 
 /** release_steps.slot (06 §7.1 craft slots + notify) */
+/** An emergency rollback as the release tab shows it (M2q-2). */
+export interface EnvRollback {
+  id: string;
+  from_version: string | null;
+  to_version: string | null;
+  operator_id: string;
+  reason: string;
+  finished_at: string;
+  readback: RollbackVerification['readback'];
+  business: RollbackVerification['business'];
+  /** it went back to before this ticket's release: the ticket's change is no longer live */
+  covers_ticket: boolean;
+}
+
 export const RELEASE_SLOTS = ['build', 'publish', 'release', 'verify', 'notify'] as const;
 export type ReleaseSlot = (typeof RELEASE_SLOTS)[number];
 
@@ -380,6 +395,11 @@ export interface DeliveryView {
     live_version: string | null;
     /** the version live before that one */
     previous_version: string | null;
+    /**
+     * an emergency rollback done after the last release here (then live_version is the version it
+     * went back to); null when a release came after it or there was none
+     */
+    rolled_back: EnvRollback | null;
   }[];
   /** the release settings of the ticket's target; null when the project has none yet */
   config: {

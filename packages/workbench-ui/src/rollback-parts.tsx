@@ -252,6 +252,8 @@ export function RowNotice(p: { row: Rolled }) {
 export function ConfirmCard(p: {
   place: Place;
   prod: boolean;
+  /** no release executor online: nothing to read, nothing to confirm */
+  offline?: boolean;
   row: Rolled | null;
   preview: Preview | null;
   tools: RollbackTools;
@@ -302,6 +304,16 @@ export function ConfirmCard(p: {
             {t('rb.again')}
           </button>
         )}
+      </>
+    );
+  else if (p.offline)
+    body = (
+      <>
+        <button type="button" className="cc-btn cc-btn-sm cc-btn-sec rb-go" disabled>
+          <HistoryIcon width={15} height={15} />
+          {t('rb.confirm')}
+        </button>
+        <div className="f11 t3 rb-hint">{t('rb.no_executor.confirm')}</div>
       </>
     );
   else if (!preview) body = <div className="f12 t3 rb-hint">{t('rb.confirm_wait')}</div>;
@@ -387,14 +399,25 @@ export function ConfirmCard(p: {
     );
 
   return (
-    <div className="card rb-side">
+    <div className={`card rb-side${p.offline ? ' is-off' : ''}`}>
       <div className="row g8">
         <span className="wb-sec grow">{t('rb.confirm')}</span>
         <span className={`wb-tag ${p.prod ? 'is-red' : 'is-orange'}`}>
           {place.env_code} {place.environment_name}
         </span>
       </div>
-      {from && to ? (
+      {p.offline ? (
+        <div style={{ marginTop: 6 }}>
+          <div className="rb-kv">
+            <span className="t2 grow">{t('rb.diff.now')}</span>
+            <span className="mono f13 t3">—</span>
+          </div>
+          <div className="rb-kv">
+            <span className="t2 grow">{t('rb.target')}</span>
+            <span className="mono f13 t3">—</span>
+          </div>
+        </div>
+      ) : from && to ? (
         <div style={{ marginTop: 6 }}>
           <div className="rb-kv">
             <span className="t2 grow">{t('rb.diff.now')}</span>

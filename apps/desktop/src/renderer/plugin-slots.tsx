@@ -43,6 +43,7 @@ export function usePluginSlots(o: {
   setTab: (t: TicketTab) => void;
   projects: { id: string; name: string }[];
   onAccounts: () => void;
+  onRunners: () => void;
 }) {
   const { ws, me, live, detail, tab, setTab } = o;
   const calls = useMemo(() => pluginCalls(ws), [ws]);
@@ -198,6 +199,7 @@ export function usePluginSlots(o: {
         projects={o.projects}
         focus={focus}
         onAccounts={o.onAccounts}
+        onRunners={o.onRunners}
       />
     ) : open.page === 'token_cost' ? (
       <TokenCostPage
@@ -211,6 +213,11 @@ export function usePluginSlots(o: {
       <PluginDockPage key={viewKey(open)} calls={calls} v={open} onSettings={openSettings} />
     ),
     closePage: () => setPage(null),
+    /** the emergency rollback page on one rollback; null while no plugin offers that page */
+    openRollback: (() => {
+      const v = views.of('dock.items').find((x) => x.page === 'rollback');
+      return v ? (id: string) => openPage(v, id) : null;
+    })(),
     /** the page of the plugin a notice comes from, on what it is about; false when it has none now */
     openNotice: (n: NotificationItem) => {
       const by = extPluginOf(n.event_type);

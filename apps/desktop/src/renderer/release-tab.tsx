@@ -40,6 +40,8 @@ export function useReleaseTab(o: {
   stage?: ReleaseStage;
   /** the Dock draws the round, environment and state in its own header */
   bare?: boolean;
+  /** 看回滚详情 ›: open the emergency rollback page on a rollback (absent when its plugin is off) */
+  onRollback?: ((id: string) => void) | null;
 }): { panel: ReactNode; rail: ReactNode; dialogs: ReactNode; vm: ReleaseVM | null } {
   const t = useT();
   const calls = useMemo(() => deliveryCalls(o.ws), [o.ws]);
@@ -144,6 +146,7 @@ export function useReleaseTab(o: {
     onRejectTest: (task) => setReject({ kind: 'test', task }),
     onRequestMain: () => act(t('rel.main_request'), () => calls.requestMain(id)),
     onReleaseProd: () => act(t('rel.prod'), () => calls.releaseProd(id)),
+    ...(o.onRollback ? { onRollback: o.onRollback } : {}),
     onAccount: (which) => {
       const c =
         which === 'provider' ? view.config?.provider_connector_id : view.config?.code_connector_id;

@@ -2,11 +2,13 @@
 // plugin whose view it is, so the page knows no provider and no plugin by name.
 import type {
   CapabilityList,
+  ReleaseExecutorState,
   RollbackHistory,
   RollbackHistoryEntry,
   RollbackPreview,
   RollbackRow,
   RollbackTarget,
+  RollbackTargetList,
 } from '@cloudcraft/core-protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PluginCalls } from './plugin-slots.tsx';
@@ -64,8 +66,8 @@ export function rollbackTools(calls: RollbackPageCalls, moduleId: string) {
           caps.items.some(
             (c) => c.module_id === moduleId && c.tool.name === tool && c.gate.allowed,
           );
-        if (!may('targets')) return { places: [], rows: [] };
-        const { items } = await run<{ items: RollbackTarget[] }>(x.id, 'targets');
+        if (!may('targets')) return { places: [], rows: [], executor: null };
+        const { items, release_executor } = await run<RollbackTargetList>(x.id, 'targets');
         const rows = items.length
           ? (await run<{ items: RollbackRow[] }>(x.id, 'records')).items
           : [];
@@ -77,6 +79,7 @@ export function rollbackTools(calls: RollbackPageCalls, moduleId: string) {
             can_run: may('rollback'),
           })),
           rows: rows.map((r): Rolled => ({ ...r, project_id: x.id })),
+          executor: release_executor as ReleaseExecutorState | null,
         };
       };
       const all = await Promise.all(projects.map(one));
@@ -84,6 +87,8 @@ export function rollbackTools(calls: RollbackPageCalls, moduleId: string) {
       return {
         places: all.flatMap((x) => x.places).sort((a, b) => rank(a) - rank(b)),
         rows: all.flatMap((x) => x.rows),
+        /** release executors belong to the workspace: any project's answer tells */
+        executor: all.find((x) => x.executor)?.executor ?? null,
       };
     },
     history: (p: Place) => run<RollbackHistory>(p.project_id, 'history', at(p)),
@@ -118,7 +123,12 @@ export type RollbackTools = ReturnType<typeof rollbackTools>;
 
 /** Reads once per key (null: nothing to read); an answer for an earlier key is dropped. */
 export function useRead<T>(key: string | null, read: () => Promise<T>) {
-  const [got, setGot] = useState<{ key: string; data?: T; error?: string } | null>(null);
+  const [got, setGot] = useState<{
+    key: string;
+    data?: T;
+    error?: string;
+    code?: string;
+  } | null>(null);
   const [round, setRound] = useState(0);
   const fn = useRef(read);
   fn.current = read;
@@ -128,7 +138,10 @@ export function useRead<T>(key: string | null, read: () => Promise<T>) {
     setGot(null);
     fn.current().then(
       (data) => live && setGot({ key, data }),
-      (e: unknown) => live && setGot({ key, error: refusal(e).text }),
+      (e: unknown) => {
+        const r = refusal(e);
+        if (live) setGot({ key, error: r.text, code: r.code });
+      },
     );
     return () => {
       live = false;
@@ -140,6 +153,8 @@ export function useRead<T>(key: string | null, read: () => Promise<T>) {
     loading: key !== null && !mine,
     data: mine?.data,
     error: mine?.error,
+    /** the refusal's code, when it gave one */
+    code: mine?.code,
     reload,
   };
 }
