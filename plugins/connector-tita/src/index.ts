@@ -5,6 +5,8 @@
 //            their products, then matched back locally. delivery_key is the node instance id, so the
 //            same entry is never collected twice and every new entry is a new hand-over (06 §4.2);
 //            fixers are the instance's owners (several allowed, 05 step 2).
+//   states:  one GET per order the core still works on; status_code withdrawn or gone (404) is
+//            withdrawn, finished is closed (M2k-1). The code is the simulator's, an assumption (06 §15).
 //   errors start with the HTTP status ("401 …"), which the core reads to tell a dead credential.
 // Assumption (06 §15 item 2, not tried on the company's Tita; 07 §10): the API shape the simulator
 // serves — /open-api/v1/{me,products,work-orders}, Bearer tenant token, node instances with owners,
@@ -13,6 +15,7 @@
 import type {
   ExternalPerson,
   IntakeItem,
+  SourceState,
   TicketSourceConnector,
   VerifyResult,
 } from '@cloudcraft/core-protocol';
@@ -249,6 +252,29 @@ const connector: TicketSourceConnector = {
       }
     }
     return { items: [...items.values()].slice(0, limit), total };
+  },
+
+  async states(config, credential, externalIds) {
+    const a = api(config, credential);
+    const out: SourceState[] = [];
+    for (const id of externalIds) {
+      try {
+        const o = await a.get<{ status_code: string }>(`/work-orders/${encodeURIComponent(id)}`);
+        out.push({
+          external_id: id,
+          state:
+            o.status_code === 'withdrawn'
+              ? 'recalled'
+              : o.status_code === 'finished'
+                ? 'closed'
+                : 'open',
+        });
+      } catch (e) {
+        if (!/^404 /.test((e as Error).message)) throw e;
+        out.push({ external_id: id, state: 'recalled' });
+      }
+    }
+    return out;
   },
 };
 

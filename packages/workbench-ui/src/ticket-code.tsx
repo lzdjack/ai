@@ -13,8 +13,9 @@ import {
   UndoIcon,
   useT,
 } from '@cloudcraft/ui-kit';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { diffBlocks, splitRows, type DiffLine } from './diff-map.ts';
+import type { DoubtVM } from './types.ts';
 import {
   Checkbox,
   CodeText,
@@ -101,6 +102,10 @@ export function TicketCode(p: {
   roundPick: ReactNode;
   /** open on this file ("<repo>/<path>"), when the round has it */
   file?: string | null;
+  /** and pick this line of it (a doubt of 独立复核 was clicked) */
+  line?: number | null;
+  /** 独立复核's doubts of this round: 「疑点 N」 on the lines they name */
+  doubts?: DoubtVM[] | undefined;
   /** the caller reviews this round: a line can go with the send-back */
   attached: CodeLocation | null;
   onAttach?: (l: CodeLocation | null) => void;
@@ -245,6 +250,8 @@ export function TicketCode(p: {
             attached={p.attached}
             onAttach={p.onAttach}
             onFullFile={(line) => p.onFullFile(file.key, line)}
+            focus={file.key === p.file ? (p.line ?? null) : null}
+            tags={tagsOf(p.doubts, file.key)}
           />
         ) : (
           <Nothing
@@ -266,7 +273,17 @@ export function TicketCode(p: {
   );
 }
 
+/** new line → the numbers of the doubts on it */
+function tagsOf(doubts: DoubtVM[] | undefined, key: string) {
+  const m = new Map<number, number[]>();
+  for (const d of doubts ?? [])
+    if (d.file === key && d.line !== null) m.set(d.line, [...(m.get(d.line) ?? []), d.no]);
+  return m;
+}
+
 function FileDiff(p: {
+  focus: number | null;
+  tags: Map<number, number[]>;
   file: TreeFile;
   view: 'split' | 'unified';
   seen: boolean;
@@ -282,6 +299,26 @@ function FileDiff(p: {
   const [sel, setSel] = useState<DiffLine | null>(null);
   const selKey = sel ? lineKey(sel) : null;
   useEffect(() => setSel(null), [p.view]);
+  // a doubt opened this file: unfold its line, pick it, bring it into view
+  const lines = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (p.focus === null) return;
+    const b = blocks.find((x) => x.lines.some((l) => l.new === p.focus));
+    if (!b) return;
+    if (b.kind !== 'lines') setOpen((o) => new Set(o).add(b.id));
+    setSel(b.lines.find((l) => l.new === p.focus)!);
+    requestAnimationFrame(() =>
+      lines.current?.querySelector('.rv-cl.is-sel')?.scrollIntoView({ block: 'center' }),
+    );
+  }, [blocks, p.focus]);
+  const tag = (l: DiffLine | null) =>
+    l?.new != null
+      ? p.tags.get(l.new)?.map((n) => (
+          <span key={n} className="cc-tag cc-tag-o rv-doubt-tag">
+            {t('wb.second.tag', { n })}
+          </span>
+        ))
+      : null;
   const card = sel ? (
     <LineCard
       file={f}
@@ -304,6 +341,7 @@ function FileDiff(p: {
               <span className="n is-new">{l.new}</span>
               <span className="s">{sign(l)}</span>
               <CodeText path={f.path} text={l.text} />
+              {tag(l)}
             </div>
             {lineKey(l) === selKey ? card : null}
           </div>
@@ -322,6 +360,7 @@ function FileDiff(p: {
                   <span className="n">{l ? (side ? l.new : l.old) : ''}</span>
                   <span className="s">{sign(l)}</span>
                   {l ? <CodeText path={f.path} text={l.text} /> : <span className="c" />}
+                  {side === 1 ? tag(l) : null}
                 </div>
               ))}
             </div>
@@ -357,7 +396,7 @@ function FileDiff(p: {
         </div>
       ) : (
         <ScrollArea className="grow" style={{ minHeight: 0 }}>
-          <div className="rv-lines">
+          <div className="rv-lines" ref={lines}>
             {blocks.map((b, i) =>
               b.kind === 'lines' || open.has(b.id) ? (
                 <div key={b.id}>{rows(b.lines)}</div>

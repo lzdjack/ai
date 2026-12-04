@@ -82,6 +82,7 @@ import {
 import { RUN_NODE, pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
+import { assertNotRecalled } from './source-recall-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
@@ -583,6 +584,8 @@ export function startTestRelease(
     }
     if (t.status !== 'approved' || t.currentRound !== req.round_no)
       throw new ApiFailure(409, 'delivery.not_approved');
+    // the report was withdrawn on its platform: a fixer decides first (M2k-1)
+    assertNotRecalled(t);
     const [round] = await tx
       .select()
       .from(rounds)
@@ -1236,6 +1239,7 @@ export function releaseProd(db: Db, userId: string, ws: string, ticketId: string
       throw new ApiFailure(409, 'delivery.prod_gates_open', gates);
     const gate = await waitingNode(tx, flow.id, (k) => k === 'prod_request');
     if (!gate) throw new ApiFailure(409, 'delivery.prod_not_ready');
+    assertNotRecalled(t);
     const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'prod_request'));
     const rc = await releaseConfig(tx, c.release_config_id);
     if (

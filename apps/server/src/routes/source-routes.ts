@@ -16,6 +16,8 @@ import {
   UpdateRepoRequest,
   VerifyConnectorRequest,
   SetReviewMark,
+  MarkFindingRequest,
+  SourceRecallRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -26,6 +28,8 @@ import { ApiFailure } from '../service/errors.ts';
 import { evidenceFile } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
 import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
+import { markFinding, retrySecondReview } from '../service/second-review-service.ts';
+import { decideSourceRecall } from '../service/source-recall-service.ts';
 import * as src from '../service/source-service.ts';
 import * as takeover from '../service/takeover-service.ts';
 import * as tk from '../service/ticket-service.ts';
@@ -39,6 +43,12 @@ const Round = Type.Object({
   ws: Type.String({ format: 'uuid' }),
   id: Type.String({ format: 'uuid' }),
   no: Type.Integer({ minimum: 1 }),
+});
+const Finding = Type.Object({
+  ws: Type.String({ format: 'uuid' }),
+  id: Type.String({ format: 'uuid' }),
+  no: Type.Integer({ minimum: 1 }),
+  finding: Type.String({ minLength: 1, maxLength: 20 }),
 });
 const EnvItem = Type.Object({
   ws: Type.String({ format: 'uuid' }),
@@ -369,6 +379,35 @@ export function sourceRoutes(
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return tk.confirmPlatform(db, user(req), ws, id);
+    },
+  );
+  // 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1, 06 §3.1)
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/source-recall',
+    { schema: { params: Item, body: SourceRecallRequest } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      await decideSourceRecall(db, user(req), ws, id, req.body as SourceRecallRequest);
+      return tk.ticketDetail(db, user(req), ws, id);
+    },
+  );
+  // 独立复核: one doubt marked, a look that could not be run run again (M2g, 06 §5.7 item 6)
+  app.put(
+    '/v1/workspaces/:ws/tickets/:id/rounds/:no/second-review/findings/:finding',
+    { schema: { params: Finding, body: MarkFindingRequest } },
+    async (req) => {
+      const { ws, id, no, finding } = p<Static<typeof Finding>>(req);
+      await markFinding(db, user(req), ws, id, no, finding, req.body as MarkFindingRequest);
+      return tk.ticketDetail(db, user(req), ws, id);
+    },
+  );
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/rounds/:no/second-review/retry',
+    { schema: { params: Round } },
+    async (req) => {
+      const { ws, id, no } = p<Static<typeof Round>>(req);
+      await retrySecondReview(db, user(req), ws, id, no);
+      return tk.ticketDetail(db, user(req), ws, id);
     },
   );
   // what a round left for its reviewer: changes, screenshots, step logs (06 §6.2)

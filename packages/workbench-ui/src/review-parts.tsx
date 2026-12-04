@@ -139,6 +139,8 @@ export function ReviewBar(p: {
   busy?: boolean;
   onApprove: () => void;
   onReject: () => void;
+  /** 独立复核's doubts nobody has handled yet: said, never in the way */
+  openDoubts?: number;
 }) {
   const t = useT();
   return (
@@ -149,6 +151,7 @@ export function ReviewBar(p: {
           {p.sha}
         </span>{' '}
         · {t('rv.round', { n: p.round })}
+        {p.openDoubts ? t('wb.second.open_note', { n: p.openDoubts }) : null}
       </span>
       {p.attached ? (
         <span className="cc-pill rv-attached" title={p.attached.path}>

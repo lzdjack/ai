@@ -104,6 +104,15 @@ export const tickets = projectTable(
      * (06 §4.2: handed over again after closing → 「第 N 次交给 AI」, N = reopen_seq + 1) */
     triggerId: uuid(),
     reopenSeq: integer().notNull().default(0),
+    /**
+     * The report was withdrawn or closed on its platform while the ticket was still open (06 §3.1,
+     * M2k-1): when a collection saw it, and which. The Bot is never stopped for it; releases not yet
+     * started wait until a fixer keeps it going (kept_*) or cancels the ticket.
+     */
+    sourceRecalledAt: timestamp({ withTimezone: true }),
+    sourceRecallKind: text(),
+    sourceRecallKeptAt: timestamp({ withTimezone: true }),
+    sourceRecallKeptBy: uuid().references(() => users.id),
     /** M-<seq_no>, from workspace_counters */
     seqNo: integer(),
     title: text().notNull(),
@@ -138,6 +147,7 @@ export const tickets = projectTable(
       .where(sql`parent_ref_id is not null`),
     enumCheck('tickets_source_check', 'source_type', ['connector', 'manual', 'system']),
     enumCheck('tickets_status_check', 'status', TICKET_STATUSES),
+    enumCheck('tickets_recall_kind_check', 'source_recall_kind', ['recalled', 'closed']),
   ],
 );
 

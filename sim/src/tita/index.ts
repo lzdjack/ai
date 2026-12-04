@@ -5,7 +5,8 @@
 //   - 工单走产品上配置的流程节点，每进一次节点生成一个节点实例（instance_id），实例有多个负责人
 //   - 查询参数：product_ids（逗号分隔）、node_name、node_status（in_progress）、entered_after（ISO 时间）、
 //     page / page_size；命中条件是「有一个该节点的实例满足状态与进入时间」
-//   - 报错 { code, message }；工单整体状态（待处理 / 解决中 / 验收中 / 已完成）只随节点变化，不能单独改
+//   - 报错 { code, message }；工单整体状态（待处理 / 解决中 / 验收中 / 已完成）只随节点变化，不能单独改；
+//     提单人撤回后是「已撤回」
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { StateStore } from '../state.ts';
@@ -55,6 +56,8 @@ export interface TitaOrder {
   comments: { author: string; content: string; created_at: string }[];
   attachments: { file_id: string; name: string; size: number }[];
   finished: boolean;
+  /** 提单人撤回了（旧数据没有这个字段） */
+  withdrawn?: boolean;
   created_at: string;
   updated_at: string;
   nodes: TitaNodeInstance[];
@@ -173,6 +176,7 @@ export class TitaSim {
   }
 
   private status(o: TitaOrder): string {
+    if (o.withdrawn) return '已撤回';
     if (o.finished) return '已完成';
     const cur = o.nodes.at(-1)?.node_name;
     if (!cur || cur === NODES[0]) return '待处理';
@@ -190,6 +194,8 @@ export class TitaSim {
       content: o.content,
       priority: o.priority,
       status: this.status(o),
+      // 状态的英文码，给对接方判断用（显示名会随界面改）
+      status_code: o.withdrawn ? 'withdrawn' : o.finished ? 'finished' : 'open',
       reporter: this.user(o.reporter),
       env: o.env,
       version: o.version,
@@ -344,7 +350,7 @@ export class TitaSim {
       handle((req) => this.json(this.find(req.params.id!, this.auth(req).id), base(req))),
     );
 
-    // 控制台（07 §5.3）：建单、流转节点、结单、改字段
+    // 控制台（07 §5.3）：建单、流转节点、结单、撤回、改字段
     app.get('/__sim/tita', async () => ({
       ...this.s,
       tenants: this.s.tenants.map((t) => ({ ...t, token: '••••' })),
@@ -365,18 +371,29 @@ export class TitaSim {
         return this.json(o, base(req));
       }),
     );
+    const end = (o: TitaOrder, how: 'finished' | 'withdrawn') => {
+      const cur = o.nodes.at(-1);
+      if (cur && cur.status === 'in_progress') {
+        cur.status = 'done';
+        cur.left_at = now();
+      }
+      o[how] = true;
+      o.updated_at = now();
+      this.store.save();
+    };
     app.post(
       '/__sim/tita/work-orders/:no/finish',
       handle((req) => {
         const o = this.find(req.params.no!);
-        const cur = o.nodes.at(-1);
-        if (cur && cur.status === 'in_progress') {
-          cur.status = 'done';
-          cur.left_at = now();
-        }
-        o.finished = true;
-        o.updated_at = now();
-        this.store.save();
+        end(o, 'finished');
+        return this.json(o, base(req));
+      }),
+    );
+    app.post(
+      '/__sim/tita/work-orders/:no/withdraw',
+      handle((req) => {
+        const o = this.find(req.params.no!);
+        end(o, 'withdrawn');
         return this.json(o, base(req));
       }),
     );

@@ -27,6 +27,7 @@ import {
   type ResolveIdentityIssueRequest,
   type ResolveUnmatchedRequest,
   type SaveTriggerRequest,
+  type SourceState,
   type TicketSourceConnector,
   type TriggerPreview,
   type TriggerRow,
@@ -60,6 +61,7 @@ import { notify } from './notify-service.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { ticketSourceOf } from './plugins.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
+import { applySourceStates, clearRecall, watchedTickets } from './source-recall-service.ts';
 import {
   cancelTicket,
   createCollectedTicket,
@@ -74,6 +76,8 @@ export const INTAKE_COLLECT = 'intake_collect';
 const singletonOf = (connectorId: string) => `collect:${connectorId}`;
 /** reports one pull handles at most; the rest come with the next pull */
 const PULL_LIMIT = 200;
+/** reports one states() call asks about at most */
+const STATES_CHUNK = 50;
 const PREVIEW_LIMIT = 5;
 const LEASE_SECONDS = 120;
 
@@ -525,6 +529,8 @@ interface Plan {
   triggers: (typeof triggers.$inferSelect)[];
   since: string | null;
   retries: number;
+  /** open tickets of this connector whose report may have been withdrawn or closed (M2k-1) */
+  watched: { id: string; externalId: string | null }[];
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -569,6 +575,12 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
       triggers: ts,
       since: (lastOk?.at ?? earliest).toISOString(),
       retries: Math.max(...ts.map((t) => t.retryCount)),
+      watched: plugin.states
+        ? (await watchedTickets(tx, connectorId)).map((t) => ({
+            id: t.id,
+            externalId: t.externalId,
+          }))
+        : [],
     };
   });
   if (!plan) return;
@@ -600,6 +612,24 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
     }
   }
 
+  // where the reports still worked on stand (M2k-1); not knowing changes nothing, next pull asks again
+  let states: SourceState[] | null = null;
+  if (!error && plan.watched.length && plan.plugin.states)
+    try {
+      states = [];
+      const ids = [...new Set(plan.watched.map((w) => w.externalId!))];
+      for (let i = 0; i < ids.length; i += STATES_CHUNK)
+        states.push(
+          ...(await plan.plugin.states(
+            plan.config,
+            plan.credential,
+            ids.slice(i, i + STATES_CHUNK),
+          )),
+        );
+    } catch {
+      states = null;
+    }
+
   // 3. what happened to each report, the run closed, the next one queued
   await withLeaseTx(db, lease, async (tx, ctx) => {
     const results: CollectRunItem[] = [];
@@ -608,6 +638,7 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
         const r = await collectItem(tx, ctx, plan, item);
         if (r) results.push(r);
       }
+    if (states) await applySourceStates(tx, ctx, plan.watched, states);
     await tx
       .update(collectRuns)
       .set({
@@ -820,8 +851,9 @@ async function intakeOne(
   }
   const open = earlier.find((t) => t.status !== 'done');
   if (open) {
-    // handed over again while still being worked on: the same ticket goes on, nobody is notified again
-    const t = await updateRow(tx, ctx, tickets, open.id, {
+    // handed over again while still being worked on: the same ticket goes on, nobody is notified
+    // again, and a warning that it had been withdrawn no longer holds
+    const t = await updateRow(tx, ctx, tickets, (await clearRecall(tx, ctx, open)).id, {
       deliveryKey: item.delivery_key,
       sourceSnapshot: item.snapshot,
       snapshotHash: snapshotHash(item),

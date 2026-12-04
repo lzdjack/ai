@@ -136,6 +136,20 @@ describe('connector-tita', () => {
     });
   });
 
+  it('tells withdrawn, finished and open orders apart (M2k-1)', async () => {
+    const open = await post('/__sim/tita/work-orders', { product_id: 'p-web', title: 'o' });
+    const gone = await post('/__sim/tita/work-orders', { product_id: 'p-web', title: 'w' });
+    const done = await post('/__sim/tita/work-orders', { product_id: 'p-web', title: 'f' });
+    await post(`/__sim/tita/work-orders/${gone.no}/withdraw`, {});
+    await post(`/__sim/tita/work-orders/${done.no}/finish`, {});
+    expect(await tita.states!(config(), cred, [open.id, gone.id, done.id, 'no-such'])).toEqual([
+      { external_id: open.id, state: 'open' },
+      { external_id: gone.id, state: 'recalled' },
+      { external_id: done.id, state: 'closed' },
+      { external_id: 'no-such', state: 'recalled' },
+    ]);
+  });
+
   it('reports a dead token with its status first', async () => {
     await expect(
       tita.collect(
@@ -205,5 +219,25 @@ describe('connector-jira', () => {
     await expect(
       jira.collect(config(), { token: 'wrong-token-0000' }, { conditions, since: null, limit: 5 }),
     ).rejects.toThrow(/^401 /);
+  });
+
+  it('takes a deleted issue as withdrawn and a done-category status as closed (M2k-1)', async () => {
+    const open = await post('/__sim/jira/issues', {
+      project: 'DEMO',
+      summary: 'o',
+      status: 'AI修复',
+    });
+    const gone = await post('/__sim/jira/issues', { project: 'DEMO', summary: 'g' });
+    const shut = await post('/__sim/jira/issues', { project: 'DEMO', summary: 's' });
+    await fetch(`${base}/__sim/jira/issues/${gone.key}`, { method: 'DELETE' });
+    await post(`/__sim/jira/issues/${shut.key}/status`, { status: '已关闭' });
+    expect(await jira.states!(config(), cred, [open.id, gone.id, shut.id])).toEqual([
+      { external_id: open.id, state: 'open' },
+      { external_id: gone.id, state: 'recalled' },
+      { external_id: shut.id, state: 'closed' },
+    ]);
+    await expect(jira.states!(config(), { token: 'wrong-token-0000' }, [open.id])).rejects.toThrow(
+      /^401 /,
+    );
   });
 });

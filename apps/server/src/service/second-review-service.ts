@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import {
   type DeliveryCard,
+  type MarkFindingRequest,
   type DiffSnapshot,
   diffName,
   EVIDENCE_TYPES,
@@ -26,11 +27,20 @@ import {
   type Lease,
   type Tx,
 } from '../db/client.ts';
-import { evidences, rounds, tickets, verifyRuns } from '../db/schema/index.ts';
+import {
+  evidences,
+  rounds,
+  ticketAssignees,
+  tickets,
+  users,
+  verifyRuns,
+} from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { aiModels } from './ai-settings-service.ts';
 import { publish } from './changes.ts';
+import { ApiFailure } from './errors.ts';
+import { inWorkspace } from './iam-service.ts';
 import type { ModelProxy } from './model-proxy.ts';
 import { fence, logText, readEvidence } from './ticket-ai-service.ts';
 
@@ -97,6 +107,105 @@ export function secondReviewView(r: SecondReview | null): SecondReview | null {
   return r?.status === 'pending' && Date.now() - Date.parse(r.at) > STALE_MS
     ? { ...r, status: 'failed', error: 'lost' }
     : r;
+}
+
+/**
+ * The verify run of the round under review, for a fixer of the ticket (M2g): marking a doubt and
+ * running the look again only make sense while a person still decides on this delivery.
+ */
+async function underReview(tx: Tx, userId: string, ticketId: string, roundNo: number) {
+  const [t] = await tx
+    .select()
+    .from(tickets)
+    .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
+    .for('update');
+  if (!t) throw new ApiFailure(404, 'ticket.not_found');
+  const [mine] = await tx
+    .select({ id: ticketAssignees.id })
+    .from(ticketAssignees)
+    .where(and(eq(ticketAssignees.ticketId, t.id), eq(ticketAssignees.userId, userId)));
+  if (!mine) throw new ApiFailure(403, 'review.not_assignee');
+  if (t.status !== 'in_review') throw new ApiFailure(409, 'review.not_in_review');
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  if (!round || round.roundNo !== roundNo || round.status !== 'delivered')
+    throw new ApiFailure(409, 'review.stale');
+  const [v] = await tx
+    .select()
+    .from(verifyRuns)
+    .where(eq(verifyRuns.roundId, round.id))
+    .orderBy(desc(verifyRuns.createdAt))
+    .limit(1);
+  if (!v?.secondReview) throw new ApiFailure(409, 'review.second_none');
+  return { t, v, second: v.secondReview as SecondReview };
+}
+
+const touched = (tx: Tx, ctx: ActorCtx, t: typeof tickets.$inferSelect) =>
+  publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: t.id,
+    op: 'upsert',
+    rev: t.rev,
+    projectId: t.projectId,
+    row: null,
+  });
+
+/** 不是问题 / 附到打回 on one doubt, or taking that back (null). Optional: nothing waits for it. */
+export function markFinding(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  roundNo: number,
+  findingId: string,
+  req: MarkFindingRequest,
+) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const { t, v, second } = await underReview(tx, userId, ticketId, roundNo);
+    if (!second.findings.some((f) => f.id === findingId))
+      throw new ApiFailure(404, 'review.finding_not_found');
+    const [me] = await tx
+      .select({ name: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId));
+    const mark = req.mark
+      ? { kind: req.mark, by_name: me?.name ?? '', at: new Date().toISOString() }
+      : null;
+    await tx
+      .update(verifyRuns)
+      .set({
+        secondReview: {
+          ...second,
+          findings: second.findings.map((f) => (f.id === findingId ? { ...f, mark } : f)),
+        },
+      })
+      .where(eq(verifyRuns.id, v.id));
+    await touched(tx, ctx, t);
+  });
+}
+
+/** 再跑一次: a look that could not be run is queued again; the worker picks the model afresh. */
+export function retrySecondReview(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  roundNo: number,
+) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const { t, v, second } = await underReview(tx, userId, ticketId, roundNo);
+    // pending and not lost: it is still running (or a click from another device already queued it)
+    if (secondReviewView(second)!.status !== 'failed') return;
+    await keep(tx, v.id, { status: 'pending', model: second.model, findings: [] });
+    await enqueueWork(tx, ctx, {
+      kind: DELIVERY_REVIEW,
+      singletonKey: `${DELIVERY_REVIEW}:${v.id}`,
+      payload: { verify_run_id: v.id },
+    });
+    await touched(tx, ctx, t);
+  });
 }
 
 export async function runSecondReviews(db: Db, o: SecondReviewSettings, owner: string) {

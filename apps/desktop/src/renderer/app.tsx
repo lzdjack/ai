@@ -444,6 +444,34 @@ function LiveApp({
     setDetail(await calls.platformConfirm(detail.id));
     void loadList();
   };
+  const sourceRecall = async (decision: 'keep' | 'cancel') => {
+    if (!detail) return;
+    setDetail(await calls.sourceRecall(detail.id, { decision }));
+    void loadList();
+  };
+  const secondCalls = useMemo(
+    () =>
+      detail
+        ? {
+            onMark: async (no: number, finding: string, mark: 'dismissed' | 'attached' | null) =>
+              setDetail(await calls.markFinding(detail.id, no, finding, { mark })),
+            onRetry: async (no: number) => setDetail(await calls.retrySecondReview(detail.id, no)),
+          }
+        : undefined,
+    [calls, detail],
+  );
+  // 送回 opens with the doubts of 独立复核 the reviewer chose to take along
+  const openReject = (text?: string) => {
+    const attached = (current?.second_review?.findings ?? []).filter(
+      (f) => f.mark?.kind === 'attached',
+    );
+    const doubts = attached.length
+      ? `${t('wb.second.reject_note')}\n${attached.map((f, i) => `${i + 1}. ${f.doubt}`).join('\n')}`
+      : '';
+    if (text) setDraft({ comment: [text, doubts].filter(Boolean).join('\n\n') });
+    else if (doubts && !draft) setDraft({ comment: doubts });
+    setDialog('reject');
+  };
   const retry = async (note: string) => {
     if (!detail) return;
     setDetail(await calls.retry(detail.id, note ? { note } : {}));
@@ -616,10 +644,8 @@ function LiveApp({
       !!current.delivery,
     busy,
     onApprove: () => void approve(),
-    onReject: (text) => {
-      if (text) setDraft({ comment: text });
-      setDialog('reject');
-    },
+    onReject: openReject,
+    second: secondCalls,
     onRetry:
       detail?.is_assignee &&
       detail.status === 'needs_help' &&
@@ -973,7 +999,7 @@ function LiveApp({
             onTab={setTab}
             busy={busy}
             onApprove={() => void approve()}
-            onReject={() => setDialog('reject')}
+            onReject={() => openReject()}
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             onOpenRound={reviewTabs.openRound}
             onAnswer={answer}
@@ -983,6 +1009,8 @@ function LiveApp({
             onPlatformConfirm={platformConfirm}
             onTakeover={askTakeover}
             takeover={takeoverCalls}
+            second={secondCalls}
+            onRecall={sourceRecall}
             panel={slots.ticket?.panel ?? (tab === 'release' ? release.panel : reviewTabs.panel)}
             banner={slots.ticket?.banner}
             badges={slots.ticket?.badges}

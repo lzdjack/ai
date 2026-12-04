@@ -3,12 +3,15 @@
 //   collect: every structured condition of this connector in one JQL (OR), matched back to its
 //            condition locally; a hand-written JQL runs on its own. delivery_key is the id of the
 //            change that last moved the issue into the target status (06 §4.2).
+//   states:  one GET per issue the core still works on; gone (404) is withdrawn, a status in Jira's
+//            done category is closed (M2k-1).
 //   errors start with the HTTP status ("401 …"), which the core reads to tell a dead credential.
 // Assumption (06 §15 item 3, not tried on the company's Jira): PAT as Bearer; status, issue type
 // and priority values are configuration, never written into the core.
 import type {
   ExternalPerson,
   IntakeItem,
+  SourceState,
   TicketSourceConnector,
   VerifyResult,
 } from '@cloudcraft/core-protocol';
@@ -305,6 +308,26 @@ const connector: TicketSourceConnector = {
       for (const i of r.issues) add(i, x.c, i.fields.status.name, x.id);
     }
     return { items: [...items.values()].slice(0, limit), total };
+  },
+
+  async states(config, credential, externalIds) {
+    const a = api(config, credential);
+    const out: SourceState[] = [];
+    for (const id of externalIds) {
+      try {
+        const i = await a.get<{ fields: { status: { statusCategory?: { key?: string } } } }>(
+          `/issue/${encodeURIComponent(id)}?fields=status`,
+        );
+        out.push({
+          external_id: id,
+          state: i.fields.status.statusCategory?.key === 'done' ? 'closed' : 'open',
+        });
+      } catch (e) {
+        if (!/^404 /.test((e as Error).message)) throw e;
+        out.push({ external_id: id, state: 'recalled' });
+      }
+    }
+    return out;
   },
 };
 

@@ -5,8 +5,10 @@ import { useT } from '@cloudcraft/ui-kit';
 import {
   Nothing,
   PreviewDialog,
+  DoubtStrip,
   ReviewBar,
   RoundPick,
+  secondReviewVM,
   TicketCode,
   TicketEvidence,
   TicketLog,
@@ -14,6 +16,7 @@ import {
   type DiffBase,
   type PreviewStart,
   type ReviewCalls,
+  type SecondReviewCalls,
   type TicketTab,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -34,6 +37,8 @@ export function useReviewTabs(o: {
   onRetry?: ((note: string) => Promise<void>) | undefined;
   /** 人工接手 (asks first) */
   onTakeover?: (() => void) | undefined;
+  /** 独立复核: mark a doubt, run it again */
+  second?: SecondReviewCalls | undefined;
 }) {
   const t = useT();
   const { calls, detail } = o;
@@ -42,7 +47,9 @@ export function useReviewTabs(o: {
   const [failed, setFailed] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   // the file a link of the global assistant is about
-  const [file, setFile] = useState<{ round: number; key: string } | null>(null);
+  const [file, setFile] = useState<{ round: number; key: string; line?: number | null } | null>(
+    null,
+  );
   const [vs, setVs] = useState<DiffBase>('base');
   const [attached, setAttached] = useState<CodeLocation | null>(null);
   const [preview, setPreview] = useState<PreviewStart | null>(null);
@@ -102,6 +109,8 @@ export function useReviewTabs(o: {
   const closePreview = useCallback(() => setPreview(null), []);
   const onMarkFile = (k: string, v: boolean) => mark('file', k, v);
   const onMarkImage = (k: string, v: boolean) => mark('evidence', k, v);
+  const roundOf = rounds.find((r) => r.round_no === no);
+  const second = roundOf ? secondReviewVM(roundOf, reviewing, t) : undefined;
 
   let panel: ReactNode = null;
   if (detail && TABS.includes(o.tab)) {
@@ -120,8 +129,10 @@ export function useReviewTabs(o: {
         />
       ) : o.tab === 'code' ? (
         <TicketCode
-          key={`${key}:${file?.key ?? ''}`}
+          key={`${key}:${file?.key ?? ''}:${file?.line ?? ''}`}
           file={file && file.round === no ? file.key : null}
+          line={file && file.round === no ? file.line : null}
+          doubts={second?.doubts}
           record={record}
           calls={calls}
           vs={vs}
@@ -157,6 +168,17 @@ export function useReviewTabs(o: {
     panel = (
       <>
         {body}
+        {o.tab === 'code' && record && second?.state === 'found' ? (
+          <DoubtStrip
+            s={second}
+            calls={
+              o.second && {
+                ...o.second,
+                onOpen: (round, d) => d.file && setFile({ round, key: d.file, line: d.line }),
+              }
+            }
+          />
+        ) : null}
         {reviewing && o.tab !== 'log' && !rounds.at(-1)!.delivery!.diagnosis ? (
           <ReviewBar
             sha={rounds.at(-1)!.delivery!.repos[0]?.head_sha.slice(0, 7) ?? ''}
@@ -166,6 +188,7 @@ export function useReviewTabs(o: {
             busy={o.busy}
             onApprove={o.onApprove}
             onReject={() => o.onReject()}
+            openDoubts={second?.state === 'found' ? second.open : 0}
           />
         ) : null}
       </>

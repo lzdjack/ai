@@ -61,6 +61,12 @@ export interface JiraState {
 export const emptyJira = (): JiraState => ({ seq: 10000, users: [], projects: [], issues: [] });
 
 export const STATUSES = ['待处理', 'AI修复', '处理中', '已解决', '已关闭'];
+/** Jira 的状态分类：done 是已结束的状态（原单撤回提醒按它判断被关闭） */
+const DONE_STATUSES = ['已解决', '已关闭'];
+const statusJson = (name: string) => ({
+  name,
+  statusCategory: { key: DONE_STATUSES.includes(name) ? 'done' : 'indeterminate' },
+});
 export const ISSUE_TYPES = ['Bug', '任务'];
 export const PRIORITIES = ['Highest', 'High', 'Medium', 'Low'];
 
@@ -162,7 +168,7 @@ export class JiraSim {
         summary: i.summary,
         description: i.description,
         issuetype: { name: i.issuetype },
-        status: { name: i.status },
+        status: statusJson(i.status),
         priority: { name: i.priority },
         assignee: this.person(i.assignee),
         reporter: this.person(i.reporter),
@@ -387,6 +393,16 @@ export class JiraSim {
         const i = this.find(req.params.key!);
         this.transition(i, String((req.body as { status?: string })?.status ?? ''));
         return this.issueJson(i, base(req), true);
+      }),
+    );
+    // 撤回：报告人把单删掉，之后按 id / key 都查不到（404）
+    app.delete(
+      '/__sim/jira/issues/:key',
+      handle((req) => {
+        const i = this.find(req.params.key!);
+        this.s.issues = this.s.issues.filter((x) => x !== i);
+        this.store.save();
+        return { deleted: i.key };
       }),
     );
     app.patch(
