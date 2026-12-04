@@ -12,6 +12,7 @@
 10. reference/src/v5/web-admin-entry.html    (1440×900)  → PC-企业管理后台-进入与失效（头像菜单入口、交接失效、未进入、无权限）
 11. reference/src/v5/web-admin-policies.html (1440×900)  → PC-企业管理后台-允许与拒绝规则（M2p-2 上线的规则列表与权限模拟）
 12. reference/src/v5/web-admin-policy-edit.html (1440×900) → PC-企业管理后台-新建规则（M2p-2 的新建 / 编辑弹窗）
+13. reference/src/v5/web-admin-scoped.html   (1440×900)  → PC-企业管理后台-配置下发与锁定（M2p-3 空间默认值与锁定）
 
 用法：python3 scripts/gen-org-suite.py
 """
@@ -1106,6 +1107,114 @@ def build_web_admin_policies(with_dialog=False):
     return html.replace('<script src="icons.js">', f'<div class="scrim"></div>{dialog}<script src="icons.js">', 1)
 
 
+# ---------- M2p-3：配置下发与锁定 ----------
+def build_web_admin_scoped():
+    tag = lambda cls, t: f'<span class="tag {cls}" style="height:20px;font-size:11px;flex:none">{t}</span>'
+    COLS = "grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 132px 78px"
+
+    def val(v, sub=""):
+        sub_html = f'<span class="cc-sel-sub ell">{sub}</span>' if sub else ""
+        return (f'<div class="cc-select cc-select-sm" style="min-width:0"><span class="cc-sel-val ell">{v}</span>{sub_html}'
+                f'<span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",12)}</span></div>')
+
+    def mode(locked):
+        on = lambda k: ' class="on"' if (k == "lock") == locked else ""
+        lock = f'<span{on("lock")} style="display:inline-flex;align-items:center;gap:4px">{I("lock",11,2.4)}锁定</span>'
+        return f'<div class="cc-seg cc-seg-xs" style="width:max-content"><span{on("free")}>项目可改</span>{lock}</div>'
+
+    def row(name, sub, v, vsub, locked, changed, sel=False, uniform=False):
+        bg = "background:color-mix(in srgb,var(--blue) 7%,transparent);border-radius:10px;" if sel else ""
+        if uniform:
+            ch = '<span class="f11 t3">—</span>'
+        elif locked:
+            ch = '<span class="f11 t3">都跟空间</span>'
+        elif changed:
+            ch = f'<span class="lnk f12 w6">{changed} 个项目</span>'
+        else:
+            ch = '<span class="f11 t3">没有</span>'
+        return f'''<div style="display:grid;{COLS};align-items:center;gap:12px;height:54px;padding:0 8px;border-bottom:1px solid var(--hair);{bg}">
+  <div class="col" style="min-width:0"><span class="f13 w6 ell">{name}</span><span class="f11 t3 ell">{sub}</span></div>
+  {val(v, vsub)}
+  {'<span class="tag tg-n" style="height:22px;font-size:11px;width:max-content">所有项目统一</span>' if uniform else mode(locked)}
+  <div style="text-align:right">{ch}</div>
+</div>'''
+
+    def group(title, sub, rows):
+        return f'''<div class="col" style="gap:0">
+  <div class="row g8" style="padding:10px 8px 6px"><span class="f12 w7">{title}</span><span class="f11 t3">{sub}</span></div>
+  {rows}
+</div>'''
+
+    head = (f'<div style="display:grid;{COLS};gap:12px;padding:0 8px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6">'
+            '<span>配置项</span><span>空间的值</span><span>项目里</span><span style="text-align:right">项目自己改过</span></div>')
+    g1 = group("发布与复测 · 谁来做", "每个仓库的发布配置里", "".join([
+        row("合入测试分支", "谁审核修复的 MR", "工单的修复人", "", False, 2),
+        row("发测试环境", "谁点发测试", "工单的修复人", "", False, 0),
+        row("复测", "谁确认测试环境里修好了", "提单人", "", True, 0),
+        row("合回主分支", "谁审核合回主分支的 MR", "指定的人", "林某、宋工", False, 1),
+        row("发正式环境", "谁点发正式", "指定的人", "林某、赵磊", True, 0, sel=True),
+    ]))
+    g2 = group("分级审核", "决定一次修改走哪一级审核 · 只在这里设", "".join([
+        row("小改动上限", "不超过就按小改动审", "30 行 · 3 个文件", "", False, 0, uniform=True),
+        row("中等改动上限", "超过就按高风险审", "300 行 · 15 个文件", "", False, 0, uniform=True),
+        row("高风险路径", "改到这些目录就按高风险审", "auth、rbac、pay 等 7 项", "", False, 0, uniform=True),
+    ]))
+
+    def stat(color, n, t, sub):
+        return f'''<div class="row g10" style="flex:1;min-width:0;padding:10px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">
+  <span class="f20 w7" style="color:{color};flex:none">{n}</span>
+  <div class="col" style="min-width:0"><span class="f12 w7 ell">{t}</span><span class="f11 t3 ell">{sub}</span></div>
+</div>'''
+    stats = "".join([
+        stat("var(--ink-red)", "2", "项已锁定", "项目里只能看，不能改"),
+        stat("var(--ink-blue)", "3", "项是默认值", "新项目照这个来，项目可以自己改"),
+        f'''<div class="row g10" style="flex:1.35;min-width:0;padding:10px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">
+  {I("key",16,2.1,"color:var(--text-3);flex:none")}
+  <div class="col" style="min-width:0"><span class="f12 w7 ell">令牌和账号不在这里下发</span><span class="f11 t3 ell">AI 网关令牌、个人代码令牌、发布账号各自单独保存，不向项目继承</span></div>
+</div>''',
+    ])
+
+    def prj(name, v, src, after, warn=False):
+        st = f'<span class="f11" style="color:var(--ink-orange)">{after}</span>' if warn else f'<span class="f11 t3">{after}</span>'
+        return f'''<div class="row g10" style="height:52px;border-bottom:1px solid var(--hair)">
+  <span class="f13 w6" style="width:64px;flex:none">{name}</span>
+  <div class="col grow" style="min-width:0"><span class="f12 ell">{v}</span>{st}</div>
+  {src}
+</div>'''
+    prjs = "".join([
+        prj("审批", "指定的人 · 林某、赵磊", tag("tg-n", "跟空间"), "不变"),
+        prj("OKR", "指定的人 · 林某、赵磊", tag("tg-n", "跟空间"), "不变"),
+        prj("薪酬", "指定的人 · 林某、赵磊", tag("tg-b", "已按空间"), "原来是「孙浩」，解锁后恢复", warn=True),
+        prj("官网", "指定的人 · 林某、赵磊", tag("tg-n", "跟空间"), "不变"),
+    ])
+
+    body = f'''<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">配置下发与锁定</span>
+        <div class="f12 t3" style="margin-top:2px">给全空间的项目定统一的值。默认值项目可以自己改；锁定的项项目里只能看，解锁后恢复项目自己原来的值。改动记进安全审计。</div>
+      </div>
+    </div>
+    <div class="row g8">{stats}</div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.62fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:14px 16px;gap:6px">
+        <div class="col" style="flex:1;min-height:0">{head}{g1}{g2}</div>
+        <div class="f11 t3" style="line-height:1.6;padding-top:6px">新建项目时照空间的值来；空间的值改了，没自己改过的项目跟着变。</div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="col"><span class="f16 w7">各项目现在的值</span><span class="f11 t3" style="margin-top:3px">发正式环境 · 谁点发正式</span></div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--red) 7%,var(--glass-2));border:1px solid color-mix(in srgb,var(--red) 26%,transparent)">
+          {I("lock",14,2.2,"color:var(--ink-red);flex:none")}
+          <div class="f12 t2" style="line-height:1.55">已锁定。项目设置里这一项显示<b>由企业统一设置</b>，不能改。</div>
+        </div>
+        <div class="col">{prjs}</div>
+        <span class="grow"></span>
+        <div class="f11 t3" style="line-height:1.6">锁定时会把项目自己改过的值先记下；解锁后每个项目恢复它原来的值，没改过的继续跟空间。</div>
+      </div>
+    </div>'''
+    return web_admin_wrap("企业管理后台 · 配置下发与锁定", "/admin/configs", "scoped", body,
+                          nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
+
+
 FILES = {
     "pc-org-defaults.html": build_org_defaults(),
     "pc-member-edit.html": build_member_edit(),
@@ -1119,6 +1228,7 @@ FILES = {
     "web-admin-entry.html": build_web_admin_entry(),
     "web-admin-policies.html": build_web_admin_policies(),
     "web-admin-policy-edit.html": build_web_admin_policies(with_dialog=True),
+    "web-admin-scoped.html": build_web_admin_scoped(),
 }
 
 for fn, html in FILES.items():
