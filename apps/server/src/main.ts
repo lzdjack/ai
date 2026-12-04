@@ -2,6 +2,7 @@
 // `main.ts app`, `main.ts sys`; without an argument (pnpm dev) both run in this process.
 // The database is reached as cc_app, which cannot bypass RLS.
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { buildApp } from './app.ts';
 import { createDb } from './db/client.ts';
@@ -40,6 +41,7 @@ if (role === 'app' || role === 'all') {
     plugins: pluginSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
+    adminWebDir: c.CC_ADMIN_WEB_DIR ?? fileURLToPath(new URL('../../web/dist', import.meta.url)),
   });
   await app.listen({ host: '127.0.0.1', port: c.CC_APP_PORT });
 }
