@@ -1,0 +1,2 @@
+ALTER TABLE "users" ADD COLUMN "system_bootstrap_state" text;--> statement-breakpoint
+ALTER TABLE "users" ADD CONSTRAINT "users_bootstrap_state_check" CHECK (system_bootstrap_state in ('password_change_required'));

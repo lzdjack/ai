@@ -9,6 +9,7 @@ import {
   grants,
   type DeactivateMemberRequest,
   type MemberHandover,
+  type ResetLink,
 } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
@@ -30,6 +31,7 @@ import {
 } from '../db/schema/index.ts';
 import { recordEvent, updateRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
+import { createResetLink, resetLinksAllowed, type AccountSettings } from './account-service.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
@@ -228,6 +230,35 @@ async function target(tx: Tx, actorId: string, userId: string) {
   if (!m) throw new ApiFailure(404, 'member.not_found');
   within(perms, await permissionsOf(tx, userId), 'member.too_high');
   return m;
+}
+
+/**
+ * 生成重置链接 (06 §10.1, 01 PC-私有部署-账号状态): self-hosted without mail only; never for oneself
+ * or for someone holding a key the admin lacks. Written to the security log, the link is not.
+ */
+export function memberResetLink(
+  db: Db,
+  s: AccountSettings,
+  actorId: string,
+  wsId: string,
+  userId: string,
+): Promise<ResetLink> {
+  if (!resetLinksAllowed(s)) throw new ApiFailure(403, 'auth.reset_link_forbidden');
+  return inWorkspace(db, actorId, wsId, async (tx, ctx) => {
+    const perms = await actorPerms(tx, actorId, 'core:members:reset_password');
+    if (userId === actorId) throw new ApiFailure(400, 'member.self_reset');
+    if (!(await activeMember(tx, userId))) throw new ApiFailure(404, 'member.not_found');
+    within(perms, await permissionsOf(tx, userId), 'member.too_high');
+    const link = await createResetLink(tx, s, userId);
+    await recordEvent(tx, ctx, {
+      category: 'security_audit',
+      action: 'create',
+      entityType: 'password_reset_links',
+      entityId: userId,
+      after: { expires_at: link.expires_at },
+    });
+    return link;
+  });
 }
 
 export function handoverPreview(db: Db, actorId: string, wsId: string, userId: string) {

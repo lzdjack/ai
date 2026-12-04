@@ -115,6 +115,12 @@
 .inv-big.is-red {
   background: linear-gradient(160deg, #ff8a7a, #e0281e);
 }
+.inv-big.is-blue {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--blue) 55%, #fff), var(--blue));
+}
+.inv-big.is-purple {
+  background: linear-gradient(160deg, var(--purple), var(--indigo));
+}
 .inv-big.is-orange {
   background: linear-gradient(160deg, #ffc54d, #ff7a00);
 }

@@ -9,6 +9,7 @@ import {
   type Member,
   type MemberHandover,
   type OrgUnitRow,
+  type ResetLink,
   type RoleRow,
   type SetMemberOrgUnitsRequest,
   type UpdateOrgUnitRequest,
@@ -33,6 +34,8 @@ export interface OrgCalls {
   invite(body: CreateInvitationRequest): Promise<CreatedInvitation>;
   handover(userId: string): Promise<MemberHandover>;
   deactivate(userId: string, successorId: string): Promise<unknown>;
+  /** a one-time reset link for a member; only where the instance mails nothing (self-hosted) */
+  resetLink?: ((userId: string) => Promise<ResetLink>) | undefined;
 }
 
 /** A built-in role is named from its key, a custom one by its own name. */

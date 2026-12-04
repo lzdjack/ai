@@ -12,9 +12,18 @@ export const OtpRequest = Type.Object({
 });
 export type OtpRequest = Static<typeof OtpRequest>;
 
+/** What the sign-in pages may offer on this instance (06 §10.1) */
+export interface Bootstrap {
+  deploy_mode: 'saas' | 'self_hosted';
+  register_mode: 'open' | 'invite_only';
+  /** false: no codes by mail — join by invitation, a forgotten password goes through an admin */
+  smtp_enabled: boolean;
+}
+
 export const RegisterRequest = Type.Object({
   email: Email,
-  code: Type.String({ pattern: '^[0-9]{6}$' }),
+  /** the mailed code; left out only where no mail is sent, and then an invitation is required */
+  code: Type.Optional(Type.String({ pattern: '^[0-9]{6}$' })),
   password: Type.String({ minLength: 8, maxLength: 200 }),
   display_name: Type.String({ minLength: 1, maxLength: 40 }),
   /** optional team name: creates a team workspace instead of the personal one (01 §9) */
@@ -34,6 +43,29 @@ export const ResetPasswordRequest = Type.Object({
   password: Type.String({ minLength: 8, maxLength: 200 }),
 });
 export type ResetPasswordRequest = Static<typeof ResetPasswordRequest>;
+
+/** First admin of an empty instance: the change-only token from the refused sign-in, and a new password */
+export const InitialPasswordRequest = Type.Object({
+  change_token: Type.String({ minLength: 20, maxLength: 1000 }),
+  password: Type.String({ minLength: 1, maxLength: 200 }),
+});
+export type InitialPasswordRequest = Static<typeof InitialPasswordRequest>;
+
+/** A one-time reset link an admin made (self-hosted without mail): who it is for, until when */
+export interface ResetLinkPreview {
+  email: string;
+  expires_at: string;
+}
+export const ResetLinkRequest = Type.Object({
+  token: Type.String({ minLength: 20, maxLength: 200 }),
+  password: Type.String({ minLength: 1, maxLength: 200 }),
+});
+export type ResetLinkRequest = Static<typeof ResetLinkRequest>;
+/** made by an admin for a member: shown once, works once, for 30 minutes */
+export interface ResetLink {
+  url: string;
+  expires_at: string;
+}
 
 /** 设置 → 我的账号 → 改密码: answers a fresh token pair, every other sign-in ends */
 export const ChangePasswordRequest = Type.Object({

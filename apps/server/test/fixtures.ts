@@ -50,6 +50,9 @@ export function testAccounts(over: Partial<AccountSettings> = {}) {
     rateLimitPerHour: 1000,
     mailer: { send: async (m) => void mails.push(m) },
     publicUrl: 'http://cloudcraft.test',
+    deployMode: 'self_hosted',
+    registerMode: 'open',
+    smtpEnabled: true,
     ...over,
   };
   return { settings, mails };

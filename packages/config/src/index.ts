@@ -62,6 +62,19 @@ export const ConfigSchema = Type.Object({
   CC_OTP_PEPPER: Secret,
   CC_AUTH_RATE_LIMIT_PER_HOUR: Type.Integer({ minimum: 1, default: 10 }),
   CC_PUBLIC_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  // 部署档（06 §10.1）：saas 不许管理员给成员生成重置链接；invite_only 只能凭邀请注册；
+  // 没有邮件服务（私有部署）时不发验证码：凭邀请设密加入，忘了密码找管理员要一次性重置链接
+  CC_DEPLOY_MODE: Type.Union([Type.Literal('saas'), Type.Literal('self_hosted')], {
+    default: 'self_hosted',
+  }),
+  CC_REGISTER_MODE: Type.Union([Type.Literal('open'), Type.Literal('invite_only')], {
+    default: 'open',
+  }),
+  CC_SMTP_ENABLED: Type.Boolean({ default: true }),
+  // 首位管理员（私有部署空库）：库里还没有任何账号时用这对邮箱和密码建出来，登录后先改密码
+  CC_INIT_ADMIN_EMAIL: Type.Optional(Type.String({ pattern: '^[^@\\s]+@[^@\\s]+$' })),
+  CC_INIT_ADMIN_PASSWORD: Type.Optional(Type.String({ minLength: 8 })),
+  CC_INIT_WORKSPACE_NAME: Type.Optional(Type.String({ minLength: 1, maxLength: 60 })),
   // 操作记录（06 §2.11）：删除的配置多少天内能恢复、操作记录保留多少天
   CC_RECYCLE_KEEP_DAYS: Type.Integer({ minimum: 1, default: 30 }),
   CC_OPLOG_KEEP_DAYS: Type.Integer({ minimum: 1, default: 180 }),

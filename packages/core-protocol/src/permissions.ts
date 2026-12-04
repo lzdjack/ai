@@ -9,6 +9,7 @@ export const CORE_PERMISSIONS = [
   'core:members:view',
   'core:members:invite',
   'core:members:manage',
+  'core:members:reset_password',
   'core:roles:manage',
   'core:connectors:manage',
   /** install, enable, disable and uninstall plugins, review their permissions, grant their keys */
@@ -55,6 +56,7 @@ export const BUILTIN_ROLES: BuiltinRole[] = [
       'core:members:view',
       'core:members:invite',
       'core:members:manage',
+      'core:members:reset_password',
       'core:roles:manage',
       'core:connectors:manage',
       'core:plugins:manage',

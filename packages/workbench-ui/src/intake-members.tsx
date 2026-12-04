@@ -3,6 +3,7 @@
 // departments, ticket-system identities and status, and the collected reports still lacking a fixer;
 // 角色与权限 — the roles and what each grants. Who may change what follows the caller's permissions
 // (core:members:manage / core:roles:manage / core:members:invite); everyone else only looks.
+import { grants } from '@cloudcraft/core-protocol';
 import type {
   ConnectorRow,
   IdentityIssueRow,
@@ -40,6 +41,7 @@ import {
   DeactivateDialog,
   InviteDialog,
   MemberDialog,
+  ResetLinkDialog,
   NewUnitDialog,
   UnitDialog,
 } from './org-dialogs.tsx';
@@ -54,6 +56,7 @@ type Dialog =
   | { kind: 'invite' }
   | { kind: 'member'; userId: string }
   | { kind: 'deactivate'; userId: string }
+  | { kind: 'reset'; userId: string }
   | { kind: 'unit'; unitId: string }
   | { kind: 'new-unit' }
   | { kind: 'clone' };
@@ -217,7 +220,7 @@ export function IntakeMembers(p: {
   };
   const opLog = useOpLog({ calls, onRestored: reload });
   const target =
-    dialog && (dialog.kind === 'member' || dialog.kind === 'deactivate')
+    dialog && (dialog.kind === 'member' || dialog.kind === 'deactivate' || dialog.kind === 'reset')
       ? members?.find((m) => m.user_id === dialog.userId)
       : undefined;
 
@@ -727,9 +730,21 @@ export function IntakeMembers(p: {
               ? () => setDialog({ kind: 'deactivate', userId: target.user_id })
               : undefined
           }
+          onResetLink={
+            org.resetLink &&
+            target.status === 'active' &&
+            target.user_id !== p.meId &&
+            ws &&
+            grants(new Set(ws.permissions), 'core:members:reset_password')
+              ? () => setDialog({ kind: 'reset', userId: target.user_id })
+              : undefined
+          }
           onClose={close}
           onSaved={done}
         />
+      ) : null}
+      {dialog?.kind === 'reset' && target && org.resetLink ? (
+        <ResetLinkDialog member={target} make={org.resetLink} onClose={close} />
       ) : null}
       {dialog?.kind === 'deactivate' && target ? (
         <DeactivateDialog

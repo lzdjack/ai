@@ -5,10 +5,14 @@ import crypto from 'node:crypto';
 import {
   isStrongPassword,
   type ChangePasswordRequest,
+  type InitialPasswordRequest,
   type Me,
   type MySessions,
   type OtpRequest,
   type RegisterRequest,
+  type ResetLink,
+  type ResetLinkPreview,
+  type ResetLinkRequest,
   type ResetPasswordRequest,
   type TokenPair,
 } from '@cloudcraft/core-protocol';
@@ -31,6 +35,9 @@ import {
   newOtp,
   normEmail,
   otpHash,
+  passwordFingerprint,
+  readPasswordChangeToken,
+  signPasswordChangeToken,
   randomToken,
   invitationHash,
   sha256,
@@ -47,7 +54,14 @@ export interface AccountSettings extends AuthSecrets {
   mailer: Mailer;
   /** base of invitation links, e.g. https://cloudcraft.example */
   publicUrl: string;
+  /** deploy switches (06 §10.1) */
+  deployMode: 'saas' | 'self_hosted';
+  registerMode: 'open' | 'invite_only';
+  /** false: nothing is mailed — join by invitation, admins hand out one-time reset links */
+  smtpEnabled: boolean;
 }
+
+const RESET_LINK_MINUTES = 30;
 
 const OTP_TTL_MINUTES = 10;
 const OTP_MAX_ATTEMPTS = 5;
@@ -66,6 +80,7 @@ export async function limit(
 }
 
 export async function requestOtp(db: Db, s: AccountSettings, req: OtpRequest, ip: string) {
+  if (!s.smtpEnabled) throw new ApiFailure(409, 'auth.mail_off');
   const email = normEmail(req.email);
   await limit(db, s, 'otp', [`ip:${ip}`, `email:${email}`]);
   const [existing] = await db.orm
@@ -164,15 +179,25 @@ export async function register(
   await limit(db, s, 'register', [`ip:${ip}`, `email:${email}`]);
   // checked before the code is used up, so a weak password can be fixed and resent with the same code
   if (!isStrongPassword(req.password)) throw new ApiFailure(400, 'auth.password_weak');
+  // invite-only, or no mail to prove the address with: only an invitation lets one in
+  if (!req.invitation && (s.registerMode === 'invite_only' || !s.smtpEnabled))
+    throw new ApiFailure(403, 'auth.invite_only');
   // a dead or someone else's invitation is refused before the code is used up and the account
   // exists, so a failed join never leaves an account without a workspace
+  let boundEmail = false;
   if (req.invitation) {
     const inv = await previewInvitation(db.orm, invitationHash(req.invitation));
     if (!inv) throw new ApiFailure(404, 'invitation.not_found');
     if (inv.invited_email && normEmail(inv.invited_email) !== email)
       throw new ApiFailure(403, 'invitation.email_mismatch');
+    boundEmail = !!inv.invited_email;
   }
-  await checkOtp(db, s, email, PURPOSE.register, req.code);
+  // without mail the invitation stands in for the code; the address counts as proven only when
+  // the inviter bound the invitation to it
+  if (s.smtpEnabled) {
+    if (!req.code) throw new ApiFailure(400, 'auth.code_required');
+    await checkOtp(db, s, email, PURPOSE.register, req.code);
+  }
   const passwordHash = await hashPassword(req.password);
   const [user] = await db.orm
     .insert(users)
@@ -180,7 +205,7 @@ export async function register(
       email,
       displayName: req.display_name.trim(),
       passwordHash,
-      emailVerifiedAt: sql`now()`,
+      emailVerifiedAt: s.smtpEnabled || boundEmail ? sql`now()` : null,
     })
     .onConflictDoNothing()
     .returning();
@@ -223,6 +248,7 @@ export async function resetPassword(
   const email = normEmail(req.email);
   await limit(db, s, 'password_reset', [`ip:${ip}`, `email:${email}`]);
   // refused before the code is used up
+  if (!s.smtpEnabled) throw new ApiFailure(409, 'auth.mail_off');
   if (!isStrongPassword(req.password)) throw new ApiFailure(400, 'auth.password_weak');
   await checkOtp(db, s, email, PURPOSE.password_reset, req.code);
   const passwordHash = await hashPassword(req.password);
@@ -281,7 +307,12 @@ export async function changePassword(
     // only over the password proven above: a reset that came in between wins
     const changed = await tx
       .update(users)
-      .set({ passwordHash, rev: sql`${users.rev} + 1`, updatedAt: sql`now()` })
+      .set({
+        passwordHash,
+        systemBootstrapState: null,
+        rev: sql`${users.rev} + 1`,
+        updatedAt: sql`now()`,
+      })
       .where(
         and(
           eq(users.id, userId),
@@ -325,7 +356,220 @@ export async function login(
     .where(sql`lower(${users.email}) = ${email}`);
   const ok = await verifyPassword(req.password, user?.passwordHash ?? null);
   if (!ok || !user || user.status !== 'active') throw new ApiFailure(401, 'auth.login_failed');
+  // the first admin of an empty instance gets no session until the initial password is replaced:
+  // only a short token that can do nothing but that (06 §10.1)
+  if (user.systemBootstrapState === 'password_change_required')
+    throw new ApiFailure(403, 'auth.password_change_required', {
+      change_token: signPasswordChangeToken(s, user.id, user.passwordHash!),
+      email: user.email,
+    });
   return issueTokens(db, s, user.id, req.device_id);
+}
+
+/** The first admin replaces the initial password with the token from the refused sign-in. */
+export async function setInitialPassword(
+  db: Db,
+  s: AccountSettings,
+  req: InitialPasswordRequest,
+  ip: string,
+): Promise<TokenPair> {
+  const t = readPasswordChangeToken(s, req.change_token);
+  if (!t) throw new ApiFailure(401, 'auth.password_change_expired');
+  await limit(db, s, 'password_change', [`ip:${ip}`, `user:${t.userId}`]);
+  const [user] = await db.orm.select().from(users).where(eq(users.id, t.userId));
+  if (
+    !user?.passwordHash ||
+    user.status !== 'active' ||
+    user.systemBootstrapState !== 'password_change_required' ||
+    passwordFingerprint(user.passwordHash) !== t.ph
+  )
+    throw new ApiFailure(401, 'auth.password_change_expired');
+  if (!isStrongPassword(req.password)) throw new ApiFailure(400, 'auth.password_weak');
+  if (await verifyPassword(req.password, user.passwordHash))
+    throw new ApiFailure(400, 'auth.password_same');
+  const passwordHash = await hashPassword(req.password);
+  await db.orm.transaction(async (tx) => {
+    const changed = await tx
+      .update(users)
+      .set({
+        passwordHash,
+        systemBootstrapState: null,
+        rev: sql`${users.rev} + 1`,
+        updatedAt: sql`now()`,
+      })
+      .where(and(eq(users.id, user.id), sql`${users.passwordHash} = ${user.passwordHash}`))
+      .returning({ id: users.id });
+    if (!changed.length) throw new ApiFailure(401, 'auth.password_change_expired');
+    await endSessions(tx, user.id);
+  });
+  return issueTokens(db, s, user.id);
+}
+
+/**
+ * Empty self-hosted instance (06 §10.1): with CC_INIT_ADMIN_EMAIL / PASSWORD set and no account
+ * yet, creates the first admin and a team workspace they own. They must change the password first.
+ */
+export async function initInstanceAdmin(
+  db: Db,
+  init: {
+    email?: string | undefined;
+    password?: string | undefined;
+    workspaceName?: string | undefined;
+  },
+): Promise<string | null> {
+  if (!init.email || !init.password) return null;
+  const email = normEmail(init.email);
+  const passwordHash = await hashPassword(init.password);
+  return db.orm.transaction(async (tx) => {
+    // one instance starting twice at once: the second waits, then sees the account
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc.init_admin'))`);
+    const [any] = await tx.select({ id: users.id }).from(users).limit(1);
+    if (any) return null;
+    const [user] = await tx
+      .insert(users)
+      .values({
+        email,
+        displayName: email.split('@')[0]!,
+        passwordHash,
+        isInstanceAdmin: true,
+        emailVerifiedAt: sql`now()`,
+        systemBootstrapState: 'password_change_required',
+      })
+      .returning();
+    await createWorkspace(tx, user!.id, {
+      kind: 'organization',
+      slug: `t-${randomToken(6)
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '0')}`,
+      name: init.workspaceName?.trim() || tr('workspace.init_name'),
+    });
+    return user!.id;
+  });
+}
+
+/** Admin reset links are only for a self-hosted instance that sends no mail (06 §10.1). */
+export function resetLinksAllowed(s: AccountSettings) {
+  return s.deployMode === 'self_hosted' && !s.smtpEnabled;
+}
+
+/**
+ * A one-time reset link for a member, made by an admin (permission and membership are checked by
+ * the caller): earlier links of the account are revoked; 30 minutes, works once.
+ */
+export async function createResetLink(
+  tx: Tx,
+  s: AccountSettings,
+  userId: string,
+): Promise<ResetLink> {
+  if (!resetLinksAllowed(s)) throw new ApiFailure(403, 'auth.reset_link_forbidden');
+  const [u] = await tx.select().from(users).where(eq(users.id, userId));
+  if (!u || u.status !== 'active') throw new ApiFailure(404, 'member.not_found');
+  const token = randomToken(32);
+  const eHmac = emailHmac(s, u.email);
+  await tx
+    .update(userAuthTokens)
+    .set({ revokedAt: sql`now()` })
+    .where(
+      and(
+        eq(userAuthTokens.userId, userId),
+        eq(userAuthTokens.purpose, 'admin_reset_link'),
+        isNull(userAuthTokens.usedAt),
+        isNull(userAuthTokens.revokedAt),
+      ),
+    );
+  const [row] = await tx
+    .insert(userAuthTokens)
+    .values({
+      userId,
+      purpose: 'admin_reset_link',
+      salt: '',
+      emailHmac: eHmac,
+      tokenHash: sha256(`reset:${token}`),
+      expiresAt: sql`now() + make_interval(mins => ${RESET_LINK_MINUTES})`,
+    })
+    .returning({ expiresAt: userAuthTokens.expiresAt });
+  return {
+    url: `${s.publicUrl.replace(/\/$/, '')}/reset/${token}`,
+    expires_at: row!.expiresAt.toISOString(),
+  };
+}
+
+async function liveResetLink(db: Db, token: string) {
+  const [row] = await db.orm
+    .select({
+      id: userAuthTokens.id,
+      userId: userAuthTokens.userId,
+      expiresAt: userAuthTokens.expiresAt,
+    })
+    .from(userAuthTokens)
+    .where(
+      and(
+        eq(userAuthTokens.tokenHash, sha256(`reset:${token}`)),
+        eq(userAuthTokens.purpose, 'admin_reset_link'),
+        isNull(userAuthTokens.usedAt),
+        isNull(userAuthTokens.revokedAt),
+        gt(userAuthTokens.expiresAt, sql`now()`),
+      ),
+    );
+  return row?.userId ? row : null;
+}
+
+/** Whom an admin reset link is for, while it still works. */
+export async function previewResetLink(
+  db: Db,
+  s: AccountSettings,
+  token: string,
+): Promise<ResetLinkPreview> {
+  if (!resetLinksAllowed(s)) throw new ApiFailure(410, 'auth.reset_link_invalid');
+  const row = await liveResetLink(db, token);
+  if (!row) throw new ApiFailure(410, 'auth.reset_link_invalid');
+  const [u] = await db.orm.select().from(users).where(eq(users.id, row.userId!));
+  if (!u || u.status !== 'active') throw new ApiFailure(410, 'auth.reset_link_invalid');
+  return { email: u.email, expires_at: row.expiresAt.toISOString() };
+}
+
+/** Sets the new password through an admin reset link: spent at once, every other sign-in ends. */
+export async function useResetLink(
+  db: Db,
+  s: AccountSettings,
+  req: ResetLinkRequest,
+  ip: string,
+): Promise<TokenPair> {
+  await limit(db, s, 'password_reset', [`ip:${ip}`]);
+  if (!resetLinksAllowed(s)) throw new ApiFailure(410, 'auth.reset_link_invalid');
+  if (!isStrongPassword(req.password)) throw new ApiFailure(400, 'auth.password_weak');
+  const passwordHash = await hashPassword(req.password);
+  const userId = await db.orm.transaction(async (tx) => {
+    const spent = await tx
+      .update(userAuthTokens)
+      .set({ usedAt: sql`now()` })
+      .where(
+        and(
+          eq(userAuthTokens.tokenHash, sha256(`reset:${req.token}`)),
+          eq(userAuthTokens.purpose, 'admin_reset_link'),
+          isNull(userAuthTokens.usedAt),
+          isNull(userAuthTokens.revokedAt),
+          gt(userAuthTokens.expiresAt, sql`now()`),
+        ),
+      )
+      .returning({ userId: userAuthTokens.userId });
+    const id = spent[0]?.userId;
+    if (!id) throw new ApiFailure(410, 'auth.reset_link_invalid');
+    const [user] = await tx
+      .update(users)
+      .set({
+        passwordHash,
+        systemBootstrapState: null,
+        rev: sql`${users.rev} + 1`,
+        updatedAt: sql`now()`,
+      })
+      .where(and(eq(users.id, id), eq(users.status, 'active')))
+      .returning({ id: users.id });
+    if (!user) throw new ApiFailure(410, 'auth.reset_link_invalid');
+    await endSessions(tx, id);
+    return id;
+  });
+  return issueTokens(db, s, userId);
 }
 
 /** Rotates: the old refresh token is spent; reusing a spent one revokes the user's other sessions. */

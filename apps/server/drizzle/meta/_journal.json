@@ -281,6 +281,13 @@
       "when": 1796343505619,
       "tag": "0039_source_recall",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796347099507,
+      "tag": "0040_self_hosted_bootstrap",
+      "breakpoints": true
     }
   ]
 }

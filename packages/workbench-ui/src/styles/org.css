@@ -314,3 +314,9 @@ button.admin-portal {
   width: 130px;
   flex: none;
 }
+
+/* 生成重置链接 (design PC-私有部署-账号状态 4): one small card, the link shown once */
+.org-reset {
+  padding: 22px 24px 20px;
+  width: min(500px, calc(100vw - 32px));
+}
