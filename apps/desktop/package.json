@@ -1,6 +1,6 @@
 {
   "name": "@cloudcraft/desktop",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "PC 客户端：渲染进程（Vite + React）和 Electron 外壳（主进程、预加载）",
@@ -8,12 +8,14 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "electron": "node build-electron.mjs && electron ."
+    "electron": "node build-electron.mjs && electron .",
+    "package": "node package.mjs"
   },
   "dependencies": {
     "@cloudcraft/core-protocol": "workspace:*",
     "@cloudcraft/ui-kit": "workspace:*",
     "@cloudcraft/workbench-ui": "workspace:*",
+    "electron-updater": "6.8.11",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -22,6 +24,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "electron": "45.5.0",
+    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "vite": "8.3.8"
   }

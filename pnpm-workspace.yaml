@@ -11,3 +11,5 @@ allowBuilds:
   # Pi 的依赖链带进来的安装脚本，不需要执行
   '@google/genai': false
   protobufjs: false
+  # electron-builder 带进来的 Squirrel.Windows 打包器；Windows 安装包用 NSIS，不需要执行
+  electron-winstaller: false
