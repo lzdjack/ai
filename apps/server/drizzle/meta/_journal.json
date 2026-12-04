@@ -316,6 +316,13 @@
       "when": 1796376745306,
       "tag": "0044_stale_needs_upgrade",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796379160857,
+      "tag": "0045_admin_sessions",
+      "breakpoints": true
     }
   ]
 }

@@ -25,6 +25,7 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
     deployMode: c.CC_DEPLOY_MODE,
     registerMode: c.CC_REGISTER_MODE,
     smtpEnabled: c.CC_SMTP_ENABLED,
+    adminSessionHours: c.CC_ADMIN_SESSION_HOURS,
     ...over,
   };
 }

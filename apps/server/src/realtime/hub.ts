@@ -10,12 +10,14 @@ import { and, asc, eq, gt, max } from 'drizzle-orm';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../db/client.ts';
 import { changeStream, wsTickets } from '../db/schema/index.ts';
-import { consumeWsTicket, recentSignOuts } from '../repo/account-repo.ts';
+import { consumeWsTicket, recentSignOuts, type TicketChannel } from '../repo/account-repo.ts';
 import { ACCESS_TTL_SECONDS, randomToken, sha256 } from '../service/auth-crypto.ts';
 import { pgCode } from '../service/errors.ts';
 
 export const RESYNC_WINDOW = 1000;
 export const TICKET_SECONDS = 15;
+
+export type WsChannel = Exclude<TicketChannel, 'admin_handoff'>;
 
 interface Socket {
   send(data: string): void;
@@ -32,9 +34,19 @@ interface Conn {
 }
 
 export interface Hub {
-  issueTicket(userId: string, workspaceId: string): Promise<{ ticket: string; expires_in: number }>;
+  /** `client` for the workbench, `admin` for /admin: each socket takes only its own channel's tickets */
+  issueTicket(
+    userId: string,
+    workspaceId: string,
+    channel?: WsChannel,
+  ): Promise<{ ticket: string; expires_in: number }>;
   /** returns false when the ticket is not valid (the caller closes the socket) */
-  attach(socket: Socket, ticket: string, since: number | null): Promise<boolean>;
+  attach(
+    socket: Socket,
+    ticket: string,
+    since: number | null,
+    channel?: WsChannel,
+  ): Promise<boolean>;
   /** whether the user's sessions were ended after this access token was issued */
   signedOut(userId: string, issuedAt: number): boolean;
   close(): Promise<void>;
@@ -104,21 +116,22 @@ export async function startHub(db: Db): Promise<Hub> {
   });
 
   return {
-    async issueTicket(userId, workspaceId) {
+    async issueTicket(userId, workspaceId, channel = 'client') {
       // membership is checked here too, so a ticket is never issued for a foreign workspace
       await withWorkspaceTx(db, { userId, workspaceId }, async () => {});
       const ticket = randomToken(24);
       await db.orm.insert(wsTickets).values({
         userId,
         workspaceId,
+        channel,
         tokenHash: sha256(ticket),
         expiresAt: new Date(Date.now() + TICKET_SECONDS * 1000),
       });
       return { ticket, expires_in: TICKET_SECONDS };
     },
 
-    async attach(socket, ticket, since) {
-      const t = await consumeWsTicket(db.orm, sha256(ticket));
+    async attach(socket, ticket, since, channel = 'client') {
+      const t = await consumeWsTicket(db.orm, sha256(ticket), channel);
       if (!t) return false;
       const head = await withWorkspaceTx(
         db,

@@ -29,6 +29,7 @@ import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
 import { startHub, type Hub } from '../realtime/hub.ts';
 import * as accounts from '../service/account-service.ts';
+import * as admin from '../service/admin-service.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { readAccessToken, verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -36,6 +37,7 @@ import * as iam from '../service/iam-service.ts';
 import * as members from '../service/member-service.ts';
 import * as org from '../service/org-service.ts';
 import * as rbac from '../service/role-service.ts';
+import { adminAuth } from './admin-routes.ts';
 
 const WsParams = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const ItemParams = Type.Object({
@@ -138,6 +140,15 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
           req.body as Static<typeof CreateWorkspaceRequest>,
         ),
       ),
+  );
+  // 企业管理后台 ↗: a 60-second one-time code for /admin/#token=… (06 §10.1)
+  app.post(
+    '/v1/workspaces/:ws/admin-handoff',
+    { schema: { params: WsParams } },
+    async (req, reply) =>
+      reply
+        .code(201)
+        .send(await admin.issueHandoff(db, user(req), (req.params as Static<typeof WsParams>).ws)),
   );
   app.get('/v1/workspaces/:ws', { schema: { params: WsParams } }, async (req) =>
     iam.workspaceDetail(db, user(req), (req.params as Static<typeof WsParams>).ws),
@@ -383,6 +394,20 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     f.get('/v1/ws', { websocket: true, schema: { querystring: WsQuery } }, (socket, req) => {
       const q = req.query as Static<typeof WsQuery>;
       void h.attach(socket, q.ticket, q.since ?? null).then(
+        (ok) => !ok && socket.close(4001, 'invalid ticket'),
+        () => socket.close(1011, 'error'),
+      );
+    });
+    // /admin has its own tickets and change stream, by its cookie (06 §3.7, §10.1)
+    const adminUser = adminAuth(db, s);
+    f.post('/admin/api/ws-ticket', async (req) => {
+      const a = await adminUser(req);
+      await admin.asAdmin(db, a.userId, a.workspaceId, async () => {});
+      return h.issueTicket(a.userId, a.workspaceId, 'admin');
+    });
+    f.get('/admin/api/ws', { websocket: true, schema: { querystring: WsQuery } }, (socket, req) => {
+      const q = req.query as Static<typeof WsQuery>;
+      void h.attach(socket, q.ticket, q.since ?? null, 'admin').then(
         (ok) => !ok && socket.close(4001, 'invalid ticket'),
         () => socket.close(1011, 'error'),
       );

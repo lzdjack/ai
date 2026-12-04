@@ -8,6 +8,7 @@ import Fastify, { type FastifyError } from 'fastify';
 import { LeaseLostError, RunnerAuthError, type Db } from './db/client.ts';
 import { NotFoundError, RevConflictError } from './db/write.ts';
 import { accountRoutes } from './routes/account-routes.ts';
+import { adminRoutes } from './routes/admin-routes.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { assistantRoutes } from './routes/assistant-routes.ts';
@@ -106,6 +107,7 @@ export function buildApp(o: {
 
   runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir);
   accountRoutes(app, o.db, o.accounts);
+  adminRoutes(app, o.db, o.accounts);
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins);

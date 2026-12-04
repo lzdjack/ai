@@ -73,6 +73,8 @@ export const ConfigSchema = Type.Object({
     default: 'open',
   }),
   CC_SMTP_ENABLED: Type.Boolean({ default: true }),
+  // 企业管理后台 /admin（06 §10.1）：从桌面进入后，网页里的登录保持多少小时
+  CC_ADMIN_SESSION_HOURS: Type.Integer({ minimum: 1, maximum: 72, default: 8 }),
   // 首位管理员（私有部署空库）：库里还没有任何账号时用这对邮箱和密码建出来，登录后先改密码
   CC_INIT_ADMIN_EMAIL: Type.Optional(Type.String({ pattern: '^[^@\\s]+@[^@\\s]+$' })),
   CC_INIT_ADMIN_PASSWORD: Type.Optional(Type.String({ minLength: 8 })),

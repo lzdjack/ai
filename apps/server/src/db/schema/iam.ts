@@ -1,5 +1,5 @@
 // Accounts, sessions, roles, invitations and notifications (docs/06 §2.3, §2.8, §2.9, §10.1).
-// Class A (global, authorised by user id): user_auth_tokens, refresh_tokens, ws_tickets,
+// Class A (global, authorised by user id): user_auth_tokens, refresh_tokens, ws_tickets, admin_sessions,
 // auth_rate_limits, and the reserved user_auth_methods (SSO, M3) and devices (phone push, M3). Class B/C (workspace, FORCE RLS): roles, role_bindings, workspace_invitations,
 // notifications.
 import { sql } from 'drizzle-orm';
@@ -112,18 +112,47 @@ export const refreshTokens = pgTable(
   (t) => [index('refresh_tokens_user_idx').on(t.userId)],
 );
 
-/** 15-second one-time ticket for opening the WebSocket (06 §3.7); long tokens never go in URLs. */
-export const wsTickets = pgTable('ws_tickets', {
-  id: uuid().primaryKey().defaultRandom(),
-  userId: uuid()
-    .notNull()
-    .references(() => users.id),
-  workspaceId: uuid().notNull(),
-  channel: text().notNull().default('client'),
-  tokenHash: text().notNull().unique(),
-  expiresAt: ts().notNull(),
-  usedAt: ts(),
-});
+/**
+ * One-time tickets bound to (user, workspace, channel); long tokens never go in URLs. `client` and
+ * `admin` open the workbench's and /admin's WebSocket (15 seconds, 06 §3.7); `admin_handoff` is the
+ * 60-second code the desktop hands to /admin in the URL fragment (06 §10.1).
+ */
+export const wsTickets = pgTable(
+  'ws_tickets',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    workspaceId: uuid().notNull(),
+    channel: text().notNull().default('client'),
+    tokenHash: text().notNull().unique(),
+    expiresAt: ts().notNull(),
+    usedAt: ts(),
+  },
+  () => [enumCheck('ws_tickets_channel_check', 'channel', ['client', 'admin', 'admin_handoff'])],
+);
+
+/**
+ * A signed-in /admin (06 §10.1): the browser holds only an HttpOnly cookie whose sha256 is stored
+ * here, bound to one workspace. Signing out, a password reset or change ends it; the permission to
+ * manage the workspace is checked again on every request.
+ */
+export const adminSessions = pgTable(
+  'admin_sessions',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    workspaceId: uuid().notNull(),
+    tokenHash: text().notNull().unique(),
+    expiresAt: ts().notNull(),
+    revokedAt: ts(),
+    createdAt: ts().notNull().defaultNow(),
+  },
+  (t) => [index('admin_sessions_user_idx').on(t.userId)],
+);
 
 /** Per hour and per key (IP, e-mail, account): login, codes, invitation codes (06 §2.9). */
 export const authRateLimits = pgTable(
