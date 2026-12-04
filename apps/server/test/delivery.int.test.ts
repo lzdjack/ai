@@ -634,6 +634,18 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(listed.map((c) => c.id).sort()).toEqual([codeConn, relConn].sort());
     // approved and not released yet: already a release, waiting for its starter
     expect(await releaseRows(id)).toEqual([['test', 'before', 'waiting', true]]);
+    // 原单撤回提醒 (M2k-1): the report was closed on its platform; the release waits for a fixer
+    await su.query(
+      `update tickets set source_recalled_at = now(), source_recall_kind = 'closed' where id = $1`,
+      [id],
+    );
+    expect((await start()).body).toMatchObject({
+      code: 'ticket.source_recalled',
+      data: { kind: 'closed' },
+    });
+    expect(
+      (await call('POST', `${ws()}/tickets/${id}/source-recall`, { decision: 'keep' })).status,
+    ).toBe(200);
     r = await start();
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
@@ -688,6 +700,10 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     // the serial lock: this task runs, nobody else may release demo-web to test meanwhile
     expect((await view(id)).release_tasks[0]!.status).toBe('running');
     expect(await releaseRows(id)).toEqual([['test', 'releasing', 'running', true]]);
+    // the report closed while a release is on its way: 取消这张单 waits until it ends
+    expect(
+      (await call('POST', `${ws()}/tickets/${id}/source-recall`, { decision: 'cancel' })).body.code,
+    ).toBe('ticket.cancel_releasing');
     // another member of the project sees the same release, under 全部 only and waiting on someone else
     const other = await invitedMember('dl-viewer', [A.projectId]);
     expect(await releaseRows(id, other)).toEqual([['test', 'releasing', 'running', false]]);

@@ -87,6 +87,7 @@ import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
+import { sourceRecallOf } from './source-recall-service.ts';
 import { roundSkills, saveAnswerRule } from './skill-service.ts';
 import { connectorOf, type ConnectorRegistry } from './plugins.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
@@ -523,6 +524,8 @@ export async function startWaitingRounds(tx: Tx, ctx: ActorCtx) {
         eq(rounds.queueReason, 'waiting_onboard'),
         isNull(rounds.deletedAt),
         isNull(projects.deletedAt),
+        // withdrawn on its platform before it started: it waits for a fixer's word (M2k-1)
+        sql`(${tickets.sourceRecalledAt} is null or ${tickets.sourceRecallKeptAt} is not null)`,
       ),
     )
     .orderBy(asc(rounds.createdAt));
@@ -691,7 +694,7 @@ export function confirmPlatform(
 const IN_FLIGHT = ['waiting_lock', 'running', 'paused'];
 
 /** What the ticket's releases did: production took effect; one is still on its way. */
-async function releaseFacts(tx: Tx, ticketId: string) {
+export async function releaseFacts(tx: Tx, ticketId: string) {
   const rows = await tx
     .select({ status: releaseTasks.status, tier: environments.envTier })
     .from(releaseTasks)
@@ -701,6 +704,36 @@ async function releaseFacts(tx: Tx, ticketId: string) {
     prod_live: rows.some((r) => r.tier === 'production' && r.status === 'effective'),
     releasing: rows.some((r) => IN_FLIGHT.includes(r.status)),
   };
+}
+
+/**
+ * A ticket closed while its delivery waits for someone (修复完成, or 取消这张单 after the report was
+ * withdrawn): the delivery flow stops, releases nobody started are cancelled. A release on its way is
+ * the caller's to refuse first (releaseFacts().releasing).
+ */
+export async function dropWaitingDelivery(tx: Tx, ctx: ActorCtx, ticketId: string) {
+  const waiting = await tx
+    .select({ id: flowInstances.id })
+    .from(flowInstances)
+    .where(
+      and(
+        eq(flowInstances.ticketId, ticketId),
+        eq(flowInstances.kind, 'delivery'),
+        eq(flowInstances.status, 'running'),
+      ),
+    );
+  for (const f of waiting) await pgOrchestrator.signal(tx, ctx, f.id, { type: 'cancel' });
+  const unstarted = await tx
+    .select({ id: releaseTasks.id })
+    .from(releaseTasks)
+    .where(
+      and(
+        eq(releaseTasks.ticketId, ticketId),
+        inArray(releaseTasks.status, ['waiting_human', 'failed']),
+      ),
+    );
+  for (const rt of unstarted)
+    await updateRow(tx, ctx, releaseTasks, rt.id, { status: 'cancelled' } as never);
 }
 
 /**
@@ -735,28 +768,7 @@ export function completeTicket(
         prod_live: facts.prod_live,
         platform_confirmed: confirmed,
       });
-    const waiting = await tx
-      .select({ id: flowInstances.id })
-      .from(flowInstances)
-      .where(
-        and(
-          eq(flowInstances.ticketId, t.id),
-          eq(flowInstances.kind, 'delivery'),
-          eq(flowInstances.status, 'running'),
-        ),
-      );
-    for (const f of waiting) await pgOrchestrator.signal(tx, ctx, f.id, { type: 'cancel' });
-    const unstarted = await tx
-      .select({ id: releaseTasks.id })
-      .from(releaseTasks)
-      .where(
-        and(
-          eq(releaseTasks.ticketId, t.id),
-          inArray(releaseTasks.status, ['waiting_human', 'failed']),
-        ),
-      );
-    for (const rt of unstarted)
-      await updateRow(tx, ctx, releaseTasks, rt.id, { status: 'cancelled' } as never);
+    await dropWaitingDelivery(tx, ctx, t.id);
     await closeTicket(tx, ctx, t, 'completed');
   }).then(() => ticketDetail(db, userId, ws, ticketId));
 }
@@ -1053,6 +1065,7 @@ export function ticketDetail(
               }
             : null,
         platform_confirm: platformConfirmView(pc),
+        source_recall: await sourceRecallOf(tx, t),
         plugin_cards: plugins.cards,
         plugin_badges: plugins.badges,
         rounds: rs.map((r) => {

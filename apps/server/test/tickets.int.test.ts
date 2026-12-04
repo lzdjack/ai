@@ -3004,6 +3004,78 @@ describe('独立复核（M2g，06 §5.7）', () => {
     expect(modelCalls.length).toBe(before);
     expect((await read(same)).status).toBe('in_review');
   }, 30_000);
+
+  it('没跑成可以再跑一次；疑点标「不是问题」「附到打回」都是可选的，审核完就不能再标', async () => {
+    await useModel('review-model');
+    let free = () => {};
+    hold = new Promise((r) => (free = r));
+    const id = await deliver('再跑一次');
+    expect((await settled(id)).error).toBe('timeout');
+    free();
+    hold = null;
+    const base = `${ws()}/tickets/${id}/rounds/1/second-review`;
+    // a finding of a look that never ran cannot be marked
+    expect((await call('PUT', `${base}/findings/d1`, { mark: 'dismissed' })).body.code).toBe(
+      'review.finding_not_found',
+    );
+
+    reply = () => ({
+      findings: [
+        { doubt: '空列表没覆盖', basis: '循环条件', file: 'demo-web/src/total.ts', line: 1 },
+        { doubt: '别处也调用', basis: '', file: null, line: null },
+      ],
+    });
+    const again = await call('POST', `${base}/retry`);
+    expect(again.status).toBe(200);
+    expect((again.body as unknown as Detail).rounds[0]!.second_review).toMatchObject({
+      status: 'pending',
+      model: 'review-model',
+    });
+    expect(await settled(id)).toMatchObject({
+      status: 'done',
+      findings: [{ id: 'd1' }, { id: 'd2' }],
+    });
+    // done: running it again changes nothing
+    expect((await call('POST', `${base}/retry`)).status).toBe(200);
+    expect((await read(id)).rounds[0]!.second_review!.status).toBe('done');
+
+    // marks: optional, reversible, only by a fixer of the ticket
+    expect((await call('PUT', `${base}/findings/d1`, { mark: 'attached' })).status).toBe(200);
+    expect((await call('PUT', `${base}/findings/d2`, { mark: 'dismissed' })).status).toBe(200);
+    let f = (await read(id)).rounds[0]!.second_review!.findings;
+    expect(f.map((x) => x.mark?.kind ?? null)).toEqual(['attached', 'dismissed']);
+    expect(f[0]!.mark!.by_name).toBeTruthy();
+    expect((await call('PUT', `${base}/findings/d2`, { mark: null })).status).toBe(200);
+    f = (await read(id)).rounds[0]!.second_review!.findings;
+    expect(f.map((x) => x.mark?.kind ?? null)).toEqual(['attached', null]);
+    expect((await call('PUT', `${base}/findings/d9`, { mark: 'dismissed' })).body.code).toBe(
+      'review.finding_not_found',
+    );
+    const outsider = await su.query<{ id: string }>(
+      `insert into users (email, display_name) values ('m2g-out@test.local', 'out') returning id`,
+    );
+    await su.query(`insert into workspace_members (workspace_id, user_id) values ($1, $2)`, [
+      A.workspaceId,
+      outsider.rows[0]!.id,
+    ]);
+    const other = `Bearer ${signAccessToken(settings, outsider.rows[0]!.id)}`;
+    expect(
+      (await call('PUT', `${base}/findings/d2`, { mark: 'dismissed' }, other)).status,
+    ).toBeGreaterThanOrEqual(403);
+
+    // the review buttons never wait for the marks; once reviewed, the doubts stay as they were
+    const r = (await read(id)).rounds[0]!;
+    const ok = await call('POST', `${ws()}/tickets/${id}/review`, {
+      round_no: 1,
+      review_rev: r.review_rev,
+      delivery_digest: r.delivery.delivery_digest,
+      decision: 'approve',
+    });
+    expect(ok.status).toBe(200);
+    expect((await call('PUT', `${base}/findings/d2`, { mark: 'dismissed' })).body.code).toBe(
+      'review.not_in_review',
+    );
+  }, 30_000);
 });
 
 describe('全局 AI（M2d-1）', () => {

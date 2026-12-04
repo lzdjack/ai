@@ -1,7 +1,8 @@
 // Scenario test of intake (docs/06 §4; 07 P7): a ticket-source plugin in memory, the real collection
 // loop in cc-sys. One run through: collected → skipped as the same hand-over → 原单有更新 → handed
 // over again while open → handed over again after closing → several projects / entered and left →
-// nobody found and the three ways out → a dead credential and a flaky platform.
+// nobody found and the three ways out → a dead credential and a flaky platform → the report closed or
+// withdrawn on the platform while the ticket is still open (M2k-1).
 import type {
   CodeSourceConnector,
   CollectStatus,
@@ -61,10 +62,17 @@ const code: CodeSourceConnector = {
 
 /** the platform: reports carry tags; a condition { tag } matches the reports with that tag */
 type Report = Omit<IntakeItem, 'matched'> & { tags: string[] };
-const platform: { reports: Report[]; fail: string | null; calls: number } = {
+const platform: {
+  reports: Report[];
+  fail: string | null;
+  calls: number;
+  /** where a report stands now when it is not open (M2k-1) */
+  states: Map<string, 'recalled' | 'closed'>;
+} = {
   reports: [],
   fail: null,
   calls: 0,
+  states: new Map(),
 };
 const source: TicketSourceConnector = {
   manifest: {
@@ -91,6 +99,11 @@ const source: TicketSourceConnector = {
       .filter((i) => i.matched.length);
     return { items: items.slice(0, q.limit), total: items.length };
   },
+  states: async (_c, _k, ids) =>
+    ids.flatMap((id) => {
+      const state = platform.states.get(id);
+      return state ? [{ external_id: id, state }] : [];
+    }),
 };
 
 let n = 0;
@@ -532,6 +545,79 @@ describe('intake (06 §4)', () => {
     expect(s.last_run?.ok).toBe(true);
     expect(s.stale).toBe(false);
     expect(await ticketsOf(meanwhile.external_id)).toHaveLength(1);
+  });
+
+  it('warns when the report is closed or withdrawn, locks releases, lets a fixer decide (M2k-1)', async () => {
+    const r = report({ tags: ['a'], fixers: [{ external_id: 'u-lin', display: 'Lin' }] });
+    platform.reports.push(r);
+    await collect();
+    const [tk] = await ticketsOf(r.external_id);
+    expect(tk).toMatchObject({ project_id: A.projectId });
+    const detail = async () =>
+      (await call('GET', `${ws()}/tickets/${tk!.id}`)).body.source_recall as Record<
+        string,
+        unknown
+      > | null;
+    const told = async () =>
+      (
+        await su.query(
+          `select title from notifications where event_type = 'source_recalled' and ref_id = $1
+           and user_id = $2 order by created_at`,
+          [tk!.id, A.userId],
+        )
+      ).rows.map((x: { title: string }) => x.title);
+    expect(await detail()).toBeNull();
+
+    // closed on the platform: the next collection warns once and tells the fixer
+    platform.states.set(r.external_id, 'closed');
+    await collect();
+    expect(await detail()).toMatchObject({ kind: 'closed', kept_at: null, platform: 'Jira' });
+    expect(await told()).toEqual([`Jira 原单 ${r.key} 被关闭了：${r.title}`]);
+    await collect();
+    expect(await told()).toHaveLength(1);
+    // the Bot is not stopped: the ticket stays where it was
+    expect((await ticketsOf(r.external_id))[0]!.status).not.toBe('done');
+
+    // 仍然继续修: the warning folds (a second click changes nothing)
+    const keep = await call('POST', `${ws()}/tickets/${tk!.id}/source-recall`, {
+      decision: 'keep',
+    });
+    expect(keep.status).toBe(200);
+    expect(keep.body.source_recall).toMatchObject({
+      kind: 'closed',
+      kept_by_name: expect.any(String),
+    });
+    expect(
+      (await call('POST', `${ws()}/tickets/${tk!.id}/source-recall`, { decision: 'keep' })).status,
+    ).toBe(200);
+
+    // open again on the platform: nothing left to decide
+    platform.states.delete(r.external_id);
+    await collect();
+    expect(await detail()).toBeNull();
+    expect(
+      (await call('POST', `${ws()}/tickets/${tk!.id}/source-recall`, { decision: 'keep' })).body
+        .code,
+    ).toBe('ticket.source_recall_none');
+
+    // withdrawn this time: warned afresh, and 取消这张单 closes the ticket
+    platform.states.set(r.external_id, 'recalled');
+    await collect();
+    expect(await detail()).toMatchObject({ kind: 'recalled', kept_at: null });
+    expect(await told()).toHaveLength(2);
+    expect((await told())[1]).toContain('被撤回了');
+    const cancel = await call('POST', `${ws()}/tickets/${tk!.id}/source-recall`, {
+      decision: 'cancel',
+    });
+    expect(cancel.status).toBe(200);
+    expect((await ticketsOf(r.external_id))[0]).toMatchObject({
+      status: 'done',
+      close_reason: 'cancelled',
+    });
+    // a closed ticket is no longer asked about
+    platform.states.clear();
+    await collect();
+    expect(await detail()).toMatchObject({ kind: 'recalled' });
   });
 
   it('keeps another workspace out', async () => {

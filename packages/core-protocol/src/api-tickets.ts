@@ -83,6 +83,24 @@ export const CompleteTicketRequest = Type.Object({
 });
 export type CompleteTicketRequest = Static<typeof CompleteTicketRequest>;
 
+/**
+ * POST …/tickets/:id/source-recall (M2k-1): what a fixer decides about a report withdrawn or closed
+ * on its platform. keep: 仍然继续修 (the warning folds, releases may start); cancel: 取消这张单.
+ */
+export const SourceRecallRequest = Type.Object({
+  decision: Type.Union([Type.Literal('keep'), Type.Literal('cancel')]),
+});
+export type SourceRecallRequest = Static<typeof SourceRecallRequest>;
+
+/**
+ * PUT …/tickets/:id/rounds/:no/second-review/findings/:finding (M2g): 不是问题 / 附到打回, or null
+ * to take the mark back. Only the round under review, only its fixers; nothing waits for it.
+ */
+export const MarkFindingRequest = Type.Object({
+  mark: Type.Union([Type.Literal('dismissed'), Type.Literal('attached'), Type.Null()]),
+});
+export type MarkFindingRequest = Static<typeof MarkFindingRequest>;
+
 export const ReviewRequest = Type.Object({
   decision: Type.Union([Type.Literal('approve'), Type.Literal('reject')]),
   round_no: Type.Integer({ minimum: 1 }),
@@ -231,6 +249,14 @@ export interface SecondReviewFinding {
   doubt: string;
   basis: string;
   location: { repo: string; path: string; line: number | null } | null;
+  /** what a fixer did with it (M2g): 不是问题, or 附到打回 (its text goes into the send-back) */
+  mark?: SecondReviewMark | null;
+}
+
+export interface SecondReviewMark {
+  kind: 'dismissed' | 'attached';
+  by_name: string;
+  at: string;
 }
 
 /** The second look at a delivery by another model (06 §5.7 item 6). Decides nothing. */
@@ -292,6 +318,16 @@ export interface PlatformConfirmView {
   platform: string;
 }
 
+export interface SourceRecallView {
+  kind: 'recalled' | 'closed';
+  at: string;
+  /** 「仍然继续修」: who kept it going; null while the warning stands */
+  kept_by_name: string | null;
+  kept_at: string | null;
+  /** the source connector's name, as on the source pill */
+  platform: string;
+}
+
 export interface TicketDetail {
   id: string;
   no: string;
@@ -326,6 +362,11 @@ export interface TicketDetail {
   } | null;
   /** 回原平台确认: only an assignee confirms it (POST …/platform-confirm, no body) */
   platform_confirm: PlatformConfirmView | null;
+  /**
+   * The report was withdrawn or closed on its platform while this ticket was open (M2k-1, 06 §3.1):
+   * releases not started yet wait until a fixer keeps it going (kept_*) or cancels the ticket.
+   */
+  source_recall: SourceRecallView | null;
   /** what plugins put into the conversation, oldest first; stays readable while one is disabled */
   plugin_cards: PluginCard[];
   /** one per enabled plugin that set it */
