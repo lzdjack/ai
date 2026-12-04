@@ -197,6 +197,28 @@ drop trigger if exists cc_visible_to_creator on eval_cases;
 drop trigger if exists cc_audit_probe on eval_cases;
 create trigger cc_audit_probe after insert or update or delete on eval_cases for each row execute function cc_audit_probe('workspace_id');
 
+-- eval_results (project, audit)
+alter table eval_results enable row level security;
+alter table eval_results force row level security;
+drop policy if exists cc_tenant on eval_results;
+create policy cc_tenant on eval_results using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on eval_results;
+drop trigger if exists cc_append_only on eval_results;
+drop trigger if exists cc_visible_to_creator on eval_results;
+drop trigger if exists cc_audit_probe on eval_results;
+create trigger cc_audit_probe after insert or update or delete on eval_results for each row execute function cc_audit_probe('workspace_id');
+
+-- eval_runs (workspace, audit)
+alter table eval_runs enable row level security;
+alter table eval_runs force row level security;
+drop policy if exists cc_tenant on eval_runs;
+create policy cc_tenant on eval_runs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on eval_runs;
+drop trigger if exists cc_append_only on eval_runs;
+drop trigger if exists cc_visible_to_creator on eval_runs;
+drop trigger if exists cc_audit_probe on eval_runs;
+create trigger cc_audit_probe after insert or update or delete on eval_runs for each row execute function cc_audit_probe('workspace_id');
+
 -- events (mixed, append-only)
 alter table events enable row level security;
 alter table events force row level security;

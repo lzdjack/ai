@@ -3,6 +3,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -14,7 +15,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
-import { enumCheck, projectTable, users, deletion } from './tenant.ts';
+import { enumCheck, projectTable, users, deletion, workspaceTable } from './tenant.ts';
 import { connectors, repos, secretItems } from './sources.ts';
 import {
   DATA_PERMISSIONS,
@@ -436,6 +437,77 @@ export const evalCases = projectTable(
       'test_rejected',
       'mr_rejected',
     ]),
+  ],
+);
+
+/** where a replayed case stopped (tools/eval/cases-lib.ts CaseStage) */
+export const EVAL_STAGES = [
+  'no_plan',
+  'no_base',
+  'prepare',
+  'fix',
+  'verify',
+  'timeout',
+  'interrupted',
+  'done',
+  'hidden',
+  'unchecked',
+] as const;
+
+/**
+ * One batch of eval replays under one configuration (06 §8 第 6 项, M2f-1): engine, model, thinking
+ * and which Skills. Its scores are its eval_results; the comparison sums them in SQL, nothing here.
+ */
+export const evalRuns = workspaceTable(
+  'eval_runs',
+  {
+    /** what people call this configuration in a comparison */
+    name: text().notNull(),
+    /** engine, model, api, thinking, skills ('frozen' | 'current') */
+    config: jsonb().notNull(),
+    /** which cases were picked (ids, project, label, limit) */
+    selection: jsonb().notNull().default({}),
+    status: text().notNull().default('running'),
+    finishedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    index('eval_runs_created_idx').on(t.workspaceId, t.createdAt),
+    enumCheck('eval_runs_status_check', 'status', ['running', 'done', 'stopped', 'failed']),
+  ],
+);
+
+/** One case of an eval run: where it stopped, how long, what it used and cost. Written once. */
+export const evalResults = projectTable(
+  'eval_results',
+  {
+    runId: uuid().notNull(),
+    caseId: uuid().notNull(),
+    stage: text().notNull(),
+    reason: text(),
+    ms: integer().notNull(),
+    requests: integer(),
+    inputTokens: integer(),
+    outputTokens: integer(),
+    cacheReadTokens: integer(),
+    /** null when the model has no price */
+    costUsd: doublePrecision(),
+    /** files the Bot changed, as repo/path */
+    botFiles: jsonb().notNull().default([]),
+    notes: jsonb().notNull().default([]),
+  },
+  (t) => [
+    foreignKey({
+      name: 'eval_results_run_fk',
+      columns: [t.workspaceId, t.runId],
+      foreignColumns: [evalRuns.workspaceId, evalRuns.id],
+    }),
+    foreignKey({
+      name: 'eval_results_case_fk',
+      columns: [t.workspaceId, t.caseId],
+      foreignColumns: [evalCases.workspaceId, evalCases.id],
+    }),
+    unique('eval_results_run_case_key').on(t.runId, t.caseId),
+    enumCheck('eval_results_stage_check', 'stage', [...EVAL_STAGES]),
   ],
 );
 

@@ -8,12 +8,28 @@ export { modelProxy } from './service/model-proxy.ts';
 export { openSecret } from './service/secrets.ts';
 export { listRunners, setRunnerDrain } from './service/runner-admin-service.ts';
 export {
+  currentSkillsOf,
   readEvalCases,
   replayPlanOf,
   type CaseFilter,
   type FrozenCase,
   type ReplayTarget,
 } from './service/eval-replay-service.ts';
+export {
+  evalCasesOfRuns,
+  findEvalRuns,
+  finishEvalRun,
+  recordEvalResult,
+  scoreEvalRuns,
+  startEvalRun,
+  type EvalCaseRow,
+  type EvalCaseScore,
+  type EvalRunConfig,
+  type EvalRunRow,
+  type EvalScore,
+  type EvalStage,
+} from './service/eval-run-service.ts';
+export { EVAL_STAGES } from './db/schema/tickets.ts';
 export type { SourceSettings } from './service/source-service.ts';
 export type { AccountSettings } from './service/account-service.ts';
 export type { Mailer } from './service/mailer.ts';
