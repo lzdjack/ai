@@ -1211,6 +1211,40 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/code-services": {
+      "get": {
+        "operationId": "getWorkspacesCodeServices",
+        "tags": [
+          "code-services"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/confirmations/{id}/decide": {
       "post": {
         "operationId": "postWorkspacesConfirmationsByIdDecide",
@@ -6615,6 +6649,102 @@
             "schema": {
               "type": "string",
               "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/repos/{id}/code-source": {
+      "put": {
+        "operationId": "putWorkspacesReposByIdCodeSource",
+        "tags": [
+          "repos"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCodeSourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/repos/{id}/code-source/check": {
+      "post": {
+        "operationId": "postWorkspacesReposByIdCodeSourceCheck",
+        "tags": [
+          "repos"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
             }
           }
         ],
@@ -16231,6 +16361,77 @@
           },
           "rev": {
             "type": "integer"
+          }
+        }
+      },
+      "SetCodeSourceRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SetCodeSourceRequestGit"
+          },
+          {
+            "$ref": "#/components/schemas/SetCodeSourceRequestService"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "git": "#/components/schemas/SetCodeSourceRequestGit",
+            "service": "#/components/schemas/SetCodeSourceRequestService"
+          }
+        }
+      },
+      "SetCodeSourceRequestGit": {
+        "type": "object",
+        "required": [
+          "kind",
+          "url"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "git"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^https?://"
+          },
+          "token": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      },
+      "SetCodeSourceRequestService": {
+        "type": "object",
+        "required": [
+          "kind",
+          "module_id",
+          "repo"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "service"
+            ]
+          },
+          "module_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "repo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
           }
         }
       },
