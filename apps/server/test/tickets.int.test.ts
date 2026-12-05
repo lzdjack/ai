@@ -392,6 +392,8 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     expect(seen[0]!.config.fresh).toBe(true);
     expect(seen[2]!.config.env_url).toBe('http://env.test/');
     expect((seen[1]!.config.material as { body: string }).body).toContain('打开 /#/approvals');
+    // the Bot writes its cards in the project's language (06 §9.3)
+    expect(seen[1]!.config.lang).toBe('zh-CN');
 
     const d = await waitStatus(created.body.id as string, 'in_review');
     const card = (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery;

@@ -216,6 +216,7 @@ export async function startRound(
         queueReason: null,
         workflowTemplateVersionId: workflow.versionId,
         skillsSnapshot: skills.snapshot,
+        sourceLang: o.project.defaultLocale,
       } as never)
     : await insertRow(tx, ctx, rounds, {
         projectId: o.project.id,
@@ -225,6 +226,7 @@ export async function startRound(
         status: 'fixing',
         workflowTemplateVersionId: workflow.versionId,
         skillsSnapshot: skills.snapshot,
+        sourceLang: o.project.defaultLocale,
       });
   const prevHeads = o.roundNo > 1 ? await lastDeliveredHeads(tx, o.ticket.id, o.repoSpecs) : {};
   const ratchet =
@@ -236,6 +238,8 @@ export async function startRound(
     // 按单选模型 (M2f-2): the route that matches this round chooses the engine and model, frozen here
     ai: {
       ...(await aiStepConfig(tx)),
+      // the Bot writes what people read in the project's language, recorded as the round's source_lang (06 §9.3)
+      lang: o.project.defaultLocale,
       ...(await routeStepConfig(tx, {
         projectId: o.project.id,
         repoIds: (o.repoSpecs ?? []).map((r) => r.id),
