@@ -1,4 +1,4 @@
-// pnpm rollback:try —— M2c-1 验收（docs/07 M2c-1；06 §7.4 第 4 项）：
+// pnpm rollback:try [B001 B003 B004] —— M2c-1 验收（docs/07 M2c-1；06 §7.4 第 4 项）：
 //   1. 演示团队的项目、正式环境、发布连接器（模拟 Apollo + OSS），工作流换成「极简单主干」（跑完换回去）
 //   2. 两张单各走一遍：修复 → 审核 → 合主干 → 发正式；真实的 Bot 执行器和发布执行器
 //   3. 启用「紧急回滚」插件，给自己授权；看历史 → 预览 → 确认码不对被拒 → 回滚到上一次
@@ -26,7 +26,9 @@ import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const PLUGIN = 'module-rollback-apollo';
 const c = loadConfig();
-const bugs = ['B001', 'B003', 'B004'].map(
+// three bugs whose reference fixes still apply to the demo repository (`pnpm rollback:try B010 B014 B015`)
+const asked = process.argv.slice(2).filter((a) => /^B\d+$/.test(a));
+const bugs = (asked.length === 3 ? asked : ['B001', 'B003', 'B004']).map(
   (id) => loadBugs().find((b) => b.id === id) ?? fail(`题库里没有 ${id}`),
 );
 type Json = Record<string, unknown>;

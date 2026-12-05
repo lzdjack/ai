@@ -172,6 +172,8 @@ export async function startHarness(
   const addr = app.server.address();
   const server = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
   plugins.hostUrl = `${server}/v1/host`;
+  // a connector service fetches built files from where this server listens
+  sources.artifactLinkBase = server;
   const sys = startSysLoop(db, {
     reapIntervalMs: 1000,
     sources,
