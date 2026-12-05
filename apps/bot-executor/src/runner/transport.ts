@@ -15,6 +15,8 @@ import {
   type HeldLease,
   type CheckAncestryRequest,
   type MergeOnServerResult,
+  type ProviderCallRequest,
+  type ProviderCallResult,
 } from '@cloudcraft/core-protocol';
 
 /** A refused call; `code` is the server's ApiError code (e.g. runner.lease_lost). */
@@ -71,6 +73,8 @@ export function httpTransport(server: string) {
       call<{ is_ancestor: boolean }>(RUNNER_PATHS.checkAncestry, req, creds),
     mergeOnServer: (creds: RunnerCredentials, req: HeldLease) =>
       call<MergeOnServerResult>(RUNNER_PATHS.mergeOnServer, req, creds),
+    providerCall: (creds: RunnerCredentials, req: ProviderCallRequest) =>
+      call<ProviderCallResult>(RUNNER_PATHS.providerCall, req, creds),
   };
 }
 

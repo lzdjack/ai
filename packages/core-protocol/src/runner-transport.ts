@@ -24,6 +24,7 @@ export const RUNNER_PATHS = {
   fetchStepSecrets: '/v1/runner/step-secrets',
   checkAncestry: '/v1/runner/ancestry',
   mergeOnServer: '/v1/runner/merge',
+  providerCall: '/v1/runner/provider-call',
 } as const;
 
 /** A built target's files in one upload (M1: the server keeps them on disk, 06 §7.1 craft build). */
@@ -305,7 +306,39 @@ export interface StepSecrets {
   config: Record<string, unknown>;
   credential: Record<string, unknown>;
   personal: Record<string, unknown>;
+  /**
+   * The connector is one of a connector service (06 §12.5): only the server may call it, so the step's
+   * calls go there (merge: mergeOnServer; release and rollback: providerCall) and no secret comes here.
+   */
+  served?: { category: 'code_source' | 'release' };
 }
+
+/** What a release or rollback step on a served connector has the server do; the account is the step's. */
+export const PROVIDER_CALLS = [
+  'publish',
+  'release',
+  'current',
+  'history',
+  'snapshot',
+  'rollback',
+] as const;
+export type ProviderCallMethod = (typeof PROVIDER_CALLS)[number];
+export const ProviderCallRequest = Type.Object({
+  ...HeldLease.properties,
+  method: Type.Union([
+    Type.Literal('publish'),
+    Type.Literal('release'),
+    Type.Literal('current'),
+    Type.Literal('history'),
+    Type.Literal('snapshot'),
+    Type.Literal('rollback'),
+  ]),
+  /** the provider method's arguments after its context, by name; publish names files by sha256 */
+  args: Type.Record(Type.String(), Type.Unknown()),
+});
+export type ProviderCallRequest = Static<typeof ProviderCallRequest>;
+export const ProviderCallResult = Type.Object({ result: Type.Unknown() });
+export type ProviderCallResult = Static<typeof ProviderCallResult>;
 
 export const CheckAncestryRequest = Type.Object({
   ...HeldLease.properties,

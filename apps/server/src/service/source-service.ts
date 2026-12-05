@@ -55,6 +55,8 @@ export interface SourceSettings {
   moduleEntries?: ReadonlyMap<string, string>;
   /** days an uninstalled plugin keeps its grants snapshot (default 30) */
   moduleSnapshotDays?: number;
+  /** where a connector service fetches built files from (short-lived links, 06 §12.5) */
+  artifactLinkBase?: string;
 }
 
 const CACHE_MS = 5 * 60_000;

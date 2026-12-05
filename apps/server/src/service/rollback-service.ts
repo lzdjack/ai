@@ -582,6 +582,12 @@ export async function prepareRollbackStep(tx: Tx, ctx: ActorCtx, run: Run, flow:
 }
 
 /** Whose account the step runs with, and on which connector. */
+/** Where a rollback step's target lives and its environment there, as it was asked (not as told). */
+export const rollbackPlace = (flow: Flow) => ({
+  target: stepOf(flow).target,
+  env: stepOf(flow).provider_env,
+});
+
 export const rollbackAccount = (flow: Flow) => ({
   connectorId: stepOf(flow).connector_id,
   userId: stepOf(flow).user_id,
