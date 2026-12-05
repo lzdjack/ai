@@ -37,7 +37,7 @@ await seedDemoRepos(c);
 const env = await deployDemoEnv(c);
 await withSim(c, async (simBase) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-rollback-'));
-  const h = await startHarness(c, { leaseSeconds: 20 });
+  const h = await startHarness(c, { leaseSeconds: 20, integrations: true });
   const token = signAccessToken(accountSettings(c), h.team.user);
   const request = async (method: string, p: string, body?: unknown) => {
     const res = await fetch(`${h.server}${p}`, {

@@ -2,7 +2,9 @@
 // process with short leases, the demo team dev:up seeded, and real executor processes that talk to
 // cc-app only.
 import { spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { databaseUrls, type Config } from '@cloudcraft/config';
@@ -151,10 +153,55 @@ export async function waitFor<T>(what: string, fn: () => Promise<T | null | fals
   }
 }
 
+/**
+ * The official integrations service (06 §12.5): GitLab, Jira, Tita, Apollo and the official plugins are
+ * no part of the core, so a drill that needs them runs the service from its checkout next to this one
+ * (CC_INTEGRATIONS_DIR, default ../cloudcraft-integrations) unless CC_INTEGRATIONS_MCP_URL names one.
+ */
+async function integrationsFor(c: Config): Promise<{ c: Config; proc: ChildProcess | null }> {
+  if (c.CC_INTEGRATIONS_MCP_URL) return { c, proc: null };
+  const dir = path.resolve(
+    process.env.CC_INTEGRATIONS_DIR ?? path.join(ROOT, '../cloudcraft-integrations'),
+  );
+  if (!fs.existsSync(path.join(dir, 'src/main.ts')))
+    fail(
+      `没有官方集成服务：把 cloudcraft-integrations 检出到 ${dir}（或设 CC_INTEGRATIONS_DIR），装好依赖后重跑`,
+    );
+  const port = await new Promise<number>((resolve) => {
+    const probe = net.createServer().listen(0, '127.0.0.1', () => {
+      const a = probe.address() as net.AddressInfo;
+      probe.close(() => resolve(a.port));
+    });
+  });
+  const token = crypto.randomBytes(24).toString('hex');
+  const proc = spawn(process.execPath, ['src/main.ts'], {
+    cwd: dir,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, CI_TOKEN: token, CI_PORT: String(port) },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  // a drill that fails exits at once (fail() above): the service goes with it
+  process.on('exit', () => proc.kill('SIGTERM'));
+  return {
+    c: {
+      ...c,
+      CC_INTEGRATIONS_MCP_URL: `http://127.0.0.1:${port}/mcp`,
+      CC_INTEGRATIONS_MCP_TOKEN: token,
+    },
+    proc,
+  };
+}
+
 export async function startHarness(
-  c: Config,
-  o: { leaseSeconds: number; second?: Parameters<typeof startSysLoop>[1]['second'] },
+  config: Config,
+  o: {
+    leaseSeconds: number;
+    second?: Parameters<typeof startSysLoop>[1]['second'];
+    /** the drill uses GitLab, Jira, Tita, Apollo or an official plugin */
+    integrations?: boolean;
+  },
 ) {
+  const svc = o.integrations ? await integrationsFor(config) : { c: config, proc: null };
+  const c = svc.c;
   const team = await demoTeam(c);
   const db = createDb(databaseUrls(c).app, { max: 6 });
   const sources = await sourceSettings(c);
@@ -259,6 +306,7 @@ export async function startHarness(
     async close() {
       await killExecutor('SIGTERM');
       await kill('release', 'SIGTERM');
+      svc.proc?.kill('SIGTERM');
       fs.rmSync(releaseDir, { recursive: true, force: true });
       await sys.stop();
       await app.close();

@@ -16,7 +16,7 @@ type Json = Record<string, unknown>;
 
 await seedDemoRepos(c);
 await withSim(c, async (simBase) => {
-  const h = await startHarness(c, { leaseSeconds: 30 });
+  const h = await startHarness(c, { leaseSeconds: 30, integrations: true });
   const token = signAccessToken(accountSettings(c), h.team.user);
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`${h.server}${path}`, {
