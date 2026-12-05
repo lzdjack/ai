@@ -22,6 +22,7 @@ import { insertRow, updateRow } from '../db/write.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { releaseProviderOf, type ConnectorRegistry } from './plugins.ts';
+import { effective } from './source-service.ts';
 import { releaseDefaults, samePolicy } from './scoped-config-service.ts';
 
 const MANAGE = 'core:projects:manage';
@@ -79,6 +80,7 @@ export function releaseSettings(
           connector_name: c?.name ?? null,
           main_branch: r.defaultBranch,
           test_branch: t.testBranch,
+          build_command: effective(t)?.build_command ?? null,
           config: rc
             ? {
                 id: rc.id,

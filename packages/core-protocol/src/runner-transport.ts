@@ -23,6 +23,7 @@ export const RUNNER_PATHS = {
   fetchArtifact: '/v1/runner/artifact/fetch',
   fetchStepSecrets: '/v1/runner/step-secrets',
   checkAncestry: '/v1/runner/ancestry',
+  mergeOnServer: '/v1/runner/merge',
 } as const;
 
 /** A built target's files in one upload (M1: the server keeps them on disk, 06 §7.1 craft build). */
@@ -313,3 +314,17 @@ export const CheckAncestryRequest = Type.Object({
   descendant: Type.String({ pattern: '^[0-9a-f]{40}$' }),
 });
 export type CheckAncestryRequest = Static<typeof CheckAncestryRequest>;
+
+/**
+ * The merge step of a repository bound to a service (06 §12.5): the server merges, calling the
+ * service's slot or the core's own Git, since only it may call the service. The server takes what to
+ * merge from the step, not from here; this only says which step.
+ */
+export const MergeOnServerResult = Type.Object({
+  merge_sha: Type.Union([Type.String(), Type.Null()]),
+  read_back: Type.Boolean(),
+  /** set when the merge was refused (MergeRefusal) */
+  refusal: Type.Union([Type.String(), Type.Null()]),
+  error: Type.Union([Type.String(), Type.Null()]),
+});
+export type MergeOnServerResult = Static<typeof MergeOnServerResult>;

@@ -4,6 +4,7 @@
 // project (1:1 by default) and probes them.
 import crypto from 'node:crypto';
 import {
+  KERNEL_GIT,
   type ConnectorUsage,
   type DeleteConfigQuery,
   type DeleteResult,
@@ -41,6 +42,7 @@ import {
   type ModuleManifests,
 } from './plugins.ts';
 import { probeRepo } from './probe.ts';
+import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
 import { openSecret, sealSecret } from './secrets.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
@@ -89,7 +91,8 @@ export function verifyConnector(
 ) {
   return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:connectors:manage');
-    return connectorOf(s.connectors, req.plugin_id).verify(req.config, req.credential);
+    const plugin = await pluginFor(tx, s, ws, req.plugin_id, req.config);
+    return plugin.verify(req.config, req.credential);
   });
 }
 
@@ -213,17 +216,16 @@ export async function updateConnector(
         const fresh = Object.fromEntries(
           Object.entries(req.credential ?? {}).filter(([, v]) => v !== '' && v != null),
         );
+        const config = { ...o.config, ...(req.config ?? {}) };
         return {
-          plugin: o.connector.pluginId,
-          config: { ...o.config, ...(req.config ?? {}) },
+          plugin: await pluginFor(tx, s, ws, o.connector.pluginId, config),
+          config,
           credential: { ...o.credential, ...fresh },
           rotated: Object.keys(fresh).length > 0,
         };
       })
     : null;
-  const check = merged
-    ? await connectorOf(s.connectors, merged.plugin).verify(merged.config, merged.credential)
-    : null;
+  const check = merged ? await merged.plugin.verify(merged.config, merged.credential) : null;
   if (check && !check.ok)
     throw new ApiFailure(400, 'connector.verify_failed', { error_raw: check.error_raw });
   const out = await inWorkspace(db, userId, ws, async (tx, ctx) => {
@@ -319,11 +321,30 @@ export async function openConnector(tx: Tx, s: SourceSettings, connectorId: stri
   };
 }
 
+/**
+ * A connector's plugin for these settings: a repository the core's own Git keeps bound to a service has
+ * its code slots called on that service (06 §12.5, code-slots.ts).
+ */
+export async function pluginFor(
+  tx: Tx,
+  s: SourceSettings,
+  ws: string,
+  pluginId: string,
+  config: Record<string, unknown>,
+) {
+  const b = pluginId === KERNEL_GIT ? bindingOf(config) : null;
+  if (!b) return connectorOf(s.connectors, pluginId);
+  return slotConnector(await slotServiceOf(tx, s.masterKey, ws, b), kernelOf(s.connectors));
+}
+
 /** The code-source connector with its credential opened, for one call in this request. */
 export async function opened(tx: Tx, s: SourceSettings, connectorId: string) {
   const o = await openConnector(tx, s, connectorId);
   if (o.connector.status === 'disabled') throw new ApiFailure(409, 'connector.disabled');
-  return { ...o, plugin: codeSourceOf(s.connectors, o.connector.pluginId) };
+  const b = o.connector.pluginId === KERNEL_GIT ? bindingOf(o.config) : null;
+  if (!b) return { ...o, plugin: codeSourceOf(s.connectors, o.connector.pluginId) };
+  const svc = await slotServiceOf(tx, s.masterKey, o.connector.workspaceId, b);
+  return { ...o, plugin: slotConnector(svc, kernelOf(s.connectors)) };
 }
 
 export function remoteRepos(
@@ -442,7 +463,7 @@ function detectedOf(meta: unknown): RepoSettings {
   return d;
 }
 
-function effective(t: typeof repoTargets.$inferSelect | undefined): RepoSettings | null {
+export function effective(t: typeof repoTargets.$inferSelect | undefined): RepoSettings | null {
   if (!t?.autoDetectedMeta) return null;
   return { ...detectedOf(t.autoDetectedMeta), ...(t.manualOverrides as Partial<RepoSettings>) };
 }

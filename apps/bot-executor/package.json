@@ -12,6 +12,7 @@
     "@cloudcraft/connector-gitlab": "workspace:*",
     "@cloudcraft/connector-tita-apollo": "workspace:*",
     "@cloudcraft/core-protocol": "workspace:*",
+    "@cloudcraft/kernel-git": "workspace:*",
     "@cloudcraft/mcp-tool-host": "workspace:*",
     "@cloudcraft/runtime-pi": "workspace:*",
     "typebox": "1.4.7",

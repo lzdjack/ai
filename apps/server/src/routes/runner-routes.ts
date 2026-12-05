@@ -3,6 +3,7 @@
 import {
   ARTIFACT_LIMIT,
   CheckAncestryRequest,
+  MergeOnServerResult,
   FetchArtifactRequest,
   HeldLease,
   UploadArtifactRequest,
@@ -31,6 +32,7 @@ import {
 import { uploadEvidence } from '../service/evidence-service.ts';
 import {
   checkAncestry,
+  mergeOnServer,
   fetchArtifact,
   fetchStepSecrets,
   uploadArtifact,
@@ -109,5 +111,10 @@ export function runnerRoutes(
     RUNNER_PATHS.checkAncestry,
     { ...opts, schema: { body: CheckAncestryRequest } },
     (req) => checkAncestry(db, sources, runnerAuth(req), req.body),
+  );
+  app.post<{ Body: HeldLease }>(
+    RUNNER_PATHS.mergeOnServer,
+    { ...opts, schema: { body: HeldLease, response: { 200: MergeOnServerResult } } },
+    (req) => mergeOnServer(db, sources, runnerAuth(req), req.body),
   );
 }

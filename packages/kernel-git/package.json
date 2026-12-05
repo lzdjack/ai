@@ -1,0 +1,14 @@
+{
+  "name": "@cloudcraft/kernel-git",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "内核自带的通用 Git 代码来源与命令发布（06 §12.5）",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@cloudcraft/core-protocol": "workspace:*",
+    "typebox": "1.4.7"
+  }
+}

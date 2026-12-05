@@ -51,6 +51,16 @@ function merge(d: ReleaseStepDeps): StepHandler {
   return async (step) => {
     const { s, plugin } = await secretsOf(d, step);
     if (!isCodeSource(plugin)) return failed(`${s.plugin_id} is not a code source`);
+    // bound to a service: only the server may call it, so it merges there (06 §12.5)
+    if (s.config.service) {
+      const r = await d.transport.mergeOnServer(d.creds, lease(step));
+      if (r.refusal)
+        return failed(`merge refused (${r.refusal}): ${r.error ?? ''}`, { refusal: r.refusal });
+      return {
+        outcome: 'done',
+        output: { merge_sha: r.merge_sha, ...(r.read_back ? { read_back: true } : {}) },
+      };
+    }
     const c = step.config as {
       remote_id: string;
       mr_iid: string;
