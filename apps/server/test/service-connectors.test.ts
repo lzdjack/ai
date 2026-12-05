@@ -323,7 +323,7 @@ describe('官方集成整套服务的插件（M2u-3b）', () => {
     expect(page.result).toMatchObject({ uri: PAGE, mimeType: MCP_APP_MIME });
   });
 
-  it('能力没有工具、订阅事件、卡片没有视图工具的插件不收', () => {
+  it('能力没有工具、订阅了事件没有事件工具、卡片没有视图工具的插件不收', () => {
     const own = tools
       .filter((t) => t.name.startsWith('module-cost__'))
       .map((t): RemoteTool => ({
@@ -340,6 +340,7 @@ describe('官方集成整套服务的插件（M2u-3b）', () => {
         module: 'module-cost',
         capability: ((t._meta as Obj)[CAPABILITY_META] as string | undefined) ?? null,
         view: (t._meta as Obj)[VIEW_META] === true,
+        event: false,
       }));
     expect(servedModules([manifest], own)).toHaveLength(1);
     expect(() =>
@@ -365,7 +366,12 @@ describe('官方集成整套服务的插件（M2u-3b）', () => {
         ],
       },
     };
-    expect(() => servedModules([evented], own)).toThrow(/cannot take events/);
+    expect(() => servedModules([evented], own)).toThrow(/no event tool/);
+    const withEvents = [
+      ...own,
+      { ...own[0]!, name: 'module-cost__event', capability: null, event: true },
+    ];
+    expect(servedModules([evented], withEvents)[0]!.event).toBe('module-cost__event');
     expect(() => servedModules([{ id: 'x' }], own)).toThrow(/invalid plugin/);
   });
 });

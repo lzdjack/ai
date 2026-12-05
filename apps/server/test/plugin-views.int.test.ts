@@ -30,10 +30,9 @@ import {
 import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
-import { loadModules } from '../src/service/plugins.ts';
 import type { SourceSettings } from '../src/service/source-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { seedSpace, testAccounts, testSources, type Space, servePlugins } from './fixtures.ts';
 
 const ID = 'test-plugin';
 const PLUGIN = path.resolve(import.meta.dirname, '../../../fixtures/plugins/test-plugin/index.ts');
@@ -55,19 +54,18 @@ const plugins: PluginSettings = {
   attempts: 2,
   retrySeconds: 1,
   concurrency: 4,
-  memoryMb: 64,
   stepTimeoutMs: 2000,
   stepAttempts: 2,
 };
+
+let stopPlugins: (() => Promise<void>) | undefined;
 
 beforeAll(async () => {
   t = await createTestDb();
   db = createDb(t.appUrl, { max: 6 });
   A = await seedSpace(db, 'view-a');
   sources = testSources();
-  const loaded = await loadModules([PLUGIN]);
-  sources.modules = loaded.manifests;
-  sources.moduleEntries = loaded.entries;
+  stopPlugins = await servePlugins(sources, [PLUGIN]);
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
@@ -125,6 +123,7 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => {
+  await stopPlugins?.();
   await server?.close();
   await db?.close();
   await t?.drop();

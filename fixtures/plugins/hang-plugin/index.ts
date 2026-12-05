@@ -1,4 +1,4 @@
-// 挂住的测试插件（docs/07 §9.2 M2b-2）：收到事件后一直占着线程不返回。只给测试用。
+// 挂住的测试插件（docs/07 §9.2 M2b-2）：收到事件后一直不回。只给测试用。
 export default {
   manifest: {
     id: 'hang-plugin',
@@ -13,6 +13,6 @@ export default {
     },
   },
   onEvent() {
-    for (;;);
+    return new Promise<never>(() => {});
   },
 };

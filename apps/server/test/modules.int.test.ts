@@ -20,10 +20,9 @@ import {
 import { findUnmatchedProbes, insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { installOfficials } from '../src/service/module-service.ts';
-import { loadModules } from '../src/service/plugins.ts';
 import type { SourceSettings } from '../src/service/source-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { seedSpace, testAccounts, testSources, type Space, offerManifests } from './fixtures.ts';
 
 const PLUGIN_DIR = path.resolve(import.meta.dirname, '../../../fixtures/plugins/test-plugin');
 const ID = 'test-plugin';
@@ -58,9 +57,9 @@ const userId = {} as Record<Who, string>;
 let customRole = '';
 let ticketId = '';
 
-const offer = async (file: 'index.ts' | 'next.ts') => {
-  sources.modules = (await loadModules([path.join(PLUGIN_DIR, file)])).manifests;
-};
+// only the lifecycle is tried here: the manifest on offer is enough, none of its code runs
+const offer = (file: 'index.ts' | 'next.ts') =>
+  offerManifests(sources, [path.join(PLUGIN_DIR, file)]);
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -556,7 +555,7 @@ describe('official integrations (06 §12.5, M2u-3b)', () => {
     sources.integrations = {
       target: { url: 'http://127.0.0.1:9/mcp', token: 't' },
       timeoutMs: 1000,
-      modules: new Map([[ID, { manifest, tools: new Map(), view: null }]]),
+      modules: new Map([[ID, { manifest, tools: new Map(), view: null, event: null }]]),
     };
     try {
       expect(await install()).toEqual([ID]);

@@ -1,5 +1,5 @@
-// Plugin events and the Host API (docs/06 §12.3, M2b-2). The plugins in fixtures/plugins run in their
-// own threads and call a listening server; the refusals are tried with the credential of a claimed
+// Plugin events and the Host API (docs/06 §12.3, M2b-2). The plugins in fixtures/plugins are served by a
+// plugin service, as the official integrations' are (M2u-4), and call a listening server; the refusals are tried with the credential of a claimed
 // delivery. A plugin that hangs takes its time limit and nothing of the ticket's.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -34,10 +34,9 @@ import {
 import { findUnmatchedProbes, insertRow } from '../src/db/write.ts';
 import { claimWork, completeWork } from '../src/orchestrator/queue.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
-import { loadModules } from '../src/service/plugins.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { seedSpace, testAccounts, testSources, type Space, servePlugins } from './fixtures.ts';
 
 const PLUGINS = path.resolve(import.meta.dirname, '../../../fixtures/plugins');
 const PROBE = 'host-probe';
@@ -227,6 +226,8 @@ async function until<T>(what: string, look: () => Promise<T | null | undefined |
   throw new Error(`never: ${what}; ${sysErrors.map(String).join('; ')}`);
 }
 
+let stopPlugins: (() => Promise<void>) | undefined;
+
 beforeAll(async () => {
   t = await createTestDb();
   db = createDb(t.appUrl, { max: 8 });
@@ -235,11 +236,10 @@ beforeAll(async () => {
   A = await seedSpace(db, 'host-a');
   B = await seedSpace(db, 'host-b');
   evidenceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-host-'));
-  const loaded = await loadModules(
+  stopPlugins = await servePlugins(
+    sources,
     [PROBE, HANG, OTHER].map((id) => path.join(PLUGINS, id, 'index.ts')),
   );
-  sources.modules = loaded.manifests;
-  sources.moduleEntries = loaded.entries;
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
@@ -299,6 +299,7 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => {
+  await stopPlugins?.();
   await sys?.stop();
   await server?.close();
   await su?.end();
@@ -565,7 +566,6 @@ describe('插件收到事件', () => {
         (k) => k.source === 'plugin',
       ),
     ).toMatchObject({ key: `ext:${PROBE}:scan`, name: '检查结果', locked: false });
-    process.env.CC_PROBE_LEAK = 'x';
     sys = startSysLoop(db, {
       reapIntervalMs: 60_000,
       streamIntervalMs: 50,
@@ -576,7 +576,6 @@ describe('插件收到事件', () => {
         attempts: 2,
         retrySeconds: 1,
         concurrency: 4,
-        memoryMb: 64,
         stepTimeoutMs: 2000,
         stepAttempts: 2,
       },
@@ -592,13 +591,12 @@ describe('插件收到事件', () => {
     expect((await detail(tk.id)).status).toBe('approved');
 
     const rec = await until('the probe stored the event', async () => {
-      const r = await su.query<{ data: { event: HostEvent; env: string[] } }>(
+      const r = await su.query<{ data: { event: HostEvent } }>(
         `select data from module_records where module_id = $1 and ticket_id = $2 and entity_type = 'event'`,
         [PROBE, tk.id],
       );
       return r.rows[0];
     });
-    delete process.env.CC_PROBE_LEAK;
     expect(rec.data.event).toMatchObject({
       topic: 'ticket.code_approved',
       workspace_id: A.workspaceId,
@@ -608,7 +606,6 @@ describe('插件收到事件', () => {
       repos: [{ repo: 'demo-web', branch: 'fix/main/x', commit_sha: tk.head }],
       actor: { user_id: A.userId, module_id: null },
     });
-    expect(rec.data.env).toEqual([]);
     const d = await detail(tk.id);
     expect(d.plugin_cards).toMatchObject([
       {
