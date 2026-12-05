@@ -10,9 +10,9 @@ import type { McpUiResourceContent, PluginResourceRequest } from './plugin-apps.
 
 const Uuid = Type.String({ format: 'uuid' });
 
-/** Events of the business chain a plugin can subscribe to (`capabilities` of kind `event`). */
-export const HOST_EVENTS = ['ticket.code_approved', 'test.passed', 'ticket.reworked'] as const;
-export type HostEventTopic = (typeof HOST_EVENTS)[number];
+// the events a plugin subscribes to are part of the public contract (slot-contract modules.ts)
+import { HOST_EVENTS, type HostEvent, type HostEventTopic } from '@cloudcraft/slot-contract';
+export { HOST_EVENTS, type HostEvent, type HostEventTopic };
 
 /** The Host API scopes, as the table of 06 §12.3 names them. */
 export const HOST_SCOPES = [
@@ -40,24 +40,6 @@ export type HostScope = (typeof HOST_SCOPES)[number];
 /** Open only in a call the person made by their own hand: never to a flow, an event or the AI (06 §7.4). */
 export const PERSON_SCOPES: readonly HostScope[] = ['releases:read', 'releases.rollback'];
 export const HostScopeSchema = Type.Enum(HOST_SCOPES);
-
-/** One event as handed to a subscriber. A ticket spanning repositories names each of them. */
-export interface HostEvent {
-  /** the same for every attempt: what a subscriber deduplicates by */
-  id: string;
-  topic: HostEventTopic;
-  occurred_at: string;
-  workspace_id: string;
-  project_id: string;
-  ticket_id: string;
-  ticket_no: string;
-  round_no: number;
-  repos: { repo: string; branch: string; commit_sha: string }[];
-  /** who did it: a person, or a plugin through the Host API */
-  actor: { user_id: string | null; module_id: string | null };
-  /** ticket.reworked: why (rounds.cause of the round it started) */
-  reason_code?: string;
-}
 
 /** How a plugin reaches the Host API while it handles one event or call. */
 import type { HostAccess } from '@cloudcraft/slot-contract';
