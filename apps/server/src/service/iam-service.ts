@@ -472,7 +472,10 @@ async function managers(tx: Tx, except: string): Promise<string[]> {
   return (await membersWith(tx, 'core:members:manage')).filter((u) => u !== except);
 }
 
-/** Members whose workspace roles grant `permission` (who gets an admin notification). */
+/**
+ * Members whose workspace roles grant `permission` (who gets an admin notification), less those a
+ * deny rule takes it from (Deny-Overrides, 06 §2.3).
+ */
 export async function membersWith(tx: Tx, permission: string): Promise<string[]> {
   const rows = await tx
     .selectDistinct({ userId: roleBindings.userId })
@@ -486,5 +489,7 @@ export async function membersWith(tx: Tx, permission: string): Promise<string[]>
         sql`${rolePermissions} && array['core:*', ${permission}]::text[]`,
       ),
     );
-  return rows.map((r) => r.userId);
+  const out: string[] = [];
+  for (const r of rows) if (!(await deniedTo(tx, r.userId, permission))) out.push(r.userId);
+  return out;
 }

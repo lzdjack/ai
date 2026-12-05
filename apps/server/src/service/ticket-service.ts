@@ -70,7 +70,7 @@ import { insertRow, redact, updateRow } from '../db/write.ts';
 import { ASKED, retryAt, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
-import { nextTicketNo } from '../repo/ticket-repo.ts';
+import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
 import { onTicket } from './module-records.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
@@ -86,7 +86,7 @@ import {
 import { freezeApprovedRound, freezeEvalCase } from './eval-case-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
-import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
 import { roundSkills, saveAnswerRule } from './skill-service.ts';
@@ -872,6 +872,10 @@ export function listTickets(db: Db, userId: string, ws: string) {
       );
       const waiting = await waitingOnMe(tx, userId, mine);
       const missing = await missingFixers(tx);
+      const rolledBack = await ticketsRolledBack(
+        tx,
+        rows.filter((r) => r.t.status === 'approved' || r.t.status === 'done').map((r) => r.t.id),
+      );
       const asking = await ticketsAsking(
         tx,
         rows.filter((r) => r.t.status === 'needs_help').map((r) => r.t.id),
@@ -891,6 +895,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           source: sourceOf(r.t),
           missing_fixer: missing.has(r.t.id),
           platform_pending: r.platformPending,
+          prod_rolled_back: rolledBack.has(r.t.id),
           updated_at: r.t.updatedAt.toISOString(),
         })),
         next_cursor: null,
@@ -909,10 +914,11 @@ export async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
   const out = new Map<string, 'retest' | 'merge_review'>();
   const mrs = await tx.execute<{
     ticket_id: string;
+    project_id: string;
     created_by: string | null;
     policy: { type: string; users?: string[] };
   }>(sql`
-    select m.ticket_id, t.created_by,
+    select m.ticket_id, m.project_id, t.created_by,
            case when m.direction = 'to_main' then rc.main_branch_reviewers
                 else rc.test_branch_reviewers end as policy
       from merge_requests m
@@ -926,9 +932,11 @@ export async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
   for (const r of mrs.rows) {
     const p = r.policy;
     if (
-      (p.type === 'users' && (p.users ?? []).includes(userId)) ||
-      (p.type === 'assignee' && mine.has(r.ticket_id)) ||
-      (p.type === 'reporter' && r.created_by === userId)
+      ((p.type === 'users' && (p.users ?? []).includes(userId)) ||
+        (p.type === 'assignee' && mine.has(r.ticket_id)) ||
+        (p.type === 'reporter' && r.created_by === userId)) &&
+      // a deny rule on reviewing takes the MR off them, as it does the button (06 §2.3)
+      !(await deniedTo(tx, userId, 'core:tickets:review', r.project_id))
     )
       out.set(r.ticket_id, 'merge_review');
   }

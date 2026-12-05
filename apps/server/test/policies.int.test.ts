@@ -10,6 +10,7 @@ import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { projects, roleBindings, roles, users, workspaceMembers } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { membersWith } from '../src/service/iam-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 
@@ -190,6 +191,12 @@ describe('角色策略：拒绝优先（06 §2.3）', () => {
     const all = await check(a, 'owner2');
     expect(all['core:roles:manage']).toMatchObject({ result: 'deny', rule_id: r.body.id });
     expect(all['core:releases:run']!.result).toBe('allow');
+    // nor is owner2 among those an admin notification about roles goes to
+    const told = await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, (tx) =>
+      membersWith(tx, 'core:roles:manage'),
+    );
+    expect(told).toContain(uid.owner);
+    expect(told).not.toContain(uid.owner2);
     // the desktop is told to recompute its buttons
     const epoch = await su.query(
       `select authz_epoch from workspace_members where user_id = $1 and workspace_id = $2`,

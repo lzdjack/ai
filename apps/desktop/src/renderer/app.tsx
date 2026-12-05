@@ -1007,6 +1007,7 @@ function LiveApp({
           me={me}
           live={live}
           list={releases}
+          onRollback={slots.openRollback}
           onConfigure={
             releaseTodo
               ? () => {

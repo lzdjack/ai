@@ -2547,6 +2547,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     const prodOf = async (id: string) =>
       (await view(id)).environments.find((e) => e.id === place.environment_id)!;
     const [bad, kept] = [ticketOf.get(shipped[0]!.version)!, ticketOf.get(shipped[1]!.version)!];
+    const backTo = shipped[1]!.version;
     expect(await prodOf(bad)).toMatchObject({
       live_version: shipped[1]!.version,
       previous_version: shipped[0]!.version,
@@ -2565,13 +2566,24 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       live_version: shipped[1]!.version,
       rolled_back: { covers_ticket: false },
     });
+    // the list says the same (「正式已回滚」), by the same rule
+    const rolledInList = async () =>
+      Object.fromEntries(
+        ((await call('GET', `${ws()}/tickets`)).body.items as Record<string, unknown>[])
+          .filter((x) => x.id === bad || x.id === kept)
+          .map((x) => [x.id, x.prod_rolled_back]),
+      );
+    expect(await rolledInList()).toEqual({ [bad]: true, [kept]: false });
 
     await ship('回滚后再发一次正式');
     for (const id of [bad, ticketOf.get(shipped[0]!.version)!])
       expect(await prodOf(id)).toMatchObject({
         live_version: shipped[0]!.version,
+        // what this release replaced is the rolled-back-to version, not the release before it
+        previous_version: backTo,
         rolled_back: null,
       });
+    expect(await rolledInList()).toEqual({ [bad]: false, [kept]: false });
   }, 60_000);
 
   it('没有在线的发布执行器：读发布历史马上拒绝，回滚页知道最后在线的是哪台；执行器回来后重试能读', async () => {
