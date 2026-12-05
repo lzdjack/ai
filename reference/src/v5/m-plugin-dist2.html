@@ -1,0 +1,115 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>移动端 · 插件推荐、发布与安装策略</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
+<style>
+
+.top2{position:absolute;left:0;right:0;top:54px;padding:0 18px}
+.bot2{position:absolute;left:16px;right:16px;bottom:30px;display:flex;gap:12px;align-items:center;z-index:var(--z-dock)}
+.bot2 .bigbtn{width:auto;margin:0}
+.pri{background:var(--btn-pri-bg);color:#fff;box-shadow:0 10px 22px -10px color-mix(in srgb,var(--btn-pri-bg) 85%,transparent)}
+.mbtn-sec{background:var(--fill);color:var(--text)}
+.kk{font-size:12px;color:var(--ink-blue);font-weight:700}
+.h1{font-size:24px;font-weight:800;margin-top:4px}
+.pbar{height:4px;border-radius:2px;background:var(--well);overflow:hidden}
+.pbar i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,var(--blue),var(--purple))}
+.st3{display:flex;gap:12px;align-items:center;min-height:var(--m-row-h);padding:10px 14px;border-top:1px solid var(--hair)}
+.st3:first-child{border-top:0}
+.sc3{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800}
+.s-done .sc3{background:var(--btn-ok-bg);color:#fff}
+.s-cur .sc3{background:var(--btn-pri-bg);color:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--blue) 20%,transparent)}
+.s-todo .sc3{border:1.5px solid var(--border-ctl-hover);color:var(--text-3)}
+.st3 b{display:block;font-size:15px;font-weight:600}
+.s-cur b{color:var(--ink-blue)}
+.s-todo b{color:var(--text-2);font-weight:500}
+.st3 em{display:block;font-style:normal;font-size:12px;color:var(--text-3);margin-top:2px}
+.lst{border-radius:18px;overflow:hidden}
+.ech{display:flex;gap:8px;overflow:hidden}
+.ec{flex:none;height:36px;padding:0 12px;border-radius:18px;display:inline-flex;align-items:center;gap:6px;font-size:13px;background:var(--fill);color:var(--text-2);position:relative}
+.ec::before{content:"";position:absolute;inset:-4px 0;min-height:var(--m-touch)}
+.ec.on{background:var(--btn-pri-bg);color:#fff;font-weight:600}
+.ac{border-radius:16px;padding:12px 14px}
+.chp{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:7px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.c-n{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text-2)}
+.c-e{background:color-mix(in srgb,var(--green) 15%,transparent);color:var(--ink-green)}
+.c-v{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue)}
+.c-p{background:color-mix(in srgb,var(--purple) 12%,transparent);color:var(--ink-purple)}
+.c-o{background:color-mix(in srgb,var(--orange) 15%,transparent);color:var(--ink-orange)}
+.okt{display:inline-flex;align-items:center;gap:4px;color:var(--ink-green);font-size:12px;font-weight:600;white-space:nowrap}
+.ing{display:inline-flex;align-items:center;gap:6px;color:var(--ink-blue);font-size:12px;font-weight:600;white-space:nowrap}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid color-mix(in srgb,var(--blue) 25%,transparent);border-top-color:var(--ink-blue);flex:none}
+.sel2{display:flex;align-items:center;justify-content:space-between;height:var(--m-input-h);border-radius:12px;background:var(--glass-2);border:1px solid var(--border-ctl);box-shadow:var(--shadow-ctl);padding:0 13px;font-size:14.5px;font-weight:600}
+.ckk{border-radius:12px;background:var(--glass-2);border:1px solid var(--focus-ring);padding:10px 12px;font-size:12px;line-height:1.5;color:var(--text-2);word-break:break-all;box-shadow:0 0 0 3px var(--focus-halo)}
+.ck3{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;flex:none;font-size:11px;font-weight:800}
+.rw{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--hair);font-size:13px}
+.rw:first-child{border-top:0}
+.mwhy{border-radius:14px;padding:12px 14px;margin-top:14px;background:color-mix(in srgb,var(--purple) 8%,var(--fill));border:1px solid color-mix(in srgb,var(--purple) 20%,transparent);font-size:12px;line-height:1.55;color:var(--text-2)}
+</style><style>
+.mk-gh{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--text-3);padding:12px 6px 6px}
+.mk-gh span{min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-full);background:var(--fill);font-size:11px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-2)}
+.mk-gh em{margin-left:auto;font-style:normal;color:var(--ink-blue);font-weight:600}
+.mrow{display:flex;align-items:center;gap:11px;padding:0 12px;min-height:60px;position:relative}
+.mrow+.mrow::before{content:"";position:absolute;left:59px;right:0;top:0;height:1px;background:var(--hair)}
+.mrow .mi{width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.mbtn{height:30px;padding:0 13px;border-radius:15px;background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue);font-size:13px;font-weight:700;display:inline-flex;align-items:center;flex:none;position:relative}
+.mbtn::before{content:"";position:absolute;inset:-7px 0;min-height:var(--m-touch)}
+.mdone{font-size:12.5px;font-weight:600;color:var(--text-3);display:inline-flex;align-items:center;gap:3px;flex:none}
+.mfeather{-webkit-mask-image:linear-gradient(180deg,#000 82%,transparent);mask-image:linear-gradient(180deg,#000 82%,transparent);overflow:hidden}
+.mwarn{border-radius:16px;padding:11px 13px;background:color-mix(in srgb,var(--orange) 12%,transparent);border:1px solid color-mix(in srgb,var(--orange) 30%,transparent)}
+.minfo{border-radius:14px;padding:10px 12px;background:color-mix(in srgb,var(--blue) 9%,transparent);border:1px solid color-mix(in srgb,var(--blue) 22%,transparent);font-size:12px;line-height:1.55;color:var(--text-2);display:flex;gap:8px}
+.mkv{display:flex;align-items:center;gap:8px;padding:9px 0}
+.mkv+.mkv{border-top:1px solid var(--hair)}
+.mopt{display:flex;gap:11px;align-items:flex-start;padding:11px 12px;border-radius:14px;border:1px solid var(--hair);background:var(--glass-2)}
+.mopt+.mopt{margin-top:8px}
+.mopt.on{border-color:color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 8%,transparent)}
+.mopt.off{opacity:.55}
+.mopt .cc-m-radio{margin-top:1px;flex:none}
+.mopt b{display:block;font-size:14px;font-weight:600}
+.mopt em{display:block;font-style:normal;font-size:12px;color:var(--text-3);margin-top:2px;line-height:1.45}
+.mchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.mchip{height:28px;padding:0 10px;border-radius:14px;background:var(--fill);font-size:12px;font-weight:600;color:var(--text-2);display:inline-flex;align-items:center;gap:4px}
+.mchip.on{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue)}
+.mrec{border-radius:16px;padding:12px 13px}
+.mrec+.mrec{margin-top:8px}
+.mrec .why{font-size:12px;color:var(--text-2);line-height:1.5;margin-top:7px}
+</style>
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+</head><body><div class="board"><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="top2">
+  <div class="row" style="min-height:var(--m-nav-h)"><span class="row g4 lnk f15" style="min-height:var(--m-touch)"><i data-i="chevr" data-s="18" style="transform:rotate(180deg)"></i>步骤</span><span class="grow"></span><span class="f13 t3">1 / 4</span></div>
+  <div class="kk" style="margin-top:6px">第 1 步 · 连接器与鉴权</div>
+  <div class="ttl" style="font-size:20px;margin-top:4px;font-weight:800">先接通代码来源，再挑插件</div>
+  <div class="row g8 card2" style="margin-top:12px;padding:10px 12px"><span class="mi" style="width:30px;height:30px;border-radius:9px;background:linear-gradient(155deg,#64748B,#334155);display:flex;align-items:center;justify-content:center;color:#fff;flex:none"><i data-i="git" data-s="15" data-w="2"></i></span>
+    <div class="col grow" style="gap:1px;min-width:0"><span class="f14 w6">公司代码仓库</span><span class="f11 t3 mono ell">git.tita.cloud · 2 个仓库</span></div><span class="okt"><i data-i="check" data-s="12" data-w="3"></i>已连通</span></div>
+  <div class="row" style="margin:14px 2px 8px"><span class="f13 w7 grow">推荐装的插件<span class="chp c-n" style="margin-left:6px">可选 · 可跳过</span></span><span class="f12 lnk">看全部 ›</span></div>
+  <div class="mrec glass"><div class="row g8"><span class="mi" style="width:34px;height:34px;border-radius:10px;background:linear-gradient(155deg,#38BDF8,#2563EB);display:flex;align-items:center;justify-content:center;color:#fff;flex:none"><i data-i="git" data-s="17" data-w="2"></i></span><div class="col grow" style="gap:2px;min-width:0"><span class="f14 w7 ell">GitLab 集成</span><span class="tag tg-b" style="align-self:flex-start"><i data-i="shield" data-s="10" data-w="2.2"></i>官方认证</span></div><span class="mbtn">安装</span></div><div class="why">你们的仓库地址是 <b>GitLab</b>。装上后能自动开合并请求、同步改动</div></div>
+  <div class="mrec glass"><div class="row g8"><span class="mi" style="width:34px;height:34px;border-radius:10px;background:linear-gradient(155deg,#60A5FA,#4F46E5);display:flex;align-items:center;justify-content:center;color:#fff;flex:none"><i data-i="inbox" data-s="17" data-w="2"></i></span><div class="col grow" style="gap:2px;min-width:0"><span class="f14 w7 ell">Jira 集成</span><span class="tag tg-b" style="align-self:flex-start"><i data-i="shield" data-s="10" data-w="2.2"></i>官方认证</span></div><span class="mbtn">安装</span></div><div class="why">想让 Jira 里的 Bug 自动进来就装；不装也能手动建单、用表单收单</div></div>
+  <div class="mrec glass" style="border:1px solid color-mix(in srgb,var(--green) 40%,transparent)"><div class="row g8"><span class="mi" style="width:34px;height:34px;border-radius:10px;background:linear-gradient(160deg,#FF8A7A,#E0281E);display:flex;align-items:center;justify-content:center;color:#fff;flex:none"><i data-i="undo" data-s="17" data-w="2"></i></span><div class="col grow" style="gap:2px;min-width:0"><span class="f14 w7 ell">紧急回滚（Apollo）</span><span class="tag tg-b" style="align-self:flex-start"><i data-i="shield" data-s="10" data-w="2.2"></i>官方认证</span></div><span class="mdone" style="color:var(--ink-green)"><i data-i="check" data-s="13" data-w="2.6"></i>已装上 · 撤销</span></div><div class="why">你们发布用 <b>Apollo</b>。正式环境出问题时一键回到上一个版本</div></div>
+  <div class="f12 t3" style="margin:10px 2px 0;line-height:1.5">默认什么都不装，不装插件也能修单、审核、发布。</div>
+</div>
+<div class="bot2"><button class="bigbtn pri" style="flex:1">下一步：授权项目与代码<i data-i="chevr" data-s="16" data-w="2.4"></i></button></div><div class="home"></div></div></div><div class="lbl">首次使用 · 推荐插件<em>一键装，可跳过</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="nav"><span class="bk"><i data-i="chevr" data-s="20" style="transform:rotate(180deg)"></i>插件市场</span><span style="text-align:center;font-weight:600;font-size:15px">我发布的</span><span aria-hidden="true"></span></div><div class="pad"><div class="grp glass" style="margin-top:6px"><div class="mrow"><span class="mi" style="background:linear-gradient(155deg,#5EEAD4,#0D9488)"><i data-i="book" data-s="18" data-w="2"></i></span><div class="col grow" style="min-width:0;gap:2px"><div class="row g6"><span class="f14 w7 ell">质量周报</span></div><span class="f12 t3 ell">1.0.0 · 本工作区 · 6 个人装了</span></div></div></div></div><div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="cc-m-sheet-hd"><span class="f16 w7 grow">发布「质量周报」</span><span class="tag tg-n">1.1.0</span></div>
+  <div class="row" style="margin:2px 2px 8px"><span class="f12 w6 t2 grow">谁看得见</span><span class="f11 t3">不用审批，随时可以改或收回</span></div>
+  <div class="mopt"><span class="cc-m-radio"></span><div class="grow"><b>仅自己</b><em>只有你看得到，先自己装上试</em></div></div>
+  <div class="mopt"><span class="cc-m-radio"></span><div class="grow"><b>指定的人或部门</b><em>点名的人在「分享给我」里看到</em></div></div>
+  <div class="mopt on"><span class="cc-m-radio is-checked"></span><div class="grow"><b>本工作区</b><em>本空间所有人在「本空间」里看到</em></div></div>
+  <div class="mopt off"><span class="cc-m-radio"></span><div class="grow"><b>公共目录<span class="tag tg-n" style="margin-left:6px;vertical-align:1px"><i data-i="lock" data-s="10" data-w="2"></i>要权限</span></b><em>所有团队都看得到。插件里不带你们的数据和账号</em></div></div>
+  <div class="flb">这一版改了什么</div>
+  <div class="fld" style="font-size:13px">加了按项目筛选；周报里多一栏「复测打回次数」。</div>
+  <div class="minfo" style="margin-top:10px"><i data-i="refresh" data-s="14" data-w="2" style="color:var(--ink-blue);flex:none;margin-top:2px"></i><span>这一版多要了 1 个要连的地址，装了的空间会收到升级提示，管理员复核后才生效。</span></div>
+  <button class="bigbtn" style="margin-top:14px;background:var(--btn-pri-bg);color:#fff"><i data-i="send" data-s="16" data-w="2.2"></i>发布</button>
+</div><div class="home"></div></div></div><div class="lbl">发布<em>谁看得见：四档</em></div></div><div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="nav"><span class="bk"><i data-i="chevr" data-s="20" style="transform:rotate(180deg)"></i>插件详情</span><span style="text-align:center;font-weight:600;font-size:15px">谁能用上</span><span aria-hidden="true"></span></div>
+<div class="pad">
+  <div class="row g12" style="margin-top:4px"><span class="mi" style="width:40px;height:40px;border-radius:12px;background:linear-gradient(160deg,#F9A8D4,#EC4899 55%,#DB2777);display:flex;align-items:center;justify-content:center;color:#fff;flex:none"><i data-i="zap" data-s="20" data-w="2"></i></span>
+  <div class="col grow" style="gap:3px"><span class="f16 w7">Token 费用</span><span class="tag tg-b" style="align-self:flex-start"><i data-i="shield" data-s="10" data-w="2.2"></i>官方认证</span></div></div>
+  <div class="sec2">装进本空间后</div>
+  <div class="mopt"><span class="cc-m-radio"></span><div class="grow"><b>成员自己在市场里装</b><em>谁要用谁装，装了只对自己生效</em></div></div>
+  <div class="mopt on"><span class="cc-m-radio is-checked"></span><div class="grow"><b>替这些人装好</b><em>选中的角色或部门打开就有，不用各自装</em>
+    <div class="mchips"><span class="mchip on"><i data-i="users" data-s="12" data-w="2"></i>前端组</span><span class="mchip on"><i data-i="users" data-s="12" data-w="2"></i>测试组</span><span class="mchip on"><i data-i="user" data-s="12" data-w="2"></i>管理员</span><span class="mchip"><i data-i="plus" data-s="12" data-w="2.2"></i>添加</span></div></div></div>
+  <div class="sec2">它要的权限<em>不会自动给已有角色</em></div>
+  <div class="card2" style="padding:2px 14px">
+    <div class="mkv"><span class="grow f13 w6">看工单的花费</span><span class="f12 t3">只读</span></div>
+    <div class="mkv"><span class="grow f13 w6">改模型单价</span><span class="f12 t3">会改东西</span></div>
+  </div>
+  <div class="f12 t3" style="margin:8px 2px 0;line-height:1.5">在「成员与身份 → 角色与权限」里给角色勾上后才能用。</div>
+</div>
+<div class="dock2 glass"><button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff">保存</button></div><div class="home"></div></div></div><div class="lbl">谁能用上<em>管理员按角色或部门装好</em></div></div></div>
+<script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>
