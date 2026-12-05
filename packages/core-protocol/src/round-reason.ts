@@ -8,6 +8,9 @@ export type ReasonTranslate = (key: string, values?: Record<string, string | num
 /** The error of an attempt that stopped to ask people (the server's orchestrator, 06 §5.6). */
 export const ASKED_ERROR = 'asked';
 
+/** The help reason of a round a fixer stopped (「停止本轮」, 06 §3.1): the ticket says 「本轮已停止」. */
+export const ROUND_STOPPED = 'round.stopped';
+
 const STOPS = new Set([
   'no_delivery',
   'model_unreachable',
@@ -39,6 +42,7 @@ function knownReason(error: string, t: ReasonTranslate): string | null {
         })
         .join(t('rv.log.sep')),
     });
+  if (error === ROUND_STOPPED) return t('wb.reason.round_stopped');
   if (error === 'executor_lost') return t('wb.reason.executor_lost');
   // a plugin step the core did not hand over: the plugin's state, or the person's keys (06 §12.2)
   const refused = /^plugin_refused:([a-z_.]+)$/.exec(error);

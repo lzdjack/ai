@@ -26,6 +26,8 @@ export function TicketRail({
   onComplete,
   onPlatformConfirm,
   onTakeover,
+  onStop,
+  onRestart,
   cards,
 }: {
   rail: TicketDetailVM['rail'];
@@ -37,6 +39,9 @@ export function TicketRail({
   onPlatformConfirm?: (() => Promise<void>) | undefined;
   /** 我来接手 (asks first) */
   onTakeover?: (() => void) | undefined;
+  /** 停止本轮 (asks once more on the same button), 重新开始 after it (06 §3.1) */
+  onStop?: (() => Promise<void>) | undefined;
+  onRestart?: (() => Promise<void>) | undefined;
 }) {
   const t = useT();
   const [confirming, setConfirming] = useState(false);
@@ -47,6 +52,7 @@ export function TicketRail({
       .catch(() => {})
       .finally(() => setConfirming(false));
   };
+  const waiting = rail.next?.now === 'waiting';
   return (
     <aside className="glass panel col g12 wb-rail">
       <ScrollArea style={{ flex: 1, minHeight: 0 }}>
@@ -119,7 +125,8 @@ export function TicketRail({
               </div>
             </Card>
           ) : null}
-          {rail.fixerTip ? null : (
+          {/* waiting for an executor: nothing has started, the design keeps only 经过 and 接下来 */}
+          {rail.fixerTip || waiting ? null : (
             <>
               <Card style={{ padding: '8px 14px' }}>
                 <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
@@ -220,7 +227,7 @@ export function TicketRail({
               </Card>
             </>
           )}
-          {rail.used ? (
+          {rail.used && !waiting ? (
             <Card style={{ padding: '8px 14px' }}>
               <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
                 {t('wb.rail.used')}
@@ -248,18 +255,13 @@ export function TicketRail({
               ) : null}
             </Card>
           ) : null}
-          {rail.next && onTakeover ? (
-            <Card style={{ padding: '12px 14px' }}>
-              <div className="wb-mini">{t('wb.rail.next')}</div>
-              <div className="f12 t2" style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}>
-                {t(`wb.rail.next_${rail.next.now}`, {
-                  round: rail.next.round,
-                })}
-              </div>
-              <Button className="wb-next-btn" onClick={onTakeover}>
-                {t('wb.takeover.btn')}
-              </Button>
-            </Card>
+          {rail.next ? (
+            <NextCard
+              next={rail.next}
+              onTakeover={onTakeover}
+              onStop={onStop}
+              onRestart={onRestart}
+            />
           ) : null}
           {rail.recallTip ? (
             <Card style={{ padding: '12px 14px' }}>
@@ -403,6 +405,62 @@ function CompleteCard({
       <div className="f12 t3" style={{ marginTop: 7, lineHeight: 1.5 }}>
         {t('wb.rail.complete_hint')}
       </div>
+    </Card>
+  );
+}
+
+/** 接下来: what happens next, and the ways the fixer has (我来接手 · 停止本轮, or 重新开始). */
+function NextCard({
+  next,
+  onTakeover,
+  onStop,
+  onRestart,
+}: {
+  next: NonNullable<TicketDetailVM['rail']['next']>;
+  onTakeover?: (() => void) | undefined;
+  onStop?: (() => Promise<void>) | undefined;
+  onRestart?: (() => Promise<void>) | undefined;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false);
+  const run = (go: (() => Promise<void>) | undefined) => {
+    if (!go || busy) return;
+    setBusy(true);
+    go()
+      .catch(() => {})
+      .finally(() => {
+        setBusy(false);
+        setSure(false);
+      });
+  };
+  const stop = () => (sure ? run(onStop) : setSure(true));
+  const stoppedNow = next.now === 'stopped';
+  if (stoppedNow ? !onRestart : !onTakeover && !onStop) return null;
+  return (
+    <Card style={{ padding: '12px 14px' }}>
+      <div className="wb-mini">{t('wb.rail.next')}</div>
+      <div className="f12 t2" style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}>
+        {t(`wb.rail.next_${next.now}`, { round: next.round, engine: next.engine ?? '' })}
+      </div>
+      {stoppedNow ? (
+        <Button className="wb-next-btn" disabled={busy} onClick={() => run(onRestart)}>
+          {t('wb.stop.restart')}
+        </Button>
+      ) : (
+        <div className="row g8 wb-next-row">
+          {onTakeover ? <Button onClick={onTakeover}>{t('wb.takeover.btn')}</Button> : null}
+          {onStop ? (
+            <Button
+              disabled={busy}
+              onClick={stop}
+              style={sure ? { color: 'var(--ink-red)' } : undefined}
+            >
+              {t(sure ? 'wb.stop.sure' : 'wb.stop.btn')}
+            </Button>
+          ) : null}
+        </div>
+      )}
     </Card>
   );
 }

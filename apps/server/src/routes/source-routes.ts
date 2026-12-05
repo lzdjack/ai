@@ -364,6 +364,15 @@ export function sourceRoutes(
       return takeover.cancelTakeover(db, user(req), ws, id);
     },
   );
+  // 停止本轮 / 重新开始 (06 §3.1)
+  app.post('/v1/workspaces/:ws/tickets/:id/stop', { schema: { params: Item } }, async (req) => {
+    const { ws, id } = p<Static<typeof Item>>(req);
+    return takeover.stopRound(db, user(req), ws, id);
+  });
+  app.post('/v1/workspaces/:ws/tickets/:id/restart', { schema: { params: Item } }, async (req) => {
+    const { ws, id } = p<Static<typeof Item>>(req);
+    return takeover.restartStopped(db, user(req), ws, id);
+  });
   app.post(
     '/v1/workspaces/:ws/tickets/:id/self-delivery',
     { schema: { params: Item, body: SelfDeliveryRequest } },

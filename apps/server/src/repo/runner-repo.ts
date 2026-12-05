@@ -8,7 +8,7 @@ import { flowInstances, nodeRuns, runners, workItems } from '../db/schema/index.
 export const leaseOwner = (runnerId: string) => `runner:${runnerId}`;
 
 /** an executor counts as online while its last heartbeat is this fresh */
-const HEARTBEAT_FRESH = sql`r.last_heartbeat_at > now() - interval '1 minute'`;
+export const HEARTBEAT_FRESH = sql`r.last_heartbeat_at > now() - interval '1 minute'`;
 
 /**
  * Whether a release executor would take a step now (online, not draining) and, either way, the one

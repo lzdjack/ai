@@ -23,6 +23,8 @@ import {
   type SecondReview,
   type StepAssignment,
   type TicketAiThread,
+  type TicketDetail,
+  type TicketSummary,
 } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
@@ -3861,6 +3863,84 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
     expect((await beat('runtime-pi')).assigned.some((s) => s.flow_instance_id === flow)).toBe(
       false,
     );
+    // 等执行器: the ticket says which engine it waits for and which rule picked it; the list says since when
+    await beat('runtime-patch');
+    const waits = (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as TicketDetail;
+    expect(waits.waiting_runner).toMatchObject({
+      engine_id: 'runtime-pi',
+      engine_name: 'runtime-pi',
+      route_no: 1,
+      online_name: expect.any(String),
+      last: null,
+    });
+    const listed = (await call('GET', `${ws()}/tickets`)).body.items as TicketSummary[];
+    expect(listed.find((x) => x.id === id)!.waiting_runner_since).toEqual(expect.any(String));
+
+    // 停止本轮 (06 §3.1): only a fixer; the round stops, the ticket waits in 需要协助, nothing is handed out
+    const stopTk = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '停止本轮',
+      body: 'b',
+    });
+    const sid = stopTk.body.id as string;
+    const otherUser = (
+      await su.query<{ id: string }>(`select id from users where email = 'tk-other@test.local'`)
+    ).rows[0]!.id;
+    const otherAuth = `Bearer ${signAccessToken(settings, otherUser)}`;
+    expect((await call('POST', `${ws()}/tickets/${sid}/stop`, undefined, otherAuth)).status).toBe(
+      403,
+    );
+    expect((await call('POST', `${ws()}/tickets/${sid}/restart`)).body.code).toBe(
+      'ticket.restart_not_stopped',
+    );
+    const halted = (await call('POST', `${ws()}/tickets/${sid}/stop`))
+      .body as unknown as TicketDetail;
+    expect(halted).toMatchObject({ status: 'needs_help', waiting_runner: null });
+    expect(halted.rounds[0]).toMatchObject({ status: 'stopped', reason: 'round.stopped' });
+    expect(
+      ((await call('GET', `${ws()}/tickets`)).body.items as TicketSummary[]).find(
+        (x) => x.id === sid,
+      ),
+    ).toMatchObject({
+      status: 'needs_help',
+      help_reason: 'round.stopped',
+      waiting_runner_since: null,
+    });
+    const left = await su.query<{ n: number }>(
+      `select count(*)::int as n from work_items w where w.status in ('queued', 'leased')
+          and w.payload->>'flow_instance_id' = $1`,
+      [stopTk.body.flow_id],
+    );
+    expect(left.rows[0]!.n).toBe(0);
+    expect((await call('POST', `${ws()}/tickets/${sid}/stop`)).body.code).toBe(
+      'takeover.not_running',
+    );
+    // 重新开始: round 2 from the start, a new branch (nothing was pushed); then stopped again
+    const again = (await call('POST', `${ws()}/tickets/${sid}/restart`))
+      .body as unknown as TicketDetail;
+    expect(again).toMatchObject({ status: 'fixing', current_round: 2 });
+    expect(again.rounds[1]).toMatchObject({ cause: 'manual_restart', status: 'fixing' });
+    expect(again.waiting_runner).toMatchObject({ engine_id: 'runtime-pi' });
+    expect((await call('POST', `${ws()}/tickets/${sid}/stop`)).body).toMatchObject({
+      status: 'needs_help',
+    });
+    // an executor that runs the engine comes online: nothing waits on it any more
+    await beat('runtime-pi');
+    expect(
+      ((await call('GET', `${ws()}/tickets/${id}`)).body as unknown as TicketDetail).waiting_runner,
+    ).toBeNull();
+    // it is drained: the round waits again, the card names it as the last one, nobody else is online
+    const runnerId = runnerAuth.split(' ')[1]!.split(':')[0]!;
+    const drainTo = (on: boolean) =>
+      call('POST', `${ws()}/runners/${runnerId}/drain`, { drain_mode: on });
+    expect((await drainTo(true)).status).toBe(200);
+    const drained = (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as TicketDetail;
+    expect(drained.waiting_runner).toMatchObject({
+      engine_name: 'runtime-pi',
+      online_name: null,
+      last: { name: expect.any(String), at: expect.any(String) },
+    });
+    expect((await drainTo(false)).status).toBe(200);
+
     await su.query(
       `update work_items set run_after = now() where workspace_id = $1 and status = 'queued' and run_after > now()`,
       [A.workspaceId],
