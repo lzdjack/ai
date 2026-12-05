@@ -3,7 +3,8 @@
 // P4: round deliveries (fact check against the code platform, then the delivery card); P6: the
 // delivery segment's cc-sys steps (open MRs, notify) and interrupted release steps; P7: ticket collection;
 // Q1: the ops watch (health numbers past their thresholds go to workspace admins); P10c: the summary
-// of notices held back by someone's quiet hours, when they end; M1a: the daily 待原平台确认 digest.
+// of notices held back by someone's quiet hours, when they end; M1a: the daily 待原平台确认 digest;
+// M2u-3b: the official integrations' plugins installed in every workspace.
 // M2b: events handed to the plugins subscribed to them, on their own so a plugin holds nothing up;
 // M2b-3: the plugin steps of flows, and plugin calls whose process went down, in the same pool.
 // Dispatch, collection and the other system tasks join this loop with their own steps.
@@ -15,6 +16,7 @@ import type { SourceSettings } from './service/source-service.ts';
 import { runDeliveryNodes } from './service/delivery-service.ts';
 import { purgeExpiredEvidence } from './service/evidence-service.ts';
 import { runCollections } from './service/intake-service.ts';
+import { ensureOfficialInstalls, runOfficialInstalls } from './service/module-service.ts';
 import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
 import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
@@ -121,6 +123,14 @@ export function startSysLoop(
       } catch (e) {
         o.onError?.(e);
       }
+      // 「官方集成」 come installed in every workspace (06 §12.5)
+      if (o.sources?.integrations?.modules.size)
+        try {
+          await ensureOfficialInstalls(db);
+          await runOfficialInstalls(db, o.sources, owner);
+        } catch (e) {
+          o.onError?.(e);
+        }
     });
   }, o.digestIntervalMs ?? 30_000);
   // evidence past its keeping time (06 §2.10): hourly is soon enough for days

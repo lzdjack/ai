@@ -2764,6 +2764,7 @@
   "mk.badge.waiting": "待批准",
   "mk.badge.upgrade": "可升级",
   "mk.badge.uninstalled": "已卸载",
+  "mk.badge.official": "官方集成",
   "mk.state.enabled": "已安装 · 启用中",
   "mk.state.disabled": "已安装 · 已停用",
   "mk.state.not_installed": "未安装",

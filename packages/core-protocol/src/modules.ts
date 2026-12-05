@@ -309,6 +309,8 @@ export const ModuleRow = Type.Object({
   ]),
   /** counted as installed because the workspace already connected one of its connectors */
   projected: Type.Boolean(),
+  /** from the official integrations service (06 §12.5): 「官方集成」, installed in every workspace */
+  official: Type.Boolean(),
   contributes: PluginContributes,
   permissions: Type.Array(ModulePermissionRow),
   /** the Host API scopes it asks for, and whether this workspace approved them (06 §12.3) */

@@ -26,7 +26,8 @@ import {
   type SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import { withLeaseTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import {
   connectors,
   moduleRecords,
@@ -56,6 +57,7 @@ import { recordPage, wireRecord } from './module-records.ts';
 import { bumpEpoch } from './org-service.ts';
 import { customOffers } from './custom-plugins.ts';
 import { catalogOf } from './plugins.ts';
+import { isServed } from './service-connectors.ts';
 import { actorPerms, lockRoles } from './role-service.ts';
 import type { SourceSettings } from './source-service.ts';
 
@@ -116,6 +118,12 @@ async function connectedPlugins(tx: Tx): Promise<Set<string>> {
     .from(connectors)
     .where(and(isNull(connectors.deletedAt), eq(connectors.scope, 'workspace')));
   return new Set(rows.map((r) => r.id));
+}
+
+/** Served by the official integrations service: a plugin of it, or one of its connector types. */
+function isOfficial(s: SourceSettings, id: string) {
+  const c = s.connectors.get(id);
+  return !!s.integrations?.modules.has(id) || (!!c && isServed(c));
 }
 
 function stateOf(
@@ -192,6 +200,7 @@ function toWire(s: SourceSettings, m: Module, perms: Set<string>): ModuleRow {
     installed_version: installed ? shown.version : null,
     state: m.state,
     projected: m.projected,
+    official: isOfficial(s, m.id),
     contributes: shown.contributes ?? {},
     permissions: (shown.permissions ?? []).map((p) => {
       const key = extKey(m.id, p.action);
@@ -347,6 +356,12 @@ async function lifecycleIn(
   await actorPerms(tx, userId, MANAGE);
   await lockModules(tx, ctx);
   await lockRoles(tx, ctx);
+  await written(tx, ctx, s, id, write);
+  return toWire(s, await moduleOf(tx, s, id), await permissionsOf(tx, userId));
+}
+
+/** The write, its audit event and the change push; the caller holds the locks. */
+async function written(tx: Tx, ctx: ActorCtx, s: SourceSettings, id: string, write: Write) {
   const m = await moduleOf(tx, s, id);
   const done = await write(tx, ctx, m);
   await recordEvent(tx, ctx, {
@@ -373,7 +388,6 @@ async function lifecycleIn(
     rev: done.row.rev,
     row: { module_id: id, status: done.row.status },
   });
-  return toWire(s, await moduleOf(tx, s, id), await permissionsOf(tx, userId));
 }
 
 const offered = (m: Module): PluginManifest => {
@@ -410,7 +424,7 @@ export const installIn = (
 ): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, installing(userId, id, {}));
 
 const installing =
-  (userId: string, id: string, req: InstallModuleRequest): Write =>
+  (userId: string | null, id: string, req: InstallModuleRequest): Write =>
   async (tx, ctx, m) => {
     const manifest = offered(m);
     if (m.state === 'enabled' || m.state === 'disabled')
@@ -448,6 +462,58 @@ const installing =
       affected: [...holders, ...denies.map((d) => d.user_id)],
     };
   };
+
+/**
+ * 「官方集成」 come installed (06 §12.5, M2u-3b): a workspace that never had one gets it, enabled, with
+ * the Host API scopes it declares approved and its keys given to no role. Once there, it is the
+ * workspace's like any other: disabled or uninstalled, it stays so. cc-sys, in the workspace's lease.
+ */
+export async function installOfficials(tx: Tx, ctx: ActorCtx, s: SourceSettings) {
+  const officials = [...(s.integrations?.modules.keys() ?? [])];
+  if (!officials.length) return [];
+  await lockModules(tx, ctx);
+  // a row taken away also counts: what was there once is not put back
+  const had = new Set(
+    (await tx.select({ id: workspaceModules.moduleId }).from(workspaceModules)).map((r) => r.id),
+  );
+  const missing = officials.filter((id) => !had.has(id));
+  if (!missing.length) return [];
+  await lockRoles(tx, ctx);
+  for (const id of missing) {
+    const scopes = s.integrations!.modules.get(id)!.manifest.host_scopes ?? [];
+    await written(tx, ctx, s, id, installing(null, id, { host_scopes: [...scopes] }));
+  }
+  return missing;
+}
+
+export const OFFICIAL_INSTALL = 'official_install';
+/** how often a workspace is looked at again: a plugin the service started serving since */
+const OFFICIAL_EVERY_MS = 10 * 60_000;
+
+/** One look-out per workspace; a new workspace gets one at the next tick. */
+export async function ensureOfficialInstalls(db: Db) {
+  await db.pool.query('select sys_ensure_workspace_item($1)', [OFFICIAL_INSTALL]);
+}
+
+export async function runOfficialInstalls(db: Db, s: SourceSettings, owner: string) {
+  if (!s.integrations?.modules.size) return;
+  const leases = await claimWork(db, {
+    kinds: [OFFICIAL_INSTALL],
+    limit: 50,
+    owner,
+    leaseSeconds: 60,
+  });
+  for (const lease of leases)
+    await withLeaseTx(db, lease, async (tx, ctx) => {
+      await installOfficials(tx, ctx, s);
+      await completeWork(tx, lease, 'done');
+      await enqueueWork(tx, ctx, {
+        kind: OFFICIAL_INSTALL,
+        singletonKey: OFFICIAL_INSTALL,
+        runAfter: new Date(Date.now() + OFFICIAL_EVERY_MS),
+      });
+    });
+}
 
 /** Connectors are stopped and removed in 设置 → 连接器 first, so nothing in use goes dark here. */
 async function assertNotConnected(tx: Tx, id: string) {
