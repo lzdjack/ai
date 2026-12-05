@@ -1003,29 +1003,15 @@ def p_settings():
     return left + main + right
 
 
-def p_relconfig(locked=False):
-    """设置 · 项目 · 点「发布配置 → 去配置」打开的抽屉（P6d）。按仓库配：用哪个发布连接器、
-    发布目标（字段由发布插件声明，按插件渲染）、项目环境对应发布平台的哪个环境、测试分支、谁来审 / 发 / 复测。"""
-    base = p_settings()
-    def sel(v, mono=False, w=None, tone=""):
-        st = f"width:{w}px;flex:none;" if w else ""
-        return f'<div class="dsel{" mono" if mono else ""}" style="{st}{tone}"><span class="grow ell">{v}</span>{I("chevd",13,style="color:var(--text-3)")}</div>'
-    def inp(v, mono=True):
-        return f'<div class="dinp{" mono" if mono else ""}" style="flex:1"><span class="grow ell">{v}</span></div>'
-    def fld(label, body):
-        return f'<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:76px;flex:none">{label}</span>{body}</div>'
-    def env(name, url, branch, target):
-        return f'''<div class="row g8" style="height:42px;padding:0 4px 0 10px;border-radius:12px;background:var(--glass-2)">
-      <span class="f13 w6" style="width:60px;flex:none">{name}</span>
-      <span class="mono f12 t3 grow ell">{url}</span>
-      {branch}{I("arrowr",13,style="color:var(--text-3);flex:none")}{sel(target, True, 112)}</div>'''
-    def who(label, v, lk=False):
-        if lk:
-            box = (f'<div class="dsel" style="background:var(--well);box-shadow:none;border-color:var(--hair);color:var(--text-2)">'
-                   f'<span class="grow ell">{v}</span>{I("lock",12,2.2,style="color:var(--text-3);flex:none")}</div>')
-            return f'''<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:76px;flex:none">{label}</span>{box}</div>'''
-        return f'''<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:76px;flex:none">{label}</span>{sel(v)}</div>'''
-    drw = f'''<style>
+# 抽屉共用的小件（发布配置、代码来源）：下拉、输入框、带标签的一行、灰底分段
+def _dsel(v, mono=False, w=None, tone=""):
+    st = f"width:{w}px;flex:none;" if w else ""
+    return f'<div class="dsel{" mono" if mono else ""}" style="{st}{tone}"><span class="grow ell">{v}</span>{I("chevd",13,style="color:var(--text-3)")}</div>'
+def _dinp(v, mono=True):
+    return f'<div class="dinp{" mono" if mono else ""}" style="flex:1"><span class="grow ell">{v}</span></div>'
+def _dfld(label, body, w=76):
+    return f'<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:{w}px;flex:none">{label}</span>{body}</div>'
+_DRW_CSS = f'''<style>
 .flab{{font-size:12.5px;font-weight:700;color:var(--text-2);margin-bottom:6px;display:flex;align-items:center;gap:6px}}
 .dinp{{height:var(--ctl-md);border-radius:var(--r-md);background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;padding:0 12px;font-size:13px;color:var(--text);min-width:0}}
 .dsel{{height:var(--ctl-md);border-radius:var(--r-md);background:var(--glass-2);border:1px solid var(--border-ctl);box-shadow:var(--shadow-ctl);display:flex;align-items:center;gap:8px;padding:0 12px;font-size:13px;font-weight:600;color:var(--text);min-width:0;flex:1}}
@@ -1033,7 +1019,56 @@ def p_relconfig(locked=False):
 .tsec-h{{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--text)}}
 .tsec-h em{{font-style:normal;font-size:11px;font-weight:400;color:var(--text-3)}}
 .aid2{{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:5px;font-size:10.5px;font-weight:600;color:var(--ink-purple);background:color-mix(in srgb,var(--purple) 13%,transparent)}}
-</style>
+</style>'''
+
+
+def p_relconfig(locked=False, cmd=False):
+    """设置 · 项目 · 点「发布配置 → 去配置」打开的抽屉（P6d）。按仓库配：用哪个发布连接器、
+    发布目标（字段由发布插件声明，按插件渲染）、项目环境对应发布平台的哪个环境、测试分支、谁来审 / 发 / 复测。
+    cmd=True：发布方式选内核自带的「命令发布」（M2u-2），发布目标换成构建命令，每个环境填部署命令。"""
+    base = p_settings()
+    sel, inp, fld = _dsel, _dinp, _dfld
+    def env(name, url, branch, target, right=None):
+        return f'''<div class="row g8" style="height:42px;padding:0 4px 0 10px;border-radius:12px;background:var(--glass-2)">
+      <span class="f13 w6" style="width:60px;flex:none">{name}</span>
+      <span class="mono f12 t3 grow ell">{url}</span>
+      {branch}{I("arrowr",13,style="color:var(--text-3);flex:none")}{right or sel(target, True, 112)}</div>'''
+    def who(label, v, lk=False):
+        if lk:
+            box = (f'<div class="dsel" style="background:var(--well);box-shadow:none;border-color:var(--hair);color:var(--text-2)">'
+                   f'<span class="grow ell">{v}</span>{I("lock",12,2.2,style="color:var(--text-3);flex:none")}</div>')
+            return f'''<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:76px;flex:none">{label}</span>{box}</div>'''
+        return f'''<div class="row g8" style="min-width:0"><span class="f12 t2 w6" style="width:76px;flex:none">{label}</span>{sel(v)}</div>'''
+    ok = lambda t: f'<div class="row g6 f12" style="width:160px;flex:none;color:var(--ink-green);font-weight:600"><span class="dot" style="width:7px;height:7px;color:var(--green)"></span>{t}</div>'
+    where_cmd = f'''<div class="tsec">
+      <div class="tsec-h"><span>怎么发布</span><em>在执行器上跑你们自己的构建和部署命令，不用接发布平台</em></div>
+      <div class="row g10">
+        <div class="grow">{fld("发布方式", sel('命令发布 <span class="f12 t3" style="font-weight:400">内置</span>'))}</div>
+        {ok("试跑通过 · 10:31")}
+      </div>
+      {fld("构建命令", inp("pnpm install &amp;&amp; pnpm build"))}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
+        {fld("在哪跑", sel("项目的执行器（默认）"))}
+        {fld("超时", sel("30 分钟（默认）"))}
+      </div>
+      <div class="row g6 f12 t3">{I("terminal",13)}<span class="grow">命令在仓库根目录跑，输出记进工单的执行日志</span><span class="lnk">试跑构建 ›</span></div>
+    </div>'''
+    cmdbox = lambda v, w=176: f'<div class="dinp mono" style="width:{w}px;flex:none"><span class="grow ell">{v}</span></div>'
+    where_svc = f'''<div class="tsec">
+      <div class="tsec-h"><span>发布到哪里</span><em>用哪个发布平台、发到平台里的哪个应用</em></div>
+      <div class="row g10">
+        <div class="grow">{fld("发布连接器", sel('tita · Apollo <span class="f12 t3" style="font-weight:400">公司共用</span>'))}</div>
+        <div class="row g6 f12" style="width:160px;flex:none;color:var(--ink-green);font-weight:600"><span class="dot" style="width:7px;height:7px;color:var(--green)"></span>已连通 · 10:31 试过</div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
+        {fld("应用 ID", inp("tita-okr-web"))}
+        {fld("配置项", inp("okr-web"))}
+        {fld("产物存放位置", inp("ux"))}
+        {fld("产物路径前缀", inp("okr-web/release/"))}
+      </div>
+      <div class="row g6 f12 t3">{I("settings",13)}<span class="grow">集群 default · 命名空间 application（按「tita · Apollo」的默认值）</span><span class="lnk">展开更多 ›</span></div>
+    </div>'''
+    drw = f'''{_DRW_CSS}
 <div class="cc-scrim"></div>
 <div class="cc-drawer" style="width:640px">
   <div class="cc-drawer-hd">
@@ -1047,30 +1082,17 @@ def p_relconfig(locked=False):
   <div class="cc-drawer-bd" style="gap:10px">
     <div class="row g8">
       <span class="f12 t3">仓库</span>
-      {sel('<span class="mono">tita-okr-web</span><span class="f12 t3" style="font-weight:400;margin-left:8px">公司 GitLab · 可修改</span>')}
-      <span class="tag tg-o" style="height:22px">还没配</span>
+      {sel('<span class="mono">tita-okr-web</span><span class="f12 t3" style="font-weight:400;margin-left:8px">' + ("通用 Git" if cmd else "公司 GitLab") + ' · 可修改</span>')}
+      {"" if cmd else '<span class="tag tg-o" style="height:22px">还没配</span>'}
     </div>
 
-    <div class="tsec">
-      <div class="tsec-h"><span>发布到哪里</span><em>用哪个发布平台、发到平台里的哪个应用</em></div>
-      <div class="row g10">
-        <div class="grow">{fld("发布连接器", sel('tita · Apollo <span class="f12 t3" style="font-weight:400">公司共用</span>'))}</div>
-        <div class="row g6 f12" style="width:160px;flex:none;color:var(--ink-green);font-weight:600"><span class="dot" style="width:7px;height:7px;color:var(--green)"></span>已连通 · 10:31 试过</div>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
-        {fld("应用 ID", inp("tita-okr-web"))}
-        {fld("配置项", inp("okr-web"))}
-        {fld("产物存放位置", inp("ux"))}
-        {fld("产物路径前缀", inp("okr-web/release/"))}
-      </div>
-      <div class="row g6 f12 t3">{I("settings",13)}<span class="grow">集群 default · 命名空间 application（按「tita · Apollo」的默认值）</span><span class="lnk">展开更多 ›</span></div>
-    </div>
+    {where_cmd if cmd else where_svc}
 
     <div class="tsec">
-      <div class="tsec-h"><span>环境与分支</span><em>环境 · 从哪个分支打包 → 发到平台的哪个环境</em><span class="grow"></span><span class="lnk f12" style="font-weight:600">管理环境 ›</span></div>
-      {env("测试环境", "test.tita.work/okr", sel("dev-okr", True, 150), "TEST")}
-      {env("联调环境", "joint.tita.work/okr", '<span class="f12 t3" style="width:150px;flex:none;padding-left:12px">—</span>', '<span class="t3" style="font-weight:400">不发布</span>')}
-      {env("正式环境", "www.tita.com/okr", '<div class="dinp mono" style="width:150px;flex:none"><span class="grow ell">master</span><span class="f11 t3" style="font-family:inherit">主分支</span></div>', "PRO")}
+      <div class="tsec-h"><span>环境与分支</span><em>{"环境 · 从哪个分支打包 → 用哪条命令部署" if cmd else "环境 · 从哪个分支打包 → 发到平台的哪个环境"}</em><span class="grow"></span><span class="lnk f12" style="font-weight:600">管理环境 ›</span></div>
+      {env("测试环境", "test.tita.work/okr", sel("dev-okr", True, 150), "TEST", cmdbox("./deploy.sh test") if cmd else None)}
+      {env("联调环境", "joint.tita.work/okr", '<span class="f12 t3" style="width:150px;flex:none;padding-left:12px">—</span>', '<span class="t3" style="font-weight:400">不发布</span>', sel('<span class="t3" style="font-weight:400">不发布</span>', False, 176) if cmd else None)}
+      {env("正式环境", "www.tita.com/okr", '<div class="dinp mono" style="width:150px;flex:none"><span class="grow ell">master</span><span class="f11 t3" style="font-family:inherit">主分支</span></div>', "PRO", cmdbox("./deploy.sh prod") if cmd else None)}
     </div>
 
     <div class="tsec">
@@ -1086,7 +1108,7 @@ def p_relconfig(locked=False):
     </div>
   </div>
   <div class="cc-drawer-ft">
-    <span class="row g6 f12 t3 grow" style="min-width:0">{I("lock",13,style="flex:none")}<span class="ell">合入、发布都用本人自己的账号，第一次操作时由本人填写</span></span>
+    <span class="row g6 f12 t3 grow" style="min-width:0">{I("lock",13,style="flex:none")}<span class="ell">{"命令发布不用发布平台的账号，谁能点由「谁来做」决定" if cmd else "合入、发布都用本人自己的账号，第一次操作时由本人填写"}</span></span>
     <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button>
     <button class="cc-btn cc-btn-lg cc-btn-pri">{I("check",14,2.6)}保存</button>
   </div>
@@ -1094,6 +1116,96 @@ def p_relconfig(locked=False):
     return base + '<!--OVERLAY-->' + drw
 
 
+
+
+def p_codesrc(svc=False):
+    """设置 · 项目 · 点「代码来源与读写权限 → 改」打开的抽屉（M2u-1、M2u-2）。每个仓库选代码从哪来：
+    内置的通用 Git（填地址和凭据，审核通过后由云匠自己合并推回），或者接入的服务（官方集成或企业自己的
+    MCP 服务）。选了服务就列出它能做的几件事，服务没做的由云匠用内置的办法补上。"""
+    base = p_settings()
+    sel, inp, fld = _dsel, _dinp, _dfld
+    ok = lambda t: f'<div class="row g6 f12" style="flex:none;color:var(--ink-green);font-weight:600"><span class="dot" style="width:7px;height:7px;color:var(--green)"></span>{t}</div>'
+    def pick(on, icon, title, sub):
+        bd = "border:1.5px solid var(--btn-pri-bg);background:color-mix(in srgb,var(--blue) 7%,var(--glass-2))" if on else "border:1px solid var(--border-ctl);background:var(--glass-2)"
+        return f"""<div class="row g10" style="flex:1;min-width:0;padding:10px 12px;border-radius:13px;{bd};align-items:flex-start">
+        <span class="radio{' on' if on else ''}" style="margin-top:1px"></span>
+        <div class="grow" style="min-width:0"><div class="row g6"><span class="f13 w7">{title}</span>{icon}</div>
+        <div class="f12 t3" style="margin-top:3px;line-height:1.45">{sub}</div></div></div>"""
+    choose = f"""<div class="tsec">
+      <div class="tsec-h"><span>代码从哪来</span><em>Bot 从这里拉代码、推修复分支，审核通过后在这里合并</em></div>
+      <div class="row g10" style="align-items:stretch">
+        {pick(not svc, '<span class="tag tg-n" style="height:18px;font-size:10.5px">内置</span>', "通用 Git", "任意 Git 地址，云匠自己拉代码、推分支、合并")}
+        {pick(svc, "", "接入的服务", "官方集成或公司自己的服务，在那边开合并请求、合并")}
+      </div>
+    </div>"""
+    def can(name, sub, by_svc=True):
+        mark = (f'<span class="row g4 f12" style="color:var(--ink-green);font-weight:600;flex:none">{I("check",13,3)}服务来做</span>' if by_svc
+                else f'<span class="tag tg-n" style="height:22px;flex:none">云匠来做</span>')
+        return f"""<div class="row g10" style="height:40px;padding:0 12px;border-radius:12px;background:var(--glass-2)">
+        <span class="f13 w6" style="width:96px;flex:none">{name}</span><span class="f12 t3 grow ell">{sub}</span>{mark}</div>"""
+    if svc:
+        body = f"""<div class="tsec">
+      <div class="tsec-h"><span>用哪个服务</span><em>在插件市场接入的服务里选</em><span class="grow"></span><span class="lnk f12" style="font-weight:600">去插件市场 ›</span></div>
+      <div class="row g10">
+        <div class="grow">{fld("服务", sel('公司代码平台 <span class="f12 t3" style="font-weight:400">自己接入 · 公司共用</span>'))}</div>
+        {ok("已连通 · 10:31 试过")}
+      </div>
+      {fld("服务里的仓库", sel('<span class="mono">okr/tita-okr-web</span>'))}
+    </div>
+    <div class="tsec">
+      <div class="tsec-h"><span>这个服务能做的事</span><em>服务没提供的，云匠用内置的办法补上</em></div>
+      {can("给 Bot 拉代码", "服务每次给一个临时地址和凭据，代码直接从服务那边拉")}
+      {can("读分支和提交", "选测试分支、判断修复有没有合进去时用")}
+      {can("开合并请求", "审核前在服务那边开，链接贴进工单")}
+      {can("合并", "服务没提供：审核通过后云匠用临时凭据合并，再推回目标分支", False)}
+    </div>"""
+        foot = "服务的登录方式、权限在插件市场里管；换服务只影响这个仓库"
+    else:
+        body = f"""<div class="tsec">
+      <div class="tsec-h"><span>地址与登录</span><em>只用 Git 协议，GitLab、GitHub、Gitee 和公司自建的都能用</em></div>
+      {fld("仓库地址", inp("https://git.example.com/okr/tita-okr-web.git"))}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
+        {fld("登录方式", sel("访问令牌"))}
+        {fld("令牌", '<div class="dinp mono" style="flex:1"><span class="grow ell">•••••••• 9c1e</span><span class="lnk f12" style="font-family:inherit;font-weight:600">换一个</span></div>')}
+      </div>
+      <div class="row g10">{ok("已连通 · 读到 14 个分支 · 10:31 试过")}<span class="grow"></span><span class="lnk f12" style="font-weight:600">再试一下 ›</span></div>
+    </div>
+    <div class="tsec">
+      <div class="tsec-h"><span>合并</span><em>没有合并请求页面，审核在工单里做</em></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
+        {fld("主分支", sel('<span class="mono">master</span> <span class="f12 t3" style="font-weight:400">自动识别</span>'))}
+        {fld("合并方式", sel("保留每个提交（默认）"))}
+      </div>
+      {can("谁来合并", "审核通过后云匠把修复分支合进目标分支，再推回仓库", False)}
+      <div class="row g6 f12 t3">{I("alert",13,style="flex:none")}<span>目标分支在审核期间被别人改过、合不进去时，工单会停下来找人</span></div>
+    </div>"""
+        foot = "令牌加密保存，只用来拉代码、推修复分支和合并"
+    drw = f"""{_DRW_CSS}
+<div class="cc-scrim"></div>
+<div class="cc-drawer" style="width:640px">
+  <div class="cc-drawer-hd">
+    <span class="ic-box" style="width:38px;height:38px;background:linear-gradient(160deg,#FFC54D,#FF7A00)">{I("git",17)}</span>
+    <div class="grow" style="min-width:0">
+      <div class="row g8"><span style="font-size:17px;font-weight:800">代码来源</span><span class="tag tg-n">每个仓库一份</span></div>
+      <div class="f12 t3 ell" style="margin-top:2px">项目 OKR · Bot 从哪拉代码、修好后在哪合并</div>
+    </div>
+    <span class="cc-close">{I("x",16,2.2)}</span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:10px">
+    <div class="row g8">
+      <span class="f12 t3">仓库</span>
+      {sel('<span class="mono">tita-okr-web</span><span class="f12 t3" style="font-weight:400;margin-left:8px">可修改</span>')}
+    </div>
+    {choose}
+    {body}
+  </div>
+  <div class="cc-drawer-ft">
+    <span class="row g6 f12 t3 grow" style="min-width:0">{I("lock",13,style="flex:none")}<span class="ell">{foot}</span></span>
+    <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button>
+    <button class="cc-btn cc-btn-lg cc-btn-pri">{I("check",14,2.6)}保存</button>
+  </div>
+</div>"""
+    return base + '<!--OVERLAY-->' + drw
 
 # =====================================================================
 # 12. 设置 · 全局 AI（管理员接一次，所有项目共用）
@@ -2915,6 +3027,9 @@ PAGES = {
     "settings": ("设置 · 项目", "set", p_settings()),
     "relconfig": ("设置 · 项目 · 发布配置", "set", p_relconfig()),
     "relconfig-locked": ("设置 · 项目 · 发布配置", "set", p_relconfig(locked=True)),
+    "relconfig-cmd": ("设置 · 项目 · 发布配置", "set", p_relconfig(cmd=True)),
+    "codesrc-git": ("设置 · 项目 · 代码来源", "set", p_codesrc()),
+    "codesrc-svc": ("设置 · 项目 · 代码来源", "set", p_codesrc(svc=True)),
     "aiset": ("设置 · 全局 AI", "set", p_aiset()),
     "aiset-routes": ("设置 · 全局 AI · 按单选模型", "set", p_aiset_routes()),
     "aiset-route-new": ("设置 · 全局 AI · 加一条按单选模型", "set", p_aiset_route_dlg()),
