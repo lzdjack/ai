@@ -27,20 +27,6 @@ export const PLUGIN_SLOTS = [
 ] as const;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
 
-/**
- * Pages the core still draws itself (06 §12.2): the plugin answers the tools the page reads and acts
- * through. They give way to the plugins' own interfaces (`ui`, plugin-apps.ts): the top-bar capsule
- * of today's cost is the last (M2s-4).
- */
-export const VIEW_PAGES = ['token_cost'] as const;
-export type ViewPage = (typeof VIEW_PAGES)[number];
-export const VIEW_PAGE_TOOLS: Record<ViewPage, readonly string[]> = {
-  token_cost: ['summary'],
-};
-/** where each page may be declared: the capsule opens the plugin's Dock view */
-export const VIEW_PAGE_SLOTS: Record<ViewPage, readonly PluginSlot[]> = {
-  token_cost: ['topbar.widgets'],
-};
 /** `ui://<plugin id>/<name>` */
 const UI_URI = /^ui:\/\/([a-z0-9][a-z0-9-]*)\/[a-z0-9][a-z0-9/_.-]{0,99}$/;
 
@@ -114,8 +100,11 @@ export const PluginContributes = Type.Object({
         title: Type.Optional(Type.String({ minLength: 1, maxLength: 20 })),
         /** an action of this manifest's `permissions`; the view shows only to who holds it */
         required_permission: Type.Optional(Action),
-        /** a page of the core's own instead of a card from `onView` (VIEW_PAGE_SLOTS) */
-        page: Type.Optional(Type.Enum(VIEW_PAGES)),
+        /**
+         * a small line icon (SVG) for the small slots, the top-bar capsule first; the plugin's icon
+         * when left out. Drawn as a picture, never as markup
+         */
+        glyph: Type.Optional(Type.String({ maxLength: 4096 })),
         /** the plugin's own interface (MCP Apps): `ui://<this id>/<name>`, read by `onResource` */
         ui: Type.Optional(Type.String({ maxLength: 120 })),
       }),
@@ -228,9 +217,6 @@ export function parseManifest(
       issues.push({ path, code: 'manifest.unknown_permission' });
   };
   const c = m.contributes ?? {};
-  const tools = new Set(
-    (c.capabilities ?? []).filter((x) => x.kind !== 'event').map((x) => x.name),
-  );
   (c.themes ?? []).forEach((th, i) =>
     (['light', 'dark'] as const).forEach((mode) => {
       for (const [k, v] of Object.entries(th.tokens[mode] ?? {}))
@@ -248,14 +234,7 @@ export function parseManifest(
       if (UI_URI.exec(v.ui)?.[1] !== m.id) issues.push({ path: at, code: 'manifest.ui_uri' });
       if (!(APP_SLOTS as readonly string[]).includes(v.slot))
         issues.push({ path: at, code: 'manifest.ui_slot' });
-      if (v.page) issues.push({ path: at, code: 'manifest.ui_page' });
     }
-    if (!v.page) return;
-    const path = `/contributes/views/${i}/page`;
-    if (!VIEW_PAGE_SLOTS[v.page].includes(v.slot))
-      issues.push({ path, code: 'manifest.page_slot' });
-    if (VIEW_PAGE_TOOLS[v.page].some((x) => !tools.has(x)))
-      issues.push({ path, code: 'manifest.page_tools' });
   });
   const names = new Set<string>();
   (c.capabilities ?? []).forEach((cap, i) => {

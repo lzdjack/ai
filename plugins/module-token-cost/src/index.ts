@@ -1,7 +1,8 @@
 // Token 费用 (docs/06 §12, §13.6; M2o-2): an official, optional plugin. It reads what the AI steps of a
 // project's tickets and the assistant counted (Host API usage:read), prices it by model with the
 // price in force at the time, and keeps the price history in its own storage. It only reads: nothing
-// it says stops or slows a ticket.
+// it says stops or slows a ticket. Its page is its own interface; its top-bar capsule a card from
+// `onView`, read across every project the viewer may look at (M2s-4).
 import fs from 'node:fs/promises';
 import type {
   HostAccess,
@@ -11,6 +12,8 @@ import type {
   ModuleRecordRow,
   PluginCall,
   PluginResourceRequest,
+  PluginViewContent,
+  PluginViewRequest,
   TokenCostSummary,
   TokenCostTicket,
   TokenPrice,
@@ -157,9 +160,24 @@ function summarize(
   };
 }
 
+const zoneOf = (host: HostAccess) =>
+  typeof host.settings.timezone === 'string' ? host.settings.timezone : 'Asia/Shanghai';
+
+/** 「今日费用 ¥x」: today's cost of the projects the credential reaches, and the assistant's */
+async function today(host: HostAccess): Promise<PluginViewContent> {
+  const tz = zoneOf(host);
+  const since = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  const [usage, history] = await Promise.all([
+    api<HostUsage>(host, 'GET', `/usage?${new URLSearchParams({ since, tz })}`),
+    priceHistory(host),
+  ]);
+  const s = summarize(usage, history, 1, tz);
+  return { text: fill(t.today, { v: (s.today.cost + s.assistant.today).toFixed(1) }) };
+}
+
 async function run(call: PluginCall, host: HostAccess): Promise<McpToolResult> {
   const a = call.arguments;
-  const tz = typeof host.settings.timezone === 'string' ? host.settings.timezone : 'Asia/Shanghai';
+  const tz = zoneOf(host);
   if (call.tool === 'summary') {
     const days = DAYS.includes(Number(a.days)) ? Number(a.days) : 14;
     const since = new Date(Date.now() - (days + 1) * 86_400_000).toISOString();
@@ -201,6 +219,10 @@ async function run(call: PluginCall, host: HostAccess): Promise<McpToolResult> {
   throw new Refused(`plugin.unknown_tool: ${call.tool}`);
 }
 
+/** the capsule's outline bolt (design PC-Token费用 top bar) */
+const GLYPH =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z" fill="none" stroke="#f0458f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+
 /** 粉色闪电 (design PC-Token费用) */
 const ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44"><defs><linearGradient id="g" x1=".33" y1="0" x2=".67" y2="1"><stop offset="0" stop-color="#ff7eb3"/><stop offset=".55" stop-color="#f0458f"/><stop offset="1" stop-color="#d42a73"/></linearGradient></defs><rect width="44" height="44" fill="url(#g)"/><path d="M24.5 9.5 13.5 24h8.5l-2 10.5L31 20h-8.5z" fill="none" stroke="#fff" stroke-width="2.3" stroke-linejoin="round"/></svg>';
@@ -214,6 +236,11 @@ export default {
       return { content: [{ type: 'text', text: e.message }], isError: true };
     }
   },
+  /** the top-bar capsule; the viewer reaches no project: nothing to show */
+  async onView(view: PluginViewRequest, host: HostAccess): Promise<PluginViewContent | null> {
+    if (view.view_id !== 'today' || !view.project_ids.length) return null;
+    return today(host);
+  },
   async onResource(req: PluginResourceRequest): Promise<McpUiResourceContent> {
     if (req.uri !== PAGE) throw new Error(`no interface ${req.uri}`);
     const html = await fs.readFile(PAGE_FILE, 'utf8').catch(() => {
@@ -224,7 +251,7 @@ export default {
   manifest: {
     id: 'module-token-cost',
     name: t.manifest.name,
-    version: '1.1.0',
+    version: '1.2.0',
     permissions: [
       { action: 'view', name: t.manifest.perm_view },
       { action: 'manage', name: t.manifest.perm_manage },
@@ -234,7 +261,7 @@ export default {
     contributes: {
       views: [
         { id: 'cost', slot: 'dock.items', required_permission: 'view', ui: PAGE },
-        { id: 'today', slot: 'topbar.widgets', required_permission: 'view', page: 'token_cost' },
+        { id: 'today', slot: 'topbar.widgets', required_permission: 'view', glyph: GLYPH },
       ],
       capabilities: [
         {

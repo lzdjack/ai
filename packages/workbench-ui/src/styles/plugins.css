@@ -183,6 +183,14 @@ span.pl-fold-it {
   color: var(--text-3);
   cursor: pointer;
 }
+/* 点开插件页的胶囊；插件给的线条小图标 */
+.pl-capsule.is-link {
+  cursor: pointer;
+}
+.pl-capsule-glyph {
+  flex: none;
+  display: block;
+}
 .pl-capsule.is-warning,
 .pl-capsule-row.is-warning {
   color: var(--ink-orange);

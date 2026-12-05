@@ -1,6 +1,7 @@
 // What plugins show (docs/06 §12.2 views, §12.3 item 5; M2b-4). The test plugin hangs a view in every
 // slot; a view behind a key shows only to who holds it; a view that does not answer in time fails
-// alone while the others draw. 「插件设置」 keeps three levels, each changed only by who may, a secret
+// alone while the others draw. A top-bar view reads every project its viewer sees, and only reads
+// (M2s-4). 「插件设置」 keeps three levels, each changed only by who may, a secret
 // only sealed; a plugin run gets them merged. A plugin's confirmation card in the bell is answered
 // once, by someone who may run the action, and runs as them.
 import type {
@@ -18,7 +19,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildSandboxApp } from '../src/app-sandbox.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
-import { roleBindings, roles, tickets, users, workspaceMembers } from '../src/db/schema/index.ts';
+import {
+  projects,
+  roleBindings,
+  roles,
+  tickets,
+  users,
+  workspaceMembers,
+} from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
@@ -201,6 +209,28 @@ describe('plugin views, settings and confirmation cards', () => {
     expect(await content('member', 'banner', false)).toBeNull();
     expect(await content('member', 'banner')).toMatchObject({ tone: 'warning' });
     expect((await call('member', 'POST', `/modules/${ID}/views/nope/render`, {})).status).toBe(404);
+  });
+
+  it('a top-bar view reads every project its viewer sees at once, and only reads (M2s-4)', async () => {
+    // the member sees project A; the owner A and one more
+    await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
+      const p2 = await insertRow(tx, ctx, projects, { name: 'P2', slug: 'view-p2' });
+      await insertRow(tx, ctx, tickets, { projectId: p2.id, title: 'y', seqNo: 8 });
+    });
+    const queue = async (who: Who) => {
+      const c = (await content(who, 'usage2', false))!;
+      return [c.text, ...(c.fields ?? []).map((f) => `${f.label} ${f.value}`)];
+    };
+    // the member's one project: it reads it, and still can't ask anyone for anything
+    expect(await queue('member')).toEqual(['队列 1', '项目 1', '确认 403 host.read_only']);
+    // the owner's two, together
+    expect(await queue('owner')).toEqual(['队列 2', '项目 2', '确认 403 host.read_only']);
+    // inside a ticket it is about the ticket's project, and may ask
+    const inTicket = (await content('owner', 'usage2'))!;
+    expect(inTicket.fields).toEqual([
+      { label: '项目', value: '1' },
+      { label: '确认', value: '200 ' },
+    ]);
   });
 
   it("a plugin's own interface: handed over behind its key, only an app, opened in the sandbox page", async () => {

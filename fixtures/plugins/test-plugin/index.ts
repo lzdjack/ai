@@ -1,7 +1,7 @@
 // 插件底座的测试插件（docs/07 §9.2 M2b）：只给测试用，不进市场，也不在默认的 CC_MODULE_PLUGINS 里。
 // 五个贡献点各声明一项；权限有只读、普通写、高危三种。M2b-3 起它的工具和命令能被调用：
 // 按钮、流程里的插件节点、`craft rollback` 都走 onCall。M2b-4 起每个插槽都挂一个视图（onView 回一张原生卡片），
-// 「慢标签」永远不回、用来看超时；设置里三个级别各有字段，`token` 是密钥；工具 `ask` 在铃铛里请人确认部署。
+// 「慢标签」永远不回、用来看超时；顶栏的「队列」用凭据读看的人能看的所有项目，写操作要被拒（M2s-4）；设置里三个级别各有字段，`token` 是密钥；工具 `ask` 在铃铛里请人确认部署。
 // M2s-1 起两个标签页是插件自带界面（MCP Apps）：`app` 回一页 HTML，`app-bad` 回的类型不对。
 interface Call {
   id: string;
@@ -22,6 +22,7 @@ interface Host {
 interface View {
   view_id: string;
   slot: string;
+  project_ids: string[];
   ticket: { id: string; no: string } | null;
 }
 
@@ -39,7 +40,7 @@ function onView(v: View, host: Host) {
     case 'usage':
       return { text: `${where} 12`, tone: 'info' };
     case 'usage2':
-      return { text: '队列 3', tone: 'neutral' };
+      return queue(v, host);
     case 'usage3':
       return { text: '告警 0', tone: 'success' };
     case 'banner':
@@ -62,6 +63,36 @@ function onView(v: View, host: Host) {
         actions: [{ label: '查看状态', tool: 'status', primary: true }],
       };
   }
+}
+
+/**
+ * The top bar reads every project its viewer sees at once: what it read, and what asking someone to
+ * confirm (a call about one project) answered.
+ */
+async function queue(v: View, host: Host) {
+  if (!host.token) return { text: '队列 0', tone: 'neutral' };
+  const get = async (path: string, init?: RequestInit) => {
+    const r = await fetch(`${host.url}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${host.token}`, 'content-type': 'application/json' },
+    });
+    return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+  };
+  const tickets = (await get('/tickets')).body.items as { id: string }[];
+  const ask = tickets[0]
+    ? await get(`/tickets/${tickets[0].id}/confirm`, {
+        method: 'POST',
+        body: JSON.stringify({ key: 'topbar', title: '顶栏不该发出', tool: 'deploy' }),
+      })
+    : null;
+  return {
+    text: `队列 ${tickets.length}`,
+    tone: 'neutral',
+    fields: [
+      { label: '项目', value: String(v.project_ids.length) },
+      { label: '确认', value: ask ? `${ask.status} ${String(ask.body.code ?? '')}` : '无' },
+    ],
+  };
 }
 
 /** the interfaces (MCP Apps resources/read): one good page, one of the wrong type */

@@ -612,7 +612,12 @@ export function PluginActions(p: {
 
 // ---------- the top bar: two read-only capsules, the rest behind 「+N」 ----------
 
-function Capsule(p: { calls: PluginCalls; v: PluginViewItem; inMenu?: boolean }) {
+function Capsule(p: {
+  calls: PluginCalls;
+  v: PluginViewItem;
+  inMenu?: boolean;
+  onOpen?: (v: PluginViewItem) => void;
+}) {
   const t = useT();
   const { drawn, retry } = useView(p.calls, p.v);
   const down = drawn.kind === 'timeout' || drawn.kind === 'failed';
@@ -626,17 +631,32 @@ function Capsule(p: { calls: PluginCalls; v: PluginViewItem; inMenu?: boolean })
   return (
     <button
       type="button"
-      className={`${p.inMenu ? 'cc-menu-item pl-capsule-row' : 'pill glass cc-status-pill pl-capsule'} is-${down ? 'warning' : (c?.tone ?? 'neutral')}`}
+      className={`${p.inMenu ? 'cc-menu-item pl-capsule-row' : 'pill glass cc-status-pill pl-capsule'} is-${down ? 'warning' : (c?.tone ?? 'neutral')}${p.onOpen ? ' is-link' : ''}`}
       title={down ? t('pl.retry') : p.v.module_name}
-      onClick={down ? retry : undefined}
+      onClick={down ? retry : p.onOpen && (() => p.onOpen!(p.v))}
     >
-      <PluginMark item={p.v} size={16} />
+      {p.v.glyph ? (
+        <img
+          className="pl-capsule-glyph"
+          src={`data:image/svg+xml;utf8,${encodeURIComponent(p.v.glyph)}`}
+          alt=""
+          width={14}
+          height={14}
+        />
+      ) : (
+        <PluginMark item={p.v} size={16} />
+      )}
       <span className="ell">{text}</span>
     </button>
   );
 }
 
-export function PluginCapsules(p: { calls: PluginCalls; views: PluginViewItem[] }) {
+/** `onOpen`: a capsule's click opens its plugin's page */
+export function PluginCapsules(p: {
+  calls: PluginCalls;
+  views: PluginViewItem[];
+  onOpen?: (v: PluginViewItem) => void;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const out = p.views.slice(0, TOPBAR_CAPSULES);
@@ -644,7 +664,7 @@ export function PluginCapsules(p: { calls: PluginCalls; views: PluginViewItem[] 
   return (
     <>
       {out.map((v) => (
-        <Capsule key={viewKey(v)} calls={p.calls} v={v} />
+        <Capsule key={viewKey(v)} calls={p.calls} v={v} onOpen={p.onOpen} />
       ))}
       {rest.length ? (
         <span style={{ position: 'relative' }}>
@@ -663,7 +683,19 @@ export function PluginCapsules(p: { calls: PluginCalls; views: PluginViewItem[] 
               <div className="ik-popscrim" onClick={() => setOpen(false)} />
               <div className="cc-menu ik-pop" style={{ right: 0, minWidth: 200 }}>
                 {rest.map((v) => (
-                  <Capsule key={viewKey(v)} calls={p.calls} v={v} inMenu />
+                  <Capsule
+                    key={viewKey(v)}
+                    calls={p.calls}
+                    v={v}
+                    inMenu
+                    onOpen={
+                      p.onOpen &&
+                      ((x) => {
+                        setOpen(false);
+                        p.onOpen!(x);
+                      })
+                    }
+                  />
                 ))}
               </div>
             </>
@@ -725,7 +757,7 @@ function DockEntry(p: { v: PluginViewItem; on: boolean; onOpen: (v: PluginViewIt
   );
 }
 
-/** The entries whose page the core draws: they stand with the core modules, in their place. */
+/** The entries that stand with the core modules, in their place (rollback beside 发布). */
 export function PluginDockPages(p: {
   views: PluginViewItem[];
   active: string | null;

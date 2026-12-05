@@ -28,7 +28,6 @@ import {
   PluginSettingsDrawer,
   PostedCard,
   TICKET_TABS,
-  TokenCostCapsule,
   toneOf,
   useDockOrder,
   usePluginViews,
@@ -57,7 +56,13 @@ export function usePluginSlots(o: {
     [live],
   );
   const views = usePluginViews(calls, follow);
-  const dock = useDockOrder(views.of('dock.items'), ws, me.id);
+  // a plugin that rolls releases back stands with 发布 (design PC-紧急回滚), found by what it may do
+  const besideRelease = (v: PluginViewItem) => v.host_scopes.includes('releases.rollback');
+  const dock = useDockOrder(
+    views.of('dock.items').filter((v) => !besideRelease(v)),
+    ws,
+    me.id,
+  );
   // the open Dock page (a view key), and the plugin whose settings are open
   const [page, setPage] = useState<string | null>(null);
   // what that page opens on (a notice's subject, a rollback from the release page)
@@ -172,41 +177,31 @@ export function usePluginSlots(o: {
     /** the Dock's plugin entries */
     dockItems: views.items.length ? (
       <PluginDockItems
-        outside={dock.outside.filter((v) => !v.page)}
+        outside={dock.outside}
         folded={dock.folded}
         active={open ? page : null}
         onOpen={openPage}
         onPin={dock.pin}
       />
     ) : null,
-    /** those that stand with the core's modules: their page is the core's */
+    /** those that stand with the core's modules */
     dockPages: (
       <PluginDockPages
-        views={dock.outside.filter((v) => v.page)}
+        views={views.of('dock.items').filter(besideRelease)}
         active={open ? page : null}
         onOpen={openPage}
       />
     ),
     widgets: (
-      <>
-        {views
-          .of('topbar.widgets')
-          .filter((v) => v.page === 'token_cost')
-          .map((v) => {
-            // its Dock page: the same plugin's Dock entry
-            const to = views.of('dock.items').find((x) => x.module_id === v.module_id);
-            return (
-              <TokenCostCapsule
-                key={viewKey(v)}
-                calls={calls}
-                v={v}
-                projects={o.projects}
-                onOpen={() => (to ? openPage(to) : undefined)}
-              />
-            );
-          })}
-        <PluginCapsules calls={calls} views={views.of('topbar.widgets').filter((v) => !v.page)} />
-      </>
+      <PluginCapsules
+        calls={calls}
+        views={views.of('topbar.widgets')}
+        onOpen={(v) => {
+          // a capsule opens its plugin's page: the same plugin's Dock entry, when it has one
+          const to = views.of('dock.items').find((x) => x.module_id === v.module_id);
+          if (to) openPage(to);
+        }}
+      />
     ),
     /** a plugin's Dock page is open (null once its plugin is gone) */
     page: !open ? null : open.ui ? (

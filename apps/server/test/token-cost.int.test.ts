@@ -1,8 +1,10 @@
 // The official Token cost plugin (06 §12, M2o-2): it reads what the project's AI steps and the
 // workspace's assistant counted through the Host API (usage:read), prices it with the price in
 // force when each step ran, and keeps the price history in its own storage. Who lacks its keys is
-// refused; another project's steps are never in the sums.
-import type { McpToolResult, TokenCostSummary } from '@cloudcraft/core-protocol';
+// refused; another project's steps are never in the sums. Its top-bar capsule (M2s-4) sums today
+// across the projects its viewer sees and holds its key in, and nothing else.
+import type { McpToolResult, RenderViewResult, TokenCostSummary } from '@cloudcraft/core-protocol';
+import { eq } from 'drizzle-orm';
 import path from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,6 +19,8 @@ import {
   roles,
   rounds,
   tickets,
+  users,
+  workspaceMembers,
 } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
@@ -197,5 +201,52 @@ describe('Token 费用插件（M2o-2）', () => {
     // the assistant's answer of today, priced at the day's price: 1M × ¥2
     expect(after.assistant).toEqual({ cost: 2, today: 2 });
     expect(after.period.cost).toBe(5);
+  }, 40_000);
+
+  it('顶栏胶囊只汇总看的人能看、也有权限看费用的项目', async () => {
+    const capsule = (auth = owner) =>
+      call('POST', `${ws()}/modules/${ID}/views/today/render`, {}, auth);
+    let third = '';
+    let viewer = '';
+    let stranger = '';
+    await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
+      // a project the owner sees but holds no cost key in
+      third = (await insertRow(tx, ctx, projects, { name: 'P3', slug: 'p3' })).id;
+      const [role] = await tx.select().from(roles).where(eq(roles.key, 'cost'));
+      for (const [who, bound] of [
+        ['viewer', [A.projectId]],
+        ['stranger', []],
+      ] as const) {
+        const [u] = await db.orm
+          .insert(users)
+          .values({ email: `${who}@cost.test`, displayName: who })
+          .returning();
+        await insertRow(tx, ctx, workspaceMembers, { userId: u!.id });
+        for (const scopeId of bound)
+          await insertRow(tx, ctx, roleBindings, {
+            userId: u!.id,
+            roleId: role!.id,
+            scopeType: 'project',
+            scopeId,
+          });
+        if (who === 'viewer') viewer = signAccessToken(settings, u!.id);
+        else stranger = signAccessToken(settings, u!.id);
+      }
+    });
+    // ¥2 in the other project the owner may look at; ¥10 in the one they may not
+    await spent(other, 4, { input: 1_000_000, output: 0, cacheRead: 0 });
+    await spent(third, 5, { input: 5_000_000, output: 0, cacheRead: 0 });
+
+    const text = async (auth: string) => {
+      const r = await capsule(auth);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return (r.body as unknown as RenderViewResult).content?.text;
+    };
+    // A ¥5 + P2 ¥2 + the assistant's ¥2; P3 is not in it
+    expect(await text(owner)).toBe('今日费用 ¥9.0');
+    // only A, and the assistant's (it is the workspace's)
+    expect(await text(viewer)).toBe('今日费用 ¥7.0');
+    // who holds the key nowhere has no capsule
+    expect((await capsule(stranger)).body.code).toBe('auth.forbidden');
   }, 40_000);
 });
