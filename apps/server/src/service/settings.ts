@@ -62,6 +62,7 @@ export async function sourceSettings(c: Config): Promise<SourceSettings> {
 /** How plugins are handed events, and where they reach the Host API (06 §12.3). */
 export const pluginSettings = (c: Config): PluginSettings => ({
   hostUrl: `http://127.0.0.1:${c.CC_APP_PORT}/v1/host`,
+  ...(c.CC_HOST_PUBLIC_URL ? { hostPublicUrl: c.CC_HOST_PUBLIC_URL.replace(/\/+$/, '') } : {}),
   timeoutMs: c.CC_PLUGIN_TIMEOUT_MS,
   attempts: c.CC_PLUGIN_EVENT_ATTEMPTS,
   retrySeconds: c.CC_PLUGIN_RETRY_SECONDS,
@@ -73,7 +74,7 @@ export const pluginSettings = (c: Config): PluginSettings => ({
 
 /** Where plugin interfaces are rendered (06 §12.2 「两种渲染」). */
 export const appSandboxSettings = (c: Config): AppSandboxSettings => ({
-  url: c.CC_APP_SANDBOX_URL ?? `http://127.0.0.1:${c.CC_APP_SANDBOX_PORT}/`,
+  url: c.CC_APP_SANDBOX_URL ?? `http://{id}.apps.localhost:${c.CC_APP_SANDBOX_PORT}/`,
   maxBytes: c.CC_PLUGIN_APP_MAX_KB * 1024,
 });
 

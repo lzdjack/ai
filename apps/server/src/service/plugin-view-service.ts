@@ -2,6 +2,7 @@
 // the slots a person sees, each view drawn now by the plugin's `onView` in a thread of its own and
 // given up after CC_PLUGIN_TIMEOUT_MS (5 s) — only that slot shows 「暂时打不开 · 重试」 — and the
 // confirmation cards a plugin leaves in the bell, run as the person who confirms them.
+import crypto from 'node:crypto';
 import {
   CONFIRM_ENTITY,
   PluginViewContent,
@@ -30,7 +31,8 @@ import { keyGate, manifestOf, moduleRows } from './module-keys.ts';
 import { confirmCards, type ConfirmData } from './module-records.ts';
 import { readNoticesAbout } from './notify-service.ts';
 import { customView } from './custom-view.ts';
-import { targetsOf } from './custom-plugins.ts';
+import { reachOf, remoteUiOf, targetsOf } from './custom-plugins.ts';
+import { McpError, mcpResource } from './mcp-client.ts';
 import { PLUGIN_VIEW, callCapability, leasedItem, needPlugins } from './plugin-call-service.ts';
 import { answerAsked, lockAsked } from './plugin-run-service.ts';
 import { runPlugin, tokenOf, type PluginSettings } from './plugin-event-service.ts';
@@ -46,7 +48,7 @@ export function listViews(
   userId: string,
   ws: string,
 ): Promise<PluginViewList> {
-  return inWorkspace(db, userId, ws, async (tx) => {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const perms = [await permissionsOf(tx, userId)];
     // given for one project only: there
     const given = await tx
@@ -83,6 +85,8 @@ export function listViews(
           has_settings: settingFields(m).length > 0,
           glyph: v.glyph ?? null,
           ui: v.ui ?? null,
+          app_url: v.ui ? appUrlOf(a.url, ctx.workspaceId, m.moduleId) : null,
+          mobile: v.mobile !== false,
           host_scopes: man.host_scopes ?? [],
         });
       }
@@ -93,6 +97,13 @@ export function listViews(
     return { items, themes, app_sandbox_url: a.url };
   });
 }
+
+/** The sandbox page of one plugin: `{id}` is a hash of the workspace and the plugin, a DNS label. */
+export const appUrlOf = (template: string, workspaceId: string, moduleId: string) =>
+  template.replace(
+    '{id}',
+    crypto.createHash('sha256').update(`${workspaceId}:${moduleId}`).digest('hex').slice(0, 24),
+  );
 
 const TIMEOUT = 'no answer within';
 
@@ -221,12 +232,12 @@ async function viewFor(
 
 /** Where plugin interfaces are rendered (06 §12.2 「两种渲染」) and how big one may be. */
 export interface AppSandboxSettings {
-  /** the sandbox page, on an origin of its own */
+  /** the sandbox page, on an origin of its own; `{id}` in it: one origin for each plugin (M2t-3) */
   url: string;
   maxBytes: number;
 }
 export const APP_SANDBOX_DEFAULT: AppSandboxSettings = {
-  url: 'http://127.0.0.1:4140/',
+  url: 'http://{id}.apps.localhost:4140/',
   maxBytes: 4096 * 1024,
 };
 
@@ -246,25 +257,53 @@ export async function pluginApp(
   viewId: string,
   req: PluginAppQuery,
 ): Promise<PluginAppResource> {
-  const job = await inWorkspace(db, userId, ws, async (tx) => {
-    const { v, target } = await viewFor(tx, s, userId, moduleId, viewId, req);
-    // a plugin made here has no code to answer with; its MCP service's resources come in phase two
-    if (!v.ui || target.kind !== 'thread') throw new ApiFailure(404, 'view.no_app');
-    return { uri: v.ui, entry: target.entry, plugins: needPlugins(o) };
+  const plugins = needPlugins(o);
+  const job = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const { m, v, target, projectId } = await viewFor(tx, s, userId, moduleId, viewId, req);
+    if (!v.ui || target.kind === 'yaml') throw new ApiFailure(404, 'view.no_app');
+    if (target.kind === 'thread')
+      return { kind: 'thread' as const, uri: v.ui, entry: target.entry };
+    // a company's service (M2t-1): read now, as the viewer, from where the admin placed it
+    const remote = remoteUiOf(target.spec, viewId);
+    if (!remote) throw new ApiFailure(404, 'view.no_app');
+    const settings = await settingsFor(tx, s.masterKey, m, projectId, userId);
+    const reach = await reachOf(
+      tx,
+      s.masterKey,
+      ctx.workspaceId,
+      moduleId,
+      target.spec,
+      settings,
+      userId,
+    );
+    return { kind: 'mcp' as const, uri: v.ui, remote, reach };
   });
-  const r = await runPlugin(
-    job.plugins,
-    job.entry,
-    { resource: { uri: job.uri } },
-    { url: '', token: '', settings: {} },
-  );
-  if (r.error !== null) {
-    if (r.error.startsWith(TIMEOUT)) throw new ApiFailure(504, 'view.timeout');
-    throw new ApiFailure(502, 'view.failed', {
-      error: (redact(r.error) as string).slice(0, 500),
-    });
+  let c: McpUiResourceContent | null | undefined;
+  if (job.kind === 'mcp') {
+    try {
+      const got = await mcpResource(job.reach, plugins.stepTimeoutMs, job.remote);
+      // the interface goes out under the name the manifest gives it
+      c = got && got.uri === job.remote ? ({ ...got, uri: job.uri } as McpUiResourceContent) : null;
+    } catch (e) {
+      if (!(e instanceof McpError)) throw e;
+      if (e.code === 'timeout') throw new ApiFailure(504, 'view.timeout');
+      throw new ApiFailure(502, 'view.failed', { error: e.message.slice(0, 500) });
+    }
+  } else {
+    const r = await runPlugin(
+      plugins,
+      job.entry,
+      { resource: { uri: job.uri } },
+      { url: '', token: '', settings: {} },
+    );
+    if (r.error !== null) {
+      if (r.error.startsWith(TIMEOUT)) throw new ApiFailure(504, 'view.timeout');
+      throw new ApiFailure(502, 'view.failed', {
+        error: (redact(r.error) as string).slice(0, 500),
+      });
+    }
+    c = r.result as McpUiResourceContent | null | undefined;
   }
-  const c = r.result as McpUiResourceContent | null | undefined;
   const bad = (error: string) => new ApiFailure(502, 'view.failed', { error });
   if (!c || typeof c !== 'object' || c.uri !== job.uri) throw bad('not the declared resource');
   if (c.mimeType !== MCP_APP_MIME) throw bad(`not ${MCP_APP_MIME}`);

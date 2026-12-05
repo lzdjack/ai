@@ -235,9 +235,13 @@ describe('plugin views, settings and confirmation cards', () => {
 
   it("a plugin's own interface: handed over behind its key, only an app, opened in the sandbox page", async () => {
     const list = (await ok('ops', 'GET', '/views')) as PluginViewList;
-    expect(list.app_sandbox_url).toBe('http://127.0.0.1:4140/');
+    expect(list.app_sandbox_url).toBe('http://{id}.apps.localhost:4140/');
     expect(list.items.find((v) => v.view_id === 'app')?.ui).toBe('ui://test-plugin/app');
     expect(list.items.find((v) => v.view_id === 'status')?.ui).toBeNull();
+    // one relay origin for each plugin (M2t-3)
+    const relay = list.items.find((v) => v.view_id === 'app')!.app_url!;
+    expect(relay).toMatch(/^http:\/\/[0-9a-f]{24}\.apps\.localhost:4140\/$/);
+    expect(list.items.find((v) => v.view_id === 'status')?.app_url).toBeNull();
 
     const app = (who: Who, view: string) =>
       call(who, 'GET', `/modules/${ID}/views/${view}/app?ticket_id=${ticketId}`);
@@ -266,6 +270,16 @@ describe('plugin views, settings and confirmation cards', () => {
     expect(page.body).toContain(`data-hosts='["http://127.0.0.1:4100"]'`);
     expect((await box.inject({ method: 'GET', url: '/proxy.js' })).statusCode).toBe(200);
     await box.close();
+    // with {id} in the address only the names it makes are answered (M2t-3)
+    const named = buildSandboxApp({
+      hosts: ['http://127.0.0.1:4100'],
+      url: 'http://{id}.apps.localhost:4140/',
+    });
+    const at = (host: string) => named.inject({ method: 'GET', url: '/', headers: { host } });
+    expect((await at(relay.slice(7, -1))).statusCode).toBe(200);
+    expect((await at('evil.apps.localhost:4140')).statusCode).toBe(404);
+    expect((await at('127.0.0.1:4140')).statusCode).toBe(404);
+    await named.close();
   });
 
   it('a view that does not answer fails alone, in time', async () => {

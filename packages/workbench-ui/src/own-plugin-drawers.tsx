@@ -3,6 +3,7 @@
 // are checked by the server as they are filled in; what is saved is installed at once.
 import {
   CUSTOM_PLACES,
+  MCP_APP_PLACES,
   MCP_HOW,
   MCP_LOOKS,
   MCP_WHO,
@@ -13,6 +14,9 @@ import {
   type CustomPlugin,
   type McpHow,
   type McpLook,
+  type HostScope,
+  type McpAppChoice,
+  type McpAppOffer,
   type McpOffer,
   type McpWho,
   type ProbeMcpRequest,
@@ -27,6 +31,7 @@ import {
   FileIcon,
   LayersIcon,
   LinkIcon,
+  MonitorIcon,
   MailIcon,
   RocketIcon,
   ServerIcon,
@@ -370,6 +375,12 @@ function McpDrawer(p: DrawerProps) {
   const [token, setToken] = useState('');
   const [place, setPlace] = useState<CustomPlace>(own?.place ?? 'both');
   const [offers, setOffers] = useState<McpOffer[] | null>(null);
+  const [appOffers, setAppOffers] = useState<McpAppOffer[]>([]);
+  /** where each interface goes, by its address at the service */
+  const [apps, setApps] = useState<ReadonlyMap<string, McpAppChoice>>(
+    new Map((was?.apps ?? []).map((a) => [a.uri, a])),
+  );
+  const [scopes, setScopes] = useState<ReadonlySet<HostScope>>(new Set(was?.host_scopes));
   const [on, setOn] = useState<ReadonlySet<string>>(new Set(was?.tools));
   const [probing, setProbing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -406,6 +417,7 @@ function McpDrawer(p: DrawerProps) {
         .then(
           (r) => {
             setOffers(r.tools);
+            setAppOffers(r.apps);
             setOn((prev) =>
               // nothing that changes something comes along by itself
               first && !prev.size
@@ -443,6 +455,8 @@ function McpDrawer(p: DrawerProps) {
         look,
         place,
         tools: [...on],
+        apps: appOffers.map((a) => apps.get(a.uri) ?? choiceOf(a)),
+        host_scopes: SCOPES.filter((x) => scopes.has(x)),
         ...(own ? { rev: own.rev } : {}),
       })
       .then(
@@ -612,7 +626,11 @@ function McpDrawer(p: DrawerProps) {
             ? t('own.mcp.connecting')
             : (failed ??
               (offers
-                ? t(offers.length ? 'own.mcp.connected' : 'own.mcp.no_tools', { n: offers.length })
+                ? appOffers.length
+                  ? t('own.mcp.connected_apps', { apps: appOffers.length, n: offers.length })
+                  : t(offers.length ? 'own.mcp.connected' : 'own.mcp.no_tools', {
+                      n: offers.length,
+                    })
                 : t('own.mcp.connect_hint')))}
         </span>
         <button
@@ -624,6 +642,59 @@ function McpDrawer(p: DrawerProps) {
           {t(offers || failed ? 'own.mcp.again' : 'own.mcp.connect')}
         </button>
       </div>
+      {offers && appOffers.length ? (
+        <div>
+          <div className="row" style={{ paddingBottom: 6 }}>
+            <span className="mk-sec grow">{t('own.mcp.apps')}</span>
+            <span className="f12 t3">
+              {t('own.mcp.apps_placed', {
+                n: appOffers.filter((a) => (apps.get(a.uri)?.place ?? 'none') !== 'none').length,
+                all: appOffers.length,
+              })}
+            </span>
+          </div>
+          {appOffers.map((a) => {
+            const c = apps.get(a.uri) ?? choiceOf(a);
+            const set = (v: Partial<McpAppChoice>) =>
+              setApps(new Map(apps).set(a.uri, { ...c, ...v }));
+            const sub = offers.find((x) => x.ui === a.uri)?.description;
+            const Icon = c.place === 'none' ? MonitorIcon : LOOK_ICON[look];
+            return (
+              <div key={a.uri} className="row g10 own-tool">
+                <span
+                  className={`own-look is-${look} own-app${c.place === 'none' ? ' is-off' : ''}`}
+                >
+                  <Icon width={16} height={16} />
+                </span>
+                <div className="col grow" style={{ minWidth: 0, gap: 1 }}>
+                  <span className="f13 w6 ell">{a.title}</span>
+                  {sub ? (
+                    <span className="f12 t3 ell" title={sub}>
+                      {sub}
+                    </span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="cc-tag cc-tag-n own-app-flip"
+                  aria-pressed={c.mobile}
+                  title={t('own.mcp.app_mobile_flip')}
+                  onClick={() => set({ mobile: !c.mobile })}
+                >
+                  {t(c.mobile ? 'own.mcp.app_mobile' : 'own.mcp.app_pc')}
+                </button>
+                <Pick
+                  value={c.place}
+                  options={MCP_APP_PLACES.map((x) => [x, t(`own.mcp.app_place.${x}`)] as const)}
+                  label={a.title}
+                  style={{ width: 168 }}
+                  onChange={(v) => set({ place: v })}
+                />
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
       {offers?.length ? (
         <div>
           <div className="row" style={{ paddingBottom: 6 }}>
@@ -640,9 +711,13 @@ function McpDrawer(p: DrawerProps) {
                   {x.description}
                 </span>
               </div>
-              <span className={`cc-tag cc-tag-${x.read_only ? 'g' : 'o'}`}>
-                {t(x.read_only ? 'own.mcp.read' : 'own.mcp.write')}
-              </span>
+              {x.app_only ? (
+                <span className="cc-tag cc-tag-n">{t('own.mcp.app_only')}</span>
+              ) : (
+                <span className={`cc-tag cc-tag-${x.read_only ? 'g' : 'o'}`}>
+                  {t(x.read_only ? 'own.mcp.read' : 'own.mcp.write')}
+                </span>
+              )}
               <button
                 type="button"
                 role="switch"
@@ -655,15 +730,63 @@ function McpDrawer(p: DrawerProps) {
           ))}
         </div>
       ) : null}
+      {offers && appOffers.length ? (
+        <div>
+          <div className="row" style={{ paddingBottom: 6 }}>
+            <span className="mk-sec grow">{t('own.mcp.scopes')}</span>
+            <span className="f12 t3">
+              {t('own.mcp.picked', { n: scopes.size, all: SCOPES.length })}
+            </span>
+          </div>
+          {SCOPES.map((k) => (
+            <div key={k} className="row g10 own-tool">
+              <div className="col grow" style={{ minWidth: 0, gap: 1 }}>
+                <span className="f13 w6 ell">{t(`own.mcp.scope.${k}`)}</span>
+                <span className="f12 t3 ell">{t(`own.mcp.scope_sub.${k}`)}</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={scopes.has(k)}
+                aria-label={t(`own.mcp.scope.${k}`)}
+                className={`cc-switch${scopes.has(k) ? ' on' : ''}`}
+                onClick={() => {
+                  const next = new Set(scopes);
+                  if (!next.delete(k)) next.add(k);
+                  setScopes(next);
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div className="row g8 f12 t2 own-note">
         <ShieldIcon width={14} height={14} />
-        <span>{t(note)}</span>
+        <span>{t(offers && appOffers.length ? 'own.mcp.note_apps' : note)}</span>
       </div>
       <Place value={place} onChange={setPlace} />
       {error ? <div className="wb-err">{error}</div> : null}
     </Drawer>
   );
 }
+
+/** what of ours a service with interfaces may ask to call back (06 §12.3), as the drawer offers it */
+const SCOPES: HostScope[] = [
+  'tickets:read',
+  'projects:read',
+  'members:read',
+  'tickets.postCard',
+  'tickets.setBadge',
+  'notify.send',
+];
+
+/** an interface not placed yet: nowhere, on the computer and the phone */
+const choiceOf = (a: McpAppOffer): McpAppChoice => ({
+  uri: a.uri,
+  place: 'none',
+  title: [...a.title].slice(0, 20).join(''),
+  mobile: true,
+});
 
 function Look(p: { look: McpLook }) {
   const t = useT();

@@ -91,6 +91,10 @@ export const PluginViewItem = Type.Object({
   glyph: Nullable(Type.String()),
   /** the plugin's own interface (MCP Apps, plugin-apps.ts); null: none */
   ui: Nullable(Type.String()),
+  /** where `ui` is opened: the sandbox page on this plugin's own origin (06 §12.2, M2t-3) */
+  app_url: Nullable(Type.String()),
+  /** false: not for phones, which say to open it on a computer (M2t-4) */
+  mobile: Type.Boolean(),
   /**
    * what the plugin may do through the Host API (06 §12.3): the core finds a page by what it can do,
    * never by a plugin's name (「看回滚详情」 opens the Dock page of the plugin holding releases.rollback)

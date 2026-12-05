@@ -7,6 +7,7 @@
 // again with the same call id (the plugin resumes by it), a limited number of times.
 import crypto from 'node:crypto';
 import {
+  APP_HOST_META,
   assistantToolsOf,
   extKey,
   fieldsOfSchema,
@@ -130,7 +131,9 @@ export async function pluginSteps(tx: Tx): Promise<WorkflowPluginStep[]> {
   for (const m of await moduleRows(tx)) {
     if (m.status !== 'enabled' || elsewhere.has(m.moduleId)) continue;
     const man = manifestOf(m);
-    for (const c of (man.contributes?.capabilities ?? []).filter(isCallable))
+    for (const c of (man.contributes?.capabilities ?? []).filter(
+      (x) => isCallable(x) && !x.app_only,
+    ))
       out.push({
         plugin_id: m.moduleId,
         step_id: c.name,
@@ -214,7 +217,14 @@ async function callScope(tx: Tx, r: { ticket_id?: string; project_id?: string })
 }
 
 /** The capability as the plugin's state and the caller's keys in the project allow it; else 403/404. */
-async function usable(tx: Tx, moduleId: string, tool: string, userId: string, projectId: string) {
+async function usable(
+  tx: Tx,
+  moduleId: string,
+  tool: string,
+  userId: string,
+  projectId: string,
+  fromApp = false,
+) {
   const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
   if (!m) throw new ApiFailure(403, 'module.not_installed');
   if (m.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
@@ -222,6 +232,8 @@ async function usable(tx: Tx, moduleId: string, tool: string, userId: string, pr
     (x) => isCallable(x) && x.name === tool,
   );
   if (!c) throw new ApiFailure(404, 'capability.not_found');
+  // one only for the plugin's own interface is called from nowhere else (MCP Apps visibility)
+  if (c.app_only && !fromApp) throw new ApiFailure(403, 'capability.app_only');
   const g = capGate(m, c, await permissionsOf(tx, userId, projectId));
   if (!g.allowed)
     throw new ApiFailure(403, 'auth.forbidden', {
@@ -274,13 +286,20 @@ const leaseSeconds = (o: PluginSettings) => Math.ceil(o.stepTimeoutMs / 1000) + 
 /** Where a call runs and what it runs with. */
 type Work =
   | { kind: 'thread'; entry: string; settings: Record<string, unknown> }
-  | { kind: 'mcp'; spec: McpSpec; reach: McpTarget }
+  /** host: the Host API scopes approved for it, so the service may call back (M2t-2) */
+  | { kind: 'mcp'; spec: McpSpec; reach: McpTarget; host: boolean }
   /** done already, in the transaction that prepared it */
   | { kind: 'ready'; result: McpToolResult };
 
 async function runWork(o: PluginSettings, w: Work, call: PluginCall, lease: Lease) {
   if (w.kind === 'ready') return outcomeOf({ error: null, result: w.result });
-  if (w.kind === 'mcp') return outcomeOf(await runMcp(w.spec, w.reach, call, o.stepTimeoutMs));
+  if (w.kind === 'mcp') {
+    // the lease of this call is the credential, as for a loaded plugin; it ends with the call
+    const meta = w.host
+      ? { [APP_HOST_META]: { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease) } }
+      : undefined;
+    return outcomeOf(await runMcp(w.spec, w.reach, call, o.stepTimeoutMs, meta));
+  }
   return outcomeOf(
     await runPlugin(
       { timeoutMs: o.stepTimeoutMs, memoryMb: o.memoryMb },
@@ -325,10 +344,15 @@ async function prepare(
   userId: string,
   target: { moduleId: string; tool: string },
   source: CallPayload['source'],
-  r: { ticket_id?: string; project_id?: string; arguments?: Record<string, unknown> },
+  r: {
+    ticket_id?: string;
+    project_id?: string;
+    arguments?: Record<string, unknown>;
+    from_app?: boolean;
+  },
 ): Promise<Prepared> {
   const { projectId, ticket } = await callScope(tx, r);
-  const { m } = await usable(tx, target.moduleId, target.tool, userId, projectId);
+  const { m } = await usable(tx, target.moduleId, target.tool, userId, projectId, r.from_app);
   const at = (await targetsOf(tx, s))(target.moduleId);
   if (!at) throw new ApiFailure(403, 'module.disabled');
   const p: CallPayload = {
@@ -383,7 +407,7 @@ async function workOf(
     settings,
     p.userId,
   );
-  return { kind: 'mcp', spec: at.spec, reach };
+  return { kind: 'mcp', spec: at.spec, reach, host: m.approvedHostScopes.length > 0 };
 }
 
 const callOf = (
@@ -695,6 +719,7 @@ async function stepAllowed(
     (x) => isCallable(x) && x.name === tool,
   );
   if (!c) throw new ApiFailure(404, 'capability.not_found');
+  if (c.app_only) throw new ApiFailure(403, 'capability.app_only');
   if (c.required_permission) throw new ApiFailure(403, 'capability.no_actor');
   return { m, c };
 }
@@ -818,7 +843,7 @@ async function stepJob(
       }
       // what a service did before this process went down is not known: it is not done twice by itself
       if (!cap.read_only && item!.attempts > 1) return end(null, EXECUTOR_LOST);
-      work = { kind: 'mcp', spec: at.spec, reach };
+      work = { kind: 'mcp', spec: at.spec, reach, host: m.approvedHostScopes.length > 0 };
     }
     return {
       kind: 'step',

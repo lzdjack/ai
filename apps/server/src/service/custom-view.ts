@@ -64,6 +64,8 @@ export async function customView(
   const perms = await permissionsOf(tx, userId, projectId);
   const actions: PluginViewAction[] = [];
   for (const c of manifestOf(m).contributes?.capabilities ?? []) {
+    // a tool only for the interfaces makes no button (MCP Apps visibility)
+    if (c.app_only) continue;
     const key = c.required_permission ? extKey(m.moduleId, c.required_permission) : null;
     if (key && !keyGate('enabled', m, key, perms).allowed) continue;
     const title = c.title ?? c.name;

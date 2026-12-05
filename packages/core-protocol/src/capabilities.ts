@@ -82,6 +82,8 @@ export const CallCapabilityRequest = Type.Object({
   ticket_id: Type.Optional(Uuid),
   project_id: Type.Optional(Uuid),
   arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  /** the plugin's own interface calls: only then may a tool only for it run */
+  from_app: Type.Optional(Type.Boolean()),
 });
 export type CallCapabilityRequest = Static<typeof CallCapabilityRequest>;
 

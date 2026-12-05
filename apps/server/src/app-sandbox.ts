@@ -36,9 +36,29 @@ const page = (hosts: string[]) => `<!doctype html>
 <body><script src="/proxy.js"></script></body>
 </html>`;
 
+/**
+ * The host names the sandbox answers for: with `{id}` in the address, one name for each plugin (M2t-3),
+ * so no two plugins' interfaces share an origin, their storage or each other's windows.
+ */
+export function sandboxHostPattern(url: string | undefined): RegExp | null {
+  if (!url?.includes('{id}')) return null;
+  const host = new URL(url.replace('{id}', 'x')).hostname.replace(/^x/, '');
+  return new RegExp(`^[0-9a-f]{24}${host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(:\\d+)?$`);
+}
+
 /** The sandbox's own server: the page at the root and its script, nothing else. */
-export function buildSandboxApp(o: { hosts: string[]; logger?: boolean }): FastifyInstance {
+export function buildSandboxApp(o: {
+  hosts: string[];
+  /** CC_APP_SANDBOX_URL: with `{id}`, only the names it makes are answered */
+  url?: string;
+  logger?: boolean;
+}): FastifyInstance {
   const app = Fastify({ logger: o.logger ?? false });
+  const names = sandboxHostPattern(o.url);
+  if (names)
+    app.addHook('onRequest', async (req, reply) => {
+      if (!names.test(req.headers.host ?? '')) await reply.code(404).send();
+    });
   const common = {
     'cache-control': 'no-cache',
     'x-content-type-options': 'nosniff',

@@ -4,6 +4,8 @@
 // treat them alike.
 import { Type, type Static } from 'typebox';
 import type { PluginActionField } from './capabilities.ts';
+import { HostScopeSchema } from './host-api.ts';
+import { APP_SLOTS } from './plugin-apps.ts';
 
 /** Ids of a workspace's own plugins; no loaded plugin may take one. */
 export const CUSTOM_PREFIX = 'own-';
@@ -107,9 +109,38 @@ export const McpOffer = Type.Object({
   title: Type.String(),
   description: Type.String(),
   read_only: Type.Boolean(),
+  /** the interface it shows (`_meta.ui.resourceUri`), null: none */
+  ui: Type.Union([Type.String(), Type.Null()]),
+  /** only its own interface may call it (`_meta.ui.visibility` without `model`) */
+  app_only: Type.Boolean(),
+  /** the slot of the core it fills (`_meta["cloudcraft/slot"]`, 06 §12.5), null: none */
+  slot: Type.Union([Type.String(), Type.Null()]),
 });
 export type McpOffer = Static<typeof McpOffer>;
-export const ProbeMcpResult = Type.Object({ tools: Type.Array(McpOffer) });
+
+/** Where an interface of the service goes: a Dock page, a ticket tab, or nowhere of its own. */
+export const MCP_APP_PLACES = [...APP_SLOTS, 'none'] as const;
+export type McpAppPlace = (typeof MCP_APP_PLACES)[number];
+/** An interface the service offers, as the drawer lists it: the tools that show it name it. */
+export const McpAppOffer = Type.Object({ uri: Type.String(), title: Type.String() });
+export type McpAppOffer = Static<typeof McpAppOffer>;
+/** What the admin chose for one interface. */
+export const McpAppChoice = Type.Object(
+  {
+    uri: Type.String({ minLength: 6, maxLength: 500, pattern: '^ui://' }),
+    place: Type.Enum(MCP_APP_PLACES),
+    title: Type.String({ minLength: 1, maxLength: 20 }),
+    /** false: on computers only */
+    mobile: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
+export type McpAppChoice = Static<typeof McpAppChoice>;
+
+export const ProbeMcpResult = Type.Object({
+  tools: Type.Array(McpOffer),
+  apps: Type.Array(McpAppOffer),
+});
 export type ProbeMcpResult = Static<typeof ProbeMcpResult>;
 
 export const SaveMcpRequest = Type.Object(
@@ -124,6 +155,10 @@ export const SaveMcpRequest = Type.Object(
       maxItems: 40,
       uniqueItems: true,
     }),
+    /** where each interface goes; left out: none is shown */
+    apps: Type.Optional(Type.Array(McpAppChoice, { maxItems: 10 })),
+    /** what of ours the service may call back (06 §12.3), approved by name on installing */
+    host_scopes: Type.Optional(Type.Array(HostScopeSchema, { uniqueItems: true })),
     rev: Type.Optional(Type.Integer()),
   },
   { additionalProperties: false },
@@ -149,6 +184,8 @@ export const CustomPlugin = Type.Object({
       how: Type.Enum(MCP_HOW),
       look: Type.Enum(MCP_LOOKS),
       tools: Type.Array(Type.String()),
+      apps: Type.Array(McpAppChoice),
+      host_scopes: Type.Array(HostScopeSchema),
       /** how: signed — the key the service checks the tokens with */
       signing_key: Nullable(Type.String()),
     }),

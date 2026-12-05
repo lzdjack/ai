@@ -3,10 +3,13 @@
 // service is called through the host; a YAML file runs as a flow of its own.
 import crypto from 'node:crypto';
 import {
+  APP_SLOTS,
   extKey,
   isCustomId,
   type CustomKind,
   type CustomPlace,
+  type HostScope,
+  type McpAppChoice,
   type McpHow,
   type McpLook,
   type McpToolResult,
@@ -39,7 +42,17 @@ export interface McpSpec {
   tools: McpTool[];
   /** how: signed — which signing key is in use; null otherwise */
   kid: string | null;
+  /** the interfaces the admin placed (M2t-1); missing in plugins saved before */
+  apps?: McpAppChoice[];
+  /** what of ours it asked to call back (M2t-2) */
+  hostScopes?: HostScope[];
 }
+
+/** The view of an interface the admin placed: `app-<n>`, in the order of `apps`. */
+export const appViewId = (n: number) => `app-${n + 1}`;
+/** The interface a view stands for, at the service. */
+export const remoteUiOf = (s: McpSpec, viewId: string) =>
+  (s.apps ?? []).find((_, n) => appViewId(n) === viewId)?.uri ?? null;
 
 export const placeOf = (r: CustomEntity) => r.place as CustomPlace;
 export const yamlOf = (r: CustomEntity) => r.spec as YamlSpec;
@@ -172,13 +185,14 @@ export function mcpManifest(
 ): PluginManifest {
   const ownAccount = s.who === 'person';
   const keyOf = (t: McpTool) => (!t.readOnly ? actionOf(t) : ownAccount ? null : VIEW);
+  const placed = (s.apps ?? []).flatMap((a, n) => (a.place === 'none' ? [] : [{ a, n }]));
   return {
     id,
     name,
     version,
     icon: LOOKS[s.look],
     permissions: [
-      ...(s.tools.some((t) => keyOf(t) === VIEW)
+      ...(s.tools.some((t) => keyOf(t) === VIEW) || (!ownAccount && placed.length)
         ? [{ action: VIEW, name: tr('mcp.permission_view') }]
         : []),
       ...s.tools
@@ -189,14 +203,28 @@ export function mcpManifest(
           risk_level: t.destructive ? ('high' as const) : ('normal' as const),
         })),
     ],
+    ...(s.hostScopes?.length ? { host_scopes: s.hostScopes } : {}),
     contributes: {
-      views: views(place, MCP_VIEW, name),
+      views: [
+        // the buttons of a ticket only for what is not the interfaces' own
+        ...(s.tools.some((t) => !t.appOnly) ? views(place, MCP_VIEW, name) : []),
+        // with one account for everybody the interfaces show behind the same key as reading
+        ...placed.map(({ a, n }) => ({
+          id: appViewId(n),
+          slot: a.place as (typeof APP_SLOTS)[number],
+          title: a.title,
+          ui: `ui://${id}/${appViewId(n)}`,
+          ...(ownAccount ? {} : { required_permission: VIEW }),
+          ...(a.mobile ? {} : { mobile: false }),
+        })),
+      ],
       capabilities: s.tools.map((t) => {
         const key = keyOf(t);
         return {
           name: t.name,
           kind: 'tool' as const,
           read_only: t.readOnly,
+          ...(t.appOnly ? { app_only: true } : {}),
           ...(key ? { required_permission: key } : {}),
           title: t.title,
           ...(t.description ? { description: t.description } : {}),
@@ -331,11 +359,15 @@ export async function runMcp(
   reach: McpTarget,
   call: Pick<PluginCall, 'tool' | 'arguments'>,
   timeoutMs: number,
+  meta?: Record<string, unknown>,
 ): Promise<{ error: string | null; result?: McpToolResult }> {
   const tool = spec.tools.find((t) => t.name === call.tool);
   if (!tool) return { error: 'capability.not_found' };
   try {
-    return { error: null, result: await mcpCall(reach, timeoutMs, tool.remote, call.arguments) };
+    return {
+      error: null,
+      result: await mcpCall(reach, timeoutMs, tool.remote, call.arguments, meta),
+    };
   } catch (e) {
     if (!(e instanceof McpError)) throw e;
     return { error: tr(`mcp.err.${e.code}`) };

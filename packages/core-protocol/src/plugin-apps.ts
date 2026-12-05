@@ -20,6 +20,10 @@ export type AppPlace = keyof typeof APP_PLACE_LINKS;
 export const APP_ERROR_META = 'cloudcraft/error_code';
 /** the host context's own key beside the standard fields */
 export const APP_CONTEXT_KEY = 'cloudcraft';
+/** In a `tools/call` to a company's service: `{ url, token }` to call the Host API back with (06 §12.2). */
+export const APP_HOST_META = 'cloudcraft/host';
+/** On a tool of a service: which slot of the core it fills (06 §12.5). */
+export const SLOT_META = 'cloudcraft/slot';
 /** a slot whose view may be an interface of its own: pages and tabs; small slots stay native cards */
 export const APP_SLOTS = ['dock.items', 'ticket.tabs'] as const;
 

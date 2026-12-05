@@ -382,6 +382,20 @@ button.mk-place:hover {
 .own-look.is-service {
   background: #4b5563;
 }
+.own-look.own-app {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-md);
+  flex: none;
+}
+.own-app-flip {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.own-look.own-app.is-off {
+  opacity: 0.45;
+}
 .own-conn {
   padding: 9px 12px;
   border-radius: 12px;

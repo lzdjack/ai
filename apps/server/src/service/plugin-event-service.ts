@@ -29,6 +29,11 @@ export const OUTBOX_DELIVER = 'outbox_deliver';
 export interface PluginSettings {
   /** where a plugin reaches the Host API, e.g. http://127.0.0.1:4710/v1/host */
   hostUrl: string;
+  /**
+   * the same as a company's MCP service reaches it, from its own machine (CC_HOST_PUBLIC_URL, M2t-2);
+   * hostUrl when left out
+   */
+  hostPublicUrl?: string;
   /** one attempt, loading the plugin included */
   timeoutMs: number;
   /** attempts per event and subscriber */

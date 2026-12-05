@@ -8,7 +8,9 @@ import {
   type HeartbeatResponse,
   type McpOffer,
   type ModuleRow,
+  type PluginAppResource,
   type PluginViewContent,
+  type PluginViewList,
   type StepAssignment,
   type WorkflowPluginStep,
 } from '@cloudcraft/core-protocol';
@@ -20,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startMcpAppService, type McpAppService } from '../../../fixtures/mcp-app-service/index.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type ActorCtx, type Db, type Tx } from '../src/db/client.ts';
 import {
@@ -711,5 +714,97 @@ describe('MCP 服务（06 §12.1 L2）', () => {
       `/projects/${A.projectId}/workflow`,
     );
     expect(plugin_steps.some((s) => s.plugin_id === x.id)).toBe(false);
+  });
+});
+
+describe('企业 MCP 服务带界面（M2t，06 §12.2「企业的界面」、§12.3）', () => {
+  let board: McpAppService;
+  let id: string;
+  const reach = { who: 'shared', how: 'token', token: 'board-key' } as const;
+  beforeAll(async () => {
+    board = await startMcpAppService({ token: 'board-key' });
+    // the service calls back on a real port
+    const at = await server.listen({ port: 0, host: '127.0.0.1' });
+    plugins.hostPublicUrl = `${at}/v1/host`;
+  });
+  afterAll(async () => {
+    delete plugins.hostPublicUrl;
+    await board?.close();
+  });
+
+  it('登记：列出界面和只给界面用的工具；没提供的界面存不进去', async () => {
+    const r = await ok<{ tools: McpOffer[]; apps: { uri: string; title: string }[] }>(
+      'owner',
+      'POST',
+      '/own-plugins/mcp/probe',
+      { url: board.url, ...reach },
+    );
+    expect(r.tools.map((x) => [x.name, x.read_only, x.app_only, x.ui])).toEqual([
+      ['list_items', true, false, 'ui://board/main'],
+      ['add_item', false, false, null],
+      ['move_item', false, true, 'ui://board/main'],
+    ]);
+    expect(r.apps).toEqual([{ uri: 'ui://board/main', title: '看板事项' }]);
+    const body = {
+      url: board.url,
+      ...reach,
+      name: '团队看板',
+      look: 'approval',
+      place: 'both',
+      tools: ['list_items', 'add_item', 'move_item'],
+      host_scopes: ['projects:read'],
+    };
+    const gone = await call('owner', 'POST', '/own-plugins/mcp', {
+      ...body,
+      apps: [{ uri: 'ui://board/other', place: 'dock.items', title: '看板', mobile: true }],
+    });
+    expect([gone.status, gone.body.code]).toEqual([409, 'custom.app_gone']);
+    id = (
+      await ok<CustomPlugin>('owner', 'POST', '/own-plugins/mcp', {
+        ...body,
+        apps: [{ uri: 'ui://board/main', place: 'dock.items', title: '看板', mobile: false }],
+      })
+    ).id;
+  });
+
+  it('打开界面：每个插件一个中转源，界面现取；只给界面用的工具不进按钮、不能从别处调', async () => {
+    // no key to read it, no interface either
+    const none = await ok<PluginViewList>('qa', 'GET', '/views');
+    expect(none.items.some((x) => x.module_id === id && x.view_id === 'app-1')).toBe(false);
+    expect((await call('qa', 'GET', `/modules/${id}/views/app-1/app`)).status).toBe(403);
+    await grant('ops', `ext:${id}:view`, `ext:${id}:do_add_item`, `ext:${id}:do_move_item`);
+    const views = await ok<PluginViewList>('ops', 'GET', '/views');
+    const v = views.items.find((x) => x.module_id === id && x.view_id === 'app-1')!;
+    expect(v).toMatchObject({ slot: 'dock.items', title: '看板', mobile: false });
+    expect(v.app_url).toMatch(/^http:\/\/[0-9a-f]{24}\.apps\.localhost:\d+\/$/);
+    const app = await ok<PluginAppResource>('ops', 'GET', `/modules/${id}/views/app-1/app`);
+    expect(app.uri).toBe(`ui://${id}/app-1`);
+    expect(app.html).toContain('看板');
+
+    const offered = (await drawn('ops', id, 'tools'))?.actions ?? [];
+    expect(offered.map((x) => x.tool)).toEqual(['list-items', 'add-item']);
+    const move = { id: '1', to: 'done' };
+    expect((await press('ops', id, 'move-item', move)).body.code).toBe('capability.app_only');
+    const fromApp = await call('ops', 'POST', `/modules/${id}/tools/move-item/call`, {
+      ticket_id: ticketId,
+      arguments: move,
+      from_app: true,
+    });
+    expect(fromApp.status).toBe(200);
+  });
+
+  it('回调 Host API：批准范围之后才带回调地址，调用期间能读，结束后 401', async () => {
+    expect((await press('ops', id, 'add-item', { title: '甲' })).status).toBe(200);
+    expect(board.calls.at(-1)).toEqual({ tool: 'add_item', host: null });
+    await ok('owner', 'POST', `/modules/${id}/permissions/approve`, {
+      host_scopes: ['projects:read'],
+    });
+    expect((await press('ops', id, 'add-item', { title: '乙' })).status).toBe(200);
+    expect(board.calls.at(-1)!.host).toMatchObject({ status: 200 });
+    expect(board.calls.at(-1)!.host!.projects.length).toBeGreaterThan(0);
+    const after = await fetch(`${board.lastHost!.url}/projects`, {
+      headers: { authorization: `Bearer ${board.lastHost!.token}` },
+    });
+    expect(after.status).toBe(401);
   });
 });

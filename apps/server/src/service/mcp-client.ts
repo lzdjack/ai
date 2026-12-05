@@ -2,7 +2,7 @@
 // initialize, then tools/list or tools/call — with the credential of the person it is for in that one
 // exchange. Nothing is kept open and no session outlives it; what the service answers is data of a
 // stranger and is cut to size.
-import { FIELD_ORDER, type McpToolResult } from '@cloudcraft/core-protocol';
+import { FIELD_ORDER, SLOT_META, type McpToolResult } from '@cloudcraft/core-protocol';
 
 const PROTOCOL = '2025-06-18';
 const MAX_BODY = 2 * 1024 * 1024;
@@ -184,6 +184,12 @@ export interface RemoteTool {
   readOnly: boolean;
   destructive: boolean;
   inputSchema: Record<string, unknown> & { type: 'object' };
+  /** the interface it shows (`_meta.ui.resourceUri`) */
+  ui: string | null;
+  /** `_meta.ui.visibility` leaves the model out: only the interface calls it */
+  appOnly: boolean;
+  /** `_meta["cloudcraft/slot"]`: the slot of the core it fills (06 §12.5) */
+  slot: string | null;
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -205,6 +211,11 @@ export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTo
         const hints = (raw.annotations ?? {}) as Record<string, unknown>;
         const schema = raw.inputSchema as { type?: unknown; properties?: object } | undefined;
         const fits = schema?.type === 'object' && JSON.stringify(schema).length <= 20_000;
+        const meta = (raw._meta ?? {}) as Record<string, unknown>;
+        const ui = (meta.ui ?? {}) as { resourceUri?: unknown; visibility?: unknown };
+        const uri = str(ui.resourceUri, 500);
+        const seenBy = Array.isArray(ui.visibility) ? (ui.visibility as unknown[]) : null;
+        const slot = str(meta[SLOT_META], 60);
         out.push({
           name,
           title: str(raw.title, 40) || str(hints.title, 40) || name.slice(0, 40),
@@ -215,11 +226,27 @@ export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTo
           inputSchema: (fits
             ? { ...schema, [FIELD_ORDER]: Object.keys(schema.properties ?? {}) }
             : { type: 'object' }) as RemoteTool['inputSchema'],
+          ui: uri.startsWith('ui://') ? uri : null,
+          appOnly: !!seenBy && seenBy.includes('app') && !seenBy.includes('model'),
+          slot: /^[a-z]+(\.[a-z_]+)+(@\d+)?$/.test(slot) ? slot : null,
         });
       }
       cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
     } while (cursor && out.length < 200);
     return out.slice(0, 200);
+  });
+}
+
+/** An interface of the service (`resources/read`): its first content, as the service gave it. */
+export function mcpResource(
+  target: McpTarget,
+  timeoutMs: number,
+  uri: string,
+): Promise<Record<string, unknown> | null> {
+  return exchange(target, timeoutMs, async (ask) => {
+    const r = (await ask('resources/read', { uri })) as { contents?: unknown } | null;
+    const c = Array.isArray(r?.contents) ? (r.contents as unknown[])[0] : null;
+    return c && typeof c === 'object' ? (c as Record<string, unknown>) : null;
   });
 }
 
@@ -229,9 +256,14 @@ export function mcpCall(
   timeoutMs: number,
   name: string,
   args: Record<string, unknown>,
+  meta?: Record<string, unknown>,
 ): Promise<McpToolResult> {
   return exchange(target, timeoutMs, async (ask) => {
-    const r = (await ask('tools/call', { name, arguments: args })) as {
+    const r = (await ask('tools/call', {
+      name,
+      arguments: args,
+      ...(meta ? { _meta: meta } : {}),
+    })) as {
       content?: unknown;
       structuredContent?: unknown;
       isError?: unknown;
