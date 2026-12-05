@@ -7,13 +7,13 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 
 // ---------- 工作区地图：包名 → 元素 ----------
 
-/** @typedef {{ kind: 'app'|'package'|'browser'|'plugin'|'sim'|'tools'|'e2e'|'other', name: string, dir: string }} Element */
+/** @typedef {{ kind: 'app'|'package'|'browser'|'plugin'|'plugin-ui'|'sim'|'tools'|'e2e'|'other', name: string, dir: string }} Element */
 
 const BROWSER_PACKAGES = new Set(['ui-kit', 'workbench-ui', 'admin-ui']);
 
 /** 按目录判断元素类型 */
 function elementOfDir(relDir) {
-  const [top, name] = relDir.split('/');
+  const [top, name, src, ui] = relDir.split('/');
   if (top === 'apps' && name) return { kind: 'app', name, dir: `apps/${name}` };
   if (top === 'packages' && name)
     return {
@@ -21,6 +21,9 @@ function elementOfDir(relDir) {
       name,
       dir: `packages/${name}`,
     };
+  // 插件自带界面（MCP Apps，plugins/<id>/src/ui）：跑在浏览器里，用工作台的组件库
+  if (top === 'plugins' && name && src === 'src' && ui === 'ui')
+    return { kind: 'plugin-ui', name, dir: `plugins/${name}` };
   if (top === 'plugins' && name) return { kind: 'plugin', name, dir: `plugins/${name}` };
   if (top === 'sim') return { kind: 'sim', name: 'sim', dir: 'sim' };
   if (top === 'tools') return { kind: 'tools', name: 'tools', dir: 'tools' };
@@ -79,6 +82,8 @@ function allowed(from, to) {
       return to.dir === 'packages/core-protocol' || to.dir === 'packages/ui-kit';
     case 'plugin':
       return to.dir === 'packages/core-protocol' || to.dir === 'packages/mcp-tool-host';
+    case 'plugin-ui':
+      return to.dir === 'packages/core-protocol' || to.dir === 'packages/ui-kit';
     case 'sim':
       return false;
     default:
@@ -112,7 +117,8 @@ const boundaries = {
 
     const check = (node, spec) => {
       if (typeof spec !== 'string') return;
-      if (from.kind === 'browser' && (NODE_BUILTINS.has(spec) || spec === 'electron')) {
+      const inBrowser = from.kind === 'browser' || from.kind === 'plugin-ui';
+      if (inBrowser && (NODE_BUILTINS.has(spec) || spec === 'electron')) {
         context.report({ node, messageId: 'nodeBuiltin', data: { spec } });
         return;
       }

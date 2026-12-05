@@ -2,6 +2,7 @@
 // 五个贡献点各声明一项；权限有只读、普通写、高危三种。M2b-3 起它的工具和命令能被调用：
 // 按钮、流程里的插件节点、`craft rollback` 都走 onCall。M2b-4 起每个插槽都挂一个视图（onView 回一张原生卡片），
 // 「慢标签」永远不回、用来看超时；设置里三个级别各有字段，`token` 是密钥；工具 `ask` 在铃铛里请人确认部署。
+// M2s-1 起两个标签页是插件自带界面（MCP Apps）：`app` 回一页 HTML，`app-bad` 回的类型不对。
 interface Call {
   id: string;
   tool: string;
@@ -63,6 +64,17 @@ function onView(v: View, host: Host) {
   }
 }
 
+/** the interfaces (MCP Apps resources/read): one good page, one of the wrong type */
+function onResource(req: { uri: string }) {
+  if (req.uri === 'ui://test-plugin/app')
+    return {
+      uri: req.uri,
+      mimeType: 'text/html;profile=mcp-app',
+      text: '<!doctype html><html><body><p>test app</p></body></html>',
+      _meta: { ui: { prefersBorder: false } },
+    };
+  return { uri: req.uri, mimeType: 'text/html', text: '<p>not an app</p>' };
+}
 
 async function onCall(call: Call, host: Host) {
   if (call.tool === 'ask') {
@@ -100,6 +112,7 @@ async function onCall(call: Call, host: Host) {
 export default {
   onCall,
   onView,
+  onResource,
   manifest: {
     id: 'test-plugin',
     name: '测试插件',
@@ -133,6 +146,14 @@ export default {
         { id: 'board5', slot: 'dock.items', title: '看板五' },
         { id: 'status', slot: 'ticket.tabs', title: '测试状态', required_permission: 'records:view' },
         { id: 'slow', slot: 'ticket.tabs', title: '慢标签' },
+        {
+          id: 'app',
+          slot: 'ticket.tabs',
+          title: '自带界面',
+          required_permission: 'records:view',
+          ui: 'ui://test-plugin/app',
+        },
+        { id: 'app-bad', slot: 'ticket.tabs', title: '坏界面', ui: 'ui://test-plugin/bad' },
         { id: 'summary', slot: 'ticket.sidebar.cards' },
         { id: 'timeline', slot: 'ticket.timeline.cards' },
         { id: 'actions', slot: 'ticket.actions' },

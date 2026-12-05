@@ -12,6 +12,8 @@ const FRONTEND = [
   'packages/admin-ui/**',
   'apps/desktop/**',
   'apps/web/**',
+  // plugins' own interfaces (MCP Apps)
+  'plugins/*/src/ui/**',
 ];
 const TESTS = ['**/*.test.{ts,tsx}', '**/test/**', 'e2e/**'];
 
@@ -60,6 +62,11 @@ export default defineConfig(
     files: FRONTEND,
     languageOptions: { globals: { ...globals.browser } },
     rules: { 'cc/no-hardcoded-color': 'error' },
+  },
+  {
+    // 沙箱页的脚本跑在浏览器里（插件自带界面的外层隔离页）
+    files: ['apps/server/src/app-sandbox/**'],
+    languageOptions: { globals: { ...globals.browser } },
   },
   {
     // 产品代码不写死中文文案（第 4 条）

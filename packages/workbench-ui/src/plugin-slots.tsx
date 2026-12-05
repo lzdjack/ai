@@ -6,7 +6,9 @@
 import type {
   BadgeTone,
   CallCapabilityRequest,
+  CapabilityList,
   McpToolResult,
+  PluginAppResource,
   PluginViewAction,
   PluginViewContent,
   PluginViewItem,
@@ -34,6 +36,10 @@ import { SmallDialog } from './settings-parts.tsx';
 export interface PluginCalls extends PluginSettingsCalls {
   views(): Promise<PluginViewList>;
   render(moduleId: string, viewId: string, ticketId?: string): Promise<RenderViewResult>;
+  /** a view's own interface (MCP Apps) */
+  app(moduleId: string, viewId: string, ticketId?: string): Promise<PluginAppResource>;
+  /** what the caller may do with each plugin's tools in a project */
+  capabilities(projectId: string): Promise<CapabilityList>;
   callTool(moduleId: string, tool: string, body: CallCapabilityRequest): Promise<McpToolResult>;
   decide(id: string, approve: boolean): Promise<unknown>;
 }
@@ -61,20 +67,25 @@ export function usePluginViews(
   calls: PluginCalls,
   follow: (read: () => Promise<unknown>) => () => void,
 ) {
-  const [items, setItems] = useState<PluginViewItem[]>([]);
+  const [list, setList] = useState<{ items: PluginViewItem[]; sandboxUrl: string }>({
+    items: [],
+    sandboxUrl: '',
+  });
   const load = useCallback(
     () =>
       calls.views().then(
-        (r) => setItems(r.items),
-        () => setItems([]),
+        (r) => setList({ items: r.items, sandboxUrl: r.app_sandbox_url }),
+        () => setList((x) => ({ ...x, items: [] })),
       ),
     [calls],
   );
   useEffect(() => follow(load), [follow, load]);
   return useMemo(() => {
+    const { items, sandboxUrl } = list;
     const of = (slot: string) => items.filter((v) => v.slot === slot);
-    return { items, of };
-  }, [items]);
+    /** sandboxUrl: where plugins' own interfaces are opened (MCP Apps) */
+    return { items, of, sandboxUrl };
+  }, [list]);
 }
 
 /** A plugin's mark: the SVG it ships, filling the tile, else its initial on a colour picked from its name. */

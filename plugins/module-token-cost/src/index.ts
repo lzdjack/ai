@@ -2,12 +2,15 @@
 // project's tickets and the assistant counted (Host API usage:read), prices it by model with the
 // price in force at the time, and keeps the price history in its own storage. It only reads: nothing
 // it says stops or slows a ticket.
+import fs from 'node:fs/promises';
 import type {
   HostAccess,
   HostUsage,
   McpToolResult,
+  McpUiResourceContent,
   ModuleRecordRow,
   PluginCall,
+  PluginResourceRequest,
   TokenCostSummary,
   TokenCostTicket,
   TokenPrice,
@@ -15,6 +18,11 @@ import type {
 import t from '../i18n/zh-CN.json' with { type: 'json' };
 
 const DAYS = [7, 14, 30];
+/** the page, as its own interface (MCP Apps): src/ui built into one file by `pnpm build` */
+const PAGE = 'ui://module-token-cost/cost';
+const PAGE_FILE = new URL('../dist/cost.html', import.meta.url);
+/** the standard's type of an interface (core-protocol MCP_APP_MIME; a plugin imports only its types) */
+const MCP_APP_MIME = 'text/html;profile=mcp-app';
 const TOP = 8;
 const PRICES = { entity_type: 'prices', key: 'history' };
 
@@ -206,10 +214,17 @@ export default {
       return { content: [{ type: 'text', text: e.message }], isError: true };
     }
   },
+  async onResource(req: PluginResourceRequest): Promise<McpUiResourceContent> {
+    if (req.uri !== PAGE) throw new Error(`no interface ${req.uri}`);
+    const html = await fs.readFile(PAGE_FILE, 'utf8').catch(() => {
+      throw new Error('the page is not built: run pnpm build in plugins/module-token-cost');
+    });
+    return { uri: PAGE, mimeType: MCP_APP_MIME, text: html };
+  },
   manifest: {
     id: 'module-token-cost',
     name: t.manifest.name,
-    version: '1.0.0',
+    version: '1.1.0',
     permissions: [
       { action: 'view', name: t.manifest.perm_view },
       { action: 'manage', name: t.manifest.perm_manage },
@@ -218,7 +233,7 @@ export default {
     icon: ICON,
     contributes: {
       views: [
-        { id: 'cost', slot: 'dock.items', required_permission: 'view', page: 'token_cost' },
+        { id: 'cost', slot: 'dock.items', required_permission: 'view', ui: PAGE },
         { id: 'today', slot: 'topbar.widgets', required_permission: 'view', page: 'token_cost' },
       ],
       capabilities: [

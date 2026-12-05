@@ -34,6 +34,7 @@ import { ApiFailure } from './service/errors.ts';
 import { hasText, localeOf, tr } from './service/i18n.ts';
 import { OutputTooLargeError, type RunnerSettings } from './service/runner-service.ts';
 import type { PluginSettings } from './service/plugin-event-service.ts';
+import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-view-service.ts';
 
 /** Error body for every failed request (07 §2 contract rules): code is `domain.reason`. */
 export interface ApiError {
@@ -59,6 +60,8 @@ export function buildApp(o: {
   modelProxy?: ModelProxy;
   /** running plugins' tools (06 §12.2); without it a call answers capability.unavailable */
   plugins?: PluginSettings;
+  /** where plugin interfaces are rendered (main: CC_APP_SANDBOX_*); default 127.0.0.1:4140 */
+  apps?: AppSandboxSettings;
   /** apps/web's build, served under /admin/ (main: CC_ADMIN_WEB_DIR or apps/web/dist); none: not served */
   adminWebDir?: string;
   /** the renderer's build, served at the root (main: CC_DESKTOP_WEB_DIR or apps/desktop/dist); none: not served */
@@ -121,7 +124,8 @@ export function buildApp(o: {
       { dir: o.adminWebDir },
       '/admin page not built; run pnpm --filter @cloudcraft/web build',
     );
-  if (o.desktopWebDir && !desktopWebRoutes(app, o.desktopWebDir))
+  const apps = o.apps ?? APP_SANDBOX_DEFAULT;
+  if (o.desktopWebDir && !desktopWebRoutes(app, o.desktopWebDir, apps.url))
     app.log.warn(
       { dir: o.desktopWebDir },
       'workbench page not built; run pnpm --filter @cloudcraft/desktop build',
@@ -129,7 +133,7 @@ export function buildApp(o: {
   if (o.desktopUpdatesDir) desktopUpdateRoutes(app, o.desktopUpdatesDir);
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
-  moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins);
+  moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
   customPluginRoutes(app, o.db, o.accounts, o.sources);
   hostRoutes(app, o.db, evidenceDir, o.sources.connectors);
   intakeRoutes(app, o.db, o.accounts, o.sources);

@@ -5,6 +5,7 @@
 // once, by someone who may run the action, and runs as them.
 import type {
   NotificationList,
+  PluginAppResource,
   PluginSettingsView,
   PluginViewList,
   RenderViewResult,
@@ -14,6 +15,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildSandboxApp } from '../src/app-sandbox.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { roleBindings, roles, tickets, users, workspaceMembers } from '../src/db/schema/index.ts';
@@ -167,6 +169,8 @@ describe('plugin views, settings and confirmation cards', () => {
       'dock.items/board5',
       'ticket.tabs/status',
       'ticket.tabs/slow',
+      'ticket.tabs/app',
+      'ticket.tabs/app-bad',
       'ticket.sidebar.cards/summary',
       'ticket.timeline.cards/timeline',
       'ticket.actions/actions',
@@ -175,7 +179,9 @@ describe('plugin views, settings and confirmation cards', () => {
       'topbar.widgets/usage2',
       'topbar.widgets/usage3',
     ]);
-    expect(await seen('member')).toEqual(all.filter((x) => x !== 'ticket.tabs/status'));
+    expect(await seen('member')).toEqual(
+      all.filter((x) => x !== 'ticket.tabs/status' && x !== 'ticket.tabs/app'),
+    );
     const tab = ((await ok('ops', 'GET', '/views')) as PluginViewList).items[5]!;
     expect(tab).toMatchObject({ title: '测试状态', module_name: '测试插件', has_settings: true });
 
@@ -195,6 +201,41 @@ describe('plugin views, settings and confirmation cards', () => {
     expect(await content('member', 'banner', false)).toBeNull();
     expect(await content('member', 'banner')).toMatchObject({ tone: 'warning' });
     expect((await call('member', 'POST', `/modules/${ID}/views/nope/render`, {})).status).toBe(404);
+  });
+
+  it("a plugin's own interface: handed over behind its key, only an app, opened in the sandbox page", async () => {
+    const list = (await ok('ops', 'GET', '/views')) as PluginViewList;
+    expect(list.app_sandbox_url).toBe('http://127.0.0.1:4140/');
+    expect(list.items.find((v) => v.view_id === 'app')?.ui).toBe('ui://test-plugin/app');
+    expect(list.items.find((v) => v.view_id === 'status')?.ui).toBeNull();
+
+    const app = (who: Who, view: string) =>
+      call(who, 'GET', `/modules/${ID}/views/${view}/app?ticket_id=${ticketId}`);
+    const got = await app('ops', 'app');
+    expect(got.status).toBe(200);
+    const res = got.body as PluginAppResource;
+    expect(res).toMatchObject({ uri: 'ui://test-plugin/app', prefers_border: false });
+    expect(res.html).toContain('test app');
+    // behind the view's key, as its card would be
+    expect((await app('member', 'app')).body).toMatchObject({
+      code: 'auth.forbidden',
+      data: { permission: ext('records:view') },
+    });
+    // what is not an MCP App is not handed over; a view without an interface has none
+    expect([(await app('ops', 'app-bad')).status, (await app('ops', 'app-bad')).body.code]).toEqual(
+      [502, 'view.failed'],
+    );
+    expect((await app('ops', 'status')).body.code).toBe('view.no_app');
+
+    // the sandbox page: only the workbench may frame it; nothing it holds may reach the network
+    const box = buildSandboxApp({ hosts: ['http://127.0.0.1:4100'] });
+    const page = await box.inject({ method: 'GET', url: '/' });
+    const csp = String(page.headers['content-security-policy']);
+    expect(csp).toContain('frame-ancestors http://127.0.0.1:4100');
+    expect(csp).toContain("connect-src 'none'");
+    expect(page.body).toContain(`data-hosts='["http://127.0.0.1:4100"]'`);
+    expect((await box.inject({ method: 'GET', url: '/proxy.js' })).statusCode).toBe(200);
+    await box.close();
   });
 
   it('a view that does not answer fails alone, in time', async () => {

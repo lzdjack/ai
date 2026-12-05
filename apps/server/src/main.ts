@@ -5,11 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { buildApp } from './app.ts';
+import { buildSandboxApp } from './app-sandbox.ts';
 import { createDb } from './db/client.ts';
 import { initInstanceAdmin } from './service/account-service.ts';
 import { modelProxy } from './service/model-proxy.ts';
 import {
   accountSettings,
+  appSandboxHosts,
+  appSandboxSettings,
   opsSettings,
   pluginSettings,
   secondReviewSettings,
@@ -39,6 +42,7 @@ if (role === 'app' || role === 'all') {
     ops: opsSettings(c),
     modelProxy: modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock')),
     plugins: pluginSettings(c),
+    apps: appSandboxSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
     adminWebDir: c.CC_ADMIN_WEB_DIR ?? fileURLToPath(new URL('../../web/dist', import.meta.url)),
@@ -47,6 +51,11 @@ if (role === 'app' || role === 'all') {
     desktopUpdatesDir: c.CC_DESKTOP_UPDATES_DIR ?? path.join(c.CC_DATA_DIR, 'desktop-updates'),
   });
   await app.listen({ host: '127.0.0.1', port: c.CC_APP_PORT });
+  // plugin interfaces render on an origin of their own (06 §12.2 「两种渲染」)
+  await buildSandboxApp({ hosts: appSandboxHosts(c), logger: true }).listen({
+    host: '127.0.0.1',
+    port: c.CC_APP_SANDBOX_PORT,
+  });
 }
 if (role === 'sys' || role === 'all')
   startSysLoop(db, {

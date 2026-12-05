@@ -7,6 +7,7 @@ import type { OpsSettings } from './ops-service.ts';
 import { smtpMailer } from './mailer.ts';
 import { modelProxy } from './model-proxy.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
+import type { AppSandboxSettings } from './plugin-view-service.ts';
 import { loadConnectors, loadModules } from './plugins.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -69,6 +70,21 @@ export const pluginSettings = (c: Config): PluginSettings => ({
   stepTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
   stepAttempts: c.CC_PLUGIN_STEP_ATTEMPTS,
 });
+
+/** Where plugin interfaces are rendered (06 §12.2 「两种渲染」). */
+export const appSandboxSettings = (c: Config): AppSandboxSettings => ({
+  url: c.CC_APP_SANDBOX_URL ?? `http://127.0.0.1:${c.CC_APP_SANDBOX_PORT}/`,
+  maxBytes: c.CC_PLUGIN_APP_MAX_KB * 1024,
+});
+
+/** The origins the workbench is opened from, the only ones that may frame the sandbox page. */
+export function appSandboxHosts(c: Config): string[] {
+  const local = [c.CC_APP_PORT, c.CC_WEB_PORT].flatMap((p) => [
+    `http://127.0.0.1:${p}`,
+    `http://localhost:${p}`,
+  ]);
+  return [...new Set([...(c.CC_PUBLIC_URL ? [new URL(c.CC_PUBLIC_URL).origin] : []), ...local])];
+}
 
 /** The second look at deliveries (06 §5.7 item 6). */
 export const secondReviewSettings = (c: Config): SecondReviewSettings => ({

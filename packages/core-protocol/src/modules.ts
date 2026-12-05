@@ -8,6 +8,7 @@ import { CraftSlotSchema } from './capabilities.ts';
 import { CUSTOM_KINDS, CUSTOM_PLACES } from './custom-plugins.ts';
 import { HOST_EVENTS, HostScopeSchema, PERSON_SCOPES } from './host-api.ts';
 import { ActionGate } from './permissions.ts';
+import { APP_SLOTS } from './plugin-apps.ts';
 
 const ID = /^[a-z][a-z0-9-]{1,62}$/;
 const Id = Type.String({ pattern: ID.source });
@@ -27,20 +28,23 @@ export const PLUGIN_SLOTS = [
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
 
 /**
- * Pages the core draws itself for a Dock view (06 §12.2 原生轨道): the plugin answers the tools the
- * page reads and acts through. Whatever plugin declares the page and its tools is drawn the same way.
+ * Pages the core still draws itself (06 §12.2): the plugin answers the tools the page reads and acts
+ * through. They give way one by one to the plugins' own interfaces (`ui`, plugin-apps.ts): the
+ * rollback page next (M2s-3), the top-bar capsule of today's cost after it (M2s-4).
  */
 export const VIEW_PAGES = ['rollback', 'token_cost'] as const;
 export type ViewPage = (typeof VIEW_PAGES)[number];
 export const VIEW_PAGE_TOOLS: Record<ViewPage, readonly string[]> = {
   rollback: ['targets', 'history', 'preview', 'records', 'status', 'rollback', 'verify', 'cancel'],
-  token_cost: ['summary', 'set-price'],
+  token_cost: ['summary'],
 };
-/** where each page may be declared: the Dock opens it; a top-bar capsule of the page opens it too */
+/** where each page may be declared: the Dock opens it; the capsule opens the plugin's Dock view */
 export const VIEW_PAGE_SLOTS: Record<ViewPage, readonly PluginSlot[]> = {
   rollback: ['dock.items'],
-  token_cost: ['dock.items', 'topbar.widgets'],
+  token_cost: ['topbar.widgets'],
 };
+/** `ui://<plugin id>/<name>` */
+const UI_URI = /^ui:\/\/([a-z0-9][a-z0-9-]*)\/[a-z0-9][a-z0-9/_.-]{0,99}$/;
 
 export const PLUGIN_RISK_LEVELS = ['normal', 'high'] as const;
 export type PluginRiskLevel = (typeof PLUGIN_RISK_LEVELS)[number];
@@ -114,6 +118,8 @@ export const PluginContributes = Type.Object({
         required_permission: Type.Optional(Action),
         /** a page of the core's own instead of a card from `onView` (VIEW_PAGE_SLOTS) */
         page: Type.Optional(Type.Enum(VIEW_PAGES)),
+        /** the plugin's own interface (MCP Apps): `ui://<this id>/<name>`, read by `onResource` */
+        ui: Type.Optional(Type.String({ maxLength: 120 })),
       }),
     ),
   ),
@@ -239,6 +245,13 @@ export function parseManifest(
   );
   (c.views ?? []).forEach((v, i) => {
     bound(`/contributes/views/${i}/required_permission`, v.required_permission);
+    if (v.ui !== undefined) {
+      const at = `/contributes/views/${i}/ui`;
+      if (UI_URI.exec(v.ui)?.[1] !== m.id) issues.push({ path: at, code: 'manifest.ui_uri' });
+      if (!(APP_SLOTS as readonly string[]).includes(v.slot))
+        issues.push({ path: at, code: 'manifest.ui_slot' });
+      if (v.page) issues.push({ path: at, code: 'manifest.ui_page' });
+    }
     if (!v.page) return;
     const path = `/contributes/views/${i}/page`;
     if (!VIEW_PAGE_SLOTS[v.page].includes(v.slot))

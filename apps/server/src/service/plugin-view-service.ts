@@ -7,7 +7,11 @@ import {
   PluginViewContent,
   extKey,
   type ConfirmState,
+  MCP_APP_MIME,
   type McpToolResult,
+  type McpUiResourceContent,
+  type PluginAppQuery,
+  type PluginAppResource,
   type PluginSlot,
   type PluginViewList,
   type PluginViewRequest,
@@ -38,6 +42,7 @@ import { ticketNo } from './ticket-service.ts';
 export function listViews(
   db: Db,
   s: SourceSettings,
+  a: AppSandboxSettings,
   userId: string,
   ws: string,
 ): Promise<PluginViewList> {
@@ -77,13 +82,14 @@ export function listViews(
           title: v.title ?? man.name,
           has_settings: settingFields(m).length > 0,
           page: v.page ?? null,
+          ui: v.ui ?? null,
         });
       }
     }
     const themes: PluginViewList['themes'] = mods.flatMap((m) =>
       (manifestOf(m).contributes?.themes ?? []).map((th) => ({ module_id: m.moduleId, ...th })),
     );
-    return { items, themes };
+    return { items, themes, app_sandbox_url: a.url };
   });
 }
 
@@ -101,26 +107,7 @@ export async function renderView(
   req: { ticket_id?: string },
 ): Promise<RenderViewResult> {
   const job = await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
-    if (!m || m.status === 'uninstalled') throw new ApiFailure(403, 'module.not_installed');
-    const target = (await targetsOf(tx, s))(moduleId);
-    if (m.status !== 'enabled' || !target) throw new ApiFailure(403, 'module.disabled');
-    const v = manifestOf(m).contributes?.views?.find((x) => x.id === viewId);
-    if (!v) throw new ApiFailure(404, 'view.not_found');
-    const [t] = req.ticket_id
-      ? await tx
-          .select({ id: tickets.id, projectId: tickets.projectId, seqNo: tickets.seqNo })
-          .from(tickets)
-          .where(and(eq(tickets.id, req.ticket_id), isNull(tickets.deletedAt)))
-      : [];
-    if (req.ticket_id && !t) throw new ApiFailure(404, 'ticket.not_found');
-    const projectId = t?.projectId ?? null;
-    if (v.required_permission) {
-      const key = extKey(moduleId, v.required_permission);
-      const perms = await permissionsOf(tx, userId, projectId ?? undefined);
-      if (!keyGate('enabled', m, key, perms).allowed)
-        throw new ApiFailure(403, 'auth.forbidden', { permission: key });
-    }
+    const { m, target, v, t, projectId } = await viewFor(tx, s, userId, moduleId, viewId, req);
     // a plugin made here has no code to draw with: its buttons are what its manifest says
     if (target.kind !== 'thread')
       return { own: await customView(tx, m, target, userId, projectId) };
@@ -170,6 +157,98 @@ export async function renderView(
   if (content !== null && !Value.Check(PluginViewContent, content))
     throw new ApiFailure(502, 'view.failed', { error: 'not a card' });
   return { content: content as RenderViewResult['content'] };
+}
+
+/** A view the caller may see now (inside a ticket: in the ticket's project), or why not. */
+async function viewFor(
+  tx: Tx,
+  s: SourceSettings,
+  userId: string,
+  moduleId: string,
+  viewId: string,
+  req: { ticket_id?: string },
+) {
+  const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
+  if (!m || m.status === 'uninstalled') throw new ApiFailure(403, 'module.not_installed');
+  const target = (await targetsOf(tx, s))(moduleId);
+  if (m.status !== 'enabled' || !target) throw new ApiFailure(403, 'module.disabled');
+  const v = manifestOf(m).contributes?.views?.find((x) => x.id === viewId);
+  if (!v) throw new ApiFailure(404, 'view.not_found');
+  const [t] = req.ticket_id
+    ? await tx
+        .select({ id: tickets.id, projectId: tickets.projectId, seqNo: tickets.seqNo })
+        .from(tickets)
+        .where(and(eq(tickets.id, req.ticket_id), isNull(tickets.deletedAt)))
+    : [];
+  if (req.ticket_id && !t) throw new ApiFailure(404, 'ticket.not_found');
+  const projectId = t?.projectId ?? null;
+  if (v.required_permission) {
+    const key = extKey(moduleId, v.required_permission);
+    const perms = await permissionsOf(tx, userId, projectId ?? undefined);
+    if (!keyGate('enabled', m, key, perms).allowed)
+      throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+  }
+  return { m, target, v, t, projectId };
+}
+
+/** Where plugin interfaces are rendered (06 §12.2 「两种渲染」) and how big one may be. */
+export interface AppSandboxSettings {
+  /** the sandbox page, on an origin of its own */
+  url: string;
+  maxBytes: number;
+}
+export const APP_SANDBOX_DEFAULT: AppSandboxSettings = {
+  url: 'http://127.0.0.1:4140/',
+  maxBytes: 4096 * 1024,
+};
+
+/**
+ * One view's own interface for the caller (MCP Apps): read from the plugin now, in a thread of its
+ * own, without the Host API. Only the `ui://` its manifest declares for the view, of the standard's
+ * MIME type and within the size limit; 502 when the plugin answers anything else.
+ */
+export async function pluginApp(
+  db: Db,
+  s: SourceSettings,
+  o: PluginSettings | undefined,
+  a: AppSandboxSettings,
+  userId: string,
+  ws: string,
+  moduleId: string,
+  viewId: string,
+  req: PluginAppQuery,
+): Promise<PluginAppResource> {
+  const job = await inWorkspace(db, userId, ws, async (tx) => {
+    const { v, target } = await viewFor(tx, s, userId, moduleId, viewId, req);
+    // a plugin made here has no code to answer with; its MCP service's resources come in phase two
+    if (!v.ui || target.kind !== 'thread') throw new ApiFailure(404, 'view.no_app');
+    return { uri: v.ui, entry: target.entry, plugins: needPlugins(o) };
+  });
+  const r = await runPlugin(
+    job.plugins,
+    job.entry,
+    { resource: { uri: job.uri } },
+    { url: '', token: '', settings: {} },
+  );
+  if (r.error !== null) {
+    if (r.error.startsWith(TIMEOUT)) throw new ApiFailure(504, 'view.timeout');
+    throw new ApiFailure(502, 'view.failed', {
+      error: (redact(r.error) as string).slice(0, 500),
+    });
+  }
+  const c = r.result as McpUiResourceContent | null | undefined;
+  const bad = (error: string) => new ApiFailure(502, 'view.failed', { error });
+  if (!c || typeof c !== 'object' || c.uri !== job.uri) throw bad('not the declared resource');
+  if (c.mimeType !== MCP_APP_MIME) throw bad(`not ${MCP_APP_MIME}`);
+  const html =
+    typeof c.text === 'string'
+      ? c.text
+      : typeof c.blob === 'string'
+        ? Buffer.from(c.blob, 'base64').toString('utf8')
+        : null;
+  if (html === null) throw bad('no content');
+  if (Buffer.byteLength(html) > a.maxBytes) throw bad('too large');
+  return { uri: c.uri, html, prefers_border: c._meta?.ui?.prefersBorder === true };
 }
 
 async function finish(db: Db, lease: Lease, error: string | null) {

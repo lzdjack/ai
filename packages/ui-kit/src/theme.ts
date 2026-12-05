@@ -34,9 +34,27 @@ function setPref(p: ThemePref) {
   for (const on of listeners) on();
 }
 
+/** The page's look now (dark or not, the skin), for what renders apart from it: plugin interfaces. */
+export interface Look {
+  dark: boolean;
+  skin: { light: Record<string, string>; dark?: Record<string, string> } | null;
+}
+let look: Look = { dark: false, skin: null };
+const lookers = new Set<(l: Look) => void>();
+const setLook = (l: Partial<Look>) => {
+  look = { ...look, ...l };
+  for (const on of lookers) on(look);
+};
+export const lookNow = () => look;
+export function onLook(on: (l: Look) => void) {
+  lookers.add(on);
+  return () => void lookers.delete(on);
+}
+
 export function applyTheme(pref: ThemePref) {
   const dark = pref === 'dark' || (pref === 'system' && systemDark());
   document.documentElement.classList.toggle('dark', dark);
+  if (dark !== look.dark) setLook({ dark });
 }
 
 /** What the user picked on this device, and the way to change it; applying it is useTheme's. */
@@ -65,6 +83,7 @@ export function applySkin(
 ) {
   const id = 'cc-skin';
   document.getElementById(id)?.remove();
+  if (tokens !== look.skin) setLook({ skin: tokens });
   if (!tokens) return;
   const block = (sel: string, t: Record<string, string> = {}) =>
     `${sel}{${Object.entries(t)
