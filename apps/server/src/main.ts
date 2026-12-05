@@ -49,10 +49,17 @@ if (role === 'app' || role === 'all') {
     desktopWebDir:
       c.CC_DESKTOP_WEB_DIR ?? fileURLToPath(new URL('../../desktop/dist', import.meta.url)),
     desktopUpdatesDir: c.CC_DESKTOP_UPDATES_DIR ?? path.join(c.CC_DATA_DIR, 'desktop-updates'),
+    mobileHostFile: fileURLToPath(
+      new URL('../../../packages/workbench-ui/dist/app-host-mobile.html', import.meta.url),
+    ),
   });
   await app.listen({ host: '127.0.0.1', port: c.CC_APP_PORT });
   // plugin interfaces render on an origin of their own (06 §12.2 「两种渲染」)
-  await buildSandboxApp({ hosts: appSandboxHosts(c), logger: true }).listen({
+  await buildSandboxApp({
+    hosts: appSandboxHosts(c),
+    url: appSandboxSettings(c).url,
+    logger: true,
+  }).listen({
     host: '127.0.0.1',
     port: c.CC_APP_SANDBOX_PORT,
   });

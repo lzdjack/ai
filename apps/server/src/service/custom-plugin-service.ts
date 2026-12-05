@@ -85,6 +85,8 @@ const wire = (r: CustomEntity, key: string | null): CustomPlugin => {
       how: m.how,
       look: m.look,
       tools: m.tools.map((t) => t.remote),
+      apps: m.apps ?? [],
+      host_scopes: m.hostScopes ?? [],
       signing_key: key,
     },
   };
@@ -201,7 +203,17 @@ const offerOf = (t: RemoteTool): McpOffer => ({
   title: t.title,
   description: t.description,
   read_only: t.readOnly,
+  ui: t.ui,
+  app_only: t.appOnly,
+  slot: t.slot,
 });
+
+/** The interfaces the tools show, each once, by the title of the first tool that shows it. */
+const appsOf = (tools: RemoteTool[]) => {
+  const out = new Map<string, string>();
+  for (const t of tools) if (t.ui && !out.has(t.ui)) out.set(t.ui, t.title.slice(0, 20));
+  return [...out].map(([uri, title]) => ({ uri, title }));
+};
 
 /** Which signing key is in use: a new one when the address changes, so the old service's is worth nothing. */
 const kidFor = (req: ProbeMcpRequest | SaveMcpRequest, was: CustomEntity | null) =>
@@ -258,7 +270,8 @@ export async function probeMcp(
     const was = req.id ? await existing(tx, req.id, 'mcp') : null;
     return reachFor(tx, ctx, s, userId, req.id ?? '', was, req, kidFor(req, was));
   });
-  return { tools: (await offeredBy(reach)).map(offerOf) };
+  const found = await offeredBy(reach);
+  return { tools: found.map(offerOf), apps: appsOf(found) };
 }
 
 export async function saveMcp(
@@ -287,6 +300,9 @@ export async function saveMcp(
     const was = id ? await existing(tx, id, 'mcp') : null;
     const gone = req.tools.filter((x) => !found.some((t) => t.name === x));
     if (gone.length) throw new ApiFailure(409, 'custom.tool_gone', { tools: gone });
+    const shown = new Set(appsOf(found).map((x) => x.uri));
+    const noApp = (req.apps ?? []).filter((x) => !shown.has(x.uri)).map((x) => x.uri);
+    if (noApp.length) throw new ApiFailure(409, 'custom.app_gone', { apps: noApp });
     const names = toolNames(found.map((t) => t.name));
     // one that is already here keeps its name: steps and buttons go by it
     const kept = new Map((was ? mcpOf(was).tools : []).map((t) => [t.remote, t.name]));
@@ -299,6 +315,8 @@ export async function saveMcp(
         .filter((t) => req.tools.includes(t.name))
         .map((t) => ({ ...t, remote: t.name, name: kept.get(t.name) ?? names.get(t.name)! })),
       kid,
+      apps: req.apps ?? [],
+      hostScopes: req.host_scopes ?? [],
     };
     const before = was && (was.manifestJson as PluginManifest).version;
     const next = (v: string) => mcpManifest(moduleId, req.name.trim(), v, spec, req.place);

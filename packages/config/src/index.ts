@@ -32,7 +32,10 @@ export const ConfigSchema = Type.Object({
   CC_WEB_PORT: Port(4300),
   /** 插件自带界面的中转页（06 §12.2「两种渲染」）：cc-app 在这个端口另开一个源，只放中转页 */
   CC_APP_SANDBOX_PORT: Port(4140),
-  /** 部署时中转页对外的地址（单独的域名），不填用 http://127.0.0.1:<CC_APP_SANDBOX_PORT>/ */
+  /**
+   * 部署时中转页对外的地址（单独的域名），写 `{id}` 的地方换成每个插件自己的一段（要泛域名证书），
+   * 如 https://{id}.apps.example.com/；不填用 http://{id}.apps.localhost:<CC_APP_SANDBOX_PORT>/
+   */
   CC_APP_SANDBOX_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   /** 企业管理后台 /admin 的开发服务器；工作台前端把 /admin 转给它，平时从 4300 打开 */
   CC_ADMIN_WEB_PORT: Port(4330),
@@ -72,6 +75,11 @@ export const ConfigSchema = Type.Object({
   CC_OTP_PEPPER: Secret,
   CC_AUTH_RATE_LIMIT_PER_HOUR: Type.Integer({ minimum: 1, default: 10 }),
   CC_PUBLIC_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  /**
+   * 企业的 MCP 服务回调我们接口（Host API）用的地址，要是它那台机器访问得到的，如
+   * https://cloudcraft.example.com/v1/host；不填用本机地址（只有同一台机器上的服务能回调）
+   */
+  CC_HOST_PUBLIC_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   // 部署档（06 §10.1）：saas 不许管理员给成员生成重置链接；invite_only 只能凭邀请注册；
   // 没有邮件服务（私有部署）时不发验证码：凭邀请设密加入，忘了密码找管理员要一次性重置链接
   CC_DEPLOY_MODE: Type.Union([Type.Literal('saas'), Type.Literal('self_hosted')], {

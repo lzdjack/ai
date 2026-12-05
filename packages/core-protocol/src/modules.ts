@@ -107,6 +107,8 @@ export const PluginContributes = Type.Object({
         glyph: Type.Optional(Type.String({ maxLength: 4096 })),
         /** the plugin's own interface (MCP Apps): `ui://<this id>/<name>`, read by `onResource` */
         ui: Type.Optional(Type.String({ maxLength: 120 })),
+        /** false: the interface is not for phones, which say to open it on a computer */
+        mobile: Type.Optional(Type.Boolean()),
       }),
     ),
   ),
@@ -127,6 +129,11 @@ export const PluginContributes = Type.Object({
         ),
         /** craft slots it can fill (06 §7.1) */
         craft: Type.Optional(Type.Array(CraftSlotSchema, { uniqueItems: true })),
+        /**
+         * only the plugin's own interface calls it (MCP Apps `visibility: ["app"]`): no button, flow
+         * step or assistant tool is made of it
+         */
+        app_only: Type.Optional(Type.Boolean()),
       }),
     ),
   ),
@@ -174,7 +181,9 @@ export const isReadKey = (key: string) => /:(view|read)$/.test(key);
  */
 export function assistantToolsOf(m: PluginManifest) {
   if (m.host_scopes?.some((x) => PERSON_SCOPES.includes(x))) return [];
-  return (m.contributes?.capabilities ?? []).filter((c) => c.kind !== 'event' && !c.craft?.length);
+  return (m.contributes?.capabilities ?? []).filter(
+    (c) => c.kind !== 'event' && !c.craft?.length && !c.app_only,
+  );
 }
 
 /** Reserved prefixes a plugin may not claim (06 §12.2). */
