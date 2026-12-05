@@ -1,10 +1,12 @@
-// Who is signed in, and the API client that carries their token (06 §1.3「接口与实时」).
+// Who is signed in, and the API client that carries their token (06 §1.3「接口与实时」), as `authProvider`.
 // The access token rides on every request; a 401 refreshes it once with the refresh token and replays the
 // request. The refresh token is kept in the system keychain only when 「记住我」 is on.
+// Pages read state only through providers (02「手机端状态管理」); where the data comes from stays behind them.
 import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/export.dart';
@@ -75,41 +77,71 @@ class ApiFailure implements Exception {
   }
 }
 
-enum SessionState { starting, signedOut, signedIn }
+/// Which server, and (in tests) a stand-in keychain and connection.
+@immutable
+class SessionConfig {
+  const SessionConfig({required this.baseUrl, this.keychain, this.adapter});
+  final String baseUrl;
+  final TokenStore? keychain;
+  final HttpClientAdapter? adapter;
+}
 
-class Session extends ChangeNotifier {
-  Session({required String baseUrl, required this.locale, TokenStore? keychain, HttpClientAdapter? adapter})
-    : _keychain = keychain ?? KeychainTokenStore() {
-    _dio = Dio(
-      BaseOptions(
-        baseUrl: baseUrl,
-        connectTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 30),
-      ),
-    );
-    if (adapter != null) _dio.httpClientAdapter = adapter;
-    _dio.interceptors.add(QueuedInterceptorsWrapper(onRequest: _onRequest, onError: _onError));
-    api = CcApi(_dio);
-  }
+/// `--dart-define=CC_SERVER=<地址>`; by default the local cc-app.
+final sessionConfigProvider = Provider<SessionConfig>(
+  (ref) => const SessionConfig(
+    baseUrl: String.fromEnvironment('CC_SERVER', defaultValue: 'http://127.0.0.1:4100'),
+  ),
+);
 
+enum AuthStatus { starting, signedOut, signedIn }
+
+@immutable
+class Auth {
+  const Auth(this.status, {this.me, this.workspaceId});
+  final AuthStatus status;
+  final Me? me;
+  final String? workspaceId;
+
+  WorkspaceSummary? get workspace => me?.workspaces.where((w) => w.id == workspaceId).firstOrNull;
+}
+
+final authProvider = NotifierProvider<AuthNotifier, Auth>(AuthNotifier.new);
+
+/// The API client of the signed-in user.
+final apiProvider = Provider<CcApi>((ref) => ref.watch(authProvider.notifier).api);
+
+class AuthNotifier extends Notifier<Auth> {
   /// `zh-CN` / `en-US`: the server renders its error messages in it (06 §9.3).
-  String locale;
-  late final Dio _dio;
-  late final CcApi api;
-  final TokenStore _keychain;
+  String locale = 'zh-CN';
+  late Dio _dio;
+  late CcApi api;
+  late TokenStore _keychain;
   final _memory = MemoryTokenStore();
   TokenStore? _store;
 
   String? _access;
   String? _refresh;
-  SessionState state = SessionState.starting;
-  Me? me;
-  String? workspaceId;
 
-  WorkspaceSummary? get workspace => me?.workspaces.where((w) => w.id == workspaceId).firstOrNull;
+  @override
+  Auth build() {
+    final cfg = ref.read(sessionConfigProvider);
+    _keychain = cfg.keychain ?? KeychainTokenStore();
+    _dio = Dio(
+      BaseOptions(
+        baseUrl: cfg.baseUrl,
+        connectTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 30),
+      ),
+    );
+    if (cfg.adapter != null) _dio.httpClientAdapter = cfg.adapter!;
+    _dio.interceptors.add(QueuedInterceptorsWrapper(onRequest: _onRequest, onError: _onError));
+    api = CcApi(_dio);
+    Future.microtask(_restore);
+    return const Auth(AuthStatus.starting);
+  }
 
   /// Picks up a remembered sign-in; with none, shows the sign-in page.
-  Future<void> restore() async {
+  Future<void> _restore() async {
     final saved = await _keychain.read();
     if (saved != null) {
       _store = _keychain;
@@ -161,21 +193,20 @@ class Session extends ChangeNotifier {
   }
 
   Future<void> _loadMe() async {
-    me = await _call(() => api.me.getMe());
-    final ws = me!.workspaces;
-    if (workspaceId == null || !ws.any((w) => w.id == workspaceId)) {
-      workspaceId = ws.isEmpty ? null : ws.first.id;
-    }
-    state = SessionState.signedIn;
-    notifyListeners();
+    final me = await _call(() => api.me.getMe());
+    final ws = me.workspaces;
+    final keep = state.workspaceId;
+    state = Auth(
+      AuthStatus.signedIn,
+      me: me,
+      workspaceId: keep != null && ws.any((w) => w.id == keep) ? keep : ws.firstOrNull?.id,
+    );
   }
 
   void _signedOut() {
     _access = null;
     _refresh = null;
-    me = null;
-    state = SessionState.signedOut;
-    notifyListeners();
+    state = const Auth(AuthStatus.signedOut);
   }
 
   Future<T> _call<T>(Future<T> Function() f) async {

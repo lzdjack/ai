@@ -1,7 +1,10 @@
 // The home list: 「我的」 tickets grouped by what waits on whom — the same rules as the PC list
 // (packages/workbench-ui/src/ticket-map.ts `groupTickets`, 01 §3.3), each ticket in exactly one group.
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'session.dart';
 
 enum TicketGroup { needAction, waitingYou, botAsking, botFixing, queued, releasing, platformConfirm, done }
 
@@ -147,3 +150,40 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
       if (by.containsKey(g)) g: by[g]!,
   };
 }
+
+/// The current workspace's tickets; read again when the workspace changes or on pull-down.
+final ticketsProvider = AsyncNotifierProvider<TicketsNotifier, List<TicketSummary>>(TicketsNotifier.new);
+
+class TicketsNotifier extends AsyncNotifier<List<TicketSummary>> {
+  @override
+  Future<List<TicketSummary>> build() async {
+    final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+    if (ws == null) return const [];
+    try {
+      return (await ref.read(apiProvider).tickets.getWorkspacesTickets(ws: ws)).items;
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
+
+  /// Pull-down: the list stays on screen while it is read again.
+  Future<void> reload() async {
+    ref.invalidateSelf(asReload: true);
+    try {
+      await future;
+    } on ApiFailure {
+      // shown from the provider's error
+    }
+  }
+}
+
+/// Tickets whose next step waits on me: the 工单 tab's badge, as on PC's Dock.
+final waitingCountProvider = Provider<int>(
+  (ref) => (ref.watch(ticketsProvider).value ?? const <TicketSummary>[])
+      .where(
+        (x) =>
+            (x.isAssignee && (x.status == TicketSummaryStatus.inReview || x.status == TicketSummaryStatus.needsHelp)) ||
+            x.waitingOnMe != null,
+      )
+      .length,
+);

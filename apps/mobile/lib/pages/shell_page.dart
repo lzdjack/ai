@@ -2,31 +2,24 @@
 // the bar, exactly one tab chosen). Only 工单 is built so far; the other tabs and the pages a ticket, the bell
 // or the avatar open say so and point to the computer.
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/session.dart';
+import '../core/tickets.dart';
 import '../core/theme.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/tab_bar.dart';
 import '../ui/widgets.dart';
 import 'home_page.dart';
 
-class ShellPage extends StatefulWidget {
-  const ShellPage({super.key, required this.session});
-  final Session session;
+class ShellPage extends ConsumerStatefulWidget {
+  const ShellPage({super.key});
 
   @override
-  State<ShellPage> createState() => _ShellPageState();
+  ConsumerState<ShellPage> createState() => _ShellPageState();
 }
 
-class _ShellPageState extends State<ShellPage> {
+class _ShellPageState extends ConsumerState<ShellPage> {
   var _tab = CcTab.chat;
-  late final _tickets = TicketsModel(widget.session)..load();
-
-  @override
-  void dispose() {
-    _tickets.dispose();
-    super.dispose();
-  }
 
   void _soon() => showCupertinoDialog<void>(
     context: context,
@@ -57,7 +50,7 @@ class _ShellPageState extends State<ShellPage> {
                 child: SafeArea(
                   bottom: false,
                   child: _tab == CcTab.chat
-                      ? HomePage(session: widget.session, tickets: _tickets, onOpen: _soon)
+                      ? HomePage(onOpen: _soon)
                       : Center(
                           child: Padding(
                             padding: const EdgeInsets.all(32),
@@ -74,9 +67,7 @@ class _ShellPageState extends State<ShellPage> {
                 left: 14,
                 right: 14,
                 bottom: 24,
-                child: ListenableBuilder(
-                  listenable: _tickets,
-                  builder: (context, _) => CcFloatingTabBar(
+                child: CcFloatingTabBar(
                     active: _tab,
                     onSelect: (t) => setState(() => _tab = t),
                     labels: {
@@ -85,8 +76,7 @@ class _ShellPageState extends State<ShellPage> {
                       CcTab.release: l.shellDockRelease,
                       CcTab.skills: l.shellDockSkills,
                     },
-                    badges: {CcTab.chat: _tickets.waitingCount},
-                  ),
+                  badges: {CcTab.chat: ref.watch(waitingCountProvider)},
                 ),
               ),
             ],
