@@ -74,6 +74,7 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/modules/{id}/settings',
   'PUT /v1/workspaces/{ws}/modules/{id}/settings',
   'GET /v1/workspaces/{ws}/views',
+  'GET /v1/workspaces/{ws}/capabilities',
   'GET /v1/workspaces/{ws}/modules/{id}/views/{view}/app',
   'POST /v1/workspaces/{ws}/modules/{id}/views/{view}/render',
   'POST /v1/workspaces/{ws}/modules/{id}/tools/{tool}/call',

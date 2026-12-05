@@ -43,7 +43,7 @@ const TOOLS = [
   },
 ];
 
-// 界面：初始化后调「看板事项」，按钮调「加一项」。只用 MCP Apps 的 JSON-RPC 消息，不引入 SDK
+// 界面：初始化后套上宿主给的样式变量（亮暗跟着变），调「看板事项」，按钮调「加一项」。只用 MCP Apps 的 JSON-RPC 消息，不引入 SDK
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>
 body{font:13px var(--font-sans,system-ui);color:var(--color-text-primary,#222);background:var(--color-background-primary,#fff);margin:12px}
 button{font:inherit}</style></head><body>
@@ -52,11 +52,13 @@ button{font:inherit}</style></head><body>
 let n=0;const wait={};
 const send=(method,params)=>new Promise(r=>{const id=++n;wait[id]=r;parent.postMessage({jsonrpc:'2.0',id,method,params},'*')});
 let projects=[];
-addEventListener('message',e=>{const m=e.data;if(m&&m.id&&wait[m.id]){wait[m.id](m.result??m.error);delete wait[m.id]}});
+const paint=c=>{const v=c&&c.styles&&c.styles.variables;if(v)for(const k in v)document.documentElement.style.setProperty(k,v[k])};
+addEventListener('message',e=>{const m=e.data;if(m&&m.method==='ui/notifications/host-context-changed')paint(m.params);if(m&&m.id&&wait[m.id]){wait[m.id](m.result??m.error);delete wait[m.id]}});
 const call=(name,args)=>send('tools/call',{name,arguments:args,_meta:{'cloudcraft/project_id':projects[0]&&projects[0].id}});
 const show=r=>{const t=(r&&r.content||[]).map(x=>x.text).join('');document.getElementById('note').textContent=t};
 (async()=>{
   const init=await send('ui/initialize',{appInfo:{name:'board',version:'1'},appCapabilities:{},protocolVersion:'2026-01-26'});
+  paint(init&&init.hostContext);
   const ctx=init&&init.hostContext&&init.hostContext['cloudcraft'];projects=(ctx&&ctx.projects)||[];
   parent.postMessage({jsonrpc:'2.0',method:'ui/notifications/initialized',params:{}},'*');
   show(await call('list_items',{}));

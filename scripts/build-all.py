@@ -182,6 +182,7 @@ RENDERS = [
     ("v5/m-preview.html", "", "pages/移动端-完整文件与证据预览", 1440, 1000),
     ("v5/m-rules.html", "", "pages/移动端-审核与排队", 1440, 1000),
     ("v5/m-market.html", "", "pages/移动端-插件市场与执行器", 1440, 1000),
+    ("v5/m-plugin.html", "", "pages/移动端-插件自带界面", 1440, 1000),
     ("v5/login-m.html", "", "pages/移动端-登录", 1880, 1000),
     ("v5/m-empty.html", "", "pages/移动端-空状态", 1440, 1000),
     ("v5/m-empty2.html", "", "pages/移动端-空状态-2", 1440, 1000),

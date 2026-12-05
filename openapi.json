@@ -1196,7 +1196,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -10221,6 +10228,75 @@
           }
         }
       },
+      "CapabilityList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityRow"
+            }
+          },
+          "next_cursor": {
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CapabilityRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "module_id",
+          "module_name",
+          "kind",
+          "tool",
+          "craft",
+          "required_permission",
+          "gate"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "module_name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tool",
+              "command"
+            ]
+          },
+          "tool": {
+            "$ref": "#/components/schemas/McpTool"
+          },
+          "craft": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CraftSlotSchema"
+            }
+          },
+          "required_permission": {
+            "type": "string",
+            "nullable": true
+          },
+          "gate": {
+            "$ref": "#/components/schemas/ActionGate"
+          }
+        }
+      },
       "ChangePasswordRequest": {
         "type": "object",
         "required": [
@@ -11794,6 +11870,50 @@
           }
         },
         "additionalProperties": false
+      },
+      "McpTool": {
+        "type": "object",
+        "required": [
+          "name",
+          "inputSchema",
+          "annotations"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "inputSchema": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "object"
+                ]
+              }
+            }
+          },
+          "annotations": {
+            "type": "object",
+            "required": [
+              "readOnlyHint"
+            ],
+            "properties": {
+              "readOnlyHint": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
       },
       "McpToolResult": {
         "type": "object",

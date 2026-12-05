@@ -4337,5 +4337,15 @@
   "m.home.all": "bc3d8dc3962f",
   "m.home.retry": "7bdd5ce1e298",
   "m.home.load_failed": "4c133a990fe6",
-  "m.tab.soon": "14b6a112f9e4"
+  "m.tab.soon": "14b6a112f9e4",
+  "m.plugin.from": "af35f4b8a600",
+  "m.plugin.source.official": "e73e38c1f65d",
+  "m.plugin.source.custom": "fbb7d5817b90",
+  "m.plugin.source.bundled": "1a1e6aa95a32",
+  "m.plugin.pages": "d299a5386e23",
+  "m.plugin.pages_hint": "6df1df1cdbf7",
+  "m.plugin.desktop_tag": "167d42370b85",
+  "m.plugin.desktop_title": "17b30c3d4fe5",
+  "m.plugin.desktop_body": "06e4ccddc452",
+  "m.plugin.load_failed": "afee0b231a03"
 }

@@ -4337,5 +4337,15 @@
   "m.home.all": "全部 {count}",
   "m.home.retry": "重新加载",
   "m.home.load_failed": "工单没加载出来",
-  "m.tab.soon": "这一页手机上还没做好，先在电脑上用"
+  "m.tab.soon": "这一页手机上还没做好，先在电脑上用",
+  "m.plugin.from": "来自插件「{name}」· {source}",
+  "m.plugin.source.official": "官方",
+  "m.plugin.source.custom": "企业自定义",
+  "m.plugin.source.bundled": "随部署安装",
+  "m.plugin.pages": "插件页面 · {count}",
+  "m.plugin.pages_hint": "选中的放在底栏；顺序和电脑上的 Dock 一致",
+  "m.plugin.desktop_tag": "电脑上看",
+  "m.plugin.desktop_title": "请在电脑上打开",
+  "m.plugin.desktop_body": "「{name}」的页面只做了电脑版。\n在电脑上打开云匠，从左侧 Dock 进入。",
+  "m.plugin.load_failed": "插件页面没打开"
 }

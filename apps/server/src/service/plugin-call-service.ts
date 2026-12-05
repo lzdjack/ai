@@ -340,6 +340,13 @@ export interface Prepared {
   work: Work;
 }
 
+/** A plugin's own interface knows its tools by the names at its service (MCP Apps), and an MCP service's
+ *  made-up names are renamed here (custom-plugins toolNames: `list_items` → `list-items`). */
+function appTool(at: Target | null, tool: string): string {
+  if (at?.kind !== 'mcp' || at.spec.tools.some((t) => t.name === tool)) return tool;
+  return at.spec.tools.find((t) => t.remote === tool)?.name ?? tool;
+}
+
 async function prepare(
   tx: Tx,
   ctx: ActorCtx,
@@ -356,12 +363,13 @@ async function prepare(
   },
 ): Promise<Prepared> {
   const { projectId, ticket } = await callScope(tx, r);
-  const { m } = await usable(tx, target.moduleId, target.tool, userId, projectId, r.from_app);
   const at = (await targetsOf(tx, s))(target.moduleId);
+  const tool = r.from_app ? appTool(at, target.tool) : target.tool;
+  const { m } = await usable(tx, target.moduleId, tool, userId, projectId, r.from_app);
   if (!at) throw new ApiFailure(403, 'module.disabled');
   const p: CallPayload = {
     module_id: target.moduleId,
-    tool: target.tool,
+    tool,
     arguments: r.arguments ?? {},
     source,
     project_id: projectId,

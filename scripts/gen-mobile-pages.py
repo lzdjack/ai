@@ -808,6 +808,94 @@ def m_no_runner():
     return phone(inner)
 
 
+# ============ 插件自带界面（M3s）：底栏扩展位放一个插件页，点标题切换，标题上方写「来自插件」 ============
+TC_BG = "linear-gradient(160deg,#FF7AB6,#F0418C 55%,#D61F69)"
+BD_BG = "linear-gradient(160deg,#5FE0D0,#13A8A0)"
+WK_BG = "linear-gradient(160deg,#5EDB7A,#28B04F)"
+RB_BG = "linear-gradient(160deg,#FF8A7A,#FF453A 55%,#E0281E)"
+
+
+def _pl_tab(bg, ic):
+    """底栏第 4 位是可配的扩展位：放当前选中的插件页，图标用插件自己的。"""
+    t = tabbar("rb", 41)
+    a = t.index('<span class="ap ap-rb">')
+    b = t.index("</span>", t.index("</svg>", a)) + len("</span>")
+    return t[:a] + f'<span class="ap" style="background:{bg};display:flex;align-items:center;justify-content:center;color:#fff">{I(ic, 22, 2.3)}</span>' + t[b:]
+
+
+def _pl_head(name, plugin, src, switch=True):
+    chev = I("chevd", 18, 2.4, "color:var(--text-3);margin-left:4px") if switch else ""
+    return (f'<div class="pad"><div class="row" style="margin-top:6px"><div class="grow"><div class="cap">来自插件「{plugin}」· {src}</div>'
+            f'<div class="lgt row" style="align-items:center">{name}{chev}</div></div><span class="me">林</span></div></div>')
+
+
+def _pl_card(body, st=""):
+    return f'<div class="card2" style="padding:12px 14px;{st}">{body}</div>'
+
+
+def _tc_body():
+    bars = [38, 52, 30, 70, 48, 18, 12, 58, 77, 50, 44, 92, 62, 60]
+    last = len(bars) - 1
+    bh = "".join(
+        f'<i style="flex:1;height:{h}%;border-radius:4px 4px 2px 2px;background:'
+        + ("var(--btn-pri-bg)" if j == last else "color-mix(in srgb,var(--blue) 40%,transparent)")
+        + '"></i>'
+        for j, h in enumerate(bars))
+
+    def stat(k, v, d):
+        return (f'<div class="card2" style="padding:10px 12px"><div class="f12 t3">{k}</div>'
+                f'<div style="font-size:21px;font-weight:800;margin-top:2px">{v}</div><div class="f11 t3" style="margin-top:2px">{d}</div></div>')
+
+    def price(n, r, w):
+        return f'<div class="row" style="padding:7px 0;border-top:1px solid var(--hair)"><span class="grow f13 w6">{n}</span><span class="f12 t2">读 {r} · 写 {w}</span></div>'
+
+    def tk(no, t, v):
+        return (f'<div class="row g8" style="padding:8px 0;border-top:1px solid var(--hair)"><span class="f12 lnk" style="font-family:var(--font-mono)">{no}</span>'
+                f'<span class="grow ell f13">{t}</span><span class="f13 w7">{v}</span></div>')
+
+    stats = stat("今天", "¥36.4", "5 张单 · 9 轮") + stat("这 14 天", "¥421.4", "平均每天 ¥30.1") + stat("平均一张单", "¥8.5", "48 张单") + stat("全局 AI 和起草", "¥12.6", "不算在单子里")
+    chart = _pl_card(f'<div class="row"><span class="grow f14 w7">每天花费</span><span class="f11 t3">最高 11-28 ¥52.0</span></div><div class="row" style="gap:5px;height:86px;align-items:flex-end;margin-top:10px">{bh}</div>', "margin-top:8px")
+    prices = _pl_card('<div class="row" style="padding-bottom:6px"><span class="grow f13 t3 w6">模型单价 · 每百万 Token</span><span class="f13 lnk w6">改单价</span></div>'
+                      + price("修单模型", "¥10.8", "¥43.2") + price("复核模型", "¥5.4", "¥21.6") + price("向量与起草", "¥0.7", "¥2.2"), "margin-top:8px")
+    top = _pl_card('<div class="row" style="padding-bottom:6px"><span class="grow f14 w7">花得最多的单</span><span class="f11 t3">近 14 天</span></div>'
+                   + tk("TK-20871", "点击分组后界面卡住", "¥18.2") + tk("TK-20840", "考勤导出部门名乱码", "¥12.4") + tk("TK-20833", "看板拖拽后回弹", "¥9.1"), "margin-top:8px")
+    tools = (f'<div class="row g8"><span class="chip glass" style="height:34px;border-radius:11px;padding:0 12px;color:var(--text)">OKR{I("chevd", 14, 2, "color:var(--text-3)")}</span>'
+             '<div class="seg row grow" style="height:34px"><span class="row grow">7 天</span><span class="row grow on">14 天</span><span class="row grow">30 天</span></div>'
+             f'<span class="nb2 glass" style="width:34px;height:34px">{I("settings", 16, 2)}</span></div>')
+    mask = "-webkit-mask-image:linear-gradient(180deg,#000 80%,transparent);mask-image:linear-gradient(180deg,#000 80%,transparent)"
+    return (f'<div class="pad" style="margin-top:10px;height:640px;overflow:hidden;{mask}">{tools}'
+            f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">{stats}</div>{chart}{prices}{top}</div>')
+
+
+def m_plugin_page():
+    return phone(_pl_head("Token 费用", "Token 费用", "官方") + _tc_body() + _pl_tab(TC_BG, "zap"))
+
+
+def m_plugin_switch():
+    def it(bg, ic, t, sub, on=False, tag=""):
+        ck = I("check", 16, 2.6, "color:var(--ink-blue)") if on else '<span style="width:16px;flex:none"></span>'
+        return (f'<div class="ir" style="min-height:52px">{ck}<span class="ii" style="background:{bg}">{I(ic, 15, 2)}</span>'
+                f'<div class="col grow" style="gap:1px"><span class="f14 w6">{t}</span><span class="f11 t3">{sub}</span></div>{tag}</div>')
+    menu = ('<div style="position:absolute;inset:0;background:rgba(0,0,0,.18);z-index:var(--z-scrim)"></div>'
+            '<div class="grp glass" style="position:absolute;left:12px;right:56px;top:126px;z-index:var(--z-popover);padding:6px 2px;border-radius:20px;box-shadow:var(--shadow-pop)">'
+            '<div class="f12 t3 w6" style="padding:4px 14px 6px">插件页面 · 4</div>'
+            + it(RB_BG, "history", "紧急回滚", "官方")
+            + it(TC_BG, "zap", "Token 费用", "官方", True)
+            + it(BD_BG, "list", "看板", "企业自定义 · 研发看板服务")
+            + it(WK_BG, "book", "质量周报", "企业自定义", tag='<span class="tg tg-n">电脑上看</span>')
+            + '<div class="f11 t3" style="padding:8px 14px 4px;line-height:1.5;border-top:1px solid var(--hair);margin-top:4px">选中的放在底栏；顺序和电脑上的 Dock 一致</div></div>')
+    return phone(_pl_head("Token 费用", "Token 费用", "官方") + _tc_body() + _pl_tab(TC_BG, "zap") + menu)
+
+
+def m_plugin_desktop():
+    box = ('<div class="pad"><div class="card2" style="margin-top:14px;padding:22px 16px;text-align:center">'
+           '<div style="width:54px;height:54px;border-radius:16px;margin:0 auto;background:linear-gradient(155deg,#34D399,#0284C7);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 12px 24px -8px rgba(2,132,199,.5)">'
+           + I("monitor", 26, 2) + '</div>'
+           '<div class="f16 w7" style="margin-top:12px">请在电脑上打开</div>'
+           '<div class="f12 t2" style="margin-top:6px;line-height:1.55">「质量周报」的页面只做了电脑版。<br>在电脑上打开云匠，从左侧 Dock 进入。</div></div></div>')
+    return phone(_pl_head("质量周报", "质量周报", "企业自定义") + box + _pl_tab(WK_BG, "book"))
+
+
 BOARDS = {
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中一行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "evidence": ("移动端 · 证据与发布", [(m_evidence, "证据", "用途、查阅状态、验证记录"), (m_error, "报错", "失败步骤 + 原文 + AI 解读"), (m_release, "发布到测试", "关掉 App 也能接着看进度")]),
@@ -818,6 +906,7 @@ BOARDS = {
     "empty2": ("移动端 · 空状态二", [(m_empty_search, "搜索没有结果", "说清在哪没找到，去全部里找"), (m_empty_sk, "Skills · 我的还没有", "新建、导入、复制内置"), (m_empty_rb, "紧急回滚 · 没有上一次", "只发布过一次，没得回")]),
     "rules": ("移动端 · 审核与排队", [(m_approve, "审核通过 · 有未测项", "勾「我知道有未测项」才能通过"), (m_queue, "工单 · 排队中", "前面是谁、预计几点开始"), (m_tester, "发测试 · 换测试人", "提单人找不到时必须选一个")]),
     "skills": ("移动端 · Skills 与设置", [(m_skills, "Skills", "我的 + 平台内置"), (m_skill_edit, "编辑 Skill", "接着 PC 的草稿写"), (m_settings, "设置", "从头像进入 · 含插件市场与连接器")]),
+    "plugin": ("移动端 · 插件自带界面", [(m_plugin_page, "插件页", "底栏扩展位放一个插件页，标题上写来自哪个插件"), (m_plugin_switch, "切换插件页", "点标题换一个，底栏跟着换"), (m_plugin_desktop, "只做了电脑版", "插件声明不支持手机时")]),
     "market": ("移动端 · 插件市场与执行器", [(m_market_list, "插件市场", "查看与启停，安装与鉴权在 PC 端"), (m_market_detail, "紧急回滚 · 详情", "官方默认安装 · 出现位置与权限"), (m_no_runner, "暂无在线执行器", "个人电脑离线时的轻量引导")]),
 }
 

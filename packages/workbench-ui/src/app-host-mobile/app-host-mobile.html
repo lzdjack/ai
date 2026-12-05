@@ -2,11 +2,16 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- maximum-scale=1：点输入框时 iOS 不放大整页（插件的输入框多是 13–14px 字） -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
+    />
     <title>cloudcraft</title>
     <style>
+      /* 比 tokens/theme.css 的 body{background:#000} 更具体：页面透明，App 的壁纸透上来 */
       html,
-      body {
+      html body {
         margin: 0;
         height: 100%;
         background: transparent;

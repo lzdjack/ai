@@ -790,6 +790,14 @@ describe('企业 MCP 服务带界面（M2t，06 §12.2「企业的界面」、§
       from_app: true,
     });
     expect(fromApp.status).toBe(200);
+    // the interface itself calls it by the service's name
+    const byService = await call('ops', 'POST', `/modules/${id}/tools/move_item/call`, {
+      ticket_id: ticketId,
+      arguments: move,
+      from_app: true,
+    });
+    expect(byService.status).toBe(200);
+    expect(board.calls.at(-1)).toEqual({ tool: 'move_item', host: null });
   });
 
   it('回调 Host API：批准范围之后才带回调地址，调用期间能读，结束后 401', async () => {
