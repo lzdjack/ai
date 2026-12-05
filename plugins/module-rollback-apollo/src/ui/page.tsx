@@ -1,8 +1,8 @@
-// 紧急回滚 (01 §3.2, §10.10; 06 §7.4 item 4; designs PC-紧急回滚, PC-空状态-2 第 2 格): the page the core
-// draws for a Dock view declared with `page: "rollback"`. Left: the application, the environment and
+// 紧急回滚 (01 §3.2, §10.10; 06 §7.4 item 4; designs PC-紧急回滚, PC-空状态-2 第 2 格): the plugin's own
+// interface on its Dock page (MCP Apps, 06 §12.2 「两种渲染」). Left: the application, the environment and
 // what was released; middle: what going back would change; right: the confirmation and, kept apart,
 // the three results. Nothing here runs by itself: a person types the environment's code.
-import type { PluginViewItem, RollbackHistoryEntry } from '@cloudcraft/core-protocol';
+import type { RollbackHistoryEntry } from '@cloudcraft/core-protocol';
 import {
   ChevronDownIcon,
   GlobeIcon,
@@ -14,6 +14,7 @@ import {
   ServerIcon,
   useT,
 } from '@cloudcraft/ui-kit';
+import type { AppHost, CloudcraftApp } from '@cloudcraft/ui-kit/app';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   appKey,
@@ -25,29 +26,20 @@ import {
   useRead,
   versionOf,
   type Place,
-  type RollbackPageCalls,
   type Rolled,
-} from './rollback-data.ts';
-import { ConfirmCard, DiffBody, ResultCard, RowNotice, Steps, stamp } from './rollback-parts.tsx';
+} from './data.ts';
+import { ConfirmCard, DiffBody, ResultCard, RowNotice, Steps, stamp } from './parts.tsx';
 
 const POLL_MS = 1500;
 
-export interface RollbackPageProps {
-  calls: RollbackPageCalls;
-  v: PluginViewItem;
-  projects: { id: string; name: string }[];
-  /** a rollback to open on (from its notice) */
-  focus?: string | null;
-  /** 设置 → 我的账号 */
-  onAccounts: () => void;
-  /** 设置 → 执行器 */
-  onRunners: () => void;
-}
-
-export function RollbackPage(p: RollbackPageProps) {
+export function RollbackPage(p: { app: CloudcraftApp; host: AppHost }) {
   const t = useT();
-  const { calls, v, projects, focus } = p;
-  const tools = useMemo(() => rollbackTools(calls, v.module_id), [calls, v.module_id]);
+  const { app: bridge } = p;
+  // the projects and what the page was opened on (a rollback's notice) come with the opening
+  const { projects, focus, view: v } = p.host.cloudcraft;
+  const onAccounts = () => void bridge.openPlace('accounts');
+  const onRunners = () => void bridge.openPlace('runners');
+  const tools = useMemo(() => rollbackTools(bridge), [bridge]);
   const all = useRead(projects.length ? projects.map((x) => x.id).join() : null, () =>
     tools.load(projects),
   );
@@ -146,19 +138,19 @@ export function RollbackPage(p: RollbackPageProps) {
   if (projects.length && all.loading)
     return (
       <Blank>
-        <Busy text={t('rb.loading')} />
+        <Busy text={t('loading')} />
       </Blank>
     );
   if (all.error || !place)
     return (
       <Blank>
         <Empty
-          title={t(all.error ? 'rb.failed' : 'rb.no_target')}
-          body={all.error ?? t('rb.no_target_body')}
+          title={t(all.error ? 'failed' : 'no_target')}
+          body={all.error ?? t('no_target_body')}
         >
           {all.error ? (
             <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={all.reload}>
-              {t('rb.retry')}
+              {t('retry')}
             </button>
           ) : null}
         </Empty>
@@ -192,7 +184,7 @@ export function RollbackPage(p: RollbackPageProps) {
         <div className="row rb-left-h">
           <span className="f18 w7 grow">{v.title}</span>
         </div>
-        <div className="rb-label">{t('rb.app')}</div>
+        <div className="rb-label">{t('app')}</div>
         <div className="rb-pick">
           <button
             type="button"
@@ -230,7 +222,7 @@ export function RollbackPage(p: RollbackPageProps) {
             </>
           ) : null}
         </div>
-        <div className="rb-label is-next">{t('rb.env')}</div>
+        <div className="rb-label is-next">{t('env')}</div>
         <div className="cc-seg cc-seg-sm rb-envs" role="tablist">
           {envs.map((x) => {
             const on = x.environment_id === place.environment_id;
@@ -257,18 +249,16 @@ export function RollbackPage(p: RollbackPageProps) {
           </div>
         ) : null}
         <div className="row g6 rb-group">
-          {only ? t('rb.history') : t('rb.history_pick')}
+          {only ? t('history') : t('history_pick')}
           {only ? <span>{items.length}</span> : null}
         </div>
         <ScrollArea style={{ flex: 1, minHeight: 0 }}>
-          <div className="col g2" role="radiogroup" aria-label={t('rb.history')}>
-            {history.loading ? (
-              <Busy text={t('rb.reading', { name: place.connector_name })} />
-            ) : null}
+          <div className="col g2" role="radiogroup" aria-label={t('history')}>
+            {history.loading ? <Busy text={t('reading', { name: place.connector_name })} /> : null}
             {offline ? (
               <div className="row g8 f12 t3 rb-ph is-offline">
                 <ServerIcon width={13} height={13} />
-                <span className="grow">{t('rb.no_executor.list')}</span>
+                <span className="grow">{t('no_executor.list')}</span>
               </div>
             ) : null}
             {items.map((e) => (
@@ -282,57 +272,57 @@ export function RollbackPage(p: RollbackPageProps) {
             {only ? <div className="rb-ph" /> : null}
           </div>
         </ScrollArea>
-        <div className="f11 t3 rb-foot">{t('rb.foot', { name: place.connector_name })}</div>
+        <div className="f11 t3 rb-foot">{t('foot', { name: place.connector_name })}</div>
       </section>
-      <main className="glass panel col grow wb-main">
+      <main className="glass panel col grow rb-main">
         {!row && history.loading ? (
-          <Busy text={t('rb.reading', { name: place.connector_name })} page />
+          <Busy text={t('reading', { name: place.connector_name })} page />
         ) : offline ? (
           <Empty
             icon={<ServerIcon width={24} height={24} strokeWidth={2} />}
             wide
-            title={t('rb.no_executor.title')}
-            body={t('rb.no_executor.body', { name: place.connector_name })}
+            title={t('no_executor.title')}
+            body={t('no_executor.body', { name: place.connector_name })}
             note={
               lastRunner?.last_name && lastRunner.last_seen_at
-                ? t('rb.no_executor.last', {
+                ? t('no_executor.last', {
                     name: lastRunner.last_name,
                     at: stamp(lastRunner.last_seen_at),
                   })
-                : t('rb.no_executor.never')
+                : t('no_executor.never')
             }
           >
             <button type="button" className="cc-btn cc-btn-sm cc-btn-pri" onClick={history.reload}>
               <RefreshIcon width={13} height={13} />
-              {t('rb.retry')}
+              {t('retry')}
             </button>
-            <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onRunners}>
-              {t('rb.to_runners')}
+            <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={onRunners}>
+              {t('to_runners')}
             </button>
           </Empty>
         ) : !row && history.error ? (
-          <Empty title={t('rb.history_failed')} body={history.error}>
+          <Empty title={t('history_failed')} body={history.error}>
             <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={history.reload}>
-              {t('rb.retry')}
+              {t('retry')}
             </button>
             {place.account_ready ? null : (
-              <button type="button" className="cc-btn cc-btn-sm cc-btn-pri" onClick={p.onAccounts}>
-                {t('rb.to_accounts')}
+              <button type="button" className="cc-btn cc-btn-sm cc-btn-pri" onClick={onAccounts}>
+                {t('to_accounts')}
               </button>
             )}
           </Empty>
         ) : only && !row ? (
           <Empty
-            title={t(items.length ? 'rb.empty.title' : 'rb.empty.never')}
+            title={t(items.length ? 'empty.title' : 'empty.never')}
             body={t(
-              `rb.empty.${!items.length ? 'never_' : items.length > 1 ? 'withdrawn_' : ''}body`,
+              `empty.${!items.length ? 'never_' : items.length > 1 ? 'withdrawn_' : ''}body`,
               {
                 app,
                 env: place.environment_name,
                 name: place.connector_name,
               },
             )}
-            note={t('rb.empty.note', { name: place.connector_name })}
+            note={t('empty.note', { name: place.connector_name })}
           >
             {apps.length > 1 ? (
               <button
@@ -340,7 +330,7 @@ export function RollbackPage(p: RollbackPageProps) {
                 className="cc-btn cc-btn-sm cc-btn-sec"
                 onClick={() => setMenu(true)}
               >
-                {t('rb.empty.other_app')}
+                {t('empty.other_app')}
               </button>
             ) : null}
             {other ? (
@@ -349,7 +339,7 @@ export function RollbackPage(p: RollbackPageProps) {
                 className="cc-btn cc-btn-sm cc-btn-sec"
                 onClick={() => go(other)}
               >
-                {t('rb.empty.other_env', { name: other.environment_name })}
+                {t('empty.other_env', { name: other.environment_name })}
               </button>
             ) : null}
           </Empty>
@@ -363,8 +353,8 @@ export function RollbackPage(p: RollbackPageProps) {
                 <div className="col grow" style={{ minWidth: 0 }}>
                   <h1 className="ell">
                     {targetAt
-                      ? t('rb.title', { env: place.env_code, at: stamp(targetAt) })
-                      : t('rb.title_version', {
+                      ? t('title', { env: place.env_code, at: stamp(targetAt) })
+                      : t('title_version', {
                           env: place.env_code,
                           to: target ? versionOf(target) : '',
                         })}
@@ -374,9 +364,9 @@ export function RollbackPage(p: RollbackPageProps) {
                       app,
                       ...place.labels,
                       live && target
-                        ? t('rb.from_to', { from: versionOf(live), to: versionOf(target) })
+                        ? t('from_to', { from: versionOf(live), to: versionOf(target) })
                         : null,
-                      !row && picked?.verified ? t('rb.picked_verified') : null,
+                      !row && picked?.verified ? t('picked_verified') : null,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -390,23 +380,23 @@ export function RollbackPage(p: RollbackPageProps) {
                 {row ? <RowNotice row={row} /> : null}
                 {!row && stale ? (
                   <div className="rb-note is-orange" role="status">
-                    <span className="f13">{t('rb.live_changed')}</span>
+                    <span className="f13">{t('live_changed')}</span>
                   </div>
                 ) : null}
                 {!row && unverified ? (
                   <div className="row g10 rb-note is-orange">
                     <span className="f13 grow">
-                      {t('rb.unverified', {
+                      {t('unverified', {
                         at: stamp(unverified.created_at),
                         to: versionOf(unverified.to),
                       })}
                     </span>
                     <button
                       type="button"
-                      className="ob-lnk f12 w6"
+                      className="rb-lnk f12 w6"
                       onClick={() => setRow(unverified)}
                     >
-                      {t('rb.unverified_open')}
+                      {t('unverified_open')}
                     </button>
                   </div>
                 ) : null}
@@ -433,17 +423,17 @@ export function RollbackPage(p: RollbackPageProps) {
                     bundle={picked?.bundle_repos ?? []}
                   />
                 ) : preview.error ? (
-                  <Empty title={t('rb.preview_failed')} body={preview.error}>
+                  <Empty title={t('preview_failed')} body={preview.error}>
                     <button
                       type="button"
                       className="cc-btn cc-btn-sm cc-btn-sec"
                       onClick={preview.reload}
                     >
-                      {t('rb.retry')}
+                      {t('retry')}
                     </button>
                   </Empty>
                 ) : (
-                  <Busy text={t('rb.previewing')} page />
+                  <Busy text={t('previewing')} page />
                 )}
               </div>
             </ScrollArea>
@@ -451,7 +441,7 @@ export function RollbackPage(p: RollbackPageProps) {
         )}
       </main>
       {only && !row ? null : (
-        <aside className="glass panel wb-rail col g12 rb-right">
+        <aside className="glass panel rb-rail col g12 rb-right">
           <ConfirmCard
             key={row ? row.id : (preview.data?.preview_id ?? 'none')}
             place={place}
@@ -460,7 +450,7 @@ export function RollbackPage(p: RollbackPageProps) {
             row={row}
             preview={preview.data ?? null}
             tools={tools}
-            onAccounts={p.onAccounts}
+            onAccounts={onAccounts}
             onRow={(r) => {
               setStale(false);
               show(r);
@@ -478,12 +468,12 @@ function HistoryRow(p: { e: RollbackHistoryEntry; on: boolean; onPick?: () => vo
   const t = useT();
   const e = p.e;
   const [tone, tag] = e.active
-    ? ['red', 'rb.tag.active']
+    ? ['red', 'tag.active']
     : e.withdrawn
-      ? ['gray', 'rb.tag.withdrawn']
+      ? ['gray', 'tag.withdrawn']
       : e.verified
-        ? ['green', 'rb.tag.verified']
-        : ['gray', 'rb.tag.unverified'];
+        ? ['green', 'tag.verified']
+        : ['gray', 'tag.unverified'];
   return (
     <button
       type="button"
@@ -500,18 +490,18 @@ function HistoryRow(p: { e: RollbackHistoryEntry; on: boolean; onPick?: () => vo
           {[stamp(e.at), e.by, e.ticket_no].filter(Boolean).join(' · ')}
         </span>
       </span>
-      <span className={`wb-tag is-${tone}`}>{t(tag!)}</span>
+      <span className={`rb-tag is-${tone}`}>{t(tag!)}</span>
     </button>
   );
 }
 
 const Blank = (p: { children: ReactNode }) => (
-  <main className="glass panel col grow wb-main">{p.children}</main>
+  <main className="glass panel col grow rb-main">{p.children}</main>
 );
 
 const Busy = (p: { text: string; page?: boolean }) => (
   <div className={`row g8 f12 t3 rb-busy${p.page ? ' is-page' : ''}`} role="status">
-    <LoaderIcon className="pl-spin" width={13} height={13} />
+    <LoaderIcon className="rb-spin" width={13} height={13} />
     {p.text}
   </div>
 );

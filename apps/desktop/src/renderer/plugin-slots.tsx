@@ -3,7 +3,13 @@
 // conversation cards, the bell's confirmation cards and the 「插件设置」 drawer. Everything is read
 // again when a plugin is installed, switched or set up; the open ticket's slots draw again when the
 // ticket changes.
-import type { Me, NotificationItem, PluginViewItem, TicketDetail } from '@cloudcraft/core-protocol';
+import type {
+  AppPlace,
+  Me,
+  NotificationItem,
+  PluginViewItem,
+  TicketDetail,
+} from '@cloudcraft/core-protocol';
 import { extPluginOf } from '@cloudcraft/core-protocol';
 import { Pill } from '@cloudcraft/ui-kit';
 import {
@@ -21,7 +27,6 @@ import {
   PluginPanel,
   PluginSettingsDrawer,
   PostedCard,
-  RollbackPage,
   TICKET_TABS,
   TokenCostCapsule,
   toneOf,
@@ -55,7 +60,7 @@ export function usePluginSlots(o: {
   const dock = useDockOrder(views.of('dock.items'), ws, me.id);
   // the open Dock page (a view key), and the plugin whose settings are open
   const [page, setPage] = useState<string | null>(null);
-  // what that page opens on (a notice's rollback)
+  // what that page opens on (a notice's subject, a rollback from the release page)
   const [focus, setFocus] = useState<string | null>(null);
   const [settings, setSettings] = useState<{ v: PluginViewItem; projectId?: string } | null>(null);
   const byModule = useMemo(() => new Map(views.items.map((v) => [v.module_id, v])), [views.items]);
@@ -69,6 +74,7 @@ export function usePluginSlots(o: {
   };
   const openSettings = (v: PluginViewItem) =>
     setSettings({ v, ...(detail ? { projectId: detail.project_id } : {}) });
+  const openPlace = (to: AppPlace) => (to === 'accounts' ? o.onAccounts() : o.onRunners());
 
   const tabViews = views.of('ticket.tabs');
   const tabOf = (key: string) => tabViews.find((v) => PLUGIN_TAB + viewKey(v) === key) ?? null;
@@ -89,6 +95,7 @@ export function usePluginSlots(o: {
             projects={o.projects.filter((x) => x.id === detail.project_id)}
             ticket={{ id: detail.id, no: detail.no }}
             onSettings={openSettings}
+            onPlace={openPlace}
           />
         ) : onTab ? (
           <PluginPanel
@@ -202,33 +209,30 @@ export function usePluginSlots(o: {
       </>
     ),
     /** a plugin's Dock page is open (null once its plugin is gone) */
-    page: !open ? null : open.page === 'rollback' ? (
-      <RollbackPage
-        key={`${viewKey(open)}:${focus}`}
-        calls={calls}
-        v={open}
-        projects={o.projects}
-        focus={focus}
-        onAccounts={o.onAccounts}
-        onRunners={o.onRunners}
-      />
-    ) : open.ui ? (
+    page: !open ? null : open.ui ? (
       <div key={viewKey(open)} className="col grow pl-app-page">
         <PluginAppFrame
           calls={calls}
           v={open}
           sandboxUrl={views.sandboxUrl}
           projects={o.projects}
+          focus={focus}
           onSettings={openSettings}
+          onPlace={openPlace}
         />
       </div>
     ) : (
       <PluginDockPage key={viewKey(open)} calls={calls} v={open} onSettings={openSettings} />
     ),
     closePage: () => setPage(null),
-    /** the emergency rollback page on one rollback; null while no plugin offers that page */
+    /**
+     * the emergency rollback page on one rollback: the Dock page of the plugin that rolls back through
+     * the Host API (by what it may do, not by its name); null while no such plugin is on
+     */
     openRollback: (() => {
-      const v = views.of('dock.items').find((x) => x.page === 'rollback');
+      const v = views
+        .of('dock.items')
+        .find((x) => x.ui && x.host_scopes.includes('releases.rollback'));
       return v ? (id: string) => openPage(v, id) : null;
     })(),
     /** the page of the plugin a notice comes from, on what it is about; false when it has none now */

@@ -10,6 +10,14 @@ export const MCP_APP_MIME = 'text/html;profile=mcp-app';
 export const APP_PROJECT_META = 'cloudcraft/project_id';
 /** a link the core opens itself: this plugin's 「插件设置」 drawer */
 export const APP_SETTINGS_LINK = 'cloudcraft://plugin-settings';
+/** links the core opens itself: a page of the workbench the viewer goes to (设置 → 我的账号 / 执行器) */
+export const APP_PLACE_LINKS = {
+  accounts: 'cloudcraft://settings/accounts',
+  runners: 'cloudcraft://settings/runners',
+} as const;
+export type AppPlace = keyof typeof APP_PLACE_LINKS;
+/** where a refused tool call's code (`领域.原因`) goes beside its text (`CallToolResult._meta`) */
+export const APP_ERROR_META = 'cloudcraft/error_code';
 /** the host context's own key beside the standard fields */
 export const APP_CONTEXT_KEY = 'cloudcraft';
 /** a slot whose view may be an interface of its own: pages and tabs; small slots stay native cards */
@@ -59,6 +67,8 @@ export interface AppHostContext {
   projects: { id: string; name: string; tools: string[] }[];
   /** inside a ticket: its project is the only one in `projects` */
   ticket: { id: string; no: string } | null;
+  /** what the page was opened on (a notice's subject, a link from another page); null: nothing */
+  focus: string | null;
   /** whether the plugin has settings: `APP_SETTINGS_LINK` opens them */
   has_settings: boolean;
   /** the plugin skin in use (06 §12.2 themes) over tokens/theme.css; null: the default look */

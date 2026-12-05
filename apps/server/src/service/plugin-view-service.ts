@@ -83,6 +83,7 @@ export function listViews(
           has_settings: settingFields(m).length > 0,
           page: v.page ?? null,
           ui: v.ui ?? null,
+          host_scopes: man.host_scopes ?? [],
         });
       }
     }

@@ -3,12 +3,16 @@
 // the sandbox page on an origin of its own and holds no credential: each tool call it makes is one of
 // this plugin's tools, called as the viewer through the server, which checks the key, the project and
 // asks for a confirmation card as for any button. Links open in the system browser; the settings
-// link opens 「插件设置」. Look (light / dark, skin), language and the viewer's projects follow along.
+// link opens 「插件设置」, a place link that page of the workbench. Look (light / dark, skin), language and
+// the viewer's projects follow along.
 import {
   APP_CONTEXT_KEY,
+  APP_ERROR_META,
+  APP_PLACE_LINKS,
   APP_PROJECT_META,
   APP_SETTINGS_LINK,
   type AppHostContext,
+  type AppPlace,
   type PluginViewItem,
 } from '@cloudcraft/core-protocol';
 import {
@@ -28,7 +32,7 @@ import {
 } from '@modelcontextprotocol/ext-apps/app-bridge';
 import { useEffect, useRef, useState } from 'react';
 import type { PluginCalls } from './plugin-slots.tsx';
-import { refusal } from './rollback-data.ts';
+import { refusal } from './plugin-read.ts';
 
 const READY = 'ui/notifications/sandbox-proxy-ready';
 
@@ -79,7 +83,11 @@ export interface PluginAppFrameProps {
   /** the projects the viewer may look at; inside a ticket only its own */
   projects: { id: string; name: string }[];
   ticket?: { id: string; no: string };
+  /** what the page opens on (a notice's subject, a link from another page) */
+  focus?: string | null;
   onSettings: (v: PluginViewItem) => void;
+  /** a page of the workbench the interface sends the viewer to */
+  onPlace?: (to: AppPlace) => void;
 }
 
 export function PluginAppFrame(p: PluginAppFrameProps) {
@@ -95,6 +103,7 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
   // each opening gets an iframe of its own: one window is reused across loads, so a later opening
   // could take the ready message of the load it replaces
   const opening = `${p.v.module_id}/${p.v.view_id}/${p.ticket?.id ?? ''}/${projectKey}`;
+  const focus = p.focus ?? null;
 
   useEffect(() => {
     const iframe = frame.current!;
@@ -118,7 +127,7 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
         displayMode: 'inline',
         availableDisplayModes: ['inline'],
         containerDimensions: { width: Math.round(box.width), height: Math.round(box.height) },
-        [APP_CONTEXT_KEY]: { ...ctx!, skin: look.skin },
+        [APP_CONTEXT_KEY]: { ...ctx!, focus: now.current.focus ?? null, skin: look.skin },
       };
     };
 
@@ -143,12 +152,25 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
           });
           return r as Awaited<ReturnType<NonNullable<AppBridge['oncalltool']>>>;
         } catch (e) {
-          return { isError: true, content: [{ type: 'text', text: refusal(e).text }] };
+          const r = refusal(e);
+          return {
+            isError: true,
+            content: [{ type: 'text', text: r.text }],
+            ...(r.code ? { _meta: { [APP_ERROR_META]: r.code } } : {}),
+          };
         }
       };
       b.onopenlink = async ({ url }) => {
         if (url === APP_SETTINGS_LINK) {
           if (now.current.v.has_settings) now.current.onSettings(now.current.v);
+          return {};
+        }
+        const place = (Object.keys(APP_PLACE_LINKS) as AppPlace[]).find(
+          (k) => APP_PLACE_LINKS[k] === url,
+        );
+        if (place) {
+          if (!now.current.onPlace) return { isError: true };
+          now.current.onPlace(place);
           return {};
         }
         if (!/^https?:\/\//i.test(url)) return { isError: true };
@@ -197,6 +219,7 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
           view: { module_id: v.module_id, view_id: v.view_id, title: v.title, icon: v.icon },
           projects,
           ticket: now.current.ticket ?? null,
+          focus: now.current.focus ?? null,
           has_settings: v.has_settings,
           skin: null,
         };
@@ -228,10 +251,10 @@ export function PluginAppFrame(p: PluginAppFrameProps) {
     };
     // a new plugin, view, ticket or set of projects opens the interface again
   }, [opening]);
-  // a new language goes to the open interface
+  // a new language, or a new subject to open on (another notice), goes to the open interface
   useEffect(() => {
     update.current();
-  }, [locale]);
+  }, [locale, focus]);
 
   return (
     <div className="grow pl-app">

@@ -2349,9 +2349,9 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       ...over,
     });
   const docked = async () =>
-    ((await call('GET', `${ws()}/views`)).body.items as { module_id: string; page: string }[])
+    ((await call('GET', `${ws()}/views`)).body.items as { module_id: string; ui: string }[])
       .filter((x) => x.module_id === PLUGIN)
-      .map((x) => x.page);
+      .map((x) => x.ui);
   /** what people were told about a rollback */
   const told = async (id: string) =>
     (
@@ -2447,7 +2447,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     );
     place = { repo_id: repoId, environment_id: env.rows[0]!.id };
     // its Dock page shows to who holds its key in a project only, too
-    expect(await docked()).toEqual(['rollback']);
+    expect(await docked()).toEqual(['ui://module-rollback-apollo/rollback']);
     await ship('回滚之前的上一版');
     await ship('有问题的这一版');
   }, 120_000);

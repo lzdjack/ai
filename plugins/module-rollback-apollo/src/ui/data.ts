@@ -1,22 +1,16 @@
-// What the rollback page reads and does (06 §7.4 item 4): everything goes through the tools of the
-// plugin whose view it is, so the page knows no provider and no plugin by name.
+// What the rollback page reads and does (06 §7.4 item 4): everything goes through this plugin's tools,
+// called as the viewer through the workbench (@cloudcraft/ui-kit/app).
 import type {
-  CapabilityList,
-  ReleaseExecutorState,
   RollbackHistory,
   RollbackHistoryEntry,
   RollbackPreview,
   RollbackRow,
   RollbackTarget,
   RollbackTargetList,
+  ReleaseExecutorState,
 } from '@cloudcraft/core-protocol';
+import { AppToolError, type CloudcraftApp } from '@cloudcraft/ui-kit/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PluginCalls } from './plugin-slots.tsx';
-
-export interface RollbackPageCalls extends PluginCalls {
-  /** what the caller may do with each plugin's tools in a project */
-  capabilities(projectId: string): Promise<CapabilityList>;
-}
 
 export interface Place extends RollbackTarget {
   project_id: string;
@@ -43,29 +37,21 @@ export const suggested = (items: RollbackHistoryEntry[]) =>
       !(e.version && e.version === items.find((x) => x.active)?.version),
   ) ?? null;
 
-/** What a refused call said: the plugin puts the code in front of the message. */
+/** What a refused call said: its text, and its code when it gave one. */
 export function refusal(e: unknown): { code: string; text: string } {
-  const x = e as { code?: string; message?: string; data?: { error?: string } };
-  const said = x.data?.error;
-  if (!said) return { code: x.code ?? '', text: x.message ?? String(e) };
-  const m = /^([a-z_]+\.[a-z_]+): ([\s\S]*)$/.exec(said);
-  return m ? { code: m[1]!, text: m[2]! } : { code: '', text: said };
+  if (e instanceof AppToolError) return { code: e.code, text: e.message };
+  return { code: '', text: e instanceof Error ? e.message : String(e) };
 }
 
-export function rollbackTools(calls: RollbackPageCalls, moduleId: string) {
-  const run = async <T>(project: string, tool: string, args: Record<string, unknown> = {}) =>
-    (await calls.callTool(moduleId, tool, { project_id: project, arguments: args }))
-      .structuredContent as T;
+export function rollbackTools(app: CloudcraftApp) {
+  const run = <T>(project: string, tool: string, args: Record<string, unknown> = {}) =>
+    app.callTool<T>(tool, args, project);
   const at = (p: Place) => ({ repo_id: p.repo_id, environment_id: p.environment_id });
   return {
-    /** every place of the projects the caller may look at, production first, and what was rolled back */
-    async load(projects: { id: string; name: string }[]) {
-      const one = async (x: { id: string; name: string }) => {
-        const caps = await calls.capabilities(x.id);
-        const may = (tool: string) =>
-          caps.items.some(
-            (c) => c.module_id === moduleId && c.tool.name === tool && c.gate.allowed,
-          );
+    /** every place of the projects the viewer may look at, production first, and what was rolled back */
+    async load(projects: { id: string; name: string; tools: string[] }[]) {
+      const one = async (x: { id: string; name: string; tools: string[] }) => {
+        const may = (tool: string) => x.tools.includes(tool);
         if (!may('targets')) return { places: [], rows: [], executor: null };
         const { items, release_executor } = await run<RollbackTargetList>(x.id, 'targets');
         const rows = items.length

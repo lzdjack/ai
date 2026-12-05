@@ -1,4 +1,86 @@
-/* 紧急回滚（定稿图 PC-紧急回滚、PC-空状态-2 第 2 格；scripts/pages_pc.py p_rollback）。 */
+/* 紧急回滚（定稿图 PC-紧急回滚、PC-空状态-2 第 2 格；scripts/pages_pc.py p_rollback）：插件自带界面，
+   左栏 + 主区 + 右栏。工作台的 token 和组件样式来自 @cloudcraft/ui-kit/styles.css；这里只放这一页自己的。 */
+html,
+body {
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+/* 和工作台的面板区一样：面板之间留 14px */
+.rb-app {
+  height: 100%;
+  display: flex;
+  gap: 14px;
+  align-items: stretch;
+}
+.rb-main {
+  min-width: 0;
+  border-radius: 24px;
+  overflow: hidden;
+}
+.rb-rail {
+  width: 290px;
+  flex: none;
+  padding: 16px 14px;
+  border-radius: 24px;
+}
+.rb-sec {
+  font-size: 15px;
+  font-weight: 700;
+}
+.rb-mini {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+.rb-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+.rb-tag.is-blue {
+  color: var(--ink-blue);
+  background: color-mix(in srgb, var(--blue) 13%, transparent);
+}
+.rb-tag.is-green {
+  color: var(--ink-green);
+  background: color-mix(in srgb, var(--green) 15%, transparent);
+}
+.rb-tag.is-orange {
+  color: var(--ink-orange);
+  background: color-mix(in srgb, var(--orange) 15%, transparent);
+}
+.rb-tag.is-red {
+  color: var(--ink-red);
+  background: color-mix(in srgb, var(--red) 13%, transparent);
+}
+.rb-tag.is-teal {
+  color: var(--ink-teal);
+  background: color-mix(in srgb, var(--teal) 15%, transparent);
+}
+.rb-tag.is-gray {
+  color: var(--text-2);
+  background: var(--fill);
+}
+.rb-lnk {
+  color: var(--ink-blue);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.rb-spin {
+  animation: cc-spin 0.9s linear infinite;
+}
 .rb-left {
   width: 300px;
   flex: none;
@@ -130,7 +212,7 @@
   background: linear-gradient(180deg, var(--btn-pri-bg), var(--btn-pri-active));
   box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--btn-pri-bg) 88%, transparent);
 }
-.rb-row.is-on .wb-tag {
+.rb-row.is-on .rb-tag {
   color: #fff;
   background: rgba(255, 255, 255, 0.22);
 }

@@ -7,7 +7,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 
 // ---------- 工作区地图：包名 → 元素 ----------
 
-/** @typedef {{ kind: 'app'|'package'|'browser'|'plugin'|'plugin-ui'|'sim'|'tools'|'e2e'|'other', name: string, dir: string }} Element */
+/** @typedef {{ kind: 'app'|'package'|'browser'|'plugin'|'plugin-ui'|'plugin-build'|'sim'|'tools'|'e2e'|'other', name: string, dir: string }} Element */
 
 const BROWSER_PACKAGES = new Set(['ui-kit', 'workbench-ui', 'admin-ui']);
 
@@ -83,6 +83,7 @@ function allowed(from, to) {
     case 'plugin':
       return to.dir === 'packages/core-protocol' || to.dir === 'packages/mcp-tool-host';
     case 'plugin-ui':
+    case 'plugin-build':
       return to.dir === 'packages/core-protocol' || to.dir === 'packages/ui-kit';
     case 'sim':
       return false;
@@ -112,7 +113,11 @@ const boundaries = {
   },
   create(context) {
     const rel = relFile(context.filename);
-    const from = elementOfDir(path.posix.dirname(rel));
+    // 插件根目录的 vite.config.ts 只打包自带界面（src/ui），用 ui-kit 的打包配置；它跑在 Node 里
+    const build = /^plugins\/([^/]+)\/vite\.config\.ts$/.exec(rel);
+    const from = build
+      ? { kind: 'plugin-build', name: build[1], dir: `plugins/${build[1]}` }
+      : elementOfDir(path.posix.dirname(rel));
     if (from.kind === 'other') return {};
 
     const check = (node, spec) => {
