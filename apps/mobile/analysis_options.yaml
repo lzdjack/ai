@@ -1,0 +1,13 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - macos/**
+    # 生成物（pnpm mobile:gen）
+    - lib/api/**
+    - lib/l10n/**
+    - lib/gen/**
+    - '**/*.g.dart'

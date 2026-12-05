@@ -1,0 +1,461 @@
+// Mobile primitives, one per `.cc-m-*` class in tokens/components.css §11 (01 §16.4 item 3): sizes, radii and
+// colors only from lib/gen/tokens.dart. Real blur only on floating layers (≤ 3 per screen); cards in a
+// scrolling list use the translucent color and the 1px stroke instead.
+import 'dart:ui' show ImageFilter;
+
+import 'package:cupertino_ui/cupertino_ui.dart';
+
+import '../core/theme.dart';
+import '../gen/tokens.dart';
+
+/// The page background `--wall`: soft light spots over a base color.
+class CcWallpaper extends StatelessWidget {
+  const CcWallpaper({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(painter: _WallPainter(CcTheme.of(context).wall), child: child);
+}
+
+class _WallPainter extends CustomPainter {
+  _WallPainter(this.wall);
+  final CcWall wall;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = wall.base);
+    for (final s in wall.spots) {
+      // CSS `radial-gradient(Wpx Hpx at X% Y%, c 0%, transparent 60%)`: an ellipse with radii W×H
+      canvas.save();
+      canvas.translate(s.x * size.width, s.y * size.height);
+      canvas.scale(s.w / s.h, 1);
+      final shader = RadialGradient(
+        colors: [s.color, s.color.withValues(alpha: 0)],
+        stops: const [0, .6],
+      ).createShader(Rect.fromCircle(center: Offset.zero, radius: s.h));
+      canvas.drawCircle(Offset.zero, s.h, Paint()..shader = shader);
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WallPainter old) => old.wall != wall;
+}
+
+/// A glass surface. `blur` for floating bars and sheets only.
+class CcGlass extends StatelessWidget {
+  const CcGlass({
+    super.key,
+    required this.child,
+    this.radius = CcSize.mGroupR,
+    this.raised = false,
+    this.blur = false,
+    this.padding,
+    this.shadow = false,
+  });
+  final Widget child;
+  final double radius;
+
+  /// `--glass-2` (a card lifted off the panel) instead of `--glass`
+  final bool raised;
+  final bool blur;
+  final bool shadow;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final r = BorderRadius.circular(radius);
+    Widget box = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: raised ? c.glass2 : c.glass,
+        borderRadius: r,
+        border: Border.all(color: c.stroke),
+        boxShadow: shadow ? _shadow(context.ccDark) : null,
+      ),
+      child: child,
+    );
+    if (!blur) return box;
+    return DecoratedBox(
+      decoration: BoxDecoration(borderRadius: r, boxShadow: shadow ? _shadow(context.ccDark) : null),
+      child: ClipRRect(
+        borderRadius: r,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: CcBlur.panel / 2, sigmaY: CcBlur.panel / 2),
+          child: box,
+        ),
+      ),
+    );
+  }
+}
+
+/// `--shadow`
+List<BoxShadow> _shadow(bool dark) => dark
+    ? const [
+        BoxShadow(color: Color(0xB3000000), offset: Offset(0, 30), blurRadius: 60, spreadRadius: -24),
+        BoxShadow(color: Color(0x4D000000), offset: Offset(0, 2), blurRadius: 6),
+      ]
+    : const [
+        BoxShadow(color: Color(0x5928325A), offset: Offset(0, 30), blurRadius: 60, spreadRadius: -30),
+        BoxShadow(color: Color(0x0F28325A), offset: Offset(0, 2), blurRadius: 6),
+      ];
+
+/// The soft gradient per person (`.cc-av-N`, picked from the name like PC's `avatarTone`).
+const _avatarTones = [
+  [Color(0xFF7FB2FF), Color(0xFF4C7DF0)],
+  [Color(0xFFFFC38A), Color(0xFFF08A5D)],
+  [Color(0xFFF5A3C7), Color(0xFFD96BA0)],
+  [Color(0xFF8FD8C9), Color(0xFF3FAE9A)],
+  [Color(0xFFC3A8FF), Color(0xFF8E6BEA)],
+  [Color(0xFF9EDB9A), Color(0xFF4FB06A)],
+];
+
+int avatarTone(String name) {
+  var h = 0;
+  for (final r in name.runes) {
+    h = (h * 31 + r) & 0xFFFFFFFF;
+  }
+  return h % 6;
+}
+
+class CcAvatar extends StatelessWidget {
+  const CcAvatar({super.key, required this.name, this.size = 40, this.dot});
+  final String name;
+  final double size;
+
+  /// the status dot at the lower right (`.cc-avatar > i`)
+  final Color? dot;
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = _avatarTones[avatarTone(name)];
+    final label = name.characters.take(2).toString();
+    return SizedBox.square(
+      dimension: size,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(colors: tone, begin: const Alignment(-.5, -1), end: const Alignment(.5, 1)),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(color: const Color(0xFFFFFFFF), fontSize: size * .33, fontWeight: FontWeight.w700),
+            ),
+          ),
+          if (dot != null)
+            Positioned(
+              right: -1,
+              bottom: -1,
+              child: Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: dot,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: context.cc.glass2, width: 2.5),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.cc-m-input`: sunken well; focus lifts it with the blue ring, an error turns the ring red.
+class CcInput extends StatefulWidget {
+  const CcInput({
+    super.key,
+    required this.controller,
+    required this.icon,
+    this.placeholder,
+    this.obscure = false,
+    this.error = false,
+    this.keyboardType,
+    this.trailing,
+    this.onSubmitted,
+    this.autofillHints,
+    this.mono = false,
+  });
+  final TextEditingController controller;
+  final IconData icon;
+  final String? placeholder;
+  final bool obscure;
+  final bool error;
+  final bool mono;
+  final TextInputType? keyboardType;
+  final Widget? trailing;
+  final ValueChanged<String>? onSubmitted;
+  final Iterable<String>? autofillHints;
+
+  @override
+  State<CcInput> createState() => _CcInputState();
+}
+
+class _CcInputState extends State<CcInput> {
+  final _focus = FocusNode();
+  late bool _hidden = widget.obscure;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final on = _focus.hasFocus || widget.error;
+    return AnimatedContainer(
+      duration: CcDur.base,
+      height: CcSize.mInputH,
+      padding: const EdgeInsets.symmetric(horizontal: 13),
+      decoration: BoxDecoration(
+        color: on ? c.glass2 : c.well,
+        borderRadius: BorderRadius.circular(CcSize.rLg),
+        border: Border.all(color: widget.error ? c.red : (_focus.hasFocus ? c.focusRing : c.hair)),
+        boxShadow: on ? [BoxShadow(color: widget.error ? c.errorHalo : c.focusHalo, spreadRadius: 3)] : null,
+      ),
+      child: Row(
+        children: [
+          Icon(widget.icon, size: 18, color: c.text3),
+          const SizedBox(width: 9),
+          Expanded(
+            child: CupertinoTextField.borderless(
+              controller: widget.controller,
+              focusNode: _focus,
+              obscureText: _hidden,
+              keyboardType: widget.keyboardType,
+              autofillHints: widget.autofillHints,
+              onSubmitted: widget.onSubmitted,
+              padding: EdgeInsets.zero,
+              placeholder: widget.placeholder,
+              placeholderStyle: TextStyle(color: c.text3, fontSize: 16),
+              style: TextStyle(
+                color: c.text,
+                fontSize: 16,
+                fontWeight: widget.mono ? FontWeight.w600 : FontWeight.w400,
+                letterSpacing: widget.mono ? 3 : 0,
+              ),
+              cursorColor: c.focusRing,
+            ),
+          ),
+          if (widget.trailing != null) widget.trailing!,
+          if (widget.obscure)
+            CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size.square(CcSize.mTouch),
+              onPressed: () => setState(() => _hidden = !_hidden),
+              child: Icon(_hidden ? CupertinoIcons.eye : CupertinoIcons.eye_slash, size: 20, color: c.text3),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.cc-m-seg`
+class CcSegmented<T> extends StatelessWidget {
+  const CcSegmented({super.key, required this.items, required this.value, required this.onChanged});
+  final List<(T, Widget)> items;
+  final T value;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Container(
+      height: CcSize.mSegH,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: c.well,
+        borderRadius: BorderRadius.circular(CcSize.rLg),
+        border: Border.all(color: c.hair),
+      ),
+      child: Row(
+        children: [
+          for (final (v, label) in items)
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChanged(v),
+                child: AnimatedContainer(
+                  duration: CcDur.base,
+                  alignment: Alignment.center,
+                  decoration: v == value
+                      ? BoxDecoration(
+                          color: c.segThumb,
+                          borderRadius: BorderRadius.circular(9),
+                          boxShadow: const [BoxShadow(color: Color(0x1F000000), offset: Offset(0, 1), blurRadius: 3)],
+                        )
+                      : null,
+                  child: DefaultTextStyle.merge(
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: v == value ? FontWeight.w600 : FontWeight.w500,
+                      color: v == value ? c.text : c.text2,
+                    ),
+                    child: label,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.cc-m-btn-lg.cc-m-btn-pri`
+class CcPrimaryButton extends StatelessWidget {
+  const CcPrimaryButton({super.key, required this.label, this.onPressed, this.busy = false});
+  final String label;
+  final VoidCallback? onPressed;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final enabled = onPressed != null && !busy;
+    return GestureDetector(
+      onTap: enabled ? onPressed : null,
+      child: AnimatedOpacity(
+        duration: CcDur.fast,
+        opacity: onPressed == null ? .5 : 1,
+        child: Container(
+          height: CcSize.mBtnH,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: c.btnPriBg,
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: [
+              BoxShadow(color: tint(c.btnPriBg, .85), offset: const Offset(0, 8), blurRadius: 20, spreadRadius: -10),
+            ],
+          ),
+          child: busy
+              ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF))
+              : Text(
+                  label,
+                  style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 16, fontWeight: FontWeight.w600),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// `.cc-m-checkbox` with its label; the whole row is the hit area.
+class CcCheckbox extends StatelessWidget {
+  const CcCheckbox({super.key, required this.value, required this.onChanged, required this.label});
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onChanged(!value),
+      child: SizedBox(
+        height: CcSize.mTouch,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedContainer(
+              duration: CcDur.fast,
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: value ? c.btnPriBg : c.glass2,
+                borderRadius: BorderRadius.circular(6),
+                border: value ? null : Border.all(color: c.borderCtlHover, width: 1.5),
+              ),
+              child: value ? const Icon(CupertinoIcons.checkmark_alt, size: 16, color: Color(0xFFFFFFFF)) : null,
+            ),
+            const SizedBox(width: 9),
+            Text(label, style: TextStyle(fontSize: 15, color: c.text2)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A small square icon chip as in the 登录 / 注册 segments.
+class CcIconChip extends StatelessWidget {
+  const CcIconChip({super.key, required this.icon, required this.colors});
+  final IconData icon;
+  final List<Color> colors;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 20,
+    height: 20,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(5),
+      gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight),
+    ),
+    child: Icon(icon, size: 13, color: const Color(0xFFFFFFFF)),
+  );
+}
+
+/// Text painted with `--brand-grad`.
+class CcBrandText extends StatelessWidget {
+  const CcBrandText(this.text, {super.key, required this.style});
+  final String text;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.srcIn,
+    shaderCallback: (r) => LinearGradient(colors: context.cc.brandGrad).createShader(r),
+    child: Text(text, style: style),
+  );
+}
+
+/// A count in a gray capsule, after a group title.
+class CcCount extends StatelessWidget {
+  const CcCount(this.n, {super.key});
+  final int n;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 22),
+      height: 22,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(11)),
+      child: Text(
+        '$n',
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text2),
+      ),
+    );
+  }
+}
+
+/// Keeps a phone-width column on wide screens (desktop builds, tablets).
+class CcPhoneWidth extends StatelessWidget {
+  const CcPhoneWidth({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MediaQuery.sizeOf(context).width < 600
+      ? child
+      : Center(
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430), child: child),
+        );
+}

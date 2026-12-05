@@ -1,0 +1,10 @@
+#!/bin/sh
+# 本项目用的 Flutter SDK：版本写在 apps/mobile/.flutter-version，默认装在 ~/development/flutter-<版本>；
+# 别的位置用 CC_FLUTTER_SDK 指过去。机器上原有的 Flutter 不动（别的项目在用）。
+DIR=$(cd "$(dirname "$0")/../../.." && pwd)
+SDK="${CC_FLUTTER_SDK:-$HOME/development/flutter-$(cat "$DIR/apps/mobile/.flutter-version")}"
+if [ ! -x "$SDK/bin/flutter" ]; then
+  echo "找不到 Flutter SDK：$SDK（git clone --depth 1 --branch $(cat "$DIR/apps/mobile/.flutter-version") https://github.com/flutter/flutter.git $SDK）" >&2
+  exit 1
+fi
+exec "$SDK/bin/flutter" "$@"

@@ -1,0 +1,14 @@
+# Dart client from the repo's openapi.json (06 §1.3): `pnpm mobile:gen` runs this, then build_runner.
+swagger_parser:
+  schema_path: ../../openapi.json
+  output_directory: lib/api
+  name: cc
+  language: dart
+  json_serializer: json_serializable
+  root_client: true
+  root_client_name: CcApi
+  put_clients_in_folder: true
+  put_in_folder: false
+  enums_to_json: true
+  unknown_enum_value: true
+  mark_files_as_generated: true

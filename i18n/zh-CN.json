@@ -4324,5 +4324,18 @@
   "own.mcp.note_apps": "界面在单独隔开的框里打开，拿不到任何人的登录信息，要数据只能用上面勾选的能力。服务只在每次调用期间能读写勾选的数据，调用结束就作废。",
   "pl.app.from": "来自插件「{name}」的界面",
   "error.custom.app_gone": "服务里已经没有这个界面了，重新连一下再选",
-  "error.capability.app_only": "这个能力只能在插件自己的界面里用"
+  "error.capability.app_only": "这个能力只能在插件自己的界面里用",
+  "m.login.footer": "GitLab / Jira / Tita 登录后通过连接器接入",
+  "m.login.register_footer": "注册即同意服务条款与隐私政策",
+  "m.login.register_submit": "创建云匠账号",
+  "m.login.code_placeholder": "6 位验证码",
+  "m.login.server_down": "连不上服务，请检查网络后重试",
+  "m.home.search": "搜索工单、MR、发布",
+  "m.home.card.waiting_you": "等你决定",
+  "m.home.card.bot_asking": "Bot 在问你",
+  "m.home.card.bot_fixing": "修复中",
+  "m.home.all": "全部 {count}",
+  "m.home.retry": "重新加载",
+  "m.home.load_failed": "工单没加载出来",
+  "m.tab.soon": "这一页手机上还没做好，先在电脑上用"
 }

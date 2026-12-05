@@ -1,0 +1,103 @@
+// pnpm mobile:gen — the phone app's generated code, from the same sources as PC (06 §1.3, §9):
+//   openapi.json      → apps/mobile/lib/api/   (swagger_parser + build_runner)
+//   tokens/theme.css  → apps/mobile/lib/gen/tokens.dart
+//   i18n/*.json       → apps/mobile/lib/l10n/*.arb → flutter gen-l10n
+//   ui-kit icons      → apps/mobile/assets/        (the app logo and the Dock icons drawn as files)
+// Uses the project's own Flutter SDK (tools/mobile/bin, version in apps/mobile/.flutter-version); not part of `pnpm gen` (verify runs that without Flutter). Outputs are gitignored.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { cssColors, cssWall, dartTokens, readTheme } from './tokens.ts';
+
+const ROOT = path.resolve(import.meta.dirname, '../..');
+const APP = path.join(ROOT, 'apps/mobile');
+const BIN = path.join(ROOT, 'tools/mobile/bin');
+
+function sh(cmd: string, args: string[]) {
+  const r = spawnSync(path.join(BIN, cmd), args, {
+    cwd: APP,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} 失败：\n${r.stdout}${r.stderr}`);
+  return r.stdout;
+}
+
+/** swagger_parser names an untagged union's class `<Name>Sealed` but leaves the references as `<Name>`
+ *  (02「接口描述 openapi.json」): point those files at the sealed class. */
+function fixSealedRefs(dir: string) {
+  let fixed = 0;
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.dart'))) {
+    const file = path.join(dir, f);
+    let src = fs.readFileSync(file, 'utf8');
+    for (const m of [...src.matchAll(/^import '([a-z0-9_]+)\.dart';$/gm)]) {
+      const base = m[1]!;
+      if (fs.existsSync(path.join(dir, `${base}.dart`))) continue;
+      if (!fs.existsSync(path.join(dir, `${base}_sealed.dart`))) continue;
+      const type = base.replace(/(^|_)([a-z0-9])/g, (_, __, c: string) => c.toUpperCase());
+      src = src
+        .replace(m[0], `import '${base}_sealed.dart';`)
+        .replace(new RegExp(`\\b${type}\\b(?!Sealed)`, 'g'), `${type}Sealed`);
+      fixed++;
+    }
+    fs.writeFileSync(file, src);
+  }
+  return fixed;
+}
+
+/** `auth.email.placeholder` → `authEmailPlaceholder`; gen-l10n wants Dart identifiers. */
+export const arbKey = (k: string) =>
+  k
+    .replace(/[^a-zA-Z0-9]+([a-zA-Z0-9])/g, (_, c: string) => c.toUpperCase())
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .replace(/^[0-9]/, 'k$&');
+
+function writeArb(locale: string, file: string, keys: Map<string, string>) {
+  const src = JSON.parse(fs.readFileSync(path.join(ROOT, 'i18n', file), 'utf8')) as Record<
+    string,
+    string
+  >;
+  const out: Record<string, string> = { '@@locale': locale };
+  for (const [arb, k] of keys) if (src[k] !== undefined) out[arb] = src[k];
+  fs.writeFileSync(
+    path.join(APP, `lib/l10n/app_${locale}.arb`),
+    `${JSON.stringify(out, null, 2)}\n`,
+  );
+}
+
+function genL10n() {
+  const zh = JSON.parse(fs.readFileSync(path.join(ROOT, 'i18n/zh-CN.json'), 'utf8')) as Record<
+    string,
+    string
+  >;
+  const keys = new Map<string, string>();
+  for (const k of Object.keys(zh)) {
+    const a = arbKey(k);
+    const had = keys.get(a);
+    if (had) throw new Error(`词条 ${had} 和 ${k} 转成同一个 Dart 名 ${a}`);
+    keys.set(a, k);
+  }
+  fs.mkdirSync(path.join(APP, 'lib/l10n'), { recursive: true });
+  writeArb('zh', 'zh-CN.json', keys);
+  writeArb('en', 'en-US.json', keys);
+  sh('flutter', ['gen-l10n']);
+  return keys.size;
+}
+
+const t0 = Date.now();
+sh('dart', ['run', 'swagger_parser']);
+const sealed = fixSealedRefs(path.join(APP, 'lib/api/models'));
+const theme = readTheme(path.join(ROOT, 'tokens/theme.css'));
+fs.mkdirSync(path.join(APP, 'lib/gen'), { recursive: true });
+fs.writeFileSync(
+  path.join(APP, 'lib/gen/tokens.dart'),
+  dartTokens(cssColors(theme), cssWall(theme), theme),
+);
+const words = genL10n();
+fs.mkdirSync(path.join(APP, 'assets'), { recursive: true });
+for (const f of ['app-logo.svg', 'dock-chat.svg', 'dock-release.svg'])
+  fs.copyFileSync(path.join(ROOT, 'packages/ui-kit/src/assets', f), path.join(APP, 'assets', f));
+sh('dart', ['run', 'build_runner', 'build', '--delete-conflicting-outputs']);
+console.log(
+  `手机端生成完成：接口客户端（修正联合类型引用 ${sealed} 处）、token、词条 ${words} 条，${Math.round((Date.now() - t0) / 1000)}s`,
+);
