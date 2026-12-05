@@ -56,9 +56,12 @@ class MemoryTokenStore implements TokenStore {
 
 /// A request the server turned down, with its message already in the user's language (`ApiError`).
 class ApiFailure implements Exception {
-  ApiFailure(this.code, this.message);
+  ApiFailure(this.code, this.message, [this.data]);
   final String code;
   final String message;
+
+  /// `ApiError.data`: what the server adds (a plugin's own refusal, see core/plugins.dart)
+  final Object? data;
 
   /// No answer from the server at all.
   bool get offline => code == 'net.unreachable';
@@ -68,7 +71,7 @@ class ApiFailure implements Exception {
     if (e is DioException) {
       final data = e.response?.data;
       if (data is Map && data['code'] is String) {
-        return ApiFailure(data['code'] as String, (data['message'] as String?) ?? '');
+        return ApiFailure(data['code'] as String, (data['message'] as String?) ?? '', data['data']);
       }
       if (e.response == null) return ApiFailure('net.unreachable', '');
       return ApiFailure('http.${e.response!.statusCode}', '');

@@ -1,6 +1,6 @@
 // `.cc-m-tabbar` → CcFloatingTabBar (01 §5, §16.4): floating glass bar, 14 from the sides, 24 from the bottom,
 // 70 high, radius 26; colored icons without text; the chosen one grows 1.14× and rises 3px. Four tabs while no
-// plugin fills the extra slot (回滚 comes with its plugin).
+// plugin page fills the extension slot between 发布 and 技能 (M3s, 定稿图 `移动端-插件自带界面`).
 import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -9,7 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../core/theme.dart';
 import '../gen/tokens.dart';
 
-enum CcTab { ai, chat, release, skills }
+enum CcTab { ai, chat, release, plugin, skills }
 
 const _aiSvg =
     '<svg viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/>'
@@ -48,7 +48,7 @@ class CcDockIcon extends StatelessWidget {
         null,
         SvgPicture.asset('assets/dock-release.svg', width: 24, height: 24),
       ),
-      CcTab.skills => (
+      CcTab.skills || CcTab.plugin => (
         const LinearGradient(
           begin: Alignment(-.35, -1),
           end: Alignment(.35, 1),
@@ -125,6 +125,7 @@ class CcFloatingTabBar extends StatelessWidget {
     required this.onSelect,
     required this.labels,
     this.badges = const {},
+    this.plugin,
   });
   final CcTab active;
   final ValueChanged<CcTab> onSelect;
@@ -132,6 +133,9 @@ class CcFloatingTabBar extends StatelessWidget {
   /// for screen readers: the tabs themselves show no text
   final Map<CcTab, String> labels;
   final Map<CcTab, int> badges;
+
+  /// the icon of the plugin page in the extension slot; no slot while null
+  final Widget? plugin;
 
   @override
   Widget build(BuildContext context) {
@@ -153,76 +157,78 @@ class CcFloatingTabBar extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               for (final t in CcTab.values)
-                Semantics(
-                  button: true,
-                  selected: t == active,
-                  label: labels[t],
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => onSelect(t),
-                    child: SizedBox(
-                      width: 56,
-                      height: CcSize.mTabbarH,
-                      child: Center(
-                        child: AnimatedSlide(
-                          duration: CcDur.base,
-                          curve: Curves.easeOutCubic,
-                          offset: Offset(0, t == active ? -3 / 42 : 0),
-                          child: AnimatedScale(
+                if (t != CcTab.plugin || plugin != null)
+                  Semantics(
+                    button: true,
+                    selected: t == active,
+                    label: labels[t],
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onSelect(t),
+                      child: SizedBox(
+                        width: 56,
+                        height: CcSize.mTabbarH,
+                        child: Center(
+                          child: AnimatedSlide(
                             duration: CcDur.base,
                             curve: Curves.easeOutCubic,
-                            scale: t == active ? 1.14 : .92,
-                            child: AnimatedContainer(
+                            offset: Offset(0, t == active ? -3 / 42 : 0),
+                            child: AnimatedScale(
                               duration: CcDur.base,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(12),
-                                boxShadow: t == active
-                                    ? [
-                                        BoxShadow(
-                                          color: dark ? const Color(0xCC000000) : const Color(0x8C143278),
-                                          offset: const Offset(0, 14),
-                                          blurRadius: 24,
-                                          spreadRadius: -8,
-                                        ),
-                                      ]
-                                    : const [
-                                        BoxShadow(
-                                          color: Color(0x66000000),
-                                          offset: Offset(0, 6),
-                                          blurRadius: 14,
-                                          spreadRadius: -6,
-                                        ),
-                                      ],
-                              ),
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  CcDockIcon(t),
-                                  if ((badges[t] ?? 0) > 0)
-                                    Positioned(
-                                      top: -4,
-                                      right: -5,
-                                      child: Container(
-                                        constraints: const BoxConstraints(minWidth: 18),
-                                        height: 18,
-                                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          color: c.btnDangerBg,
-                                          borderRadius: BorderRadius.circular(9),
-                                          border: Border.all(color: c.glass2, width: 2),
-                                        ),
-                                        child: Text(
-                                          '${badges[t]}',
-                                          style: const TextStyle(
-                                            color: Color(0xFFFFFFFF),
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w600,
+                              curve: Curves.easeOutCubic,
+                              scale: t == active ? 1.14 : .92,
+                              child: AnimatedContainer(
+                                duration: CcDur.base,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  boxShadow: t == active
+                                      ? [
+                                          BoxShadow(
+                                            color: dark ? const Color(0xCC000000) : const Color(0x8C143278),
+                                            offset: const Offset(0, 14),
+                                            blurRadius: 24,
+                                            spreadRadius: -8,
+                                          ),
+                                        ]
+                                      : const [
+                                          BoxShadow(
+                                            color: Color(0x66000000),
+                                            offset: Offset(0, 6),
+                                            blurRadius: 14,
+                                            spreadRadius: -6,
+                                          ),
+                                        ],
+                                ),
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    if (t == CcTab.plugin) plugin! else CcDockIcon(t),
+                                    if ((badges[t] ?? 0) > 0)
+                                      Positioned(
+                                        top: -4,
+                                        right: -5,
+                                        child: Container(
+                                          constraints: const BoxConstraints(minWidth: 18),
+                                          height: 18,
+                                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: c.btnDangerBg,
+                                            borderRadius: BorderRadius.circular(9),
+                                            border: Border.all(color: c.glass2, width: 2),
+                                          ),
+                                          child: Text(
+                                            '${badges[t]}',
+                                            style: const TextStyle(
+                                              color: Color(0xFFFFFFFF),
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -230,10 +236,67 @@ class CcFloatingTabBar extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A plugin's icon in the tab bar and the page list, as the computer's Dock draws it (`PluginMark` in
+/// packages/workbench-ui/src/plugin-slots.tsx, `.pl-tone-*` in styles/plugins.css): the plugin's own SVG, else
+/// the first letter of its name on a gradient picked from its id.
+class CcPluginMark extends StatelessWidget {
+  const CcPluginMark({super.key, required this.moduleId, required this.name, this.svg, this.size = 42});
+  final String moduleId;
+  final String name;
+  final String? svg;
+  final double size;
+
+  static const _tones = [
+    [Color(0xFF7DD3FC), Color(0xFF3B82F6), Color(0xFF2563EB)],
+    [Color(0xFFF9A8D4), Color(0xFFEC4899), Color(0xFFDB2777)],
+    [Color(0xFF5EEAD4), Color(0xFF14B8A6), Color(0xFF0D9488)],
+    [Color(0xFFA5B4FC), Color(0xFF6366F1), Color(0xFF4F46E5)],
+    [Color(0xFFFCD34D), Color(0xFFF59E0B), Color(0xFFEA7A0C)],
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    var h = 0;
+    for (final u in moduleId.codeUnits) {
+      h = (h * 31 + u) & 0xFFFFFFFF;
+    }
+    final own = svg;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular((size * .27).roundToDouble()),
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: own != null
+            ? SvgPicture.string(own, fit: BoxFit.contain)
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: const Alignment(-.35, -1),
+                    end: const Alignment(.35, 1),
+                    colors: _tones[h % 5],
+                    stops: const [0, .55, 1],
+                  ),
+                ),
+                child: Center(
+                  child: Text(
+                    name.isEmpty ? '' : name.substring(0, 1).toUpperCase(),
+                    style: TextStyle(
+                      color: const Color(0xFFFFFFFF),
+                      fontSize: (size * .4).roundToDouble(),
+                      fontWeight: FontWeight.w800,
+                      height: 1,
+                    ),
+                  ),
+                ),
+              ),
       ),
     );
   }

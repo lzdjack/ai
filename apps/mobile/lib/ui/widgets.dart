@@ -49,6 +49,7 @@ class CcGlass extends StatelessWidget {
     required this.child,
     this.radius = CcSize.mGroupR,
     this.raised = false,
+    this.overlay = false,
     this.blur = false,
     this.padding,
     this.shadow = false,
@@ -58,6 +59,9 @@ class CcGlass extends StatelessWidget {
 
   /// `--glass-2` (a card lifted off the panel) instead of `--glass`
   final bool raised;
+
+  /// `--glass-overlay` (nearly opaque): a popover over what the glass can't blur, such as a plugin's page
+  final bool overlay;
   final bool blur;
   final bool shadow;
   final EdgeInsetsGeometry? padding;
@@ -69,7 +73,7 @@ class CcGlass extends StatelessWidget {
     Widget box = Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: raised ? c.glass2 : c.glass,
+        color: overlay ? c.glassOverlay : (raised ? c.glass2 : c.glass),
         borderRadius: r,
         border: Border.all(color: c.stroke),
         boxShadow: shadow ? _shadow(context.ccDark) : null,
