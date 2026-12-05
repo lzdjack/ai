@@ -6,6 +6,7 @@ import {
   CraftSlotSchema,
   DecideConfirmRequest,
   PluginSettingsQuery,
+  PluginAppQuery,
   RenderViewRequest,
   SavePluginSettingsRequest,
   RunCraftRequest,
@@ -55,6 +56,7 @@ export function moduleRoutes(
   a: AccountSettings,
   s: SourceSettings,
   plugins?: PluginSettings,
+  apps: view.AppSandboxSettings = view.APP_SANDBOX_DEFAULT,
 ) {
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
@@ -208,7 +210,26 @@ export function moduleRoutes(
 
   // what plugins show (06 §12.2 views): the slots, one view drawn now, 「插件设置」, bell cards
   app.get('/v1/workspaces/:ws/views', { schema: { params: Workspace } }, async (req) =>
-    view.listViews(db, s, user(req), p(req).ws),
+    view.listViews(db, s, apps, user(req), p(req).ws),
+  );
+  // a page's or tab's own interface (MCP Apps, 06 §12.2 「两种渲染」)
+  app.get(
+    '/v1/workspaces/:ws/modules/:id/views/:view/app',
+    { schema: { params: View, querystring: PluginAppQuery } },
+    async (req) => {
+      const x = req.params as Static<typeof View>;
+      return view.pluginApp(
+        db,
+        s,
+        plugins,
+        apps,
+        user(req),
+        x.ws,
+        x.id,
+        x.view,
+        req.query as PluginAppQuery,
+      );
+    },
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/views/:view/render',

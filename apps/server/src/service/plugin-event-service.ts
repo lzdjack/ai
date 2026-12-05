@@ -12,6 +12,7 @@ import {
   type HostEvent,
   type HostEventTopic,
   type PluginCall,
+  type PluginResourceRequest,
   type PluginViewRequest,
 } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
@@ -127,7 +128,11 @@ export function leaseOfToken(token: string): Lease | null {
 export function runPlugin(
   o: { timeoutMs: number; memoryMb: number },
   specifier: string,
-  work: { event: HostEvent } | { call: PluginCall } | { view: PluginViewRequest },
+  work:
+    | { event: HostEvent }
+    | { call: PluginCall }
+    | { view: PluginViewRequest }
+    | { resource: PluginResourceRequest },
   host: HostAccess,
 ): Promise<{ error: string | null; result?: unknown }> {
   return new Promise((resolve) => {

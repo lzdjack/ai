@@ -12,16 +12,20 @@ import { ADMIN_PAGE_HEADERS } from './admin-web.ts';
 const PAGE = 'index.html';
 export const DESKTOP_UPDATES_PREFIX = '/desktop/updates/';
 
-/** The workbench's headers: /admin's, plus evidence videos played from blobs. */
-const PAGE_HEADERS: Record<string, string> = {
+/**
+ * The workbench's headers: /admin's, plus evidence videos played from blobs and the sandbox page that
+ * plugin interfaces are rendered in (06 §12.2 「两种渲染」), on its own origin.
+ */
+const pageHeaders = (sandboxUrl: string): Record<string, string> => ({
   ...ADMIN_PAGE_HEADERS,
-  'content-security-policy': `${ADMIN_PAGE_HEADERS['content-security-policy']}; media-src 'self' blob:`,
-};
+  'content-security-policy': `${ADMIN_PAGE_HEADERS['content-security-policy']}; media-src 'self' blob:; frame-src ${new URL(sandboxUrl).origin}`,
+});
 
 /** Serves `dir` (the renderer's build) at the root; false when it has not been built. */
-export function desktopWebRoutes(app: FastifyInstance, dir: string): boolean {
+export function desktopWebRoutes(app: FastifyInstance, dir: string, sandboxUrl: string): boolean {
   const page = path.join(dir, PAGE);
   if (!fs.existsSync(page)) return false;
+  const PAGE_HEADERS = pageHeaders(sandboxUrl);
   void app.register(fastifyStatic, {
     root: dir,
     prefix: '/',
