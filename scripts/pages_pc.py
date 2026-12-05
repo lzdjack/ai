@@ -2002,6 +2002,87 @@ def p_tkrolledback():
     return ticket_list().replace("第 2 轮交付 · 验证 3/4", "修复完成 · 正式已回滚") + main + right
 
 
+def p_pubrolledback():
+    """Dock 发布 · 正式已回滚（M2r 走查）：被紧急回滚的那次正式发布不再写「已生效」，写回到哪一版、谁、什么时候。"""
+    global PUBS
+    keep = PUBS
+    done = [("pubrb", "张某", "#8FD8C9,#3FAE9A", "red", "TK-20811 → 正式环境", "j", "已回滚到 3.8.0 · 林某 09:12", "", "red", None)] + keep[2][2][1:]
+    PUBS = keep[:2] + [("已完成", None, done)]
+    lst = pub_list("pubrb")
+    PUBS = keep
+    prod_v = f'''<div class="col g6" style="flex:1;min-width:0">
+  <div class="row g8"><span class="ic-box" style="width:22px;height:22px;border-radius:7px;background:{PROD_G}">{I("server",12)}</span><span class="f13 w7">正式环境</span><span class="tag tg-r">已回滚</span></div>
+  <div class="row g8"><span class="mono f15 w6 t3" style="text-decoration:line-through">3.8.1</span><span class="t3">{I("arrowr",14)}</span><span class="mono f15 w7">3.8.0</span><span class="f12 t3 grow ell" style="text-align:right">林某 · 今天 09:12</span></div></div>'''
+    env = f'''<div class="card row g16" style="padding:12px 16px;align-items:stretch">{prod_v}<span style="width:1px;background:var(--hair)"></span>{_env("测试环境","3.8.1-fix.1","","复测通过","g","王某 · 昨天 16:40",TEST_G,True)}</div>'''
+    banner = f'''<div class="row g10" style="padding:12px 14px;border-radius:14px;background:color-mix(in srgb,var(--red) 10%,transparent);align-items:flex-start">{I("history",18,style="color:var(--ink-red);margin-top:1px")}<div class="col grow" style="min-width:0">
+  <div class="f13" style="line-height:1.55"><b>这次发布已被紧急回滚，正式环境现在是 3.8.0</b></div>
+  <div class="f12 t2" style="margin-top:3px;line-height:1.55">林某 今天 09:12 回滚 · “导出按钮点了没反应，先回退” · 配置读回一致 · 再发一次正式后恢复正常显示</div></div><span class="f12 lnk" style="flex:none;margin-top:2px">看回滚详情 ›</span></div>'''
+    pipe = _pipe([("合回主分支", "ok", "张某审核 MR !204"), ("打包上传", "ok", "tita build · 58 秒"), ("发布到正式", "ok", "tita release · 6 秒"), ("核对生效", "ok", "提交号对上"), ("通知", "ok", "已通知修复人和测试人")])
+    ok = '<span class="tag tg-g">成功</span>'
+    rows = [("合回主分支", 'MR <span class="mono">!204</span> · 张某审核 · 合入后 <span class="mono">4d9e2b7</span>', "昨天 17:02", ok, False),
+            ("打包上传", '<span class="mono">tita build</span> · 产物 <span class="mono">3.8.1</span> 已传 OSS', "17:05 – 17:06", ok, False),
+            ("发布到正式", '<span class="mono">tita release --app okr --env PRO</span>', "17:08", ok, False),
+            ("核对生效", 'Apollo PRO 提交号 <span class="mono">4d9e2b7</span> · 对上', "17:08", ok, False),
+            ("紧急回滚", '林某 · 回到 <span class="mono">3.8.0</span> · 配置读回一致', "今天 09:12", '<span class="tag tg-r">已回滚</span>', False)]
+    main = f'''<main class="glass pn grow" style="min-width:0">
+{pub_head(PROD_G, "rocket", "TK-20811 第 1 轮 → 正式环境", "发布任务 R-0409 · 发起人 张某 · 昨天 17:08 生效", pill_c("red", "已回滚"), tk_bar("OKR：周报导出按钮点了没反应", "TK-20811 · 修复完成 · 修复人 张某", "JIRA"))}
+<div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
+  {env}
+  {banner}
+  {pipe}
+  {_table(rows, note="每步单独记录 · 回滚也记在这里")}
+</div>
+</main>'''
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">测试记录</div>
+  <div class="row g8" style="padding:6px 0"><span class="tag tg-g">通过</span><span class="mono f12">3.8.1-fix.1</span><span class="f12 t3 grow" style="text-align:right">王某 · 昨天</span></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
+  <div class="log t2"><div class="ln"><span class="ts">09:12:03</span>林某回滚 PRO 到 3.8.0</div><div class="ln"><span class="ts">09:12:09</span>Apollo 已回退 ✓</div><div class="ln"><span class="ts">09:12:11</span>配置读回一致 ✓</div></div>
+  <div class="f12 lnk" style="margin-top:6px">查看完整日志 ›</div></div>''')
+    return lst + main + right
+
+
+def p_workwait():
+    """工单 · 修复中 · 等执行器（M2r 走查）：这一轮要的引擎没有在线的执行器在跑，写明在等什么、能做什么。"""
+    head = ticket_head("对话", title="考勤：导出月报后部门名显示乱码", tid="TK-20840",
+                       meta='TK-20840 · <span style="color:var(--ink-orange)">P2</span> · 考勤 / 月报导出 · 修复人 林某',
+                       pill=("p-teal", "AI 修复中 · 第 1 轮"))
+    head = head.replace('class="pill p-teal" style="flex:none"', 'class="pill" style="flex:none;color:var(--ink-orange);background:color-mix(in srgb,var(--orange) 15%,transparent)"').replace("AI 修复中 · 第 1 轮", "等执行器 · 第 1 轮")
+    steps = ["准备环境", "AI 修复", "修后检查", "代码审核"]
+    sb = "".join(f'<span style="white-space:nowrap" class="stp{" w6" if i == 0 else " t3"}"{" style=\"color:var(--ink-orange)\"" if i == 0 else ""}>{I("clock",14,2.2) if i == 0 else EMPTY_CK}{n}</span>' for i, n in enumerate(steps))
+    main = f'''<main class="glass pn grow" style="min-width:0">
+{head}
+<div class="col g12 grow" style="padding:12px 26px 6px;min-height:0;justify-content:flex-end;overflow:hidden">
+  <div class="card flat" style="padding:12px 16px;margin-left:40px">
+    <div class="row g8"><span class="sc10 sc-t">Tita</span><span class="f13 w7 grow">原单 · 客户反馈</span><span class="f12 t3">反馈人 赵磊 · 今天 13:50 · 附件 1</span></div>
+    <div class="f13 t2" style="margin-top:6px;line-height:1.6">考勤月报导出 Excel，打开后「部门」一列全是乱码，姓名和出勤天数正常。正式环境 2.17.4。</div>
+  </div>
+  <div class="divd">第 1 轮 · 今天 14:05 开始 · 模板「标准前端」</div>
+  <div class="row g10" style="align-items:flex-start"><span class="botav">{I("bot",16)}</span>
+    <div class="col g10 grow" style="min-width:0">
+      <div class="row g10" style="padding:8px 12px;border-radius:12px;background:var(--fill);white-space:nowrap"><span class="tag tg-o" style="height:19px;font-size:10px">流程 4 节点</span>{sb}<span class="grow"></span><span class="f12 t3">已等 25 分钟</span></div>
+      <div class="card" style="padding:14px 16px;border-radius:20px;box-shadow:0 0 0 2px color-mix(in srgb,var(--orange) 45%,transparent)">
+        <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-warn-bg)">{I("server",15,2.2)}</span><span class="f15 w7 grow">没有在线的执行器能跑这一轮</span><span class="f12 t3">14:05 起排队</span></div>
+        <div class="f13 t2" style="margin-top:8px;line-height:1.65">按「全局 AI · 按单选模型」的规则「前端小改动」，这一轮要用 <b>Pi</b> 引擎。现在在线的执行器 Bot-02 跑的是另一个引擎，不会领这一轮。<br>能跑 Pi 的执行器上线后自动开始，不用重新建单。</div>
+        <div class="row g8 f12 t2" style="margin-top:10px;padding:8px 10px;border-radius:10px;background:var(--fill)">{I("msgq",13,style="color:var(--text-3)")}<span class="grow">最后一台跑 Pi 的执行器 Bot-01，今天 13:40 离线</span></div>
+        <div class="row g8" style="margin-top:12px"><span class="btn2 sm a-sec" style="background:var(--fill)">查看执行器</span><span class="btn2 sm a-sec" style="background:var(--fill)">改选模型规则</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+{composer("TK-20840")}
+</main>'''
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">经过</div>
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--green)"></span><i></i></div><div style="padding-bottom:8px"><div class="f13 w6">接单 · 已通知你</div><div class="f12 t3">14:02</div></div></div>
+  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--orange);box-shadow:0 0 0 4px color-mix(in srgb,var(--orange) 20%,transparent)"></span></div><div><div class="f13 w6" style="color:var(--ink-orange)">等执行器</div><div class="f12 t3">要 Pi 引擎 · 已等 25 分钟</div></div></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">接下来</div>
+  <div class="f12 t2" style="line-height:1.7">能跑 Pi 的执行器上线后自动开始。<br>等不了可以接手自己改，或停止本轮。</div>
+  <div class="row g8" style="margin-top:10px"><span class="btn2 sm a-sec" style="background:var(--fill);flex:1">我来接手</span><span class="btn2 sm a-sec" style="background:var(--fill);flex:1">停止本轮</span></div></div>''')
+    lst = ticket_list("20840").replace("浏览器验证中 · 84%", "等执行器 · 已等 25 分钟").replace('<span class="pg10"><i style="width:84%"></i></span>', "")
+    return lst + main + right
+
+
 # ---------- Skills · 版本历史 ----------
 def p_skhistory():
     vers = [("v3", "在用 · 审批", "g", "林某 · 11-19", "加：弹窗里的表单也算", True),
@@ -2856,4 +2937,6 @@ PAGES = {
     "fixerpick": ("补上修复人", "chat", p_fixerpick()),
     "pubpassed": ("工单 · 发布 · 复测通过", "chat", p_pubpassed()),
     "tkrolledback": ("工单 · 发布 · 正式已回滚", "chat", p_tkrolledback()),
+    "pubrolledback": ("发布 · 正式已回滚", "pub", p_pubrolledback()),
+    "workwait": ("工单 · 修复中 · 等执行器", "chat", p_workwait()),
 }

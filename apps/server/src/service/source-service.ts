@@ -650,20 +650,28 @@ export function updateRepo(
       let projectId =
         req.project_id ?? (probed?.ok ? await linkedProject(tx, current, probed.linkDeps) : null);
       if (!projectId) {
-        const name = repo.path.split('/').pop()!;
-        try {
-          // a savepoint: a taken slug must not abort the whole transaction before the retry
-          projectId = (
-            await tx.transaction((sp) =>
-              insertRow(sp, ctx, projects, { name, slug: slugify(name) }),
-            )
-          ).id;
-        } catch (e) {
-          if (pgCode(e) !== '23505') throw e;
-          projectId = (
-            await insertRow(tx, ctx, projects, { name, slug: `${slugify(name)}-${id.slice(0, 4)}` })
-          ).id;
+        // named after the repository; when another project has that name, after its whole path
+        // (demo/demo-web), so pickers such as 新建工单 tell them apart
+        const short = repo.path.split('/').pop()!;
+        const tries = [
+          { name: short, slug: slugify(short) },
+          ...(repo.path === short ? [] : [{ name: repo.path, slug: slugify(repo.path) }]),
+        ];
+        for (const t of tries) {
+          try {
+            // a savepoint: a taken slug must not abort the whole transaction before the retry
+            projectId = (await tx.transaction((sp) => insertRow(sp, ctx, projects, t))).id;
+            break;
+          } catch (e) {
+            if (pgCode(e) !== '23505') throw e;
+          }
         }
+        projectId ??= (
+          await insertRow(tx, ctx, projects, {
+            name: repo.path,
+            slug: `${slugify(repo.path)}-${id.slice(0, 4)}`,
+          })
+        ).id;
         // the creator sees the new project for the rest of this transaction (trigger
         // cc_project_visible_to_creator, functions.sql)
       }

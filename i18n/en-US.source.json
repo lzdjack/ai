@@ -1031,6 +1031,7 @@
   "wb.rail.none": "bda050585a00",
   "wb.rail.not_started": "f6e0d6919f8e",
   "wb.rail.release_ready": "5f9f3adb325d",
+  "wb.rail.release_rolled_back": "bc7794b32931",
   "wb.rail.platform_none": "462687bb37aa",
   "wb.rail.platform_waiting": "99e5109f9192",
   "wb.rail.platform_done": "de87aee03697",

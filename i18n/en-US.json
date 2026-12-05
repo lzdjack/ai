@@ -1031,6 +1031,7 @@
   "wb.rail.none": "—",
   "wb.rail.not_started": "Not started",
   "wb.rail.release_ready": "Ready to release to test",
+  "wb.rail.release_rolled_back": "Rolled back on production",
   "wb.rail.platform_none": "Manual tickets need no confirmation",
   "wb.rail.platform_waiting": "Needs your confirmation",
   "wb.rail.platform_done": "Confirmed · {at}",

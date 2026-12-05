@@ -97,6 +97,8 @@ interface FixConfig {
   browser_repro?: boolean;
   /** the Bot's own browser on the test environment (06 §5.2); production may only be looked at */
   browser?: { env_url: string; read_only: boolean };
+  /** the language people read the Bot's text in: the project's default locale (06 §9.3) */
+  lang?: string;
   /** what the workspace adds to every AI step (全局 AI 「共用修复提示词」) */
   shared_prompt?: string;
   /** when to stop and leave it to people (全局 AI 「什么时候停下来找人」) */
@@ -161,6 +163,17 @@ const browserRepos = (step: StepAssignment, cfg: FixConfig) =>
   cfg.browser_repro === false
     ? []
     : step.repos.filter((r) => r.verify_strategy === 'browser_dist_replace');
+
+const LANG_NAMES: Record<string, string> = { 'zh-CN': 'Simplified Chinese', 'en-US': 'English' };
+
+/** What people read (root cause, summary, attempts, questions) in the project's language. */
+function langPrompt(cfg: FixConfig): string {
+  const name = cfg.lang && (LANG_NAMES[cfg.lang] ?? cfg.lang);
+  if (!name) return '';
+  return `
+- Write every text people read (root_cause, summary, attempts, questions and reasons) in ${name}.
+  Keep code, file paths, identifiers and commands as they are.`;
+}
 
 function stopPrompt(cfg: FixConfig): string {
   const when = cfg.stop?.when ?? [];
@@ -237,7 +250,7 @@ ${repos}
   changes included.
 - When you cannot go on without information only a person has (which account or role to use,
   what the expected behavior is), call ${ASK_USER} once instead and stop, before changing code; this
-  step starts over with the answer. Do not ask what the code or the report can tell you.${stopPrompt(cfg)}${
+  step starts over with the answer. Do not ask what the code or the report can tell you.${langPrompt(cfg)}${stopPrompt(cfg)}${
     cfg.shared_prompt ? `\n\nFor every fix of this team:\n${cfg.shared_prompt}` : ''
   }${ratchetPrompt(cfg.ratchet)}${skillsPrompt(cfg.skills)}${atlasPrompt(atlas)}${cfg.instructions ? `\n\n${cfg.instructions}` : ''}`;
 }

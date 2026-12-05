@@ -135,6 +135,26 @@ export function releaseRowVM(
   }
 }
 
+/**
+ * Where a ticket's release stands, as its Dock row says it: the newest round, production before test
+ * (the 对话 tab's 「发布 · 复测」). null: nothing of it is in the list.
+ */
+export function ticketReleaseNote(
+  list: ReleaseListDTO,
+  ticketId: string,
+  t: Translate,
+  now = new Date(),
+): string | null {
+  const row = list.items
+    .filter((x) => x.ticket_id === ticketId && x.state !== 'cancelled')
+    .sort(
+      (a, b) =>
+        b.round_no - a.round_no ||
+        Number(b.stage === 'production') - Number(a.stage === 'production'),
+    )[0];
+  return row ? releaseRowVM(row, list.people, t, now).note : null;
+}
+
 export function groupReleases(
   list: ReleaseListDTO,
   scope: 'mine' | 'all',
