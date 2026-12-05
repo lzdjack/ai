@@ -4324,5 +4324,18 @@
   "own.mcp.note_apps": "Interfaces open in a separate isolated frame with no one's sign-in. They can only get data through the capabilities picked above. The service may read and write the picked data only during each call; access ends when the call does.",
   "pl.app.from": "Interface from the plugin “{name}”",
   "error.custom.app_gone": "The service no longer offers this interface. Reconnect and pick again",
-  "error.capability.app_only": "This capability can only be used in the plugin's own interface"
+  "error.capability.app_only": "This capability can only be used in the plugin's own interface",
+  "m.login.footer": "Connect GitLab / Jira / Tita through connectors after signing in",
+  "m.login.register_footer": "By signing up you agree to the Terms of Service and Privacy Policy",
+  "m.login.register_submit": "Create CloudCraft account",
+  "m.login.code_placeholder": "6-digit code",
+  "m.login.server_down": "Can't reach the server. Check your network and try again",
+  "m.home.search": "Search tickets, MRs, releases",
+  "m.home.card.waiting_you": "Your call",
+  "m.home.card.bot_asking": "Bot asking",
+  "m.home.card.bot_fixing": "Fixing",
+  "m.home.all": "All {count}",
+  "m.home.retry": "Reload",
+  "m.home.load_failed": "Couldn't load tickets",
+  "m.tab.soon": "This page isn't on mobile yet. Use it on your computer for now"
 }

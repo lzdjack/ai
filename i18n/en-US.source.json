@@ -4324,5 +4324,18 @@
   "own.mcp.note_apps": "45e088ab9bcb",
   "pl.app.from": "a34a0a9aa011",
   "error.custom.app_gone": "f7fc8f3188ba",
-  "error.capability.app_only": "cf893a480ca9"
+  "error.capability.app_only": "cf893a480ca9",
+  "m.login.footer": "22d55ac10b4c",
+  "m.login.register_footer": "485f04691568",
+  "m.login.register_submit": "adfddfdda93a",
+  "m.login.code_placeholder": "f0b7e00f07db",
+  "m.login.server_down": "a56cb0a0355d",
+  "m.home.search": "8cffca6de560",
+  "m.home.card.waiting_you": "fb8389a06933",
+  "m.home.card.bot_asking": "1a27d6e2a0de",
+  "m.home.card.bot_fixing": "8878fa93aca2",
+  "m.home.all": "bc3d8dc3962f",
+  "m.home.retry": "7bdd5ce1e298",
+  "m.home.load_failed": "4c133a990fe6",
+  "m.tab.soon": "14b6a112f9e4"
 }
