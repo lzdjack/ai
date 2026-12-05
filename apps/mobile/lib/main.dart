@@ -1,13 +1,13 @@
 // 云匠 phone app (M3b). The server comes from `--dart-define=CC_SERVER=<地址>`; by default the local cc-app.
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app.dart';
-import 'core/session.dart';
 
-const server = String.fromEnvironment('CC_SERVER', defaultValue: 'http://127.0.0.1:4100');
+/// A failed read is shown, not retried behind the user's back: a 401 is already refreshed in the client, and
+/// pull-down reads again.
+Duration? noRetry(int count, Object error) => null;
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  final session = Session(baseUrl: server, locale: 'zh-CN')..restore();
-  runApp(CcApp(session: session));
+  runApp(const ProviderScope(retry: noRetry, child: CcApp()));
 }

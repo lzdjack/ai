@@ -1,6 +1,7 @@
 // 工单 (定稿图 `移动端` screen 1, 01 §5): date and the big title, bell and avatar; search; three count cards;
 // the 「我的」 tickets grouped by what waits on whom, as iOS inset groups.
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../api/export.dart';
@@ -11,53 +12,17 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
 
-/// Tickets of the current workspace, read again on pull-down.
-class TicketsModel extends ChangeNotifier {
-  TicketsModel(this.session);
-  final Session session;
-  List<TicketSummary>? items;
-  ApiFailure? failure;
-  bool loading = false;
-
-  /// tickets whose next step waits on me: the 工单 tab's badge, as on PC's Dock
-  int get waitingCount => (items ?? const <TicketSummary>[])
-      .where(
-        (x) =>
-            (x.isAssignee && (x.status == TicketSummaryStatus.inReview || x.status == TicketSummaryStatus.needsHelp)) ||
-            x.waitingOnMe != null,
-      )
-      .length;
-
-  Future<void> load() async {
-    final ws = session.workspaceId;
-    if (ws == null) return;
-    loading = true;
-    notifyListeners();
-    try {
-      items = (await session.api.tickets.getWorkspacesTickets(ws: ws)).items;
-      failure = null;
-    } on Object catch (e) {
-      failure = ApiFailure.from(e);
-    } finally {
-      loading = false;
-      notifyListeners();
-    }
-  }
-}
-
-class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.session, required this.tickets, required this.onOpen});
-  final Session session;
-  final TicketsModel tickets;
+class HomePage extends ConsumerStatefulWidget {
+  const HomePage({super.key, required this.onOpen});
 
   /// a page the phone does not have yet (ticket, notifications, account)
   final VoidCallback onOpen;
 
   @override
-  State<HomePage> createState() => _HomePageState();
+  ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends ConsumerState<HomePage> {
   final _search = TextEditingController();
   TicketGroup? _filter;
 
@@ -79,14 +44,16 @@ class _HomePageState extends State<HomePage> {
     final c = context.cc;
     final locale = Localizations.localeOf(context).toLanguageTag();
     final now = DateTime.now();
-    final me = widget.session.me!;
-    final unread = (widget.session.workspace?.unreadNotifications ?? 0) > 0;
+    final auth = ref.watch(authProvider);
+    final me = auth.me!;
+    final unread = (auth.workspace?.unreadNotifications ?? 0) > 0;
+    final tickets = ref.watch(ticketsProvider);
+    final reload = ref.read(ticketsProvider.notifier).reload;
 
-    return ListenableBuilder(
-      listenable: widget.tickets,
-      builder: (context, _) {
+    return Builder(
+      builder: (context) {
         final q = _search.text.trim().toLowerCase();
-        final items = (widget.tickets.items ?? const <TicketSummary>[])
+        final items = (tickets.value ?? const <TicketSummary>[])
             .where((x) => q.isEmpty || x.title.toLowerCase().contains(q) || x.no.toLowerCase().contains(q))
             .toList();
         final groups = groupTickets(items, l, now);
@@ -102,7 +69,7 @@ class _HomePageState extends State<HomePage> {
         return CustomScrollView(
           physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
           slivers: [
-            CupertinoSliverRefreshControl(onRefresh: widget.tickets.load),
+            CupertinoSliverRefreshControl(onRefresh: reload),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
               sliver: SliverList.list(
@@ -163,10 +130,10 @@ class _HomePageState extends State<HomePage> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  if (widget.tickets.items == null && widget.tickets.failure == null)
+                  if (!tickets.hasValue && !tickets.hasError)
                     const Padding(padding: EdgeInsets.only(top: 40), child: CupertinoActivityIndicator())
-                  else if (widget.tickets.failure != null && widget.tickets.items == null)
-                    _LoadFailed(onRetry: widget.tickets.load)
+                  else if (tickets.hasError && !tickets.hasValue)
+                    _LoadFailed(onRetry: reload)
                   else if (shown.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 40),
