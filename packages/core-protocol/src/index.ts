@@ -1,6 +1,7 @@
 // Contracts shared by cc-app, executors and clients (docs/07 §2.2). TypeBox definitions and the
 // engine plugin interface.
 export * from './agent-runtime.ts';
+export * from './api-common.ts';
 export * from './api-accounts.ts';
 export * from './api-admin.ts';
 export * from './api-assistant.ts';

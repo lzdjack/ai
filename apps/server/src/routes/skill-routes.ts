@@ -7,6 +7,9 @@ import {
   SkillAiRequest,
   SkillRolloutRequest,
   SkillVersionRequest,
+  ProjectSkillList,
+  SkillDetail,
+  SkillList,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -41,8 +44,10 @@ export function skillRoutes(
   };
   const p = (req: FastifyRequest) => req.params as P;
 
-  app.get('/v1/workspaces/:ws/projects/:id/skills', { schema: { params: Project } }, async (req) =>
-    sk.projectSkillList(db, user(req), p(req).ws, p(req).id!),
+  app.get(
+    '/v1/workspaces/:ws/projects/:id/skills',
+    { schema: { params: Project, response: { 200: ProjectSkillList } } },
+    async (req) => sk.projectSkillList(db, user(req), p(req).ws, p(req).id!),
   );
   app.put(
     '/v1/workspaces/:ws/projects/:id/skills/:sid',
@@ -50,8 +55,13 @@ export function skillRoutes(
     async (req) =>
       sk.setProjectSkill(db, user(req), p(req).ws, p(req).id!, p(req).sid!, req.body as never),
   );
-  app.get('/v1/workspaces/:ws/skills', { schema: { params: Workspace } }, async (req) =>
-    sk.workspaceSkillList(db, user(req), p(req).ws, (tx) => assist.linkSourcesOf(tx, s, user(req))),
+  app.get(
+    '/v1/workspaces/:ws/skills',
+    { schema: { params: Workspace, response: { 200: SkillList } } },
+    async (req) =>
+      sk.workspaceSkillList(db, user(req), p(req).ws, (tx) =>
+        assist.linkSourcesOf(tx, s, user(req)),
+      ),
   );
   app.post(
     '/v1/workspaces/:ws/skills/read-link',
@@ -89,8 +99,10 @@ export function skillRoutes(
       return reply.code(201).send(s);
     },
   );
-  app.get('/v1/workspaces/:ws/skills/:sid', { schema: { params: Skill } }, async (req) =>
-    sk.skillDetail(db, user(req), p(req).ws, p(req).sid!),
+  app.get(
+    '/v1/workspaces/:ws/skills/:sid',
+    { schema: { params: Skill, response: { 200: SkillDetail } } },
+    async (req) => sk.skillDetail(db, user(req), p(req).ws, p(req).sid!),
   );
   app.post(
     '/v1/workspaces/:ws/skills/:sid/versions',

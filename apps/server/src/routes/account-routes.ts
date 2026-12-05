@@ -22,7 +22,23 @@ import {
   UpdatePreferencesRequest,
   UpdateRoleRequest,
   WsTicketRequest,
-  type Bootstrap,
+  AcceptedInvitation,
+  Bootstrap,
+  CreatedInvitation,
+  CreatedWorkspace,
+  InvitationList,
+  InvitationPreview,
+  Me,
+  MemberHandover,
+  MemberList,
+  Ok,
+  OrgUnitList,
+  RegisterResult,
+  ResetLinkPreview,
+  RoleList,
+  TokenPair,
+  WorkspaceDetail,
+  WsTicket,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -73,73 +89,116 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     if (t && hub.signedOut(t.userId, t.issuedAt)) throw new ApiFailure(401, 'auth.session_expired');
   });
 
-  app.get('/v1/bootstrap', async (): Promise<Bootstrap> => ({
-    deploy_mode: s.deployMode,
-    register_mode: s.registerMode,
-    smtp_enabled: s.smtpEnabled,
-  }));
+  app.get(
+    '/v1/bootstrap',
+    { schema: { response: { 200: Bootstrap } } },
+    async (): Promise<Bootstrap> => ({
+      deploy_mode: s.deployMode,
+      register_mode: s.registerMode,
+      smtp_enabled: s.smtpEnabled,
+    }),
+  );
 
-  app.post('/v1/auth/otp', { schema: { body: OtpRequest } }, async (req, reply) => {
-    await accounts.requestOtp(db, s, req.body as Static<typeof OtpRequest>, req.ip);
-    return reply.code(202).send({ ok: true });
-  });
-  app.post('/v1/auth/register', { schema: { body: RegisterRequest } }, async (req, reply) => {
-    const r = await accounts.register(
-      db,
-      s,
-      req.body as Static<typeof RegisterRequest>,
-      req.ip,
-      (uid, inv) => iam.acceptInvitation(db, s, uid, inv, req.ip),
-    );
-    return reply.code(201).send(r);
-  });
-  app.post('/v1/auth/login', { schema: { body: LoginRequest } }, async (req) =>
-    accounts.login(db, s, req.body as Static<typeof LoginRequest>, req.ip),
+  app.post(
+    '/v1/auth/otp',
+    { schema: { body: OtpRequest, response: { 202: Ok } } },
+    async (req, reply) => {
+      await accounts.requestOtp(db, s, req.body as Static<typeof OtpRequest>, req.ip);
+      return reply.code(202).send({ ok: true });
+    },
   );
-  app.post('/v1/auth/password-reset', { schema: { body: ResetPasswordRequest } }, async (req) =>
-    accounts.resetPassword(db, s, req.body as Static<typeof ResetPasswordRequest>, req.ip),
+  app.post(
+    '/v1/auth/register',
+    { schema: { body: RegisterRequest, response: { 201: RegisterResult } } },
+    async (req, reply) => {
+      const r = await accounts.register(
+        db,
+        s,
+        req.body as Static<typeof RegisterRequest>,
+        req.ip,
+        (uid, inv) => iam.acceptInvitation(db, s, uid, inv, req.ip),
+      );
+      return reply.code(201).send(r);
+    },
   );
-  app.post('/v1/auth/initial-password', { schema: { body: InitialPasswordRequest } }, async (req) =>
-    accounts.setInitialPassword(db, s, req.body as Static<typeof InitialPasswordRequest>, req.ip),
+  app.post(
+    '/v1/auth/login',
+    { schema: { body: LoginRequest, response: { 200: TokenPair } } },
+    async (req) => accounts.login(db, s, req.body as Static<typeof LoginRequest>, req.ip),
   );
-  app.get('/v1/auth/reset-link', { schema: { querystring: ResetLinkQuery } }, async (req) =>
-    accounts.previewResetLink(db, s, (req.query as Static<typeof ResetLinkQuery>).token),
+  app.post(
+    '/v1/auth/password-reset',
+    { schema: { body: ResetPasswordRequest, response: { 200: TokenPair } } },
+    async (req) =>
+      accounts.resetPassword(db, s, req.body as Static<typeof ResetPasswordRequest>, req.ip),
   );
-  app.post('/v1/auth/reset-link', { schema: { body: ResetLinkRequest } }, async (req) =>
-    accounts.useResetLink(db, s, req.body as Static<typeof ResetLinkRequest>, req.ip),
+  app.post(
+    '/v1/auth/initial-password',
+    { schema: { body: InitialPasswordRequest, response: { 200: TokenPair } } },
+    async (req) =>
+      accounts.setInitialPassword(db, s, req.body as Static<typeof InitialPasswordRequest>, req.ip),
   );
-  app.post('/v1/auth/refresh', { schema: { body: RefreshRequest } }, async (req) =>
-    accounts.refresh(db, s, (req.body as Static<typeof RefreshRequest>).refresh_token),
+  app.get(
+    '/v1/auth/reset-link',
+    { schema: { querystring: ResetLinkQuery, response: { 200: ResetLinkPreview } } },
+    async (req) =>
+      accounts.previewResetLink(db, s, (req.query as Static<typeof ResetLinkQuery>).token),
   );
-  app.post('/v1/auth/logout', { schema: { body: RefreshRequest } }, async (req, reply) => {
-    await accounts.logout(db, (req.body as Static<typeof RefreshRequest>).refresh_token);
-    return reply.code(204).send();
-  });
-  app.get('/v1/me', async (req) => accounts.me(db, user(req)));
-  app.patch('/v1/me/preferences', { schema: { body: UpdatePreferencesRequest } }, async (req) =>
-    accounts.setPreferences(db, user(req), req.body as UpdatePreferencesRequest),
+  app.post(
+    '/v1/auth/reset-link',
+    { schema: { body: ResetLinkRequest, response: { 200: TokenPair } } },
+    async (req) =>
+      accounts.useResetLink(db, s, req.body as Static<typeof ResetLinkRequest>, req.ip),
+  );
+  app.post(
+    '/v1/auth/refresh',
+    { schema: { body: RefreshRequest, response: { 200: TokenPair } } },
+    async (req) =>
+      accounts.refresh(db, s, (req.body as Static<typeof RefreshRequest>).refresh_token),
+  );
+  app.post(
+    '/v1/auth/logout',
+    { schema: { body: RefreshRequest, response: { 204: Type.Null() } } },
+    async (req, reply) => {
+      await accounts.logout(db, (req.body as Static<typeof RefreshRequest>).refresh_token);
+      return reply.code(204).send();
+    },
+  );
+  app.get('/v1/me', { schema: { response: { 200: Me } } }, async (req) =>
+    accounts.me(db, user(req)),
+  );
+  app.patch(
+    '/v1/me/preferences',
+    { schema: { body: UpdatePreferencesRequest, response: { 200: Me } } },
+    async (req) => accounts.setPreferences(db, user(req), req.body as UpdatePreferencesRequest),
   );
   app.get('/v1/me/sessions', async (req) => accounts.mySessions(db, user(req)));
-  app.post('/v1/me/password', { schema: { body: ChangePasswordRequest } }, async (req) =>
-    accounts.changePassword(
-      db,
-      s,
-      user(req),
-      req.body as Static<typeof ChangePasswordRequest>,
-      req.ip,
-    ),
+  app.post(
+    '/v1/me/password',
+    { schema: { body: ChangePasswordRequest, response: { 200: TokenPair } } },
+    async (req) =>
+      accounts.changePassword(
+        db,
+        s,
+        user(req),
+        req.body as Static<typeof ChangePasswordRequest>,
+        req.ip,
+      ),
   );
 
-  app.post('/v1/workspaces', { schema: { body: CreateWorkspaceRequest } }, async (req, reply) =>
-    reply
-      .code(201)
-      .send(
-        await iam.createOrgWorkspace(
-          db,
-          user(req),
-          req.body as Static<typeof CreateWorkspaceRequest>,
+  app.post(
+    '/v1/workspaces',
+    { schema: { body: CreateWorkspaceRequest, response: { 201: CreatedWorkspace } } },
+    async (req, reply) =>
+      reply
+        .code(201)
+        .send(
+          await iam.createOrgWorkspace(
+            db,
+            user(req),
+            req.body as Static<typeof CreateWorkspaceRequest>,
+          ),
         ),
-      ),
   );
   // 企业管理后台 ↗: a 60-second one-time code for /admin/#token=… (06 §10.1)
   app.post(
@@ -150,14 +209,20 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
         .code(201)
         .send(await admin.issueHandoff(db, user(req), (req.params as Static<typeof WsParams>).ws)),
   );
-  app.get('/v1/workspaces/:ws', { schema: { params: WsParams } }, async (req) =>
-    iam.workspaceDetail(db, user(req), (req.params as Static<typeof WsParams>).ws),
+  app.get(
+    '/v1/workspaces/:ws',
+    { schema: { params: WsParams, response: { 200: WorkspaceDetail } } },
+    async (req) => iam.workspaceDetail(db, user(req), (req.params as Static<typeof WsParams>).ws),
   );
-  app.get('/v1/workspaces/:ws/members', { schema: { params: WsParams } }, async (req) => ({
-    items: await iam.listMembers(db, user(req), (req.params as Static<typeof WsParams>).ws),
-    next_cursor: null,
-    has_more: false,
-  }));
+  app.get(
+    '/v1/workspaces/:ws/members',
+    { schema: { params: WsParams, response: { 200: MemberList } } },
+    async (req) => ({
+      items: await iam.listMembers(db, user(req), (req.params as Static<typeof WsParams>).ws),
+      next_cursor: null,
+      has_more: false,
+    }),
+  );
 
   app.put(
     '/v1/workspaces/:ws/members/:user/org-units',
@@ -178,7 +243,7 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
   // 停用交接 (06 §2.3): what the member holds, then deactivate with a successor taking it over
   app.get(
     '/v1/workspaces/:ws/members/:user/handover',
-    { schema: { params: MemberParams } },
+    { schema: { params: MemberParams, response: { 200: MemberHandover } } },
     async (req) => {
       const p = req.params as Static<typeof MemberParams>;
       return members.handoverPreview(db, user(req), p.ws, p.user);
@@ -196,7 +261,13 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
 
   app.post(
     '/v1/workspaces/:ws/members/:user/deactivate',
-    { schema: { params: MemberParams, body: DeactivateMemberRequest } },
+    {
+      schema: {
+        params: MemberParams,
+        body: DeactivateMemberRequest,
+        response: { 200: MemberHandover },
+      },
+    },
     async (req) => {
       const p = req.params as Static<typeof MemberParams>;
       return members.deactivateMember(
@@ -226,11 +297,15 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
   );
 
   // roles (06 §2.3, 01 §10.7 「角色与权限」)
-  app.get('/v1/workspaces/:ws/roles', { schema: { params: WsParams } }, async (req) => ({
-    items: await rbac.listRoles(db, user(req), (req.params as Static<typeof WsParams>).ws),
-    next_cursor: null,
-    has_more: false,
-  }));
+  app.get(
+    '/v1/workspaces/:ws/roles',
+    { schema: { params: WsParams, response: { 200: RoleList } } },
+    async (req) => ({
+      items: await rbac.listRoles(db, user(req), (req.params as Static<typeof WsParams>).ws),
+      next_cursor: null,
+      has_more: false,
+    }),
+  );
   app.post(
     '/v1/workspaces/:ws/roles',
     { schema: { params: WsParams, body: CreateRoleRequest } },
@@ -271,11 +346,15 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
   );
 
   // departments (06 §2.3, 01 §10.7)
-  app.get('/v1/workspaces/:ws/org-units', { schema: { params: WsParams } }, async (req) => ({
-    items: await org.listOrgUnits(db, user(req), (req.params as Static<typeof WsParams>).ws),
-    next_cursor: null,
-    has_more: false,
-  }));
+  app.get(
+    '/v1/workspaces/:ws/org-units',
+    { schema: { params: WsParams, response: { 200: OrgUnitList } } },
+    async (req) => ({
+      items: await org.listOrgUnits(db, user(req), (req.params as Static<typeof WsParams>).ws),
+      next_cursor: null,
+      has_more: false,
+    }),
+  );
   app.post(
     '/v1/workspaces/:ws/org-units',
     { schema: { params: WsParams, body: CreateOrgUnitRequest } },
@@ -323,7 +402,13 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
 
   app.post(
     '/v1/workspaces/:ws/invitations',
-    { schema: { params: WsParams, body: CreateInvitationRequest } },
+    {
+      schema: {
+        params: WsParams,
+        body: CreateInvitationRequest,
+        response: { 201: CreatedInvitation },
+      },
+    },
     async (req, reply) =>
       reply
         .code(201)
@@ -337,11 +422,15 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
           ),
         ),
   );
-  app.get('/v1/workspaces/:ws/invitations', { schema: { params: WsParams } }, async (req) => ({
-    items: await iam.listInvitations(db, user(req), (req.params as Static<typeof WsParams>).ws),
-    next_cursor: null,
-    has_more: false,
-  }));
+  app.get(
+    '/v1/workspaces/:ws/invitations',
+    { schema: { params: WsParams, response: { 200: InvitationList } } },
+    async (req) => ({
+      items: await iam.listInvitations(db, user(req), (req.params as Static<typeof WsParams>).ws),
+      next_cursor: null,
+      has_more: false,
+    }),
+  );
   app.delete(
     '/v1/workspaces/:ws/invitations/:id',
     { schema: { params: ItemParams, querystring: RevQuery } },
@@ -357,12 +446,20 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
       return reply.code(204).send();
     },
   );
-  app.get('/v1/invitations/preview', { schema: { querystring: InvitationQuery } }, async (req) =>
-    iam.previewInvitation(db, s, (req.query as Static<typeof InvitationQuery>).invitation, req.ip),
+  app.get(
+    '/v1/invitations/preview',
+    { schema: { querystring: InvitationQuery, response: { 200: InvitationPreview } } },
+    async (req) =>
+      iam.previewInvitation(
+        db,
+        s,
+        (req.query as Static<typeof InvitationQuery>).invitation,
+        req.ip,
+      ),
   );
   app.post(
     '/v1/invitations/accept',
-    { schema: { body: AcceptInvitationRequest } },
+    { schema: { body: AcceptInvitationRequest, response: { 200: AcceptedInvitation } } },
     async (req) => ({
       workspace_id: await iam.acceptInvitation(
         db,
@@ -380,17 +477,21 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     hub = h;
     f.addHook('onClose', async () => h.close());
     await f.register(websocket);
-    f.post('/v1/ws-ticket', { schema: { body: WsTicketRequest } }, async (req) => {
-      try {
-        return await h.issueTicket(
-          user(req),
-          (req.body as Static<typeof WsTicketRequest>).workspace_id,
-        );
-      } catch (e) {
-        if (e instanceof ApiFailure) throw e;
-        throw new ApiFailure(404, 'workspace.not_found');
-      }
-    });
+    f.post(
+      '/v1/ws-ticket',
+      { schema: { body: WsTicketRequest, response: { 200: WsTicket } } },
+      async (req) => {
+        try {
+          return await h.issueTicket(
+            user(req),
+            (req.body as Static<typeof WsTicketRequest>).workspace_id,
+          );
+        } catch (e) {
+          if (e instanceof ApiFailure) throw e;
+          throw new ApiFailure(404, 'workspace.not_found');
+        }
+      },
+    );
     f.get('/v1/ws', { websocket: true, schema: { querystring: WsQuery } }, (socket, req) => {
       const q = req.query as Static<typeof WsQuery>;
       void h.attach(socket, q.ticket, q.since ?? null).then(

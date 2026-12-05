@@ -1,6 +1,7 @@
 // Contracts of departments and members' departments (docs/06 §2.3, 01 §10.7). Wire fields are
 // snake_case.
 import { Type, type Static } from 'typebox';
+import { Page } from './schema-kit.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(t: T) =>
@@ -34,6 +35,8 @@ export const OrgUnitRow = Type.Object({
   rev: Type.Integer(),
 });
 export type OrgUnitRow = Static<typeof OrgUnitRow>;
+export const OrgUnitList = Page(OrgUnitRow);
+export type OrgUnitList = Static<typeof OrgUnitList>;
 
 const UnitName = Type.String({ minLength: 1, maxLength: 40 });
 
@@ -89,6 +92,8 @@ export const RoleRow = Type.Object({
   rev: Type.Integer(),
 });
 export type RoleRow = Static<typeof RoleRow>;
+export const RoleList = Page(RoleRow);
+export type RoleList = Static<typeof RoleList>;
 
 const RoleName = Type.String({ minLength: 1, maxLength: 30 });
 

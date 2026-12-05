@@ -1,6 +1,11 @@
 // /v1 routes of the bell drawer and 设置 → 通知 (docs/06 §2.8, §3.7; 01 §10.8). Everything here is the
 // caller's own: their notices, their switches and quiet hours.
-import { UpdateNotifySettings } from '@cloudcraft/core-protocol';
+import {
+  NotificationList,
+  NotifySettingsView,
+  Ok,
+  UpdateNotifySettings,
+} from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
@@ -25,29 +30,41 @@ export function notifyRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
   };
   const ws = (req: FastifyRequest) => (req.params as Static<typeof WsParams>).ws;
 
-  app.get('/v1/workspaces/:ws/notifications', { schema: { params: WsParams } }, async (req) =>
-    notify.listNotifications(db, user(req), ws(req)),
+  app.get(
+    '/v1/workspaces/:ws/notifications',
+    { schema: { params: WsParams, response: { 200: NotificationList } } },
+    async (req) => notify.listNotifications(db, user(req), ws(req)),
   );
   app.post(
     '/v1/workspaces/:ws/notifications/:id/read',
-    { schema: { params: ItemParams } },
+    { schema: { params: ItemParams, response: { 200: Ok } } },
     async (req) => {
       const p = req.params as Static<typeof ItemParams>;
       return notify.markNotificationRead(db, user(req), p.ws, p.id);
     },
   );
-  app.post('/v1/workspaces/:ws/notifications/read-all', { schema: { params: WsParams } }, (req) =>
-    notify.markAllNotificationsRead(db, user(req), ws(req)),
+  app.post(
+    '/v1/workspaces/:ws/notifications/read-all',
+    { schema: { params: WsParams, response: { 200: Ok } } },
+    (req) => notify.markAllNotificationsRead(db, user(req), ws(req)),
   );
   app.post('/v1/workspaces/:ws/notifications/test', { schema: { params: WsParams } }, (req) =>
     notify.sendTestNotification(db, user(req), ws(req)),
   );
-  app.get('/v1/workspaces/:ws/notify-settings', { schema: { params: WsParams } }, (req) =>
-    notify.notifySettingsOf(db, s, user(req), ws(req)),
+  app.get(
+    '/v1/workspaces/:ws/notify-settings',
+    { schema: { params: WsParams, response: { 200: NotifySettingsView } } },
+    (req) => notify.notifySettingsOf(db, s, user(req), ws(req)),
   );
   app.put(
     '/v1/workspaces/:ws/notify-settings',
-    { schema: { params: WsParams, body: UpdateNotifySettings } },
+    {
+      schema: {
+        params: WsParams,
+        body: UpdateNotifySettings,
+        response: { 200: NotifySettingsView },
+      },
+    },
     (req) =>
       notify.updateNotifySettings(
         db,

@@ -4,6 +4,7 @@
 // sources it named, each source checked against what the server handed it.
 import { Type, type Static } from 'typebox';
 import type { TicketStatus } from './api-tickets.ts';
+import { Nullable } from './schema-kit.ts';
 
 /** What a source of an answer points at; the page turns it into a link to that place. */
 export type CitationKind =
@@ -236,36 +237,38 @@ export const BOT_QUESTION_STATUSES = ['open', 'answered', 'cancelled'] as const;
 export type BotQuestionStatus = (typeof BOT_QUESTION_STATUSES)[number];
 
 /** A screenshot under a question: what it shows is said by the host, not by the model. */
-export interface QuestionEvidence {
-  id: string;
-  round_no: number;
+export const QuestionEvidence = Type.Object({
+  id: Type.String(),
+  round_no: Type.Integer(),
   /** before the fix or after it (the replay's side) */
-  side: 'base' | 'head';
+  side: Type.Union([Type.Literal('base'), Type.Literal('head')]),
   /** the replay's own name of it */
-  name: string;
-  available: boolean;
-}
+  name: Type.String(),
+  available: Type.Boolean(),
+});
+export type QuestionEvidence = Static<typeof QuestionEvidence>;
 
-export interface BotQuestionView {
-  id: string;
-  round_no: number;
+export const BotQuestionView = Type.Object({
+  id: Type.String(),
+  round_no: Type.Integer(),
   /** the step that asked, as its workflow version names it */
-  step_title: string | null;
-  title: string;
-  why: string;
-  tried: string | null;
+  step_title: Nullable(Type.String()),
+  title: Type.String(),
+  why: Type.String(),
+  tried: Nullable(Type.String()),
   /** at most 4 ready answers */
-  options: string[];
+  options: Type.Array(Type.String()),
   /** screenshots it refers to, checked to be this ticket's; url-less when the file was cleared */
-  evidence: QuestionEvidence[];
-  status: BotQuestionStatus;
-  answer: string | null;
-  answered_by: string | null;
-  asked_at: string;
-  answered_at: string | null;
+  evidence: Type.Array(QuestionEvidence),
+  status: Type.Enum(BOT_QUESTION_STATUSES),
+  answer: Nullable(Type.String()),
+  answered_by: Nullable(Type.String()),
+  asked_at: Type.String(),
+  answered_at: Nullable(Type.String()),
   /** 「同时保存为项目规则」: the draft Skill kept from the answer, null: not kept or deleted */
-  rule_skill_id: string | null;
-}
+  rule_skill_id: Nullable(Type.String()),
+});
+export type BotQuestionView = Static<typeof BotQuestionView>;
 
 /** POST /v1/workspaces/:ws/tickets/:id/questions/:qid/answer */
 export const AnswerQuestionRequest = Type.Object({

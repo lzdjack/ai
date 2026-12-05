@@ -18,6 +18,14 @@ import {
   ModuleRevQuery,
   SetAssistantReadsRequest,
   SetModuleStateRequest,
+  DecidedConfirm,
+  McpToolResult,
+  ModuleList,
+  ModuleRow,
+  PluginAppResource,
+  PluginSettingsView,
+  PluginViewList,
+  RenderViewResult,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -67,13 +75,21 @@ export function moduleRoutes(
   const p = (req: FastifyRequest) => req.params as P;
   const rev = (req: FastifyRequest) => (req.query as ModuleRevQuery).rev;
 
-  app.get('/v1/workspaces/:ws/modules', { schema: { params: Workspace } }, async (req) =>
-    mod.listModules(db, s, user(req), p(req).ws),
+  app.get(
+    '/v1/workspaces/:ws/modules',
+    { schema: { params: Workspace, response: { 200: ModuleList } } },
+    async (req) => mod.listModules(db, s, user(req), p(req).ws),
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/install',
     // no body: installed with no Host API scope approved
-    { schema: { params: Module, body: Type.Union([InstallModuleRequest, Type.Null()]) } },
+    {
+      schema: {
+        params: Module,
+        body: Type.Union([InstallModuleRequest, Type.Null()]),
+        response: { 201: ModuleRow },
+      },
+    },
     async (req, reply) =>
       reply
         .code(201)
@@ -90,7 +106,7 @@ export function moduleRoutes(
   );
   app.put(
     '/v1/workspaces/:ws/modules/:id/state',
-    { schema: { params: Module, body: SetModuleStateRequest } },
+    { schema: { params: Module, body: SetModuleStateRequest, response: { 200: ModuleRow } } },
     async (req) =>
       mod.setModuleState(db, s, user(req), p(req).ws, p(req).id, req.body as SetModuleStateRequest),
   );
@@ -163,7 +179,7 @@ export function moduleRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/tools/:tool/call',
-    { schema: { params: Tool, body: CallCapabilityRequest } },
+    { schema: { params: Tool, body: CallCapabilityRequest, response: { 200: McpToolResult } } },
     async (req) => {
       const t = req.params as Static<typeof Tool>;
       return cap.callCapability(
@@ -209,13 +225,15 @@ export function moduleRoutes(
   );
 
   // what plugins show (06 §12.2 views): the slots, one view drawn now, 「插件设置」, bell cards
-  app.get('/v1/workspaces/:ws/views', { schema: { params: Workspace } }, async (req) =>
-    view.listViews(db, s, apps, user(req), p(req).ws),
+  app.get(
+    '/v1/workspaces/:ws/views',
+    { schema: { params: Workspace, response: { 200: PluginViewList } } },
+    async (req) => view.listViews(db, s, apps, user(req), p(req).ws),
   );
   // a page's or tab's own interface (MCP Apps, 06 §12.2 「两种渲染」)
   app.get(
     '/v1/workspaces/:ws/modules/:id/views/:view/app',
-    { schema: { params: View, querystring: PluginAppQuery } },
+    { schema: { params: View, querystring: PluginAppQuery, response: { 200: PluginAppResource } } },
     async (req) => {
       const x = req.params as Static<typeof View>;
       return view.pluginApp(
@@ -233,7 +251,7 @@ export function moduleRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/views/:view/render',
-    { schema: { params: View, body: RenderViewRequest } },
+    { schema: { params: View, body: RenderViewRequest, response: { 200: RenderViewResult } } },
     async (req) => {
       const x = req.params as Static<typeof View>;
       return view.renderView(
@@ -250,7 +268,13 @@ export function moduleRoutes(
   );
   app.get(
     '/v1/workspaces/:ws/modules/:id/settings',
-    { schema: { params: Module, querystring: PluginSettingsQuery } },
+    {
+      schema: {
+        params: Module,
+        querystring: PluginSettingsQuery,
+        response: { 200: PluginSettingsView },
+      },
+    },
     async (req) =>
       cfg.getPluginSettings(
         db,
@@ -263,7 +287,13 @@ export function moduleRoutes(
   );
   app.put(
     '/v1/workspaces/:ws/modules/:id/settings',
-    { schema: { params: Module, body: SavePluginSettingsRequest } },
+    {
+      schema: {
+        params: Module,
+        body: SavePluginSettingsRequest,
+        response: { 200: PluginSettingsView },
+      },
+    },
     async (req) =>
       cfg.savePluginSettings(
         db,
@@ -277,7 +307,7 @@ export function moduleRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/confirmations/:id/decide',
-    { schema: { params: Confirm, body: DecideConfirmRequest } },
+    { schema: { params: Confirm, body: DecideConfirmRequest, response: { 200: DecidedConfirm } } },
     async (req) => {
       const x = req.params as Static<typeof Confirm>;
       const b = req.body as DecideConfirmRequest;

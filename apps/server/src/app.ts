@@ -4,7 +4,8 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import Fastify, { type FastifyError } from 'fastify';
+import type { ApiError } from '@cloudcraft/core-protocol';
+import Fastify, { type FastifyError, type RouteOptions } from 'fastify';
 import { LeaseLostError, RunnerAuthError, type Db } from './db/client.ts';
 import { NotFoundError, RevConflictError } from './db/write.ts';
 import { accountRoutes } from './routes/account-routes.ts';
@@ -36,12 +37,7 @@ import { OutputTooLargeError, type RunnerSettings } from './service/runner-servi
 import type { PluginSettings } from './service/plugin-event-service.ts';
 import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-view-service.ts';
 
-/** Error body for every failed request (07 §2 contract rules): code is `domain.reason`. */
-export interface ApiError {
-  code: string;
-  message: string;
-  data?: unknown;
-}
+export type { ApiError };
 
 export function buildApp(o: {
   db: Db;
@@ -69,6 +65,8 @@ export function buildApp(o: {
   /** the desktop client's update feed, served under /desktop/updates/ (main: CC_DESKTOP_UPDATES_DIR); none: not served */
   desktopUpdatesDir?: string;
   logger?: boolean;
+  /** each route as it is declared: what the API description is made from (pnpm gen, openapi.ts) */
+  onRoute?: (r: RouteOptions) => void;
 }) {
   const evidenceDir = o.evidenceDir ?? path.join(os.tmpdir(), 'cc-evidence');
   const artifactDir = o.artifactDir ?? path.join(os.tmpdir(), 'cc-artifacts');
@@ -78,6 +76,7 @@ export function buildApp(o: {
     genReqId: () => crypto.randomUUID(),
   });
 
+  if (o.onRoute) app.addHook('onRoute', o.onRoute);
   // one id from a click to the executor log (06 §13.5)
   app.addHook('onSend', async (req, reply) => {
     reply.header('x-request-id', req.id);

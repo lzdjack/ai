@@ -150,15 +150,21 @@ export const VerifyRollbackRequest = Type.Object(
 export type VerifyRollbackRequest = Static<typeof VerifyRollbackRequest>;
 
 /** The three results are kept apart: asked for, configured, working again (06 §7.4 item 4). */
-export interface RollbackVerification {
-  readback: 'pending' | 'matched' | 'mismatch' | 'unknown';
+export const RollbackVerification = Type.Object({
+  readback: Type.Union([
+    Type.Literal('pending'),
+    Type.Literal('matched'),
+    Type.Literal('mismatch'),
+    Type.Literal('unknown'),
+  ]),
   /** items that were not as expected when read back */
-  readback_keys?: string[];
-  business: 'pending' | 'passed' | 'failed';
-  business_note?: string;
-  business_by?: string;
-  business_at?: string;
-}
+  readback_keys: Type.Optional(Type.Array(Type.String())),
+  business: Type.Union([Type.Literal('pending'), Type.Literal('passed'), Type.Literal('failed')]),
+  business_note: Type.Optional(Type.String()),
+  business_by: Type.Optional(Type.String()),
+  business_at: Type.Optional(Type.String()),
+});
+export type RollbackVerification = Static<typeof RollbackVerification>;
 
 export interface RollbackRow {
   id: string;

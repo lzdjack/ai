@@ -4,6 +4,7 @@
 // event delivery and inside the project that event is about.
 import { Type, type Static } from 'typebox';
 import type { McpToolResult, PluginCall } from './capabilities.ts';
+import { Nullable } from './schema-kit.ts';
 import type { PluginViewContent, PluginViewRequest } from './plugin-views.ts';
 import type { McpUiResourceContent, PluginResourceRequest } from './plugin-apps.ts';
 
@@ -260,19 +261,21 @@ export interface HostUsage {
 // ---------- what people see of it ----------
 
 /** A card a plugin put into the ticket's conversation. Plain text. */
-export interface PluginCard {
-  id: string;
-  module_id: string;
-  module_name: string;
-  title: string;
-  body: string;
-  link: string | null;
-  created_at: string;
-  updated_at: string;
-}
-export interface PluginBadge {
-  module_id: string;
-  module_name: string;
-  text: string;
-  tone: BadgeTone;
-}
+export const PluginCard = Type.Object({
+  id: Type.String(),
+  module_id: Type.String(),
+  module_name: Type.String(),
+  title: Type.String(),
+  body: Type.String(),
+  link: Nullable(Type.String()),
+  created_at: Type.String(),
+  updated_at: Type.String(),
+});
+export type PluginCard = Static<typeof PluginCard>;
+export const PluginBadge = Type.Object({
+  module_id: Type.String(),
+  module_name: Type.String(),
+  text: Type.String(),
+  tone: Type.Enum(BADGE_TONES),
+});
+export type PluginBadge = Static<typeof PluginBadge>;

@@ -114,11 +114,12 @@ export interface SkillSnapshotEntry {
 export type SkillsSnapshot = Record<string, SkillSnapshotEntry[]>;
 
 /** A Skill a finished step used (node_runs.used_skill_versions; the delivery card's chips). */
-export interface UsedSkill {
-  version_id: string;
-  name: string;
-  version_no: number;
-}
+export const UsedSkill = Type.Object({
+  version_id: Type.String(),
+  name: Type.String(),
+  version_no: Type.Integer(),
+});
+export type UsedSkill = Static<typeof UsedSkill>;
 
 // ---------- API ----------
 

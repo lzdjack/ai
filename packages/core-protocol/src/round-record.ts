@@ -2,7 +2,10 @@
 // the diff snapshots and step logs the executor uploads as evidence files, and the page's view of
 // them. The snapshots make the change readable without the code platform.
 import { Type, type Static } from 'typebox';
-import type { BrowserStep } from './browser-repro.ts';
+import { BrowserStep } from './browser-repro.ts';
+import { Nullable } from './schema-kit.ts';
+
+const Side = Type.Union([Type.Literal('before'), Type.Literal('after')]);
 
 /** Content types of evidence files; the server derives kind and file name from them. */
 export const EVIDENCE_TYPES = {
@@ -37,165 +40,184 @@ export const RECORDING_NAMES = {
  * replay.json (06 §5.2): when each step of the recorded run happened, on the video's clock, and where
  * it acted (box normalized to the viewport, 0–1), so the page draws click rings over the video itself.
  */
-export interface ReplayFile {
-  schema: 1;
-  duration_ms: number;
-  viewport: { width: number; height: number };
-  steps: {
-    step: number;
-    op: string;
-    ok: boolean;
-    start_ms: number;
-    end_ms: number;
-    box: { x: number; y: number; w: number; h: number } | null;
-    /** the page's new errors while the step ran (redacted) */
-    errors: string[];
-  }[];
-}
+export const ReplayFile = Type.Object({
+  schema: Type.Literal(1),
+  duration_ms: Type.Number(),
+  viewport: Type.Object({ width: Type.Number(), height: Type.Number() }),
+  steps: Type.Array(
+    Type.Object({
+      step: Type.Integer(),
+      op: Type.String(),
+      ok: Type.Boolean(),
+      start_ms: Type.Number(),
+      end_ms: Type.Number(),
+      box: Nullable(
+        Type.Object({ x: Type.Number(), y: Type.Number(), w: Type.Number(), h: Type.Number() }),
+      ),
+      /** the page's new errors while the step ran (redacted) */
+      errors: Type.Array(Type.String()),
+    }),
+  ),
+});
+export type ReplayFile = Static<typeof ReplayFile>;
 
 /** Names of the uploaded files that are not screenshots; the number is the repo's place in changes. */
 export const diffName = (vs: 'base' | 'prev', index: number) => `diff-${vs}-${index}`;
 export const STEP_LOG_NAME = 'step-log';
 
 /** Why a file's change is not in the snapshot; never shown as "no change". */
-export type DiffNotLoaded = 'binary' | 'too_large';
+export const DiffNotLoaded = Type.Union([Type.Literal('binary'), Type.Literal('too_large')]);
+export type DiffNotLoaded = Static<typeof DiffNotLoaded>;
 
-export interface DiffFile {
-  path: string;
-  status: 'A' | 'M' | 'D';
-  added: number;
-  deleted: number;
+export const DiffFile = Type.Object({
+  path: Type.String(),
+  status: Type.Union([Type.Literal('A'), Type.Literal('M'), Type.Literal('D')]),
+  added: Type.Integer(),
+  deleted: Type.Integer(),
   /** unified diff from the first @@ on; null when it is not loaded */
-  patch: string | null;
+  patch: Nullable(Type.String()),
   /** the patch holds the whole file as context, so any line can be unfolded */
-  full: boolean;
-  not_loaded: DiffNotLoaded | null;
-}
+  full: Type.Boolean(),
+  not_loaded: Nullable(DiffNotLoaded),
+});
+export type DiffFile = Static<typeof DiffFile>;
 
 /** One repository's change, against where the fix started or against the round before. */
-export interface DiffSnapshot {
-  schema: 1;
-  repo: string;
-  vs: 'base' | 'prev';
-  from_sha: string;
-  to_sha: string;
-  files: DiffFile[];
-}
+export const DiffSnapshot = Type.Object({
+  schema: Type.Literal(1),
+  repo: Type.String(),
+  vs: Type.Union([Type.Literal('base'), Type.Literal('prev')]),
+  from_sha: Type.String(),
+  to_sha: Type.String(),
+  files: Type.Array(DiffFile),
+});
+export type DiffSnapshot = Static<typeof DiffSnapshot>;
 
-export interface StepLogLine {
-  text: string;
+export const StepLogLine = Type.Object({
+  text: Type.String(),
   /** ISO time when the source knows it (engine events) */
-  at?: string;
-  level?: 'warn' | 'error';
-}
+  at: Type.Optional(Type.String()),
+  level: Type.Optional(Type.Union([Type.Literal('warn'), Type.Literal('error')])),
+});
+export type StepLogLine = Static<typeof StepLogLine>;
 
 /** One command or phase of a step. */
-export interface StepLogSection {
+export const StepLogSection = Type.Object({
   /** e.g. head-tests, base-repro, browser-head, deps, agent */
-  kind: string;
-  repo?: string;
-  exit_code?: number;
+  kind: Type.String(),
+  repo: Type.Optional(Type.String()),
+  exit_code: Type.Optional(Type.Integer()),
   /** a base repro is right when it fails; absent when there is nothing to judge */
-  ok?: boolean;
-  lines: StepLogLine[];
+  ok: Type.Optional(Type.Boolean()),
+  lines: Type.Array(StepLogLine),
   /** lines left out at the start */
-  omitted: number;
-}
+  omitted: Type.Integer(),
+});
+export type StepLogSection = Static<typeof StepLogSection>;
 
-export interface StepLog {
-  schema: 1;
-  sections: StepLogSection[];
-}
+export const StepLog = Type.Object({
+  schema: Type.Literal(1),
+  sections: Type.Array(StepLogSection),
+});
+export type StepLog = Static<typeof StepLog>;
 
 // ---------- GET /v1/workspaces/:ws/tickets/:id/rounds/:no ----------
 
-export interface RoundRepoChange {
-  repo: string;
-  branch: string;
-  base_sha: string;
-  head_sha: string;
+export const RoundRepoChange = Type.Object({
+  repo: Type.String(),
+  branch: Type.String(),
+  base_sha: Type.String(),
+  head_sha: Type.String(),
   /** the head of the round delivered before this one, when there is one */
-  prev_sha: string | null;
+  prev_sha: Nullable(Type.String()),
   /** the facts of the delivery ("M src/a.ts"), known even without a snapshot */
-  files: string[];
-  added: number;
-  deleted: number;
+  files: Type.Array(Type.String()),
+  added: Type.Integer(),
+  deleted: Type.Integer(),
   /** evidence ids of the snapshots; null when the executor did not send one */
-  base_diff: string | null;
-  prev_diff: string | null;
-}
+  base_diff: Nullable(Type.String()),
+  prev_diff: Nullable(Type.String()),
+});
+export type RoundRepoChange = Static<typeof RoundRepoChange>;
 
-export interface RoundImage {
+export const RoundImage = Type.Object({
   /** null when the executor's upload did not arrive */
-  evidence_id: string | null;
-  name: string;
-  sha256: string;
-  side: 'before' | 'after';
-  captured_at: string | null;
+  evidence_id: Nullable(Type.String()),
+  name: Type.String(),
+  sha256: Type.String(),
+  side: Side,
+  captured_at: Nullable(Type.String()),
   /** the file was cleaned up after its retention time */
-  purged: boolean;
-}
+  purged: Type.Boolean(),
+});
+export type RoundImage = Static<typeof RoundImage>;
 
 /** How one step went on one build; start / end on that build's video, null without one. */
-export interface RoundStepRun {
-  ok: boolean;
-  error: string | null;
-  actual: string | null;
-  start_ms: number | null;
-  end_ms: number | null;
-}
+export const RoundStepRun = Type.Object({
+  ok: Type.Boolean(),
+  error: Nullable(Type.String()),
+  actual: Nullable(Type.String()),
+  start_ms: Nullable(Type.Number()),
+  end_ms: Nullable(Type.Number()),
+});
+export type RoundStepRun = Static<typeof RoundStepRun>;
 
 /** One step of the browser repro on both builds. */
-export interface RoundBrowserStep {
-  plan: BrowserStep;
-  before: RoundStepRun | null;
-  after: RoundStepRun | null;
-}
+export const RoundBrowserStep = Type.Object({
+  plan: BrowserStep,
+  before: Nullable(RoundStepRun),
+  after: Nullable(RoundStepRun),
+});
+export type RoundBrowserStep = Static<typeof RoundBrowserStep>;
 
 /** The recorded browser run of one build (06 §5.2); trace only for a run that went unexpectedly. */
-export interface RoundVideo {
-  side: 'before' | 'after';
+export const RoundVideo = Type.Object({
+  side: Side,
   /** null when the upload did not arrive */
-  video_id: string | null;
-  replay_id: string | null;
-  trace_id: string | null;
-  duration_ms: number;
-  purged: boolean;
-  trace_purged: boolean;
-}
+  video_id: Nullable(Type.String()),
+  replay_id: Nullable(Type.String()),
+  trace_id: Nullable(Type.String()),
+  duration_ms: Type.Number(),
+  purged: Type.Boolean(),
+  trace_purged: Type.Boolean(),
+});
+export type RoundVideo = Static<typeof RoundVideo>;
 
 /** One repro test file, run before and after the fix (exit codes of its repository's run). */
-export interface RoundTestRun {
-  path: string;
-  before: number | null;
-  after: number | null;
-}
+export const RoundTestRun = Type.Object({
+  path: Type.String(),
+  before: Nullable(Type.Integer()),
+  after: Nullable(Type.Integer()),
+});
+export type RoundTestRun = Static<typeof RoundTestRun>;
 
-export interface RoundLogAttempt {
-  attempt_no: number;
+export const RoundLogAttempt = Type.Object({
+  attempt_no: Type.Integer(),
   /** the executor could not run the attempt before it: this one started by itself (06 §5.8) */
-  auto_retry: boolean;
-  status: string;
-  started_at: string | null;
-  finished_at: string | null;
-  error: string | null;
+  auto_retry: Type.Boolean(),
+  status: Type.String(),
+  started_at: Nullable(Type.String()),
+  finished_at: Nullable(Type.String()),
+  error: Nullable(Type.String()),
   /** why it did not run: a condition, or kept from an earlier round (round:<no>) */
-  skip_reason: string | null;
-  log_id: string | null;
+  skip_reason: Nullable(Type.String()),
+  log_id: Nullable(Type.String()),
   /** what a plugin step said back (06 §12.2); it has no log of its own */
-  output: string | null;
+  output: Nullable(Type.String()),
   /** screenshots taken in this attempt */
-  images: RoundImage[];
-}
+  images: Type.Array(RoundImage),
+});
+export type RoundLogAttempt = Static<typeof RoundLogAttempt>;
 
-export interface RoundLogStep {
-  key: string;
-  title: string | null;
-  node_kind: string;
+export const RoundLogStep = Type.Object({
+  key: Type.String(),
+  title: Nullable(Type.String()),
+  node_kind: Type.String(),
   /** pending until its first attempt */
-  status: string;
-  attempts: RoundLogAttempt[];
-}
+  status: Type.String(),
+  attempts: Type.Array(RoundLogAttempt),
+});
+export type RoundLogStep = Static<typeof RoundLogStep>;
 
 export const REVIEW_MARK_KINDS = ['file', 'evidence'] as const;
 /** What the caller has looked at: their own note, never a gate (06 §6.2). */
@@ -207,19 +229,26 @@ export const SetReviewMark = Type.Object({
 });
 export type SetReviewMark = Static<typeof SetReviewMark>;
 
-export interface RoundRecord {
-  round_no: number;
+export const RoundRecord = Type.Object({
+  round_no: Type.Integer(),
   /** the round delivered before this one, what "against the last round" compares with */
-  prev_round_no: number | null;
-  delivered_at: string | null;
-  repos: RoundRepoChange[];
-  images: RoundImage[];
-  videos: RoundVideo[];
-  browser: { repo: string; env_url: string; steps: RoundBrowserStep[] } | null;
-  tests: RoundTestRun[];
+  prev_round_no: Nullable(Type.Integer()),
+  delivered_at: Nullable(Type.String()),
+  repos: Type.Array(RoundRepoChange),
+  images: Type.Array(RoundImage),
+  videos: Type.Array(RoundVideo),
+  browser: Nullable(
+    Type.Object({
+      repo: Type.String(),
+      env_url: Type.String(),
+      steps: Type.Array(RoundBrowserStep),
+    }),
+  ),
+  tests: Type.Array(RoundTestRun),
   /** the host's verdict of the delivery */
-  checks: { key: string; ok: boolean }[];
-  steps: RoundLogStep[];
+  checks: Type.Array(Type.Object({ key: Type.String(), ok: Type.Boolean() })),
+  steps: Type.Array(RoundLogStep),
   /** the caller's marks as "<kind>:<key>" */
-  seen: string[];
-}
+  seen: Type.Array(Type.String()),
+});
+export type RoundRecord = Static<typeof RoundRecord>;

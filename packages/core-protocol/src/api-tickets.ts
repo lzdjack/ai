@@ -1,9 +1,10 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
-import type { BotQuestionView } from './api-assistant.ts';
-import type { PluginBadge, PluginCard } from './host-api.ts';
-import type { SupplementStatus } from './runner-transport.ts';
-import type { UsedSkill } from './skills.ts';
+import { BotQuestionView } from './api-assistant.ts';
+import { PluginBadge, PluginCard } from './host-api.ts';
+import { Nullable, Page } from './schema-kit.ts';
+import { SUPPLEMENT_STATUSES } from './runner-transport.ts';
+import { UsedSkill } from './skills.ts';
 
 export const TICKET_STATUSES = [
   'pending',
@@ -18,8 +19,10 @@ export type TicketStatus = (typeof TICKET_STATUSES)[number];
 export const ROUND_STATUSES = ['queued', 'fixing', 'needs_help', 'delivered', 'stopped'] as const;
 export type RoundStatus = (typeof ROUND_STATUSES)[number];
 /** who works on a round: the Bot, or a person who took it over (06 §3.1 我来接手) */
-export type RoundExecutor = 'bot' | 'human';
-export type RiskLevel = 'L0' | 'L1' | 'L2';
+export const RoundExecutor = Type.Union([Type.Literal('bot'), Type.Literal('human')]);
+export type RoundExecutor = Static<typeof RoundExecutor>;
+export const RiskLevel = Type.Union([Type.Literal('L0'), Type.Literal('L1'), Type.Literal('L2')]);
+export type RiskLevel = Static<typeof RiskLevel>;
 
 export const CreateTicketRequest = Type.Object({
   title: Type.String({ minLength: 1, maxLength: 120 }),
@@ -55,22 +58,24 @@ export type RejectCategory = (typeof REJECT_CATEGORIES)[number];
 export const RestartFrom = Type.String({ pattern: '^[a-z][a-z0-9_]{0,39}$' });
 
 /** One entry of the "all nodes" dropdown when sending back (01 PC-打回原因, 06 §5.1a). */
-export interface RestartOption {
-  key: string;
-  title: string;
-  phase: 'execution' | 'delivery';
-  node_kind: string;
+export const RestartOption = Type.Object({
+  key: Type.String(),
+  title: Type.String(),
+  phase: Type.Union([Type.Literal('execution'), Type.Literal('delivery')]),
+  node_kind: Type.String(),
   /**
    * may be picked here: an execution node starts the next round from it; a delivery node before the
    * step being decided reruns in place (no new round)
    */
-  selectable: boolean;
-}
-export interface RestartChoices {
-  nodes: RestartOption[];
+  selectable: Type.Boolean(),
+});
+export type RestartOption = Static<typeof RestartOption>;
+export const RestartChoices = Type.Object({
+  nodes: Type.Array(RestartOption),
   /** the template's default (retry_routing), preselected */
-  default: string | null;
-}
+  default: Nullable(Type.String()),
+});
+export type RestartChoices = Static<typeof RestartChoices>;
 
 /**
  * Approve or send back the current round (06 §3.1 "待我审核 → 审核通过 / 打回重修"). The round and
@@ -101,6 +106,15 @@ export const MarkFindingRequest = Type.Object({
 });
 export type MarkFindingRequest = Static<typeof MarkFindingRequest>;
 
+/** where in the change a review comment is about */
+export const ReviewLocation = Type.Object({
+  repo: Type.String({ maxLength: 200 }),
+  path: Type.String({ maxLength: 500 }),
+  line: Type.Optional(Type.Integer({ minimum: 1 })),
+  text: Type.Optional(Type.String({ maxLength: 500 })),
+});
+export type ReviewLocation = Static<typeof ReviewLocation>;
+
 export const ReviewRequest = Type.Object({
   decision: Type.Union([Type.Literal('approve'), Type.Literal('reject')]),
   round_no: Type.Integer({ minimum: 1 }),
@@ -122,14 +136,7 @@ export const ReviewRequest = Type.Object({
    */
   restart_from: Type.Optional(RestartFrom),
   /** code position the comment is about */
-  location: Type.Optional(
-    Type.Object({
-      repo: Type.String({ maxLength: 200 }),
-      path: Type.String({ maxLength: 500 }),
-      line: Type.Optional(Type.Integer({ minimum: 1 })),
-      text: Type.Optional(Type.String({ maxLength: 500 })),
-    }),
-  ),
+  location: Type.Optional(ReviewLocation),
 });
 export type ReviewRequest = Static<typeof ReviewRequest>;
 
@@ -183,15 +190,16 @@ export interface EnvironmentRow {
   entry_url: string;
 }
 
-export interface DeliveryRepoFacts {
-  repo: string;
-  branch: string;
-  base_sha: string;
-  head_sha: string;
-  files: string[];
-  added: number;
-  deleted: number;
-}
+export const DeliveryRepoFacts = Type.Object({
+  repo: Type.String(),
+  branch: Type.String(),
+  base_sha: Type.String(),
+  head_sha: Type.String(),
+  files: Type.Array(Type.String()),
+  added: Type.Integer(),
+  deleted: Type.Integer(),
+});
+export type DeliveryRepoFacts = Static<typeof DeliveryRepoFacts>;
 
 /** Why a round needs no code change (06 §5.7 no_code_fix). */
 export const DIAGNOSIS_CATEGORIES = [
@@ -204,250 +212,289 @@ export const DIAGNOSIS_CATEGORIES = [
 export type DiagnosisCategory = (typeof DIAGNOSIS_CATEGORIES)[number];
 
 /** A conclusion that no code has to change: the model's words, and what the host checked of them. */
-export interface DiagnosisFacts {
-  category: DiagnosisCategory;
+export const DiagnosisFacts = Type.Object({
+  category: Type.Enum(DIAGNOSIS_CATEGORIES),
   /** what it tried, following the report, and what it saw */
-  attempts: string[];
+  attempts: Type.Array(Type.String()),
   /** what people should do now */
-  next_step: string | null;
+  next_step: Nullable(Type.String()),
   /** the host ran its tests on the code as it is and they passed; false: it brought none */
-  verified: boolean;
-}
+  verified: Type.Boolean(),
+});
+export type DiagnosisFacts = Static<typeof DiagnosisFacts>;
+
+const Check = Type.Object({ key: Type.String(), ok: Type.Boolean() });
 
 /** The delivery card (01 §3.4): what the model said, next to what the host established. */
-export interface DeliveryCard {
-  round_no: number;
-  delivered_at: string;
+export const DeliveryCard = Type.Object({
+  round_no: Type.Integer(),
+  delivered_at: Type.String(),
   /** model's words */
-  root_cause: string;
-  summary: string;
-  verification: string;
+  root_cause: Type.String(),
+  summary: Type.String(),
+  verification: Type.String(),
   /** host facts */
-  repos: DeliveryRepoFacts[];
-  checks: { key: string; ok: boolean }[];
-  repro: { tests: string[]; browser: boolean };
+  repos: Type.Array(DeliveryRepoFacts),
+  checks: Type.Array(Check),
+  repro: Type.Object({ tests: Type.Array(Type.String()), browser: Type.Boolean() }),
   /** evidence_id: the file uploaded by the executor (GET …/evidence/:id), null when it is missing */
-  screenshots: { name: string; sha256: string; evidence_id?: string | null }[];
-  touched_tests: string[];
-  risk_level: RiskLevel;
-  risk_reasons: string[];
-  delivery_digest: string;
-  model: string | null;
+  screenshots: Type.Array(
+    Type.Object({
+      name: Type.String(),
+      sha256: Type.String(),
+      evidence_id: Type.Optional(Nullable(Type.String())),
+    }),
+  ),
+  touched_tests: Type.Array(Type.String()),
+  risk_level: RiskLevel,
+  risk_reasons: Type.Array(Type.String()),
+  delivery_digest: Type.String(),
+  model: Nullable(Type.String()),
   /** who made the change; cards delivered before M1b have none (the Bot's) */
-  executor?: RoundExecutor;
+  executor: Type.Optional(RoundExecutor),
   /** executor human: who handed it over */
-  by?: string | null;
+  by: Type.Optional(Nullable(Type.String())),
   /** the Skills the round's AI steps used (06 §5.9); cards delivered before P8d have none */
-  skills?: UsedSkill[];
+  skills: Type.Optional(Type.Array(UsedSkill)),
   /** no code has to change (rounds.delivery_mode no_code_fix); absent: a code fix */
-  diagnosis?: DiagnosisFacts;
-}
+  diagnosis: Type.Optional(DiagnosisFacts),
+});
+export type DeliveryCard = Static<typeof DeliveryCard>;
+
+export const SecondReviewMark = Type.Object({
+  kind: Type.Union([Type.Literal('dismissed'), Type.Literal('attached')]),
+  by_name: Type.String(),
+  at: Type.String(),
+});
+export type SecondReviewMark = Static<typeof SecondReviewMark>;
 
 /** A doubt another model has about a delivery; location: in the change, line of the new file. */
-export interface SecondReviewFinding {
-  id: string;
-  doubt: string;
-  basis: string;
-  location: { repo: string; path: string; line: number | null } | null;
+export const SecondReviewFinding = Type.Object({
+  id: Type.String(),
+  doubt: Type.String(),
+  basis: Type.String(),
+  location: Nullable(
+    Type.Object({ repo: Type.String(), path: Type.String(), line: Nullable(Type.Integer()) }),
+  ),
   /** what a fixer did with it (M2g): 不是问题, or 附到打回 (its text goes into the send-back) */
-  mark?: SecondReviewMark | null;
-}
-
-export interface SecondReviewMark {
-  kind: 'dismissed' | 'attached';
-  by_name: string;
-  at: string;
-}
+  mark: Type.Optional(Nullable(SecondReviewMark)),
+});
+export type SecondReviewFinding = Static<typeof SecondReviewFinding>;
 
 /** The second look at a delivery by another model (06 §5.7 item 6). Decides nothing. */
-export interface SecondReview {
-  status: 'pending' | 'done' | 'failed';
-  model: string | null;
-  findings: SecondReviewFinding[];
+export const SecondReview = Type.Object({
+  status: Type.Union([Type.Literal('pending'), Type.Literal('done'), Type.Literal('failed')]),
+  model: Nullable(Type.String()),
+  findings: Type.Array(SecondReviewFinding),
   /** failed: no_model, same_model, timeout, model_failed, proxy_offline, answer_unreadable, lost */
-  error: string | null;
-  at: string;
-}
+  error: Nullable(Type.String()),
+  at: Type.String(),
+});
+export type SecondReview = Static<typeof SecondReview>;
+
+/** Where a collected ticket came from (06 §4.3); manual tickets have none. */
+export const TicketSource = Type.Object({
+  connector_id: Type.String(),
+  /** what people call it there (OKR-412) */
+  external_key: Nullable(Type.String()),
+  url: Nullable(Type.String()),
+});
+export type TicketSource = Static<typeof TicketSource>;
 
 /** GET /v1/workspaces/:ws/tickets item (newest change first). */
-/** Where a collected ticket came from (06 §4.3); manual tickets have none. */
-export interface TicketSource {
-  connector_id: string;
-  /** what people call it there (OKR-412) */
-  external_key: string | null;
-  url: string | null;
-}
-
-export interface TicketSummary {
-  id: string;
-  no: string;
-  title: string;
-  status: TicketStatus;
+export const TicketSummary = Type.Object({
+  id: Type.String(),
+  no: Type.String(),
+  title: Type.String(),
+  status: Type.Enum(TICKET_STATUSES),
   /** why it is done: completed, cancelled, no_code_fix; null while it is open */
-  close_reason: string | null;
-  priority: string;
-  current_round: number;
+  close_reason: Nullable(Type.String()),
+  priority: Type.String(),
+  current_round: Type.Integer(),
   /** who works on the current round */
-  executor: RoundExecutor;
-  reporter_name: string | null;
+  executor: RoundExecutor,
+  reporter_name: Nullable(Type.String()),
   /** why the current round needs help */
-  help_reason: string | null;
+  help_reason: Nullable(Type.String()),
   /** the Bot asked a question that waits for an answer (06 §5.6; group 「Bot 在问你」) */
-  question_open: boolean;
+  question_open: Type.Boolean(),
   /** the caller is one of its assignees ("我的") */
-  is_assignee: boolean;
+  is_assignee: Type.Boolean(),
   /** a delivery step waits on the caller as tester or MR reviewer (also "我的", 05 steps 6, 9, 10) */
-  waiting_on_me: 'retest' | 'merge_review' | null;
-  source: TicketSource | null;
+  waiting_on_me: Nullable(Type.Union([Type.Literal('retest'), Type.Literal('merge_review')])),
+  source: Nullable(TicketSource),
   /** collected without every fixer found: an identity issue is open (06 §4.4, 01 §10.16) */
-  missing_fixer: boolean;
+  missing_fixer: Type.Boolean(),
   /** approved on review, still waiting for 「我已在原单确认」 on its source (06 §2.7; group 待原平台确认) */
-  platform_pending: boolean;
+  platform_pending: Type.Boolean(),
   /** an emergency rollback took its change off production (the release tab's 「已回滚」) */
-  prod_rolled_back: boolean;
+  prod_rolled_back: Type.Boolean(),
   /** the round waits for an executor that runs its engine (按单选模型): since when; null otherwise */
-  waiting_runner_since: string | null;
-  updated_at: string;
-}
+  waiting_runner_since: Nullable(Type.String()),
+  updated_at: Type.String(),
+});
+export type TicketSummary = Static<typeof TicketSummary>;
+export const TicketList = Page(TicketSummary);
+export type TicketList = Static<typeof TicketList>;
 
 /**
  * Why a round has not started (the conversation's 「等执行器」 card): the engine its route picked has no
  * online executor taking new work.
  */
-export interface WaitingRunnerView {
-  engine_id: string;
+export const WaitingRunnerView = Type.Object({
+  engine_id: Type.String(),
   /** as executors report it; the id when none ever did */
-  engine_name: string;
+  engine_name: Type.String(),
   /** which rule of 「全局 AI · 按单选模型」 picked it (1 = the first) */
-  route_no: number | null;
+  route_no: Nullable(Type.Integer()),
   /** when the round started waiting */
-  since: string;
+  since: Type.String(),
   /** an online executor that runs another engine, and won't take it; null: none is online */
-  online_name: string | null;
+  online_name: Nullable(Type.String()),
   /** the last executor that ran this engine, and when it was last seen; null: none ever did */
-  last: { name: string; at: string } | null;
-}
+  last: Nullable(Type.Object({ name: Type.String(), at: Type.String() })),
+});
+export type WaitingRunnerView = Static<typeof WaitingRunnerView>;
 
 /**
  * 待原平台确认 (06 §2.7, 05 step 13): made when a ticket collected from a platform that wants it
  * (manifest capabilities.requires_external_confirm) passes review; null for every other ticket.
  */
-export interface PlatformConfirmView {
-  status: 'pending' | 'confirmed';
-  confirmed_by_name: string | null;
-  confirmed_at: string | null;
+export const PlatformConfirmView = Type.Object({
+  status: Type.Union([Type.Literal('pending'), Type.Literal('confirmed')]),
+  confirmed_by_name: Nullable(Type.String()),
+  confirmed_at: Nullable(Type.String()),
   /** the source connector's name, as on the source pill */
-  platform: string;
-}
+  platform: Type.String(),
+});
+export type PlatformConfirmView = Static<typeof PlatformConfirmView>;
 
-export interface SourceRecallView {
-  kind: 'recalled' | 'closed';
-  at: string;
+export const SourceRecallView = Type.Object({
+  kind: Type.Union([Type.Literal('recalled'), Type.Literal('closed')]),
+  at: Type.String(),
   /** 「仍然继续修」: who kept it going; null while the warning stands */
-  kept_by_name: string | null;
-  kept_at: string | null;
+  kept_by_name: Nullable(Type.String()),
+  kept_at: Nullable(Type.String()),
   /** the source connector's name, as on the source pill */
-  platform: string;
-}
+  platform: Type.String(),
+});
+export type SourceRecallView = Static<typeof SourceRecallView>;
 
-export interface TicketDetail {
-  id: string;
-  no: string;
-  title: string;
-  body: string;
-  priority: string;
-  status: TicketStatus;
-  close_reason: string | null;
-  project_id: string;
-  current_round: number;
-  rev: number;
+/** One round of a ticket, as its conversation shows it. */
+export const TicketRound = Type.Object({
+  round_no: Type.Integer(),
+  started_at: Type.String(),
+  /** new, code_rejected … (06 §2.5 rounds.cause) */
+  cause: Type.String(),
+  status: Type.Enum(ROUND_STATUSES),
+  reason: Nullable(Type.String()),
+  executor: RoundExecutor,
+  /** 「我来接手」: who took this round over, when, on which branch */
+  takeover: Nullable(
+    Type.Object({
+      by_name: Type.String(),
+      by_me: Type.Boolean(),
+      at: Type.String(),
+      branch: Type.String(),
+      /** handed over, the machine gate has not said yet */
+      checking: Type.Boolean(),
+    }),
+  ),
+  /** notes people sent to the Bot while it ran (06 §5.5), oldest first */
+  supplements: Type.Array(
+    Type.Object({
+      id: Type.String(),
+      text: Type.String(),
+      by_name: Type.String(),
+      by_me: Type.Boolean(),
+      at: Type.String(),
+      status: Type.Enum(SUPPLEMENT_STATUSES),
+      /** what the Bot said about it */
+      note: Nullable(Type.String()),
+    }),
+  ),
+  /** names of the rules its AI steps loaded */
+  skills: Type.Array(Type.String()),
+  flow_id: Nullable(Type.String()),
+  /** the round's automatic steps as its workflow version names them, with the latest attempt */
+  steps: Type.Array(
+    Type.Object({ key: Type.String(), title: Nullable(Type.String()), status: Type.String() }),
+  ),
+  /** steps that could not be run and were run again by themselves, oldest first (06 §5.8) */
+  auto_retries: Type.Array(
+    Type.Object({
+      key: Type.String(),
+      title: Nullable(Type.String()),
+      /** the attempt that failed, and what it said */
+      attempt_no: Type.Integer(),
+      error: Nullable(Type.String()),
+      at: Type.String(),
+    }),
+  ),
+  review_rev: Type.Integer(),
+  delivery: Nullable(DeliveryCard),
+  /** null: none was asked for */
+  second_review: Nullable(SecondReview),
+  review: Nullable(
+    Type.Object({
+      result: Type.Union([Type.Literal('approved'), Type.Literal('rejected')]),
+      reviewer_id: Type.String(),
+      comment: Nullable(Type.String()),
+      reject_category: Nullable(Type.String()),
+      location: Nullable(ReviewLocation),
+      at: Type.String(),
+    }),
+  ),
+});
+export type TicketRound = Static<typeof TicketRound>;
+
+export const TicketDetail = Type.Object({
+  id: Type.String(),
+  no: Type.String(),
+  title: Type.String(),
+  body: Type.String(),
+  priority: Type.String(),
+  status: Type.Enum(TICKET_STATUSES),
+  close_reason: Nullable(Type.String()),
+  project_id: Type.String(),
+  current_round: Type.Integer(),
+  rev: Type.Integer(),
   /** the caller is one of the ticket's assignees (only they review, 05 step 4) */
-  is_assignee: boolean;
-  source: TicketSource | null;
-  missing_fixer: boolean;
+  is_assignee: Type.Boolean(),
+  source: Nullable(TicketSource),
+  missing_fixer: Type.Boolean(),
   /** who fixes it (ticket_assignees) */
-  assignees: { user_id: string; display_name: string }[];
+  assignees: Type.Array(Type.Object({ user_id: Type.String(), display_name: Type.String() })),
   /** where sending back the round under review may start again; null when nothing is in review */
-  restart: RestartChoices | null;
+  restart: Nullable(RestartChoices),
   /** what the Bot asked in any round, oldest first (06 §5.6) */
-  questions: BotQuestionView[];
+  questions: Type.Array(BotQuestionView),
   /** an approved ticket: what 「修复完成」 shows before the click (05 step 14); null otherwise */
-  completion: {
-    /** a production release of this ticket took effect */
-    prod_live: boolean;
-    /** a release of this ticket is on its way (completing waits for it) */
-    releasing: boolean;
-    /** the source platform was confirmed; null: this ticket needs no confirmation */
-    platform_confirmed: boolean | null;
-    /** the caller holds core:tickets:complete */
-    can: boolean;
-  } | null;
+  completion: Nullable(
+    Type.Object({
+      /** a production release of this ticket took effect */
+      prod_live: Type.Boolean(),
+      /** a release of this ticket is on its way (completing waits for it) */
+      releasing: Type.Boolean(),
+      /** the source platform was confirmed; null: this ticket needs no confirmation */
+      platform_confirmed: Nullable(Type.Boolean()),
+      /** the caller holds core:tickets:complete */
+      can: Type.Boolean(),
+    }),
+  ),
   /** 回原平台确认: only an assignee confirms it (POST …/platform-confirm, no body) */
-  platform_confirm: PlatformConfirmView | null;
+  platform_confirm: Nullable(PlatformConfirmView),
   /**
    * The report was withdrawn or closed on its platform while this ticket was open (M2k-1, 06 §3.1):
    * releases not started yet wait until a fixer keeps it going (kept_*) or cancels the ticket.
    */
-  source_recall: SourceRecallView | null;
+  source_recall: Nullable(SourceRecallView),
   /** the current round waits for an executor that runs its engine; null otherwise */
-  waiting_runner: WaitingRunnerView | null;
+  waiting_runner: Nullable(WaitingRunnerView),
   /** what plugins put into the conversation, oldest first; stays readable while one is disabled */
-  plugin_cards: PluginCard[];
+  plugin_cards: Type.Array(PluginCard),
   /** one per enabled plugin that set it */
-  plugin_badges: PluginBadge[];
-  rounds: {
-    round_no: number;
-    started_at: string;
-    /** new, code_rejected … (06 §2.5 rounds.cause) */
-    cause: string;
-    status: RoundStatus;
-    reason: string | null;
-    executor: RoundExecutor;
-    /** 「我来接手」: who took this round over, when, on which branch */
-    takeover: {
-      by_name: string;
-      by_me: boolean;
-      at: string;
-      branch: string;
-      /** handed over, the machine gate has not said yet */
-      checking: boolean;
-    } | null;
-    /** notes people sent to the Bot while it ran (06 §5.5), oldest first */
-    supplements: {
-      id: string;
-      text: string;
-      by_name: string;
-      by_me: boolean;
-      at: string;
-      status: SupplementStatus;
-      /** what the Bot said about it */
-      note: string | null;
-    }[];
-    /** names of the rules its AI steps loaded */
-    skills: string[];
-    flow_id: string | null;
-    /** the round's automatic steps as its workflow version names them, with the latest attempt */
-    steps: { key: string; title: string | null; status: string }[];
-    /** steps that could not be run and were run again by themselves, oldest first (06 §5.8) */
-    auto_retries: {
-      key: string;
-      title: string | null;
-      /** the attempt that failed, and what it said */
-      attempt_no: number;
-      error: string | null;
-      at: string;
-    }[];
-    review_rev: number;
-    delivery: DeliveryCard | null;
-    /** null: none was asked for */
-    second_review: SecondReview | null;
-    review: {
-      result: 'approved' | 'rejected';
-      reviewer_id: string;
-      comment: string | null;
-      reject_category: string | null;
-      location: ReviewRequest['location'] | null;
-      at: string;
-    } | null;
-  }[];
-}
+  plugin_badges: Type.Array(PluginBadge),
+  rounds: Type.Array(TicketRound),
+});
+export type TicketDetail = Static<typeof TicketDetail>;

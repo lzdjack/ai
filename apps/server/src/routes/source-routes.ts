@@ -18,6 +18,15 @@ import {
   SetReviewMark,
   MarkFindingRequest,
   SourceRecallRequest,
+  DiffSnapshot,
+  EVIDENCE_TYPES,
+  HealthCheckResponse,
+  ProjectList,
+  ReplayFile,
+  RoundRecord,
+  StepLog,
+  TicketDetail,
+  TicketList,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -50,6 +59,24 @@ const Finding = Type.Object({
   no: Type.Integer({ minimum: 1 }),
   finding: Type.String({ minLength: 1, maxLength: 20 }),
 });
+/** what a ticket's actions answer: the ticket as it is now */
+const Detail = { 200: TicketDetail };
+/** an evidence file as uploaded: the JSON ones by their schema, the rest as they are */
+const EVIDENCE_JSON: Record<string, unknown> = {
+  [EVIDENCE_TYPES.diff]: DiffSnapshot,
+  [EVIDENCE_TYPES.log]: StepLog,
+  [EVIDENCE_TYPES.replay]: ReplayFile,
+};
+const Evidence = {
+  200: {
+    content: Object.fromEntries(
+      Object.values(EVIDENCE_TYPES).map((t) => [
+        t,
+        { schema: EVIDENCE_JSON[t] ?? Type.String({ format: 'binary' }) },
+      ]),
+    ),
+  },
+};
 const EnvItem = Type.Object({
   ws: Type.String({ format: 'uuid' }),
   id: Type.String({ format: 'uuid' }),
@@ -203,8 +230,10 @@ export function sourceRoutes(
       return reply.code(202).send(await src.trialBuild(db, user(req), ws, id));
     },
   );
-  app.get('/v1/workspaces/:ws/projects', { schema: { params: Ws } }, async (req) =>
-    src.listProjects(db, user(req), p<Static<typeof Ws>>(req).ws),
+  app.get(
+    '/v1/workspaces/:ws/projects',
+    { schema: { params: Ws, response: { 200: ProjectList } } },
+    async (req) => src.listProjects(db, user(req), p<Static<typeof Ws>>(req).ws),
   );
   app.get(
     '/v1/workspaces/:ws/projects/:id/environments',
@@ -289,7 +318,7 @@ export function sourceRoutes(
   // 「AI 体检」(01 §11 step 4; 06 §10.3 POST /v1/onboarding/health-check, under the workspace)
   app.post(
     '/v1/workspaces/:ws/onboarding/health-check',
-    { schema: { params: Ws } },
+    { schema: { params: Ws, response: { 202: HealthCheckResponse } } },
     async (req, reply) =>
       reply.code(202).send(await acc.healthCheck(db, user(req), p<Static<typeof Ws>>(req).ws)),
   );
@@ -311,16 +340,22 @@ export function sourceRoutes(
         );
     },
   );
-  app.get('/v1/workspaces/:ws/tickets', { schema: { params: Ws } }, async (req) =>
-    tk.listTickets(db, user(req), p<Static<typeof Ws>>(req).ws),
+  app.get(
+    '/v1/workspaces/:ws/tickets',
+    { schema: { params: Ws, response: { 200: TicketList } } },
+    async (req) => tk.listTickets(db, user(req), p<Static<typeof Ws>>(req).ws),
   );
-  app.get('/v1/workspaces/:ws/tickets/:id', { schema: { params: Item } }, async (req) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    return tk.ticketDetail(db, user(req), ws, id);
-  });
+  app.get(
+    '/v1/workspaces/:ws/tickets/:id',
+    { schema: { params: Item, response: Detail } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return tk.ticketDetail(db, user(req), ws, id);
+    },
+  );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/review',
-    { schema: { params: Item, body: ReviewRequest } },
+    { schema: { params: Item, body: ReviewRequest, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return tk.reviewTicket(
@@ -335,7 +370,7 @@ export function sourceRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/complete',
-    { schema: { params: Item, body: CompleteTicketRequest } },
+    { schema: { params: Item, body: CompleteTicketRequest, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return tk.completeTicket(
@@ -365,14 +400,22 @@ export function sourceRoutes(
     },
   );
   // 停止本轮 / 重新开始 (06 §3.1)
-  app.post('/v1/workspaces/:ws/tickets/:id/stop', { schema: { params: Item } }, async (req) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    return takeover.stopRound(db, user(req), ws, id);
-  });
-  app.post('/v1/workspaces/:ws/tickets/:id/restart', { schema: { params: Item } }, async (req) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    return takeover.restartStopped(db, user(req), ws, id);
-  });
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/stop',
+    { schema: { params: Item, response: Detail } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return takeover.stopRound(db, user(req), ws, id);
+    },
+  );
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/restart',
+    { schema: { params: Item, response: Detail } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return takeover.restartStopped(db, user(req), ws, id);
+    },
+  );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/self-delivery',
     { schema: { params: Item, body: SelfDeliveryRequest } },
@@ -384,7 +427,7 @@ export function sourceRoutes(
   // 我已在原单确认 (05 step 13, 06 §2.7)
   app.post(
     '/v1/workspaces/:ws/tickets/:id/platform-confirm',
-    { schema: { params: Item } },
+    { schema: { params: Item, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return tk.confirmPlatform(db, user(req), ws, id);
@@ -393,7 +436,7 @@ export function sourceRoutes(
   // 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1, 06 §3.1)
   app.post(
     '/v1/workspaces/:ws/tickets/:id/source-recall',
-    { schema: { params: Item, body: SourceRecallRequest } },
+    { schema: { params: Item, body: SourceRecallRequest, response: Detail } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       await decideSourceRecall(db, user(req), ws, id, req.body as SourceRecallRequest);
@@ -422,7 +465,7 @@ export function sourceRoutes(
   // what a round left for its reviewer: changes, screenshots, step logs (06 §6.2)
   app.get(
     '/v1/workspaces/:ws/tickets/:id/rounds/:no',
-    { schema: { params: Round } },
+    { schema: { params: Round, response: { 200: RoundRecord } } },
     async (req) => {
       const { ws, id, no } = p<Static<typeof Round>>(req);
       return roundRecord(db, user(req), ws, id, no);
@@ -437,15 +480,19 @@ export function sourceRoutes(
     },
   );
   // evidence files (screenshots, diff snapshots, step logs): the page loads them with the session's token (fetch → blob URL)
-  app.get('/v1/workspaces/:ws/evidence/:id', { schema: { params: Item } }, async (req, reply) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    const f = await evidenceFile(db, evidenceDir, user(req), ws, id);
-    return reply
-      .header('content-type', f.contentType)
-      .header('cache-control', 'private, max-age=86400, immutable')
-      .header('etag', `"${f.sha256}"`)
-      .send(fs.createReadStream(f.file));
-  });
+  app.get(
+    '/v1/workspaces/:ws/evidence/:id',
+    { schema: { params: Item, response: Evidence } },
+    async (req, reply) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      const f = await evidenceFile(db, evidenceDir, user(req), ws, id);
+      return reply
+        .header('content-type', f.contentType)
+        .header('cache-control', 'private, max-age=86400, immutable')
+        .header('etag', `"${f.sha256}"`)
+        .send(fs.createReadStream(f.file));
+    },
+  );
   app.get('/v1/workspaces/:ws/flows/:id', { schema: { params: Item } }, async (req) => {
     const { ws, id } = p<Static<typeof Item>>(req);
     return src.flowStatus(db, user(req), ws, id);

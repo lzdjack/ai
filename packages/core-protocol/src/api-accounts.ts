@@ -2,6 +2,7 @@
 // (docs/06 §2.3, §3.7, §10.1). Wire fields are snake_case.
 import { Type, type Static } from 'typebox';
 import { ActionGate } from './permissions.ts';
+import { Page } from './schema-kit.ts';
 
 const Email = Type.String({ minLength: 3, maxLength: 254, pattern: '^[^@\\s]+@[^@\\s]+$' });
 const Uuid = Type.String({ format: 'uuid' });
@@ -13,12 +14,13 @@ export const OtpRequest = Type.Object({
 export type OtpRequest = Static<typeof OtpRequest>;
 
 /** What the sign-in pages may offer on this instance (06 §10.1) */
-export interface Bootstrap {
-  deploy_mode: 'saas' | 'self_hosted';
-  register_mode: 'open' | 'invite_only';
+export const Bootstrap = Type.Object({
+  deploy_mode: Type.Union([Type.Literal('saas'), Type.Literal('self_hosted')]),
+  register_mode: Type.Union([Type.Literal('open'), Type.Literal('invite_only')]),
   /** false: no codes by mail — join by invitation, a forgotten password goes through an admin */
-  smtp_enabled: boolean;
-}
+  smtp_enabled: Type.Boolean(),
+});
+export type Bootstrap = Static<typeof Bootstrap>;
 
 export const RegisterRequest = Type.Object({
   email: Email,
@@ -52,10 +54,8 @@ export const InitialPasswordRequest = Type.Object({
 export type InitialPasswordRequest = Static<typeof InitialPasswordRequest>;
 
 /** A one-time reset link an admin made (self-hosted without mail): who it is for, until when */
-export interface ResetLinkPreview {
-  email: string;
-  expires_at: string;
-}
+export const ResetLinkPreview = Type.Object({ email: Type.String(), expires_at: Type.String() });
+export type ResetLinkPreview = Static<typeof ResetLinkPreview>;
 export const ResetLinkRequest = Type.Object({
   token: Type.String({ minLength: 20, maxLength: 200 }),
   password: Type.String({ minLength: 1, maxLength: 200 }),
@@ -95,6 +95,14 @@ export const TokenPair = Type.Object({
   refresh_token: Type.String(),
 });
 export type TokenPair = Static<typeof TokenPair>;
+
+/** signed up: signed in at once, into the personal workspace or the one the invitation names */
+export const RegisterResult = Type.Object({
+  tokens: TokenPair,
+  user_id: Type.String(),
+  workspace_id: Type.String(),
+});
+export type RegisterResult = Static<typeof RegisterResult>;
 
 export const WorkspaceSummary = Type.Object({
   id: Uuid,
@@ -137,6 +145,8 @@ export const CreateWorkspaceRequest = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 60 }),
   slug: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$' }),
 });
+export const CreatedWorkspace = Type.Object({ id: Type.String() });
+export type CreatedWorkspace = Static<typeof CreatedWorkspace>;
 
 export const WorkspaceDetail = Type.Object({
   id: Uuid,
@@ -171,6 +181,8 @@ export const Member = Type.Object({
   joined_at: Type.String(),
 });
 export type Member = Static<typeof Member>;
+export const MemberList = Page(Member);
+export type MemberList = Static<typeof MemberList>;
 
 export const CreateInvitationRequest = Type.Object({
   /** optional: bind the invitation to one address */
@@ -204,6 +216,9 @@ export const InvitationRow = Type.Object({
   rev: Type.Integer(),
 });
 
+export const InvitationList = Page(InvitationRow);
+export type InvitationList = Static<typeof InvitationList>;
+
 export const InvitationPreview = Type.Object({
   /** lets a client that is already in this workspace say so instead of asking again */
   workspace_id: Uuid,
@@ -227,6 +242,9 @@ export type InvitationPreview = Static<typeof InvitationPreview>;
 export const AcceptInvitationRequest = Type.Object({
   invitation: Type.String({ minLength: 8, maxLength: 200 }),
 });
+/** the workspace joined */
+export const AcceptedInvitation = Type.Object({ workspace_id: Type.String() });
+export type AcceptedInvitation = Static<typeof AcceptedInvitation>;
 
 export const Notification = Type.Object({
   id: Uuid,

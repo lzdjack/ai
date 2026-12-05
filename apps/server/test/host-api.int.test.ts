@@ -154,9 +154,20 @@ async function inReview(space = A, projectId = space.projectId) {
         status: 'delivered',
         flowInstanceId: space.flowId,
         deliveryDigest: `digest-${tk.id}`,
+        // a whole card, as the delivery writes it
         deliveryPayload: {
           round_no: 1,
+          delivered_at: new Date().toISOString(),
+          root_cause: '',
+          summary: '',
+          verification: '',
+          checks: [],
           repro: { tests: [], browser: false },
+          screenshots: [],
+          touched_tests: [],
+          risk_level: 'L1',
+          risk_reasons: [],
+          delivery_digest: `digest-${tk.id}`,
           model: null,
           repos: [
             {
