@@ -400,6 +400,10 @@ export function ticketVM(
     issue?: IdentityIssueRow | null;
     /** the caller's conversation with this ticket's AI */
     ai?: TicketAiThread | null;
+    /** where its release stands, as the Dock 「发布」 row says it (ticketReleaseNote) */
+    release?: string | null;
+    /** an emergency rollback took its change off production (the list row's prod_rolled_back) */
+    rolledBack?: boolean;
   },
 ): TicketDetailVM {
   const { t } = o;
@@ -671,6 +675,8 @@ export function ticketVM(
   // nothing to release: the Bot concludes so (and waits for the fixer), or the ticket was closed so
   const noCode =
     d.close_reason === 'no_code_fix' || (d.status === 'in_review' && !!card?.diagnosis);
+  // an approved change on its way out: the rail says where its release stands, as the Dock does
+  const shipping = !recalled && !noCode && (d.status === 'approved' || d.status === 'done');
   const timeline: TicketDetailVM['rail']['timeline'] = [
     {
       tone: 'green',
@@ -862,15 +868,20 @@ export function ticketVM(
         ...(noCode || d.status === 'approved' || d.status === 'done'
           ? { codeReview: t(noCode ? 'wb.rail.code_review_none' : 'wb.rail.code_review_passed') }
           : {}),
-        release: t(
-          recalled
-            ? `wb.rail.release_locked.${sr.kind}`
-            : noCode
-              ? 'wb.rail.release_none'
-              : d.status === 'approved'
-                ? 'wb.rail.release_ready'
-                : 'wb.rail.not_started',
-        ),
+        release:
+          shipping && o.rolledBack
+            ? t('wb.rail.release_rolled_back')
+            : shipping && o.release
+              ? o.release
+              : t(
+                  recalled
+                    ? `wb.rail.release_locked.${sr.kind}`
+                    : noCode
+                      ? 'wb.rail.release_none'
+                      : d.status === 'approved'
+                        ? 'wb.rail.release_ready'
+                        : 'wb.rail.not_started',
+                ),
         ...(recalled ? { releaseLocked: true } : {}),
         ...(lastSecond
           ? {

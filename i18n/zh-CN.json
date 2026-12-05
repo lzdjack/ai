@@ -1031,6 +1031,7 @@
   "wb.rail.none": "—",
   "wb.rail.not_started": "未开始",
   "wb.rail.release_ready": "可以发测试",
+  "wb.rail.release_rolled_back": "正式已回滚",
   "wb.rail.platform_none": "手动单无需确认",
   "wb.rail.platform_waiting": "等你确认",
   "wb.rail.platform_done": "已确认 · {at}",

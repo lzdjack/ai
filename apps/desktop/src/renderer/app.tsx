@@ -59,6 +59,7 @@ import {
   TicketView,
   WorkflowEditor,
   groupTickets,
+  ticketReleaseNote,
   ticketVM,
   type NewTicketProject,
   type TicketDetailVM,
@@ -733,6 +734,8 @@ function LiveApp({
           : {}),
         issue: fixerIssue,
         ai: thread,
+        release: releases ? ticketReleaseNote(releases, detail.id, t) : null,
+        rolledBack: !!items.find((x) => x.id === detail.id)?.prod_rolled_back,
       })
     : null;
   const waiting = items.filter(
