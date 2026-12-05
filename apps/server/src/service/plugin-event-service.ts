@@ -20,7 +20,9 @@ import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/
 import { outbox, workItems, workspaceModules } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { claimWork, completeWork, enqueueOutbox, enqueueWork } from '../orchestrator/queue.ts';
+import type { ModuleCode } from './custom-plugins.ts';
 import { manifestOf, moduleRows, scopesOf, type ModuleEntity } from './module-keys.ts';
+import { runServed } from './served-modules.ts';
 import { settingsFor } from './plugin-settings-service.ts';
 import type { SourceSettings } from './source-service.ts';
 
@@ -130,6 +132,17 @@ export function leaseOfToken(token: string): Lease | null {
 // ---------- delivering (cc-sys) ----------
 
 /** Runs the handler of an event or a call in a thread. Never throws, always in time. */
+/** A plugin's own code at work, wherever it runs: as runPlugin answers. */
+export const runCode = (
+  o: { timeoutMs: number; memoryMb: number },
+  code: ModuleCode,
+  work: { call: PluginCall } | { view: PluginViewRequest } | { resource: PluginResourceRequest },
+  host: HostAccess,
+) =>
+  code.kind === 'thread'
+    ? runPlugin(o, code.entry, work, host)
+    : runServed({ ...code.served, timeoutMs: o.timeoutMs }, work, host);
+
 export function runPlugin(
   o: { timeoutMs: number; memoryMb: number },
   specifier: string,

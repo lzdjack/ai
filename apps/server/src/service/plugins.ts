@@ -18,9 +18,41 @@ import {
 } from '@cloudcraft/core-protocol';
 import { ApiFailure } from './errors.ts';
 import type { McpTarget } from './mcp-client.ts';
-import { serviceConnectors } from './service-connectors.ts';
+import { serviceCatalog } from './service-connectors.ts';
+import type { ServedModule } from './served-modules.ts';
 
 export type ConnectorRegistry = Map<string, ConnectorPlugin>;
+
+/** The official integrations service (06 §12.5): one for every workspace, set by deployment. */
+export interface IntegrationsService {
+  target: McpTarget;
+  timeoutMs: number;
+  /** the plugins it serves whole, by id (M2u-3b) */
+  modules: ReadonlyMap<string, ServedModule>;
+}
+
+/** Reads the service's catalog; it may still be starting next to the server. */
+export async function loadService(
+  target: McpTarget,
+  timeoutMs: number,
+): Promise<{ service: IntegrationsService; connectors: ConnectorPlugin[] }> {
+  for (let i = 0; ; i++)
+    try {
+      const got = await serviceCatalog(target, timeoutMs);
+      return {
+        service: {
+          target,
+          timeoutMs,
+          modules: new Map(got.modules.map((m) => [m.manifest.id, m])),
+        },
+        connectors: got.connectors,
+      };
+    } catch (e) {
+      if (i >= 9)
+        throw new Error(`the integrations service at ${target.url} is not there`, { cause: e });
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+}
 
 /**
  * The core's own Git and command release are always there (06 §12.5); plugins come on top, and the
@@ -29,7 +61,7 @@ export type ConnectorRegistry = Map<string, ConnectorPlugin>;
  */
 export async function loadConnectors(
   specifiers: string[],
-  service?: { target: McpTarget; timeoutMs: number } | null,
+  served: ConnectorPlugin[] = [],
 ): Promise<ConnectorRegistry> {
   const reg: ConnectorRegistry = new Map();
   for (const k of [kernelGit(), kernelCommand()]) reg.set(k.manifest.id, k);
@@ -40,23 +72,9 @@ export async function loadConnectors(
       throw new Error(`${s} is not a connector plugin (a connector as default export)`);
     reg.set(p.manifest.id, p);
   }
-  if (service) {
-    let got: ConnectorPlugin[] | null = null;
-    // the service may still be starting next to the server
-    for (let i = 0; !got; i++)
-      try {
-        got = await serviceConnectors(service.target, service.timeoutMs);
-      } catch (e) {
-        if (i >= 9)
-          throw new Error(`the integrations service at ${service.target.url} is not there`, {
-            cause: e,
-          });
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-    for (const p of got) {
-      if (isKernelConnector(p.manifest.id)) continue;
-      reg.set(p.manifest.id, p);
-    }
+  for (const p of served) {
+    if (isKernelConnector(p.manifest.id)) continue;
+    reg.set(p.manifest.id, p);
   }
   return reg;
 }
@@ -70,7 +88,11 @@ export interface LoadedModules {
   entries: Map<string, string>;
 }
 
-export async function loadModules(specifiers: string[]): Promise<LoadedModules> {
+/** The plugins named in config; one the integrations service serves runs there instead (same id). */
+export async function loadModules(
+  specifiers: string[],
+  service?: IntegrationsService | null,
+): Promise<LoadedModules> {
   const out: LoadedModules = { manifests: new Map(), entries: new Map() };
   for (const s of specifiers) {
     const mod = (await import(s)) as { default?: { manifest?: unknown } };
@@ -79,6 +101,10 @@ export async function loadModules(specifiers: string[]): Promise<LoadedModules> 
       throw new Error(`${s} has an invalid plugin manifest: ${JSON.stringify(parsed.issues)}`);
     out.manifests.set(parsed.manifest.id, parsed.manifest);
     out.entries.set(parsed.manifest.id, s);
+  }
+  for (const [id, m] of service?.modules ?? []) {
+    out.manifests.set(id, m.manifest);
+    out.entries.delete(id);
   }
   return out;
 }

@@ -79,7 +79,12 @@ function allowed(from, to) {
     case 'package':
       return to.kind === 'package' || to.kind === 'browser';
     case 'browser':
-      return to.dir === 'packages/core-protocol' || to.dir === 'packages/ui-kit';
+      // 契约包（slot-contract）是给外部插件的公开约定，页面套件随它一起打包给官方集成仓库（02「页面套件随契约包发布」）
+      return (
+        to.dir === 'packages/core-protocol' ||
+        to.dir === 'packages/ui-kit' ||
+        to.dir === 'packages/slot-contract'
+      );
     case 'plugin':
       return to.dir === 'packages/core-protocol' || to.dir === 'packages/mcp-tool-host';
     case 'plugin-ui':

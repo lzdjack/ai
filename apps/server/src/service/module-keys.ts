@@ -26,7 +26,24 @@ export const lockModules = (tx: Tx, ctx: ActorCtx) =>
     sql`select pg_advisory_xact_lock(hashtext('cc:modules'), hashtext(${ctx.workspaceId}))`,
   );
 
-export const manifestOf = (m: ModuleEntity) => m.manifestJson as PluginManifest;
+/**
+ * The manifest stored at install. A skin stored before skins gained a swatch and tokens no longer
+ * fits the shape the lists answer with, and could not be applied anyway: it is left out until the
+ * plugin is upgraded.
+ */
+export function manifestOf(m: ModuleEntity): PluginManifest {
+  const manifest = m.manifestJson as PluginManifest;
+  const themes = manifest.contributes?.themes;
+  if (!themes || themes.every(fitsTheme)) return manifest;
+  return {
+    ...manifest,
+    contributes: { ...manifest.contributes, themes: themes.filter(fitsTheme) },
+  };
+}
+
+type Theme = NonNullable<NonNullable<PluginManifest['contributes']>['themes']>[number];
+const fitsTheme = (t: Partial<Theme>) =>
+  Array.isArray(t.swatch) && t.swatch.length === 2 && typeof t.tokens?.light === 'object';
 export const approvedOf = (m: ModuleEntity) => m.approvedPermissions as Approved;
 
 /** The Host API scopes in force: approved here and still asked for by the installed version. */

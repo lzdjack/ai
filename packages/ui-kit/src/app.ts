@@ -13,7 +13,7 @@ import {
   APP_SETTINGS_LINK,
   type AppHostContext,
   type AppPlace,
-} from '@cloudcraft/core-protocol';
+} from '@cloudcraft/slot-contract';
 import { App, type McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import { useSyncExternalStore } from 'react';
 import { applySkin } from './theme.ts';

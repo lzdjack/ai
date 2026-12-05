@@ -37,19 +37,8 @@ export const McpToolResult = Type.Object({
 export type McpToolResult = Static<typeof McpToolResult>;
 
 /** One call as a plugin is handed it (`onCall`). */
-export interface PluginCall {
-  /** the same for every attempt at this call: what a plugin deduplicates and resumes by */
-  id: string;
-  tool: string;
-  arguments: Record<string, unknown>;
-  /** assistant: the global assistant, at once (a reading tool let through) or after its confirm card */
-  source: 'ui' | 'flow' | 'craft' | 'assistant';
-  workspace_id: string;
-  project_id: string;
-  ticket: { id: string; no: string } | null;
-  /** the person it is done for; null when nobody moved the flow (reading tools only) */
-  actor: { user_id: string | null };
-}
+import type { PluginCall } from '@cloudcraft/slot-contract';
+export type { PluginCall };
 
 export const CapabilityRow = Type.Object({
   /** <plugin>.<name> */

@@ -6,6 +6,7 @@
 import { Type, type Static } from 'typebox';
 import { McpToolResult, PluginActionField } from './capabilities.ts';
 import { BADGE_TONES } from './host-api.ts';
+import type { PluginViewRequest as ContractViewRequest } from '@cloudcraft/slot-contract';
 import type { PluginSlot } from './modules.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
@@ -56,21 +57,8 @@ export const PluginViewContent = Type.Object({
 export type PluginViewContent = Static<typeof PluginViewContent>;
 
 /** What a plugin's `onView` is handed. */
-export interface PluginViewRequest {
-  view_id: string;
+export interface PluginViewRequest extends ContractViewRequest {
   slot: PluginSlot;
-  workspace_id: string;
-  /** the ticket's project inside a ticket; else null */
-  project_id: string | null;
-  /**
-   * the projects the Host API credential reaches while drawing: the ticket's inside a ticket; in the
-   * top bar every project the viewer sees and holds the view's key in (it reads them together, only
-   * through the reading calls); else none, and no credential
-   */
-  project_ids: string[];
-  ticket: { id: string; no: string } | null;
-  /** who is looking */
-  actor: { user_id: string };
 }
 
 // ---------- the slots ----------

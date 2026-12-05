@@ -30,6 +30,7 @@ import {
 import type { TSchema } from 'typebox';
 import Value from 'typebox/value';
 import { mcpCall, McpError, mcpResource, mcpTools, type McpTarget } from './mcp-client.ts';
+import { servedModules, type ServedModule } from './served-modules.ts';
 
 type Obj = Record<string, unknown>;
 const REFUSALS: MergeRefusal[] = ['conflict', 'head_changed', 'forbidden', 'not_open', 'other'];
@@ -214,11 +215,14 @@ function release(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boolean)
   return p;
 }
 
-/** The connector types the service has, each as a plugin calling the service's slots. */
-export async function serviceConnectors(
+/**
+ * What the service has: its connector types, each as a plugin calling the service's slots, and the
+ * plugins it serves whole (served-modules.ts).
+ */
+export async function serviceCatalog(
   target: McpTarget,
   timeoutMs: number,
-): Promise<ConnectorPlugin[]> {
+): Promise<{ connectors: ConnectorPlugin[]; modules: ServedModule[] }> {
   const res = await mcpResource(target, timeoutMs, CATALOG_URI);
   let catalog: unknown = null;
   try {
@@ -245,7 +249,7 @@ export async function serviceConnectors(
     served.add(p);
     out.push(p);
   }
-  return out;
+  return { connectors: out, modules: servedModules(catalog.modules ?? [], tools) };
 }
 
 export const isServedRelease = (p: ConnectorPlugin): p is ServedRelease =>

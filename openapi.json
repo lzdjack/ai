@@ -12344,6 +12344,7 @@
           "installed_version",
           "state",
           "projected",
+          "official",
           "contributes",
           "permissions",
           "host_scopes",
@@ -12382,6 +12383,9 @@
             ]
           },
           "projected": {
+            "type": "boolean"
+          },
+          "official": {
             "type": "boolean"
           },
           "contributes": {

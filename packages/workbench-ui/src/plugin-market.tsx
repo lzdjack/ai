@@ -316,11 +316,13 @@ function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: ()
         ? ['o', 'mk.badge.waiting']
         : m.upgradable
           ? ['o', 'mk.badge.upgrade']
-          : m.state === 'enabled'
-            ? ['g', 'mk.badge.enabled']
-            : m.state === 'uninstalled'
-              ? ['n', 'mk.badge.uninstalled']
-              : null;
+          : m.official && installed(m)
+            ? ['b', 'mk.badge.official']
+            : m.state === 'enabled'
+              ? ['g', 'mk.badge.enabled']
+              : m.state === 'uninstalled'
+                ? ['n', 'mk.badge.uninstalled']
+                : null;
   return (
     <div
       className={`wb-row mk-row${p.on ? ' is-on' : ''}`}
@@ -476,7 +478,9 @@ function Detail(p: {
           <div className="row g8 mk-title">
             <h1 className="mk-name ell">{m.name}</h1>
             <span className={`cc-tag ${m.state === 'enabled' ? 'cc-tag-g' : 'cc-tag-n'}`}>
-              {t(`mk.state.${m.state}`)}
+              {[t(`mk.state.${m.state}`), m.official ? t('mk.badge.official') : null]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
             <span className="cc-tag cc-tag-n mono">v{m.installed_version ?? m.version}</span>
             {installed(m) ? (

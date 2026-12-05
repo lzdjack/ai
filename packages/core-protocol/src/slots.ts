@@ -11,6 +11,10 @@ import type { SlotResult } from '@cloudcraft/slot-contract';
 // The contract itself is its own package, the one a service needs (06 §12.5).
 export {
   ArtifactLink,
+  CALL_META,
+  CAPABILITY_META,
+  MODULE_META,
+  VIEW_META,
   CATALOG_URI,
   CONNECTION_META,
   CONNECTOR_META,

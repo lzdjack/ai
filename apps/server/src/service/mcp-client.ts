@@ -3,9 +3,12 @@
 // exchange. Nothing is kept open and no session outlives it; what the service answers is data of a
 // stranger and is cut to size.
 import {
+  CAPABILITY_META,
   CONNECTOR_META,
   FIELD_ORDER,
+  MODULE_META,
   SLOT_META,
+  VIEW_META,
   type McpToolResult,
 } from '@cloudcraft/core-protocol';
 
@@ -197,9 +200,17 @@ export interface RemoteTool {
   slot: string | null;
   /** `_meta["cloudcraft/connector"]`: the connector type of a connector service it is for */
   connector: string | null;
+  /** `_meta["cloudcraft/module"]`: the plugin of the service it belongs to (06 §12.5) */
+  module: string | null;
+  /** `_meta["cloudcraft/capability"]`: the capability of that plugin it runs */
+  capability: string | null;
+  /** `_meta["cloudcraft/view"]`: it draws that plugin's card views */
+  view: boolean;
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const ID = /^[a-z][a-z0-9-]{1,59}$/;
+const idOf = (v: unknown) => (ID.test(str(v, 60)) ? str(v, 60) : null);
 
 /** Every tool the service offers; a page it cannot read ends the list. */
 export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTool[]> {
@@ -236,9 +247,10 @@ export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTo
           ui: uri.startsWith('ui://') ? uri : null,
           appOnly: !!seenBy && seenBy.includes('app') && !seenBy.includes('model'),
           slot: /^[a-z]+(\.[a-z_]+)+(@\d+)?$/.test(slot) ? slot : null,
-          connector: /^[a-z][a-z0-9-]{1,59}$/.test(str(meta[CONNECTOR_META], 60))
-            ? str(meta[CONNECTOR_META], 60)
-            : null,
+          connector: idOf(meta[CONNECTOR_META]),
+          module: idOf(meta[MODULE_META]),
+          capability: str(meta[CAPABILITY_META], 64) || null,
+          view: meta[VIEW_META] === true,
         });
       }
       cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;

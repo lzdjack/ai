@@ -2764,6 +2764,7 @@
   "mk.badge.waiting": "Pending approval",
   "mk.badge.upgrade": "Upgrade available",
   "mk.badge.uninstalled": "Uninstalled",
+  "mk.badge.official": "Official",
   "mk.state.enabled": "Installed · Enabled",
   "mk.state.disabled": "Installed · Disabled",
   "mk.state.not_installed": "Not installed",
