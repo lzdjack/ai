@@ -74,7 +74,7 @@
     <div class="f12 t2" style="margin-top:6px;line-height:1.55">只填 AI 猜不出的鉴权与权限边界，<br>其余由 Bot 自动探测与匹配</div>
     <div style="margin-top:22px"><div class="st2 cur"><span class="sc2">1</span><div><b>连接器与鉴权</b><em>接代码平台、本机目录或工单源</em></div></div><div class="st2 todo"><span class="sc2">2</span><div><b>授权项目与代码</b><em>拉取仓库，划定可修改 / 仅查看</em></div></div><div class="st2 todo"><span class="sc2">3</span><div><b>环境与账号</b><em>复现入口与数据权限 · 可跳过</em></div></div><div class="st2 todo"><span class="sc2">4</span><div><b>AI 体检并开工</b><em>试拉取与构建，通过即开干</em></div></div></div>
     <div class="grow"></div>
-    <div class="why"><div class="wh"><i data-i="pkg" data-s="13" style="color:var(--ink-purple)"></i>为什么只是推荐？</div>新团队先用内置能力就能修单、审核、发布；用到哪个平台再装它的插件，免得一上来就要配一堆用不到的账号。</div>
+    
     <div class="row f12 t3" style="margin-bottom:8px"><span class="grow">第 1 步，共 4 步</span><span>已完成 0 步</span></div>
     <div class="pbar"><i style="width:25%"></i></div>
   </aside>
@@ -162,8 +162,8 @@
 .rgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
 .rcard{border-radius:16px;padding:13px 15px;background:var(--glass-2);border:1px solid var(--stroke);display:flex;flex-direction:column;gap:8px;min-width:0}
 .rcard.on{border:1.5px solid color-mix(in srgb,var(--green) 36%,transparent)}
-.rcard .why{font-size:12px;color:var(--text-2);line-height:1.55;flex:1}
-.rcard .why b{color:var(--text)}
+.rcard .rwhy{font-size:12.5px;color:var(--text-2);line-height:1.6;flex:1;padding-top:2px}
+.rcard .rwhy b{color:var(--text);font-weight:600}
 .rbtn{height:var(--ctl-sm);border-radius:var(--r-sm);display:flex;align-items:center;justify-content:center;gap:5px;font-size:12.5px;font-weight:600;background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--ink-blue)}
 .rbtn.ok{background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--ink-green)}
 </style>
@@ -206,9 +206,9 @@
         <span class="grow"></span><span class="f12" style="color:var(--ink-blue);font-weight:600">去插件市场看全部 ›</span>
       </div>
       <div class="rgrid">
-        <div class="rcard"><div class="row g10"><span class="mk-ic" style="background:linear-gradient(155deg,#38BDF8,#2563EB)"><i data-i="git" data-s="17" data-w="2.2" style="color:#fff"></i></span><div class="col grow" style="min-width:0;gap:2px"><b class="f14 ell">GitLab 集成</b><span class="row g6"><span class="tag tg-b" style="height:18px;font-size:10.5px"><i data-i="shield" data-s="10" data-w="2.4"></i>官方认证</span><span class="f12 t3 ell">开发者：云匠</span></span></div></div><div class="why">你们的仓库地址是 <b>GitLab</b>。装上后能自动开合并请求、在合并请求里回评论、同步改动</div><span class="rbtn"><i data-i="download" data-s="13" data-w="2.4"></i>一键装</span></div>
-        <div class="rcard"><div class="row g10"><span class="mk-ic" style="background:linear-gradient(155deg,#60A5FA,#4F46E5)"><i data-i="inbox" data-s="17" data-w="2.2" style="color:#fff"></i></span><div class="col grow" style="min-width:0;gap:2px"><b class="f14 ell">Jira 集成</b><span class="row g6"><span class="tag tg-b" style="height:18px;font-size:10.5px"><i data-i="shield" data-s="10" data-w="2.4"></i>官方认证</span><span class="f12 t3 ell">开发者：云匠</span></span></div></div><div class="why">想让 <b>Jira</b> 里的 Bug 自动进来就装；不装也能在工作台点「+」建单、用表单收单</div><span class="rbtn"><i data-i="download" data-s="13" data-w="2.4"></i>一键装</span></div>
-        <div class="rcard on"><div class="row g10"><span class="mk-ic" style="background:linear-gradient(160deg,#FF8A7A,#E0281E)"><i data-i="undo" data-s="17" data-w="2.2" style="color:#fff"></i></span><div class="col grow" style="min-width:0;gap:2px"><b class="f14 ell">紧急回滚（Apollo）</b><span class="row g6"><span class="tag tg-b" style="height:18px;font-size:10.5px"><i data-i="shield" data-s="10" data-w="2.4"></i>官方认证</span><span class="f12 t3 ell">开发者：云匠</span></span></div></div><div class="why">你们发布用 <b>Apollo</b>。正式环境出问题时，一键回到上一个验证过的版本</div><span class="rbtn ok"><i data-i="check" data-s="13" data-w="2.6"></i>已装上 · 撤销</span></div>
+        <div class="rcard"><div class="row g10"><span class="cic" style="background:linear-gradient(155deg,#38BDF8,#2563EB)"><i data-i="git" data-s="17" data-w="2"></i></span><div class="col grow" style="min-width:0;gap:2px"><b class="f14 ell">GitLab 集成</b><span class="row g6"><span class="tag tg-b" style="height:18px;font-size:10.5px"><i data-i="shield" data-s="10" data-w="2.4"></i>官方认证</span><span class="f12 t3 ell">开发者：云匠</span></span></div></div><div class="rwhy">你们的仓库地址是 <b>GitLab</b>。装上后能自动开合并请求、在合并请求里回评论、同步改动</div><span class="rbtn"><i data-i="download" data-s="13" data-w="2.4"></i>一键装</span></div>
+        <div class="rcard"><div class="row g10"><span class="cic" style="background:linear-gradient(155deg,#60A5FA,#4F46E5)"><i data-i="inbox" data-s="17" data-w="2"></i></span><div class="col grow" style="min-width:0;gap:2px"><b class="f14 ell">Jira 集成</b><span class="row g6"><span class="tag tg-b" style="height:18px;font-size:10.5px"><i data-i="shield" data-s="10" data-w="2.4"></i>官方认证</span><span class="f12 t3 ell">开发者：云匠</span></span></div></div><div class="rwhy">想让 <b>Jira</b> 里的 Bug 自动进来就装；不装也能在工作台点「+」建单、用表单收单</div><span class="rbtn"><i data-i="download" data-s="13" data-w="2.4"></i>一键装</span></div>
+        <div class="rcard on"><div class="row g10"><span class="cic" style="background:linear-gradient(160deg,#FF8A7A,#E0281E)"><i data-i="undo" data-s="17" data-w="2"></i></span><div class="col grow" style="min-width:0;gap:2px"><b class="f14 ell">紧急回滚（Apollo）</b><span class="row g6"><span class="tag tg-b" style="height:18px;font-size:10.5px"><i data-i="shield" data-s="10" data-w="2.4"></i>官方认证</span><span class="f12 t3 ell">开发者：云匠</span></span></div></div><div class="rwhy">你们发布用 <b>Apollo</b>。正式环境出问题时，一键回到上一个验证过的版本</div><span class="rbtn ok"><i data-i="check" data-s="13" data-w="2.6"></i>已装上 · 撤销</span></div>
       </div>
 
       <div class="note" style="margin-top:auto;margin-bottom:14px">

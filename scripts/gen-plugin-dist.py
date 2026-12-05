@@ -261,8 +261,8 @@ RCSS = '''<style>
 .rgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
 .rcard{border-radius:16px;padding:13px 15px;background:var(--glass-2);border:1px solid var(--stroke);display:flex;flex-direction:column;gap:8px;min-width:0}
 .rcard.on{border:1.5px solid color-mix(in srgb,var(--green) 36%,transparent)}
-.rcard .why{font-size:12px;color:var(--text-2);line-height:1.55;flex:1}
-.rcard .why b{color:var(--text)}
+.rcard .rwhy{font-size:12.5px;color:var(--text-2);line-height:1.6;flex:1;padding-top:2px}
+.rcard .rwhy b{color:var(--text);font-weight:600}
 .rbtn{height:var(--ctl-sm);border-radius:var(--r-sm);display:flex;align-items:center;justify-content:center;gap:5px;font-size:12.5px;font-weight:600;background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--ink-blue)}
 .rbtn.ok{background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--ink-green)}
 </style>'''
@@ -270,9 +270,9 @@ RCSS = '''<style>
 
 def rec(name, sub, icon, bg, why, done=False):
     btn = f'<span class="rbtn ok">{I("check",13,2.6)}已装上 · 撤销</span>' if done else f'<span class="rbtn">{I("download",13,2.4)}一键装</span>'
-    return (f'<div class="rcard{" on" if done else ""}"><div class="row g10"><span class="mk-ic" style="background:{bg}">{ic(icon)}</span>'
+    return (f'<div class="rcard{" on" if done else ""}"><div class="row g10"><span class="cic" style="background:{bg}">{I(icon,17,2)}</span>'
             f'<div class="col grow" style="min-width:0;gap:2px"><b class="f14 ell">{name}</b><span class="row g6"><span class="tag tg-b" style="height:18px;font-size:10.5px">{I("shield",10,2.4)}官方认证</span><span class="f12 t3 ell">{sub}</span></span></div></div>'
-            f'<div class="why">{why}</div>{btn}</div>')
+            f'<div class="rwhy">{why}</div>{btn}</div>')
 
 
 CHECK = OB.CHECK
@@ -329,8 +329,7 @@ foot1 = (f'<span class="stat-pill sp-g">{I("check",13,2.8)}代码源 2 个已连
          f'<span class="stat-pill sp-b">{I("pkg",13)}装了 1 个插件</span>'
          '<span class="f12 t3">下一步从代码源拉取项目列表</span><span class="grow"></span>'
          '<button class="bigb pri">下一步：授权项目与代码<i data-i="chevr" data-s="16" data-w="2.4"></i></button>')
-why1 = ("pkg", "为什么只是推荐？", "新团队先用内置能力就能修单、审核、发布；用到哪个平台再装它的插件，免得一上来就要配一堆用不到的账号。")
-html = OB.page(1, "先接通代码来源，再挑要装的插件", "代码来源至少接一个；插件按你们的情况推荐，一键装上，跳过也能开工", s1, foot=foot1, why=why1, chip="该装哪些？问 AI")
+html = OB.page(1, "先接通代码来源，再挑要装的插件", "代码来源至少接一个；插件按你们的情况推荐，一键装上，跳过也能开工", s1, foot=foot1, chip="该装哪些？问 AI")
 (OUT / "onboard-pc-1-plugins.html").write_text(html, encoding="utf-8")
 print("ok: pc-market-sources / publish / install, onboard-pc-1-plugins")
 
