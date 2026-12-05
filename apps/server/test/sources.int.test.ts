@@ -227,7 +227,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     ]);
     web = items.find((r) => r.path.endsWith('web'))!.id;
     lib = items.find((r) => r.path.endsWith('lib'))!.id;
-    // the name is taken by another project of the space: the new one gets a suffix
+    // the name is taken by another project of the space: the new one is named after the repo's path
     const other = (
       await su.query<{ id: string }>(
         `insert into projects (workspace_id, name, slug) values ($1, 'demo-web', 'demo-web') returning id`,
@@ -250,10 +250,12 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     });
     project = rw.body.project_id as string;
     expect(project).not.toBe(other);
-    const slug = await su.query<{ slug: string }>('select slug from projects where id = $1', [
-      project,
-    ]);
-    expect(slug.rows[0]!.slug).toMatch(/^demo-web-/);
+    const slug = await su.query<{ slug: string; name: string }>(
+      'select slug, name from projects where id = $1',
+      [project],
+    );
+    // named after the whole path, so the two read apart in the pickers
+    expect(slug.rows[0]).toEqual({ slug: 'demo-demo-web', name: 'demo/demo-web' });
     // demo-web links to demo-lib (link:../demo-lib): they only build together, so demo-lib made
     // writable joins demo-web's project instead of one of its own
     const libRw = await call('PATCH', `${ws()}/repos/${lib}`, owner, {
