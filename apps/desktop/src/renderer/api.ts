@@ -673,6 +673,10 @@ export function ticketCalls(ws: string) {
     takeover: (id: string) => call<TakeoverInfo>('GET', `${w}/tickets/${id}/takeover`),
     cancelTakeover: (id: string) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/takeover/cancel`),
+    /** 「停止本轮」: the Bot's round stops, the ticket waits in 需要协助 */
+    stopRound: (id: string) => call<TicketDetail>('POST', `${w}/tickets/${id}/stop`),
+    /** 「重新开始」 after a stop: the next round starts */
+    restartRound: (id: string) => call<TicketDetail>('POST', `${w}/tickets/${id}/restart`),
     selfDeliver: (id: string, body: SelfDeliveryRequest) =>
       call<TicketDetail>('POST', `${w}/tickets/${id}/self-delivery`, body),
     /** the caller's own conversation with this ticket's AI */

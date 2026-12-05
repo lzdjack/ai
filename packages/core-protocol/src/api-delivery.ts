@@ -479,6 +479,11 @@ export interface ReleaseRow {
   tester_id: string | null;
   /** when it started (running) or last moved (finished) */
   at: string;
+  /**
+   * effective on production, and an emergency rollback took it off since (the ticket list's 「正式已
+   * 回滚」): the version it went back to, who did it and when; null otherwise
+   */
+  rolled_back: { version: string | null; operator_id: string | null; at: string } | null;
 }
 
 /** GET /v1/workspaces/:ws/releases */

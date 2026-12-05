@@ -142,8 +142,8 @@ export type FlowItemVM =
       delivery?: DeliveryVM;
       /** sha null: no code change to approve, the ticket is closed (确认结单) */
       review?: { sha: string | null };
-      /** per step: done, stopped here (the Bot asked), not reached; all done when left out */
-      stepStates?: ('done' | 'warn' | 'todo')[];
+      /** per step: done, stopped here (the Bot asked), waiting to start, not reached; all done when left out */
+      stepStates?: ('done' | 'warn' | 'wait' | 'todo')[];
       /** in place of the time taken, e.g. 已暂停 · 等你回复 */
       note?: string;
       /** 独立复核 as the last step: its state, and how many doubts */
@@ -194,6 +194,19 @@ export type FlowItemVM =
       reason: string | null;
       /** a fixer may give it back to the Bot */
       canGiveBack: boolean;
+    }
+  /** 等执行器 (PC-工单-修复中-等执行器): the engine the round's route picked has no online executor */
+  | {
+      kind: 'waiting';
+      engine: string;
+      /** which rule picked it, e.g. 第 1 条 */
+      rule: string;
+      /** an online executor on another engine; null: none is online */
+      online: string | null;
+      /** e.g. 最后一台跑 Pi 的执行器 Bot-01，今天 13:40 离线 */
+      last: string;
+      /** e.g. 今天 14:05 */
+      since: string;
     }
   /** 还差一件事：回原平台确认 (05 step 13); once confirmed it is a divider line instead */
   | { kind: 'platform'; platform: string; url: string | null; canConfirm: boolean };
@@ -269,7 +282,12 @@ export interface TicketDetailVM {
       rules: string | null;
     };
     /** 接下来: the round is on its way or stuck, and the caller may take it over */
-    next?: { round: number; now: 'fixing' | 'stuck' | 'asking' };
+    /** 接下来: what happens next; engine: the one a waiting round needs */
+    next?: {
+      round: number;
+      now: 'fixing' | 'stuck' | 'asking' | 'waiting' | 'stopped';
+      engine?: string;
+    };
     /** 两种选择: the report was withdrawn or closed and a fixer decides */
     recallTip?: boolean;
     /** 疑点怎么用: the caller reviews a delivery with open doubts */

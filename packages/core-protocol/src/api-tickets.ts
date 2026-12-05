@@ -305,7 +305,27 @@ export interface TicketSummary {
   platform_pending: boolean;
   /** an emergency rollback took its change off production (the release tab's 「已回滚」) */
   prod_rolled_back: boolean;
+  /** the round waits for an executor that runs its engine (按单选模型): since when; null otherwise */
+  waiting_runner_since: string | null;
   updated_at: string;
+}
+
+/**
+ * Why a round has not started (the conversation's 「等执行器」 card): the engine its route picked has no
+ * online executor taking new work.
+ */
+export interface WaitingRunnerView {
+  engine_id: string;
+  /** as executors report it; the id when none ever did */
+  engine_name: string;
+  /** which rule of 「全局 AI · 按单选模型」 picked it (1 = the first) */
+  route_no: number | null;
+  /** when the round started waiting */
+  since: string;
+  /** an online executor that runs another engine, and won't take it; null: none is online */
+  online_name: string | null;
+  /** the last executor that ran this engine, and when it was last seen; null: none ever did */
+  last: { name: string; at: string } | null;
 }
 
 /**
@@ -369,6 +389,8 @@ export interface TicketDetail {
    * releases not started yet wait until a fixer keeps it going (kept_*) or cancels the ticket.
    */
   source_recall: SourceRecallView | null;
+  /** the current round waits for an executor that runs its engine; null otherwise */
+  waiting_runner: WaitingRunnerView | null;
   /** what plugins put into the conversation, oldest first; stays readable while one is disabled */
   plugin_cards: PluginCard[];
   /** one per enabled plugin that set it */

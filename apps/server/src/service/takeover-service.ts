@@ -6,6 +6,7 @@
 //           prepare → (AI steps passed over) → machine check → review, a failed check waits for the
 //           person again
 //   give up: the round stops, the next one starts on the same branch
+//   stop (停止本轮): the Bot's round stops, the ticket waits in 需要协助 until 「重新开始」 starts the next
 // Network calls stay outside transactions. Locks: the round's queued delivery, then its flow, then the
 // ticket and the round — the order the write-backs take them in.
 import type {
@@ -16,7 +17,7 @@ import type {
   TicketDetail,
   WorkflowGraph,
 } from '@cloudcraft/core-protocol';
-import { workflowChain } from '@cloudcraft/core-protocol';
+import { ROUND_STOPPED, workflowChain } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
@@ -24,6 +25,7 @@ import {
   nodeRuns,
   projects,
   repos,
+  roundRepoSlices,
   rounds,
   ticketAssignees,
   tickets,
@@ -425,6 +427,94 @@ export async function cancelTakeover(
       branch: c.round.takeoverBranch!,
     });
     await publishTicket(tx, ctx, t);
+  });
+  return ticketDetail(db, userId, ws, ticketId);
+}
+
+/**
+ * 「停止本轮」(06 §3.1, §5.6): a fixer stops the Bot's round; it becomes stopped, the ticket waits in
+ * 需要协助 saying so, until someone starts again or takes another way out. A round a person took
+ * over is given up instead (「放弃接手」).
+ */
+export async function stopRound(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+): Promise<TicketDetail> {
+  await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const c = await locked(tx, userId, ticketId);
+    if (c.round.executorType === 'human') throw new ApiFailure(409, 'ticket.stop_taken');
+    await cancelWork(tx, { singletonKey: deliverKey(c.round.id) });
+    await updateRow(tx, ctx, rounds, c.round.id, {
+      status: 'stopped',
+      helpReason: ROUND_STOPPED,
+      fenceToken: c.round.fenceToken + 1,
+    } as never);
+    await cancelOpenQuestions(tx, ctx, ticketId);
+    if (c.flow.status === 'running')
+      await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'cancel' });
+    const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'needs_help' } as never);
+    await publishTicket(tx, ctx, t);
+  });
+  return ticketDetail(db, userId, ws, ticketId);
+}
+
+/**
+ * 「重新开始」after 「停止本轮」: the next round starts from the start, on the branch the ticket last
+ * pushed (a new one when nothing was pushed yet).
+ */
+export async function restartStopped(
+  db: Db,
+  userId: string,
+  ws: string,
+  ticketId: string,
+): Promise<TicketDetail> {
+  await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [t] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
+      .for('update');
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    const [mine] = await tx
+      .select({ id: ticketAssignees.id })
+      .from(ticketAssignees)
+      .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
+    if (!mine) throw new ApiFailure(403, 'takeover.not_assignee');
+    const [round] = await tx
+      .select()
+      .from(rounds)
+      .where(and(eq(rounds.ticketId, ticketId), eq(rounds.roundNo, t.currentRound)));
+    if (
+      t.status !== 'needs_help' ||
+      round?.status !== 'stopped' ||
+      round.helpReason !== ROUND_STOPPED
+    )
+      throw new ApiFailure(409, 'ticket.restart_not_stopped');
+    const [project] = await tx.select().from(projects).where(eq(projects.id, t.projectId));
+    const repoSpecs = await projectRepoSpecs(tx, t.projectId);
+    if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
+    const [coded] = await tx
+      .select({ branch: roundRepoSlices.branch })
+      .from(roundRepoSlices)
+      .innerJoin(rounds, eq(rounds.id, roundRepoSlices.roundId))
+      .where(eq(rounds.ticketId, ticketId))
+      .orderBy(desc(rounds.roundNo))
+      .limit(1);
+    const fresh = await updateRow(tx, ctx, tickets, ticketId, {
+      status: 'fixing',
+      currentRound: t.currentRound + 1,
+    } as never);
+    await startRound(tx, ctx, {
+      ticket: fresh,
+      project: project!,
+      repoSpecs,
+      roundNo: fresh.currentRound,
+      cause: 'manual_restart',
+      ...(coded?.branch ? { branch: coded.branch } : { fresh: true }),
+    });
+    await publishTicket(tx, ctx, fresh);
   });
   return ticketDetail(db, userId, ws, ticketId);
 }

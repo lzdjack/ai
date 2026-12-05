@@ -2574,6 +2574,15 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
           .map((x) => [x.id, x.prod_rolled_back]),
       );
     expect(await rolledInList()).toEqual({ [bad]: true, [kept]: false });
+    // Dock「发布」: the effective production row says where it went back to, who and when
+    const prodRow = async (id: string) =>
+      (await releaseList(id)).find((x) => x.stage === 'production' && x.state === 'effective');
+    expect((await prodRow(bad))!.rolled_back).toMatchObject({
+      version: backTo,
+      operator_id: A.userId,
+      at: expect.any(String),
+    });
+    expect((await prodRow(kept))!.rolled_back).toBeNull();
 
     await ship('回滚后再发一次正式');
     for (const id of [bad, ticketOf.get(shipped[0]!.version)!])
@@ -2584,6 +2593,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
         rolled_back: null,
       });
     expect(await rolledInList()).toEqual({ [bad]: false, [kept]: false });
+    expect((await prodRow(bad))?.rolled_back ?? null).toBeNull();
   }, 60_000);
 
   it('没有在线的发布执行器：读发布历史马上拒绝，回滚页知道最后在线的是哪台；执行器回来后重试能读', async () => {

@@ -21,6 +21,7 @@ import {
   releaseTasks,
   repos,
   reviews,
+  rollbacks,
   rounds,
   testRecords,
   ticketAssignees,
@@ -32,6 +33,7 @@ import type { Plan } from '../orchestrator/advance.ts';
 import { allowed, cfgOf } from './delivery-service.ts';
 import { inWorkspace } from './iam-service.ts';
 import { ticketNo } from './ticket-service.ts';
+import { ticketsRolledBack } from '../repo/ticket-repo.ts';
 
 /** The newest delivery flows listed; older releases stay reachable from their ticket. */
 const LIMIT = 200;
@@ -245,6 +247,32 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             .orderBy(asc(environments.sortOrder), asc(environments.createdAt))
         : [];
 
+      // effective on production and taken off by an emergency rollback since (as the ticket list says)
+      const rolledBack = await ticketsRolledBack(tx, [...new Set(flows.map((x) => x.t.id))]);
+      const prodEnvIds = envs.filter((e) => e.envTier === 'production').map((e) => e.id);
+      const lastRollbacks =
+        rolledBack.size && prodEnvIds.length
+          ? await tx
+              .select()
+              .from(rollbacks)
+              .where(
+                and(inArray(rollbacks.environmentId, prodEnvIds), eq(rollbacks.status, 'done')),
+              )
+              .orderBy(desc(rollbacks.finishedAt))
+          : [];
+      const rolledBackOf = (ticketId: string, envId: string | undefined) => {
+        const r = rolledBack.has(ticketId)
+          ? lastRollbacks.find((x) => x.environmentId === envId)
+          : undefined;
+        return r?.finishedAt
+          ? {
+              version: (r.targetSnapshot as { version?: string | null } | null)?.version ?? null,
+              operator_id: r.operatorId,
+              at: r.finishedAt.toISOString(),
+            }
+          : null;
+      };
+
       const items: ReleaseRow[] = [];
       const base = (t: Ticket, roundNo: number, stage: ReleaseStage) => ({
         key: `${t.id}:${roundNo}:${stage}`,
@@ -342,6 +370,10 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             person_id: task?.rt.triggeredBy ?? record?.testerId ?? null,
             reviewers,
             tester_id: record?.testerId ?? testerId,
+            rolled_back:
+              stage === 'production' && s.state === 'effective'
+                ? rolledBackOf(t.id, task?.rt.environmentId)
+                : null,
             at:
               FINISHED.includes(s.state) || !task
                 ? new Date(Math.max(started.getTime(), ...moved)).toISOString()
@@ -378,6 +410,7 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
           person_id: assigneesOf(t.id)[0] ?? null,
           reviewers: null,
           tester_id: null,
+          rolled_back: null,
           at: approvedAt.toISOString(),
         });
       }
@@ -389,6 +422,7 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             x.person_id,
             x.assignee_id,
             x.tester_id,
+            x.rolled_back?.operator_id,
             ...(x.reviewers?.users ?? []),
           ]),
         ),

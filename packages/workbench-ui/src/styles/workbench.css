@@ -287,6 +287,10 @@
 .wb-step.is-todo .ck {
   background: var(--fill);
 }
+.wb-step.is-wait {
+  color: var(--ink-orange);
+  font-weight: 600;
+}
 .wb-step.is-untested .ck {
   background: color-mix(in srgb, var(--orange) 18%, transparent);
   color: var(--ink-orange);
@@ -1010,4 +1014,27 @@
   width: 100%;
   margin-top: 10px;
   justify-content: center;
+}
+/* 接下来 with two ways: 我来接手 · 停止本轮 */
+.wb-next-row {
+  margin-top: 10px;
+}
+.wb-next-row .cc-btn {
+  flex: 1;
+  justify-content: center;
+}
+/* 等执行器 (PC-工单-修复中-等执行器) */
+.wb-waiting {
+  padding: 14px 16px;
+  border-radius: 20px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--orange) 45%, transparent);
+}
+.wb-icbox.is-orange {
+  background: var(--btn-warn-bg);
+}
+.wb-waiting-last {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--fill);
 }

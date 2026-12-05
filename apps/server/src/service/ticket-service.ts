@@ -31,6 +31,7 @@ import {
   type RiskRules,
   type RoundExecutor,
   type TicketDetail,
+  type WaitingRunnerView,
   workflowChain,
   type WorkflowGraph,
   type UsedSkill,
@@ -70,7 +71,8 @@ import { insertRow, redact, updateRow } from '../db/write.ts';
 import { ASKED, retryAt, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
-import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
+import { listRunnerRows } from '../repo/runner-repo.ts';
+import { nextTicketNo, roundsWaitingEngine, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
 import { onTicket } from './module-records.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
@@ -884,6 +886,10 @@ export function listTickets(db: Db, userId: string, ws: string) {
         tx,
         rows.filter((r) => r.t.status === 'needs_help').map((r) => r.t.id),
       );
+      const waitingEngine = await roundsWaitingEngine(
+        tx,
+        rows.filter((r) => r.t.status === 'fixing').map((r) => r.t.id),
+      );
       return {
         items: rows.map((r) => ({
           ...ticketSummary(r.t),
@@ -900,6 +906,7 @@ export function listTickets(db: Db, userId: string, ws: string) {
           missing_fixer: missing.has(r.t.id),
           platform_pending: r.platformPending,
           prod_rolled_back: rolledBack.has(r.t.id),
+          waiting_runner_since: waitingEngine.get(r.t.id)?.since.toISOString() ?? null,
           updated_at: r.t.updatedAt.toISOString(),
         })),
         next_cursor: null,
@@ -952,6 +959,37 @@ export async function waitingOnMe(tx: Tx, userId: string, mine: Set<string>) {
        and rt.status = 'effective_pending_retest' and tr.deleted_at is null`);
   for (const r of tests.rows) out.set(r.ticket_id, 'retest');
   return out;
+}
+
+/**
+ * The 「等执行器」 card of a ticket whose round waits for an executor that runs its engine: the
+ * engine's name as executors report it, an online executor on another engine, the last one that ran it.
+ */
+async function waitingRunnerOf(tx: Tx, ticketId: string): Promise<WaitingRunnerView | null> {
+  const w = (await roundsWaitingEngine(tx, [ticketId])).get(ticketId);
+  if (!w) return null;
+  const rows = (await listRunnerRows(tx)).filter(
+    (x) => x.runner_roles.includes('bot') && x.status !== 'pending',
+  );
+  // raw rows carry the timestamp as text
+  const seen = (x: { last_heartbeat_at: Date | null }) =>
+    x.last_heartbeat_at ? new Date(x.last_heartbeat_at).getTime() : 0;
+  const ran = rows
+    .filter((x) => x.host?.engine?.id === w.engine_id)
+    .sort((a, b) => seen(b) - seen(a))[0];
+  const other = rows
+    .filter((x) => x.online && x.status === 'online' && !x.drain_mode)
+    .sort((a, b) => seen(b) - seen(a))[0];
+  return {
+    engine_id: w.engine_id,
+    engine_name: ran?.host?.engine?.name ?? w.engine_id,
+    route_no: w.route_no,
+    since: w.since.toISOString(),
+    online_name: other?.name ?? null,
+    last: ran?.last_heartbeat_at
+      ? { name: ran.name, at: new Date(ran.last_heartbeat_at).toISOString() }
+      : null,
+  };
 }
 
 export function ticketDetail(
@@ -1093,6 +1131,7 @@ export function ticketDetail(
             : null,
         platform_confirm: platformConfirmView(pc),
         source_recall: await sourceRecallOf(tx, t),
+        waiting_runner: t.status === 'fixing' ? await waitingRunnerOf(tx, t.id) : null,
         plugin_cards: plugins.cards,
         plugin_badges: plugins.badges,
         rounds: rs.map((r) => {

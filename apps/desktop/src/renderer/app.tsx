@@ -538,6 +538,21 @@ function LiveApp({
   };
   useEffect(() => setTaking(null), [selected]);
   const askTakeover = () => setTaking({ busy: false, error: null });
+  // 停止本轮 / 重新开始 (06 §3.1)
+  const stopRound = async () => {
+    if (!detail) return;
+    setDetail(await calls.stopRound(detail.id));
+    void loadList();
+  };
+  const restartRound = async () => {
+    if (!detail) return;
+    setDetail(await calls.restartRound(detail.id));
+    void loadList();
+  };
+  const toSettings = (section: SettingsSection) => {
+    setSettingsSection(section);
+    setDock('settings');
+  };
   const takeoverCalls: TakeoverCalls | undefined = detail
     ? {
         info: () => calls.takeover(detail.id),
@@ -1063,6 +1078,8 @@ function LiveApp({
             onExpire={() => selected && void loadThread(selected)}
             onPlatformConfirm={platformConfirm}
             onTakeover={askTakeover}
+            onRunners={() => toSettings('executors')}
+            onRoutes={() => toSettings('ai')}
             takeover={takeoverCalls}
             second={secondCalls}
             onRecall={sourceRecall}
@@ -1082,6 +1099,8 @@ function LiveApp({
               onComplete={complete}
               onPlatformConfirm={platformConfirm}
               onTakeover={askTakeover}
+              onStop={stopRound}
+              onRestart={restartRound}
             />
           )}
         </>

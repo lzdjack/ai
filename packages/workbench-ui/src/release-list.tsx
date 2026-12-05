@@ -122,6 +122,17 @@ export function releaseRowVM(
     case 'retest_passed':
       return out('green', t('rel.list.retest_passed', { who: who(x.tester_id) }));
     case 'effective':
+      // an emergency rollback took it off production since (PC-发布-正式已回滚)
+      if (x.rolled_back)
+        return out(
+          'red',
+          t('rel.list.rolled_back', {
+            version: x.rolled_back.version ?? '',
+            who: who(x.rolled_back.operator_id),
+            at: shortTime(x.rolled_back.at, t, now),
+          }),
+          { noteTone: 'red' },
+        );
       return out(
         'green',
         t('rel.list.effective', { version: x.version ?? '', at: shortTime(x.at, t, now) }),
