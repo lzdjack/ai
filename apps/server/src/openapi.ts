@@ -4,14 +4,14 @@
 // stays inline. JSON Schema the 3.0 dialect lacks is rewritten: `const` as a one-value enum, a union
 // with null as `nullable`, a union of literals as an enum, a union of objects as one component per
 // kind (tagged: `oneOf` with a discriminator), `patternProperties` as `additionalProperties`. Only the clients' API (`/v1`) is described: executors and plugins call their
-// own (`/v1/runner`, `/v1/host`).
+// own (`/v1/runner`, `/v1/host`), a connector service fetches built files by links (`/v1/artifacts`).
 import * as protocol from '@cloudcraft/core-protocol';
 import type { RouteOptions } from 'fastify';
 
 type Json = Record<string, unknown>;
 type Schema = Json;
 
-const OUT_OF_SCOPE = [/^\/v1\/runner\//, /^\/v1\/host\//];
+const OUT_OF_SCOPE = [/^\/v1\/runner\//, /^\/v1\/host\//, /^\/v1\/artifacts\//];
 /** the sign-in routes: no bearer token yet */
 const PUBLIC = [/^\/v1\/auth\//, /^\/v1\/invitations\//, /^\/v1\/bootstrap$/];
 const METHODS = ['get', 'put', 'post', 'delete', 'patch'] as const;
