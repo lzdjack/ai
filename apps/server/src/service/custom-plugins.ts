@@ -17,18 +17,52 @@ import {
   type McpWho,
   type PluginCall,
   type PluginManifest,
+  type PluginVisibility,
   type YamlSpec,
 } from '@cloudcraft/core-protocol';
-import { eq, isNull } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { Tx } from '../db/client.ts';
-import { customPlugins, users } from '../db/schema/index.ts';
+import {
+  orgUnitMembers,
+  orgUnits,
+  pluginPackages,
+  pluginVersions,
+  users,
+  workspaceModules,
+} from '../db/schema/index.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { mcpCall, McpError, type McpTarget, type RemoteTool } from './mcp-client.ts';
 import type { Served } from './served-modules.ts';
 import type { SourceSettings } from './source-service.ts';
 
-export type CustomEntity = typeof customPlugins.$inferSelect;
+/**
+ * A package as one workspace reads it (06 §12.6): the package row with one of its versions — the newest,
+ * or with `at: 'installed'` the one this workspace installed.
+ */
+export interface CustomEntity {
+  /** the package's id */
+  id: string;
+  moduleId: string;
+  kind: CustomKind;
+  /** the workspace it was made in: signing keys and editing go by it */
+  workspaceId: string;
+  ownerUserId: string | null;
+  visibility: PluginVisibility;
+  shareUserIds: string[];
+  shareDepartmentIds: string[];
+  /** the newest version */
+  latest: string;
+  rev: number;
+  deletedAt: Date | null;
+  /** of the version read */
+  version: string;
+  source: string | null;
+  spec: unknown;
+  place: string;
+  manifestJson: unknown;
+}
 
 /** A capability taken over from an MCP service; `name` is its name here, `remote` at the service. */
 export interface McpTool extends Omit<RemoteTool, 'name'> {
@@ -60,24 +94,144 @@ export const placeOf = (r: CustomEntity) => r.place as CustomPlace;
 export const yamlOf = (r: CustomEntity) => r.spec as YamlSpec;
 export const mcpOf = (r: CustomEntity) => r.spec as McpSpec;
 
-export const customRows = (tx: Tx): Promise<CustomEntity[]> =>
-  tx.select().from(customPlugins).where(isNull(customPlugins.deletedAt));
+const CURRENT_WS = sql`nullif(current_setting('app.current_workspace_id', true), '')::uuid`;
 
-export async function customRow(tx: Tx, moduleId: string): Promise<CustomEntity | null> {
-  const [r] = await tx.select().from(customPlugins).where(eq(customPlugins.moduleId, moduleId));
-  return r && !r.deletedAt ? r : null;
+/**
+ * The packages a workspace reads (global tables, so the workspace is named here): the ones made in it,
+ * the public ones and the ones it installed, removed or not. Whose they are to see is visibleTo's.
+ */
+async function packagesOf(
+  tx: Tx,
+  at: 'latest' | 'installed',
+  moduleId?: string,
+): Promise<CustomEntity[]> {
+  const live = and(isNull(workspaceModules.deletedAt), ne(workspaceModules.status, 'uninstalled'));
+  const installed = alias(pluginVersions, 'installed_version');
+  const rows = await tx
+    .select({ p: pluginPackages, newest: pluginVersions, installed })
+    .from(pluginPackages)
+    .leftJoin(workspaceModules, and(eq(workspaceModules.moduleId, pluginPackages.moduleId), live))
+    .innerJoin(
+      pluginVersions,
+      and(
+        eq(pluginVersions.packageId, pluginPackages.id),
+        eq(pluginVersions.version, pluginPackages.version),
+      ),
+    )
+    .leftJoin(
+      installed,
+      and(
+        sql`${at === 'installed'}`,
+        eq(installed.packageId, pluginPackages.id),
+        eq(installed.version, workspaceModules.version),
+      ),
+    )
+    .where(
+      and(
+        moduleId ? eq(pluginPackages.moduleId, moduleId) : undefined,
+        or(
+          and(
+            isNull(pluginPackages.deletedAt),
+            or(
+              eq(pluginPackages.ownerWorkspaceId, CURRENT_WS),
+              eq(pluginPackages.visibility, 'public'),
+            ),
+          ),
+          isNotNull(workspaceModules.id),
+        ),
+      ),
+    );
+  // a version installed before versions were kept may be missing: then the newest
+  return rows.map(({ p, newest, installed }) => {
+    const v = installed ?? newest;
+    return {
+      id: p.id,
+      moduleId: p.moduleId,
+      kind: p.kind as CustomKind,
+      workspaceId: p.ownerWorkspaceId,
+      ownerUserId: p.ownerUserId,
+      visibility: p.visibility as PluginVisibility,
+      shareUserIds: p.shareUserIds,
+      shareDepartmentIds: p.shareDepartmentIds,
+      latest: p.version,
+      rev: p.rev,
+      deletedAt: p.deletedAt,
+      version: v.version,
+      source: v.source,
+      spec: v.spec,
+      place: v.place,
+      manifestJson: v.manifestJson,
+    };
+  });
 }
 
-/** The workspace's own plugins as they are on offer to it, with what each was made from. */
+/** The packages on offer to the workspace, at their newest version. */
+export const customRows = (tx: Tx) => packagesOf(tx, 'latest');
+
+/** The packages as calls to them go: the version installed here, else the newest. */
+export const installedRows = (tx: Tx) => packagesOf(tx, 'installed');
+
+/** One package made in this workspace and not removed, at its newest version; null otherwise. */
+export async function customRow(tx: Tx, moduleId: string): Promise<CustomEntity | null> {
+  const [r] = await packagesOf(tx, 'latest', moduleId);
+  return r && !r.deletedAt && r.workspaceId === (await currentWorkspace(tx)) ? r : null;
+}
+
+/** The version of one package that calls to it go to here; null: none. */
+export async function installedRow(tx: Tx, moduleId: string): Promise<CustomEntity | null> {
+  const [r] = await packagesOf(tx, 'installed', moduleId);
+  return r ?? null;
+}
+
+export async function currentWorkspace(tx: Tx): Promise<string> {
+  const r = await tx.execute<{ ws: string }>(sql`select ${CURRENT_WS} as ws`);
+  return r.rows[0]!.ws;
+}
+
+/** Who is looking: the visibility of a package is judged for one person of one workspace. */
+export interface Viewer {
+  userId: string;
+  workspaceId: string;
+  departments: ReadonlySet<string>;
+}
+
+export async function viewerOf(tx: Tx, userId: string): Promise<Viewer> {
+  const rows = await tx
+    .select({ unit: orgUnitMembers.orgUnitId })
+    .from(orgUnitMembers)
+    .innerJoin(orgUnits, and(eq(orgUnits.id, orgUnitMembers.orgUnitId), isNull(orgUnits.deletedAt)))
+    .where(
+      and(
+        eq(orgUnitMembers.userId, userId),
+        isNull(orgUnitMembers.deletedAt),
+        sql`(${orgUnitMembers.expiresAt} is null or ${orgUnitMembers.expiresAt} > now())`,
+      ),
+    );
+  return {
+    userId,
+    workspaceId: await currentWorkspace(tx),
+    departments: new Set(rows.map((r) => r.unit)),
+  };
+}
+
+/** Does this person see the package in the market and may install it (06 §12.6 第 2 条)? */
+export function visibleTo(r: CustomEntity, v: Viewer): boolean {
+  if (r.deletedAt) return false;
+  if (r.visibility === 'public') return true;
+  if (r.workspaceId !== v.workspaceId) return false;
+  if (r.ownerUserId === v.userId || r.visibility === 'workspace') return true;
+  return (
+    r.visibility === 'people' &&
+    (r.shareUserIds.includes(v.userId) || r.shareDepartmentIds.some((d) => v.departments.has(d)))
+  );
+}
+
+/** The packages on offer to the workspace, with what each was made from. */
 export async function customOffers(tx: Tx) {
   return new Map(
     (await customRows(tx)).map((r) => [
       r.moduleId,
-      {
-        kind: r.kind as CustomKind,
-        place: placeOf(r),
-        manifest: r.manifestJson as PluginManifest,
-      },
+      { kind: r.kind, place: placeOf(r), manifest: r.manifestJson as PluginManifest, row: r },
     ]),
   );
 }
@@ -269,7 +423,7 @@ export const isCode = (t: Target | null): t is ModuleCode => t?.kind === 'served
 
 /** Where calls to each plugin go now; null: its code is not loaded, or its makers removed it. */
 export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string) => Target | null> {
-  const own = new Map((await customRows(tx)).map((r) => [r.moduleId, r]));
+  const own = new Map((await installedRows(tx)).map((r) => [r.moduleId, r]));
   const service = s.integrations;
   return (id) => {
     const module = service?.modules.get(id);
@@ -287,7 +441,7 @@ export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string)
 /** Plugins of the workspace's own that are not for the steps of a flow. */
 export async function notForFlows(tx: Tx): Promise<Set<string>> {
   return new Set(
-    (await customRows(tx)).filter((r) => placeOf(r) === 'ticket').map((r) => r.moduleId),
+    (await installedRows(tx)).filter((r) => placeOf(r) === 'ticket').map((r) => r.moduleId),
   );
 }
 

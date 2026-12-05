@@ -14,7 +14,7 @@ import type { Db } from '../db/client.ts';
 import { connectors, repos } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { filledSlots } from './code-slots.ts';
-import { customRows } from './custom-plugins.ts';
+import { installedRows } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { manifestOf, moduleRows } from './module-keys.ts';
@@ -35,7 +35,7 @@ export function listCodeServices(db: Db, userId: string, ws: string) {
       (await moduleRows(tx)).filter((m) => m.status === 'enabled').map((m) => [m.moduleId, m]),
     );
     const items: CodeService[] = [];
-    for (const r of await customRows(tx)) {
+    for (const r of await installedRows(tx)) {
       const m = enabled.get(r.moduleId);
       if (!m || r.kind !== 'mcp') continue;
       const f = await filledSlots(tx, r.moduleId);

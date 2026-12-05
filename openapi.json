@@ -5296,6 +5296,60 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/own-plugins/{id}/visibility": {
+      "put": {
+        "operationId": "putWorkspacesOwnPluginsByIdVisibility",
+        "tags": [
+          "own-plugins"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetVisibilityRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/projects": {
       "get": {
         "operationId": "getWorkspacesProjects",
@@ -12473,6 +12527,7 @@
           "upgradable",
           "manage",
           "custom",
+          "package",
           "rev"
         ],
         "properties": {
@@ -12573,6 +12628,32 @@
                   "ticket"
                 ],
                 "type": "string"
+              }
+            },
+            "nullable": true
+          },
+          "package": {
+            "type": "object",
+            "required": [
+              "visibility",
+              "from_here",
+              "by_me"
+            ],
+            "properties": {
+              "visibility": {
+                "enum": [
+                  "self",
+                  "people",
+                  "workspace",
+                  "public"
+                ],
+                "type": "string"
+              },
+              "from_here": {
+                "type": "boolean"
+              },
+              "by_me": {
+                "type": "boolean"
               }
             },
             "nullable": true
@@ -16715,6 +16796,45 @@
         "properties": {
           "drain_mode": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetVisibilityRequest": {
+        "type": "object",
+        "required": [
+          "visibility"
+        ],
+        "properties": {
+          "visibility": {
+            "enum": [
+              "self",
+              "people",
+              "workspace",
+              "public"
+            ],
+            "type": "string"
+          },
+          "user_ids": {
+            "type": "array",
+            "maxItems": 200,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "department_ids": {
+            "type": "array",
+            "maxItems": 200,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "rev": {
+            "type": "integer"
           }
         },
         "additionalProperties": false

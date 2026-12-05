@@ -344,6 +344,20 @@
       "when": 1796393080061,
       "tag": "0048_engine_routes",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796509574504,
+      "tag": "0049_plugin_packages",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796509614070,
+      "tag": "0050_drop_custom_plugins",
+      "breakpoints": true
     }
   ]
 }

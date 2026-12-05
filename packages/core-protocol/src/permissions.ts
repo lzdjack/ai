@@ -14,6 +14,16 @@ export const CORE_PERMISSIONS = [
   'core:connectors:manage',
   /** install, enable, disable and uninstall plugins, review their permissions, grant their keys */
   'core:plugins:manage',
+  /** make plugins of one's own (06 §12.6 第 2 条); new ones are seen by their author only */
+  'core:plugins:create',
+  /** show a plugin to named members or departments of the workspace */
+  'core:plugins:share',
+  /** put a plugin in the workspace's own list */
+  'core:plugins:publish',
+  /** put a plugin in the public list every tenant sees */
+  'core:plugins:publish_public',
+  /** bring in a marketplace from a git repository (M2v-5) */
+  'core:plugins:import',
   'core:projects:create',
   'core:projects:manage',
   /** sees every project of the workspace without a per-project binding */
@@ -65,6 +75,11 @@ export const BUILTIN_ROLES: BuiltinRole[] = [
       'core:roles:manage',
       'core:connectors:manage',
       'core:plugins:manage',
+      'core:plugins:create',
+      'core:plugins:share',
+      'core:plugins:publish',
+      'core:plugins:publish_public',
+      'core:plugins:import',
       'core:projects:create',
       'core:projects:manage',
       'core:projects:view_all',

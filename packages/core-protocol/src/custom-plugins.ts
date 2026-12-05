@@ -17,6 +17,20 @@ export type CustomKind = (typeof CUSTOM_KINDS)[number];
 export const CUSTOM_PLACES = ['both', 'flow', 'ticket'] as const;
 export type CustomPlace = (typeof CUSTOM_PLACES)[number];
 
+/**
+ * Who sees a plugin in the market and may install it (06 §12.6 第 2 条): its author, the named members
+ * and departments of its workspace, all of its workspace, every tenant. The author picks; nobody approves.
+ */
+export const PLUGIN_VISIBILITIES = ['self', 'people', 'workspace', 'public'] as const;
+export type PluginVisibility = (typeof PLUGIN_VISIBILITIES)[number];
+/** The key each level takes; going from one level to another takes both levels' keys. */
+export const VISIBILITY_KEYS: Record<PluginVisibility, string> = {
+  self: 'core:plugins:create',
+  people: 'core:plugins:share',
+  workspace: 'core:plugins:publish',
+  public: 'core:plugins:publish_public',
+};
+
 // ---------- L1: YAML ----------
 
 /** What a command may name in {{ }}; filled in by the core with checked values, never with free text. */
@@ -165,6 +179,21 @@ export const SaveMcpRequest = Type.Object(
 );
 export type SaveMcpRequest = Static<typeof SaveMcpRequest>;
 
+// ---------- who sees it ----------
+
+const Ids = Type.Array(Type.String({ format: 'uuid' }), { maxItems: 200, uniqueItems: true });
+/** 发布 / 分享 / 撤回: the level and, for people, whom; the ids are members and departments of the workspace. */
+export const SetVisibilityRequest = Type.Object(
+  {
+    visibility: Type.Enum(PLUGIN_VISIBILITIES),
+    user_ids: Type.Optional(Ids),
+    department_ids: Type.Optional(Ids),
+    rev: Type.Optional(Type.Integer()),
+  },
+  { additionalProperties: false },
+);
+export type SetVisibilityRequest = Static<typeof SetVisibilityRequest>;
+
 // ---------- one as its makers see it ----------
 
 const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(t: T) =>
@@ -174,8 +203,16 @@ export const CustomPlugin = Type.Object({
   id: Type.String(),
   kind: Type.Enum(CUSTOM_KINDS),
   name: Type.String(),
+  /** the newest version */
+  version: Type.String(),
   place: Place,
   rev: Type.Integer(),
+  visibility: Type.Enum(PLUGIN_VISIBILITIES),
+  /** visibility people: the members and departments it is shown to */
+  share_user_ids: Type.Array(Type.String()),
+  share_department_ids: Type.Array(Type.String()),
+  /** the caller made it */
+  by_me: Type.Boolean(),
   source: Nullable(Type.String()),
   mcp: Nullable(
     Type.Object({
