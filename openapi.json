@@ -10085,6 +10085,9 @@
           "arguments": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "from_app": {
+            "type": "boolean"
           }
         }
       },
@@ -11628,6 +11631,40 @@
           }
         }
       },
+      "McpAppChoice": {
+        "type": "object",
+        "required": [
+          "uri",
+          "place",
+          "title",
+          "mobile"
+        ],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 500,
+            "pattern": "^ui://"
+          },
+          "place": {
+            "enum": [
+              "dock.items",
+              "ticket.tabs",
+              "none"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "mobile": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "McpToolResult": {
         "type": "object",
         "required": [
@@ -13086,6 +13123,9 @@
                 "ui": {
                   "type": "string",
                   "maxLength": 120
+                },
+                "mobile": {
+                  "type": "boolean"
                 }
               }
             }
@@ -13148,6 +13188,9 @@
                   "items": {
                     "$ref": "#/components/schemas/CraftSlotSchema"
                   }
+                },
+                "app_only": {
+                  "type": "boolean"
                 }
               }
             }
@@ -13378,6 +13421,8 @@
           "has_settings",
           "glyph",
           "ui",
+          "app_url",
+          "mobile",
           "host_scopes"
         ],
         "properties": {
@@ -13413,6 +13458,13 @@
           "ui": {
             "type": "string",
             "nullable": true
+          },
+          "app_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "mobile": {
+            "type": "boolean"
           },
           "host_scopes": {
             "type": "array",
@@ -15788,6 +15840,20 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200
+            }
+          },
+          "apps": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/McpAppChoice"
+            }
+          },
+          "host_scopes": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/HostScopeSchema"
             }
           },
           "rev": {
