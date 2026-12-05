@@ -1,7 +1,8 @@
 // Release executor process (docs/06 §1.2, §2.10): `pnpm release-runner`. Enrolls with its own
 // release_exec key pair (a separate runner with the 'release' role), heartbeats cc-app, takes merge /
-// publish / release / verify steps and writes back. No database, no sandbox, no repository code: it
-// only loads the fixed connector plugins listed in its own environment.
+// publish / release / verify steps and writes back. No database, no sandbox, no repository code and no
+// connector plugins: it merges a repository of the core's own Git itself; every other platform is
+// reached through the server, which calls the official integrations service (06 §12.5).
 import os from 'node:os';
 import path from 'node:path';
 import { KERNEL_GIT, type ConnectorPlugin } from '@cloudcraft/core-protocol';
@@ -21,9 +22,6 @@ const Env = Type.Object({
   CC_RUNNER_DIR: Type.Optional(Type.String()),
   CC_RUNNER_ENROLL_TOKEN: Type.Optional(Type.String()),
   CC_RUNNER_SLOTS: Type.Integer({ minimum: 1, maximum: 8, default: 2 }),
-  CC_CONNECTOR_PLUGINS: Type.String({
-    default: '@cloudcraft/connector-gitlab,@cloudcraft/connector-tita-apollo',
-  }),
 });
 type Env = Static<typeof Env>;
 
@@ -41,15 +39,8 @@ if (!Value.Check(Env, env)) {
 const dir = env.CC_RUNNER_DIR ?? path.join(env.CC_DATA_DIR, 'release-runner');
 const log = (m: string) => console.log(`[release] ${m}`);
 
-// the core's own Git is always here: a repository of it is merged with its own token (06 §12.5)
+// the core's own Git: a repository of it is merged with its own token (06 §12.5)
 const plugins = new Map<string, ConnectorPlugin>([[KERNEL_GIT, kernelGit()]]);
-for (const spec of env.CC_CONNECTOR_PLUGINS.split(',')
-  .map((x) => x.trim())
-  .filter(Boolean)) {
-  const p = ((await import(spec)) as { default?: ConnectorPlugin }).default;
-  if (!p?.manifest?.id) throw new Error(`${spec} is not a connector plugin`);
-  plugins.set(p.manifest.id, p);
-}
 
 const transport = httpTransport(env.CC_RUNNER_SERVER);
 const creds = await loadOrEnroll({
@@ -75,7 +66,7 @@ const loop = startRunnerLoop({
   handlerFor: (step) => handlers[String(step.config.action)] ?? null,
   log,
 });
-log(`up, ${env.CC_RUNNER_SLOTS} slot(s), plugins ${[...plugins.keys()].join(', ')}`);
+log(`up, ${env.CC_RUNNER_SLOTS} slot(s)`);
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.once(sig, () => {
     log('draining: finishing running steps, taking no new ones');

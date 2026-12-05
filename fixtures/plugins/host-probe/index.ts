@@ -1,4 +1,4 @@
-// Host API 的测试插件（docs/07 §9.2 M2b-2）：只给测试用，不进市场，也不在默认的 CC_MODULE_PLUGINS 里。
+// Host API 的测试插件（docs/07 §9.2 M2b-2）：只给测试用，不进市场；测试里由 fixtures/plugin-service 挂成 MCP 服务。
 // 收到审核通过就读工单和改动，往对话插卡、打徽章、发通知、存自己的数据。
 interface Event {
   id: string;
@@ -47,8 +47,7 @@ async function onEvent(event: Event, host: { url: string; token: string }) {
     entity_type: 'event',
     key: event.topic,
     ticket_id: event.ticket_id,
-    // 线程里看不到服务进程的环境变量
-    data: { event, env: Object.keys(process.env).filter((k) => k.startsWith('CC_')) },
+    data: { event },
   });
 }
 

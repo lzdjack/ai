@@ -31,7 +31,7 @@ const env = await deployDemoEnv(c);
 await withSim(c, async (simBase) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-release-'));
   // short leases: a killed release executor is noticed within seconds
-  const h = await startHarness(c, { leaseSeconds: 8 });
+  const h = await startHarness(c, { leaseSeconds: 8, integrations: true });
   const token = signAccessToken(accountSettings(c), h.team.user);
   const call = async (method: string, p: string, body?: unknown) => {
     const res = await fetch(`${h.server}${p}`, {

@@ -31,7 +31,7 @@ await withSim(c, async (simBase) => {
     .then((r) => r.ok)
     .catch(() => false);
   if (!jiraUp) fail('模拟服务里没有 Jira：用新代码重启模拟服务（cd sim && npx tsx src/main.ts）');
-  const h = await startHarness(c, { leaseSeconds: 30 });
+  const h = await startHarness(c, { leaseSeconds: 30, integrations: true });
   const token = signAccessToken(accountSettings(c), h.team.user);
   const call = async (method: string, p: string, body?: unknown) => {
     const res = await fetch(`${h.server}${p}`, {

@@ -1,8 +1,8 @@
-// Built-in plugin provider (docs/06 §12, §13; StaticBuiltinPluginProvider): plugins are loaded by
-// module name from config, never imported statically by core code. M1 ships connector-gitlab (code
-// source) and connector-tita-apollo (release provider), P7 connector-jira (ticket source); other
-// plugins come with a manifest (06 §12.2). What a workspace has installed is projected from
-// workspace_modules (module-service.ts). Plugins are told apart by manifest.category only.
+// Plugins on offer (docs/06 §12, §12.5): the core runs no plugin code of its own (M2u-4). Its own Git and
+// command release are always there; every other connector and every plugin with code comes from the
+// official integrations service (CC_INTEGRATIONS_MCP_URL). Only declarative theme plugins are still
+// read here (CC_THEME_PLUGINS): their manifest, nothing to run. What a workspace has installed is
+// projected from workspace_modules (module-service.ts). Plugins are told apart by manifest only.
 import { kernelCommand, kernelGit } from '@cloudcraft/kernel-git';
 import {
   isKernelConnector,
@@ -54,24 +54,10 @@ export async function loadService(
     }
 }
 
-/**
- * The core's own Git and command release are always there (06 §12.5); plugins come on top, and the
- * connector types of the official integrations service over them (same ids: connectors made with the
- * in-process plugin keep working).
- */
-export async function loadConnectors(
-  specifiers: string[],
-  served: ConnectorPlugin[] = [],
-): Promise<ConnectorRegistry> {
+/** The core's own Git and command release, and the connector types of the integrations service. */
+export function loadConnectors(served: ConnectorPlugin[] = []): ConnectorRegistry {
   const reg: ConnectorRegistry = new Map();
   for (const k of [kernelGit(), kernelCommand()]) reg.set(k.manifest.id, k);
-  for (const s of specifiers) {
-    const mod = (await import(s)) as { default?: ConnectorPlugin };
-    const p = mod.default;
-    if (!p?.manifest?.id || typeof p.verify !== 'function')
-      throw new Error(`${s} is not a connector plugin (a connector as default export)`);
-    reg.set(p.manifest.id, p);
-  }
   for (const p of served) {
     if (isKernelConnector(p.manifest.id)) continue;
     reg.set(p.manifest.id, p);
@@ -82,30 +68,30 @@ export async function loadConnectors(
 /** Plugins other than connectors, by id: their manifests as offered to workspaces. */
 export type ModuleManifests = Map<string, PluginManifest>;
 
-/** What is loaded: the manifests on offer, and where each plugin's code is (its event handler). */
-export interface LoadedModules {
-  manifests: ModuleManifests;
-  entries: Map<string, string>;
-}
-
-/** The plugins named in config; one the integrations service serves runs there instead (same id). */
+/**
+ * The theme plugins named in config (a manifest as default export, contributing themes only; nothing
+ * of theirs runs), then the plugins the integrations service serves.
+ */
 export async function loadModules(
-  specifiers: string[],
+  themes: string[],
   service?: IntegrationsService | null,
-): Promise<LoadedModules> {
-  const out: LoadedModules = { manifests: new Map(), entries: new Map() };
-  for (const s of specifiers) {
-    const mod = (await import(s)) as { default?: { manifest?: unknown } };
+): Promise<ModuleManifests> {
+  const out: ModuleManifests = new Map();
+  for (const s of themes) {
+    const mod = (await import(s)) as { default?: Record<string, unknown> };
     const parsed = parseManifest(mod.default?.manifest);
     if (!parsed.ok)
       throw new Error(`${s} has an invalid plugin manifest: ${JSON.stringify(parsed.issues)}`);
-    out.manifests.set(parsed.manifest.id, parsed.manifest);
-    out.entries.set(parsed.manifest.id, s);
+    const m = parsed.manifest;
+    const other = Object.keys(m.contributes ?? {}).filter((k) => k !== 'themes');
+    const code = Object.keys(mod.default ?? {}).filter((k) => k !== 'manifest');
+    if (!m.contributes?.themes?.length || other.length || code.length)
+      throw new Error(
+        `${s} is not a theme plugin: only themes are loaded here, a plugin with more is served by the integrations service`,
+      );
+    out.set(m.id, m);
   }
-  for (const [id, m] of service?.modules ?? []) {
-    out.manifests.set(id, m.manifest);
-    out.entries.delete(id);
-  }
+  for (const [id, m] of service?.modules ?? []) out.set(id, m.manifest);
   return out;
 }
 

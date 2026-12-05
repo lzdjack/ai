@@ -1,9 +1,9 @@
-// The official Token cost plugin (06 §12, M2o-2): it reads what the project's AI steps and the
-// workspace's assistant counted through the Host API (usage:read), prices it with the price in
-// force when each step ran, and keeps the price history in its own storage. Who lacks its keys is
-// refused; another project's steps are never in the sums. Its top-bar capsule (M2s-4) sums today
-// across the projects its viewer sees and holds its key in, and nothing else.
-import type { McpToolResult, RenderViewResult, TokenCostSummary } from '@cloudcraft/core-protocol';
+// What the Host API tells of AI usage (06 §12 usage:read, M2o-2), tried with fixtures/plugins/usage-probe
+// (the Token cost plugin itself, which prices it, is served by the official integrations and tested
+// there, M2u-4): a call reads the AI steps of its own project's tickets and the workspace's assistant
+// answers; who lacks the plugin's keys is refused; another project's steps are never in it. A top-bar
+// capsule (M2s-4) reads across the projects its viewer sees and holds the key in, and nothing else.
+import type { HostUsage, McpToolResult, RenderViewResult } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import path from 'node:path';
 import pg from 'pg';
@@ -26,12 +26,18 @@ import { insertRow } from '../src/db/write.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
-import { loadModules } from '../src/service/plugins.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import { PLAN, seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import {
+  PLAN,
+  seedSpace,
+  servePlugins,
+  testAccounts,
+  testSources,
+  type Space,
+} from './fixtures.ts';
 
-const ID = 'module-token-cost';
-const ENTRY = path.resolve(import.meta.dirname, '../../../plugins/module-token-cost/src/index.ts');
+const ID = 'usage-probe';
+const ENTRY = path.resolve(import.meta.dirname, '../../../fixtures/plugins/usage-probe/index.ts');
 
 let t: TestDb;
 let db: Db;
@@ -48,7 +54,6 @@ const plugins: PluginSettings = {
   attempts: 1,
   retrySeconds: 1,
   concurrency: 4,
-  memoryMb: 64,
   stepTimeoutMs: 5000,
   stepAttempts: 1,
 };
@@ -70,11 +75,12 @@ const press = async (tool: string, args: object, project = A.projectId) => {
   });
   return { status: r.status, result: r.body as unknown as McpToolResult };
 };
-const summary = async (days = 7) => {
-  const r = await press('summary', { days });
+const usage = async () => {
+  const r = await press('usage', {});
   expect(r.status, JSON.stringify(r)).toBe(200);
-  return r.result.structuredContent as unknown as TokenCostSummary;
+  return r.result.structuredContent as unknown as HostUsage;
 };
+let stopPlugins: (() => Promise<void>) | undefined;
 
 /** A ticket of a project with one round whose AI step counted `usage` with `model`. */
 async function spent(projectId: string, no: number, usage: object, model = 'fix-model') {
@@ -117,9 +123,7 @@ beforeAll(async () => {
   su = new pg.Client({ connectionString: t.superUrl });
   await su.connect();
   A = await seedSpace(db, 'cost-a');
-  const loaded = await loadModules([ENTRY]);
-  sources.modules = loaded.manifests;
-  sources.moduleEntries = loaded.entries;
+  stopPlugins = await servePlugins(sources, [ENTRY]);
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
@@ -142,20 +146,21 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => {
+  await stopPlugins?.();
   await server?.close();
   await su?.end();
   await db?.close();
   await t?.drop();
 });
 
-describe('Token 费用插件（M2o-2）', () => {
-  it('按当时的单价算每张单和每天；没单价的模型按 ¥0 并列出来；别的项目不算进来', async () => {
+describe('用量接口（M2o-2）', () => {
+  it('只读到本项目的单和工作空间的助手用量；没有插件权限的被拒', async () => {
     const inst = await call('POST', `${ws()}/modules/${ID}/install`, {
-      host_scopes: ['usage:read', 'storage.get', 'storage.put'],
+      host_scopes: ['usage:read'],
     });
     expect(inst.status, JSON.stringify(inst.body)).toBe(201);
     // nobody holds the plugin's keys until a role is given them, the owner included
-    expect((await press('summary', { days: 7 })).status).toBe(403);
+    expect((await press('usage', {})).status).toBe(403);
     await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
       const role = await insertRow(tx, ctx, roles, {
         key: 'cost',
@@ -173,44 +178,31 @@ describe('Token 费用插件（M2o-2）', () => {
 
     await spent(A.projectId, 1, { input: 2_000_000, output: 100_000, cacheRead: 1_000_000 });
     await spent(other, 2, { input: 9_000_000, output: 9_000_000, cacheRead: 0 });
-    const before = await summary();
-    expect(before.top.map((x) => x.ticket_no)).toEqual(['M-1']);
-    expect(before.top[0]!.input).toBe(3_000_000);
-    expect(before.period.cost).toBe(0);
-    expect(before.unpriced).toEqual(['fix-model']);
-    expect(before.daily).toHaveLength(7);
-
-    // only who may manage it sets a price
-    expect((await press('set-price', { model: 'fix-model', input: 2, output: 10 })).status).toBe(
-      403,
-    );
-    await su.query(
-      `update roles set permissions = permissions || array['ext:${ID}:manage'] where key = 'cost'`,
-    );
-    const set = await press('set-price', { model: 'fix-model', input: 2, output: 10 });
-    expect(set.status, JSON.stringify(set)).toBe(200);
-    // a step that ran before the price is still at ¥0; one after it is charged
-    expect((await summary()).period.cost).toBe(0);
-    await spent(A.projectId, 3, { input: 1_000_000, output: 200_000, cacheRead: 500_000 });
-    const after = await summary();
-    // (1M + 0.5M) × ¥2 + 0.2M × ¥10 = ¥5; M-1 ran today too, at ¥0
-    expect(after.today).toMatchObject({ cost: 5, tickets: 2, rounds: 2 });
-    expect(after.top[0]).toMatchObject({ ticket_no: 'M-3', cost: 5, rounds: 1 });
-    expect(after.prices).toMatchObject([{ model: 'fix-model', input: 2, output: 10 }]);
-    expect(after.unpriced).toEqual([]);
-    // the assistant's answer of today, priced at the day's price: 1M × ¥2
-    expect(after.assistant).toEqual({ cost: 2, today: 2 });
-    expect(after.period.cost).toBe(5);
+    const u = await usage();
+    expect(u.runs).toMatchObject([
+      {
+        ticket_no: 'M-1',
+        round_no: 1,
+        model: 'fix-model',
+        input: 2_000_000,
+        output: 100_000,
+        cache_read: 1_000_000,
+      },
+    ]);
+    expect(u.assistant).toMatchObject([{ model: 'fix-model', input: 1_000_000, output: 0 }]);
+    expect((await press('usage', {}, other)).result.structuredContent).toMatchObject({
+      runs: [{ ticket_no: 'M-2' }],
+    });
   }, 40_000);
 
-  it('顶栏胶囊只汇总看的人能看、也有权限看费用的项目', async () => {
+  it('顶栏胶囊只读看的人能看、也有插件权限的项目', async () => {
     const capsule = (auth = owner) =>
       call('POST', `${ws()}/modules/${ID}/views/today/render`, {}, auth);
     let third = '';
     let viewer = '';
     let stranger = '';
     await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
-      // a project the owner sees but holds no cost key in
+      // a project the owner sees but holds no key of the plugin in
       third = (await insertRow(tx, ctx, projects, { name: 'P3', slug: 'p3' })).id;
       const [role] = await tx.select().from(roles).where(eq(roles.key, 'cost'));
       for (const [who, bound] of [
@@ -233,19 +225,16 @@ describe('Token 费用插件（M2o-2）', () => {
         else stranger = signAccessToken(settings, u!.id);
       }
     });
-    // ¥2 in the other project the owner may look at; ¥10 in the one they may not
-    await spent(other, 4, { input: 1_000_000, output: 0, cacheRead: 0 });
-    await spent(third, 5, { input: 5_000_000, output: 0, cacheRead: 0 });
+    await spent(third, 3, { input: 5_000_000, output: 0, cacheRead: 0 });
 
     const text = async (auth: string) => {
       const r = await capsule(auth);
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       return (r.body as unknown as RenderViewResult).content?.text;
     };
-    // A ¥5 + P2 ¥2 + the assistant's ¥2; P3 is not in it
-    expect(await text(owner)).toBe('今日费用 ¥9.0');
-    // only A, and the assistant's (it is the workspace's)
-    expect(await text(viewer)).toBe('今日费用 ¥7.0');
+    // A and P2, not P3; the assistant's answers are the workspace's
+    expect(await text(owner)).toBe('M-1,M-2 · 助手 1');
+    expect(await text(viewer)).toBe('M-1 · 助手 1');
     // who holds the key nowhere has no capsule
     expect((await capsule(stranger)).body.code).toBe('auth.forbidden');
   }, 40_000);

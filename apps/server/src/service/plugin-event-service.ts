@@ -1,10 +1,9 @@
 // Events for plugins (docs/06 §12.3). A business write queues, in its own transaction, one outbox row
 // and one `outbox_deliver` work item per subscriber; nothing of a plugin runs there. cc-sys delivers
-// them apart from everything else it does: each attempt is one thread (plugin-worker.ts) with a time
-// limit, under a lease that is at the same time the plugin's credential for the Host API. A failed or
-// late attempt is tried again later, a limited number of times; the ticket never waits for it.
-import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+// them apart from everything else it does: each attempt is one call of the plugin's event tool at the
+// official integrations (served-modules.ts) with a time limit, under a lease that is at the same time
+// the plugin's credential for the Host API. A failed or late attempt is tried again later, a limited
+// number of times; the ticket never waits for it.
 import {
   subscribedEvents,
   type DeliveryCard,
@@ -20,7 +19,7 @@ import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/
 import { outbox, workItems, workspaceModules } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { claimWork, completeWork, enqueueOutbox, enqueueWork } from '../orchestrator/queue.ts';
-import type { ModuleCode } from './custom-plugins.ts';
+import { targetsOf, type ModuleCode } from './custom-plugins.ts';
 import { manifestOf, moduleRows, scopesOf, type ModuleEntity } from './module-keys.ts';
 import { runServed } from './served-modules.ts';
 import { settingsFor } from './plugin-settings-service.ts';
@@ -36,7 +35,7 @@ export interface PluginSettings {
    * hostUrl when left out
    */
   hostPublicUrl?: string;
-  /** one attempt, loading the plugin included */
+  /** one attempt */
   timeoutMs: number;
   /** attempts per event and subscriber */
   attempts: number;
@@ -44,7 +43,6 @@ export interface PluginSettings {
   retrySeconds: number;
   /** attempts running at the same time */
   concurrency: number;
-  memoryMb: number;
   /** a step of a flow or a craft slot */
   stepTimeoutMs: number;
   /** times such a step is handed over, the first included */
@@ -131,72 +129,31 @@ export function leaseOfToken(token: string): Lease | null {
 
 // ---------- delivering (cc-sys) ----------
 
-/** Runs the handler of an event or a call in a thread. Never throws, always in time. */
-/** A plugin's own code at work, wherever it runs: as runPlugin answers. */
+/** A plugin's own code at work, a call, a card or an interface: as runServed answers. */
 export const runCode = (
-  o: { timeoutMs: number; memoryMb: number },
+  timeoutMs: number,
   code: ModuleCode,
   work: { call: PluginCall } | { view: PluginViewRequest } | { resource: PluginResourceRequest },
   host: HostAccess,
-) =>
-  code.kind === 'thread'
-    ? runPlugin(o, code.entry, work, host)
-    : runServed({ ...code.served, timeoutMs: o.timeoutMs }, work, host);
-
-export function runPlugin(
-  o: { timeoutMs: number; memoryMb: number },
-  specifier: string,
-  work:
-    | { event: HostEvent }
-    | { call: PluginCall }
-    | { view: PluginViewRequest }
-    | { resource: PluginResourceRequest },
-  host: HostAccess,
-): Promise<{ error: string | null; result?: unknown }> {
-  return new Promise((resolve) => {
-    const w = new Worker(path.join(import.meta.dirname, 'plugin-worker.ts'), {
-      workerData: { specifier, ...work, host },
-      env: {},
-      execArgv: [],
-      stdout: true,
-      stderr: true,
-      resourceLimits: { maxOldGenerationSizeMb: o.memoryMb },
-    });
-    const done = (error: string | null, result?: unknown) => {
-      clearTimeout(timer);
-      resolve({ error, result });
-      void w.terminate();
-    };
-    const timer = setTimeout(() => done(`no answer within ${o.timeoutMs} ms`), o.timeoutMs);
-    // what a plugin prints is not the server's log
-    w.stdout.resume();
-    w.stderr.resume();
-    w.on('message', (m: { ok: boolean; error?: string; result?: unknown }) =>
-      done(m.ok ? null : (m.error ?? '?'), m.result),
-    );
-    w.on('error', (e: unknown) => done(e instanceof Error ? e.message : String(e)));
-    w.on('exit', (code) => done(`the plugin's thread exited with ${code}`));
-  });
-}
+) => runServed({ ...code.served, timeoutMs }, work, host);
 
 async function deliverOne(db: Db, s: SourceSettings, o: PluginSettings, lease: Lease) {
   const job = await withLeaseTx(db, lease, async (tx) => {
     const x = await eventOfLease(tx, lease.workItemId);
-    const entry = x && s.moduleEntries?.get(x.module.moduleId);
-    // disabled, uninstalled or no longer subscribed since: the event is not for it any more
-    if (!x || !entry || x.row.deliveredAt || !subscribes(x.module, x.row.topic)) {
+    const code = x && (await targetsOf(tx, s))(x.module.moduleId);
+    // disabled, uninstalled, no longer subscribed or served since: the event is not for it any more
+    if (!x || code?.kind !== 'served' || x.row.deliveredAt || !subscribes(x.module, x.row.topic)) {
       await completeWork(tx, lease, 'failed', 'the plugin does not take this event any more');
       return null;
     }
     const settings = await settingsFor(tx, s.masterKey, x.module, x.event.project_id, null);
-    return { event: { ...x.event, id: x.row.id }, entry, settings };
+    return { event: { ...x.event, id: x.row.id }, served: code.served, settings };
   });
   if (!job) return;
-  const { error } = await runPlugin(
-    o,
-    job.entry,
+  const { error } = await runServed(
+    { ...job.served, timeoutMs: o.timeoutMs },
     { event: job.event },
-    { url: o.hostUrl, token: tokenOf(lease), settings: job.settings },
+    { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease), settings: job.settings },
   );
   await withLeaseTx(db, lease, async (tx, ctx) => {
     const [row] = await tx

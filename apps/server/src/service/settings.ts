@@ -36,9 +36,9 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
 }
 
 /**
- * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5), the connector
- * plugins named in CC_CONNECTOR_PLUGINS, those of the integrations service (CC_INTEGRATIONS_MCP_URL)
- * and the other plugins in CC_MODULE_PLUGINS.
+ * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5), the connectors and
+ * plugins of the integrations service (CC_INTEGRATIONS_MCP_URL) and the theme plugins in
+ * CC_THEME_PLUGINS.
  */
 export async function sourceSettings(c: Config): Promise<SourceSettings> {
   const loaded = c.CC_INTEGRATIONS_MCP_URL
@@ -47,23 +47,16 @@ export async function sourceSettings(c: Config): Promise<SourceSettings> {
         c.CC_INTEGRATIONS_TIMEOUT_MS,
       )
     : null;
-  const modules = await loadModules(
-    c.CC_MODULE_PLUGINS.split(',')
-      .map((x) => x.trim())
-      .filter(Boolean),
-    loaded?.service,
-  );
   const keyFile = path.join(c.CC_DATA_DIR, 'keys', 'dev-master.key');
   return {
     masterKey: Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'base64'),
-    connectors: await loadConnectors(
-      c.CC_CONNECTOR_PLUGINS.split(',')
+    connectors: loadConnectors(loaded?.connectors),
+    modules: await loadModules(
+      c.CC_THEME_PLUGINS.split(',')
         .map((x) => x.trim())
         .filter(Boolean),
-      loaded?.connectors,
+      loaded?.service,
     ),
-    modules: modules.manifests,
-    moduleEntries: modules.entries,
     ...(loaded ? { integrations: loaded.service } : {}),
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
@@ -78,7 +71,6 @@ export const pluginSettings = (c: Config): PluginSettings => ({
   attempts: c.CC_PLUGIN_EVENT_ATTEMPTS,
   retrySeconds: c.CC_PLUGIN_RETRY_SECONDS,
   concurrency: c.CC_PLUGIN_CONCURRENCY,
-  memoryMb: c.CC_PLUGIN_MEMORY_MB,
   stepTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
   stepAttempts: c.CC_PLUGIN_STEP_ATTEMPTS,
 });

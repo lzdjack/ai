@@ -9,8 +9,6 @@
   },
   "dependencies": {
     "@cloudcraft/browser-sandbox": "workspace:*",
-    "@cloudcraft/connector-gitlab": "workspace:*",
-    "@cloudcraft/connector-tita-apollo": "workspace:*",
     "@cloudcraft/core-protocol": "workspace:*",
     "@cloudcraft/kernel-git": "workspace:*",
     "@cloudcraft/mcp-tool-host": "workspace:*",

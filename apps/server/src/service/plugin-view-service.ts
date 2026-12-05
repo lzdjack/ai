@@ -1,6 +1,6 @@
 // What plugins put in the interface (docs/06 §12.2 `views`, §12.3 item 5; design PC-插件运行态规范):
-// the slots a person sees, each view drawn now by the plugin's `onView` in a thread of its own and
-// given up after CC_PLUGIN_TIMEOUT_MS (5 s) — only that slot shows 「暂时打不开 · 重试」 — and the
+// the slots a person sees, each view drawn now by the plugin's view tool at the official integrations
+// and given up after CC_PLUGIN_TIMEOUT_MS (5 s) — only that slot shows 「暂时打不开 · 重试」 — and the
 // confirmation cards a plugin leaves in the bell, run as the person who confirms them.
 import crypto from 'node:crypto';
 import {
@@ -64,8 +64,9 @@ export function listViews(
     for (const g of given) if (g.id) perms.push(await permissionsOf(tx, userId, g.id));
     const items: PluginViewList['items'] = [];
     const target = await targetsOf(tx, s);
+    // a theme plugin has no code to reach, only its manifest on offer
     const mods = (await moduleRows(tx))
-      .filter((m) => m.status === 'enabled' && target(m.moduleId))
+      .filter((m) => m.status === 'enabled' && (target(m.moduleId) || s.modules?.has(m.moduleId)))
       .sort((a, b) => a.moduleId.localeCompare(b.moduleId));
     for (const m of mods) {
       const man = manifestOf(m);
@@ -160,14 +161,11 @@ export async function renderView(
   });
   if (job.own !== undefined) return { content: job.own };
   const r = await runCode(
-    job.plugins,
+    job.plugins.timeoutMs,
     job.code,
     { view: job.view },
     {
-      url:
-        job.code.kind === 'served'
-          ? (job.plugins.hostPublicUrl ?? job.plugins.hostUrl)
-          : job.plugins.hostUrl,
+      url: job.plugins.hostPublicUrl ?? job.plugins.hostUrl,
       token: job.lease ? tokenOf(job.lease) : '',
       settings: job.settings,
     },
@@ -244,8 +242,8 @@ export const APP_SANDBOX_DEFAULT: AppSandboxSettings = {
 };
 
 /**
- * One view's own interface for the caller (MCP Apps): read from the plugin now, in a thread of its
- * own, without the Host API. Only the `ui://` its manifest declares for the view, of the standard's
+ * One view's own interface for the caller (MCP Apps): read from the plugin's MCP service now,
+ * without the Host API. Only the `ui://` its manifest declares for the view, of the standard's
  * MIME type and within the size limit; 502 when the plugin answers anything else.
  */
 export async function pluginApp(
@@ -292,7 +290,7 @@ export async function pluginApp(
     }
   } else {
     const r = await runCode(
-      plugins,
+      plugins.timeoutMs,
       job.code,
       { resource: { uri: job.uri } },
       { url: '', token: '', settings: {} },

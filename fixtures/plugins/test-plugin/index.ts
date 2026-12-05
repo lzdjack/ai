@@ -1,4 +1,5 @@
-// 插件底座的测试插件（docs/07 §9.2 M2b）：只给测试用，不进市场，也不在默认的 CC_MODULE_PLUGINS 里。
+// 插件底座的测试插件（docs/07 §9.2 M2b）：只给测试用，不进市场。测试里由 fixtures/plugin-service 挂成
+// MCP 服务，和官方集成服务里的插件一样被调用（M2u-4）。
 // 五个贡献点各声明一项；权限有只读、普通写、高危三种。M2b-3 起它的工具和命令能被调用：
 // 按钮、流程里的插件节点、`craft rollback` 都走 onCall。M2b-4 起每个插槽都挂一个视图（onView 回一张原生卡片），
 // 「慢标签」永远不回、用来看超时；顶栏的「队列」用凭据读看的人能看的所有项目，写操作要被拒（M2s-4）；设置里三个级别各有字段，`token` 是密钥；工具 `ask` 在铃铛里请人确认部署。
@@ -26,8 +27,8 @@ interface View {
   ticket: { id: string; no: string } | null;
 }
 
-/** never answers, and keeps its thread busy as a stuck service would */
-const hang = () => new Promise<never>(() => setInterval(() => {}, 1000));
+/** never answers, as a stuck service would */
+const hang = () => new Promise<never>(() => {});
 
 const text = (t: string) => [{ type: 'text' as const, text: t }];
 

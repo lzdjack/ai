@@ -16,7 +16,7 @@ import { Type, type Static, type TSchema } from 'typebox';
 export * from './apps.ts';
 export * from './modules.ts';
 
-export const CONTRACT_VERSION = '1.1.0';
+export const CONTRACT_VERSION = '1.2.0';
 
 /** On a tool: which slot of the core it fills. */
 export const SLOT_META = 'cloudcraft/slot';

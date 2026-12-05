@@ -35,13 +35,19 @@ import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
 import { deliveryStepInterrupted } from '../src/service/release-step-service.ts';
-import { loadModules } from '../src/service/plugins.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { ensureDigests, runDigests } from '../src/service/platform-digest-service.ts';
 import { createCollectedTicket } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import {
+  seedSpace,
+  testAccounts,
+  testSources,
+  type Space,
+  offerManifests,
+  servePlugins,
+} from './fixtures.ts';
 
 const sha = () => crypto.randomBytes(20).toString('hex');
 
@@ -214,7 +220,6 @@ const plugins: PluginSettings = {
   attempts: 2,
   retrySeconds: 1,
   concurrency: 4,
-  memoryMb: 64,
   stepTimeoutMs: 20_000,
   stepAttempts: 2,
 };
@@ -1320,7 +1325,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       import.meta.dirname,
       '../../../fixtures/plugins/host-probe/index.ts',
     );
-    sources.modules = (await loadModules([probe])).manifests;
+    await offerManifests(sources, [probe]);
     const scopes = ['tickets:read', 'tickets.triggerRework'];
     const inst = await call('POST', `${ws()}/modules/host-probe/install`, { host_scopes: scopes });
     expect(inst.status).toBe(201);
@@ -2265,7 +2270,12 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
 });
 
 describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
-  const PLUGIN = 'module-rollback-apollo';
+  let stopPlugins: (() => Promise<void>) | undefined;
+  afterAll(async () => {
+    await stopPlugins?.();
+    delete sources.integrations;
+  });
+  const PLUGIN = 'rollback-probe';
   const scopes = ['releases:read', 'releases.rollback'];
   let place = {} as { repo_id: string; environment_id: string };
   /** production versions shipped below, newest first */
@@ -2419,11 +2429,9 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     await call('PUT', `${ws()}/me/accounts/${codeConn}`, { credential: { token: 'tok-owner' } });
     const entry = path.resolve(
       import.meta.dirname,
-      '../../../plugins/module-rollback-apollo/src/index.ts',
+      '../../../fixtures/plugins/rollback-probe/index.ts',
     );
-    const loaded = await loadModules([entry]);
-    sources.modules = loaded.manifests;
-    sources.moduleEntries = loaded.entries;
+    stopPlugins = await servePlugins(sources, [entry]);
     const inst = await call('POST', `${ws()}/modules/${PLUGIN}/install`, { host_scopes: scopes });
     expect(inst.status).toBe(201);
     // no role has the plugin's keys until someone grants them, the owner's included
@@ -2447,7 +2455,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     );
     place = { repo_id: repoId, environment_id: env.rows[0]!.id };
     // its Dock page shows to who holds its key in a project only, too
-    expect(await docked()).toEqual(['ui://module-rollback-apollo/rollback']);
+    expect(await docked()).toEqual(['ui://rollback-probe/rollback']);
     await ship('回滚之前的上一版');
     await ship('有问题的这一版');
   }, 120_000);

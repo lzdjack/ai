@@ -7,6 +7,9 @@ import { createWorkspace, insertRow } from '../src/db/write.ts';
 import crypto from 'node:crypto';
 import type { AccountSettings } from '../src/service/account-service.ts';
 import type { SourceSettings } from '../src/service/source-service.ts';
+import { loadModules, loadService } from '../src/service/plugins.ts';
+import { parseManifest } from '@cloudcraft/core-protocol';
+import { startPluginService, type TestPlugin } from '../../../fixtures/plugin-service/index.ts';
 
 export const PLAN: Plan = {
   plan_schema_version: PLAN_SCHEMA_VERSION,
@@ -61,4 +64,32 @@ export function testAccounts(over: Partial<AccountSettings> = {}) {
 /** Credential store and connector plugins for tests: a throwaway master key; plugins on request. */
 export function testSources(connectors: SourceSettings['connectors'] = new Map()): SourceSettings {
   return { masterKey: crypto.randomBytes(32), connectors };
+}
+
+/**
+ * Serves the test plugins (modules exporting a manifest and handlers) at a plugin service and puts them
+ * on offer, the way the official integrations' plugins are (06 §12.5, M2u-4). Returns how to stop it.
+ */
+export async function servePlugins(
+  sources: SourceSettings,
+  files: string[],
+): Promise<() => Promise<void>> {
+  const plugins = await Promise.all(
+    files.map(async (f) => ((await import(f)) as { default: TestPlugin }).default),
+  );
+  const svc = await startPluginService(plugins);
+  const { service } = await loadService({ url: svc.url, token: svc.token }, 10_000);
+  sources.integrations = service;
+  sources.modules = await loadModules([], service);
+  return svc.close;
+}
+
+/** Puts test plugins' manifests on offer with none of their code reachable: for the lifecycle alone. */
+export async function offerManifests(sources: SourceSettings, files: string[]): Promise<void> {
+  sources.modules = new Map();
+  for (const f of files) {
+    const parsed = parseManifest(((await import(f)) as { default: TestPlugin }).default.manifest);
+    if (!parsed.ok) throw new Error(`${f}: ${JSON.stringify(parsed.issues)}`);
+    sources.modules.set(parsed.manifest.id, parsed.manifest);
+  }
 }

@@ -83,7 +83,6 @@ const plugins: PluginSettings = {
   attempts: 2,
   retrySeconds: 1,
   concurrency: 4,
-  memoryMb: 64,
   stepTimeoutMs: 4000,
   stepAttempts: 2,
 };

@@ -1,6 +1,6 @@
 // What a workspace's own plugins are made of (docs/06 §12.1 L1, L2): the manifest each gives, read by
-// everything that reads manifests, and where a call to one goes. Loaded plugins run in a thread; an MCP
-// service is called through the host; a YAML file runs as a flow of its own.
+// everything that reads manifests, and where a call to one goes. Served plugins are called on their MCP
+// service (served-modules.ts); an enterprise MCP service is called through the host; a YAML file runs as a flow of its own.
 import crypto from 'node:crypto';
 import {
   APP_SLOTS,
@@ -258,15 +258,14 @@ export function mcpManifest(
 // ---------- where a call goes ----------
 
 /**
- * A plugin's own code: loaded here and run in a thread, or served whole by the official integrations
- * (served-modules.ts). Both are trusted the same way; only the way there differs.
+ * A plugin's own code: served whole by the official integrations (served-modules.ts); the core runs
+ * no plugin code of its own (06 §12.5, M2u-4).
  */
-export type ModuleCode = { kind: 'thread'; entry: string } | { kind: 'served'; served: Served };
+export type ModuleCode = { kind: 'served'; served: Served };
 
 export type Target = ModuleCode | { kind: 'mcp'; spec: McpSpec } | { kind: 'yaml'; spec: YamlSpec };
 
-export const isCode = (t: Target | null): t is ModuleCode =>
-  t?.kind === 'thread' || t?.kind === 'served';
+export const isCode = (t: Target | null): t is ModuleCode => t?.kind === 'served';
 
 /** Where calls to each plugin go now; null: its code is not loaded, or its makers removed it. */
 export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string) => Target | null> {
@@ -279,8 +278,6 @@ export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string)
         kind: 'served',
         served: { target: service.target, timeoutMs: service.timeoutMs, module },
       };
-    const entry = s.moduleEntries?.get(id);
-    if (entry) return { kind: 'thread', entry };
     const r = isCustomId(id) ? own.get(id) : undefined;
     if (!r) return null;
     return r.kind === 'mcp' ? { kind: 'mcp', spec: mcpOf(r) } : { kind: 'yaml', spec: yamlOf(r) };

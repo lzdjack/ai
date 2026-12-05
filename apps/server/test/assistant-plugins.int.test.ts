@@ -22,15 +22,14 @@ import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
-import { loadModules } from '../src/service/plugins.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { seedSpace, testAccounts, testSources, type Space, servePlugins } from './fixtures.ts';
 
 const ID = 'test-plugin';
 const DIR = path.resolve(import.meta.dirname, '../../../fixtures/plugins/test-plugin');
-const ROLLBACK = path.resolve(
+const PERSON_ONLY = path.resolve(
   import.meta.dirname,
-  '../../../plugins/module-rollback-apollo/src/index.ts',
+  '../../../fixtures/plugins/person-only/index.ts',
 );
 const STATUS = `${ID}.status`;
 const ASK = `${ID}.ask`;
@@ -51,7 +50,6 @@ const plugins: PluginSettings = {
   attempts: 2,
   retrySeconds: 1,
   concurrency: 4,
-  memoryMb: 64,
   stepTimeoutMs: 4000,
   stepAttempts: 2,
 };
@@ -99,10 +97,10 @@ const proxy: ModelProxy = {
     Promise.resolve({ requests: 1, failed: 0, ms: 5, input: 100, output: 20, cacheRead: 0 }),
 };
 
+let stopPlugins: (() => Promise<void>) | undefined;
 const offer = async (file: 'index.ts' | 'next.ts') => {
-  const loaded = await loadModules([path.join(DIR, file), ROLLBACK]);
-  sources.modules = loaded.manifests;
-  sources.moduleEntries = loaded.entries;
+  await stopPlugins?.();
+  stopPlugins = await servePlugins(sources, [path.join(DIR, file), PERSON_ONLY]);
 };
 
 beforeAll(async () => {
@@ -165,6 +163,7 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => {
+  await stopPlugins?.();
   await server?.close();
   model.close();
   await su?.end();

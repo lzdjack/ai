@@ -33,7 +33,6 @@ const plugins: PluginSettings = {
   attempts: 1,
   retrySeconds: 1,
   concurrency: 4,
-  memoryMb: 64,
   stepTimeoutMs: 5000,
   stepAttempts: 1,
 };
@@ -52,9 +51,7 @@ beforeAll(async () => {
   t = await createTestDb();
   db = createDb(t.appUrl, { max: 4 });
   A = await seedSpace(db, 'look-a');
-  const loaded = await loadModules([ENTRY]);
-  sources.modules = loaded.manifests;
-  sources.moduleEntries = loaded.entries;
+  sources.modules = await loadModules([ENTRY]);
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
