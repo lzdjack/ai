@@ -86,7 +86,10 @@ export async function secretsOf(d: ReleaseStepDeps, step: StepAssignment) {
   const s = openFromServer(fs.readFileSync(d.keyFile, 'utf8'), env) as unknown as StepSecrets;
   if (s.served) return { s, plugin: relayed(d, step, { ...s, served: s.served }) };
   const plugin = d.plugins.get(s.plugin_id);
-  if (!plugin) throw new Error(`connector plugin ${s.plugin_id} is not installed on this executor`);
+  if (!plugin)
+    throw new Error(
+      `${s.plugin_id} is neither the core's own Git nor served by the integrations service`,
+    );
   return { s, plugin };
 }
 

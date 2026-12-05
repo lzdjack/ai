@@ -131,27 +131,19 @@ export const ConfigSchema = Type.Object({
   CC_OPS_STREAM_LAG_MAX_SECONDS: Type.Integer({ minimum: 1, default: 30 }),
   CC_OPS_DISK_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.1 }),
   CC_OPS_MEMORY_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.02 }),
-  // 连接器插件（06 §12）：按模块名加载，逗号分隔；一期内置 GitLab
-  CC_CONNECTOR_PLUGINS: Type.String({
-    default:
-      '@cloudcraft/connector-gitlab,@cloudcraft/connector-tita-apollo,@cloudcraft/connector-jira,@cloudcraft/connector-tita',
-  }),
-  // 官方集成服务（06 §12.5）：GitLab、Jira、Tita、Apollo 跑在独立的 MCP 服务里，地址和口令填这里；
-  // 填了以后同名连接器都改由服务提供（连接器的设置和凭据仍只存在这边，每次调用时带过去）。不填时用
-  // CC_CONNECTOR_PLUGINS 里的进程内连接器。口令只放 .env
+  // 官方集成服务（06 §12.5）：GitLab、Jira、Tita、Apollo 连接器和紧急回滚、Token 费用等插件都在独立的
+  // MCP 服务里，地址和口令填这里（连接器的设置和凭据仍只存在这边，每次调用时带过去）。不填时只有内核
+  // 自带的通用 Git 和命令发布。口令只放 .env
   CC_INTEGRATIONS_MCP_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   CC_INTEGRATIONS_MCP_TOKEN: Type.Optional(Type.String({ minLength: 16 })),
   // 调一次官方集成服务最多等多久（收单一页、上传构建产物都在这一次里）
   CC_INTEGRATIONS_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 120_000 }),
-  // 其他插件（06 §12.2）：按模块名加载，逗号分隔，默认导出带 manifest；连接器插件不用再列。
-  // 列在这里只是进插件市场，装不装由团队决定
-  CC_MODULE_PLUGINS: Type.String({
-    default:
-      '@cloudcraft/module-rollback-apollo,@cloudcraft/module-token-cost,@cloudcraft/theme-high-contrast',
-  }),
+  // 主题插件（06 §12.2 themes）：按模块名加载，逗号分隔，默认导出只带清单、只贡献主题。
+  // 列在这里只是进插件市场，装不装由团队决定；带代码的插件都由官方集成服务提供
+  CC_THEME_PLUGINS: Type.String({ default: '@cloudcraft/theme-high-contrast' }),
   // 卸载插件后保留授权快照的天数，期内重装恢复拒绝规则（06 §12.2）
   CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),
-  // 插件事件（06 §12.3）：一次最多跑多久、失败共试几次、第一次隔多久重试（之后翻倍）、同时投几个、每个最多用多少内存
+  // 插件事件（06 §12.3）：一次最多跑多久、失败共试几次、第一次隔多久重试（之后翻倍）、同时投几个
   CC_PLUGIN_TIMEOUT_MS: Type.Integer({ minimum: 100, default: 5000 }),
   // 插件自带界面一份最大多少 KB（打成一个 HTML，脚本样式都在里面）
   CC_PLUGIN_APP_MAX_KB: Type.Integer({ minimum: 64, maximum: 65536, default: 4096 }),
@@ -162,7 +154,6 @@ export const ConfigSchema = Type.Object({
   CC_PLUGIN_STEP_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 60_000 }),
   /** times a flow step is handed over again after the service went down under it */
   CC_PLUGIN_STEP_ATTEMPTS: Type.Integer({ minimum: 1, default: 3 }),
-  CC_PLUGIN_MEMORY_MB: Type.Integer({ minimum: 16, default: 128 }),
 });
 
 export type Config = Static<typeof ConfigSchema>;

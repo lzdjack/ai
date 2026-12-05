@@ -52,8 +52,6 @@ export interface SourceSettings {
   connectors: ConnectorRegistry;
   /** plugins other than connectors on offer to workspaces (06 §12.2) */
   modules?: ModuleManifests;
-  /** where the code of each of them is loaded from, for its event handler (06 §12.3) */
-  moduleEntries?: ReadonlyMap<string, string>;
   /** the official integrations service and the plugins it serves (06 §12.5) */
   integrations?: IntegrationsService;
   /** days an uninstalled plugin keeps its grants snapshot (default 30) */

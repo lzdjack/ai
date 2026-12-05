@@ -9,6 +9,7 @@ import {
   MODULE_META,
   SLOT_META,
   VIEW_META,
+  EVENT_META,
   type McpToolResult,
 } from '@cloudcraft/core-protocol';
 
@@ -206,6 +207,8 @@ export interface RemoteTool {
   capability: string | null;
   /** `_meta["cloudcraft/view"]`: it draws that plugin's card views */
   view: boolean;
+  /** `_meta["cloudcraft/event"]`: it takes the events that plugin subscribes to */
+  event: boolean;
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -251,6 +254,7 @@ export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTo
           module: idOf(meta[MODULE_META]),
           capability: str(meta[CAPABILITY_META], 64) || null,
           view: meta[VIEW_META] === true,
+          event: meta[EVENT_META] === true,
         });
       }
       cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;

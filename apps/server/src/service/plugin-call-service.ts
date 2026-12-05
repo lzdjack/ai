@@ -1,7 +1,7 @@
 // The capability registry and calls into plugins (docs/06 §12.1 ②, §12.2 item 5, §7.1). What enabled
 // plugins can do is read from their manifests once, as MCP tools, and used alike by buttons, by the
-// `plugin_step` nodes of a flow and by craft slots. A call runs the plugin in a thread of its own
-// (plugin-worker.ts) under a work item lease that is also its Host API credential, like an event's
+// `plugin_step` nodes of a flow and by craft slots. A call goes to the MCP service that serves the
+// plugin (served-modules.ts) under a work item lease that is also its Host API credential, like an event's
 // delivery; writing tools are bound to their `required_permission`, checked for the person the call
 // is done for. A flow's step is a work item cc-sys takes: cut off with the service, it is handed over
 // again with the same call id (the plugin resumes by it), a limited number of times.
@@ -287,7 +287,7 @@ const leaseSeconds = (o: PluginSettings) => Math.ceil(o.stepTimeoutMs / 1000) + 
 
 /** Where a call runs and what it runs with. */
 type Work =
-  /** its own code, here or at the official integrations */
+  /** its own code, at the official integrations */
   | { kind: 'code'; code: ModuleCode; settings: Record<string, unknown> }
   /** host: the Host API scopes approved for it, so the service may call back (M2t-2) */
   | { kind: 'mcp'; spec: McpSpec; reach: McpTarget; host: boolean }
@@ -304,13 +304,12 @@ async function runWork(o: PluginSettings, w: Work, call: PluginCall, lease: Leas
     return outcomeOf(await runMcp(w.spec, w.reach, call, o.stepTimeoutMs, meta));
   }
   // a plugin the integrations serve calls back from there, as a company's service does
-  const url = w.code.kind === 'served' ? (o.hostPublicUrl ?? o.hostUrl) : o.hostUrl;
   return outcomeOf(
     await runCode(
-      { timeoutMs: o.stepTimeoutMs, memoryMb: o.memoryMb },
+      o.stepTimeoutMs,
       w.code,
       { call },
-      { url, token: tokenOf(lease), settings: w.settings },
+      { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease), settings: w.settings },
     ),
   );
 }
