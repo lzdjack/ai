@@ -34,6 +34,7 @@ import {
   policyLabel,
   type SettingsCalls,
 } from './release-config.tsx';
+import { CodeSourceDrawer } from './code-source.tsx';
 import type { IntakeCalls } from './intake-parts.tsx';
 import { useOpLog } from './oplog.tsx';
 
@@ -75,6 +76,8 @@ export function SettingsProjects(p: {
   onOpenWizard: (step: WizardStep, projectId: string | null) => void;
   /** opens 流程模板 for the project (P8c) */
   onOpenWorkflow?: (projectId: string, projectName: string) => void;
+  /** opens 插件市场 (代码来源 → 去插件市场) */
+  onMarket?: () => void;
   nav?: SettingsNav;
 }) {
   const t = useT();
@@ -90,6 +93,7 @@ export function SettingsProjects(p: {
   const [release, setRelease] = useState<ReleaseSettingsView | null>(null);
   const [flow, setFlow] = useState<WorkflowTemplateView | null>(null);
   const [drawer, setDrawer] = useState(false);
+  const [codeDrawer, setCodeDrawer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** bumped after a restore from 操作记录 */
   const [reloads, setReloads] = useState(0);
@@ -344,7 +348,9 @@ export function SettingsProjects(p: {
                 right={
                   miss.code
                     ? todo(t('set.repo.add'), () => wizard(1))
-                    : done(t('set.repo.right', { n: facts.repos.length }), () => wizard(1))
+                    : done(t('set.repo.right', { n: facts.repos.length }), () =>
+                        setCodeDrawer(true),
+                      )
                 }
               />
               <Row
@@ -506,6 +512,20 @@ export function SettingsProjects(p: {
         </ScrollArea>
       </main>
       {opLog.drawer}
+      {codeDrawer && facts.repos.length ? (
+        <CodeSourceDrawer
+          calls={calls}
+          projectName={project.name}
+          repos={facts.repos}
+          connectors={connectors}
+          onClose={() => setCodeDrawer(false)}
+          onSaved={() => {
+            setCodeDrawer(false);
+            setReloads((n) => n + 1);
+          }}
+          onMarket={p.onMarket}
+        />
+      ) : null}
       {drawer && release ? (
         <ReleaseConfigDrawer
           calls={calls}

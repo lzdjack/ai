@@ -103,6 +103,9 @@ import type {
   SkillDetail,
   SkillLinkFile,
   SkillList,
+  CodeService,
+  CodeSourceCheck,
+  SetCodeSourceRequest,
 } from '@cloudcraft/core-protocol';
 import type {
   IntakeCalls,
@@ -765,6 +768,10 @@ export function settingsCalls(ws: string): SettingsCalls {
     saveReleaseConfig: (id, body: ReleaseConfigRequest) =>
       call<unknown>('PUT', `${w}/projects/${id}/release-config`, body),
     members: deliveryCalls(ws).members,
+    codeServices: () => call<Page<CodeService>>('GET', `${w}/code-services`).then((r) => r.items),
+    setCodeSource: (id, body: SetCodeSourceRequest) =>
+      call<RepoRow>('PUT', `${w}/repos/${id}/code-source`, body),
+    checkCodeSource: (id) => call<CodeSourceCheck>('POST', `${w}/repos/${id}/code-source/check`),
     workflow: (id) => call<WorkflowTemplateView>('GET', wf(id)),
     saveWorkflowDraft: (id, graph, rev) =>
       call<WorkflowTemplateView>('PUT', `${wf(id)}/draft`, { graph, rev }),

@@ -967,6 +967,7 @@ function LiveApp({
             initialProject={settingsProject ?? undefined}
             onOpenWizard={onOpenWizard}
             onOpenWorkflow={(id, name) => setWorkflowOf({ id, name })}
+            onMarket={() => setDock('market')}
             nav={nav}
           />
         )}

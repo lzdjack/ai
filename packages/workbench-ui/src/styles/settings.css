@@ -266,6 +266,64 @@
   width: 112px;
   flex: none;
 }
+/* command release: the deploy command gets the room a platform target did not need */
+.set-env.is-cmd .set-env-t {
+  width: 176px;
+}
 .ob-dinp.set-bad {
   border-color: color-mix(in srgb, var(--red) 60%, transparent);
+}
+
+/* —— 代码来源抽屉 —— */
+.set-dic.is-git {
+  background: linear-gradient(160deg, #ffc54d, #ff7a00);
+}
+.set-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border-ctl);
+  background: var(--glass-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.set-pick.is-on {
+  border: 1.5px solid var(--btn-pri-bg);
+  background: color-mix(in srgb, var(--blue) 7%, var(--glass-2));
+}
+.set-pick .cc-radio {
+  margin-top: 1px;
+}
+.set-pick-tag {
+  height: 18px;
+  font-size: 10.5px;
+}
+.set-pick-sub {
+  display: block;
+  margin-top: 3px;
+  line-height: 1.45;
+}
+.set-can {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--glass-2);
+}
+.set-can-name {
+  width: 96px;
+  flex: none;
+}
+.set-can-svc {
+  flex: none;
+  color: var(--ink-green);
+  font-weight: 600;
 }
