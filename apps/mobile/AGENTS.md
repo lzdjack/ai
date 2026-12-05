@@ -30,6 +30,10 @@
 
 - **Dart / Flutter MCP 服务**：仓库根 `.mcp.json` 用单独装的 SDK 起 `dart mcp-server`，新会话里批准后可用。常用工具：`launch_app` / `stop_app`、`hot_reload` / `hot_restart`、`get_widget_tree`、`get_runtime_errors`、`get_app_logs`、`flutter_driver`（点按钮、输入文字）、`run_tests`、`analyze_files`、`dart_format`、`pub_dev_search`。改完界面先 `hot_reload` + `get_runtime_errors`，比重新编译快得多。官方 `dart-flutter` 插件不要装：它用 PATH 上的旧 SDK。
 - **Claude 桌面版的内置 iOS 模拟器面板**（`mcp__Claude_Code_iOS_Simulator__control`）：先 `attach` 打开面板，再编译 `../../tools/mobile/bin/flutter build ios --simulator --debug`，然后 `launch` `build/ios/iphonesimulator/Runner.app`；`screenshot`、`tap`、`text` 都能在后台做。模拟器里连本机服务直接用 `127.0.0.1:4100`。本机要先装 iOS 运行时（`xcodebuild -downloadPlatform iOS`，约 8 GB）。
+  - 没有模拟器设备时先建一个：`xcrun simctl create "iPhone 17 Pro" "iPhone 17 Pro" <运行时 id>`（`xcrun simctl list runtimes` 查 id）；界面语言用 `xcrun simctl spawn <设备> defaults write -g AppleLanguages -array zh-Hans`，改完重启 app。
+  - `text` 只往当前有焦点的输入框里打字：先 `tap` 输入框，截图确认有光标再打，不然字会丢。
+  - `set_appearance` 后第一张截图可能还是旧主题，再截一次。
+  - iOS 运行时和编译产物很占地方（运行时约 10 GB），磁盘剩不到几 GB 时编译会报 `No space left on device`；`build/` 可以随时删。
 - **Mac 桌面预览**：`../../tools/mobile/bin/flutter build macos --debug`，再 `open -n build/macos/Build/Products/Debug/cloudcraft.app --args -AppleLanguages "(zh-Hans)"`（不加参数就跟系统语言）。窗口按 iPhone 大小打开，已经加了联网权限；钥匙串在没签名的桌面版里用不了，「记住我」会失效，属正常。
 - **组件预览（Widget Previewer，3.47 起正式版）**：给返回组件的顶层函数加 `@Preview()`（`package:flutter/widget_previews.dart`），`../../tools/mobile/bin/flutter widget-preview start` 在浏览器里实时看，改代码自动刷新，适合单独调一个卡片的亮暗。
 - Android 模拟器里本机地址是 `10.0.2.2`：`--dart-define=CC_SERVER=http://10.0.2.2:4100`。
