@@ -17,7 +17,7 @@ import { permissionsOf } from './iam-service.ts';
 import { keyGate, manifestOf, type ModuleEntity } from './module-keys.ts';
 import { projectRepoGraph } from './source-service.ts';
 
-type Own = Exclude<Target, { kind: 'thread' }>;
+type Own = Exclude<Target, { kind: 'thread' | 'served' }>;
 
 /** A file's two values are picked from what the project has; a single one is not asked for. */
 async function yamlFields(tx: Tx, vars: readonly string[], projectId: string) {

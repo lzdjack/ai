@@ -55,11 +55,13 @@ import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import {
   fillText,
+  isCode,
   notForFlows,
   reachOf,
   runMcp,
   targetsOf,
   type McpSpec,
+  type ModuleCode,
   type Target,
 } from './custom-plugins.ts';
 import { stepFailed } from './delivery-service.ts';
@@ -76,7 +78,7 @@ import { settingsFor } from './plugin-settings-service.ts';
 import {
   eventOfLease,
   OUTBOX_DELIVER,
-  runPlugin,
+  runCode,
   tokenOf,
   type PluginSettings,
 } from './plugin-event-service.ts';
@@ -285,7 +287,8 @@ const leaseSeconds = (o: PluginSettings) => Math.ceil(o.stepTimeoutMs / 1000) + 
 
 /** Where a call runs and what it runs with. */
 type Work =
-  | { kind: 'thread'; entry: string; settings: Record<string, unknown> }
+  /** its own code, here or at the official integrations */
+  | { kind: 'code'; code: ModuleCode; settings: Record<string, unknown> }
   /** host: the Host API scopes approved for it, so the service may call back (M2t-2) */
   | { kind: 'mcp'; spec: McpSpec; reach: McpTarget; host: boolean }
   /** done already, in the transaction that prepared it */
@@ -300,12 +303,14 @@ async function runWork(o: PluginSettings, w: Work, call: PluginCall, lease: Leas
       : undefined;
     return outcomeOf(await runMcp(w.spec, w.reach, call, o.stepTimeoutMs, meta));
   }
+  // a plugin the integrations serve calls back from there, as a company's service does
+  const url = w.code.kind === 'served' ? (o.hostPublicUrl ?? o.hostUrl) : o.hostUrl;
   return outcomeOf(
-    await runPlugin(
+    await runCode(
       { timeoutMs: o.stepTimeoutMs, memoryMb: o.memoryMb },
-      w.entry,
+      w.code,
       { call },
-      { url: o.hostUrl, token: tokenOf(lease), settings: w.settings },
+      { url, token: tokenOf(lease), settings: w.settings },
     ),
   );
 }
@@ -397,7 +402,7 @@ async function workOf(
     return { kind: 'ready', result: startedText(at.spec) };
   }
   const settings = await settingsFor(tx, s.masterKey, m, p.projectId, p.userId);
-  if (at.kind === 'thread') return { kind: 'thread', entry: at.entry, settings };
+  if (isCode(at)) return { kind: 'code', code: at, settings };
   const reach = await reachOf(
     tx,
     s.masterKey,
@@ -806,7 +811,7 @@ async function stepJob(
     }
     const settings = await settingsFor(tx, s.masterKey, m, flow.projectId, actor);
     let work: Work;
-    if (at.kind === 'thread') work = { kind: 'thread', entry: at.entry, settings };
+    if (isCode(at)) work = { kind: 'code', code: at, settings };
     else {
       const [project] = await tx
         .select({ name: projects.name })
@@ -878,7 +883,7 @@ async function cutOffCall(
 ): Promise<StepJob | null> {
   const p = item.payload as CallPayload;
   const at = (await targetsOf(tx, s))(p.module_id);
-  if (at?.kind !== 'thread' || item.attempts > o.stepAttempts) {
+  if (!isCode(at) || item.attempts > o.stepAttempts) {
     await completeWork(tx, lease, 'failed', EXECUTOR_LOST);
     return null;
   }
@@ -888,8 +893,8 @@ async function cutOffCall(
     kind: 'call',
     call: callOf(item.id, p, ctx.workspaceId, t ? { id: t.id, no: ticketNo(t.seqNo) } : null),
     work: {
-      kind: 'thread',
-      entry: at.entry,
+      kind: 'code',
+      code: at,
       settings: m ? await settingsFor(tx, s.masterKey, m, p.project_id, p.actor_user_id) : {},
     },
   };

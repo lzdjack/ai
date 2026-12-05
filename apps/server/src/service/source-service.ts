@@ -39,6 +39,7 @@ import {
   codeSourceOf,
   connectorOf,
   type ConnectorRegistry,
+  type IntegrationsService,
   type ModuleManifests,
 } from './plugins.ts';
 import { probeRepo } from './probe.ts';
@@ -53,6 +54,8 @@ export interface SourceSettings {
   modules?: ModuleManifests;
   /** where the code of each of them is loaded from, for its event handler (06 §12.3) */
   moduleEntries?: ReadonlyMap<string, string>;
+  /** the official integrations service and the plugins it serves (06 §12.5) */
+  integrations?: IntegrationsService;
   /** days an uninstalled plugin keeps its grants snapshot (default 30) */
   moduleSnapshotDays?: number;
   /** where a connector service fetches built files from (short-lived links, 06 §12.5) */

@@ -8,7 +8,7 @@ import { smtpMailer } from './mailer.ts';
 import { modelProxy } from './model-proxy.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import type { AppSandboxSettings } from './plugin-view-service.ts';
-import { loadConnectors, loadModules } from './plugins.ts';
+import { loadConnectors, loadModules, loadService } from './plugins.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
 import type { SourceSettings } from './source-service.ts';
 
@@ -41,10 +41,17 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
  * and the other plugins in CC_MODULE_PLUGINS.
  */
 export async function sourceSettings(c: Config): Promise<SourceSettings> {
+  const loaded = c.CC_INTEGRATIONS_MCP_URL
+    ? await loadService(
+        { url: c.CC_INTEGRATIONS_MCP_URL, token: c.CC_INTEGRATIONS_MCP_TOKEN ?? null },
+        c.CC_INTEGRATIONS_TIMEOUT_MS,
+      )
+    : null;
   const modules = await loadModules(
     c.CC_MODULE_PLUGINS.split(',')
       .map((x) => x.trim())
       .filter(Boolean),
+    loaded?.service,
   );
   const keyFile = path.join(c.CC_DATA_DIR, 'keys', 'dev-master.key');
   return {
@@ -53,15 +60,11 @@ export async function sourceSettings(c: Config): Promise<SourceSettings> {
       c.CC_CONNECTOR_PLUGINS.split(',')
         .map((x) => x.trim())
         .filter(Boolean),
-      c.CC_INTEGRATIONS_MCP_URL
-        ? {
-            target: { url: c.CC_INTEGRATIONS_MCP_URL, token: c.CC_INTEGRATIONS_MCP_TOKEN ?? null },
-            timeoutMs: c.CC_INTEGRATIONS_TIMEOUT_MS,
-          }
-        : null,
+      loaded?.connectors,
     ),
     modules: modules.manifests,
     moduleEntries: modules.entries,
+    ...(loaded ? { integrations: loaded.service } : {}),
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
   };

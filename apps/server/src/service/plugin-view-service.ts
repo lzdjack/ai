@@ -31,11 +31,11 @@ import { keyGate, manifestOf, moduleRows } from './module-keys.ts';
 import { confirmCards, type ConfirmData } from './module-records.ts';
 import { readNoticesAbout } from './notify-service.ts';
 import { customView } from './custom-view.ts';
-import { reachOf, remoteUiOf, targetsOf } from './custom-plugins.ts';
+import { isCode, reachOf, remoteUiOf, targetsOf } from './custom-plugins.ts';
 import { McpError, mcpResource } from './mcp-client.ts';
 import { PLUGIN_VIEW, callCapability, leasedItem, needPlugins } from './plugin-call-service.ts';
 import { answerAsked, lockAsked } from './plugin-run-service.ts';
-import { runPlugin, tokenOf, type PluginSettings } from './plugin-event-service.ts';
+import { runCode, tokenOf, type PluginSettings } from './plugin-event-service.ts';
 import { settingFields, settingsFor } from './plugin-settings-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
@@ -128,8 +128,7 @@ export async function renderView(
       req,
     );
     // a plugin made here has no code to draw with: its buttons are what its manifest says
-    if (target.kind !== 'thread')
-      return { own: await customView(tx, m, target, userId, projectId) };
+    if (!isCode(target)) return { own: await customView(tx, m, target, userId, projectId) };
     const plugins = needPlugins(o);
     // the credential is about the ticket's project, or reads the viewer's in the top bar; else none
     const lease = projectIds.length
@@ -157,15 +156,18 @@ export async function renderView(
       actor: { user_id: userId },
     };
     const settings = await settingsFor(tx, s.masterKey, m, projectId, userId);
-    return { own: undefined, plugins, entry: target.entry, lease, view, settings };
+    return { own: undefined, plugins, code: target, lease, view, settings };
   });
   if (job.own !== undefined) return { content: job.own };
-  const r = await runPlugin(
+  const r = await runCode(
     job.plugins,
-    job.entry,
+    job.code,
     { view: job.view },
     {
-      url: job.plugins.hostUrl,
+      url:
+        job.code.kind === 'served'
+          ? (job.plugins.hostPublicUrl ?? job.plugins.hostUrl)
+          : job.plugins.hostUrl,
       token: job.lease ? tokenOf(job.lease) : '',
       settings: job.settings,
     },
@@ -261,8 +263,7 @@ export async function pluginApp(
   const job = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     const { m, v, target, projectId } = await viewFor(tx, s, userId, moduleId, viewId, req);
     if (!v.ui || target.kind === 'yaml') throw new ApiFailure(404, 'view.no_app');
-    if (target.kind === 'thread')
-      return { kind: 'thread' as const, uri: v.ui, entry: target.entry };
+    if (isCode(target)) return { kind: 'code' as const, uri: v.ui, code: target };
     // a company's service (M2t-1): read now, as the viewer, from where the admin placed it
     const remote = remoteUiOf(target.spec, viewId);
     if (!remote) throw new ApiFailure(404, 'view.no_app');
@@ -290,9 +291,9 @@ export async function pluginApp(
       throw new ApiFailure(502, 'view.failed', { error: e.message.slice(0, 500) });
     }
   } else {
-    const r = await runPlugin(
+    const r = await runCode(
       plugins,
-      job.entry,
+      job.code,
       { resource: { uri: job.uri } },
       { url: '', token: '', settings: {} },
     );

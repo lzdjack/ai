@@ -25,6 +25,7 @@ import { customPlugins, users } from '../db/schema/index.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { mcpCall, McpError, type McpTarget, type RemoteTool } from './mcp-client.ts';
+import type { Served } from './served-modules.ts';
 import type { SourceSettings } from './source-service.ts';
 
 export type CustomEntity = typeof customPlugins.$inferSelect;
@@ -256,15 +257,28 @@ export function mcpManifest(
 
 // ---------- where a call goes ----------
 
-export type Target =
-  | { kind: 'thread'; entry: string }
-  | { kind: 'mcp'; spec: McpSpec }
-  | { kind: 'yaml'; spec: YamlSpec };
+/**
+ * A plugin's own code: loaded here and run in a thread, or served whole by the official integrations
+ * (served-modules.ts). Both are trusted the same way; only the way there differs.
+ */
+export type ModuleCode = { kind: 'thread'; entry: string } | { kind: 'served'; served: Served };
+
+export type Target = ModuleCode | { kind: 'mcp'; spec: McpSpec } | { kind: 'yaml'; spec: YamlSpec };
+
+export const isCode = (t: Target | null): t is ModuleCode =>
+  t?.kind === 'thread' || t?.kind === 'served';
 
 /** Where calls to each plugin go now; null: its code is not loaded, or its makers removed it. */
 export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string) => Target | null> {
   const own = new Map((await customRows(tx)).map((r) => [r.moduleId, r]));
+  const service = s.integrations;
   return (id) => {
+    const module = service?.modules.get(id);
+    if (service && module)
+      return {
+        kind: 'served',
+        served: { target: service.target, timeoutMs: service.timeoutMs, module },
+      };
     const entry = s.moduleEntries?.get(id);
     if (entry) return { kind: 'thread', entry };
     const r = isCustomId(id) ? own.get(id) : undefined;
