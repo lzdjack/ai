@@ -4337,5 +4337,15 @@
   "m.home.all": "All {count}",
   "m.home.retry": "Reload",
   "m.home.load_failed": "Couldn't load tickets",
-  "m.tab.soon": "This page isn't on mobile yet. Use it on your computer for now"
+  "m.tab.soon": "This page isn't on mobile yet. Use it on your computer for now",
+  "m.plugin.from": "From plugin “{name}” · {source}",
+  "m.plugin.source.official": "Official",
+  "m.plugin.source.custom": "Custom",
+  "m.plugin.source.bundled": "Bundled",
+  "m.plugin.pages": "Plugin pages · {count}",
+  "m.plugin.pages_hint": "The one you pick goes in the tab bar, in the same order as the Dock on your computer",
+  "m.plugin.desktop_tag": "On computer",
+  "m.plugin.desktop_title": "Open it on your computer",
+  "m.plugin.desktop_body": "The “{name}” page is only made for computers.\nOpen Cloudcraft on your computer and find it in the Dock on the left.",
+  "m.plugin.load_failed": "The plugin page didn't open"
 }
