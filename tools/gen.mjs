@@ -23,6 +23,12 @@ export const GENERATORS = [
     run: () => sh('.', bin('tsx'), ['apps/server/src/db/gen-security.ts']),
     outputs: ['apps/server/src/db/sql/security.sql', 'apps/server/src/db/sql/builtin-roles.sql'],
   },
+  {
+    // 客户端（TS、手机端 Dart）都从它生成
+    name: 'OpenAPI 描述',
+    run: () => sh('.', bin('tsx'), ['apps/server/src/gen-openapi.ts']),
+    outputs: ['openapi.json'],
+  },
 ];
 
 if (import.meta.url === `file://${process.argv[1]}`) {
