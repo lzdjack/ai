@@ -1401,6 +1401,7 @@
   "rel.list.release_wait": "Merged to main · Awaiting production release",
   "rel.list.retest_passed": "Live · {who} passed the retest",
   "rel.list.effective": "Live {version} · {at}",
+  "rel.list.rolled_back": "Rolled back to {version} · {who} {at}",
   "rel.list.retest_rejected": "Sent back after retest · {who}",
   "rel.list.review_rejected": "Sent back in code review",
   "rel.group.running": "In progress",

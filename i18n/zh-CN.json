@@ -1401,6 +1401,7 @@
   "rel.list.release_wait": "主分支已合入 · 等发正式",
   "rel.list.retest_passed": "已生效 · {who}复测通过",
   "rel.list.effective": "已生效 {version} · {at}",
+  "rel.list.rolled_back": "已回滚到 {version} · {who} {at}",
   "rel.list.retest_rejected": "复测打回 · {who}",
   "rel.list.review_rejected": "代码审核打回",
   "rel.group.running": "进行中",

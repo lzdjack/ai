@@ -1401,6 +1401,7 @@
   "rel.list.release_wait": "16f1449ddcf4",
   "rel.list.retest_passed": "765a5d5e3875",
   "rel.list.effective": "725442041c22",
+  "rel.list.rolled_back": "146326045926",
   "rel.list.retest_rejected": "200b8717a6a7",
   "rel.list.review_rejected": "b498933546fd",
   "rel.group.running": "dc9591e56d50",
