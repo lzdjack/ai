@@ -89,6 +89,27 @@ describe('parseManifest', () => {
     expect(codes(page('dock.items', tools.slice(1)))).toEqual([`${at} manifest.page_tools`]);
   });
 
+  it("a plugin's own interface: its own ui:// address, only where an interface fits, not with a page", () => {
+    const view = (v: object, names: string[] = []) => ({
+      ...base,
+      contributes: {
+        views: [{ id: 'main', slot: 'dock.items', ...v }],
+        capabilities: names.map((name) => ({ name, kind: 'tool', read_only: true })),
+      },
+    });
+    const at = '/contributes/views/0/ui';
+    expect(codes(view({ ui: 'ui://demo/main' }))).toEqual([]);
+    expect(codes(view({ ui: 'ui://demo/pages/cost.v2', slot: 'ticket.tabs' }))).toEqual([]);
+    expect(codes(view({ ui: 'ui://other/main' }))).toEqual([`${at} manifest.ui_uri`]);
+    expect(codes(view({ ui: 'https://demo/main' }))).toEqual([`${at} manifest.ui_uri`]);
+    expect(codes(view({ ui: 'ui://demo/main', slot: 'topbar.widgets' }))).toEqual([
+      `${at} manifest.ui_slot`,
+    ]);
+    expect(
+      codes(view({ ui: 'ui://demo/main', page: 'rollback' }, [...VIEW_PAGE_TOOLS.rollback])),
+    ).toEqual([`${at} manifest.ui_page`]);
+  });
+
   it('refuses events that do not exist or come without tickets:read, unknown scopes, dotted command names', () => {
     const cap = (c: object, scopes?: string[]) => ({
       ...base,
