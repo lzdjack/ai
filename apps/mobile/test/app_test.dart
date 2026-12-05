@@ -7,9 +7,11 @@ import 'dart:typed_data';
 import 'package:cloudcraft/app.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
+import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/ui/widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Map<String, Object?> _ticket(
@@ -109,18 +111,27 @@ class FakeServer implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-Future<(Session, L)> _start(WidgetTester tester, FakeServer server) async {
+Future<(ProviderContainer, L)> _start(WidgetTester tester, FakeServer server) async {
   tester.view.physicalSize = const Size(390 * 3, 844 * 3);
   tester.view.devicePixelRatio = 3;
   tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearLocalesTestValue);
 
-  final session = Session(baseUrl: 'http://cc.test', locale: 'zh-CN', keychain: MemoryTokenStore(), adapter: server);
-  await session.restore();
-  await tester.pumpWidget(CcApp(session: session));
+  await tester.pumpWidget(
+    ProviderScope(
+      retry: noRetry,
+      overrides: [
+        sessionConfigProvider.overrideWithValue(
+          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
+        ),
+      ],
+      child: const CcApp(),
+    ),
+  );
   await tester.pump();
-  return (session, lookupL(const Locale('zh')));
+  await tester.pump();
+  return (ProviderScope.containerOf(tester.element(find.byType(CcApp))), lookupL(const Locale('zh')));
 }
 
 Future<void> _signIn(WidgetTester tester, String password) async {
@@ -136,20 +147,20 @@ Future<void> _signIn(WidgetTester tester, String password) async {
 
 void main() {
   testWidgets('a wrong password stays on the sign-in page with the server\'s message', (tester) async {
-    final (session, _) = await _start(tester, FakeServer());
+    final (app, _) = await _start(tester, FakeServer());
     await _signIn(tester, 'wrong');
 
-    expect(session.state, SessionState.signedOut);
+    expect(app.read(authProvider).status, AuthStatus.signedOut);
     expect(find.text(FakeServer.loginFailed), findsOneWidget);
   });
 
   testWidgets('signing in shows my tickets grouped by what waits on whom', (tester) async {
     final server = FakeServer();
-    final (session, l) = await _start(tester, server);
+    final (app, l) = await _start(tester, server);
     await _signIn(tester, 'right');
 
-    expect(session.state, SessionState.signedIn);
-    expect(session.workspaceId, 'ws1');
+    expect(app.read(authProvider).status, AuthStatus.signedIn);
+    expect(app.read(authProvider).workspaceId, 'ws1');
     expect(find.text(l.wbGroupWaitingYou), findsWidgets);
     expect(find.text(l.wbGroupBotAsking), findsWidgets);
     expect(find.text(l.wbGroupBotFixing), findsWidgets);
@@ -165,10 +176,10 @@ void main() {
 
   testWidgets('an expired access token is refreshed once and the list loads', (tester) async {
     final server = FakeServer(ticketsToken: 'a2');
-    final (session, l) = await _start(tester, server);
+    final (app, l) = await _start(tester, server);
     await _signIn(tester, 'right');
 
-    expect(session.state, SessionState.signedIn);
+    expect(app.read(authProvider).status, AuthStatus.signedIn);
     expect(find.text('首页头像偶尔不显示'), findsOneWidget);
     expect(find.text(l.mHomeLoadFailed), findsNothing);
     expect(server.calls.where((c) => c == 'POST /v1/auth/refresh').length, 1);

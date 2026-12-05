@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/session.dart';
@@ -11,15 +12,14 @@ import '../ui/widgets.dart';
 
 enum _Mode { login, register }
 
-class LoginPage extends StatefulWidget {
-  const LoginPage({super.key, required this.session});
-  final Session session;
+class LoginPage extends ConsumerStatefulWidget {
+  const LoginPage({super.key});
 
   @override
-  State<LoginPage> createState() => _LoginPageState();
+  ConsumerState<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends State<LoginPage> {
+class _LoginPageState extends ConsumerState<LoginPage> {
   var _mode = _Mode.login;
   final _email = TextEditingController();
   final _password = TextEditingController();
@@ -65,9 +65,9 @@ class _LoginPageState extends State<LoginPage> {
     });
     try {
       if (_mode == _Mode.login) {
-        await widget.session.login(_email.text, _password.text, remember: _remember);
+        await ref.read(authProvider.notifier).login(_email.text, _password.text, remember: _remember);
       } else {
-        await widget.session.register(_email.text, _code.text, _password.text);
+        await ref.read(authProvider.notifier).register(_email.text, _code.text, _password.text);
       }
     } on ApiFailure catch (f) {
       if (mounted) setState(() => _error = _message(l, f));
@@ -80,7 +80,7 @@ class _LoginPageState extends State<LoginPage> {
     final l = L.of(context);
     setState(() => _error = null);
     try {
-      await widget.session.sendRegisterCode(_email.text);
+      await ref.read(authProvider.notifier).sendRegisterCode(_email.text);
       setState(() => _wait = 60);
       _timer = Timer.periodic(const Duration(seconds: 1), (t) {
         if (!mounted || _wait <= 1) t.cancel();
