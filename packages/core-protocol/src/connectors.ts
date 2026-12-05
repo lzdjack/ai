@@ -4,6 +4,7 @@
 import { Type, type Static, type TSchema } from 'typebox';
 import type { RollbackMethod } from './api-rollback.ts';
 import type { TicketSourceConnector } from './intake.ts';
+import { Page } from './schema-kit.ts';
 import type { PluginNotifyKind } from './notify.ts';
 
 export type ConnectorCategory = 'code_source' | 'ticket_source' | 'release' | 'notify';
@@ -444,11 +445,14 @@ export interface PluginInfo {
   trigger_schema: TSchema | null;
 }
 
-export interface ProjectRow {
-  id: string;
-  name: string;
-  slug: string;
-}
+export const ProjectRow = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  slug: Type.String(),
+});
+export type ProjectRow = Static<typeof ProjectRow>;
+export const ProjectList = Page(ProjectRow);
+export type ProjectList = Static<typeof ProjectList>;
 
 /** GET /v1/workspaces/:ws/flows/:id: a flow and its node runs (trial build, ticket rounds). */
 export interface FlowStatus {

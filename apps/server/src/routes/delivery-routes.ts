@@ -9,6 +9,10 @@ import {
   RetryDeliveryRequest,
   SavePersonalAccountRequest,
   StartTestReleaseRequest,
+  DeliveryView,
+  Ok,
+  ReleaseList,
+  StartedTestRelease,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -41,18 +45,31 @@ export function deliveryRoutes(
   };
   const item = (req: FastifyRequest) => req.params as Static<typeof Item>;
   const T = '/v1/workspaces/:ws/tickets/:id/delivery';
+  const Done = { 200: Ok };
 
-  app.get('/v1/workspaces/:ws/releases', { schema: { params: Ws } }, async (req) =>
-    releaseList(db, user(req), (req.params as Static<typeof Ws>).ws),
+  app.get(
+    '/v1/workspaces/:ws/releases',
+    { schema: { params: Ws, response: { 200: ReleaseList } } },
+    async (req) => releaseList(db, user(req), (req.params as Static<typeof Ws>).ws),
   );
-  app.get(T, { schema: { params: Item, querystring: DeliveryQuery } }, async (req) => {
-    const { ws, id } = item(req);
-    const { round_no } = req.query as Static<typeof DeliveryQuery>;
-    return dl.deliveryView(db, user(req), ws, id, round_no);
-  });
+  app.get(
+    T,
+    { schema: { params: Item, querystring: DeliveryQuery, response: { 200: DeliveryView } } },
+    async (req) => {
+      const { ws, id } = item(req);
+      const { round_no } = req.query as Static<typeof DeliveryQuery>;
+      return dl.deliveryView(db, user(req), ws, id, round_no);
+    },
+  );
   app.post(
     `${T}/test`,
-    { schema: { params: Item, body: StartTestReleaseRequest } },
+    {
+      schema: {
+        params: Item,
+        body: StartTestReleaseRequest,
+        response: { 200: StartedTestRelease },
+      },
+    },
     async (req) => {
       const { ws, id } = item(req);
       return dl.startTestRelease(
@@ -66,32 +83,50 @@ export function deliveryRoutes(
   );
   app.post(
     `${T}/merge-review`,
-    { schema: { params: Item, body: MergeReviewRequest } },
+    { schema: { params: Item, body: MergeReviewRequest, response: Done } },
     async (req) => {
       const { ws, id } = item(req);
       return dl.reviewMerge(db, user(req), ws, id, req.body as Static<typeof MergeReviewRequest>);
     },
   );
-  app.post(`${T}/retest`, { schema: { params: Item, body: RetestRequest } }, async (req) => {
-    const { ws, id } = item(req);
-    return dl.retest(db, user(req), ws, id, req.body as Static<typeof RetestRequest>);
-  });
-  app.post(`${T}/approval`, { schema: { params: Item, body: ApprovalRequest } }, async (req) => {
-    const { ws, id } = item(req);
-    return dl.approveDelivery(db, user(req), ws, id, req.body as Static<typeof ApprovalRequest>);
-  });
-  app.post(`${T}/main`, { schema: { params: Item } }, async (req) => {
+  app.post(
+    `${T}/retest`,
+    { schema: { params: Item, body: RetestRequest, response: Done } },
+    async (req) => {
+      const { ws, id } = item(req);
+      return dl.retest(db, user(req), ws, id, req.body as Static<typeof RetestRequest>);
+    },
+  );
+  app.post(
+    `${T}/approval`,
+    { schema: { params: Item, body: ApprovalRequest, response: Done } },
+    async (req) => {
+      const { ws, id } = item(req);
+      return dl.approveDelivery(db, user(req), ws, id, req.body as Static<typeof ApprovalRequest>);
+    },
+  );
+  app.post(`${T}/main`, { schema: { params: Item, response: Done } }, async (req) => {
     const { ws, id } = item(req);
     return dl.requestMainMerge(db, user(req), ws, id);
   });
-  app.post(`${T}/production`, { schema: { params: Item } }, async (req) => {
+  app.post(`${T}/production`, { schema: { params: Item, response: Done } }, async (req) => {
     const { ws, id } = item(req);
     return dl.releaseProd(db, user(req), ws, id);
   });
-  app.post(`${T}/retry`, { schema: { params: Item, body: RetryDeliveryRequest } }, async (req) => {
-    const { ws, id } = item(req);
-    return dl.retryDelivery(db, user(req), ws, id, req.body as Static<typeof RetryDeliveryRequest>);
-  });
+  app.post(
+    `${T}/retry`,
+    { schema: { params: Item, body: RetryDeliveryRequest, response: Done } },
+    async (req) => {
+      const { ws, id } = item(req);
+      return dl.retryDelivery(
+        db,
+        user(req),
+        ws,
+        id,
+        req.body as Static<typeof RetryDeliveryRequest>,
+      );
+    },
+  );
 
   app.get('/v1/workspaces/:ws/me/accounts', { schema: { params: Ws } }, async (req) => ({
     items: await listPersonalAccounts(db, s, user(req), (req.params as Static<typeof Ws>).ws),

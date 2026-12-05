@@ -6,6 +6,7 @@ import {
   AskTicketAiRequest,
   ResolveAssistantActionRequest,
   RetryRoundRequest,
+  TicketDetail,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -47,16 +48,20 @@ export function assistantRoutes(
 
   app.post(
     `${T}/questions/:qid/answer`,
-    { schema: { params: Question, body: AnswerQuestionRequest } },
+    { schema: { params: Question, body: AnswerQuestionRequest, response: { 200: TicketDetail } } },
     async (req) => {
       const { ws, id, qid } = req.params as Static<typeof Question>;
       return answerQuestion(db, user(req), ws, id, qid, req.body as AnswerQuestionRequest);
     },
   );
-  app.post(`${T}/retry`, { schema: { params: Item, body: RetryRoundRequest } }, async (req) => {
-    const { ws, id } = req.params as Static<typeof Item>;
-    return retryRound(db, user(req), ws, id, req.body as RetryRoundRequest);
-  });
+  app.post(
+    `${T}/retry`,
+    { schema: { params: Item, body: RetryRoundRequest, response: { 200: TicketDetail } } },
+    async (req) => {
+      const { ws, id } = req.params as Static<typeof Item>;
+      return retryRound(db, user(req), ws, id, req.body as RetryRoundRequest);
+    },
+  );
   app.get(`${T}/ai`, { schema: { params: Item } }, async (req) => {
     const { ws, id } = req.params as Static<typeof Item>;
     return ticketAiThread(db, global, user(req), ws, id);

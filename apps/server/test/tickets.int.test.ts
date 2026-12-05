@@ -635,6 +635,8 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
           },
           pushed: [{ repo: 'demo-web', branch, head_sha: head }],
           browser: {
+            repo: 'demo-web',
+            env_url: 'http://env.test/',
             head: {
               screenshots: [{ name: 'after', sha256: pngSha }],
               recording: { duration_ms: 6400, video: true, trace: true },

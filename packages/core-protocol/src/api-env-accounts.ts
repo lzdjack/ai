@@ -94,16 +94,28 @@ export const EnvLoginResult = Type.Object({
 export type EnvLoginResult = Static<typeof EnvLoginResult>;
 
 /** What the onboarding check knows without running anything, and the runs it started. */
-export interface HealthCheckResponse {
-  started_at: string;
-  facts: {
-    connectors: { name: string; enabled: boolean }[];
-    repos: { read_write: number; read_only: number; not_probed: string[] };
-    environments: { id: string; name: string; tier: string; accounts: number }[];
-  };
+export const HealthCheckResponse = Type.Object({
+  started_at: Type.String(),
+  facts: Type.Object({
+    connectors: Type.Array(Type.Object({ name: Type.String(), enabled: Type.Boolean() })),
+    repos: Type.Object({
+      read_write: Type.Integer(),
+      read_only: Type.Integer(),
+      not_probed: Type.Array(Type.String()),
+    }),
+    environments: Type.Array(
+      Type.Object({
+        id: Type.String(),
+        name: Type.String(),
+        tier: Type.String(),
+        accounts: Type.Integer(),
+      }),
+    ),
+  }),
   /** one flow per project: env_login (if it has accounts) then trial_build (if it has repos) */
-  flows: { project_id: string; flow_id: string }[];
-}
+  flows: Type.Array(Type.Object({ project_id: Type.String(), flow_id: Type.String() })),
+});
+export type HealthCheckResponse = Static<typeof HealthCheckResponse>;
 
 export interface ParsedCookie {
   name: string;

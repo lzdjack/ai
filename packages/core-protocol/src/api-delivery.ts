@@ -2,8 +2,9 @@
 // release to test, retest, merge back to main, release to production. One delivery flow per approved
 // round; its node runs are the progress, merge_requests / release_tasks / test_records the records.
 import { Type, type Static } from 'typebox';
-import type { RollbackVerification } from './api-rollback.ts';
-import { RestartFrom, type RestartChoices } from './api-tickets.ts';
+import { RollbackVerification } from './api-rollback.ts';
+import { RestartChoices, RestartFrom } from './api-tickets.ts';
+import { Nullable } from './schema-kit.ts';
 
 /** release_tasks.status (06 §3.3) */
 export const RELEASE_STATUSES = [
@@ -27,19 +28,20 @@ export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
 
 /** release_steps.slot (06 §7.1 craft slots + notify) */
 /** An emergency rollback as the release tab shows it (M2q-2). */
-export interface EnvRollback {
-  id: string;
-  from_version: string | null;
-  to_version: string | null;
-  operator_id: string;
-  reason: string;
-  started_at: string;
-  finished_at: string;
-  readback: RollbackVerification['readback'];
-  business: RollbackVerification['business'];
+export const EnvRollback = Type.Object({
+  id: Type.String(),
+  from_version: Nullable(Type.String()),
+  to_version: Nullable(Type.String()),
+  operator_id: Type.String(),
+  reason: Type.String(),
+  started_at: Type.String(),
+  finished_at: Type.String(),
+  readback: RollbackVerification.properties.readback,
+  business: RollbackVerification.properties.business,
   /** it went back to before this ticket's release: the ticket's change is no longer live */
-  covers_ticket: boolean;
-}
+  covers_ticket: Type.Boolean(),
+});
+export type EnvRollback = Static<typeof EnvRollback>;
 
 export const RELEASE_SLOTS = ['build', 'publish', 'release', 'verify', 'notify'] as const;
 export type ReleaseSlot = (typeof RELEASE_SLOTS)[number];
@@ -47,7 +49,8 @@ export type ReleaseSlot = (typeof RELEASE_SLOTS)[number];
 export const MR_STATES = ['open', 'merged', 'rejected', 'superseded', 'closed'] as const;
 export type MrState = (typeof MR_STATES)[number];
 
-export type ReleaseStage = 'test' | 'production';
+export const ReleaseStage = Type.Union([Type.Literal('test'), Type.Literal('production')]);
+export type ReleaseStage = Static<typeof ReleaseStage>;
 
 /**
  * The five steps a release shows for each environment (01 §12.2), as the delivery node keys behind
@@ -86,57 +89,61 @@ export const deliveryStepKey = (key: string) => key.split('@')[0]!;
  * nothing but depends on a changed package by version, so the Bot upgrades it on its fix/ branch and
  * it is released again.
  */
-export type BundleUnitRole = 'changed' | 'library' | 'rebuild' | 'package' | 'upgrade';
+export const BUNDLE_UNIT_ROLES = ['changed', 'library', 'rebuild', 'package', 'upgrade'] as const;
+export type BundleUnitRole = (typeof BUNDLE_UNIT_ROLES)[number];
 
 /** A dependency a unit was upgraded to on its fix/ branch (04 §5 rule 3). */
-export interface UnitUpgrade {
+export const UnitUpgrade = Type.Object({
   /** the package unit's repo */
-  repo: string;
-  package: string;
-  from: string | null;
-  to: string;
-}
+  repo: Type.String(),
+  package: Type.String(),
+  from: Nullable(Type.String()),
+  to: Type.String(),
+});
+export type UnitUpgrade = Static<typeof UnitUpgrade>;
 
-export interface BundleUnitView {
-  repo_id: string;
-  repo: string;
-  role: BundleUnitRole;
+export const BundleUnitView = Type.Object({
+  repo_id: Type.String(),
+  repo: Type.String(),
+  role: Type.Enum(BUNDLE_UNIT_ROLES),
   /** repos of the bundle this one links to; it is released only after them */
-  after: string[];
+  after: Type.Array(Type.String()),
   /** the unit's release task in this environment; null for a library (nothing to release) */
-  release_task_id: string | null;
+  release_task_id: Nullable(Type.String()),
   /** where the unit stands: pending (waits for an earlier unit) / running / waiting_human / done / failed */
-  status: 'pending' | 'running' | 'waiting_human' | 'done' | 'failed' | 'cancelled';
+  status: Type.Enum(['pending', 'running', 'waiting_human', 'done', 'failed', 'cancelled']),
   /** failed / waiting units hold the units after them: the first unfinished one it waits for */
-  waiting_for: string | null;
-  version: string | null;
+  waiting_for: Nullable(Type.String()),
+  version: Nullable(Type.String()),
   /** the version live in the environment before this bundle (from release_tasks) */
-  live_version: string | null;
+  live_version: Nullable(Type.String()),
   /**
    * the live version was built against an upstream unit released again since: it is upgraded and
    * released again in this bundle (04 §5 rule 2)
    */
-  live_stale: boolean;
+  live_stale: Type.Boolean(),
   /** a package unit: the version it published to the registry in this bundle (null: not yet) */
-  published: { from: string | null; to: string } | null;
+  published: Nullable(Type.Object({ from: Nullable(Type.String()), to: Type.String() })),
   /** what the Bot upgraded on the unit's fix/ branch in this bundle, with the commit */
-  upgrades: UnitUpgrade[];
-  upgrade_commit: string | null;
+  upgrades: Type.Array(UnitUpgrade),
+  upgrade_commit: Nullable(Type.String()),
   /**
    * waiting_human because whoever started the stage may not release this unit (04 §5 rule 4): it
    * waits for someone who may to carry it on (DeliveryView.can.retry names the node)
    */
-  needs_relay: boolean;
-}
+  needs_relay: Type.Boolean(),
+});
+export type BundleUnitView = Static<typeof BundleUnitView>;
 
-export interface BundleView {
-  id: string;
-  no: string;
-  environment_id: string;
-  units: BundleUnitView[];
+export const BundleView = Type.Object({
+  id: Type.String(),
+  no: Type.String(),
+  environment_id: Type.String(),
+  units: Type.Array(BundleUnitView),
   /** the whole-package notice went out (every unit released and verified) */
-  notify_sent_at: string | null;
-}
+  notify_sent_at: Nullable(Type.String()),
+});
+export type BundleView = Static<typeof BundleView>;
 
 /** 「发布到测试环境」(05 step 5): the latest approved round of the ticket goes to the test environment. */
 export const StartTestReleaseRequest = Type.Object({
@@ -147,6 +154,13 @@ export const StartTestReleaseRequest = Type.Object({
   tester_id: Type.Optional(Type.String({ format: 'uuid' })),
 });
 export type StartTestReleaseRequest = Static<typeof StartTestReleaseRequest>;
+/** the delivery flow started; a single-repo release names its release task */
+export const StartedTestRelease = Type.Object({
+  flow_id: Type.String(),
+  release_task_id: Type.Optional(Type.String()),
+  release_no: Type.Optional(Type.String()),
+});
+export type StartedTestRelease = Static<typeof StartedTestRelease>;
 
 /** The MR reviewer approves and merges, or sends the ticket back (05 steps 6, 10). */
 export const MergeReviewRequest = Type.Object({
@@ -195,10 +209,11 @@ export const SavePersonalAccountRequest = Type.Object({
 export type SavePersonalAccountRequest = Static<typeof SavePersonalAccountRequest>;
 
 /** Who may do a delivery action (06 §2.4 unified policy); names of `users` are in DeliveryView.people. */
-export interface ActorPolicyView {
-  type: 'assignee' | 'anyone' | 'users' | 'reporter';
-  users?: string[];
-}
+export const ActorPolicyView = Type.Object({
+  type: Type.Enum(['assignee', 'anyone', 'users', 'reporter']),
+  users: Type.Optional(Type.Array(Type.String())),
+});
+export type ActorPolicyView = Static<typeof ActorPolicyView>;
 
 export const ActorPolicy = Type.Object({
   type: Type.Union([
@@ -271,85 +286,103 @@ export interface PersonalAccountRow {
   account: { identity: string | null; hint: string; updated_at: string } | null;
 }
 
-export interface DeliveryNodeView {
-  key: string;
+export const DeliveryNodeView = Type.Object({
+  key: Type.String(),
   /** cr_merge / release_deploy / human_gate */
-  node_kind: string;
+  node_kind: Type.String(),
   /** open / review / merge / request (cr_merge, release_deploy) or the craft slot */
-  step: string;
+  step: Type.String(),
   /** environment the node is about (test / production stage) */
   /** plugin: a plugin's tool as a step of the delivery (06 §12.2) */
-  stage: 'test' | 'retest' | 'main' | 'production' | 'approval' | 'plugin';
+  stage: Type.Enum(['test', 'retest', 'main', 'production', 'approval', 'plugin']),
   /** the step of the workflow template this node belongs to */
-  template_key: string | null;
+  template_key: Nullable(Type.String()),
   /** the step's title in the template version */
-  title: string | null;
-  status: 'pending' | 'running' | 'waiting_human' | 'done' | 'failed' | 'cancelled' | 'skipped';
-  attempt_no: number;
-  started_at: string | null;
-  finished_at: string | null;
+  title: Nullable(Type.String()),
+  status: Type.Enum([
+    'pending',
+    'running',
+    'waiting_human',
+    'done',
+    'failed',
+    'cancelled',
+    'skipped',
+  ]),
+  attempt_no: Type.Integer(),
+  started_at: Nullable(Type.String()),
+  finished_at: Nullable(Type.String()),
   /** failed: the reason; "interrupted" when the executor died with an outside change in flight */
-  error: string | null;
+  error: Nullable(Type.String()),
   /** a bundle's per-unit node: the unit's repo path; null for steps of the whole delivery */
-  repo: string | null;
-}
+  repo: Nullable(Type.String()),
+});
+export type DeliveryNodeView = Static<typeof DeliveryNodeView>;
 
-export interface MergeRequestView {
-  id: string;
-  direction: 'to_env' | 'to_main';
-  repo: string;
-  external_iid: string | null;
-  web_url: string | null;
-  source_branch: string;
-  target_branch: string;
-  head_sha: string | null;
-  merge_sha: string | null;
-  state: MrState;
-  reviewer_id: string | null;
-  merged_by: string | null;
-  comment: string | null;
-  created_at: string;
-}
+export const MergeRequestView = Type.Object({
+  id: Type.String(),
+  direction: Type.Union([Type.Literal('to_env'), Type.Literal('to_main')]),
+  repo: Type.String(),
+  external_iid: Nullable(Type.String()),
+  web_url: Nullable(Type.String()),
+  source_branch: Type.String(),
+  target_branch: Type.String(),
+  head_sha: Nullable(Type.String()),
+  merge_sha: Nullable(Type.String()),
+  state: Type.Enum(MR_STATES),
+  reviewer_id: Nullable(Type.String()),
+  merged_by: Nullable(Type.String()),
+  comment: Nullable(Type.String()),
+  created_at: Type.String(),
+});
+export type MergeRequestView = Static<typeof MergeRequestView>;
 
-export interface ReleaseStepView {
-  slot: ReleaseSlot;
-  status: 'running' | 'succeeded' | 'failed' | 'skipped';
-  command: string | null;
-  exit_code: number | null;
-  error: string | null;
-  attempt: number;
+export const ReleaseStepView = Type.Object({
+  slot: Type.Enum(RELEASE_SLOTS),
+  status: Type.Enum(['running', 'succeeded', 'failed', 'skipped']),
+  command: Nullable(Type.String()),
+  exit_code: Nullable(Type.Integer()),
+  error: Nullable(Type.String()),
+  attempt: Type.Integer(),
   /** the step's last log lines, credentials replaced */
-  log_tail: string | null;
-  started_at: string;
-  finished_at: string | null;
-}
+  log_tail: Nullable(Type.String()),
+  started_at: Type.String(),
+  finished_at: Nullable(Type.String()),
+});
+export type ReleaseStepView = Static<typeof ReleaseStepView>;
 
-export interface ReleaseTaskView {
-  id: string;
-  no: string;
+export const ReleaseTaskView = Type.Object({
+  id: Type.String(),
+  no: Type.String(),
   /** the delivery flow it belongs to (a ticket has one per approved round) */
-  flow_id: string | null;
-  environment: { id: string; env_code: string; name: string; tier: string };
-  repo: string;
-  status: ReleaseStatus;
-  source_branch: string;
-  build_commit: string | null;
-  version: string | null;
-  verified_revision: string | null;
-  triggered_by: string | null;
-  created_at: string;
-  steps: ReleaseStepView[];
-}
+  flow_id: Nullable(Type.String()),
+  environment: Type.Object({
+    id: Type.String(),
+    env_code: Type.String(),
+    name: Type.String(),
+    tier: Type.String(),
+  }),
+  repo: Type.String(),
+  status: Type.Enum(RELEASE_STATUSES),
+  source_branch: Type.String(),
+  build_commit: Nullable(Type.String()),
+  version: Nullable(Type.String()),
+  verified_revision: Nullable(Type.String()),
+  triggered_by: Nullable(Type.String()),
+  created_at: Type.String(),
+  steps: Type.Array(ReleaseStepView),
+});
+export type ReleaseTaskView = Static<typeof ReleaseTaskView>;
 
-export interface TestRecordView {
-  id: string;
-  release_task_id: string;
-  version: string | null;
-  tester_id: string;
-  result: 'pending' | 'passed' | 'rejected';
-  comment: string | null;
-  at: string;
-}
+export const TestRecordView = Type.Object({
+  id: Type.String(),
+  release_task_id: Type.String(),
+  version: Nullable(Type.String()),
+  tester_id: Type.String(),
+  result: Type.Enum(['pending', 'passed', 'rejected']),
+  comment: Nullable(Type.String()),
+  at: Type.String(),
+});
+export type TestRecordView = Static<typeof TestRecordView>;
 
 /** GET /v1/workspaces/:ws/tickets/:id/delivery?round_no= */
 export const DeliveryQuery = Type.Object({
@@ -358,139 +391,161 @@ export const DeliveryQuery = Type.Object({
 });
 export type DeliveryQuery = Static<typeof DeliveryQuery>;
 
-export interface DeliveryView {
-  ticket_id: string;
+export const DeliveryView = Type.Object({
+  ticket_id: Type.String(),
   /** null until someone releases the approved round to test */
-  flow: { id: string; round_no: number; status: string } | null;
-  nodes: DeliveryNodeView[];
-  merge_requests: MergeRequestView[];
-  release_tasks: ReleaseTaskView[];
-  test_records: TestRecordView[];
+  flow: Nullable(
+    Type.Object({ id: Type.String(), round_no: Type.Integer(), status: Type.String() }),
+  ),
+  nodes: Type.Array(DeliveryNodeView),
+  merge_requests: Type.Array(MergeRequestView),
+  release_tasks: Type.Array(ReleaseTaskView),
+  test_records: Type.Array(TestRecordView),
   /** 发正式的三项前置, computed on every read (06 §2.6) */
-  prod_gates: { code_review: boolean; retest: boolean; main_merged: boolean };
+  prod_gates: Type.Object({
+    code_review: Type.Boolean(),
+    retest: Type.Boolean(),
+    main_merged: Type.Boolean(),
+  }),
   /** what the caller may do now (ActionGate) */
-  can: {
-    start_test: boolean;
-    review_mr: boolean;
-    retest: boolean;
-    request_main: boolean;
-    release_prod: boolean;
+  can: Type.Object({
+    start_test: Type.Boolean(),
+    review_mr: Type.Boolean(),
+    retest: Type.Boolean(),
+    request_main: Type.Boolean(),
+    release_prod: Type.Boolean(),
     /** an approval step waits on the caller */
-    approve: boolean;
-    retry: string | null;
-  };
+    approve: Type.Boolean(),
+    retry: Nullable(Type.String()),
+  }),
   /** where sending back the waiting step may start again; null when nothing waits on a decision */
-  restart: RestartChoices | null;
+  restart: Nullable(RestartChoices),
   /** personal accounts the next action needs but the caller has not set up (connector ids) */
-  missing_accounts: string[];
+  missing_accounts: Type.Array(Type.String()),
   /**
    * The project's environments with the version last made live there by a release of this
    * workspace (computed from release_tasks; null when nothing was released yet).
    */
-  environments: {
-    id: string;
-    env_code: string;
-    name: string;
-    tier: string;
-    entry_url: string;
-    live_version: string | null;
-    /** the version live before that one */
-    previous_version: string | null;
-    /**
-     * an emergency rollback done after the last release here (then live_version is the version it
-     * went back to); null when a release came after it or there was none
-     */
-    rolled_back: EnvRollback | null;
-  }[];
+  environments: Type.Array(
+    Type.Object({
+      id: Type.String(),
+      env_code: Type.String(),
+      name: Type.String(),
+      tier: Type.String(),
+      entry_url: Type.String(),
+      live_version: Nullable(Type.String()),
+      /** the version live before that one */
+      previous_version: Nullable(Type.String()),
+      /**
+       * an emergency rollback done after the last release here (then live_version is the version it
+       * went back to); null when a release came after it or there was none
+       */
+      rolled_back: Nullable(EnvRollback),
+    }),
+  ),
   /** the release settings of the ticket's target; null when the project has none yet */
-  config: {
-    provider_connector_id: string;
-    /** the code source the MRs go through (the reviewer's own account merges) */
-    code_connector_id: string | null;
-    test_branch: string | null;
-    main_branch: string;
-    test_reviewers: ActorPolicyView;
-    main_reviewers: ActorPolicyView;
-    test_deployers: ActorPolicyView;
-    prod_deployers: ActorPolicyView;
-  } | null;
+  config: Nullable(
+    Type.Object({
+      provider_connector_id: Type.String(),
+      /** the code source the MRs go through (the reviewer's own account merges) */
+      code_connector_id: Nullable(Type.String()),
+      test_branch: Nullable(Type.String()),
+      main_branch: Type.String(),
+      test_reviewers: ActorPolicyView,
+      main_reviewers: ActorPolicyView,
+      test_deployers: ActorPolicyView,
+      prod_deployers: ActorPolicyView,
+    }),
+  ),
   /** who retests: the flow's tester, or before it starts the default (the reporter) */
-  tester_id: string | null;
+  tester_id: Nullable(Type.String()),
   /** a cross-repo delivery: its bundles (test, then production), each with its units in order */
-  bundles: BundleView[];
+  bundles: Type.Array(BundleView),
   /** display names of everyone the view refers to */
-  people: Record<string, string>;
-}
+  people: Type.Record(Type.String(), Type.String()),
+});
+export type DeliveryView = Static<typeof DeliveryView>;
 
 /**
  * Where one release stands: a ticket's approved round going to one environment. Computed on every
  * read from the delivery flow's node runs, MRs, release tasks and test records.
+ *
+ * before: approved, nobody has released it to test yet; stale: an upstream package or library moved
+ * on, this version must be upgraded before its retest; main_request: retest passed, waiting for
+ * someone to ask for the merge back to main; release_ready: merged back to main, waiting for the
+ * production click; review_rejected / retest_rejected: sent back by the merge reviewer or the tester,
+ * the next round started.
  */
-export type ReleaseRowState =
-  /** approved, nobody has released it to test yet */
-  | 'before'
-  | 'merge_review'
-  | 'releasing'
-  | 'failed'
-  | 'pending_retest'
-  /** an upstream package or library moved on: this version must be upgraded before its retest */
-  | 'stale'
-  | 'retest_passed'
-  /** retest passed, waiting for someone to ask for the merge back to main */
-  | 'main_request'
-  /** merged back to main, waiting for the production click */
-  | 'release_ready'
-  | 'effective'
-  /** sent back by the merge reviewer or the tester: the next round started */
-  | 'review_rejected'
-  | 'retest_rejected'
-  | 'cancelled';
+export const RELEASE_ROW_STATES = [
+  'before',
+  'merge_review',
+  'releasing',
+  'failed',
+  'pending_retest',
+  'stale',
+  'retest_passed',
+  'main_request',
+  'release_ready',
+  'effective',
+  'review_rejected',
+  'retest_rejected',
+  'cancelled',
+] as const;
+export type ReleaseRowState = (typeof RELEASE_ROW_STATES)[number];
 
-export interface ReleaseRow {
+export const ReleaseRow = Type.Object({
   /** stable while the release moves on: ticket, round and stage */
-  key: string;
-  ticket_id: string;
-  ticket_no: string;
-  ticket_title: string;
-  round_no: number;
-  stage: ReleaseStage;
+  key: Type.String(),
+  ticket_id: Type.String(),
+  ticket_no: Type.String(),
+  ticket_title: Type.String(),
+  round_no: Type.Integer(),
+  stage: ReleaseStage,
   /** null before the project has such an environment */
-  environment_name: string | null;
-  repo: string | null;
-  version: string | null;
+  environment_name: Nullable(Type.String()),
+  repo: Nullable(Type.String()),
+  version: Nullable(Type.String()),
   /** a cross-repo bundle in this environment (B-<n>); the row then names the package */
-  bundle_no: string | null;
+  bundle_no: Nullable(Type.String()),
   /** the list's groups (docs/02): in progress, waiting for the caller, finished */
-  group: 'running' | 'waiting' | 'done';
-  state: ReleaseRowState;
+  group: Type.Enum(['running', 'waiting', 'done']),
+  state: Type.Enum(RELEASE_ROW_STATES),
   /** index into DELIVERY_STEPS[stage] for merge_review / releasing / failed */
-  step: number | null;
+  step: Nullable(Type.Integer()),
   /** steps of this stage already done, of five */
-  steps_done: number;
+  steps_done: Type.Integer(),
   /** the caller's own releases: theirs to fix, started, retest or act on */
-  mine: boolean;
+  mine: Type.Boolean(),
   /** whose avatar the row shows */
-  person_id: string | null;
+  person_id: Nullable(Type.String()),
   /** the ticket's (first) assignee, shown as 修复人 in the release detail */
-  assignee_id: string | null;
+  assignee_id: Nullable(Type.String()),
   /** merge_review: who may review */
-  reviewers: ActorPolicyView | null;
+  reviewers: Nullable(ActorPolicyView),
   /** pending_retest / retest_passed / retest_rejected: the tester */
-  tester_id: string | null;
+  tester_id: Nullable(Type.String()),
   /** when it started (running) or last moved (finished) */
-  at: string;
+  at: Type.String(),
   /**
    * effective on production, and an emergency rollback took it off since (the ticket list's 「正式已
    * 回滚」): the version it went back to, who did it and when; null otherwise
    */
-  rolled_back: { version: string | null; operator_id: string | null; at: string } | null;
-}
+  rolled_back: Nullable(
+    Type.Object({
+      version: Nullable(Type.String()),
+      operator_id: Nullable(Type.String()),
+      at: Type.String(),
+    }),
+  ),
+});
+export type ReleaseRow = Static<typeof ReleaseRow>;
 
 /** GET /v1/workspaces/:ws/releases */
-export interface ReleaseList {
-  items: ReleaseRow[];
-  next_cursor: string | null;
-  has_more: boolean;
+export const ReleaseList = Type.Object({
+  items: Type.Array(ReleaseRow),
+  next_cursor: Nullable(Type.String()),
+  has_more: Type.Boolean(),
   /** display names of everyone the rows refer to */
-  people: Record<string, string>;
-}
+  people: Type.Record(Type.String(), Type.String()),
+});
+export type ReleaseList = Static<typeof ReleaseList>;

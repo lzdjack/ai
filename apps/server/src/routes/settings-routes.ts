@@ -11,6 +11,8 @@ import {
   SetAiGatewayRequest,
   SetRunnerDrainRequest,
   UpdateAiSettingsRequest,
+  MyCapabilities,
+  RevokeRunnerResult,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -79,7 +81,7 @@ export function settingsRoutes(
   );
   app.post(
     `${R}/:id/revoke`,
-    { schema: { params: Item, body: RevokeRunnerRequest } },
+    { schema: { params: Item, body: RevokeRunnerRequest, response: { 200: RevokeRunnerResult } } },
     async (req) =>
       admin.revokeRunner(db, user(req), p(req).ws, p(req).id, req.body as RevokeRunnerRequest),
   );
@@ -94,8 +96,10 @@ export function settingsRoutes(
   app.delete('/v1/workspaces/:ws/me/accounts/:id', { schema: { params: Item } }, async (req) =>
     removePersonalAccount(db, user(req), p(req).ws, p(req).id),
   );
-  app.get('/v1/workspaces/:ws/me/capabilities', { schema: { params: Ws } }, async (req) =>
-    myCapabilities(db, user(req), p(req).ws),
+  app.get(
+    '/v1/workspaces/:ws/me/capabilities',
+    { schema: { params: Ws, response: { 200: MyCapabilities } } },
+    async (req) => myCapabilities(db, user(req), p(req).ws),
   );
 
   // ---------- 全局 AI ----------

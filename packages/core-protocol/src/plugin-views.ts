@@ -4,7 +4,7 @@
 // drawer is drawn from `contributes.configuration`; an action a plugin wants done waits in the bell as
 // a confirmation card.
 import { Type, type Static } from 'typebox';
-import { PluginActionField } from './capabilities.ts';
+import { McpToolResult, PluginActionField } from './capabilities.ts';
 import { BADGE_TONES } from './host-api.ts';
 import type { PluginSlot } from './modules.ts';
 
@@ -220,3 +220,9 @@ export type ConfirmCard = Static<typeof ConfirmCard>;
 
 export const DecideConfirmRequest = Type.Object({ approve: Type.Boolean() });
 export type DecideConfirmRequest = Static<typeof DecideConfirmRequest>;
+/** how the card stands now; approved: what its tool answered */
+export const DecidedConfirm = Type.Object({
+  state: Type.Enum(CONFIRM_STATES),
+  result: Nullable(McpToolResult),
+});
+export type DecidedConfirm = Static<typeof DecidedConfirm>;

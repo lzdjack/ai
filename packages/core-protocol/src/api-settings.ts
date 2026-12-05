@@ -37,11 +37,12 @@ export type RenameRunnerRequest = Static<typeof RenameRunnerRequest>;
 export const RevokeRunnerRequest = Type.Object({ rev: Type.Integer() }, closed);
 export type RevokeRunnerRequest = Static<typeof RevokeRunnerRequest>;
 
-export interface RevokeRunnerResult {
-  ok: true;
+export const RevokeRunnerResult = Type.Object({
+  ok: Type.Literal(true),
   /** connectors whose credential this executor was handed at some point: worth replacing */
-  exposed: string[];
-}
+  exposed: Type.Array(Type.String()),
+});
+export type RevokeRunnerResult = Static<typeof RevokeRunnerResult>;
 
 /** What an executor did lately, newest first (看最近的步骤). */
 export interface RunnerStep {
@@ -76,15 +77,26 @@ export type Capability = (typeof CAPABILITIES)[number];
  * no_account: allowed, but the own account on the system is missing; no: not allowed;
  * none: the project has no such step (no repository released, no such environment).
  */
-export type CapabilityState = 'yes' | 'own' | 'reported' | 'no_account' | 'no' | 'none';
+export const CAPABILITY_STATES = ['yes', 'own', 'reported', 'no_account', 'no', 'none'] as const;
+export type CapabilityState = (typeof CAPABILITY_STATES)[number];
 
-export interface MyCapabilities {
-  items: {
-    project_id: string;
-    project_name: string;
-    can: Record<Capability, CapabilityState>;
-  }[];
-}
+const State = Type.Enum(CAPABILITY_STATES);
+export const MyCapabilities = Type.Object({
+  items: Type.Array(
+    Type.Object({
+      project_id: Type.String(),
+      project_name: Type.String(),
+      // one per CAPABILITIES
+      can: Type.Object({
+        merge_test: State,
+        merge_main: State,
+        release_test: State,
+        release_production: State,
+      } satisfies Record<Capability, typeof State>),
+    }),
+  ),
+});
+export type MyCapabilities = Static<typeof MyCapabilities>;
 
 // ---------- 全局 AI ----------
 
