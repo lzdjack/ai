@@ -1,11 +1,15 @@
 // 紧急回滚 (docs/06 §7.4 item 4, §13.6 item 6; M2c-1): an optional plugin. It offers what a person does
 // — look at what was released, see what going back would change, confirm with the environment's code —
 // and leaves the rest to the core's Host API: the provider is the workspace's release connector, the
-// account is the person's own, the release queue is the core's. It reads nothing else.
+// account is the person's own, the release queue is the core's. It reads nothing else. Its page is its
+// own interface (MCP Apps, 06 §12.2 「两种渲染」): src/ui, built into one file by `pnpm build`.
+import fs from 'node:fs/promises';
 import type {
   HostAccess,
   McpToolResult,
+  McpUiResourceContent,
   PluginCall,
+  PluginResourceRequest,
   RollbackHistory,
   RollbackPreview,
   RollbackRead,
@@ -17,6 +21,10 @@ import t from '../i18n/zh-CN.json' with { type: 'json' };
 /** an online release executor answers within this (the core refuses at once when none is online) */
 const WAIT_MS = 40_000;
 const POLL_MS = 500;
+const PAGE = 'ui://module-rollback-apollo/rollback';
+const PAGE_FILE = new URL('../dist/rollback.html', import.meta.url);
+/** the standard's type of an interface (core-protocol MCP_APP_MIME; a plugin imports only its types) */
+const MCP_APP_MIME = 'text/html;profile=mcp-app';
 
 type Args = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
@@ -172,10 +180,17 @@ export default {
       return { content: [{ type: 'text', text: e.message }], isError: true };
     }
   },
+  async onResource(req: PluginResourceRequest): Promise<McpUiResourceContent> {
+    if (req.uri !== PAGE) throw new Error(`no interface ${req.uri}`);
+    const html = await fs.readFile(PAGE_FILE, 'utf8').catch(() => {
+      throw new Error('the page is not built: run pnpm build in plugins/module-rollback-apollo');
+    });
+    return { uri: PAGE, mimeType: MCP_APP_MIME, text: html };
+  },
   manifest: {
     id: 'module-rollback-apollo',
     name: t.manifest.name,
-    version: '1.1.0',
+    version: '1.2.0',
     permissions: [
       { action: 'view', name: t.manifest.perm_view },
       { action: 'run', name: t.manifest.perm_run, risk_level: 'high' },
@@ -184,9 +199,7 @@ export default {
     icon: ICON,
     notify_kinds: [{ key: 'result', name: t.manifest.notify_result, hint: t.manifest.notify_hint }],
     contributes: {
-      views: [
-        { id: 'rollback', slot: 'dock.items', required_permission: 'view', page: 'rollback' },
-      ],
+      views: [{ id: 'rollback', slot: 'dock.items', required_permission: 'view', ui: PAGE }],
       capabilities: [
         {
           name: 'targets',

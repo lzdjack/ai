@@ -7,7 +7,19 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch"
+  },
   "dependencies": {
     "@cloudcraft/core-protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudcraft/ui-kit": "workspace:*",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.3.8"
   }
 }

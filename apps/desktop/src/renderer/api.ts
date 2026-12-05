@@ -113,7 +113,7 @@ import type {
   PlatformCalls,
   MarketCalls,
   OwnPluginCalls,
-  RollbackPageCalls,
+  PluginCalls,
   SettingsCalls,
   SkillCalls,
 } from '@cloudcraft/workbench-ui';
@@ -540,7 +540,7 @@ export function platformCalls(ws: string): PlatformCalls {
 }
 
 /** What plugins put into the interface (06 §12.2 views, §12.3 item 5). */
-export function pluginCalls(ws: string): RollbackPageCalls {
+export function pluginCalls(ws: string): PluginCalls {
   const w = `/v1/workspaces/${ws}`;
   return {
     views: () => call<PluginViewList>('GET', `${w}/views`),

@@ -29,18 +29,16 @@ export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
 
 /**
  * Pages the core still draws itself (06 §12.2): the plugin answers the tools the page reads and acts
- * through. They give way one by one to the plugins' own interfaces (`ui`, plugin-apps.ts): the
- * rollback page next (M2s-3), the top-bar capsule of today's cost after it (M2s-4).
+ * through. They give way to the plugins' own interfaces (`ui`, plugin-apps.ts): the top-bar capsule
+ * of today's cost is the last (M2s-4).
  */
-export const VIEW_PAGES = ['rollback', 'token_cost'] as const;
+export const VIEW_PAGES = ['token_cost'] as const;
 export type ViewPage = (typeof VIEW_PAGES)[number];
 export const VIEW_PAGE_TOOLS: Record<ViewPage, readonly string[]> = {
-  rollback: ['targets', 'history', 'preview', 'records', 'status', 'rollback', 'verify', 'cancel'],
   token_cost: ['summary'],
 };
-/** where each page may be declared: the Dock opens it; the capsule opens the plugin's Dock view */
+/** where each page may be declared: the capsule opens the plugin's Dock view */
 export const VIEW_PAGE_SLOTS: Record<ViewPage, readonly PluginSlot[]> = {
-  rollback: ['dock.items'],
   token_cost: ['topbar.widgets'],
 };
 /** `ui://<plugin id>/<name>` */

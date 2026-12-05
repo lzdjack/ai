@@ -74,19 +74,19 @@ describe('parseManifest', () => {
     expect(codes({ ...base, ...slot })).not.toEqual([]);
   });
 
-  it('a page of the core sits in the Dock and comes with the tools it works through', () => {
+  it('a page of the core sits where it may and comes with the tools it works through', () => {
     const page = (slot: string, names: string[]) => ({
       ...base,
       contributes: {
-        views: [{ id: 'main', slot, page: 'rollback' }],
+        views: [{ id: 'main', slot, page: 'token_cost' }],
         capabilities: names.map((name) => ({ name, kind: 'tool', read_only: true })),
       },
     });
     const at = '/contributes/views/0/page';
-    const tools = [...VIEW_PAGE_TOOLS.rollback];
-    expect(codes(page('dock.items', tools))).toEqual([]);
-    expect(codes(page('ticket.tabs', tools))).toEqual([`${at} manifest.page_slot`]);
-    expect(codes(page('dock.items', tools.slice(1)))).toEqual([`${at} manifest.page_tools`]);
+    const tools = [...VIEW_PAGE_TOOLS.token_cost];
+    expect(codes(page('topbar.widgets', tools))).toEqual([]);
+    expect(codes(page('dock.items', tools))).toEqual([`${at} manifest.page_slot`]);
+    expect(codes(page('topbar.widgets', []))).toEqual([`${at} manifest.page_tools`]);
   });
 
   it("a plugin's own interface: its own ui:// address, only where an interface fits, not with a page", () => {
@@ -106,8 +106,8 @@ describe('parseManifest', () => {
       `${at} manifest.ui_slot`,
     ]);
     expect(
-      codes(view({ ui: 'ui://demo/main', page: 'rollback' }, [...VIEW_PAGE_TOOLS.rollback])),
-    ).toEqual([`${at} manifest.ui_page`]);
+      codes(view({ ui: 'ui://demo/main', page: 'token_cost' }, [...VIEW_PAGE_TOOLS.token_cost])),
+    ).toContain(`${at} manifest.ui_page`);
   });
 
   it('refuses events that do not exist or come without tickets:read, unknown scopes, dotted command names', () => {
