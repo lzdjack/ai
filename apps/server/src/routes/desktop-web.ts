@@ -18,8 +18,33 @@ export const DESKTOP_UPDATES_PREFIX = '/desktop/updates/';
  */
 const pageHeaders = (sandboxUrl: string): Record<string, string> => ({
   ...ADMIN_PAGE_HEADERS,
-  'content-security-policy': `${ADMIN_PAGE_HEADERS['content-security-policy']}; media-src 'self' blob:; frame-src ${new URL(sandboxUrl).origin}`,
+  'content-security-policy': `${ADMIN_PAGE_HEADERS['content-security-policy']}; media-src 'self' blob:; frame-src ${sandboxSource(sandboxUrl)}`,
 });
+
+/** The sandbox origins as a CSP source: with `{id}` (one origin for each plugin, M2t-3) a wildcard. */
+export const sandboxSource = (sandboxUrl: string) =>
+  new URL(sandboxUrl.replace('{id}', 'x')).origin.replace('://x.', '://*.');
+
+/**
+ * The phone's host page for plugin interfaces (06 §12.2, M2t-4): one file the App's WebView opens here,
+ * so the sandbox page, which only the workbench's origins may frame, lets it frame it. Built by
+ * `pnpm --filter @cloudcraft/workbench-ui build`; false when it is not.
+ */
+export function mobileHostRoutes(app: FastifyInstance, file: string, sandboxUrl: string): boolean {
+  if (!fs.existsSync(file)) return false;
+  app.get('/app-host/mobile.html', async (_req, reply) =>
+    reply
+      .headers({
+        'cache-control': 'no-cache',
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'origin',
+        'content-security-policy': `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src ${sandboxSource(sandboxUrl)}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+      })
+      .type('text/html; charset=utf-8')
+      .send(await fs.promises.readFile(file)),
+  );
+  return true;
+}
 
 /** Serves `dir` (the renderer's build) at the root; false when it has not been built. */
 export function desktopWebRoutes(app: FastifyInstance, dir: string, sandboxUrl: string): boolean {
