@@ -2,6 +2,7 @@
 import {
   AddModuleRecordRequest,
   CallCapabilityRequest,
+  CapabilityList,
   CapabilityQuery,
   CraftSlotSchema,
   DecideConfirmRequest,
@@ -174,7 +175,13 @@ export function moduleRoutes(
   // the capability registry (06 §12.1 ②): what enabled plugins can do, as MCP tools
   app.get(
     '/v1/workspaces/:ws/capabilities',
-    { schema: { params: Workspace, querystring: CapabilityQuery } },
+    {
+      schema: {
+        params: Workspace,
+        querystring: CapabilityQuery,
+        response: { 200: CapabilityList },
+      },
+    },
     async (req) => cap.listCapabilities(db, s, user(req), p(req).ws, req.query as CapabilityQuery),
   );
   app.post(
