@@ -497,9 +497,9 @@ importers:
 
   packages/ui-kit:
     dependencies:
-      '@cloudcraft/core-protocol':
+      '@cloudcraft/slot-contract':
         specifier: workspace:*
-        version: link:../core-protocol
+        version: link:../slot-contract
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0

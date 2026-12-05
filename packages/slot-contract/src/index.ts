@@ -13,7 +13,10 @@
 // Results are a tool result's `structuredContent`; a refusal is `isError` with text saying why.
 import { Type, type Static, type TSchema } from 'typebox';
 
-export const CONTRACT_VERSION = '1.0.0';
+export * from './apps.ts';
+export * from './modules.ts';
+
+export const CONTRACT_VERSION = '1.1.0';
 
 /** On a tool: which slot of the core it fills. */
 export const SLOT_META = 'cloudcraft/slot';
@@ -445,6 +448,8 @@ export type ConnectorType = Static<typeof ConnectorType>;
 export const Catalog = Type.Object({
   contract: Type.String(),
   connectors: Type.Array(ConnectorType),
+  /** plugins the service serves whole (modules.ts): manifests in the core's format, checked there */
+  modules: Type.Optional(Type.Array(Json)),
 });
 export type Catalog = Static<typeof Catalog>;
 

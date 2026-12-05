@@ -60,17 +60,8 @@ export interface HostEvent {
 }
 
 /** How a plugin reaches the Host API while it handles one event or call. */
-export interface HostAccess {
-  /** e.g. http://127.0.0.1:4710/v1/host */
-  url: string;
-  /** Bearer credential; it ends with this delivery or call ('' when the call is about no project) */
-  token: string;
-  /**
-   * The plugin's settings in force for this run: the workspace's, overridden by the project's, then
-   * by the acting person's own; secrets opened (「插件设置」, 06 §12.2)
-   */
-  settings: Record<string, unknown>;
-}
+import type { HostAccess } from '@cloudcraft/slot-contract';
+export type { HostAccess };
 
 /** What a plugin module may export next to its manifest. */
 export interface PluginEntry {
