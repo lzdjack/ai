@@ -1,8 +1,8 @@
-// Token 费用 (06 §12, M2o-2; design PC-Token费用): the page the core draws for a Dock view declared
-// with `page: "token_cost"`, and the top-bar capsule of today's cost that opens it. Both only read
-// what the plugin's `summary` tool answers; 改单价 goes through its `set-price` tool. Nothing here
-// stops or slows a ticket.
-import type { PluginViewItem, TokenCostSummary } from '@cloudcraft/core-protocol';
+// Token 费用's own page (design PC-Token费用), opened by the workbench on its Dock entry as an MCP App
+// (docs/06 §12.2 「两种渲染」): the main area and the rail. It reads what the `summary` tool answers for
+// one of the projects the workbench gave it; 改单价 goes through `set-price`, offered only where the
+// workbench says the viewer may call it. Nothing here stops or slows a ticket.
+import type { TokenCostSummary } from '@cloudcraft/core-protocol';
 import {
   BoltIcon,
   ChevronDownIcon,
@@ -11,12 +11,8 @@ import {
   ScrollArea,
   useT,
 } from '@cloudcraft/ui-kit';
-import { useMemo, useState } from 'react';
-import { refusal, useRead, type RollbackPageCalls } from './rollback-data.ts';
-import { PluginMark } from './plugin-slots.tsx';
-
-/** what the page and the capsule read through: the plugin tools and the caller's gates */
-export type TokenCostCalls = RollbackPageCalls;
+import type { AppHost, CloudcraftApp } from '@cloudcraft/ui-kit/app';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 const DAYS = [7, 14, 30] as const;
 const yuan = (n: number) => `¥${n.toFixed(1)}`;
@@ -26,53 +22,70 @@ const tokens = (n: number) =>
     : n >= 1000
       ? `${Math.round(n / 1000)} K`
       : String(n);
+const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function costTools(calls: TokenCostCalls, moduleId: string) {
-  const run = async <T,>(project: string, tool: string, args: Record<string, unknown>) =>
-    (await calls.callTool(moduleId, tool, { project_id: project, arguments: args }))
-      .structuredContent as T;
-  return {
-    summary: (project: string, days: number) => run<TokenCostSummary>(project, 'summary', { days }),
-    setPrice: (project: string, p: { model: string; input: number; output: number }) =>
-      run<unknown>(project, 'set-price', p),
-    async may(project: string, tool: string) {
-      const caps = await calls.capabilities(project);
-      return caps.items.some(
-        (c) => c.module_id === moduleId && c.tool.name === tool && c.gate.allowed,
-      );
-    },
-  };
+/** what one key reads, read again when the key changes or on reload */
+function useRead<T>(key: string | null, read: () => Promise<T>) {
+  const [got, setGot] = useState<{ key: string; data?: T; error?: string } | null>(null);
+  const [round, setRound] = useState(0);
+  const fn = useRef(read);
+  fn.current = read;
+  useEffect(() => {
+    if (key === null) return;
+    let live = true;
+    setGot(null);
+    fn.current().then(
+      (data) => live && setGot({ key, data }),
+      (e: unknown) => live && setGot({ key, error: said(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [key, round]);
+  const reload = useCallback(() => setRound((n) => n + 1), []);
+  const mine = got?.key === key ? got : null;
+  return { data: mine?.data, error: mine?.error, reload };
 }
 
-export interface TokenCostPageProps {
-  calls: TokenCostCalls;
-  v: PluginViewItem;
-  projects: { id: string; name: string }[];
-  onSettings: (v: PluginViewItem) => void;
+/** the plugin's mark: the SVG it ships, else its initial */
+function Mark(p: { icon: string | null; name: string; size: number }) {
+  return (
+    <span
+      className={`cc-dock-ic tc-mark${p.icon ? ' is-img' : ''}`}
+      style={{ width: p.size, height: p.size, borderRadius: Math.round(p.size * 0.27) }}
+      aria-hidden
+    >
+      {p.icon ? (
+        <img src={`data:image/svg+xml;utf8,${encodeURIComponent(p.icon)}`} alt="" />
+      ) : (
+        <b>{p.name.slice(0, 1).toUpperCase()}</b>
+      )}
+    </span>
+  );
 }
 
-export function TokenCostPage(p: TokenCostPageProps) {
+export function CostPage({ app, host }: { app: CloudcraftApp; host: AppHost }) {
   const t = useT();
-  const { calls, v, projects } = p;
-  const tools = useMemo(() => costTools(calls, v.module_id), [calls, v.module_id]);
+  const { view, projects, has_settings } = host.cloudcraft;
   const [projectId, setProjectId] = useState<string | null>(projects[0]?.id ?? null);
   const project = projects.find((x) => x.id === projectId) ?? projects[0] ?? null;
   const [days, setDays] = useState<number>(14);
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
-  const key = project ? `${project.id}:${days}` : null;
-  const sum = useRead(key, () => tools.summary(project!.id, days));
-  const canSet = useRead(project?.id ?? null, () => tools.may(project!.id, 'set-price'));
+  const sum = useRead(project ? `${project.id}:${days}` : null, () =>
+    app.callTool<TokenCostSummary>('summary', { days }, project!.id),
+  );
+  const canSet = !!project?.tools.includes('set-price');
   const s = sum.data;
 
   return (
     <>
-      <main className="glass panel col grow wb-main tc-main">
+      <main className="glass panel col grow tc-main">
         <header className="row g14 tc-head">
-          <PluginMark item={v} size={46} />
+          <Mark icon={view.icon} name={view.title} size={46} />
           <div className="col grow" style={{ minWidth: 0 }}>
-            <h1 className="ell">{v.title}</h1>
-            <div className="f13 t3 ell">{t('tc.sub')}</div>
+            <h1 className="ell">{view.title}</h1>
+            <div className="f13 t3 ell">{t('sub')}</div>
           </div>
           {projects.length > 1 ? (
             <span style={{ position: 'relative' }}>
@@ -124,24 +137,24 @@ export function TokenCostPage(p: TokenCostPageProps) {
                 className={d === days ? 'on' : undefined}
                 onClick={() => setDays(d)}
               >
-                {t('tc.days', { n: d })}
+                {t('days', { n: d })}
               </span>
             ))}
           </div>
-          {v.has_settings ? (
+          {has_settings ? (
             <button
               type="button"
               className="cc-btn cc-btn-md cc-btn-sec"
-              onClick={() => p.onSettings(v)}
+              onClick={() => void app.openSettings()}
             >
               <GearIcon width={14} height={14} />
-              {t('tc.settings')}
+              {t('settings')}
             </button>
           ) : null}
         </header>
         <ScrollArea className="grow tc-body">
           {!project ? (
-            <div className="f13 t3 tc-blank">{t('tc.no_project')}</div>
+            <div className="f13 t3 tc-blank">{t('no_project')}</div>
           ) : sum.error ? (
             <div className="col g10 tc-blank">
               <span className="f13" style={{ color: 'var(--ink-red)' }}>
@@ -149,14 +162,14 @@ export function TokenCostPage(p: TokenCostPageProps) {
               </span>
               <span>
                 <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={sum.reload}>
-                  {t('tc.retry')}
+                  {t('retry')}
                 </button>
               </span>
             </div>
           ) : !s ? (
             <div className="row g8 f13 t3 tc-blank">
-              <LoaderIcon width={14} height={14} className="wb-spin" />
-              {t('tc.loading')}
+              <LoaderIcon width={14} height={14} className="tc-spin" />
+              {t('loading')}
             </div>
           ) : (
             <Summary s={s} />
@@ -168,14 +181,14 @@ export function TokenCostPage(p: TokenCostPageProps) {
           <div className="col g14 tc-rail-in">
             <section className="card tc-card">
               <div className="row tc-card-h">
-                <span className="f13 w6 t2 grow">{t('tc.prices')}</span>
-                {canSet.data ? (
+                <span className="f13 w6 t2 grow">{t('prices')}</span>
+                {canSet ? (
                   <button
                     type="button"
-                    className="rv-plain f13 w7 wb-link"
+                    className="tc-plain f13 w7 tc-link"
                     onClick={() => setEditing(true)}
                   >
-                    {t('tc.edit_price')}
+                    {t('edit_price')}
                   </button>
                 ) : null}
               </div>
@@ -186,27 +199,27 @@ export function TokenCostPage(p: TokenCostPageProps) {
                       {x.model}
                     </div>
                     <div className="row f12 t3">
-                      <span className="grow">{t('tc.in', { v: x.input })}</span>
-                      <span>{t('tc.out', { v: x.output })}</span>
+                      <span className="grow">{t('in', { v: x.input })}</span>
+                      <span>{t('out', { v: x.output })}</span>
                     </div>
                   </div>
                 ))
               ) : s ? (
-                <div className="f12 t3 tc-price">{t('tc.no_prices')}</div>
+                <div className="f12 t3 tc-price">{t('no_prices')}</div>
               ) : null}
               {s?.unpriced.length ? (
                 <div className="f13 tc-unpriced" title={s.unpriced.join(', ')}>
-                  {t('tc.unpriced', { n: s.unpriced.length })}
+                  {t('unpriced', { n: s.unpriced.length })}
                 </div>
               ) : null}
             </section>
             <section className="card tc-card">
-              <div className="f13 w6 t2">{t('tc.capsule_t')}</div>
-              <p className="f13 t2 tc-note">{t('tc.capsule_b')}</p>
+              <div className="f13 w6 t2">{t('capsule_t')}</div>
+              <p className="f13 t2 tc-note">{t('capsule_b')}</p>
             </section>
             <section className="card tc-card">
-              <div className="f13 w6 t2">{t('tc.how_t')}</div>
-              <p className="f13 t2 tc-note">{t('tc.how_b')}</p>
+              <div className="f13 w6 t2">{t('how_t')}</div>
+              <p className="f13 t2 tc-note">{t('how_b')}</p>
             </section>
           </div>
         </ScrollArea>
@@ -216,7 +229,7 @@ export function TokenCostPage(p: TokenCostPageProps) {
           models={[...new Set([...s.prices.map((x) => x.model), ...s.unpriced])]}
           prices={s.prices}
           first={s.unpriced[0] ?? s.prices[0]?.model ?? ''}
-          save={(x) => tools.setPrice(project.id, x).then(sum.reload)}
+          save={(x) => app.callTool('set-price', x, project.id).then(sum.reload)}
           onClose={() => setEditing(false)}
         />
       ) : null}
@@ -232,18 +245,18 @@ function Summary({ s }: { s: TokenCostSummary }) {
   );
   const scale = top.cost || 1;
   const stats = [
-    { label: t('tc.today'), value: s.today.cost, sub: t('tc.today_sub', s.today) },
+    { label: t('today'), value: s.today.cost, sub: t('today_sub', s.today) },
     {
-      label: t('tc.period', { n: s.days }),
+      label: t('period', { n: s.days }),
       value: s.period.cost,
-      sub: t('tc.per_day', { v: yuan(s.period.per_day) }),
+      sub: t('per_day', { v: yuan(s.period.per_day) }),
     },
     {
-      label: t('tc.per_ticket'),
+      label: t('per_ticket'),
       value: s.per_ticket.cost,
-      sub: t('tc.tickets', { n: s.per_ticket.tickets }),
+      sub: t('tickets', { n: s.per_ticket.tickets }),
     },
-    { label: t('tc.assistant'), value: s.assistant.cost, sub: t('tc.assistant_sub') },
+    { label: t('assistant'), value: s.assistant.cost, sub: t('assistant_sub') },
   ];
   return (
     <div className="col g14 tc-in">
@@ -258,10 +271,10 @@ function Summary({ s }: { s: TokenCostSummary }) {
       </div>
       <section className="card tc-card">
         <div className="row">
-          <span className="f16 w7 grow">{t('tc.daily')}</span>
+          <span className="f16 w7 grow">{t('daily')}</span>
           {top.cost ? (
             <span className="f13 t3">
-              {t('tc.peak', { day: top.day.slice(5), v: yuan(top.cost) })}
+              {t('peak', { day: top.day.slice(5), v: yuan(top.cost) })}
             </span>
           ) : null}
         </div>
@@ -281,19 +294,19 @@ function Summary({ s }: { s: TokenCostSummary }) {
       </section>
       <section className="card tc-card">
         <div className="row">
-          <span className="f16 w7 grow">{t('tc.top')}</span>
-          <span className="f13 t3">{t('tc.recent', { n: s.days })}</span>
+          <span className="f16 w7 grow">{t('top')}</span>
+          <span className="f13 t3">{t('recent', { n: s.days })}</span>
         </div>
         {s.top.length ? (
           <table className="tc-table">
             <thead>
               <tr>
-                <th>{t('tc.col.no')}</th>
-                <th>{t('tc.col.title')}</th>
-                <th>{t('tc.col.rounds')}</th>
-                <th>{t('tc.col.input')}</th>
-                <th>{t('tc.col.output')}</th>
-                <th className="is-r">{t('tc.col.cost')}</th>
+                <th>{t('col.no')}</th>
+                <th>{t('col.title')}</th>
+                <th>{t('col.rounds')}</th>
+                <th>{t('col.input')}</th>
+                <th>{t('col.output')}</th>
+                <th className="is-r">{t('col.cost')}</th>
               </tr>
             </thead>
             <tbody>
@@ -303,7 +316,7 @@ function Summary({ s }: { s: TokenCostSummary }) {
                   <td className="ell" title={x.title}>
                     {x.title}
                   </td>
-                  <td>{t('tc.rounds', { n: x.rounds })}</td>
+                  <td>{t('rounds', { n: x.rounds })}</td>
                   <td>{tokens(x.input)}</td>
                   <td>{tokens(x.output)}</td>
                   <td className="is-r w7">{yuan(x.cost)}</td>
@@ -313,7 +326,7 @@ function Summary({ s }: { s: TokenCostSummary }) {
           </table>
         ) : (
           <div className="f13 t3" style={{ padding: '18px 0 6px' }}>
-            {t('tc.none')}
+            {t('none')}
           </div>
         )}
       </section>
@@ -349,7 +362,7 @@ function PriceDialog(p: {
     setBusy(true);
     setError(null);
     p.save({ model: model.trim(), input: +input, output: +output }).then(p.onClose, (e) => {
-      setError(refusal(e).text);
+      setError(said(e));
       setBusy(false);
     });
   };
@@ -361,13 +374,13 @@ function PriceDialog(p: {
           <span className="tc-dlg-ic">
             <BoltIcon width={16} height={16} />
           </span>
-          <div className="f16 w7 grow">{t('tc.dlg.title')}</div>
+          <div className="f16 w7 grow">{t('dlg.title')}</div>
         </div>
         <div className="f12 t3" style={{ marginTop: 6 }}>
-          {t('tc.dlg.sub')}
+          {t('dlg.sub')}
         </div>
         <label className="col g6 tc-field">
-          <span className="f12 w6 t2">{t('tc.dlg.model')}</span>
+          <span className="f12 w6 t2">{t('dlg.model')}</span>
           <input
             className="cc-input"
             list="tc-models"
@@ -382,7 +395,7 @@ function PriceDialog(p: {
         </label>
         <div className="row g10">
           <label className="col g6 grow tc-field">
-            <span className="f12 w6 t2">{t('tc.dlg.input')}</span>
+            <span className="f12 w6 t2">{t('dlg.input')}</span>
             <input
               className="cc-input"
               inputMode="decimal"
@@ -391,7 +404,7 @@ function PriceDialog(p: {
             />
           </label>
           <label className="col g6 grow tc-field">
-            <span className="f12 w6 t2">{t('tc.dlg.output')}</span>
+            <span className="f12 w6 t2">{t('dlg.output')}</span>
             <input
               className="cc-input"
               inputMode="decimal"
@@ -407,7 +420,7 @@ function PriceDialog(p: {
         ) : null}
         <div className="row g8" style={{ marginTop: 18, justifyContent: 'flex-end' }}>
           <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
-            {t('tc.dlg.cancel')}
+            {t('dlg.cancel')}
           </button>
           <button
             type="button"
@@ -415,55 +428,10 @@ function PriceDialog(p: {
             disabled={!ok || busy}
             onClick={submit}
           >
-            {t('tc.dlg.save')}
+            {t('dlg.save')}
           </button>
         </div>
       </div>
     </>
-  );
-}
-
-/**
- * 「今日费用 ¥x」 in the top bar: today's cost of every project the caller may look at, and the
- * assistant's once (it is the same in each answer). A click opens the page.
- */
-export function TokenCostCapsule(p: {
-  calls: TokenCostCalls;
-  v: PluginViewItem;
-  projects: { id: string; name: string }[];
-  onOpen: () => void;
-}) {
-  const t = useT();
-  const tools = useMemo(() => costTools(p.calls, p.v.module_id), [p.calls, p.v.module_id]);
-  const ids = p.projects.map((x) => x.id).join();
-  const today = useRead(ids || null, async () => {
-    const all = await Promise.all(
-      p.projects.map(async (x) =>
-        (await tools.may(x.id, 'summary').catch(() => false))
-          ? tools.summary(x.id, 7).catch(() => null)
-          : null,
-      ),
-    );
-    const got = all.filter((x): x is TokenCostSummary => !!x);
-    if (!got.length) return null;
-    return got.reduce((n, x) => n + x.today.cost, 0) + got[0]!.assistant.today;
-  });
-  if (today.data === null) return null;
-  return (
-    <button
-      type="button"
-      className={`pill glass cc-status-pill pl-capsule tc-capsule is-${today.error ? 'warning' : 'neutral'}`}
-      title={p.v.module_name}
-      onClick={today.error ? today.reload : p.onOpen}
-    >
-      <BoltIcon width={14} height={14} className="tc-capsule-ic" />
-      <span className="ell">
-        {today.error
-          ? t('pl.down.capsule', { name: p.v.title })
-          : today.data === undefined
-            ? p.v.title
-            : t('tc.capsule', { v: yuan(today.data) })}
-      </span>
-    </button>
   );
 }

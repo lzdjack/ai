@@ -8,6 +8,7 @@ import { extPluginOf } from '@cloudcraft/core-protocol';
 import { Pill } from '@cloudcraft/ui-kit';
 import {
   MoreTabs,
+  PluginAppFrame,
   PLUGIN_TAB,
   PluginActions,
   PluginBanner,
@@ -23,7 +24,6 @@ import {
   RollbackPage,
   TICKET_TABS,
   TokenCostCapsule,
-  TokenCostPage,
   toneOf,
   useDockOrder,
   usePluginViews,
@@ -80,7 +80,17 @@ export function usePluginSlots(o: {
           .slice(0, TICKET_TABS)
           .map((v) => ({ key: PLUGIN_TAB + viewKey(v), label: v.title })),
         moreTabs: <MoreTabs views={tabViews.slice(TICKET_TABS)} active={tab} onPick={setTab} />,
-        panel: onTab ? (
+        panel: onTab?.ui ? (
+          <PluginAppFrame
+            key={`${viewKey(onTab)}:${detail.id}`}
+            calls={calls}
+            v={onTab}
+            sandboxUrl={views.sandboxUrl}
+            projects={o.projects.filter((x) => x.id === detail.project_id)}
+            ticket={{ id: detail.id, no: detail.no }}
+            onSettings={openSettings}
+          />
+        ) : onTab ? (
           <PluginPanel
             key={`${viewKey(onTab)}:${detail.id}`}
             calls={calls}
@@ -176,7 +186,8 @@ export function usePluginSlots(o: {
           .of('topbar.widgets')
           .filter((v) => v.page === 'token_cost')
           .map((v) => {
-            const to = views.of('dock.items').find((x) => x.module_id === v.module_id && x.page);
+            // its Dock page: the same plugin's Dock entry
+            const to = views.of('dock.items').find((x) => x.module_id === v.module_id);
             return (
               <TokenCostCapsule
                 key={viewKey(v)}
@@ -201,14 +212,16 @@ export function usePluginSlots(o: {
         onAccounts={o.onAccounts}
         onRunners={o.onRunners}
       />
-    ) : open.page === 'token_cost' ? (
-      <TokenCostPage
-        key={viewKey(open)}
-        calls={calls}
-        v={open}
-        projects={o.projects}
-        onSettings={openSettings}
-      />
+    ) : open.ui ? (
+      <div key={viewKey(open)} className="col grow pl-app-page">
+        <PluginAppFrame
+          calls={calls}
+          v={open}
+          sandboxUrl={views.sandboxUrl}
+          projects={o.projects}
+          onSettings={openSettings}
+        />
+      </div>
     ) : (
       <PluginDockPage key={viewKey(open)} calls={calls} v={open} onSettings={openSettings} />
     ),
