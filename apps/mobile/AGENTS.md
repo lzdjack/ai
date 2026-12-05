@@ -36,6 +36,7 @@
   - iOS 运行时和编译产物很占地方（运行时约 10 GB），磁盘剩不到几 GB 时编译会报 `No space left on device`；`build/` 可以随时删。
 - **Mac 桌面预览**：`../../tools/mobile/bin/flutter build macos --debug`，再 `open -n build/macos/Build/Products/Debug/cloudcraft.app --args -AppleLanguages "(zh-Hans)"`（不加参数就跟系统语言）。窗口按 iPhone 大小打开，已经加了联网权限；钥匙串在没签名的桌面版里用不了，「记住我」会失效，属正常。
 - **组件预览（Widget Previewer，3.47 起正式版）**：给返回组件的顶层函数加 `@Preview()`（`package:flutter/widget_previews.dart`），`../../tools/mobile/bin/flutter widget-preview start` 在浏览器里实时看，改代码自动刷新，适合单独调一个卡片的亮暗。
+- **插件页（M3s）走查**：核心要带集成服务的 `CC_INTEGRATIONS_MCP_URL` / `_TOKEN` 才有 Token 费用等官方插件页；4100 被别的会话占着时另起一套（`CC_APP_PORT=4101 CC_APP_SANDBOX_PORT=4141`），编译时 `--dart-define=CC_SERVER=http://127.0.0.1:4101`。界面在 WebView 里，Flutter 的组件树看不到它，验证靠截图；首次打开 Token 费用要算 10 秒左右，截早了是「正在算费用…」。
 - Android 模拟器里本机地址是 `10.0.2.2`：`--dart-define=CC_SERVER=http://10.0.2.2:4100`。
 
 ## 5. 测试
@@ -55,4 +56,7 @@
 - macOS 自带的 sed 不认 `\b`，批量改名用 `perl -pi -e`。
 - `flutter_svg` 不认 SVG 里的 `<filter>`（会打印 `unhandled element <filter/>`），带滤镜的图标阴影要用 Flutter 画。
 - 刷新令牌的请求要用不带拦截器的 Dio，但要沿用同一个 `httpClientAdapter`，不然测试里的假服务端收不到（M3b 测试抓到过）。
+- iOS 默认不让 WebView 连明文 http：`ios/Runner/Info.plist` 的 ATS 只给 `localhost`、`127.0.0.1` 开了例外（含 `*.apps.localhost` 中转页），别改成全局放开。
+- WebView 上面的浮层（如切换插件页）用 `CcGlass(overlay: true)`：毛玻璃模糊不到 WebView，半透明会透出界面文字。
+- 测试里直接 `await` 走 Dio 的调用会卡住（假时钟），包在 `tester.runAsync` 里。
 - macOS 构建要 `com.apple.security.network.client` 权限才能连服务（Debug 和 Release 两个 entitlements 都要有）。
