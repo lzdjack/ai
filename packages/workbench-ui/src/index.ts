@@ -42,7 +42,6 @@ export * from './settings-ai.tsx';
 export * from './assistant-view.tsx';
 export * from './plugin-slots.tsx';
 export * from './plugin-app-frame.tsx';
-export * from './token-cost-capsule.tsx';
 export * from './plugin-settings.tsx';
 export type { OwnPluginCalls } from './own-plugin-drawers.tsx';
 export * from './plugin-market.tsx';

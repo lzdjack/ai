@@ -45,7 +45,7 @@ import {
 } from '../db/schema/index.ts';
 import { recordEvent } from '../db/write.ts';
 import { aiRunsSince, assistantUsageSince } from '../repo/ai-repo.ts';
-import { membersSeeing, onlyProject } from '../repo/module-repo.ts';
+import { membersSeeing, onlyProjects } from '../repo/module-repo.ts';
 import { releaseExecutorState } from '../repo/runner-repo.ts';
 import { lockedTicket, reworkInDelivery } from './delivery-service.ts';
 import { ApiFailure } from './errors.ts';
@@ -78,17 +78,18 @@ export interface HostCall {
   requestId?: string;
 }
 
-/** One call: the credential, the plugin's state, the scope, then `fn` inside the event's or call's project. */
-async function asPlugin<T>(
+type Access = NonNullable<Awaited<ReturnType<typeof accessOfLease>>>;
+
+/**
+ * One call: the credential, the plugin's state, the scope, then `fn` inside the lease's projects.
+ * Only a reading call (`reads`) takes a top-bar view's credential, which reads the viewer's projects
+ * together; the rest are about one project and refuse it.
+ */
+async function leased<T>(
   c: HostCall,
   scope: HostScope,
-  fn: (
-    tx: Tx,
-    ctx: ActorCtx,
-    m: ModuleEntity,
-    projectId: string,
-    caller: Caller | null,
-  ) => Promise<T>,
+  reads: boolean,
+  fn: (tx: Tx, ctx: ActorCtx, x: Access) => Promise<T>,
 ): Promise<T> {
   const lease = leaseOfToken(c.token);
   if (!lease) throw new ApiFailure(401, 'host.unauthorized');
@@ -99,7 +100,8 @@ async function asPlugin<T>(
       if (x.module.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
       if (!scopesOf(x.module).includes(scope))
         throw new ApiFailure(403, 'host.scope_denied', { scope });
-      await onlyProject(tx, x.projectId);
+      if (!reads && !x.project) throw new ApiFailure(403, 'host.read_only');
+      await onlyProjects(tx, x.projectIds);
       const ctx: ActorCtx = {
         workspaceId: x.module.workspaceId,
         actorUserId: null,
@@ -107,12 +109,36 @@ async function asPlugin<T>(
         requestId: c.requestId,
         moduleId: x.module.moduleId,
       };
-      return fn(tx, ctx, x.module, x.projectId, x.caller);
+      return fn(tx, ctx, x);
     });
   } catch (e) {
     if (e instanceof LeaseLostError) throw new ApiFailure(401, 'host.unauthorized');
     throw e;
   }
+}
+
+/** A call about the one project of the event, call or ticket. */
+function asPlugin<T>(
+  c: HostCall,
+  scope: HostScope,
+  fn: (
+    tx: Tx,
+    ctx: ActorCtx,
+    m: ModuleEntity,
+    projectId: string,
+    caller: Caller | null,
+  ) => Promise<T>,
+): Promise<T> {
+  return leased(c, scope, false, (tx, ctx, x) => fn(tx, ctx, x.module, x.project!, x.caller));
+}
+
+/** A reading call: it reads whatever projects the credential reaches, one or (the top bar) several. */
+function reading<T>(
+  c: HostCall,
+  scope: HostScope,
+  fn: (tx: Tx, m: ModuleEntity) => Promise<T>,
+): Promise<T> {
+  return leased(c, scope, true, (tx, _ctx, x) => fn(tx, x.module));
 }
 
 async function ticketOf(tx: Tx, id: string) {
@@ -139,7 +165,7 @@ const wireTicket = (t: typeof tickets.$inferSelect): HostTicket => ({
 
 /** Newest first. */
 export function hostTickets(c: HostCall, q: HostPageQuery): Promise<HostList<HostTicket>> {
-  return asPlugin(c, 'tickets:read', async (tx) => {
+  return reading(c, 'tickets:read', async (tx) => {
     const limit = q.limit ?? 50;
     const rows = await tx
       .select()
@@ -161,7 +187,7 @@ export function hostTickets(c: HostCall, q: HostPageQuery): Promise<HostList<Hos
 }
 
 export function hostTicket(c: HostCall, id: string): Promise<HostTicketDetail> {
-  return asPlugin(c, 'tickets:read', async (tx) => {
+  return reading(c, 'tickets:read', async (tx) => {
     const t = await ticketOf(tx, id);
     const rs = await tx
       .select()
@@ -192,7 +218,7 @@ const assigneeIds = async (tx: Tx, ticketId: string) =>
   ).map((x) => x.id);
 
 export function hostDiff(c: HostCall, evidenceDir: string, id: string): Promise<HostDiff> {
-  return asPlugin(c, 'git:read_diff', async (tx) => {
+  return reading(c, 'git:read_diff', async (tx) => {
     await ticketOf(tx, id);
     const [round] = await tx
       .select()
@@ -217,9 +243,9 @@ export function hostDiff(c: HostCall, evidenceDir: string, id: string): Promise<
 
 const all = <T>(items: T[]): HostList<T> => ({ items, next_cursor: null, has_more: false });
 
-/** The event's project: the only one this credential reaches. */
+/** The projects this credential reaches: the event's, or the viewer's in the top bar. */
 export function hostProjects(c: HostCall): Promise<HostList<HostProject>> {
-  return asPlugin(c, 'projects:read', async (tx) =>
+  return reading(c, 'projects:read', async (tx) =>
     all(
       await tx
         .select({ id: projects.id, name: projects.name })
@@ -410,7 +436,7 @@ export function storagePut(c: HostCall, req: StoragePutRequest): Promise<ModuleR
 }
 
 export function storageGet(c: HostCall, q: StorageGetQuery): Promise<ModuleRecordRow> {
-  return asPlugin(c, 'storage.get', async (tx, _ctx, m) => {
+  return reading(c, 'storage.get', async (tx, m) => {
     const row = await recordOf(tx, {
       moduleId: m.moduleId,
       entityType: q.entity_type,
@@ -423,14 +449,14 @@ export function storageGet(c: HostCall, q: StorageGetQuery): Promise<ModuleRecor
 }
 
 export function storageQuery(c: HostCall, q: ModuleRecordQuery): Promise<ModuleRecordList> {
-  return asPlugin(c, 'storage.query', (tx, _ctx, m) => recordPage(tx, m.moduleId, q));
+  return reading(c, 'storage.query', (tx, m) => recordPage(tx, m.moduleId, q));
 }
 
 // ---------- AI usage (06 §12, official Token cost plugin) ----------
 
-/** The AI steps of the project's tickets and the workspace's assistant answers since a time. */
+/** The AI steps of the reached projects' tickets and the workspace's assistant answers since a time. */
 export function hostUsage(c: HostCall, q: HostUsageQuery): Promise<HostUsage> {
-  return asPlugin(c, 'usage:read', async (tx) => ({
+  return reading(c, 'usage:read', async (tx) => ({
     runs: await aiRunsSince(tx, q.since),
     assistant: await assistantUsageSince(tx, q.since, q.tz ?? 'Asia/Shanghai'),
   }));

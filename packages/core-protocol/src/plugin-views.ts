@@ -6,7 +6,7 @@
 import { Type, type Static } from 'typebox';
 import { PluginActionField } from './capabilities.ts';
 import { BADGE_TONES } from './host-api.ts';
-import { VIEW_PAGES, type PluginSlot } from './modules.ts';
+import type { PluginSlot } from './modules.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 const Nullable = <T extends Parameters<typeof Type.Union>[0][number]>(t: T) =>
@@ -62,6 +62,12 @@ export interface PluginViewRequest {
   workspace_id: string;
   /** the ticket's project inside a ticket; else null */
   project_id: string | null;
+  /**
+   * the projects the Host API credential reaches while drawing: the ticket's inside a ticket; in the
+   * top bar every project the viewer sees and holds the view's key in (it reads them together, only
+   * through the reading calls); else none, and no credential
+   */
+  project_ids: string[];
   ticket: { id: string; no: string } | null;
   /** who is looking */
   actor: { user_id: string };
@@ -81,8 +87,8 @@ export const PluginViewItem = Type.Object({
   title: Type.String(),
   /** whether the plugin has settings: the view offers ⚙️ */
   has_settings: Type.Boolean(),
-  /** a page the core draws through the plugin's tools; null: a card from `onView` */
-  page: Nullable(Type.Enum(VIEW_PAGES)),
+  /** the view's small line icon (SVG) for the top bar; null: the plugin's icon */
+  glyph: Nullable(Type.String()),
   /** the plugin's own interface (MCP Apps, plugin-apps.ts); null: none */
   ui: Nullable(Type.String()),
   /**

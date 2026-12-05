@@ -636,24 +636,29 @@ export async function runCraft(
 // ---------- the Host API credential ----------
 
 /**
- * The plugin and project a held lease (an event's delivery or a call) lets a plugin act in. `caller`:
- * the person whose own click or command it is, with what they sent; null for events, views, flows and
- * the assistant.
+ * The plugin and projects a held lease (an event's delivery or a call) lets a plugin act in. `project`:
+ * the one it is about; null for a top-bar view's, which only reads, across every project its viewer
+ * sees (`projectIds`, 06 §12.3). `caller`: the person whose own click or command it is, with what they
+ * sent; null for events, views, flows and the assistant.
  */
 export async function accessOfLease(tx: Tx, workItemId: string) {
   const [item] = await tx.select().from(workItems).where(eq(workItems.id, workItemId));
   if (!item) return null;
   if (item.kind === OUTBOX_DELIVER) {
     const x = await eventOfLease(tx, workItemId);
-    return x ? { module: x.module, projectId: x.event.project_id, caller: null } : null;
+    if (!x) return null;
+    const project = x.event.project_id;
+    return { module: x.module, project, projectIds: [project], caller: null };
   }
   let moduleId: string;
-  let projectId: string;
+  let project: string | null;
+  let projectIds: string[];
   let caller: { userId: string; arguments: Record<string, unknown> } | null = null;
   if (item.kind === PLUGIN_CALL || item.kind === PLUGIN_VIEW) {
-    const p = item.payload as { module_id: string; project_id: string };
+    const p = item.payload as { module_id: string; project_id?: string; project_ids?: string[] };
     moduleId = p.module_id;
-    projectId = p.project_id;
+    project = p.project_id ?? null;
+    projectIds = p.project_ids ?? (project ? [project] : []);
     if (item.kind === PLUGIN_CALL) {
       const { actor_user_id, arguments: args, source } = item.payload as CallPayload;
       caller = source === 'assistant' ? null : { userId: actor_user_id, arguments: args };
@@ -665,10 +670,11 @@ export async function accessOfLease(tx: Tx, workItemId: string) {
     );
     const node = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey);
     moduleId = String(node?.config?.plugin_id ?? '');
-    projectId = flow.projectId;
+    project = flow.projectId;
+    projectIds = [project];
   } else return null;
   const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
-  return m ? { module: m, projectId, caller } : null;
+  return m ? { module: m, project, projectIds, caller } : null;
 }
 
 // ---------- flow steps and calls cut off (cc-sys) ----------

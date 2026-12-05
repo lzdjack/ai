@@ -20,7 +20,7 @@ import {
 import { and, eq, isNull } from 'drizzle-orm';
 import { Value } from 'typebox/value';
 import { LeaseLostError, withLeaseTx, type Db, type Lease, type Tx } from '../db/client.ts';
-import { moduleRecords, roleBindings, tickets } from '../db/schema/index.ts';
+import { moduleRecords, projects, roleBindings, tickets } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
@@ -81,7 +81,7 @@ export function listViews(
           slot: v.slot,
           title: v.title ?? man.name,
           has_settings: settingFields(m).length > 0,
-          page: v.page ?? null,
+          glyph: v.glyph ?? null,
           ui: v.ui ?? null,
           host_scopes: man.host_scopes ?? [],
         });
@@ -108,19 +108,30 @@ export async function renderView(
   req: { ticket_id?: string },
 ): Promise<RenderViewResult> {
   const job = await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const { m, target, v, t, projectId } = await viewFor(tx, s, userId, moduleId, viewId, req);
+    const { m, target, v, t, projectId, projectIds } = await viewFor(
+      tx,
+      s,
+      userId,
+      moduleId,
+      viewId,
+      req,
+    );
     // a plugin made here has no code to draw with: its buttons are what its manifest says
     if (target.kind !== 'thread')
       return { own: await customView(tx, m, target, userId, projectId) };
     const plugins = needPlugins(o);
-    // the Host API is about one project: a view outside a ticket draws without it
-    const lease = projectId
+    // the credential is about the ticket's project, or reads the viewer's in the top bar; else none
+    const lease = projectIds.length
       ? (
           await leasedItem(
             tx,
             ctx,
             PLUGIN_VIEW,
-            { module_id: moduleId, project_id: projectId, actor_user_id: userId },
+            {
+              module_id: moduleId,
+              ...(projectId ? { project_id: projectId } : { project_ids: projectIds }),
+              actor_user_id: userId,
+            },
             Math.ceil(plugins.timeoutMs / 1000) + 30,
           )
         ).lease
@@ -130,6 +141,7 @@ export async function renderView(
       slot: v.slot as PluginSlot,
       workspace_id: ctx.workspaceId,
       project_id: projectId,
+      project_ids: projectIds,
       ticket: t ? { id: t.id, no: ticketNo(t.seqNo) } : null,
       actor: { user_id: userId },
     };
@@ -160,7 +172,11 @@ export async function renderView(
   return { content: content as RenderViewResult['content'] };
 }
 
-/** A view the caller may see now (inside a ticket: in the ticket's project), or why not. */
+/**
+ * A view the caller may see now, or why not, and the projects it reads: inside a ticket the ticket's
+ * (the key held there); in the top bar every project the caller sees and holds the key in (none:
+ * not shown); elsewhere none (the key held across the workspace).
+ */
 async function viewFor(
   tx: Tx,
   s: SourceSettings,
@@ -183,13 +199,24 @@ async function viewFor(
     : [];
   if (req.ticket_id && !t) throw new ApiFailure(404, 'ticket.not_found');
   const projectId = t?.projectId ?? null;
-  if (v.required_permission) {
-    const key = extKey(moduleId, v.required_permission);
-    const perms = await permissionsOf(tx, userId, projectId ?? undefined);
-    if (!keyGate('enabled', m, key, perms).allowed)
-      throw new ApiFailure(403, 'auth.forbidden', { permission: key });
-  }
-  return { m, target, v, t, projectId };
+  const key = v.required_permission && extKey(moduleId, v.required_permission);
+  const holds = async (pid?: string) =>
+    !key || keyGate('enabled', m, key, await permissionsOf(tx, userId, pid)).allowed;
+  let projectIds: string[] = [];
+  if (projectId) {
+    if (!(await holds(projectId))) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+    projectIds = [projectId];
+  } else if (v.slot === 'topbar.widgets') {
+    // RLS: the projects the caller sees
+    const seen = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(isNull(projects.deletedAt))
+      .orderBy(projects.createdAt);
+    for (const p of seen) if (await holds(p.id)) projectIds.push(p.id);
+    if (key && !projectIds.length) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+  } else if (!(await holds())) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+  return { m, target, v, t, projectId, projectIds };
 }
 
 /** Where plugin interfaces are rendered (06 §12.2 「两种渲染」) and how big one may be. */

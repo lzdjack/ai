@@ -3,13 +3,12 @@ import { sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 
 /**
- * Narrows this transaction to one project: RLS hides the rows of every other one. Only ever after
- * app_enter_lease, which made all projects of the lease's workspace visible.
+ * Narrows this transaction to the lease's projects: RLS hides the rows of every other one. Only ever
+ * after app_enter_lease, which made all projects of the lease's workspace visible.
  */
-export async function onlyProject(tx: Tx, projectId: string): Promise<void> {
-  await tx.execute(
-    sql`select set_config('app.visible_project_ids', array[${projectId}::uuid]::text, true)`,
-  );
+export async function onlyProjects(tx: Tx, projectIds: string[]): Promise<void> {
+  const ids = `{${projectIds.join(',')}}`;
+  await tx.execute(sql`select set_config('app.visible_project_ids', ${ids}::uuid[]::text, true)`);
 }
 
 /** One write of a plugin's documents at a time, so a key is found or made once. */
