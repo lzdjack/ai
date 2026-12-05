@@ -1,0 +1,149 @@
+// The home list: 「我的」 tickets grouped by what waits on whom — the same rules as the PC list
+// (packages/workbench-ui/src/ticket-map.ts `groupTickets`, 01 §3.3), each ticket in exactly one group.
+import '../api/export.dart';
+import '../l10n/app_localizations.dart';
+
+enum TicketGroup { needAction, waitingYou, botAsking, botFixing, queued, releasing, platformConfirm, done }
+
+enum RowTone { red, orange, blue, teal, gray, green }
+
+class TicketRow {
+  const TicketRow({
+    required this.ticket,
+    required this.reporter,
+    required this.tone,
+    required this.note,
+    this.noteTone,
+    required this.time,
+  });
+  final TicketSummary ticket;
+  final String reporter;
+  final RowTone tone;
+  final String note;
+  final RowTone? noteTone;
+  final String time;
+}
+
+const _byStatus = {
+  TicketSummaryStatus.needsHelp: TicketGroup.needAction,
+  TicketSummaryStatus.inReview: TicketGroup.waitingYou,
+  TicketSummaryStatus.fixing: TicketGroup.botFixing,
+  TicketSummaryStatus.pending: TicketGroup.queued,
+  TicketSummaryStatus.rework: TicketGroup.queued,
+  TicketSummaryStatus.approved: TicketGroup.releasing,
+  TicketSummaryStatus.done: TicketGroup.done,
+};
+
+const _tone = {
+  TicketSummaryStatus.needsHelp: RowTone.red,
+  TicketSummaryStatus.inReview: RowTone.blue,
+  TicketSummaryStatus.fixing: RowTone.teal,
+  TicketSummaryStatus.pending: RowTone.gray,
+  TicketSummaryStatus.rework: RowTone.gray,
+  TicketSummaryStatus.approved: RowTone.green,
+  TicketSummaryStatus.done: RowTone.green,
+};
+
+String groupTitle(L l, TicketGroup g) => switch (g) {
+  TicketGroup.needAction => l.wbGroupNeedAction,
+  TicketGroup.waitingYou => l.wbGroupWaitingYou,
+  TicketGroup.botAsking => l.wbGroupBotAsking,
+  TicketGroup.botFixing => l.wbGroupBotFixing,
+  TicketGroup.queued => l.wbGroupQueued,
+  TicketGroup.releasing => l.wbGroupReleasing,
+  TicketGroup.platformConfirm => l.wbGroupPlatformConfirm,
+  TicketGroup.done => l.wbGroupDone,
+};
+
+/// 14:05 today, 昨天 14:05, or 11-26
+String shortTime(String iso, L l, DateTime now) {
+  final d = DateTime.parse(iso).toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  final hm = '${two(d.hour)}:${two(d.minute)}';
+  final days = DateTime(now.year, now.month, now.day).difference(DateTime(d.year, d.month, d.day)).inDays;
+  if (days == 0) return hm;
+  if (days == 1) return l.wbTimeYesterday(hm);
+  return '${two(d.month)}-${two(d.day)}';
+}
+
+String _firstLine(String s) {
+  final line = s.split('\n').first.trim();
+  return line.length > 80 ? '${line.substring(0, 80)}…' : line;
+}
+
+int _minutesSince(String iso, DateTime now) {
+  final m = (now.difference(DateTime.parse(iso)).inSeconds / 60).round();
+  return m < 1 ? 1 : m;
+}
+
+String _status(L l, TicketSummary x, {bool human = false}) {
+  final r = x.currentRound;
+  if (human) return l.wbStatusHuman(r);
+  return switch (x.status) {
+    TicketSummaryStatus.needsHelp => l.wbStatusNeedsHelp(r),
+    TicketSummaryStatus.inReview => l.wbStatusInReview(r),
+    TicketSummaryStatus.fixing => l.wbStatusFixing(r),
+    TicketSummaryStatus.pending => l.wbStatusPending,
+    TicketSummaryStatus.rework => l.wbStatusRework(r),
+    TicketSummaryStatus.approved => l.wbStatusApproved(r),
+    _ => l.wbStatusDone,
+  };
+}
+
+Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, DateTime now) {
+  final by = <TicketGroup, List<TicketRow>>{};
+  // 「我的」: assigned to me, a delivery step waits on me, or a collected ticket nobody fixes yet
+  for (final x in items.where(
+    (x) => (x.isAssignee || x.waitingOnMe != null || x.missingFixer) && x.status != TicketSummaryStatus.done,
+  )) {
+    final nofixer = x.missingFixer;
+    final asking = x.questionOpen && x.status == TicketSummaryStatus.needsHelp;
+    final confirm = x.status == TicketSummaryStatus.approved && x.platformPending;
+    final human = x.status == TicketSummaryStatus.fixing && x.executor == RoundExecutor.human;
+    final waiting = x.waitingOnMe != null;
+    final key = nofixer
+        ? TicketGroup.needAction
+        : waiting || human
+        ? TicketGroup.waitingYou
+        : asking
+        ? TicketGroup.botAsking
+        : confirm
+        ? TicketGroup.platformConfirm
+        : (_byStatus[x.status] ?? TicketGroup.queued);
+    final no = x.source?.externalKey ?? x.no;
+    final reporter = x.reporterName ?? no;
+    final note = nofixer
+        ? l.wbListNofixer
+        : waiting
+        ? '$no · ${x.waitingOnMe == TicketSummaryWaitingOnMe.retest ? l.wbWaitingRetest : l.wbWaitingMergeReview}'
+        : x.status == TicketSummaryStatus.needsHelp && (x.helpReason ?? '').isNotEmpty && asking
+        ? '$no · ${_firstLine(x.helpReason!)}'
+        : x.waitingRunnerSince != null && !human
+        ? '$no · ${l.wbListWaitingRunner(_minutesSince(x.waitingRunnerSince!, now))}'
+        : x.prodRolledBack
+        ? '$no · ${l.wbListProdRolledBack(_status(l, x))}'
+        : '$no · ${_status(l, x, human: human)}';
+    by
+        .putIfAbsent(key, () => [])
+        .add(
+          TicketRow(
+            ticket: x,
+            reporter: reporter,
+            tone: nofixer
+                ? RowTone.red
+                : waiting || asking
+                ? RowTone.orange
+                : human
+                ? RowTone.blue
+                : (_tone[x.status] ?? RowTone.gray),
+            note: note,
+            noteTone: asking ? RowTone.orange : (x.status == TicketSummaryStatus.needsHelp || nofixer ? RowTone.red : null),
+            time: shortTime(x.updatedAt, l, now),
+          ),
+        );
+  }
+  return {
+    for (final g in TicketGroup.values)
+      if (by.containsKey(g)) g: by[g]!,
+  };
+}
