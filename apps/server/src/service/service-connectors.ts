@@ -1,0 +1,252 @@
+// Connectors a connector service gives (docs/06 §12.5, M2u-3): the official integrations (GitLab, Jira,
+// Tita, Apollo) run as an MCP service of their own, and each connector type of its catalog
+// (`cloudcraft://connectors`) stands here as a connector plugin under the same id, so connectors,
+// repositories and release settings made with it keep working. The service keeps nothing: each call
+// brings the connector's settings and credentials in `_meta["cloudcraft/connection"]`. Only the server
+// calls it; the release executor has its steps on such a connector done here (provider-call).
+import {
+  CATALOG_URI,
+  CONNECTION_META,
+  Catalog,
+  MERGE_REFUSAL_FIELD,
+  MergeRefused,
+  ROLLBACK_SLOTS,
+  SLOT_SCHEMAS,
+  fillTemplate,
+  isSlot,
+  type ArtifactLink,
+  type CodeSourceConnector,
+  type ConnectorManifest,
+  type ConnectorPlugin,
+  type ConnectorType,
+  type MergeRefusal,
+  type ReleaseContext,
+  type ReleaseProviderConnector,
+  type ServiceSlot,
+  type SlotArgs,
+  type SlotResult,
+  type TicketSourceConnector,
+} from '@cloudcraft/core-protocol';
+import type { TSchema } from 'typebox';
+import Value from 'typebox/value';
+import { mcpCall, McpError, mcpResource, mcpTools, type McpTarget } from './mcp-client.ts';
+
+type Obj = Record<string, unknown>;
+const REFUSALS: MergeRefusal[] = ['conflict', 'head_changed', 'forbidden', 'not_open', 'other'];
+/** a page of reports with their descriptions is larger than a tool's answer to a person */
+const SLOT_ANSWER_LIMIT = 1_500_000;
+
+/** Connectors the release executor can't call itself: its steps on them are done by the server. */
+const served = new WeakSet<ConnectorPlugin>();
+export const isServed = (p: ConnectorPlugin) => served.has(p);
+
+/** A release connector of a service publishes by links to the built files, not by their bytes. */
+export interface ServedRelease extends ReleaseProviderConnector {
+  publishLinks(
+    ctx: ReleaseContext,
+    a: { version: string; commit: string; files: ArtifactLink[] },
+  ): Promise<{ location: Obj; uploaded: number; skipped: number }>;
+}
+
+interface Connection {
+  config: Obj;
+  credential: Obj;
+  personal?: Obj;
+  target?: Obj;
+}
+
+const ofCtx = (ctx: ReleaseContext): Connection => ({
+  config: ctx.config,
+  credential: ctx.credential,
+  personal: ctx.personal,
+  target: ctx.target,
+});
+
+function caller(target: McpTarget, timeoutMs: number, tools: Map<ServiceSlot, string>) {
+  return async <S extends ServiceSlot>(
+    slot: S,
+    c: Connection,
+    args: SlotArgs<S>,
+  ): Promise<SlotResult<S>> => {
+    const name = tools.get(slot);
+    if (!name) throw new Error(`the connector service does not fill ${slot}`);
+    let r;
+    try {
+      r = await mcpCall(
+        target,
+        timeoutMs,
+        name,
+        args as Obj,
+        { [CONNECTION_META]: c },
+        SLOT_ANSWER_LIMIT,
+      );
+    } catch (e) {
+      if (!(e instanceof McpError)) throw e;
+      throw new Error(`connector service ${e.code}: ${e.message}`, { cause: e });
+    }
+    if (r.isError) {
+      // the platform's own words, as the in-process connector threw them ("401 …")
+      const text = r.content.map((x) => x.text).join('\n') || `${slot} failed`;
+      const why = r.structuredContent?.[MERGE_REFUSAL_FIELD] as MergeRefusal | undefined;
+      if (slot === 'code.merge@1' && why && REFUSALS.includes(why))
+        throw new MergeRefused(why, text);
+      throw new Error(text);
+    }
+    if (!Value.Check(SLOT_SCHEMAS[slot][1], r.structuredContent))
+      throw new Error(`the connector service answered ${slot} with something else`);
+    return r.structuredContent as SlotResult<S>;
+  };
+}
+
+const none = { config: {}, credential: {} };
+
+function manifestOf(t: ConnectorType): ConnectorManifest {
+  return {
+    id: t.id,
+    name: t.name,
+    category: t.category,
+    ...(t.icon ? { icon: t.icon } : {}),
+    configSchema: t.configSchema as TSchema,
+    authSchema: t.authSchema as TSchema,
+    ...(t.personalAuthSchema ? { personalAuthSchema: t.personalAuthSchema as TSchema } : {}),
+    ...(t.targetSchema ? { targetSchema: t.targetSchema as TSchema } : {}),
+    ...(t.capabilities ? { capabilities: t.capabilities } : {}),
+  };
+}
+
+type Call = ReturnType<typeof caller>;
+
+function codeSource(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boolean) {
+  const p: CodeSourceConnector = {
+    manifest: manifestOf(t),
+    verify: (config, credential) => call('code.verify@1', { config, credential }, {}),
+    listRepos: (config, credential, q) =>
+      call(
+        'code.list_repos@1',
+        { config, credential },
+        { ...(q.search ? { search: q.search } : {}), page: q.page, per_page: q.perPage },
+      ),
+    getRepo: (config, credential, repo) =>
+      call('code.get_repo@1', { config, credential }, { repo }),
+    readFile: async (config, credential, repo, path, ref) =>
+      (await call('code.read_file@1', { config, credential }, { repo, path, ref })).text,
+    ...(has('code.read_link@1')
+      ? {
+          readLink: async (config: Obj, credential: Obj, url: string) =>
+            (await call('code.read_link@1', { config, credential }, { url })).file,
+        }
+      : {}),
+    listBranches: async (config, credential, repo, q) =>
+      (
+        await call(
+          'code.list_branches@1',
+          { config, credential },
+          { repo, ...(q.search ? { search: q.search } : {}), per_page: q.perPage },
+        )
+      ).items,
+    branchHead: async (config, credential, repo, branch) =>
+      (await call('code.branch_head@1', { config, credential }, { repo, branch })).commit,
+    gitAuth: (credential) => call('code.git_auth@1', { config: {}, credential }, {}),
+    openMergeRequest: (config, credential, repo, mr) =>
+      call('code.open_mr@1', { config, credential }, { repo, ...mr }),
+    getMergeRequest: (config, credential, repo, iid) =>
+      call('code.get_mr@1', { config, credential }, { repo, iid }),
+    mergeMergeRequest: (config, credential, repo, iid, o) =>
+      call('code.merge@1', { config, credential }, { repo, iid, ...o }),
+    isAncestor: async (config, credential, repo, ancestor, descendant) =>
+      (await call('code.is_ancestor@1', { config, credential }, { repo, ancestor, descendant }))
+        .is_ancestor,
+  };
+  return p;
+}
+
+function ticketSource(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boolean) {
+  const p: TicketSourceConnector = {
+    manifest: { ...manifestOf(t), triggerSchema: (t.triggerSchema ?? {}) as TSchema },
+    verify: (config, credential) => call('tickets.verify@1', { config, credential }, {}),
+    listRemoteProjects: async (config, credential) =>
+      (await call('tickets.list_projects@1', { config, credential }, {})).items,
+    queryText: async (condition) => (await call('tickets.query_text@1', none, { condition })).text,
+    collect: (config, credential, q) => call('tickets.pull@1', { config, credential }, q),
+    ...(has('tickets.states@1')
+      ? {
+          states: async (config: Obj, credential: Obj, ids: string[]) =>
+            (await call('tickets.states@1', { config, credential }, { external_ids: ids })).items,
+        }
+      : {}),
+  };
+  return p;
+}
+
+function release(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boolean) {
+  const scope = t.rollbackScope;
+  const p: ServedRelease = {
+    manifest: manifestOf(t),
+    verify: (config, credential) => call('release.verify@1', { config, credential }, {}),
+    verifyPersonal: (config, personal) =>
+      call('release.verify_personal@1', { config, credential: {}, personal }, {}),
+    publish: () => {
+      throw new Error('a connector service publishes by links (publishLinks)');
+    },
+    publishLinks: (ctx, a) => call('release.publish@1', ofCtx(ctx), a),
+    release: (ctx, r) => call('release.release@1', ofCtx(ctx), r),
+    current: async (ctx, env) => (await call('release.current@1', ofCtx(ctx), { env })).live,
+    ...(scope && ROLLBACK_SLOTS.every(has)
+      ? {
+          rollback: {
+            scopeOf: (target: Obj) => ({
+              scope: fillTemplate(scope.scope, target),
+              keys: scope.keys.map((k) => fillTemplate(k, target)).filter(Boolean),
+              ...(scope.labels ? { labels: scope.labels.map((k) => fillTemplate(k, target)) } : {}),
+            }),
+            history: async (ctx: ReleaseContext, env: string, limit: number) =>
+              (await call('release.history@1', ofCtx(ctx), { env, limit })).items,
+            snapshot: async (ctx: ReleaseContext, env: string, revision: string | null) =>
+              (await call('release.snapshot@1', ofCtx(ctx), { env, revision })).snapshot,
+            rollback: (
+              ctx: ReleaseContext,
+              r: { env: string; to_revision: string; title: string; reason: string },
+            ) => call('release.rollback@1', ofCtx(ctx), r),
+          },
+        }
+      : {}),
+  };
+  return p;
+}
+
+/** The connector types the service has, each as a plugin calling the service's slots. */
+export async function serviceConnectors(
+  target: McpTarget,
+  timeoutMs: number,
+): Promise<ConnectorPlugin[]> {
+  const res = await mcpResource(target, timeoutMs, CATALOG_URI);
+  let catalog: unknown = null;
+  try {
+    catalog = typeof res?.text === 'string' ? JSON.parse(res.text) : null;
+  } catch {
+    /* checked below */
+  }
+  if (!Value.Check(Catalog, catalog))
+    throw new Error(`the connector service has no catalog of connectors (${CATALOG_URI})`);
+  const tools = await mcpTools(target, timeoutMs);
+  const out: ConnectorPlugin[] = [];
+  for (const t of catalog.connectors) {
+    const own = new Map<ServiceSlot, string>();
+    for (const x of tools)
+      if (x.connector === t.id && x.slot && isSlot(x.slot)) own.set(x.slot, x.name);
+    const has = (s: ServiceSlot) => own.has(s);
+    const call = caller(target, timeoutMs, own);
+    const p =
+      t.category === 'code_source'
+        ? codeSource(t, call, has)
+        : t.category === 'ticket_source'
+          ? ticketSource(t, call, has)
+          : release(t, call, has);
+    served.add(p);
+    out.push(p);
+  }
+  return out;
+}
+
+export const isServedRelease = (p: ConnectorPlugin): p is ServedRelease =>
+  served.has(p) && 'publishLinks' in p;

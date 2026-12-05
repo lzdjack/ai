@@ -136,6 +136,13 @@ export const ConfigSchema = Type.Object({
     default:
       '@cloudcraft/connector-gitlab,@cloudcraft/connector-tita-apollo,@cloudcraft/connector-jira,@cloudcraft/connector-tita',
   }),
+  // 官方集成服务（06 §12.5）：GitLab、Jira、Tita、Apollo 跑在独立的 MCP 服务里，地址和口令填这里；
+  // 填了以后同名连接器都改由服务提供（连接器的设置和凭据仍只存在这边，每次调用时带过去）。不填时用
+  // CC_CONNECTOR_PLUGINS 里的进程内连接器。口令只放 .env
+  CC_INTEGRATIONS_MCP_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  CC_INTEGRATIONS_MCP_TOKEN: Type.Optional(Type.String({ minLength: 16 })),
+  // 调一次官方集成服务最多等多久（收单一页、上传构建产物都在这一次里）
+  CC_INTEGRATIONS_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 120_000 }),
   // 其他插件（06 §12.2）：按模块名加载，逗号分隔，默认导出带 manifest；连接器插件不用再列。
   // 列在这里只是进插件市场，装不装由团队决定
   CC_MODULE_PLUGINS: Type.String({

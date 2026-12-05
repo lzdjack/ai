@@ -6,6 +6,7 @@ import {
   APP_SLOTS,
   extKey,
   isCustomId,
+  isSlot,
   type CustomKind,
   type CustomPlace,
   type HostScope,
@@ -185,6 +186,8 @@ export function mcpManifest(
 ): PluginManifest {
   const ownAccount = s.who === 'person';
   const keyOf = (t: McpTool) => (!t.readOnly ? actionOf(t) : ownAccount ? null : VIEW);
+  // a tool that fills a slot of the core is called by the core only (06 §12.5): no button, step or AI
+  const tools = s.tools.filter((t) => !isSlot(t.slot));
   const placed = (s.apps ?? []).flatMap((a, n) => (a.place === 'none' ? [] : [{ a, n }]));
   return {
     id,
@@ -192,10 +195,10 @@ export function mcpManifest(
     version,
     icon: LOOKS[s.look],
     permissions: [
-      ...(s.tools.some((t) => keyOf(t) === VIEW) || (!ownAccount && placed.length)
+      ...(tools.some((t) => keyOf(t) === VIEW) || (!ownAccount && placed.length)
         ? [{ action: VIEW, name: tr('mcp.permission_view') }]
         : []),
-      ...s.tools
+      ...tools
         .filter((t) => !t.readOnly)
         .map((t) => ({
           action: actionOf(t),
@@ -207,7 +210,7 @@ export function mcpManifest(
     contributes: {
       views: [
         // the buttons of a ticket only for what is not the interfaces' own
-        ...(s.tools.some((t) => !t.appOnly) ? views(place, MCP_VIEW, name) : []),
+        ...(tools.some((t) => !t.appOnly) ? views(place, MCP_VIEW, name) : []),
         // with one account for everybody the interfaces show behind the same key as reading
         ...placed.map(({ a, n }) => ({
           id: appViewId(n),
@@ -218,7 +221,7 @@ export function mcpManifest(
           ...(a.mobile ? {} : { mobile: false }),
         })),
       ],
-      capabilities: s.tools.map((t) => {
+      capabilities: tools.map((t) => {
         const key = keyOf(t);
         return {
           name: t.name,

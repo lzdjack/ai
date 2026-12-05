@@ -252,6 +252,8 @@ export interface ReleaseSettingsView {
     connector_name: string | null;
     main_branch: string;
     test_branch: string | null;
+    /** the repository's build command (a command release builds with it) */
+    build_command: string | null;
     config: {
       id: string;
       provider_connector_id: string;

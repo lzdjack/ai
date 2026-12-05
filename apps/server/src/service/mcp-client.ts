@@ -2,7 +2,12 @@
 // initialize, then tools/list or tools/call — with the credential of the person it is for in that one
 // exchange. Nothing is kept open and no session outlives it; what the service answers is data of a
 // stranger and is cut to size.
-import { FIELD_ORDER, SLOT_META, type McpToolResult } from '@cloudcraft/core-protocol';
+import {
+  CONNECTOR_META,
+  FIELD_ORDER,
+  SLOT_META,
+  type McpToolResult,
+} from '@cloudcraft/core-protocol';
 
 const PROTOCOL = '2025-06-18';
 const MAX_BODY = 2 * 1024 * 1024;
@@ -190,6 +195,8 @@ export interface RemoteTool {
   appOnly: boolean;
   /** `_meta["cloudcraft/slot"]`: the slot of the core it fills (06 §12.5) */
   slot: string | null;
+  /** `_meta["cloudcraft/connector"]`: the connector type of a connector service it is for */
+  connector: string | null;
 }
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -229,6 +236,9 @@ export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTo
           ui: uri.startsWith('ui://') ? uri : null,
           appOnly: !!seenBy && seenBy.includes('app') && !seenBy.includes('model'),
           slot: /^[a-z]+(\.[a-z_]+)+(@\d+)?$/.test(slot) ? slot : null,
+          connector: /^[a-z][a-z0-9-]{1,59}$/.test(str(meta[CONNECTOR_META], 60))
+            ? str(meta[CONNECTOR_META], 60)
+            : null,
         });
       }
       cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
@@ -250,13 +260,17 @@ export function mcpResource(
   });
 }
 
-/** One call. Only text comes back to people and models; anything else is left out. */
+/**
+ * One call. Only text comes back to people and models; anything else is left out. `structuredLimit`:
+ * how large the JSON answer may be (a connector's slot answers a page of reports).
+ */
 export function mcpCall(
   target: McpTarget,
   timeoutMs: number,
   name: string,
   args: Record<string, unknown>,
   meta?: Record<string, unknown>,
+  structuredLimit = 60_000,
 ): Promise<McpToolResult> {
   return exchange(target, timeoutMs, async (ask) => {
     const r = (await ask('tools/call', {
@@ -282,7 +296,7 @@ export function mcpCall(
     const plain = !!data && typeof data === 'object' && !Array.isArray(data);
     return {
       content,
-      ...(plain && JSON.stringify(data).length <= 60_000
+      ...(plain && JSON.stringify(data).length <= structuredLimit
         ? { structuredContent: data as Record<string, unknown> }
         : {}),
       ...(r.isError === true ? { isError: true } : {}),

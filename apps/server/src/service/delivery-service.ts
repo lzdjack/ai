@@ -21,6 +21,8 @@
 // release rebuilds it in place, in the same round.
 import {
   deliveryStepKey,
+  isKernelConnector,
+  KERNEL_COMMAND,
   grants,
   isApproval,
   isCodeReview,
@@ -56,6 +58,7 @@ import {
 } from '../db/client.ts';
 import {
   bundles,
+  connectors,
   environments,
   flowInstances,
   mergeRequests,
@@ -135,6 +138,8 @@ export interface DeliveryNodeConfig {
   /** the step of the workflow template the node belongs to */
   template_key: string;
   slot?: 'build' | 'publish' | 'release' | 'verify' | 'notify';
+  /** a command release's publish / release / verify: done by a Bot executor (06 §12.5) */
+  by_command?: boolean;
   /** cr_merge direction */
   direction?: 'to_env' | 'to_main';
   repo_id: string;
@@ -193,6 +198,8 @@ export function compileDelivery(o: {
   testerId: string | null;
   /** a cross-repo bundle: every unit runs its own MR and release steps, upstream first */
   units?: DeliveryUnit[];
+  /** release settings whose releases are the repository's own commands (06 §12.5 command release) */
+  byCommand?: ReadonlySet<string>;
 }): Plan {
   // one repo: one set of nodes with no unit; a bundle: MRs of the changed units, then releases of
   // the released ones, each unit after the ones it links to (06 §7.4.3: upstream failed, downstream
@@ -337,7 +344,21 @@ export function compileDelivery(o: {
             ]
           : []),
         ...RELEASE_SLOTS.filter((slot) => slot !== 'notify').map((slot) =>
-          node(unitKey(`${prefix}_${slot}`, u), 'auto', 'release_deploy', { stage, slot }, u),
+          node(
+            unitKey(`${prefix}_${slot}`, u),
+            'auto',
+            'release_deploy',
+            {
+              stage,
+              slot,
+              // run on a Bot executor: the environment's deploy command is the repository's code
+              ...(slot !== 'build' &&
+              o.byCommand?.has((u ? u.release_config_id : o.base.release_config_id) ?? '')
+                ? { by_command: true }
+                : {}),
+            },
+            u,
+          ),
         ),
       ]),
       node(`${prefix}_notify`, 'auto', 'release_deploy', { stage, slot: 'notify' }),
@@ -516,11 +537,37 @@ async function releaseConfig(tx: Tx, id: string) {
   return rc;
 }
 
+/** Of these release settings, those whose provider is the core's command release. */
+async function commandReleases(tx: Tx, ids: (string | null)[]) {
+  const want = ids.filter((x): x is string => !!x);
+  if (!want.length) return new Set<string>();
+  const rows = await tx
+    .select({ id: releaseConfigs.id, pluginId: connectors.pluginId })
+    .from(releaseConfigs)
+    .innerJoin(connectors, eq(connectors.id, releaseConfigs.providerConnectorId))
+    .where(inArray(releaseConfigs.id, want));
+  return new Set(rows.filter((r) => r.pluginId === KERNEL_COMMAND).map((r) => r.id));
+}
+
 /** 409 with the connectors the caller must add their own account to (01 PC-第一次发布-配账号). */
 async function needAccount(tx: Tx, userId: string, connectorIds: (string | null)[]) {
+  const ids = connectorIds.filter((x): x is string => !!x);
+  // the core's own Git and command release run with nobody's own account (06 §12.5)
+  const own = new Set(
+    ids.length
+      ? (
+          await tx
+            .select({ id: connectors.id, pluginId: connectors.pluginId })
+            .from(connectors)
+            .where(inArray(connectors.id, ids))
+        )
+          .filter((c) => isKernelConnector(c.pluginId))
+          .map((c) => c.id)
+      : [],
+  );
   const missing: string[] = [];
-  for (const id of connectorIds)
-    if (id && !(await personalAccountOf(tx, id, userId))) missing.push(id);
+  for (const id of ids)
+    if (!own.has(id) && !(await personalAccountOf(tx, id, userId))) missing.push(id);
   if (missing.length)
     throw new ApiFailure(409, 'delivery.account_missing', { connector_ids: missing });
 }
@@ -918,6 +965,10 @@ export function startTestRelease(
       // 04 §5 rule 4: the units the clicker may release go first, a held one (and what builds on it)
       // after them, so one unit waiting for someone allowed does not hold up the others
       ...(units ? { units: await clickerFirst(tx, userId, t, units) } : {}),
+      byCommand: await commandReleases(tx, [
+        rc.id,
+        ...(units ?? []).map((u) => u.release_config_id),
+      ]),
     });
     // what this template's delivery needs (06 §5.1a: no test stage, no retest, a single trunk)
     const test = inPlan(plan, 'test_build');

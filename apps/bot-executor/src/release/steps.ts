@@ -9,8 +9,11 @@ import fs from 'node:fs';
 import {
   isCodeSource,
   isReleaseProvider,
+  type ConnectorManifest,
   type ConnectorPlugin,
+  type ProviderCallMethod,
   type ReleaseContext,
+  type ReleaseProviderConnector,
   type StepAssignment,
   type StepSecrets,
 } from '@cloudcraft/core-protocol';
@@ -32,9 +35,56 @@ const lease = (s: StepAssignment) => ({
   fence: s.fence,
 });
 
+/**
+ * A connector of a connector service (06 §12.5): only the server may call it, so this stands for it and
+ * has the server do each call, with the account of the step it holds. A merge on it goes to
+ * mergeOnServer before anything here is called.
+ */
+function relayed(
+  d: ReleaseStepDeps,
+  step: StepAssignment,
+  s: StepSecrets & { served: NonNullable<StepSecrets['served']> },
+): ConnectorPlugin {
+  const manifest = {
+    id: s.plugin_id,
+    name: s.plugin_id,
+    category: s.served.category,
+    configSchema: {},
+    authSchema: {},
+  } as unknown as ConnectorManifest;
+  if (s.served.category === 'code_source') return { manifest } as unknown as ConnectorPlugin;
+  const call = async <T>(method: ProviderCallMethod, args: Record<string, unknown>) =>
+    (await d.transport.providerCall(d.creds, { ...lease(step), method, args })).result as T;
+  const no = () => Promise.reject(new Error('checked by the server'));
+  const p: ReleaseProviderConnector = {
+    manifest,
+    verify: no,
+    verifyPersonal: no,
+    // the server hands the service short-lived links to the files: their bytes never come here
+    publish: (_ctx, a) =>
+      call('publish', {
+        version: a.version,
+        commit: a.commit,
+        files: a.files.map((f) => ({ path: f.path, sha256: f.sha256 })),
+      }),
+    release: (_ctx, r) => call('release', r),
+    current: (_ctx, env) => call('current', { env }),
+    rollback: {
+      scopeOf: () => {
+        throw new Error('checked by the server');
+      },
+      history: (_ctx, env, limit) => call('history', { env, limit }),
+      snapshot: (_ctx, env, revision) => call('snapshot', { env, revision }),
+      rollback: (_ctx, r) => call('rollback', r),
+    },
+  };
+  return p;
+}
+
 export async function secretsOf(d: ReleaseStepDeps, step: StepAssignment) {
   const env = await d.transport.fetchStepSecrets(d.creds, lease(step));
   const s = openFromServer(fs.readFileSync(d.keyFile, 'utf8'), env) as unknown as StepSecrets;
+  if (s.served) return { s, plugin: relayed(d, step, { ...s, served: s.served }) };
   const plugin = d.plugins.get(s.plugin_id);
   if (!plugin) throw new Error(`connector plugin ${s.plugin_id} is not installed on this executor`);
   return { s, plugin };
@@ -51,6 +101,17 @@ function merge(d: ReleaseStepDeps): StepHandler {
   return async (step) => {
     const { s, plugin } = await secretsOf(d, step);
     if (!isCodeSource(plugin)) return failed(`${s.plugin_id} is not a code source`);
+    // bound to a service, or a connector of one: only the server may call it, so it merges there
+    // (06 §12.5)
+    if (s.config.service || s.served) {
+      const r = await d.transport.mergeOnServer(d.creds, lease(step));
+      if (r.refusal)
+        return failed(`merge refused (${r.refusal}): ${r.error ?? ''}`, { refusal: r.refusal });
+      return {
+        outcome: 'done',
+        output: { merge_sha: r.merge_sha, ...(r.read_back ? { read_back: true } : {}) },
+      };
+    }
     const c = step.config as {
       remote_id: string;
       mr_iid: string;
@@ -95,6 +156,11 @@ function publish(d: ReleaseStepDeps): StepHandler {
     };
     const files = [];
     for (const f of c.files) {
+      // a served connector gets links to the files from the server, not the files from here
+      if (s.served) {
+        files.push({ ...f, data: Buffer.alloc(0) });
+        continue;
+      }
       const r = await d.transport.fetchArtifact(d.creds, { ...lease(step), sha256: f.sha256 });
       files.push({ path: f.path, sha256: f.sha256, data: Buffer.from(r.data_base64, 'base64') });
     }

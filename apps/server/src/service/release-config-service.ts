@@ -5,6 +5,7 @@ import {
   grants,
   type ReleaseConfigRequest,
   type ReleaseSettingsView,
+  withSchemaDefaults,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { Value } from 'typebox/value';
@@ -22,6 +23,7 @@ import { insertRow, updateRow } from '../db/write.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { releaseProviderOf, type ConnectorRegistry } from './plugins.ts';
+import { effective } from './source-service.ts';
 import { releaseDefaults, samePolicy } from './scoped-config-service.ts';
 
 const MANAGE = 'core:projects:manage';
@@ -79,6 +81,7 @@ export function releaseSettings(
           connector_name: c?.name ?? null,
           main_branch: r.defaultBranch,
           test_branch: t.testBranch,
+          build_command: effective(t)?.build_command ?? null,
           config: rc
             ? {
                 id: rc.id,
@@ -165,7 +168,7 @@ export function saveReleaseConfig(
     checkEnvMap(envMap);
     let fields: Record<string, unknown> = own;
     if (plugin.manifest.targetSchema) {
-      fields = Value.Default(plugin.manifest.targetSchema, structuredClone(own)) as Record<
+      fields = withSchemaDefaults(plugin.manifest.targetSchema, structuredClone(own)) as Record<
         string,
         unknown
       >;

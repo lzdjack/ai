@@ -3,7 +3,12 @@
 // declares in its targetSchema, defaults folded away), which branch goes to which provider environment,
 // and who does each delivery step. A new release platform can be connected from here (the wizard's
 // connector drawer, release category).
+import { KERNEL_COMMAND } from '@cloudcraft/core-protocol';
 import type {
+  CodeService,
+  CodeSourceCheck,
+  RepoRow,
+  SetCodeSourceRequest,
   ActorPolicyView,
   ConnectorRow,
   EnvironmentRow,
@@ -29,7 +34,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useEffect, useMemo, useState } from 'react';
 import { ConnectorDrawer, Drawer } from './onboarding-drawers.tsx';
-import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
+import { errText, waitFlow, type OnboardingCalls } from './onboarding-parts.tsx';
 import type { OpLogCalls } from './oplog.tsx';
 
 export interface SettingsCalls extends OnboardingCalls, OpLogCalls {
@@ -59,6 +64,10 @@ export interface SettingsCalls extends OnboardingCalls, OpLogCalls {
   ): Promise<WorkflowTemplateView>;
   /** the Skills a step of this project may mount (P8d, 06 §5.9) */
   projectSkills(projectId: string): Promise<ProjectSkillList>;
+  /** 代码来源 (M2u-1/2, 06 §12.5): the services a repository can be bound to */
+  codeServices(): Promise<CodeService[]>;
+  setCodeSource(repoId: string, body: SetCodeSourceRequest): Promise<RepoRow>;
+  checkCodeSource(repoId: string): Promise<CodeSourceCheck>;
 }
 
 type Item = ReleaseSettingsView['items'][number];
@@ -122,7 +131,15 @@ interface Form {
   envMap: Record<string, string>;
   testBranch: string;
   who: Record<PolicyField, ActorPolicyView>;
+  /** command release (06 §12.5): each environment's deploy command, the timeout, the build */
+  deploy: Record<string, string>;
+  timeout: number;
+  build: string;
 }
+
+/** 命令发布 before its connector exists: made when saving */
+const NEW_COMMAND = '+command';
+const TIMEOUTS = [10, 30, 60, 120];
 
 function formOf(
   item: Item,
@@ -133,13 +150,25 @@ function formOf(
   const c = item.config;
   const ref = (c?.target_ref ?? {}) as Record<string, unknown>;
   const map = (ref.env_map ?? {}) as Record<string, string>;
+  const deploy = (ref.deploy ?? {}) as Record<string, string>;
   return {
+    deploy: Object.fromEntries(
+      envs.filter(sends).map((e) => [e.env_code, deploy[e.env_code] ?? '']),
+    ),
+    timeout: typeof ref.timeout_minutes === 'number' ? ref.timeout_minutes : 30,
+    build: item.build_command ?? '',
     connector:
       c?.provider_connector_id ??
       (connectors.length === 1 && connectors[0]!.status === 'enabled' ? connectors[0]!.id : ''),
     target: Object.fromEntries(
       Object.entries(ref)
-        .filter(([k, v]) => k !== 'env_map' && (typeof v === 'string' || typeof v === 'number'))
+        .filter(
+          ([k, v]) =>
+            k !== 'env_map' &&
+            k !== 'deploy' &&
+            k !== 'timeout_minutes' &&
+            (typeof v === 'string' || typeof v === 'number'),
+        )
         .map(([k, v]) => [k, String(v)]),
     ),
     envMap: Object.fromEntries(
@@ -193,6 +222,8 @@ export function ReleaseConfigDrawer(p: {
   const [more, setMore] = useState(false);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** 试跑构建 started here: running, passed or not, and when it ended */
+  const [trial, setTrial] = useState<{ state: 'running' | 'ok' | 'failed'; at: Date } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [badFields, setBadFields] = useState<string[]>([]);
   const names = useMemo(
@@ -219,9 +250,22 @@ export function ReleaseConfigDrawer(p: {
     // the form is rebuilt only when the repository changes, not on every list refresh
   }, [repoId]);
 
-  const conn = relConnectors.find((c) => c.id === form?.connector);
+  const cmdConn = relConnectors.find((c) => c.plugin_id === KERNEL_COMMAND);
+  const isCmd =
+    form?.connector === NEW_COMMAND ||
+    relConnectors.find((c) => c.id === form?.connector)?.plugin_id === KERNEL_COMMAND;
+  const conn =
+    form?.connector === NEW_COMMAND
+      ? ({
+          id: NEW_COMMAND,
+          status: 'enabled',
+          name: '',
+          plugin_id: KERNEL_COMMAND,
+        } as ConnectorRow)
+      : relConnectors.find((c) => c.id === form?.connector);
   const plugin = relPlugins.find((x) => x.id === conn?.plugin_id);
-  const fields = propsOf(plugin?.target_schema);
+  // a command release has its own section, not the provider's fields
+  const fields = isCmd ? [] : propsOf(plugin?.target_schema);
   const shown = fields.filter(([, f]) => f.default === undefined);
   const folded = fields.filter(([, f]) => f.default !== undefined);
   const label = (key: string, f: FieldSchema) => {
@@ -249,10 +293,32 @@ export function ReleaseConfigDrawer(p: {
           .map(([k, v]) => [k, v.trim()] as const)
           .filter(([k, v]) => v !== '' && fields.some(([n]) => n === k)),
       );
+      let connectorId = conn.id;
+      if (connectorId === NEW_COMMAND) {
+        const made = await p.calls.createConnector({
+          plugin_id: KERNEL_COMMAND,
+          name: t('rc.cmd.name'),
+          config: {},
+          credential: {},
+        });
+        p.onConnectorAdded(made);
+        connectorId = made.id;
+      }
+      if (isCmd && form.build.trim() !== (item.build_command ?? ''))
+        await p.calls.updateRepo(item.repo_id, {
+          settings: { build_command: form.build.trim() || null },
+        });
+      const deploy = Object.fromEntries(
+        Object.entries(form.deploy)
+          .map(([k, v]) => [k, v.trim()] as const)
+          .filter(([, v]) => v !== ''),
+      );
       await p.calls.saveReleaseConfig(p.projectId, {
         repo_id: item.repo_id,
-        provider_connector_id: conn.id,
-        target_ref: { ...target, env_map: form.envMap },
+        provider_connector_id: connectorId,
+        target_ref: isCmd
+          ? { deploy, timeout_minutes: form.timeout }
+          : { ...target, env_map: form.envMap },
         test_branch: form.testBranch.trim() || null,
         ...form.who,
       } as ReleaseConfigRequest);
@@ -352,7 +418,9 @@ export function ReleaseConfigDrawer(p: {
                   ? t('rc.view_only')
                   : conn && testEnv && !form?.testBranch.trim()
                     ? t('rc.need_branch')
-                    : t('rc.foot')}
+                    : isCmd
+                      ? t('rc.cmd.foot')
+                      : t('rc.foot')}
               </span>
             </span>
             <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
@@ -395,13 +463,15 @@ export function ReleaseConfigDrawer(p: {
           <>
             <div className="ob-tsec">
               <div className="ob-tsec-h">
-                <span>{t('rc.where')}</span>
-                <em className="set-em">{t('rc.where.sub')}</em>
+                <span>{isCmd ? t('rc.cmd.how') : t('rc.where')}</span>
+                <em className="set-em">{isCmd ? t('rc.cmd.how.sub') : t('rc.where.sub')}</em>
               </div>
-              {relPlugins.length ? (
+              {relPlugins.length || isCmd ? (
                 <div className="row g10">
                   <div className="row g8 grow" style={{ minWidth: 0 }}>
-                    <span className="f12 t2 w6 set-flab">{t('rc.connector')}</span>
+                    <span className="f12 t2 w6 set-flab">
+                      {isCmd ? t('rc.cmd.way') : t('rc.connector')}
+                    </span>
                     {select(
                       form.connector,
                       (v) => {
@@ -411,20 +481,45 @@ export function ReleaseConfigDrawer(p: {
                       },
                       [
                         ...(form.connector ? [] : [{ value: '', label: t('rc.connector.pick') }]),
-                        ...relConnectors.map((c) => ({
-                          value: c.id,
-                          label: t('rc.connector.opt', { name: c.name }),
-                        })),
+                        // the core's own command release first, made on saving when there is none
+                        cmdConn
+                          ? { value: cmdConn.id, label: t('rc.cmd.opt') }
+                          : { value: NEW_COMMAND, label: t('rc.cmd.opt') },
+                        ...relConnectors
+                          .filter((c) => c.plugin_id !== KERNEL_COMMAND)
+                          .map((c) => ({
+                            value: c.id,
+                            label: t('rc.connector.opt', { name: c.name }),
+                          })),
                         { value: '+', label: t('rc.connector.add') },
                       ],
                     )}
                   </div>
                   <div className="row g6 f12 set-cstate">
-                    {conn ? (
+                    {isCmd ? (
+                      trial ? (
+                        <span
+                          className="row g6"
+                          style={{
+                            color: trial.state === 'failed' ? 'var(--ink-red)' : 'var(--ink-green)',
+                          }}
+                        >
+                          <span
+                            className="set-dot"
+                            style={{
+                              background: trial.state === 'failed' ? 'var(--red)' : 'var(--green)',
+                            }}
+                          />
+                          {t(`rc.cmd.trial.${trial.state}`, {
+                            at: trial.at.toTimeString().slice(0, 5),
+                          })}
+                        </span>
+                      ) : null
+                    ) : conn ? (
                       conn.status === 'enabled' ? (
                         <span className="row g6" style={{ color: 'var(--ink-green)' }}>
                           <span className="set-dot" style={{ background: 'var(--green)' }} />
-                          {t('rc.connector.ok')}
+                          {isCmd ? t('rc.cmd.ok') : t('rc.connector.ok')}
                         </span>
                       ) : (
                         <span className="row g6" style={{ color: 'var(--ink-orange)' }}>
@@ -438,6 +533,75 @@ export function ReleaseConfigDrawer(p: {
               ) : (
                 <div className="f12 t3">{t('rc.connector.none')}</div>
               )}
+              {isCmd ? (
+                <>
+                  <div className="row g8" style={{ minWidth: 0 }}>
+                    <span className="f12 t2 w6 set-flab">{t('rc.cmd.build')}</span>
+                    <label className="ob-dinp is-md" style={{ flex: 1 }}>
+                      <input
+                        className="mono"
+                        value={form.build}
+                        placeholder={t('rc.cmd.build.ph')}
+                        disabled={readOnly}
+                        onChange={(e) => set({ build: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="set-grid2">
+                    <div className="row g8" style={{ minWidth: 0 }}>
+                      <span className="f12 t2 w6 set-flab">{t('rc.cmd.runner')}</span>
+                      {select('project', () => undefined, [
+                        { value: 'project', label: t('rc.cmd.runner.project') },
+                      ])}
+                    </div>
+                    <div className="row g8" style={{ minWidth: 0 }}>
+                      <span className="f12 t2 w6 set-flab">{t('rc.cmd.timeout')}</span>
+                      {select(
+                        String(form.timeout),
+                        (v) => set({ timeout: Number(v) }),
+                        [...new Set([...TIMEOUTS, form.timeout])].map((m) => ({
+                          value: String(m),
+                          label:
+                            m === 30
+                              ? t('rc.cmd.minutes.default', { n: m })
+                              : t('rc.cmd.minutes', { n: m }),
+                        })),
+                      )}
+                    </div>
+                  </div>
+                  <div className="row g6 f12 t3">
+                    <span className="mono" style={{ flex: 'none' }}>
+                      {'>_'}
+                    </span>
+                    <span className="grow ell">{t('rc.cmd.note')}</span>
+                    {readOnly ? null : (
+                      <button
+                        type="button"
+                        className="ob-lnk"
+                        disabled={trial?.state === 'running'}
+                        onClick={async () => {
+                          setTrial({ state: 'running', at: new Date() });
+                          try {
+                            const f = await waitFlow(
+                              p.calls,
+                              (await p.calls.trialBuild(p.projectId)).flow_id,
+                            );
+                            setTrial({
+                              state: f?.status === 'done' ? 'ok' : 'failed',
+                              at: new Date(),
+                            });
+                          } catch (e) {
+                            setTrial({ state: 'failed', at: new Date() });
+                            setError(errText(e));
+                          }
+                        }}
+                      >
+                        {t('rc.cmd.try')}
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : null}
               {shown.length || (more && folded.length) ? (
                 <div className="set-grid2">
                   {shown.map(([k, f]) => fld(k, f))}
@@ -469,7 +633,7 @@ export function ReleaseConfigDrawer(p: {
             <div className="ob-tsec">
               <div className="ob-tsec-h">
                 <span>{t('rc.envs')}</span>
-                <em className="set-em">{t('rc.envs.sub')}</em>
+                <em className="set-em">{isCmd ? t('rc.cmd.envs.sub') : t('rc.envs.sub')}</em>
                 <span className="grow" />
                 <button
                   type="button"
@@ -482,7 +646,7 @@ export function ReleaseConfigDrawer(p: {
               </div>
               {envs.length ? (
                 envs.map((e) => (
-                  <div key={e.id} className="row g8 set-env">
+                  <div key={e.id} className={`row g8 set-env${isCmd ? ' is-cmd' : ''}`}>
                     <span className="f13 w6 set-env-n ell">{e.name}</span>
                     <span className="mono f12 t3 grow ell">{strip(e.entry_url)}</span>
                     {e.env_tier === 'test_gate'
@@ -520,7 +684,19 @@ export function ReleaseConfigDrawer(p: {
                       height={13}
                       style={{ color: 'var(--text-3)', flex: 'none' }}
                     />
-                    {sends(e) ? (
+                    {sends(e) && isCmd ? (
+                      <label className="ob-dinp is-md set-env-t">
+                        <input
+                          className="mono"
+                          value={form.deploy[e.env_code] ?? ''}
+                          placeholder={t('rc.cmd.deploy.ph')}
+                          disabled={readOnly}
+                          onChange={(x) =>
+                            set({ deploy: { ...form.deploy, [e.env_code]: x.target.value } })
+                          }
+                        />
+                      </label>
+                    ) : sends(e) ? (
                       <label className="ob-dinp is-md set-env-t">
                         <input
                           className="mono"
@@ -530,6 +706,13 @@ export function ReleaseConfigDrawer(p: {
                             set({ envMap: { ...form.envMap, [e.env_code]: x.target.value } })
                           }
                         />
+                      </label>
+                    ) : isCmd ? (
+                      <label className="ob-dinp is-md ob-dsel set-env-t">
+                        <select value="none" disabled={readOnly} onChange={() => undefined}>
+                          <option value="none">{t('rc.no_release')}</option>
+                        </select>
+                        <ChevronDownIcon />
                       </label>
                     ) : (
                       <span className="f13 t3 set-env-t" style={{ paddingLeft: 12 }}>

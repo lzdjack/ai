@@ -4,7 +4,8 @@
 // only loads the fixed connector plugins listed in its own environment.
 import os from 'node:os';
 import path from 'node:path';
-import type { ConnectorPlugin } from '@cloudcraft/core-protocol';
+import { KERNEL_GIT, type ConnectorPlugin } from '@cloudcraft/core-protocol';
+import { kernelGit } from '@cloudcraft/kernel-git';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
 import { hostInfo } from '../runner/host.ts';
@@ -40,7 +41,8 @@ if (!Value.Check(Env, env)) {
 const dir = env.CC_RUNNER_DIR ?? path.join(env.CC_DATA_DIR, 'release-runner');
 const log = (m: string) => console.log(`[release] ${m}`);
 
-const plugins = new Map<string, ConnectorPlugin>();
+// the core's own Git is always here: a repository of it is merged with its own token (06 §12.5)
+const plugins = new Map<string, ConnectorPlugin>([[KERNEL_GIT, kernelGit()]]);
 for (const spec of env.CC_CONNECTOR_PLUGINS.split(',')
   .map((x) => x.trim())
   .filter(Boolean)) {

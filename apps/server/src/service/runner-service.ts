@@ -3,6 +3,7 @@
 // with the lease token and fence it was handed; the write-back commits together with advance().
 import crypto from 'node:crypto';
 import {
+  KERNEL_GIT,
   ENROLL_TOKEN_PREFIX,
   STEP_OUTPUT_LIMIT,
   WORKSPACE_LOST,
@@ -39,6 +40,8 @@ import { gatewayOf } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
 import { ENV_LOGIN, envLoginRefs, loginFinished } from './env-account-service.ts';
 import { codeSourceOf } from './plugins.ts';
+import { accessOf, bindingOf, slotServiceOf } from './code-slots.ts';
+import { headerOf } from '@cloudcraft/kernel-git';
 import { openSecret, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 import { usedSkills } from './skill-service.ts';
@@ -424,7 +427,7 @@ export async function fetchCredential(
   auth: { runnerId: string; secret: string },
   req: FetchCredentialRequest,
 ): Promise<CredentialEnvelope> {
-  return withRunnerTx(db, auth, async (tx) => {
+  const out = await withRunnerTx(db, auth, async (tx) => {
     const item = await lockHeldLease(tx, auth.runnerId, req);
     if (!item) throw new LeaseLostError();
     const { flow } = await getNodeRunWithFlow(
@@ -480,18 +483,34 @@ export async function fetchCredential(
       throw new ApiFailure(404, 'runner.credential_gone');
     if (row.secret.credentialClass === 'personal_exec')
       throw new ApiFailure(403, 'runner.credential_not_for_bot');
+    const bound =
+      row.connector.pluginId === KERNEL_GIT ? bindingOf(row.connector.config as never) : null;
+    if (bound) {
+      // bound to a service: the way to the code it gives now, asked between the transactions
+      const svc = await slotServiceOf(tx, sources.masterKey, item.workspaceId, bound);
+      await record(row.secret.keyEpoch);
+      return { svc, key };
+    }
     const plugin = codeSourceOf(sources.connectors, row.connector.pluginId);
-    const h = plugin.gitAuth(
-      openSecret(sources.masterKey, {
-        ciphertext: row.secret.ciphertext,
-        wrappedDek: row.secret.wrappedDek,
-      }),
-    );
-    const env = sealToRunner(key.publicKey, key.keyFingerprint, req.secret_id, {
-      git_http_header: `${h.header}: ${h.value}`,
+    const credential = openSecret(sources.masterKey, {
+      ciphertext: row.secret.ciphertext,
+      wrappedDek: row.secret.wrappedDek,
     });
     await record(row.secret.keyEpoch);
-    return env;
+    // asked between the transactions: a connector of a service answers over the network (06 §12.5)
+    return { plugin, credential, key };
+  });
+  if ('plugin' in out && out.plugin && out.credential) {
+    const h = await out.plugin.gitAuth(out.credential);
+    return sealToRunner(out.key.publicKey, out.key.keyFingerprint, req.secret_id, {
+      git_http_header: `${h.header}: ${h.value}`,
+    });
+  }
+  if (!('svc' in out)) return out;
+  const header = headerOf((await accessOf(out.svc)).credential);
+  if (!header) throw new ApiFailure(409, 'code_slot.no_git_access');
+  return sealToRunner(out.key.publicKey, out.key.keyFingerprint, req.secret_id, {
+    git_http_header: header,
   });
 }
 

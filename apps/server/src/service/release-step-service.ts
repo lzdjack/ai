@@ -8,10 +8,17 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  MergeRefused,
+  type MergeOnServerResult,
+  isKernelConnector,
   type CheckAncestryRequest,
   type CredentialEnvelope,
   type FetchArtifactRequest,
   type HeldLease,
+  type ProviderCallMethod,
+  type ProviderCallRequest,
+  type ProviderCallResult,
+  type ReleaseContext,
   type StepSecrets,
   type UploadArtifactRequest,
 } from '@cloudcraft/core-protocol';
@@ -46,6 +53,7 @@ import {
   unitBranch,
   unitHead,
 } from './delivery-service.ts';
+import { artifactLinks } from './artifact-links.ts';
 import { ApiFailure } from './errors.ts';
 import { openPersonal } from './personal-accounts.ts';
 import {
@@ -59,9 +67,11 @@ import {
   rollbackAccount,
   rollbackInterrupted,
   rollbackOpenFor,
+  rollbackPlace,
 } from './rollback-service.ts';
 import { commandInterrupted, isPluginRun } from './plugin-run-service.ts';
 import { sealToRunner } from './secrets.ts';
+import { isServed, isServedRelease, type ServedRelease } from './service-connectors.ts';
 import { openConnector, opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
 
@@ -245,9 +255,31 @@ export async function prepareDeliveryStep(
       // where the target lives on the provider (release_configs.target_ref), not a secret
       target: task.targetRef,
     };
+    const plan = flow.plan as Plan;
+    const commandOf = () => {
+      const t = rc.targetRef as { deploy?: Record<string, string>; timeout_minutes?: number };
+      return {
+        deploy: t.deploy?.[env!.envCode]?.trim() ?? '',
+        timeoutMs: (t.timeout_minutes ?? 30) * 60_000,
+      };
+    };
     if (c.slot === 'build')
       extra = { ...base, ref: task.sourceBranch, ...(await linkedRefs(tx, flow, c)) };
-    else if (c.slot === 'publish') {
+    else if (c.by_command) {
+      // command release (06 §12.5): nothing to upload; the environment's deploy command runs on the
+      // built commit, and what runs now is that commit
+      const cmd = commandOf();
+      extra = {
+        ...base,
+        action: `command_${c.slot}`,
+        ref: task.sourceBranch,
+        commit: task.buildCommit,
+        build_command: plan.repos?.find((r) => r.id === c.repo_id)?.build_command ?? '',
+        deploy_command: cmd.deploy,
+        timeout_ms: cmd.timeoutMs,
+      };
+      if (c.slot === 'release') effectKey = `release:${task.id}:${task.version}`;
+    } else if (c.slot === 'publish') {
       extra = {
         ...base,
         version: task.version,
@@ -281,8 +313,12 @@ export async function prepareDeliveryStep(
       .where(eq(releaseSteps.nodeRunId, run.id));
     const command =
       c.slot === 'build'
-        ? `${task.sourceBranch} · ${(flow.plan as Plan).repos?.find((r) => r.id === c.repo_id)?.build_command ?? ''}`
-        : `craft ${c.slot}${c.slot === 'publish' ? '' : ` --env ${providerEnv}`}`;
+        ? `${task.sourceBranch} · ${plan.repos?.find((r) => r.id === c.repo_id)?.build_command ?? ''}`
+        : c.by_command
+          ? c.slot === 'release'
+            ? commandOf().deploy
+            : '—'
+          : `craft ${c.slot}${c.slot === 'publish' ? '' : ` --env ${providerEnv}`}`;
     if (existing)
       await updateRow(tx, ctx, releaseSteps, existing.id, { startedAt: sql`now()` } as never);
     else
@@ -445,7 +481,7 @@ async function heldDeliveryStep(tx: Tx, runnerId: string, l: HeldLease) {
 /** Whose account a delivery step runs with, and on which connector. */
 async function deliveryAccount(tx: Tx, runnerId: string, req: HeldLease) {
   const { flow, node, c } = await heldDeliveryStep(tx, runnerId, req);
-  if (node.node_kind === 'release_deploy' && c.slot === 'build')
+  if (node.node_kind === 'release_deploy' && (c.slot === 'build' || c.by_command))
     throw new ApiFailure(403, 'runner.credential_not_in_step');
   if (node.node_kind === 'cr_merge') {
     const [mr] = await tx
@@ -488,8 +524,10 @@ export async function fetchStepSecrets(
       ? rollbackAccount(flow)
       : await deliveryAccount(tx, auth.runnerId, req);
     const shared = await openConnector(tx, s, connectorId);
-    const personal = userId ? await openPersonal(tx, s, connectorId, userId) : null;
-    if (!personal)
+    // the core's own Git has no personal accounts: it merges with the repository's token (06 §12.5)
+    const own = isKernelConnector(shared.connector.pluginId);
+    const personal = !own && userId ? await openPersonal(tx, s, connectorId, userId) : null;
+    if (!own && !personal)
       throw new ApiFailure(409, 'delivery.account_missing', { connector_ids: [connectorId] });
     const [key] = await tx
       .select()
@@ -502,15 +540,35 @@ export async function fetchStepSecrets(
         ),
       );
     if (!key) throw new ApiFailure(403, 'runner.credential_not_for_bot');
+    // a connector of a connector service is called by the server only: no secret leaves here
+    const plugin = s.connectors.get(shared.connector.pluginId);
+    if (plugin && isServed(plugin)) {
+      const category = plugin.manifest.category;
+      if (category !== 'code_source' && category !== 'release')
+        throw new ApiFailure(409, 'runner.not_a_delivery_step');
+      const served: StepSecrets = {
+        plugin_id: shared.connector.pluginId,
+        config: {},
+        credential: {},
+        personal: {},
+        served: { category },
+      };
+      return sealToRunner(
+        key.publicKey,
+        key.keyFingerprint,
+        shared.connector.secretId!,
+        served as never,
+      );
+    }
     const payload: StepSecrets = {
       plugin_id: shared.connector.pluginId,
       config: shared.config,
       credential: shared.credential,
-      personal: personal.credential,
+      personal: personal?.credential ?? shared.credential,
     };
     for (const [secretId, epoch] of [
       [shared.connector.secretId!, 1],
-      [personal.secretId, personal.keyEpoch],
+      ...(personal ? [[personal.secretId, personal.keyEpoch] as const] : []),
     ] as const)
       await tx
         .insert(secretDeliveries)
@@ -528,7 +586,12 @@ export async function fetchStepSecrets(
           ],
           set: { lastDeliveredAt: sql`now()`, keyEpoch: epoch },
         });
-    return sealToRunner(key.publicKey, key.keyFingerprint, personal.secretId, payload as never);
+    return sealToRunner(
+      key.publicKey,
+      key.keyFingerprint,
+      personal?.secretId ?? shared.connector.secretId!,
+      payload as never,
+    );
   });
 }
 
@@ -644,4 +707,205 @@ export async function checkAncestry(
       req.descendant,
     ),
   };
+}
+
+/**
+ * 合入 of a repository bound to a service (06 §12.5): done here, since only the server may call the
+ * service; the merge is the same as the executor's — what it was reviewed at, read back first.
+ */
+export async function mergeOnServer(
+  db: Db,
+  s: SourceSettings,
+  auth: { runnerId: string; secret: string },
+  req: HeldLease,
+): Promise<MergeOnServerResult> {
+  const pre = await withRunnerTx(db, auth, async (tx) => {
+    const { flow, node, c } = await heldDeliveryStep(tx, auth.runnerId, req);
+    if (node.node_kind !== 'cr_merge') throw new ApiFailure(403, 'runner.not_a_delivery_step');
+    const [mr] = await tx
+      .select()
+      .from(mergeRequests)
+      .where(
+        and(
+          eq(mergeRequests.flowInstanceId, flow.id),
+          eq(mergeRequests.repoId, c.repo_id),
+          eq(mergeRequests.direction, c.direction!),
+          inArray(mergeRequests.state, ['open', 'merged']),
+        ),
+      );
+    if (!mr?.externalIid || !mr.headSha) throw new ApiFailure(409, 'merge.not_found');
+    const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
+    const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
+    const o = await opened(tx, s, repo!.connectorId!);
+    // a connector of a connector service merges with the merger's own account, as the executor would
+    if (isServed(o.plugin)) {
+      const own = mr.mergedBy ? await openPersonal(tx, s, repo!.connectorId!, mr.mergedBy) : null;
+      if (!own)
+        throw new ApiFailure(409, 'delivery.account_missing', {
+          connector_ids: [repo!.connectorId],
+        });
+      o.credential = own.credential;
+    }
+    return {
+      o,
+      remote: repo!.remoteRepoId!,
+      iid: mr.externalIid,
+      expected_sha: mr.headSha,
+      message: `Merge branch '${mr.sourceBranch}' into '${mr.targetBranch}'\n\n${ticketNo(t!.seqNo)} ${t!.title}`,
+    };
+  });
+  // network between the transactions
+  const { o } = pre;
+  const now = await o.plugin.getMergeRequest(o.config, o.credential, pre.remote, pre.iid);
+  if (now.state === 'merged')
+    return { merge_sha: now.merge_sha, read_back: true, refusal: null, error: null };
+  try {
+    const r = await o.plugin.mergeMergeRequest(o.config, o.credential, pre.remote, pre.iid, {
+      expected_sha: pre.expected_sha,
+      message: pre.message,
+    });
+    return { merge_sha: r.merge_sha, read_back: false, refusal: null, error: null };
+  } catch (e) {
+    if (!(e instanceof MergeRefused)) throw e;
+    return { merge_sha: null, read_back: false, refusal: e.reason, error: e.message };
+  }
+}
+
+/** What each step may have the server call on a served release connector. */
+const CALLS: Record<string, readonly ProviderCallMethod[]> = {
+  publish: ['publish'],
+  release: ['current', 'release'],
+  verify: ['current'],
+  rollback: ['history', 'snapshot', 'rollback'],
+};
+
+/**
+ * A release or rollback step on a connector of a connector service (06 §12.5): the executor holds the
+ * step, the server makes the call, with the step's own account and target. Publishing hands the service
+ * short-lived links to this build's files.
+ */
+export async function providerCall(
+  db: Db,
+  s: SourceSettings,
+  auth: { runnerId: string; secret: string },
+  req: ProviderCallRequest,
+): Promise<ProviderCallResult> {
+  const pre = await withRunnerTx(db, auth, async (tx) => {
+    const { item, flow } = await heldStep(tx, auth.runnerId, req);
+    const args = { ...req.args };
+    let manifest: { path: string; sha256: string; size: number }[] = [];
+    let target: Record<string, unknown>;
+    let calls: readonly ProviderCallMethod[];
+    if (isRollbackStep(flow)) {
+      const place = rollbackPlace(flow);
+      target = place.target;
+      // the environment is the one asked for, whatever the executor says
+      if ('env' in args) args.env = place.env;
+      calls = CALLS.rollback!;
+    } else {
+      const { node, c } = await heldDeliveryStep(tx, auth.runnerId, req);
+      if (node.node_kind !== 'release_deploy' || !c.slot || c.by_command)
+        throw new ApiFailure(403, 'runner.not_a_delivery_step');
+      const task = await stageTask(tx, flow.id, c.env_id, c.repo_id);
+      if (!task) throw new ApiFailure(409, 'release.task_missing');
+      target = (task.targetRef ?? {}) as Record<string, unknown>;
+      manifest = (task.artifactManifest ?? []) as typeof manifest;
+      calls = CALLS[c.slot] ?? [];
+    }
+    if (!calls.includes(req.method)) throw new ApiFailure(403, 'runner.call_not_in_step');
+    const { connectorId, userId } = isRollbackStep(flow)
+      ? rollbackAccount(flow)
+      : await deliveryAccount(tx, auth.runnerId, req);
+    const shared = await openConnector(tx, s, connectorId);
+    const plugin = s.connectors.get(shared.connector.pluginId);
+    if (!plugin || !isServedRelease(plugin)) throw new ApiFailure(409, 'runner.not_served');
+    const personal = userId ? await openPersonal(tx, s, connectorId, userId) : null;
+    if (!personal)
+      throw new ApiFailure(409, 'delivery.account_missing', { connector_ids: [connectorId] });
+    return {
+      ws: item.workspaceId,
+      plugin,
+      args,
+      manifest,
+      ctx: {
+        config: shared.config,
+        credential: shared.credential,
+        personal: personal.credential,
+        target,
+      },
+    };
+  });
+  // network outside the transaction; what the service says is the step's error
+  try {
+    return await callProvider(s, pre, req.method);
+  } catch (e) {
+    if (e instanceof ApiFailure) throw e;
+    throw new ApiFailure(502, 'provider.failed', { error: (e as Error).message.slice(0, 500) });
+  }
+}
+
+interface HeldCall {
+  ws: string;
+  plugin: ServedRelease;
+  args: Record<string, unknown>;
+  manifest: { path: string; sha256: string; size: number }[];
+  ctx: ReleaseContext;
+}
+
+async function callProvider(
+  s: SourceSettings,
+  pre: HeldCall,
+  method: ProviderCallMethod,
+): Promise<ProviderCallResult> {
+  const { plugin, ctx, args: a } = pre;
+  const str = (k: string) => String(a[k] ?? '');
+  switch (method) {
+    case 'publish': {
+      const want = (a.files ?? []) as { path: string; sha256: string }[];
+      const files = want.map((f) => {
+        const m = pre.manifest.find((x) => x.sha256 === f.sha256);
+        if (!m) throw new ApiFailure(404, 'artifact.not_found');
+        return { path: f.path, sha256: f.sha256, size: m.size };
+      });
+      if (!s.artifactLinkBase) throw new ApiFailure(409, 'runner.not_served');
+      return {
+        result: await plugin.publishLinks(ctx, {
+          version: str('version'),
+          commit: str('commit'),
+          files: artifactLinks(s.masterKey, s.artifactLinkBase, pre.ws, files),
+        }),
+      };
+    }
+    case 'release':
+      return {
+        result: await plugin.release(ctx, {
+          env: str('env'),
+          version: str('version'),
+          commit: str('commit'),
+          location: (a.location ?? {}) as Record<string, unknown>,
+          title: str('title'),
+        }),
+      };
+    case 'current':
+      return { result: await plugin.current(ctx, str('env')) };
+  }
+  const rb = plugin.rollback;
+  if (!rb) throw new ApiFailure(409, 'rollback.not_supported');
+  switch (method) {
+    case 'history':
+      return { result: await rb.history(ctx, str('env'), Math.min(Number(a.limit) || 50, 200)) };
+    case 'snapshot':
+      return {
+        result: await rb.snapshot(ctx, str('env'), a.revision == null ? null : str('revision')),
+      };
+    default:
+      return {
+        result: await rb.rollback(ctx, {
+          env: str('env'),
+          to_revision: str('to_revision'),
+          title: str('title'),
+          reason: str('reason'),
+        }),
+      };
+  }
 }

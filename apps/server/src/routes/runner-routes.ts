@@ -1,8 +1,12 @@
 // RunnerTransport over HTTP (docs/06 §5.3a): POST + JSON, frames capped at 64 KB. Authorization is
 // `Runner <runner_id>:<secret>` on every call except enrollment, which carries its one-time token.
+import fs from 'node:fs';
 import {
   ARTIFACT_LIMIT,
+  ProviderCallRequest,
+  ProviderCallResult,
   CheckAncestryRequest,
+  MergeOnServerResult,
   FetchArtifactRequest,
   HeldLease,
   UploadArtifactRequest,
@@ -28,11 +32,14 @@ import {
   type RunnerSettings,
   fetchCredential,
 } from '../service/runner-service.ts';
+import { ARTIFACT_LINK_PATH, artifactOfLink, type LinkParts } from '../service/artifact-links.ts';
 import { uploadEvidence } from '../service/evidence-service.ts';
 import {
   checkAncestry,
+  mergeOnServer,
   fetchArtifact,
   fetchStepSecrets,
+  providerCall,
   uploadArtifact,
 } from '../service/release-step-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
@@ -109,5 +116,21 @@ export function runnerRoutes(
     RUNNER_PATHS.checkAncestry,
     { ...opts, schema: { body: CheckAncestryRequest } },
     (req) => checkAncestry(db, sources, runnerAuth(req), req.body),
+  );
+  app.post<{ Body: ProviderCallRequest }>(
+    RUNNER_PATHS.providerCall,
+    { ...opts, schema: { body: ProviderCallRequest, response: { 200: ProviderCallResult } } },
+    (req) => providerCall(db, sources, runnerAuth(req), req.body),
+  );
+  // a connector service fetches the files it publishes by the short-lived link it was handed
+  app.get<{ Params: LinkParts }>(`${ARTIFACT_LINK_PATH}/:ws/:sha/:exp/:mac`, async (req, reply) => {
+    const file = artifactOfLink(sources.masterKey, artifactDir, req.params);
+    if (!file) return reply.code(404).send({ code: 'artifact.not_found', message: 'not found' });
+    return reply.type('application/octet-stream').send(fs.createReadStream(file));
+  });
+  app.post<{ Body: HeldLease }>(
+    RUNNER_PATHS.mergeOnServer,
+    { ...opts, schema: { body: HeldLease, response: { 200: MergeOnServerResult } } },
+    (req) => mergeOnServer(db, sources, runnerAuth(req), req.body),
   );
 }

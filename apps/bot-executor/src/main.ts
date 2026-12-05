@@ -32,6 +32,7 @@ import {
 import { ATLAS_DEFAULTS } from './steps/atlas.ts';
 import { envLogin } from './steps/env-login.ts';
 import { fixStep } from './steps/fix.ts';
+import { commandRelease } from './steps/command-release.ts';
 import { pluginCommand } from './steps/plugin-command.ts';
 import { prepareStep } from './steps/prepare.ts';
 import { releaseBuild } from './steps/release-build.ts';
@@ -204,6 +205,7 @@ const handlers: Record<string, StepHandler> = {
     labels,
   }),
   plugin_command: pluginCommand({ image: image.tag, workRoot, gitAuth, labels }),
+  command_release: commandRelease({ image: image.tag, workRoot, gitAuth, labels }),
   replay: replayStep({
     image: image.tag,
     workspaces,
@@ -217,7 +219,10 @@ const handlers: Record<string, StepHandler> = {
 const handlerFor = (step: { node_kind: string; config: Record<string, unknown> }) => {
   if (step.node_kind === 'host_prepare') return handlers.prepare!;
   if (step.node_kind === 'ai_agent') return handlers.fix!;
-  if (step.node_kind === 'release_deploy') return handlers.release_build!;
+  if (step.node_kind === 'release_deploy')
+    return String(step.config.action).startsWith('command_')
+      ? handlers.command_release!
+      : handlers.release_build!;
   if (step.node_kind === 'plugin_command') return handlers.plugin_command!;
   return handlers[String(step.config.action)] ?? null;
 };

@@ -239,6 +239,9 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../../packages/core-protocol
+      '@cloudcraft/kernel-git':
+        specifier: workspace:*
+        version: link:../../packages/kernel-git
       '@cloudcraft/mcp-tool-host':
         specifier: workspace:*
         version: link:../../packages/mcp-tool-host
@@ -327,6 +330,9 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../../packages/core-protocol
+      '@cloudcraft/kernel-git':
+        specifier: workspace:*
+        version: link:../../packages/kernel-git
       '@cloudcraft/llm-gateway':
         specifier: workspace:*
         version: link:../../packages/llm-gateway
@@ -456,6 +462,18 @@ importers:
 
   packages/core-protocol:
     dependencies:
+      '@cloudcraft/slot-contract':
+        specifier: workspace:*
+        version: link:../slot-contract
+      typebox:
+        specifier: 1.4.7
+        version: 1.4.7
+
+  packages/kernel-git:
+    dependencies:
+      '@cloudcraft/core-protocol':
+        specifier: workspace:*
+        version: link:../core-protocol
       typebox:
         specifier: 1.4.7
         version: 1.4.7
@@ -467,6 +485,12 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../core-protocol
+      typebox:
+        specifier: 1.4.7
+        version: 1.4.7
+
+  packages/slot-contract:
+    dependencies:
       typebox:
         specifier: 1.4.7
         version: 1.4.7

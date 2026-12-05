@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import {
   AttachReposRequest,
+  SetCodeSourceRequest,
   CreateEnvAccountRequest,
   CreateEnvironmentRequest,
   CreateTicketRequest,
@@ -40,6 +41,7 @@ import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
 import { markFinding, retrySecondReview } from '../service/second-review-service.ts';
 import { decideSourceRecall } from '../service/source-recall-service.ts';
 import * as src from '../service/source-service.ts';
+import * as codeSource from '../service/code-source-service.ts';
 import * as takeover from '../service/takeover-service.ts';
 import * as tk from '../service/ticket-service.ts';
 
@@ -180,6 +182,25 @@ export function sourceRoutes(
         page: q.page ?? 1,
         refresh: q.refresh === 1,
       });
+    },
+  );
+  app.get('/v1/workspaces/:ws/code-services', { schema: { params: Ws } }, async (req) =>
+    codeSource.listCodeServices(db, user(req), p<Static<typeof Ws>>(req).ws),
+  );
+  app.put(
+    '/v1/workspaces/:ws/repos/:id/code-source',
+    { schema: { params: Item, body: SetCodeSourceRequest } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return codeSource.setCodeSource(db, s, user(req), ws, id, req.body as SetCodeSourceRequest);
+    },
+  );
+  app.post(
+    '/v1/workspaces/:ws/repos/:id/code-source/check',
+    { schema: { params: Item } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return codeSource.checkCodeSource(db, s, user(req), ws, id);
     },
   );
   app.post(

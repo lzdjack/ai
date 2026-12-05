@@ -37,7 +37,8 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
 
 /**
  * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5), the connector
- * plugins named in CC_CONNECTOR_PLUGINS and the other plugins in CC_MODULE_PLUGINS.
+ * plugins named in CC_CONNECTOR_PLUGINS, those of the integrations service (CC_INTEGRATIONS_MCP_URL)
+ * and the other plugins in CC_MODULE_PLUGINS.
  */
 export async function sourceSettings(c: Config): Promise<SourceSettings> {
   const modules = await loadModules(
@@ -52,10 +53,17 @@ export async function sourceSettings(c: Config): Promise<SourceSettings> {
       c.CC_CONNECTOR_PLUGINS.split(',')
         .map((x) => x.trim())
         .filter(Boolean),
+      c.CC_INTEGRATIONS_MCP_URL
+        ? {
+            target: { url: c.CC_INTEGRATIONS_MCP_URL, token: c.CC_INTEGRATIONS_MCP_TOKEN ?? null },
+            timeoutMs: c.CC_INTEGRATIONS_TIMEOUT_MS,
+          }
+        : null,
     ),
     modules: modules.manifests,
     moduleEntries: modules.entries,
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
+    artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
   };
 }
 

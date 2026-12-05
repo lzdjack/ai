@@ -2,73 +2,23 @@
 // (docs/06 §4). A ticket-source plugin only reads its platform and normalises what it finds; dedup,
 // project matching, people and ticket creation are the core's, the same for every platform.
 import { Type, type Static, type TSchema } from 'typebox';
+import type {
+  IntakeCondition,
+  IntakeItem,
+  RemoteProject,
+  SourceState,
+} from '@cloudcraft/slot-contract';
+export type {
+  ExternalPerson,
+  IntakeCondition,
+  IntakeItem,
+  IntakeSnapshot,
+  RemoteProject,
+  SourceState,
+  TriggerWidget,
+} from '@cloudcraft/slot-contract';
+export { TRIGGER_WIDGET } from '@cloudcraft/slot-contract';
 import type { ConnectorManifest, VerifyResult } from './connectors.ts';
-
-/** Someone on the source platform, by the platform's own user id (never by display name, 06 §4.4). */
-export interface ExternalPerson {
-  external_id: string;
-  display: string;
-}
-
-/** One report as the plugin normalised it. */
-export interface IntakeItem {
-  /** the platform's stable id of the report */
-  external_id: string;
-  /** what people call it there (OKR-412) */
-  key: string;
-  url: string | null;
-  title: string;
-  /**
-   * which hand-over this is (06 §4.2): the change that moved it into the target state this time, or
-   * the node instance. Same report handed over again → a new delivery_key.
-   */
-  delivery_key: string;
-  /** when it entered the target state this time (ISO) */
-  entered_at: string;
-  /** false: it entered and left again while collection was down (06 §4.1, skipped_transient) */
-  still_in_target: boolean;
-  /** raw values the project's mappings turn into the core's (06 §4.3) */
-  priority_raw: string | null;
-  env_raw: string | null;
-  /** who fixes / who retests, as the plugin's role mapping says */
-  fixers: ExternalPerson[];
-  testers: ExternalPerson[];
-  /** the report as it stands: description, repro, environment, comments, attachments (untrusted) */
-  snapshot: IntakeSnapshot;
-  /** ids of the conditions this report matches (from the collect query) */
-  matched: string[];
-}
-
-export interface IntakeSnapshot {
-  body: string;
-  /** who reported it, as the platform shows them: for display only, never to find people (06 §4.4) */
-  reporter?: string | null;
-  environment: string | null;
-  affected_version: string | null;
-  comments: { author: string; body: string; at: string }[];
-  attachments: { name: string; url: string; size: number | null }[];
-}
-
-/**
- * How the connector drawer renders a field of manifest.triggerSchema (`{ [TRIGGER_WIDGET]: ... }` on
- * the property). Without it: a string is a text box, a union of literals a dropdown.
- * - remote-projects: an array of keys picked from listRemoteProjects
- * - query: the hand-written platform query that replaces the generated one (shown in the query bar)
- */
-export const TRIGGER_WIDGET = 'x-cc-widget';
-export type TriggerWidget = 'remote-projects' | 'query';
-
-export interface IntakeCondition {
-  id: string;
-  /** values of manifest.triggerSchema */
-  condition: Record<string, unknown>;
-}
-
-/** A remote project / queue the trigger can watch (06 §10.3: no hand-typed keys). */
-export interface RemoteProject {
-  key: string;
-  name: string;
-}
 
 /**
  * A ticket-source plugin (06 §4.1). The core calls it from cc-sys with the shared read-only
@@ -88,7 +38,7 @@ export interface TicketSourceConnector {
     credential: Record<string, unknown>,
   ): Promise<RemoteProject[]>;
   /** the platform's own query for a condition, shown read-only (e.g. generated JQL) */
-  queryText(condition: Record<string, unknown>): string;
+  queryText(condition: Record<string, unknown>): string | Promise<string>;
   /**
    * Reports in the target state of any condition. With `since`: those that entered after it,
    * including ones that left again (still_in_target false); without: what is there now (preview).
@@ -108,11 +58,6 @@ export interface TicketSourceConnector {
     credential: Record<string, unknown>,
     externalIds: string[],
   ): Promise<SourceState[]>;
-}
-
-export interface SourceState {
-  external_id: string;
-  state: 'open' | 'recalled' | 'closed';
 }
 
 // ---------- API ----------

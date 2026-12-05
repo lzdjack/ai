@@ -15,6 +15,7 @@ export * from './release-view.tsx';
 export * from './bundle-view.tsx';
 export * from './release-list.tsx';
 export * from './release-config.tsx';
+export * from './code-source.tsx';
 export * from './skills-page.tsx';
 export * from './settings.tsx';
 export * from './intake-parts.tsx';

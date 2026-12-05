@@ -18,6 +18,7 @@
     "@cloudcraft/connector-tita": "workspace:*",
     "@cloudcraft/connector-tita-apollo": "workspace:*",
     "@cloudcraft/core-protocol": "workspace:*",
+    "@cloudcraft/kernel-git": "workspace:*",
     "@cloudcraft/llm-gateway": "workspace:*",
     "@cloudcraft/module-rollback-apollo": "workspace:*",
     "@cloudcraft/module-token-cost": "workspace:*",

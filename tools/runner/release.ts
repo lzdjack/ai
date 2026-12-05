@@ -15,9 +15,9 @@ import type { DeliveryView } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { ROOT, browserReproOf, loadBugs, withSim } from '../fixtures/lib.ts';
+import { ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
 import { DEMO_TEST_BRANCH, botToken, seedDemoRepos } from '../fixtures/seed.ts';
-import { setupDemoProject } from './demo-project.ts';
+import { drillEngineFile, setupDemoProject } from './demo-project.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const argv = process.argv.slice(2);
@@ -121,22 +121,8 @@ await withSim(c, async (simBase) => {
     console.log(`· 个人账号：GitLab ${a1.identity}，Apollo ${a2.identity}`);
 
     // 3. executors
-    const engineFile = path.join(scratch, 'engine.json');
-    fs.writeFileSync(
-      engineFile,
-      JSON.stringify({
-        patches: Object.fromEntries(
-          [...bug.patches('fix')].map(([repo, f]) => [repo, fs.readFileSync(f, 'utf8')]),
-        ),
-        delivery: {
-          root_cause: `reference fix of ${bug.id}`,
-          summary: `applied the reference patch of ${bug.id}`,
-          repro_tests: [],
-          ...(browserReproOf(bug) ? { browser_repro: browserReproOf(bug) } : {}),
-          verification: 'drill: replayed by the host',
-        },
-      }),
-    );
+    // the reference fix with its reproduction (a browser one, or the bug's unit test added)
+    const engineFile = drillEngineFile(bug, scratch);
     h.startExecutor({
       CC_RUNNER_ENROLL_TOKEN: await h.enrollToken('release:try bot'),
       CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
