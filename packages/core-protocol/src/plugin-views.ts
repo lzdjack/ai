@@ -85,6 +85,11 @@ export const PluginViewItem = Type.Object({
   page: Nullable(Type.Enum(VIEW_PAGES)),
   /** the plugin's own interface (MCP Apps, plugin-apps.ts); null: none */
   ui: Nullable(Type.String()),
+  /**
+   * what the plugin may do through the Host API (06 §12.3): the core finds a page by what it can do,
+   * never by a plugin's name (「看回滚详情」 opens the Dock page of the plugin holding releases.rollback)
+   */
+  host_scopes: Type.Array(Type.String()),
 });
 export type PluginViewItem = Static<typeof PluginViewItem>;
 

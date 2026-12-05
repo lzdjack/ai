@@ -5,10 +5,11 @@
 import type { PluginViewItem, TokenCostSummary } from '@cloudcraft/core-protocol';
 import { BoltIcon, useT } from '@cloudcraft/ui-kit';
 import { useMemo } from 'react';
-import { useRead, type RollbackPageCalls } from './rollback-data.ts';
+import { useRead } from './plugin-read.ts';
+import type { PluginCalls } from './plugin-slots.tsx';
 
 /** what the capsule reads through: the plugin tools and the caller's gates */
-export type TokenCostCalls = RollbackPageCalls;
+export type TokenCostCalls = PluginCalls;
 
 const yuan = (n: number) => `¥${n.toFixed(1)}`;
 
