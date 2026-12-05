@@ -12,3 +12,5 @@ swagger_parser:
   enums_to_json: true
   unknown_enum_value: true
   mark_files_as_generated: true
+  # 必填但可为空的字段照发 null（字段上标 includeIfNull: true）；可选字段为空就不发（服务端可选字段不收 null，例如 ticket_id 要求是 uuid）
+  include_if_null: true
