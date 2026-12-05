@@ -6,6 +6,29 @@
 // Arguments and results are the code-source connector's, written as JSON (structuredContent). A slot
 // name carries its version, so fields can be added later without breaking older services.
 import { Type, type Static } from 'typebox';
+import type { SlotResult } from '@cloudcraft/slot-contract';
+
+// The contract itself is its own package, the one a service needs (06 §12.5).
+export {
+  ArtifactLink,
+  CATALOG_URI,
+  CONNECTION_META,
+  CONNECTOR_META,
+  CONTRACT_VERSION,
+  Catalog,
+  Connection,
+  ConnectorType,
+  MERGE_REFUSAL_FIELD,
+  REQUIRED_SLOTS,
+  ROLLBACK_SLOTS,
+  SLOTS,
+  SLOT_SCHEMAS,
+  fillTemplate,
+  isSlot,
+  type Slot as ServiceSlot,
+  type SlotArgs,
+  type SlotResult,
+} from '@cloudcraft/slot-contract';
 
 /** The core's own implementations, as connector plugin ids: no vendor in them, never a plugin. */
 export const KERNEL_GIT = 'kernel.git';
@@ -14,6 +37,7 @@ export const KERNEL_CONNECTORS = [KERNEL_GIT, KERNEL_COMMAND] as const;
 export const isKernelConnector = (id: string) =>
   (KERNEL_CONNECTORS as readonly string[]).includes(id);
 
+/** What a repository bound to a service may have done there (M2u-1). */
 export const CODE_SLOTS = [
   'code.git_access@1',
   'code.list_branches@1',
@@ -24,100 +48,11 @@ export const CODE_SLOTS = [
   'code.merge@1',
 ] as const;
 export type CodeSlot = (typeof CODE_SLOTS)[number];
-/** Defined for services to write against; bound from M2u-3 when the official integrations move. */
-export const OTHER_SLOTS = ['tickets.pull@1', 'release.publish@1', 'release.rollback@1'] as const;
-export const SLOTS = [...CODE_SLOTS, ...OTHER_SLOTS] as const;
-export type Slot = (typeof SLOTS)[number];
-export const isSlot = (s: string | null | undefined): s is Slot =>
-  !!s && (SLOTS as readonly string[]).includes(s);
 
 /** A service a repository can be bound to must give the Bot a way to the code. */
 export const REQUIRED_CODE_SLOT: CodeSlot = 'code.git_access@1';
 
-// ---------- arguments and results ----------
-
-/** Every code slot is about one repository of the service, by its own path (`group/name`). */
-const Repo = { repo: Type.String({ minLength: 1, maxLength: 300 }) };
-
-/** code.git_access: a short-lived way to fetch and push, used by the Bot and by the core's merge. */
-export const GitAccessArgs = Type.Object(Repo);
-export const GitAccess = Type.Object({
-  clone_url: Type.String({ pattern: '^https?://' }),
-  /** sent over HTTP as Basic `username:token`; empty: none */
-  token: Type.String(),
-  /** most Git servers take any user name with a token; default `x` */
-  username: Type.Optional(Type.String()),
-  default_branch: Type.String(),
-});
-export type GitAccess = Static<typeof GitAccess>;
-
-export const ListBranchesArgs = Type.Object({ ...Repo, search: Type.Optional(Type.String()) });
-export const BranchList = Type.Object({
-  items: Type.Array(
-    Type.Object({
-      name: Type.String(),
-      commit: Type.String(),
-      default: Type.Boolean(),
-      protected: Type.Boolean(),
-    }),
-  ),
-});
-
-export const BranchHeadArgs = Type.Object({ ...Repo, branch: Type.String() });
-export const BranchHead = Type.Object({ commit: Type.Union([Type.String(), Type.Null()]) });
-
-export const IsAncestorArgs = Type.Object({
-  ...Repo,
-  ancestor: Type.String(),
-  descendant: Type.String(),
-});
-export const IsAncestor = Type.Object({ is_ancestor: Type.Boolean() });
-
-export const OpenMrArgs = Type.Object({
-  ...Repo,
-  source: Type.String(),
-  target: Type.String(),
-  title: Type.String(),
-  description: Type.String(),
-});
-export const MrInfo = Type.Object({
-  iid: Type.String(),
-  state: Type.Union([Type.Literal('open'), Type.Literal('merged'), Type.Literal('closed')]),
-  head_sha: Type.Union([Type.String(), Type.Null()]),
-  merge_sha: Type.Union([Type.String(), Type.Null()]),
-  web_url: Type.Union([Type.String(), Type.Null()]),
-});
-export const GetMrArgs = Type.Object({ ...Repo, iid: Type.String() });
-/**
- * code.merge: with a merge commit, only if the source head is still expected_sha. Refusing, the
- * result is an error (`isError`) whose structuredContent `merge_refusal` says why (MergeRefusal).
- */
-export const MergeArgs = Type.Object({
-  ...Repo,
-  iid: Type.String(),
-  expected_sha: Type.String(),
-  message: Type.String(),
-});
-export const MERGE_REFUSAL_FIELD = 'merge_refusal';
-
-export const SLOT_ARGS = {
-  'code.git_access@1': GitAccessArgs,
-  'code.list_branches@1': ListBranchesArgs,
-  'code.branch_head@1': BranchHeadArgs,
-  'code.is_ancestor@1': IsAncestorArgs,
-  'code.open_mr@1': OpenMrArgs,
-  'code.get_mr@1': GetMrArgs,
-  'code.merge@1': MergeArgs,
-} as const;
-export const SLOT_RESULTS = {
-  'code.git_access@1': GitAccess,
-  'code.list_branches@1': BranchList,
-  'code.branch_head@1': BranchHead,
-  'code.is_ancestor@1': IsAncestor,
-  'code.open_mr@1': MrInfo,
-  'code.get_mr@1': MrInfo,
-  'code.merge@1': MrInfo,
-} as const;
+export type GitAccess = SlotResult<'code.git_access@1'>;
 
 // ---------- the kernel connectors' settings ----------
 

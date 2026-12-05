@@ -11,6 +11,7 @@
   "scripts": {
     "prepare": "lefthook install",
     "verify": "node tools/verify.mjs",
+    "contract:pack": "node tools/contract-pack.mjs",
     "gen": "node tools/gen.mjs",
     "i18n:sync": "tsx tools/i18n/sync.ts",
     "i18n:check": "tsx tools/i18n/check.ts",

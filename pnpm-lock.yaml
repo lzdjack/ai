@@ -462,6 +462,9 @@ importers:
 
   packages/core-protocol:
     dependencies:
+      '@cloudcraft/slot-contract':
+        specifier: workspace:*
+        version: link:../slot-contract
       typebox:
         specifier: 1.4.7
         version: 1.4.7
@@ -482,6 +485,12 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../core-protocol
+      typebox:
+        specifier: 1.4.7
+        version: 1.4.7
+
+  packages/slot-contract:
+    dependencies:
       typebox:
         specifier: 1.4.7
         version: 1.4.7

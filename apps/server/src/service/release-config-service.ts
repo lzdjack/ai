@@ -5,6 +5,7 @@ import {
   grants,
   type ReleaseConfigRequest,
   type ReleaseSettingsView,
+  withSchemaDefaults,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { Value } from 'typebox/value';
@@ -167,7 +168,7 @@ export function saveReleaseConfig(
     checkEnvMap(envMap);
     let fields: Record<string, unknown> = own;
     if (plugin.manifest.targetSchema) {
-      fields = Value.Default(plugin.manifest.targetSchema, structuredClone(own)) as Record<
+      fields = withSchemaDefaults(plugin.manifest.targetSchema, structuredClone(own)) as Record<
         string,
         unknown
       >;

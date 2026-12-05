@@ -9,6 +9,7 @@
     "./envelope": "./src/envelope.ts"
   },
   "dependencies": {
+    "@cloudcraft/slot-contract": "workspace:*",
     "typebox": "1.4.7"
   }
 }

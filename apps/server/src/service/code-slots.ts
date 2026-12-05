@@ -9,7 +9,7 @@ import {
   MERGE_REFUSAL_FIELD,
   MergeRefused,
   REQUIRED_CODE_SLOT,
-  SLOT_RESULTS,
+  SLOT_SCHEMAS,
   isCodeSource,
   isSlot,
   type CodeSlot,
@@ -109,7 +109,7 @@ export async function callSlot<T>(
     if (slot === 'code.merge@1' && why && REFUSALS.includes(why)) throw new MergeRefused(why, text);
     throw new ApiFailure(502, 'code_slot.failed', { slot, error: text });
   }
-  if (!Value.Check(SLOT_RESULTS[slot], r.structuredContent))
+  if (!Value.Check(SLOT_SCHEMAS[slot][1], r.structuredContent))
     throw new ApiFailure(502, 'code_slot.bad_result', { slot });
   return r.structuredContent as T;
 }

@@ -34,6 +34,7 @@ import {
   type UnmatchedItemRow,
   type DeleteConfigQuery,
   type DeleteResult,
+  withSchemaDefaults,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
@@ -104,7 +105,11 @@ async function sourceConnector(tx: Tx, s: SourceSettings, connectorId: string) {
 const mappingOf = <T>(v: unknown, d: T): T =>
   v && typeof v === 'object' && 'default' in v ? (v as T) : d;
 
-function triggerRow(t: typeof triggers.$inferSelect, plugin: TicketSourceConnector): TriggerRow {
+/** A trigger as listed; its query is asked of the plugin outside the transaction (a service may answer). */
+async function triggerRow(
+  t: typeof triggers.$inferSelect,
+  plugin: TicketSourceConnector,
+): Promise<TriggerRow> {
   const condition = t.condition as Record<string, unknown>;
   return {
     id: t.id,
@@ -115,7 +120,7 @@ function triggerRow(t: typeof triggers.$inferSelect, plugin: TicketSourceConnect
     retry_count: t.retryCount,
     stale_after_sec: t.staleAfterSec,
     condition,
-    query_text: plugin.queryText(condition),
+    query_text: await plugin.queryText(condition),
     priority_mapping: mappingOf(t.priorityMapping, DEFAULT_PRIORITY_MAPPING),
     env_field_mapping: mappingOf(t.envFieldMapping, DEFAULT_ENV_MAPPING),
     collect_since: t.collectSince.toISOString(),
@@ -125,7 +130,7 @@ function triggerRow(t: typeof triggers.$inferSelect, plugin: TicketSourceConnect
 
 /** The condition with the plugin's defaults filled in; 400 naming the fields that are wrong. */
 function checkedCondition(plugin: TicketSourceConnector, raw: Record<string, unknown>) {
-  const v = Value.Default(plugin.manifest.triggerSchema, structuredClone(raw)) as Record<
+  const v = withSchemaDefaults(plugin.manifest.triggerSchema, structuredClone(raw)) as Record<
     string,
     unknown
   >;
@@ -141,14 +146,14 @@ function checkedCondition(plugin: TicketSourceConnector, raw: Record<string, unk
 
 // ---------- triggers (who manages projects) ----------
 
-export function listTriggers(
+export async function listTriggers(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   connectorId: string,
 ) {
-  return inWorkspace(db, userId, ws, async (tx) => {
+  const got = await inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:projects:manage');
     const { plugin } = await sourceConnector(tx, s, connectorId);
     const rows = await tx
@@ -156,15 +161,20 @@ export function listTriggers(
       .from(triggers)
       .where(and(eq(triggers.connectorId, connectorId), isNull(triggers.deletedAt)))
       .orderBy(asc(triggers.createdAt));
-    return { items: rows.map((t) => triggerRow(t, plugin)), next_cursor: null, has_more: false };
+    return { rows, plugin };
   });
+  return {
+    items: await Promise.all(got.rows.map((t) => triggerRow(t, got.plugin))),
+    next_cursor: null,
+    has_more: false,
+  };
 }
 
 /**
  * One project's trigger on this connector, created or changed (06 §4.1). A new trigger only takes
  * reports that enter the target state from now on. Collection is queued at once.
  */
-export function saveTrigger(
+export async function saveTrigger(
   db: Db,
   s: SourceSettings,
   userId: string,
@@ -172,7 +182,7 @@ export function saveTrigger(
   connectorId: string,
   req: SaveTriggerRequest,
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+  const got = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, 'core:projects:manage');
     const { connector, plugin } = await sourceConnector(tx, s, connectorId);
     if (connector.status !== 'enabled') throw new ApiFailure(409, 'connector.disabled');
@@ -210,8 +220,9 @@ export function saveTrigger(
       singletonKey: singletonOf(connectorId),
       payload: { connector_id: connectorId },
     });
-    return triggerRow(row, plugin);
+    return { row, plugin };
   });
+  return triggerRow(got.row, got.plugin);
 }
 
 /** Soft delete (06 §2.11); a restore collects from then on, never the reports it missed. */
@@ -266,7 +277,7 @@ export async function previewTrigger(
     });
     return {
       total: r.total,
-      query_text: o.plugin.queryText(condition),
+      query_text: await o.plugin.queryText(condition),
       items: r.items.map((i) => ({
         key: i.key,
         title: i.title,

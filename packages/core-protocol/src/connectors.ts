@@ -2,6 +2,26 @@
 // its platform; the core never branches on which platform it is. Credentials reach a connector in
 // memory for one call and are stored only as envelopes (06 §2.10).
 import { Type, type Static, type TSchema } from 'typebox';
+import type {
+  ConfigSnapshot,
+  LiveVersion,
+  MergeRefusal,
+  MergeRequestInfo,
+  ReleaseRecord,
+  RemoteBranch,
+  RemoteRepo,
+  VerifyResult,
+} from '@cloudcraft/slot-contract';
+export type {
+  ConfigSnapshot,
+  LiveVersion,
+  MergeRefusal,
+  MergeRequestInfo,
+  ReleaseRecord,
+  RemoteBranch,
+  RemoteRepo,
+  VerifyResult,
+} from '@cloudcraft/slot-contract';
 import type { RollbackMethod } from './api-rollback.ts';
 import type { TicketSourceConnector } from './intake.ts';
 import { Page } from './schema-kit.ts';
@@ -46,25 +66,22 @@ export interface ConnectorManifest {
   notifyKinds?: PluginNotifyKind[];
 }
 
-export interface VerifyResult {
-  ok: boolean;
-  latency_ms: number;
-  identity: string | null;
-  scopes: string[];
-  /** the account may merge into protected branches: shown as a warning (least privilege) */
-  has_merge_perm: boolean | null;
-  visible_repo_count: number | null;
-  error_raw?: string;
-}
-
-export interface RemoteRepo {
-  remote_id: string;
-  path: string;
-  name: string;
-  description: string | null;
-  default_branch: string;
-  clone_url: string;
-  web_url: string | null;
+/**
+ * A plugin schema's `default`s filled in where a value is missing, nested objects included. Works on
+ * plain JSON Schema as well as TypeBox's: the schemas of a connector service come as JSON (06 §12.5),
+ * which `Value.Default` does not fill.
+ */
+export function withSchemaDefaults(schema: unknown, value: unknown): unknown {
+  const s = (schema ?? {}) as { properties?: Record<string, unknown>; default?: unknown };
+  let v = value === undefined && s.default !== undefined ? structuredClone(s.default) : value;
+  if (s.properties && v && typeof v === 'object' && !Array.isArray(v)) {
+    v = { ...(v as Record<string, unknown>) };
+    for (const [k, sub] of Object.entries(s.properties)) {
+      const filled = withSchemaDefaults(sub, (v as Record<string, unknown>)[k]);
+      if (filled !== undefined) (v as Record<string, unknown>)[k] = filled;
+    }
+  }
+  return v;
 }
 
 export interface CodeSourceConnector {
@@ -116,7 +133,9 @@ export interface CodeSourceConnector {
     branch: string,
   ): Promise<string | null>;
   /** how the executor authenticates git over HTTP with this credential */
-  gitAuth(credential: Record<string, unknown>): { header: string; value: string };
+  gitAuth(
+    credential: Record<string, unknown>,
+  ): { header: string; value: string } | Promise<{ header: string; value: string }>;
   /**
    * Opens a change request source → target, or returns the open one for the same pair (one active
    * MR per ticket, repo and direction; a rework round pushes onto it, 06 §6.3).
@@ -154,26 +173,6 @@ export interface CodeSourceConnector {
   ): Promise<boolean>;
 }
 
-export interface RemoteBranch {
-  name: string;
-  commit: string;
-  /** the platform's default branch */
-  default: boolean;
-  protected: boolean;
-}
-
-export interface MergeRequestInfo {
-  /** the platform's number of the change request (GitLab iid) */
-  iid: string;
-  state: 'open' | 'merged' | 'closed';
-  /** current head of the source branch while open */
-  head_sha: string | null;
-  merge_sha: string | null;
-  web_url: string | null;
-}
-
-/** Why a merge was refused (06 §6.5): the step fails with this reason and a person decides. */
-export type MergeRefusal = 'conflict' | 'head_changed' | 'forbidden' | 'not_open' | 'other';
 export class MergeRefused extends Error {
   constructor(
     readonly reason: MergeRefusal,
@@ -203,50 +202,17 @@ export interface ArtifactFile {
   data: Buffer;
 }
 
-/** What an environment runs now, as the provider reads it back (craft verify). */
-export interface LiveVersion {
-  version: string;
-  commit: string;
-  /** provider's own id of what is live (Apollo release id), stored as verified_revision */
-  revision: string;
-}
-
-/** One published version of an environment, whoever published it (06 §7.4 item 4). */
-export interface ReleaseRecord {
-  revision: string;
-  /** null: what was published names no version of this target */
-  version: string | null;
-  commit: string | null;
-  title: string;
-  by: string;
-  at: string;
-  /** what the environment runs now */
-  active: boolean;
-  /** taken off by an earlier rollback */
-  withdrawn: boolean;
-}
-
-/** Everything one published version configures: the whole namespace, not only this target's item. */
-export interface ConfigSnapshot {
-  revision: string;
-  version: string | null;
-  commit: string | null;
-  items: Record<string, string>;
-  /** the items that switch this target's own version; the others come back with it */
-  own_keys: string[];
-  /** changed by someone on the provider but not published (only of what is live) */
-  unpublished: string[];
+export interface RollbackScope {
+  scope: string;
+  keys: string[];
+  /** the place in words, as the provider calls it (cluster, namespace) */
+  labels?: string[];
 }
 
 /** What a provider can roll an environment back with; runs in the release executor like the rest. */
 export interface ReleaseRollback {
   /** where the target's version lives: targets with the same scope are rolled back together */
-  scopeOf(target: Record<string, unknown>): {
-    scope: string;
-    keys: string[];
-    /** the place in words, as the provider calls it (cluster, namespace) */
-    labels?: string[];
-  };
+  scopeOf(target: Record<string, unknown>): RollbackScope;
   /** newest first */
   history(ctx: ReleaseContext, env: string, limit: number): Promise<ReleaseRecord[]>;
   /** revision null: what is live; the result is null when there is no such version */

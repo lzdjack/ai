@@ -492,18 +492,20 @@ export async function fetchCredential(
       return { svc, key };
     }
     const plugin = codeSourceOf(sources.connectors, row.connector.pluginId);
-    const h = plugin.gitAuth(
-      openSecret(sources.masterKey, {
-        ciphertext: row.secret.ciphertext,
-        wrappedDek: row.secret.wrappedDek,
-      }),
-    );
-    const env = sealToRunner(key.publicKey, key.keyFingerprint, req.secret_id, {
-      git_http_header: `${h.header}: ${h.value}`,
+    const credential = openSecret(sources.masterKey, {
+      ciphertext: row.secret.ciphertext,
+      wrappedDek: row.secret.wrappedDek,
     });
     await record(row.secret.keyEpoch);
-    return env;
+    // asked between the transactions: a connector of a service answers over the network (06 §12.5)
+    return { plugin, credential, key };
   });
+  if ('plugin' in out && out.plugin && out.credential) {
+    const h = await out.plugin.gitAuth(out.credential);
+    return sealToRunner(out.key.publicKey, out.key.keyFingerprint, req.secret_id, {
+      git_http_header: `${h.header}: ${h.value}`,
+    });
+  }
   if (!('svc' in out)) return out;
   const header = headerOf((await accessOf(out.svc)).credential);
   if (!header) throw new ApiFailure(409, 'code_slot.no_git_access');
