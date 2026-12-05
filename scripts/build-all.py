@@ -118,6 +118,7 @@ RENDERS = [
     ("v5/pc-import-yaml.html", "", "pages/PC-插件市场-导入YAML"),
     ("v5/pc-import-yaml-err.html", "", "pages/PC-插件市场-导入YAML-写错"),
     ("v5/pc-connect-mcp.html", "", "pages/PC-插件市场-接入MCP"),
+    ("v5/pc-connect-mcp-ui.html", "", "pages/PC-插件市场-接入MCP-带界面", 1440, 1140),
     ("v5/pc-plugin-settings.html", "", "pages/PC-插件设置抽屉"),
     ("v5/pc-plugin-tabs-more.html", "", "pages/PC-工单-插件标签更多"),
     ("v5/onboard-pc-0-ai.html", "", "pages/PC-步骤器-0-连接AI"),
