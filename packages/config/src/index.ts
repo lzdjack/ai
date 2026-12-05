@@ -30,6 +30,10 @@ export const ConfigSchema = Type.Object({
   /** sim 的 DNS 服务（UDP），域名验证查 TXT 记录用 */
   CC_SIM_DNS_PORT: Port(4253),
   CC_WEB_PORT: Port(4300),
+  /** 插件自带界面的中转页（06 §12.2「两种渲染」）：cc-app 在这个端口另开一个源，只放中转页 */
+  CC_APP_SANDBOX_PORT: Port(4140),
+  /** 部署时中转页对外的地址（单独的域名），不填用 http://127.0.0.1:<CC_APP_SANDBOX_PORT>/ */
+  CC_APP_SANDBOX_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   /** 企业管理后台 /admin 的开发服务器；工作台前端把 /admin 转给它，平时从 4300 打开 */
   CC_ADMIN_WEB_PORT: Port(4330),
   // 模型接入（06 §11.1）：协议 + Base URL + 模型 + 密钥。密钥只有模型代理进程读取
@@ -134,6 +138,8 @@ export const ConfigSchema = Type.Object({
   CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),
   // 插件事件（06 §12.3）：一次最多跑多久、失败共试几次、第一次隔多久重试（之后翻倍）、同时投几个、每个最多用多少内存
   CC_PLUGIN_TIMEOUT_MS: Type.Integer({ minimum: 100, default: 5000 }),
+  // 插件自带界面一份最大多少 KB（打成一个 HTML，脚本样式都在里面）
+  CC_PLUGIN_APP_MAX_KB: Type.Integer({ minimum: 64, maximum: 65536, default: 4096 }),
   CC_PLUGIN_EVENT_ATTEMPTS: Type.Integer({ minimum: 1, default: 5 }),
   CC_PLUGIN_RETRY_SECONDS: Type.Integer({ minimum: 1, default: 10 }),
   CC_PLUGIN_CONCURRENCY: Type.Integer({ minimum: 1, default: 8 }),

@@ -5,6 +5,7 @@
 import { Type, type Static } from 'typebox';
 import type { McpToolResult, PluginCall } from './capabilities.ts';
 import type { PluginViewContent, PluginViewRequest } from './plugin-views.ts';
+import type { McpUiResourceContent, PluginResourceRequest } from './plugin-apps.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 
@@ -81,6 +82,11 @@ export interface PluginEntry {
     view: PluginViewRequest,
     host: HostAccess,
   ) => PluginViewContent | null | Promise<PluginViewContent | null>;
+  /** one of its interfaces (`views[].ui`), as an item of MCP `resources/read` contents */
+  onResource?: (
+    req: PluginResourceRequest,
+    host: HostAccess,
+  ) => McpUiResourceContent | Promise<McpUiResourceContent>;
 }
 
 // ---------- reading ----------

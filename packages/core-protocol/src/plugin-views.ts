@@ -1,7 +1,8 @@
 // What plugins show in the interface (docs/06 §12.2 `views`, §12.3 item 5; design PC-插件运行态规范):
 // a view sits in one of the slots and is drawn by the core as a native card from what the plugin's
-// `onView` answers; the 「插件设置」 drawer is drawn from `contributes.configuration`; an action a plugin
-// wants done waits in the bell as a confirmation card. Sandboxed micro-apps (L3) are not in phase one.
+// `onView` answers, or a page or tab is the plugin's own interface (plugin-apps.ts); the 「插件设置」
+// drawer is drawn from `contributes.configuration`; an action a plugin wants done waits in the bell as
+// a confirmation card.
 import { Type, type Static } from 'typebox';
 import { PluginActionField } from './capabilities.ts';
 import { BADGE_TONES } from './host-api.ts';
@@ -82,6 +83,8 @@ export const PluginViewItem = Type.Object({
   has_settings: Type.Boolean(),
   /** a page the core draws through the plugin's tools; null: a card from `onView` */
   page: Nullable(Type.Enum(VIEW_PAGES)),
+  /** the plugin's own interface (MCP Apps, plugin-apps.ts); null: none */
+  ui: Nullable(Type.String()),
 });
 export type PluginViewItem = Static<typeof PluginViewItem>;
 
@@ -101,6 +104,8 @@ export type PluginTheme = Static<typeof PluginTheme>;
 export const PluginViewList = Type.Object({
   items: Type.Array(PluginViewItem),
   themes: Type.Array(PluginTheme),
+  /** the sandbox page on an origin of its own that plugin interfaces are rendered in */
+  app_sandbox_url: Type.String(),
 });
 export type PluginViewList = Static<typeof PluginViewList>;
 
