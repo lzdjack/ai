@@ -823,9 +823,9 @@ def _pl_tab(bg, ic):
     return t[:a] + f'<span class="ap" style="background:{bg};display:flex;align-items:center;justify-content:center;color:#fff">{I(ic, 22, 2.3)}</span>' + t[b:]
 
 
-def _pl_head(name, src, switch=True):
+def _pl_head(name, plugin, src, switch=True):
     chev = I("chevd", 18, 2.4, "color:var(--text-3);margin-left:4px") if switch else ""
-    return (f'<div class="pad"><div class="row" style="margin-top:6px"><div class="grow"><div class="cap">来自插件 · {src}</div>'
+    return (f'<div class="pad"><div class="row" style="margin-top:6px"><div class="grow"><div class="cap">来自插件「{plugin}」· {src}</div>'
             f'<div class="lgt row" style="align-items:center">{name}{chev}</div></div><span class="me">林</span></div></div>')
 
 
@@ -868,7 +868,7 @@ def _tc_body():
 
 
 def m_plugin_page():
-    return phone(_pl_head("Token 费用", "官方") + _tc_body() + _pl_tab(TC_BG, "zap"))
+    return phone(_pl_head("Token 费用", "Token 费用", "官方") + _tc_body() + _pl_tab(TC_BG, "zap"))
 
 
 def m_plugin_switch():
@@ -881,10 +881,10 @@ def m_plugin_switch():
             '<div class="f12 t3 w6" style="padding:4px 14px 6px">插件页面 · 4</div>'
             + it(RB_BG, "history", "紧急回滚", "官方")
             + it(TC_BG, "zap", "Token 费用", "官方", True)
-            + it(BD_BG, "list", "看板", "企业自定义")
+            + it(BD_BG, "list", "看板", "企业自定义 · 研发看板服务")
             + it(WK_BG, "book", "质量周报", "企业自定义", tag='<span class="tg tg-n">电脑上看</span>')
             + '<div class="f11 t3" style="padding:8px 14px 4px;line-height:1.5;border-top:1px solid var(--hair);margin-top:4px">选中的放在底栏；顺序和电脑上的 Dock 一致</div></div>')
-    return phone(_pl_head("Token 费用", "官方") + _tc_body() + _pl_tab(TC_BG, "zap") + menu)
+    return phone(_pl_head("Token 费用", "Token 费用", "官方") + _tc_body() + _pl_tab(TC_BG, "zap") + menu)
 
 
 def m_plugin_desktop():
@@ -893,7 +893,7 @@ def m_plugin_desktop():
            + I("monitor", 26, 2) + '</div>'
            '<div class="f16 w7" style="margin-top:12px">请在电脑上打开</div>'
            '<div class="f12 t2" style="margin-top:6px;line-height:1.55">「质量周报」的页面只做了电脑版。<br>在电脑上打开云匠，从左侧 Dock 进入。</div></div></div>')
-    return phone(_pl_head("质量周报", "企业自定义") + box + _pl_tab(WK_BG, "book"))
+    return phone(_pl_head("质量周报", "质量周报", "企业自定义") + box + _pl_tab(WK_BG, "book"))
 
 
 BOARDS = {
