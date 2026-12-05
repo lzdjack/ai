@@ -382,3 +382,36 @@ span.pl-fold-it {
   padding: 36px 0;
   color: var(--text-3);
 }
+
+/* 插件自带界面（MCP Apps）：沙箱页铺满所在区域，界面说准备好了才露出来 */
+.pl-app {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+}
+.pl-app-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  visibility: hidden;
+}
+.pl-app-frame.is-ready {
+  visibility: visible;
+}
+.pl-app-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 36px;
+}
+/* Dock 页整块交给插件界面：它自己画面板（可以是主区加右栏） */
+.pl-app-page {
+  min-width: 0;
+  min-height: 0;
+}

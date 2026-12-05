@@ -83,6 +83,7 @@ import type {
   AdminHandoff,
   NotificationList,
   McpToolResult,
+  PluginAppResource,
   PluginSettingsView,
   PluginViewList,
   RenderViewResult,
@@ -550,6 +551,11 @@ export function pluginCalls(ws: string): RollbackPageCalls {
         'POST',
         `${w}/modules/${encodeURIComponent(id)}/views/${encodeURIComponent(view)}/render`,
         ticketId ? { ticket_id: ticketId } : {},
+      ),
+    app: (id, view, ticketId) =>
+      call<PluginAppResource>(
+        'GET',
+        `${w}/modules/${encodeURIComponent(id)}/views/${encodeURIComponent(view)}/app${ticketId ? `?ticket_id=${ticketId}` : ''}`,
       ),
     callTool: (id, tool, body) =>
       call<McpToolResult>(
