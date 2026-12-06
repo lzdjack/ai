@@ -332,11 +332,13 @@ export async function startMcpAppService(o: {
   return svc;
 }
 
-// 单独跑：node fixtures/mcp-app-service/index.ts（令牌取 BOARD_TOKEN，端口取 BOARD_PORT）
+// 单独跑：node fixtures/mcp-app-service/index.ts（令牌取 BOARD_TOKEN，端口取 BOARD_PORT；
+// 带 BOARD_MANIFEST=<插件编号> 就提供清单）
 if (import.meta.url === `file://${process.argv[1]}`) {
   const s = await startMcpAppService({
     token: process.env.BOARD_TOKEN ?? 'board-demo',
     port: Number(process.env.BOARD_PORT ?? 4185),
+    ...(process.env.BOARD_MANIFEST ? { manifest: process.env.BOARD_MANIFEST } : {}),
   });
   console.log(`测试 MCP 服务：${s.url}`);
 }

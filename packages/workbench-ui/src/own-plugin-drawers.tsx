@@ -27,6 +27,8 @@ import {
 import {
   WarnIcon,
   CheckBoldIcon,
+  LockIcon,
+  Seg,
   CheckIcon,
   FileIcon,
   LayersIcon,
@@ -376,20 +378,25 @@ function McpDrawer(p: DrawerProps) {
   const [place, setPlace] = useState<CustomPlace>(own?.place ?? 'both');
   const [offers, setOffers] = useState<McpOffer[] | null>(null);
   const [appOffers, setAppOffers] = useState<McpAppOffer[]>([]);
+  /** what the service declares (06 §12.7 第 1 条), or the draft made of its tools; null: not asked yet */
+  const [found, setFound] = useState<{ declared: boolean; manifest: Manifest } | null>(null);
+  const [tab, setTab] = useState<'form' | 'raw'>('form');
   /** where each interface goes, by its address at the service */
   const [apps, setApps] = useState<ReadonlyMap<string, McpAppChoice>>(
     new Map((was?.apps ?? []).map((a) => [a.uri, a])),
   );
-  const [scopes, setScopes] = useState<ReadonlySet<HostScope>>(new Set(was?.host_scopes));
   const [probing, setProbing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  const declared = found ? found.declared : !!was?.declared;
+  const draft = found ? !found.declared : !!was && !was.declared;
   const signed = who === 'person' && how === 'signed';
   const asks = who !== 'none' && !signed;
-  const kept = !!was && was.url === url.trim() && was.who === who && was.how === how;
+  const kept =
+    !!was && was.url === url.trim() && (was.declared || (was.who === who && was.how === how));
   const reach = {
     url: url.trim(),
     who,
@@ -397,12 +404,16 @@ function McpDrawer(p: DrawerProps) {
     ...(asks && token.trim() ? { token: token.trim() } : {}),
   };
   const filled = /^https?:\/\/\S+$/.test(reach.url) && (!asks || !!token.trim() || kept);
+  const manifest = found?.manifest ?? null;
+  // a declared plugin is named and drawn by its manifest
+  const shownName = declared && manifest?.name ? manifest.name : name;
 
   /** anything about the service changed: what it offers has to be asked again */
   const change = <T,>(put: (v: T) => void) => {
     return (v: T) => {
       put(v);
       setOffers(null);
+      setFound(null);
       setFailed(null);
     };
   };
@@ -416,6 +427,7 @@ function McpDrawer(p: DrawerProps) {
           (r) => {
             setOffers(r.tools);
             setAppOffers(r.apps);
+            setFound({ declared: r.declared, manifest: r.manifest as Manifest });
           },
           (e: unknown) => setFailed(errText(e)),
         )
@@ -428,7 +440,7 @@ function McpDrawer(p: DrawerProps) {
     if (opened.current || !p.own?.mcp) return;
     opened.current = true;
     const { url, who, how } = p.own.mcp;
-    void probe({ url, who, how, id: p.own.id });
+    void probe({ url, who, how, id: p.own.id, name: p.own.name, place: p.own.place });
   }, [p.own, probe]);
 
   const save = () => {
@@ -438,11 +450,10 @@ function McpDrawer(p: DrawerProps) {
     calls
       .saveMcp(own?.id ?? null, {
         ...reach,
-        name: name.trim(),
+        name: shownName.trim(),
         look,
         place,
-        apps: appOffers.map((a) => apps.get(a.uri) ?? choiceOf(a)),
-        host_scopes: SCOPES.filter((x) => scopes.has(x)),
+        ...(declared ? {} : { apps: appOffers.map((a) => apps.get(a.uri) ?? choiceOf(a)) }),
         ...(own ? { rev: own.rev } : {}),
       })
       .then(
@@ -459,305 +470,372 @@ function McpDrawer(p: DrawerProps) {
         },
       );
   };
-  const key = signed && kept ? (was?.signing_key ?? null) : null;
+  const key = (signed || declared) && kept ? (was?.signing_key ?? null) : null;
   const gotKey = !!own && own !== p.own;
   const note =
     who === 'person' ? (signed ? 'own.mcp.note' : 'own.mcp.note_token') : `own.mcp.note_${who}`;
+  const scopes = declared ? (manifest?.host_scopes ?? was?.host_scopes ?? []) : [];
   return (
     <Drawer
       icon={<KindMark kind="mcp" />}
       title={
-        <Title text={p.own ? t('own.yaml.title_edit', { name: p.own.name }) : t('own.mcp.title')} />
+        <div className="row g8">
+          <Title
+            text={p.own ? t('own.yaml.title_edit', { name: p.own.name }) : t('own.mcp.title')}
+          />
+          {draft ? <span className="cc-tag cc-tag-o">{t('mk.badge.undeclared')}</span> : null}
+        </div>
       }
       sub={t('own.mcp.sub')}
       onClose={gotKey ? () => p.onSaved(own) : p.onClose}
       gap={14}
       footer={
         <Footer
-          note={t('own.mcp.foot')}
+          note={t(draft ? 'own.mcp.foot_draft' : 'own.mcp.foot')}
           action={t(gotKey ? 'own.mcp.done' : own ? 'own.close_edit' : 'own.mcp.submit')}
-          disabled={!gotKey && (busy || !offers || !offers.length || !name.trim())}
+          disabled={!gotKey && (busy || !offers || !offers.length || !shownName.trim())}
           onClose={gotKey ? () => p.onSaved(own) : p.onClose}
           onSubmit={gotKey ? () => p.onSaved(own) : save}
         />
       }
     >
-      <div className="row g12 own-2">
-        <div>
-          <div className="ob-flab">{t('own.mcp.name')}</div>
-          <label className="ob-dinp">
-            <input
-              value={name}
-              maxLength={40}
-              placeholder={t('own.mcp.name_ph')}
-              aria-label={t('own.mcp.name')}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-        </div>
-        <div>
-          <div className="ob-flab">{t('own.mcp.look')}</div>
-          <Pick
-            value={look}
-            options={MCP_LOOKS.map((x) => [x, <Look key={x} look={x} />] as const)}
-            className="cc-select-lg"
-            label={t('own.mcp.look')}
-            style={{ display: 'block' }}
-            onChange={setLook}
-          />
-        </div>
+      <div className="row g10">
+        <Seg
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { key: 'form', label: t('own.mf.form') },
+            { key: 'raw', label: t('own.mf.raw') },
+          ]}
+        />
+        <span className="grow" />
+        <span className="f12 t3">{t('own.mf.hint')}</span>
       </div>
-      <div>
-        <div className="ob-flab">{t('own.mcp.url')}</div>
-        <label className="ob-dinp">
-          <input
-            className="mono"
-            value={url}
-            maxLength={500}
-            placeholder="https://"
+      {tab === 'raw' ? (
+        manifest ? (
+          <textarea
+            className="mono own-raw"
+            readOnly
             spellCheck={false}
-            aria-label={t('own.mcp.url')}
-            onChange={(e) => change(setUrl)(e.target.value)}
+            aria-label={t('own.mf.raw')}
+            value={JSON.stringify(manifest, null, 2)}
           />
-        </label>
-      </div>
-      <div className="row g12 own-2">
-        <div>
-          <div className="ob-flab">{t('own.mcp.who')}</div>
-          <Pick
-            value={who}
-            options={MCP_WHO.map((x) => [x, t(`own.mcp.who.${x}`)] as const)}
-            className="cc-select-lg"
-            label={t('own.mcp.who')}
-            style={{ display: 'block' }}
-            onChange={change(setWho)}
-          />
-        </div>
-        {who === 'none' ? null : (
+        ) : (
+          <div className="f12 t3">{t('own.mf.raw_none')}</div>
+        )
+      ) : (
+        <>
           <div>
-            <div className="ob-flab">{t('own.mcp.how')}</div>
-            <Pick
-              value={reach.how}
-              options={MCP_HOW.filter((x) => who === 'person' || x === 'token').map(
-                (x) => [x, t(`own.mcp.how.${x}`)] as const,
-              )}
-              className="cc-select-lg"
-              label={t('own.mcp.how')}
-              style={{ display: 'block' }}
-              onChange={change(setHow)}
-            />
+            <div className="ob-flab">{t('own.mcp.url')}</div>
+            <label className="ob-dinp">
+              <input
+                className="mono"
+                value={url}
+                maxLength={500}
+                placeholder="https://"
+                spellCheck={false}
+                aria-label={t('own.mcp.url')}
+                onChange={(e) => change(setUrl)(e.target.value)}
+              />
+            </label>
           </div>
-        )}
-      </div>
-      {asks ? (
-        <div>
-          <div className="ob-flab">
-            {t(`own.mcp.token.${who}`)}
-            <span>{t(`own.mcp.token_hint.${who}`)}</span>
-          </div>
-          <label className="ob-dinp">
-            <input
-              className="mono"
-              type="password"
-              autoComplete="off"
-              value={token}
-              maxLength={4000}
-              placeholder={t(kept ? 'own.mcp.token_kept' : 'own.mcp.token_ph')}
-              aria-label={t(`own.mcp.token.${who}`)}
-              onChange={(e) => change(setToken)(e.target.value)}
-            />
-          </label>
-        </div>
-      ) : null}
-      {signed ? (
-        key ? (
-          <div>
-            <div className="ob-flab">
-              {t('own.mcp.signing_key')}
-              <span>{t('own.mcp.signing_hint')}</span>
-            </div>
-            <div className="ob-dinp">
-              <input className="mono" readOnly value={key} aria-label={t('own.mcp.signing_key')} />
+          {offers && draft && !failed && !probing ? (
+            <div className="cc-banner cc-banner-warn">
+              <WarnIcon width={15} height={15} style={{ flex: 'none', marginTop: 2 }} />
+              <span className="grow col" style={{ gap: 2 }}>
+                <b>{t('own.mf.draft')}</b>
+                <span>{t('own.mf.draft_sub', { n: offers.length })}</span>
+              </span>
               <button
                 type="button"
                 className="ob-lnk f12 w6"
-                onClick={() =>
-                  void navigator.clipboard.writeText(key).then(
-                    () => setCopied(true),
-                    () => undefined,
-                  )
-                }
+                style={{ flex: 'none' }}
+                disabled={!filled}
+                onClick={() => void probe({ ...reach, ...(own ? { id: own.id } : {}) })}
               >
-                {t(copied ? 'own.mcp.copied' : 'own.mcp.copy')}
+                {t('own.mcp.again')}
               </button>
             </div>
-          </div>
-        ) : (
-          <div className="f12 t3">{t('own.mcp.signed_hint')}</div>
-        )
-      ) : null}
-      <div
-        className={`row g8 f12 own-conn${failed ? ' is-bad' : offers ? ' is-ok' : ''}`}
-        role="status"
-      >
-        {failed ? (
-          <WarnIcon width={14} height={14} strokeWidth={2.2} />
-        ) : offers ? (
-          <span className="own-tick">
-            <CheckBoldIcon width={10} height={10} />
-          </span>
-        ) : null}
-        <span className="grow">
-          {probing
-            ? t('own.mcp.connecting')
-            : (failed ??
-              (offers
-                ? appOffers.length
-                  ? t('own.mcp.connected_apps', { apps: appOffers.length, n: offers.length })
-                  : t(offers.length ? 'own.mcp.connected' : 'own.mcp.no_tools', {
-                      n: offers.length,
-                    })
-                : t('own.mcp.connect_hint')))}
-        </span>
-        <button
-          type="button"
-          className="ob-lnk f12 w6"
-          disabled={probing || !filled}
-          onClick={() => void probe({ ...reach, ...(own ? { id: own.id } : {}) })}
-        >
-          {t(offers || failed ? 'own.mcp.again' : 'own.mcp.connect')}
-        </button>
-      </div>
-      {offers && appOffers.length ? (
-        <div>
-          <div className="row" style={{ paddingBottom: 6 }}>
-            <span className="mk-sec grow">{t('own.mcp.apps')}</span>
-            <span className="f12 t3">
-              {t('own.mcp.apps_placed', {
-                n: appOffers.filter((a) => (apps.get(a.uri)?.place ?? 'none') !== 'none').length,
-                all: appOffers.length,
-              })}
-            </span>
-          </div>
-          {appOffers.map((a) => {
-            const c = apps.get(a.uri) ?? choiceOf(a);
-            const set = (v: Partial<McpAppChoice>) =>
-              setApps(new Map(apps).set(a.uri, { ...c, ...v }));
-            const sub = offers.find((x) => x.ui === a.uri)?.description;
-            const Icon = c.place === 'none' ? MonitorIcon : LOOK_ICON[look];
-            return (
-              <div key={a.uri} className="row g10 own-tool">
-                <span
-                  className={`own-look is-${look} own-app${c.place === 'none' ? ' is-off' : ''}`}
-                >
-                  <Icon width={16} height={16} />
+          ) : (
+            <div
+              className={`row g8 f12 own-conn${failed ? ' is-bad' : offers ? ' is-ok' : ''}`}
+              role="status"
+            >
+              {failed ? (
+                <WarnIcon width={14} height={14} strokeWidth={2.2} />
+              ) : offers ? (
+                <span className="own-tick">
+                  <CheckBoldIcon width={10} height={10} />
                 </span>
-                <div className="col grow" style={{ minWidth: 0, gap: 1 }}>
-                  <span className="f13 w6 ell">{a.title}</span>
-                  {sub ? (
-                    <span className="f12 t3 ell" title={sub}>
-                      {sub}
-                    </span>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  className="cc-tag cc-tag-n own-app-flip"
-                  aria-pressed={c.mobile}
-                  title={t('own.mcp.app_mobile_flip')}
-                  onClick={() => set({ mobile: !c.mobile })}
-                >
-                  {t(c.mobile ? 'own.mcp.app_mobile' : 'own.mcp.app_pc')}
-                </button>
-                <Pick
-                  value={c.place}
-                  options={MCP_APP_PLACES.map((x) => [x, t(`own.mcp.app_place.${x}`)] as const)}
-                  label={a.title}
-                  style={{ width: 168 }}
-                  onChange={(v) => set({ place: v })}
-                />
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-      {offers?.length ? (
-        <div>
-          <div className="row" style={{ paddingBottom: 6 }}>
-            <span className="mk-sec grow">{t('own.mcp.tools')}</span>
-            <span className="f12 t3">{t('own.mcp.tools_all', { n: offers.length })}</span>
-          </div>
-          {offers.map((x) => (
-            <div key={x.name} className="row g10 own-tool">
-              <div className="col grow" style={{ minWidth: 0, gap: 1 }}>
-                <span className="f13 w6 ell">{x.title}</span>
-                <span className="f12 t3 ell" title={x.description}>
-                  {x.description}
-                </span>
-              </div>
-              {x.app_only ? (
-                <span className="cc-tag cc-tag-n">{t('own.mcp.app_only')}</span>
-              ) : (
-                <span className={`cc-tag cc-tag-${x.read_only ? 'g' : 'o'}`}>
-                  {t(x.read_only ? 'own.mcp.read' : 'own.mcp.write')}
-                </span>
-              )}
-            </div>
-          ))}
-          <div className="f12 t3" style={{ paddingTop: 6 }}>
-            {t('own.mcp.tools_note')}
-          </div>
-        </div>
-      ) : null}
-      {offers && appOffers.length ? (
-        <div>
-          <div className="row" style={{ paddingBottom: 6 }}>
-            <span className="mk-sec grow">{t('own.mcp.scopes')}</span>
-            <span className="f12 t3">
-              {t('own.mcp.picked', { n: scopes.size, all: SCOPES.length })}
-            </span>
-          </div>
-          {SCOPES.map((k) => (
-            <div key={k} className="row g10 own-tool">
-              <div className="col grow" style={{ minWidth: 0, gap: 1 }}>
-                <span className="f13 w6 ell">{t(`own.mcp.scope.${k}`)}</span>
-                <span className="f12 t3 ell">{t(`own.mcp.scope_sub.${k}`)}</span>
-              </div>
+              ) : null}
+              <span className="grow">
+                {probing
+                  ? t('own.mcp.connecting')
+                  : (failed ??
+                    (offers
+                      ? t('own.mf.declared', {
+                          name: manifest?.name ?? '',
+                          v: manifest?.version ?? '',
+                          n: offers.length,
+                        })
+                      : t('own.mcp.connect_hint')))}
+              </span>
               <button
                 type="button"
-                role="switch"
-                aria-checked={scopes.has(k)}
-                aria-label={t(`own.mcp.scope.${k}`)}
-                className={`cc-switch${scopes.has(k) ? ' on' : ''}`}
-                onClick={() => {
-                  const next = new Set(scopes);
-                  if (!next.delete(k)) next.add(k);
-                  setScopes(next);
-                }}
+                className="ob-lnk f12 w6"
+                disabled={probing || !filled}
+                onClick={() => void probe({ ...reach, ...(own ? { id: own.id } : {}) })}
+              >
+                {t(offers || failed ? 'own.mcp.again' : 'own.mcp.connect')}
+              </button>
+            </div>
+          )}
+          <div className="row g12 own-2">
+            <div>
+              <div className="ob-flab">{t('own.mcp.name')}</div>
+              <label className="ob-dinp">
+                <input
+                  value={shownName}
+                  maxLength={40}
+                  disabled={declared}
+                  placeholder={t('own.mcp.name_ph')}
+                  aria-label={t('own.mcp.name')}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+            </div>
+            <div>
+              <div className="ob-flab">{t('own.mcp.look')}</div>
+              <Pick
+                value={look}
+                options={MCP_LOOKS.map((x) => [x, <Look key={x} look={x} />] as const)}
+                className="cc-select-lg"
+                label={t('own.mcp.look')}
+                disabled={declared}
+                style={{ display: 'block' }}
+                onChange={setLook}
               />
             </div>
-          ))}
-        </div>
-      ) : null}
-      <div className="row g8 f12 t2 own-note">
-        <ShieldIcon width={14} height={14} />
-        <span>{t(offers && appOffers.length ? 'own.mcp.note_apps' : note)}</span>
-      </div>
-      <Place value={place} onChange={setPlace} />
+          </div>
+          <div className="row g12 own-2">
+            <div>
+              <div className="ob-flab">{t('own.mcp.who')}</div>
+              <Pick
+                value={who}
+                options={MCP_WHO.map((x) => [x, t(`own.mcp.who.${x}`)] as const)}
+                className="cc-select-lg"
+                label={t('own.mcp.who')}
+                style={{ display: 'block' }}
+                onChange={change(setWho)}
+              />
+            </div>
+            {who === 'none' ? null : (
+              <div>
+                <div className="ob-flab">{t('own.mcp.how')}</div>
+                <Pick
+                  value={reach.how}
+                  options={MCP_HOW.filter((x) => who === 'person' || x === 'token').map(
+                    (x) => [x, t(`own.mcp.how.${x}`)] as const,
+                  )}
+                  className="cc-select-lg"
+                  label={t('own.mcp.how')}
+                  style={{ display: 'block' }}
+                  onChange={change(setHow)}
+                />
+              </div>
+            )}
+            <div>
+              <div className="ob-flab">{t('own.place')}</div>
+              <Pick
+                value={place}
+                options={CUSTOM_PLACES.map((x) => [x, t(`own.place.${x}`)] as const)}
+                className="cc-select-lg"
+                label={t('own.place')}
+                style={{ display: 'block' }}
+                onChange={setPlace}
+              />
+            </div>
+          </div>
+          {asks ? (
+            <div>
+              <div className="ob-flab">
+                {t(`own.mcp.token.${who}`)}
+                <span>{t(`own.mcp.token_hint.${who}`)}</span>
+              </div>
+              <label className="ob-dinp">
+                <input
+                  className="mono"
+                  type="password"
+                  autoComplete="off"
+                  value={token}
+                  maxLength={4000}
+                  placeholder={t(kept ? 'own.mcp.token_kept' : 'own.mcp.token_ph')}
+                  aria-label={t(`own.mcp.token.${who}`)}
+                  onChange={(e) => change(setToken)(e.target.value)}
+                />
+              </label>
+            </div>
+          ) : null}
+          {signed || declared ? (
+            key ? (
+              <div>
+                <div className="ob-flab">
+                  {t('own.mcp.signing_key')}
+                  <span>{t('own.mcp.signing_hint')}</span>
+                </div>
+                <div className="ob-dinp">
+                  <input
+                    className="mono"
+                    readOnly
+                    value={key}
+                    aria-label={t('own.mcp.signing_key')}
+                  />
+                  <button
+                    type="button"
+                    className="ob-lnk f12 w6"
+                    onClick={() =>
+                      void navigator.clipboard.writeText(key).then(
+                        () => setCopied(true),
+                        () => undefined,
+                      )
+                    }
+                  >
+                    {t(copied ? 'own.mcp.copied' : 'own.mcp.copy')}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="f12 t3">
+                {t(declared ? 'own.mf.signed_hint' : 'own.mcp.signed_hint')}
+              </div>
+            )
+          ) : null}
+          {offers && appOffers.length && !declared ? (
+            <div>
+              <div className="row" style={{ paddingBottom: 6 }}>
+                <span className="mk-sec grow">{t('own.mcp.apps')}</span>
+                <span className="f12 t3">
+                  {t('own.mcp.apps_placed', {
+                    n: appOffers.filter((a) => (apps.get(a.uri)?.place ?? 'none') !== 'none')
+                      .length,
+                    all: appOffers.length,
+                  })}
+                </span>
+              </div>
+              {appOffers.map((a) => {
+                const c = apps.get(a.uri) ?? choiceOf(a);
+                const set = (v: Partial<McpAppChoice>) =>
+                  setApps(new Map(apps).set(a.uri, { ...c, ...v }));
+                const sub = offers.find((x) => x.ui === a.uri)?.description;
+                const Icon = c.place === 'none' ? MonitorIcon : LOOK_ICON[look];
+                return (
+                  <div key={a.uri} className="row g10 own-tool">
+                    <span
+                      className={`own-look is-${look} own-app${c.place === 'none' ? ' is-off' : ''}`}
+                    >
+                      <Icon width={16} height={16} />
+                    </span>
+                    <div className="col grow" style={{ minWidth: 0, gap: 1 }}>
+                      <span className="f13 w6 ell">{a.title}</span>
+                      {sub ? (
+                        <span className="f12 t3 ell" title={sub}>
+                          {sub}
+                        </span>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className="cc-tag cc-tag-n own-app-flip"
+                      aria-pressed={c.mobile}
+                      title={t('own.mcp.app_mobile_flip')}
+                      onClick={() => set({ mobile: !c.mobile })}
+                    >
+                      {t(c.mobile ? 'own.mcp.app_mobile' : 'own.mcp.app_pc')}
+                    </button>
+                    <Pick
+                      value={c.place}
+                      options={MCP_APP_PLACES.map((x) => [x, t(`own.mcp.app_place.${x}`)] as const)}
+                      label={a.title}
+                      style={{ width: 168 }}
+                      onChange={(v) => set({ place: v })}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          {offers?.length ? (
+            <div>
+              <div className="row" style={{ paddingBottom: 6 }}>
+                <span className="mk-sec grow">{t('own.mf.tools')}</span>
+                <span className="f12 t3">
+                  {draft ? t('own.mf.tools_draft') : t('own.mcp.tools_all', { n: offers.length })}
+                </span>
+              </div>
+              {offers.map((x) => (
+                <div key={x.name} className="row g10 own-tool own-tool-sub">
+                  <div className="col grow" style={{ minWidth: 0, gap: 1 }}>
+                    <span className="f13 w6 ell">{x.title}</span>
+                    <span className="f12 t3 ell" title={x.description}>
+                      {draft && x.read_only
+                        ? [x.description, t('own.mf.said_read')].filter(Boolean).join(' · ')
+                        : x.description}
+                    </span>
+                  </div>
+                  {x.app_only ? (
+                    <span className="cc-tag cc-tag-n">{t('own.mcp.app_only')}</span>
+                  ) : draft ? (
+                    <span className="cc-tag cc-tag-o">{t('own.mf.write_confirm')}</span>
+                  ) : (
+                    <span className={`cc-tag cc-tag-${x.read_only ? 'g' : 'o'}`}>
+                      {t(x.read_only ? 'own.mcp.read' : 'own.mcp.write')}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {offers ? (
+            <div>
+              <div className="row" style={{ paddingBottom: 6 }}>
+                <span className="mk-sec grow">{t('own.mcp.scopes')}</span>
+                {declared ? <span className="f12 t3">{t('own.mf.scopes_sub')}</span> : null}
+              </div>
+              {draft ? (
+                <div className="row g10 f13 own-none">
+                  <LockIcon width={15} height={15} />
+                  <span>{t('own.mf.scopes_none')}</span>
+                </div>
+              ) : scopes.length ? (
+                scopes.map((k) => (
+                  <div key={k} className="row g10 own-tool">
+                    <span className="f13 w6 grow ell">{t(`mk.scope.${k}`)}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="f12 t3">{t('own.mf.scopes_empty')}</div>
+              )}
+            </div>
+          ) : null}
+          <div className="row g8 f12 t2 own-note">
+            <ShieldIcon width={14} height={14} />
+            <span>{t(declared ? 'own.mf.note' : note)}</span>
+          </div>
+        </>
+      )}
       {error ? <div className="wb-err">{error}</div> : null}
     </Drawer>
   );
 }
 
-/** what of ours a service with interfaces may ask to call back (06 §12.3), as the drawer offers it */
-const SCOPES: HostScope[] = [
-  'tickets:read',
-  'projects:read',
-  'members:read',
-  'tickets.postCard',
-  'tickets.setBadge',
-  'notify.send',
-];
+/** the parts of a manifest the drawer reads */
+interface Manifest {
+  id?: string;
+  name?: string;
+  version?: string;
+  host_scopes?: HostScope[];
+}
 
 /** an interface not placed yet: nowhere, on the computer and the phone */
 const choiceOf = (a: McpAppOffer): McpAppChoice => ({
