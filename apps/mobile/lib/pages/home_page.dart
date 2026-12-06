@@ -55,6 +55,9 @@ class _HomePageState extends ConsumerState<HomePage> {
     final me = auth.me!;
     final unread = (auth.workspace?.unreadNotifications ?? 0) > 0;
     final tickets = ref.watch(ticketsProvider);
+    // 没联网 (定稿图 `移动端-离线` screen 1): the tickets last synced, searched among themselves
+    final online = ref.watch(onlineProvider);
+    final readAt = ref.watch(ticketsReadAtProvider);
     final reload = ref.read(ticketsProvider.notifier).reload;
 
     return Builder(
@@ -108,8 +111,17 @@ class _HomePageState extends ConsumerState<HomePage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  _SearchField(controller: _search, placeholder: l.mHomeSearch),
+                  if (!online && readAt != null) ...[
+                    const SizedBox(height: 10),
+                    CcPill(
+                      icon: CupertinoIcons.wifi_slash,
+                      iconColor: c.inkOrange,
+                      text: l.mOfflineList(shortTime(readAt.toUtc().toIso8601String(), l, now)),
+                    ),
+                    const SizedBox(height: 10),
+                  ] else
+                    const SizedBox(height: 16),
+                  _SearchField(controller: _search, placeholder: online ? l.mHomeSearch : l.mOfflineSearch),
                   const SizedBox(height: 14),
                   Row(
                     children: [

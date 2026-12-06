@@ -513,3 +513,76 @@ class CcPhoneWidth extends StatelessWidget {
           child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430), child: child),
         );
 }
+
+/// `.cc-m-ptr`: a small capsule over the content saying where it stands (没联网 · 显示的是 10:32 同步的工单).
+class CcPill extends StatelessWidget {
+  const CcPill({super.key, required this.icon, required this.iconColor, required this.text});
+  final IconData icon;
+  final Color iconColor;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Center(
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: c.glass2,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: c.borderCtl),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: iconColor),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text2),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// `.cc-m-toast`: a raised line over the content (已联网 · 有 1 条没发出去).
+class CcToast extends StatelessWidget {
+  const CcToast({super.key, required this.icon, required this.iconColor, required this.text});
+  final IconData icon;
+  final Color iconColor;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: c.glassElev,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.borderCtl),
+        boxShadow: _shadow(context.ccDark),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 15, color: iconColor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'local_store.dart';
 import 'session.dart';
 
 enum TicketGroup { needAction, waitingYou, botAsking, botFixing, queued, releasing, platformConfirm, done }
@@ -140,7 +141,9 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
                 ? RowTone.blue
                 : (_tone[x.status] ?? RowTone.gray),
             note: note,
-            noteTone: asking ? RowTone.orange : (x.status == TicketSummaryStatus.needsHelp || nofixer ? RowTone.red : null),
+            noteTone: asking
+                ? RowTone.orange
+                : (x.status == TicketSummaryStatus.needsHelp || nofixer ? RowTone.red : null),
             time: shortTime(x.updatedAt, l, now),
           ),
         );
@@ -151,18 +154,39 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
   };
 }
 
-/// The current workspace's tickets; read again when the workspace changes or on pull-down.
+/// The current workspace's tickets; read again when the workspace changes, on pull-down, and when the change
+/// stream says a ticket changed (core/live.dart). Without network, the list the phone last read (07 M3h).
 final ticketsProvider = AsyncNotifierProvider<TicketsNotifier, List<TicketSummary>>(TicketsNotifier.new);
+
+/// When the list on screen was read from the server (from the phone's copy, when it was kept): what 没联网 says
+/// (没联网 · 显示的是 10:32 同步的工单).
+final ticketsReadAtProvider = NotifierProvider<ReadAtNotifier, DateTime?>(ReadAtNotifier.new);
+
+class ReadAtNotifier extends Notifier<DateTime?> {
+  @override
+  DateTime? build() => null;
+  void set(DateTime? at) => state = at;
+}
 
 class TicketsNotifier extends AsyncNotifier<List<TicketSummary>> {
   @override
   Future<List<TicketSummary>> build() async {
     final ws = ref.watch(authProvider.select((a) => a.workspaceId));
     if (ws == null) return const [];
+    final api = ref.read(apiProvider);
+    final kept = ref.read(localStoreProvider);
+    final at = ref.read(ticketsReadAtProvider.notifier);
     try {
-      return (await ref.read(apiProvider).tickets.getWorkspacesTickets(ws: ws)).items;
+      final items = (await api.tickets.getWorkspacesTickets(ws: ws)).items;
+      at.set(DateTime.now());
+      await keepTickets(kept, ws, items);
+      return items;
     } on Object catch (e) {
-      throw ApiFailure.from(e);
+      final f = ApiFailure.from(e);
+      final k = f.offline ? await kept.read(ws, 'tickets') : null;
+      if (k == null) throw f;
+      at.set(k.at);
+      return [for (final x in k.body! as List) TicketSummary.fromJson(x as Map<String, Object?>)];
     }
   }
 
@@ -187,3 +211,13 @@ final waitingCountProvider = Provider<int>(
       )
       .length,
 );
+
+/// Keeps the list, and drops the kept details of tickets no longer in it (closed for good, moved out of the
+/// caller's projects, or no longer theirs to see).
+Future<void> keepTickets(LocalStore kept, String ws, List<TicketSummary> items) async {
+  await kept.write(ws, 'tickets', items);
+  final ids = {for (final x in items) 'ticket/${x.id}'};
+  for (final k in await kept.keys(ws, 'ticket/')) {
+    if (!ids.contains(k)) await kept.remove(ws, k);
+  }
+}

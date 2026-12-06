@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'local_store.dart';
 import 'session.dart';
 import 'tickets.dart' show shortTime, ticketsProvider;
 
@@ -19,14 +20,32 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
 
   String get _ws => ref.read(authProvider).workspaceId!;
 
+  /// When the detail on screen was read from the server (from the phone's copy, when it was kept; 07 M3h).
+  DateTime? readAt;
+
   @override
   Future<TicketDetail> build() async {
     final ws = ref.watch(authProvider.select((a) => a.workspaceId));
     if (ws == null) throw ApiFailure('auth.signed_out', '');
+    final api = ref.read(apiProvider);
+    final kept = ref.read(localStoreProvider);
     try {
-      return await ref.read(apiProvider).tickets.getWorkspacesTicketsById(ws: ws, id: id);
+      final d = await api.tickets.getWorkspacesTicketsById(ws: ws, id: id);
+      readAt = DateTime.now();
+      await kept.write(ws, 'ticket/$id', d);
+      return d;
     } on Object catch (e) {
-      throw ApiFailure.from(e);
+      final f = ApiFailure.from(e);
+      final k = f.offline ? await kept.read(ws, 'ticket/$id') : null;
+      if (k != null) {
+        readAt = k.at;
+        return TicketDetail.fromJson(k.body! as Map<String, Object?>);
+      }
+      // gone, or no longer theirs to see (the server hides it as not found): not kept either
+      if (f.code == 'ticket.not_found' || f.code == 'auth.forbidden') {
+        await kept.remove(ws, 'ticket/$id');
+      }
+      throw f;
     }
   }
 
@@ -40,8 +59,13 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   }
 
   Future<void> _took(Future<TicketDetail> Function(CcApi api) call) async {
+    final kept = ref.read(localStoreProvider);
+    final ws = _ws;
     try {
-      state = AsyncData(await call(ref.read(apiProvider)));
+      final d = await call(ref.read(apiProvider));
+      state = AsyncData(d);
+      readAt = DateTime.now();
+      await kept.write(ws, 'ticket/$id', d);
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }

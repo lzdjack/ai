@@ -896,6 +896,59 @@ def m_plugin_desktop():
     return phone(_pl_head("质量周报", "质量周报", "企业自定义") + box + _pl_tab(WK_BG, "book"))
 
 
+# ---------- 离线（M3h）：没网时看上次同步的单，回复等联网再发 ----------
+def _offbar(text):
+    return (f'<div class="row" style="justify-content:center;margin-top:10px"><span class="cc-m-ptr">'
+            f'{I("wifioff",14,2.2,"color:var(--ink-orange)")}{text}</span></div>')
+
+
+def m_off_home():
+    inner = f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">11月20日 周四</div><div class="lgt">工单</div></div><span class="me">林</span></div>
+  {_offbar("没联网 · 显示的是 10:32 同步的工单")}
+  <div class="search glass" style="margin-top:10px">{I("search",17)}<span>搜索已同步的工单</span></div>
+  <div class="stats"><div class="stat glass on"><b>2</b><span>等你决定</span></div><div class="stat glass"><b>1</b><span>Bot 在问你</span></div><div class="stat glass"><b>3</b><span>修复中</span></div></div>
+  <div class="gh">等你决定<span>2</span></div>
+  <div class="grp glass">{row("周","#FFB27A,#F0794C","blue","发起审批时点击分组，界面卡住","t","TK-20871 · 待我审核 · 第 2 轮")}{row("王","#7FB2FF,#4C7DF0","blue","考勤导出部门名乱码","t","TK-20840 · 待我审核 · 第 1 轮")}</div>
+  <div class="gh">Bot 在问你<span>1</span></div>
+  <div class="grp glass">{row("李","#9BE3B0,#3DBE6E","orange","考勤：按部门筛选后列表没变化","t","TK-20862 · 复现要用哪个角色？")}</div>
+</div>{tabbar("chat", 41)}'''
+    return phone(inner)
+
+
+def m_off_reply():
+    inner = f'''{nav("工单", "TK-20871")}{thead("发起审批时点击分组，界面卡住", TAGS, 0)}
+<div class="pad">
+  {_offbar("没联网 · 审核和打回要联网后再点")}
+  <div class="dv"><span>第 2 轮 · 今天 14:10</span></div>
+  <div class="dcard glass" style="margin-top:0"><div class="row"><span class="grow" style="font-size:15px;font-weight:700">第 2 轮交付：已修复</span></div><div class="kv"><b>根因</b>切换分组时旧请求晚返回，覆盖了新分组的列表。</div><div class="kv"><b>改法</b>切换时取消旧请求，加载态在请求结束时收起。</div></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="ubub" style="opacity:.6">第 49 行为什么直接 return？</span></div>
+  <div class="row g6 f12 t3" style="justify-content:flex-end;margin-top:6px">{I("clock",13,2.2)}等联网再发 · <span class="lnk w6">撤回</span></div>
+</div>
+<div class="dock2 glass">
+  <div class="row g12"><span class="cc-m-btn cc-m-btn-locked" style="flex:1;height:44px;border-radius:14px">{I("undo",15)}打回</span><span class="cc-m-btn cc-m-btn-locked" style="flex:1.6;height:44px;border-radius:14px">{I("wifioff",15,2.2)}联网后才能审核</span></div>
+  <div class="cmp"><span class="aitag"><span class="aid">{I("spark",11)}</span>本单 AI</span><span class="grow t3 ell">问这张单，写好的联网后发出…</span><span class="snd">{I("arrowup",15,2.4)}</span></div>
+</div>'''
+    return phone(inner)
+
+
+def m_off_review():
+    inner = f'''{nav("工单", "TK-20862")}
+{thead("考勤：按部门筛选后列表没变化", '<span class="tg" style="color:var(--ink-teal);background:color-mix(in srgb,var(--teal) 14%,transparent)">Bot 修复中 · 第 1 轮</span>', 0)}
+<div class="pad">
+  <div class="cc-m-toast" style="margin-top:10px"><span style="color:var(--ink-orange)">{I("alert",15,2.4)}</span><span class="w6 grow">已联网 · 有 1 条没发出去</span></div>
+  <div class="dcard glass" style="margin-top:10px">
+    <div class="row g8"><span class="ck2" style="width:24px;height:24px;border-radius:7px;background:var(--btn-ok-bg)">{I("check",14,2.6)}</span><span class="grow" style="font-size:15.5px;font-weight:700">复现要用哪个角色？</span><span class="f11 t3">Bot-03</span></div>
+    <div class="f13 t2" style="margin-top:8px;line-height:1.6">王某 回答：用部门负责人</div>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="ubub" style="opacity:.6">用普通员工，账号 kq-staff-03</span></div>
+  <div class="row g6 f12" style="justify-content:flex-end;margin-top:6px;color:var(--ink-red)">{I("alert",13,2.2)}没发出去：这个问题已经有人回答了</div>
+  <div class="row g12 f12" style="justify-content:flex-end;margin-top:4px"><span class="lnk w6">重发</span><span class="lnk w6">删除</span></div>
+</div>
+<div class="dock2 glass"><div class="cmp"><span class="aitag"><span class="aid">{I("spark",11)}</span>本单 AI</span><span class="grow t3 ell">补充资料，或让 Bot 再做点什么…</span><span class="snd">{I("arrowup",15,2.4)}</span></div></div>'''
+    return phone(inner)
+
+
 BOARDS = {
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中一行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "evidence": ("移动端 · 证据与发布", [(m_evidence, "证据", "用途、查阅状态、验证记录"), (m_error, "报错", "失败步骤 + 原文 + AI 解读"), (m_release, "发布到测试", "关掉 App 也能接着看进度")]),
@@ -907,6 +960,7 @@ BOARDS = {
     "rules": ("移动端 · 审核与排队", [(m_approve, "审核通过 · 有未测项", "勾「我知道有未测项」才能通过"), (m_queue, "工单 · 排队中", "前面是谁、预计几点开始"), (m_tester, "发测试 · 换测试人", "提单人找不到时必须选一个")]),
     "skills": ("移动端 · Skills 与设置", [(m_skills, "Skills", "我的 + 平台内置"), (m_skill_edit, "编辑 Skill", "接着 PC 的草稿写"), (m_settings, "设置", "从头像进入 · 含插件市场与连接器")]),
     "plugin": ("移动端 · 插件自带界面", [(m_plugin_page, "插件页", "底栏扩展位放一个插件页，标题上写来自哪个插件"), (m_plugin_switch, "切换插件页", "点标题换一个，底栏跟着换"), (m_plugin_desktop, "只做了电脑版", "插件声明不支持手机时")]),
+    "offline": ("移动端 · 离线", [(m_off_home, "工单 · 没联网", "显示上次同步的单，搜索只在已同步的里找"), (m_off_reply, "审核 · 没联网", "审核、打回要联网；写的话先存着，联网后发出"), (m_off_review, "恢复联网", "补发存着的话；服务端不收的留在原处，重发或删除")]),
     "market": ("移动端 · 插件市场与执行器", [(m_market_list, "插件市场", "查看与启停，安装与鉴权在 PC 端"), (m_market_detail, "紧急回滚 · 详情", "官方默认安装 · 出现位置与权限"), (m_no_runner, "暂无在线执行器", "个人电脑离线时的轻量引导")]),
 }
 
