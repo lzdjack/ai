@@ -107,6 +107,32 @@ function containerArgs(opts: RunOptions, name: string, interactive: boolean): st
   ];
 }
 
+/**
+ * Where the steps' runs go instead of Docker (process.ts, 06 §5.3 「个人本机 Runner」); set once at start.
+ * The steps keep calling runContainer / startContainer with container paths.
+ */
+export interface SandboxBackend {
+  run(opts: RunOptions): Promise<RunResult>;
+  start(opts: RunOptions): StartedContainer;
+  killLabeled(label: string, value: string): number;
+  openRoundNetwork(opts: {
+    contextDir: string;
+    routes: Record<string, number>;
+    token?: string;
+    timeoutMs?: number;
+  }): Promise<{ network: string; relayUrl: string; token: string; close(): void }>;
+}
+
+let backend: SandboxBackend | null = null;
+
+export function useSandboxBackend(b: SandboxBackend | null): void {
+  backend = b;
+}
+
+export function sandboxBackend(): SandboxBackend | null {
+  return backend;
+}
+
 export interface StartedContainer {
   name: string;
   /** stdin/stdout belong to the caller (e.g. a JSONL RPC client); stderr is collected into `done` */
@@ -117,6 +143,7 @@ export interface StartedContainer {
 
 /** Long-running container with stdin attached; used to drive an AI engine over stdio. */
 export function startContainer(opts: RunOptions): StartedContainer {
+  if (backend) return backend.start(opts);
   const limits = { ...DEFAULT_LIMITS, ...opts.limits };
   const name = `cc-sbx-${crypto.randomBytes(6).toString('hex')}`;
   const started = Date.now();
@@ -148,6 +175,7 @@ export function startContainer(opts: RunOptions): StartedContainer {
 }
 
 export function runContainer(opts: RunOptions): Promise<RunResult> {
+  if (backend) return backend.run(opts);
   const limits = { ...DEFAULT_LIMITS, ...opts.limits };
   const name = `cc-sbx-${crypto.randomBytes(6).toString('hex')}`;
   const started = Date.now();
@@ -198,6 +226,8 @@ export function ensureSandboxImage(contextDir: string): {
   built: boolean;
   ms: number;
 } {
+  // no image without Docker: the host's own node, git, pnpm, … run the steps
+  if (backend) return { tag: 'host', built: false, ms: 0 };
   const tag = sandboxImageTag(contextDir);
   const started = Date.now();
   if (spawnSync('docker', ['image', 'inspect', tag], { stdio: 'ignore' }).status === 0)
@@ -209,6 +239,7 @@ export function ensureSandboxImage(contextDir: string): {
 
 /** Pulls a public image once (e.g. the browser image); later calls find it locally. */
 export function ensureImage(tag: string): void {
+  if (backend) return;
   if (spawnSync('docker', ['image', 'inspect', tag], { stdio: 'ignore' }).status === 0) return;
   const r = spawnSync('docker', ['pull', '-q', tag], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`docker pull ${tag} failed: ${r.stderr.trim()}`);
@@ -216,6 +247,7 @@ export function ensureImage(tag: string): void {
 
 /** Kills containers left behind by a process that died (they carry its label). Returns how many. */
 export function killLabeled(label: string, value: string): number {
+  if (backend) return backend.killLabeled(label, value);
   const r = spawnSync('docker', ['ps', '-q', '--filter', `label=${label}=${value}`], {
     encoding: 'utf8',
   });

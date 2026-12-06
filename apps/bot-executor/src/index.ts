@@ -14,7 +14,10 @@ export {
   type RunOptions,
   type RunResult,
   type SandboxLimits,
+  type SandboxBackend,
+  useSandboxBackend,
 } from './sandbox/docker.ts';
+export { missingTools, processSandbox, type ProcessSandboxOptions } from './sandbox/process.ts';
 export {
   cloneDepsForRound,
   depsKey,

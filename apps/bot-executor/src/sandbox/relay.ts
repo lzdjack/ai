@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { DEFAULT_LIMITS, selfLimited } from './docker.ts';
+import { DEFAULT_LIMITS, sandboxBackend, selfLimited } from './docker.ts';
 
 export const RELAY_ALIAS = 'cc-relay';
 const RELAY_PORT = 8080;
@@ -41,6 +41,8 @@ export async function openRoundNetwork(opts: {
   /** how long the container it serves may run; the relay ends itself after that too */
   timeoutMs?: number;
 }): Promise<RoundNetwork> {
+  const backend = sandboxBackend();
+  if (backend) return backend.openRoundNetwork(opts);
   const id = crypto.randomBytes(6).toString('hex');
   const network = `cc-round-${id}`;
   const relay = `cc-relay-${id}`;

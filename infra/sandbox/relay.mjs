@@ -2,6 +2,7 @@
 // 跑在单独的容器里，一只脚在本轮的 --internal 内部网络（代码容器只能连到它），一只脚在能到宿主机的网络。
 // 只做两件事：逐个请求校验本轮令牌；按路径前缀转发到固定的宿主机上游。其他请求一律拒绝。
 //   RELAY_TOKEN   本轮随机令牌（Authorization: Bearer / x-api-key 任一携带）
+//   RELAY_HOST / RELAY_PORT  监听地址，默认所有地址的 8080（本机执行器在宿主机上起它时给 127.0.0.1 和空闲端口）
 //   RELAY_ROUTES  前缀=上游，逗号分隔，例如 /llm=http://host.docker.internal:5001,/tools=http://host.docker.internal:5002
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
@@ -51,4 +52,6 @@ http
     });
     req.pipe(upstream);
   })
-  .listen(8080, () => console.log('relay listening on 8080'));
+  .listen(Number(process.env.RELAY_PORT ?? 8080), process.env.RELAY_HOST, function () {
+    console.log(`relay listening on ${this.address().port}`);
+  });

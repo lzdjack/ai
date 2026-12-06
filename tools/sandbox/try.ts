@@ -1,4 +1,5 @@
-// pnpm sandbox:try [--cold] [--keep]：沙箱演练（E0-5 验收，docs/06 §5.3）。
+// pnpm sandbox:try [--cold] [--keep] [--process]：沙箱演练（E0-5 验收，docs/06 §5.3）。
+//   --process：不用 Docker，按本机执行器的进程沙箱跑（M3i，macOS 上带 sandbox-exec）
 //   1. 宿主机用 Bot 令牌从模拟 GitLab 克隆 demo 两仓（令牌只在宿主机，不进容器）
 //   2. 阶段 1 联网准备依赖缓存（按 lockfile 哈希，已有就跳过；--cold 先删掉重来）
 //   3. 阶段 2 在 --network=none 容器里离线安装、构建 demo-web
@@ -10,7 +11,9 @@ import {
   depsKey,
   ensureSandboxImage,
   installRoundDeps,
+  processSandbox,
   runContainer,
+  useSandboxBackend,
   type RunResult,
 } from '@cloudcraft/bot-executor';
 import { loadConfig } from '@cloudcraft/config';
@@ -19,6 +22,7 @@ import { DEMO_REPOS, ROOT } from '../fixtures/lib.ts';
 
 const cold = process.argv.includes('--cold');
 const keep = process.argv.includes('--keep');
+const proc = process.argv.includes('--process');
 const c = loadConfig();
 const cacheRoot = path.join(c.CC_DATA_DIR, 'pnpm-store');
 const roundDir = path.join(c.CC_DATA_DIR, 'sandboxes', `try-${Date.now()}`);
@@ -37,9 +41,19 @@ function must(label: string, r: RunResult): void {
   process.exit(1);
 }
 
+if (proc)
+  useSandboxBackend(
+    processSandbox({
+      root: path.join(roundDir, 'proc'),
+      seatbelt: true,
+      secrets: [path.join(c.CC_DATA_DIR, '.env'), path.join(c.CC_DATA_DIR, 'runner')],
+    }),
+  );
 const image = ensureSandboxImage(path.join(ROOT, 'infra', 'sandbox'));
 if (image.built) timings.push(['构建沙箱镜像（只在 Dockerfile 变了时）', image.ms]);
-console.log(`· 沙箱镜像 ${image.tag}${image.built ? '（新构建）' : ''}`);
+console.log(
+  proc ? '· 进程沙箱（不用 Docker）' : `· 沙箱镜像 ${image.tag}${image.built ? '（新构建）' : ''}`,
+);
 
 // 1. 克隆：和真实执行器一样在宿主机做，令牌走请求头，不写进 .git/config
 const cloneStart = Date.now();
@@ -86,9 +100,15 @@ if (!fs.existsSync(path.join(workDir, 'demo-web', 'dist', 'index.html'))) {
 const probe = await offline(
   [
     `node -e "fetch('https://registry.npmjs.org/',{signal:AbortSignal.timeout(5000)}).then(()=>console.log('FAIL 能连外网'),()=>console.log('PASS 连不上外网'))"`,
-    `node -e "fetch('http://host.docker.internal:${c.CC_SIM_PORT}/',{signal:AbortSignal.timeout(3000)}).then(()=>console.log('FAIL 能连宿主机'),()=>console.log('PASS 连不上宿主机'))"`,
+    `node -e "fetch('http://${proc ? '127.0.0.1' : 'host.docker.internal'}:${c.CC_SIM_PORT}/',{signal:AbortSignal.timeout(3000)}).then(()=>console.log('FAIL 能连宿主机'),()=>console.log('PASS 连不上宿主机'))"`,
     `[ "$(id -u)" != 0 ] && echo 'PASS 非 root 运行' || echo 'FAIL 以 root 运行'`,
     `touch /usr/probe 2>/dev/null && echo 'FAIL 根文件系统可写' || echo 'PASS 根文件系统只读'`,
+    ...(proc
+      ? [
+          `cat ~/.ssh/known_hosts "${path.join(c.CC_DATA_DIR, '.env')}" >/dev/null 2>&1 && echo 'FAIL 读得到本机密钥' || echo 'PASS 读不到本机密钥'`,
+          `[ "$HOME" != "${process.env.HOME}" ] && echo 'PASS 有自己的 HOME' || echo 'FAIL 用的是本人的 HOME'`,
+        ]
+      : []),
     `env | grep -qiE 'token|openai|password|secret' && echo 'FAIL 环境变量里有密钥' || echo 'PASS 环境变量里没有密钥'`,
     `grep -rqs "${botToken}" /work/*/.git/config && echo 'FAIL 工作区里有令牌' || echo 'PASS 工作区里没有令牌'`,
   ].join('\n'),
@@ -102,4 +122,4 @@ console.log(`  ${sec(timings.reduce((s, [, ms]) => s + ms, 0)).padStart(6)}  合
 
 if (keep) console.log(`\n本轮目录保留在 ${roundDir}`);
 else fs.rmSync(roundDir, { recursive: true, force: true });
-if (lines.length !== 6 || lines.some((l) => l.startsWith('FAIL'))) process.exit(1);
+if (lines.length !== (proc ? 8 : 6) || lines.some((l) => l.startsWith('FAIL'))) process.exit(1);

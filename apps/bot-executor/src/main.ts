@@ -20,7 +20,8 @@ import { gitAuthSource } from './runner/credentials.ts';
 import { hostInfo } from './runner/host.ts';
 import { loadOrEnroll } from './runner/identity.ts';
 import { httpTransport } from './runner/transport.ts';
-import { ensureSandboxImage, killLabeled } from './sandbox/docker.ts';
+import { ensureSandboxImage, killLabeled, useSandboxBackend } from './sandbox/docker.ts';
+import { missingTools, playwrightBrowsers, processSandbox } from './sandbox/process.ts';
 import {
   claimWorkRoot,
   OWNER_LABEL,
@@ -65,6 +66,15 @@ const Env = Type.Object({
   CC_ATLAS_KEEP: Type.Integer({ minimum: 1, default: ATLAS_DEFAULTS.keep }),
   /** encodes the browser runs' videos (06 §5.2); without it a run keeps replay.json and screenshots */
   CC_FFMPEG: Type.String({ default: 'ffmpeg' }),
+  /**
+   * docker: every step in a hardened container (default). process: no Docker, steps run as processes
+   * on this machine with a clean environment and their own HOME (06 §5.3 「个人本机 Runner」).
+   */
+  CC_EXECUTOR_ISOLATION: Type.Union([Type.Literal('docker'), Type.Literal('process')], {
+    default: 'docker',
+  }),
+  /** process mode on macOS: also wrap each run in sandbox-exec (no reading the user's keys, …) */
+  CC_EXECUTOR_SEATBELT: Type.Boolean({ default: true }),
 });
 type Env = Static<typeof Env>;
 
@@ -95,6 +105,31 @@ log(`${creds.enrolled ? 'enrolled as' : 'signed in as'} ${creds.runnerId}`);
 // (the server reclaims its leases on its own)
 const sandboxesDir = path.join(env.CC_DATA_DIR, 'sandboxes');
 const workRoot = path.join(sandboxesDir, `runner-${creds.runnerId}`);
+if (env.CC_EXECUTOR_ISOLATION === 'process') {
+  // what the image would bring; the engine's own command is the engine plugin's to need
+  const missing = missingTools(['node', 'git', 'pnpm', 'rg']);
+  if (missing.length) {
+    console.error(`process isolation needs these commands on PATH: ${missing.join(', ')}`);
+    process.exit(1);
+  }
+  useSandboxBackend(
+    processSandbox({
+      root: path.join(sandboxesDir, `proc-${creds.runnerId}`),
+      seatbelt: env.CC_EXECUTOR_SEATBELT,
+      // the executor's identity and key, the dev secrets
+      secrets: [dir, path.join(env.CC_DATA_DIR, '.env')],
+    }),
+  );
+  if (!fs.existsSync(playwrightBrowsers()))
+    log(
+      'no Playwright browsers on this machine: browser steps fail until `npx playwright install chromium`',
+    );
+  log(
+    `steps run as processes on this machine${
+      env.CC_EXECUTOR_SEATBELT && process.platform === 'darwin' ? ' (sandbox-exec)' : ''
+    }`,
+  );
+}
 const leftovers = killLabeled(RUNNER_LABEL, creds.runnerId);
 fs.rmSync(workRoot, { recursive: true, force: true });
 if (leftovers) log(`killed ${leftovers} container(s) left from a previous run`);
