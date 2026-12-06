@@ -129,6 +129,11 @@ export const PluginContributes = Type.Object({
         /** writing tools and commands must name one of this manifest's `permissions` */
         required_permission: Type.Optional(Action),
         read_only: Type.Optional(Type.Boolean()),
+        /**
+         * running it twice does no more than running it once: a call cut off when the core went
+         * down is run again by itself; otherwise it stops there for people (06 §12.7 第 4 条)
+         */
+        idempotent: Type.Optional(Type.Boolean()),
         /** as MCP describes a tool: what people and models read, and what it takes */
         title: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
         description: Type.Optional(Type.String({ maxLength: 500 })),

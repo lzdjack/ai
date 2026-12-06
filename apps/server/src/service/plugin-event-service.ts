@@ -1,25 +1,22 @@
 // Events for plugins (docs/06 §12.3). A business write queues, in its own transaction, one outbox row
 // and one `outbox_deliver` work item per subscriber; nothing of a plugin runs there. cc-sys delivers
-// them apart from everything else it does: each attempt is one call of the plugin's event tool at the
-// official integrations (served-modules.ts) with a time limit, under a lease that is at the same time
+// them apart from everything else it does: each attempt is one call of the plugin's event tool at its
+// MCP service (served-modules.ts, the same for every remote plugin) with a time limit, under a lease that is at the same time
 // the plugin's credential for the Host API. A failed or late attempt is tried again later, a limited
 // number of times; the ticket never waits for it.
 import {
   subscribedEvents,
   type DeliveryCard,
-  type HostAccess,
   type HostEvent,
   type HostEventTopic,
-  type PluginCall,
-  type PluginResourceRequest,
-  type PluginViewRequest,
 } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
 import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
 import { outbox, workItems, workspaceModules } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { claimWork, completeWork, enqueueOutbox, enqueueWork } from '../orchestrator/queue.ts';
-import { targetsOf, type ModuleCode } from './custom-plugins.ts';
+import { isRemote, reachFor, targetsOf } from './custom-plugins.ts';
+import { ApiFailure } from './errors.ts';
 import { manifestOf, moduleRows, scopesOf, type ModuleEntity } from './module-keys.ts';
 import { runServed } from './served-modules.ts';
 import { settingsFor } from './plugin-settings-service.ts';
@@ -129,29 +126,37 @@ export function leaseOfToken(token: string): Lease | null {
 
 // ---------- delivering (cc-sys) ----------
 
-/** A plugin's own code at work, a call, a card or an interface: as runServed answers. */
-export const runCode = (
-  timeoutMs: number,
-  code: ModuleCode,
-  work: { call: PluginCall } | { view: PluginViewRequest } | { resource: PluginResourceRequest },
-  host: HostAccess,
-) => runServed({ ...code.served, timeoutMs }, work, host);
-
 async function deliverOne(db: Db, s: SourceSettings, o: PluginSettings, lease: Lease) {
   const job = await withLeaseTx(db, lease, async (tx) => {
     const x = await eventOfLease(tx, lease.workItemId);
     const code = x && (await targetsOf(tx, s))(x.module.moduleId);
-    // disabled, uninstalled, no longer subscribed or served since: the event is not for it any more
-    if (!x || code?.kind !== 'served' || x.row.deliveredAt || !subscribes(x.module, x.row.topic)) {
+    // disabled, uninstalled, no longer subscribed or reached since: the event is not for it any more
+    if (!x || !isRemote(code) || x.row.deliveredAt || !subscribes(x.module, x.row.topic)) {
       await completeWork(tx, lease, 'failed', 'the plugin does not take this event any more');
       return null;
     }
     const settings = await settingsFor(tx, s.masterKey, x.module, x.event.project_id, null);
-    return { event: { ...x.event, id: x.row.id }, served: code.served, settings };
+    try {
+      // in the name of who did what the event tells about (a service that signs for a person)
+      const reach = await reachFor(
+        tx,
+        s.masterKey,
+        x.event.workspace_id,
+        x.module.moduleId,
+        code,
+        settings,
+        x.event.actor.user_id,
+      );
+      return { event: { ...x.event, id: x.row.id }, module: code.module, reach, settings };
+    } catch (e) {
+      if (!(e instanceof ApiFailure)) throw e;
+      await completeWork(tx, lease, 'failed', `plugin_refused:${e.code}`);
+      return null;
+    }
   });
   if (!job) return;
   const { error } = await runServed(
-    { ...job.served, timeoutMs: o.timeoutMs },
+    { target: job.reach, timeoutMs: o.timeoutMs, module: job.module },
     { event: job.event },
     { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease), settings: job.settings },
   );

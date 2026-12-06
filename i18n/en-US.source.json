@@ -3097,6 +3097,7 @@
   "mcp.err.sign_in": "109d2bd13b9f",
   "mcp.err.not_mcp": "7d9ab05fb9f5",
   "mcp.err.refused": "f14bced9576e",
+  "mcp.err.refused_because": "d8b94eee1b5a",
   "mcp.err.too_large": "fcc0c4fe15dd",
   "mcp.ask.title": "0c8e7f40dd3f",
   "mcp.confirm": "4b95bdd56f7a",

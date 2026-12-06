@@ -1,5 +1,5 @@
 // What plugins put in the interface (docs/06 §12.2 `views`, §12.3 item 5; design PC-插件运行态规范):
-// the slots a person sees, each view drawn now by the plugin's view tool at the official integrations
+// the slots a person sees, each view drawn now by the plugin's view tool at its MCP service
 // and given up after CC_PLUGIN_TIMEOUT_MS (5 s) — only that slot shows 「暂时打不开 · 重试」 — and the
 // confirmation cards a plugin leaves in the bell, run as the person who confirms them.
 import crypto from 'node:crypto';
@@ -28,15 +28,16 @@ import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { assertOn, onFor } from './install-policy.ts';
-import { keyGate, manifestOf, moduleRows } from './module-keys.ts';
+import { keyGate, manifestOf, moduleRows, scopesOf } from './module-keys.ts';
 import { confirmCards, type ConfirmData } from './module-records.ts';
 import { readNoticesAbout } from './notify-service.ts';
 import { customView } from './custom-view.ts';
-import { isCode, reachOf, remoteUiOf, targetsOf } from './custom-plugins.ts';
+import { isRemote, reachFor, remoteUiOf, targetsOf } from './custom-plugins.ts';
 import { McpError, mcpResource } from './mcp-client.ts';
 import { PLUGIN_VIEW, callCapability, leasedItem, needPlugins } from './plugin-call-service.ts';
 import { answerAsked, lockAsked } from './plugin-run-service.ts';
-import { runCode, tokenOf, type PluginSettings } from './plugin-event-service.ts';
+import { tokenOf, type PluginSettings } from './plugin-event-service.ts';
+import { runServed } from './served-modules.ts';
 import { settingFields, settingsFor } from './plugin-settings-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
@@ -112,8 +113,6 @@ export const appUrlOf = (template: string, workspaceId: string, moduleId: string
     crypto.createHash('sha256').update(`${workspaceId}:${moduleId}`).digest('hex').slice(0, 24),
   );
 
-const TIMEOUT = 'no answer within';
-
 /** Draws one view for the caller now; 504 when the plugin did not answer in time, 502 when it failed. */
 export async function renderView(
   db: Db,
@@ -134,8 +133,9 @@ export async function renderView(
       viewId,
       req,
     );
-    // a plugin made here has no code to draw with: its buttons are what its manifest says
-    if (!isCode(target)) return { own: await customView(tx, m, target, userId, projectId) };
+    // a file, or a service without a view tool: its buttons are what its manifest says
+    if (!isRemote(target) || !target.module.view)
+      return { own: await customView(tx, m, target, userId, projectId) };
     const plugins = needPlugins(o);
     // the credential is about the ticket's project, or reads the viewer's in the top bar; else none
     const lease = projectIds.length
@@ -163,22 +163,32 @@ export async function renderView(
       actor: { user_id: userId },
     };
     const settings = await settingsFor(tx, s.masterKey, m, projectId, userId);
-    return { own: undefined, plugins, code: target, lease, view, settings };
+    const reach = await reachFor(
+      tx,
+      s.masterKey,
+      ctx.workspaceId,
+      moduleId,
+      target,
+      settings,
+      userId,
+    );
+    // told where to call back only with Host API scopes approved, as for a call (M2t-2)
+    const host = scopesOf(m).length > 0;
+    return { own: undefined, plugins, module: target.module, reach, lease, view, settings, host };
   });
   if (job.own !== undefined) return { content: job.own };
-  const r = await runCode(
-    job.plugins.timeoutMs,
-    job.code,
+  const r = await runServed(
+    { target: job.reach, timeoutMs: job.plugins.timeoutMs, module: job.module },
     { view: job.view },
     {
-      url: job.plugins.hostPublicUrl ?? job.plugins.hostUrl,
-      token: job.lease ? tokenOf(job.lease) : '',
+      url: job.host ? (job.plugins.hostPublicUrl ?? job.plugins.hostUrl) : '',
+      token: job.host && job.lease ? tokenOf(job.lease) : '',
       settings: job.settings,
     },
   );
   if (job.lease) await finish(db, job.lease, r.error);
   if (r.error !== null) {
-    if (r.error.startsWith(TIMEOUT)) throw new ApiFailure(504, 'view.timeout');
+    if (r.timeout) throw new ApiFailure(504, 'view.timeout');
     throw new ApiFailure(502, 'view.failed', {
       error: (redact(r.error) as string).slice(0, 500),
     });
@@ -267,48 +277,31 @@ export async function pluginApp(
   const plugins = needPlugins(o);
   const job = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     const { m, v, target, projectId } = await viewFor(tx, s, userId, moduleId, viewId, req);
-    if (!v.ui || target.kind === 'yaml') throw new ApiFailure(404, 'view.no_app');
-    if (isCode(target)) return { kind: 'code' as const, uri: v.ui, code: target };
-    // a company's service (M2t-1): read now, as the viewer, from where the admin placed it
-    const remote = remoteUiOf(target.spec, viewId);
+    if (!v.ui || !isRemote(target)) throw new ApiFailure(404, 'view.no_app');
+    // read now, as the viewer: a registered service's interface is where the admin placed it (M2t-1)
+    const remote = target.spec ? remoteUiOf(target.spec, viewId) : v.ui;
     if (!remote) throw new ApiFailure(404, 'view.no_app');
     const settings = await settingsFor(tx, s.masterKey, m, projectId, userId);
-    const reach = await reachOf(
+    const reach = await reachFor(
       tx,
       s.masterKey,
       ctx.workspaceId,
       moduleId,
-      target.spec,
+      target,
       settings,
       userId,
     );
-    return { kind: 'mcp' as const, uri: v.ui, remote, reach };
+    return { uri: v.ui, remote, reach };
   });
   let c: McpUiResourceContent | null | undefined;
-  if (job.kind === 'mcp') {
-    try {
-      const got = await mcpResource(job.reach, plugins.stepTimeoutMs, job.remote);
-      // the interface goes out under the name the manifest gives it
-      c = got && got.uri === job.remote ? ({ ...got, uri: job.uri } as McpUiResourceContent) : null;
-    } catch (e) {
-      if (!(e instanceof McpError)) throw e;
-      if (e.code === 'timeout') throw new ApiFailure(504, 'view.timeout');
-      throw new ApiFailure(502, 'view.failed', { error: e.message.slice(0, 500) });
-    }
-  } else {
-    const r = await runCode(
-      plugins.timeoutMs,
-      job.code,
-      { resource: { uri: job.uri } },
-      { url: '', token: '', settings: {} },
-    );
-    if (r.error !== null) {
-      if (r.error.startsWith(TIMEOUT)) throw new ApiFailure(504, 'view.timeout');
-      throw new ApiFailure(502, 'view.failed', {
-        error: (redact(r.error) as string).slice(0, 500),
-      });
-    }
-    c = r.result as McpUiResourceContent | null | undefined;
+  try {
+    const got = await mcpResource(job.reach, plugins.stepTimeoutMs, job.remote);
+    // the interface goes out under the name the manifest gives it
+    c = got && got.uri === job.remote ? ({ ...got, uri: job.uri } as McpUiResourceContent) : null;
+  } catch (e) {
+    if (!(e instanceof McpError)) throw e;
+    if (e.code === 'timeout') throw new ApiFailure(504, 'view.timeout');
+    throw new ApiFailure(502, 'view.failed', { error: e.message.slice(0, 500) });
   }
   const bad = (error: string) => new ApiFailure(502, 'view.failed', { error });
   if (!c || typeof c !== 'object' || c.uri !== job.uri) throw bad('not the declared resource');

@@ -3097,6 +3097,7 @@
   "mcp.err.sign_in": "Sign-in failed. Check your access token.",
   "mcp.err.not_mcp": "This address isn’t an MCP service",
   "mcp.err.refused": "The service rejected the request",
+  "mcp.err.refused_because": "The service rejected the request: {reason}",
   "mcp.err.too_large": "The service response is too large",
   "mcp.ask.title": "“{plugin}” needs your approval for “{title}”",
   "mcp.confirm": "Run “{title}”? This will change data in the external system.",

@@ -3097,6 +3097,7 @@
   "mcp.err.sign_in": "服务不认这个登录，检查访问令牌",
   "mcp.err.not_mcp": "这个地址不是 MCP 服务",
   "mcp.err.refused": "服务拒绝了这次请求",
+  "mcp.err.refused_because": "服务拒绝了这次请求：{reason}",
   "mcp.err.too_large": "服务返回的内容太大",
   "mcp.ask.title": "「{plugin}」要做「{title}」，等你确认",
   "mcp.confirm": "要做「{title}」吗？会改动对方系统里的内容。",

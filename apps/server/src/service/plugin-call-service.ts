@@ -7,7 +7,6 @@
 // again with the same call id (the plugin resumes by it), a limited number of times.
 import crypto from 'node:crypto';
 import {
-  APP_HOST_META,
   assistantToolsOf,
   extKey,
   fieldsOfSchema,
@@ -56,13 +55,11 @@ import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import {
   fillText,
-  isCode,
+  isRemote,
   notForFlows,
-  reachOf,
-  runMcp,
+  reachFor,
   targetsOf,
-  type McpSpec,
-  type ModuleCode,
+  type RemoteCode,
   type Target,
 } from './custom-plugins.ts';
 import { stepFailed } from './delivery-service.ts';
@@ -73,6 +70,7 @@ import {
   keyGate,
   manifestOf,
   moduleRows,
+  scopesOf,
   type ModuleEntity,
 } from './module-keys.ts';
 import { assertOn, onFor } from './install-policy.ts';
@@ -80,7 +78,6 @@ import { assertFilled, settingsFor } from './plugin-settings-service.ts';
 import {
   eventOfLease,
   OUTBOX_DELIVER,
-  runCode,
   tokenOf,
   type PluginSettings,
 } from './plugin-event-service.ts';
@@ -92,6 +89,7 @@ import {
   type StepNews,
 } from './plugin-run-service.ts';
 import type { McpTarget } from './mcp-client.ts';
+import { runServed } from './served-modules.ts';
 import type { SourceSettings } from './source-service.ts';
 import { roundStepFinished, ticketNo } from './ticket-service.ts';
 
@@ -300,10 +298,18 @@ const leaseSeconds = (o: PluginSettings) => Math.ceil(o.stepTimeoutMs / 1000) + 
 
 /** Where a call runs and what it runs with. */
 type Work =
-  /** its own code, at the official integrations; quota: the plugin's 调用配额 here */
-  | { kind: 'code'; code: ModuleCode; settings: Record<string, unknown>; quota: Quota }
-  /** host: the Host API scopes approved for it, so the service may call back (M2t-2) */
-  | { kind: 'mcp'; spec: McpSpec; reach: McpTarget; host: boolean; quota: Quota }
+  /**
+   * its code at its MCP service, reached as `reach`, with the settings filled for it; host: it has
+   * Host API scopes approved, so it is told where to call back (M2t-2); quota: its 调用配额 here
+   */
+  | {
+      kind: 'code';
+      code: RemoteCode;
+      reach: McpTarget;
+      settings: Record<string, unknown>;
+      host: boolean;
+      quota: Quota;
+    }
   /** done already, in the transaction that prepared it */
   | { kind: 'ready'; result: McpToolResult };
 
@@ -326,20 +332,15 @@ async function runIn(
   lease: Lease,
   timeoutMs: number,
 ) {
-  if (w.kind === 'mcp') {
-    // the lease of this call is the credential, as for a loaded plugin; it ends with the call
-    const meta = w.host
-      ? { [APP_HOST_META]: { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease) } }
-      : undefined;
-    return outcomeOf(await runMcp(w.spec, w.reach, call, timeoutMs, meta));
-  }
-  // a plugin the integrations serve calls back from there, as a company's service does
+  // the lease of this call is the plugin's Host API credential (as far as its approved scopes go); it
+  // ends with the call
   return outcomeOf(
-    await runCode(
-      timeoutMs,
-      w.code,
+    await runServed(
+      { target: w.reach, timeoutMs, module: w.code.module },
       { call },
-      { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease), settings: w.settings },
+      w.host
+        ? { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease), settings: w.settings }
+        : { url: '', token: '', settings: w.settings },
     ),
   );
 }
@@ -373,7 +374,7 @@ export interface Prepared {
 /** A plugin's own interface knows its tools by the names at its service (MCP Apps), and an MCP service's
  *  made-up names are renamed here (custom-plugins toolNames: `list_items` → `list-items`). */
 function appTool(at: Target | null, tool: string): string {
-  if (at?.kind !== 'mcp' || at.spec.tools.some((t) => t.name === tool)) return tool;
+  if (!isRemote(at) || !at.spec || at.spec.tools.some((t) => t.name === tool)) return tool;
   return at.spec.tools.find((t) => t.remote === tool)?.name ?? tool;
 }
 
@@ -428,6 +429,21 @@ async function prepare(
   };
 }
 
+const codeWork = (
+  ctx: ActorCtx,
+  m: ModuleEntity,
+  code: RemoteCode,
+  reach: McpTarget,
+  settings: Record<string, unknown>,
+): Work => ({
+  kind: 'code',
+  code,
+  reach,
+  settings,
+  host: scopesOf(m).length > 0,
+  quota: quotaOf(ctx.workspaceId, m),
+});
+
 /** A person's call made ready: a file's run starts here and now, in their name. */
 async function workOf(
   tx: Tx,
@@ -448,18 +464,16 @@ async function workOf(
   }
   const settings = await settingsFor(tx, s.masterKey, m, p.projectId, p.userId);
   assertFilled(m, settings);
-  const quota = quotaOf(ctx.workspaceId, m);
-  if (isCode(at)) return { kind: 'code', code: at, settings, quota };
-  const reach = await reachOf(
+  const reach = await reachFor(
     tx,
     s.masterKey,
     ctx.workspaceId,
     m.moduleId,
-    at.spec,
+    at,
     settings,
     p.userId,
   );
-  return { kind: 'mcp', spec: at.spec, reach, host: m.approvedHostScopes.length > 0, quota };
+  return codeWork(ctx, m, at, reach, settings);
 }
 
 const callOf = (
@@ -857,50 +871,37 @@ async function stepJob(
       return null;
     }
     const settings = await settingsFor(tx, s.masterKey, m, flow.projectId, actor);
-    let work: Work;
-    const quota = quotaOf(ctx.workspaceId, m);
-    if (isCode(at)) work = { kind: 'code', code: at, settings, quota };
-    else {
-      const [project] = await tx
-        .select({ name: projects.name })
-        .from(projects)
-        .where(eq(projects.id, flow.projectId));
-      args = fillText(args, {
-        ticket: ticket?.no ?? '',
-        title: t?.title ?? '',
-        project: project?.name ?? '',
-      }) as Record<string, unknown>;
-      const reach = await reachOf(
-        tx,
-        s.masterKey,
-        ctx.workspaceId,
+    const [project] = await tx
+      .select({ name: projects.name })
+      .from(projects)
+      .where(eq(projects.id, flow.projectId));
+    args = fillText(args, {
+      ticket: ticket?.no ?? '',
+      title: t?.title ?? '',
+      project: project?.name ?? '',
+    }) as Record<string, unknown>;
+    const reach = await reachFor(tx, s.masterKey, ctx.workspaceId, moduleId, at, settings, actor);
+    // every plugin the same (06 §12.7 第 4 条): what changes something is asked about first
+    if (!cap.read_only && !payload.confirmed_by) {
+      await askBeforeCall(tx, ctx, {
         moduleId,
-        at.spec,
-        settings,
-        actor,
-      );
-      if (!cap.read_only && !payload.confirmed_by) {
-        await askBeforeCall(tx, ctx, {
-          moduleId,
-          pluginName: manifestOf(m).name,
-          tool,
-          title: cap.title ?? cap.name,
-          arguments: args,
-          nodeRunId: runId,
-          projectId: flow.projectId,
-          ticket: t ? { id: t.id, title: t.title } : null,
-          actor: actor!,
-        });
-        await completeWork(tx, lease, 'done');
-        return null;
-      }
-      // what a service did before this process went down is not known: it is not done twice by itself
-      if (!cap.read_only && item!.attempts > 1) return end(null, EXECUTOR_LOST);
-      work = { kind: 'mcp', spec: at.spec, reach, host: m.approvedHostScopes.length > 0, quota };
+        pluginName: manifestOf(m).name,
+        tool,
+        title: cap.title ?? cap.name,
+        arguments: args,
+        nodeRunId: runId,
+        projectId: flow.projectId,
+        ticket: t ? { id: t.id, title: t.title } : null,
+        actor: actor!,
+      });
+      await completeWork(tx, lease, 'done');
+      return null;
     }
+    // what a service did before this process went down is not known: run again only what says so
+    if (item!.attempts > 1 && !rerunnable(cap)) return end(null, EXECUTOR_LOST);
     return {
       kind: 'step',
-      work,
+      work: codeWork(ctx, m, at, reach, settings),
       flowId: flow.id,
       runId,
       call: {
@@ -920,7 +921,13 @@ async function stepJob(
   }
 }
 
-/** A call whose process went down: a plugin resumes it by its id; a service cannot, nor a run. */
+/** A tool run again by itself after its process went down: one that only reads, or says it may be. */
+const rerunnable = (c: Cap | undefined) => !!c && (c.read_only === true || c.idempotent === true);
+
+/**
+ * A call whose process went down: run again by its id when its tool says it may be (rerunnable);
+ * else, and a run, it ends there.
+ */
 async function cutOffCall(
   tx: Tx,
   ctx: ActorCtx,
@@ -931,21 +938,34 @@ async function cutOffCall(
 ): Promise<StepJob | null> {
   const p = item.payload as CallPayload;
   const at = (await targetsOf(tx, s))(p.module_id);
-  if (!isCode(at) || item.attempts > o.stepAttempts) {
+  const m = (await moduleRows(tx)).find((x) => x.moduleId === p.module_id);
+  const cap = m && manifestOf(m).contributes?.capabilities?.find((c) => c.name === p.tool);
+  if (!isRemote(at) || !m || item.attempts > o.stepAttempts || !rerunnable(cap)) {
     await completeWork(tx, lease, 'failed', EXECUTOR_LOST);
     return null;
   }
   const [t] = p.ticket_id ? await tx.select().from(tickets).where(eq(tickets.id, p.ticket_id)) : [];
-  const m = (await moduleRows(tx)).find((x) => x.moduleId === p.module_id);
+  const settings = await settingsFor(tx, s.masterKey, m, p.project_id, p.actor_user_id);
+  let reach: McpTarget;
+  try {
+    reach = await reachFor(
+      tx,
+      s.masterKey,
+      ctx.workspaceId,
+      m.moduleId,
+      at,
+      settings,
+      p.actor_user_id,
+    );
+  } catch (e) {
+    if (!(e instanceof ApiFailure)) throw e;
+    await completeWork(tx, lease, 'failed', `plugin_refused:${e.code}`);
+    return null;
+  }
   return {
     kind: 'call',
     call: callOf(item.id, p, ctx.workspaceId, t ? { id: t.id, no: ticketNo(t.seqNo) } : null),
-    work: {
-      kind: 'code',
-      code: at,
-      settings: m ? await settingsFor(tx, s.masterKey, m, p.project_id, p.actor_user_id) : {},
-      quota: quotaOf(ctx.workspaceId, m ?? { moduleId: p.module_id, callLimits: null }),
-    },
+    work: codeWork(ctx, m, at, reach, settings),
   };
 }
 

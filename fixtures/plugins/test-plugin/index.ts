@@ -110,6 +110,8 @@ function onResource(req: { uri: string }) {
 
 async function onCall(call: Call, host: Host) {
   if (call.tool === 'ask') {
+    // no Host API scope approved: the core gives no address to call back
+    if (!host.url) return { content: text('没有发出确认：没有获准回调'), isError: true };
     const r = await fetch(`${host.url}/tickets/${call.ticket!.id}/confirm`, {
       method: 'POST',
       headers: { authorization: `Bearer ${host.token}`, 'content-type': 'application/json' },
