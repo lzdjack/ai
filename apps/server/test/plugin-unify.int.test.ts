@@ -77,6 +77,13 @@ const MANIFEST = {
       properties: {
         region: { type: 'string', title: '所在区域', scope: 'workspace' },
         nickname: { type: 'string', title: '我的称呼', scope: 'user' },
+        api_key: {
+          type: 'string',
+          format: 'secret',
+          title: '笔记密钥',
+          purpose: '读团队笔记',
+          scope: 'workspace',
+        },
       },
     },
   },
@@ -155,6 +162,8 @@ const plugins: PluginSettings = {
   stepAttempts: 2,
 };
 
+const address = () => `http://127.0.0.1:${(service.address() as AddressInfo).port}/mcp`;
+
 async function call(method: string, url: string, payload?: unknown) {
   const res = await server.inject({
     method: method as 'GET',
@@ -194,7 +203,7 @@ beforeAll(async () => {
   // registered by its address, the manifest is the service's own; installed here at once with the
   // reading scope it declares
   plugin = await ok<CustomPlugin>('POST', '/own-plugins/mcp', {
-    url: `http://127.0.0.1:${(service.address() as AddressInfo).port}/mcp`,
+    url: address(),
     who: 'shared',
     how: 'token',
     token: KEY,
@@ -284,5 +293,49 @@ describe('登记的插件和官方插件同一套运行逻辑（M2w-1）', () =>
   it('清单是服务自己声明的：插件号和能力照清单，事件工具不当成按钮', () => {
     expect(plugin).toMatchObject({ id: 'team-notes', mcp: { declared: true } });
     expect(made).toEqual(['list-notes']);
+  });
+
+  it('密钥照清单写明用途，登记时同意了才发；服务换了地址，旧密钥不再发（M2w-2）', async () => {
+    await ok('PUT', `/modules/${plugin.id}/settings`, {
+      scope: 'workspace',
+      values: { region: '华东', api_key: 'notes-secret-1' },
+    });
+    const sent = async () => {
+      got.length = 0;
+      await ok('POST', `/modules/${plugin.id}/tools/list-notes/call`, {
+        ticket_id: ticketId,
+        arguments: {},
+      });
+      return (got[0]!.meta[APP_HOST_META] as { settings: Obj }).settings;
+    };
+    expect(await sent()).toMatchObject({ region: '华东', api_key: 'notes-secret-1' });
+
+    // without the workspace's consent it is not handed over
+    await su.query(
+      `update workspace_modules set approved_secrets = '{}' where workspace_id = $1 and module_id = $2`,
+      [A.workspaceId, plugin.id],
+    );
+    expect(await sent()).not.toHaveProperty('api_key');
+    await su.query(
+      `update workspace_modules set approved_secrets = '{api_key}' where workspace_id = $1 and module_id = $2`,
+      [A.workspaceId, plugin.id],
+    );
+    expect(await sent()).toHaveProperty('api_key');
+
+    // the service moves: the secret was given for the old address, the plain setting still goes
+    const moved = await ok<CustomPlugin>('PUT', `/own-plugins/mcp/${plugin.id}`, {
+      url: `${address()}?v=2`,
+      who: 'shared',
+      how: 'token',
+      token: KEY,
+      name: '团队笔记',
+      look: 'service',
+      place: 'ticket',
+      rev: plugin.rev,
+    });
+    signing = moved.mcp!.signing_key;
+    const after = await sent();
+    expect(after).toMatchObject({ region: '华东' });
+    expect(after).not.toHaveProperty('api_key');
   });
 });

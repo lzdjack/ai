@@ -40,7 +40,7 @@ import { recordEvent, RevConflictError } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { lockModules, moduleRows } from './module-keys.ts';
-import { installIn, moduleState, reviewOn, upgradeIn } from './module-service.ts';
+import { installIn, manifestHash, moduleState, reviewOn, upgradeIn } from './module-service.ts';
 import {
   customRow,
   mcpManifest,
@@ -228,7 +228,7 @@ async function put(
       await installIn(tx, ctx, s, userId, p.id, { host_scopes: p.manifest.host_scopes ?? [] });
     else {
       const installed = (await moduleRows(tx)).find((m) => m.moduleId === p.id);
-      const changed = JSON.stringify(was.manifestJson) !== JSON.stringify(p.manifest);
+      const changed = manifestHash(was.manifestJson as PluginManifest) !== manifestHash(p.manifest);
       // what needs the review waits for it (06 §12.7 第 2 条): the version installed runs till then
       if (
         changed &&
@@ -557,12 +557,13 @@ export async function saveMcp(
     let made: { id: string; spec: McpSpec; manifest: PluginManifest };
     if (found.manifest !== null) {
       const d = await declaredOf(tx, s, found.manifest, found.tools, was);
-      // a version is never changed once written (06 §12.7 第 1 条)
+      // a version is never changed once written (06 §12.7 第 1 条); the stored copy (jsonb) has its
+      // keys in another order, which says nothing new
       const before = was && (was.manifestJson as PluginManifest);
       if (
         before &&
         before.version === d.manifest.version &&
-        JSON.stringify(before) !== JSON.stringify(d.manifest)
+        manifestHash(before) !== manifestHash(d.manifest)
       )
         throw new ApiFailure(409, 'custom.same_version', { version: before.version });
       made = {

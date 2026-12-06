@@ -122,7 +122,7 @@ interface Module {
  * Key order does not change what a manifest says, so it does not change its hash; nor does the wizard's
  * suggestion, which grants nothing and is no reason to upgrade.
  */
-function manifestHash(full: PluginManifest): string {
+export function manifestHash(full: PluginManifest): string {
   const m = { ...full };
   delete m.recommend;
   const sorted = (v: unknown): unknown =>
