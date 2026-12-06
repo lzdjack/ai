@@ -115,6 +115,11 @@ export const AiLimits = Type.Object(
     review_model: Type.Optional(Type.String({ maxLength: 200 })),
     /** how many days an eval score counts for 按单选模型 and for making a Skill always on (M2f-2) */
     score_days: Type.Optional(Type.Integer({ minimum: 1, maximum: 365 })),
+    /**
+     * past how many plugin tools a person may use the AI is given only a tool search and loads the
+     * tools of the plugins it finds (06 §12.6 item 5); 0: always search
+     */
+    tool_search_after: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000 })),
   },
   closed,
 );
@@ -128,6 +133,7 @@ export const AI_LIMIT_DEFAULTS: AiLimits = {
   max_tokens: null,
   auto_retry: 1,
   score_days: 30,
+  tool_search_after: 40,
 };
 
 /**

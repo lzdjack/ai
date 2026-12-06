@@ -111,6 +111,10 @@ export const scoreDays = async (tx: Tx): Promise<number> =>
 export const autoRetryLimit = async (tx: Tx): Promise<number> =>
   (await rowOf(tx))?.s.limits?.auto_retry ?? AI_LIMIT_DEFAULTS.auto_retry;
 
+/** Past how many plugin tools the AI gets a tool search instead of all of them (06 §12.6 item 5). */
+export const toolSearchAfter = async (tx: Tx): Promise<number> =>
+  (await rowOf(tx))?.s.limits?.tool_search_after ?? AI_LIMIT_DEFAULTS.tool_search_after!;
+
 export const infoOf = (proxy: ModelProxy | undefined): Promise<ModelProxyInfo | null> =>
   proxy ? proxy.info().catch(() => null) : Promise.resolve(null);
 
