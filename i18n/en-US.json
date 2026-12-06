@@ -4585,5 +4585,13 @@
   "m.code.pick_title": "Pick a file",
   "m.code.seen_file": "Done with this file",
   "m.code.seen_count": "Seen {seen} / {n}",
-  "m.code.attach": "Attach to send-back"
+  "m.code.attach": "Attach to send-back",
+  "m.code.ask_ai": "Ask AI",
+  "m.code.to_bot": "Send to Bot",
+  "m.code.ask_line": "Round {round}, {file} line {line} \"{code}\": why was this line changed this way?",
+  "m.code.ask_removed": "Round {round}, {file}, the removed line \"{code}\": why was it removed?",
+  "m.code.to_bot_prefix": "About {at} \"{code}\": ",
+  "m.code.ai_thinking": "AI is looking at this line…",
+  "m.code.ai_failed": "No answer this time. You can ask again",
+  "m.tk.ai_placeholder_more": "Add details, or ask the Bot to do more…"
 }
