@@ -93,6 +93,7 @@ class SettingField {
     required this.secret,
     required this.scope,
     required this.required,
+    this.purpose = '',
   });
   final String key;
   final String title;
@@ -106,6 +107,10 @@ class SettingField {
   /// their own after installing
   final String scope;
   final bool required;
+
+  /// what a secret is for (06 §12.7 第 7 条): one that says it is handed to the plugin's service only with the
+  /// admin's consent, given on the computer
+  final String purpose;
 }
 
 List<SettingField> fieldsOf(ModuleRow m) {
@@ -138,6 +143,7 @@ SettingField _field(String key, Map f, bool required) {
     secret: t == 'string' && f['format'] == 'secret',
     scope: const ['workspace', 'project', 'user'].contains(f['scope']) ? f['scope'] as String : 'workspace',
     required: required,
+    purpose: (f['purpose'] as String?) ?? '',
   );
 }
 
