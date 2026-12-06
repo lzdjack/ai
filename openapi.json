@@ -15483,6 +15483,9 @@
                 "read_only": {
                   "type": "boolean"
                 },
+                "idempotent": {
+                  "type": "boolean"
+                },
                 "title": {
                   "type": "string",
                   "minLength": 1,
