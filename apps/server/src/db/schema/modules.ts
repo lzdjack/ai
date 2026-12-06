@@ -16,7 +16,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { deletion, enumCheck, projects, users, workspaces, workspaceTable } from './tenant.ts';
-import { repos } from './sources.ts';
+import { repos, secretItems } from './sources.ts';
 import { environments, tickets } from './tickets.ts';
 
 /**
@@ -100,6 +100,40 @@ export const moduleUserInstalls = workspaceTable(
 );
 
 /**
+ * An external market a workspace takes plugins from (06 §12.6 第 2 条, M2v-5): a git repository with
+ * `cloudcraft-market.json`, read when added and then once a day (the plugin_market.sync work item).
+ * Its plugins are packages of this workspace (plugin_packages.market_id) shown to all of it.
+ */
+export const pluginMarkets = workspaceTable(
+  'plugin_markets',
+  {
+    /** the market file's name; the address until it was first read */
+    name: text().notNull(),
+    url: text().notNull(),
+    /** null: the repository's default branch */
+    branch: text(),
+    /** the token it is read with (workspace_secret); null: a public repository */
+    secretId: uuid(),
+    syncedAt: timestamp({ withTimezone: true }),
+    syncedSha: text(),
+    /** what went wrong the last time it was read: [{id, code, params}] */
+    problems: jsonb().notNull().default([]),
+    /** who added it: its plugins are recorded as theirs */
+    createdBy: uuid().references(() => users.id),
+  },
+  (t) => [
+    uniqueIndex('plugin_markets_url_key')
+      .on(t.workspaceId, t.url, sql`coalesce(branch, '')`)
+      .where(sql`deleted_at is null`),
+    foreignKey({
+      name: 'plugin_markets_secret_fk',
+      columns: [t.workspaceId, t.secretId],
+      foreignColumns: [secretItems.workspaceId, secretItems.id],
+    }),
+  ],
+);
+
+/**
  * A plugin as a package (06 §12.6 第 1、2 条, M2v-2): platform-wide, no workspace's data in it. Made in
  * one workspace (owner_*), seen by whom `visibility` says: self (the author), people (the named members
  * and departments of the owner workspace), workspace (all of it), public (every tenant). Installing it
@@ -135,9 +169,27 @@ export const pluginPackages = pgTable(
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     /** removed by its makers: off the market; workspaces that installed it keep their version */
     deletedAt: timestamp({ withTimezone: true }),
+    /**
+     * 「官方认证」 (06 §12.6 第 2 条): when the platform's operators marked it (`pnpm plugins:verify`);
+     * null: not marked, 「社区」 once public
+     */
+    verifiedAt: timestamp({ withTimezone: true }),
+    /**
+     * taken from an external market of the owner workspace (plugin_markets): only its syncs write it,
+     * nobody edits or shares it; `marketEntry` is the plugin's id in the market file
+     */
+    marketId: uuid(),
+    marketEntry: text(),
   },
   (t) => [
     uniqueIndex('plugin_packages_module_key').on(t.moduleId),
+    uniqueIndex('plugin_packages_market_entry_key')
+      .on(t.marketId, t.marketEntry)
+      .where(sql`market_id is not null`),
+    check(
+      'plugin_packages_market_check',
+      sql`(market_id is null) = (market_entry is null) and (market_id is null or visibility = 'workspace')`,
+    ),
     index('plugin_packages_owner_idx').on(t.ownerWorkspaceId),
     index('plugin_packages_public_idx')
       .on(t.visibility)

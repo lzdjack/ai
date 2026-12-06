@@ -59,6 +59,7 @@ export async function sourceSettings(c: Config): Promise<SourceSettings> {
     ),
     ...(loaded ? { integrations: loaded.service } : {}),
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
+    marketSyncHours: c.CC_MARKET_SYNC_HOURS,
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
   };
 }

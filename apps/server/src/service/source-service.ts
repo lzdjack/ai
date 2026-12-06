@@ -56,6 +56,8 @@ export interface SourceSettings {
   integrations?: IntegrationsService;
   /** days an uninstalled plugin keeps its grants snapshot (default 30) */
   moduleSnapshotDays?: number;
+  /** hours between two reads of an external market (default 24, 06 §12.6 第 2 条) */
+  marketSyncHours?: number;
   /** where a connector service fetches built files from (short-lived links, 06 §12.5) */
   artifactLinkBase?: string;
 }

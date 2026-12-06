@@ -215,6 +215,46 @@ const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice
 const ID = /^[a-z][a-z0-9-]{1,59}$/;
 const idOf = (v: unknown) => (ID.test(str(v, 60)) ? str(v, 60) : null);
 
+/**
+ * The tools of a `tools/list` page as the core takes them (each name once, up to 200 with `out`); also
+ * a market file's tools, which are written the same way (06 §12.6 第 2 条).
+ */
+export function toolsOf(raws: unknown[], out: RemoteTool[] = []): RemoteTool[] {
+  for (const raw of raws as Record<string, unknown>[]) {
+    if (!raw || typeof raw !== 'object') continue;
+    const name = str(raw.name, 200);
+    if (!name || out.some((x) => x.name === name) || out.length >= 200) continue;
+    const hints = (raw.annotations ?? {}) as Record<string, unknown>;
+    const schema = raw.inputSchema as { type?: unknown; properties?: object } | undefined;
+    const fits = schema?.type === 'object' && JSON.stringify(schema).length <= 20_000;
+    const meta = (raw._meta ?? {}) as Record<string, unknown>;
+    const ui = (meta.ui ?? {}) as { resourceUri?: unknown; visibility?: unknown };
+    const uri = str(ui.resourceUri, 500);
+    const seenBy = Array.isArray(ui.visibility) ? (ui.visibility as unknown[]) : null;
+    const slot = str(meta[SLOT_META], 60);
+    out.push({
+      name,
+      title: str(raw.title, 40) || str(hints.title, 40) || name.slice(0, 40),
+      description: str(raw.description, 500),
+      // what a service says of itself; an unsaid one changes something
+      readOnly: hints.readOnlyHint === true,
+      destructive: hints.readOnlyHint !== true && hints.destructiveHint !== false,
+      inputSchema: (fits
+        ? { ...schema, [FIELD_ORDER]: Object.keys(schema.properties ?? {}) }
+        : { type: 'object' }) as RemoteTool['inputSchema'],
+      ui: uri.startsWith('ui://') ? uri : null,
+      appOnly: !!seenBy && seenBy.includes('app') && !seenBy.includes('model'),
+      slot: /^[a-z]+(\.[a-z_]+)+(@\d+)?$/.test(slot) ? slot : null,
+      connector: idOf(meta[CONNECTOR_META]),
+      module: idOf(meta[MODULE_META]),
+      capability: str(meta[CAPABILITY_META], 64) || null,
+      view: meta[VIEW_META] === true,
+      event: meta[EVENT_META] === true,
+    });
+  }
+  return out;
+}
+
 /** Every tool the service offers; a page it cannot read ends the list. */
 export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTool[]> {
   return exchange(target, timeoutMs, async (ask) => {
@@ -226,40 +266,10 @@ export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTo
         nextCursor?: unknown;
       } | null;
       if (!Array.isArray(page?.tools)) throw new McpError('not_mcp', 'no list of tools');
-      for (const raw of page.tools as Record<string, unknown>[]) {
-        const name = str(raw?.name, 200);
-        if (!name || out.some((x) => x.name === name)) continue;
-        const hints = (raw.annotations ?? {}) as Record<string, unknown>;
-        const schema = raw.inputSchema as { type?: unknown; properties?: object } | undefined;
-        const fits = schema?.type === 'object' && JSON.stringify(schema).length <= 20_000;
-        const meta = (raw._meta ?? {}) as Record<string, unknown>;
-        const ui = (meta.ui ?? {}) as { resourceUri?: unknown; visibility?: unknown };
-        const uri = str(ui.resourceUri, 500);
-        const seenBy = Array.isArray(ui.visibility) ? (ui.visibility as unknown[]) : null;
-        const slot = str(meta[SLOT_META], 60);
-        out.push({
-          name,
-          title: str(raw.title, 40) || str(hints.title, 40) || name.slice(0, 40),
-          description: str(raw.description, 500),
-          // what a service says of itself; an unsaid one changes something
-          readOnly: hints.readOnlyHint === true,
-          destructive: hints.readOnlyHint !== true && hints.destructiveHint !== false,
-          inputSchema: (fits
-            ? { ...schema, [FIELD_ORDER]: Object.keys(schema.properties ?? {}) }
-            : { type: 'object' }) as RemoteTool['inputSchema'],
-          ui: uri.startsWith('ui://') ? uri : null,
-          appOnly: !!seenBy && seenBy.includes('app') && !seenBy.includes('model'),
-          slot: /^[a-z]+(\.[a-z_]+)+(@\d+)?$/.test(slot) ? slot : null,
-          connector: idOf(meta[CONNECTOR_META]),
-          module: idOf(meta[MODULE_META]),
-          capability: str(meta[CAPABILITY_META], 64) || null,
-          view: meta[VIEW_META] === true,
-          event: meta[EVENT_META] === true,
-        });
-      }
+      toolsOf(page.tools as unknown[], out);
       cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
     } while (cursor && out.length < 200);
-    return out.slice(0, 200);
+    return out;
   });
 }
 

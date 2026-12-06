@@ -522,3 +522,38 @@ button.mk-place:hover {
 .pl-field {
   margin-top: 10px;
 }
+
+/* —— 按来源分组与外部市场（定稿图 PC-插件市场-按来源）—— */
+.mk-group .mk-sync {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  font-style: normal;
+  color: var(--ink-blue);
+  letter-spacing: 0;
+}
+em.mk-sync {
+  color: var(--text-3);
+}
+.mk-group .mk-sync.is-warn {
+  color: var(--ink-orange);
+}
+.own-mark.is-market {
+  background: linear-gradient(155deg, #6b7a90, #3c4657);
+}
+.mk-market-url {
+  max-width: 260px;
+}
+.mk-market-probs {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--orange) 10%, transparent);
+}
+.mk-market-ft {
+  margin-top: 12px;
+  gap: 10px;
+}
+.ob-lnk.mk-market-rm {
+  color: var(--ink-red);
+}

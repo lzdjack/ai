@@ -67,6 +67,10 @@ export interface CustomEntity {
   /** 由谁运行 as this workspace installed it (06 §12.6 第 4 条); null: not installed here */
   runBy: RunBy | null;
   serviceUrl: string | null;
+  /** marked 「官方认证」 by the platform's operators (06 §12.6 第 2 条) */
+  verified: boolean;
+  /** the external market of the owner workspace it was taken from; null: made by hand */
+  marketId: string | null;
 }
 
 /** A capability taken over from an MCP service; `name` is its name here, `remote` at the service. */
@@ -181,6 +185,8 @@ async function packagesOf(
       manifestJson: v.manifestJson,
       runBy: (runBy as RunBy | null) ?? null,
       serviceUrl: serviceUrl ?? null,
+      verified: !!p.verifiedAt,
+      marketId: p.marketId,
     };
   });
 }

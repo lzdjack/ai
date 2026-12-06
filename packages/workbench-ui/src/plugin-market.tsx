@@ -4,12 +4,15 @@
 // gate); everybody else reads. What a plugin shows elsewhere follows by itself (aboutModules).
 import {
   CUSTOM_KINDS,
+  type AddMarketRequest,
   type ApproveModulePermissionsRequest,
   type CustomKind,
   type HostScope,
   type InstallModuleRequest,
   type ModuleList,
   type ModuleRow,
+  type PluginMarket as MarketRepo,
+  type PluginMarketList,
   type SetAssistantReadsRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
@@ -17,6 +20,7 @@ import {
 import {
   CheckBoldIcon,
   ChevronRightIcon,
+  GitIcon,
   ScrollArea,
   PlusIcon,
   SearchIcon,
@@ -56,9 +60,18 @@ export interface MarketCalls extends PluginSettingsCalls {
   selfInstall(id: string, on: boolean): Promise<ModuleRow>;
   /** the roles and departments 谁能用上 names */
   audience(): Promise<Audience>;
+  /** external markets (06 §12.6 第 2 条) */
+  markets(): Promise<PluginMarketList>;
+  addMarket(body: AddMarketRequest): Promise<MarketRepo>;
+  syncMarket(id: string): Promise<MarketRepo>;
+  removeMarket(id: string, rev: number): Promise<void>;
 }
 
-type Filter = 'all' | 'installed' | 'private';
+type Filter = 'all' | 'installed' | 'mine';
+
+/** the market's groups, in order (06 §12.6 第 2 条); the external markets come last, one group each */
+const ORIGINS = ['official', 'here', 'shared', 'community'] as const;
+const mine = (m: ModuleRow) => !!m.package?.by_me;
 
 const installed = (m: ModuleRow) => m.state === 'enabled' || m.state === 'disabled';
 const markOf = (m: ModuleRow) => ({ module_id: m.id, module_name: m.name, icon: m.icon });
@@ -103,6 +116,9 @@ export function PluginMarket(p: {
   const t = useT();
   const { calls, follow } = p;
   const [items, setItems] = useState<ModuleRow[] | null>(null);
+  const [markets, setMarkets] = useState<PluginMarketList | null>(null);
+  /** 导入外部市场 (null) or the one managed */
+  const [market, setMarket] = useState<{ id: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
@@ -113,9 +129,14 @@ export function PluginMarket(p: {
 
   const load = useCallback(
     () =>
-      calls.modules().then(
-        (r) => {
+      Promise.all([
+        calls.modules(),
+        // without the market list the plugins still show, grouped by what their rows say
+        calls.markets().catch(() => null),
+      ]).then(
+        ([r, ms]) => {
           setItems(r.items);
+          setMarkets(ms);
           setError(null);
         },
         (e: unknown) => setError(errText(e)),
@@ -131,14 +152,29 @@ export function PluginMarket(p: {
   const word = q.trim().toLowerCase();
   const shown = all.filter(
     (m) =>
-      (filter === 'all' || (filter === 'installed' ? installed(m) : !!m.custom)) &&
+      (filter === 'all' || (filter === 'installed' ? installed(m) : mine(m))) &&
       (!word || `${m.name} ${m.id} ${kindsOf(m, t)}`.toLowerCase().includes(word)),
   );
+  const repos = new Map<string, string>();
+  for (const x of markets?.items ?? []) repos.set(x.id, x.name);
+  for (const m of all)
+    if (m.market && !repos.has(m.market.id)) repos.set(m.market.id, m.market.name);
   const groups = [
-    { key: 'installed', items: shown.filter((m) => installed(m) && !m.custom) },
-    { key: 'own', items: shown.filter((m) => m.custom) },
-    { key: 'available', items: shown.filter((m) => !installed(m) && !m.custom) },
+    ...ORIGINS.map((o) => ({
+      key: o,
+      label: t(`mk.group.${o}`),
+      market: null as string | null,
+      items: shown.filter((m) => m.origin === o),
+    })),
+    ...[...repos].map(([id, name]) => ({
+      key: `market:${id}`,
+      label: t('mk.group.market', { name }),
+      market: id,
+      items: shown.filter((m) => m.origin === 'market' && m.market?.id === id),
+    })),
   ].filter((g) => g.items.length);
+  const canImport = !!markets?.import.allowed;
+  const managed = market?.id ? markets?.items.find((x) => x.id === market.id) : undefined;
   const open =
     all.find((m) => m.id === picked) ?? groups[0]?.items[0] ?? (word ? null : (all[0] ?? null));
   const canMake = all.some((m) => m.manage.allowed);
@@ -163,6 +199,7 @@ export function PluginMarket(p: {
               className="cc-btn cc-btn-sm cc-btn-sec"
               plus
               onPick={(kind) => setMaking({ kind, id: null })}
+              onMarket={canImport ? () => setMarket({ id: null }) : undefined}
             />
           ) : null}
         </div>
@@ -186,16 +223,17 @@ export function PluginMarket(p: {
                 key: 'installed',
                 label: t('mk.filter.installed', { n: all.filter(installed).length }),
               },
-              { key: 'private', label: t('mk.filter.private') },
+              { key: 'mine', label: t('mk.filter.mine', { n: all.filter(mine).length }) },
             ]}
           />
         </div>
         <ScrollArea className="grow">
           {groups.map((g) => (
             <div key={g.key}>
-              <div className="wb-group">
-                {t(`mk.group.${g.key}`)}
+              <div className="wb-group mk-group">
+                {g.label}
                 <span>{g.items.length}</span>
+                {g.market ? <SyncLink id={g.market} markets={markets} onOpen={setMarket} /> : null}
               </div>
               {g.items.map((m) => (
                 <Row
@@ -212,9 +250,7 @@ export function PluginMarket(p: {
             <div className="f12 t3 mk-none">{error ?? t('set.loading')}</div>
           ) : groups.length ? null : (
             <div className="f12 t3 mk-none">
-              {t(
-                word ? 'mk.none.search' : filter === 'private' ? 'mk.none.private' : 'mk.none.all',
-              )}
+              {t(word ? 'mk.none.search' : filter === 'mine' ? 'mk.none.mine' : 'mk.none.all')}
             </div>
           )}
         </ScrollArea>
@@ -258,6 +294,30 @@ export function PluginMarket(p: {
           onClose={() => setAct(null)}
         />
       ) : null}
+      {market && !market.id ? (
+        <AddMarketDialog
+          calls={calls}
+          onDone={(x) =>
+            void load().then(() => {
+              setMarket({ id: x.id });
+            })
+          }
+          onClose={() => setMarket(null)}
+        />
+      ) : null}
+      {managed ? (
+        <MarketDialog
+          key={managed.id}
+          m={managed}
+          calls={calls}
+          onChanged={() => void load()}
+          onGone={() => {
+            setMarket(null);
+            void load();
+          }}
+          onClose={() => setMarket(null)}
+        />
+      ) : null}
       {making ? (
         <OwnPluginDrawer
           kind={making.kind}
@@ -283,6 +343,8 @@ function MakeMenu(p: {
   plus?: boolean;
   up?: boolean;
   onPick: (kind: CustomKind) => void;
+  /** 导入外部市场: only for whoever may (`PluginMarketList.import`) */
+  onMarket?: () => void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -318,6 +380,24 @@ function MakeMenu(p: {
                 </span>
               </button>
             ))}
+            {p.onMarket ? (
+              <button
+                type="button"
+                className="cc-menu-item"
+                onClick={() => {
+                  setOpen(false);
+                  p.onMarket?.();
+                }}
+              >
+                <span className="ob-mark own-mark is-market is-sm">
+                  <GitIcon width={16} height={16} />
+                </span>
+                <span className="col">
+                  <span className="f13 w6">{t('mk.market.add')}</span>
+                  <span className="f12 t3">{t('mk.market.add_sub')}</span>
+                </span>
+              </button>
+            ) : null}
           </div>
         </>
       ) : null}
@@ -341,7 +421,9 @@ function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: ()
               ? ['g', 'mk.badge.enabled']
               : m.state === 'uninstalled'
                 ? ['n', 'mk.badge.uninstalled']
-                : null;
+                : m.origin === 'community'
+                  ? ['n', 'mk.badge.community']
+                  : null;
   return (
     <div
       className={`wb-row mk-row${p.on ? ' is-on' : ''}`}
@@ -360,7 +442,7 @@ function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: ()
               {t(badge[1])}
             </span>
           ) : null}
-          {!installed(m) && m.manage.allowed ? (
+          {!installed(m) && m.manage.allowed && m.origin !== 'community' ? (
             <button
               type="button"
               className={`cc-btn cc-btn-xs mk-inst${p.on ? ' is-on' : ''}`}
@@ -489,7 +571,9 @@ function Detail(p: {
         ? t('mk.note.uninstalled')
         : m.projected
           ? t('mk.note.in_use')
-          : null;
+          : m.market
+            ? t('mk.note.market', { name: m.market.name })
+            : null;
   return (
     <main className="glass panel col grow wb-main mk-main">
       <div className="row g14 mk-head">
@@ -502,6 +586,9 @@ function Detail(p: {
                 .filter(Boolean)
                 .join(' · ')}
             </span>
+            {m.origin === 'community' ? (
+              <span className="cc-tag cc-tag-n">{t('mk.badge.community')}</span>
+            ) : null}
             <span className="cc-tag cc-tag-n mono">v{m.installed_version ?? m.version}</span>
             {installed(m) ? (
               <span className="cc-tag cc-tag-n" title={t('mk.projects_tip')}>
@@ -1060,5 +1147,213 @@ function AllowDialog(p: {
         {p.error ? <div className="wb-err">{p.error}</div> : null}
       </div>
     </Dialog>
+  );
+}
+
+// ---------- external markets (06 §12.6 第 2 条) ----------
+
+/** 「每天同步」 at the right of a market's group: opens it for whoever may manage markets. */
+function SyncLink(p: {
+  id: string;
+  markets: PluginMarketList | null;
+  onOpen: (x: { id: string }) => void;
+}) {
+  const t = useT();
+  const r = p.markets?.items.find((x) => x.id === p.id);
+  const label = t(r?.problems.length ? 'mk.market.has_problems' : 'mk.market.daily');
+  if (!r) return <em className="mk-sync">{t('mk.market.daily')}</em>;
+  return (
+    <button
+      type="button"
+      className={`ob-lnk mk-sync${r.problems.length ? ' is-warn' : ''}`}
+      onClick={() => p.onOpen({ id: r.id })}
+    >
+      {label}
+    </button>
+  );
+}
+
+/** 导入外部市场: a git repository with `cloudcraft-market.json` at its root. */
+function AddMarketDialog(p: {
+  calls: MarketCalls;
+  onDone: (m: MarketRepo) => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [url, setUrl] = useState('');
+  const [branch, setBranch] = useState('');
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = () => {
+    setBusy(true);
+    setError(null);
+    p.calls
+      .addMarket({
+        url: url.trim(),
+        ...(branch.trim() ? { branch: branch.trim() } : {}),
+        ...(token ? { token } : {}),
+      })
+      .then(p.onDone, (e: unknown) => {
+        setError(errText(e));
+        setBusy(false);
+      });
+  };
+  return (
+    <SmallDialog
+      title={t('mk.market.add')}
+      action={busy ? t('mk.market.reading') : t('mk.market.import')}
+      cancel={t('mk.cancel')}
+      busy={busy}
+      disabled={!/^https?:\/\/\S+$/.test(url.trim())}
+      error={error}
+      onClose={p.onClose}
+      onSubmit={submit}
+      body={
+        <div className="col g12 mk-dlg-body">
+          <div className="f13 t2" style={{ lineHeight: 1.6 }}>
+            {t('mk.market.add_tip')}
+          </div>
+          <div className="cc-field">
+            <div className="cc-field-hd">{t('mk.market.url')}</div>
+            <label className="cc-input cc-input-sm">
+              <input
+                value={url}
+                placeholder={t('mk.market.url_ph')}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="cc-field">
+            <div className="cc-field-hd">
+              <span>{t('mk.market.branch')}</span>
+              <span className="cc-field-hint">{t('mk.market.branch_hint')}</span>
+            </div>
+            <label className="cc-input cc-input-sm">
+              <input value={branch} onChange={(e) => setBranch(e.target.value)} />
+            </label>
+          </div>
+          <div className="cc-field">
+            <div className="cc-field-hd">
+              <span>{t('mk.market.token')}</span>
+              <span className="cc-field-hint">{t('mk.market.token_hint')}</span>
+            </div>
+            <label className="cc-input cc-input-sm">
+              <input
+                type="password"
+                autoComplete="off"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+      }
+    />
+  );
+}
+
+/** One market: where it is read from, when, what went wrong; read now or remove it. */
+function MarketDialog(p: {
+  m: MarketRepo;
+  calls: MarketCalls;
+  onChanged: () => void;
+  onGone: () => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const { m } = p;
+  const [busy, setBusy] = useState<'sync' | 'remove' | null>(null);
+  const [sure, setSure] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const when = (s: string | null) =>
+    s
+      ? new Date(s).toLocaleString(document.documentElement.lang || undefined, {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        })
+      : t('mk.market.never');
+  const run = (kind: 'sync' | 'remove') => {
+    setBusy(kind);
+    setError(null);
+    (kind === 'sync'
+      ? p.calls.syncMarket(m.id).then(p.onChanged)
+      : p.calls.removeMarket(m.id, m.rev).then(p.onGone)
+    ).then(
+      () => setBusy(null),
+      (e: unknown) => {
+        setError(errText(e));
+        setBusy(null);
+      },
+    );
+  };
+  if (sure)
+    return (
+      <SmallDialog
+        title={t('mk.market.remove_title', { name: m.name })}
+        body={<div className="f13 t2 mk-dlg-body">{t('mk.market.remove_tip')}</div>}
+        action={t('mk.market.remove')}
+        cancel={t('mk.cancel')}
+        danger
+        busy={busy === 'remove'}
+        error={error}
+        onClose={() => setSure(false)}
+        onSubmit={() => run('remove')}
+      />
+    );
+  return (
+    <SmallDialog
+      title={m.name}
+      action={busy === 'sync' ? t('mk.market.reading') : t('mk.market.sync')}
+      cancel={t('mk.close')}
+      busy={!!busy}
+      error={error}
+      onClose={p.onClose}
+      onSubmit={() => run('sync')}
+      body={
+        <div className="col mk-dlg-body">
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.url')}</span>
+            <span className="f12 mono ell mk-market-url" title={m.url}>
+              {m.url}
+            </span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.branch')}</span>
+            <span className="f12">{m.branch ?? t('mk.market.default_branch')}</span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.synced_at')}</span>
+            <span className="f12">{when(m.synced_at)}</span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.next_at')}</span>
+            <span className="f12">{when(m.next_sync_at)}</span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.count')}</span>
+            <span className="f12">{m.plugin_count}</span>
+          </div>
+          {m.problems.length ? (
+            <div className="col g6 mk-market-probs">
+              <div className="f12 w6 mk-wait">{t('mk.market.problems')}</div>
+              {m.problems.map((x, i) => (
+                <div key={i} className="f12 t2">
+                  {x.id ? <span className="mono">{x.id}</span> : null}
+                  {x.id ? ' · ' : null}
+                  {x.message}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <div className="row mk-market-ft">
+            <span className="f12 t3 grow">{t('mk.market.manage_tip')}</span>
+            <button type="button" className="ob-lnk f12 mk-market-rm" onClick={() => setSure(true)}>
+              {t('mk.market.remove')}
+            </button>
+          </div>
+        </div>
+      }
+    />
   );
 }
