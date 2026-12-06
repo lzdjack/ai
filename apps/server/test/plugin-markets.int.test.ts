@@ -225,9 +225,12 @@ describe('外部市场（M2v-5）', () => {
     await runMarketSyncs(db, sources, 'test');
     expect((await fromMarket('b')).find((r) => r.name === '集团统一发版')!.version).toBe('1.0.0');
 
-    // the next day
+    // the next day (a minute back: the database's clock may be a little behind this one)
     await withWorkspaceTx(db, { userId: B.userId, workspaceId: B.workspaceId }, (tx) =>
-      tx.update(workItems).set({ runAfter: new Date() }).where(eq(workItems.kind, MARKET_SYNC)),
+      tx
+        .update(workItems)
+        .set({ runAfter: new Date(Date.now() - 60_000) })
+        .where(eq(workItems.kind, MARKET_SYNC)),
     );
     await runMarketSyncs(db, sources, 'test');
     const rows = await fromMarket('b');
