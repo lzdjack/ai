@@ -5,7 +5,8 @@
 // A `format: "secret"` field is sealed into secret_items like a connector's credential and never
 // sent back; the row holds only its id. A plugin run gets them merged and opened (HostAccess.settings).
 import {
-  PLUGIN_SETTING_SCOPES,
+  configFields,
+  settingFilled,
   type PluginSettingField,
   type PluginSettingLevel,
   type PluginSettingScope,
@@ -27,45 +28,14 @@ import { openSecret, sealSecret } from './secrets.ts';
 type Scalar = string | number | boolean;
 type Stored = Record<string, Scalar | { $secret: string }>;
 
-interface SchemaField {
-  type?: string;
-  title?: string;
-  description?: string;
-  format?: string;
-  enum?: unknown[];
-  scope?: string;
-}
-
-const isScope = (x: unknown): x is PluginSettingScope =>
-  PLUGIN_SETTING_SCOPES.includes(x as PluginSettingScope);
-
 /**
- * The fields the drawer draws: plain strings, numbers and switches; anything else is left out. In
- * the order the plugin wrote them: the loaded manifest's, as the stored copy (jsonb) sorts its keys.
+ * The fields the drawer draws (configFields), in the order the plugin wrote them: the loaded manifest's,
+ * as the stored copy (jsonb) sorts its keys.
  */
 export function settingFields(m: ModuleEntity, loaded?: ModuleManifests): PluginSettingField[] {
   const own = loaded?.get(m.moduleId);
   const man = own && own.version === manifestOf(m).version ? own : manifestOf(m);
-  const props = ((man.contributes?.configuration as { properties?: unknown } | undefined)
-    ?.properties ?? {}) as Record<string, SchemaField>;
-  const out: PluginSettingField[] = [];
-  for (const [key, f] of Object.entries(props)) {
-    const type =
-      f.type === 'integer' ? 'number' : f.type === 'string' || f.type === 'number' ? f.type : null;
-    const t = f.type === 'boolean' ? 'boolean' : type;
-    if (!t) continue;
-    const choices = Array.isArray(f.enum) && f.enum.every((x) => typeof x === 'string');
-    out.push({
-      key,
-      title: f.title ?? key,
-      description: f.description ?? '',
-      type: t,
-      enum: t === 'string' && choices ? (f.enum as string[]) : null,
-      secret: t === 'string' && f.format === 'secret',
-      scope: isScope(f.scope) ? f.scope : 'workspace',
-    });
-  }
-  return out;
+  return configFields(man.contributes?.configuration);
 }
 
 const isRef = (v: unknown): v is { $secret: string } =>
@@ -328,4 +298,18 @@ export async function settingsFor(
     }
   }
   return out;
+}
+
+/**
+ * The required fields a run still lacks (06 §12.6 第 3 条): the plugin is not called without them. A
+ * person's own field counts only as that person filled it in, never another's.
+ */
+export function assertFilled(m: ModuleEntity, settings: Record<string, unknown>) {
+  const missing = settingFields(m).filter((f) => f.required && !settingFilled(settings[f.key]));
+  if (missing.length)
+    throw new ApiFailure(409, 'plugin_settings.missing', {
+      keys: missing.map((f) => f.key),
+      names: missing.map((f) => f.title).join(', '),
+      mine: missing.some((f) => f.scope === 'user'),
+    });
 }

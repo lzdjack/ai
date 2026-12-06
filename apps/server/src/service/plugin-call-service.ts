@@ -74,7 +74,8 @@ import {
   moduleRows,
   type ModuleEntity,
 } from './module-keys.ts';
-import { settingsFor } from './plugin-settings-service.ts';
+import { assertOn, onFor } from './install-policy.ts';
+import { assertFilled, settingsFor } from './plugin-settings-service.ts';
 import {
   eventOfLease,
   OUTBOX_DELIVER,
@@ -114,12 +115,17 @@ interface CallPayload {
 
 const isCallable = (c: Cap) => c.kind === 'tool' || c.kind === 'command';
 
-/** Enabled plugins whose code is loaded, with the tools and commands they offer. */
-async function offered(tx: Tx, s: SourceSettings) {
+/**
+ * Enabled plugins whose code is loaded and that are on for the person (the install policy, 06 §12.6 第
+ * 3 条), with the tools and commands they offer.
+ */
+async function offered(tx: Tx, s: SourceSettings, userId: string | null) {
   const target = await targetsOf(tx, s);
+  // null: for the workspace as a whole (a craft slot's mapping)
+  const on = userId ? await onFor(tx, userId) : () => true;
   const out: { m: ModuleEntity; caps: Cap[] }[] = [];
   for (const m of await moduleRows(tx)) {
-    if (m.status !== 'enabled' || !target(m.moduleId)) continue;
+    if (m.status !== 'enabled' || !target(m.moduleId) || !on(m)) continue;
     const caps = (manifestOf(m).contributes?.capabilities ?? []).filter(isCallable);
     if (caps.length) out.push({ m, caps });
   }
@@ -186,7 +192,7 @@ export function listCapabilities(
   return inWorkspace(db, userId, ws, async (tx) => {
     if (q.project_id) await projectOf(tx, q.project_id);
     const perms = await permissionsOf(tx, userId, q.project_id);
-    const items = (await offered(tx, s)).flatMap(({ m, caps }) =>
+    const items = (await offered(tx, s, userId)).flatMap(({ m, caps }) =>
       caps.map((c) => toRow(m, c, capGate(m, c, perms))),
     );
     return { items, next_cursor: null, has_more: false };
@@ -218,18 +224,24 @@ async function callScope(tx: Tx, r: { ticket_id?: string; project_id?: string })
   return { projectId: await projectOf(tx, r.project_id), ticket: null };
 }
 
-/** The capability as the plugin's state and the caller's keys in the project allow it; else 403/404. */
+/**
+ * The capability as the plugin's state, whom it is on for and the caller's keys in the project allow it;
+ * else 403/404. `byPerson` false: what the workspace runs as a whole — a craft slot's mapping called from
+ * the core's page, a flow's step — which the install policy does not touch.
+ */
 async function usable(
   tx: Tx,
   moduleId: string,
   tool: string,
   userId: string,
   projectId: string,
+  byPerson: boolean,
   fromApp = false,
 ) {
   const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
   if (!m) throw new ApiFailure(403, 'module.not_installed');
   if (m.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
+  if (byPerson) await assertOn(tx, userId, m);
   const c = (manifestOf(m).contributes?.capabilities ?? []).find(
     (x) => isCallable(x) && x.name === tool,
   );
@@ -365,7 +377,15 @@ async function prepare(
   const { projectId, ticket } = await callScope(tx, r);
   const at = (await targetsOf(tx, s))(target.moduleId);
   const tool = r.from_app ? appTool(at, target.tool) : target.tool;
-  const { m } = await usable(tx, target.moduleId, tool, userId, projectId, r.from_app);
+  const { m } = await usable(
+    tx,
+    target.moduleId,
+    tool,
+    userId,
+    projectId,
+    source !== 'craft',
+    r.from_app,
+  );
   if (!at) throw new ApiFailure(403, 'module.disabled');
   const p: CallPayload = {
     module_id: target.moduleId,
@@ -409,6 +429,7 @@ async function workOf(
     return { kind: 'ready', result: startedText(at.spec) };
   }
   const settings = await settingsFor(tx, s.masterKey, m, p.projectId, p.userId);
+  assertFilled(m, settings);
   if (isCode(at)) return { kind: 'code', code: at, settings };
   const reach = await reachOf(
     tx,
@@ -480,7 +501,7 @@ export async function assistantCatalog(
   s: SourceSettings,
   userId: string,
 ): Promise<AssistantTool[]> {
-  const all = await offered(tx, s);
+  const all = await offered(tx, s, userId);
   if (!all.length) return [];
   const seen = await tx
     .select({ id: projects.id, name: projects.name })
@@ -591,7 +612,7 @@ export function setCraftMapping(
     const key = level.projectId ? MANAGE_PROJECT : MANAGE_PLUGINS;
     if (!gate(perms, key).allowed) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
     if (req.capability) {
-      const cap = (await offered(tx, s))
+      const cap = (await offered(tx, s, null))
         .find((x) => x.m.moduleId === req.capability!.module_id)
         ?.caps.find((c) => c.name === req.capability!.tool);
       if (!cap) throw new ApiFailure(404, 'capability.not_found');
@@ -723,7 +744,7 @@ async function stepAllowed(
   actor: string | null,
   projectId: string,
 ) {
-  if (actor) return usable(tx, moduleId, tool, actor, projectId);
+  if (actor) return usable(tx, moduleId, tool, actor, projectId, false);
   const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
   if (!m) throw new ApiFailure(403, 'module.not_installed');
   if (m.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');

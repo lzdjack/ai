@@ -381,7 +381,6 @@ function McpDrawer(p: DrawerProps) {
     new Map((was?.apps ?? []).map((a) => [a.uri, a])),
   );
   const [scopes, setScopes] = useState<ReadonlySet<HostScope>>(new Set(was?.host_scopes));
-  const [on, setOn] = useState<ReadonlySet<string>>(new Set(was?.tools));
   const [probing, setProbing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -407,7 +406,6 @@ function McpDrawer(p: DrawerProps) {
       setFailed(null);
     };
   };
-  const first = !was;
   const probe = useCallback(
     (body: ProbeMcpRequest) => {
       setProbing(true);
@@ -418,18 +416,12 @@ function McpDrawer(p: DrawerProps) {
           (r) => {
             setOffers(r.tools);
             setAppOffers(r.apps);
-            setOn((prev) =>
-              // nothing that changes something comes along by itself
-              first && !prev.size
-                ? new Set(r.tools.filter((x) => x.read_only).map((x) => x.name))
-                : new Set(r.tools.map((x) => x.name).filter((x) => prev.has(x))),
-            );
           },
           (e: unknown) => setFailed(errText(e)),
         )
         .finally(() => setProbing(false));
     },
-    [calls, first],
+    [calls],
   );
   const opened = useRef(false);
   useEffect(() => {
@@ -439,11 +431,6 @@ function McpDrawer(p: DrawerProps) {
     void probe({ url, who, how, id: p.own.id });
   }, [p.own, probe]);
 
-  const flip = (k: string) => {
-    const next = new Set(on);
-    if (!next.delete(k)) next.add(k);
-    setOn(next);
-  };
   const save = () => {
     if (busy) return;
     setBusy(true);
@@ -454,7 +441,6 @@ function McpDrawer(p: DrawerProps) {
         name: name.trim(),
         look,
         place,
-        tools: [...on],
         apps: appOffers.map((a) => apps.get(a.uri) ?? choiceOf(a)),
         host_scopes: SCOPES.filter((x) => scopes.has(x)),
         ...(own ? { rev: own.rev } : {}),
@@ -490,7 +476,7 @@ function McpDrawer(p: DrawerProps) {
         <Footer
           note={t('own.mcp.foot')}
           action={t(gotKey ? 'own.mcp.done' : own ? 'own.close_edit' : 'own.mcp.submit')}
-          disabled={!gotKey && (busy || !offers || !on.size || !name.trim())}
+          disabled={!gotKey && (busy || !offers || !offers.length || !name.trim())}
           onClose={gotKey ? () => p.onSaved(own) : p.onClose}
           onSubmit={gotKey ? () => p.onSaved(own) : save}
         />
@@ -699,9 +685,7 @@ function McpDrawer(p: DrawerProps) {
         <div>
           <div className="row" style={{ paddingBottom: 6 }}>
             <span className="mk-sec grow">{t('own.mcp.tools')}</span>
-            <span className="f12 t3">
-              {t('own.mcp.picked', { n: on.size, all: offers.length })}
-            </span>
+            <span className="f12 t3">{t('own.mcp.tools_all', { n: offers.length })}</span>
           </div>
           {offers.map((x) => (
             <div key={x.name} className="row g10 own-tool">
@@ -718,16 +702,11 @@ function McpDrawer(p: DrawerProps) {
                   {t(x.read_only ? 'own.mcp.read' : 'own.mcp.write')}
                 </span>
               )}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={on.has(x.name)}
-                aria-label={x.title}
-                className={`cc-switch${on.has(x.name) ? ' on' : ''}`}
-                onClick={() => flip(x.name)}
-              />
             </div>
           ))}
+          <div className="f12 t3" style={{ paddingTop: 6 }}>
+            {t('own.mcp.tools_note')}
+          </div>
         </div>
       ) : null}
       {offers && appOffers.length ? (

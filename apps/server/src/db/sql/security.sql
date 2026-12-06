@@ -308,6 +308,17 @@ drop trigger if exists cc_append_only on module_records;
 drop trigger if exists cc_visible_to_creator on module_records;
 drop trigger if exists cc_audit_probe on module_records;
 
+-- module_user_installs (workspace, audit)
+alter table module_user_installs enable row level security;
+alter table module_user_installs force row level security;
+drop policy if exists cc_tenant on module_user_installs;
+create policy cc_tenant on module_user_installs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on module_user_installs;
+drop trigger if exists cc_append_only on module_user_installs;
+drop trigger if exists cc_visible_to_creator on module_user_installs;
+drop trigger if exists cc_audit_probe on module_user_installs;
+create trigger cc_audit_probe after insert or update or delete on module_user_installs for each row execute function cc_audit_probe('workspace_id');
+
 -- node_runs (project, audit)
 alter table node_runs enable row level security;
 alter table node_runs force row level security;

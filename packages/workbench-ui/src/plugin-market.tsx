@@ -11,6 +11,7 @@ import {
   type ModuleList,
   type ModuleRow,
   type SetAssistantReadsRequest,
+  type SetInstallPolicyRequest,
   type SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
 import {
@@ -26,6 +27,14 @@ import {
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { errText } from './onboarding-parts.tsx';
 import { KindMark, OwnPluginDrawer, type OwnPluginCalls } from './own-plugin-drawers.tsx';
+import {
+  ConfigCard,
+  ForMeCard,
+  InstallDrawer,
+  PolicyDialog,
+  useAudience,
+  type Audience,
+} from './plugin-install.tsx';
 import { PluginSettingsDrawer, type PluginSettingsCalls } from './plugin-settings.tsx';
 import { PluginMark } from './plugin-slots.tsx';
 import { Dialog } from './review-dialogs.tsx';
@@ -40,6 +49,12 @@ export interface MarketCalls extends PluginSettingsCalls {
   approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
   uninstall(id: string, rev: number | null): Promise<ModuleRow>;
   setAssistantReads(id: string, body: SetAssistantReadsRequest): Promise<ModuleRow>;
+  /** 谁能用上 of an installed plugin */
+  setPolicy(id: string, body: SetInstallPolicyRequest): Promise<ModuleRow>;
+  /** 可安装: the caller installs it for themselves (true) or takes it off */
+  selfInstall(id: string, on: boolean): Promise<ModuleRow>;
+  /** the roles and departments 谁能用上 names */
+  audience(): Promise<Audience>;
 }
 
 type Filter = 'all' | 'installed' | 'private';
@@ -127,6 +142,7 @@ export function PluginMarket(p: {
     all.find((m) => m.id === picked) ?? groups[0]?.items[0] ?? (word ? null : (all[0] ?? null));
   const canMake = all.some((m) => m.manage.allowed);
   const acting = act ? all.find((m) => m.id === act.id) : undefined;
+  const audience = useAudience(calls.audience);
 
   /** what came back takes the row's place; the live event reads the list again after it */
   const done = (m: ModuleRow) => {
@@ -211,6 +227,7 @@ export function PluginMarket(p: {
             onEdit={() => open.custom && setMaking({ kind: open.custom.kind, id: open.id })}
             onConnectors={p.onConnectors}
             calls={calls}
+            audience={audience}
             onRow={done}
             onFailed={load}
           />
@@ -229,6 +246,7 @@ export function PluginMarket(p: {
           kind={act.kind}
           m={acting}
           calls={calls}
+          audience={audience}
           onDone={done}
           onFailed={load}
           onGone={() => {
@@ -401,6 +419,7 @@ function Detail(p: {
   onEdit: () => void;
   onConnectors: () => void;
   calls: MarketCalls;
+  audience: Audience | null;
   onRow: (m: ModuleRow) => void;
   onFailed: () => Promise<unknown>;
 }) {
@@ -553,6 +572,18 @@ function Detail(p: {
       </div>
       <ScrollArea className="grow">
         <div className="col mk-body">
+          <ForMeCard
+            m={m}
+            audience={p.audience}
+            onEdit={() => p.onAct('policy')}
+            onMine={(on) =>
+              p.calls.selfInstall(m.id, on).then(p.onRow, (e: unknown) => {
+                void p.onFailed();
+                throw e;
+              })
+            }
+          />
+          <ConfigCard m={m} />
           <div className="card mk-card">
             <div className="row">
               <span className="mk-sec">{t('mk.places')}</span>
@@ -774,12 +805,13 @@ function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKin
 
 // ---------- what is done to it ----------
 
-type Act = 'install' | 'review' | 'upgrade' | 'enable' | 'off' | 'settings' | 'delete';
+type Act = 'install' | 'review' | 'policy' | 'upgrade' | 'enable' | 'off' | 'settings' | 'delete';
 
 function ActDialog(p: {
   kind: Act;
   m: ModuleRow;
   calls: MarketCalls;
+  audience: Audience | null;
   onDone: (m: ModuleRow) => void;
   /** someone else may have changed it: the list is read again */
   onFailed: () => Promise<unknown>;
@@ -810,23 +842,41 @@ function ActDialog(p: {
     case 'settings':
       return <PluginSettingsDrawer calls={calls} plugin={markOf(m)} onClose={p.onClose} />;
     case 'install':
+      return (
+        <InstallDrawer
+          m={m}
+          audience={p.audience}
+          busy={busy}
+          error={error}
+          onClose={p.onClose}
+          onSubmit={(body) => run(() => calls.install(m.id, body), p.onDone)}
+        />
+      );
+    case 'policy':
+      return (
+        <PolicyDialog
+          m={m}
+          audience={p.audience}
+          busy={busy}
+          error={error}
+          onClose={p.onClose}
+          onSubmit={(policy) => run(() => calls.setPolicy(m.id, { policy, ...rev }), p.onDone)}
+        />
+      );
     case 'review':
       return (
         <AllowDialog
           m={m}
-          review={p.kind === 'review'}
           busy={busy}
           error={error}
           onClose={p.onClose}
           onSubmit={(scopes, keys) =>
             run(
               () =>
-                p.kind === 'install'
-                  ? calls.install(m.id, { host_scopes: scopes })
-                  : calls.approve(m.id, {
-                      ...(scopes.length ? { host_scopes: scopes } : {}),
-                      ...(keys.length ? { keys } : {}),
-                    }),
+                calls.approve(m.id, {
+                  ...(scopes.length ? { host_scopes: scopes } : {}),
+                  ...(keys.length ? { keys } : {}),
+                }),
               p.onDone,
             )
           }
@@ -915,25 +965,18 @@ function ActDialog(p: {
   }
 }
 
-/**
- * Installing: the Host API scopes it asks for, each one allowed or left out, and the permissions it
- * brings, which no role holds afterwards. Reviewing: what is left to allow, nothing ticked.
- */
+/** Reviewing after an upgrade: what is left to allow, nothing ticked. */
 function AllowDialog(p: {
   m: ModuleRow;
-  review: boolean;
   busy: boolean;
   error: string | null;
   onClose: () => void;
   onSubmit: (scopes: HostScope[], keys: string[]) => void;
 }) {
   const t = useT();
-  const { m, review } = p;
-  const scopes = review ? waiting(m).scopes : m.host_scopes;
-  const perms = review ? waiting(m).keys : m.permissions;
-  const [on, setOn] = useState<ReadonlySet<string>>(
-    () => new Set(review ? [] : scopes.map((x) => x.scope)),
-  );
+  const { m } = p;
+  const { scopes, keys: perms } = waiting(m);
+  const [on, setOn] = useState<ReadonlySet<string>>(() => new Set());
   const flip = (k: string) => {
     const next = new Set(on);
     if (!next.delete(k)) next.add(k);
@@ -956,8 +999,8 @@ function AllowDialog(p: {
       width={520}
       icon={<PluginMark item={markOf(m)} size={36} />}
       iconClass="mk-dlg-ic"
-      title={t(review ? 'mk.ask.review' : 'mk.ask.install', { name: m.name })}
-      sub={t(review ? 'mk.ask.review_sub' : 'mk.ask.install_sub')}
+      title={t('mk.ask.review', { name: m.name })}
+      sub={t('mk.ask.review_sub')}
       onClose={p.onClose}
       footer={
         <>
@@ -968,15 +1011,15 @@ function AllowDialog(p: {
           <button
             type="button"
             className="cc-btn cc-btn-md cc-btn-pri"
-            disabled={p.busy || (review && !on.size)}
+            disabled={p.busy || !on.size}
             onClick={() =>
               p.onSubmit(
                 scopes.map((x) => x.scope).filter((x) => on.has(x)),
-                review ? perms.map((x) => x.key).filter((x) => on.has(x)) : [],
+                perms.map((x) => x.key).filter((x) => on.has(x)),
               )
             }
           >
-            {t(review ? 'mk.allow' : m.state === 'uninstalled' ? 'mk.reinstall' : 'mk.install')}
+            {t('mk.allow')}
           </button>
         </>
       }
@@ -996,7 +1039,7 @@ function AllowDialog(p: {
         {perms.length ? (
           <>
             <div className="wb-mini" style={{ marginTop: scopes.length ? 12 : 0 }}>
-              {t(review ? 'mk.ask.keys' : 'mk.ask.perms')}
+              {t('mk.ask.keys')}
             </div>
             {perms.map((x) => (
               <div key={x.key} className="wb-kv">
@@ -1006,17 +1049,12 @@ function AllowDialog(p: {
                     <span className="cc-tag cc-tag-r">{t('mk.perm.high')}</span>
                   ) : null}
                 </span>
-                {review ? tick(x.key, x.name) : null}
+                {tick(x.key, x.name)}
               </div>
             ))}
           </>
         ) : null}
         {scopes.length || perms.length ? null : <div className="f13 t2">{t('mk.perm.none')}</div>}
-        {m.state === 'uninstalled' && m.snapshot_expires_at ? (
-          <div className="f12 t3" style={{ marginTop: 10 }}>
-            {t('mk.ask.reinstall_sub')}
-          </div>
-        ) : null}
         {p.error ? <div className="wb-err">{p.error}</div> : null}
       </div>
     </Dialog>

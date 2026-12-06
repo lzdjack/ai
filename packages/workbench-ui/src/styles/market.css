@@ -211,6 +211,35 @@ button.mk-place:hover {
   border-color: color-mix(in srgb, var(--blue) 35%, transparent);
 }
 
+/* —— 安装填配置与谁能用上（定稿图 PC-插件市场-安装填配置）—— */
+.mk-pol-sel {
+  width: 100%;
+  text-align: left;
+}
+.mk-pol {
+  padding: 2px 0;
+}
+.mk-inst-perms {
+  padding: 4px 14px;
+  border-radius: 14px;
+  background: var(--fill);
+}
+.mk-cfg {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.mk-cfg:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+.mk-cfg .cc-tag {
+  gap: 3px;
+}
+.ob-flab .cc-field-req {
+  font-style: normal;
+  margin-left: 4px;
+}
+
 /* —— 私有插件：导入 YAML、接入 MCP（定稿图 PC-插件市场-导入YAML / 接入MCP）—— */
 .own-mark.is-yaml {
   background: linear-gradient(155deg, #34d0b6, #0e9f8a);

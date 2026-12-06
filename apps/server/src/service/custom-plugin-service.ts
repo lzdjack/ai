@@ -370,14 +370,12 @@ export async function saveMcp(
       reach: await reachFor(tx, ctx, s, userId, moduleId, was, req, key),
     };
   });
-  // what each does is what the service says now, not what the drawer sent
+  // what each does is what the service says now
   const found = await offeredBy(reach);
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await actorPerms(tx, userId, CREATE);
     await lockModules(tx, ctx);
     const was = id ? await existing(tx, userId, id, 'mcp') : null;
-    const gone = req.tools.filter((x) => !found.some((t) => t.name === x));
-    if (gone.length) throw new ApiFailure(409, 'custom.tool_gone', { tools: gone });
     const shown = new Set(appsOf(found).map((x) => x.uri));
     const noApp = (req.apps ?? []).filter((x) => !shown.has(x.uri)).map((x) => x.uri);
     if (noApp.length) throw new ApiFailure(409, 'custom.app_gone', { apps: noApp });
@@ -389,9 +387,12 @@ export async function saveMcp(
       who: req.who,
       how: req.who === 'person' ? req.how : 'token',
       look: req.look,
-      tools: found
-        .filter((t) => req.tools.includes(t.name))
-        .map((t) => ({ ...t, remote: t.name, name: kept.get(t.name) ?? names.get(t.name)! })),
+      // the whole service (06 §12.6 第 3 条): a tool it adds comes along the next time it is saved
+      tools: found.map((t) => ({
+        ...t,
+        remote: t.name,
+        name: kept.get(t.name) ?? names.get(t.name)!,
+      })),
       kid,
       apps: req.apps ?? [],
       hostScopes: req.host_scopes ?? [],

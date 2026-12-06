@@ -205,7 +205,6 @@ describe('接入的服务（能力槽）', () => {
       name: '公司代码平台',
       look: 'service',
       place: 'both',
-      tools: ['repo_access', 'branches', 'ping'],
     });
     moduleId = p.id;
     const m = (await ok<{ items: ModuleRow[] }>('GET', '/modules')).items.find(
