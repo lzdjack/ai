@@ -180,6 +180,8 @@ describe('插件包与可见范围（M2v-2）', () => {
       state: 'not_installed',
       package: { visibility: 'self', by_me: true },
     });
+    // the 发布 drawer greys out the levels whose key the caller lacks
+    expect(mine.levels).toEqual({ self: true, people: true, workspace: false, public: false });
     const refused = await show('maker', mine.id, { visibility: 'workspace' });
     expect([refused.status, refused.body.data]).toEqual([
       403,

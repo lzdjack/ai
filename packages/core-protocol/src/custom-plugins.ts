@@ -245,6 +245,13 @@ export const CustomPlugin = Type.Object({
   share_department_ids: Type.Array(Type.String()),
   /** the caller made it */
   by_me: Type.Boolean(),
+  /** 发布: whether the caller holds each level's key (`VISIBILITY_KEYS`); moving takes both levels' */
+  levels: Type.Object({
+    self: Type.Boolean(),
+    people: Type.Boolean(),
+    workspace: Type.Boolean(),
+    public: Type.Boolean(),
+  }),
   source: Nullable(Type.String()),
   mcp: Nullable(
     Type.Object({

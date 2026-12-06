@@ -619,6 +619,17 @@ export function marketCalls(ws: string): MarketCalls {
     settings,
     saveSettings,
     own: ownPluginCalls(ws),
+    publish: {
+      one: (id) =>
+        call<CustomPlugin>('GET', `/v1/workspaces/${ws}/own-plugins/${encodeURIComponent(id)}`),
+      setVisibility: (id, body) =>
+        call<CustomPlugin>(
+          'PUT',
+          `/v1/workspaces/${ws}/own-plugins/${encodeURIComponent(id)}/visibility`,
+          body,
+        ),
+      people: () => intakeCalls(ws).people(),
+    },
     modules: () => call<ModuleList>('GET', w),
     install: (id, body) => call<ModuleRow>('POST', `${of(id)}/install`, body),
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),
