@@ -6,14 +6,23 @@
 // under it once it comes; 发给 Bot puts the line into the input, and the card it makes is confirmed in the
 // conversation; 我来人工复现 starts a typed answer to the Bot. Evidence and logs: a shot marked seen on the card and in
 // the large view, a shot taken along with the send-back, the error of the step that stopped and the Bot sent back
-// to it with a note, and the whole file opened from a picked line.
+// to it with a note, and the whole file opened from a picked line. Releases (M3d-2): the Dock list, a release
+// retested from there, the ticket's 发布 tab. Pictures (M3d-3): a photo uploaded and sent back with the review, a
+// picture asked about with 本单 AI, the large preview's shot taken along. 紧急回滚 (M3d-4): no way to the rollback
+// without a plugin that rolls back, its page opened on the rollback with one.
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloudcraft/app.dart';
+import 'package:cloudcraft/core/attachments.dart';
+import 'package:cloudcraft/core/plugins.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
+import 'package:cloudcraft/pages/attachment_parts.dart';
+import 'package:cloudcraft/pages/review_dock.dart' show TintButton;
+import 'package:cloudcraft/pages/shell_page.dart' show shellTabProvider;
 import 'package:cloudcraft/main.dart' show noRetry;
+import 'package:cloudcraft/ui/tab_bar.dart';
 import 'package:cloudcraft/ui/widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
@@ -285,6 +294,189 @@ final _snapshot = {
   ],
 };
 
+Map<String, Object?> _node(String key, String stage, String status) => {
+  'key': key,
+  'node_kind': 'release_deploy',
+  'step': 'build',
+  'stage': stage,
+  'template_key': null,
+  'title': null,
+  'status': status,
+  'attempt_no': 1,
+  'started_at': _now,
+  'finished_at': status == 'done' ? _now : null,
+  'error': null,
+  'repo': null,
+};
+
+Map<String, Object?> _env(String id, String name, String tier, String live, {Map<String, Object?>? rolledBack}) => {
+  'id': id,
+  'env_code': id,
+  'name': name,
+  'tier': tier,
+  'entry_url': 'http://$id.demo.local',
+  'live_version': live,
+  'previous_version': 'v1.4.1',
+  'rolled_back': rolledBack,
+};
+
+Map<String, Object?> _task(String id, String envId, String name, String tier, String status, String version) => {
+  'id': id,
+  'no': 'R-$id',
+  'flow_id': 'f1',
+  'environment': {'id': envId, 'env_code': envId, 'name': name, 'tier': tier},
+  'repo': 'demo-web',
+  'status': status,
+  'source_branch': 'fix/M-1',
+  'build_commit': 'a3f9c21${'0' * 33}',
+  'version': version,
+  'verified_revision': null,
+  'triggered_by': 'u1',
+  'created_at': _now,
+  'steps': <Object>[],
+};
+
+const _testKeys = [
+  'test_mr_open',
+  'test_mr_review',
+  'test_mr_merge',
+  'test_build',
+  'test_publish',
+  'test_release',
+  'test_verify',
+  'test_notify',
+];
+const _prodKeys = [
+  'main_mr_open',
+  'main_mr_review',
+  'main_mr_merge',
+  'prod_build',
+  'prod_publish',
+  'prod_release',
+  'prod_verify',
+  'prod_notify',
+];
+
+/// Ticket 1 released to test and waiting on the caller's retest.
+Map<String, Object?> _retestDelivery() => {
+  'ticket_id': '1',
+  'flow': {'id': 'f1', 'round_no': 1, 'status': 'running'},
+  'nodes': [for (final k in _testKeys) _node(k, 'test', 'done'), _node('retest', 'retest', 'waiting_human')],
+  'merge_requests': <Object>[],
+  'release_tasks': [_task('rt1', 'test', '测试环境', 'test_gate', 'effective_pending_retest', 'v1.4.3-rc.2')],
+  'test_records': [
+    {
+      'id': 'tr1',
+      'release_task_id': 'rt1',
+      'version': 'v1.4.3-rc.2',
+      'tester_id': 'u1',
+      'result': 'pending',
+      'comment': null,
+      'at': _now,
+    },
+  ],
+  'prod_gates': {'code_review': true, 'retest': false, 'main_merged': false},
+  'can': {
+    'start_test': false,
+    'review_mr': false,
+    'retest': true,
+    'request_main': false,
+    'release_prod': false,
+    'approve': false,
+    'retry': null,
+  },
+  'restart': null,
+  'missing_accounts': <Object>[],
+  'environments': [_env('test', '测试环境', 'test_gate', 'v1.4.3-rc.2'), _env('prod', '正式环境', 'production', 'v1.4.2')],
+  'config': null,
+  'tester_id': 'u1',
+  'bundles': <Object>[],
+  'people': {'u1': '小刘'},
+};
+
+/// Ticket 3 released to production, then taken off it by an emergency rollback.
+Map<String, Object?> _rolledBackDelivery() => {
+  ..._retestDelivery(),
+  'ticket_id': '3',
+  'flow': {'id': 'f1', 'round_no': 1, 'status': 'done'},
+  'nodes': [
+    for (final k in _testKeys) _node(k, 'test', 'done'),
+    _node('retest', 'retest', 'done'),
+    _node('main_request', 'main', 'done'),
+    for (final k in _prodKeys) _node(k, k.startsWith('main') ? 'main' : 'production', 'done'),
+  ],
+  'release_tasks': [
+    _task('rt1', 'test', '测试环境', 'test_gate', 'effective', 'v1.4.3-rc.2'),
+    _task('rt2', 'prod', '正式环境', 'production', 'effective', 'v1.4.3'),
+  ],
+  'test_records': [
+    {
+      'id': 'tr1',
+      'release_task_id': 'rt1',
+      'version': 'v1.4.3-rc.2',
+      'tester_id': 'u1',
+      'result': 'passed',
+      'comment': null,
+      'at': _now,
+    },
+  ],
+  'prod_gates': {'code_review': true, 'retest': true, 'main_merged': true},
+  'can': {
+    'start_test': false,
+    'review_mr': false,
+    'retest': false,
+    'request_main': false,
+    'release_prod': false,
+    'approve': false,
+    'retry': null,
+  },
+  'environments': [
+    _env('test', '测试环境', 'test_gate', 'v1.4.3-rc.2'),
+    _env(
+      'prod',
+      '正式环境',
+      'production',
+      'v1.4.2',
+      rolledBack: {
+        'id': 'rb1',
+        'from_version': 'v1.4.3',
+        'to_version': 'v1.4.2',
+        'operator_id': 'u1',
+        'reason': '登录后白屏',
+        'started_at': _now,
+        'finished_at': _now,
+        'readback': 'matched',
+        'business': 'passed',
+        'covers_ticket': true,
+      },
+    ),
+  ],
+};
+
+Map<String, Object?> _releaseRow(String ticket, String title, String state, String group) => {
+  'key': '$ticket:1:test',
+  'ticket_id': ticket,
+  'ticket_no': 'M-$ticket',
+  'ticket_title': title,
+  'round_no': 1,
+  'stage': 'test',
+  'environment_name': '测试环境',
+  'repo': 'demo-web',
+  'version': 'v1.4.3-rc.2',
+  'bundle_no': null,
+  'group': group,
+  'state': state,
+  'step': null,
+  'steps_done': 5,
+  'mine': true,
+  'person_id': 'u1',
+  'assignee_id': 'u1',
+  'reviewers': null,
+  'tester_id': 'u1',
+  'at': _now,
+  'rolled_back': null,
+};
+
 class TicketServer implements HttpClientAdapter {
   TicketServer() {
     final ok = [('repro_fails_before', true), ('repro_passes_after', true), ('tests', true)];
@@ -338,6 +530,15 @@ class TicketServer implements HttpClientAdapter {
 
   final tickets = <String, Map<String, Object?>>{};
 
+  /// each ticket's release, by ticket id
+  final deliveries = <String, Map<String, Object?>>{'1': _retestDelivery(), '3': _rolledBackDelivery()};
+
+  /// a plugin that rolls back production is on (its page in the tab bar's extension slot)
+  var rollbackPlugin = false;
+
+  /// pictures uploaded so far
+  var uploads = 0;
+
   /// the round's record carries the browser repro and its shots; the snapshot holds whole files
   var evidence = false;
   var fullFiles = false;
@@ -356,7 +557,12 @@ class TicketServer implements HttpClientAdapter {
     return {'items': items, 'busy': items.any((x) => x['status'] == 'pending')};
   }
 
-  static Map<String, Object?> _text(String text) => {'id': 'b', 'block_type': 'text', 'text': text, 'fallback_text': text};
+  static Map<String, Object?> _text(String text) => {
+    'id': 'b',
+    'block_type': 'text',
+    'text': text,
+    'fallback_text': text,
+  };
 
   /// what the AI says when the answer comes: a card for the Bot when it was told something, else why with a source
   static List<Object> _answer(String question) => question.startsWith('针对')
@@ -444,6 +650,54 @@ class TicketServer implements HttpClientAdapter {
       ];
       return _json(200, {..._snapshot, 'files': files});
     }
+    if (route == 'GET /v1/workspaces/ws1/releases') {
+      final waiting = (deliveries['1']!['can']! as Map)['retest'] == true;
+      return _json(200, {
+        'items': [
+          _releaseRow('1', '分组切换后列表卡住', waiting ? 'pending_retest' : 'retest_passed', waiting ? 'waiting' : 'done'),
+        ],
+        'next_cursor': null,
+        'has_more': false,
+        'people': {'u1': '小刘'},
+      });
+    }
+    if (route == 'GET /v1/workspaces/ws1/views') {
+      return _json(200, {
+        'items': [
+          if (rollbackPlugin)
+            {
+              'module_id': 'rollback',
+              'module_name': '紧急回滚',
+              'module_version': '1.0.0',
+              'icon': null,
+              'view_id': 'main',
+              'slot': 'dock.items',
+              'title': '回滚',
+              'has_settings': false,
+              'glyph': null,
+              'ui': 'ui://rollback/main',
+              'app_url': null,
+              // a page for computers: the widget test cannot host its WebView
+              'mobile': false,
+              'host_scopes': ['releases.rollback'],
+            },
+        ],
+        'themes': const <Object>[],
+        'app_sandbox_url': 'http://apps.cc.test/',
+      });
+    }
+    if (route == 'GET /v1/workspaces/ws1/modules') {
+      return _json(200, {'items': const <Object>[], 'next_cursor': null, 'has_more': false});
+    }
+    if (route.startsWith('GET /v1/workspaces/ws1/evidence/att')) {
+      return ResponseBody.fromBytes(
+        _png,
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['image/png'],
+        },
+      );
+    }
     if (route == 'GET /v1/workspaces/ws1/evidence/log1') return _json(200, _log);
     if (route == 'GET /v1/workspaces/ws1/evidence/img1' || route == 'GET /v1/workspaces/ws1/evidence/img2') {
       return ResponseBody.fromBytes(
@@ -457,7 +711,9 @@ class TicketServer implements HttpClientAdapter {
     if (route == 'POST /v1/workspaces/ws1/assistant/actions/a1/resolve') {
       posts.add(('/assistant/actions/a1/resolve', body));
       final card = ((ai['5']!.last['blocks']! as List)[1] as Map)['action']! as Map<String, Object?>;
-      if (body['token'] != card['token']) return _json(409, {'code': 'assistant_action.token_invalid', 'message': '已处理'});
+      if (body['token'] != card['token']) {
+        return _json(409, {'code': 'assistant_action.token_invalid', 'message': '已处理'});
+      }
       final confirm = body['decision'] == 'confirm';
       card['status'] = confirm ? 'executed' : 'cancelled';
       card['token'] = null;
@@ -483,8 +739,34 @@ class TicketServer implements HttpClientAdapter {
         final items = ai.putIfAbsent(d['id']! as String, () => []);
         final n = items.length;
         items
-          ..add({'id': 'm$n', 'role': 'user', 'blocks': [_text(body['text']! as String)], 'status': 'committed', 'error': null, 'created_at': _now})
-          ..add({'id': 'm${n + 1}', 'role': 'assistant', 'blocks': <Object>[], 'status': 'pending', 'error': null, 'created_at': _now, 'q': body['text']});
+          ..add({
+            'id': 'm$n',
+            'role': 'user',
+            'blocks': [
+              _text(body['text']! as String),
+              if (body['attachment_ids'] case final List<Object?> ids)
+                {
+                  'id': 'p',
+                  'block_type': 'attachments',
+                  'fallback_text': '',
+                  'items': [
+                    for (final x in ids) {'id': x, 'name': '$x.png'},
+                  ],
+                },
+            ],
+            'status': 'committed',
+            'error': null,
+            'created_at': _now,
+          })
+          ..add({
+            'id': 'm${n + 1}',
+            'role': 'assistant',
+            'blocks': <Object>[],
+            'status': 'pending',
+            'error': null,
+            'created_at': _now,
+            'q': body['text'],
+          });
         return _json(200, _thread(d['id']! as String));
       }
       if (o.method == 'GET' && rest == '/rounds/1') {
@@ -495,6 +777,23 @@ class TicketServer implements HttpClientAdapter {
         final key = '${body['kind']}:${body['key']}';
         body['seen'] == true ? seen.add(key) : seen.remove(key);
         return _json(200, {'seen': body['seen']});
+      }
+      if (o.method == 'GET' && rest == '/delivery') return _json(200, deliveries[d['id']]!);
+      if (o.method == 'POST' && rest == '/attachments') {
+        posts.add((rest, body));
+        uploads++;
+        return _json(200, {'id': 'att$uploads', 'name': body['name']});
+      }
+      if (o.method == 'POST' && rest == '/delivery/retest') {
+        posts.add((rest, body));
+        final x = deliveries[d['id']]!;
+        final pass = body['decision'] == 'pass';
+        ((x['test_records']! as List).first as Map)['result'] = pass ? 'passed' : 'rejected';
+        ((x['nodes']! as List).last as Map)['status'] = pass ? 'done' : 'failed';
+        (x['can']! as Map)['retest'] = false;
+        (x['prod_gates']! as Map)['retest'] = pass;
+        if (pass) ((x['release_tasks']! as List).first as Map)['status'] = 'effective';
+        return _json(200, {'ok': true});
       }
       if (o.method == 'POST') {
         posts.add((rest, body));
@@ -512,6 +811,9 @@ class TicketServer implements HttpClientAdapter {
             'comment': body['comment'],
             'reject_category': body['reject_category'],
             'location': body['location'],
+            'attachments': [
+              for (final x in (body['attachment_ids'] as List?) ?? const <Object?>[]) {'id': x, 'name': '$x.png'},
+            ],
             'at': _now,
           };
           return _json(200, d);
@@ -567,6 +869,11 @@ Future<L> _start(WidgetTester tester, TicketServer server) async {
       overrides: [
         sessionConfigProvider.overrideWithValue(
           SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
+        ),
+        // the camera and the album: a small picture each time
+        picturePickerProvider.overrideWithValue(
+          (source) async =>
+              (name: source == PictureSource.camera ? 'IMG_0001.png' : 'shot.png', type: 'image/png', bytes: _png),
         ),
       ],
       child: const CcApp(),
@@ -867,6 +1174,8 @@ void main() {
     await _settle(tester);
     expect(server.posts.last.$1, '/review');
     expect(server.posts.last.$2, containsPair('comment', words));
+    // the shot itself went along
+    expect(server.posts.last.$2, containsPair('attachment_ids', ['img2']));
     await tester.tap(find.text(l.mPvBackEvidence));
     await _settle(tester);
     await _back(tester);
@@ -886,5 +1195,114 @@ void main() {
     await _settle(tester);
     expect(find.text('GroupPicker.tsx:45'), findsOneWidget);
     expect(server.clients, {'mobile'});
+  });
+
+  testWidgets('发布 on the phone: the Dock list, a release retested from there, the ticket\'s 发布 tab', (tester) async {
+    final server = TicketServer();
+    final l = await _start(tester, server);
+    final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
+
+    // Dock「发布」: the release waiting on the caller's retest, in its group
+    app.read(shellTabProvider.notifier).select(CcTab.release);
+    await _settle(tester);
+    expect(find.text(l.relListTitle), findsWidgets);
+    expect(find.text(l.relGroupWaiting), findsOneWidget);
+    await _open(tester, l.relListRow('测试环境', 'M-1'));
+
+    // the release: the ticket it belongs to, the five steps, and 复测 at the bottom on the version that was built
+    expect(find.text('${l.mRelOpenTicket} ›'), findsOneWidget);
+    expect(find.text(l.relStepReleaseTest), findsWidgets);
+    expect(find.text(l.mRelRetestOn('a3f9c21', 'v1.4.3-rc.2')), findsOneWidget);
+    expect(find.text(l.mRelYouTest), findsOneWidget);
+    expect(find.byType(TintButton), findsOneWidget);
+    await tester.tap(find.text(l.relPillRetestPassed).last);
+    await _settle(tester);
+    expect(server.posts.last.$1, '/delivery/retest');
+    expect(server.posts.last.$2, containsPair('decision', 'pass'));
+    expect(server.posts.last.$2, containsPair('release_task_id', 'rt1'));
+    expect(find.byType(TintButton), findsNothing);
+    expect(find.text(l.mRelYouTest), findsNothing);
+
+    // 进入工单 › → the ticket's 发布 tab says the same; with nothing to do there, the review dock stays
+    await tester.tap(find.text('${l.mRelOpenTicket} ›'));
+    await _settle(tester);
+    await tester.tap(find.text(l.wbTabRelease));
+    await _settle(tester);
+    expect(find.text(l.relEnvTagRetestPassed), findsWidgets);
+    expect(find.text(l.wbReviewApprove('a3f9c21')), findsOneWidget);
+    expect(server.clients, {'mobile'});
+  });
+
+  testWidgets('pictures on the phone: a photo with the send-back, a picture asked about with 本单 AI', (tester) async {
+    final server = TicketServer();
+    final l = await _start(tester, server);
+
+    // 打回 with a photo: uploaded as soon as it is taken, then sent back by its id
+    await _open(tester, '改了登录鉴权');
+    await tester.tap(find.text(l.mTkReject));
+    await _settle(tester);
+    expect(find.text(l.mAttTitle(attachmentsPerMessage)), findsOneWidget);
+    await tester.tap(find.text(l.mAttCamera));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/attachments');
+    expect(server.posts.last.$2, {
+      'name': 'IMG_0001.png',
+      'content_type': 'image/png',
+      'data_base64': base64Encode(_png),
+    });
+    expect(find.bySemanticsLabel(l.mAttRemove), findsOneWidget);
+    await tester.enterText(find.byType(CupertinoTextField).last, '登录后还是白屏，见照片');
+    await tester.pump();
+    await tester.tap(find.text(l.wbRejectSubmit));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/review');
+    expect(server.posts.last.$2, containsPair('attachment_ids', ['att1']));
+
+    // 本单 AI: a picture from the album asked about; the question shows it under the words
+    await tester.tap(find.byIcon(CupertinoIcons.paperclip));
+    await _settle(tester);
+    await tester.tap(find.text(l.mAttAlbum));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/attachments');
+    expect(server.posts.last.$2, containsPair('name', 'shot.png'));
+    await tester.enterText(find.byType(CupertinoTextField).last, '这张图里的报错是什么');
+    await tester.pump();
+    await tester.tap(find.byIcon(CupertinoIcons.arrow_up));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/ai');
+    expect(server.posts.last.$2, containsPair('attachment_ids', ['att2']));
+    expect(find.byType(AttachedPictures), findsOneWidget);
+  });
+
+  testWidgets('紧急回滚 on the phone: no entry without a rollback plugin, its page on the rollback with one', (
+    tester,
+  ) async {
+    final server = TicketServer();
+    final l = await _start(tester, server);
+    final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
+    final detail = find.textContaining(l.relRbDetail, findRichText: true);
+
+    // the release was taken off production: it says so, but there is nothing to open it in
+    await _open(tester, '改了登录鉴权');
+    await tester.tap(find.text(l.wbTabRelease));
+    await _settle(tester);
+    expect(find.text(l.relRbTitle('正式环境', 'v1.4.2')), findsOneWidget);
+    expect(detail, findsNothing);
+    await _back(tester);
+
+    // a plugin that rolls back is on: 「看回滚详情」 opens its page in the extension slot on this rollback
+    server.rollbackPlugin = true;
+    app.invalidate(pluginPagesProvider);
+    await _settle(tester);
+    await _open(tester, '改了登录鉴权');
+    await tester.tap(find.text(l.wbTabRelease));
+    await _settle(tester);
+    expect(detail, findsOneWidget);
+    await tester.tap(detail);
+    await _settle(tester);
+    expect(app.read(shellTabProvider), CcTab.plugin);
+    expect(app.read(pluginTabProvider), (key: 'rollback/main', focus: 'rb1'));
+    expect(app.read(pluginFocusProvider), 'rb1');
+    expect(find.text(l.mPluginDesktopBody('回滚')), findsOneWidget);
   });
 }

@@ -8429,6 +8429,66 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/tickets/{id}/attachments": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdAttachments",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadAttachmentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAttachment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/tickets/{id}/complete": {
       "post": {
         "operationId": "postWorkspacesTicketsByIdComplete",
@@ -10384,6 +10444,14 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
+          },
+          "attachment_ids": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
@@ -13505,6 +13573,9 @@
           },
           {
             "$ref": "#/components/schemas/MessageBlockConfirmCard"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockAttachments"
           }
         ],
         "discriminator": {
@@ -13515,7 +13586,8 @@
             "ticket_list": "#/components/schemas/MessageBlockTicketList",
             "action_progress": "#/components/schemas/MessageBlockActionProgress",
             "code_ref": "#/components/schemas/MessageBlockCodeRef",
-            "confirm_card": "#/components/schemas/MessageBlockConfirmCard"
+            "confirm_card": "#/components/schemas/MessageBlockConfirmCard",
+            "attachments": "#/components/schemas/MessageBlockAttachments"
           }
         }
       },
@@ -13544,6 +13616,35 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ActionProgressStep"
+            }
+          }
+        }
+      },
+      "MessageBlockAttachments": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "attachments"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketAttachment"
             }
           }
         }
@@ -13853,19 +13954,11 @@
             "type": "string"
           },
           "market": {
-            "type": "object",
-            "required": [
-              "id",
-              "name"
-            ],
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketAttachment"
               }
-            },
+            ],
             "nullable": true
           },
           "contributes": {
@@ -16610,6 +16703,14 @@
           },
           "location": {
             "$ref": "#/components/schemas/ReviewLocation"
+          },
+          "attachment_ids": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
@@ -19150,6 +19251,21 @@
           }
         }
       },
+      "TicketAttachment": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "TicketDetail": {
         "type": "object",
         "required": [
@@ -19572,6 +19688,7 @@
               "comment",
               "reject_category",
               "location",
+              "attachments",
               "at"
             ],
             "properties": {
@@ -19600,6 +19717,12 @@
                   }
                 ],
                 "nullable": true
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketAttachment"
+                }
               },
               "at": {
                 "type": "string"
@@ -20125,6 +20248,33 @@
               "type": "string",
               "maxLength": 120
             }
+          }
+        }
+      },
+      "UploadAttachmentRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "content_type",
+          "data_base64"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ]
+          },
+          "data_base64": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 13981018
           }
         }
       },

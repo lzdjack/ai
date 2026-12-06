@@ -57,12 +57,12 @@ class TicketAiNotifier extends AsyncNotifier<TicketAiThread> {
 
   /// Asks the ticket's AI; the thread comes back with the question and an answer on its way. Returns the
   /// question's id.
-  Future<String?> ask(String text) async {
+  Future<String?> ask(String text, {List<String> attachmentIds = const []}) async {
     try {
       final t = await ref.read(apiProvider).tickets.postWorkspacesTicketsByIdAi(
         ws: _ws,
         id: id,
-        body: AskTicketAiRequest(text: text),
+        body: AskTicketAiRequest(text: text, attachmentIds: attachmentIds.isEmpty ? null : attachmentIds),
       );
       state = AsyncData(_wait(t));
       return t.items.lastWhere((m) => m.role == AssistantMessageRole.user).id;
@@ -152,6 +152,12 @@ AssistantMessage? answerTo(TicketAiThread t, String question) {
   final fixing = d.status == TicketDetailStatus.fixing || queued(d);
   return (answering: null, placeholder: fixing ? l.mTkAiPlaceholderMore : l.mTkAiPlaceholder);
 }
+
+/// The pictures a question took along (its attachments block).
+List<TicketAttachment> messagePictures(AssistantMessage m) => [
+  for (final b in m.blocks)
+    if (b is MessageBlockMessageBlockAttachments) ...b.items,
+];
 
 String messageText(AssistantMessage m) => [
   for (final b in m.blocks)

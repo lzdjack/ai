@@ -462,6 +462,15 @@ export function ticketVM(
           round: prev.round_no,
           at: shortTime(prev.review.at, t),
         }),
+        ...(prev.review.attachments.length
+          ? {
+              shots: prev.review.attachments.map((a) => ({
+                id: a.id,
+                label: a.name,
+                ...(o.images[a.id] ? { image: o.images[a.id]! } : {}),
+              })),
+            }
+          : {}),
       });
     const delivered = !!r.delivery;
     const questions = d.questions.filter((q) => q.round_no === r.round_no);

@@ -661,6 +661,7 @@ function LiveApp({
         (detail?.questions ?? []).flatMap((q) =>
           q.evidence.filter((e) => e.available).map((e) => e.id),
         ),
+        (detail?.rounds ?? []).flatMap((r) => r.review?.attachments.map((a) => a.id) ?? []),
       )
       .filter((x): x is string => !!x && !images[x]);
     for (const id of ids)

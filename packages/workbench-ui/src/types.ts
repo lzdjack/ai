@@ -125,7 +125,13 @@ export interface CitationVM {
 
 export type FlowItemVM =
   | { kind: 'divider'; text: string; tone?: 'orange' }
-  | { kind: 'user'; text: string; note: string }
+  | {
+      kind: 'user';
+      text: string;
+      note: string;
+      /** pictures sent back with the comment (M3d-3, from the phone) */
+      shots?: { id: string; label: string; image?: string }[];
+    }
   /** a note sent to the Bot while it works, and what became of it (PC-工单-修复中) */
   | {
       kind: 'supplement';

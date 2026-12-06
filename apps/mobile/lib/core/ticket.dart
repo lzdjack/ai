@@ -56,6 +56,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     String? comment,
     ReviewRequestRejectCategory? category,
     ReviewLocation? location,
+    List<String> attachmentIds = const [],
   }) {
     final d = state.requireValue;
     final r = d.rounds.last;
@@ -71,6 +72,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
           comment: comment,
           rejectCategory: category,
           location: location,
+          attachmentIds: attachmentIds.isEmpty ? null : attachmentIds,
         ),
       ),
     );
@@ -202,9 +204,12 @@ class FlowDivider extends FlowItem {
 
 /// What a person said: a reason the round was sent back with, an answer to the Bot.
 class FlowUser extends FlowItem {
-  const FlowUser(this.text, this.note, {this.adopted = false});
+  const FlowUser(this.text, this.note, {this.adopted = false, this.pictures = const []});
   final String text;
   final String note;
+
+  /// pictures a question to the ticket's AI took along (M3d-3)
+  final List<TicketAttachment> pictures;
 
   /// an answer the Bot has taken and goes on with (定稿图: 「已采纳 · 正在复现」 under it)
   final bool adopted;
@@ -259,7 +264,13 @@ List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
     final prev = i > 0 ? d.rounds[i - 1] : null;
     out.add(FlowDivider(l.wbFlowRound(at(r.startedAt), r.cause, r.roundNo)));
     if (prev?.review?.result == Result.rejected) {
-      out.add(FlowUser(prev!.review!.comment ?? '', l.wbFlowRejectedNote(at(prev.review!.at), prev.roundNo)));
+      out.add(
+        FlowUser(
+          prev!.review!.comment ?? '',
+          l.wbFlowRejectedNote(at(prev.review!.at), prev.roundNo),
+          pictures: prev.review!.attachments,
+        ),
+      );
     }
     final questions = d.questions.where((q) => q.roundNo == r.roundNo && q != asking);
     for (final q in questions) {

@@ -1,6 +1,7 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
 import { BotQuestionView } from './api-assistant.ts';
+import { AttachmentIds, TicketAttachment } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES } from './runner-transport.ts';
@@ -137,6 +138,8 @@ export const ReviewRequest = Type.Object({
   restart_from: Type.Optional(RestartFrom),
   /** code position the comment is about */
   location: Type.Optional(ReviewLocation),
+  /** sending back: pictures shown with the comment (M3d-3) */
+  attachment_ids: Type.Optional(AttachmentIds),
 });
 export type ReviewRequest = Static<typeof ReviewRequest>;
 
@@ -451,6 +454,8 @@ export const TicketRound = Type.Object({
       comment: Nullable(Type.String()),
       reject_category: Nullable(Type.String()),
       location: Nullable(ReviewLocation),
+      /** pictures sent back with the comment */
+      attachments: Type.Array(TicketAttachment),
       at: Type.String(),
     }),
   ),

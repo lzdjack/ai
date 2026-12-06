@@ -67,6 +67,10 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<!-- 插件页面（M3s）：本机开发时插件的中转页在 http://<编号>.apps.localhost:4140，只给 localhost 及其子域放开明文 HTTP；正式部署走 https -->
+	<key>NSCameraUsageDescription</key>
+	<string>拍下页面上的问题，附在打回或提问里。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>从相册选截图，附在打回或提问里。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -1,6 +1,7 @@
 // One ticket (定稿图 `移动端` screen 2, `移动端-审核与排队` screens 1–2, `移动端-代码与审核` screen 3,
-// `移动端-证据报错发布` screens 1–2): its header, the tabs (对话, 证据 and 日志 here, 改动 opens the change page; 发布
-// is not built on the phone yet), and the review dock (日志 of a stopped round has 补充后让 Bot 重试 instead).
+// `移动端-证据报错发布` screens 1–3): its header, the tabs (对话, 证据, 日志 and 发布 here, 改动 opens the change page),
+// and the review dock (日志 of a stopped round has 补充后让 Bot 重试 instead; 发布 has what the caller may do with the
+// release, when there is something).
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +9,7 @@ import '../api/export.dart';
 import '../core/ai.dart';
 import '../core/change.dart';
 import '../core/evidence.dart';
+import '../core/release.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -16,8 +18,10 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_parts.dart';
+import 'attachment_parts.dart';
 import 'change_page.dart';
 import 'evidence_parts.dart';
+import 'release_page.dart';
 import 'review_dock.dart';
 
 class TicketPage extends ConsumerStatefulWidget {
@@ -113,6 +117,9 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final card = d.rounds.lastWhere((x) => x.delivery != null, orElse: () => d.rounds.first).delivery;
     final flow = flowOf(d, l, DateTime.now());
     final retrying = _tab == 3 && canRetry(d);
+    final rvm = _tab == 4 ? watchReleaseVM(ref, widget.id, l, null) : null;
+    final release = rvm == null ? null : ReleaseDock(id: widget.id, vm: rvm);
+    final releasing = release != null && release.has;
     return DefaultTabSwitch(
       onTab: (v) => setState(() => _tab = v),
       child: CcPushedPage(
@@ -141,7 +148,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                     ],
                     value: _tab,
                     onChanged: (v) => switch (v) {
-                      0 || 2 || 3 => setState(() => _tab = v),
+                      0 || 2 || 3 || 4 => setState(() => _tab = v),
                       1 when card != null => _openChange(),
                       _ => widget.onUnbuilt(),
                     },
@@ -154,11 +161,21 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                     slivers: [
                       CupertinoSliverRefreshControl(onRefresh: _refresh),
                       SliverPadding(
-                        padding: EdgeInsets.fromLTRB(16, 4, 16, retrying ? ccDockRoom : reviewDockRoom(d)),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          4,
+                          16,
+                          retrying
+                              ? ccDockRoom
+                              : releasing
+                              ? release.room
+                              : reviewDockRoom(d),
+                        ),
                         sliver: SliverList.list(
                           children: [
                             if (_tab == 2) EvidenceTab(id: widget.id, onUnbuilt: widget.onUnbuilt),
                             if (_tab == 3) LogTab(id: widget.id),
+                            if (_tab == 4) ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt),
                             if (_tab == 0) ...[
                               for (final x in flow)
                                 switch (x) {
@@ -195,7 +212,11 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                               for (final m in thread?.items ?? const <AssistantMessage>[])
                                 m.role == AssistantMessageRole.user
                                     ? _UserBubble(
-                                        FlowUser(messageText(m), l.wbAiAskedNote(shortTimeOf(m.createdAt, l))),
+                                        FlowUser(
+                                          messageText(m),
+                                          l.wbAiAskedNote(shortTimeOf(m.createdAt, l)),
+                                          pictures: messagePictures(m),
+                                        ),
                                       )
                                     : AiAnswer(
                                         id: widget.id,
@@ -217,7 +238,11 @@ class _TicketPageState extends ConsumerState<TicketPage> {
               right: 0,
               bottom: 0,
               // the round stopped: 日志 sends the Bot back with a note instead (定稿图 `移动端-证据报错发布` screen 2)
-              child: retrying ? RetryDock(id: widget.id, onTakeover: widget.onUnbuilt) : ReviewDock(id: widget.id),
+              child: retrying
+                  ? RetryDock(id: widget.id, onTakeover: widget.onUnbuilt)
+                  : releasing
+                  ? release
+                  : ReviewDock(id: widget.id),
             ),
           ],
         ),
@@ -236,6 +261,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
               ? evidenceRound(d)
               : null);
     if (r != null) ref.invalidate(roundProvider((id: widget.id, no: r.roundNo)));
+    if (_tab == 4) ref.invalidate(deliveryProvider(widget.id));
     await _n.reload();
   }
 }
@@ -378,6 +404,7 @@ class _UserBubble extends StatelessWidget {
             ),
             child: Text(x.text, style: const TextStyle(fontSize: 15.5, color: Color(0xFFFFFFFF), height: 1.4)),
           ),
+          if (x.pictures.isNotEmpty) ...[const SizedBox(height: 6), AttachedPictures(x.pictures)],
           const SizedBox(height: 4),
           if (x.adopted)
             Row(

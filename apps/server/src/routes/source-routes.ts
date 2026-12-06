@@ -11,6 +11,9 @@ import {
   DeleteConfigQuery,
   CompleteTicketRequest,
   ReviewRequest,
+  UploadAttachmentRequest,
+  TicketAttachment,
+  ATTACHMENT_LIMIT,
   SelfDeliveryRequest,
   UpdateConnectorRequest,
   UpdateEnvAccountRequest,
@@ -37,7 +40,7 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
-import { evidenceFile } from '../service/evidence-service.ts';
+import { evidenceFile, uploadAttachment } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
 import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
 import { markFinding, retrySecondReview } from '../service/second-review-service.ts';
@@ -389,6 +392,25 @@ export function sourceRoutes(
         req.body as Static<typeof ReviewRequest>,
         s.connectors,
         req.headers[CLIENT_HEADER] === 'mobile' ? 'phone' : 'pc',
+      );
+    },
+  );
+  // a person's picture for a send-back or the ticket's AI (M3d-3): read back as an evidence
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/attachments',
+    {
+      bodyLimit: Math.ceil((ATTACHMENT_LIMIT * 4) / 3) + 64 * 1024,
+      schema: { params: Item, body: UploadAttachmentRequest, response: { 200: TicketAttachment } },
+    },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return uploadAttachment(
+        db,
+        evidenceDir,
+        user(req),
+        ws,
+        id,
+        req.body as Static<typeof UploadAttachmentRequest>,
       );
     },
   );
