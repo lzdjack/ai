@@ -143,7 +143,13 @@ export async function runServed(
     };
   } catch (e) {
     if (!(e instanceof McpError)) throw e;
-    // the same words for every plugin, as people read them; a late answer is told apart by `timeout`
-    return { error: tr(`mcp.err.${e.code}`), ...(e.code === 'timeout' ? { timeout: true } : {}) };
+    // the same words for every plugin, as people read them, with the reason a service gave when it
+    // refused; a late answer is told apart by `timeout`
+    return {
+      error: e.reason
+        ? tr('mcp.err.refused_because', { reason: e.reason })
+        : tr(`mcp.err.${e.code}`),
+      ...(e.code === 'timeout' ? { timeout: true } : {}),
+    };
   }
 }

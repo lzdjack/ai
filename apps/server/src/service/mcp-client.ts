@@ -24,12 +24,17 @@ export interface McpTarget {
   token: string | null;
 }
 
-/** `code` says what people can do about it; `detail` is for the one who set it up. */
+/**
+ * `code` says what people can do about it; `detail` is for the one who set it up; `reason` is what the
+ * service itself said when it refused, written by the plugin for people.
+ */
 export class McpError extends Error {
   readonly code: 'unreachable' | 'timeout' | 'sign_in' | 'not_mcp' | 'refused' | 'too_large';
-  constructor(code: McpError['code'], detail: string) {
+  readonly reason: string | null;
+  constructor(code: McpError['code'], detail: string, reason?: string) {
     super(detail.slice(0, 500));
     this.code = code;
+    this.reason = reason ? reason.slice(0, 500) : null;
   }
 }
 
@@ -135,7 +140,8 @@ async function exchange<T>(
     session ??= res.headers.get('mcp-session-id');
     const r = await replyOf(res, id);
     stop.signal.throwIfAborted();
-    if (r.error) throw new McpError('refused', r.error.message ?? `error ${r.error.code}`);
+    if (r.error)
+      throw new McpError('refused', r.error.message ?? `error ${r.error.code}`, r.error.message);
     return r.result;
   };
   try {
