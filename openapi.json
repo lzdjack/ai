@@ -3865,6 +3865,67 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/modules/{id}/runtime": {
+      "put": {
+        "operationId": "putWorkspacesModulesByIdRuntime",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetModuleRuntimeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/modules/{id}/self-install": {
       "post": {
         "operationId": "postWorkspacesModulesByIdSelfInstall",
@@ -10484,6 +10545,32 @@
           }
         }
       },
+      "CallLimits": {
+        "type": "object",
+        "required": [
+          "timeout_seconds",
+          "concurrency",
+          "per_minute"
+        ],
+        "properties": {
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "per_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6000
+          }
+        },
+        "additionalProperties": false
+      },
       "CapabilityList": {
         "type": "object",
         "required": [
@@ -11943,6 +12030,19 @@
           "settings": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "run_by": {
+            "enum": [
+              "author",
+              "self"
+            ],
+            "type": "string"
+          },
+          "service_url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^https?://[^\\s]+$"
           }
         }
       },
@@ -12166,6 +12266,57 @@
           },
           "mobile": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpDeploy": {
+        "type": "object",
+        "required": [
+          "run",
+          "env"
+        ],
+        "properties": {
+          "run": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "env": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "description"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "secret": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
           }
         },
         "additionalProperties": false
@@ -12775,6 +12926,8 @@
           "for_me",
           "custom",
           "package",
+          "service",
+          "call_limits",
           "rev"
         ],
         "properties": {
@@ -12922,8 +13075,58 @@
             },
             "nullable": true
           },
+          "service": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModuleService"
+              }
+            ],
+            "nullable": true
+          },
+          "call_limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CallLimits"
+              }
+            ],
+            "nullable": true
+          },
           "rev": {
             "type": "integer",
+            "nullable": true
+          }
+        }
+      },
+      "ModuleService": {
+        "type": "object",
+        "required": [
+          "hosted",
+          "deploy",
+          "run_by",
+          "service_url"
+        ],
+        "properties": {
+          "hosted": {
+            "type": "boolean"
+          },
+          "deploy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpDeploy"
+              }
+            ],
+            "nullable": true
+          },
+          "run_by": {
+            "enum": [
+              "author",
+              "self"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "service_url": {
+            "type": "string",
             "nullable": true
           }
         }
@@ -16488,6 +16691,17 @@
               "$ref": "#/components/schemas/HostScopeSchema"
             }
           },
+          "hosted": {
+            "type": "boolean"
+          },
+          "deploy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpDeploy"
+              }
+            ],
+            "nullable": true
+          },
           "rev": {
             "type": "integer"
           }
@@ -17040,6 +17254,36 @@
             }
           }
         }
+      },
+      "SetModuleRuntimeRequest": {
+        "type": "object",
+        "properties": {
+          "run_by": {
+            "enum": [
+              "author",
+              "self"
+            ],
+            "type": "string"
+          },
+          "service_url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^https?://[^\\s]+$"
+          },
+          "call_limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CallLimits"
+              }
+            ],
+            "nullable": true
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
       },
       "SetModuleStateRequest": {
         "type": "object",

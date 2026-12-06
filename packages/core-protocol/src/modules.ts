@@ -6,7 +6,14 @@ import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { PluginRecommend } from '@cloudcraft/slot-contract';
 import { CraftSlotSchema } from './capabilities.ts';
-import { CUSTOM_KINDS, CUSTOM_PLACES, PLUGIN_VISIBILITIES } from './custom-plugins.ts';
+import {
+  CUSTOM_KINDS,
+  CUSTOM_PLACES,
+  McpDeploy,
+  PLUGIN_VISIBILITIES,
+  RUN_BY,
+  ServiceUrl,
+} from './custom-plugins.ts';
 import { HOST_EVENTS, HostScopeSchema, PERSON_SCOPES } from './host-api.ts';
 import { ActionGate } from './permissions.ts';
 import { APP_SLOTS } from './plugin-apps.ts';
@@ -310,6 +317,42 @@ export type InstallPolicy = Static<typeof InstallPolicy>;
 export const MODULE_FOR_ME = ['on', 'available', 'off'] as const;
 export type ModuleForMe = (typeof MODULE_FOR_ME)[number];
 
+/**
+ * 调用配额 (06 §12.6 第 5 条): how long one call may take, how many of one plugin's calls run at once in
+ * a workspace and how many start in a minute. The timeout is cut to what the server allows a call.
+ */
+export const CallLimits = Type.Object(
+  {
+    timeout_seconds: Type.Integer({ minimum: 1, maximum: 600 }),
+    concurrency: Type.Integer({ minimum: 1, maximum: 50 }),
+    per_minute: Type.Integer({ minimum: 1, maximum: 6000 }),
+  },
+  { additionalProperties: false },
+);
+export type CallLimits = Static<typeof CallLimits>;
+/** What a workspace that changed nothing runs with. */
+export const CALL_LIMIT_DEFAULTS: CallLimits = {
+  timeout_seconds: 60,
+  concurrency: 4,
+  per_minute: 120,
+};
+
+/**
+ * A plugin whose tools are a remote MCP service somebody made (06 §12.6 第 4 条): which ways of running
+ * it there are, and which this workspace chose once installed.
+ */
+export const ModuleService = Type.Object({
+  /** the author's service may be used: data then goes through the author's servers */
+  hosted: Type.Boolean(),
+  /** how to run it oneself; null: it cannot be */
+  deploy: Type.Union([McpDeploy, Type.Null()]),
+  /** what this workspace uses once installed; null: not installed */
+  run_by: Type.Union([Type.Enum(RUN_BY), Type.Null()]),
+  /** run_by self: the address of the workspace's own service */
+  service_url: Type.Union([Type.String(), Type.Null()]),
+});
+export type ModuleService = Static<typeof ModuleService>;
+
 export const ModuleRow = Type.Object({
   id: Type.String(),
   name: Type.String(),
@@ -364,6 +407,10 @@ export const ModuleRow = Type.Object({
     }),
     Type.Null(),
   ]),
+  /** a remote MCP package made by another workspace; null: everything else */
+  service: Type.Union([ModuleService, Type.Null()]),
+  /** in force once installed (the defaults where none were set); null: not installed */
+  call_limits: Type.Union([CallLimits, Type.Null()]),
   rev: Type.Union([Type.Integer(), Type.Null()]),
 });
 export type ModuleRow = Static<typeof ModuleRow>;
@@ -413,8 +460,24 @@ export const InstallModuleRequest = Type.Object({
    * 条). Checked against the plugin's own schema, as 「插件设置」 saves them
    */
   settings: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  /** whose service a remote package uses (06 §12.6 第 4 条); left out: the author's */
+  run_by: Type.Optional(Type.Enum(RUN_BY)),
+  /** run_by self: the address of the workspace's own service */
+  service_url: Type.Optional(ServiceUrl),
 });
 export type InstallModuleRequest = Static<typeof InstallModuleRequest>;
+
+/** Whose service an installed remote package uses, and its call limits (null: the defaults). */
+export const SetModuleRuntimeRequest = Type.Object(
+  {
+    run_by: Type.Optional(Type.Enum(RUN_BY)),
+    service_url: Type.Optional(ServiceUrl),
+    call_limits: Type.Optional(Type.Union([CallLimits, Type.Null()])),
+    rev: Type.Optional(Type.Integer()),
+  },
+  { additionalProperties: false },
+);
+export type SetModuleRuntimeRequest = Static<typeof SetModuleRuntimeRequest>;
 
 export const SetInstallPolicyRequest = Type.Object(
   { policy: InstallPolicy, rev: Type.Optional(Type.Integer()) },

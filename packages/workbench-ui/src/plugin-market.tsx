@@ -31,6 +31,7 @@ import {
   ConfigCard,
   ForMeCard,
   InstallDrawer,
+  ServiceBanner,
   PolicyDialog,
   useAudience,
   type Audience,
@@ -572,6 +573,7 @@ function Detail(p: {
       </div>
       <ScrollArea className="grow">
         <div className="col mk-body">
+          <ServiceBanner m={m} />
           <ForMeCard
             m={m}
             audience={p.audience}

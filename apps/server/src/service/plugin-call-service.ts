@@ -48,6 +48,7 @@ import {
   workItems,
 } from '../db/schema/index.ts';
 import { insertRow, redact, updateRow } from '../db/write.ts';
+import { quotaOf, takePlace, timeoutOf, type Quota } from './call-quota.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { EXECUTOR_LOST } from '../orchestrator/effects.ts';
 import { PLUGIN_STEP, pgOrchestrator } from '../orchestrator/flow.ts';
@@ -299,26 +300,43 @@ const leaseSeconds = (o: PluginSettings) => Math.ceil(o.stepTimeoutMs / 1000) + 
 
 /** Where a call runs and what it runs with. */
 type Work =
-  /** its own code, at the official integrations */
-  | { kind: 'code'; code: ModuleCode; settings: Record<string, unknown> }
+  /** its own code, at the official integrations; quota: the plugin's 调用配额 here */
+  | { kind: 'code'; code: ModuleCode; settings: Record<string, unknown>; quota: Quota }
   /** host: the Host API scopes approved for it, so the service may call back (M2t-2) */
-  | { kind: 'mcp'; spec: McpSpec; reach: McpTarget; host: boolean }
+  | { kind: 'mcp'; spec: McpSpec; reach: McpTarget; host: boolean; quota: Quota }
   /** done already, in the transaction that prepared it */
   | { kind: 'ready'; result: McpToolResult };
 
 async function runWork(o: PluginSettings, w: Work, call: PluginCall, lease: Lease) {
   if (w.kind === 'ready') return outcomeOf({ error: null, result: w.result });
+  // past its share the call is refused at once: one slow plugin does not hold up the others
+  const place = takePlace(w.quota);
+  if ('error' in place) return outcomeOf(place);
+  try {
+    return await runIn(o, w, call, lease, timeoutOf(w.quota, o.stepTimeoutMs));
+  } finally {
+    place.done();
+  }
+}
+
+async function runIn(
+  o: PluginSettings,
+  w: Exclude<Work, { kind: 'ready' }>,
+  call: PluginCall,
+  lease: Lease,
+  timeoutMs: number,
+) {
   if (w.kind === 'mcp') {
     // the lease of this call is the credential, as for a loaded plugin; it ends with the call
     const meta = w.host
       ? { [APP_HOST_META]: { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease) } }
       : undefined;
-    return outcomeOf(await runMcp(w.spec, w.reach, call, o.stepTimeoutMs, meta));
+    return outcomeOf(await runMcp(w.spec, w.reach, call, timeoutMs, meta));
   }
   // a plugin the integrations serve calls back from there, as a company's service does
   return outcomeOf(
     await runCode(
-      o.stepTimeoutMs,
+      timeoutMs,
       w.code,
       { call },
       { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease), settings: w.settings },
@@ -430,7 +448,8 @@ async function workOf(
   }
   const settings = await settingsFor(tx, s.masterKey, m, p.projectId, p.userId);
   assertFilled(m, settings);
-  if (isCode(at)) return { kind: 'code', code: at, settings };
+  const quota = quotaOf(ctx.workspaceId, m);
+  if (isCode(at)) return { kind: 'code', code: at, settings, quota };
   const reach = await reachOf(
     tx,
     s.masterKey,
@@ -440,7 +459,7 @@ async function workOf(
     settings,
     p.userId,
   );
-  return { kind: 'mcp', spec: at.spec, reach, host: m.approvedHostScopes.length > 0 };
+  return { kind: 'mcp', spec: at.spec, reach, host: m.approvedHostScopes.length > 0, quota };
 }
 
 const callOf = (
@@ -839,7 +858,8 @@ async function stepJob(
     }
     const settings = await settingsFor(tx, s.masterKey, m, flow.projectId, actor);
     let work: Work;
-    if (isCode(at)) work = { kind: 'code', code: at, settings };
+    const quota = quotaOf(ctx.workspaceId, m);
+    if (isCode(at)) work = { kind: 'code', code: at, settings, quota };
     else {
       const [project] = await tx
         .select({ name: projects.name })
@@ -876,7 +896,7 @@ async function stepJob(
       }
       // what a service did before this process went down is not known: it is not done twice by itself
       if (!cap.read_only && item!.attempts > 1) return end(null, EXECUTOR_LOST);
-      work = { kind: 'mcp', spec: at.spec, reach, host: m.approvedHostScopes.length > 0 };
+      work = { kind: 'mcp', spec: at.spec, reach, host: m.approvedHostScopes.length > 0, quota };
     }
     return {
       kind: 'step',
@@ -924,6 +944,7 @@ async function cutOffCall(
       kind: 'code',
       code: at,
       settings: m ? await settingsFor(tx, s.masterKey, m, p.project_id, p.actor_user_id) : {},
+      quota: quotaOf(ctx.workspaceId, m ?? { moduleId: p.module_id, callLimits: null }),
     },
   };
 }

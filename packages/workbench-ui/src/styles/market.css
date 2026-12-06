@@ -211,6 +211,48 @@ button.mk-place:hover {
   border-color: color-mix(in srgb, var(--blue) 35%, transparent);
 }
 
+/* —— 用谁的服务（定稿图 PC-插件市场-安装填配置）—— */
+.mk-svc {
+  align-items: flex-start;
+  padding: 14px 16px;
+  background: var(--glass-2);
+}
+.mk-svc .cc-radio {
+  margin-top: 8px;
+  flex: none;
+}
+.mk-svc-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: var(--fill);
+  color: var(--text-2);
+}
+.mk-svc-url {
+  margin-top: 8px;
+  width: 100%;
+}
+.mk-svc-warn {
+  align-items: flex-start;
+}
+.mk-svc-link {
+  margin-left: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-blue);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mk-dep-notes {
+  white-space: pre-wrap;
+}
+
 /* —— 安装填配置与谁能用上（定稿图 PC-插件市场-安装填配置）—— */
 .mk-pol-sel {
   width: 100%;

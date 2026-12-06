@@ -101,6 +101,7 @@ export const MCP_LOOKS = ['approval', 'data', 'deploy', 'message', 'service'] as
 export type McpLook = (typeof MCP_LOOKS)[number];
 
 const Url = Type.String({ minLength: 1, maxLength: 500, pattern: '^https?://[^\\s]+$' });
+export const ServiceUrl = Url;
 const Token = Type.String({ minLength: 1, maxLength: 4000 });
 
 const Reach = {
@@ -110,6 +111,36 @@ const Reach = {
   /** one's own (or the shared) token; left out: the saved one of the plugin being changed */
   token: Type.Optional(Token),
 };
+/** 由谁运行 (06 §12.6 第 4 条): the author's service, or one the installing workspace runs itself */
+export const RUN_BY = ['author', 'self'] as const;
+export type RunBy = (typeof RUN_BY)[number];
+
+/**
+ * 部署说明: how somebody else runs the service themselves — an image, npm package or executable, the
+ * environment it needs and the port it listens on.
+ */
+export const McpDeploy = Type.Object(
+  {
+    /** an image name, an npm package or where to download the executable */
+    run: Type.String({ minLength: 1, maxLength: 300 }),
+    port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+    env: Type.Array(
+      Type.Object(
+        {
+          name: Type.String({ minLength: 1, maxLength: 64, pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }),
+          description: Type.String({ maxLength: 200 }),
+          secret: Type.Optional(Type.Boolean()),
+        },
+        { additionalProperties: false },
+      ),
+      { maxItems: 30 },
+    ),
+    notes: Type.Optional(Type.String({ maxLength: 2000 })),
+  },
+  { additionalProperties: false },
+);
+export type McpDeploy = Static<typeof McpDeploy>;
+
 export const ProbeMcpRequest = Type.Object(
   { ...Reach, id: Type.Optional(Type.String()) },
   { additionalProperties: false },
@@ -167,6 +198,13 @@ export const SaveMcpRequest = Type.Object(
     apps: Type.Optional(Type.Array(McpAppChoice, { maxItems: 10 })),
     /** what of ours the service may call back (06 §12.3), approved by name on installing */
     host_scopes: Type.Optional(Type.Array(HostScopeSchema, { uniqueItems: true })),
+    /**
+     * 作者托管: other workspaces may use the service at `url` (06 §12.6 第 4 条); left out: yes. false:
+     * they run it themselves, after `deploy`, which then has to be given
+     */
+    hosted: Type.Optional(Type.Boolean()),
+    /** how others run the service themselves; left out: they cannot */
+    deploy: Type.Optional(Type.Union([McpDeploy, Type.Null()])),
     rev: Type.Optional(Type.Integer()),
   },
   { additionalProperties: false },
@@ -218,6 +256,8 @@ export const CustomPlugin = Type.Object({
       tools: Type.Array(Type.String()),
       apps: Type.Array(McpAppChoice),
       host_scopes: Type.Array(HostScopeSchema),
+      hosted: Type.Boolean(),
+      deploy: Nullable(McpDeploy),
       /** how: signed — the key the service checks the tokens with */
       signing_key: Nullable(Type.String()),
     }),

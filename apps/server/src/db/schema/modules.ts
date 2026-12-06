@@ -55,10 +55,27 @@ export const workspaceModules = workspaceTable(
       .$type<{ mode: 'auto' | 'self'; role_ids: string[]; department_ids: string[] }>()
       .notNull()
       .default({ mode: 'auto', role_ids: [], department_ids: [] }),
+    /**
+     * 由谁运行 (06 §12.6 第 4 条), for a remote package made elsewhere: author — the author's service;
+     * self — the workspace's own, at service_url
+     */
+    runBy: text().notNull().default('author'),
+    serviceUrl: text(),
+    /** 调用配额 (06 §12.6 第 5 条); null: the defaults (CALL_LIMIT_DEFAULTS) */
+    callLimits: jsonb().$type<{
+      timeout_seconds: number;
+      concurrency: number;
+      per_minute: number;
+    }>(),
   },
   (t) => [
     uniqueIndex('workspace_modules_module_key').on(t.workspaceId, t.moduleId),
     enumCheck('workspace_modules_status_check', 'status', ['enabled', 'disabled', 'uninstalled']),
+    enumCheck('workspace_modules_run_by_check', 'run_by', ['author', 'self']),
+    check(
+      'workspace_modules_service_url_check',
+      sql`(run_by = 'self') = (service_url is not null)`,
+    ),
   ],
 );
 
