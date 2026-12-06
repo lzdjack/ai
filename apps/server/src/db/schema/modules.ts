@@ -47,11 +47,39 @@ export const workspaceModules = workspaceTable(
     uninstalledAt: timestamp({ withTimezone: true }),
     /** at uninstall: which roles held its keys and the single-key bindings, deny ones included */
     grantsSnapshot: jsonb(),
+    /**
+     * 谁能用上 (06 §12.6 第 3 条): auto — on for the roles and departments named, everybody when none is;
+     * self — those may install it for themselves in the market (module_user_installs)
+     */
+    installPolicy: jsonb()
+      .$type<{ mode: 'auto' | 'self'; role_ids: string[]; department_ids: string[] }>()
+      .notNull()
+      .default({ mode: 'auto', role_ids: [], department_ids: [] }),
   },
   (t) => [
     uniqueIndex('workspace_modules_module_key').on(t.workspaceId, t.moduleId),
     enumCheck('workspace_modules_status_check', 'status', ['enabled', 'disabled', 'uninstalled']),
   ],
+);
+
+/**
+ * A member who installed a plugin for themselves (06 §12.6 第 3 条, install policy self): the plugin is on
+ * for them only. Each sees their own rows; uninstalling for oneself deletes the row.
+ */
+export const moduleUserInstalls = workspaceTable(
+  'module_user_installs',
+  {
+    moduleId: text().notNull(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+  },
+  (t) => [
+    uniqueIndex('module_user_installs_key')
+      .on(t.workspaceId, t.moduleId, t.userId)
+      .where(sql`deleted_at is null`),
+  ],
+  { ownerColumn: 'user_id' },
 );
 
 /**

@@ -365,6 +365,13 @@
       "when": 1796519247409,
       "tag": "0051_drop_official_install",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796521458151,
+      "tag": "0052_install_policy",
+      "breakpoints": true
     }
   ]
 }

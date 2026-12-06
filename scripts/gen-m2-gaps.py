@@ -411,23 +411,23 @@ def p_yaml(err=False):
 
 
 def p_mcp():
-    def tool(n, d, w, on=True):
+    def tool(n, d, w):
         tag = '<span class="tag tg-o">会改东西 · 每次要人确认</span>' if w else '<span class="tag tg-g">只读</span>'
-        return f'<div class="row g10" style="padding:9px 0;border-top:1px solid var(--hair)"><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{n}</span><span class="f12 t3 ell">{d}</span></div>{tag}{sw(on)}</div>'
+        return f'<div class="row g10" style="padding:9px 0;border-top:1px solid var(--hair)"><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{n}</span><span class="f12 t3 ell">{d}</span></div>{tag}</div>'
     f = lambda l, v, e="": f'<div class="grow" style="min-width:0"><div class="flabel">{l}</div><div class="field" style="display:flex;align-items:center;height:40px;font-size:13px">{v}</div>{e}</div>'
     body = f'''<div class="row g12">{f("名称","研发审批系统")}{f("图标与颜色",f'<span class="ic-box" style="width:20px;height:20px;border-radius:6px;background:{GRAD["purple"]}">{I("list",12)}</span><span style="margin-left:8px">审批</span>')}</div>
   <div class="row">{f("服务地址",'<span class="mono grow">https://mcp.company.com/approval</span>')}</div>
   <div class="row g12">{f("怎么登录","每人用自己的账号")}{f("登录方式","访问令牌")}</div>
   <div class="row g8 f12" style="padding:9px 12px;border-radius:12px;background:color-mix(in srgb,var(--green) 10%,transparent)"><span class="ck" style="background:var(--btn-ok-bg);width:16px;height:16px">{I("check",10,3.2)}</span><span class="grow">连上了 · 找到 4 项能力</span><span class="lnk w6">重新连</span></div>
-  <div><div class="row" style="padding-bottom:6px"><span class="sec grow">要用哪些能力</span><span class="f12 t3">已选 3 / 4</span></div>
-  {tool("查审批单","按单号查状态和审批人",False)}{tool("列出待我审批","只返回当前操作人的",False)}{tool("提交审批","从工单里发起一张审批单",True)}{tool("删除审批单","不开就不会出现在任何地方",True,False)}</div>
+  <div><div class="row" style="padding-bottom:6px"><span class="sec grow">它能做的事</span><span class="f12 t3">共 4 项，随插件一起生效</span></div>
+  {tool("查审批单","按单号查状态和审批人",False)}{tool("列出待我审批","只返回当前操作人的",False)}{tool("提交审批","从工单里发起一张审批单",True)}{tool("删除审批单","删掉一张还没审批的单",True)}<div class="f12 t3" style="padding-top:6px">服务以后加了新能力，回到这里重新连接并保存，就随插件生效；会改东西的能力仍要在角色里勾上才能用。</div></div>
   <div class="row g8 f12 t2" style="padding:9px 12px;border-radius:12px;background:var(--well);line-height:1.55">{I("shield",14,style="color:var(--ink-blue);flex:none")}<span>每次调用都带操作人自己的临时凭据，用完作废。AI 只能用「只读」的能力，会改东西的先出确认卡。</span></div>'''
     foot = f'<span class="f12 t3 grow">接入后在「企业自定义」里，可放进流程节点和工单按钮</span><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}接入</button>'
     return market("接入 MCP 服务 · PC", drawer("link", GRAD["purple"], "接入 MCP 服务", "把公司已有的系统接进来，按钮、流程和 AI 都能用", body, foot))
 
 
 def p_mcp_ui():
-    """M2t-1 / M2t-2：企业的 MCP 服务带界面。连上后列出界面（选放在哪）、能力（都要勾）、能用云匠的哪些数据。"""
+    """M2t-1 / M2t-2：企业的 MCP 服务带界面。连上后列出界面（选放在哪）、能力（整个插件一起生效，M2v-3）、能用云匠的哪些数据。"""
     f = lambda l, v: f'<div class="grow" style="min-width:0"><div class="flabel">{l}</div><div class="field" style="display:flex;align-items:center;height:40px;font-size:13px">{v}</div></div>'
     sec = lambda t, r: f'<div class="row" style="padding:2px 0 6px"><span class="sec grow">{t}</span><span class="f12 t3">{r}</span></div>'
 
@@ -436,11 +436,11 @@ def p_mcp_ui():
         return f'''<div class="row g10" style="padding:9px 0;border-top:1px solid var(--hair)"><span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:{GRAD["orange"]};{"" if on else "opacity:.45"}">{I(ic,15,2.2)}</span>
   <div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{t}</span><span class="f12 t3 ell">{d}</span></div>{mtag}{sel(where,150)}</div>'''
 
-    def tool(n, d, kind, on=True, new=False):
+    def tool(n, d, kind, new=False):
         tag = {"r": '<span class="tag tg-g">只读</span>', "w": '<span class="tag tg-o">会改东西 · 每次要人确认</span>',
                "ui": '<span class="tag tg-n">只在界面里用</span>'}[kind]
         nt = ' <span class="tag tg-b" style="margin-left:6px">新</span>' if new else ""
-        return f'<div class="row g10" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{n}{nt}</span><span class="f12 t3 ell">{d}</span></div>{tag}{sw(on)}</div>'
+        return f'<div class="row g10" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{n}{nt}</span><span class="f12 t3 ell">{d}</span></div>{tag}</div>'
 
     def scope(n, d, on=True):
         return f'<div class="row g10" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{n}</span><span class="f12 t3 ell">{d}</span></div>{sw(on)}</div>'
@@ -450,12 +450,12 @@ def p_mcp_ui():
   <div class="row g8 f12" style="padding:9px 12px;border-radius:12px;background:color-mix(in srgb,var(--green) 10%,transparent)"><span class="ck" style="background:var(--btn-ok-bg);width:16px;height:16px">{I("check",10,3.2)}</span><span class="grow">连上了 · 找到 2 个界面、4 项能力</span><span class="lnk w6">重新连</span></div>
   <div>{sec("界面放在哪","放 1 个 · 共 2 个")}
   {ui("layers","灰度大盘","各环境的放量比例和报错率","左侧 Dock",True)}{ui("monitor","本单灰度","这张单的改动放量到哪了","不放",False,False)}</div>
-  <div>{sec("要用哪些能力","已选 3 / 4")}
-  {tool("查放量进度","按环境查当前比例和报错率","r")}{tool("调整放量比例","改某个环境的放量百分比","w")}{tool("刷新大盘数据","大盘界面定时取数用","ui")}{tool("全部回退","放量比例直接回到 0","w",False,True)}</div>
+  <div>{sec("它能做的事","共 4 项，随插件一起生效")}
+  {tool("查放量进度","按环境查当前比例和报错率","r")}{tool("调整放量比例","改某个环境的放量百分比","w")}{tool("刷新大盘数据","大盘界面定时取数用","ui")}{tool("全部回退","放量比例直接回到 0","w",True)}<div class="f12 t3" style="padding-top:6px">服务以后加了新能力，回到这里重新连接并保存，就随插件生效；会改东西的能力仍要在角色里勾上才能用。</div></div>
   <div>{sec("能用云匠的哪些数据","已选 2 / 3")}
   {scope("读工单","标题、状态、改动的仓库和分支")}{scope("给工单写状态卡片","显示在工单右栏")}{scope("发通知","发到铃铛，收件人照常按通知设置",False)}</div>
   <div class="row g8 f12 t2" style="padding:9px 12px;border-radius:12px;background:var(--well);line-height:1.55;align-items:flex-start">{I("shield",14,style="color:var(--ink-blue);flex:none;margin-top:2px")}<span>界面在单独隔开的框里打开，拿不到任何人的登录信息，要数据只能用上面勾选的能力。服务只在每次调用期间能读写勾选的数据，调用结束就作废。</span></div>'''
-    foot = f'<span class="f12 t3 grow">以后服务加了新能力，要回到这里勾上才会生效</span><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}接入</button>'
+    foot = f'<span class="f12 t3 grow">接入后在「企业自定义」里，可放进流程节点和工单按钮</span><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}接入</button>'
     # 内容多，按 1440×1140 出图（build-all.py 登记的尺寸），窗口跟着加高
     tall = "<style>.root{height:1140px}</style>"
     return market("接入 MCP 服务 · 带界面 · PC", tall + drawer("link", GRAD["purple"], "接入 MCP 服务", "把公司已有的系统接进来，界面、按钮、流程和 AI 都能用", body, foot, w=680))

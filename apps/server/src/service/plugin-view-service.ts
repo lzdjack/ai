@@ -27,6 +27,7 @@ import { completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { assertOn, onFor } from './install-policy.ts';
 import { keyGate, manifestOf, moduleRows } from './module-keys.ts';
 import { confirmCards, type ConfirmData } from './module-records.ts';
 import { readNoticesAbout } from './notify-service.ts';
@@ -64,9 +65,14 @@ export function listViews(
     for (const g of given) if (g.id) perms.push(await permissionsOf(tx, userId, g.id));
     const items: PluginViewList['items'] = [];
     const target = await targetsOf(tx, s);
+    // on for this person by the install policy (06 §12.6 第 3 条)
+    const on = await onFor(tx, userId);
     // a theme plugin has no code to reach, only its manifest on offer
     const mods = (await moduleRows(tx))
-      .filter((m) => m.status === 'enabled' && (target(m.moduleId) || s.modules?.has(m.moduleId)))
+      .filter(
+        (m) =>
+          m.status === 'enabled' && on(m) && (target(m.moduleId) || s.modules?.has(m.moduleId)),
+      )
       .sort((a, b) => a.moduleId.localeCompare(b.moduleId));
     for (const m of mods) {
       const man = manifestOf(m);
@@ -200,6 +206,7 @@ async function viewFor(
   if (!m || m.status === 'uninstalled') throw new ApiFailure(403, 'module.not_installed');
   const target = (await targetsOf(tx, s))(moduleId);
   if (m.status !== 'enabled' || !target) throw new ApiFailure(403, 'module.disabled');
+  await assertOn(tx, userId, m);
   const v = manifestOf(m).contributes?.views?.find((x) => x.id === viewId);
   if (!v) throw new ApiFailure(404, 'view.not_found');
   const [t] = req.ticket_id

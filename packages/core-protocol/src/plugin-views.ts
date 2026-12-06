@@ -143,8 +143,63 @@ export const PluginSettingField = Type.Object({
   /** `format: "secret"`: sealed like a connector's credential, never sent back */
   secret: Type.Boolean(),
   scope: Type.Enum(PLUGIN_SETTING_SCOPES),
+  /** named in the schema's `required` (06 §12.6 第 3 条): a workspace one is filled on installing, any is checked before a call */
+  required: Type.Boolean(),
 });
 export type PluginSettingField = Static<typeof PluginSettingField>;
+
+interface SchemaField {
+  type?: string;
+  title?: string;
+  description?: string;
+  format?: string;
+  enum?: unknown[];
+  scope?: string;
+}
+
+const isSettingScope = (x: unknown): x is PluginSettingScope =>
+  PLUGIN_SETTING_SCOPES.includes(x as PluginSettingScope);
+
+/**
+ * The fields of a plugin's settings (`contributes.configuration`, the manifest's 「要填的配置」): plain
+ * strings, numbers and switches, each with its level (`scope`: 本空间填 workspace, 本人填 user) and
+ * whether it is sealed (`format: "secret"`); anything else is left out. In the order the plugin wrote them.
+ */
+export function configFields(configuration: unknown): PluginSettingField[] {
+  const c = (configuration ?? {}) as { properties?: unknown; required?: unknown };
+  const props = (c.properties ?? {}) as Record<string, SchemaField>;
+  const required = Array.isArray(c.required) ? (c.required as unknown[]) : [];
+  const out: PluginSettingField[] = [];
+  for (const [key, f] of Object.entries(props)) {
+    const t =
+      f.type === 'boolean'
+        ? 'boolean'
+        : f.type === 'integer' || f.type === 'number'
+          ? 'number'
+          : f.type === 'string'
+            ? 'string'
+            : null;
+    if (!t) continue;
+    const choices = Array.isArray(f.enum) && f.enum.every((x) => typeof x === 'string');
+    out.push({
+      key,
+      title: f.title ?? key,
+      description: f.description ?? '',
+      type: t,
+      enum: t === 'string' && choices ? (f.enum as string[]) : null,
+      secret: t === 'string' && f.format === 'secret',
+      scope: isSettingScope(f.scope) ? f.scope : 'workspace',
+      required: required.includes(key),
+    });
+  }
+  return out;
+}
+
+/** Whether a value counts as filled in: a switch always is, a text or number when not empty. */
+export const settingFilled = (v: unknown) =>
+  typeof v === 'boolean' ||
+  (typeof v === 'number' && Number.isFinite(v)) ||
+  (typeof v === 'string' && v !== '');
 
 const Scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean()]);
 /** Values of one level; a secret shows as its hint (last characters) or '' when set without one. */

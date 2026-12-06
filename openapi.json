@@ -3616,6 +3616,67 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/modules/{id}/install-policy": {
+      "put": {
+        "operationId": "putWorkspacesModulesByIdInstallPolicy",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetInstallPolicyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/modules/{id}/permissions/approve": {
       "post": {
         "operationId": "postWorkspacesModulesByIdPermissionsApprove",
@@ -3790,6 +3851,106 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/modules/{id}/self-install": {
+      "post": {
+        "operationId": "postWorkspacesModulesByIdSelfInstall",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWorkspacesModulesByIdSelfInstall",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleRow"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -11775,8 +11936,51 @@
             "items": {
               "$ref": "#/components/schemas/HostScopeSchema"
             }
+          },
+          "policy": {
+            "$ref": "#/components/schemas/InstallPolicy"
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": {}
           }
         }
+      },
+      "InstallPolicy": {
+        "type": "object",
+        "required": [
+          "mode",
+          "role_ids",
+          "department_ids"
+        ],
+        "properties": {
+          "mode": {
+            "enum": [
+              "auto",
+              "self"
+            ],
+            "type": "string"
+          },
+          "role_ids": {
+            "type": "array",
+            "maxItems": 200,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "department_ids": {
+            "type": "array",
+            "maxItems": 200,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "InvitationList": {
         "type": "object",
@@ -12567,6 +12771,8 @@
           "snapshot_expires_at",
           "upgradable",
           "manage",
+          "install_policy",
+          "for_me",
           "custom",
           "package",
           "rev"
@@ -12647,6 +12853,23 @@
           },
           "manage": {
             "$ref": "#/components/schemas/ActionGate"
+          },
+          "install_policy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InstallPolicy"
+              }
+            ],
+            "nullable": true
+          },
+          "for_me": {
+            "enum": [
+              "on",
+              "available",
+              "off"
+            ],
+            "type": "string",
+            "nullable": true
           },
           "custom": {
             "type": "object",
@@ -13586,7 +13809,8 @@
           "type",
           "enum",
           "secret",
-          "scope"
+          "scope",
+          "required"
         ],
         "properties": {
           "key": {
@@ -13623,6 +13847,9 @@
               "user"
             ],
             "type": "string"
+          },
+          "required": {
+            "type": "boolean"
           }
         }
       },
@@ -16195,8 +16422,7 @@
           "how",
           "name",
           "look",
-          "place",
-          "tools"
+          "place"
         ],
         "properties": {
           "url": {
@@ -16247,17 +16473,6 @@
               "ticket"
             ],
             "type": "string"
-          },
-          "tools": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 40,
-            "uniqueItems": true,
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
-            }
           },
           "apps": {
             "type": "array",
@@ -16757,6 +16972,21 @@
             "nullable": true
           }
         }
+      },
+      "SetInstallPolicyRequest": {
+        "type": "object",
+        "required": [
+          "policy"
+        ],
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/InstallPolicy"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
       },
       "SetMemberOrgUnitsRequest": {
         "type": "object",

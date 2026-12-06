@@ -622,6 +622,19 @@ export function marketCalls(ws: string): MarketCalls {
     upgrade: (id, rev) => call<ModuleRow>('POST', `${of(id)}/upgrade${at(rev)}`),
     approve: (id, body) => call<ModuleRow>('POST', `${of(id)}/permissions/approve`, body),
     setAssistantReads: (id, body) => call<ModuleRow>('PUT', `${of(id)}/assistant-reads`, body),
+    setPolicy: (id, body) => call<ModuleRow>('PUT', `${of(id)}/install-policy`, body),
+    selfInstall: (id, on) => call<ModuleRow>(on ? 'POST' : 'DELETE', `${of(id)}/self-install`),
+    audience: async () => {
+      const ws0 = `/v1/workspaces/${ws}`;
+      const [roles, units] = await Promise.all([
+        call<Page<RoleRow>>('GET', `${ws0}/roles`),
+        call<Page<OrgUnitRow>>('GET', `${ws0}/org-units`),
+      ]);
+      return {
+        roles: roles.items.map((r) => ({ id: r.id, key: r.key, name: r.name })),
+        departments: units.items.map((u) => ({ id: u.id, name: u.name })),
+      };
+    },
     uninstall: (id, rev) => call<ModuleRow>('DELETE', `${of(id)}${at(rev)}`),
   };
 }

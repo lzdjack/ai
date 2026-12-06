@@ -296,6 +296,20 @@ export const ModulePermissionRow = Type.Object({
 });
 export type ModulePermissionRow = Static<typeof ModulePermissionRow>;
 
+/** 谁能用上 (06 §12.6 第 3 条): 自动装好 (auto) or 可安装 — members install it for themselves (self). */
+export const INSTALL_MODES = ['auto', 'self'] as const;
+export type InstallMode = (typeof INSTALL_MODES)[number];
+const Ids = Type.Array(Type.String({ format: 'uuid' }), { maxItems: 200, uniqueItems: true });
+/** The roles and departments it is for; none named: everybody in the workspace. */
+export const InstallPolicy = Type.Object(
+  { mode: Type.Enum(INSTALL_MODES), role_ids: Ids, department_ids: Ids },
+  { additionalProperties: false },
+);
+export type InstallPolicy = Static<typeof InstallPolicy>;
+/** What it is for the caller: on, theirs to install in the market, or not for them. */
+export const MODULE_FOR_ME = ['on', 'available', 'off'] as const;
+export type ModuleForMe = (typeof MODULE_FOR_ME)[number];
+
 export const ModuleRow = Type.Object({
   id: Type.String(),
   name: Type.String(),
@@ -329,6 +343,10 @@ export const ModuleRow = Type.Object({
   upgradable: Type.Boolean(),
   /** install, enable, disable, uninstall, upgrade and review */
   manage: ActionGate,
+  /** who it is installed for once installed here; null when it is not */
+  install_policy: Type.Union([InstallPolicy, Type.Null()]),
+  /** what it is for the caller once installed here; null when it is not */
+  for_me: Type.Union([Type.Enum(MODULE_FOR_ME), Type.Null()]),
   /** made by this workspace itself (06 §12.1 L1, L2); null: a plugin that came with the deployment */
   custom: Type.Union([
     Type.Object({ kind: Type.Enum(CUSTOM_KINDS), place: Type.Enum(CUSTOM_PLACES) }),
@@ -367,7 +385,6 @@ export const SetModuleStateRequest = Type.Object({
 });
 export type SetModuleStateRequest = Static<typeof SetModuleStateRequest>;
 
-/** The scopes approved at install; left out, the plugin may call nothing. */
 /**
  * The first-run wizard's suggestions (06 §12.6 第 3 条): official plugins whose `recommend` fits what the
  * team filled in, those it fits by what they filled in first. `matched`: suggested because of that
@@ -387,9 +404,23 @@ export const RecommendedModuleList = Type.Object({
 export type RecommendedModuleList = Static<typeof RecommendedModuleList>;
 
 export const InstallModuleRequest = Type.Object({
+  /** the scopes approved at install; left out, the plugin may call nothing */
   host_scopes: Type.Optional(Type.Array(HostScopeSchema, { uniqueItems: true })),
+  /** left out: on for everybody */
+  policy: Type.Optional(InstallPolicy),
+  /**
+   * the 本空间填 settings, filled in on installing; every required one of them must be (06 §12.6 第 3
+   * 条). Checked against the plugin's own schema, as 「插件设置」 saves them
+   */
+  settings: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 export type InstallModuleRequest = Static<typeof InstallModuleRequest>;
+
+export const SetInstallPolicyRequest = Type.Object(
+  { policy: InstallPolicy, rev: Type.Optional(Type.Integer()) },
+  { additionalProperties: false },
+);
+export type SetInstallPolicyRequest = Static<typeof SetInstallPolicyRequest>;
 
 /** The review after an upgrade: keys and Host API scopes; at least one of the two. */
 export const ApproveModulePermissionsRequest = Type.Object({

@@ -18,6 +18,7 @@ import {
   ModuleRecordQuery,
   ModuleRevQuery,
   SetAssistantReadsRequest,
+  SetInstallPolicyRequest,
   SetModuleStateRequest,
   DecidedConfirm,
   McpToolResult,
@@ -117,6 +118,31 @@ export function moduleRoutes(
     { schema: { params: Module, body: SetModuleStateRequest, response: { 200: ModuleRow } } },
     async (req) =>
       mod.setModuleState(db, s, user(req), p(req).ws, p(req).id, req.body as SetModuleStateRequest),
+  );
+  // 谁能用上 (06 §12.6 第 3 条)
+  app.put(
+    '/v1/workspaces/:ws/modules/:id/install-policy',
+    { schema: { params: Module, body: SetInstallPolicyRequest, response: { 200: ModuleRow } } },
+    async (req) =>
+      mod.setInstallPolicy(
+        db,
+        s,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.body as SetInstallPolicyRequest,
+      ),
+  );
+  // 可安装: a member installs it for themselves, or takes it off
+  app.post(
+    '/v1/workspaces/:ws/modules/:id/self-install',
+    { schema: { params: Module, response: { 200: ModuleRow } } },
+    async (req) => mod.installForMe(db, s, user(req), p(req).ws, p(req).id, true),
+  );
+  app.delete(
+    '/v1/workspaces/:ws/modules/:id/self-install',
+    { schema: { params: Module, response: { 200: ModuleRow } } },
+    async (req) => mod.installForMe(db, s, user(req), p(req).ws, p(req).id, false),
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/upgrade',
