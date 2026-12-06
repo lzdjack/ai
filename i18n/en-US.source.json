@@ -4585,5 +4585,13 @@
   "m.code.pick_title": "bd345f782842",
   "m.code.seen_file": "43030b5e0f46",
   "m.code.seen_count": "4353afb15869",
-  "m.code.attach": "82c03d756a97"
+  "m.code.attach": "82c03d756a97",
+  "m.code.ask_ai": "2f7d082d5c9e",
+  "m.code.to_bot": "b56121fd1371",
+  "m.code.ask_line": "025d9eede05d",
+  "m.code.ask_removed": "29f2751afe28",
+  "m.code.to_bot_prefix": "f088fae8e10b",
+  "m.code.ai_thinking": "5a101a0a74d0",
+  "m.code.ai_failed": "d56f8460e10f",
+  "m.tk.ai_placeholder_more": "7ff91d9ffc08"
 }

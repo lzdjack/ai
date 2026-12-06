@@ -1,11 +1,12 @@
 // The review dock at the bottom of a ticket (定稿图 `移动端`, `移动端-审核与排队` screens 1–2, `移动端-代码与审核`
-// screens 1–2): 打回 and 审核通过 over 本单 AI, with their sheets. Shared by the conversation and the change page.
+// screens 1–3): 打回 and 审核通过 over 本单 AI, with their sheets. Shared by the conversation and the change page.
 // An L2 change is approved on a computer, or on the phone once every file is marked seen when the project allows it
 // (01 §16.4 item 2); the server holds to both.
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/ai.dart';
 import '../core/change.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -17,11 +18,11 @@ import '../ui/widgets.dart';
 
 /// 打回 / 审核通过 for the round in review, and 本单 AI under them.
 class ReviewDock extends ConsumerStatefulWidget {
-  const ReviewDock({super.key, required this.id, required this.onUnbuilt});
+  const ReviewDock({super.key, required this.id, this.onSent});
   final String id;
 
-  /// 本单 AI is not built on the phone yet
-  final VoidCallback onUnbuilt;
+  /// 本单 AI took a question or an answer: a page without the conversation goes back to it, where the answer shows
+  final VoidCallback? onSent;
 
   @override
   ConsumerState<ReviewDock> createState() => _ReviewDockState();
@@ -79,8 +80,10 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
             busy: _busy,
             onPressed: () => _approve(r, l2: true),
           );
+    // with the keyboard up only 本单 AI stays, over the keyboard (01 §16.4)
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 22),
+      padding: EdgeInsets.fromLTRB(10, 0, 10, typing ? 8 : 22),
       child: CcGlass(
         blur: true,
         shadow: true,
@@ -89,7 +92,7 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (r != null) ...[
+            if (r != null && !typing) ...[
               Row(
                 children: [
                   Expanded(
@@ -111,7 +114,7 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
               ),
               const SizedBox(height: 10),
             ],
-            _AiBar(onTap: widget.onUnbuilt),
+            _AiComposer(id: widget.id, onSent: widget.onSent),
           ],
         ),
       ),
@@ -264,66 +267,147 @@ class _LockedButton extends StatelessWidget {
   }
 }
 
-/// `.cbar`: 本单 AI at the bottom (not built on the phone yet).
-class _AiBar extends StatelessWidget {
-  const _AiBar({required this.onTap});
-  final VoidCallback onTap;
+/// `.cbar`: 本单 AI at the bottom. It answers the Bot's open question when the caller fixes the ticket, and asks
+/// the ticket's AI otherwise (the computer's composer, ticket-view.tsx).
+class _AiComposer extends ConsumerStatefulWidget {
+  const _AiComposer({required this.id, this.onSent});
+  final String id;
+  final VoidCallback? onSent;
+
+  @override
+  ConsumerState<_AiComposer> createState() => _AiComposerState();
+}
+
+class _AiComposerState extends ConsumerState<_AiComposer> {
+  final _text = TextEditingController();
+  final _focus = FocusNode();
+  var _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _text.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send(String? answering) async {
+    final v = _text.text.trim();
+    if (v.isEmpty || _sending) return;
+    setState(() => _sending = true);
+    try {
+      if (answering != null) {
+        await ref
+            .read(ticketProvider(widget.id).notifier)
+            .answer(answering, v, saveRule: ref.read(saveRuleProvider(widget.id)));
+      } else {
+        await ref.read(ticketAiProvider(widget.id).notifier).ask(v);
+      }
+      _text.clear();
+      _focus.unfocus();
+      widget.onSent?.call();
+    } on ApiFailure catch (f) {
+      if (mounted) await showFailure(context, f);
+      if (answering != null) await ref.read(ticketProvider(widget.id).notifier).reload();
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        height: CcSize.mTouch,
-        padding: const EdgeInsets.only(left: 6, right: 4),
-        decoration: BoxDecoration(
-          color: c.glass2,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.stroke),
-        ),
-        child: Row(
-          children: [
-            Container(
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(10)),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 20,
-                    height: 20,
-                    decoration: BoxDecoration(color: c.purple, borderRadius: BorderRadius.circular(6)),
-                    child: const Icon(CupertinoIcons.sparkles, size: 12, color: Color(0xFFFFFFFF)),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    l.mTkAi,
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
-                  ),
-                ],
+    // words put in from the page: 「我来人工复现」, 「发给 Bot」; only the input of the page on top takes them (the
+    // ticket's own stays as it was under the change page)
+    ref.listen(composerDraftProvider(widget.id), (_, v) {
+      if (v == null || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      _text.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+      _focus.requestFocus();
+      ref.read(composerDraftProvider(widget.id).notifier).taken();
+    });
+    final d = ref.watch(ticketProvider(widget.id)).value;
+    final t = ref.watch(ticketAiProvider(widget.id)).value;
+    final mode = d == null ? null : composerOf(d, t, l);
+    final answering = mode?.answering;
+    final blocked = _sending || mode == null || (answering == null && (t?.busy ?? false));
+    final canSend = !blocked && _text.text.trim().isNotEmpty;
+    return Container(
+      constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+      padding: const EdgeInsets.only(left: 6, right: 4, top: 4, bottom: 4),
+      decoration: BoxDecoration(
+        color: c.glass2,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.stroke),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Container(
+            height: 32,
+            margin: const EdgeInsets.only(bottom: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(10)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(color: c.purple, borderRadius: BorderRadius.circular(6)),
+                  child: const Icon(CupertinoIcons.sparkles, size: 12, color: Color(0xFFFFFFFF)),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  l.mTkAi,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: CupertinoTextField(
+              controller: _text,
+              focusNode: _focus,
+              placeholder: mode?.placeholder ?? l.mTkAiPlaceholder,
+              placeholderStyle: TextStyle(fontSize: 15, color: c.text3),
+              style: TextStyle(fontSize: 15, color: c.text),
+              decoration: null,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+              minLines: 1,
+              maxLines: 4,
+              maxLength: 2000,
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => _send(answering),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Semantics(
+            button: true,
+            label: answering != null ? l.wbAiSendAnswer : l.wbAiSend,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: canSend ? () => _send(answering) : null,
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: canSend ? c.btnPriBg : tint(c.btnPriBg, .45),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: _sending
+                    ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF), radius: 8)
+                    : const Icon(CupertinoIcons.arrow_up, size: 18, color: Color(0xFFFFFFFF)),
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                l.mTkAiPlaceholder,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 15, color: c.text3),
-              ),
-            ),
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(color: c.btnPriBg, borderRadius: BorderRadius.circular(12)),
-              child: const Icon(CupertinoIcons.arrow_up, size: 18, color: Color(0xFFFFFFFF)),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

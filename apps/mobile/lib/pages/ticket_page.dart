@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/ai.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -12,6 +13,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'ai_parts.dart';
 import 'change_page.dart';
 import 'review_dock.dart';
 
@@ -19,7 +21,7 @@ class TicketPage extends ConsumerStatefulWidget {
   const TicketPage({super.key, required this.id, required this.onUnbuilt});
   final String id;
 
-  /// what is not built on the phone yet: the other tabs, 本单 AI, the 「…」 menu
+  /// what is not built on the phone yet: the other tabs, sources of an answer that lead there
   final VoidCallback onUnbuilt;
 
   @override
@@ -28,7 +30,13 @@ class TicketPage extends ConsumerStatefulWidget {
 
 class _TicketPageState extends ConsumerState<TicketPage> {
   var _busy = false;
-  var _saveRule = false;
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   TicketNotifier get _n => ref.read(ticketProvider(widget.id).notifier);
 
@@ -45,11 +53,21 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     }
   }
 
-  void _openChange() => Navigator.of(context).push(
+  void _openChange([String? file]) => Navigator.of(context).push(
     CupertinoPageRoute<void>(
-      builder: (_) => ChangePage(id: widget.id, onUnbuilt: widget.onUnbuilt),
+      builder: (_) => ChangePage(id: widget.id, file: file, onUnbuilt: widget.onUnbuilt),
     ),
   );
+
+  /// down to the newest words once a question goes in
+  void _toEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      _scroll.position.maxScrollExtent,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+    );
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -57,6 +75,11 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final c = context.cc;
     final async = ref.watch(ticketProvider(widget.id));
     final d = async.value;
+    final thread = ref.watch(ticketAiProvider(widget.id)).value;
+    ref.listen(ticketAiProvider(widget.id), (was, now) {
+      if ((now.value?.items.length ?? 0) > (was?.value?.items.length ?? 0) && was?.value != null) _toEnd();
+    });
+    final saveRule = ref.watch(saveRuleProvider(widget.id));
     if (d == null) {
       return CcPushedPage(
         child: Column(
@@ -117,6 +140,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
               ),
               Expanded(
                 child: CustomScrollView(
+                  controller: _scroll,
                   physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
                   slivers: [
                     CupertinoSliverRefreshControl(onRefresh: _n.reload),
@@ -133,10 +157,12 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                               FlowQuestion() => _QuestionCard(
                                 x,
                                 busy: _busy,
-                                saveRule: _saveRule,
-                                onSaveRule: (v) => setState(() => _saveRule = v),
-                                onAnswer: (text) => _run(() => _n.answer(x.q.id, text, saveRule: _saveRule)),
-                                onUnbuilt: widget.onUnbuilt,
+                                saveRule: saveRule,
+                                onSaveRule: ref.read(saveRuleProvider(widget.id).notifier).set,
+                                onAnswer: (text) => _run(() => _n.answer(x.q.id, text, saveRule: saveRule)),
+                                onReproduced: () => ref
+                                    .read(composerDraftProvider(widget.id).notifier)
+                                    .put(l.wbQuestionReproducedPrefix),
                               ),
                             },
                           if (l2)
@@ -153,6 +179,16 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   ? ('${l.mTkL2GoCode} ›', _openChange)
                                   : ('${l.mTkSendToPc} ›', () => sendToPc(context, ref, widget.id)),
                             ),
+                          // 本单 AI's questions and answers: after the conversation, only the caller sees them
+                          for (final m in thread?.items ?? const <AssistantMessage>[])
+                            m.role == AssistantMessageRole.user
+                                ? _UserBubble(FlowUser(messageText(m), l.wbAiAskedNote(shortTimeOf(m.createdAt, l))))
+                                : AiAnswer(
+                                    id: widget.id,
+                                    m: m,
+                                    onSource: (s) =>
+                                        openSource(s, onChange: _openChange, onUnbuilt: widget.onUnbuilt),
+                                  ),
                         ],
                       ),
                     ),
@@ -165,7 +201,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
             left: 0,
             right: 0,
             bottom: 0,
-            child: ReviewDock(id: widget.id, onUnbuilt: widget.onUnbuilt),
+            child: ReviewDock(id: widget.id),
           ),
         ],
       ),
@@ -540,14 +576,16 @@ class _QuestionCard extends StatelessWidget {
     required this.saveRule,
     required this.onSaveRule,
     required this.onAnswer,
-    required this.onUnbuilt,
+    required this.onReproduced,
   });
   final FlowQuestion x;
   final bool busy;
   final bool saveRule;
   final ValueChanged<bool> onSaveRule;
   final ValueChanged<String> onAnswer;
-  final VoidCallback onUnbuilt;
+
+  /// 「我来人工复现」: the input at the bottom takes the start of the answer
+  final VoidCallback onReproduced;
 
   @override
   Widget build(BuildContext context) {
@@ -596,7 +634,7 @@ class _QuestionCard extends StatelessWidget {
                   runSpacing: 8,
                   children: [
                     for (final o in q.options) _OptionPill(label: o, onTap: busy ? null : () => onAnswer(o)),
-                    _OptionPill(label: l.wbQuestionReproduced, gray: true, onTap: onUnbuilt),
+                    _OptionPill(label: l.wbQuestionReproduced, gray: true, onTap: busy ? null : onReproduced),
                   ],
                 ),
               ],

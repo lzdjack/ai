@@ -1119,7 +1119,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantActionView"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -8342,7 +8349,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAiThread"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -8393,7 +8407,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAiThread"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -10018,6 +10039,36 @@
           }
         }
       },
+      "ActionProgressStep": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "status",
+          "error"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "ActivateWorkflowVersionRequest": {
         "type": "object",
         "required": [
@@ -10336,6 +10387,257 @@
           }
         }
       },
+      "AssistantActionItem": {
+        "type": "object",
+        "required": [
+          "target_id",
+          "label",
+          "included",
+          "off_target",
+          "result",
+          "error"
+        ],
+        "properties": {
+          "target_id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "included": {
+            "type": "boolean"
+          },
+          "off_target": {
+            "type": "boolean"
+          },
+          "result": {
+            "enum": [
+              "pending",
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "output": {
+            "type": "string"
+          },
+          "how": {
+            "$ref": "#/components/schemas/BotInstructWay"
+          }
+        }
+      },
+      "AssistantActionView": {
+        "type": "object",
+        "required": [
+          "id",
+          "action_type",
+          "status",
+          "comment",
+          "items",
+          "expires_at",
+          "token",
+          "drifted"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action_type": {
+            "enum": [
+              "review_reject",
+              "bot_instruct",
+              "plugin_call"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "executed",
+              "partial_failed",
+              "expired",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "comment": {
+            "type": "string",
+            "nullable": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantActionItem"
+            }
+          },
+          "plugin": {
+            "$ref": "#/components/schemas/AssistantPluginCall"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "nullable": true
+          },
+          "drifted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AssistantMessage": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "blocks",
+          "status",
+          "error",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "type": "string"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageBlock"
+            }
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "committed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "AssistantPluginCall": {
+        "type": "object",
+        "required": [
+          "module_name",
+          "title",
+          "read_only",
+          "about",
+          "arguments",
+          "running"
+        ],
+        "properties": {
+          "module_name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "about": {
+            "enum": [
+              "ticket",
+              "project"
+            ],
+            "type": "string"
+          },
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "value"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "running": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AssistantTicketRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "no",
+          "external_key",
+          "title",
+          "status",
+          "priority",
+          "current_round",
+          "project_name",
+          "is_assignee",
+          "waiting_on_me"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "no": {
+            "type": "string"
+          },
+          "external_key": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "current_round": {
+            "type": "integer"
+          },
+          "project_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "is_assignee": {
+            "type": "boolean"
+          },
+          "waiting_on_me": {
+            "enum": [
+              "retest",
+              "merge_review"
+            ],
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "AttachReposRequest": {
         "type": "object",
         "required": [
@@ -10413,6 +10715,14 @@
             "type": "boolean"
           }
         }
+      },
+      "BotInstructWay": {
+        "enum": [
+          "supplement",
+          "reject",
+          "retry"
+        ],
+        "type": "string"
       },
       "BotQuestionView": {
         "type": "object",
@@ -10936,6 +11246,70 @@
           }
         },
         "additionalProperties": false
+      },
+      "Citation": {
+        "type": "object",
+        "required": [
+          "ref",
+          "kind",
+          "label",
+          "round_no",
+          "target",
+          "lines"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CitationKind"
+          },
+          "label": {
+            "type": "string"
+          },
+          "round_no": {
+            "type": "integer",
+            "nullable": true
+          },
+          "target": {
+            "type": "string",
+            "nullable": true
+          },
+          "lines": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "integer"
+              },
+              "to": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
+          },
+          "ticket_id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CitationKind": {
+        "enum": [
+          "ticket",
+          "delivery",
+          "review",
+          "diff",
+          "log",
+          "evidence",
+          "question",
+          "release",
+          "intake"
+        ],
+        "type": "string"
       },
       "CompleteTicketRequest": {
         "type": "object",
@@ -13109,6 +13483,248 @@
           "restart_from": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          }
+        }
+      },
+      "MessageBlock": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MessageBlockText"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockCitations"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockTicketList"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockActionProgress"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockCodeRef"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockConfirmCard"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "block_type",
+          "mapping": {
+            "text": "#/components/schemas/MessageBlockText",
+            "citations": "#/components/schemas/MessageBlockCitations",
+            "ticket_list": "#/components/schemas/MessageBlockTicketList",
+            "action_progress": "#/components/schemas/MessageBlockActionProgress",
+            "code_ref": "#/components/schemas/MessageBlockCodeRef",
+            "confirm_card": "#/components/schemas/MessageBlockConfirmCard"
+          }
+        }
+      },
+      "MessageBlockActionProgress": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "steps"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "action_progress"
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionProgressStep"
+            }
+          }
+        }
+      },
+      "MessageBlockCitations": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "citations"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            }
+          }
+        }
+      },
+      "MessageBlockCodeRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "ticket_id",
+          "ticket_no",
+          "round_no",
+          "repo",
+          "path",
+          "lines",
+          "snippet",
+          "explanation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "code_ref"
+            ]
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "ticket_no": {
+            "type": "string"
+          },
+          "round_no": {
+            "type": "integer"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "integer"
+              },
+              "to": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          }
+        }
+      },
+      "MessageBlockConfirmCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "action_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "confirm_card"
+            ]
+          },
+          "action_id": {
+            "type": "string"
+          },
+          "action": {
+            "$ref": "#/components/schemas/AssistantActionView"
+          }
+        }
+      },
+      "MessageBlockText": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "text"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "MessageBlockTicketList": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "ticket_list"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantTicketRow"
+            }
           }
         }
       },
@@ -18513,6 +19129,24 @@
           },
           "at": {
             "type": "string"
+          }
+        }
+      },
+      "TicketAiThread": {
+        "type": "object",
+        "required": [
+          "items",
+          "busy"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantMessage"
+            }
+          },
+          "busy": {
+            "type": "boolean"
           }
         }
       },
