@@ -1,6 +1,8 @@
 // The parts of a pushed page (定稿图 `移动端-插件市场-按来源`, `移动端-插件推荐发布与安装策略`, `移动端-Skills与设置`;
 // classes in reference/src/v5/m.css): the nav bar with its back label, section titles, the small tags, the radio
 // cards and chips of a choice, inset groups and the floating dock with the page's one button.
+import 'dart:ui' show ImageFilter;
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../core/theme.dart';
@@ -361,4 +363,140 @@ class CcErrorText extends StatelessWidget {
     padding: const EdgeInsets.only(top: 8),
     child: Text(text, style: TextStyle(fontSize: 13, color: context.cc.inkRed)),
   );
+}
+
+/// A tinted notice box with an icon, a bold line and the text under it (orange by default; a link at its end).
+class CcNotice extends StatelessWidget {
+  const CcNotice({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.sub,
+    this.blue = false,
+    this.red = false,
+    this.link,
+  });
+  final IconData icon;
+  final String title;
+  final String sub;
+  final bool blue;
+
+  /// `.cc-m-l2-lock`: a high-risk lock
+  final bool red;
+  final (String, VoidCallback)? link;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final ink = blue
+        ? c.inkBlue
+        : red
+        ? c.inkRed
+        : c.inkOrange;
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: blue
+            ? tint(c.blue, .09)
+            : red
+            ? tint(c.red, .10)
+            : tint(c.orange, .12),
+        borderRadius: BorderRadius.circular(CcSize.rXl),
+        border: Border.all(
+          color: blue
+              ? tint(c.blue, .22)
+              : red
+              ? tint(c.red, .28)
+              : tint(c.orange, .30),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 14, color: ink),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: blue ? c.text : ink),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: link?.$2,
+            child: Text.rich(
+              TextSpan(
+                style: TextStyle(fontSize: 12, color: c.text2, height: 1.55),
+                children: [
+                  TextSpan(text: sub),
+                  if (link != null)
+                    TextSpan(
+                      text: ' ${link!.$1}',
+                      style: TextStyle(color: c.inkBlue, fontWeight: FontWeight.w600),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The bottom sheet's glass: a grabber on top, its lines under it, scrolling when they do not fit.
+class CcSheet extends StatelessWidget {
+  const CcSheet({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: CcPhoneWidth(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .88),
+          // blurred like every sheet, or the page's dock shows through the nearly opaque glass
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(CcSize.mSheetR)),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: CcBlur.panel / 2, sigmaY: CcBlur.panel / 2),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: c.glassOverlay,
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(CcSize.mSheetR)),
+                  border: Border(top: BorderSide(color: c.stroke)),
+                ),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, CcSize.mSafeB),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 38,
+                          height: 5,
+                          margin: const EdgeInsets.only(bottom: 10),
+                          decoration: BoxDecoration(color: tint(c.text3, .4), borderRadius: BorderRadius.circular(3)),
+                        ),
+                      ),
+                      ...children,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

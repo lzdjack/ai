@@ -359,9 +359,14 @@ class CcPrimaryButton extends StatelessWidget {
                       Icon(icon, size: 17, color: const Color(0xFFFFFFFF)),
                       const SizedBox(width: 7),
                     ],
-                    Text(
-                      label,
-                      style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 16, fontWeight: FontWeight.w600),
+                    // a narrow button (half a dock) cuts a long label short instead of overflowing
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 16, fontWeight: FontWeight.w600),
+                      ),
                     ),
                   ],
                 ),

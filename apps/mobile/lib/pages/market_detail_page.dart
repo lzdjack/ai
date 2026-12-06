@@ -4,7 +4,6 @@
 // (screen 3 of `移动端-插件推荐发布与安装策略`); what is filled after installing, what it can do, and its source.
 // Installing is the sheet of screen 3: whose service, what the workspace fills, 谁能用上 — as the computer's install
 // drawer (packages/workbench-ui/src/plugin-install.tsx). The deploy notes are screen 3 of `移动端-插件状态与部署说明`.
-import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -155,14 +154,14 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                       ],
                     ),
                     if (isInstalled(m) && m.upgradable && !m.projected)
-                      _Notice(
+                      CcNotice(
                         blue: true,
                         icon: CupertinoIcons.arrow_down_to_line,
                         title: l.mMkUpgradeTitle(m.version),
                         sub: l.mMkUpgradeSub,
                       ),
                     if (wait.scopes + wait.keys > 0)
-                      _Notice(
+                      CcNotice(
                         icon: CupertinoIcons.shield,
                         title: l.mMkWaitTitle(wait.scopes + wait.keys),
                         sub: l.mMkWaitSub(
@@ -173,7 +172,7 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                         ),
                       ),
                     if (warn)
-                      _Notice(
+                      CcNotice(
                         icon: CupertinoIcons.exclamationmark_triangle,
                         title: l.mkSvcWarn,
                         sub: s.deploy != null ? l.mkSvcWarnSub : l.mkSvcWarnSubOnly,
@@ -282,65 +281,6 @@ String _stateText(ModuleRow m, L l) => switch (m.state) {
 };
 
 /// `.minfo` (blue) or `.mwarn` (orange): a notice over the page, with a link at the end of its words.
-class _Notice extends StatelessWidget {
-  const _Notice({required this.icon, required this.title, required this.sub, this.blue = false, this.link});
-  final IconData icon;
-  final String title;
-  final String sub;
-  final bool blue;
-  final (String, VoidCallback)? link;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    final ink = blue ? c.inkBlue : c.inkOrange;
-    return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-      decoration: BoxDecoration(
-        color: blue ? tint(c.blue, .09) : tint(c.orange, .12),
-        borderRadius: BorderRadius.circular(CcSize.rXl),
-        border: Border.all(color: blue ? tint(c.blue, .22) : tint(c.orange, .30)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 14, color: ink),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: blue ? c.text : ink),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: link?.$2,
-            child: Text.rich(
-              TextSpan(
-                style: TextStyle(fontSize: 12, color: c.text2, height: 1.55),
-                children: [
-                  TextSpan(text: sub),
-                  if (link != null)
-                    TextSpan(
-                      text: ' ${link!.$1}',
-                      style: TextStyle(color: c.inkBlue, fontWeight: FontWeight.w600),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// `.mkv` with a name and what it holds: a tag after the name, a line under it, a tag at the right.
 class _Pair extends StatelessWidget {
   const _Pair({
@@ -556,7 +496,7 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
     final s = m.service;
     final audience = ref.watch(audienceProvider).value;
     final perms = [for (final p in m.permissions) p.name];
-    return _Sheet(
+    return CcSheet(
       children: [
         Row(
           children: [
@@ -699,57 +639,6 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
   }
 }
 
-/// The bottom sheet's glass: a grabber on top, its lines under it, scrolling when they do not fit.
-class _Sheet extends StatelessWidget {
-  const _Sheet({required this.children});
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: CcPhoneWidth(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .88),
-          // blurred like every sheet, or the page's dock shows through the nearly opaque glass
-          child: ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(CcSize.mSheetR)),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: CcBlur.panel / 2, sigmaY: CcBlur.panel / 2),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: c.glassOverlay,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(CcSize.mSheetR)),
-                  border: Border(top: BorderSide(color: c.stroke)),
-                ),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, CcSize.mSafeB),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 38,
-                          height: 5,
-                          margin: const EdgeInsets.only(bottom: 10),
-                          decoration: BoxDecoration(color: tint(c.text3, .4), borderRadius: BorderRadius.circular(3)),
-                        ),
-                      ),
-                      ...children,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// 部署说明, read only (定稿图 `移动端-插件状态与部署说明` screen 3): what to run, on which port, with what environment,
 /// the author's notes — as the computer's DeployDialog (packages/workbench-ui/src/plugin-install.tsx).
 void showDeploy(BuildContext context, String name, McpDeploy d) => showCupertinoModalPopup<void>(
@@ -767,7 +656,7 @@ class _DeploySheet extends StatelessWidget {
     final l = L.of(context);
     final c = context.cc;
     final mono = TextStyle(fontSize: 12, fontFamily: 'Menlo', color: c.text);
-    return _Sheet(
+    return CcSheet(
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
