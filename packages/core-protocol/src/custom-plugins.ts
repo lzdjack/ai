@@ -163,12 +163,6 @@ export const SaveMcpRequest = Type.Object(
     name: Type.String({ minLength: 1, maxLength: 40 }),
     look: Type.Enum(MCP_LOOKS),
     place: Place,
-    /** names at the service of what to use */
-    tools: Type.Array(Type.String({ minLength: 1, maxLength: 200 }), {
-      minItems: 1,
-      maxItems: 40,
-      uniqueItems: true,
-    }),
     /** where each interface goes; left out: none is shown */
     apps: Type.Optional(Type.Array(McpAppChoice, { maxItems: 10 })),
     /** what of ours the service may call back (06 §12.3), approved by name on installing */
@@ -220,6 +214,7 @@ export const CustomPlugin = Type.Object({
       who: Type.Enum(MCP_WHO),
       how: Type.Enum(MCP_HOW),
       look: Type.Enum(MCP_LOOKS),
+      /** every tool of the service when it was last saved: the plugin is used whole */
       tools: Type.Array(Type.String()),
       apps: Type.Array(McpAppChoice),
       host_scopes: Type.Array(HostScopeSchema),

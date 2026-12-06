@@ -576,11 +576,10 @@ describe('MCP 服务（06 §12.1 L2）', () => {
       name: '研发审批系统',
       look: 'approval',
       place: 'both',
-      tools: ['get_approval', 'list_my_approvals', 'submit_approval'],
     });
     expect(JSON.stringify(own)).not.toContain('appr-wangwu');
-    // what was not picked is nowhere
-    expect((await press('ops', own.id, 'delete-approval', { no: 'SP-1001' })).status).toBe(404);
+    // the whole plugin is on: a tool that changes something still needs its key given to a role
+    expect((await press('ops', own.id, 'delete-approval', { no: 'SP-1001' })).status).toBe(403);
 
     expect(await press('ops', own.id, 'list-my-approvals')).toMatchObject({
       status: 409,
@@ -667,7 +666,6 @@ describe('MCP 服务（06 §12.1 L2）', () => {
       name: '研发审批系统',
       look: 'approval',
       place: 'both',
-      tools: ['list_my_approvals'],
     };
     const x = await ok<CustomPlugin>('owner', 'PUT', `/own-plugins/mcp/${own.id}`, {
       ...body,
@@ -701,7 +699,6 @@ describe('MCP 服务（06 §12.1 L2）', () => {
       name: '共用审批',
       look: 'service',
       place: 'ticket',
-      tools: ['get_approval'],
     });
     expect((await press('qa', x.id, 'get-approval', { no: 'SP-1002' })).status).toBe(403);
     const granted = (await market('owner')).find((m) => m.id === x.id)!;
@@ -751,7 +748,6 @@ describe('企业 MCP 服务带界面（M2t，06 §12.2「企业的界面」、§
       name: '团队看板',
       look: 'approval',
       place: 'both',
-      tools: ['list_items', 'add_item', 'move_item'],
       host_scopes: ['projects:read'],
     };
     const gone = await call('owner', 'POST', '/own-plugins/mcp', {

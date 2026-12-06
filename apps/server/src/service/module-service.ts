@@ -9,6 +9,7 @@ import {
   isCustomId,
   isReadKey,
   manifestKeys,
+  settingFilled,
   type AddModuleRecordRequest,
   type ApproveModulePermissionsRequest,
   type HostScope,
@@ -23,6 +24,7 @@ import {
   type RecommendedModule,
   type RecommendedModuleList,
   type SetAssistantReadsRequest,
+  type SetInstallPolicyRequest,
   type SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNull, sql } from 'drizzle-orm';
@@ -30,6 +32,7 @@ import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
   moduleRecords,
+  moduleUserInstalls,
   roleBindings,
   roles,
   tickets,
@@ -52,7 +55,17 @@ import {
   type Approved,
   type ModuleEntity,
 } from './module-keys.ts';
+import {
+  assertPolicy,
+  EVERYBODY,
+  forMe,
+  named,
+  personOf,
+  policyOf,
+  type Person,
+} from './install-policy.ts';
 import { recordPage, wireRecord } from './module-records.ts';
+import { saveSettingsIn, settingFields, settingsFor } from './plugin-settings-service.ts';
 import { bumpEpoch } from './org-service.ts';
 import {
   customOffers,
@@ -204,7 +217,20 @@ const installedHere = (m: Module) => m.state === 'enabled' || m.state === 'disab
  */
 const listedFor = (m: Module, v: Viewer) => !m.pkg || installedHere(m) || visibleTo(m.pkg, v);
 
-function toWire(s: SourceSettings, m: Module, perms: Set<string>, v: Viewer): ModuleRow {
+/** Who asks, read once: their keys, what of the market they see, for whom installed plugins are on. */
+interface Seen {
+  perms: Set<string>;
+  v: Viewer;
+  who: Person;
+}
+
+const seenBy = async (tx: Tx, userId: string): Promise<Seen> => ({
+  perms: await permissionsOf(tx, userId),
+  v: await viewerOf(tx, userId),
+  who: await personOf(tx, userId),
+});
+
+function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRow {
   const p = m.pkg;
   const fromHere = !!p && p.workspaceId === v.workspaceId;
   const installed = m.state === 'enabled' || m.state === 'disabled';
@@ -245,6 +271,8 @@ function toWire(s: SourceSettings, m: Module, perms: Set<string>, v: Viewer): Mo
     snapshot_expires_at: expires,
     upgradable: !!m.row && installed && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256,
     manage: gate(perms, MANAGE),
+    install_policy: installed && m.row ? policyOf(m.row) : null,
+    for_me: installed && m.row ? (m.projected ? 'on' : forMe(m.row, who)) : null,
     // its makers edit it in the workspace it was made in, if they see it
     custom: p && fromHere && visibleTo(p, v) ? { kind: p.kind, place: placeOf(p) } : null,
     package: p && {
@@ -268,11 +296,10 @@ export function listModules(
   ws: string,
 ): Promise<ModuleList> {
   return inWorkspace(db, userId, ws, async (tx) => {
-    const perms = await permissionsOf(tx, userId);
-    const v = await viewerOf(tx, userId);
+    const seen = await seenBy(tx, userId);
     const items = [...(await modulesOf(tx, s)).values()]
-      .filter((m) => listedFor(m, v))
-      .map((m) => toWire(s, m, perms, v));
+      .filter((m) => listedFor(m, seen.v))
+      .map((m) => toWire(s, m, seen));
     return { items, next_cursor: null, has_more: false };
   });
 }
@@ -309,8 +336,7 @@ export function recommendModules(
   ws: string,
 ): Promise<RecommendedModuleList> {
   return inWorkspace(db, userId, ws, async (tx) => {
-    const perms = await permissionsOf(tx, userId);
-    const v = await viewerOf(tx, userId);
+    const seen = await seenBy(tx, userId);
     const hosts = await codeHosts(tx, s);
     const items: RecommendedModule[] = [];
     for (const m of (await modulesOf(tx, s)).values()) {
@@ -319,7 +345,7 @@ export function recommendModules(
       const words = r.when?.code_hosts;
       const matched = !!words?.some((w) => hosts.some((h) => h.includes(w)));
       if (words && !matched) continue;
-      items.push({ module: toWire(s, m, perms, v), reason: r.reason, matched });
+      items.push({ module: toWire(s, m, seen), reason: r.reason, matched });
     }
     items.sort((a, b) => Number(b.matched) - Number(a.matched));
     return { items, next_cursor: null, has_more: false };
@@ -436,12 +462,7 @@ async function lifecycleIn(
   await lockModules(tx, ctx);
   await lockRoles(tx, ctx);
   await written(tx, ctx, s, id, write);
-  return toWire(
-    s,
-    await moduleOf(tx, s, id),
-    await permissionsOf(tx, userId),
-    await viewerOf(tx, userId),
-  );
+  return toWire(s, await moduleOf(tx, s, id), await seenBy(tx, userId));
 }
 
 /** The write, its audit event and the change push; the caller holds the locks. */
@@ -487,7 +508,9 @@ function assertDeclared(m: PluginManifest, scopes: readonly HostScope[]) {
 
 /**
  * Not installed or uninstalled → enabled, with every declared key registered and none granted. Of the
- * Host API scopes it asks for, only the ones named in the request are approved.
+ * Host API scopes it asks for, only the ones named in the request are approved. On for whom the policy
+ * says (everybody when left out); the 本空间填 settings are filled in on the way, every required one of
+ * them (06 §12.6 第 3 条).
  */
 export const installModule = (
   db: Db,
@@ -496,19 +519,28 @@ export const installModule = (
   ws: string,
   id: string,
   req: InstallModuleRequest,
-): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, installing(userId, id, req));
+): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, installing(s, userId, id, req, true));
 
-/** The same in the caller's transaction. */
+/**
+ * The same in the caller's transaction (the wizard's one-click install, a package saved by who may
+ * install it): on for everybody, its settings filled in later in 「插件设置」 — a call still checks them.
+ */
 export const installIn = (
   tx: Tx,
   ctx: ActorCtx,
   s: SourceSettings,
   userId: string,
   id: string,
-): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, installing(userId, id, {}));
+): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, installing(s, userId, id, {}, false));
 
 const installing =
-  (userId: string | null, id: string, req: InstallModuleRequest): Write =>
+  (
+    s: SourceSettings,
+    userId: string | null,
+    id: string,
+    req: InstallModuleRequest,
+    filled: boolean,
+  ): Write =>
   async (tx, ctx, m) => {
     // a package is installed only by those it is shown to
     if (m.pkg && userId && !installedHere(m) && !visibleTo(m.pkg, await viewerOf(tx, userId)))
@@ -517,6 +549,8 @@ const installing =
     if (installedHere(m)) throw new ApiFailure(409, 'module.already_installed');
     const hostScopes = req.host_scopes ?? [];
     assertDeclared(manifest, hostScopes);
+    const policy = req.policy ?? EVERYBODY;
+    await assertPolicy(tx, policy);
     // anything left over in a role from before is not a grant of this install
     const { holders } = await takeGrants(tx, ctx, id, '');
     const kept =
@@ -532,10 +566,18 @@ const installing =
       installedBy: userId,
       uninstalledAt: null,
       grantsSnapshot: null,
+      installPolicy: policy,
     };
     const row = m.row
       ? await updateRow(tx, ctx, workspaceModules, m.row.id, values)
       : await insertRow(tx, ctx, workspaceModules, { moduleId: id, ...values });
+    if (userId && req.settings && Object.keys(req.settings).length)
+      await saveSettingsIn(tx, ctx, s.masterKey, userId, id, {
+        scope: 'workspace',
+        values: req.settings,
+      });
+    // what was kept from an earlier install counts as filled in
+    if (filled) await assertWorkspaceFilled(tx, s, row);
     const denies = kept ? await restoreDenies(tx, ctx, kept.denies) : [];
     return {
       row,
@@ -543,11 +585,92 @@ const installing =
       after: {
         registered: values.approvedPermissions,
         host_scopes: hostScopes,
+        policy,
         restored_denies: denies,
       },
       affected: [...holders, ...denies.map((d) => d.user_id)],
     };
   };
+
+/** 400 naming the required 本空间填 settings left empty. */
+async function assertWorkspaceFilled(tx: Tx, s: SourceSettings, row: ModuleEntity) {
+  const now = await settingsFor(tx, s.masterKey, row, null, null);
+  const missing = settingFields(row).filter(
+    (f) => f.scope === 'workspace' && f.required && !settingFilled(now[f.key]),
+  );
+  if (missing.length)
+    throw new ApiFailure(400, 'module.settings_required', {
+      keys: missing.map((f) => f.key),
+      names: missing.map((f) => f.title).join(', '),
+    });
+}
+
+/** 谁能用上 changed: roles and departments named anew, or between 自动装好 and 可安装. */
+export function setInstallPolicy(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: SetInstallPolicyRequest,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (!m.row || !installedHere(m) || m.projected)
+      throw new ApiFailure(409, 'module.not_installed');
+    await assertPolicy(tx, req.policy);
+    const before = policyOf(m.row);
+    const row = await updateRow(
+      tx,
+      ctx,
+      workspaceModules,
+      m.row.id,
+      { installPolicy: req.policy },
+      { expectedRev: req.rev },
+    );
+    return {
+      row,
+      change: 'policy',
+      before: { policy: before },
+      after: { policy: req.policy },
+      affected: [],
+    };
+  });
+}
+
+/**
+ * 可安装: a member installs it for themselves, or takes it off again (06 §12.6 第 3 条). Only an installed,
+ * enabled plugin whose policy names them; it needs no key, what it may do still goes by their roles.
+ */
+export function installForMe(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  on: boolean,
+): Promise<ModuleRow> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const m = await moduleOf(tx, s, id);
+    if (!m.row || m.state !== 'enabled' || m.projected)
+      throw new ApiFailure(409, 'module.not_installed');
+    const p = policyOf(m.row);
+    if (p.mode !== 'self' || !named(p, await personOf(tx, userId)))
+      throw new ApiFailure(403, 'module.not_for_me');
+    const [mine] = await tx
+      .select()
+      .from(moduleUserInstalls)
+      .where(
+        and(
+          eq(moduleUserInstalls.moduleId, id),
+          eq(moduleUserInstalls.userId, userId),
+          isNull(moduleUserInstalls.deletedAt),
+        ),
+      );
+    if (on && !mine) await insertRow(tx, ctx, moduleUserInstalls, { moduleId: id, userId });
+    if (!on && mine) await softDelete(tx, ctx, moduleUserInstalls, mine.id);
+    return toWire(s, await moduleOf(tx, s, id), await seenBy(tx, userId));
+  });
+}
 
 /** Connectors are stopped and removed in 设置 → 连接器 first, so nothing in use goes dark here. */
 async function assertNotConnected(tx: Tx, id: string) {

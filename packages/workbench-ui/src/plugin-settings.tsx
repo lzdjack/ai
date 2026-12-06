@@ -254,6 +254,7 @@ export function PluginSettingsDrawer(p: {
             <div key={f.key}>
               <div className="ob-flab">
                 {f.title}
+                {f.required ? <i className="cc-field-req">*</i> : null}
                 {f.description ? <span>{f.description}</span> : null}
               </div>
               {input(f)}
