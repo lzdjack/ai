@@ -188,6 +188,83 @@ class AuthNotifier extends Notifier<Auth> {
     await _signedIn(r.tokens, remember: true);
   }
 
+  Future<void> sendResetCode(String email) => _call(
+    () => api.auth.postAuthOtp(
+      body: OtpRequest(email: email.trim(), purpose: OtpRequestPurpose.passwordReset),
+    ),
+  );
+
+  /// 重置登录密码 (定稿图 `移动端-重设密码与邀请` screen 1): the other sessions end, this one starts.
+  Future<void> resetPassword(String email, String code, String password) async {
+    final t = await _call(
+      () => api.auth.postAuthPasswordReset(
+        body: ResetPasswordRequest(email: email.trim(), code: code.trim(), password: password),
+      ),
+    );
+    await _signedIn(t, remember: true);
+  }
+
+  /// An admin's one-time link (screen 2): who it is for, or a failure when it is used or too old (screen 3).
+  Future<ResetLinkPreview> previewLink(String token) => _call(() => api.auth.getAuthResetLink(token: token));
+
+  /// Sets the first password over an admin's one-time link and signs in.
+  Future<void> setPasswordByLink(String token, String password) async {
+    final t = await _call(
+      () => api.auth.postAuthResetLink(
+        body: ResetLinkRequest(token: token, password: password),
+      ),
+    );
+    await _signedIn(t, remember: true);
+  }
+
+  /// Signs up into an invitation (定稿图 `移动端-剪贴板识别邀请` screen 2): the address the invitation names.
+  Future<void> registerInto(String email, String code, String password, String invitation) async {
+    final e = email.trim();
+    final r = await _call(
+      () => api.auth.postAuthRegister(
+        body: RegisterRequest(
+          email: e,
+          code: code.trim(),
+          password: password,
+          displayName: e.split('@').first,
+          invitation: invitation,
+        ),
+      ),
+    );
+    state = Auth(state.status, workspaceId: r.workspaceId);
+    await _signedIn(r.tokens, remember: true);
+  }
+
+  /// The refresh token of this session: a phone signs up for pushes with it (core/push.dart).
+  String? get refreshToken => _refresh;
+
+  /// Another workspace of the caller's (账号与空间).
+  void switchWorkspace(String id) {
+    if (state.me?.workspaces.any((w) => w.id == id) != true) return;
+    state = Auth(AuthStatus.signedIn, me: state.me, workspaceId: id);
+  }
+
+  /// Reads who the caller is again (a workspace joined, unread counts) and goes to [workspaceId] if given.
+  Future<void> reload({String? workspaceId}) async {
+    if (workspaceId != null) state = Auth(state.status, me: state.me, workspaceId: workspaceId);
+    await _loadMe();
+  }
+
+  /// 退出登录: the session ends on the server too, so its phone gets no more pushes.
+  Future<void> logout() async {
+    final r = _refresh;
+    if (r != null) {
+      try {
+        await api.auth.postAuthLogout(body: RefreshRequest(refreshToken: r));
+      } on Object {
+        // offline: the session ends here; the server lets it run out
+      }
+    }
+    await _store?.write(null);
+    await _keychain.write(null);
+    _signedOut();
+  }
+
   Future<void> _signedIn(TokenPair t, {required bool remember}) async {
     _store = remember ? _keychain : _memory;
     _access = t.accessToken;

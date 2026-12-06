@@ -1,14 +1,17 @@
 // 登录 / 注册 (定稿图 `移动端-登录` screens 1–3): segments switch the two; a wrong password shows on the field.
+// 忘记密码 opens 重置登录密码, and a copied invitation or reset link opens its page (pages/auth_extra_pages.dart).
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../core/invite.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
+import 'auth_extra_pages.dart';
 
 enum _Mode { login, register }
 
@@ -31,16 +34,34 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   /// seconds until a new code can be asked for
   var _wait = 0;
   Timer? _timer;
+  late final AppLifecycleListener _life;
 
   @override
   void initState() {
     super.initState();
     // the code button needs an address first
     _email.addListener(() => setState(() {}));
+    // a copied invitation or reset link: on start and each time the app comes back (定稿图 `移动端-剪贴板识别邀请`)
+    _life = AppLifecycleListener(onResume: _look);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _look());
+  }
+
+  Future<void> _look() async {
+    final found = await ref.read(signedOutFindProvider).look();
+    if (found == null || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final Widget page = switch (found) {
+      FoundInvite(:final preview?) => InviteJoinPage(invitation: found.token, preview: preview, fromClipboard: true),
+      FoundResetLink(:final preview?) => ResetLinkPage(token: found.token, preview: preview),
+      _ => LinkDeadPage(label: found is FoundInvite ? invitationLabel(found.token) : null),
+    };
+    // a dead one is shown once
+    if (page is LinkDeadPage) await ref.read(signedOutFindProvider).answered(found.token);
+    if (mounted) await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => page));
   }
 
   @override
   void dispose() {
+    _life.dispose();
     _timer?.cancel();
     _email.dispose();
     _password.dispose();
@@ -227,6 +248,17 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                   value: _remember,
                                   onChanged: (v) => setState(() => _remember = v),
                                   label: l.authRemember,
+                                ),
+                                const Spacer(),
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => Navigator.of(context).push(
+                                    CupertinoPageRoute<void>(builder: (_) => ResetPasswordPage(email: _email.text)),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    child: Text(l.authForgot, style: TextStyle(fontSize: 14, color: c.inkBlue)),
+                                  ),
                                 ),
                               ],
                             ),

@@ -11,6 +11,7 @@ import '../core/tickets.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
+import 'home_empty.dart';
 
 class HomePage extends ConsumerStatefulWidget {
   const HomePage({super.key, required this.onOpen, required this.onTicket, required this.onAvatar});
@@ -140,6 +141,15 @@ class _HomePageState extends ConsumerState<HomePage> {
                     const Padding(padding: EdgeInsets.only(top: 40), child: CupertinoActivityIndicator())
                   else if (tickets.hasError && !tickets.hasValue)
                     _LoadFailed(onRetry: reload)
+                  else if (shown.isEmpty && q.isNotEmpty)
+                    SearchNone(
+                      query: _search.text.trim(),
+                      where: _filter == null ? null : groupTitle(l, _filter!),
+                      inAll: items.length,
+                      onAll: () => setState(() => _filter = null),
+                    )
+                  else if (shown.isEmpty && (tickets.value?.isEmpty ?? false))
+                    BotWaiting(onSources: widget.onOpen)
                   else if (shown.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 40),

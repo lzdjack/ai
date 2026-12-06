@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/push.dart';
 import 'core/session.dart';
 import 'core/theme.dart';
 import 'l10n/app_localizations.dart';
@@ -16,6 +17,8 @@ class CcApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authProvider);
+    // signs the phone up for pushes once signed in, and keeps a tapped push until the shell opens it
+    ref.read(pushProvider);
     return CupertinoApp(
       onGenerateTitle: (context) => L.of(context).appName,
       debugShowCheckedModeBanner: false,

@@ -500,3 +500,90 @@ class CcSheet extends StatelessWidget {
     );
   }
 }
+
+/// `.cc-m-group`: inset rows on glass, split by hairlines after the icon.
+class CcGroup extends StatelessWidget {
+  const CcGroup({super.key, required this.rows});
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return CcGlass(
+      raised: true,
+      padding: const EdgeInsets.all(4),
+      child: Column(
+        children: [
+          for (final (i, r) in rows.indexed) ...[
+            if (i > 0) Container(height: 1, margin: const EdgeInsets.only(left: 52, right: 8), color: c.hair),
+            r,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// `.cc-m-row` in a [CcGroup]: a colored icon, the name, what it holds now, and the chevron.
+class CcIconRow extends StatelessWidget {
+  const CcIconRow({
+    super.key,
+    required this.icon,
+    required this.color,
+    required this.label,
+    this.onTap,
+    this.value,
+    this.trailing,
+    this.badge,
+  });
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String? value;
+
+  /// in place of the value and the chevron (a switch)
+  final Widget? trailing;
+
+  /// a red count before the value
+  final int? badge;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(CcSize.rSm)),
+                child: Icon(icon, size: 17, color: const Color(0xFFFFFFFF)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(label, style: TextStyle(fontSize: 16, color: c.text)),
+              ),
+              if (badge != null && badge! > 0) ...[CcCount(badge!), const SizedBox(width: 6)],
+              if (trailing != null)
+                trailing!
+              else ...[
+                if (value != null) ...[
+                  Text(value!, style: TextStyle(fontSize: 14, color: c.text2)),
+                  const SizedBox(width: 6),
+                ],
+                Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
