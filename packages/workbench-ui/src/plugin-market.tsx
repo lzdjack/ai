@@ -822,6 +822,46 @@ function AssistantReads(p: {
 
 // ---------- what it may reach, what it hears ----------
 
+/**
+ * 来源 (定稿图 `PC-插件市场-按来源` right column): who it is shown to, whether it is 官方认证, and whose
+ * servers it runs on — the phone's detail shows the same (apps/mobile/lib/pages/market_detail_page.dart).
+ */
+function SourceCard(p: { m: ModuleRow }) {
+  const t = useT();
+  const { m } = p;
+  const s = m.service;
+  const author = s ? (installed(m) ? s.run_by !== 'self' : s.hosted) : false;
+  const runsOn = !s
+    ? null
+    : installed(m)
+      ? t(s.run_by === 'self' ? 'mk.src.run_self' : 'mk.src.run_author')
+      : t(s.hosted ? 'mk.src.run_author' : 'mk.src.run_deploy');
+  return (
+    <div className="card mk-rcard">
+      <div className="wb-mini">{t('mk.src.title')}</div>
+      {m.package ? (
+        <div className="wb-kv">
+          <span className="t2">{t('pub.who')}</span>
+          <span className="f12 w6">{t(`pub.level.${m.package.visibility}`)}</span>
+        </div>
+      ) : null}
+      <div className="wb-kv">
+        <span className="t2">{t('mk.group.official')}</span>
+        <span className={m.official ? 'f12 w6' : 'f12 w6 t3'}>
+          {t(m.official ? 'mk.src.yes' : 'mk.src.no')}
+        </span>
+      </div>
+      {runsOn ? (
+        <div className="wb-kv">
+          <span className="t2">{t('mk.src.run')}</span>
+          <span className={author ? 'f12 w6 mk-wait' : 'f12 w6'}>{runsOn}</span>
+        </div>
+      ) : null}
+      <div className="f12 t3 mk-foot">{t('mk.src.foot')}</div>
+    </div>
+  );
+}
+
 function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKind) => void }) {
   const t = useT();
   const { m } = p;
@@ -832,6 +872,7 @@ function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKin
     <aside className="glass panel col wb-rail mk-rail">
       <ScrollArea className="grow">
         <div className="col g12">
+          <SourceCard m={m} />
           <div className="card mk-rcard">
             <div className="wb-mini">{t('mk.perm')}</div>
             {m.host_scopes.map((x) => (

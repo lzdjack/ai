@@ -537,6 +537,79 @@ def m_policy():
     return mphone(inner)
 
 
+def mtag(t, tone):
+    return f'<span class="tag tg-{tone}" style="flex:none">{t}</span>'
+
+
+def m_states():
+    """已安装分段：手机上也要看到 PC 能看到的状态（已停用、待批准、可升级），处理到电脑上。"""
+    inner = f'''{mnav("设置", "插件市场", f'<span class="nb2 glass">{I("search", 17)}</span>')}
+<div class="pad mfeather" style="height:700px">
+  <div class="cc-m-seg" style="margin-top:4px"><span>全部</span><span class="on">已安装 4</span><span>我发布的 1</span></div>
+  {gh("官方认证", 2)}
+  <div class="grp glass">
+    {mrow("GitLab 集成", "同步代码、合并请求和改动", "git", "blue", "官方认证", mtag("可升级", "o"))}
+    {mrow("Token 费用", "每单、每天花了多少", "zap", "pink", "官方认证", mtag("待批准", "o"))}
+  </div>
+  {gh("本空间", 1)}
+  <div class="grp glass">{mrow("研发看板", "平台组发布 · 本工作区可见", "list", "purple", "", mtag("已停用", "n"))}</div>
+  {gh("分享给我", 1)}
+  <div class="grp glass">{mrow("发布前检查清单", "王敏分享给「前端组」", "check", "orange", "", DONE)}</div>
+  <div class="f12 t3" style="margin:12px 6px 0;line-height:1.55">升级、批准新要的权限、启用停用，到电脑上做。</div>
+</div>'''
+    return mphone(inner)
+
+
+def m_detail_states():
+    """详情：可升级、待批准各一块提示，写清在电脑上处理；作者托管的提示里能看部署说明。"""
+    def kv(k, v):
+        return f'<div class="mkv"><span class="grow f13 w6">{k}</span><span class="f12 t3">{v}</span></div>'
+    inner = f'''{mnav("插件市场", "插件详情")}
+<div class="pad mfeather" style="height:640px">
+  <div class="row g12" style="margin-top:4px;align-items:flex-start">
+    <span class="mi" style="width:52px;height:52px;border-radius:15px;background:{GR["violet"]};display:flex;align-items:center;justify-content:center;color:#fff;flex:none">{I("alert", 26, 2.2)}</span>
+    <div class="col grow" style="min-width:0;gap:5px"><div style="font-size:18px;font-weight:700" class="ell">Sentry 报错收单</div>
+    <div class="row g6"><span class="tag tg-n">社区</span><span class="tag tg-n">v0.4.2</span><span class="f12 t3 ell">已安装 · 启用中</span></div></div>
+  </div>
+  <div class="minfo" style="margin-top:12px">{I("download", 14, 2.2, "color:var(--ink-blue);flex:none;margin-top:2px")}<div class="col" style="gap:2px"><b class="f13" style="color:var(--text)">有新版本 v0.5.0</b><span>到电脑上的插件市场升级，先看这一版改了什么。</span></div></div>
+  <div class="mwarn" style="margin-top:8px"><div class="row g6 f13 w7" style="color:var(--ink-orange)">{I("shield", 14, 2.2)}新要的 2 项还没批准</div>
+  <div class="f12 t2" style="margin-top:4px;line-height:1.55">一个访问范围、一个权限，批准之前用到它们的地方用不了。管理员到电脑上批准。</div></div>
+  <div class="mwarn" style="margin-top:8px"><div class="row g6 f13 w7" style="color:var(--ink-orange)">{I("alert", 14, 2.2)}使用时数据会经过开发者的服务器</div>
+  <div class="f12 t2" style="margin-top:4px;line-height:1.55">报错内容、工单标题会发到 dev-tools 团队的服务器。介意的话照部署说明自己部署一份。<span style="color:var(--ink-blue);font-weight:600"> 看部署说明 ›</span></div></div>
+  <div class="sec2">谁能用上</div>
+  <div class="card2" style="padding:2px 14px">{kv("替这些人装好", "前端组、测试组")}<div class="mkv"><span class="grow f13" style="color:var(--ink-green);font-weight:600">你能用</span></div></div>
+  <div class="sec2">来源</div>
+  <div class="card2" style="padding:2px 14px">{kv("谁看得见", "公共目录 · 所有团队")}{kv("官方认证", "没有")}{kv("运行在", "开发者的服务器")}</div>
+</div>'''
+    return mphone(inner)
+
+
+def m_deploy():
+    """部署说明（只读）：从详情的提示、安装面板「用我们自己部署的」打开，内容同 PC 的部署说明弹窗。"""
+    def env(name, desc, secret=False):
+        lock = f'<span class="tag tg-n">{I("lock", 10, 2)}密文</span>' if secret else ""
+        return (f'<div class="mkv" style="align-items:flex-start"><div class="col grow" style="gap:2px;min-width:0">'
+                f'<span class="row g6"><span class="mono f12 w6">{name}</span>{lock}</span><span class="f11 t3">{desc}</span></div></div>')
+    sheet = f'''<div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="cc-m-sheet-hd"><span class="f16 w7 grow">「Sentry 报错收单」的部署说明</span></div>
+  <div class="card2" style="padding:2px 14px;margin-top:4px">
+    <div class="mkv"><span class="f13 t2" style="flex:none">运行</span><span class="grow mono f12 ell" style="text-align:right">docker run -p 8080:8080 devtools/sentry-intake</span></div>
+    <div class="mkv"><span class="f13 t2 grow">端口</span><span class="mono f12">8080</span></div>
+  </div>
+  <div class="flb">环境变量</div>
+  <div class="card2" style="padding:2px 14px">
+    {env("SENTRY_URL", "你们的 Sentry 地址")}
+    {env("SENTRY_TOKEN", "能读事件的访问令牌", True)}
+    {env("CC_SERVICE_TOKEN", "装的时候填的服务令牌，两边一致", True)}
+  </div>
+  <div class="f12 t2" style="margin:10px 2px 0;line-height:1.55">一台 1 核 1G 的机器就够，数据只存在你们自己的服务器上。</div>
+  <div class="f12 t3" style="margin:8px 2px 0;line-height:1.55">部署好后，安装时选「用我们自己部署的」，填上它的地址。</div>
+  <button class="bigbtn" style="margin-top:14px;background:var(--fill);color:var(--text)">知道了</button>
+</div>'''
+    return mphone(f'{mnav("插件市场", "插件详情")}<div class="pad" style="opacity:.9"></div>', sheet)
+
+
 def mboard(title, phones):
     cols = "".join(f'<div class="col3">{fn()}<div class="lbl">{t}<em>{d}</em></div></div>' for fn, t, d in phones)
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
@@ -550,6 +623,7 @@ def mboard(title, phones):
 MB = {
     "m-plugin-dist.html": ("移动端 · 插件市场按来源", [(m_sources, "插件市场", "按来源分组，标官方认证 / 社区"), (m_detail, "插件详情", "数据会经过开发者的服务器"), (m_install, "安装", "选服务、填本空间配置、谁能用上")]),
     "m-plugin-dist2.html": ("移动端 · 插件推荐、发布与安装策略", [(m_onboard, "首次使用 · 推荐插件", "一键装，可跳过"), (m_publish, "发布", "谁看得见：四档"), (m_policy, "谁能用上", "管理员按角色或部门装好")]),
+    "m-plugin-dist3.html": ("移动端 · 插件状态与部署说明", [(m_states, "已安装的状态", "可升级、待批准、已停用"), (m_detail_states, "详情里的状态", "处理到电脑上，部署说明能看"), (m_deploy, "部署说明", "只读，内容同电脑")]),
 }
 for fn, (t, ph) in MB.items():
     (OUT / fn).write_text(mboard(t, ph), encoding="utf-8")

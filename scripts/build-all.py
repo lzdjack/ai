@@ -190,6 +190,7 @@ RENDERS = [
     ("v5/m-plugin.html", "", "pages/移动端-插件自带界面", 1440, 1000),
     ("v5/m-plugin-dist.html", "", "pages/移动端-插件市场-按来源", 1440, 1000),
     ("v5/m-plugin-dist2.html", "", "pages/移动端-插件推荐发布与安装策略", 1440, 1000),
+    ("v5/m-plugin-dist3.html", "", "pages/移动端-插件状态与部署说明", 1440, 1000),
     ("v5/login-m.html", "", "pages/移动端-登录", 1880, 1000),
     ("v5/m-empty.html", "", "pages/移动端-空状态", 1440, 1000),
     ("v5/m-empty2.html", "", "pages/移动端-空状态-2", 1440, 1000),

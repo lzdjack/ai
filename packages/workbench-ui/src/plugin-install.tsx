@@ -48,6 +48,50 @@ export const EVERYBODY: InstallPolicy = { mode: 'auto', role_ids: [], department
 export const fieldsOf = (m: ModuleRow) => configFields(m.contributes.configuration);
 const markOf = (m: ModuleRow) => ({ module_id: m.id, module_name: m.name, icon: m.icon });
 
+/**
+ * What one of its permissions lets do: 只读 when every tool behind it only reads (the phone's
+ * `readsOnly`, apps/mobile/lib/core/market.dart; 02 手机端和 PC 端的一致口径).
+ */
+export function readsOnly(m: ModuleRow, p: ModuleRow['permissions'][number]) {
+  const tools = (m.contributes.capabilities ?? []).filter(
+    (c) => c.kind !== 'event' && c.required_permission && p.key.endsWith(c.required_permission),
+  );
+  return tools.length > 0 && tools.every((c) => c.read_only === true);
+}
+
+/** 插件要的权限: each, a red tag when it is risky, and 只读 or 会改东西 at its right. */
+function PermList(p: { m: ModuleRow }) {
+  const t = useT();
+  const { m } = p;
+  return (
+    <div className="col">
+      <div className="row" style={{ marginBottom: 4 }}>
+        <span className="mk-sec grow">{t('mk.inst.perms')}</span>
+        <span className="f12 t3">{t('mk.inst.perms_sub')}</span>
+      </div>
+      {m.permissions.length ? (
+        <div className="mk-inst-perms">
+          {m.permissions.map((x) => (
+            <div key={x.key} className="wb-kv">
+              <span className="row g6">
+                {x.name}
+                {x.risk_level === 'high' ? (
+                  <span className="cc-tag cc-tag-r">{t('mk.perm.high')}</span>
+                ) : null}
+              </span>
+              <span className="f12 t3">
+                {t(readsOnly(m, x) ? 'own.mcp.read' : 'mk.caps_write')}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="f13 t2">{t('mk.perm.none')}</div>
+      )}
+    </div>
+  );
+}
+
 /** 「替这些人装好：前端组、测试组」: the policy as one line. */
 export function policyLine(p: InstallPolicy, a: Audience | null, t: ReturnType<typeof useT>) {
   const names = [
@@ -502,28 +546,7 @@ export function InstallDrawer(p: {
           ))}
         </div>
       ) : null}
-      <div className="col">
-        <div className="row" style={{ marginBottom: 4 }}>
-          <span className="mk-sec grow">{t('mk.inst.perms')}</span>
-          <span className="f12 t3">{t('mk.inst.perms_sub')}</span>
-        </div>
-        {m.permissions.length ? (
-          <div className="mk-inst-perms">
-            {m.permissions.map((x) => (
-              <div key={x.key} className="wb-kv">
-                <span className="row g6">
-                  {x.name}
-                  {x.risk_level === 'high' ? (
-                    <span className="cc-tag cc-tag-r">{t('mk.perm.high')}</span>
-                  ) : null}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="f13 t2">{t('mk.perm.none')}</div>
-        )}
-      </div>
+      <PermList m={m} />
       {m.state === 'uninstalled' && m.snapshot_expires_at ? (
         <div className="f12 t3">{t('mk.ask.reinstall_sub')}</div>
       ) : null}
@@ -669,6 +692,7 @@ export function PolicyDialog(p: {
     >
       <div className="col mk-dlg-body">
         <PolicyPicker value={v} audience={p.audience} onChange={setV} />
+        <PermList m={p.m} />
         {p.error ? <div className="wb-err">{p.error}</div> : null}
       </div>
     </Dialog>

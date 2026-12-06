@@ -323,8 +323,11 @@ class CcSegmented<T> extends StatelessWidget {
 
 /// `.cc-m-btn-lg.cc-m-btn-pri`
 class CcPrimaryButton extends StatelessWidget {
-  const CcPrimaryButton({super.key, required this.label, this.onPressed, this.busy = false});
+  const CcPrimaryButton({super.key, required this.label, this.onPressed, this.busy = false, this.icon});
   final String label;
+
+  /// an icon before the words (`.bigbtn` with an icon)
+  final IconData? icon;
   final VoidCallback? onPressed;
   final bool busy;
 
@@ -349,9 +352,18 @@ class CcPrimaryButton extends StatelessWidget {
           ),
           child: busy
               ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF))
-              : Text(
-                  label,
-                  style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 16, fontWeight: FontWeight.w600),
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon, size: 17, color: const Color(0xFFFFFFFF)),
+                      const SizedBox(width: 7),
+                    ],
+                    Text(
+                      label,
+                      style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 16, fontWeight: FontWeight.w600),
+                    ),
+                  ],
                 ),
         ),
       ),

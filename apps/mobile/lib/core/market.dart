@@ -1,0 +1,277 @@
+// The plugin market on the phone (06 §12.6 第 2、3 条; 定稿图 `移动端-插件市场-按来源`, `移动端-插件推荐发布与安装策略`
+// screen 3): the plugins by where they come from, installing one, and 谁能用上. The same calls and the same
+// grouping as the computer's market (packages/workbench-ui/src/plugin-market.tsx, plugin-install.tsx).
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/export.dart';
+import '../l10n/app_localizations.dart';
+import 'plugins.dart';
+import 'session.dart';
+
+/// The market's groups, in order; the external markets come last, one group each.
+const marketOrigins = [
+  ModuleRowOrigin.official,
+  ModuleRowOrigin.here,
+  ModuleRowOrigin.shared,
+  ModuleRowOrigin.community,
+];
+
+bool isInstalled(ModuleRow m) => m.state == ModuleRowState.enabled || m.state == ModuleRowState.disabled;
+
+/// Nobody named: on for everybody, as a workspace that set nothing.
+const everybody = InstallPolicy(mode: InstallPolicyMode.auto, roleIds: [], departmentIds: []);
+
+@immutable
+class MarketGroup {
+  const MarketGroup({required this.key, required this.label, required this.items});
+  final String key;
+  final String label;
+  final List<ModuleRow> items;
+}
+
+/// The installed ones stay together by what they are: extensions, connectors, engines, themes.
+int _rank(ModuleRow m) {
+  final c = m.contributes;
+  if ((c.views?.isNotEmpty ?? false) || (c.capabilities?.isNotEmpty ?? false)) return 0;
+  if (c.connectors?.isNotEmpty ?? false) return 1;
+  return (c.runtimes?.isNotEmpty ?? false) ? 2 : 3;
+}
+
+List<MarketGroup> groupMarket(List<ModuleRow> shown, L l) {
+  final markets = <String, String>{};
+  for (final m in shown) {
+    final mk = m.market;
+    if (mk != null) markets.putIfAbsent(mk.id, () => mk.name);
+  }
+  String label(ModuleRowOrigin o) => switch (o) {
+    ModuleRowOrigin.official => l.mkGroupOfficial,
+    ModuleRowOrigin.here => l.mkGroupHere,
+    ModuleRowOrigin.shared => l.mkGroupShared,
+    _ => l.mkGroupCommunity,
+  };
+  return [
+    for (final o in marketOrigins)
+      MarketGroup(key: o.json!, label: label(o), items: shown.where((m) => m.origin == o).toList()),
+    for (final e in markets.entries)
+      MarketGroup(
+        key: 'market:${e.key}',
+        label: l.mkGroupMarket(e.value),
+        items: shown.where((m) => m.origin == ModuleRowOrigin.market && m.market?.id == e.key).toList(),
+      ),
+  ].where((g) => g.items.isNotEmpty).toList();
+}
+
+/// What it adds, as one line: a manifest has no written description.
+String kindsOf(ModuleRow m, L l) {
+  final c = m.contributes;
+  final caps = (c.capabilities ?? const <Capabilities>[]).where((x) => x.kind != Kind2.event).length;
+  return [
+    if (m.custom != null) m.custom!.kind.json == 'yaml' ? l.mkOwnKindYaml : l.mkOwnKindMcp,
+    for (final x in c.connectors ?? const <Connectors2>[])
+      switch (x.category.json) {
+        'code_source' => l.mkKindConnectorCodeSource,
+        'ticket_source' => l.mkKindConnectorTicketSource,
+        'release' => l.mkKindConnectorRelease,
+        _ => l.mkKindConnectorNotify,
+      },
+    if (c.runtimes?.isNotEmpty ?? false) l.mkKindRuntime,
+    if (c.themes?.isNotEmpty ?? false) l.mkKindTheme,
+    if (c.views?.isNotEmpty ?? false) l.mkKindViews(c.views!.length),
+    if (caps > 0) l.mkKindCaps(caps),
+  ].join(' · ');
+}
+
+/// One field of a plugin's settings (`contributes.configuration`), as core-protocol's `configFields` reads it.
+@immutable
+class SettingField {
+  const SettingField({
+    required this.key,
+    required this.title,
+    required this.type,
+    required this.choices,
+    required this.secret,
+    required this.scope,
+    required this.required,
+  });
+  final String key;
+  final String title;
+
+  /// string, number or boolean
+  final String type;
+  final List<String>? choices;
+  final bool secret;
+
+  /// who fills it (core-protocol PLUGIN_SETTING_SCOPES): workspace on installing, project per project, user each
+  /// their own after installing
+  final String scope;
+  final bool required;
+}
+
+List<SettingField> fieldsOf(ModuleRow m) {
+  final c = m.contributes.configuration;
+  if (c is! Map) return const [];
+  final props = c['properties'];
+  final required = c['required'] is List ? c['required'] as List : const [];
+  if (props is! Map) return const [];
+  return [
+    for (final e in props.entries)
+      if (e.value is Map && const ['string', 'integer', 'number', 'boolean'].contains((e.value as Map)['type']))
+        _field(e.key as String, e.value as Map, required.contains(e.key)),
+  ];
+}
+
+SettingField _field(String key, Map f, bool required) {
+  final t = switch (f['type']) {
+    'boolean' => 'boolean',
+    'integer' || 'number' => 'number',
+    _ => 'string',
+  };
+  final choices = f['enum'] is List && (f['enum'] as List).every((x) => x is String)
+      ? (f['enum'] as List).cast<String>()
+      : null;
+  return SettingField(
+    key: key,
+    title: (f['title'] as String?) ?? key,
+    type: t,
+    choices: t == 'string' ? choices : null,
+    secret: t == 'string' && f['format'] == 'secret',
+    scope: const ['workspace', 'project', 'user'].contains(f['scope']) ? f['scope'] as String : 'workspace',
+    required: required,
+  );
+}
+
+/// A value counts as filled in: a switch always is, a text or number when not empty.
+bool settingFilled(Object? v) => v is bool || (v is num && v.isFinite) || (v is String && v.isNotEmpty);
+
+/// What it still waits for (plugin-market.tsx `waiting`): the Host API scopes and permission keys a newer version
+/// added, not approved yet; only an enabled one waits.
+({int scopes, int keys}) waitingOf(ModuleRow m) => m.state == ModuleRowState.enabled
+    ? (scopes: m.hostScopes.where((x) => !x.approved).length, keys: m.permissions.where((x) => x.pending).length)
+    : (scopes: 0, keys: 0);
+
+/// 「能做的事」: its tools and commands; events are not something it does.
+List<Capabilities> capsOf(ModuleRow m) => [
+  for (final c in m.contributes.capabilities ?? const <Capabilities>[])
+    if (c.kind != Kind2.event) c,
+];
+
+/// What one of its permissions lets do: 只读 when every tool behind it only reads.
+bool readsOnly(ModuleRow m, ModulePermissionRow p) {
+  final tools = [
+    for (final c in m.contributes.capabilities ?? const <Capabilities>[])
+      if (c.kind != Kind2.event && c.requiredPermission != null && p.key.endsWith(c.requiredPermission!)) c,
+  ];
+  return tools.isNotEmpty && tools.every((c) => c.readOnly ?? false);
+}
+
+/// The roles and departments 谁能用上 names (a built-in role is named by its key).
+@immutable
+class Audience {
+  const Audience({required this.roles, required this.departments});
+  final List<RoleRow> roles;
+  final List<OrgUnitRow> departments;
+}
+
+String roleName(RoleRow r, L l) =>
+    r.name ??
+    switch (r.key) {
+      'ws_owner' => l.ikRoleWsOwner,
+      'ws_admin' => l.ikRoleWsAdmin,
+      'proj_lead' => l.ikRoleProjLead,
+      'external_collab' => l.ikRoleExternalCollab,
+      _ => l.ikRoleMember,
+    };
+
+final audienceProvider = FutureProvider.autoDispose<Audience>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId))!;
+  final api = ref.read(apiProvider);
+  try {
+    final (roles, units) = await (
+      api.roles.getWorkspacesRoles(ws: ws),
+      api.orgUnits.getWorkspacesOrgUnits(ws: ws),
+    ).wait;
+    return Audience(roles: roles.items, departments: units.items);
+  } on Object {
+    // without them the policy still shows, only without names
+    return const Audience(roles: [], departments: []);
+  }
+});
+
+/// 「替这些人装好：前端组、测试组」: the policy as one line.
+String policyLine(InstallPolicy p, Audience? a, L l) {
+  final names = [
+    for (final id in p.roleIds)
+      if (a?.roles.where((r) => r.id == id).firstOrNull case final r?) roleName(r, l),
+    for (final id in p.departmentIds)
+      if (a?.departments.where((d) => d.id == id).firstOrNull case final d?) d.name,
+  ];
+  final list = names.join(l.obListSep);
+  if (p.mode == InstallPolicyMode.self) return names.isEmpty ? l.mkPolicySelfAll : l.mkPolicySelfSome(list);
+  return names.isEmpty ? l.mkPolicyAutoAll : l.mkPolicyAutoSome(list);
+}
+
+/// Every plugin the caller may see, as the computer's market reads them.
+final marketProvider = AsyncNotifierProvider<MarketNotifier, List<ModuleRow>>(MarketNotifier.new);
+
+class MarketNotifier extends AsyncNotifier<List<ModuleRow>> {
+  String get _ws => ref.read(authProvider).workspaceId!;
+
+  @override
+  Future<List<ModuleRow>> build() async {
+    final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+    if (ws == null) return const [];
+    try {
+      final r = await ref.read(apiProvider).modules.getWorkspacesModules(ws: ws);
+      return [...r.items]..sort((a, b) {
+        final d = _rank(a) - _rank(b);
+        return d != 0 ? d : a.name.compareTo(b.name);
+      });
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
+
+  Future<void> reload() async {
+    ref.invalidateSelf();
+    await future;
+  }
+
+  /// What came back takes the row's place; the tab bar's plugin pages are read again.
+  ModuleRow _took(ModuleRow m) {
+    state = AsyncData([for (final x in state.value ?? const <ModuleRow>[]) x.id == m.id ? m : x]);
+    ref.invalidate(pluginPagesProvider);
+    return m;
+  }
+
+  Future<ModuleRow> _do(Future<ModuleRow> Function(CcApi api) call) async {
+    try {
+      return _took(await call(ref.read(apiProvider)));
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
+
+  Future<ModuleRow> install(ModuleRow m, InstallModuleRequest body) =>
+      _do((api) => api.modules.postWorkspacesModulesByIdInstall(ws: _ws, id: m.id, body: body));
+
+  Future<ModuleRow> setPolicy(ModuleRow m, InstallPolicy policy) => _do(
+    (api) => api.modules.putWorkspacesModulesByIdInstallPolicy(
+      ws: _ws,
+      id: m.id,
+      body: SetInstallPolicyRequest(policy: policy, rev: m.rev),
+    ),
+  );
+
+  /// 可安装: the caller installs it for themselves, or takes it off.
+  Future<ModuleRow> selfInstall(ModuleRow m, bool on) => _do(
+    (api) => on
+        ? api.modules.postWorkspacesModulesByIdSelfInstall(ws: _ws, id: m.id)
+        : api.modules.deleteWorkspacesModulesByIdSelfInstall(ws: _ws, id: m.id),
+  );
+}
+
+/// One plugin of the market, kept current as it changes.
+final marketRowProvider = Provider.autoDispose.family<ModuleRow?, String>(
+  (ref, id) => ref.watch(marketProvider).value?.where((m) => m.id == id).firstOrNull,
+);

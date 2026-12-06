@@ -13,10 +13,13 @@ import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
 
 class HomePage extends ConsumerStatefulWidget {
-  const HomePage({super.key, required this.onOpen});
+  const HomePage({super.key, required this.onOpen, required this.onAvatar});
 
-  /// a page the phone does not have yet (ticket, notifications, account)
+  /// a page the phone does not have yet (ticket, notifications)
   final VoidCallback onOpen;
+
+  /// 设置, opened from the avatar
+  final VoidCallback onAvatar;
 
   @override
   ConsumerState<HomePage> createState() => _HomePageState();
@@ -96,7 +99,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       _Bell(dot: unread, onTap: widget.onOpen),
                       const SizedBox(width: 10),
                       GestureDetector(
-                        onTap: widget.onOpen,
+                        onTap: widget.onAvatar,
                         child: CcAvatar(name: me.displayName, size: 44),
                       ),
                     ],
