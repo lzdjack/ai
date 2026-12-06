@@ -25,6 +25,7 @@ import {
   type TicketAiThread,
   type TicketDetail,
   type TicketSummary,
+  CLIENT_HEADER,
 } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
@@ -183,12 +184,18 @@ const proxy: ModelProxy = {
 const { settings } = testAccounts();
 const sources = testSources(new Map([['connector-fake', fake]]));
 
-async function call(method: string, url: string, payload?: unknown, auth = `Bearer ${owner}`) {
+async function call(
+  method: string,
+  url: string,
+  payload?: unknown,
+  auth = `Bearer ${owner}`,
+  headers: Record<string, string> = {},
+) {
   const res = await server.inject({
     method: method as 'GET',
     url,
     payload: payload as object,
-    headers: { authorization: auth },
+    headers: { authorization: auth, ...headers },
   });
   return { status: res.statusCode, body: res.json() as Record<string, unknown> };
 }
@@ -2265,6 +2272,19 @@ describe('我来接手（M1b）', () => {
       ['verify', 'done'],
     ]);
     expect((await at(tk.id, 'takeover')).status).toBe(409);
+    // an L2 change is approved on PC: the phone may send it back, not approve it (01 §16.4 item 2)
+    const full = r as unknown as TicketDetail['rounds'][number];
+    const approve = {
+      decision: 'approve',
+      round_no: full.round_no,
+      delivery_digest: full.delivery!.delivery_digest,
+      review_rev: full.review_rev,
+    };
+    const phone = await call('POST', `${ws()}/tickets/${tk.id}/review`, approve, undefined, {
+      [CLIENT_HEADER]: 'mobile',
+    });
+    expect([phone.status, phone.body.code]).toEqual([409, 'review.l2_on_pc']);
+    expect((await at(tk.id, 'review', approve)).status).toBe(200);
   });
 
   it('Bot 提问时接手：提问作废，不能再答也不能让 Bot 重试；没领到的活领不到；门禁没过回需要协助，再推再提交；放弃接手开第 2 轮，同一分支上接着做', async () => {

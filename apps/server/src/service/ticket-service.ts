@@ -1200,10 +1200,11 @@ export function reviewTicket(
   id: string,
   req: ReviewRequest,
   reg: ConnectorRegistry,
+  from: 'phone' | 'pc' = 'pc',
 ): Promise<TicketDetail> {
-  return inWorkspace(db, userId, ws, (tx, ctx) => reviewIn(tx, ctx, userId, id, req, reg)).then(
-    () => ticketDetail(db, userId, ws, id),
-  );
+  return inWorkspace(db, userId, ws, (tx, ctx) =>
+    reviewIn(tx, ctx, userId, id, req, reg, from),
+  ).then(() => ticketDetail(db, userId, ws, id));
 }
 
 /** reviewTicket inside a transaction of the caller's (a person's click, a confirmed AI card). */
@@ -1214,6 +1215,7 @@ export async function reviewIn(
   id: string,
   req: ReviewRequest,
   reg: ConnectorRegistry,
+  from: 'phone' | 'pc' = 'pc',
 ): Promise<void> {
   const [t] = await tx
     .select()
@@ -1242,6 +1244,19 @@ export async function reviewIn(
   const comment = req.comment?.trim() ?? '';
   if (req.decision === 'reject' && !comment) throw new ApiFailure(400, 'review.comment_required');
   const approve = req.decision === 'approve';
+  // an L2 change is approved on PC unless the project lets the phone do it (01 §16.4 item 2)
+  if (approve && from === 'phone' && round.riskLevel === 'L2') {
+    const [project] = await tx
+      .select({ rules: projects.riskRules })
+      .from(projects)
+      .where(eq(projects.id, t.projectId));
+    const rules = {
+      ...DEFAULT_RISK_RULES,
+      ...((project?.rules ?? {}) as RiskRules),
+      ...(await workspaceRiskRules(tx)),
+    };
+    if (!rules.mobile_l2_approve) throw new ApiFailure(409, 'review.l2_on_pc');
+  }
   const graph = round.workflowTemplateVersionId
     ? await graphOfVersion(tx, round.workflowTemplateVersionId)
     : null;

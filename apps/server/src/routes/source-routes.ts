@@ -28,6 +28,7 @@ import {
   StepLog,
   TicketDetail,
   TicketList,
+  CLIENT_HEADER,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -386,6 +387,7 @@ export function sourceRoutes(
         id,
         req.body as Static<typeof ReviewRequest>,
         s.connectors,
+        req.headers[CLIENT_HEADER] === 'mobile' ? 'phone' : 'pc',
       );
     },
   );
