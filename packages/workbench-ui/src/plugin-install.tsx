@@ -2,6 +2,8 @@
 // fills what the workspace fills once, says what each person fills later, picks 谁能用上 and lists the
 // permissions it brings. The detail page shows what is filled after install and, once installed, who it
 // is on for: who manages plugins changes that, a member named for 可安装 installs it for themselves.
+// A remote package made elsewhere also asks whose service it uses (06 §12.6 第 4 条): the author's, of
+// which the market warns, or one the workspace deploys itself after the author's notes.
 import {
   configFields,
   settingFilled,
@@ -10,6 +12,7 @@ import {
   type InstallPolicy,
   type ModuleRow,
   type PluginSettingField,
+  type RunBy,
 } from '@cloudcraft/core-protocol';
 import {
   CheckBoldIcon,
@@ -17,7 +20,10 @@ import {
   DownloadIcon,
   KeyIcon,
   LockIcon,
+  ServerIcon,
+  ShieldIcon,
   useT,
+  WarnIcon,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState } from 'react';
 import { Drawer } from './onboarding-drawers.tsx';
@@ -25,7 +31,7 @@ import { errText } from './onboarding-parts.tsx';
 import { roleName } from './org-parts.tsx';
 import { PluginMark } from './plugin-slots.tsx';
 import { Dialog } from './review-dialogs.tsx';
-import { Pick as PickMenu } from './settings-parts.tsx';
+import { Pick as PickMenu, SmallDialog } from './settings-parts.tsx';
 
 /** A role or a department, as 谁能用上 names it. */
 export interface Named {
@@ -199,6 +205,149 @@ function FieldInput(p: {
   );
 }
 
+type Service = NonNullable<ModuleRow['service']>;
+
+/** The ways of running it there are: the author's when they host it, one's own after their notes. */
+const waysOf = (s: Service): RunBy[] => [
+  ...(s.hosted ? (['author'] as const) : []),
+  ...(s.deploy ? (['self'] as const) : []),
+];
+
+/** 部署说明: what to run, on which port, with what environment. */
+export function DeployDialog(p: { m: ModuleRow; onClose: () => void }) {
+  const t = useT();
+  const d = p.m.service?.deploy;
+  if (!d) return null;
+  return (
+    <SmallDialog
+      title={t('mk.dep.title', { name: p.m.name })}
+      body={
+        <div className="col g10 mk-dlg-body">
+          <div className="wb-kv">
+            <span className="t2">{t('mk.dep.run')}</span>
+            <span className="mono ell">{d.run}</span>
+          </div>
+          {d.port ? (
+            <div className="wb-kv">
+              <span className="t2">{t('mk.dep.port')}</span>
+              <span className="mono">{d.port}</span>
+            </div>
+          ) : null}
+          <div className="col g6">
+            <span className="f13 w7">{t('mk.dep.env')}</span>
+            {d.env.length ? (
+              <div className="mk-inst-perms">
+                {d.env.map((e) => (
+                  <div key={e.name} className="wb-kv">
+                    <span className="row g6">
+                      <span className="mono">{e.name}</span>
+                      {e.secret ? (
+                        <span className="cc-tag cc-tag-n">
+                          <LockIcon width={11} height={11} />
+                          {t('mk.cfg.secret')}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="f12 t3">{e.description}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="f12 t3">{t('mk.dep.no_env')}</span>
+            )}
+          </div>
+          {d.notes ? <div className="f13 t2 mk-dep-notes">{d.notes}</div> : null}
+          <div className="f12 t3">{t('mk.dep.after')}</div>
+        </div>
+      }
+      action={t('mk.dep.close')}
+      cancel={t('mk.cancel')}
+      onClose={p.onClose}
+    />
+  );
+}
+
+/**
+ * 使用时数据会经过开发者的服务器: on a plugin whose author's service is on offer, until the workspace runs
+ * its own.
+ */
+export function ServiceBanner(p: { m: ModuleRow }) {
+  const t = useT();
+  const [notes, setNotes] = useState(false);
+  const s = p.m.service;
+  if (!s?.hosted || s.run_by === 'self') return null;
+  return (
+    <div className="cc-banner cc-banner-warn mk-svc-warn">
+      <WarnIcon width={15} height={15} style={{ flex: 'none', marginTop: 1 }} />
+      <div className="col" style={{ gap: 3 }}>
+        <b>{t('mk.svc.warn')}</b>
+        <span className="f12" style={{ lineHeight: 1.6 }}>
+          {t(s.deploy ? 'mk.svc.warn_sub' : 'mk.svc.warn_sub_only')}
+          {s.deploy ? (
+            <button type="button" className="mk-svc-link" onClick={() => setNotes(true)}>
+              {t('mk.svc.notes')}
+            </button>
+          ) : null}
+        </span>
+      </div>
+      {notes ? <DeployDialog m={p.m} onClose={() => setNotes(false)} /> : null}
+    </div>
+  );
+}
+
+/** 用谁的服务: the author's, or the address of the workspace's own. */
+function ServicePicker(p: {
+  s: Service;
+  value: RunBy;
+  url: string;
+  onChange: (v: RunBy) => void;
+  onUrl: (url: string) => void;
+}) {
+  const t = useT();
+  const icons = { author: ServerIcon, self: ShieldIcon } as const;
+  return (
+    <div className="col g8" role="radiogroup" aria-label={t('mk.svc.title')}>
+      {waysOf(p.s).map((x) => {
+        const Icon = icons[x];
+        const on = p.value === x;
+        return (
+          <div
+            key={x}
+            role="radio"
+            tabIndex={0}
+            aria-checked={on}
+            className={`row g10 mk-opt mk-svc${on ? ' is-on' : ''}`}
+            onClick={() => p.onChange(x)}
+            onKeyDown={(e) => {
+              if (e.key === ' ' || e.key === 'Enter') p.onChange(x);
+            }}
+          >
+            <span className={`cc-radio${on ? ' is-checked' : ''}`} aria-hidden />
+            <span className="mk-svc-ic" aria-hidden>
+              <Icon width={15} height={15} />
+            </span>
+            <span className="col grow" style={{ gap: 3, minWidth: 0 }}>
+              <span className="f13 w7">{t(`mk.svc.${x}`)}</span>
+              <span className="f12 t2">{t(`mk.svc.${x}_sub`)}</span>
+              {x === 'self' ? (
+                <label className="ob-dinp mk-svc-url">
+                  <input
+                    value={p.url}
+                    placeholder={t('mk.svc.url')}
+                    aria-label={t('mk.svc.url')}
+                    onFocus={() => p.onChange('self')}
+                    onChange={(e) => p.onUrl(e.target.value)}
+                  />
+                </label>
+              ) : null}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const valueOf = (f: PluginSettingField, v: unknown) =>
   f.type === 'number' && typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
 
@@ -221,6 +370,10 @@ export function InstallDrawer(p: {
   const [scopes, setScopes] = useState<ReadonlySet<HostScope>>(
     () => new Set(m.host_scopes.map((x) => x.scope)),
   );
+  const service = m.service;
+  const [runBy, setRunBy] = useState<RunBy>(service && !service.hosted ? 'self' : 'author');
+  const [url, setUrl] = useState('');
+  const noUrl = !!service && runBy === 'self' && !url.trim();
   const missing = ours.filter((f) => f.required && !settingFilled(valueOf(f, values[f.key])));
   const flip = (k: HostScope) => {
     const next = new Set(scopes);
@@ -237,6 +390,9 @@ export function InstallDrawer(p: {
       host_scopes: m.host_scopes.map((x) => x.scope).filter((x) => scopes.has(x)),
       policy,
       ...(Object.keys(filled).length ? { settings: filled } : {}),
+      ...(service
+        ? { run_by: runBy, ...(runBy === 'self' ? { service_url: url.trim() } : {}) }
+        : {}),
     });
   };
   return (
@@ -263,13 +419,15 @@ export function InstallDrawer(p: {
           <button
             type="button"
             className="cc-btn cc-btn-lg cc-btn-pri"
-            disabled={p.busy || missing.length > 0}
+            disabled={p.busy || missing.length > 0 || noUrl}
             title={
-              missing.length
-                ? t('mk.inst.missing', {
-                    names: missing.map((f) => f.title).join(t('ob.list_sep')),
-                  })
-                : undefined
+              noUrl
+                ? t('mk.svc.url_missing')
+                : missing.length
+                  ? t('mk.inst.missing', {
+                      names: missing.map((f) => f.title).join(t('ob.list_sep')),
+                    })
+                  : undefined
             }
             onClick={submit}
           >
@@ -279,6 +437,12 @@ export function InstallDrawer(p: {
         </>
       }
     >
+      {service && waysOf(service).length ? (
+        <div className="col g10">
+          <span className="mk-sec">{t('mk.svc.title')}</span>
+          <ServicePicker s={service} value={runBy} url={url} onChange={setRunBy} onUrl={setUrl} />
+        </div>
+      ) : null}
       {ours.length ? (
         <div className="col g12">
           <div className="row">

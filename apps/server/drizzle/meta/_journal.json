@@ -372,6 +372,13 @@
       "when": 1796521458151,
       "tag": "0052_install_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796531500607,
+      "tag": "0053_module_runtime",
+      "breakpoints": true
     }
   ]
 }

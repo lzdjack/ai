@@ -26,6 +26,9 @@ import {
   type SetAssistantReadsRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
+  type SetModuleRuntimeRequest,
+  type RunBy,
+  CALL_LIMIT_DEFAULTS,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
@@ -67,8 +70,10 @@ import {
 import { recordPage, wireRecord } from './module-records.ts';
 import { saveSettingsIn, settingFields, settingsFor } from './plugin-settings-service.ts';
 import { bumpEpoch } from './org-service.ts';
+import { mcpUrlAllowed } from './mcp-client.ts';
 import {
   customOffers,
+  mcpOf,
   placeOf,
   viewerOf,
   visibleTo,
@@ -280,8 +285,53 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRo
       from_here: fromHere,
       by_me: fromHere && p.ownerUserId === v.userId,
     },
+    service:
+      p && remoteElsewhere(p, v.workspaceId)
+        ? serviceOf(p, installed ? m.row : null, gate(perms, MANAGE).allowed)
+        : null,
+    call_limits: installed && m.row ? (m.row.callLimits ?? CALL_LIMIT_DEFAULTS) : null,
     rev: m.row?.rev ?? null,
   };
+}
+
+/** A remote MCP package made in another workspace: whose service it uses is chosen here (06 §12.6 第 4 条). */
+const remoteElsewhere = (p: CustomEntity, ws: string) => p.kind === 'mcp' && p.workspaceId !== ws;
+
+/** The workspace's own address is for those who manage plugins. */
+function serviceOf(p: CustomEntity, row: ModuleEntity | null, manager: boolean) {
+  const spec = mcpOf(p);
+  return {
+    hosted: spec.hosted ?? true,
+    deploy: spec.deploy ?? null,
+    run_by: row ? (row.runBy as RunBy) : null,
+    service_url: manager ? (row?.serviceUrl ?? null) : null,
+  };
+}
+
+/**
+ * Whose service is used, checked against what the package offers: the author's only if they host it,
+ * one's own only after their deployment notes and at an address that may be called. Anything else uses
+ * no service of its own to choose.
+ */
+function serviceChoice(
+  m: Module,
+  ws: string,
+  runBy: RunBy,
+  url: string | null | undefined,
+): { runBy: RunBy; serviceUrl: string | null } {
+  if (!m.pkg || !remoteElsewhere(m.pkg, ws)) {
+    if (runBy !== 'author' || url) throw new ApiFailure(400, 'module.no_service_choice');
+    return { runBy: 'author', serviceUrl: null };
+  }
+  const spec = mcpOf(m.pkg);
+  if (runBy === 'author') {
+    if (spec.hosted === false) throw new ApiFailure(409, 'module.not_hosted');
+    return { runBy, serviceUrl: null };
+  }
+  if (!spec.deploy) throw new ApiFailure(409, 'module.no_deploy');
+  if (!url) throw new ApiFailure(400, 'module.service_url_required');
+  if (!mcpUrlAllowed(url)) throw new ApiFailure(400, 'custom.url_refused');
+  return { runBy, serviceUrl: url };
 }
 
 /** One plugin as its manager sees it, in the caller's transaction. */
@@ -551,6 +601,7 @@ const installing =
     assertDeclared(manifest, hostScopes);
     const policy = req.policy ?? EVERYBODY;
     await assertPolicy(tx, policy);
+    const service = serviceChoice(m, ctx.workspaceId, req.run_by ?? 'author', req.service_url);
     // anything left over in a role from before is not a grant of this install
     const { holders } = await takeGrants(tx, ctx, id, '');
     const kept =
@@ -567,6 +618,8 @@ const installing =
       uninstalledAt: null,
       grantsSnapshot: null,
       installPolicy: policy,
+      runBy: service.runBy,
+      serviceUrl: service.serviceUrl,
     };
     const row = m.row
       ? await updateRow(tx, ctx, workspaceModules, m.row.id, values)
@@ -586,6 +639,7 @@ const installing =
         registered: values.approvedPermissions,
         host_scopes: hostScopes,
         policy,
+        run_by: service.runBy,
         restored_denies: denies,
       },
       affected: [...holders, ...denies.map((d) => d.user_id)],
@@ -632,6 +686,44 @@ export function setInstallPolicy(
       change: 'policy',
       before: { policy: before },
       after: { policy: req.policy },
+      affected: [],
+    };
+  });
+}
+
+/**
+ * 由谁运行 and 调用配额 changed (06 §12.6 第 4、5 条): the author's service or the workspace's own, and how
+ * long, how many at once and how many a minute its calls may be. Limits left out stay; null: the defaults.
+ */
+export function setModuleRuntime(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: SetModuleRuntimeRequest,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (!m.row || !installedHere(m) || m.projected)
+      throw new ApiFailure(409, 'module.not_installed');
+    const runBy = req.run_by ?? (m.row.runBy as RunBy);
+    const url = runBy === 'self' ? (req.service_url ?? m.row.serviceUrl) : req.service_url;
+    const service = serviceChoice(m, ctx.workspaceId, runBy, url);
+    const callLimits = req.call_limits === undefined ? m.row.callLimits : req.call_limits;
+    const row = await updateRow(
+      tx,
+      ctx,
+      workspaceModules,
+      m.row.id,
+      { runBy: service.runBy, serviceUrl: service.serviceUrl, callLimits },
+      { expectedRev: req.rev },
+    );
+    // the address is the workspace's own, but it stays out of the log like the package's
+    return {
+      row,
+      change: 'runtime',
+      before: { run_by: m.row.runBy, call_limits: m.row.callLimits },
+      after: { run_by: service.runBy, call_limits: callLimits },
       affected: [],
     };
   });

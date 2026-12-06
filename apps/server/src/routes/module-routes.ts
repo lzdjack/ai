@@ -19,6 +19,7 @@ import {
   ModuleRevQuery,
   SetAssistantReadsRequest,
   SetInstallPolicyRequest,
+  SetModuleRuntimeRequest,
   SetModuleStateRequest,
   DecidedConfirm,
   McpToolResult,
@@ -131,6 +132,20 @@ export function moduleRoutes(
         p(req).ws,
         p(req).id,
         req.body as SetInstallPolicyRequest,
+      ),
+  );
+  // 由谁运行, 调用配额 (06 §12.6 第 4、5 条)
+  app.put(
+    '/v1/workspaces/:ws/modules/:id/runtime',
+    { schema: { params: Module, body: SetModuleRuntimeRequest, response: { 200: ModuleRow } } },
+    async (req) =>
+      mod.setModuleRuntime(
+        db,
+        s,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.body as SetModuleRuntimeRequest,
       ),
   );
   // 可安装: a member installs it for themselves, or takes it off

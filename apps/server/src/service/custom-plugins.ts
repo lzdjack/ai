@@ -11,6 +11,7 @@ import {
   type CustomPlace,
   type HostScope,
   type McpAppChoice,
+  type McpDeploy,
   type McpHow,
   type McpLook,
   type McpToolResult,
@@ -18,6 +19,7 @@ import {
   type PluginCall,
   type PluginManifest,
   type PluginVisibility,
+  type RunBy,
   type YamlSpec,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
@@ -62,6 +64,9 @@ export interface CustomEntity {
   spec: unknown;
   place: string;
   manifestJson: unknown;
+  /** 由谁运行 as this workspace installed it (06 §12.6 第 4 条); null: not installed here */
+  runBy: RunBy | null;
+  serviceUrl: string | null;
 }
 
 /** A capability taken over from an MCP service; `name` is its name here, `remote` at the service. */
@@ -82,6 +87,10 @@ export interface McpSpec {
   apps?: McpAppChoice[];
   /** what of ours it asked to call back (M2t-2) */
   hostScopes?: HostScope[];
+  /** others may use the service at `url` (M2v-4); missing in plugins saved before: yes */
+  hosted?: boolean;
+  /** how others run it themselves (M2v-4); missing: they cannot */
+  deploy?: McpDeploy | null;
 }
 
 /** The view of an interface the admin placed: `app-<n>`, in the order of `apps`. */
@@ -108,7 +117,13 @@ async function packagesOf(
   const live = and(isNull(workspaceModules.deletedAt), ne(workspaceModules.status, 'uninstalled'));
   const installed = alias(pluginVersions, 'installed_version');
   const rows = await tx
-    .select({ p: pluginPackages, newest: pluginVersions, installed })
+    .select({
+      p: pluginPackages,
+      newest: pluginVersions,
+      installed,
+      runBy: workspaceModules.runBy,
+      serviceUrl: workspaceModules.serviceUrl,
+    })
     .from(pluginPackages)
     .leftJoin(workspaceModules, and(eq(workspaceModules.moduleId, pluginPackages.moduleId), live))
     .innerJoin(
@@ -142,8 +157,11 @@ async function packagesOf(
       ),
     );
   // a version installed before versions were kept may be missing: then the newest
-  return rows.map(({ p, newest, installed }) => {
+  return rows.map(({ p, newest, installed, runBy, serviceUrl }) => {
     const v = installed ?? newest;
+    // calls go only to the workspace's own service once it runs one (06 §12.6 第 4 条)
+    const own = at === 'installed' && p.kind === 'mcp' && runBy === 'self' && serviceUrl;
+    const spec = own ? { ...(v.spec as McpSpec), url: serviceUrl } : v.spec;
     return {
       id: p.id,
       moduleId: p.moduleId,
@@ -158,9 +176,11 @@ async function packagesOf(
       deletedAt: p.deletedAt,
       version: v.version,
       source: v.source,
-      spec: v.spec,
+      spec,
       place: v.place,
       manifestJson: v.manifestJson,
+      runBy: (runBy as RunBy | null) ?? null,
+      serviceUrl: serviceUrl ?? null,
     };
   });
 }

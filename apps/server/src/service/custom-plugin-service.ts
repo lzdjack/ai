@@ -114,6 +114,8 @@ const wire = (r: CustomEntity, key: string | null, userId: string): CustomPlugin
       tools: m.tools.map((t) => t.remote),
       apps: m.apps ?? [],
       host_scopes: m.hostScopes ?? [],
+      hosted: m.hosted ?? true,
+      deploy: m.deploy ?? null,
       signing_key: key,
     },
   };
@@ -361,6 +363,8 @@ export async function saveMcp(
   req: SaveMcpRequest,
 ): Promise<CustomPlugin> {
   const moduleId = id ?? newId();
+  // nobody could use it: neither the author's service nor a way to run one's own (06 §12.6 第 4 条)
+  if (req.hosted === false && !req.deploy) throw new ApiFailure(400, 'custom.deploy_required');
   const { reach, kid } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     await actorPerms(tx, userId, CREATE);
     const was = id ? await existing(tx, userId, id, 'mcp') : null;
@@ -396,6 +400,8 @@ export async function saveMcp(
       kid,
       apps: req.apps ?? [],
       hostScopes: req.host_scopes ?? [],
+      hosted: req.hosted ?? true,
+      deploy: req.deploy ?? null,
     };
     const before = was && (was.manifestJson as PluginManifest).version;
     const next = (v: string) => mcpManifest(moduleId, req.name.trim(), v, spec, req.place);
