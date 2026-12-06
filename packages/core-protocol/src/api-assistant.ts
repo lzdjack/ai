@@ -4,6 +4,7 @@
 // sources it named, each source checked against what the server handed it.
 import { Type, type Static, type TSchema } from 'typebox';
 import type { TicketStatus } from './api-tickets.ts';
+import { AttachmentIds, TicketAttachment } from './api-attachments.ts';
 import { Nullable } from './schema-kit.ts';
 
 const Lines = Type.Object({ from: Type.Integer(), to: Type.Integer() });
@@ -183,6 +184,8 @@ export const MessageBlock = Type.Union([
    * is read, so the card always shows what the database says (06 §11.3)
    */
   block('confirm_card', { action_id: Type.String(), action: Type.Optional(AssistantActionView) }),
+  /** a question's pictures (M3d-3): evidences to read */
+  block('attachments', { items: Type.Array(TicketAttachment) }),
 ]);
 export type MessageBlock = Static<typeof MessageBlock>;
 
@@ -247,6 +250,8 @@ export interface GlobalAiSession {
 /** POST /v1/workspaces/:ws/tickets/:id/ai */
 export const AskTicketAiRequest = Type.Object({
   text: Type.String({ minLength: 1, maxLength: 2000 }),
+  /** pictures that go with the question (M3d-3) */
+  attachment_ids: Type.Optional(AttachmentIds),
 });
 export type AskTicketAiRequest = Static<typeof AskTicketAiRequest>;
 

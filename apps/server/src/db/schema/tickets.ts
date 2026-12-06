@@ -3,6 +3,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   doublePrecision,
   foreignKey,
   index,
@@ -316,6 +317,8 @@ export const reviews = projectTable(
     rejectCategory: text(),
     riskLevel: text(),
     location: jsonb(),
+    /** pictures sent back with the comment (M3d-3): [{id, name}] of evidences */
+    attachments: jsonb().notNull().default([]),
     textSnapshot: text(),
   },
   (t) => [
@@ -332,13 +335,15 @@ export const reviews = projectTable(
 /**
  * Evidence files of a node run (06 §2.5, §6.2): replay screenshots, the diff snapshots of the
  * delivery and the step's log. M1 keeps the file on the server's disk under the workspace; the row
- * says where and whether it is still there.
+ * says where and whether it is still there. A person's picture for a send-back or the ticket's AI
+ * (M3d-3) is an `attachment`: no node run, uploaded_by says whose, round_id the round it was added in.
  */
 export const evidences = projectTable(
   'evidences',
   {
     roundId: uuid(),
-    nodeRunId: uuid().notNull(),
+    nodeRunId: uuid(),
+    uploadedBy: uuid().references(() => users.id),
     kind: text().notNull().default('screenshot'),
     name: text().notNull(),
     sha256: text().notNull(),
@@ -358,7 +363,12 @@ export const evidences = projectTable(
       'video',
       'replay',
       'trace',
+      'attachment',
     ]),
+    check(
+      'evidences_attachment_check',
+      sql`(kind = 'attachment') = (node_run_id is null) and (kind = 'attachment') = (uploaded_by is not null)`,
+    ),
   ],
   // definer: sys_purge_evidence marks expired files across workspaces, never reads their content
   { definerAccess: true },

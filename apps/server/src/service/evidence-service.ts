@@ -6,15 +6,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  ATTACHMENT_LIMIT,
   EVIDENCE_LIMIT,
   EVIDENCE_TYPES,
   evidenceFileName,
   type EvidenceKind,
+  type TicketAttachment,
+  type UploadAttachmentRequest,
   type UploadEvidenceRequest,
 } from '@cloudcraft/core-protocol';
-import { and, eq, isNull } from 'drizzle-orm';
-import { LeaseLostError, withRunnerTx, type Db } from '../db/client.ts';
-import { evidences, rounds } from '../db/schema/index.ts';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { LeaseLostError, withRunnerTx, type Db, type Tx } from '../db/client.ts';
+import { evidences, rounds, tickets } from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { ApiFailure } from './errors.ts';
@@ -22,6 +25,16 @@ import { inWorkspace } from './iam-service.ts';
 
 const fileOf = (dir: string, ws: string, sha256: string, contentType: string) =>
   path.join(dir, ws, evidenceFileName(sha256, contentType));
+
+/** Writes a file once (local disk, not a network call), so a row never points at a missing file. */
+function keep(dir: string, ws: string, sha256: string, contentType: string, data: Buffer) {
+  const file = fileOf(dir, ws, sha256, contentType);
+  if (fs.existsSync(file)) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, file);
+}
 
 const kindOf = (contentType: string) =>
   (Object.keys(EVIDENCE_TYPES) as EvidenceKind[]).find((k) => EVIDENCE_TYPES[k] === contentType)!;
@@ -48,14 +61,7 @@ export function uploadEvidence(
       .from(evidences)
       .where(and(eq(evidences.nodeRunId, run.id), eq(evidences.name, req.name)));
     if (existing) return existing;
-    // the file first (local disk, not a network call); a row never points at a missing file
-    const file = fileOf(dir, ctx.workspaceId, req.sha256, req.content_type);
-    if (!fs.existsSync(file)) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${crypto.randomUUID()}.tmp`;
-      fs.writeFileSync(tmp, data);
-      fs.renameSync(tmp, file);
-    }
+    keep(dir, ctx.workspaceId, req.sha256, req.content_type, data);
     const [round] = await tx
       .select({ id: rounds.id })
       .from(rounds)
@@ -72,6 +78,96 @@ export function uploadEvidence(
     });
     return { id: row.id };
   });
+}
+
+/** the first bytes of a JPEG and a PNG: the type said must be what the file is */
+const MAGIC: Record<UploadAttachmentRequest['content_type'], number[]> = {
+  'image/jpeg': [0xff, 0xd8, 0xff],
+  'image/png': [0x89, 0x50, 0x4e, 0x47],
+};
+
+/**
+ * A person's picture on a ticket (M3d-3): a photo or screenshot from the phone, kept like evidence
+ * (kind `attachment`, no node run) under the round the ticket is in. Anyone who can see the ticket may
+ * add one; it shows only where it is taken along (a send-back, a question to the ticket's AI).
+ */
+export function uploadAttachment(
+  db: Db,
+  dir: string,
+  userId: string,
+  ws: string,
+  ticketId: string,
+  req: UploadAttachmentRequest,
+): Promise<TicketAttachment> {
+  const data = Buffer.from(req.data_base64, 'base64');
+  if (data.length > ATTACHMENT_LIMIT) throw new ApiFailure(413, 'attachment.too_large');
+  if (!MAGIC[req.content_type].every((b, i) => data[i] === b))
+    throw new ApiFailure(400, 'attachment.bad_type');
+  const sha256 = crypto.createHash('sha256').update(data).digest('hex');
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [t] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)));
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    const [round] = await tx
+      .select({ id: rounds.id })
+      .from(rounds)
+      .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+    if (!round) throw new ApiFailure(409, 'attachment.no_round');
+    keep(dir, ctx.workspaceId, sha256, req.content_type, data);
+    const name = req.name.trim().slice(0, 200) || 'image';
+    const row = await insertRow(tx, ctx, evidences, {
+      projectId: t.projectId,
+      roundId: round.id,
+      nodeRunId: null,
+      uploadedBy: userId,
+      kind: 'attachment',
+      name,
+      sha256,
+      contentType: req.content_type,
+      sizeBytes: data.length,
+    });
+    return { id: row.id, name };
+  });
+}
+
+/**
+ * The pictures a send-back or a question takes along, in the order given: the caller's own attachments
+ * of this ticket, or screenshots of its rounds (附到打回 from the large preview). 400 for anything else.
+ */
+export async function attachmentsFor(
+  tx: Tx,
+  ticketId: string,
+  userId: string,
+  ids: readonly string[] | undefined,
+): Promise<TicketAttachment[]> {
+  const want = [...new Set(ids ?? [])];
+  if (!want.length) return [];
+  const rows = await tx
+    .select({
+      id: evidences.id,
+      name: evidences.name,
+      kind: evidences.kind,
+      by: evidences.uploadedBy,
+    })
+    .from(evidences)
+    .innerJoin(rounds, eq(rounds.id, evidences.roundId))
+    .where(
+      and(
+        inArray(evidences.id, want),
+        eq(rounds.ticketId, ticketId),
+        isNull(evidences.deletedAt),
+        eq(evidences.storageState, 'active'),
+      ),
+    );
+  const ok = new Map(
+    rows
+      .filter((r) => r.kind === 'screenshot' || (r.kind === 'attachment' && r.by === userId))
+      .map((r) => [r.id, r.name]),
+  );
+  if (want.some((id) => !ok.has(id))) throw new ApiFailure(400, 'attachment.not_found');
+  return want.map((id) => ({ id, name: ok.get(id)! }));
 }
 
 /**

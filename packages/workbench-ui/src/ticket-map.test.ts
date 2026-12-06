@@ -74,7 +74,10 @@ it('诊断交付：对话里是诊断卡和确认结单，没有提交号；发�
     detail({
       status: 'fixing',
       rounds: [
-        { ...round1, review: { result: 'rejected', comment: 'c', at: round1.started_at } },
+        {
+          ...round1,
+          review: { result: 'rejected', comment: 'c', attachments: [], at: round1.started_at },
+        },
         { ...round1, round_no: 2, status: 'fixing', delivery: null },
       ],
     }),

@@ -27,6 +27,7 @@ import {
   isCodeReview,
   type RestartChoices,
   type ReviewRequest,
+  type TicketAttachment,
   type RiskLevel,
   type RatchetTest,
   type RiskRules,
@@ -109,6 +110,7 @@ import {
 } from './second-review-service.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
+import { attachmentsFor } from './evidence-service.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -1178,6 +1180,7 @@ export function ticketDetail(
                   comment: rv.comment,
                   reject_category: rv.rejectCategory,
                   location: (rv.location as ReviewRequest['location'] | null) ?? null,
+                  attachments: (rv.attachments as TicketAttachment[] | null) ?? [],
                   at: rv.createdAt.toISOString(),
                 }
               : null,
@@ -1316,6 +1319,7 @@ export async function reviewIn(
   const restartFrom = approve
     ? null
     : pickRestart(graph && restartChoices(graph, 'code_review'), req.restart_from);
+  const attachments = approve ? [] : await attachmentsFor(tx, t.id, userId, req.attachment_ids);
   try {
     await insertRow(tx, ctx, reviews, {
       projectId: t.projectId,
@@ -1328,6 +1332,7 @@ export async function reviewIn(
       rejectCategory: approve ? null : (req.reject_category ?? null),
       riskLevel: round.riskLevel,
       location: approve ? null : (req.location ?? null),
+      attachments,
       textSnapshot: comment || null,
     });
   } catch (e) {

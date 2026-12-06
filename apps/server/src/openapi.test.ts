@@ -41,6 +41,7 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/tickets',
   'GET /v1/workspaces/{ws}/tickets/{id}',
   'POST /v1/workspaces/{ws}/tickets/{id}/review',
+  'POST /v1/workspaces/{ws}/tickets/{id}/attachments',
   'POST /v1/workspaces/{ws}/tickets/{id}/complete',
   'POST /v1/workspaces/{ws}/tickets/{id}/stop',
   'POST /v1/workspaces/{ws}/tickets/{id}/restart',

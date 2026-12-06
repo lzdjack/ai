@@ -89,14 +89,13 @@ function valueFor(table: CatalogTable, col: Column, space: Space): string | null
   // rows of one user (registered with ownerColumn) belong to the space's user, or nobody reads them
   if (col.name === TENANT_TABLES.find((x) => x.name === table.name)?.ownerColumn)
     return space.userId;
-  const allowed = table.checks
-    .find(
-      (d) =>
-        d.includes(`(${col.name} = ANY`) ||
-        d.includes(`((${col.name})::text = ANY`) ||
-        d.includes(`(${col.name} = '`),
-    )
-    ?.match(/'([^']+)'/)?.[1];
+  // a list of allowed values first: a check that pairs one value with other columns (evidences' attachment) is not
+  // what the row is about
+  const allowed = (
+    table.checks.find(
+      (d) => d.includes(`(${col.name} = ANY`) || d.includes(`((${col.name})::text = ANY`),
+    ) ?? table.checks.find((d) => d.includes(`(${col.name} = '`))
+  )?.match(/'([^']+)'/)?.[1];
   if (allowed) return allowed;
   if (col.type === 'uuid') return crypto.randomUUID();
   if (col.type.startsWith('timestamp')) return new Date().toISOString();
@@ -107,6 +106,9 @@ function valueFor(table: CatalogTable, col: Column, space: Space): string | null
   return `x-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+/** nullable columns a table's checks still ask for on an ordinary row (an evidence not uploaded by a person has its step) */
+const PAIRED: Record<string, string[]> = { evidences: ['node_run_id'] };
+
 /** Makes sure every tenant table has at least one row in `space`, inserting a synthetic one if needed. */
 async function ensureRow(table: CatalogTable, space: Space): Promise<void> {
   const has = await su.query(`select 1 from ${table.name} where ${table.wsColumn} = $1 limit 1`, [
@@ -114,7 +116,10 @@ async function ensureRow(table: CatalogTable, space: Space): Promise<void> {
   ]);
   if (has.rowCount) return;
   const cols = table.columns.filter(
-    (c) => !c.generated && (!c.nullable || c.name === 'project_id') && !c.hasDefault,
+    (c) =>
+      !c.generated &&
+      (!c.nullable || c.name === 'project_id' || PAIRED[table.name]?.includes(c.name)) &&
+      !c.hasDefault,
   );
   const forced = table.columns.filter(
     (c) => c.name === table.wsColumn || (c.name === 'project_id' && c.hasDefault),

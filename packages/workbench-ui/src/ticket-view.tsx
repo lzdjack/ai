@@ -606,6 +606,15 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
     return (
       <div className="col" style={{ alignItems: 'flex-end', gap: 4 }}>
         <div className="wb-me">{item.text}</div>
+        {item.shots?.length ? (
+          <div className="row g8 wrap wb-me-shots">
+            {item.shots.map((s) => (
+              <span key={s.id} className="shot wb-shot wb-me-shot" title={s.label}>
+                {s.image ? <img src={s.image} alt={s.label} /> : null}
+              </span>
+            ))}
+          </div>
+        ) : null}
         <span className="f11 t3">{item.note}</span>
       </div>
     );
