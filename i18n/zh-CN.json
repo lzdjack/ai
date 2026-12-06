@@ -4593,5 +4593,18 @@
   "m.code.to_bot_prefix": "针对 {at}「{code}」：",
   "m.code.ai_thinking": "AI 正在看这一行…",
   "m.code.ai_failed": "没有回答成功，可以再问一次",
-  "m.tk.ai_placeholder_more": "补充资料，或让 Bot 再做…"
+  "m.tk.ai_placeholder_more": "补充资料，或让 Bot 再做…",
+  "m.code.full_file": "查看完整文件",
+  "m.pv.back_code": "代码",
+  "m.pv.back_evidence": "证据",
+  "m.pv.lines": "{n} 行",
+  "m.pv.section": "{name}（第 {from}–{to} 行）",
+  "m.pv.ai_note": "第 {n} 行 · 本单 AI",
+  "m.pv.no_file": "没有完整文件可看",
+  "m.pv.no_file_hint": "这一轮的改动快照只保存了改动附近的代码",
+  "m.pv.shot_from": "截图来源：第 {round} 轮 · {step} 第 {n} 次尝试",
+  "m.pv.shot_side": "{side} · 第 {round} 轮",
+  "m.log.error_title": "报错原文",
+  "m.log.context": "上下文",
+  "m.log.retry": "补充后重试"
 }

@@ -85,6 +85,15 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     }
   }
 
+  /// Sends the Bot back to the step that stopped, in the same round, with what the caller adds (06 §3.1 重试).
+  Future<void> retry(String note) => _took(
+    (api) => api.tickets.postWorkspacesTicketsByIdRetry(
+      ws: _ws,
+      id: id,
+      body: RetryRoundRequest(note: note.isEmpty ? null : note),
+    ),
+  );
+
   /// Answers the Bot's open question; with [saveRule] the answer is kept as a draft rule of the project.
   Future<void> answer(String questionId, String text, {bool saveRule = false}) => _took(
     (api) => api.tickets.postWorkspacesTicketsByIdQuestionsByQidAnswer(

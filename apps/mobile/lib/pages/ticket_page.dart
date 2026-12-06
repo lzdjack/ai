@@ -1,11 +1,13 @@
-// One ticket (定稿图 `移动端` screen 2, `移动端-审核与排队` screens 1–2, `移动端-代码与审核` screen 3): its header,
-// the tabs (对话 here, 改动 opens the change page; the rest are not built on the phone yet), the conversation, and
-// the review dock.
+// One ticket (定稿图 `移动端` screen 2, `移动端-审核与排队` screens 1–2, `移动端-代码与审核` screen 3,
+// `移动端-证据报错发布` screens 1–2): its header, the tabs (对话, 证据 and 日志 here, 改动 opens the change page; 发布
+// is not built on the phone yet), and the review dock (日志 of a stopped round has 补充后让 Bot 重试 instead).
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai.dart';
+import '../core/change.dart';
+import '../core/evidence.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -15,6 +17,7 @@ import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_parts.dart';
 import 'change_page.dart';
+import 'evidence_parts.dart';
 import 'review_dock.dart';
 
 class TicketPage extends ConsumerStatefulWidget {
@@ -30,6 +33,9 @@ class TicketPage extends ConsumerStatefulWidget {
 
 class _TicketPageState extends ConsumerState<TicketPage> {
   var _busy = false;
+
+  /// 0 对话, 2 证据, 3 日志 (改动 opens its own page; 发布 is not built on the phone yet)
+  var _tab = 0;
   final _scroll = ScrollController();
 
   @override
@@ -106,106 +112,131 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final card = d.rounds.lastWhere((x) => x.delivery != null, orElse: () => d.rounds.first).delivery;
     final flow = flowOf(d, l, DateTime.now());
-    return CcPushedPage(
-      child: Stack(
-        children: [
-          Column(
-            children: [
-              CcNavBar(
-                back: l.wbListTitle,
-                title: d.no,
-                trailing: CcNavButton(
-                  icon: CupertinoIcons.ellipsis,
-                  onTap: () => showTicketMenu(context, ref, widget.id),
+    final retrying = _tab == 3 && canRetry(d);
+    return DefaultTabSwitch(
+      onTab: (v) => setState(() => _tab = v),
+      child: CcPushedPage(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                CcNavBar(
+                  back: l.wbListTitle,
+                  title: d.no,
+                  trailing: CcNavButton(
+                    icon: CupertinoIcons.ellipsis,
+                    onTap: () => showTicketMenu(context, ref, widget.id),
+                  ),
                 ),
-              ),
-              _Header(d: d),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: CcSegmented<int>(
-                  items: [
-                    (0, Text(l.wbTabChat)),
-                    (1, Text(l.mTkTabCode(card == null ? 0 : changeOf(card).files))),
-                    (2, Text(l.mTkTabEvidence(card?.screenshots.length ?? 0))),
-                    (3, Text(l.mTkTabLog)),
-                    (4, Text(l.wbTabRelease)),
-                  ],
-                  value: 0,
-                  onChanged: (v) => switch (v) {
-                    0 => null,
-                    1 when card != null => _openChange(),
-                    _ => widget.onUnbuilt(),
-                  },
+                _Header(d: d),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: CcSegmented<int>(
+                    items: [
+                      (0, Text(l.wbTabChat)),
+                      (1, Text(l.mTkTabCode(card == null ? 0 : changeOf(card).files))),
+                      (2, Text(l.mTkTabEvidence(card?.screenshots.length ?? 0))),
+                      (3, Text(l.mTkTabLog)),
+                      (4, Text(l.wbTabRelease)),
+                    ],
+                    value: _tab,
+                    onChanged: (v) => switch (v) {
+                      0 || 2 || 3 => setState(() => _tab = v),
+                      1 when card != null => _openChange(),
+                      _ => widget.onUnbuilt(),
+                    },
+                  ),
                 ),
-              ),
-              Expanded(
-                child: CustomScrollView(
-                  controller: _scroll,
-                  physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                  slivers: [
-                    CupertinoSliverRefreshControl(onRefresh: _n.reload),
-                    SliverPadding(
-                      padding: EdgeInsets.fromLTRB(16, 4, 16, reviewDockRoom(d)),
-                      sliver: SliverList.list(
-                        children: [
-                          for (final x in flow)
-                            switch (x) {
-                              FlowDivider() => _Divider(x.text),
-                              FlowUser() => _UserBubble(x),
-                              FlowBot() => _BotRound(x),
-                              FlowQueued() => _QueuedCard(x),
-                              FlowQuestion() => _QuestionCard(
-                                x,
-                                busy: _busy,
-                                saveRule: saveRule,
-                                onSaveRule: ref.read(saveRuleProvider(widget.id).notifier).set,
-                                onAnswer: (text) => _run(() => _n.answer(x.q.id, text, saveRule: saveRule)),
-                                onReproduced: () => ref
-                                    .read(composerDraftProvider(widget.id).notifier)
-                                    .put(l.wbQuestionReproducedPrefix),
-                              ),
-                            },
-                          if (l2)
-                            CcNotice(
-                              icon: CupertinoIcons.lock_fill,
-                              // the rules it hit (01 §16.4 item 2)
-                              title: l.mTkL2Title(
-                                r!.delivery!.riskReasons.map((x) => riskReason(l, x)).nonNulls.join('、'),
-                              ),
-                              sub: d.mobileL2Approve ? l.mTkL2SubUnlock(changeOf(r.delivery!).files) : l.mTkL2Sub,
-                              red: true,
-                              // 01 §16.4 item 2: 「发到 PC 逐行审 ›」, or the files to go through on the phone
-                              link: d.mobileL2Approve
-                                  ? ('${l.mTkL2GoCode} ›', _openChange)
-                                  : ('${l.mTkSendToPc} ›', () => sendToPc(context, ref, widget.id)),
-                            ),
-                          // 本单 AI's questions and answers: after the conversation, only the caller sees them
-                          for (final m in thread?.items ?? const <AssistantMessage>[])
-                            m.role == AssistantMessageRole.user
-                                ? _UserBubble(FlowUser(messageText(m), l.wbAiAskedNote(shortTimeOf(m.createdAt, l))))
-                                : AiAnswer(
-                                    id: widget.id,
-                                    m: m,
-                                    onSource: (s) =>
-                                        openSource(s, onChange: _openChange, onUnbuilt: widget.onUnbuilt),
+                Expanded(
+                  child: CustomScrollView(
+                    controller: _scroll,
+                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                    slivers: [
+                      CupertinoSliverRefreshControl(onRefresh: _refresh),
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(16, 4, 16, retrying ? ccDockRoom : reviewDockRoom(d)),
+                        sliver: SliverList.list(
+                          children: [
+                            if (_tab == 2) EvidenceTab(id: widget.id, onUnbuilt: widget.onUnbuilt),
+                            if (_tab == 3) LogTab(id: widget.id),
+                            if (_tab == 0) ...[
+                              for (final x in flow)
+                                switch (x) {
+                                  FlowDivider() => _Divider(x.text),
+                                  FlowUser() => _UserBubble(x),
+                                  FlowBot() => _BotRound(x),
+                                  FlowQueued() => _QueuedCard(x),
+                                  FlowQuestion() => _QuestionCard(
+                                    x,
+                                    busy: _busy,
+                                    saveRule: saveRule,
+                                    onSaveRule: ref.read(saveRuleProvider(widget.id).notifier).set,
+                                    onAnswer: (text) => _run(() => _n.answer(x.q.id, text, saveRule: saveRule)),
+                                    onReproduced: () => ref
+                                        .read(composerDraftProvider(widget.id).notifier)
+                                        .put(l.wbQuestionReproducedPrefix),
                                   ),
-                        ],
+                                },
+                              if (l2)
+                                CcNotice(
+                                  icon: CupertinoIcons.lock_fill,
+                                  // the rules it hit (01 §16.4 item 2)
+                                  title: l.mTkL2Title(
+                                    r!.delivery!.riskReasons.map((x) => riskReason(l, x)).nonNulls.join('、'),
+                                  ),
+                                  sub: d.mobileL2Approve ? l.mTkL2SubUnlock(changeOf(r.delivery!).files) : l.mTkL2Sub,
+                                  red: true,
+                                  // 01 §16.4 item 2: 「发到 PC 逐行审 ›」, or the files to go through on the phone
+                                  link: d.mobileL2Approve
+                                      ? ('${l.mTkL2GoCode} ›', _openChange)
+                                      : ('${l.mTkSendToPc} ›', () => sendToPc(context, ref, widget.id)),
+                                ),
+                              // 本单 AI's questions and answers: after the conversation, only the caller sees them
+                              for (final m in thread?.items ?? const <AssistantMessage>[])
+                                m.role == AssistantMessageRole.user
+                                    ? _UserBubble(
+                                        FlowUser(messageText(m), l.wbAiAskedNote(shortTimeOf(m.createdAt, l))),
+                                      )
+                                    : AiAnswer(
+                                        id: widget.id,
+                                        m: m,
+                                        onSource: (s) =>
+                                            openSource(s, onChange: _openChange, onUnbuilt: widget.onUnbuilt),
+                                      ),
+                            ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: ReviewDock(id: widget.id),
-          ),
-        ],
+              ],
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              // the round stopped: 日志 sends the Bot back with a note instead (定稿图 `移动端-证据报错发布` screen 2)
+              child: retrying ? RetryDock(id: widget.id, onTakeover: widget.onUnbuilt) : ReviewDock(id: widget.id),
+            ),
+          ],
+        ),
       ),
     );
+  }
+
+  /// Pull to refresh: the ticket, and the round 证据 or 日志 shows.
+  Future<void> _refresh() async {
+    final d = ref.read(ticketProvider(widget.id)).value;
+    final r = d == null
+        ? null
+        : (_tab == 3
+              ? d.rounds.lastOrNull
+              : _tab == 2
+              ? evidenceRound(d)
+              : null);
+    if (r != null) ref.invalidate(roundProvider((id: widget.id, no: r.roundNo)));
+    await _n.reload();
   }
 }
 

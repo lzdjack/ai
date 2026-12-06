@@ -4593,5 +4593,18 @@
   "m.code.to_bot_prefix": "f088fae8e10b",
   "m.code.ai_thinking": "5a101a0a74d0",
   "m.code.ai_failed": "d56f8460e10f",
-  "m.tk.ai_placeholder_more": "7ff91d9ffc08"
+  "m.tk.ai_placeholder_more": "7ff91d9ffc08",
+  "m.code.full_file": "eeddf21f9c95",
+  "m.pv.back_code": "e6f04ffbaa42",
+  "m.pv.back_evidence": "d883c636d3f8",
+  "m.pv.lines": "95a0ef2c7b57",
+  "m.pv.section": "583c256c8373",
+  "m.pv.ai_note": "34892c76ff6f",
+  "m.pv.no_file": "3ebe22f949e3",
+  "m.pv.no_file_hint": "0bff439111b5",
+  "m.pv.shot_from": "35cb40c47bbb",
+  "m.pv.shot_side": "64028f11091e",
+  "m.log.error_title": "c598bc648ec4",
+  "m.log.context": "6fc38ef3602f",
+  "m.log.retry": "ff9679c65fe5"
 }

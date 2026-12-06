@@ -17,6 +17,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_parts.dart';
+import 'preview_page.dart';
 import 'review_dock.dart';
 
 class ChangePage extends ConsumerStatefulWidget {
@@ -301,13 +302,13 @@ class _ChangePageState extends ConsumerState<ChangePage> {
     DiffLine? picked;
     for (final b in diffBlocks(diff)) {
       final open = !b.fold || _open.contains(b.id);
-      if (b.fold && b.header.isNotEmpty) rows.add(_Hunk(b.header));
+      if (b.fold && b.header.isNotEmpty) rows.add(DiffHunkRow(b.header));
       if (b.fold && !open && b.lines.isNotEmpty) {
         rows.add(
           GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => setState(() => _open.add(b.id)),
-            child: _Hunk('⋯  ${l.rvCodeUnfold(b.lines.length)}', link: true),
+            child: DiffHunkRow('⋯  ${l.rvCodeUnfold(b.lines.length)}', link: true),
           ),
         );
       }
@@ -316,7 +317,7 @@ class _ChangePageState extends ConsumerState<ChangePage> {
         final on = _line == keyOf(x);
         if (on) picked = x;
         rows.add(
-          _CodeLine(path: file.path, line: x, on: on, onTap: () => setState(() => _line = on ? null : keyOf(x))),
+          DiffLineRow(path: file.path, line: x, on: on, onTap: () => setState(() => _line = on ? null : keyOf(x))),
         );
       }
     }
@@ -342,6 +343,14 @@ class _ChangePageState extends ConsumerState<ChangePage> {
             line: picked,
             reviewing: reviewing,
             onClose: () => setState(() => _line = null),
+            // the snapshot holds the whole file: it opens on the picked line (定稿图 `移动端-完整文件与证据预览`)
+            onFullFile: diff.full
+                ? () => Navigator.of(context).push(
+                    CupertinoPageRoute<void>(
+                      builder: (_) => PreviewPage(id: widget.id, file: file.key, line: picked!.newNo, fromCode: true),
+                    ),
+                  )
+                : null,
             onSource: (s) => openSource(
               s,
               onChange: (f) => setState(() {
@@ -358,8 +367,8 @@ class _ChangePageState extends ConsumerState<ChangePage> {
 }
 
 /// `.cd .hk`: a hunk's header, or a fold to open.
-class _Hunk extends StatelessWidget {
-  const _Hunk(this.text, {this.link = false});
+class DiffHunkRow extends StatelessWidget {
+  const DiffHunkRow(this.text, {super.key, this.link = false});
   final String text;
   final bool link;
 
@@ -385,8 +394,8 @@ class _Hunk extends StatelessWidget {
 }
 
 /// `.cd .l`: one line of the change with its number and sign; picked: blue with a bar at its left.
-class _CodeLine extends StatelessWidget {
-  const _CodeLine({required this.path, required this.line, required this.on, required this.onTap});
+class DiffLineRow extends StatelessWidget {
+  const DiffLineRow({super.key, required this.path, required this.line, required this.on, required this.onTap});
   final String path;
   final DiffLine line;
   final bool on;
@@ -483,6 +492,7 @@ class _LineCard extends ConsumerStatefulWidget {
     required this.line,
     required this.reviewing,
     required this.onClose,
+    this.onFullFile,
     required this.onSource,
   });
   final String id;
@@ -494,6 +504,7 @@ class _LineCard extends ConsumerStatefulWidget {
   final DiffLine line;
   final bool reviewing;
   final VoidCallback onClose;
+  final VoidCallback? onFullFile;
   final ValueChanged<Citation> onSource;
 
   @override
@@ -559,8 +570,11 @@ class _LineCardState extends ConsumerState<_LineCard> {
               const Spacer(),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: widget.onClose,
-                child: Text(l.rvCodeUnpick, style: TextStyle(fontSize: 12, color: c.inkBlue)),
+                onTap: widget.onFullFile ?? widget.onClose,
+                child: Text(
+                  widget.onFullFile != null ? l.mCodeFullFile : l.rvCodeUnpick,
+                  style: TextStyle(fontSize: 12, color: c.inkBlue),
+                ),
               ),
             ],
           ),
@@ -665,7 +679,10 @@ class _Pill extends StatelessWidget {
           children: [
             Icon(icon, size: 12, color: fg),
             const SizedBox(width: 5),
-            Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: fg)),
+            Text(
+              label,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: fg),
+            ),
           ],
         ),
       ),
