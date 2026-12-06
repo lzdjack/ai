@@ -16,7 +16,7 @@ import { Type, type Static, type TSchema } from 'typebox';
 export * from './apps.ts';
 export * from './modules.ts';
 
-export const CONTRACT_VERSION = '1.2.0';
+export const CONTRACT_VERSION = '1.3.0';
 
 /** On a tool: which slot of the core it fills. */
 export const SLOT_META = 'cloudcraft/slot';
@@ -403,6 +403,27 @@ export const ROLLBACK_SLOTS: Slot[] = [
 /** A JSON Schema (a TypeBox schema is one). */
 const SchemaJson = Type.Unsafe<object>(Json);
 
+/**
+ * When the first-run wizard suggests a plugin (06 §12.6 第 3 条): why, one line people read on its card,
+ * and what the team filled in that makes it fit; without `when` it is suggested to every team. Only
+ * plugins with the 「官方认证」 mark are suggested. A connector type and a plugin manifest both carry it.
+ */
+export const PluginRecommend = Type.Object({
+  reason: Type.String({ minLength: 1, maxLength: 120 }),
+  when: Type.Optional(
+    Type.Object({
+      /** words looked for in the host names of the workspace's code sources, e.g. `gitlab` */
+      code_hosts: Type.Optional(
+        Type.Array(Type.String({ pattern: '^[a-z0-9][a-z0-9.-]{1,39}$' }), {
+          minItems: 1,
+          maxItems: 10,
+        }),
+      ),
+    }),
+  ),
+});
+export type PluginRecommend = Static<typeof PluginRecommend>;
+
 /** One kind of connector a service implements; the schemas are JSON Schema the drawers render. */
 export const ConnectorType = Type.Object({
   /** stable: connectors made of this type keep it */
@@ -442,6 +463,8 @@ export const ConnectorType = Type.Object({
       requires_external_confirm: Type.Optional(Type.Boolean()),
     }),
   ),
+  /** since 1.3.0 */
+  recommend: Type.Optional(PluginRecommend),
 });
 export type ConnectorType = Static<typeof ConnectorType>;
 

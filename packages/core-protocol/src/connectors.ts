@@ -26,6 +26,7 @@ import type { RollbackMethod } from './api-rollback.ts';
 import type { TicketSourceConnector } from './intake.ts';
 import { Page } from './schema-kit.ts';
 import type { PluginNotifyKind } from './notify.ts';
+import type { PluginRecommend } from '@cloudcraft/slot-contract';
 
 export type ConnectorCategory = 'code_source' | 'ticket_source' | 'release' | 'notify';
 
@@ -64,6 +65,8 @@ export interface ConnectorManifest {
    * connectors is enabled. Existing kinds are never changed by installing a plugin.
    */
   notifyKinds?: PluginNotifyKind[];
+  /** when the first-run wizard suggests it (06 §12.6 第 3 条); read only for official ones */
+  recommend?: PluginRecommend;
 }
 
 /**

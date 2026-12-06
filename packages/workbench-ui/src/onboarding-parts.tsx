@@ -8,6 +8,9 @@ import type {
   EnvironmentRow,
   FlowStatus,
   HealthCheckResponse,
+  HostScope,
+  ModuleRow,
+  RecommendedModule,
   PluginInfo,
   ProjectRow,
   RemoteBranch,
@@ -84,6 +87,12 @@ export interface OnboardingCalls {
   /** 试采: runs the query, creates nothing */
   previewTrigger(connectorId: string, condition: Record<string, unknown>): Promise<TriggerPreview>;
   remoteProjects(connectorId: string): Promise<RemoteProject[]>;
+  /** the plugins of the workspace: which connector types of plugins are installed (06 §12.6 第 3 条) */
+  modules(): Promise<ModuleRow[]>;
+  /** official plugins suggested by what the team filled in */
+  recommendations(): Promise<RecommendedModule[]>;
+  installModule(id: string, hostScopes: HostScope[]): Promise<ModuleRow>;
+  uninstallModule(id: string, rev: number | null): Promise<ModuleRow>;
 }
 
 /** A trial build started from the wizard (tune drawer or step 4), polled until it ends. */
@@ -149,14 +158,22 @@ export const BackButton = (p: { onClick: () => void }) => (
 export const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 
 /** Plugin mark: the SVG the plugin ships, or its first letter. */
-export function Mark(p: { plugin?: PluginInfo; name: string; size: number; className?: string }) {
+export function Mark(p: {
+  plugin?: PluginInfo;
+  /** an installed plugin's own mark, when there is no connector type to take it from */
+  icon?: string | null;
+  name: string;
+  size: number;
+  className?: string;
+}) {
+  const icon = p.icon ?? p.plugin?.icon;
   return (
     <span
       className={`ob-mark ${p.className ?? ''}`}
       style={{ width: p.size, height: p.size, fontSize: Math.round(p.size * 0.38) }}
     >
-      {p.plugin?.icon ? (
-        <img src={`data:image/svg+xml;utf8,${encodeURIComponent(p.plugin.icon)}`} alt="" />
+      {icon ? (
+        <img src={`data:image/svg+xml;utf8,${encodeURIComponent(icon)}`} alt="" />
       ) : (
         p.name.slice(0, 1).toUpperCase()
       )}

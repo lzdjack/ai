@@ -16,7 +16,6 @@ import type { SourceSettings } from './service/source-service.ts';
 import { runDeliveryNodes } from './service/delivery-service.ts';
 import { purgeExpiredEvidence } from './service/evidence-service.ts';
 import { runCollections } from './service/intake-service.ts';
-import { ensureOfficialInstalls, runOfficialInstalls } from './service/module-service.ts';
 import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
 import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
@@ -123,14 +122,6 @@ export function startSysLoop(
       } catch (e) {
         o.onError?.(e);
       }
-      // 「官方集成」 come installed in every workspace (06 §12.5)
-      if (o.sources?.integrations?.modules.size)
-        try {
-          await ensureOfficialInstalls(db);
-          await runOfficialInstalls(db, o.sources, owner);
-        } catch (e) {
-          o.onError?.(e);
-        }
     });
   }, o.digestIntervalMs ?? 30_000);
   // evidence past its keeping time (06 §2.10): hourly is soon enough for days

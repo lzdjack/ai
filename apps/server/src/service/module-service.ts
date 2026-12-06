@@ -20,12 +20,13 @@ import {
   type ModuleRow,
   type ModuleState,
   type PluginManifest,
+  type RecommendedModule,
+  type RecommendedModuleList,
   type SetAssistantReadsRequest,
   type SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import { withLeaseTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
-import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
   moduleRecords,
@@ -96,8 +97,13 @@ interface Module {
   pkg: CustomEntity | null;
 }
 
-/** Key order does not change what a manifest says, so it does not change its hash. */
-function manifestHash(m: PluginManifest): string {
+/**
+ * Key order does not change what a manifest says, so it does not change its hash; nor does the wizard's
+ * suggestion, which grants nothing and is no reason to upgrade.
+ */
+function manifestHash(full: PluginManifest): string {
+  const m = { ...full };
+  delete m.recommend;
   const sorted = (v: unknown): unknown =>
     Array.isArray(v)
       ? v.map(sorted)
@@ -267,6 +273,55 @@ export function listModules(
     const items = [...(await modulesOf(tx, s)).values()]
       .filter((m) => listedFor(m, v))
       .map((m) => toWire(s, m, perms, v));
+    return { items, next_cursor: null, has_more: false };
+  });
+}
+
+/** Host names of the workspace's code sources, for a plugin's `recommend.when.code_hosts`. */
+async function codeHosts(tx: Tx, s: SourceSettings): Promise<string[]> {
+  const rows = await tx
+    .select({ pluginId: connectors.pluginId, config: connectors.config })
+    .from(connectors)
+    .where(isNull(connectors.deletedAt));
+  const hosts: string[] = [];
+  for (const r of rows) {
+    if (s.connectors.get(r.pluginId)?.manifest.category !== 'code_source') continue;
+    const config = (r.config ?? {}) as Record<string, unknown>;
+    for (const v of [config.base_url, config.url]) {
+      if (typeof v !== 'string') continue;
+      // scp-like git@host:path as well as URLs
+      const host = URL.canParse(v) ? new URL(v).hostname : /^[^@]+@([^:/]+)[:/]/.exec(v)?.[1];
+      if (host) hosts.push(host.toLowerCase());
+    }
+  }
+  return hosts;
+}
+
+/**
+ * The first-run wizard's suggestions (06 §12.6 第 3 条): official plugins that say when they fit, and
+ * whose condition what the team filled in meets; those it meets first. Installed ones stay on the list,
+ * so the wizard can show them as installed and take them back.
+ */
+export function recommendModules(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+): Promise<RecommendedModuleList> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const perms = await permissionsOf(tx, userId);
+    const v = await viewerOf(tx, userId);
+    const hosts = await codeHosts(tx, s);
+    const items: RecommendedModule[] = [];
+    for (const m of (await modulesOf(tx, s)).values()) {
+      const r = m.offer?.recommend;
+      if (!r || !isOfficial(s, m.id)) continue;
+      const words = r.when?.code_hosts;
+      const matched = !!words?.some((w) => hosts.some((h) => h.includes(w)));
+      if (words && !matched) continue;
+      items.push({ module: toWire(s, m, perms, v), reason: r.reason, matched });
+    }
+    items.sort((a, b) => Number(b.matched) - Number(a.matched));
     return { items, next_cursor: null, has_more: false };
   });
 }
@@ -493,58 +548,6 @@ const installing =
       affected: [...holders, ...denies.map((d) => d.user_id)],
     };
   };
-
-/**
- * 「官方集成」 come installed (06 §12.5, M2u-3b): a workspace that never had one gets it, enabled, with
- * the Host API scopes it declares approved and its keys given to no role. Once there, it is the
- * workspace's like any other: disabled or uninstalled, it stays so. cc-sys, in the workspace's lease.
- */
-export async function installOfficials(tx: Tx, ctx: ActorCtx, s: SourceSettings) {
-  const officials = [...(s.integrations?.modules.keys() ?? [])];
-  if (!officials.length) return [];
-  await lockModules(tx, ctx);
-  // a row taken away also counts: what was there once is not put back
-  const had = new Set(
-    (await tx.select({ id: workspaceModules.moduleId }).from(workspaceModules)).map((r) => r.id),
-  );
-  const missing = officials.filter((id) => !had.has(id));
-  if (!missing.length) return [];
-  await lockRoles(tx, ctx);
-  for (const id of missing) {
-    const scopes = s.integrations!.modules.get(id)!.manifest.host_scopes ?? [];
-    await written(tx, ctx, s, id, installing(null, id, { host_scopes: [...scopes] }));
-  }
-  return missing;
-}
-
-export const OFFICIAL_INSTALL = 'official_install';
-/** how often a workspace is looked at again: a plugin the service started serving since */
-const OFFICIAL_EVERY_MS = 10 * 60_000;
-
-/** One look-out per workspace; a new workspace gets one at the next tick. */
-export async function ensureOfficialInstalls(db: Db) {
-  await db.pool.query('select sys_ensure_workspace_item($1)', [OFFICIAL_INSTALL]);
-}
-
-export async function runOfficialInstalls(db: Db, s: SourceSettings, owner: string) {
-  if (!s.integrations?.modules.size) return;
-  const leases = await claimWork(db, {
-    kinds: [OFFICIAL_INSTALL],
-    limit: 50,
-    owner,
-    leaseSeconds: 60,
-  });
-  for (const lease of leases)
-    await withLeaseTx(db, lease, async (tx, ctx) => {
-      await installOfficials(tx, ctx, s);
-      await completeWork(tx, lease, 'done');
-      await enqueueWork(tx, ctx, {
-        kind: OFFICIAL_INSTALL,
-        singletonKey: OFFICIAL_INSTALL,
-        runAfter: new Date(Date.now() + OFFICIAL_EVERY_MS),
-      });
-    });
-}
 
 /** Connectors are stopped and removed in 设置 → 连接器 first, so nothing in use goes dark here. */
 async function assertNotConnected(tx: Tx, id: string) {

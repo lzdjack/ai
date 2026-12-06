@@ -108,6 +108,7 @@ export function catalogOf(connectors: ConnectorRegistry, modules?: ModuleManifes
       version: BUILTIN_VERSION,
       ...(p.manifest.icon ? { icon: p.manifest.icon } : {}),
       contributes: { connectors: [{ category: p.manifest.category }] },
+      ...(p.manifest.recommend ? { recommend: p.manifest.recommend } : {}),
     });
   }
   for (const m of modules?.values() ?? []) out.set(m.id, m);

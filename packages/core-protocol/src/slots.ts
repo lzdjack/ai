@@ -23,6 +23,7 @@ export {
   Catalog,
   Connection,
   ConnectorType,
+  PluginRecommend,
   MERGE_REFUSAL_FIELD,
   REQUIRED_SLOTS,
   ROLLBACK_SLOTS,

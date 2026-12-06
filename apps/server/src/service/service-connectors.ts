@@ -112,6 +112,7 @@ function manifestOf(t: ConnectorType): ConnectorManifest {
     ...(t.personalAuthSchema ? { personalAuthSchema: t.personalAuthSchema as TSchema } : {}),
     ...(t.targetSchema ? { targetSchema: t.targetSchema as TSchema } : {}),
     ...(t.capabilities ? { capabilities: t.capabilities } : {}),
+    ...(t.recommend ? { recommend: t.recommend } : {}),
   };
 }
 

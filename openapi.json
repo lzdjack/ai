@@ -3362,6 +3362,47 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/module-recommendations": {
+      "get": {
+        "operationId": "getWorkspacesModuleRecommendations",
+        "tags": [
+          "module-recommendations"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecommendedModuleList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/modules": {
       "get": {
         "operationId": "getWorkspacesModules",
@@ -14121,6 +14162,47 @@
             "type": "string"
           },
           "available": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RecommendedModule": {
+        "type": "object",
+        "required": [
+          "module",
+          "reason",
+          "matched"
+        ],
+        "properties": {
+          "module": {
+            "$ref": "#/components/schemas/ModuleRow"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "matched": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RecommendedModuleList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecommendedModule"
+            }
+          },
+          "next_cursor": {
+            "nullable": true
+          },
+          "has_more": {
             "type": "boolean"
           }
         }

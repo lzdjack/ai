@@ -6,17 +6,20 @@ import type {
   EnvAccountRow,
   FlowStatus,
   HealthCheckResponse,
+  ModuleRow,
   PluginInfo,
   ProjectRow,
+  RecommendedModule,
   RepoRow,
 } from '@cloudcraft/core-protocol';
 import {
   AlertIcon,
+  BoxIcon,
   CheckIcon,
   ChevronRightIcon,
+  DownloadIcon,
   EyeIcon,
   ForkIcon,
-  InboxIcon,
   KeyIcon,
   LockIcon,
   MinusIcon,
@@ -52,12 +55,22 @@ export type { BuildState, OnboardingCalls } from './onboarding-parts.tsx';
 export function OnboardingScreen(p: {
   calls: OnboardingCalls;
   onDone: () => void;
+  /** 「去插件市场看全部」: leaves the wizard for the market */
+  onMarket?: () => void;
   initialStep?: number;
 }) {
   const t = useT();
   const { calls } = p;
   const [step, setStep] = useState(p.initialStep ?? 0);
-  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
+  const [allPlugins, setPlugins] = useState<PluginInfo[]>([]);
+  const [modules, setModules] = useState<ModuleRow[]>([]);
+  const [recs, setRecs] = useState<RecommendedModule[]>([]);
+  // a connector type of a plugin is offered once the plugin is installed; the core's own always are
+  // (06 §12.6 第 3 条: nothing comes installed)
+  const plugins = allPlugins.filter((x) => {
+    const m = modules.find((y) => y.id === x.id);
+    return !m || m.state === 'enabled';
+  });
   const [connectors, setConnectors] = useState<ConnectorRow[]>([]);
   const [repos, setRepos] = useState<RepoRow[]>([]);
   const [projects, setProjects] = useState<ProjectRow[]>([]);
@@ -81,13 +94,15 @@ export function OnboardingScreen(p: {
 
   const reload = useCallback(async () => {
     try {
-      const [pl, cs, rs, ps] = await Promise.all([
+      const [pl, ms, cs, rs, ps] = await Promise.all([
         calls.plugins(),
+        calls.modules(),
         calls.connectors(),
         calls.repos(),
         calls.projects(),
       ]);
       setPlugins(pl);
+      setModules(ms);
       setConnectors(cs);
       setRepos(rs);
       setProjects(ps);
@@ -99,6 +114,16 @@ export function OnboardingScreen(p: {
   useEffect(() => {
     void reload();
   }, [reload]);
+  // what is suggested follows what the team filled in: the code sources' addresses
+  const connectorKey = connectors.map((c) => `${c.id}:${c.rev}`).join(',');
+  useEffect(() => {
+    calls.recommendations().then(setRecs, () => setRecs([]));
+  }, [calls, connectorKey]);
+  const refreshModules = useCallback(async () => {
+    const [ms, rs] = await Promise.all([calls.modules(), calls.recommendations()]);
+    setModules(ms);
+    setRecs(rs);
+  }, [calls]);
 
   const startBuild = useCallback(
     async (projectId: string) => {
@@ -142,7 +167,6 @@ export function OnboardingScreen(p: {
   }, [anyRunning, calls]);
 
   const codeConnectors = connectors.filter((c) => c.category === 'code_source');
-  const ticketConnectors = connectors.filter((c) => c.category === 'ticket_source');
   const rw = repos.filter((r) => r.access_mode === 'read_write');
   const ro = repos.filter((r) => r.access_mode === 'read_only');
   const done = [codeConnectors.length > 0, repos.length > 0, envCount > 0, false];
@@ -226,8 +250,16 @@ export function OnboardingScreen(p: {
             <StepConnectors
               plugins={plugins}
               code={codeConnectors}
-              tickets={ticketConnectors}
               repos={repos}
+              recs={recs}
+              installed={
+                modules.filter(
+                  (m) => m.state !== 'not_installed' && m.state !== 'uninstalled' && !m.projected,
+                ).length
+              }
+              calls={calls}
+              onModules={refreshModules}
+              onMarket={p.onMarket}
               onAdd={(category, pluginId) => setConnectorDrawer({ category, pluginId })}
               onEdit={(id) => setConnectorDrawer({ category: '', connectorId: id })}
               onNext={() => setStep(1)}
@@ -325,18 +357,48 @@ export function OnboardingScreen(p: {
 function StepConnectors(p: {
   plugins: PluginInfo[];
   code: ConnectorRow[];
-  tickets: ConnectorRow[];
   repos: RepoRow[];
+  recs: RecommendedModule[];
+  /** plugins installed in the workspace */
+  installed: number;
+  calls: OnboardingCalls;
+  onModules: () => Promise<void>;
+  onMarket?: () => void;
   onAdd: (category: string, pluginId?: string) => void;
   onEdit: (connectorId: string) => void;
   onNext: () => void;
 }) {
   const t = useT();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const codePlugins = p.plugins.filter((x) => x.category === 'code_source');
-  const ticketPlugins = p.plugins.filter((x) => x.category === 'ticket_source');
-  const card = (c: ConnectorRow, ticket: boolean) => {
+  const toggle = async (m: ModuleRow) => {
+    setBusy(m.id);
+    setError(null);
+    try {
+      if (m.state === 'enabled' || m.state === 'disabled')
+        await p.calls.uninstallModule(m.id, m.rev);
+      // one click: the Host API scopes it asks for come approved; its keys go to no role (06 §12.2)
+      else
+        await p.calls.installModule(
+          m.id,
+          m.host_scopes.map((x) => x.scope),
+        );
+      await p.onModules();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const card = (c: ConnectorRow) => {
     const plugin = p.plugins.find((x) => x.id === c.plugin_id);
-    const url = typeof c.config.base_url === 'string' ? c.config.base_url : '';
+    const url =
+      typeof c.config.base_url === 'string'
+        ? c.config.base_url
+        : typeof c.config.url === 'string'
+          ? c.config.url
+          : '';
     const ok = c.status === 'enabled';
     const picked = p.repos.filter((r) => r.connector_id === c.id).length;
     return (
@@ -346,9 +408,11 @@ function StepConnectors(p: {
           <div className="grow" style={{ minWidth: 0 }}>
             <div className="row g6">
               <b className="f14">{c.name}</b>
-              <span className="cc-tag cc-tag-n" style={{ height: 18, fontSize: 10.5 }}>
-                {t('ob.s1.shared')}
-              </span>
+              {plugin ? (
+                <span className="cc-tag cc-tag-n" style={{ height: 18, fontSize: 10.5 }}>
+                  {plugin.name}
+                </span>
+              ) : null}
             </div>
             <div className="mono f12 t3 ell" style={{ marginTop: 2 }}>
               {url}
@@ -364,15 +428,56 @@ function StepConnectors(p: {
           )}
         </div>
         <div className="ob-cmeta">
-          {ticket ? <InboxIcon /> : <ShieldIcon />}
+          <ShieldIcon style={{ color: 'var(--ink-green)' }} />
           <span className="ell">{t('ob.s1.credential', { hint: c.credential_hint })}</span>
         </div>
         <div className="ob-cfoot">
-          <span>{ticket ? '' : t('ob.s1.picked', { n: picked })}</span>
+          <span>{t('ob.s1.picked', { n: picked })}</span>
           <button type="button" className="ob-act" onClick={() => p.onEdit(c.id)}>
-            {ticket ? t('ob.s1.edit.ticket') : t('ob.s1.edit')}
+            {t('ob.s1.edit')}
           </button>
         </div>
+      </div>
+    );
+  };
+  const rec = ({ module: m, reason }: RecommendedModule) => {
+    const on = m.state === 'enabled' || m.state === 'disabled';
+    // one in use through a connector is removed in 设置 → 连接器, not here
+    const locked = !m.manage.allowed || (on && m.projected);
+    return (
+      <div key={m.id} className={`ob-rcard${on ? ' is-on' : ''}`}>
+        <div className="row g10">
+          <Mark icon={m.icon} name={m.name} size={34} />
+          <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
+            <b className="f14 ell">{m.name}</b>
+            <span className="row g6">
+              {m.official ? (
+                <span className="cc-tag cc-tag-b" style={{ height: 18, fontSize: 10.5 }}>
+                  <ShieldIcon width={10} height={10} />
+                  {t('ob.s1.rec.official')}
+                </span>
+              ) : null}
+              <span className="f12 t3 ell">{t('ob.s1.rec.dev', { name: t('app.name') })}</span>
+            </span>
+          </div>
+        </div>
+        <div className="ob-rwhy">{reason}</div>
+        <button
+          type="button"
+          className={`ob-rbtn${on ? ' is-ok' : ''}`}
+          disabled={locked || busy !== null}
+          title={!m.manage.allowed ? t('ob.s1.rec.need_manage') : undefined}
+          onClick={() => void toggle(m)}
+        >
+          {on ? <CheckIcon width={13} height={13} /> : <DownloadIcon width={13} height={13} />}
+          {busy === m.id
+            ? t('ob.s1.rec.working')
+            : on
+              ? m.projected
+                ? t('ob.s1.rec.in_use')
+                : t('ob.s1.rec.undo')
+              : t('ob.s1.rec.install')}
+        </button>
       </div>
     );
   };
@@ -388,7 +493,7 @@ function StepConnectors(p: {
           <span className="ob-sub">{t('ob.s1.code.sub')}</span>
         </div>
         <div className="ob-cgrid">
-          {p.code.map((c) => card(c, false))}
+          {p.code.map((c) => card(c))}
           {p.code.length % 2 === 0 ? (
             <AddCard
               title={t('ob.s1.code.add')}
@@ -415,24 +520,35 @@ function StepConnectors(p: {
           </div>
         ) : null}
         <div className="ob-sech" style={{ marginTop: 18 }}>
-          <b>{t('ob.s1.tickets')}</b>
+          <b>{t('ob.s1.rec')}</b>
           <span className="cc-tag cc-tag-n" style={{ height: 19, fontSize: 10.5 }}>
-            {t('ob.s1.tickets.optional')}
+            {t('ob.s1.rec.optional')}
           </span>
-          <span className="ob-sub">{t('ob.s1.tickets.sub')}</span>
+          <span className="ob-sub">{t('ob.s1.rec.sub')}</span>
+          <span className="grow" />
+          {p.onMarket ? (
+            <button
+              type="button"
+              className="ob-lnk f12"
+              style={{ fontWeight: 600 }}
+              onClick={p.onMarket}
+            >
+              {t('ob.s1.rec.market')}
+            </button>
+          ) : null}
         </div>
-        <div className="ob-cgrid">
-          {p.tickets.map((c) => card(c, true))}
-          <AddCard
-            title={t('ob.s1.tickets.add')}
-            body={ticketPlugins.length ? t('ob.s1.tickets.add_body') : t('ob.s1.tickets.none')}
-            onClick={ticketPlugins.length ? () => p.onAdd('ticket_source') : undefined}
-            tags={ticketPlugins.map((pl) => ({ id: pl.id, name: pl.name }))}
-            onTag={(id) => p.onAdd('ticket_source', id)}
-          />
-        </div>
+        {p.recs.length ? (
+          <div className="ob-rgrid">{p.recs.map(rec)}</div>
+        ) : (
+          <div className="f12 t3">{t('ob.s1.rec.none')}</div>
+        )}
+        {error ? (
+          <div className="ob-err" style={{ marginTop: 10 }}>
+            {error}
+          </div>
+        ) : null}
         <div className="ob-note" style={{ marginTop: 'auto', marginBottom: 14 }}>
-          <LockIcon width={15} height={15} />
+          <BoxIcon width={15} height={15} />
           <span>
             <b>{t('ob.s1.note.title')}</b>
             {t('ob.s1.note.body')}
@@ -445,8 +561,8 @@ function StepConnectors(p: {
           {t('ob.s1.stat.code', { n: p.code.filter((c) => c.status === 'enabled').length })}
         </span>
         <span className="ob-stat is-b">
-          <InboxIcon width={12} height={12} />
-          {t('ob.s1.stat.tickets', { n: p.tickets.length })}
+          <BoxIcon width={12} height={12} />
+          {t('ob.s1.stat.plugins', { n: p.installed })}
         </span>
         <span className="f12 t3">{t('ob.s1.next_hint')}</span>
         <span className="grow" />

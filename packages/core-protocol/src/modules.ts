@@ -4,6 +4,7 @@
 // existing role, and decides every gate from the module's state in the workspace.
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
+import { PluginRecommend } from '@cloudcraft/slot-contract';
 import { CraftSlotSchema } from './capabilities.ts';
 import { CUSTOM_KINDS, CUSTOM_PLACES, PLUGIN_VISIBILITIES } from './custom-plugins.ts';
 import { HOST_EVENTS, HostScopeSchema, PERSON_SCOPES } from './host-api.ts';
@@ -164,6 +165,8 @@ export const PluginManifest = Type.Object({
     ),
   ),
   contributes: Type.Optional(PluginContributes),
+  /** when the first-run wizard suggests it (06 §12.6 第 3 条); read only for official plugins */
+  recommend: Type.Optional(PluginRecommend),
 });
 export type PluginManifest = Static<typeof PluginManifest>;
 
@@ -309,7 +312,7 @@ export const ModuleRow = Type.Object({
   ]),
   /** counted as installed because the workspace already connected one of its connectors */
   projected: Type.Boolean(),
-  /** from the official integrations service (06 §12.5): 「官方集成」, installed in every workspace */
+  /** from the official integrations service (06 §12.5): 「官方认证」; installed only when someone installs it */
   official: Type.Boolean(),
   contributes: PluginContributes,
   permissions: Type.Array(ModulePermissionRow),
@@ -365,6 +368,24 @@ export const SetModuleStateRequest = Type.Object({
 export type SetModuleStateRequest = Static<typeof SetModuleStateRequest>;
 
 /** The scopes approved at install; left out, the plugin may call nothing. */
+/**
+ * The first-run wizard's suggestions (06 §12.6 第 3 条): official plugins whose `recommend` fits what the
+ * team filled in, those it fits by what they filled in first. `matched`: suggested because of that
+ * (e.g. the code sources' host names), not to every team.
+ */
+export const RecommendedModule = Type.Object({
+  module: ModuleRow,
+  reason: Type.String(),
+  matched: Type.Boolean(),
+});
+export type RecommendedModule = Static<typeof RecommendedModule>;
+export const RecommendedModuleList = Type.Object({
+  items: Type.Array(RecommendedModule),
+  next_cursor: Type.Null(),
+  has_more: Type.Boolean(),
+});
+export type RecommendedModuleList = Static<typeof RecommendedModuleList>;
+
 export const InstallModuleRequest = Type.Object({
   host_scopes: Type.Optional(Type.Array(HostScopeSchema, { uniqueItems: true })),
 });

@@ -19,7 +19,6 @@ import {
 } from '../src/db/schema/index.ts';
 import { findUnmatchedProbes, insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
-import { installOfficials } from '../src/service/module-service.ts';
 import type { SourceSettings } from '../src/service/source-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space, offerManifests } from './fixtures.ts';
@@ -531,50 +530,5 @@ describe('isolation', () => {
         insertRow(tx, ctx, moduleConfigs, { moduleId: ID, scope: 'user', scopeId: userId.member }),
       ),
     ).rejects.toThrow();
-  });
-});
-
-describe('official integrations (06 §12.5, M2u-3b)', () => {
-  const asB = async (method: string, url: string) => {
-    const res = await server.inject({
-      method: method as 'GET',
-      url: `/v1/workspaces/${B.workspaceId}${url}`,
-      headers: { authorization: `Bearer ${signAccessToken(settings, B.userId)}` },
-    });
-    return res.json<Record<string, unknown>>();
-  };
-  const rowB = async () =>
-    ((await asB('GET', '/modules')).items as ModuleRow[]).find((m) => m.id === ID)!;
-  const install = () =>
-    withWorkspaceTx(db, { userId: B.userId, workspaceId: B.workspaceId }, (tx, ctx) =>
-      installOfficials(tx, ctx, sources),
-    );
-
-  it('installed once in a workspace that never had it: scopes approved, no role given its keys', async () => {
-    const manifest = sources.modules!.get(ID)!;
-    sources.integrations = {
-      target: { url: 'http://127.0.0.1:9/mcp', token: 't' },
-      timeoutMs: 1000,
-      modules: new Map([[ID, { manifest, tools: new Map(), view: null, event: null }]]),
-    };
-    try {
-      expect(await install()).toEqual([ID]);
-      const row = await rowB();
-      expect(row).toMatchObject({ state: 'enabled', official: true });
-      expect(row.host_scopes.every((x) => x.approved)).toBe(true);
-      const held = ((await asB('GET', '/roles')).items as Role[]).flatMap((r) => r.permissions);
-      expect(held.filter((k) => k.startsWith(`ext:${ID}:`))).toEqual([]);
-      // a workspace that has it, or had it, is left alone: an uninstall stays
-      expect(await install()).toEqual([]);
-      await asB('DELETE', `/modules/${ID}?rev=${row.rev}`);
-      expect(await install()).toEqual([]);
-      expect((await rowB()).state).toBe('uninstalled');
-      // workspace A installed it by hand long ago: also left alone
-      await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) =>
-        expect(await installOfficials(tx, ctx, sources)).toEqual([]),
-      );
-    } finally {
-      delete sources.integrations;
-    }
   });
 });
