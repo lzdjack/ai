@@ -1,0 +1,289 @@
+// One ticket on the phone (定稿图 `移动端` screen 2, `移动端-审核与排队`, `移动端-代码与审核` screen 3): the detail, read
+// again after every action, and its conversation as a list of items. The items follow the computer's ticketVM
+// (packages/workbench-ui/src/ticket-map.ts) for what the phone shows; where they differ, the computer is right.
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/export.dart';
+import '../l10n/app_localizations.dart';
+import 'session.dart';
+import 'tickets.dart' show shortTime, ticketsProvider;
+
+/// One ticket's detail; the actions on it return the detail as it is afterwards.
+final ticketProvider = AsyncNotifierProvider.autoDispose.family<TicketNotifier, TicketDetail, String>(
+  TicketNotifier.new,
+);
+
+class TicketNotifier extends AsyncNotifier<TicketDetail> {
+  TicketNotifier(this.id);
+  final String id;
+
+  String get _ws => ref.read(authProvider).workspaceId!;
+
+  @override
+  Future<TicketDetail> build() async {
+    final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+    if (ws == null) throw ApiFailure('auth.signed_out', '');
+    try {
+      return await ref.read(apiProvider).tickets.getWorkspacesTicketsById(ws: ws, id: id);
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
+
+  Future<void> reload() async {
+    ref.invalidateSelf(asReload: true);
+    try {
+      await future;
+    } on ApiFailure {
+      // shown from the provider's error
+    }
+  }
+
+  Future<void> _took(Future<TicketDetail> Function(CcApi api) call) async {
+    try {
+      state = AsyncData(await call(ref.read(apiProvider)));
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+    // the list's groups and the tab's badge change with it
+    ref.invalidate(ticketsProvider);
+  }
+
+  /// 审核通过 or 打回 the round in review, as it was delivered when the page read it.
+  Future<void> review({required bool approve, String? comment, ReviewRequestRejectCategory? category}) {
+    final d = state.requireValue;
+    final r = d.rounds.last;
+    return _took(
+      (api) => api.tickets.postWorkspacesTicketsByIdReview(
+        ws: _ws,
+        id: id,
+        body: ReviewRequest(
+          decision: approve ? ReviewRequestDecision.approve : ReviewRequestDecision.reject,
+          roundNo: r.roundNo,
+          deliveryDigest: r.delivery!.deliveryDigest,
+          reviewRev: r.reviewRev,
+          comment: comment,
+          rejectCategory: category,
+        ),
+      ),
+    );
+  }
+
+  /// Answers the Bot's open question; with [saveRule] the answer is kept as a draft rule of the project.
+  Future<void> answer(String questionId, String text, {bool saveRule = false}) => _took(
+    (api) => api.tickets.postWorkspacesTicketsByIdQuestionsByQidAnswer(
+      ws: _ws,
+      id: id,
+      qid: questionId,
+      body: AnswerQuestionRequest(answer: text, saveRule: saveRule),
+    ),
+  );
+}
+
+/// The status tag under the title, as the computer's list and rail say it.
+({String text, bool orange, bool blue, bool green}) statusOf(TicketDetail d, L l) {
+  final last = d.rounds.isEmpty ? null : d.rounds.last;
+  final round = d.currentRound;
+  final asking = d.status == TicketDetailStatus.needsHelp && openQuestion(d) != null;
+  final human = last?.executor == RoundExecutor.human && d.status == TicketDetailStatus.fixing;
+  final text = switch (d.status) {
+    TicketDetailStatus.pending => l.wbStatusPending,
+    _ when queued(d) => l.wbStatusPending,
+    _ when d.waitingRunner != null && last?.status == TicketRoundStatus.fixing => l.wbStatusWaitingRunner(round),
+    TicketDetailStatus.fixing => human ? l.wbStatusHuman(round) : l.wbStatusFixing(round),
+    TicketDetailStatus.needsHelp => asking ? l.wbStatusAsking : l.wbStatusNeedsHelp(round),
+    TicketDetailStatus.inReview =>
+      last?.delivery?.diagnosis != null ? l.wbStatusInReviewNoCode : l.wbStatusInReview(round),
+    TicketDetailStatus.rework => l.wbStatusRework(round),
+    TicketDetailStatus.approved => l.wbStatusApproved(round),
+    TicketDetailStatus.done => d.closeReason == 'no_code_fix' ? l.wbStatusDoneNoCode : l.wbStatusDone,
+    _ => '',
+  };
+  return (
+    text: text,
+    orange: d.status == TicketDetailStatus.needsHelp,
+    blue: d.status == TicketDetailStatus.inReview,
+    green: d.status == TicketDetailStatus.approved || d.status == TicketDetailStatus.done,
+  );
+}
+
+/// [shortTime] as of now.
+String shortTimeOf(String iso, L l) => shortTime(iso, l, DateTime.now());
+
+/// The last round has not been picked up yet (排队中, 06 §3.1: a state of the round, not of the ticket).
+bool queued(TicketDetail d) => d.rounds.isNotEmpty && d.rounds.last.status == TicketRoundStatus.queued;
+
+/// The question the Bot waits on, if the ticket stands in 需要协助 for it.
+BotQuestionView? openQuestion(TicketDetail d) {
+  if (d.status != TicketDetailStatus.needsHelp || d.rounds.isEmpty) return null;
+  final no = d.rounds.last.roundNo;
+  return d.questions.where((q) => q.status == BotQuestionViewStatus.open && q.roundNo == no).firstOrNull;
+}
+
+/// The round the caller may approve or send back now, with its delivery.
+TicketRound? reviewable(TicketDetail d) {
+  if (d.rounds.isEmpty) return null;
+  final r = d.rounds.last;
+  return d.status == TicketDetailStatus.inReview &&
+          d.isAssignee &&
+          r.status == TicketRoundStatus.delivered &&
+          r.delivery != null
+      ? r
+      : null;
+}
+
+/// What a round's delivery says about its change: how many files, lines added and removed, the first commit.
+({int files, int added, int deleted, String sha}) changeOf(DeliveryCard c) => (
+  files: c.repos.fold(0, (s, r) => s + r.files.length),
+  added: c.repos.fold(0, (s, r) => s + r.added),
+  deleted: c.repos.fold(0, (s, r) => s + r.deleted),
+  sha: c.repos.isEmpty ? '' : c.repos.first.headSha.substring(0, 7),
+);
+
+/// Why a change is L2 (06 §5.7 item 2), as the lock card names it.
+String? riskReason(L l, String key) => switch (key) {
+  'multi_repo' => l.mTkRiskMultiRepo,
+  'touched_existing_tests' => l.mTkRiskTouchedExistingTests,
+  'high_risk_path' => l.mTkRiskHighRiskPath,
+  'dependency_change' => l.mTkRiskDependencyChange,
+  'large_change' => l.mTkRiskLargeChange,
+  'stopped_for_tests' => l.mTkRiskStoppedForTests,
+  _ => null,
+};
+
+String checkLabel(L l, String key) => switch (key) {
+  'repro_fails_before' => l.wbCheckReproFailsBefore,
+  'repro_passes_after' => l.wbCheckReproPassesAfter,
+  'browser_fails_before' => l.wbCheckBrowserFailsBefore,
+  'browser_passes_after' => l.wbCheckBrowserPassesAfter,
+  'replacement_invariants' => l.wbCheckReplacementInvariants,
+  'typecheck' => l.wbCheckTypecheck,
+  'tests' => l.wbCheckTests,
+  'ratchet' => l.wbCheckRatchet,
+  'diagnosis_tests' => l.wbCheckDiagnosisTests,
+  _ => key,
+};
+
+/// One line of the conversation.
+sealed class FlowItem {
+  const FlowItem();
+}
+
+/// 「第 N 轮 · 时间 开始」 and the other thin lines between items.
+class FlowDivider extends FlowItem {
+  const FlowDivider(this.text);
+  final String text;
+}
+
+/// What a person said: a reason the round was sent back with, an answer to the Bot.
+class FlowUser extends FlowItem {
+  const FlowUser(this.text, this.note, {this.adopted = false});
+  final String text;
+  final String note;
+
+  /// an answer the Bot has taken and goes on with (定稿图: 「已采纳 · 正在复现」 under it)
+  final bool adopted;
+}
+
+/// A round's steps, and its delivery once there is one.
+class FlowBot extends FlowItem {
+  const FlowBot({required this.round, required this.steps, required this.done, this.delivery, this.response});
+  final int round;
+  final List<String> steps;
+
+  /// how far the steps got: all of them once delivered
+  final List<bool> done;
+  final DeliveryCard? delivery;
+
+  /// 回应上轮: what the Bot did about the reason the round before was sent back with
+  final String? response;
+}
+
+/// The Bot's question; open while it waits on the answer.
+class FlowQuestion extends FlowItem {
+  const FlowQuestion(this.q, {required this.open, required this.canAnswer});
+  final BotQuestionView q;
+  final bool open;
+  final bool canAnswer;
+}
+
+/// 排队中: the round has not started.
+class FlowQueued extends FlowItem {
+  const FlowQueued({required this.round, this.since});
+  final int round;
+  final String? since;
+}
+
+String _stepTitle(L l, Steps2 s) =>
+    s.title ??
+    switch (s.key) {
+      'prepare' => l.wbStepPrepare,
+      'fix' => l.wbStepFix,
+      'verify' => l.wbStepVerify,
+      _ => s.key,
+    };
+
+/// The conversation: each round's start, the reason it was sent back with, its questions, its steps and
+/// delivery, and how it ended.
+List<FlowItem> flowOf(TicketDetail d, L l, DateTime now) {
+  final out = <FlowItem>[];
+  final asking = openQuestion(d);
+  final last = d.rounds.isEmpty ? null : d.rounds.last;
+  String at(String iso) => shortTime(iso, l, now);
+  for (final (i, r) in d.rounds.indexed) {
+    final prev = i > 0 ? d.rounds[i - 1] : null;
+    out.add(FlowDivider(l.wbFlowRound(at(r.startedAt), r.cause, r.roundNo)));
+    if (prev?.review?.result == Result.rejected) {
+      out.add(FlowUser(prev!.review!.comment ?? '', l.wbFlowRejectedNote(at(prev.review!.at), prev.roundNo)));
+    }
+    final questions = d.questions.where((q) => q.roundNo == r.roundNo && q != asking);
+    for (final q in questions) {
+      out.add(FlowQuestion(q, open: false, canAnswer: false));
+      if (q.answer != null) {
+        out.add(
+          FlowUser(
+            q.answer!,
+            l.wbQuestionAnsweredNote(at(q.answeredAt ?? q.askedAt), q.answeredBy ?? ''),
+            adopted: r == last && r.status == TicketRoundStatus.fixing,
+          ),
+        );
+      }
+    }
+    if (r.status == TicketRoundStatus.queued) {
+      out.add(FlowQueued(round: r.roundNo, since: d.waitingRunner == null ? null : at(d.waitingRunner!.since)));
+      continue;
+    }
+    final steps = r.steps.isEmpty
+        ? [l.wbStepPrepare, l.wbStepFix, l.wbStepVerify]
+        : [for (final s in r.steps) _stepTitle(l, s)];
+    final delivered = r.delivery != null;
+    out.add(
+      FlowBot(
+        round: r.roundNo,
+        steps: steps,
+        done: r.steps.isEmpty
+            ? List.filled(steps.length, delivered)
+            : [for (final s in r.steps) delivered || s.status == 'done' || s.status.startsWith('skipped')],
+        delivery: r.delivery,
+        response: prev?.review?.result == Result.rejected && r.executor == RoundExecutor.bot
+            ? r.delivery?.summary
+            : null,
+      ),
+    );
+    if (asking != null && r == last) {
+      out.add(FlowQuestion(asking, open: true, canAnswer: d.isAssignee));
+    } else if (r.status == TicketRoundStatus.stopped && r.reason == 'stopped') {
+      out.add(FlowDivider(l.wbFlowRoundStopped(r.roundNo)));
+    } else if (r.status == TicketRoundStatus.needsHelp) {
+      out.add(FlowDivider(l.wbStepNeedsHelp(r.reason ?? '')));
+    }
+    if (r.review?.result == Result.approved) {
+      out.add(
+        FlowDivider(
+          r.delivery?.diagnosis != null ? l.wbFlowClosedNoCode(at(r.review!.at)) : l.wbFlowApproved(at(r.review!.at)),
+        ),
+      );
+    }
+  }
+  return out;
+}

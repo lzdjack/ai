@@ -140,6 +140,9 @@ export const ReviewRequest = Type.Object({
 });
 export type ReviewRequest = Static<typeof ReviewRequest>;
 
+/** The header the phone app sends with every request: some rules hold on the phone only (L2 approval). */
+export const CLIENT_HEADER = 'x-cc-client';
+
 /**
  * Project risk rules (06 §5.7 item 2, `projects.risk_rules`); anything left out keeps the default of
  * 06 §13.6: L0 up to 30 lines / 3 files, L1 up to 300 / 15, high-risk path segments below.
@@ -158,6 +161,11 @@ export interface RiskRules {
   ratchet_skip?: RejectCategory[];
   /** false: no repro tests are frozen */
   ratchet?: boolean;
+  /**
+   * true: an L2 round may be approved from the phone too, after its whole change was looked at there and
+   * confirmed twice (01 §16.4 item 2); false (default): the phone sends it back or hands it to PC
+   */
+  mobile_l2_approve?: boolean;
 }
 
 /** A repro test of an earlier round the host keeps running; frozen into the round's plan. */
@@ -179,6 +187,7 @@ export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   // the tests of an approach the reviewer turned down say how it was done, not what must hold
   ratchet_skip: ['approach_rejected'],
   ratchet: true,
+  mobile_l2_approve: false,
 };
 
 /** One repo's facts of a delivery: read by the host from git and checked against the remote branch. */

@@ -13,10 +13,13 @@ import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
 
 class HomePage extends ConsumerStatefulWidget {
-  const HomePage({super.key, required this.onOpen, required this.onAvatar});
+  const HomePage({super.key, required this.onOpen, required this.onTicket, required this.onAvatar});
 
-  /// a page the phone does not have yet (ticket, notifications)
+  /// a page the phone does not have yet (notifications)
   final VoidCallback onOpen;
+
+  /// a ticket of the list, by its id
+  final ValueChanged<String> onTicket;
 
   /// 设置, opened from the avatar
   final VoidCallback onAvatar;
@@ -168,7 +171,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                           for (final (i, row) in e.value.indexed) ...[
                             if (i > 0)
                               Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 12), color: c.hair),
-                            _TicketTile(row: row, onTap: widget.onOpen),
+                            _TicketTile(row: row, onTap: () => widget.onTicket(row.ticket.id)),
                           ],
                         ],
                       ),
