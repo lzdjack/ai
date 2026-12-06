@@ -470,6 +470,11 @@ export const TicketDetail = Type.Object({
   rev: Type.Integer(),
   /** the caller is one of the ticket's assignees (only they review, 05 step 4) */
   is_assignee: Type.Boolean(),
+  /**
+   * the project lets the phone approve an L2 change once the reviewer marked every file of it seen
+   * (risk_rules.mobile_l2_approve, 01 §16.4 item 2); off: L2 is approved on PC only
+   */
+  mobile_l2_approve: Type.Boolean(),
   source: Nullable(TicketSource),
   missing_fixer: Type.Boolean(),
   /** who fixes it (ticket_assignees) */

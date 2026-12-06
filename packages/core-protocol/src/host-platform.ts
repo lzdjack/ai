@@ -83,13 +83,14 @@ export const DEEP_LINK_SCHEME = 'cloudcraft:';
 export const DESKTOP_OPEN_LINK = 'cloudcraft://open';
 
 export type DeepLink =
-  | { kind: 'ticket'; workspace_id: string; ticket_id: string }
+  /** tab: open on the change (「发到 PC」 from the phone) instead of the conversation */
+  | { kind: 'ticket'; workspace_id: string; ticket_id: string; tab?: 'code' }
   /** `cloudcraft://join?token=…`: an invitation link opened in the client (06 §10.1) */
   | { kind: 'join'; invitation: string };
 
-/** `cloudcraft://workspaces/<ws>/tickets/<id>` */
-export const ticketLink = (workspaceId: string, ticketId: string) =>
-  `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/tickets/${encodeURIComponent(ticketId)}`;
+/** `cloudcraft://workspaces/<ws>/tickets/<id>[?tab=code]` */
+export const ticketLink = (workspaceId: string, ticketId: string, tab?: 'code') =>
+  `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/tickets/${encodeURIComponent(ticketId)}${tab ? `?tab=${tab}` : ''}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -115,7 +116,12 @@ export function parseDeepLink(link: string): DeepLink | null {
     UUID.test(ws!) &&
     UUID.test(id!)
   )
-    return { kind: 'ticket', workspace_id: ws!, ticket_id: id! };
+    return {
+      kind: 'ticket',
+      workspace_id: ws!,
+      ticket_id: id!,
+      ...(u.searchParams.get('tab') === 'code' ? { tab: 'code' as const } : {}),
+    };
   return null;
 }
 

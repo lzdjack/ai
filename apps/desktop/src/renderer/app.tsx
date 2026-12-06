@@ -19,7 +19,7 @@ import type {
   TicketDetail,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
-import { ticketLink } from '@cloudcraft/core-protocol';
+import { SEND_TO_PC, ticketLink } from '@cloudcraft/core-protocol';
 import {
   AppShell,
   Dock,
@@ -386,6 +386,7 @@ function LiveApp({
         if (to.workspace_id !== ws) return;
         setDock('chat');
         setWanted(to.ticket_id);
+        setTab(to.tab ?? 'chat');
       }),
     [ws],
   );
@@ -398,7 +399,10 @@ function LiveApp({
       const n = c.row as unknown as Notice;
       // decided when written: switched off, quiet hours, or the rest of a burst stay in the drawer
       if (!n.push) return;
-      const link = n.ref_type === 'ticket' && n.ref_id ? ticketLink(ws, n.ref_id) : n.link;
+      const link =
+        n.ref_type === 'ticket' && n.ref_id
+          ? ticketLink(ws, n.ref_id, n.event_type === SEND_TO_PC ? 'code' : undefined)
+          : n.link;
       // refused by the system (not allowed, no notification centre): the notice stays in the list
       void notices.show({ title: n.title, body: n.body, link }).catch(() => {});
     });
@@ -798,7 +802,10 @@ function LiveApp({
     setWorkflowOf(null);
     if (n.ref_type === 'ticket' && n.ref_id) {
       slots.closePage();
-      openTicket(n.ref_id, noticeSource(n) === 'release' ? 'release' : 'chat');
+      openTicket(
+        n.ref_id,
+        noticeSource(n) === 'release' ? 'release' : n.event_type === SEND_TO_PC ? 'code' : 'chat',
+      );
     } else if (slots.openNotice(n)) {
       return;
     } else if (n.ref_type === 'connector') {

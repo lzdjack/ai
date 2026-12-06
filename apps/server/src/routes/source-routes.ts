@@ -29,6 +29,7 @@ import {
   TicketDetail,
   TicketList,
   CLIENT_HEADER,
+  Ok,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -392,6 +393,14 @@ export function sourceRoutes(
     },
   );
   app.post(
+    '/v1/workspaces/:ws/tickets/:id/send-to-pc',
+    { schema: { params: Item, response: { 200: Ok } } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return tk.sendToPc(db, user(req), ws, id);
+    },
+  );
+  app.post(
     '/v1/workspaces/:ws/tickets/:id/complete',
     { schema: { params: Item, body: CompleteTicketRequest, response: Detail } },
     async (req) => {
@@ -496,7 +505,13 @@ export function sourceRoutes(
   );
   app.put(
     '/v1/workspaces/:ws/tickets/:id/rounds/:no/marks',
-    { schema: { params: Round, body: SetReviewMark } },
+    {
+      schema: {
+        params: Round,
+        body: SetReviewMark,
+        response: { 200: Type.Object({ seen: Type.Boolean() }) },
+      },
+    },
     async (req) => {
       const { ws, id, no } = p<Static<typeof Round>>(req);
       return setReviewMark(db, user(req), ws, id, no, req.body as Static<typeof SetReviewMark>);

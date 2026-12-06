@@ -50,6 +50,8 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/tickets/{id}/questions/{qid}/answer',
   'GET /v1/workspaces/{ws}/tickets/{id}/rounds/{no}',
   'GET /v1/workspaces/{ws}/evidence/{id}',
+  'PUT /v1/workspaces/{ws}/tickets/{id}/rounds/{no}/marks',
+  'POST /v1/workspaces/{ws}/tickets/{id}/send-to-pc',
   // 发布
   'GET /v1/workspaces/{ws}/releases',
   'GET /v1/workspaces/{ws}/tickets/{id}/delivery',
