@@ -6,6 +6,10 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/plugins.dart';
+import '../core/invite.dart';
+import '../core/onboarding.dart';
+import '../core/push.dart';
+import '../core/session.dart';
 import '../core/release.dart';
 import '../core/tickets.dart';
 import '../core/theme.dart';
@@ -17,6 +21,9 @@ import 'home_page.dart';
 import 'plugin_page.dart';
 import 'release_page.dart';
 import 'settings_page.dart';
+import 'skills_page.dart';
+import 'invite_sheet.dart';
+import 'onboarding_page.dart';
 import 'ticket_page.dart';
 
 /// The chosen tab; a page deeper in may switch it (「看回滚详情」 opens the rollback page in the extension slot).
@@ -37,6 +44,64 @@ class ShellPage extends ConsumerStatefulWidget {
 }
 
 class _ShellPageState extends ConsumerState<ShellPage> {
+  late final AppLifecycleListener _life;
+
+  @override
+  void initState() {
+    super.initState();
+    // a copied invitation is looked for on start and each time the app comes back (定稿图 `移动端-剪贴板识别邀请`)
+    _life = AppLifecycleListener(onResume: _lookForInvite);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // a push opened the app, or was opened while signed out or in another workspace
+      _opened(ref.read(pushProvider).tap);
+      await _lookForInvite();
+      // 首次使用步骤器: someone who may add connectors, in a workspace with no code connector yet
+      if (!mounted || ref.read(inviteProvider) != null) return;
+      // listened to while asked: unwatched, the provider would be dropped before the keychain answers
+      final keep = ref.listenManual(onboardingNeededProvider, (_, _) {});
+      final bool needed;
+      try {
+        needed = await ref.read(onboardingNeededProvider.future);
+      } finally {
+        keep.close();
+      }
+      if (needed && mounted) {
+        await Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const OnboardingPage()));
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
+
+  Future<void> _lookForInvite() async {
+    await ref.read(inviteProvider.notifier).check();
+    if (mounted && ref.read(inviteProvider) != null && ModalRoute.of(context)?.isCurrent == true) {
+      await showInvite(context);
+    }
+  }
+
+  /// A push was opened: its ticket, on 发布 for a retest or a failed release (定稿图 `移动端-通知`「点开通知去哪」).
+  void _opened(PushTap? t) {
+    if (t == null || !mounted) return;
+    final auth = ref.read(authProvider);
+    if (t.workspaceId != auth.workspaceId && auth.me?.workspaces.any((w) => w.id == t.workspaceId) == true) {
+      // the shell of that workspace opens it
+      ref.read(authProvider.notifier).switchWorkspace(t.workspaceId);
+      return;
+    }
+    ref.read(pushProvider.notifier).tapShown();
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    Navigator.of(context).push(
+      CupertinoPageRoute<void>(
+        builder: (_) => TicketPage(id: t.ticketId, onUnbuilt: _soon, tab: t.release ? 4 : 0),
+      ),
+    );
+  }
+
   void _soon() => showCupertinoDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -56,12 +121,15 @@ class _ShellPageState extends ConsumerState<ShellPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
+    ref.listen(pushProvider.select((p) => p.tap), (_, t) => _opened(t));
     final plugin = ref.watch(currentPluginPageProvider);
     final chosen = ref.watch(shellTabProvider);
     final tab = chosen == CcTab.plugin && plugin == null ? CcTab.chat : chosen;
-    void openTicket(String id) => Navigator.of(
-      context,
-    ).push(CupertinoPageRoute<void>(builder: (_) => TicketPage(id: id, onUnbuilt: _soon)));
+    void openTicket(String id) => Navigator.of(context).push(
+      CupertinoPageRoute<void>(
+        builder: (_) => TicketPage(id: id, onUnbuilt: _soon),
+      ),
+    );
     return CupertinoPageScaffold(
       backgroundColor: const Color(0x00000000),
       child: CcWallpaper(
@@ -81,6 +149,8 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                         )
                       : tab == CcTab.release
                       ? ReleasesPage(onTicket: openTicket, onUnbuilt: _soon)
+                      : tab == CcTab.skills
+                      ? SkillsPage(onUnbuilt: _soon)
                       : tab == CcTab.plugin
                       // the interface ends above the tab bar, so nothing of it is covered
                       ? Padding(

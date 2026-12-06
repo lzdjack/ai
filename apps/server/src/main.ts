@@ -15,6 +15,7 @@ import {
   appSandboxSettings,
   opsSettings,
   pluginSettings,
+  pushSettings,
   secondReviewSettings,
   sourceSettings,
 } from './service/settings.ts';
@@ -71,6 +72,7 @@ if (role === 'sys' || role === 'all')
     second: secondReviewSettings(c),
     ops: opsSettings(c),
     plugins: pluginSettings(c),
+    push: pushSettings(c),
     evidence: { dir: path.join(c.CC_DATA_DIR, 'evidence'), traceDays: c.CC_TRACE_KEEP_DAYS },
     onError: (e) => console.error('cc-sys', e),
   });

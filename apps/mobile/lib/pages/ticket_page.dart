@@ -23,10 +23,15 @@ import 'change_page.dart';
 import 'evidence_parts.dart';
 import 'release_page.dart';
 import 'review_dock.dart';
+import 'no_access_view.dart';
+import 'runner_guide.dart';
 
 class TicketPage extends ConsumerStatefulWidget {
-  const TicketPage({super.key, required this.id, required this.onUnbuilt});
+  const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 0});
   final String id;
+
+  /// the tab it opens on: 4 发布 for a 可以复测 / 发布失败 push (定稿图 `移动端-通知`「点开通知去哪」)
+  final int tab;
 
   /// what is not built on the phone yet: the other tabs, sources of an answer that lead there
   final VoidCallback onUnbuilt;
@@ -38,8 +43,8 @@ class TicketPage extends ConsumerStatefulWidget {
 class _TicketPageState extends ConsumerState<TicketPage> {
   var _busy = false;
 
-  /// 0 对话, 2 证据, 3 日志 (改动 opens its own page; 发布 is not built on the phone yet)
-  var _tab = 0;
+  /// 0 对话, 2 证据, 3 日志, 4 发布 (改动 opens its own page)
+  late var _tab = widget.tab;
   final _scroll = ScrollController();
 
   @override
@@ -90,6 +95,11 @@ class _TicketPageState extends ConsumerState<TicketPage> {
       if ((now.value?.items.length ?? 0) > (was?.value?.items.length ?? 0) && was?.value != null) _toEnd();
     });
     final saveRule = ref.watch(saveRuleProvider(widget.id));
+    // 无权查看 (定稿图 `移动端-运行态补充` screen 2): hidden from this account, so nothing of it shows
+    final err = async.error;
+    if (d == null && err is ApiFailure && (err.code == 'ticket.not_found' || err.code == 'auth.forbidden')) {
+      return const CcPushedPage(child: NoAccessView());
+    }
     if (d == null) {
       return CcPushedPage(
         child: Column(
@@ -116,6 +126,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final card = d.rounds.lastWhere((x) => x.delivery != null, orElse: () => d.rounds.first).delivery;
     final flow = flowOf(d, l, DateTime.now());
+    // 暂无在线执行器: nothing online runs this ticket's engine
+    final noRunner = d.waitingRunner != null && d.waitingRunner!.onlineName == null;
     final retrying = _tab == 3 && canRetry(d);
     final rvm = _tab == 4 ? watchReleaseVM(ref, widget.id, l, null) : null;
     final release = rvm == null ? null : ReleaseDock(id: widget.id, vm: rvm);
@@ -182,7 +194,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   FlowDivider() => _Divider(x.text),
                                   FlowUser() => _UserBubble(x),
                                   FlowBot() => _BotRound(x),
-                                  FlowQueued() => _QueuedCard(x),
+                                  FlowQueued() => noRunner ? RunnerGuide(d.waitingRunner!) : _QueuedCard(x),
                                   FlowQuestion() => _QuestionCard(
                                     x,
                                     busy: _busy,
@@ -194,6 +206,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                         .put(l.wbQuestionReproducedPrefix),
                                   ),
                                 },
+                              if (noRunner && !flow.any((x) => x is FlowQueued)) RunnerGuide(d.waitingRunner!),
                               if (l2)
                                 CcNotice(
                                   icon: CupertinoIcons.lock_fill,

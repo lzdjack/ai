@@ -353,7 +353,7 @@ export function hostNotify(c: HostCall, req: SendNotifyRequest): Promise<{ notif
         body: req.body ?? t.title,
         refType: 'ticket',
         refId: t.id,
-        plugin: { desktop: kind.desktop ?? true },
+        plugin: { desktop: kind.desktop ?? true, mobile: kind.mobile },
       });
     return { notified: seeing.size };
   });

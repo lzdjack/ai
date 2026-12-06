@@ -6,6 +6,7 @@ import type { AccountSettings } from './account-service.ts';
 import type { OpsSettings } from './ops-service.ts';
 import { smtpMailer } from './mailer.ts';
 import { modelProxy } from './model-proxy.ts';
+import type { PushSettings } from './push-channels.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import type { AppSandboxSettings } from './plugin-view-service.ts';
 import { loadConnectors, loadModules, loadService } from './plugins.ts';
@@ -115,3 +116,13 @@ export function opsSettings(c: Config): OpsSettings {
     memoryFreeMin: c.CC_OPS_MEMORY_FREE_MIN,
   };
 }
+
+/** Where phone pushes go (06 §3.7, §13.6 item 4); a channel without an address pushes nothing. */
+export const pushSettings = (c: Config): PushSettings => ({
+  ...(c.CC_PUSH_APNS_URL ? { apnsUrl: c.CC_PUSH_APNS_URL } : {}),
+  apnsTopic: c.CC_PUSH_APNS_TOPIC,
+  ...(c.CC_PUSH_APNS_AUTH ? { apnsAuth: c.CC_PUSH_APNS_AUTH } : {}),
+  ...(c.CC_PUSH_FCM_URL ? { fcmUrl: c.CC_PUSH_FCM_URL } : {}),
+  ...(c.CC_PUSH_FCM_AUTH ? { fcmAuth: c.CC_PUSH_FCM_AUTH } : {}),
+  timeoutMs: c.CC_PUSH_TIMEOUT_MS,
+});

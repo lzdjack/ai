@@ -136,6 +136,15 @@ export const ConfigSchema = Type.Object({
   // 自带的通用 Git 和命令发布。口令只放 .env
   CC_INTEGRATIONS_MCP_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   CC_INTEGRATIONS_MCP_TOKEN: Type.Optional(Type.String({ minLength: 16 })),
+  // 手机锁屏推送（06 §3.7、§13.6 第 4 项）：APNs / FCM 的地址，不填就不推。本机都指向 sim 的模拟推送服务
+  // （http://127.0.0.1:<CC_SIM_PORT>，FCM 再加 /v1/projects/<项目>）。正式环境的令牌只放 .env
+  CC_PUSH_APNS_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  // App 的 Bundle ID（apns-topic）
+  CC_PUSH_APNS_TOPIC: Type.String({ minLength: 1, default: 'dev.cloudcraft.cloudcraft' }),
+  CC_PUSH_APNS_AUTH: Type.Optional(Type.String({ minLength: 16 })),
+  CC_PUSH_FCM_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  CC_PUSH_FCM_AUTH: Type.Optional(Type.String({ minLength: 16 })),
+  CC_PUSH_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 10_000 }),
   // 调一次官方集成服务最多等多久（收单一页、上传构建产物都在这一次里）
   CC_INTEGRATIONS_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 120_000 }),
   // 主题插件（06 §12.2 themes）：按模块名加载，逗号分隔，默认导出只带清单、只贡献主题。

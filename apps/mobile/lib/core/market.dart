@@ -173,9 +173,12 @@ class Audience {
   final List<OrgUnitRow> departments;
 }
 
-String roleName(RoleRow r, L l) =>
-    r.name ??
-    switch (r.key) {
+String roleName(RoleRow r, L l) => roleLabel(r.key, r.name, l);
+
+/// A role's name: its own, or a built-in role's (packages/workbench-ui `ik.role.*`).
+String roleLabel(String key, String? name, L l) =>
+    name ??
+    switch (key) {
       'ws_owner' => l.ikRoleWsOwner,
       'ws_admin' => l.ikRoleWsAdmin,
       'proj_lead' => l.ikRoleProjLead,

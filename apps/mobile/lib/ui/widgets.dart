@@ -185,8 +185,12 @@ class CcInput extends StatefulWidget {
     this.onSubmitted,
     this.autofillHints,
     this.mono = false,
+    this.enabled = true,
   });
   final TextEditingController controller;
+
+  /// false: shown and kept, not edited (an address the invitation fixed)
+  final bool enabled;
   final IconData icon;
   final String? placeholder;
   final bool obscure;
@@ -239,6 +243,9 @@ class _CcInputState extends State<CcInput> {
             child: CupertinoTextField.borderless(
               controller: widget.controller,
               focusNode: _focus,
+              enabled: widget.enabled,
+              // a locked field keeps the input's own fill (the borderless field paints a white box when disabled)
+              decoration: const BoxDecoration(),
               obscureText: _hidden,
               keyboardType: widget.keyboardType,
               autofillHints: widget.autofillHints,
@@ -247,7 +254,7 @@ class _CcInputState extends State<CcInput> {
               placeholder: widget.placeholder,
               placeholderStyle: TextStyle(color: c.text3, fontSize: 16),
               style: TextStyle(
-                color: c.text,
+                color: widget.enabled ? c.text : c.text2,
                 fontSize: 16,
                 fontWeight: widget.mono ? FontWeight.w600 : FontWeight.w400,
                 letterSpacing: widget.mono ? 3 : 0,
@@ -323,11 +330,25 @@ class CcSegmented<T> extends StatelessWidget {
 
 /// `.cc-m-btn-lg.cc-m-btn-pri`
 class CcPrimaryButton extends StatelessWidget {
-  const CcPrimaryButton({super.key, required this.label, this.onPressed, this.busy = false, this.icon});
+  const CcPrimaryButton({
+    super.key,
+    required this.label,
+    this.onPressed,
+    this.busy = false,
+    this.icon,
+    this.trailing,
+    this.danger = false,
+  });
   final String label;
+
+  /// red, for what cannot be taken back (停用并交接)
+  final bool danger;
 
   /// an icon before the words (`.bigbtn` with an icon)
   final IconData? icon;
+
+  /// an icon after the words (继续：… ›)
+  final IconData? trailing;
   final VoidCallback? onPressed;
   final bool busy;
 
@@ -344,10 +365,15 @@ class CcPrimaryButton extends StatelessWidget {
           height: CcSize.mBtnH,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: c.btnPriBg,
+            color: danger ? c.btnDangerBg : c.btnPriBg,
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
-              BoxShadow(color: tint(c.btnPriBg, .85), offset: const Offset(0, 8), blurRadius: 20, spreadRadius: -10),
+              BoxShadow(
+                color: tint(danger ? c.btnDangerBg : c.btnPriBg, .85),
+                offset: const Offset(0, 8),
+                blurRadius: 20,
+                spreadRadius: -10,
+              ),
             ],
           ),
           child: busy
@@ -368,6 +394,10 @@ class CcPrimaryButton extends StatelessWidget {
                         style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 16, fontWeight: FontWeight.w600),
                       ),
                     ),
+                    if (trailing != null) ...[
+                      const SizedBox(width: 7),
+                      Icon(trailing, size: 17, color: const Color(0xFFFFFFFF)),
+                    ],
                   ],
                 ),
         ),

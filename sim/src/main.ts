@@ -13,7 +13,9 @@ const envPort = Number(process.env.CC_SIM_ENV_PORT || fileEnv.CC_SIM_ENV_PORT ||
 const prodPort = Number(process.env.CC_SIM_PROD_PORT || fileEnv.CC_SIM_PROD_PORT || 4202);
 const dnsPort = Number(process.env.CC_SIM_DNS_PORT || fileEnv.CC_SIM_DNS_PORT || 4253);
 
-const app = await buildSim({ dataDir, logger: true });
+const pushSimulator =
+  process.env.CC_SIM_PUSH_SIMULATOR || fileEnv.CC_SIM_PUSH_SIMULATOR || undefined;
+const app = await buildSim({ dataDir, logger: true, ...(pushSimulator ? { pushSimulator } : {}) });
 const simUrl = await app.listen({ host: '127.0.0.1', port });
 const envUrl = await app.envSites.listen('test', envPort);
 console.log(`模拟服务  ${simUrl}/   （控制台；GitLab 接口 /api/v4，git 克隆 /<组>/<项目>.git）`);

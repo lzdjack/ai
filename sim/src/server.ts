@@ -12,12 +12,15 @@ import { JiraSim } from './jira/index.ts';
 import { TitaSim } from './tita/index.ts';
 import { NpmSim } from './npm/index.ts';
 import { OssSim } from './oss/index.ts';
+import { PushSim } from './push/index.ts';
 import { StateStore } from './state.ts';
 
 export interface SimOptions {
   /** 运行时数据目录（~/.cloudcraft-dev）；裸仓放 git/，状态放 sim/ */
   dataDir: string;
   logger?: boolean;
+  /** 推送投到哪台 iOS 模拟器（booted 或 UDID）；不填只记录 */
+  pushSimulator?: string;
 }
 
 declare module 'fastify' {
@@ -32,6 +35,8 @@ declare module 'fastify' {
 export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger ? { level: 'warn' } : false,
+    // 模拟器的 APNs 令牌有 160 位，超过默认的 100 位参数上限会直接回 404
+    routerOptions: { maxParamLength: 512 },
     // GitLab 的参数校验报错格式：{ error: "<字段> is missing" }
     schemaErrorFormatter: (errors) => new Error(errors.map((e) => e.message).join('; ')),
   });
@@ -55,6 +60,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   tita.seed();
   const approval = new ApprovalSim(store);
   const oss = new OssSim(path.join(opts.dataDir, 'sim', 'oss'));
+  const push = new PushSim(opts.pushSimulator);
   const npm = new NpmSim(path.join(opts.dataDir, 'sim', 'npm'));
 
   const envs = new EnvSites(path.join(opts.dataDir, 'sim', 'envs'), (name) =>
@@ -72,6 +78,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   approval.register(app);
   oss.register(app);
   npm.register(app);
+  push.register(app);
   envs.register(app);
   dns.register(app);
 

@@ -1,17 +1,23 @@
-// 设置 (定稿图 `移动端-Skills与设置` screen 3, opened from the avatar): who is signed in, then 「AI 与插件」 and
-// 「我自己」. Built so far: 插件市场 (07 M3f, the part M2v-8 needed); the other rows say the phone does not have
-// them yet. The 「收单」 group waits for its own task (M3f) with the connectors' state.
+// 设置 (定稿图 `移动端-Skills与设置` screen 3, opened from the avatar): who is signed in, 「收单」 (each ticket
+// platform's collection), 「AI 与插件」 and 「我自己」 (07 M3f). 全局 AI, 连接器, 项目 and 来源采集 are set on
+// the PC; their rows say the phone does not have them yet.
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../api/export.dart';
 import '../core/market.dart';
+import '../core/org.dart';
+import '../core/push.dart';
 import '../core/session.dart';
+import '../core/settings.dart';
 import '../core/theme.dart';
-import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'account_page.dart';
 import 'market_page.dart';
+import 'notify_page.dart';
+import 'org_page.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key, required this.onUnbuilt});
@@ -25,6 +31,14 @@ class SettingsPage extends ConsumerWidget {
     final c = context.cc;
     final me = ref.watch(authProvider).me!;
     final installed = ref.watch(marketProvider).value?.where(isInstalled).length;
+    final sources = ref.watch(intakeSourcesProvider).value ?? const <CollectStatus>[];
+    final connectors = ref.watch(connectorsProvider).value;
+    final expired = connectors?.where((x) => x.authFailed == true).length ?? 0;
+    final issues = ref.watch(orgProvider).value?.issues.length;
+    final notify = ref.watch(notifySettingsProvider).value;
+    final runners = ref.watch(runnersProvider).value;
+    final online = runners?.where((r) => r.online).length;
+    void go(Widget page) => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => page));
     return CcPushedPage(
       child: Column(
         children: [
@@ -35,7 +49,7 @@ class SettingsPage extends ConsumerWidget {
               children: [
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: onUnbuilt,
+                  onTap: () => go(const AccountPage()),
                   child: CcGlass(
                     raised: true,
                     padding: const EdgeInsets.all(14),
@@ -66,11 +80,15 @@ class SettingsPage extends ConsumerWidget {
                     ),
                   ),
                 ),
+                if (sources.isNotEmpty) ...[
+                  CcSection(l.mSetIntake),
+                  CcGroup(rows: [for (final x in sources) _SourceRow(x, onTap: onUnbuilt)]),
+                ],
                 CcSection(l.mSetAiPlugins),
-                _Group(
+                CcGroup(
                   rows: [
-                    _Row(icon: CupertinoIcons.sparkles, color: c.purple, label: l.setNavAi, onTap: onUnbuilt),
-                    _Row(
+                    CcIconRow(icon: CupertinoIcons.sparkles, color: c.purple, label: l.setNavAi, onTap: onUnbuilt),
+                    CcIconRow(
                       icon: CupertinoIcons.square_grid_2x2_fill,
                       color: c.teal,
                       label: l.mkTitle,
@@ -78,22 +96,63 @@ class SettingsPage extends ConsumerWidget {
                       onTap: () =>
                           Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => const MarketPage())),
                     ),
-                    _Row(icon: CupertinoIcons.link, color: c.blue, label: l.setNavConnectors, onTap: onUnbuilt),
-                    _Row(
+                    CcIconRow(
+                      icon: CupertinoIcons.link,
+                      color: c.blue,
+                      label: l.setNavConnectors,
+                      value: connectors == null
+                          ? null
+                          : expired > 0
+                          ? l.mSetConnectorsExpired(expired, connectors.length)
+                          : l.mSetConnectorsN(connectors.length),
+                      onTap: onUnbuilt,
+                    ),
+                    CcIconRow(
                       icon: CupertinoIcons.square_stack_3d_up_fill,
                       color: c.indigo,
                       label: l.setNavProjects,
                       onTap: onUnbuilt,
                     ),
-                    _Row(icon: CupertinoIcons.person_2_fill, color: c.green, label: l.mSetOrg, onTap: onUnbuilt),
+                    CcIconRow(
+                      icon: CupertinoIcons.person_2_fill,
+                      color: c.green,
+                      label: l.mSetOrg,
+                      badge: issues,
+                      onTap: () => go(const OrgPage()),
+                    ),
                   ],
                 ),
                 CcSection(l.mSetSelf),
-                _Group(
+                CcGroup(
                   rows: [
-                    _Row(icon: CupertinoIcons.person_fill, color: c.orange, label: l.mSetAccount, onTap: onUnbuilt),
-                    _Row(icon: CupertinoIcons.bell_fill, color: c.red, label: l.setNavNotify, onTap: onUnbuilt),
-                    _Row(icon: CupertinoIcons.desktopcomputer, color: c.text3, label: l.mSetRunner, onTap: onUnbuilt),
+                    CcIconRow(
+                      icon: CupertinoIcons.person_fill,
+                      color: c.orange,
+                      label: l.mSetAccount,
+                      onTap: () => go(const AccountPage()),
+                    ),
+                    CcIconRow(
+                      icon: CupertinoIcons.bell_fill,
+                      color: c.red,
+                      label: l.setNavNotify,
+                      value: notify == null ? null : (notify.dndEnabled ? l.mSetDnd(notify.dndStart) : null),
+                      onTap: () => go(const NotifyPage()),
+                    ),
+                    CcIconRow(
+                      icon: CupertinoIcons.desktopcomputer,
+                      color: c.text3,
+                      label: l.mSetRunner,
+                      trailing: online == null
+                          ? const SizedBox.shrink()
+                          : Text(
+                              online > 0 ? l.mSetRunnerOn(online) : l.mSetRunnerOff,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: online > 0 ? c.inkGreen : c.inkOrange,
+                              ),
+                            ),
+                    ),
                   ],
                 ),
               ],
@@ -105,67 +164,30 @@ class SettingsPage extends ConsumerWidget {
   }
 }
 
-class _Group extends StatelessWidget {
-  const _Group({required this.rows});
-  final List<Widget> rows;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return CcGlass(
-      raised: true,
-      padding: const EdgeInsets.all(4),
-      child: Column(
-        children: [
-          for (final (i, r) in rows.indexed) ...[
-            if (i > 0) Container(height: 1, margin: const EdgeInsets.only(left: 52, right: 8), color: c.hair),
-            r,
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// `.cc-m-row`: a colored icon, the name, what it holds now, and the chevron.
-class _Row extends StatelessWidget {
-  const _Row({required this.icon, required this.color, required this.label, required this.onTap, this.value});
-  final IconData icon;
-  final Color color;
-  final String label;
-  final String? value;
+/// A ticket platform's collection: whether reports came in lately (PC 来源采集, read only here).
+class _SourceRow extends StatelessWidget {
+  const _SourceRow(this.s, {required this.onTap});
+  final CollectStatus s;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final l = L.of(context);
     final c = context.cc;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final (text, color) = switch (sourceState(s)) {
+      SourceState.failed => (s.nextRunAt == null ? l.ikSrcFailed : l.mSetSrcRetrying, c.inkRed),
+      SourceState.stale => (l.ikSrcStale, c.inkOrange),
+      SourceState.never => (l.ikSrcNever, c.text3),
+      SourceState.ok => (s.lastOkAt == null ? l.ikSrcOk : ago(l, s.lastOkAt!), c.inkGreen),
+    };
+    return CcIconRow(
+      icon: CupertinoIcons.tray_arrow_down_fill,
+      color: c.indigo,
+      label: s.name,
       onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 56),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(CcSize.rSm)),
-                child: Icon(icon, size: 17, color: const Color(0xFFFFFFFF)),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(label, style: TextStyle(fontSize: 16, color: c.text)),
-              ),
-              if (value != null) ...[
-                Text(value!, style: TextStyle(fontSize: 14, color: c.text2)),
-                const SizedBox(width: 6),
-              ],
-              Icon(CupertinoIcons.chevron_right, size: 15, color: c.text3),
-            ],
-          ),
-        ),
+      trailing: Text(
+        text,
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color),
       ),
     );
   }

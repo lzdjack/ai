@@ -9,6 +9,8 @@ import {
   CreateRoleRequest,
   CreateWorkspaceRequest,
   DeactivateMemberRequest,
+  DeviceList,
+  RegisterDeviceRequest,
   InitialPasswordRequest,
   LoginRequest,
   OtpRequest,
@@ -46,6 +48,7 @@ import type { Db } from '../db/client.ts';
 import { startHub, type Hub } from '../realtime/hub.ts';
 import * as accounts from '../service/account-service.ts';
 import * as admin from '../service/admin-service.ts';
+import * as devices from '../service/device-service.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { readAccessToken, verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -173,6 +176,29 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     async (req) => accounts.setPreferences(db, user(req), req.body as UpdatePreferencesRequest),
   );
   app.get('/v1/me/sessions', async (req) => accounts.mySessions(db, user(req)));
+  // the phone signs itself up for lock-screen pushes (06 §2.8 devices, §13.6 item 4; M3e)
+  app.put(
+    '/v1/me/devices/:id',
+    {
+      schema: {
+        params: Type.Object({ id: Type.String({ format: 'uuid' }) }),
+        body: RegisterDeviceRequest,
+        response: { 204: Type.Null() },
+      },
+    },
+    async (req, reply) => {
+      await devices.registerDevice(
+        db,
+        user(req),
+        (req.params as { id: string }).id,
+        req.body as Static<typeof RegisterDeviceRequest>,
+      );
+      return reply.code(204).send();
+    },
+  );
+  app.get('/v1/me/devices', { schema: { response: { 200: DeviceList } } }, async (req) =>
+    devices.listDevices(db, user(req)),
+  );
   app.post(
     '/v1/me/password',
     { schema: { body: ChangePasswordRequest, response: { 200: TokenPair } } },
