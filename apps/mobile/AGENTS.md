@@ -37,6 +37,7 @@
 - **Mac 桌面预览**：`../../tools/mobile/bin/flutter build macos --debug`，再 `open -n build/macos/Build/Products/Debug/cloudcraft.app --args -AppleLanguages "(zh-Hans)"`（不加参数就跟系统语言）。窗口按 iPhone 大小打开，已经加了联网权限；钥匙串在没签名的桌面版里用不了，「记住我」会失效，属正常。
 - **组件预览（Widget Previewer，3.47 起正式版）**：给返回组件的顶层函数加 `@Preview()`（`package:flutter/widget_previews.dart`），`../../tools/mobile/bin/flutter widget-preview start` 在浏览器里实时看，改代码自动刷新，适合单独调一个卡片的亮暗。
 - **插件页（M3s）走查**：核心要带集成服务的 `CC_INTEGRATIONS_MCP_URL` / `_TOKEN` 才有 Token 费用等官方插件页；4100 被别的会话占着时另起一套（`CC_APP_PORT=4101 CC_APP_SANDBOX_PORT=4141`），编译时 `--dart-define=CC_SERVER=http://127.0.0.1:4101`。界面在 WebView 里，Flutter 的组件树看不到它，验证靠截图；首次打开 Token 费用要算 10 秒左右，截早了是「正在算费用…」。
+- **离线走查（M3h）**：起一个本机 TCP 中转（如 127.0.0.1:4199 → 4100），编译时 `--dart-define=CC_SERVER=http://127.0.0.1:4199`；按 PID 停掉中转就是断网，再起就是联网（重连按 1 秒起翻倍、最多 30 秒）。断网时在本单 AI 排了队的话，联网前先撤回，不然联网就发出去、可能跑真模型。测试里用 `sqflite_common_ffi` 的内存库（见 `test/offline_test.dart`）。
 - Android 模拟器里本机地址是 `10.0.2.2`：`--dart-define=CC_SERVER=http://10.0.2.2:4100`。
 
 ## 5. 测试
@@ -44,6 +45,7 @@
 - `../../tools/mobile/bin/flutter test`。按功能写场景测试（参考 `test/app_test.dart`）：`ProviderScope(overrides: [sessionConfigProvider.overrideWithValue(SessionConfig(adapter: 假 HttpClientAdapter, keychain: MemoryTokenStore()))])` 当服务端，不起真服务、不用 mockito；断言状态用 `ProviderScope.containerOf(...).read(authProvider)`。
 - 文案断言用 `lookupL(const Locale('zh'))` 取词条，不在测试里写死中文（服务端返回的报错除外）；设 `tester.platformDispatcher.localesTestValue` 切语言，`tester.view.physicalSize` 设成手机尺寸，不然长列表下半截不渲染。
 - 有转圈动画时 `pumpAndSettle` 会卡死，用几次 `pump(Duration(milliseconds: 50))`。
+- 格式化只格式化改过的文件，并且带 `-l 120`（`../../tools/mobile/bin/dart format -l 120 <文件>`）：不带就按 80 列把整个文件重排。
 - 先 `flutter analyze`（零警告）再提交；`pnpm verify` 不含手机端，推送前自己跑 analyze 和 test。
 
 ## 6. 交付
