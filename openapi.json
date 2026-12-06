@@ -18675,6 +18675,11 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 365
+              },
+              "tool_search_after": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
               }
             },
             "additionalProperties": false
