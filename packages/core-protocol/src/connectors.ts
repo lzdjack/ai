@@ -344,6 +344,12 @@ export const ConnectorRow = Type.Object({
   auth_failed: Type.Optional(Type.Boolean()),
 });
 export type ConnectorRow = Static<typeof ConnectorRow>;
+export const ConnectorList = Type.Object({
+  items: Type.Array(ConnectorRow),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+});
+export type ConnectorList = Static<typeof ConnectorList>;
 
 export const AttachReposRequest = Type.Object({
   connector_id: Type.String({ format: 'uuid' }),

@@ -20,6 +20,8 @@ import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-ser
 import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
 import { runNotifyDigests } from './service/notify-service.ts';
+import { runPhonePushes } from './service/device-service.ts';
+import { pushChannels, type PushSettings } from './service/push-channels.ts';
 import { runMarketSyncs } from './service/plugin-market-service.ts';
 import { ensureDigests, runDigests } from './service/platform-digest-service.ts';
 import { deliveryStepInterrupted } from './service/release-step-service.ts';
@@ -47,6 +49,10 @@ export function startSysLoop(
     opsIntervalMs?: number;
     /** how often cc-sys looks for quiet hours that ended (their held notices' summary) and due digests */
     digestIntervalMs?: number;
+    /** where phone pushes go (06 §3.7); without it queued pushes are dropped */
+    push?: PushSettings;
+    /** how often cc-sys sends queued phone pushes */
+    pushIntervalMs?: number;
     /** where evidence files are and how long failure traces stay (06 §2.10); without it none expire */
     evidence?: { dir: string; traceDays: number };
     /** how often cc-sys looks for external markets due for their read (each has its own day) */
@@ -127,6 +133,14 @@ export function startSysLoop(
       }
     });
   }, o.digestIntervalMs ?? 30_000);
+  // phone pushes queued by notify() (06 §3.7 D10, M3e): sent outside any transaction
+  const channels = pushChannels(o.push ?? { apnsTopic: '', timeoutMs: 10_000 });
+  let pushing: Promise<unknown> = Promise.resolve();
+  const push = setInterval(() => {
+    pushing = pushing.then(() =>
+      runPhonePushes(db, owner, channels).catch((e: unknown) => o.onError?.(e)),
+    );
+  }, o.pushIntervalMs ?? 2_000);
   // evidence past its keeping time (06 §2.10): hourly is soon enough for days
   let purging: Promise<unknown> = Promise.resolve();
   const { evidence } = o;
@@ -196,6 +210,7 @@ export function startSysLoop(
       if (collect) clearInterval(collect);
       if (watch) clearInterval(watch);
       clearInterval(digest);
+      clearInterval(push);
       if (hand) clearInterval(hand);
       if (purge) clearInterval(purge);
       if (sync) clearInterval(sync);
@@ -205,6 +220,7 @@ export function startSysLoop(
       await Promise.all(handling);
       await running;
       await digesting;
+      await pushing;
       await watching;
       await collecting;
       await relaying;

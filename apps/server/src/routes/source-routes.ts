@@ -8,6 +8,7 @@ import {
   CreateEnvironmentRequest,
   CreateTicketRequest,
   CreateConnectorRequest,
+  ConnectorList,
   DeleteConfigQuery,
   CompleteTicketRequest,
   ReviewRequest,
@@ -153,11 +154,15 @@ export function sourceRoutes(
           ),
         ),
   );
-  app.get('/v1/workspaces/:ws/connectors', { schema: { params: Ws } }, async (req) => ({
-    items: await src.listConnectors(db, user(req), p<Static<typeof Ws>>(req).ws),
-    next_cursor: null,
-    has_more: false,
-  }));
+  app.get(
+    '/v1/workspaces/:ws/connectors',
+    { schema: { params: Ws, response: { 200: ConnectorList } } },
+    async (req) => ({
+      items: await src.listConnectors(db, user(req), p<Static<typeof Ws>>(req).ws),
+      next_cursor: null,
+      has_more: false,
+    }),
+  );
   // 编辑 / 停用 / 删除连接器 (06 §10.3 item 1, edit mode)
   app.patch(
     '/v1/workspaces/:ws/connectors/:id',

@@ -239,21 +239,36 @@ export type BindIdentityRequest = Static<typeof BindIdentityRequest>;
 
 export const IDENTITY_ISSUE_STATUSES = ['open', 'resolved', 'cancelled'] as const;
 
-export interface IdentityIssueRow {
-  id: string;
-  project_id: string;
-  ticket_id: string;
-  ticket_no: string;
-  ticket_title: string;
-  connector_id: string;
+const IssueUuid = Type.String({ format: 'uuid' });
+const NullableStr = Type.Union([Type.String(), Type.Null()]);
+/** A ticket whose assignee could not be matched to one member (06 §4.4 「同名待确认」). */
+export const IdentityIssueRow = Type.Object({
+  id: IssueUuid,
+  project_id: IssueUuid,
+  ticket_id: IssueUuid,
+  ticket_no: Type.String(),
+  ticket_title: Type.String(),
+  connector_id: IssueUuid,
   /** null: the report had no assignee at all */
-  external_id: string | null;
-  external_display: string | null;
-  status: (typeof IDENTITY_ISSUE_STATUSES)[number];
-  resolution: 'identity' | 'temp_override' | 'cancelled' | null;
-  created_at: string;
-  rev: number;
-}
+  external_id: NullableStr,
+  external_display: NullableStr,
+  status: Type.Union([Type.Literal('open'), Type.Literal('resolved'), Type.Literal('cancelled')]),
+  resolution: Type.Union([
+    Type.Literal('identity'),
+    Type.Literal('temp_override'),
+    Type.Literal('cancelled'),
+    Type.Null(),
+  ]),
+  created_at: Type.String(),
+  rev: Type.Integer(),
+});
+export type IdentityIssueRow = Static<typeof IdentityIssueRow>;
+export const IdentityIssueList = Type.Object({
+  items: Type.Array(IdentityIssueRow),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+});
+export type IdentityIssueList = Static<typeof IdentityIssueList>;
 
 /**
  * The three ways out (06 §4.4): ① bind the external person to a member for good, ② this ticket only

@@ -48,8 +48,10 @@ export function notifyRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
     { schema: { params: WsParams, response: { 200: Ok } } },
     (req) => notify.markAllNotificationsRead(db, user(req), ws(req)),
   );
-  app.post('/v1/workspaces/:ws/notifications/test', { schema: { params: WsParams } }, (req) =>
-    notify.sendTestNotification(db, user(req), ws(req)),
+  app.post(
+    '/v1/workspaces/:ws/notifications/test',
+    { schema: { params: WsParams, response: { 200: Ok } } },
+    (req) => notify.sendTestNotification(db, user(req), ws(req)),
   );
   app.get(
     '/v1/workspaces/:ws/notify-settings',

@@ -171,3 +171,60 @@ export const UpdateNotifySettings = Type.Object({
   ),
 });
 export type UpdateNotifySettings = Static<typeof UpdateNotifySettings>;
+
+// ---------- phone push (06 §2.8 devices, §3.7 D10, §13.6 item 4; 07 M3e) ----------
+
+/** How a device is pushed to (devices.push_channel); the phone app uses apns on iOS, fcm on Android. */
+export const PushChannel = Type.Union([
+  Type.Literal('apns'),
+  Type.Literal('fcm'),
+  Type.Literal('vendor_push_proxy'),
+  Type.Literal('webhook'),
+]);
+export type PushChannel = Static<typeof PushChannel>;
+
+export const DevicePlatform = Type.Union([
+  Type.Literal('ios'),
+  Type.Literal('android'),
+  Type.Literal('mac'),
+  Type.Literal('windows'),
+]);
+export type DevicePlatform = Static<typeof DevicePlatform>;
+
+/** A phone signs itself up under an id of its own, kept on the phone across sign-ins. */
+export const RegisterDeviceRequest = Type.Object({
+  platform: DevicePlatform,
+  /**
+   * the session this phone is signed in with (any way of signing in): pushes go to the device only
+   * while that session lives, so signing out, a password reset or an ended session stops them
+   */
+  refresh_token: Type.String({ minLength: 20 }),
+  /** null: the person did not allow notifications on this phone */
+  push_channel: Type.Union([PushChannel, Type.Null()]),
+  push_token: Type.Union([Type.String({ minLength: 1, maxLength: 512 }), Type.Null()]),
+});
+export type RegisterDeviceRequest = Static<typeof RegisterDeviceRequest>;
+
+/** One of the caller's devices (「已登录的设备」); the token itself never goes back out. */
+export const DeviceRow = Type.Object({
+  id: Uuid,
+  platform: DevicePlatform,
+  /** a token is on file: notices are pushed to it */
+  push_on: Type.Boolean(),
+  last_seen_at: Type.Union([Type.String(), Type.Null()]),
+});
+export type DeviceRow = Static<typeof DeviceRow>;
+
+export const DeviceList = Type.Object({ items: Type.Array(DeviceRow) });
+export type DeviceList = Static<typeof DeviceList>;
+
+/** What a phone push carries besides its words: the phone opens the ticket it is about. */
+export interface PhonePush {
+  title: string;
+  body: string;
+  /** opened on tap; null when the notice is about no ticket */
+  ticket_id: string | null;
+  workspace_id: string;
+  notification_id: string;
+  critical: boolean;
+}

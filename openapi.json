@@ -591,6 +591,80 @@
         }
       }
     },
+    "/v1/me/devices": {
+      "get": {
+        "operationId": "getMeDevices",
+        "tags": [
+          "me"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/devices/{id}": {
+      "put": {
+        "operationId": "putMeDevicesById",
+        "tags": [
+          "me"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDeviceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/password": {
       "post": {
         "operationId": "postMePassword",
@@ -1380,7 +1454,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -2493,7 +2574,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityIssueList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -2546,7 +2634,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityIssueRow"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -4578,7 +4673,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -11422,6 +11524,95 @@
           }
         }
       },
+      "ConnectorList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConnectorRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "plugin_id",
+          "name",
+          "category",
+          "config",
+          "credential_hint",
+          "status",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "plugin_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "credential_hint": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "usage": {
+            "type": "object",
+            "required": [
+              "projects",
+              "repos",
+              "release_configs",
+              "triggers"
+            ],
+            "properties": {
+              "projects": {
+                "type": "integer"
+              },
+              "repos": {
+                "type": "integer"
+              },
+              "release_configs": {
+                "type": "integer"
+              },
+              "triggers": {
+                "type": "integer"
+              }
+            }
+          },
+          "auth_failed": {
+            "type": "boolean"
+          }
+        }
+      },
       "CraftSlotSchema": {
         "enum": [
           "rollback"
@@ -12350,6 +12541,54 @@
           }
         }
       },
+      "DeviceList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceRow"
+            }
+          }
+        }
+      },
+      "DevicePlatform": {
+        "type": "string",
+        "enum": [
+          "ios",
+          "android",
+          "mac",
+          "windows"
+        ]
+      },
+      "DeviceRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "platform",
+          "push_on",
+          "last_seen_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/DevicePlatform"
+          },
+          "push_on": {
+            "type": "boolean"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "DiagnosisFacts": {
         "type": "object",
         "required": [
@@ -12683,6 +12922,101 @@
           "usage:read"
         ],
         "type": "string"
+      },
+      "IdentityIssueList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdentityIssueRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "IdentityIssueRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "ticket_id",
+          "ticket_no",
+          "ticket_title",
+          "connector_id",
+          "external_id",
+          "external_display",
+          "status",
+          "resolution",
+          "created_at",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_no": {
+            "type": "string"
+          },
+          "ticket_title": {
+            "type": "string"
+          },
+          "connector_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "external_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "external_display": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "resolved",
+              "cancelled"
+            ]
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "identity",
+              "temp_override",
+              "cancelled"
+            ],
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
       },
       "ImportSkillLinkRequest": {
         "type": "object",
@@ -15563,6 +15897,15 @@
         },
         "additionalProperties": false
       },
+      "PushChannel": {
+        "type": "string",
+        "enum": [
+          "apns",
+          "fcm",
+          "vendor_push_proxy",
+          "webhook"
+        ]
+      },
       "QuestionEvidence": {
         "type": "object",
         "required": [
@@ -15644,6 +15987,38 @@
           "refresh_token": {
             "type": "string",
             "minLength": 20
+          }
+        }
+      },
+      "RegisterDeviceRequest": {
+        "type": "object",
+        "required": [
+          "platform",
+          "refresh_token",
+          "push_channel",
+          "push_token"
+        ],
+        "properties": {
+          "platform": {
+            "$ref": "#/components/schemas/DevicePlatform"
+          },
+          "refresh_token": {
+            "type": "string",
+            "minLength": 20
+          },
+          "push_channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PushChannel"
+              }
+            ],
+            "nullable": true
+          },
+          "push_token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "nullable": true
           }
         }
       },
