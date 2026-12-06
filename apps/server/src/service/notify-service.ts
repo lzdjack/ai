@@ -231,7 +231,7 @@ export async function notify(tx: Tx, ctx: ActorCtx, userId: string, n: NotifySpe
   // held back by the quiet hours; the rest of a burst would not have popped up anyway
   if (quiet && (!burstKey || row.burstHead)) await holdForDigest(tx, ctx, userId, quiet);
   await recordWritten(tx, ctx, notifications, row);
-  if (mobile) await queuePhonePush(tx, ctx, userId, row);
+  if (mobile) await queuePhonePush(tx, ctx, userId, { ...row, kind: kindKey });
   await publish(tx, ctx, {
     entity: 'notification',
     entityId: row.id,

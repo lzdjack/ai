@@ -160,29 +160,35 @@ export interface CollectRunItem {
   missing_people: boolean;
 }
 
-/** One connector's collection state (01 §10.6 source cards). */
-export interface CollectStatus {
-  connector_id: string;
-  name: string;
-  plugin_id: string;
-  config: Record<string, unknown>;
-  poll_interval_sec: number;
-  last_run: {
-    started_at: string;
-    finished_at: string | null;
-    ok: boolean;
-    attempts: number;
-    error: string | null;
-    fetched: number;
-    created: number;
-  } | null;
-  last_ok_at: string | null;
-  next_run_at: string | null;
+/** One connector's collection state (01 §10.6 source cards; the phone's 设置「收单」 and 「Bot 在等单」). */
+export const CollectStatus = Type.Object({
+  connector_id: Type.String(),
+  name: Type.String(),
+  plugin_id: Type.String(),
+  config: Type.Record(Type.String(), Type.Unknown()),
+  poll_interval_sec: Type.Integer(),
+  last_run: Type.Union([
+    Type.Object({
+      started_at: Type.String(),
+      finished_at: Type.Union([Type.String(), Type.Null()]),
+      ok: Type.Boolean(),
+      attempts: Type.Integer(),
+      error: Type.Union([Type.String(), Type.Null()]),
+      fetched: Type.Integer(),
+      created: Type.Integer(),
+    }),
+    Type.Null(),
+  ]),
+  last_ok_at: Type.Union([Type.String(), Type.Null()]),
+  next_run_at: Type.Union([Type.String(), Type.Null()]),
   /** last success older than the stale threshold, or never succeeded since the first run */
-  stale: boolean;
+  stale: Type.Boolean(),
   /** the last error was 401 / 403: the credential needs updating */
-  auth_failed: boolean;
-}
+  auth_failed: Type.Boolean(),
+});
+export type CollectStatus = Static<typeof CollectStatus>;
+export const CollectStatusList = Type.Object({ items: Type.Array(CollectStatus) });
+export type CollectStatusList = Static<typeof CollectStatusList>;
 
 export interface RecentIntake extends CollectRunItem {
   at: string;

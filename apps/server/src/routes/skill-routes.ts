@@ -75,12 +75,12 @@ export function skillRoutes(
   );
   app.put(
     '/v1/workspaces/:ws/skills/:sid/draft',
-    { schema: { params: Skill, body: SaveSkillDraftRequest } },
+    { schema: { params: Skill, body: SaveSkillDraftRequest, response: { 200: SkillDetail } } },
     async (req) => sk.saveSkillDraft(db, user(req), p(req).ws, p(req).sid!, req.body as never),
   );
   app.post(
     '/v1/workspaces/:ws/skills/:sid/copy',
-    { schema: { params: Skill } },
+    { schema: { params: Skill, response: { 201: SkillDetail } } },
     async (req, reply) => {
       const s = await sk.copySkill(db, user(req), p(req).ws, p(req).sid!);
       return reply.code(201).send(s);
@@ -88,12 +88,12 @@ export function skillRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/skills/:sid/rollout',
-    { schema: { params: Skill, body: SkillRolloutRequest } },
+    { schema: { params: Skill, body: SkillRolloutRequest, response: { 200: SkillDetail } } },
     async (req) => sk.rolloutSkill(db, user(req), p(req).ws, p(req).sid!, req.body as never),
   );
   app.post(
     '/v1/workspaces/:ws/skills',
-    { schema: { params: Workspace, body: CreateSkillRequest } },
+    { schema: { params: Workspace, body: CreateSkillRequest, response: { 201: SkillDetail } } },
     async (req, reply) => {
       const s = await sk.createSkill(db, user(req), p(req).ws, req.body as never);
       return reply.code(201).send(s);

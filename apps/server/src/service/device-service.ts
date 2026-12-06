@@ -119,6 +119,7 @@ export async function queuePhonePush(
     refType: string | null;
     refId: string | null;
     severity: NotifySeverity;
+    kind: string | null;
   },
 ) {
   // nobody to push to: no work item at all
@@ -136,6 +137,7 @@ export async function queuePhonePush(
         title: n.title,
         body: n.body,
         ticket_id: n.refType === 'ticket' ? n.refId : null,
+        kind: n.kind,
         workspace_id: ctx.workspaceId,
         notification_id: n.id,
         critical: n.severity === 'critical',

@@ -25,6 +25,7 @@ import {
   SourceRecallRequest,
   DiffSnapshot,
   EVIDENCE_TYPES,
+  FlowStatus,
   HealthCheckResponse,
   ProjectList,
   ReplayFile,
@@ -558,8 +559,12 @@ export function sourceRoutes(
         .send(fs.createReadStream(f.file));
     },
   );
-  app.get('/v1/workspaces/:ws/flows/:id', { schema: { params: Item } }, async (req) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    return src.flowStatus(db, user(req), ws, id);
-  });
+  app.get(
+    '/v1/workspaces/:ws/flows/:id',
+    { schema: { params: Item, response: { 200: FlowStatus } } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return src.flowStatus(db, user(req), ws, id);
+    },
+  );
 }

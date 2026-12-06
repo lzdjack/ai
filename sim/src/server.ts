@@ -35,6 +35,8 @@ declare module 'fastify' {
 export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger ? { level: 'warn' } : false,
+    // 模拟器的 APNs 令牌有 160 位，超过默认的 100 位参数上限会直接回 404
+    routerOptions: { maxParamLength: 512 },
     // GitLab 的参数校验报错格式：{ error: "<字段> is missing" }
     schemaErrorFormatter: (errors) => new Error(errors.map((e) => e.message).join('; ')),
   });

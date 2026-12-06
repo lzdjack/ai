@@ -61,7 +61,7 @@ function apns(s: PushSettings, base: string): PushChannelAdapter {
             sound: 'default',
             ...(p.critical ? { 'interruption-level': 'time-sensitive' } : {}),
           },
-          cc: { ticket_id: p.ticket_id, workspace_id: p.workspace_id },
+          cc: { ticket_id: p.ticket_id, kind: p.kind, workspace_id: p.workspace_id },
         },
         s.timeoutMs,
       ),
@@ -80,7 +80,11 @@ function fcm(s: PushSettings, base: string): PushChannelAdapter {
           message: {
             token,
             notification: { title: p.title, body: p.body },
-            data: { ticket_id: p.ticket_id ?? '', workspace_id: p.workspace_id },
+            data: {
+              ticket_id: p.ticket_id ?? '',
+              kind: p.kind ?? '',
+              workspace_id: p.workspace_id,
+            },
             android: { priority: p.critical ? 'HIGH' : 'NORMAL' },
           },
         },

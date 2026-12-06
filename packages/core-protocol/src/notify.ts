@@ -224,6 +224,8 @@ export interface PhonePush {
   body: string;
   /** opened on tap; null when the notice is about no ticket */
   ticket_id: string | null;
+  /** the notice's kind (NOTIFY_KINDS key, or the plugin event): the phone opens 发布 for retest / release_failed */
+  kind: string | null;
   workspace_id: string;
   notification_id: string;
   critical: boolean;

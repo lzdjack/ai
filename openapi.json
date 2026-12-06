@@ -2421,7 +2421,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowStatus"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -2709,7 +2716,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectStatusList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -7976,8 +7990,15 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -8157,8 +8178,15 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "OK"
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -8211,7 +8239,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -8264,7 +8299,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -11481,6 +11523,105 @@
         ],
         "type": "string"
       },
+      "CollectStatus": {
+        "type": "object",
+        "required": [
+          "connector_id",
+          "name",
+          "plugin_id",
+          "config",
+          "poll_interval_sec",
+          "last_run",
+          "last_ok_at",
+          "next_run_at",
+          "stale",
+          "auth_failed"
+        ],
+        "properties": {
+          "connector_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plugin_id": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "poll_interval_sec": {
+            "type": "integer"
+          },
+          "last_run": {
+            "type": "object",
+            "required": [
+              "started_at",
+              "finished_at",
+              "ok",
+              "attempts",
+              "error",
+              "fetched",
+              "created"
+            ],
+            "properties": {
+              "started_at": {
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "string",
+                "nullable": true
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "attempts": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string",
+                "nullable": true
+              },
+              "fetched": {
+                "type": "integer"
+              },
+              "created": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
+          },
+          "last_ok_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "next_run_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "auth_failed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CollectStatusList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectStatus"
+            }
+          }
+        }
+      },
       "CompleteTicketRequest": {
         "type": "object",
         "properties": {
@@ -12793,6 +12934,55 @@
           },
           "covers_ticket": {
             "type": "boolean"
+          }
+        }
+      },
+      "FlowStatus": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "nodes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "status",
+                "attempt_no",
+                "output",
+                "error"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "attempt_no": {
+                  "type": "integer"
+                },
+                "output": {},
+                "error": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
           }
         }
       },

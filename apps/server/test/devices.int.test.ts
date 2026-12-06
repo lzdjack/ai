@@ -116,7 +116,12 @@ describe('锁屏推送（M3e）', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({
       token: 'tok-a',
-      push: { ticket_id: ticket, workspace_id: u.workspaceId, title: 'TK-7 需要你审核' },
+      push: {
+        ticket_id: ticket,
+        kind: 'review',
+        workspace_id: u.workspaceId,
+        title: 'TK-7 需要你审核',
+      },
     });
 
     // 「测试结果」 is off for the phone by default, and the person turns 「审核」 off too

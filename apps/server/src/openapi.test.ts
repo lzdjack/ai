@@ -95,6 +95,7 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/runners',
   'POST /v1/workspaces/{ws}/runners/{id}/revoke',
   'POST /v1/workspaces/{ws}/onboarding/health-check',
+  'GET /v1/workspaces/{ws}/flows/{id}',
   // 组织与成员、停用交接
   'GET /v1/workspaces/{ws}/members',
   'GET /v1/workspaces/{ws}/members/{user}/handover',
@@ -107,6 +108,11 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/invitations',
   // Skills 与设置
   'GET /v1/workspaces/{ws}/connectors',
+  'GET /v1/workspaces/{ws}/intake/sources',
+  'PUT /v1/workspaces/{ws}/skills/{sid}/draft',
+  'POST /v1/workspaces/{ws}/skills',
+  'POST /v1/workspaces/{ws}/skills/{sid}/copy',
+  'POST /v1/workspaces/{ws}/skills/{sid}/rollout',
   'GET /v1/workspaces/{ws}/skills',
   'GET /v1/workspaces/{ws}/skills/{sid}',
   'GET /v1/workspaces/{ws}/projects/{id}/skills',

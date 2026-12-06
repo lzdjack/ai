@@ -430,18 +430,21 @@ export const ProjectList = Page(ProjectRow);
 export type ProjectList = Static<typeof ProjectList>;
 
 /** GET /v1/workspaces/:ws/flows/:id: a flow and its node runs (trial build, ticket rounds). */
-export interface FlowStatus {
-  id: string;
-  kind: string;
-  status: string;
-  nodes: {
-    key: string;
-    status: string;
-    attempt_no: number;
-    output: unknown;
-    error: string | null;
-  }[];
-}
+export const FlowStatus = Type.Object({
+  id: Type.String(),
+  kind: Type.String(),
+  status: Type.String(),
+  nodes: Type.Array(
+    Type.Object({
+      key: Type.String(),
+      status: Type.String(),
+      attempt_no: Type.Integer(),
+      output: Type.Unknown(),
+      error: Type.Union([Type.String(), Type.Null()]),
+    }),
+  ),
+});
+export type FlowStatus = Static<typeof FlowStatus>;
 
 // ---------- credential envelopes for executors (06 §2.10) ----------
 

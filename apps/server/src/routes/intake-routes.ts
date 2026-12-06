@@ -2,6 +2,7 @@
 // reports, external identities and identity issues.
 import {
   BindIdentityRequest,
+  CollectStatusList,
   PreviewTriggerRequest,
   ResolveIdentityIssueRequest,
   IdentityIssueList,
@@ -74,8 +75,10 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
   );
 
   // 设置 → 来源采集
-  app.get('/v1/workspaces/:ws/intake/sources', { schema: { params: Ws } }, async (req) =>
-    ik.collectStatus(db, user(req), p<Static<typeof Ws>>(req).ws),
+  app.get(
+    '/v1/workspaces/:ws/intake/sources',
+    { schema: { params: Ws, response: { 200: CollectStatusList } } },
+    async (req) => ik.collectStatus(db, user(req), p<Static<typeof Ws>>(req).ws),
   );
   app.get('/v1/workspaces/:ws/intake/recent', { schema: { params: Ws } }, async (req) =>
     ik.recentIntake(db, user(req), p<Static<typeof Ws>>(req).ws),
