@@ -8,6 +8,7 @@ import { buildApp } from './app.ts';
 import { buildSandboxApp } from './app-sandbox.ts';
 import { createDb } from './db/client.ts';
 import { initInstanceAdmin } from './service/account-service.ts';
+import { configureOutbound } from './service/outbound.ts';
 import { modelProxy } from './service/model-proxy.ts';
 import {
   accountSettings,
@@ -25,6 +26,11 @@ const role = process.argv[2] ?? 'all';
 const c = loadConfig();
 const db = createDb(databaseUrls(c).app);
 
+// before anything calls a plugin's service, the integrations service's catalog included
+configureOutbound({
+  privateOk: c.CC_DEPLOY_MODE === 'self_hosted',
+  allow: c.CC_PLUGIN_PRIVATE_ALLOW.split(','),
+});
 const sources = await sourceSettings(c);
 if (role === 'app' || role === 'all') {
   // empty self-hosted instance: the first admin from CC_INIT_ADMIN_* (06 §10.1)

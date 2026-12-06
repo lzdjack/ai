@@ -12,6 +12,8 @@ import {
   EVENT_META,
   type McpToolResult,
 } from '@cloudcraft/core-protocol';
+import { fetch, type Response } from 'undici';
+import { isRefused, outboundDispatcher, urlAllowed } from './outbound.ts';
 
 const PROTOCOL = '2025-06-18';
 const MAX_BODY = 2 * 1024 * 1024;
@@ -31,25 +33,8 @@ export class McpError extends Error {
   }
 }
 
-/** Addresses no service of a company sits at, and where a cloud machine's own credentials are. */
-export function mcpUrlAllowed(raw: string): boolean {
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    return false;
-  }
-  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return false;
-  const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  return (
-    !/^169\.254\./.test(h) &&
-    !/^0\./.test(h) &&
-    !h.startsWith('fe80:') &&
-    !h.startsWith('::ffff:') &&
-    h !== 'fd00:ec2::254' &&
-    h !== 'metadata.google.internal'
-  );
-}
+/** Addresses the core may call a service at (outbound.ts): a name is judged again once resolved. */
+export const mcpUrlAllowed = urlAllowed;
 
 interface Reply {
   id?: unknown;
@@ -121,6 +106,7 @@ async function exchange<T>(
   const post = async (body: object) => {
     const res = await fetch(target.url, {
       method: 'POST',
+      dispatcher: outboundDispatcher,
       // a redirect could carry the credential somewhere else
       redirect: 'error',
       signal: stop.signal,
@@ -163,6 +149,7 @@ async function exchange<T>(
     return await fn(ask);
   } catch (e) {
     if (e instanceof McpError) throw e;
+    if (isRefused(e)) throw new McpError('refused', 'this address is not allowed');
     if (stop.signal.aborted) throw new McpError('timeout', `no answer within ${timeoutMs} ms`);
     throw new McpError('unreachable', e instanceof Error ? e.message : String(e));
   } finally {
@@ -172,6 +159,7 @@ async function exchange<T>(
     if (session)
       void fetch(target.url, {
         method: 'DELETE',
+        dispatcher: outboundDispatcher,
         redirect: 'error',
         signal: AbortSignal.timeout(2000),
         headers: {
