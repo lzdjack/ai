@@ -1,0 +1,364 @@
+// The parts of a pushed page (定稿图 `移动端-插件市场-按来源`, `移动端-插件推荐发布与安装策略`, `移动端-Skills与设置`;
+// classes in reference/src/v5/m.css): the nav bar with its back label, section titles, the small tags, the radio
+// cards and chips of a choice, inset groups and the floating dock with the page's one button.
+import 'package:cupertino_ui/cupertino_ui.dart';
+
+import '../core/theme.dart';
+import '../gen/tokens.dart';
+import 'widgets.dart';
+
+/// A page pushed over the tab bar's pages: wallpaper, safe area, and phone width.
+class CcPushedPage extends StatelessWidget {
+  const CcPushedPage({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CupertinoPageScaffold(
+    backgroundColor: const Color(0x00000000),
+    child: CcWallpaper(
+      child: CcPhoneWidth(child: SafeArea(bottom: false, child: child)),
+    ),
+  );
+}
+
+/// `.nav`: 「‹ back」 at the left, the title in the middle, an optional button at the right.
+class CcNavBar extends StatelessWidget {
+  const CcNavBar({super.key, required this.back, required this.title, this.trailing});
+  final String back;
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return SizedBox(
+      height: CcSize.mNavH,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(context).maybePop(),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(CupertinoIcons.chevron_left, size: 20, color: c.inkBlue),
+                        const SizedBox(width: 2),
+                        Text(
+                          back,
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: c.inkBlue),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Text(
+              title,
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+            ),
+            Expanded(
+              child: Align(alignment: Alignment.centerRight, child: trailing ?? const SizedBox.shrink()),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// `.nb2`: a round glass button in the nav bar.
+class CcNavButton extends StatelessWidget {
+  const CcNavButton({super.key, required this.icon, required this.onTap});
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox.square(
+        dimension: CcSize.mTouch,
+        child: Center(
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: c.glass,
+              shape: BoxShape.circle,
+              border: Border.all(color: c.stroke),
+            ),
+            child: Icon(icon, size: 17, color: c.text2),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// `.sec2`: a section title, with a note at its right.
+class CcSection extends StatelessWidget {
+  const CcSection(this.title, {super.key, this.note});
+  final String title;
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 7),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.text2),
+          ),
+          const Spacer(),
+          if (note != null)
+            Text(
+              note!,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.text3),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+enum CcTagTone { blue, green, orange, red, neutral }
+
+/// `.tag.tg-*`
+class CcTag extends StatelessWidget {
+  const CcTag(this.label, {super.key, this.tone = CcTagTone.neutral, this.icon});
+  final String label;
+  final CcTagTone tone;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final (ink, bg) = switch (tone) {
+      CcTagTone.blue => (c.inkBlue, tint(c.blue, .13)),
+      CcTagTone.green => (c.inkGreen, tint(c.green, .14)),
+      CcTagTone.orange => (c.inkOrange, tint(c.orange, .14)),
+      CcTagTone.red => (c.inkRed, tint(c.red, .14)),
+      CcTagTone.neutral => (c.text2, c.fill),
+    };
+    return Container(
+      height: 20,
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(CcSize.rXs)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[Icon(icon, size: 10, color: ink), const SizedBox(width: 4)],
+          Text(
+            label,
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: ink, height: 1),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.cc-m-radio`
+class CcRadio extends StatelessWidget {
+  const CcRadio({super.key, required this.on});
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return AnimatedContainer(
+      duration: CcDur.fast,
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: on ? c.btnPriBg : c.glass2,
+        border: on ? null : Border.all(color: c.borderCtlHover, width: 1.5),
+      ),
+      alignment: Alignment.center,
+      child: on
+          ? Container(
+              width: 7,
+              height: 7,
+              decoration: const BoxDecoration(color: Color(0xFFFFFFFF), shape: BoxShape.circle),
+            )
+          : null,
+    );
+  }
+}
+
+/// `.mopt`: one answer of a choice, as a card with its radio; what it holds shows under its words.
+class CcOption extends StatelessWidget {
+  const CcOption({
+    super.key,
+    required this.on,
+    required this.title,
+    required this.sub,
+    required this.onTap,
+    this.child,
+  });
+  final bool on;
+  final String title;
+  final String sub;
+  final VoidCallback onTap;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: CcDur.base,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          color: on ? tint(c.blue, .08) : c.glass2,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: on ? tint(c.blue, .45) : c.hair),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: CcRadio(on: on),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.text),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(sub, style: TextStyle(fontSize: 12, color: c.text3, height: 1.45)),
+                  ?child,
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// `.mchip`: a blue one is chosen; the gray one adds.
+class CcChip extends StatelessWidget {
+  const CcChip({super.key, required this.label, this.icon, this.on = false, this.onTap});
+  final String label;
+  final IconData? icon;
+  final bool on;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final ink = on ? c.inkBlue : c.text2;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(color: on ? tint(c.blue, .13) : c.fill, borderRadius: BorderRadius.circular(14)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[Icon(icon, size: 12, color: ink), const SizedBox(width: 4)],
+            Text(
+              label,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: ink),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// `.card2`: rows split by hairlines.
+class CcCard extends StatelessWidget {
+  const CcCard({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+      decoration: BoxDecoration(
+        color: c.glass2,
+        borderRadius: BorderRadius.circular(CcSize.mGroupR),
+        border: Border.all(color: c.stroke),
+      ),
+      child: Column(
+        children: [
+          for (final (i, w) in children.indexed) ...[if (i > 0) Container(height: 1, color: c.hair), w],
+        ],
+      ),
+    );
+  }
+}
+
+/// `.dock2`: the floating glass bar at the bottom with the page's button (and a line under it).
+class CcDock extends StatelessWidget {
+  const CcDock({super.key, required this.child, this.note});
+  final Widget child;
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 22),
+      child: CcGlass(
+        blur: true,
+        shadow: true,
+        radius: CcSize.mBarR,
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            child,
+            if (note != null) ...[
+              const SizedBox(height: 8),
+              Text(note!, style: TextStyle(fontSize: 11, color: c.text3)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// How high the dock stands, for the room a scrolling page leaves under its content.
+const ccDockRoom = 22 + 20 + CcSize.mBtnH + 40;
+
+/// A line of red text under a form, for what the server said.
+class CcErrorText extends StatelessWidget {
+  const CcErrorText(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Text(text, style: TextStyle(fontSize: 13, color: context.cc.inkRed)),
+  );
+}

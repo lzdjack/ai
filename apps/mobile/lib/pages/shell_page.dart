@@ -1,6 +1,7 @@
 // The signed-in app: one root page per tab under the floating tab bar (01 §16.4 item 2: a root page always has
-// the bar, exactly one tab chosen). Built so far: 工单, and the plugin page in the extension slot (M3s); the
-// other tabs and the pages a ticket, the bell or the avatar open say so and point to the computer.
+// the bar, exactly one tab chosen). Built so far: 工单, the plugin page in the extension slot (M3s), and from the
+// avatar 设置 → 插件市场 (M2v-8); the other tabs and the pages a ticket or the bell open say so and point to the
+// computer.
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -13,6 +14,7 @@ import '../gen/tokens.dart';
 import '../ui/widgets.dart';
 import 'home_page.dart';
 import 'plugin_page.dart';
+import 'settings_page.dart';
 
 class ShellPage extends ConsumerStatefulWidget {
   const ShellPage({super.key});
@@ -55,7 +57,12 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                 child: SafeArea(
                   bottom: false,
                   child: tab == CcTab.chat
-                      ? HomePage(onOpen: _soon)
+                      ? HomePage(
+                          onOpen: _soon,
+                          onAvatar: () =>
+                              Navigator.of(context)
+                                  .push(CupertinoPageRoute<void>(builder: (_) => SettingsPage(onUnbuilt: _soon))),
+                        )
                       : tab == CcTab.plugin
                       // the interface ends above the tab bar, so nothing of it is covered
                       ? Padding(
