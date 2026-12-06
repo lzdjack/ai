@@ -40,6 +40,7 @@ GENERATORS = [
     ("gen-market.py",),
     ("gen-m2-gaps.py",),            # 依赖 gen-market 的市场页
     ("gen-plugin-dist.py",),        # 依赖 gen-market、gen-onboard、gen-onboard-m
+    ("gen-plugin-manifest.py",),    # 依赖 gen-plugin-dist
     ("gen-components.py",),
     ("gen-components-2.py",),
     ("gen-mobile-components.py",),
@@ -123,6 +124,9 @@ RENDERS = [
     ("v5/pc-market-sources.html", "", "pages/PC-插件市场-按来源"),
     ("v5/pc-market-publish.html", "", "pages/PC-插件市场-发布可见范围"),
     ("v5/pc-market-install.html", "", "pages/PC-插件市场-安装填配置"),
+    ("v5/pc-manifest-draft.html", "", "pages/PC-插件市场-接入MCP-草稿清单"),
+    ("v5/pc-manifest-secrets.html", "", "pages/PC-插件市场-安装同意密钥"),
+    ("v5/pc-manifest-review.html", "", "pages/PC-插件市场-新版本复核"),
     ("v5/pc-plugin-settings.html", "", "pages/PC-插件设置抽屉"),
     ("v5/pc-plugin-tabs-more.html", "", "pages/PC-工单-插件标签更多"),
     ("v5/onboard-pc-0-ai.html", "", "pages/PC-步骤器-0-连接AI"),
