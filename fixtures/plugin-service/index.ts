@@ -86,7 +86,7 @@ export async function startPluginService(
       });
   }
   const catalog = JSON.stringify({
-    contract: '1.2.0',
+    contract: '1.3.0',
     connectors: [],
     modules: plugins.map((p) => p.manifest),
   });

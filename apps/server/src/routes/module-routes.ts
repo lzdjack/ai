@@ -22,6 +22,7 @@ import {
   DecidedConfirm,
   McpToolResult,
   ModuleList,
+  RecommendedModuleList,
   ModuleRow,
   PluginAppResource,
   PluginSettingsView,
@@ -80,6 +81,12 @@ export function moduleRoutes(
     '/v1/workspaces/:ws/modules',
     { schema: { params: Workspace, response: { 200: ModuleList } } },
     async (req) => mod.listModules(db, s, user(req), p(req).ws),
+  );
+  // the first-run wizard's suggestions (06 §12.6 第 3 条)
+  app.get(
+    '/v1/workspaces/:ws/module-recommendations',
+    { schema: { params: Workspace, response: { 200: RecommendedModuleList } } },
+    async (req) => mod.recommendModules(db, s, user(req), p(req).ws),
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/install',

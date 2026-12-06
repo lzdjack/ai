@@ -38,6 +38,7 @@ import type {
   PluginInfo,
   ModuleList,
   ModuleRow,
+  RecommendedModuleList,
   ProjectSkillList,
   ProjectRow,
   OtpRequest,
@@ -420,6 +421,16 @@ export function onboardingCalls(ws: string): OnboardingCalls {
     remoteProjects: (id) =>
       call<Page<RemoteProject>>('GET', `${w}/connectors/${id}/remote-projects`).then(
         (r) => r.items,
+      ),
+    modules: () => call<ModuleList>('GET', `${w}/modules`).then((r) => r.items),
+    recommendations: () =>
+      call<RecommendedModuleList>('GET', `${w}/module-recommendations`).then((r) => r.items),
+    installModule: (id, host_scopes) =>
+      call<ModuleRow>('POST', `${w}/modules/${encodeURIComponent(id)}/install`, { host_scopes }),
+    uninstallModule: (id, rev) =>
+      call<ModuleRow>(
+        'DELETE',
+        `${w}/modules/${encodeURIComponent(id)}${rev === null ? '' : `?rev=${rev}`}`,
       ),
   };
 }

@@ -397,6 +397,55 @@
   font-weight: 600;
   cursor: pointer;
 }
+/* —— 第 1 步：推荐装的插件（PC-步骤器-1-插件推荐） —— */
+.ob-rgrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 11px;
+}
+.ob-rcard {
+  border-radius: 16px;
+  padding: 13px 15px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ob-rcard.is-on {
+  border: 1.5px solid color-mix(in srgb, var(--green) 36%, transparent);
+}
+.ob-rwhy {
+  font-size: 12.5px;
+  color: var(--text-2);
+  line-height: 1.6;
+  flex: 1;
+  padding-top: 2px;
+}
+.ob-rbtn {
+  height: var(--ctl-sm);
+  border-radius: var(--r-sm);
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  color: var(--ink-blue);
+  cursor: pointer;
+}
+.ob-rbtn.is-ok {
+  background: color-mix(in srgb, var(--green) 13%, transparent);
+  color: var(--ink-green);
+}
+.ob-rbtn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .ob-qadd {
   display: flex;
   align-items: center;

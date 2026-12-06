@@ -372,22 +372,24 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   ) : null;
 
   if (ws && wizard === null) return card;
+  const leaveWizard = (to: AppEntry | undefined) => {
+    if (to) setEntry(to);
+    setReopen(null);
+    try {
+      if (ws) localStorage.setItem(laterKey(ws), '1');
+    } catch {
+      // storage blocked: the wizard comes back next time, which is harmless
+    }
+    setWizard(false);
+  };
   if (ws && calls && wizard)
     return (
       <>
         <OnboardingScreen
           calls={calls}
           initialStep={reopen?.step}
-          onDone={() => {
-            if (reopen) setEntry(reopen.back);
-            setReopen(null);
-            try {
-              localStorage.setItem(laterKey(ws), '1');
-            } catch {
-              // storage blocked: the wizard comes back next time, which is harmless
-            }
-            setWizard(false);
-          }}
+          onDone={() => leaveWizard(reopen?.back)}
+          onMarket={() => leaveWizard({ dock: 'market' })}
         />
         {card}
       </>
