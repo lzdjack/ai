@@ -47,9 +47,14 @@ class RoundNotifier extends AsyncNotifier<RoundView> {
   }
 
   /// 已看 on a file (`<repo>/<path>`): the caller's own note, and what lets the phone approve L2.
-  Future<void> markSeen(String file, bool seen) async {
+  Future<void> markSeen(String file, bool seen) => _mark(SetReviewMarkKind.file, file, seen);
+
+  /// 已查阅 on a screenshot or a recording, by its evidence name: the caller's own note.
+  Future<void> markEvidence(String name, bool seen) => _mark(SetReviewMarkKind.evidence, name, seen);
+
+  Future<void> _mark(SetReviewMarkKind kind, String name, bool seen) async {
     final v = state.requireValue;
-    final mark = 'file:$file';
+    final mark = '${kind.json}:$name';
     state = AsyncData(RoundView(v.record, seen ? {...v.seen, mark} : ({...v.seen}..remove(mark))));
     try {
       await ref
@@ -59,7 +64,7 @@ class RoundNotifier extends AsyncNotifier<RoundView> {
             ws: _ws,
             id: key.id,
             no: key.no,
-            body: SetReviewMark(kind: SetReviewMarkKind.file, key: file, seen: seen),
+            body: SetReviewMark(kind: kind, key: name, seen: seen),
           );
     } on Object catch (e) {
       state = AsyncData(v);

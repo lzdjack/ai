@@ -4,7 +4,9 @@
 // The change page: a file's diff, a line taken along with the send-back, files marked seen until an L2 round may be
 // approved on the phone (when the project allows it), and 发到 PC. 本单 AI: a picked line asked about shows the answer
 // under it once it comes; 发给 Bot puts the line into the input, and the card it makes is confirmed in the
-// conversation; 我来人工复现 starts a typed answer to the Bot.
+// conversation; 我来人工复现 starts a typed answer to the Bot. Evidence and logs: a shot marked seen on the card and in
+// the large view, a shot taken along with the send-back, the error of the step that stopped and the Bot sent back
+// to it with a note, and the whole file opened from a picked line.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -128,33 +130,121 @@ Map<String, Object?> _detail(
   'rounds': [round],
 };
 
-/// The round's record: one repository, its change since the start as the snapshot `ev1`.
-Map<String, Object?> _record(Map<String, Object?> d, Set<String> seen) => {
-  'round_no': 1,
-  'prev_round_no': null,
-  'delivered_at': _now,
-  'repos': [
+/// A shot before or after the fix, its bytes the evidence file `evidenceId`.
+Map<String, Object?> _shot(String evidenceId, String name, String side) => {
+  'evidence_id': evidenceId,
+  'name': name,
+  'sha256': 'c' * 64,
+  'side': side,
+  'captured_at': _now,
+  'purged': false,
+};
+
+Map<String, Object?> _run(bool ok) => {'ok': ok, 'error': null, 'actual': null, 'start_ms': null, 'end_ms': null};
+
+/// A step of the round's log, each attempt's log the evidence file `log_id`.
+Map<String, Object?> _step(String key, String? title, String status, {String? error, String? logId}) => {
+  'key': key,
+  'title': title,
+  'node_kind': 'agent',
+  'status': status,
+  'attempts': [
     {
-      'repo': 'demo-web',
-      'branch': 'fix/M-5',
-      'base_sha': 'b' * 40,
-      'head_sha': 'a3f9c21${'0' * 33}',
-      'prev_sha': null,
-      'files': ['M src/GroupPicker.tsx', 'M src/list.ts'],
-      'added': 12,
-      'deleted': 3,
-      'base_diff': 'ev1',
-      'prev_diff': null,
+      'attempt_no': 1,
+      'auto_retry': false,
+      'status': status,
+      'started_at': _now,
+      'finished_at': _now,
+      'error': error,
+      'skip_reason': null,
+      'log_id': logId,
+      'output': null,
+      'images': <Object>[],
     },
   ],
-  'images': <Object>[],
-  'videos': <Object>[],
-  'browser': null,
-  'tests': <Object>[],
-  'checks': <Object>[],
-  'steps': <Object>[],
-  'seen': seen.toList(),
 };
+
+/// The round's record: one repository, its change since the start as the snapshot `ev1`; with [evidence], the
+/// browser repro with a shot before and after the fix and the checks; with [stopped], the log of a round whose fix
+/// step failed its tests.
+Map<String, Object?> _record(Map<String, Object?> d, Set<String> seen, {bool evidence = false, bool stopped = false}) =>
+    {
+      'round_no': 1,
+      'prev_round_no': null,
+      'delivered_at': _now,
+      'repos': [
+        {
+          'repo': 'demo-web',
+          'branch': 'fix/M-5',
+          'base_sha': 'b' * 40,
+          'head_sha': 'a3f9c21${'0' * 33}',
+          'prev_sha': null,
+          'files': ['M src/GroupPicker.tsx', 'M src/list.ts'],
+          'added': 12,
+          'deleted': 3,
+          'base_diff': 'ev1',
+          'prev_diff': null,
+        },
+      ],
+      'images': evidence
+          ? [_shot('img1', 'base-group-list', 'before'), _shot('img2', 'head-group-list', 'after')]
+          : <Object>[],
+      'videos': <Object>[],
+      'browser': evidence
+          ? {
+              'repo': 'demo-web',
+              'env_url': 'http://test.demo.local/app',
+              'steps': [
+                {
+                  'plan': {'goto': '/groups'},
+                  'before': _run(true),
+                  'after': _run(true),
+                },
+                {
+                  'plan': {'screenshot': 'group-list'},
+                  'before': _run(true),
+                  'after': _run(true),
+                },
+              ],
+            }
+          : null,
+      'tests': <Object>[],
+      'checks': evidence
+          ? [
+              {'key': 'tests', 'ok': true},
+            ]
+          : <Object>[],
+      'steps': stopped
+          ? [
+              _step('intake', '收单', 'done'),
+              _step('repro', '复现', 'done'),
+              _step('fix', null, 'failed', error: 'tests failed', logId: 'log1'),
+            ]
+          : <Object>[],
+      'seen': seen.toList(),
+    };
+
+final _log = {
+  'schema': 1,
+  'sections': [
+    {
+      'kind': 'head-tests',
+      'repo': 'demo-web',
+      'exit_code': 1,
+      'ok': false,
+      'lines': [
+        {'text': 'FAIL src/list.test.ts'},
+        {'text': 'Expected 3 members, got 5', 'level': 'error'},
+      ],
+      'omitted': 0,
+    },
+  ],
+};
+
+/// a 1×1 picture, the bytes of every shot
+final _png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
 
 final _snapshot = {
   'schema': 1,
@@ -243,11 +333,16 @@ class TicketServer implements HttpClientAdapter {
         ],
       ),
     );
+    put(_detail('6', '筛选条件保存后丢失', 'needs_help', {..._round(status: 'needs_help'), 'flow_id': 'f1'}));
   }
 
   final tickets = <String, Map<String, Object?>>{};
 
-  /// the reviewer's marks, `file:<repo>/<path>`
+  /// the round's record carries the browser repro and its shots; the snapshot holds whole files
+  var evidence = false;
+  var fullFiles = false;
+
+  /// the reviewer's marks, `file:<repo>/<path>` and `evidence:<name>`
   final seen = <String>{};
   void put(Map<String, Object?> d) => tickets[d['id']! as String] = d;
 
@@ -342,7 +437,23 @@ class TicketServer implements HttpClientAdapter {
           'has_more': false,
         });
     }
-    if (route == 'GET /v1/workspaces/ws1/evidence/ev1') return _json(200, _snapshot);
+    if (route == 'GET /v1/workspaces/ws1/evidence/ev1') {
+      if (!fullFiles) return _json(200, _snapshot);
+      final files = [
+        for (final f in _snapshot['files']! as List) {...f as Map, 'full': f['patch'] != null},
+      ];
+      return _json(200, {..._snapshot, 'files': files});
+    }
+    if (route == 'GET /v1/workspaces/ws1/evidence/log1') return _json(200, _log);
+    if (route == 'GET /v1/workspaces/ws1/evidence/img1' || route == 'GET /v1/workspaces/ws1/evidence/img2') {
+      return ResponseBody.fromBytes(
+        _png,
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['image/png'],
+        },
+      );
+    }
     if (route == 'POST /v1/workspaces/ws1/assistant/actions/a1/resolve') {
       posts.add(('/assistant/actions/a1/resolve', body));
       final card = ((ai['5']!.last['blocks']! as List)[1] as Map)['action']! as Map<String, Object?>;
@@ -376,10 +487,12 @@ class TicketServer implements HttpClientAdapter {
           ..add({'id': 'm${n + 1}', 'role': 'assistant', 'blocks': <Object>[], 'status': 'pending', 'error': null, 'created_at': _now, 'q': body['text']});
         return _json(200, _thread(d['id']! as String));
       }
-      if (o.method == 'GET' && rest == '/rounds/1') return _json(200, _record(d, seen));
+      if (o.method == 'GET' && rest == '/rounds/1') {
+        return _json(200, _record(d, seen, evidence: evidence, stopped: d['id'] == '6'));
+      }
       if (o.method == 'PUT' && rest == '/rounds/1/marks') {
         posts.add((rest, body));
-        final key = 'file:${body['key']}';
+        final key = '${body['kind']}:${body['key']}';
         body['seen'] == true ? seen.add(key) : seen.remove(key);
         return _json(200, {'seen': body['seen']});
       }
@@ -404,6 +517,11 @@ class TicketServer implements HttpClientAdapter {
           return _json(200, d);
         }
         if (rest == '/send-to-pc') return _json(200, {'ok': true});
+        if (rest == '/retry') {
+          d['status'] = 'fixing';
+          round['status'] = 'fixing';
+          return _json(200, d);
+        }
         if (rest == '/questions/q1/answer') {
           final q = (d['questions']! as List).first as Map<String, Object?>;
           q['status'] = 'answered';
@@ -688,6 +806,85 @@ void main() {
     expect(server.posts.last.$1, '/questions/q1/answer');
     expect(server.posts.last.$2, {'answer': '${l.wbQuestionReproducedPrefix}普通员工能复现', 'save_rule': false});
     expect(find.text(l.mTkAdopted), findsOneWidget);
+    expect(server.clients, {'mobile'});
+  });
+
+  testWidgets('evidence and logs on the phone: shots seen, a shot sent back, a retry with a note, the whole file', (
+    tester,
+  ) async {
+    final server = TicketServer()
+      ..evidence = true
+      ..fullFiles = true;
+    final l = await _start(tester, server);
+
+    // the round stopped at its fix: the log opens on the error, and the Bot is sent back to it with a note
+    await _open(tester, '筛选条件保存后丢失');
+    await tester.tap(find.text(l.mTkTabLog));
+    await _settle(tester);
+    expect(find.text('收单 · 复现'), findsOneWidget);
+    expect(find.text(l.mLogErrorTitle), findsOneWidget);
+    expect(find.text(l.rvLogExit(1)), findsOneWidget);
+    expect(find.textContaining('Expected 3 members, got 5', findRichText: true), findsOneWidget);
+    await tester.tap(find.text(l.mLogRetry));
+    await _settle(tester);
+    expect(find.text(l.rvLogNeedTitle), findsOneWidget);
+    await tester.enterText(find.byType(CupertinoTextField).last, '用管理员账号复现');
+    await tester.pump();
+    await tester.tap(find.text(l.rvLogRetry));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/retry');
+    expect(server.posts.last.$2, {'note': '用管理员账号复现'});
+    expect(find.text(l.mLogRetry), findsNothing);
+    await _back(tester);
+
+    // the evidence: a shot marked seen on its card, then the one after the fix in the large view, sent back with it
+    await _open(tester, '切换分组时取消旧请求');
+    await tester.tap(find.text(l.mTkTabEvidence(0)));
+    await _settle(tester);
+    expect(find.text(l.wbDeliveryUnseen), findsNWidgets(2));
+    await tester.tap(find.text(l.wbDeliveryUnseen).first);
+    await _settle(tester);
+    expect(server.posts.last.$1, '/rounds/1/marks');
+    expect(server.posts.last.$2, {'kind': 'evidence', 'key': 'base-group-list', 'seen': true});
+    expect(find.text(l.wbDeliverySeen), findsOneWidget);
+    // the step reads 「截图 group-list」 too: the link is the one on its right
+    final link = find.text(l.rvEvSeeShot('group-list')).last;
+    await tester.ensureVisible(link);
+    await tester.pump();
+    await tester.tap(link);
+    await _settle(tester);
+    expect(find.text(l.rvPvImages), findsOneWidget);
+    expect(find.text('2 / 2'), findsOneWidget);
+    await tester.tap(find.text(l.rvEvSee));
+    await _settle(tester);
+    expect(server.posts.last.$2, {'kind': 'evidence', 'key': 'head-group-list', 'seen': true});
+    expect(find.text(l.rvEvUnsee), findsOneWidget);
+    await tester.tap(find.text(l.rvPvReject));
+    await _settle(tester);
+    final words = l.rvAboutImage('${l.rvEvTagAfter} · group-list');
+    expect(tester.widget<CupertinoTextField>(find.byType(CupertinoTextField).last).controller!.text, words);
+    await tester.tap(find.text(l.wbRejectSubmit));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/review');
+    expect(server.posts.last.$2, containsPair('comment', words));
+    await tester.tap(find.text(l.mPvBackEvidence));
+    await _settle(tester);
+    await _back(tester);
+
+    // the whole file from a picked line, the line taken along with the send-back from there
+    await _open(tester, '分组切换后列表卡住');
+    await tester.tap(find.text(l.mTkTabCode(2)));
+    await _settle(tester);
+    await tester.tap(find.textContaining('reqRef.current?.abort()', findRichText: true));
+    await _settle(tester);
+    await tester.tap(find.text(l.mCodeFullFile));
+    await _settle(tester);
+    expect(find.text(l.mPvBackCode), findsOneWidget);
+    expect(find.text('GroupPicker.tsx'), findsOneWidget);
+    expect(find.text(l.rvPvCopy(45)), findsOneWidget);
+    await tester.tap(find.text(l.rvPvReject));
+    await _settle(tester);
+    expect(find.text('GroupPicker.tsx:45'), findsOneWidget);
     expect(server.clients, {'mobile'});
   });
 }

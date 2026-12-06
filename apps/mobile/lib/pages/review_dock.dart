@@ -100,12 +100,7 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
                     child: _TintButton(
                       icon: CupertinoIcons.arrow_uturn_left,
                       label: l.mTkReject,
-                      onTap: _busy
-                          ? null
-                          : () => showCupertinoModalPopup<void>(
-                              context: context,
-                              builder: (_) => _RejectSheet(id: widget.id, round: r),
-                            ),
+                      onTap: _busy ? null : () => showRejectSheet(context, widget.id, r),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -327,7 +322,10 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
     // ticket's own stays as it was under the change page)
     ref.listen(composerDraftProvider(widget.id), (_, v) {
       if (v == null || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
-      _text.value = TextEditingValue(text: v, selection: TextSelection.collapsed(offset: v.length));
+      _text.value = TextEditingValue(
+        text: v,
+        selection: TextSelection.collapsed(offset: v.length),
+      );
       _focus.requestFocus();
       ref.read(composerDraftProvider(widget.id).notifier).taken();
     });
@@ -572,17 +570,25 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
 }
 
 /// 打回: the reason goes to the Bot as it is written; a kind can be picked under it.
+/// 打回 the round in review; [words] start the reason (a screenshot it is about, from the large preview).
+Future<void> showRejectSheet(BuildContext context, String id, TicketRound round, {String? words}) =>
+    showCupertinoModalPopup<void>(
+      context: context,
+      builder: (_) => _RejectSheet(id: id, round: round, words: words),
+    );
+
 class _RejectSheet extends ConsumerStatefulWidget {
-  const _RejectSheet({required this.id, required this.round});
+  const _RejectSheet({required this.id, required this.round, this.words});
   final String id;
   final TicketRound round;
+  final String? words;
 
   @override
   ConsumerState<_RejectSheet> createState() => _RejectSheetState();
 }
 
 class _RejectSheetState extends ConsumerState<_RejectSheet> {
-  final _text = TextEditingController();
+  late final _text = TextEditingController(text: widget.words);
   ReviewRequestRejectCategory? _cat;
   var _busy = false;
   String? _error;

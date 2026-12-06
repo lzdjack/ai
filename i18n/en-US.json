@@ -4593,5 +4593,18 @@
   "m.code.to_bot_prefix": "About {at} \"{code}\": ",
   "m.code.ai_thinking": "AI is looking at this line…",
   "m.code.ai_failed": "No answer this time. You can ask again",
-  "m.tk.ai_placeholder_more": "Add details, or ask the Bot to do more…"
+  "m.tk.ai_placeholder_more": "Add details, or ask the Bot to do more…",
+  "m.code.full_file": "View full file",
+  "m.pv.back_code": "Code",
+  "m.pv.back_evidence": "Evidence",
+  "m.pv.lines": "{n} lines",
+  "m.pv.section": "{name} (lines {from}–{to})",
+  "m.pv.ai_note": "Line {n} · Ticket AI",
+  "m.pv.no_file": "No full file to show",
+  "m.pv.no_file_hint": "This round's snapshot only keeps the code around the change",
+  "m.pv.shot_from": "From round {round} · {step}, attempt {n}",
+  "m.pv.shot_side": "{side} · round {round}",
+  "m.log.error_title": "Error output",
+  "m.log.context": "Context",
+  "m.log.retry": "Add details and retry"
 }
