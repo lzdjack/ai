@@ -4568,5 +4568,22 @@
   "m.tk.risk.high_risk_path": "558184f0ebf1",
   "m.tk.risk.dependency_change": "aafabcd9ab03",
   "m.tk.risk.large_change": "3b73c7a7d9a8",
-  "m.tk.risk.stopped_for_tests": "214ee0cf117a"
+  "m.tk.risk.stopped_for_tests": "214ee0cf117a",
+  "m.tk.reject_note_location": "bfb1f3cb1ada",
+  "m.tk.attached": "82162a0668a6",
+  "m.tk.attached_note": "9a330d464957",
+  "m.tk.detach": "74387b41b762",
+  "m.tk.send_to_pc": "4257a6237da9",
+  "m.tk.send_to_pc_done": "22673ca03649",
+  "m.tk.l2_sub_unlock": "98cbb3e41cd9",
+  "m.tk.l2_go_code": "a1773263ad10",
+  "m.tk.l2_seen_locked": "640c4d2323fd",
+  "m.tk.l2_ack": "d198f2d1c6c9",
+  "m.code.title": "e85f835646b0",
+  "m.code.vs_base": "85d2dc114643",
+  "m.code.vs_prev": "cd8be6857423",
+  "m.code.pick_title": "bd345f782842",
+  "m.code.seen_file": "43030b5e0f46",
+  "m.code.seen_count": "4353afb15869",
+  "m.code.attach": "82c03d756a97"
 }

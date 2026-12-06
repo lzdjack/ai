@@ -389,8 +389,9 @@ class CcCheckbox extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => onChanged(!value),
-      child: SizedBox(
-        height: CcSize.mTouch,
+      // a long label wraps under itself; the row keeps at least the touch height
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: CcSize.mTouch),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -406,7 +407,9 @@ class CcCheckbox extends StatelessWidget {
               child: value ? const Icon(CupertinoIcons.checkmark_alt, size: 16, color: Color(0xFFFFFFFF)) : null,
             ),
             const SizedBox(width: 9),
-            Text(label, style: TextStyle(fontSize: 15, color: c.text2)),
+            Flexible(
+              child: Text(label, style: TextStyle(fontSize: 15, color: c.text2)),
+            ),
           ],
         ),
       ),

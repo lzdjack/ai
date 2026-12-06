@@ -1,6 +1,8 @@
 // A ticket on the phone, against a stand-in server: an L1 round whose checks all passed is approved with one tap;
 // one with a check the Bot could not run asks for 「我知道有 N 项没测」 first; an L2 round has no approve button and
 // is sent back with a reason; the Bot's question is answered with one tap. Every request says it comes from the phone.
+// The change page: a file's diff, a line taken along with the send-back, files marked seen until an L2 round may be
+// approved on the phone (when the project allows it), and 发到 PC.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -90,32 +92,106 @@ Map<String, Object?> _delivery(String risk, List<(String, bool)> checks) => {
   'diagnosis': null,
 };
 
-Map<String, Object?> _detail(String id, String title, String status, Map<String, Object?> round, {List<Object>? qs}) =>
+Map<String, Object?> _detail(
+  String id,
+  String title,
+  String status,
+  Map<String, Object?> round, {
+  List<Object>? qs,
+  bool l2OnPhone = false,
+}) => {
+  'id': id,
+  'no': 'M-$id',
+  'title': title,
+  'body': '',
+  'priority': 'P2',
+  'status': status,
+  'close_reason': null,
+  'project_id': 'p1',
+  'current_round': 1,
+  'rev': 1,
+  'is_assignee': true,
+  'mobile_l2_approve': l2OnPhone,
+  'source': null,
+  'missing_fixer': false,
+  'assignees': <Object>[],
+  'restart': null,
+  'questions': qs ?? <Object>[],
+  'completion': null,
+  'platform_confirm': null,
+  'source_recall': null,
+  'waiting_runner': null,
+  'plugin_cards': <Object>[],
+  'plugin_badges': <Object>[],
+  'rounds': [round],
+};
+
+/// The round's record: one repository, its change since the start as the snapshot `ev1`.
+Map<String, Object?> _record(Map<String, Object?> d, Set<String> seen) => {
+  'round_no': 1,
+  'prev_round_no': null,
+  'delivered_at': _now,
+  'repos': [
     {
-      'id': id,
-      'no': 'M-$id',
-      'title': title,
-      'body': '',
-      'priority': 'P2',
-      'status': status,
-      'close_reason': null,
-      'project_id': 'p1',
-      'current_round': 1,
-      'rev': 1,
-      'is_assignee': true,
-      'source': null,
-      'missing_fixer': false,
-      'assignees': <Object>[],
-      'restart': null,
-      'questions': qs ?? <Object>[],
-      'completion': null,
-      'platform_confirm': null,
-      'source_recall': null,
-      'waiting_runner': null,
-      'plugin_cards': <Object>[],
-      'plugin_badges': <Object>[],
-      'rounds': [round],
-    };
+      'repo': 'demo-web',
+      'branch': 'fix/M-5',
+      'base_sha': 'b' * 40,
+      'head_sha': 'a3f9c21${'0' * 33}',
+      'prev_sha': null,
+      'files': ['M src/GroupPicker.tsx', 'M src/list.ts'],
+      'added': 12,
+      'deleted': 3,
+      'base_diff': 'ev1',
+      'prev_diff': null,
+    },
+  ],
+  'images': <Object>[],
+  'videos': <Object>[],
+  'browser': null,
+  'tests': <Object>[],
+  'checks': <Object>[],
+  'steps': <Object>[],
+  'seen': seen.toList(),
+};
+
+final _snapshot = {
+  'schema': 1,
+  'repo': 'demo-web',
+  'vs': 'base',
+  'from_sha': 'b' * 40,
+  'to_sha': 'a3f9c21${'0' * 33}',
+  'files': [
+    {
+      'path': 'src/GroupPicker.tsx',
+      'status': 'M',
+      'added': 3,
+      'deleted': 1,
+      'patch': [
+        '@@ -42,6 +43,8 @@ GroupPicker',
+        ' const onSelectGroup = (id) => {',
+        '   setActive(id);',
+        '-  fetchMembers(id).then(l => {',
+        '+  reqRef.current?.abort();',
+        '+  const req = abortable(fetchMembers(id));',
+        '+  req.promise.then(l => {',
+        '     setMembers(l);',
+        '   });',
+        '',
+      ].join('\n'),
+      'full': false,
+      'not_loaded': null,
+    },
+    {
+      'path': 'src/list.ts',
+      'status': 'M',
+      'added': 9,
+      'deleted': 2,
+      'patch': null,
+      'full': false,
+      'not_loaded': 'too_large',
+    },
+  ],
+};
 
 class TicketServer implements HttpClientAdapter {
   TicketServer() {
@@ -130,6 +206,15 @@ class TicketServer implements HttpClientAdapter {
       ),
     );
     put(_detail('3', '改了登录鉴权', 'in_review', _round(status: 'delivered', delivery: _delivery('L2', ok))));
+    put(
+      _detail(
+        '5',
+        '切换分组时取消旧请求',
+        'in_review',
+        _round(status: 'delivered', delivery: _delivery('L2', ok)),
+        l2OnPhone: true,
+      ),
+    );
     put(
       _detail(
         '4',
@@ -159,6 +244,9 @@ class TicketServer implements HttpClientAdapter {
   }
 
   final tickets = <String, Map<String, Object?>>{};
+
+  /// the reviewer's marks, `file:<repo>/<path>`
+  final seen = <String>{};
   void put(Map<String, Object?> d) => tickets[d['id']! as String] = d;
 
   /// what the phone sent: route and body
@@ -193,17 +281,25 @@ class TicketServer implements HttpClientAdapter {
           'has_more': false,
         });
     }
+    if (route == 'GET /v1/workspaces/ws1/evidence/ev1') return _json(200, _snapshot);
     if (m != null) {
       final d = tickets[m.group(1)]!;
       final rest = m.group(2) ?? '';
       if (o.method == 'GET' && rest.isEmpty) return _json(200, d);
+      if (o.method == 'GET' && rest == '/rounds/1') return _json(200, _record(d, seen));
+      if (o.method == 'PUT' && rest == '/rounds/1/marks') {
+        posts.add((rest, body));
+        final key = 'file:${body['key']}';
+        body['seen'] == true ? seen.add(key) : seen.remove(key);
+        return _json(200, {'seen': body['seen']});
+      }
       if (o.method == 'POST') {
         posts.add((rest, body));
         final round = (d['rounds']! as List).first as Map<String, Object?>;
         if (rest == '/review') {
           final approve = body['decision'] == 'approve';
-          // the server's guard: an L2 change is approved on a computer
-          if (approve && (round['delivery']! as Map)['risk_level'] == 'L2') {
+          // the server's guard: an L2 change is approved on a computer, unless the project allows the phone
+          if (approve && (round['delivery']! as Map)['risk_level'] == 'L2' && d['mobile_l2_approve'] != true) {
             return _json(409, {'code': 'review.l2_on_pc', 'message': 'L2'});
           }
           d['status'] = approve ? 'approved' : 'rework';
@@ -212,11 +308,12 @@ class TicketServer implements HttpClientAdapter {
             'reviewer_id': 'u1',
             'comment': body['comment'],
             'reject_category': body['reject_category'],
-            'location': null,
+            'location': body['location'],
             'at': _now,
           };
           return _json(200, d);
         }
+        if (rest == '/send-to-pc') return _json(200, {'ok': true});
         if (rest == '/questions/q1/answer') {
           final q = (d['questions']! as List).first as Map<String, Object?>;
           q['status'] = 'answered';
@@ -352,6 +449,81 @@ void main() {
     expect(find.text(l.mTkAdopted), findsOneWidget);
 
     // every call to the workspace said it came from the phone
+    expect(server.clients, {'mobile'});
+  });
+
+  testWidgets('the change on the phone: a line with the send-back, files seen before L2, 发到 PC', (tester) async {
+    final server = TicketServer();
+    final l = await _start(tester, server);
+
+    // the project lets the phone approve L2 once every file is seen: locked until then
+    await _open(tester, '切换分组时取消旧请求');
+    expect(find.text(l.mTkL2SeenLocked(2, 0)), findsOneWidget);
+    await tester.tap(find.text(l.mTkTabCode(2)));
+    await _settle(tester);
+    expect(find.text(l.mCodeTitle), findsOneWidget);
+    expect(find.text('GroupPicker.tsx'), findsOneWidget);
+    expect(find.text('1 / 2'), findsOneWidget);
+
+    // a line picked and taken along
+    await tester.tap(find.textContaining('reqRef.current?.abort()', findRichText: true));
+    await _settle(tester);
+    expect(find.text(l.rvCodeLine(45)), findsOneWidget);
+    await tester.tap(find.text(l.mCodeAttach));
+    await _settle(tester);
+    expect(find.text(l.mTkAttachedNote), findsOneWidget);
+
+    // each file marked seen; one the snapshot did not hold says why
+    await tester.tap(find.text(l.mCodeSeenFile));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/rounds/1/marks');
+    expect(server.posts.last.$2, {'kind': 'file', 'key': 'demo-web/src/GroupPicker.tsx', 'seen': true});
+    expect(find.text(l.mCodeSeenCount(2, 1)), findsOneWidget);
+    await tester.tap(find.text('1 / 2'));
+    await _settle(tester);
+    await tester.tap(find.text('src/list.ts'));
+    await _settle(tester);
+    expect(find.text(l.rvCodeFileMissingTooLarge), findsOneWidget);
+    await tester.tap(find.text(l.mCodeSeenFile));
+    await _settle(tester);
+    expect(find.text(l.mCodeSeenCount(2, 2)), findsOneWidget);
+
+    // all seen: 审核通过 opens, and the L2 change is confirmed once more
+    await tester.tap(find.text(l.wbReviewApprove('a3f9c21')));
+    await _settle(tester);
+    expect(find.text(l.mTkL2Ack(2)), findsOneWidget);
+    expect(find.text(l.mTkAckLocked), findsOneWidget);
+    await tester.tap(find.text(l.mTkL2Ack(2)));
+    await _settle(tester);
+    expect(find.text(l.mTkAckLocked), findsNothing);
+    await tester.tap(find.text(l.obCancel));
+    await _settle(tester);
+
+    // 发到 PC from the menu
+    await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+    await _settle(tester);
+    await tester.tap(find.text(l.mTkSendToPc));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/send-to-pc');
+    expect(find.text(l.mTkSendToPcDone), findsOneWidget);
+    await tester.tap(find.text(l.plActionOk));
+    await _settle(tester);
+
+    // 打回 takes the line along
+    await tester.tap(find.text(l.mTkReject));
+    await _settle(tester);
+    expect(find.text('GroupPicker.tsx:45'), findsOneWidget);
+    await tester.enterText(find.byType(CupertinoTextField), '第 45 行之后加载态没收起来');
+    await tester.pump();
+    await tester.tap(find.text(l.wbRejectSubmit));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/review');
+    expect(server.posts.last.$2['location'], {
+      'repo': 'demo-web',
+      'path': 'src/GroupPicker.tsx',
+      'line': 45,
+      'text': 'reqRef.current?.abort();',
+    });
     expect(server.clients, {'mobile'});
   });
 }

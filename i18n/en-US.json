@@ -4568,5 +4568,22 @@
   "m.tk.risk.high_risk_path": "a high-risk path",
   "m.tk.risk.dependency_change": "dependencies changed",
   "m.tk.risk.large_change": "a large change",
-  "m.tk.risk.stopped_for_tests": "stopped for its tests before"
+  "m.tk.risk.stopped_for_tests": "stopped for its tests before",
+  "m.tk.reject_note_location": "PC shows this comment and the code location too",
+  "m.tk.attached": "Attached",
+  "m.tk.attached_note": "Attached. It goes to the Bot when you send it back.",
+  "m.tk.detach": "Remove the attached code location",
+  "m.tk.send_to_pc": "Review line by line on PC",
+  "m.tk.send_to_pc_done": "Sent to your computer: open the notice on the desktop app to go on reviewing line by line.",
+  "m.tk.l2_sub_unlock": "The project lets you approve L2 on the phone: mark all {n} files seen under Changes, then approve.",
+  "m.tk.l2_go_code": "View changes",
+  "m.tk.l2_seen_locked": "Mark every file seen to approve {seen}/{n}",
+  "m.tk.l2_ack": "I went through all {n} files on the phone and approve this L2 change",
+  "m.code.title": "Code changes",
+  "m.code.vs_base": "Since start",
+  "m.code.vs_prev": "Since last round",
+  "m.code.pick_title": "Pick a file",
+  "m.code.seen_file": "Done with this file",
+  "m.code.seen_count": "Seen {seen} / {n}",
+  "m.code.attach": "Attach to send-back"
 }

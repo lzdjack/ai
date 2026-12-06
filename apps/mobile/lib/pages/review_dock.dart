@@ -1,0 +1,700 @@
+// The review dock at the bottom of a ticket (定稿图 `移动端`, `移动端-审核与排队` screens 1–2, `移动端-代码与审核`
+// screens 1–2): 打回 and 审核通过 over 本单 AI, with their sheets. Shared by the conversation and the change page.
+// An L2 change is approved on a computer, or on the phone once every file is marked seen when the project allows it
+// (01 §16.4 item 2); the server holds to both.
+import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/export.dart';
+import '../core/change.dart';
+import '../core/session.dart';
+import '../core/theme.dart';
+import '../core/ticket.dart';
+import '../gen/tokens.dart';
+import '../l10n/app_localizations.dart';
+import '../ui/page_parts.dart';
+import '../ui/widgets.dart';
+
+/// 打回 / 审核通过 for the round in review, and 本单 AI under them.
+class ReviewDock extends ConsumerStatefulWidget {
+  const ReviewDock({super.key, required this.id, required this.onUnbuilt});
+  final String id;
+
+  /// 本单 AI is not built on the phone yet
+  final VoidCallback onUnbuilt;
+
+  @override
+  ConsumerState<ReviewDock> createState() => _ReviewDockState();
+}
+
+class _ReviewDockState extends ConsumerState<ReviewDock> {
+  var _busy = false;
+
+  Future<void> _approve(TicketRound r, {required bool l2}) async {
+    if (!l2 && r.delivery!.checks.every((x) => x.ok)) {
+      setState(() => _busy = true);
+      try {
+        await ref.read(ticketProvider(widget.id).notifier).review(approve: true);
+      } on ApiFailure catch (f) {
+        if (mounted) await showFailure(context, f);
+        await ref.read(ticketProvider(widget.id).notifier).reload();
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (_) => _ApproveSheet(id: widget.id, round: r, l2: l2),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    // what the send-back takes along lives as long as the ticket is open
+    ref.watch(attachedProvider(widget.id));
+    final d = ref.watch(ticketProvider(widget.id)).value;
+    final r = d == null ? null : reviewable(d);
+    final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
+    final unlock = l2 && d!.mobileL2Approve;
+    final seen = unlock ? ref.watch(roundProvider((id: widget.id, no: r!.roundNo))).value : null;
+    // without a round waiting for review only 本单 AI is left
+    final Widget approve = r == null
+        ? const SizedBox.shrink()
+        : !l2
+        ? CcPrimaryButton(
+            icon: CupertinoIcons.checkmark_alt,
+            label: l.wbReviewApprove(changeOf(r.delivery!).sha).trim(),
+            busy: _busy,
+            onPressed: () => _approve(r, l2: false),
+          )
+        : !unlock
+        ? _LockedButton(l.mTkL2Locked)
+        : seen == null || seen.seenCount < seen.files.length
+        ? _LockedButton(l.mTkL2SeenLocked(seen?.files.length ?? 0, seen?.seenCount ?? 0))
+        : CcPrimaryButton(
+            icon: CupertinoIcons.checkmark_alt,
+            label: l.wbReviewApprove(changeOf(r.delivery!).sha).trim(),
+            busy: _busy,
+            onPressed: () => _approve(r, l2: true),
+          );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 22),
+      child: CcGlass(
+        blur: true,
+        shadow: true,
+        radius: CcSize.mBarR,
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (r != null) ...[
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: _TintButton(
+                      icon: CupertinoIcons.arrow_uturn_left,
+                      label: l.mTkReject,
+                      onTap: _busy
+                          ? null
+                          : () => showCupertinoModalPopup<void>(
+                              context: context,
+                              builder: (_) => _RejectSheet(id: widget.id, round: r),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(flex: 3, child: approve),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
+            _AiBar(onTap: widget.onUnbuilt),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// How much room the dock takes over the page's content.
+double reviewDockRoom(TicketDetail? d) => d != null && reviewable(d) != null ? 172 : 110;
+
+/// 「发到 PC」, and what came of it in a dialog.
+Future<void> sendToPc(BuildContext context, WidgetRef ref, String id) async {
+  final l = L.of(context);
+  try {
+    await ref.read(ticketProvider(id).notifier).sendToPc();
+    if (context.mounted) await showNote(context, l.mTkSendToPcDone);
+  } on ApiFailure catch (f) {
+    if (context.mounted) await showFailure(context, f);
+  }
+}
+
+/// The 「…」 menu of a ticket: what can be done with it beyond the dock.
+Future<void> showTicketMenu(BuildContext context, WidgetRef ref, String id) async {
+  final l = L.of(context);
+  final pick = await showCupertinoModalPopup<int>(
+    context: context,
+    builder: (context) => CupertinoActionSheet(
+      actions: [CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(0), child: Text(l.mTkSendToPc))],
+      cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(), child: Text(l.mkCancel)),
+    ),
+  );
+  if (pick == 0 && context.mounted) await sendToPc(context, ref, id);
+}
+
+/// A line of text in a dialog with 好的.
+Future<void> showNote(BuildContext context, String text) {
+  final l = L.of(context);
+  return showCupertinoDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (context) => CupertinoAlertDialog(
+      content: Text(text),
+      actions: [
+        CupertinoDialogAction(
+          isDefaultAction: true,
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l.plActionOk),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The server's refusal in a dialog; 「连不上服务」 when there was no answer at all.
+Future<void> showFailure(BuildContext context, ApiFailure f) =>
+    showNote(context, f.offline ? L.of(context).mLoginServerDown : f.message);
+
+/// A check the Bot ran (green) or could not run (orange: someone has to test it).
+class CheckLine extends StatelessWidget {
+  const CheckLine(this.x, {super.key});
+  final Checks x;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final label = checkLabel(l, x.key);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            x.ok ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.exclamationmark_circle_fill,
+            size: 19,
+            color: x.ok ? c.inkGreen : c.orange,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              x.ok ? label : l.mTkUntestedItem(label),
+              style: TextStyle(fontSize: 15, color: x.ok ? c.text : c.inkOrange),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.btn-reject`: the tinted 打回 next to the blue button.
+class _TintButton extends StatelessWidget {
+  const _TintButton({required this.icon, required this.label, this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        height: CcSize.mBtnH,
+        decoration: BoxDecoration(color: tint(c.red, .14), borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 17, color: c.inkRed),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.inkRed),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A button that cannot be pressed yet, with a lock: why is said next to it.
+class _LockedButton extends StatelessWidget {
+  const _LockedButton(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Container(
+      height: CcSize.mBtnH,
+      decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(16)),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(CupertinoIcons.lock, size: 16, color: c.text3),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text3),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.cbar`: 本单 AI at the bottom (not built on the phone yet).
+class _AiBar extends StatelessWidget {
+  const _AiBar({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        height: CcSize.mTouch,
+        padding: const EdgeInsets.only(left: 6, right: 4),
+        decoration: BoxDecoration(
+          color: c.glass2,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: c.stroke),
+        ),
+        child: Row(
+          children: [
+            Container(
+              height: 32,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(10)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(color: c.purple, borderRadius: BorderRadius.circular(6)),
+                    child: const Icon(CupertinoIcons.sparkles, size: 12, color: Color(0xFFFFFFFF)),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    l.mTkAi,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                l.mTkAiPlaceholder,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 15, color: c.text3),
+              ),
+            ),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(color: c.btnPriBg, borderRadius: BorderRadius.circular(12)),
+              child: const Icon(CupertinoIcons.arrow_up, size: 18, color: Color(0xFFFFFFFF)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The sheet's first line: its title and what it is about, 取消 at the right.
+class _SheetHead extends StatelessWidget {
+  const _SheetHead({required this.title, required this.sub});
+  final String title;
+  final String sub;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: c.text),
+              ),
+              const SizedBox(height: 4),
+              Text(sub, style: TextStyle(fontSize: 13, color: c.text3)),
+            ],
+          ),
+        ),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => Navigator.of(context).pop(),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Text(L.of(context).obCancel, style: TextStyle(fontSize: 15, color: c.text2)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 审核通过 with checks the Bot could not run: the box 「我知道有 N 项没测」 has to be ticked first.
+class _ApproveSheet extends ConsumerStatefulWidget {
+  const _ApproveSheet({required this.id, required this.round, this.l2 = false});
+  final String id;
+  final TicketRound round;
+
+  /// an L2 change approved on the phone: every file is marked seen, and that is confirmed once more
+  final bool l2;
+
+  @override
+  ConsumerState<_ApproveSheet> createState() => _ApproveSheetState();
+}
+
+class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
+  var _ack = false;
+  var _ackL2 = false;
+  var _busy = false;
+  String? _error;
+
+  Future<void> _approve() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(ticketProvider(widget.id).notifier).review(approve: true);
+      if (mounted) Navigator.of(context).pop();
+    } on ApiFailure catch (f) {
+      if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final card = widget.round.delivery!;
+    final ch = changeOf(card);
+    final ok = card.checks.where((x) => x.ok).toList();
+    final untested = card.checks.where((x) => !x.ok).toList();
+    final label = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text2);
+    return CcSheet(
+      children: [
+        _SheetHead(title: l.mTkApproveTitle(widget.round.roundNo), sub: l.mTkApproveTarget(ch.files, ch.sha)),
+        const SizedBox(height: 16),
+        Text(l.mTkVerified(ok.length), style: label),
+        const SizedBox(height: 8),
+        if (ok.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: c.fill,
+              borderRadius: BorderRadius.circular(CcSize.rXl),
+              border: Border.all(color: c.stroke),
+            ),
+            child: Column(children: [for (final x in ok) CheckLine(x)]),
+          ),
+        if (untested.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text(
+            l.mTkUntestedTitle(untested.length),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.inkOrange),
+          ),
+          for (final x in untested)
+            CcNotice(
+              icon: CupertinoIcons.exclamationmark_circle_fill,
+              title: checkLabel(l, x.key),
+              sub: l.mTkFocusText,
+            ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              CcTag(l.mTkFocusTag, tone: CcTagTone.orange),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(l.mTkFocusText, style: TextStyle(fontSize: 13, color: c.text2)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              CcCheckbox(value: _ack, onChanged: (v) => setState(() => _ack = v), label: l.mTkAck(untested.length)),
+              const Spacer(),
+              Text(l.mTkAckRequired, style: TextStyle(fontSize: 12, color: c.text3)),
+            ],
+          ),
+        ],
+        if (widget.l2) ...[
+          CcNotice(
+            icon: CupertinoIcons.lock_fill,
+            title: l.mTkL2Title(card.riskReasons.map((x) => riskReason(l, x)).nonNulls.join('、')),
+            sub: l.mTkL2SubUnlock(ch.files),
+            red: true,
+          ),
+          const SizedBox(height: 8),
+          CcCheckbox(value: _ackL2, onChanged: (v) => setState(() => _ackL2 = v), label: l.mTkL2Ack(ch.files)),
+        ],
+        const SizedBox(height: 10),
+        if ((_ack || untested.isEmpty) && (_ackL2 || !widget.l2))
+          CcPrimaryButton(
+            icon: CupertinoIcons.checkmark_alt,
+            label: l.wbReviewApprove(ch.sha).trim(),
+            busy: _busy,
+            onPressed: _approve,
+          )
+        else
+          _LockedButton(l.mTkAckLocked),
+        if (_error != null) CcErrorText(_error!),
+        const SizedBox(height: 10),
+        Center(
+          child: Text(l.mTkApproveNote, style: TextStyle(fontSize: 12, color: c.text3)),
+        ),
+      ],
+    );
+  }
+}
+
+/// 打回: the reason goes to the Bot as it is written; a kind can be picked under it.
+class _RejectSheet extends ConsumerStatefulWidget {
+  const _RejectSheet({required this.id, required this.round});
+  final String id;
+  final TicketRound round;
+
+  @override
+  ConsumerState<_RejectSheet> createState() => _RejectSheetState();
+}
+
+class _RejectSheetState extends ConsumerState<_RejectSheet> {
+  final _text = TextEditingController();
+  ReviewRequestRejectCategory? _cat;
+  var _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _text.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final at = ref.read(attachedProvider(widget.id));
+      await ref
+          .read(ticketProvider(widget.id).notifier)
+          .review(approve: false, comment: _text.text.trim(), category: _cat, location: at?.wire);
+      ref.read(attachedProvider(widget.id).notifier).set(null);
+      if (mounted) Navigator.of(context).pop();
+    } on ApiFailure catch (f) {
+      if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final sha = changeOf(widget.round.delivery!).sha;
+    final at = ref.watch(attachedProvider(widget.id));
+    final ready = _text.text.trim().isNotEmpty && !_busy;
+    final cats = [
+      (ReviewRequestRejectCategory.stillBroken, l.wbRejectCatStillBroken),
+      (ReviewRequestRejectCategory.insufficientVerification, l.wbRejectCatInsufficientVerification),
+      (ReviewRequestRejectCategory.approachRejected, l.wbRejectCatApproachRejected),
+    ];
+    return CcSheet(
+      children: [
+        _SheetHead(
+          title: l.wbRejectTitle(widget.round.roundNo),
+          sub: [if (sha.isNotEmpty) '${l.wbReviewTarget} $sha', l.wbRejectToBot].join(' · '),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          l.wbRejectReason,
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text2),
+        ),
+        const SizedBox(height: 8),
+        CupertinoTextField(
+          controller: _text,
+          autofocus: true,
+          minLines: 3,
+          maxLines: 6,
+          placeholder: l.wbRejectPlaceholder,
+          padding: const EdgeInsets.all(14),
+          style: TextStyle(fontSize: 16, color: c.text, height: 1.5),
+          placeholderStyle: TextStyle(fontSize: 16, color: c.text3, height: 1.5),
+          decoration: BoxDecoration(
+            color: c.glass2,
+            borderRadius: BorderRadius.circular(CcSize.rXl),
+            border: Border.all(color: c.focusRing, width: 1.5),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (v, t) in cats)
+              CcChip(label: t, on: _cat == v, onTap: () => setState(() => _cat = _cat == v ? null : v)),
+          ],
+        ),
+        if (at != null) ...[
+          const SizedBox(height: 16),
+          Text(
+            l.mTkAttached,
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text2),
+          ),
+          const SizedBox(height: 8),
+          AttachedChip(at, onRemove: () => ref.read(attachedProvider(widget.id).notifier).set(null)),
+        ],
+        const SizedBox(height: 18),
+        GestureDetector(
+          onTap: ready ? _send : null,
+          child: AnimatedOpacity(
+            duration: CcDur.fast,
+            opacity: ready || _busy ? 1 : .5,
+            child: Container(
+              height: CcSize.mBtnH,
+              decoration: BoxDecoration(color: c.btnDangerBg, borderRadius: BorderRadius.circular(16)),
+              child: _busy
+                  ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF))
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(CupertinoIcons.arrow_uturn_left, size: 17, color: Color(0xFFFFFFFF)),
+                        const SizedBox(width: 7),
+                        Text(
+                          l.wbRejectSubmit,
+                          style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 16, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+        if (_error != null) CcErrorText(_error!),
+        const SizedBox(height: 10),
+        Center(
+          child: Text(
+            at == null ? l.mTkRejectNote : l.mTkRejectNoteLocation,
+            style: TextStyle(fontSize: 12, color: c.text3),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The code line a send-back takes along: 「[M] GroupPicker.tsx:49  ×」.
+class AttachedChip extends StatelessWidget {
+  const AttachedChip(this.at, {super.key, required this.onRemove});
+  final CodeLocation at;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(11, 9, 4, 9),
+      decoration: BoxDecoration(
+        color: c.fill,
+        borderRadius: BorderRadius.circular(CcSize.rXl),
+        border: Border.all(color: c.stroke),
+      ),
+      child: Row(
+        children: [
+          FileBadge(at.status),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              at.short,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontFamily: 'Menlo', fontSize: 13, fontWeight: FontWeight.w600, color: c.text),
+            ),
+          ),
+          CupertinoButton(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(36, 36),
+            onPressed: onRemove,
+            child: Semantics(
+              label: l.mTkDetach,
+              child: Icon(CupertinoIcons.xmark, size: 15, color: c.text3),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.tag`: a file's A / M / D in its colour.
+class FileBadge extends StatelessWidget {
+  const FileBadge(this.status, {super.key});
+  final DiffFileStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final (ink, bg) = switch (status) {
+      DiffFileStatus.a => (c.inkGreen, c.green),
+      DiffFileStatus.d => (c.inkRed, c.red),
+      _ => (c.inkOrange, c.orange),
+    };
+    return Container(
+      width: 22,
+      height: 22,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: tint(bg, .16), borderRadius: BorderRadius.circular(6)),
+      child: Text(
+        status.json ?? 'M',
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: ink),
+      ),
+    );
+  }
+}
