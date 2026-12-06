@@ -40,6 +40,7 @@ import {
   useAudience,
   type Audience,
 } from './plugin-install.tsx';
+import { PublishDrawer, type PublishCalls } from './plugin-publish.tsx';
 import { PluginSettingsDrawer, type PluginSettingsCalls } from './plugin-settings.tsx';
 import { PluginMark } from './plugin-slots.tsx';
 import { Dialog } from './review-dialogs.tsx';
@@ -47,6 +48,8 @@ import { SmallDialog } from './settings-parts.tsx';
 
 export interface MarketCalls extends PluginSettingsCalls {
   own: OwnPluginCalls;
+  /** 发布: who sees one of the workspace's own (06 §12.6 第 2 条) */
+  publish: PublishCalls;
   modules(): Promise<ModuleList>;
   install(id: string, body: InstallModuleRequest): Promise<ModuleRow>;
   setState(id: string, body: SetModuleStateRequest): Promise<ModuleRow>;
@@ -126,6 +129,8 @@ export function PluginMarket(p: {
   const [act, setAct] = useState<{ kind: Act; id: string } | null>(null);
   /** a plugin of the workspace's own that is made or changed */
   const [making, setMaking] = useState<{ kind: CustomKind; id: string | null } | null>(null);
+  /** the plugin whose 发布 drawer is open */
+  const [publishing, setPublishing] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -262,6 +267,7 @@ export function PluginMarket(p: {
             m={open}
             onAct={(kind) => setAct({ kind, id: open.id })}
             onEdit={() => open.custom && setMaking({ kind: open.custom.kind, id: open.id })}
+            onPublish={() => setPublishing(open.id)}
             onConnectors={p.onConnectors}
             calls={calls}
             audience={audience}
@@ -316,6 +322,15 @@ export function PluginMarket(p: {
             void load();
           }}
           onClose={() => setMarket(null)}
+        />
+      ) : null}
+      {publishing ? (
+        <PublishDrawer
+          id={publishing}
+          calls={calls.publish}
+          audience={audience}
+          onDone={() => void load().then(() => setPublishing(null))}
+          onClose={() => setPublishing(null)}
         />
       ) : null}
       {making ? (
@@ -500,6 +515,8 @@ function Detail(p: {
   onAct: (k: Act) => void;
   /** one of the workspace's own */
   onEdit: () => void;
+  /** 发布: one of the workspace's own, not from an external market */
+  onPublish: () => void;
   onConnectors: () => void;
   calls: MarketCalls;
   audience: Audience | null;
@@ -609,6 +626,11 @@ function Detail(p: {
           {can && m.custom && installed(m) ? (
             <button type="button" className="cc-btn mk-set" onClick={p.onEdit}>
               {t('mk.own.edit')}
+            </button>
+          ) : null}
+          {m.custom && m.package?.from_here && !m.market ? (
+            <button type="button" className="cc-btn mk-set" onClick={p.onPublish}>
+              {t('pub.open')}
             </button>
           ) : null}
           {!can ? null : !installed(m) ? (

@@ -21,6 +21,8 @@ import {
   type SaveYamlRequest,
   type SetVisibilityRequest,
   grants,
+  PLUGIN_VISIBILITIES,
+  type PluginVisibility,
   VISIBILITY_KEYS,
 } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -94,7 +96,11 @@ async function existing(
   return r;
 }
 
-const wire = (r: CustomEntity, key: string | null, userId: string): CustomPlugin => {
+const wire = (
+  r: CustomEntity,
+  key: string | null,
+  userId: string,
+): Omit<CustomPlugin, 'levels'> => {
   const m = r.kind === 'mcp' ? mcpOf(r) : null;
   return {
     id: r.moduleId,
@@ -123,9 +129,14 @@ const wire = (r: CustomEntity, key: string | null, userId: string): CustomPlugin
   };
 };
 
-const wireOf = (masterKey: Buffer, r: CustomEntity, userId: string) => {
+const wireOf = (masterKey: Buffer, r: CustomEntity, userId: string, perms: Set<string>) => {
   const kid = r.kind === 'mcp' ? mcpOf(r).kid : null;
-  return wire(r, kid && signingKey(masterKey, r.workspaceId, r.moduleId, kid), userId);
+  return {
+    ...wire(r, kid && signingKey(masterKey, r.workspaceId, r.moduleId, kid), userId),
+    levels: Object.fromEntries(
+      PLUGIN_VISIBILITIES.map((v) => [v, grants(perms, VISIBILITY_KEYS[v])]),
+    ) as Record<PluginVisibility, boolean>,
+  };
 };
 
 type PackageRow = typeof pluginPackages.$inferSelect;
@@ -259,7 +270,7 @@ export function saveYaml(
   req: SaveYamlRequest,
 ): Promise<CustomPlugin> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await actorPerms(tx, userId, CREATE);
+    const perms = await actorPerms(tx, userId, CREATE);
     await lockModules(tx, ctx);
     const was = id ? await existing(tx, userId, id, 'yaml') : null;
     const { spec, issues } = await read(tx, req.source, was);
@@ -274,7 +285,7 @@ export function saveYaml(
       manifest: yamlManifest(moduleId, spec, req.place),
       rev: req.rev,
     });
-    return wireOf(s.masterKey, row, userId);
+    return wireOf(s.masterKey, row, userId, perms);
   });
 }
 
@@ -379,7 +390,7 @@ export async function saveMcp(
   // what each does is what the service says now
   const found = await offeredBy(reach);
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await actorPerms(tx, userId, CREATE);
+    const perms = await actorPerms(tx, userId, CREATE);
     await lockModules(tx, ctx);
     const was = id ? await existing(tx, userId, id, 'mcp') : null;
     const shown = new Set(appsOf(found).map((x) => x.uri));
@@ -425,7 +436,7 @@ export async function saveMcp(
         scope: tokenScope(req.who),
         values: { [TOKEN_FIELD]: req.token },
       });
-    return wireOf(s.masterKey, row, userId);
+    return wireOf(s.masterKey, row, userId, perms);
   });
 }
 
@@ -439,8 +450,8 @@ export function getCustom(
   id: string,
 ): Promise<CustomPlugin> {
   return inWorkspace(db, userId, ws, async (tx) => {
-    await actorPerms(tx, userId, CREATE);
-    return wireOf(s.masterKey, await existing(tx, userId, id), userId);
+    const perms = await actorPerms(tx, userId, CREATE);
+    return wireOf(s.masterKey, await existing(tx, userId, id), userId, perms);
   });
 }
 
@@ -546,6 +557,6 @@ export function setVisibility(
       before: logged(before, name),
       after: logged(after!, name),
     });
-    return wireOf(s.masterKey, (await customRow(tx, id))!, userId);
+    return wireOf(s.masterKey, (await customRow(tx, id))!, userId, perms);
   });
 }

@@ -557,3 +557,36 @@ em.mk-sync {
 .ob-lnk.mk-market-rm {
   color: var(--ink-red);
 }
+
+/* —— 发布（定稿图 PC-插件市场-发布可见范围）—— */
+.pub-opt.is-off {
+  cursor: default;
+  opacity: 0.55;
+}
+.pub-chips {
+  margin-top: 8px;
+}
+.pub-chips .cc-chip {
+  gap: 4px;
+}
+.pub-x {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.pub-pick {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+.pub-ver {
+  align-items: center;
+}
+.pub-ver-v {
+  width: 160px;
+  flex: none;
+}

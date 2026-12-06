@@ -170,12 +170,19 @@ function stateOf(
   return row && snapshotExpiry(s, row)!.getTime() > Date.now() ? 'uninstalled' : 'not_installed';
 }
 
-/** StaticBuiltinPluginProvider: what is loaded, seen through workspace_modules. */
-async function modulesOf(tx: Tx, s: SourceSettings): Promise<Map<string, Module>> {
-  const own = await customOffers(tx);
+/**
+ * StaticBuiltinPluginProvider: what is loaded, seen through workspace_modules. `only`: just that plugin,
+ * without reading the whole public catalog.
+ */
+async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<string, Module>> {
+  const own = await customOffers(tx, only);
   const offers = catalogOf(s.connectors, s.modules);
   for (const [id, x] of own) offers.set(id, x.manifest);
   const rows = new Map((await moduleRows(tx)).map((m) => [m.moduleId, m]));
+  if (only) {
+    for (const id of [...offers.keys()]) if (id !== only) offers.delete(id);
+    for (const id of [...rows.keys()]) if (id !== only) rows.delete(id);
+  }
   const connected = await connectedPlugins(tx);
   const out = new Map<string, Module>();
   for (const id of [...new Set([...offers.keys(), ...rows.keys()])].sort()) {
@@ -198,7 +205,7 @@ async function modulesOf(tx: Tx, s: SourceSettings): Promise<Map<string, Module>
 }
 
 async function moduleOf(tx: Tx, s: SourceSettings, id: string): Promise<Module> {
-  const m = (await modulesOf(tx, s)).get(id);
+  const m = (await modulesOf(tx, s, id)).get(id);
   if (!m) throw new ApiFailure(404, 'module.not_found');
   return m;
 }

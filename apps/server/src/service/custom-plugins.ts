@@ -109,9 +109,44 @@ export const mcpOf = (r: CustomEntity) => r.spec as McpSpec;
 
 const CURRENT_WS = sql`nullif(current_setting('app.current_workspace_id', true), '')::uuid`;
 
+type PackageRow = typeof pluginPackages.$inferSelect;
+type VersionRow = typeof pluginVersions.$inferSelect;
+
+/**
+ * The public catalog: platform-level and the same for every workspace, so each process keeps it parsed
+ * and reads it again only once a package in it changed — on every market request it grew with the
+ * catalog (07 M2v-8 压测). The stamp is a digest of the packages' rows, so any change to one is seen,
+ * made by the core or straight in the database; versions are never changed once written.
+ */
+let catalog: { stamp: string; rows: { p: PackageRow; newest: VersionRow }[] } | null = null;
+
+async function publicCatalog(tx: Tx) {
+  const r = await tx.execute<{ stamp: string | null }>(
+    sql`select md5(string_agg(p::text, ',' order by p.id)) as stamp from ${pluginPackages} p
+         where p.deleted_at is null and p.visibility = 'public'`,
+  );
+  const stamp = r.rows[0]!.stamp ?? '';
+  if (catalog?.stamp === stamp) return catalog.rows;
+  const rows = await tx
+    .select({ p: pluginPackages, newest: pluginVersions })
+    .from(pluginPackages)
+    .innerJoin(
+      pluginVersions,
+      and(
+        eq(pluginVersions.packageId, pluginPackages.id),
+        eq(pluginVersions.version, pluginPackages.version),
+      ),
+    )
+    .where(and(isNull(pluginPackages.deletedAt), eq(pluginPackages.visibility, 'public')));
+  catalog = { stamp, rows };
+  return rows;
+}
+
 /**
  * The packages a workspace reads (global tables, so the workspace is named here): the ones made in it,
  * the public ones and the ones it installed, removed or not. Whose they are to see is visibleTo's.
+ * `installed`: only the ones installed here, as calls to them go — the public catalog is not read on
+ * every call.
  */
 async function packagesOf(
   tx: Tx,
@@ -120,6 +155,8 @@ async function packagesOf(
 ): Promise<CustomEntity[]> {
   const live = and(isNull(workspaceModules.deletedAt), ne(workspaceModules.status, 'uninstalled'));
   const installed = alias(pluginVersions, 'installed_version');
+  // the whole list at the newest versions: the public catalog comes from publicCatalog
+  const all = at === 'latest' && !moduleId;
   const rows = await tx
     .select({
       p: pluginPackages,
@@ -148,53 +185,69 @@ async function packagesOf(
     .where(
       and(
         moduleId ? eq(pluginPackages.moduleId, moduleId) : undefined,
-        or(
-          and(
-            isNull(pluginPackages.deletedAt),
-            or(
-              eq(pluginPackages.ownerWorkspaceId, CURRENT_WS),
-              eq(pluginPackages.visibility, 'public'),
+        at === 'installed'
+          ? isNotNull(workspaceModules.id)
+          : or(
+              and(
+                isNull(pluginPackages.deletedAt),
+                or(
+                  eq(pluginPackages.ownerWorkspaceId, CURRENT_WS),
+                  all ? undefined : eq(pluginPackages.visibility, 'public'),
+                ),
+              ),
+              isNotNull(workspaceModules.id),
             ),
-          ),
-          isNotNull(workspaceModules.id),
-        ),
       ),
     );
   // a version installed before versions were kept may be missing: then the newest
-  return rows.map(({ p, newest, installed, runBy, serviceUrl }) => {
+  const out = rows.map(({ p, newest, installed, runBy, serviceUrl }) => {
     const v = installed ?? newest;
     // calls go only to the workspace's own service once it runs one (06 §12.6 第 4 条)
     const own = at === 'installed' && p.kind === 'mcp' && runBy === 'self' && serviceUrl;
-    const spec = own ? { ...(v.spec as McpSpec), url: serviceUrl } : v.spec;
-    return {
-      id: p.id,
-      moduleId: p.moduleId,
-      kind: p.kind as CustomKind,
-      workspaceId: p.ownerWorkspaceId,
-      ownerUserId: p.ownerUserId,
-      visibility: p.visibility as PluginVisibility,
-      shareUserIds: p.shareUserIds,
-      shareDepartmentIds: p.shareDepartmentIds,
-      latest: p.version,
-      rev: p.rev,
-      deletedAt: p.deletedAt,
-      version: v.version,
-      source: v.source,
-      spec,
-      place: v.place,
-      manifestJson: v.manifestJson,
+    return entityOf(p, v, own ? { ...(v.spec as McpSpec), url: serviceUrl } : v.spec, {
       runBy: (runBy as RunBy | null) ?? null,
       serviceUrl: serviceUrl ?? null,
-      verified: !!p.verifiedAt,
-      marketId: p.marketId,
-    };
+    });
   });
+  if (!all) return out;
+  const here = new Set(out.map((r) => r.moduleId));
+  for (const { p, newest } of await publicCatalog(tx))
+    if (!here.has(p.moduleId))
+      out.push(entityOf(p, newest, newest.spec, { runBy: null, serviceUrl: null }));
+  return out;
 }
+
+const entityOf = (
+  p: PackageRow,
+  v: VersionRow,
+  spec: unknown,
+  run: { runBy: RunBy | null; serviceUrl: string | null },
+): CustomEntity => ({
+  id: p.id,
+  moduleId: p.moduleId,
+  kind: p.kind as CustomKind,
+  workspaceId: p.ownerWorkspaceId,
+  ownerUserId: p.ownerUserId,
+  visibility: p.visibility as PluginVisibility,
+  shareUserIds: p.shareUserIds,
+  shareDepartmentIds: p.shareDepartmentIds,
+  latest: p.version,
+  rev: p.rev,
+  deletedAt: p.deletedAt,
+  version: v.version,
+  source: v.source,
+  spec,
+  place: v.place,
+  manifestJson: v.manifestJson,
+  ...run,
+  verified: !!p.verifiedAt,
+  marketId: p.marketId,
+});
 
 /** The packages on offer to the workspace, at their newest version. */
 export const customRows = (tx: Tx) => packagesOf(tx, 'latest');
 
-/** The packages as calls to them go: the version installed here, else the newest. */
+/** The packages installed here, as calls to them go: the version installed, else the newest. */
 export const installedRows = (tx: Tx) => packagesOf(tx, 'installed');
 
 /** One package made in this workspace and not removed, at its newest version; null otherwise. */
@@ -252,10 +305,10 @@ export function visibleTo(r: CustomEntity, v: Viewer): boolean {
   );
 }
 
-/** The packages on offer to the workspace, with what each was made from. */
-export async function customOffers(tx: Tx) {
+/** The packages on offer to the workspace, with what each was made from; `moduleId`: only that one. */
+export async function customOffers(tx: Tx, moduleId?: string) {
   return new Map(
-    (await customRows(tx)).map((r) => [
+    (await packagesOf(tx, 'latest', moduleId)).map((r) => [
       r.moduleId,
       { kind: r.kind, place: placeOf(r), manifest: r.manifestJson as PluginManifest, row: r },
     ]),
