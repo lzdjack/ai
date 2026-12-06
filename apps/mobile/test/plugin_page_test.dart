@@ -51,13 +51,21 @@ Map<String, Object?> _module(String id, String name, {bool official = false, boo
   'state': 'enabled',
   'projected': false,
   'official': official,
+  'origin': custom ? 'here' : 'official',
+  'market': null,
   'contributes': const <String, Object?>{},
   'permissions': const <Object>[],
   'host_scopes': const <String>[],
   'snapshot_expires_at': null,
   'upgradable': false,
   'manage': {'visible': true, 'allowed': true, 'reason_code': null},
+  'install_policy': null,
+  'for_me': null,
   'custom': custom ? {'kind': 'mcp', 'place': 'both'} : null,
+  'package': null,
+  'service': null,
+  'call_limits': null,
+  'rev': 1,
 };
 
 /// The server, as far as plugin pages go; sign-in and the home list as in app_test.dart.
