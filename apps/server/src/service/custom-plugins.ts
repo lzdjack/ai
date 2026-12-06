@@ -6,7 +6,6 @@ import crypto from 'node:crypto';
 import {
   APP_SLOTS,
   extKey,
-  isCustomId,
   isSlot,
   type CustomKind,
   type CustomPlace,
@@ -94,6 +93,12 @@ export interface McpSpec {
   hosted?: boolean;
   /** how others run it themselves (M2v-4); missing: they cannot */
   deploy?: McpDeploy | null;
+  /**
+   * the service gave its manifest (06 §12.7 第 2 条): the plugin is what it says, each call carries a
+   * credential the core signs and the tools are checked against it. false or missing: a draft made of
+   * the service's tools (「未声明清单」)
+   */
+  declared?: boolean;
 }
 
 /** The view of an interface the admin placed: `app-<n>`, in the order of `apps`. */
@@ -500,6 +505,8 @@ export interface RemoteCode {
   module: ServedModule;
   fixed: McpTarget | null;
   spec: McpSpec | null;
+  /** the workspace the package was made in: its signing key goes by it */
+  owner: string | null;
 }
 
 export type Target = RemoteCode | { kind: 'yaml'; spec: YamlSpec };
@@ -512,16 +519,18 @@ export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string)
   const service = s.integrations;
   return (id) => {
     const module = service?.modules.get(id);
-    if (service && module) return { kind: 'remote', module, fixed: service.target, spec: null };
-    const r = isCustomId(id) ? own.get(id) : undefined;
+    if (service && module)
+      return { kind: 'remote', module, fixed: service.target, spec: null, owner: null };
+    const r = own.get(id);
     if (!r) return null;
     if (r.kind !== 'mcp') return { kind: 'yaml', spec: yamlOf(r) };
     const spec = mcpOf(r);
     return {
       kind: 'remote',
-      module: remoteModule(r.manifestJson as PluginManifest, spec.tools),
+      module: remoteModule(r.manifestJson as PluginManifest, spec.tools, !!spec.declared),
       fixed: null,
       spec,
+      owner: r.workspaceId,
     };
   };
 }
@@ -566,29 +575,50 @@ function signToken(
 }
 
 /**
- * How a service is reached for one person: with their own token (or the shared one), or with a token
- * signed for this call. 409 when there is none to use.
+ * How a service is reached for one call. A declared plugin's service always gets a short-lived
+ * credential the core signs (06 §12.7 第 8 条) — for its address, the workspace and plugin, whoever acts
+ * — with the key of the package (`owner`'s), which its author is shown; it keeps the tenants apart by
+ * `ws`. A draft's: the person's own token (or the shared one), or a token signed in their name. 409
+ * when there is none to use.
  */
 export async function reachOf(
   tx: Tx,
   masterKey: Buffer,
   workspaceId: string,
   moduleId: string,
-  spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid'>,
+  spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid' | 'declared'>,
   settings: Record<string, unknown>,
   userId: string | null,
+  owner: string = workspaceId,
 ): Promise<McpTarget> {
+  const person = async () => {
+    if (!userId) return null;
+    const [u] = await tx
+      .select({ email: users.email, name: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId));
+    return u ?? null;
+  };
+  const aud = new URL(spec.url).origin;
+  if (spec.declared) {
+    if (!spec.kid) throw new ApiFailure(409, 'custom.token_missing');
+    const u = await person();
+    const key = signingKey(masterKey, owner, moduleId, spec.kid);
+    return {
+      url: spec.url,
+      token: signToken(key, spec.kid, {
+        aud,
+        ws: workspaceId,
+        plugin: moduleId,
+        ...(u ? { sub: userId, email: u.email, name: u.name } : {}),
+      }),
+    };
+  }
   if (spec.who === 'none') return { url: spec.url, token: null };
   if (spec.who === 'person' && spec.how === 'signed') {
-    const [u] = userId
-      ? await tx
-          .select({ email: users.email, name: users.displayName })
-          .from(users)
-          .where(eq(users.id, userId))
-      : [];
+    const u = await person();
     if (!u || !spec.kid) throw new ApiFailure(409, 'custom.token_missing');
     const key = signingKey(masterKey, workspaceId, moduleId, spec.kid);
-    const aud = new URL(spec.url).origin;
     return {
       url: spec.url,
       token: signToken(key, spec.kid, { sub: userId, email: u.email, name: u.name, aud }),
@@ -599,7 +629,7 @@ export async function reachOf(
   return { url: spec.url, token };
 }
 
-/** How a remote plugin's service is reached for one person (none: an event, a slot). */
+/** How a remote plugin's service is reached for one call (none: an event, a slot). */
 export const reachFor = (
   tx: Tx,
   masterKey: Buffer,
@@ -611,7 +641,16 @@ export const reachFor = (
 ): Promise<McpTarget> =>
   code.fixed
     ? Promise.resolve(code.fixed)
-    : reachOf(tx, masterKey, workspaceId, moduleId, code.spec!, settings, userId);
+    : reachOf(
+        tx,
+        masterKey,
+        workspaceId,
+        moduleId,
+        code.spec!,
+        settings,
+        userId,
+        code.owner ?? workspaceId,
+      );
 
 /** `{{ticket}}`, `{{title}}` and `{{project}}` in a step's texts, as the ticket has them. */
 export const fillText = (v: unknown, values: Record<string, string>): unknown =>

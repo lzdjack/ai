@@ -285,37 +285,43 @@ describe('企业 MCP 服务整插件启用（06 §12.2「企业的界面」）',
   });
   afterAll(() => board?.close());
 
-  it('登记不用勾工具：服务给的全都进来，会改东西的照样要角色授权', async () => {
+  it('登记不用勾工具：服务给的全都进来；没写清单的一律当会改东西，要角色授权', async () => {
     own = await ok<CustomPlugin>('owner', 'POST', '/own-plugins/mcp', body());
     expect(own.mcp!.tools).toEqual(['list_items', 'add_item', 'move_item']);
-    const keys = (await row('owner', own.id)).permissions.map((p) => p.key);
-    expect(keys).toEqual(['view', 'do_add_item', 'do_move_item'].map((k) => `ext:${own.id}:${k}`));
+    expect(own.mcp!.declared).toBe(false);
+    const m = await row('owner', own.id);
+    expect(m.undeclared).toBe(true);
+    // the service says list_items only reads; a draft does not take its word (06 §12.7 第 7 条)
+    expect(m.permissions.map((p) => p.key)).toEqual(
+      ['do_list_items', 'do_add_item', 'do_move_item'].map((k) => `ext:${own.id}:${k}`),
+    );
     expect((await press('fe', own.id, 'list-items')).status).toBe(403);
-    expect((await grant('fe', `ext:${own.id}:view`)).status).toBe(200);
+    expect((await grant('fe', `ext:${own.id}:do_list_items`)).status).toBe(200);
     expect((await press('fe', own.id, 'list-items')).status).toBe(200);
     expect((await press('fe', own.id, 'add-item')).status).toBe(403);
   });
 
-  it('服务新加的工具：刷新后随插件生效；没授权的角色仍用不了；新权限键不复核不生效', async () => {
+  it('服务新加的工具：刷新后等复核，旧版本照跑；同意并升级后给了角色才能用', async () => {
     board.grow();
-    expect((await press('fe', own.id, 'count-items')).status).toBe(404);
     own = await ok<CustomPlugin>('owner', 'PUT', `/own-plugins/mcp/${own.id}`, {
       ...body(),
       rev: own.rev,
     });
     expect(own.mcp!.tools).toContain('count_items');
-
-    const counted = await press('fe', own.id, 'count-items');
-    expect([counted.status, text(counted)]).toEqual([200, '共 2 项']);
-    expect((await press('qa', own.id, 'count-items')).status).toBe(403);
-
-    const clear = `ext:${own.id}:do_clear_items`;
+    // new capabilities need the review (06 §12.7 第 2 条): the version installed runs till then
     const m = await row('owner', own.id);
-    expect(m.permissions.find((p) => p.key === clear)?.pending).toBe(true);
-    expect(await grant('fe', clear)).toMatchObject({ body: { code: 'module.review_pending' } });
-    expect((await press('fe', own.id, 'clear-items')).status).toBe(403);
+    expect(m.upgradable).toBe(true);
+    expect(m.review!.map((x) => `${x.kind}:${x.name}`).sort()).toEqual([
+      'capability:clear-items',
+      'capability:count-items',
+    ]);
+    expect((await press('fe', own.id, 'count-items')).status).toBe(404);
+    expect((await press('fe', own.id, 'list-items')).status).toBe(200);
 
-    await ok('owner', 'POST', `/modules/${own.id}/permissions/approve`, { keys: [clear] });
+    await ok('owner', 'POST', `/modules/${own.id}/upgrade?approve=true`);
+    const clear = `ext:${own.id}:do_clear_items`;
+    expect((await row('owner', own.id)).review).toBeNull();
+    expect((await press('fe', own.id, 'clear-items')).status).toBe(403);
     expect((await grant('fe', clear)).status).toBe(200);
     expect((await press('fe', own.id, 'clear-items')).status).toBe(200);
     expect(board.items).toEqual([]);

@@ -97,6 +97,23 @@ export function urlAllowed(raw: string): boolean {
   return net.isIP(h) ? addressAllowed(h, h) : true;
 }
 
+/**
+ * An author-hosted plugin service is reached over https (06 §12.7 第 9 条): its credentials and the
+ * settings each call carries cross networks. Only this machine's own address may be plain http — a
+ * service under development; a cloud deployment refuses it anyway.
+ */
+export function hostedUrlAllowed(raw: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol === 'https:') return true;
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  return u.protocol === 'http:' && (host === 'localhost' || host === '::1' || /^127\./.test(host));
+}
+
 /** Marks the refusal of a resolved address, so a caller tells it from an unreachable service. */
 export const REFUSED_CODE = 'CC_ADDRESS_REFUSED';
 

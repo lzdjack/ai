@@ -6,6 +6,7 @@ import {
   CAPABILITY_META,
   CONNECTOR_META,
   FIELD_ORDER,
+  MANIFEST_URI,
   MODULE_META,
   SLOT_META,
   VIEW_META,
@@ -29,7 +30,15 @@ export interface McpTarget {
  * service itself said when it refused, written by the plugin for people.
  */
 export class McpError extends Error {
-  readonly code: 'unreachable' | 'timeout' | 'sign_in' | 'not_mcp' | 'refused' | 'too_large';
+  readonly code:
+    | 'unreachable'
+    | 'timeout'
+    | 'sign_in'
+    | 'not_mcp'
+    | 'refused'
+    | 'too_large'
+    /** the tool at the service is not the one the plugin's manifest describes (06 §12.7 第 2 条) */
+    | 'mismatch';
   readonly reason: string | null;
   constructor(code: McpError['code'], detail: string, reason?: string) {
     super(detail.slice(0, 500));
@@ -101,7 +110,7 @@ async function replyOf(res: Response, id: number): Promise<Reply> {
 async function exchange<T>(
   target: McpTarget,
   timeoutMs: number,
-  fn: (ask: (method: string, params: object) => Promise<unknown>) => Promise<T>,
+  fn: (ask: Ask) => Promise<T>,
 ): Promise<T> {
   if (!mcpUrlAllowed(target.url)) throw new McpError('refused', 'this address is not allowed');
   const stop = new AbortController();
@@ -249,22 +258,94 @@ export function toolsOf(raws: unknown[], out: RemoteTool[] = []): RemoteTool[] {
   return out;
 }
 
+type Ask = (method: string, params: object) => Promise<unknown>;
+
+async function listTools(ask: Ask): Promise<RemoteTool[]> {
+  const out: RemoteTool[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = (await ask('tools/list', cursor ? { cursor } : {})) as {
+      tools?: unknown;
+      nextCursor?: unknown;
+    } | null;
+    if (!Array.isArray(page?.tools)) throw new McpError('not_mcp', 'no list of tools');
+    toolsOf(page.tools as unknown[], out);
+    cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
+  } while (cursor && out.length < 200);
+  return out;
+}
+
 /** Every tool the service offers; a page it cannot read ends the list. */
 export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTool[]> {
+  return exchange(target, timeoutMs, listTools);
+}
+
+const MANIFEST_LIMIT = 200_000;
+
+/**
+ * What a service is (06 §12.7 第 2 条): the manifest it keeps at `cloudcraft://manifest`, null when it
+ * keeps none (a plain MCP service), and its tools. The manifest is the stranger's JSON, checked by the
+ * caller.
+ */
+export function mcpDescribe(
+  target: McpTarget,
+  timeoutMs: number,
+): Promise<{ manifest: unknown; tools: RemoteTool[] }> {
   return exchange(target, timeoutMs, async (ask) => {
-    const out: RemoteTool[] = [];
-    let cursor: string | undefined;
-    do {
-      const page = (await ask('tools/list', cursor ? { cursor } : {})) as {
-        tools?: unknown;
-        nextCursor?: unknown;
-      } | null;
-      if (!Array.isArray(page?.tools)) throw new McpError('not_mcp', 'no list of tools');
-      toolsOf(page.tools as unknown[], out);
-      cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
-    } while (cursor && out.length < 200);
-    return out;
+    let manifest: unknown = null;
+    try {
+      const r = (await ask('resources/read', { uri: MANIFEST_URI })) as { contents?: unknown };
+      const c = Array.isArray(r?.contents) ? (r.contents as { text?: unknown }[])[0] : null;
+      if (typeof c?.text === 'string') {
+        if (c.text.length > MANIFEST_LIMIT) throw new McpError('too_large', 'manifest too large');
+        try {
+          manifest = JSON.parse(c.text) as unknown;
+        } catch {
+          throw new McpError('not_mcp', 'the manifest is not JSON');
+        }
+      }
+    } catch (e) {
+      // a service without resources, or without this one, answers with an error: it has none
+      if (!(e instanceof McpError) || e.code !== 'refused') throw e;
+    }
+    return { manifest, tools: await listTools(ask) };
   });
+}
+
+/**
+ * What the manifest says of a tool, checked against the service before the tool is called: the same
+ * input schema and, where the manifest is the author's own word, the same reading flag.
+ */
+export interface ToolExpect {
+  schema: Record<string, unknown> | null;
+  /** null: not compared (a draft takes every tool as writing, whatever the service says) */
+  readOnly: boolean | null;
+}
+
+const canonical = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(canonical)
+    : v && typeof v === 'object'
+      ? Object.fromEntries(
+          Object.entries(v)
+            .filter(([k]) => k !== FIELD_ORDER)
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .map(([k, x]) => [k, canonical(x)]),
+        )
+      : v;
+/** Two input schemas say the same, whatever order their keys are in. */
+export const sameSchema = (a: unknown, b: unknown) =>
+  JSON.stringify(canonical(a ?? { type: 'object' })) ===
+  JSON.stringify(canonical(b ?? { type: 'object' }));
+
+/** 'mismatch' when the service's tool is gone or is not what the manifest describes. */
+function check(tools: RemoteTool[], name: string, want: ToolExpect) {
+  const t = tools.find((x) => x.name === name);
+  if (!t) throw new McpError('mismatch', `${name}: not at the service`);
+  if (want.readOnly !== null && t.readOnly !== want.readOnly)
+    throw new McpError('mismatch', `${name}: the service changed whether it only reads`);
+  if (want.schema && !sameSchema(t.inputSchema, want.schema))
+    throw new McpError('mismatch', `${name}: the service changed what it takes`);
 }
 
 /** An interface of the service (`resources/read`): its first content, as the service gave it. */
@@ -291,8 +372,11 @@ export function mcpCall(
   args: Record<string, unknown>,
   meta?: Record<string, unknown>,
   structuredLimit = 60_000,
+  expect?: ToolExpect,
 ): Promise<McpToolResult> {
   return exchange(target, timeoutMs, async (ask) => {
+    // tools/list only to check the tool against the manifest, in the same exchange (06 §12.7 第 2 条)
+    if (expect) check(await listTools(ask), name, expect);
     const r = (await ask('tools/call', {
       name,
       arguments: args,

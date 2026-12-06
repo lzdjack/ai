@@ -4787,5 +4787,21 @@
   "m.ob.builtin_body": "115b89a4c9ff",
   "m.ob.continue": "6976cd664fdc",
   "m.ob.steps": "4ec7d4554df9",
-  "m.ob.ready": "17f38194b72a"
+  "m.ob.ready": "17f38194b72a",
+  "error.custom.https_required": "c016dcf4661c",
+  "error.custom.manifest_invalid": "573f01d8d386",
+  "error.custom.id_reserved": "a23f680553d7",
+  "error.custom.id_taken": "49acd0dd5813",
+  "error.custom.id_changed": "e8002d6d217d",
+  "error.custom.secret_purpose": "dd51276f26d8",
+  "error.custom.tool_missing": "a218a43489f3",
+  "error.custom.tool_mismatch": "5fd0d5a4cd66",
+  "error.custom.no_event_tool": "ffb1270b0013",
+  "error.custom.no_view_tool": "d132bc389e13",
+  "error.custom.same_version": "3866cbce1eba",
+  "error.custom.draft_no_scopes": "41b0b83d1bba",
+  "error.module.review_required": "53bdb1f4e518",
+  "error.module.secret_not_declared": "aaa17bb26289",
+  "mcp.err.mismatch": "956155fcfe88",
+  "mcp.draft_name": "c5cfae143c81"
 }

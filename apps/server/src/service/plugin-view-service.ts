@@ -279,7 +279,8 @@ export async function pluginApp(
     const { m, v, target, projectId } = await viewFor(tx, s, userId, moduleId, viewId, req);
     if (!v.ui || !isRemote(target)) throw new ApiFailure(404, 'view.no_app');
     // read now, as the viewer: a registered service's interface is where the admin placed it (M2t-1)
-    const remote = target.spec ? remoteUiOf(target.spec, viewId) : v.ui;
+    // a declared service's are where its manifest puts them
+    const remote = target.spec && !target.spec.declared ? remoteUiOf(target.spec, viewId) : v.ui;
     if (!remote) throw new ApiFailure(404, 'view.no_app');
     const settings = await settingsFor(tx, s.masterKey, m, projectId, userId);
     const reach = await reachFor(

@@ -4787,5 +4787,21 @@
   "m.ob.builtin_body": "自定义 Skills、发布回滚、主题与费用检测插件之后在设置和插件市场按需启用，不挡开工。",
   "m.ob.continue": "继续：{step}",
   "m.ob.steps": "步骤",
-  "m.ob.ready": "可以开工了"
+  "m.ob.ready": "可以开工了",
+  "error.custom.https_required": "别的空间用的是开发者的服务，地址要用 https",
+  "error.custom.manifest_invalid": "服务提供的插件清单写得不对，请开发者按发布指南改好再连",
+  "error.custom.id_reserved": "插件编号「{id}」用了认证插件保留的开头，请开发者换一个编号",
+  "error.custom.id_taken": "插件编号「{id}」已经被别的插件用了，请开发者换一个编号",
+  "error.custom.id_changed": "服务清单里的编号变成了「{id}」，和这个插件对不上；要接成新插件请另外接入",
+  "error.custom.secret_purpose": "清单里有密钥没写用途：{names}。写明发给服务做什么才能接入",
+  "error.custom.tool_missing": "清单里的能力在服务上找不到：{names}",
+  "error.custom.tool_mismatch": "服务上的能力和清单写的不一样（入参或是否只读）：{names}",
+  "error.custom.no_event_tool": "清单订阅了工单动静，但服务上没有接收动静的工具",
+  "error.custom.no_view_tool": "清单里有卡片，但服务上没有画卡片的工具",
+  "error.custom.same_version": "清单内容变了，版本号还是 {version}。请开发者把版本号调高",
+  "error.custom.draft_no_scopes": "没有提供清单的服务不能读云匠的数据",
+  "error.module.review_required": "新版本有要你同意的变化，先在「复核新版本」里看过再升级",
+  "error.module.secret_not_declared": "插件没有要这些密钥：{names}",
+  "mcp.err.mismatch": "服务上的这项能力和插件清单对不上，先停用了；请管理员重新连一次服务",
+  "mcp.draft_name": "未命名服务"
 }

@@ -1,13 +1,14 @@
 // 插件只有一套运行逻辑 (docs/06 §12.7 第 3、4、8 条; 07 M2w-1). A plugin registered by the address of
 // its MCP service is run the way the official ones are: every call carries the settings filled for it —
 // one the workspace fills, one each person fills — and the events it subscribes to reach its event
-// tool. Its manifest is the one its package declares (M2w-2 reads it from the service; here it is put
-// in place as the package would have it).
+// tool. Its manifest is the one its service declares at `cloudcraft://manifest` (M2w-2), read once when
+// it is registered.
 import {
   APP_HOST_META,
+  CAPABILITY_META,
   EVENT_META,
+  MANIFEST_URI,
   type CustomPlugin,
-  type PluginManifest,
 } from '@cloudcraft/core-protocol';
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -31,7 +32,12 @@ import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts'
 const KEY = 'notes-key';
 type Obj = Record<string, unknown>;
 
-/** A company's service: one reading tool and an event tool; every call it gets is kept. */
+/**
+ * A company's service: one reading tool and an event tool, and the manifest it declares — a setting
+ * for the workspace, one for each person, an event it subscribes to and the reading scope it needs.
+ * Asked with the token when registered, then with the credential the core signs for each call; every
+ * call it gets is kept.
+ */
 const got: { tool: string; meta: Obj }[] = [];
 const TOOLS = [
   {
@@ -39,6 +45,7 @@ const TOOLS = [
     title: '看笔记',
     inputSchema: { type: 'object' },
     annotations: { readOnlyHint: true },
+    _meta: { [CAPABILITY_META]: 'list-notes' },
   },
   {
     name: 'on_event',
@@ -47,6 +54,40 @@ const TOOLS = [
     _meta: { [EVENT_META]: true },
   },
 ];
+const MANIFEST = {
+  id: 'team-notes',
+  name: '团队笔记',
+  version: '1.0.0',
+  permissions: [{ action: 'view', name: '看笔记' }],
+  host_scopes: ['tickets:read'],
+  contributes: {
+    capabilities: [
+      {
+        name: 'list-notes',
+        kind: 'tool',
+        read_only: true,
+        required_permission: 'view',
+        title: '看笔记',
+        input_schema: { type: 'object' },
+      },
+      { name: 'ticket.code_approved', kind: 'event' },
+    ],
+    configuration: {
+      type: 'object',
+      properties: {
+        region: { type: 'string', title: '所在区域', scope: 'workspace' },
+        nickname: { type: 'string', title: '我的称呼', scope: 'user' },
+      },
+    },
+  },
+};
+/** the key the core signs with for this plugin, known once it is registered */
+let signing: string | null = null;
+const signed = (token: string) => {
+  const [head, body, sig] = token.split('.');
+  if (!signing || !head || !body || !sig) return false;
+  return crypto.createHmac('sha256', signing).update(`${head}.${body}`).digest('base64url') === sig;
+};
 const sessions = new Set<string>();
 const service = http.createServer((req, res) => {
   const reply = (status: number, body?: unknown, headers: Obj = {}) => {
@@ -54,14 +95,15 @@ const service = http.createServer((req, res) => {
     res.end(body === undefined ? '' : JSON.stringify(body));
   };
   if (req.method === 'DELETE') return reply(204);
-  if (req.headers.authorization !== `Bearer ${KEY}`) return reply(401, { error: 'unauthorized' });
+  const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+  if (bearer !== KEY && !signed(bearer)) return reply(401, { error: 'unauthorized' });
   let raw = '';
   req.on('data', (c: Buffer) => (raw += c.toString()));
   req.on('end', () => {
     const r = JSON.parse(raw || '{}') as {
       id?: number;
       method?: string;
-      params?: { name?: string; _meta?: Obj };
+      params?: { name?: string; uri?: string; _meta?: Obj };
     };
     const ok = (result: unknown, headers?: Obj) =>
       reply(200, { jsonrpc: '2.0', id: r.id, result }, headers);
@@ -71,7 +113,7 @@ const service = http.createServer((req, res) => {
       return ok(
         {
           protocolVersion: '2025-06-18',
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: { name: 'notes', version: '1.0.0' },
         },
         { 'mcp-session-id': id },
@@ -80,6 +122,12 @@ const service = http.createServer((req, res) => {
     if (!sessions.has(String(req.headers['mcp-session-id']))) return reply(404, {});
     if (r.method?.startsWith('notifications/')) return reply(202);
     if (r.method === 'tools/list') return ok({ tools: TOOLS });
+    if (r.method === 'resources/read' && r.params?.uri === MANIFEST_URI)
+      return ok({
+        contents: [
+          { uri: MANIFEST_URI, mimeType: 'application/json', text: JSON.stringify(MANIFEST) },
+        ],
+      });
     got.push({ tool: r.params?.name ?? '', meta: r.params?._meta ?? {} });
     return ok({ content: [{ type: 'text', text: '好' }] });
   });
@@ -143,6 +191,8 @@ beforeAll(async () => {
       .id;
   });
 
+  // registered by its address, the manifest is the service's own; installed here at once with the
+  // reading scope it declares
   plugin = await ok<CustomPlugin>('POST', '/own-plugins/mcp', {
     url: `http://127.0.0.1:${(service.address() as AddressInfo).port}/mcp`,
     who: 'shared',
@@ -151,40 +201,16 @@ beforeAll(async () => {
     name: '团队笔记',
     look: 'service',
     place: 'ticket',
-    host_scopes: ['tickets:read'],
   });
-  // registered here, it is installed here at once
-  // the manifest as its package declares it — a setting for the workspace, one for each person, and
-  // an event it subscribes to — with the reading scope it asked for approved by the admin
-  const { rows } = await su.query<{ manifest_json: PluginManifest }>(
-    'select manifest_json from workspace_modules where workspace_id = $1 and module_id = $2',
+  signing = plugin.mcp!.signing_key;
+  const { rows } = await su.query<{ caps: string[]; scopes: string[] }>(
+    `select array(select c->>'name' from jsonb_array_elements(manifest_json->'contributes'->'capabilities') c
+       where c->>'kind' <> 'event') as caps, approved_host_scopes as scopes
+       from workspace_modules where workspace_id = $1 and module_id = $2`,
     [A.workspaceId, plugin.id],
   );
-  const m = rows[0]!.manifest_json;
-  made = (m.contributes?.capabilities ?? []).map((c) => c.name);
-  const declared: PluginManifest = {
-    ...m,
-    contributes: {
-      ...m.contributes,
-      capabilities: [
-        ...(m.contributes?.capabilities ?? []),
-        { name: 'ticket.code_approved', kind: 'event' },
-      ],
-      configuration: {
-        type: 'object',
-        properties: {
-          ...((m.contributes?.configuration as { properties?: Obj } | undefined)?.properties ?? {}),
-          region: { type: 'string', title: '所在区域', scope: 'workspace' },
-          nickname: { type: 'string', title: '我的称呼', scope: 'user' },
-        },
-      },
-    },
-  };
-  await su.query(
-    `update workspace_modules set manifest_json = $3, approved_host_scopes = '{tickets:read}'
-      where workspace_id = $1 and module_id = $2`,
-    [A.workspaceId, plugin.id, JSON.stringify(declared)],
-  );
+  made = rows[0]!.caps;
+  expect(rows[0]!.scopes).toEqual(['tickets:read']);
   await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
     const r = await insertRow(tx, ctx, roles, {
       key: 'notes',
@@ -255,7 +281,8 @@ describe('登记的插件和官方插件同一套运行逻辑（M2w-1）', () =>
     expect(rows).toEqual([{ delivered: true }]);
   });
 
-  it('事件工具不当成按钮：登记时只把读工具做成能力', () => {
+  it('清单是服务自己声明的：插件号和能力照清单，事件工具不当成按钮', () => {
+    expect(plugin).toMatchObject({ id: 'team-notes', mcp: { declared: true } });
     expect(made).toEqual(['list-notes']);
   });
 });

@@ -3,7 +3,7 @@
 // one B deploys itself after the author's notes: then calls go to B's address only. Each plugin's calls
 // run under its own timeout, concurrency and per-minute limits, so one service that hangs is refused or
 // cut off on its own while another plugin's calls go through.
-import type { CustomPlugin, ModuleRow } from '@cloudcraft/core-protocol';
+import type { CustomPlugin, ModuleRow, PluginSettingsView } from '@cloudcraft/core-protocol';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -101,6 +101,8 @@ const press = (id: string) =>
   call('b', 'POST', `/modules/${id}/tools/list-items/call`, { ticket_id: ticketB, arguments: {} });
 const failure = (r: { body: Record<string, unknown> }) =>
   String((r.body.data as { error?: string } | undefined)?.error ?? r.body.code);
+const refill = (id: string) =>
+  ok('b', 'PUT', `/modules/${id}/settings`, { scope: 'workspace', values: { token: KEY } });
 const callsTo = (s: McpAppService) => s.calls.filter((c) => c.tool === 'list_items').length;
 
 /** A makes a board plugin on its service and shows it to every tenant. */
@@ -205,12 +207,16 @@ describe('由谁运行（M2v-4）', () => {
       service_url: frontUrl(),
     });
     expect((await install(hosted.id, {})).status).toBe(201);
-    // installed keys go to no role: B's owner is given the reading ones
+    // installed keys go to no role: B's owner is given them (a plugin without a manifest of its own
+    // takes every tool as writing, so listing needs its own key too)
     await withWorkspaceTx(db, { userId: B.userId, workspaceId: B.workspaceId }, async (tx, ctx) => {
       const r = await insertRow(tx, ctx, roles, {
         key: 'boards',
         name: '看板',
-        permissions: [self.id, hosted.id].map((id) => `ext:${id}:view`),
+        permissions: [self.id, hosted.id].flatMap((id) => [
+          `ext:${id}:view`,
+          `ext:${id}:do_list_items`,
+        ]),
       });
       await insertRow(tx, ctx, roleBindings, {
         userId: B.userId,
@@ -229,9 +235,18 @@ describe('由谁运行（M2v-4）', () => {
     expect(callsTo(theirs)).toBe(before + 1);
     expect(callsTo(ours)).toBe(1);
 
-    // switched back to the author's service, calls go there again
+    // switched back to the author's service: the token was filled for B's own address and is not
+    // sent to another (06 §12.7 第 8 条); filled again, calls go to the author
     const r = await row('b', self.id);
     await ok('b', 'PUT', `/modules/${self.id}/runtime`, { run_by: 'author', rev: r.rev });
+    const stale = await ok<PluginSettingsView>('b', 'GET', `/modules/${self.id}/settings`);
+    expect(stale.workspace.stale).toEqual(['token']);
+    expect(await press(self.id)).toMatchObject({
+      status: 409,
+      body: { code: 'custom.token_missing' },
+    });
+    expect(callsTo(theirs)).toBe(before + 1);
+    await refill(self.id);
     expect((await press(self.id)).status).toBe(200);
     expect(callsTo(theirs)).toBe(before + 2);
     const back = await row('b', self.id);
@@ -240,6 +255,7 @@ describe('由谁运行（M2v-4）', () => {
       service_url: frontUrl(),
       rev: back.rev,
     });
+    await refill(self.id);
   });
 
   it(

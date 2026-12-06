@@ -10,7 +10,6 @@ import {
   assistantToolsOf,
   extKey,
   fieldsOfSchema,
-  isCustomId,
   McpToolResult,
   type ActionGate,
   type CallCapabilityRequest,
@@ -56,6 +55,7 @@ import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import {
   fillText,
   isRemote,
+  installedRows,
   notForFlows,
   reachFor,
   targetsOf,
@@ -135,6 +135,9 @@ async function offered(tx: Tx, s: SourceSettings, userId: string | null) {
 export async function pluginSteps(tx: Tx): Promise<WorkflowPluginStep[]> {
   const out: WorkflowPluginStep[] = [];
   const elsewhere = await notForFlows(tx);
+  // a package of the workspace's own is filled in by its input schema; the official integrations
+  // draw their own forms
+  const own = new Set((await installedRows(tx)).map((r) => r.moduleId));
   for (const m of await moduleRows(tx)) {
     if (m.status !== 'enabled' || elsewhere.has(m.moduleId)) continue;
     const man = manifestOf(m);
@@ -147,7 +150,7 @@ export async function pluginSteps(tx: Tx): Promise<WorkflowPluginStep[]> {
         plugin_name: man.name,
         title: c.title ?? c.name,
         description: c.description ?? '',
-        fields: isCustomId(m.moduleId) ? fieldsOfSchema(c.input_schema) : [],
+        fields: own.has(m.moduleId) ? fieldsOfSchema(c.input_schema) : [],
       });
   }
   return out;

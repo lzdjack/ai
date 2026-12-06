@@ -4787,5 +4787,21 @@
   "m.ob.builtin_body": "Custom Skills, rollback, theme and cost plugins can be turned on later in Settings and the plugin market; none of them holds you up.",
   "m.ob.continue": "Continue: {step}",
   "m.ob.steps": "Steps",
-  "m.ob.ready": "Ready to go"
+  "m.ob.ready": "Ready to go",
+  "error.custom.https_required": "Other workspaces use the developer's service, so the address must use https",
+  "error.custom.manifest_invalid": "The plugin manifest the service provides is not valid. Ask the developer to fix it by the publishing guide, then connect again",
+  "error.custom.id_reserved": "The plugin ID \"{id}\" starts with a prefix reserved for certified plugins. Ask the developer to choose another ID",
+  "error.custom.id_taken": "The plugin ID \"{id}\" is already used by another plugin. Ask the developer to choose another ID",
+  "error.custom.id_changed": "The ID in the service's manifest is now \"{id}\" and no longer matches this plugin. Connect it as a new plugin instead",
+  "error.custom.secret_purpose": "Some secrets in the manifest have no purpose: {names}. Each must say what the service uses it for",
+  "error.custom.tool_missing": "These capabilities in the manifest are not on the service: {names}",
+  "error.custom.tool_mismatch": "These capabilities on the service differ from the manifest (input or whether they only read): {names}",
+  "error.custom.no_event_tool": "The manifest subscribes to events, but the service has no tool to receive them",
+  "error.custom.no_view_tool": "The manifest has cards, but the service has no tool that draws them",
+  "error.custom.same_version": "The manifest changed but its version is still {version}. Ask the developer to raise the version",
+  "error.custom.draft_no_scopes": "A service without a manifest cannot read Cloudcraft data",
+  "error.module.review_required": "The new version has changes that need your approval. Review the new version before upgrading",
+  "error.module.secret_not_declared": "The plugin does not ask for these secrets: {names}",
+  "mcp.err.mismatch": "This capability on the service no longer matches the plugin's manifest and is paused. Ask an admin to reconnect the service",
+  "mcp.draft_name": "Unnamed service"
 }

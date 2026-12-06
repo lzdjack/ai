@@ -142,6 +142,8 @@ export const PluginSettingField = Type.Object({
   enum: Nullable(Type.Array(Type.String())),
   /** `format: "secret"`: sealed like a connector's credential, never sent back */
   secret: Type.Boolean(),
+  /** a secret: what it is sent to the service for (06 §12.7 第 8 条); '' when the manifest says nothing */
+  purpose: Type.String(),
   scope: Type.Enum(PLUGIN_SETTING_SCOPES),
   /** named in the schema's `required` (06 §12.6 第 3 条): a workspace one is filled on installing, any is checked before a call */
   required: Type.Boolean(),
@@ -155,6 +157,7 @@ interface SchemaField {
   format?: string;
   enum?: unknown[];
   scope?: string;
+  purpose?: string;
 }
 
 const isSettingScope = (x: unknown): x is PluginSettingScope =>
@@ -188,6 +191,7 @@ export function configFields(configuration: unknown): PluginSettingField[] {
       type: t,
       enum: t === 'string' && choices ? (f.enum as string[]) : null,
       secret: t === 'string' && f.format === 'secret',
+      purpose: typeof f.purpose === 'string' ? f.purpose : '',
       scope: isSettingScope(f.scope) ? f.scope : 'workspace',
       required: required.includes(key),
     });
@@ -206,6 +210,11 @@ const Scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean()]);
 export const PluginSettingLevel = Type.Object({
   values: Type.Record(Type.String(), Scalar),
   secrets: Type.Record(Type.String(), Type.String()),
+  /**
+   * secrets kept for an address the service is no longer at (06 §12.7 第 8 条): never sent, to be
+   * filled in again
+   */
+  stale: Type.Array(Type.String()),
   /** whether the caller may change this level */
   editable: Type.Boolean(),
 });
