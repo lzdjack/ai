@@ -8,6 +8,7 @@
 - docs/06-技术设计方案.md  → 技术设计标签页（含架构/ER/状态机 SVG 图）
 - docs/07-工程化与实施计划.md → 开发实施标签页（工程化方案与任务台账）
 - docs/08-企业插件接入指南.md → 开发实施标签页（台账之后）
+- docs/09-插件发布指南.md → 开发实施标签页（接入指南之后）
 
 用法：python3 scripts/build-index.py
 """
@@ -29,6 +30,7 @@ DOCS = {
     "TECH": (ROOT / "docs" / "06-技术设计方案.md", "tech"),
     "IMPL": (ROOT / "docs" / "07-工程化与实施计划.md", "impl"),
     "GUIDE": (ROOT / "docs" / "08-企业插件接入指南.md", "guide"),
+    "PUBLISH": (ROOT / "docs" / "09-插件发布指南.md", "publish"),
 }
 
 
