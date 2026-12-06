@@ -37,6 +37,7 @@
 - 在任务分支上提交，推送并开 PR，由用户验收后合并；Claude 不合并（`07` §8.4）。提交信息写清楚改了什么，不写「最优解」「全面完成」这类评价；一个提交只做一件事。
 - 改了技术边界或交互结构，同步改 `docs/`、受影响的设计图和 `index.html`，不留文档和实现对不上的情况。
 - **所有给人看的内容只汇入一个 `index.html`**，不另建 HTML。改完文档都要运行 `python3 scripts/build-index.py`；新增文档要同时更新 `scripts/build-index.py` 与 `scripts/index.template.html`。
+- 补图、改图都要在同一个改动里放进 `index.html`：PC 图放第 4 步「PC 界面」，移动端图放第 5 步「移动端」，两端都有的两边都放（细则见 `.claude/rules/design.md`）。
 - 每次对话结束前更新 `07` §9 交接栏。
 
 ## 目录
