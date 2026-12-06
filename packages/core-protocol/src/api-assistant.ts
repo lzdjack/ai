@@ -2,97 +2,87 @@
 // Answers are never HTML or markdown from the model: the server assembles MessageBlock[] (a tagged
 // envelope: id, block_type, fallback_text, one typed payload) out of the model's plain text and the
 // sources it named, each source checked against what the server handed it.
-import { Type, type Static } from 'typebox';
+import { Type, type Static, type TSchema } from 'typebox';
 import type { TicketStatus } from './api-tickets.ts';
 import { Nullable } from './schema-kit.ts';
 
+const Lines = Type.Object({ from: Type.Integer(), to: Type.Integer() });
+
 /** What a source of an answer points at; the page turns it into a link to that place. */
-export type CitationKind =
-  | 'ticket'
-  | 'delivery'
-  | 'review'
-  | 'diff'
-  | 'log'
-  | 'evidence'
-  | 'question'
+export const CitationKind = Type.Enum([
+  'ticket',
+  'delivery',
+  'review',
+  'diff',
+  'log',
+  'evidence',
+  'question',
   /** the global assistant (M2d-1): a release row, a ticket source's collection status */
-  | 'release'
-  | 'intake';
+  'release',
+  'intake',
+]);
+export type CitationKind = Static<typeof CitationKind>;
 
-export interface Citation {
+export const Citation = Type.Object({
   /** the id the model was given, e.g. diff:2:demo-web/src/a.ts */
-  ref: string;
-  kind: CitationKind;
+  ref: Type.String(),
+  kind: CitationKind,
   /** shown on the link, e.g. GroupPicker.tsx:45-49 */
-  label: string;
-  round_no: number | null;
+  label: Type.String(),
+  round_no: Nullable(Type.Integer()),
   /** diff: "<repo>/<path>"; log: the step's key; evidence: the screenshot's id */
-  target: string | null;
+  target: Nullable(Type.String()),
   /** diff: the lines the answer is about */
-  lines: { from: number; to: number } | null;
+  lines: Nullable(Lines),
   /** the global assistant: the ticket the source belongs to (the ticket's AI knows its ticket) */
-  ticket_id?: string | null;
-}
-
-interface BlockBase {
-  id: string;
-  /** plain text for clients that do not know the block type */
-  fallback_text: string;
-}
-
-export type MessageBlock =
-  | (BlockBase & { block_type: 'text'; text: string })
-  | (BlockBase & { block_type: 'citations'; items: Citation[] })
-  | (BlockBase & { block_type: 'ticket_list'; items: AssistantTicketRow[] })
-  | (BlockBase & { block_type: 'action_progress'; steps: ActionProgressStep[] })
-  | (BlockBase & { block_type: 'code_ref' } & CodeRef)
-  /**
-   * stored with the action's id only; the thread fills `action` from assistant_actions each time it
-   * is read, so the card always shows what the database says (06 §11.3)
-   */
-  | (BlockBase & { block_type: 'confirm_card'; action_id: string; action?: AssistantActionView });
+  ticket_id: Type.Optional(Nullable(Type.String())),
+});
+export type Citation = Static<typeof Citation>;
 
 // ---------- the global assistant's blocks (M2d-1, 06 §11.3) ----------
 
 /** A ticket row of an answer: what a lookup tool read from the database, never the model's words. */
-export interface AssistantTicketRow {
-  id: string;
-  no: string;
+export const AssistantTicketRow = Type.Object({
+  id: Type.String(),
+  no: Type.String(),
   /** collected: what people call it on its source */
-  external_key: string | null;
-  title: string;
-  status: TicketStatus;
-  priority: string;
-  current_round: number;
-  project_name: string | null;
+  external_key: Nullable(Type.String()),
+  title: Type.String(),
+  status: Type.Unsafe<TicketStatus>(Type.String()),
+  priority: Type.String(),
+  current_round: Type.Integer(),
+  project_name: Nullable(Type.String()),
   /** the caller fixes it: in review it is theirs to review (「去审核」) */
-  is_assignee: boolean;
+  is_assignee: Type.Boolean(),
   /** a delivery step waits on the caller (retest, merge review) */
-  waiting_on_me: 'retest' | 'merge_review' | null;
-}
+  waiting_on_me: Nullable(Type.Enum(['retest', 'merge_review'])),
+});
+export type AssistantTicketRow = Static<typeof AssistantTicketRow>;
 
 /** One step the assistant ran while answering (a lookup), or one item of a confirmed action. */
-export interface ActionProgressStep {
-  key: string;
+export const ActionProgressStep = Type.Object({
+  key: Type.String(),
   /** what it did, in the reader's words */
-  label: string;
-  status: 'pending' | 'running' | 'done' | 'failed';
+  label: Type.String(),
+  status: Type.Enum(['pending', 'running', 'done', 'failed']),
   /** failed: why, as a code */
-  error: string | null;
-}
+  error: Nullable(Type.String()),
+});
+export type ActionProgressStep = Static<typeof ActionProgressStep>;
 
 /** A place in a ticket's code change, with the lines from the real diff and the model's words. */
-export interface CodeRef {
-  ticket_id: string;
-  ticket_no: string;
-  round_no: number;
-  repo: string;
-  path: string;
-  lines: { from: number; to: number } | null;
+export const CodeRef = Type.Object({
+  ticket_id: Type.String(),
+  ticket_no: Type.String(),
+  round_no: Type.Integer(),
+  repo: Type.String(),
+  path: Type.String(),
+  lines: Nullable(Lines),
   /** the new file's lines as the diff has them (unchanged and added lines) */
-  snippet: string;
-  explanation: string;
-}
+  snippet: Type.String(),
+  explanation: Type.String(),
+});
+export type CodeRef = Static<typeof CodeRef>;
 
 // ---------- confirm cards (assistant_actions, 06 §2.8, §11.3) ----------
 
@@ -113,61 +103,88 @@ export const ASSISTANT_ACTION_STATUSES = [
 ] as const;
 export type AssistantActionStatus = (typeof ASSISTANT_ACTION_STATUSES)[number];
 
-export interface AssistantActionItem {
-  /** the ticket; plugin_call about no ticket: the project */
-  target_id: string;
-  label: string;
-  /** not included: held out when the card was made (not in review, not the caller's to review) */
-  included: boolean;
-  /** the question named tickets and this is not one of them: shown as a red warning (06 §11.3) */
-  off_target: boolean;
-  /** included: pending until run; skipped: held out */
-  result: 'pending' | 'done' | 'failed' | 'skipped';
-  /** failed or skipped: why, as a code */
-  error: string | null;
-  /** plugin_call that ended: the plugin's own words, plain text (failed: what went wrong) */
-  output?: string;
-  /** bot_instruct: how it reaches the Bot */
-  how?: BotInstructWay;
-}
-
 /**
  * supplement: to the Bot working on the round now (06 §5.5); reject: sends the round back, the next
  * round answers it; retry: the stopped step runs again with it.
  */
-export type BotInstructWay = 'supplement' | 'reject' | 'retry';
+export const BotInstructWay = Type.Enum(['supplement', 'reject', 'retry']);
+export type BotInstructWay = Static<typeof BotInstructWay>;
+
+export const AssistantActionItem = Type.Object({
+  /** the ticket; plugin_call about no ticket: the project */
+  target_id: Type.String(),
+  label: Type.String(),
+  /** not included: held out when the card was made (not in review, not the caller's to review) */
+  included: Type.Boolean(),
+  /** the question named tickets and this is not one of them: shown as a red warning (06 §11.3) */
+  off_target: Type.Boolean(),
+  /** included: pending until run; skipped: held out */
+  result: Type.Enum(['pending', 'done', 'failed', 'skipped']),
+  /** failed or skipped: why, as a code */
+  error: Nullable(Type.String()),
+  /** plugin_call that ended: the plugin's own words, plain text (failed: what went wrong) */
+  output: Type.Optional(Type.String()),
+  /** bot_instruct: how it reaches the Bot */
+  how: Type.Optional(BotInstructWay),
+});
+export type AssistantActionItem = Static<typeof AssistantActionItem>;
 
 /** What a plugin_call card runs, as the plugin's manifest names it. */
-export interface AssistantPluginCall {
-  module_name: string;
-  title: string;
+export const AssistantPluginCall = Type.Object({
+  module_name: Type.String(),
+  title: Type.String(),
   /** what the plugin says of itself; nothing checks it */
-  read_only: boolean;
+  read_only: Type.Boolean(),
   /** about a ticket, else about a project */
-  about: 'ticket' | 'project';
-  arguments: { name: string; value: string }[];
+  about: Type.Enum(['ticket', 'project']),
+  arguments: Type.Array(Type.Object({ name: Type.String(), value: Type.String() })),
   /** confirmed, and the plugin has not answered yet */
-  running: boolean;
-}
+  running: Type.Boolean(),
+});
+export type AssistantPluginCall = Static<typeof AssistantPluginCall>;
 
-export interface AssistantActionView {
-  id: string;
-  action_type: AssistantActionType;
-  status: AssistantActionStatus;
+export const AssistantActionView = Type.Object({
+  id: Type.String(),
+  action_type: Type.Enum(ASSISTANT_ACTION_TYPES),
+  status: Type.Enum(ASSISTANT_ACTION_STATUSES),
   /** the words handed to the Bot */
-  comment: string | null;
-  items: AssistantActionItem[];
+  comment: Nullable(Type.String()),
+  items: Type.Array(AssistantActionItem),
   /** plugin_call */
-  plugin?: AssistantPluginCall;
-  expires_at: string;
+  plugin: Type.Optional(AssistantPluginCall),
+  expires_at: Type.String(),
   /**
    * pending or partial_failed: the one-time token that confirms this card (a new one after a partial
    * failure, for the items left); null once resolved. Never handed to the model.
    */
-  token: string | null;
+  token: Nullable(Type.String()),
   /** pending: a ticket on the card changed since it was made; confirming will be refused */
-  drifted: boolean;
-}
+  drifted: Type.Boolean(),
+});
+export type AssistantActionView = Static<typeof AssistantActionView>;
+
+const block = <T extends string, P extends Record<string, TSchema>>(type: T, props: P) =>
+  Type.Object({
+    id: Type.String(),
+    /** plain text for clients that do not know the block type */
+    fallback_text: Type.String(),
+    block_type: Type.Literal(type),
+    ...props,
+  });
+
+export const MessageBlock = Type.Union([
+  block('text', { text: Type.String() }),
+  block('citations', { items: Type.Array(Citation) }),
+  block('ticket_list', { items: Type.Array(AssistantTicketRow) }),
+  block('action_progress', { steps: Type.Array(ActionProgressStep) }),
+  block('code_ref', CodeRef.properties),
+  /**
+   * stored with the action's id only; the thread fills `action` from assistant_actions each time it
+   * is read, so the card always shows what the database says (06 §11.3)
+   */
+  block('confirm_card', { action_id: Type.String(), action: Type.Optional(AssistantActionView) }),
+]);
+export type MessageBlock = Static<typeof MessageBlock>;
 
 /** POST /v1/workspaces/:ws/assistant/actions/:id/resolve */
 export const ResolveAssistantActionRequest = Type.Object({
@@ -179,23 +196,25 @@ export type ResolveAssistantActionRequest = Static<typeof ResolveAssistantAction
 export const ASSISTANT_MESSAGE_STATUSES = ['pending', 'committed', 'failed'] as const;
 export type AssistantMessageStatus = (typeof ASSISTANT_MESSAGE_STATUSES)[number];
 
-export interface AssistantMessage {
-  id: string;
-  role: 'user' | 'assistant';
+export const AssistantMessage = Type.Object({
+  id: Type.String(),
+  role: Type.Enum(['user', 'assistant']),
   /** user: one text block */
-  blocks: MessageBlock[];
-  status: AssistantMessageStatus;
+  blocks: Type.Array(MessageBlock),
+  status: Type.Enum(ASSISTANT_MESSAGE_STATUSES),
   /** failed: why, as a code (ticket_ai.no_model, ticket_ai.model_failed …) */
-  error: string | null;
-  created_at: string;
-}
+  error: Nullable(Type.String()),
+  created_at: Type.String(),
+});
+export type AssistantMessage = Static<typeof AssistantMessage>;
 
 /** GET /v1/workspaces/:ws/tickets/:id/ai: the caller's own conversation with this ticket's AI. */
-export interface TicketAiThread {
-  items: AssistantMessage[];
+export const TicketAiThread = Type.Object({
+  items: Type.Array(AssistantMessage),
   /** an answer is on its way: the page waits for it before taking the next question */
-  busy: boolean;
-}
+  busy: Type.Boolean(),
+});
+export type TicketAiThread = Static<typeof TicketAiThread>;
 
 /**
  * GET /v1/workspaces/:ws/assistant[?session_id=]: the caller's global assistant conversation; without
