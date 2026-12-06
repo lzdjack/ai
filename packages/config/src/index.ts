@@ -147,6 +147,11 @@ export const ConfigSchema = Type.Object({
   CC_PUSH_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 10_000 }),
   // 调一次官方集成服务最多等多久（收单一页、上传构建产物都在这一次里）
   CC_INTEGRATIONS_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 120_000 }),
+  // 调插件服务的地址检查（06 §12.7 第 9 条）：按域名解析出的地址判断，连接只去检查过的地址。云上部署
+  // （CC_DEPLOY_MODE=saas）不许调本机和内网地址，平台自己放在内网的服务（如官方集成服务）列在这里放行：
+  // 主机名或网段，逗号分隔，如 integrations.internal,10.8.0.0/16。私有部署本来就能调内网，不用填。
+  // 云厂商的元数据地址两种部署都不许调
+  CC_PLUGIN_PRIVATE_ALLOW: Type.String({ default: '' }),
   // 主题插件（06 §12.2 themes）：按模块名加载，逗号分隔，默认导出只带清单、只贡献主题。
   // 列在这里只是进插件市场，装不装由团队决定；带代码的插件都由官方集成服务提供
   CC_THEME_PLUGINS: Type.String({ default: '@cloudcraft/theme-high-contrast' }),

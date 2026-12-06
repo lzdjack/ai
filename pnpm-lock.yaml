@@ -345,6 +345,9 @@ importers:
       typebox:
         specifier: 1.4.7
         version: 1.4.7
+      undici:
+        specifier: 7.30.2
+        version: 7.30.2
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -7586,8 +7589,7 @@ snapshots:
 
   undici@6.29.1: {}
 
-  undici@7.30.2:
-    optional: true
+  undici@7.30.2: {}
 
   undici@8.12.3: {}
 
