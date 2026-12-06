@@ -15,6 +15,7 @@ import '../ui/widgets.dart';
 import 'home_page.dart';
 import 'plugin_page.dart';
 import 'settings_page.dart';
+import 'ticket_page.dart';
 
 class ShellPage extends ConsumerStatefulWidget {
   const ShellPage({super.key});
@@ -59,6 +60,11 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                   child: tab == CcTab.chat
                       ? HomePage(
                           onOpen: _soon,
+                          onTicket: (id) => Navigator.of(context).push(
+                            CupertinoPageRoute<void>(
+                              builder: (_) => TicketPage(id: id, onUnbuilt: _soon),
+                            ),
+                          ),
                           onAvatar: () =>
                               Navigator.of(context)
                                   .push(CupertinoPageRoute<void>(builder: (_) => SettingsPage(onUnbuilt: _soon))),

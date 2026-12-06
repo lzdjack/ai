@@ -91,9 +91,7 @@ class SessionConfig {
 
 /// `--dart-define=CC_SERVER=<地址>`; by default the local cc-app.
 final sessionConfigProvider = Provider<SessionConfig>(
-  (ref) => const SessionConfig(
-    baseUrl: String.fromEnvironment('CC_SERVER', defaultValue: 'http://127.0.0.1:4100'),
-  ),
+  (ref) => const SessionConfig(baseUrl: String.fromEnvironment('CC_SERVER', defaultValue: 'http://127.0.0.1:4100')),
 );
 
 enum AuthStatus { starting, signedOut, signedIn }
@@ -235,6 +233,8 @@ class AuthNotifier extends Notifier<Auth> {
 
   void _onRequest(RequestOptions o, RequestInterceptorHandler h) {
     o.headers['Accept-Language'] = locale;
+    // some rules hold on the phone only, such as approving an L2 change (`CLIENT_HEADER` in core-protocol)
+    o.headers['x-cc-client'] = 'mobile';
     if (_access != null) o.headers['Authorization'] = 'Bearer $_access';
     h.next(o);
   }
