@@ -9,6 +9,7 @@ import '../api/export.dart';
 import '../core/ai.dart';
 import '../core/change.dart';
 import '../core/evidence.dart';
+import '../core/outbox.dart';
 import '../core/release.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -95,6 +96,13 @@ class _TicketPageState extends ConsumerState<TicketPage> {
       if ((now.value?.items.length ?? 0) > (was?.value?.items.length ?? 0) && was?.value != null) _toEnd();
     });
     final saveRule = ref.watch(saveRuleProvider(widget.id));
+    // 没联网 (定稿图 `移动端-离线` screens 2–3): what was written waits under the conversation
+    final online = ref.watch(onlineProvider);
+    final queued = [
+      for (final x in ref.watch(outboxProvider))
+        if (x.ticket == widget.id) x,
+    ];
+    final unsent = queued.where((x) => x.state == QueuedState.failed).length;
     // 无权查看 (定稿图 `移动端-运行态补充` screen 2): hidden from this account, so nothing of it shows
     final err = async.error;
     if (d == null && err is ApiFailure && (err.code == 'ticket.not_found' || err.code == 'auth.forbidden')) {
@@ -185,6 +193,28 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                         ),
                         sliver: SliverList.list(
                           children: [
+                            if (!online)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10, bottom: 4),
+                                child: CcPill(
+                                  icon: CupertinoIcons.wifi_slash,
+                                  iconColor: c.inkOrange,
+                                  text: r != null
+                                      ? l.mOfflineReview
+                                      : l.mOfflineList(
+                                          shortTimeOf((_n.readAt ?? DateTime.now()).toUtc().toIso8601String(), l),
+                                        ),
+                                ),
+                              )
+                            else if (unsent > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 10, bottom: 4),
+                                child: CcToast(
+                                  icon: CupertinoIcons.exclamationmark_triangle,
+                                  iconColor: c.inkOrange,
+                                  text: l.mOfflineUnsent(unsent),
+                                ),
+                              ),
                             if (_tab == 2) EvidenceTab(id: widget.id, onUnbuilt: widget.onUnbuilt),
                             if (_tab == 3) LogTab(id: widget.id),
                             if (_tab == 4) ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt),
@@ -200,7 +230,11 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                     busy: _busy,
                                     saveRule: saveRule,
                                     onSaveRule: ref.read(saveRuleProvider(widget.id).notifier).set,
-                                    onAnswer: (text) => _run(() => _n.answer(x.q.id, text, saveRule: saveRule)),
+                                    onAnswer: (text) => online
+                                        ? _run(() => _n.answer(x.q.id, text, saveRule: saveRule))
+                                        : ref
+                                              .read(outboxProvider.notifier)
+                                              .put(widget.id, text, question: x.q.id, saveRule: saveRule),
                                     onReproduced: () => ref
                                         .read(composerDraftProvider(widget.id).notifier)
                                         .put(l.wbQuestionReproducedPrefix),
@@ -237,6 +271,21 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                         onSource: (s) =>
                                             openSource(s, onChange: _openChange, onUnbuilt: widget.onUnbuilt),
                                       ),
+                              for (final x in queued)
+                                _UserBubble(
+                                  FlowUser(x.text, ''),
+                                  dim: true,
+                                  footer: _QueuedNote(
+                                    x,
+                                    onWithdraw: () {
+                                      ref.read(outboxProvider.notifier).remove(x.id);
+                                      // back in the input, so nothing typed is lost
+                                      ref.read(composerDraftProvider(widget.id).notifier).put(x.text);
+                                    },
+                                    onRetry: () => ref.read(outboxProvider.notifier).retry(x.id),
+                                    onDelete: () => ref.read(outboxProvider.notifier).remove(x.id),
+                                  ),
+                                ),
                             ],
                           ],
                         ),
@@ -388,8 +437,12 @@ class _Divider extends StatelessWidget {
 
 /// `.bub.me`: what a person said, at the right.
 class _UserBubble extends StatelessWidget {
-  const _UserBubble(this.x);
+  const _UserBubble(this.x, {this.dim = false, this.footer});
   final FlowUser x;
+
+  /// not sent yet (定稿图 `移动端-离线`): faded, with [footer] under it in place of the time
+  final bool dim;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -399,27 +452,32 @@ class _UserBubble extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Container(
-            constraints: const BoxConstraints(maxWidth: 290),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [c.blue, c.btnPriBg],
+          Opacity(
+            opacity: dim ? .6 : 1,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 290),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [c.blue, c.btnPriBg],
+                ),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(18),
+                  topRight: Radius.circular(18),
+                  bottomLeft: Radius.circular(18),
+                  bottomRight: Radius.circular(6),
+                ),
               ),
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(18),
-                topRight: Radius.circular(18),
-                bottomLeft: Radius.circular(18),
-                bottomRight: Radius.circular(6),
-              ),
+              child: Text(x.text, style: const TextStyle(fontSize: 15.5, color: Color(0xFFFFFFFF), height: 1.4)),
             ),
-            child: Text(x.text, style: const TextStyle(fontSize: 15.5, color: Color(0xFFFFFFFF), height: 1.4)),
           ),
           if (x.pictures.isNotEmpty) ...[const SizedBox(height: 6), AttachedPictures(x.pictures)],
           const SizedBox(height: 4),
-          if (x.adopted)
+          if (footer != null)
+            footer!
+          else if (x.adopted)
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -764,5 +822,65 @@ class _OptionPill extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Under words not sent yet: waiting for the network (撤回), on their way, or turned down (重发 / 删除).
+class _QueuedNote extends StatelessWidget {
+  const _QueuedNote(this.x, {required this.onWithdraw, required this.onRetry, required this.onDelete});
+  final Queued x;
+  final VoidCallback onWithdraw;
+  final VoidCallback onRetry;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    Widget link(String text, VoidCallback onTap) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Text(
+          text,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.inkBlue),
+        ),
+      ),
+    );
+    return switch (x.state) {
+      QueuedState.waiting => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(CupertinoIcons.clock, size: 13, color: c.text3),
+          const SizedBox(width: 6),
+          Text('${l.mOfflineWaiting} · ', style: TextStyle(fontSize: 12, color: c.text3)),
+          link(l.mOfflineWithdraw, onWithdraw),
+        ],
+      ),
+      QueuedState.sending => Text(l.mOfflineSending, style: TextStyle(fontSize: 12, color: c.text3)),
+      QueuedState.failed => Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(CupertinoIcons.exclamationmark_triangle, size: 13, color: c.inkRed),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  (x.error ?? '').isEmpty ? l.mOfflineFailedPlain : l.mOfflineFailed(x.error!),
+                  style: TextStyle(fontSize: 12, color: c.inkRed),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [link(l.mOfflineResend, onRetry), const SizedBox(width: 12), link(l.mOfflineDelete, onDelete)],
+          ),
+        ],
+      ),
+    };
   }
 }

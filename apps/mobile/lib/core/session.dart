@@ -2,6 +2,8 @@
 // The access token rides on every request; a 401 refreshes it once with the refresh token and replays the
 // request. The refresh token is kept in the system keychain only when 「记住我」 is on.
 // Pages read state only through providers (02「手机端状态管理」); where the data comes from stays behind them.
+// Without network a remembered sign-in still opens, with who they are from the phone's copy (core/local_store.dart);
+// the token is refreshed once the server answers again (07 M3h).
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -10,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/export.dart';
+import 'local_store.dart';
 
 /// Where the refresh token lives between launches.
 abstract interface class TokenStore {
@@ -80,13 +83,32 @@ class ApiFailure implements Exception {
   }
 }
 
-/// Which server, and (in tests) a stand-in keychain and connection.
+/// The change stream's socket (core/live.dart): what it says, and how to hang it up.
+typedef LiveSocket = ({Stream<Object?> messages, void Function() close});
+
+/// Which server, and (in tests) a stand-in keychain, connection and change stream.
 @immutable
 class SessionConfig {
-  const SessionConfig({required this.baseUrl, this.keychain, this.adapter});
+  const SessionConfig({required this.baseUrl, this.keychain, this.adapter, this.live});
   final String baseUrl;
   final TokenStore? keychain;
   final HttpClientAdapter? adapter;
+
+  /// opens the change stream at a `ws://` address; by default a WebSocket
+  final Future<LiveSocket> Function(Uri url)? live;
+}
+
+/// Whether the server answered the last time the phone asked (07 M3h): false shows 没联网 and keeps what is
+/// written for later (core/outbox.dart).
+final onlineProvider = NotifierProvider<OnlineNotifier, bool>(OnlineNotifier.new);
+
+class OnlineNotifier extends Notifier<bool> {
+  @override
+  bool build() => true;
+
+  void set(bool online) {
+    if (state != online) state = online;
+  }
 }
 
 /// `--dart-define=CC_SERVER=<地址>`; by default the local cc-app.
@@ -139,6 +161,26 @@ class AuthNotifier extends Notifier<Auth> {
     );
     if (cfg.adapter != null) _dio.httpClientAdapter = cfg.adapter!;
     _dio.interceptors.add(QueuedInterceptorsWrapper(onRequest: _onRequest, onError: _onError));
+    // any answer means the server is there; none at all means no network (or no server)
+    _dio.interceptors.add(
+      InterceptorsWrapper(
+        onResponse: (r, h) {
+          ref.read(onlineProvider.notifier).set(true);
+          h.next(r);
+        },
+        onError: (e, h) {
+          ref.read(onlineProvider.notifier).set(e.response != null);
+          h.next(e);
+        },
+      ),
+    );
+    // a remembered sign-in is what the phone opens with next time, network or not
+    listenSelf((_, next) {
+      if (next.status != AuthStatus.signedIn || _store != _keychain || next.me == null) return;
+      final kept = ref.read(localStoreProvider);
+      unawaited(kept.write('', 'me', next.me));
+      unawaited(kept.write('', 'ws', next.workspaceId));
+    });
     api = CcApi(_dio);
     Future.microtask(_restore);
     return const Auth(AuthStatus.starting);
@@ -154,11 +196,23 @@ class AuthNotifier extends Notifier<Auth> {
         await _refreshTokens();
         await _loadMe();
         return;
-      } on Object {
+      } on Object catch (e) {
+        // no network: the last sign-in, from the phone's copy; the server is asked again once it answers
+        if (ApiFailure.from(e).offline && await _openKept()) return;
         await _keychain.write(null);
       }
     }
     _signedOut();
+  }
+
+  Future<bool> _openKept() async {
+    final kept = ref.read(localStoreProvider);
+    final me = await kept.read('', 'me');
+    if (me == null) return false;
+    final ws = (await kept.read('', 'ws'))?.body as String?;
+    ref.read(onlineProvider.notifier).set(false);
+    state = Auth(AuthStatus.signedIn, me: Me.fromJson(me.body! as Map<String, Object?>), workspaceId: ws);
+    return true;
   }
 
   Future<void> login(String email, String password, {required bool remember}) async {
@@ -287,6 +341,8 @@ class AuthNotifier extends Notifier<Auth> {
   void _signedOut() {
     _access = null;
     _refresh = null;
+    // what this person was shown stays with them, not with the phone
+    unawaited(ref.read(localStoreProvider).clear());
     state = const Auth(AuthStatus.signedOut);
   }
 
@@ -327,9 +383,12 @@ class AuthNotifier extends Notifier<Auth> {
     }
     try {
       await _refreshTokens();
-    } on Object {
-      await _store?.write(null);
-      _signedOut();
+    } on Object catch (x) {
+      // turned down: the session is over; no answer: try again when the network is back
+      if (!ApiFailure.from(x).offline) {
+        await _store?.write(null);
+        _signedOut();
+      }
       return h.next(e);
     }
     o.extra['cc.retried'] = true;

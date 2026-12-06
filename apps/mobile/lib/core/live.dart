@@ -1,0 +1,170 @@
+// The change stream (06 §3.7, 07 M3h), kept open while someone is signed in: `liveProvider`, watched by the
+// shell. Like the PC (packages/ui-kit/src/live.ts) a change only says what to read again: what a screen shows is
+// worked out for the caller. Unlike the PC the phone resumes where it stopped (`since`, the last sequence number,
+// kept with its copy in core/local_store.dart), so the removals and permission changes it missed while offline
+// still reach its copy:
+//   - a ticket gone (`tombstone`) drops its kept detail;
+//   - the caller's own membership changed (`member`, a new `authz_epoch`: roles, departments, disabled) or a gap
+//     too long to replay (`resync_required`) drops the workspace's whole copy and reads it again;
+//   - the server cut the connection because the membership ended (4003) or the sessions were ended (4001): who
+//     the caller is is read again, which moves them out of the workspace or signs them out.
+// Reconnects back off from 1 s to 30 s; each new connection reads the screens again.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/export.dart';
+import 'local_store.dart';
+import 'session.dart';
+import 'ticket.dart';
+import 'tickets.dart';
+
+final liveProvider = Provider<void>((ref) {
+  final ws = ref.watch(authProvider.select((a) => a.status == AuthStatus.signedIn ? a.workspaceId : null));
+  final me = ref.watch(authProvider.select((a) => a.status == AuthStatus.signedIn ? a.me?.id : null));
+  if (ws == null || me == null) return;
+  final link = _Link(ref, ws, me);
+  ref.onDispose(link.close);
+  unawaited(link.connect());
+});
+
+const _retryMax = Duration(seconds: 30);
+
+Future<LiveSocket> _webSocket(Uri url) async {
+  final s = await WebSocket.connect(url.toString());
+  final messages = StreamController<Object?>();
+  s.listen(
+    messages.add,
+    onError: (_) {},
+    onDone: () {
+      messages.add({'op': 'closed', 'code': s.closeCode});
+      unawaited(messages.close());
+    },
+    cancelOnError: false,
+  );
+  return (messages: messages.stream, close: () => unawaited(s.close()));
+}
+
+class _Link {
+  _Link(this.ref, this.ws, this.me);
+  final Ref ref;
+  final String ws;
+  final String me;
+  bool _closed = false;
+  LiveSocket? _socket;
+  Timer? _retry;
+  Duration _wait = const Duration(seconds: 1);
+
+  /// without network since who the caller is was last read
+  bool _stale = false;
+
+  LocalStore get _kept => ref.read(localStoreProvider);
+
+  void close() {
+    _closed = true;
+    _retry?.cancel();
+    _socket?.close();
+  }
+
+  Future<void> connect() async {
+    _stale = _stale || !ref.read(onlineProvider);
+    try {
+      final since = (await _kept.read(ws, 'seq'))?.body as int?;
+      final t = await ref.read(apiProvider).wsTicket.postWsTicket(body: WsTicketRequest(workspaceId: ws));
+      if (_closed) return;
+      final base = Uri.parse(ref.read(sessionConfigProvider).baseUrl);
+      final url = base.replace(
+        scheme: base.scheme == 'https' ? 'wss' : 'ws',
+        path: '/v1/ws',
+        queryParameters: {'ticket': t.ticket, 'since': ?since?.toString()},
+      );
+      final socket = await (ref.read(sessionConfigProvider).live ?? _webSocket)(url);
+      if (_closed) return socket.close();
+      _socket = socket;
+      var code = 0;
+      await for (final m in socket.messages) {
+        if (_closed) return;
+        final e = (m is String ? jsonDecode(m) : m) as Map<String, Object?>;
+        if (e['op'] == 'closed') {
+          code = (e['code'] as int?) ?? 0;
+          break;
+        }
+        await _on(e['op'] as String?, (e['data'] as Map?)?.cast<String, Object?>() ?? const {});
+      }
+      _socket = null;
+      // the membership ended, or the sessions did: who the caller is says which
+      if (code == 4003 || code == 4001) {
+        if (code == 4003) await _kept.clear(ws);
+        if (!_closed) await _reloadMe();
+      }
+    } on Object {
+      // no network or no server (the interceptor said so); tried again below
+    }
+    _later();
+  }
+
+  void _later() {
+    if (_closed) return;
+    _retry = Timer(_wait, () => unawaited(connect()));
+    final next = _wait * 2;
+    _wait = next > _retryMax ? _retryMax : next;
+  }
+
+  Future<void> _on(String? op, Map<String, Object?> d) async {
+    switch (op) {
+      case 'hello':
+        _wait = const Duration(seconds: 1);
+        // back from no network: who the caller is may have changed meanwhile too
+        ref.read(onlineProvider.notifier).set(true);
+        if (_stale) {
+          _stale = false;
+          await _reloadMe();
+        }
+        await _seq(d['seq']);
+        _readAll();
+      case 'resync_required':
+        // more was missed than the server keeps: what was kept may hold anything, removals included
+        await _kept.clear(ws);
+        _readAll();
+      case 'change':
+        await _change(d);
+        await _seq(d['seq']);
+    }
+  }
+
+  Future<void> _change(Map<String, Object?> c) async {
+    final row = (c['row'] as Map?)?.cast<String, Object?>() ?? const {};
+    switch (c['entity']) {
+      case 'ticket' || 'node_run':
+        final id = (c['entity'] == 'ticket' ? c['entity_id'] : row['ticket_id']) as String?;
+        if (id == null) return;
+        if (c['entity'] == 'ticket' && c['op'] == 'tombstone') await _kept.remove(ws, 'ticket/$id');
+        ref.invalidate(ticketsProvider);
+        ref.invalidate(ticketProvider(id));
+      case 'member' when row['user_id'] == me:
+        // what the caller may see changed: nothing kept from before is trusted
+        await _kept.clear(ws);
+        await _reloadMe();
+        _readAll();
+    }
+  }
+
+  Future<void> _seq(Object? seq) async {
+    if (seq is int) await _kept.write(ws, 'seq', seq);
+  }
+
+  void _readAll() {
+    ref.invalidate(ticketsProvider);
+    ref.invalidate(ticketProvider);
+  }
+
+  Future<void> _reloadMe() async {
+    try {
+      await ref.read(authProvider.notifier).reload();
+    } on Object {
+      // the screens show what failed when they ask
+    }
+  }
+}

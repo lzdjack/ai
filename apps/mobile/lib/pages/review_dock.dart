@@ -2,6 +2,8 @@
 // screens 1–3): 打回 and 审核通过 over 本单 AI, with their sheets. Shared by the conversation and the change page.
 // An L2 change is approved on a computer, or on the phone once every file is marked seen when the project allows it
 // (01 §16.4 item 2); the server holds to both.
+import 'dart:ui' show PathMetric;
+
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +11,7 @@ import '../api/export.dart';
 import '../core/ai.dart';
 import '../core/attachments.dart';
 import '../core/change.dart';
+import '../core/outbox.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -62,9 +65,13 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final unlock = l2 && d!.mobileL2Approve;
     final seen = unlock ? ref.watch(roundProvider((id: widget.id, no: r!.roundNo))).value : null;
+    // without network a review would land on a ticket that may have moved on: both wait (定稿图 `移动端-离线` screen 2)
+    final online = ref.watch(onlineProvider);
     // without a round waiting for review only 本单 AI is left
     final Widget approve = r == null
         ? const SizedBox.shrink()
+        : !online
+        ? _LockedButton(l.mOfflineReviewLocked, icon: CupertinoIcons.wifi_slash)
         : !l2
         ? CcPrimaryButton(
             icon: CupertinoIcons.checkmark_alt,
@@ -99,11 +106,13 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
                 children: [
                   Expanded(
                     flex: 2,
-                    child: TintButton(
-                      icon: CupertinoIcons.arrow_uturn_left,
-                      label: l.mTkReject,
-                      onTap: _busy ? null : () => showRejectSheet(context, widget.id, r),
-                    ),
+                    child: online
+                        ? TintButton(
+                            icon: CupertinoIcons.arrow_uturn_left,
+                            label: l.mTkReject,
+                            onTap: _busy ? null : () => showRejectSheet(context, widget.id, r),
+                          )
+                        : _LockedButton(l.mTkReject, icon: CupertinoIcons.arrow_uturn_left),
                   ),
                   const SizedBox(width: 10),
                   Expanded(flex: 3, child: approve),
@@ -234,34 +243,62 @@ class TintButton extends StatelessWidget {
   }
 }
 
-/// A button that cannot be pressed yet, with a lock: why is said next to it.
+/// `.cc-m-btn-locked`: a button that cannot be pressed yet, with why on it.
 class _LockedButton extends StatelessWidget {
-  const _LockedButton(this.label);
+  const _LockedButton(this.label, {this.icon = CupertinoIcons.lock});
   final String label;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
-    return Container(
-      height: CcSize.mBtnH,
-      decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(16)),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(CupertinoIcons.lock, size: 16, color: c.text3),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text3),
+    return CustomPaint(
+      foregroundPainter: _DashedEdge(c.borderCtlHover, 16),
+      child: Container(
+        height: CcSize.mBtnH,
+        decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: c.text3),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text3),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
+}
+
+/// A 1-px dashed edge around a rounded box (`border: 1px dashed`).
+class _DashedEdge extends CustomPainter {
+  const _DashedEdge(this.color, this.radius);
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final edge = Path()..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(.5), Radius.circular(radius)));
+    for (final PathMetric m in edge.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 7) {
+        canvas.drawPath(m.extractPath(d, d + 4), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedEdge old) => old.color != color || old.radius != radius;
 }
 
 /// `.cbar`: 本单 AI at the bottom. It answers the Bot's open question when the caller fixes the ticket, and asks
@@ -294,9 +331,19 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
     super.dispose();
   }
 
+  /// Without network the words wait under the conversation and go out once there is one (core/outbox.dart).
+  Future<void> _queue(String? answering, String v) async {
+    await ref
+        .read(outboxProvider.notifier)
+        .put(widget.id, v, question: answering, saveRule: answering != null && ref.read(saveRuleProvider(widget.id)));
+    _text.clear();
+    _focus.unfocus();
+  }
+
   Future<void> _send(String? answering) async {
     final v = _text.text.trim();
     if (v.isEmpty || _sending) return;
+    if (!ref.read(onlineProvider)) return _queue(answering, v);
     setState(() => _sending = true);
     try {
       if (answering != null) {
@@ -313,6 +360,11 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
       _focus.unfocus();
       widget.onSent?.call();
     } on ApiFailure catch (f) {
+      // the network went as it was sent: it waits like the rest
+      if (f.offline) {
+        await _queue(answering, v);
+        return;
+      }
       if (mounted) await showFailure(context, f);
       if (answering != null) await ref.read(ticketProvider(widget.id).notifier).reload();
     } finally {
@@ -340,10 +392,13 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
     final mode = d == null ? null : composerOf(d, t, l);
     final answering = mode?.answering;
     final pics = ref.watch(attachmentsProvider(_pics));
-    final blocked = _sending || mode == null || (answering == null && (t?.busy ?? false)) || pics.uploading > 0;
+    final online = ref.watch(onlineProvider);
+    final blocked =
+        _sending || mode == null || (online && answering == null && (t?.busy ?? false)) || pics.uploading > 0;
     final canSend = !blocked && _text.text.trim().isNotEmpty;
-    // an answer to the Bot's question takes words only; a question to the ticket's AI may take pictures
-    final withPictures = answering == null;
+    // an answer to the Bot's question takes words only; a question to the ticket's AI may take pictures, which need
+    // the network to go up
+    final withPictures = answering == null && online;
     return Container(
       constraints: const BoxConstraints(minHeight: CcSize.mTouch),
       padding: const EdgeInsets.only(left: 6, right: 4, top: 4, bottom: 4),
@@ -402,13 +457,16 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
                 child: CupertinoTextField(
                   controller: _text,
                   focusNode: _focus,
-                  placeholder: mode?.placeholder ?? l.mTkAiPlaceholder,
-                  placeholderStyle: TextStyle(fontSize: 15, color: c.text3),
+                  placeholder: !online && answering == null
+                      ? l.mOfflinePlaceholder
+                      : (mode?.placeholder ?? l.mTkAiPlaceholder),
+                  placeholderStyle: TextStyle(fontSize: 15, color: c.text3, overflow: TextOverflow.ellipsis),
                   style: TextStyle(fontSize: 15, color: c.text),
                   decoration: null,
                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
                   minLines: 1,
-                  maxLines: 4,
+                  // the placeholder keeps to one line (it takes as many as the field may)
+                  maxLines: _text.text.isEmpty ? 1 : 4,
                   maxLength: 2000,
                   textInputAction: TextInputAction.send,
                   onSubmitted: (_) => _send(answering),

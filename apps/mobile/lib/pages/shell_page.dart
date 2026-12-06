@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/plugins.dart';
 import '../core/invite.dart';
+import '../core/live.dart';
+import '../core/outbox.dart';
 import '../core/onboarding.dart';
 import '../core/push.dart';
 import '../core/session.dart';
@@ -122,6 +124,10 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     final l = L.of(context);
     final c = context.cc;
     ref.listen(pushProvider.select((p) => p.tap), (_, t) => _opened(t));
+    // the change stream, open while this screen is (core/live.dart)
+    ref.watch(liveProvider);
+    // words written without network go out once there is one, whichever page is open (core/outbox.dart)
+    ref.listen(outboxProvider, (_, _) {});
     final plugin = ref.watch(currentPluginPageProvider);
     final chosen = ref.watch(shellTabProvider);
     final tab = chosen == CcTab.plugin && plugin == null ? CcTab.chat : chosen;
