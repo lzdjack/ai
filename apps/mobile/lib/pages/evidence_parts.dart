@@ -17,6 +17,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'attachment_parts.dart' show VideoPage;
 import 'preview_page.dart';
 import 'review_dock.dart';
 
@@ -101,6 +102,22 @@ class _Evidence extends ConsumerWidget {
       ),
     );
 
+    // a recording from the stretch a check is about (M3d-3)
+    VoidCallback? play(RoundVideoSide side, [num? from, num? to]) {
+      final x = r.videos.where((x) => x.side == side && !x.purged && x.videoId != null).firstOrNull;
+      if (x == null) return null;
+      return () => Navigator.of(context).push(
+        CupertinoPageRoute<void>(
+          builder: (_) => VideoPage(
+            evidenceId: x.videoId!,
+            title: '${l.rvEvVideo} · ${side == RoundVideoSide.after ? l.rvEvTagAfter : l.rvEvTagBefore}',
+            fromMs: from,
+            toMs: to,
+          ),
+        ),
+      );
+    }
+
     final cards = <Widget>[
       _SourceCard(d: d),
       for (final x in r.videos)
@@ -108,8 +125,7 @@ class _Evidence extends ConsumerWidget {
           video: x,
           seen: v.seen.contains('evidence:${videoName(x.side)}'),
           onMark: (s) => mark(videoName(x.side), s),
-          // playing a recording is not built on the phone yet
-          onPlay: onUnbuilt,
+          onPlay: play(x.side) ?? () {},
         ),
       for (final x in r.images)
         _ImageCard(
@@ -152,7 +168,7 @@ class _Evidence extends ConsumerWidget {
                     row: x,
                     onEvidence: switch (x.evidence) {
                       LogEvidence() => () => DefaultTabSwitch.of(context)?.call(3),
-                      VideoEvidence() => onUnbuilt,
+                      VideoEvidence(:final side, :final from, :final to) => play(side, from, to),
                       ImageEvidence(:final name) when r.images.any((i) => i.name == name) => () => zoom(name),
                       _ => null,
                     },
@@ -662,6 +678,47 @@ String _hms(String iso) {
 }
 
 /// `.vs`: a step with its dot and the line down to the next one.
+/// A step's round mark: a check, a red 「!」, a spinner while it runs, or its number while it waits (日志 and 发布).
+class StepDot extends StatelessWidget {
+  const StepDot({super.key, required this.tone, required this.mark});
+  final LogTone tone;
+  final String mark;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    const white = Color(0xFFFFFFFF);
+    final (bg, halo) = switch (tone) {
+      LogTone.ok => (c.btnOkBg, null),
+      LogTone.err => (c.btnDangerBg, tint(c.red, .2)),
+      LogTone.run => (c.btnRunBg, tint(c.teal, .22)),
+      LogTone.wait => (c.fill, null),
+    };
+    return Container(
+      width: 22,
+      height: 22,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: bg,
+        shape: BoxShape.circle,
+        boxShadow: halo == null ? null : [BoxShadow(color: halo, spreadRadius: 4)],
+      ),
+      child: switch (tone) {
+        LogTone.ok => const Icon(CupertinoIcons.checkmark_alt, size: 13, color: white),
+        LogTone.err => const Text(
+          '!',
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: white),
+        ),
+        LogTone.run => const CupertinoActivityIndicator(radius: 6, color: white),
+        LogTone.wait => Text(
+          mark,
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: c.text3),
+        ),
+      },
+    );
+  }
+}
+
 class _StepLine extends StatelessWidget {
   const _StepLine({
     required this.tone,
@@ -683,13 +740,6 @@ class _StepLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
-    const white = Color(0xFFFFFFFF);
-    final (bg, halo) = switch (tone) {
-      LogTone.ok => (c.btnOkBg, null),
-      LogTone.err => (c.btnDangerBg, tint(c.red, .2)),
-      LogTone.run => (c.btnRunBg, tint(c.teal, .22)),
-      LogTone.wait => (c.fill, null),
-    };
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -701,28 +751,7 @@ class _StepLine extends StatelessWidget {
               width: 22,
               child: Column(
                 children: [
-                  Container(
-                    width: 22,
-                    height: 22,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: bg,
-                      shape: BoxShape.circle,
-                      boxShadow: halo == null ? null : [BoxShadow(color: halo, spreadRadius: 4)],
-                    ),
-                    child: switch (tone) {
-                      LogTone.ok => const Icon(CupertinoIcons.checkmark_alt, size: 13, color: white),
-                      LogTone.err => const Text(
-                        '!',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: white),
-                      ),
-                      LogTone.run => const CupertinoActivityIndicator(radius: 6, color: white),
-                      LogTone.wait => Text(
-                        mark,
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: c.text3),
-                      ),
-                    },
-                  ),
+                  StepDot(tone: tone, mark: mark),
                   if (rail)
                     Expanded(
                       child: Container(

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai.dart';
+import '../core/attachments.dart';
 import '../core/change.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -15,6 +16,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'attachment_parts.dart';
 
 /// 打回 / 审核通过 for the round in review, and 本单 AI under them.
 class ReviewDock extends ConsumerStatefulWidget {
@@ -97,7 +99,7 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
                 children: [
                   Expanded(
                     flex: 2,
-                    child: _TintButton(
+                    child: TintButton(
                       icon: CupertinoIcons.arrow_uturn_left,
                       label: l.mTkReject,
                       onTap: _busy ? null : () => showRejectSheet(context, widget.id, r),
@@ -201,8 +203,8 @@ class CheckLine extends StatelessWidget {
 }
 
 /// `.btn-reject`: the tinted 打回 next to the blue button.
-class _TintButton extends StatelessWidget {
-  const _TintButton({required this.icon, required this.label, this.onTap});
+class TintButton extends StatelessWidget {
+  const TintButton({super.key, required this.icon, required this.label, this.onTap});
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
@@ -276,6 +278,7 @@ class _AiComposer extends ConsumerStatefulWidget {
 class _AiComposerState extends ConsumerState<_AiComposer> {
   final _text = TextEditingController();
   final _focus = FocusNode();
+  late final _pics = (id: widget.id, use: 'ai');
   var _sending = false;
 
   @override
@@ -301,7 +304,10 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
             .read(ticketProvider(widget.id).notifier)
             .answer(answering, v, saveRule: ref.read(saveRuleProvider(widget.id)));
       } else {
-        await ref.read(ticketAiProvider(widget.id).notifier).ask(v);
+        await ref
+            .read(ticketAiProvider(widget.id).notifier)
+            .ask(v, attachmentIds: ref.read(attachmentsProvider(_pics)).ids);
+        ref.read(attachmentsProvider(_pics).notifier).clear();
       }
       _text.clear();
       _focus.unfocus();
@@ -333,8 +339,11 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
     final t = ref.watch(ticketAiProvider(widget.id)).value;
     final mode = d == null ? null : composerOf(d, t, l);
     final answering = mode?.answering;
-    final blocked = _sending || mode == null || (answering == null && (t?.busy ?? false));
+    final pics = ref.watch(attachmentsProvider(_pics));
+    final blocked = _sending || mode == null || (answering == null && (t?.busy ?? false)) || pics.uploading > 0;
     final canSend = !blocked && _text.text.trim().isNotEmpty;
+    // an answer to the Bot's question takes words only; a question to the ticket's AI may take pictures
+    final withPictures = answering == null;
     return Container(
       constraints: const BoxConstraints(minHeight: CcSize.mTouch),
       padding: const EdgeInsets.only(left: 6, right: 4, top: 4, bottom: 4),
@@ -343,67 +352,89 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: c.stroke),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            height: 32,
-            margin: const EdgeInsets.only(bottom: 2),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(10)),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 20,
-                  height: 20,
-                  decoration: BoxDecoration(color: c.purple, borderRadius: BorderRadius.circular(6)),
-                  child: const Icon(CupertinoIcons.sparkles, size: 12, color: Color(0xFFFFFFFF)),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  l.mTkAi,
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
-                ),
-              ],
+          if (withPictures && (pics.items.isNotEmpty || pics.uploading > 0 || pics.error != null))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(2, 2, 2, 6),
+              child: AttachmentStrip(of: _pics, compact: true),
             ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: CupertinoTextField(
-              controller: _text,
-              focusNode: _focus,
-              placeholder: mode?.placeholder ?? l.mTkAiPlaceholder,
-              placeholderStyle: TextStyle(fontSize: 15, color: c.text3),
-              style: TextStyle(fontSize: 15, color: c.text),
-              decoration: null,
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
-              minLines: 1,
-              maxLines: 4,
-              maxLength: 2000,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _send(answering),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Semantics(
-            button: true,
-            label: answering != null ? l.wbAiSendAnswer : l.wbAiSend,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: canSend ? () => _send(answering) : null,
-              child: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: canSend ? c.btnPriBg : tint(c.btnPriBg, .45),
-                  borderRadius: BorderRadius.circular(12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Container(
+                height: 32,
+                margin: const EdgeInsets.only(bottom: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(10)),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(color: c.purple, borderRadius: BorderRadius.circular(6)),
+                      child: const Icon(CupertinoIcons.sparkles, size: 12, color: Color(0xFFFFFFFF)),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      l.mTkAi,
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
+                    ),
+                  ],
                 ),
-                child: _sending
-                    ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF), radius: 8)
-                    : const Icon(CupertinoIcons.arrow_up, size: 18, color: Color(0xFFFFFFFF)),
               ),
-            ),
+              if (withPictures && !pics.full)
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(34, 36),
+                  onPressed: _sending ? null : () => pickAttachment(context, ref, _pics),
+                  child: Semantics(
+                    label: l.mAttAdd,
+                    child: Icon(CupertinoIcons.paperclip, size: 19, color: c.text2),
+                  ),
+                )
+              else
+                const SizedBox(width: 6),
+              Expanded(
+                child: CupertinoTextField(
+                  controller: _text,
+                  focusNode: _focus,
+                  placeholder: mode?.placeholder ?? l.mTkAiPlaceholder,
+                  placeholderStyle: TextStyle(fontSize: 15, color: c.text3),
+                  style: TextStyle(fontSize: 15, color: c.text),
+                  decoration: null,
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
+                  minLines: 1,
+                  maxLines: 4,
+                  maxLength: 2000,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _send(answering),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Semantics(
+                button: true,
+                label: answering != null ? l.wbAiSendAnswer : l.wbAiSend,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: canSend ? () => _send(answering) : null,
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: canSend ? c.btnPriBg : tint(c.btnPriBg, .45),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: _sending
+                        ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF), radius: 8)
+                        : const Icon(CupertinoIcons.arrow_up, size: 18, color: Color(0xFFFFFFFF)),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -570,18 +601,25 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
 }
 
 /// 打回: the reason goes to the Bot as it is written; a kind can be picked under it.
-/// 打回 the round in review; [words] start the reason (a screenshot it is about, from the large preview).
-Future<void> showRejectSheet(BuildContext context, String id, TicketRound round, {String? words}) =>
-    showCupertinoModalPopup<void>(
-      context: context,
-      builder: (_) => _RejectSheet(id: id, round: round, words: words),
-    );
+/// 打回 the round in review; [words] start the reason and [picture] goes along (a screenshot it is about, from the
+/// large preview: its evidence id and name).
+Future<void> showRejectSheet(
+  BuildContext context,
+  String id,
+  TicketRound round, {
+  String? words,
+  ({String id, String name})? picture,
+}) => showCupertinoModalPopup<void>(
+  context: context,
+  builder: (_) => _RejectSheet(id: id, round: round, words: words, picture: picture),
+);
 
 class _RejectSheet extends ConsumerStatefulWidget {
-  const _RejectSheet({required this.id, required this.round, this.words});
+  const _RejectSheet({required this.id, required this.round, this.words, this.picture});
   final String id;
   final TicketRound round;
   final String? words;
+  final ({String id, String name})? picture;
 
   @override
   ConsumerState<_RejectSheet> createState() => _RejectSheetState();
@@ -589,6 +627,7 @@ class _RejectSheet extends ConsumerStatefulWidget {
 
 class _RejectSheetState extends ConsumerState<_RejectSheet> {
   late final _text = TextEditingController(text: widget.words);
+  late final _pics = (id: widget.id, use: 'reject');
   ReviewRequestRejectCategory? _cat;
   var _busy = false;
   String? _error;
@@ -597,6 +636,9 @@ class _RejectSheetState extends ConsumerState<_RejectSheet> {
   void initState() {
     super.initState();
     _text.addListener(() => setState(() {}));
+    if (widget.picture case final p?) {
+      Future.microtask(() => ref.read(attachmentsProvider(_pics).notifier).preset(p.id, p.name));
+    }
   }
 
   @override
@@ -614,8 +656,15 @@ class _RejectSheetState extends ConsumerState<_RejectSheet> {
       final at = ref.read(attachedProvider(widget.id));
       await ref
           .read(ticketProvider(widget.id).notifier)
-          .review(approve: false, comment: _text.text.trim(), category: _cat, location: at?.wire);
+          .review(
+            approve: false,
+            comment: _text.text.trim(),
+            category: _cat,
+            location: at?.wire,
+            attachmentIds: ref.read(attachmentsProvider(_pics)).ids,
+          );
       ref.read(attachedProvider(widget.id).notifier).set(null);
+      ref.read(attachmentsProvider(_pics).notifier).clear();
       if (mounted) Navigator.of(context).pop();
     } on ApiFailure catch (f) {
       if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
@@ -630,7 +679,8 @@ class _RejectSheetState extends ConsumerState<_RejectSheet> {
     final c = context.cc;
     final sha = changeOf(widget.round.delivery!).sha;
     final at = ref.watch(attachedProvider(widget.id));
-    final ready = _text.text.trim().isNotEmpty && !_busy;
+    final uploading = ref.watch(attachmentsProvider(_pics).select((a) => a.uploading > 0));
+    final ready = _text.text.trim().isNotEmpty && !_busy && !uploading;
     final cats = [
       (ReviewRequestRejectCategory.stillBroken, l.wbRejectCatStillBroken),
       (ReviewRequestRejectCategory.insufficientVerification, l.wbRejectCatInsufficientVerification),
@@ -681,6 +731,13 @@ class _RejectSheetState extends ConsumerState<_RejectSheet> {
           const SizedBox(height: 8),
           AttachedChip(at, onRemove: () => ref.read(attachedProvider(widget.id).notifier).set(null)),
         ],
+        const SizedBox(height: 16),
+        Text(
+          l.mAttTitle(attachmentsPerMessage),
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text2),
+        ),
+        const SizedBox(height: 8),
+        AttachmentStrip(of: _pics),
         const SizedBox(height: 18),
         GestureDetector(
           onTap: ready ? _send : null,

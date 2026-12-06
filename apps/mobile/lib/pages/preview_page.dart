@@ -429,6 +429,10 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
                         widget.id,
                         reviewable(d)!,
                         words: l.rvAboutImage('$side · ${imageLabel(target.name, l)}'),
+                        // the screenshot itself goes along (M3d-3)
+                        picture: target.evidenceId == null || target.purged
+                            ? null
+                            : (id: target.evidenceId!, name: target.name),
                       ),
               ),
             ),
