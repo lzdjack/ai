@@ -31,6 +31,7 @@
     "ops:backup": "tsx tools/ops/backup.ts",
     "ops:restore-drill": "tsx tools/ops/restore-drill.ts",
     "ops:drain": "tsx tools/ops/drain.ts",
+    "plugins:verify": "tsx tools/plugins/verify.ts",
     "fixtures:seed": "tsx tools/fixtures/seed.ts",
     "fixtures:check": "tsx tools/fixtures/check.ts",
     "sandbox:try": "tsx tools/sandbox/try.ts",

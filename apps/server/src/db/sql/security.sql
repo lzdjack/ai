@@ -410,6 +410,17 @@ drop trigger if exists cc_visible_to_creator on platform_confirms;
 drop trigger if exists cc_audit_probe on platform_confirms;
 create trigger cc_audit_probe after insert or update or delete on platform_confirms for each row execute function cc_audit_probe('workspace_id');
 
+-- plugin_markets (workspace, audit)
+alter table plugin_markets enable row level security;
+alter table plugin_markets force row level security;
+drop policy if exists cc_tenant on plugin_markets;
+create policy cc_tenant on plugin_markets using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on plugin_markets;
+drop trigger if exists cc_append_only on plugin_markets;
+drop trigger if exists cc_visible_to_creator on plugin_markets;
+drop trigger if exists cc_audit_probe on plugin_markets;
+create trigger cc_audit_probe after insert or update or delete on plugin_markets for each row execute function cc_audit_probe('workspace_id');
+
 -- project_skills (project, audit)
 alter table project_skills enable row level security;
 alter table project_skills force row level security;

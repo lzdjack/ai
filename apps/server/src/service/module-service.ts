@@ -18,6 +18,7 @@ import {
   type ModuleRecordList,
   type ModuleRecordQuery,
   type ModuleRecordRow,
+  type ModuleOrigin,
   type ModuleRow,
   type ModuleState,
   type PluginManifest,
@@ -40,6 +41,7 @@ import {
   roles,
   tickets,
   workspaceModules,
+  pluginMarkets,
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
 import { sha256 } from './auth-crypto.ts';
@@ -222,20 +224,38 @@ const installedHere = (m: Module) => m.state === 'enabled' || m.state === 'disab
  */
 const listedFor = (m: Module, v: Viewer) => !m.pkg || installedHere(m) || visibleTo(m.pkg, v);
 
-/** Who asks, read once: their keys, what of the market they see, for whom installed plugins are on. */
+/**
+ * Who asks, read once: their keys, what of the market they see, for whom installed plugins are on, and
+ * the names of the workspace's external markets (removed ones too: what was installed from them keeps
+ * its group).
+ */
 interface Seen {
   perms: Set<string>;
   v: Viewer;
   who: Person;
+  markets: Map<string, string>;
 }
 
 const seenBy = async (tx: Tx, userId: string): Promise<Seen> => ({
   perms: await permissionsOf(tx, userId),
   v: await viewerOf(tx, userId),
   who: await personOf(tx, userId),
+  markets: new Map(
+    (await tx.select({ id: pluginMarkets.id, name: pluginMarkets.name }).from(pluginMarkets)).map(
+      (r) => [r.id, r.name],
+    ),
+  ),
 });
 
-function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRow {
+/** Which group of the market a plugin is in (06 §12.6 第 2 条). */
+function originOf(official: boolean, p: CustomEntity | null, v: Viewer): ModuleOrigin {
+  if (official || !p) return 'official';
+  if (p.marketId) return 'market';
+  if (p.workspaceId !== v.workspaceId) return 'community';
+  return p.visibility === 'people' && p.ownerUserId !== v.userId ? 'shared' : 'here';
+}
+
+function toWire(s: SourceSettings, m: Module, { perms, v, who, markets }: Seen): ModuleRow {
   const p = m.pkg;
   const fromHere = !!p && p.workspaceId === v.workspaceId;
   const installed = m.state === 'enabled' || m.state === 'disabled';
@@ -244,6 +264,7 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRo
   const pending = m.row && installed ? pendingKeys(m.row) : new Set<string>();
   const expires =
     m.state === 'uninstalled' && m.row ? snapshotExpiry(s, m.row)!.toISOString() : null;
+  const official = isOfficial(s, m.id) || !!p?.verified;
   return {
     id: m.id,
     name: shown.name,
@@ -252,7 +273,9 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRo
     installed_version: installed ? shown.version : null,
     state: m.state,
     projected: m.projected,
-    official: isOfficial(s, m.id),
+    official,
+    origin: originOf(official, p, v),
+    market: p?.marketId ? { id: p.marketId, name: markets.get(p.marketId) ?? '' } : null,
     contributes: shown.contributes ?? {},
     permissions: (shown.permissions ?? []).map((p) => {
       const key = extKey(m.id, p.action);
@@ -279,7 +302,8 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRo
     install_policy: installed && m.row ? policyOf(m.row) : null,
     for_me: installed && m.row ? (m.projected ? 'on' : forMe(m.row, who)) : null,
     // its makers edit it in the workspace it was made in, if they see it
-    custom: p && fromHere && visibleTo(p, v) ? { kind: p.kind, place: placeOf(p) } : null,
+    custom:
+      p && fromHere && !p.marketId && visibleTo(p, v) ? { kind: p.kind, place: placeOf(p) } : null,
     package: p && {
       visibility: p.visibility,
       from_here: fromHere,
@@ -294,8 +318,12 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRo
   };
 }
 
-/** A remote MCP package made in another workspace: whose service it uses is chosen here (06 §12.6 第 4 条). */
-const remoteElsewhere = (p: CustomEntity, ws: string) => p.kind === 'mcp' && p.workspaceId !== ws;
+/**
+ * A remote MCP package made somewhere else — another workspace, or whoever wrote the external market it
+ * came from: whose service it uses is chosen here (06 §12.6 第 4 条).
+ */
+const remoteElsewhere = (p: CustomEntity, ws: string) =>
+  p.kind === 'mcp' && (p.workspaceId !== ws || !!p.marketId);
 
 /** The workspace's own address is for those who manage plugins. */
 function serviceOf(p: CustomEntity, row: ModuleEntity | null, manager: boolean) {

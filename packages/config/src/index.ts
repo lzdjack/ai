@@ -143,6 +143,8 @@ export const ConfigSchema = Type.Object({
   CC_THEME_PLUGINS: Type.String({ default: '@cloudcraft/theme-high-contrast' }),
   // 卸载插件后保留授权快照的天数，期内重装恢复拒绝规则（06 §12.2）
   CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),
+  // 外部插件市场（06 §12.6 第 2 条）隔多少小时从 git 仓库同步一次
+  CC_MARKET_SYNC_HOURS: Type.Integer({ minimum: 1, maximum: 720, default: 24 }),
   // 插件事件（06 §12.3）：一次最多跑多久、失败共试几次、第一次隔多久重试（之后翻倍）、同时投几个
   CC_PLUGIN_TIMEOUT_MS: Type.Integer({ minimum: 100, default: 5000 }),
   // 插件自带界面一份最大多少 KB（打成一个 HTML，脚本样式都在里面）

@@ -89,6 +89,8 @@ async function existing(
   const r = await customRow(tx, id);
   if (!r || (kind && r.kind !== kind) || !visibleTo(r, await viewerOf(tx, userId)))
     throw new ApiFailure(404, 'module.not_found');
+  // what an external market gives is changed in its repository, and is the market's to share
+  if (r.marketId) throw new ApiFailure(409, 'custom.from_market');
   return r;
 }
 
@@ -128,7 +130,7 @@ const wireOf = (masterKey: Buffer, r: CustomEntity, userId: string) => {
 
 type PackageRow = typeof pluginPackages.$inferSelect;
 /** What the operation log keeps of a package: never the spec, which may name inner addresses. */
-const logged = (p: PackageRow, name: string) => ({
+export const logged = (p: PackageRow, name: string) => ({
   module_id: p.moduleId,
   kind: p.kind,
   name,

@@ -353,6 +353,13 @@ export const ModuleService = Type.Object({
 });
 export type ModuleService = Static<typeof ModuleService>;
 
+/**
+ * The market's groups (06 §12.6 第 2 条): 官方认证 (and what came with the deployment), made in this
+ * workspace, shared with the caller by name, public ones of other tenants, and each external market.
+ */
+export const MODULE_ORIGINS = ['official', 'here', 'shared', 'community', 'market'] as const;
+export type ModuleOrigin = (typeof MODULE_ORIGINS)[number];
+
 export const ModuleRow = Type.Object({
   id: Type.String(),
   name: Type.String(),
@@ -369,8 +376,15 @@ export const ModuleRow = Type.Object({
   ]),
   /** counted as installed because the workspace already connected one of its connectors */
   projected: Type.Boolean(),
-  /** from the official integrations service (06 §12.5): 「官方认证」; installed only when someone installs it */
+  /**
+   * 「官方认证」: from the official integrations service (06 §12.5), or a package the platform's operators
+   * marked (06 §12.6 第 2 条); installed only when someone installs it
+   */
   official: Type.Boolean(),
+  /** which group of the market it is in (06 §12.6 第 2 条); `community`: public, not marked 官方认证 */
+  origin: Type.Enum(MODULE_ORIGINS),
+  /** origin market: the external market it came from */
+  market: Type.Union([Type.Object({ id: Type.String(), name: Type.String() }), Type.Null()]),
   contributes: PluginContributes,
   permissions: Type.Array(ModulePermissionRow),
   /** the Host API scopes it asks for, and whether this workspace approved them (06 §12.3) */

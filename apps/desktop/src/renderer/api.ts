@@ -3,6 +3,8 @@
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
+  PluginMarket,
+  PluginMarketList,
   Bootstrap,
   ResetLink,
   ResetLinkPreview,
@@ -612,6 +614,7 @@ export function marketCalls(ws: string): MarketCalls {
   const of = (id: string) => `${w}/${encodeURIComponent(id)}`;
   const at = (rev: number | null) => (rev === null ? '' : `?rev=${rev}`);
   const { settings, saveSettings } = pluginCalls(ws);
+  const mk = `/v1/workspaces/${ws}/plugin-markets`;
   return {
     settings,
     saveSettings,
@@ -636,6 +639,10 @@ export function marketCalls(ws: string): MarketCalls {
       };
     },
     uninstall: (id, rev) => call<ModuleRow>('DELETE', `${of(id)}${at(rev)}`),
+    markets: () => call<PluginMarketList>('GET', mk),
+    addMarket: (body) => call<PluginMarket>('POST', mk, body),
+    syncMarket: (id) => call<PluginMarket>('POST', `${mk}/${encodeURIComponent(id)}/sync`),
+    removeMarket: (id, rev) => call<void>('DELETE', `${mk}/${encodeURIComponent(id)}?rev=${rev}`),
   };
 }
 

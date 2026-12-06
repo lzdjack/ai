@@ -4,7 +4,7 @@
 // delivery segment's cc-sys steps (open MRs, notify) and interrupted release steps; P7: ticket collection;
 // Q1: the ops watch (health numbers past their thresholds go to workspace admins); P10c: the summary
 // of notices held back by someone's quiet hours, when they end; M1a: the daily 待原平台确认 digest;
-// M2u-3b: the official integrations' plugins installed in every workspace.
+// M2v-5: external plugin markets read again once a day.
 // M2b: events handed to the plugins subscribed to them, on their own so a plugin holds nothing up;
 // M2b-3: the plugin steps of flows, and plugin calls whose process went down, in the same pool.
 // Dispatch, collection and the other system tasks join this loop with their own steps.
@@ -20,6 +20,7 @@ import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-ser
 import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
 import { runNotifyDigests } from './service/notify-service.ts';
+import { runMarketSyncs } from './service/plugin-market-service.ts';
 import { ensureDigests, runDigests } from './service/platform-digest-service.ts';
 import { deliveryStepInterrupted } from './service/release-step-service.ts';
 import { runSecondReviews, type SecondReviewSettings } from './service/second-review-service.ts';
@@ -48,6 +49,8 @@ export function startSysLoop(
     digestIntervalMs?: number;
     /** where evidence files are and how long failure traces stay (06 §2.10); without it none expire */
     evidence?: { dir: string; traceDays: number };
+    /** how often cc-sys looks for external markets due for their read (each has its own day) */
+    marketIntervalMs?: number;
     /** hands events to plugins (06 §12.3); without it none are delivered */
     plugins?: PluginSettings;
     onError?: (e: unknown) => void;
@@ -134,6 +137,15 @@ export function startSysLoop(
         );
       }, 60 * 60_000)
     : null;
+  // external plugin markets (06 §12.6 第 2 条): each market's read queues its next one a day later
+  let syncing: Promise<unknown> = Promise.resolve();
+  const sync = o.sources
+    ? setInterval(() => {
+        syncing = syncing.then(() =>
+          runMarketSyncs(db, o.sources!, owner).catch((e: unknown) => o.onError?.(e)),
+        );
+      }, o.marketIntervalMs ?? 60_000)
+    : null;
   // plugin events: several at a time, none waited for by the loops above
   const handling = new Set<Promise<void>>();
   let handing: Promise<unknown> = Promise.resolve();
@@ -186,7 +198,9 @@ export function startSysLoop(
       clearInterval(digest);
       if (hand) clearInterval(hand);
       if (purge) clearInterval(purge);
+      if (sync) clearInterval(sync);
       await purging;
+      await syncing;
       await handing;
       await Promise.all(handling);
       await running;
