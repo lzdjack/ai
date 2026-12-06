@@ -6,7 +6,9 @@
 // mirror has none and none is configured.
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -104,6 +106,40 @@ export function gitUrlAllowed(raw: string): boolean {
   );
 }
 
+/**
+ * Whether a resolved address may be reached under a name; the server sets it to the same rule as calls
+ * to plugin services (06 §12.7 第 9 条). Until set, every address the literal check lets through.
+ */
+type AddressCheck = (ip: string, host: string) => boolean;
+let addressOk: AddressCheck = () => true;
+
+export function configureGitAddresses(check: AddressCheck) {
+  addressOk = check;
+}
+
+/**
+ * The address checked as git will reach it: the name resolved now, every address it gives judged, and
+ * git pinned to exactly those (no second lookup between check and connect, no redirect elsewhere).
+ * Throws `address refused`.
+ */
+async function pinOf(raw: string): Promise<string[]> {
+  if (!gitUrlAllowed(raw)) throw new Error('address refused');
+  const u = new URL(raw);
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+  const addrs = net.isIP(host)
+    ? [{ address: host, family: net.isIP(host) }]
+    : await dns.lookup(host, { all: true });
+  if (!addrs.length || addrs.some((a) => !addressOk(a.address, host)))
+    throw new Error('address refused');
+  const to = addrs.map((a) => (a.family === 6 ? `[${a.address}]` : a.address)).join(',');
+  return [
+    '-c',
+    'http.followRedirects=false',
+    ...(net.isIP(host) ? [] : ['-c', `http.curloptResolve=${host}:${port}:${to}`]),
+  ];
+}
+
 // ---------- remote refs ----------
 
 interface Refs {
@@ -112,10 +148,10 @@ interface Refs {
 }
 
 export async function lsRemote(r: GitReach): Promise<Refs> {
-  if (!gitUrlAllowed(r.url)) throw new Error('address refused');
+  const pin = await pinOf(r.url);
   const out = await runGit(
     os.tmpdir(),
-    ['ls-remote', '--symref', r.url, 'HEAD', 'refs/heads/*'],
+    [...pin, 'ls-remote', '--symref', r.url, 'HEAD', 'refs/heads/*'],
     r.header,
     30_000,
   );
@@ -145,7 +181,7 @@ async function serial<T>(key: string, f: () => Promise<T>): Promise<T> {
 
 /** A bare mirror of the address with every branch, fetched now. */
 async function mirror(cacheDir: string, r: GitReach): Promise<string> {
-  if (!gitUrlAllowed(r.url)) throw new Error('address refused');
+  const pin = await pinOf(r.url);
   const dir = path.join(
     cacheDir,
     crypto.createHash('sha256').update(r.url).digest('hex').slice(0, 24),
@@ -157,7 +193,7 @@ async function mirror(cacheDir: string, r: GitReach): Promise<string> {
     }
     await runGit(
       dir,
-      ['fetch', '-q', '--prune', '--no-tags', r.url, '+refs/heads/*:refs/heads/*'],
+      [...pin, 'fetch', '-q', '--prune', '--no-tags', r.url, '+refs/heads/*:refs/heads/*'],
       r.header,
     );
     return dir;
@@ -218,7 +254,12 @@ export async function mergeBranches(
   o: { source: string; target: string; expected_sha: string; message: string },
   workRoot = os.tmpdir(),
 ): Promise<{ merge_sha: string }> {
-  if (!gitUrlAllowed(r.url)) throw new MergeRefused('other', 'address refused');
+  let pin: string[];
+  try {
+    pin = await pinOf(r.url);
+  } catch {
+    throw new MergeRefused('other', 'address refused');
+  }
   for (let attempt = 0; ; attempt++) {
     const dir = fs.mkdtempSync(path.join(workRoot, 'cc-merge-'));
     try {
@@ -227,6 +268,7 @@ export async function mergeBranches(
         await runGit(
           dir,
           [
+            ...pin,
             'fetch',
             '-q',
             '--no-tags',
@@ -263,7 +305,7 @@ export async function mergeBranches(
       }
       const sha = (await runGit(dir, ['rev-parse', 'HEAD'])).trim();
       try {
-        await runGit(dir, ['push', '-q', r.url, `HEAD:refs/heads/${o.target}`], r.header);
+        await runGit(dir, [...pin, 'push', '-q', r.url, `HEAD:refs/heads/${o.target}`], r.header);
         return { merge_sha: sha };
       } catch (e) {
         const t = errText(e);
