@@ -15,6 +15,7 @@ import {
   type CompleteTicketRequest,
   type RetryRoundRequest,
   DEFAULT_RISK_RULES,
+  SEND_TO_PC,
   evidenceName,
   type CreateTicketRequest,
   type DeliveryCard,
@@ -59,6 +60,7 @@ import {
   projects,
   repos,
   releaseTasks,
+  reviewMarks,
   reviews,
   roundRepoSlices,
   rounds,
@@ -1117,6 +1119,7 @@ export function ticketDetail(
         current_round: t.currentRound,
         rev: t.rev,
         is_assignee: assignees.some((a) => a.user_id === userId),
+        mobile_l2_approve: await mobileL2Approve(tx, t.projectId),
         source: sourceOf(t),
         missing_fixer: missing.has(id),
         assignees,
@@ -1207,6 +1210,62 @@ export function reviewTicket(
   ).then(() => ticketDetail(db, userId, ws, id));
 }
 
+/**
+ * 「发到 PC」 (01 §16.4 item 2): the phone hands the review over to the caller's own computer, a
+ * notice that pops up there and opens the ticket's change. Anyone who sees the ticket may send it.
+ */
+export function sendToPc(db: Db, userId: string, ws: string, id: string): Promise<{ ok: boolean }> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [t] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)));
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    await notify(tx, ctx, userId, {
+      eventType: SEND_TO_PC,
+      dedupeKey: `send_to_pc:${crypto.randomUUID()}`,
+      refType: 'ticket',
+      refId: t.id,
+      title: tr('notify.send_to_pc.title', { no: ticketNo(t.seqNo), round: t.currentRound }),
+      body: t.title,
+      alwaysPush: true,
+    });
+    return { ok: true };
+  });
+}
+
+/** The project's risk rules say the phone may approve L2 (risk_rules.mobile_l2_approve). */
+async function mobileL2Approve(tx: Tx, projectId: string): Promise<boolean> {
+  const [project] = await tx
+    .select({ rules: projects.riskRules })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  return !!{
+    ...DEFAULT_RISK_RULES,
+    ...((project?.rules ?? {}) as RiskRules),
+    ...(await workspaceRiskRules(tx)),
+  }.mobile_l2_approve;
+}
+
+/** How many files of the delivery the reviewer has not marked seen ("<repo>/<path>", as PC marks). */
+async function unseenFiles(tx: Tx, roundId: string, userId: string, card: DeliveryCard | null) {
+  const marks = await tx
+    .select({ key: reviewMarks.key })
+    .from(reviewMarks)
+    .where(
+      and(
+        eq(reviewMarks.roundId, roundId),
+        eq(reviewMarks.userId, userId),
+        eq(reviewMarks.kind, 'file'),
+        isNull(reviewMarks.deletedAt),
+      ),
+    );
+  const seen = new Set(marks.map((m) => m.key));
+  return (card?.repos ?? [])
+    .flatMap((r) => r.files.map((f) => `${r.repo}/${f.slice(2)}`))
+    .filter((k) => !seen.has(k)).length;
+}
+
 /** reviewTicket inside a transaction of the caller's (a person's click, a confirmed AI card). */
 export async function reviewIn(
   tx: Tx,
@@ -1244,18 +1303,12 @@ export async function reviewIn(
   const comment = req.comment?.trim() ?? '';
   if (req.decision === 'reject' && !comment) throw new ApiFailure(400, 'review.comment_required');
   const approve = req.decision === 'approve';
-  // an L2 change is approved on PC unless the project lets the phone do it (01 §16.4 item 2)
+  // an L2 change is approved on PC unless the project lets the phone do it, and then only once
+  // the reviewer marked every file of it seen (01 §16.4 item 2)
   if (approve && from === 'phone' && round.riskLevel === 'L2') {
-    const [project] = await tx
-      .select({ rules: projects.riskRules })
-      .from(projects)
-      .where(eq(projects.id, t.projectId));
-    const rules = {
-      ...DEFAULT_RISK_RULES,
-      ...((project?.rules ?? {}) as RiskRules),
-      ...(await workspaceRiskRules(tx)),
-    };
-    if (!rules.mobile_l2_approve) throw new ApiFailure(409, 'review.l2_on_pc');
+    if (!(await mobileL2Approve(tx, t.projectId))) throw new ApiFailure(409, 'review.l2_on_pc');
+    const unseen = await unseenFiles(tx, round.id, userId, round.deliveryPayload as DeliveryCard);
+    if (unseen) throw new ApiFailure(409, 'review.l2_unseen', { count: unseen });
   }
   const graph = round.workflowTemplateVersionId
     ? await graphOfVersion(tx, round.workflowTemplateVersionId)

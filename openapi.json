@@ -9322,7 +9322,22 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "seen"
+                  ],
+                  "properties": {
+                    "seen": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -9500,6 +9515,56 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/send-to-pc": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdSendToPc",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -18465,6 +18530,7 @@
           "current_round",
           "rev",
           "is_assignee",
+          "mobile_l2_approve",
           "source",
           "missing_fixer",
           "assignees",
@@ -18520,6 +18586,9 @@
             "type": "integer"
           },
           "is_assignee": {
+            "type": "boolean"
+          },
+          "mobile_l2_approve": {
             "type": "boolean"
           },
           "source": {

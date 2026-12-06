@@ -62,6 +62,12 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
   { key: 'platform_confirm', desktop: false, mobile: true, events: ['platform_confirm'] },
 ];
 
+/**
+ * 「发到 PC」 (01 §16.4 item 2): the phone hands a review to the person's own computer; not a kind of
+ * its own (asked for by the person, it always pops up) and it opens the ticket's change.
+ */
+export const SEND_TO_PC = 'send_to_pc';
+
 /** What a plugin declares in its manifest for a kind of its own (names come with the plugin). */
 export interface PluginNotifyKind {
   /** unique within the plugin; the event type of its notices is `ext:<plugin_id>:<key>` */

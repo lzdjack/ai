@@ -49,8 +49,14 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     ref.invalidate(ticketsProvider);
   }
 
-  /// 审核通过 or 打回 the round in review, as it was delivered when the page read it.
-  Future<void> review({required bool approve, String? comment, ReviewRequestRejectCategory? category}) {
+  /// 审核通过 or 打回 the round in review, as it was delivered when the page read it; a send-back may say which
+  /// code line it is about.
+  Future<void> review({
+    required bool approve,
+    String? comment,
+    ReviewRequestRejectCategory? category,
+    ReviewLocation? location,
+  }) {
     final d = state.requireValue;
     final r = d.rounds.last;
     return _took(
@@ -64,9 +70,19 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
           reviewRev: r.reviewRev,
           comment: comment,
           rejectCategory: category,
+          location: location,
         ),
       ),
     );
+  }
+
+  /// 「发到 PC」: a notice on the caller's own computer that opens this ticket's change there.
+  Future<void> sendToPc() async {
+    try {
+      await ref.read(apiProvider).tickets.postWorkspacesTicketsByIdSendToPc(ws: _ws, id: id);
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
   }
 
   /// Answers the Bot's open question; with [saveRule] the answer is kept as a draft rule of the project.

@@ -116,6 +116,9 @@ class AuthNotifier extends Notifier<Auth> {
   String locale = 'zh-CN';
   late Dio _dio;
   late CcApi api;
+
+  /// the client's Dio with its token and language, for files the generated client hands back as bytes
+  Dio get dio => _dio;
   late TokenStore _keychain;
   final _memory = MemoryTokenStore();
   TokenStore? _store;
