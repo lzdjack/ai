@@ -1,10 +1,12 @@
-// 插件详情, short (定稿图 `移动端-插件市场-按来源` screen 2): the plugin's name and where it comes from, that its data
-// goes to the author's servers, whether it is installed, and 谁能用上 (screen 3 of `移动端-插件推荐发布与安装策略`).
-// 「装好后要填的配置」「能做的事」「来源」 wait for 07 M3f. Installing is the sheet of screen 3: whose service, what the
-// workspace fills, 谁能用上 — as the computer's install drawer (packages/workbench-ui/src/plugin-install.tsx).
+// 插件详情 (定稿图 `移动端-插件市场-按来源` screen 2, `移动端-插件状态与部署说明` screen 2): the plugin's name and
+// where it comes from; that a newer version is out or what it newly asks for waits for approval (both done on the
+// computer, 02 手机端和 PC 端的一致口径); that its data goes to the author's servers, with its deploy notes; 谁能用上
+// (screen 3 of `移动端-插件推荐发布与安装策略`); what is filled after installing, what it can do, and its source.
+// Installing is the sheet of screen 3: whose service, what the workspace fills, 谁能用上 — as the computer's install
+// drawer (packages/workbench-ui/src/plugin-install.tsx). The deploy notes are screen 3 of `移动端-插件状态与部署说明`.
 import 'dart:ui' show ImageFilter;
 
-import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
@@ -90,6 +92,21 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
     final canInstall = !isInstalled(m) && m.manage.allowed;
     final policy = m.installPolicy;
     final self = policy?.mode == InstallPolicyMode.self;
+    final wait = waitingOf(m);
+    final fields = fieldsOf(m);
+    final caps = capsOf(m);
+    final visibility = switch (m.package?.visibility) {
+      Visibility.self => l.pubLevelSelf,
+      Visibility.people => l.pubLevelPeople,
+      Visibility.workspace => l.pubLevelWorkspace,
+      Visibility.public => l.pubLevelPublic,
+      _ => null,
+    };
+    final runsOn = s == null
+        ? null
+        : isInstalled(m)
+        ? (s.runBy == ModuleServiceRunBy.self ? l.mkSrcRunSelf : l.mkSrcRunAuthor)
+        : (s.hosted ? l.mkSrcRunAuthor : l.mkSrcRunDeploy);
     return CcPushedPage(
       child: Stack(
         children: [
@@ -137,39 +154,31 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                         ),
                       ],
                     ),
-                    if (warn) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-                        decoration: BoxDecoration(
-                          color: tint(c.orange, .12),
-                          borderRadius: BorderRadius.circular(CcSize.rXl),
-                          border: Border.all(color: tint(c.orange, .30)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(CupertinoIcons.exclamationmark_triangle, size: 14, color: c.inkOrange),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    l.mkSvcWarn,
-                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.inkOrange),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              s.deploy != null ? l.mkSvcWarnSub : l.mkSvcWarnSubOnly,
-                              style: TextStyle(fontSize: 12, color: c.text2, height: 1.55),
-                            ),
-                          ],
+                    if (isInstalled(m) && m.upgradable && !m.projected)
+                      _Notice(
+                        blue: true,
+                        icon: CupertinoIcons.arrow_down_to_line,
+                        title: l.mMkUpgradeTitle(m.version),
+                        sub: l.mMkUpgradeSub,
+                      ),
+                    if (wait.scopes + wait.keys > 0)
+                      _Notice(
+                        icon: CupertinoIcons.shield,
+                        title: l.mMkWaitTitle(wait.scopes + wait.keys),
+                        sub: l.mMkWaitSub(
+                          [
+                            if (wait.scopes > 0) l.mMkWaitScopes(wait.scopes),
+                            if (wait.keys > 0) l.mMkWaitKeys(wait.keys),
+                          ].join(l.obListSep),
                         ),
                       ),
-                    ],
+                    if (warn)
+                      _Notice(
+                        icon: CupertinoIcons.exclamationmark_triangle,
+                        title: l.mkSvcWarn,
+                        sub: s.deploy != null ? l.mkSvcWarnSub : l.mkSvcWarnSubOnly,
+                        link: s.deploy != null ? (l.mkSvcNotes, () => showDeploy(context, m.name, s.deploy!)) : null,
+                      ),
                     if (isInstalled(m) && policy != null && !m.projected) ...[
                       CcSection(l.mkPolicyTitle),
                       CcCard(
@@ -200,6 +209,46 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                       ),
                       if (_error != null) CcErrorText(_error!),
                     ],
+                    if (fields.isNotEmpty) ...[
+                      CcSection(l.mkCfgTitle),
+                      CcCard(
+                        children: [
+                          for (final f in fields)
+                            _Pair(
+                              name: f.title,
+                              tag: f.secret ? CcTag(l.mkCfgSecret, icon: CupertinoIcons.lock) : null,
+                              value: switch (f.scope) {
+                                'user' => l.mMkCfgMine,
+                                'project' => l.mMkCfgProject,
+                                _ => l.mkInstOurs,
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (caps.isNotEmpty) ...[
+                      CcSection(l.mMkCaps, note: l.mMkCapsSub),
+                      CcCard(
+                        children: [
+                          for (final x in caps)
+                            _Pair(
+                              name: x.title ?? x.name,
+                              sub: x.description,
+                              trailing: (x.readOnly ?? false)
+                                  ? CcTag(l.ownMcpRead, tone: CcTagTone.green)
+                                  : CcTag(l.mkCapsWrite, tone: CcTagTone.orange),
+                            ),
+                        ],
+                      ),
+                    ],
+                    CcSection(l.mkSrcTitle),
+                    CcCard(
+                      children: [
+                        if (visibility != null) _Pair(name: l.pubWho, value: visibility),
+                        _Pair(name: l.mkGroupOfficial, value: m.official ? l.mkSrcYes : l.mkSrcNo),
+                        if (runsOn != null) _Pair(name: l.mkSrcRun, value: runsOn),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -231,6 +280,143 @@ String _stateText(ModuleRow m, L l) => switch (m.state) {
   ModuleRowState.uninstalled => l.mkStateUninstalled,
   _ => l.mkStateNotInstalled,
 };
+
+/// `.minfo` (blue) or `.mwarn` (orange): a notice over the page, with a link at the end of its words.
+class _Notice extends StatelessWidget {
+  const _Notice({required this.icon, required this.title, required this.sub, this.blue = false, this.link});
+  final IconData icon;
+  final String title;
+  final String sub;
+  final bool blue;
+  final (String, VoidCallback)? link;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final ink = blue ? c.inkBlue : c.inkOrange;
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: blue ? tint(c.blue, .09) : tint(c.orange, .12),
+        borderRadius: BorderRadius.circular(CcSize.rXl),
+        border: Border.all(color: blue ? tint(c.blue, .22) : tint(c.orange, .30)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 14, color: ink),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: blue ? c.text : ink),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: link?.$2,
+            child: Text.rich(
+              TextSpan(
+                style: TextStyle(fontSize: 12, color: c.text2, height: 1.55),
+                children: [
+                  TextSpan(text: sub),
+                  if (link != null)
+                    TextSpan(
+                      text: ' ${link!.$1}',
+                      style: TextStyle(color: c.inkBlue, fontWeight: FontWeight.w600),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// `.mkv` with a name and what it holds: a tag after the name, a line under it, a tag at the right.
+class _Pair extends StatelessWidget {
+  const _Pair({
+    required this.name,
+    this.value,
+    this.tag,
+    this.sub,
+    this.trailing,
+    this.mono = false,
+    this.wrap = false,
+  });
+  final String name;
+
+  /// the name is a key to type in (an environment variable)
+  final bool mono;
+
+  /// the line under the name wraps instead of being cut
+  final bool wrap;
+  final String? value;
+  final Widget? tag;
+  final String? sub;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: CcSize.mRowH),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          name,
+                          style: TextStyle(
+                            fontSize: mono ? 12 : 13,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: mono ? 'Menlo' : null,
+                            color: c.text,
+                          ),
+                        ),
+                      ),
+                      if (tag != null) ...[const SizedBox(width: 6), tag!],
+                    ],
+                  ),
+                  if (sub != null && sub!.isNotEmpty) ...[
+                    const SizedBox(height: 1),
+                    Text(
+                      sub!,
+                      maxLines: wrap ? null : 1,
+                      overflow: wrap ? null : TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: c.text3),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (value != null) ...[
+              const SizedBox(width: 10),
+              Text(value!, style: TextStyle(fontSize: 12, color: c.text3)),
+            ],
+            if (trailing != null) ...[const SizedBox(width: 10), trailing!],
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// `.mkv`: one line of a card, with a chevron when it opens something or a small button at its right.
 class _Kv extends StatelessWidget {
@@ -297,8 +483,8 @@ class InstallSheet extends ConsumerStatefulWidget {
 
 class _InstallSheetState extends ConsumerState<InstallSheet> {
   late final _fields = fieldsOf(widget.m);
-  late final _ours = _fields.where((f) => !f.mine).toList();
-  late final _theirs = _fields.where((f) => f.mine).toList();
+  late final _ours = _fields.where((f) => f.scope == 'workspace').toList();
+  late final _theirs = _fields.where((f) => f.scope == 'user').toList();
   late final _text = {for (final f in _ours) f.key: TextEditingController()};
   final _url = TextEditingController();
   final _flags = <String, bool>{};
@@ -370,6 +556,157 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
     final s = m.service;
     final audience = ref.watch(audienceProvider).value;
     final perms = [for (final p in m.permissions) p.name];
+    return _Sheet(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                l.mkAskInstall(m.name),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+              ),
+            ),
+            GestureDetector(
+              onTap: () => Navigator.of(context).pop(),
+              child: SizedBox(
+                height: CcSize.mTouch,
+                child: Center(
+                  child: Text(l.mkCancel, style: TextStyle(fontSize: 13, color: c.text3)),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (s != null && (s.hosted || s.deploy != null)) ...[
+          _Label(l.mkSvcTitle),
+          if (s.hosted)
+            CcOption(
+              on: _runBy == 'author',
+              title: l.mkSvcAuthor,
+              sub: l.mkSvcAuthorSub,
+              onTap: () => setState(() => _runBy = 'author'),
+            ),
+          if (s.hosted && s.deploy != null) const SizedBox(height: 8),
+          if (s.deploy != null)
+            CcOption(
+              on: _runBy == 'self',
+              title: l.mkSvcSelf,
+              sub: l.mkSvcSelfSub,
+              onTap: () => setState(() => _runBy = 'self'),
+              child: _runBy == 'self'
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: _Field(controller: _url, placeholder: l.mkSvcUrl, mono: true),
+                    )
+                  : null,
+            ),
+        ],
+        for (final f in _ours) ...[
+          _Label(f.title, required: f.required, note: l.mMkOursSub),
+          if (f.type == 'boolean')
+            Align(
+              alignment: Alignment.centerLeft,
+              child: CupertinoSwitch(
+                value: _flags[f.key] ?? false,
+                activeTrackColor: c.switchOn,
+                onChanged: (v) => setState(() => _flags[f.key] = v),
+              ),
+            )
+          else
+            _Field(
+              controller: _text[f.key]!,
+              secret: f.secret,
+              number: f.type == 'number',
+              choices: f.choices,
+              mono: !f.secret,
+            ),
+        ],
+        if (_theirs.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: tint(c.blue, .09),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: tint(c.blue, .22)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(CupertinoIcons.lock, size: 14, color: c.inkBlue),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l.mkInstTheirs(_theirs.map((f) => f.title).join(l.obListSep)) + l.mkInstTheirsSub,
+                    style: TextStyle(fontSize: 12, color: c.text2, height: 1.55),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        _Label(l.mkPolicyTitle),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () async {
+            final v = await Navigator.of(context).push<InstallPolicy>(
+              CupertinoPageRoute(
+                builder: (_) => InstallPolicyPage(id: m.id, pick: _policy, back: l.mkAskInstall(m.name)),
+              ),
+            );
+            if (v != null) setState(() => _policy = v);
+          },
+          child: Container(
+            height: CcSize.mInputH,
+            padding: const EdgeInsets.symmetric(horizontal: 13),
+            decoration: BoxDecoration(
+              color: c.glass2,
+              borderRadius: BorderRadius.circular(CcSize.rLg),
+              border: Border.all(color: c.borderCtl),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    policyLine(_policy, audience, l),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                  ),
+                ),
+                Icon(CupertinoIcons.chevron_down, size: 14, color: c.text3),
+              ],
+            ),
+          ),
+        ),
+        if (perms.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 7, 2, 0),
+            child: Text(
+              l.mMkPermsLine(perms.join(l.obListSep)),
+              style: TextStyle(fontSize: 11, color: c.text3, height: 1.5),
+            ),
+          ),
+        if (_error != null) CcErrorText(_error!),
+        const SizedBox(height: 14),
+        CcPrimaryButton(icon: CupertinoIcons.arrow_down_to_line, label: l.mkInstall, busy: _busy, onPressed: _submit),
+      ],
+    );
+  }
+}
+
+/// The bottom sheet's glass: a grabber on top, its lines under it, scrolling when they do not fit.
+class _Sheet extends StatelessWidget {
+  const _Sheet({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: CcPhoneWidth(
@@ -400,147 +737,7 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
                           decoration: BoxDecoration(color: tint(c.text3, .4), borderRadius: BorderRadius.circular(3)),
                         ),
                       ),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              l.mkAskInstall(m.name),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: () => Navigator.of(context).pop(),
-                            child: SizedBox(
-                              height: CcSize.mTouch,
-                              child: Center(
-                                child: Text(l.mkCancel, style: TextStyle(fontSize: 13, color: c.text3)),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (s != null && (s.hosted || s.deploy != null)) ...[
-                        _Label(l.mkSvcTitle),
-                        if (s.hosted)
-                          CcOption(
-                            on: _runBy == 'author',
-                            title: l.mkSvcAuthor,
-                            sub: l.mkSvcAuthorSub,
-                            onTap: () => setState(() => _runBy = 'author'),
-                          ),
-                        if (s.hosted && s.deploy != null) const SizedBox(height: 8),
-                        if (s.deploy != null)
-                          CcOption(
-                            on: _runBy == 'self',
-                            title: l.mkSvcSelf,
-                            sub: l.mkSvcSelfSub,
-                            onTap: () => setState(() => _runBy = 'self'),
-                            child: _runBy == 'self'
-                                ? Padding(
-                                    padding: const EdgeInsets.only(top: 8),
-                                    child: _Field(controller: _url, placeholder: l.mkSvcUrl, mono: true),
-                                  )
-                                : null,
-                          ),
-                      ],
-                      for (final f in _ours) ...[
-                        _Label(f.title, required: f.required, note: l.mMkOursSub),
-                        if (f.type == 'boolean')
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: CupertinoSwitch(
-                              value: _flags[f.key] ?? false,
-                              activeTrackColor: c.switchOn,
-                              onChanged: (v) => setState(() => _flags[f.key] = v),
-                            ),
-                          )
-                        else
-                          _Field(
-                            controller: _text[f.key]!,
-                            secret: f.secret,
-                            number: f.type == 'number',
-                            choices: f.choices,
-                            mono: !f.secret,
-                          ),
-                      ],
-                      if (_theirs.isNotEmpty)
-                        Container(
-                          margin: const EdgeInsets.only(top: 12),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: tint(c.blue, .09),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: tint(c.blue, .22)),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(top: 2),
-                                child: Icon(CupertinoIcons.lock, size: 14, color: c.inkBlue),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  l.mkInstTheirs(_theirs.map((f) => f.title).join(l.obListSep)) + l.mkInstTheirsSub,
-                                  style: TextStyle(fontSize: 12, color: c.text2, height: 1.55),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      _Label(l.mkPolicyTitle),
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () async {
-                          final v = await Navigator.of(context).push<InstallPolicy>(
-                            CupertinoPageRoute(
-                              builder: (_) => InstallPolicyPage(id: m.id, pick: _policy, back: l.mkAskInstall(m.name)),
-                            ),
-                          );
-                          if (v != null) setState(() => _policy = v);
-                        },
-                        child: Container(
-                          height: CcSize.mInputH,
-                          padding: const EdgeInsets.symmetric(horizontal: 13),
-                          decoration: BoxDecoration(
-                            color: c.glass2,
-                            borderRadius: BorderRadius.circular(CcSize.rLg),
-                            border: Border.all(color: c.borderCtl),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  policyLine(_policy, audience, l),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
-                                ),
-                              ),
-                              Icon(CupertinoIcons.chevron_down, size: 14, color: c.text3),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (perms.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(2, 7, 2, 0),
-                          child: Text(
-                            l.mMkPermsLine(perms.join(l.obListSep)),
-                            style: TextStyle(fontSize: 11, color: c.text3, height: 1.5),
-                          ),
-                        ),
-                      if (_error != null) CcErrorText(_error!),
-                      const SizedBox(height: 14),
-                      CcPrimaryButton(
-                        icon: CupertinoIcons.arrow_down_to_line,
-                        label: l.mkInstall,
-                        busy: _busy,
-                        onPressed: _submit,
-                      ),
+                      ...children,
                     ],
                   ),
                 ),
@@ -549,6 +746,100 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 部署说明, read only (定稿图 `移动端-插件状态与部署说明` screen 3): what to run, on which port, with what environment,
+/// the author's notes — as the computer's DeployDialog (packages/workbench-ui/src/plugin-install.tsx).
+void showDeploy(BuildContext context, String name, McpDeploy d) => showCupertinoModalPopup<void>(
+  context: context,
+  builder: (_) => _DeploySheet(name: name, d: d),
+);
+
+class _DeploySheet extends StatelessWidget {
+  const _DeploySheet({required this.name, required this.d});
+  final String name;
+  final McpDeploy d;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final mono = TextStyle(fontSize: 12, fontFamily: 'Menlo', color: c.text);
+    return _Sheet(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(
+            l.mkDepTitle(name),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+          ),
+        ),
+        CcCard(
+          children: [
+            _Pair(
+              name: l.mkDepRun,
+              trailing: Expanded(
+                flex: 3,
+                child: Text(
+                  d.run,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: mono,
+                ),
+              ),
+            ),
+            if (d.port != null)
+              _Pair(
+                name: l.mkDepPort,
+                trailing: Text('${d.port}', style: mono),
+              ),
+          ],
+        ),
+        _Label(l.mkDepEnv),
+        if (d.env.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Text(l.mkDepNoEnv, style: TextStyle(fontSize: 12, color: c.text3)),
+          )
+        else
+          CcCard(
+            children: [
+              for (final e in d.env)
+                _Pair(
+                  name: e.name,
+                  mono: true,
+                  sub: e.description,
+                  wrap: true,
+                  tag: (e.secret ?? false) ? CcTag(l.mkCfgSecret, icon: CupertinoIcons.lock) : null,
+                ),
+            ],
+          ),
+        if (d.notes != null && d.notes!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 10, 2, 0),
+            child: Text(d.notes!, style: TextStyle(fontSize: 12, color: c.text2, height: 1.55)),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 8, 2, 0),
+          child: Text(l.mkDepAfter, style: TextStyle(fontSize: 12, color: c.text3, height: 1.55)),
+        ),
+        const SizedBox(height: 14),
+        GestureDetector(
+          onTap: () => Navigator.of(context).pop(),
+          child: Container(
+            height: CcSize.mBtnH,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(CcSize.mBtnH / 2)),
+            child: Text(
+              l.mkDepClose,
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

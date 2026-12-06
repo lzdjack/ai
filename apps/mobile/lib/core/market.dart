@@ -91,7 +91,7 @@ class SettingField {
     required this.type,
     required this.choices,
     required this.secret,
-    required this.mine,
+    required this.scope,
     required this.required,
   });
   final String key;
@@ -102,8 +102,9 @@ class SettingField {
   final List<String>? choices;
   final bool secret;
 
-  /// 本人填 (scope user): each fills their own after installing
-  final bool mine;
+  /// who fills it (core-protocol PLUGIN_SETTING_SCOPES): workspace on installing, project per project, user each
+  /// their own after installing
+  final String scope;
   final bool required;
 }
 
@@ -135,13 +136,25 @@ SettingField _field(String key, Map f, bool required) {
     type: t,
     choices: t == 'string' ? choices : null,
     secret: t == 'string' && f['format'] == 'secret',
-    mine: f['scope'] == 'user',
+    scope: const ['workspace', 'project', 'user'].contains(f['scope']) ? f['scope'] as String : 'workspace',
     required: required,
   );
 }
 
 /// A value counts as filled in: a switch always is, a text or number when not empty.
 bool settingFilled(Object? v) => v is bool || (v is num && v.isFinite) || (v is String && v.isNotEmpty);
+
+/// What it still waits for (plugin-market.tsx `waiting`): the Host API scopes and permission keys a newer version
+/// added, not approved yet; only an enabled one waits.
+({int scopes, int keys}) waitingOf(ModuleRow m) => m.state == ModuleRowState.enabled
+    ? (scopes: m.hostScopes.where((x) => !x.approved).length, keys: m.permissions.where((x) => x.pending).length)
+    : (scopes: 0, keys: 0);
+
+/// 「能做的事」: its tools and commands; events are not something it does.
+List<Capabilities> capsOf(ModuleRow m) => [
+  for (final c in m.contributes.capabilities ?? const <Capabilities>[])
+    if (c.kind != Kind2.event) c,
+];
 
 /// What one of its permissions lets do: 只读 when every tool behind it only reads.
 bool readsOnly(ModuleRow m, ModulePermissionRow p) {

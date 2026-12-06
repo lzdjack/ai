@@ -150,6 +150,12 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                           ),
                         ),
                       ],
+                      // the phone shows these states; acting on them is the computer's (02 手机端和 PC 端的一致口径)
+                      if (_filter == _Filter.installed && groups.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 12, 6, 0),
+                          child: Text(l.mMkOnPc, style: TextStyle(fontSize: 12, color: c.text3, height: 1.55)),
+                        ),
                     ],
                   ),
                 ),
@@ -162,8 +168,9 @@ class _MarketPageState extends ConsumerState<MarketPage> {
   }
 }
 
-/// `.mrow`: the mark, the name with 官方认证 or 社区, what it adds; at the right ✓ 已装, 安装, or a chevron for a
-/// community plugin (it is looked at before it is installed: its data goes to the author's servers).
+/// `.mrow`: the mark, the name with 官方认证 or 社区, what it adds; at the right 已停用, 待批准 or 可升级 (in the
+/// computer's order, 定稿图 `移动端-插件状态与部署说明` screen 1), else ✓ 已装, 安装, or a chevron for a community
+/// plugin (it is looked at before it is installed: its data goes to the author's servers).
 class _MarketRow extends StatelessWidget {
   const _MarketRow({required this.m, required this.onTap, required this.onInstall});
   final ModuleRow m;
@@ -174,7 +181,14 @@ class _MarketRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    final Widget right = isInstalled(m)
+    final wait = waitingOf(m);
+    final Widget right = m.state == ModuleRowState.disabled
+        ? CcTag(l.mkBadgeDisabled)
+        : wait.scopes + wait.keys > 0
+        ? CcTag(l.mkBadgeWaiting, tone: CcTagTone.orange)
+        : isInstalled(m) && m.upgradable
+        ? CcTag(l.mkBadgeUpgrade, tone: CcTagTone.orange)
+        : isInstalled(m)
         ? Row(
             mainAxisSize: MainAxisSize.min,
             children: [
