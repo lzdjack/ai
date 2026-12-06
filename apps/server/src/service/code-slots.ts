@@ -22,7 +22,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import Value from 'typebox/value';
 import type { Tx } from '../db/client.ts';
-import { customRow, mcpOf, reachOf } from './custom-plugins.ts';
+import { installedRow, mcpOf, reachOf } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { mcpCall, McpError, type McpTarget } from './mcp-client.ts';
@@ -54,7 +54,7 @@ export const bindingOf = (config: Record<string, unknown>): ServiceBinding | nul
 
 /** The slots a plugin of the workspace's own fills, by its ticked tools; null: not such a plugin. */
 export async function filledSlots(tx: Tx, moduleId: string) {
-  const row = await customRow(tx, moduleId);
+  const row = await installedRow(tx, moduleId);
   if (!row || row.kind !== 'mcp') return null;
   const spec = mcpOf(row);
   const tools = new Map<CodeSlot, string>();

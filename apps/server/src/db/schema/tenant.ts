@@ -72,6 +72,8 @@ export const GLOBAL_TABLES = [
   'organizations',
   'user_auth_methods',
   'devices',
+  'plugin_packages',
+  'plugin_versions',
 ] as const;
 
 export interface TenantOptions {

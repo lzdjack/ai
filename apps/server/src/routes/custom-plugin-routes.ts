@@ -4,6 +4,7 @@ import {
   ProbeMcpRequest,
   SaveMcpRequest,
   SaveYamlRequest,
+  SetVisibilityRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -64,6 +65,13 @@ export function customPluginRoutes(
   );
   app.put(`${base}/mcp/:id`, { schema: { params: One, body: SaveMcpRequest } }, async (req) =>
     own.saveMcp(db, s, user(req), p(req).ws, p(req).id, req.body as SaveMcpRequest),
+  );
+  // 发布 / 分享 / 撤回 (06 §12.6 第 2 条)
+  app.put(
+    `${base}/:id/visibility`,
+    { schema: { params: One, body: SetVisibilityRequest } },
+    async (req) =>
+      own.setVisibility(db, s, user(req), p(req).ws, p(req).id, req.body as SetVisibilityRequest),
   );
   app.get(`${base}/:id`, { schema: { params: One } }, async (req) =>
     own.getCustom(db, s, user(req), p(req).ws, p(req).id),

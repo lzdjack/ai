@@ -5,7 +5,7 @@
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { CraftSlotSchema } from './capabilities.ts';
-import { CUSTOM_KINDS, CUSTOM_PLACES } from './custom-plugins.ts';
+import { CUSTOM_KINDS, CUSTOM_PLACES, PLUGIN_VISIBILITIES } from './custom-plugins.ts';
 import { HOST_EVENTS, HostScopeSchema, PERSON_SCOPES } from './host-api.ts';
 import { ActionGate } from './permissions.ts';
 import { APP_SLOTS } from './plugin-apps.ts';
@@ -329,6 +329,18 @@ export const ModuleRow = Type.Object({
   /** made by this workspace itself (06 §12.1 L1, L2); null: a plugin that came with the deployment */
   custom: Type.Union([
     Type.Object({ kind: Type.Enum(CUSTOM_KINDS), place: Type.Enum(CUSTOM_PLACES) }),
+    Type.Null(),
+  ]),
+  /**
+   * a package somebody made (06 §12.6): who it is shown to, whether it was made in this workspace and
+   * by the caller (「我发布的」); null: a plugin that came with the deployment
+   */
+  package: Type.Union([
+    Type.Object({
+      visibility: Type.Enum(PLUGIN_VISIBILITIES),
+      from_here: Type.Boolean(),
+      by_me: Type.Boolean(),
+    }),
     Type.Null(),
   ]),
   rev: Type.Union([Type.Integer(), Type.Null()]),

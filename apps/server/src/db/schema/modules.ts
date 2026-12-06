@@ -6,13 +6,16 @@ import {
   check,
   foreignKey,
   index,
+  integer,
   jsonb,
+  pgTable,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { deletion, enumCheck, projects, users, workspaceTable } from './tenant.ts';
+import { deletion, enumCheck, projects, users, workspaces, workspaceTable } from './tenant.ts';
 import { repos } from './sources.ts';
 import { environments, tickets } from './tickets.ts';
 
@@ -52,28 +55,81 @@ export const workspaceModules = workspaceTable(
 );
 
 /**
- * A plugin a workspace made itself (06 §12.1 L1, L2): what it was made from and the manifest it gives,
- * which workspace_modules takes like a loaded plugin's. Versions go up with every change; what is kept
- * here is the newest one. Soft-deleted when its makers remove it.
+ * A plugin as a package (06 §12.6 第 1、2 条, M2v-2): platform-wide, no workspace's data in it. Made in
+ * one workspace (owner_*), seen by whom `visibility` says: self (the author), people (the named members
+ * and departments of the owner workspace), workspace (all of it), public (every tenant). Installing it
+ * is still the installing workspace's workspace_modules row. Writes go through the owner workspace's
+ * service, which records them in its operation log; tenants only read.
  */
-export const customPlugins = workspaceTable(
-  'custom_plugins',
+export const pluginPackages = pgTable(
+  'plugin_packages',
   {
-    ...deletion(),
+    id: uuid().primaryKey().defaultRandom(),
+    /** `own-…`, unique on the platform: plugin keys are `ext:<module_id>:*` */
     moduleId: text().notNull(),
     kind: text().notNull(),
-    /** yaml: the file as it was written */
+    ownerWorkspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id),
+    /** who made it; null for packages made before M2v-2 whose maker was not recorded */
+    ownerUserId: uuid().references(() => users.id),
+    visibility: text().notNull().default('self'),
+    /** visibility people: members and departments of the owner workspace */
+    shareUserIds: uuid()
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    shareDepartmentIds: uuid()
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    /** the newest version, the one on offer */
+    version: text().notNull(),
+    rev: integer().notNull().default(0),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    /** removed by its makers: off the market; workspaces that installed it keep their version */
+    deletedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('plugin_packages_module_key').on(t.moduleId),
+    index('plugin_packages_owner_idx').on(t.ownerWorkspaceId),
+    index('plugin_packages_public_idx')
+      .on(t.visibility)
+      .where(sql`visibility = 'public' and deleted_at is null`),
+    enumCheck('plugin_packages_kind_check', 'kind', ['mcp', 'yaml']),
+    enumCheck('plugin_packages_visibility_check', 'visibility', [
+      'self',
+      'people',
+      'workspace',
+      'public',
+    ]),
+  ],
+);
+
+/**
+ * Every version of a package as its makers saved it: the manifest and what it was made from (yaml: the
+ * file and its checked steps; mcp: the address, how it signs in and the capabilities taken over).
+ * Never a token or a setting: those stay in the installing workspace's module_configs. A workspace
+ * calls the version it installed, so a new one waits for its upgrade.
+ */
+export const pluginVersions = pgTable(
+  'plugin_versions',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    packageId: uuid()
+      .notNull()
+      .references(() => pluginPackages.id),
+    version: text().notNull(),
     source: text(),
-    /** yaml: the checked steps; mcp: address, sign-in and the capabilities taken over */
     spec: jsonb().notNull(),
     place: text().notNull().default('both'),
     manifestJson: jsonb().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex('custom_plugins_module_key').on(t.workspaceId, t.moduleId),
-    enumCheck('custom_plugins_kind_check', 'kind', ['mcp', 'yaml']),
-    enumCheck('custom_plugins_place_check', 'place', ['both', 'flow', 'ticket']),
-    check('custom_plugins_source_check', sql`(kind = 'yaml') = (source is not null)`),
+    unique('plugin_versions_key').on(t.packageId, t.version),
+    enumCheck('plugin_versions_place_check', 'place', ['both', 'flow', 'ticket']),
   ],
 );
 

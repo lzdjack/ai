@@ -143,17 +143,6 @@ drop trigger if exists cc_append_only on credential_envelopes;
 drop trigger if exists cc_visible_to_creator on credential_envelopes;
 drop trigger if exists cc_audit_probe on credential_envelopes;
 
--- custom_plugins (workspace, audit)
-alter table custom_plugins enable row level security;
-alter table custom_plugins force row level security;
-drop policy if exists cc_tenant on custom_plugins;
-create policy cc_tenant on custom_plugins using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
-drop policy if exists cc_definer on custom_plugins;
-drop trigger if exists cc_append_only on custom_plugins;
-drop trigger if exists cc_visible_to_creator on custom_plugins;
-drop trigger if exists cc_audit_probe on custom_plugins;
-create trigger cc_audit_probe after insert or update or delete on custom_plugins for each row execute function cc_audit_probe('workspace_id');
-
 -- effects (workspace)
 alter table effects enable row level security;
 alter table effects force row level security;

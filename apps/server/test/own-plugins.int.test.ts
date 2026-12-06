@@ -624,7 +624,8 @@ describe('MCP 服务（06 §12.1 L2）', () => {
     // the token is kept sealed
     const { rows } = await su.query(
       `select 1 from module_configs p where p::text like '%appr-%'
-       union all select 1 from custom_plugins c where c::text like '%appr-%'`,
+       union all select 1 from plugin_packages c where c::text like '%appr-%'
+       union all select 1 from plugin_versions c where c::text like '%appr-%'`,
     );
     expect(rows).toEqual([]);
   });

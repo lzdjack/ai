@@ -8,8 +8,6 @@ import {
   extKey,
   isCustomId,
   isReadKey,
-  type CustomKind,
-  type CustomPlace,
   manifestKeys,
   type AddModuleRecordRequest,
   type ApproveModulePermissionsRequest,
@@ -55,7 +53,14 @@ import {
 } from './module-keys.ts';
 import { recordPage, wireRecord } from './module-records.ts';
 import { bumpEpoch } from './org-service.ts';
-import { customOffers } from './custom-plugins.ts';
+import {
+  customOffers,
+  placeOf,
+  viewerOf,
+  visibleTo,
+  type CustomEntity,
+  type Viewer,
+} from './custom-plugins.ts';
 import { catalogOf } from './plugins.ts';
 import { isServed } from './service-connectors.ts';
 import { actorPerms, lockRoles } from './role-service.ts';
@@ -87,8 +92,8 @@ interface Module {
   row: ModuleEntity | null;
   state: ModuleState;
   projected: boolean;
-  /** made by this workspace; null: it came with the deployment */
-  custom: { kind: CustomKind; place: CustomPlace } | null;
+  /** a package somebody made (06 §12.6), at its newest version; null: it came with the deployment */
+  pkg: CustomEntity | null;
 }
 
 /** Key order does not change what a manifest says, so it does not change its hash. */
@@ -151,7 +156,7 @@ async function modulesOf(tx: Tx, s: SourceSettings): Promise<Map<string, Module>
     const offer = offers.get(id) ?? null;
     const row = rows.get(id) ?? null;
     const state = stateOf(s, row, connected.has(id), !!offer);
-    const mine = own.get(id);
+    const pkg = own.get(id)?.row ?? null;
     // one its makers removed: nothing left to install
     if (!offer && isCustomId(id) && row?.status === 'uninstalled') continue;
     out.set(id, {
@@ -160,7 +165,7 @@ async function modulesOf(tx: Tx, s: SourceSettings): Promise<Map<string, Module>
       row,
       state,
       projected: state === 'enabled' && row?.status !== 'enabled',
-      custom: mine ? { kind: mine.kind, place: mine.place } : null,
+      pkg,
     });
   }
   return out;
@@ -185,7 +190,17 @@ function need(m: Module, key: string, perms: ReadonlySet<string>) {
   throw new ApiFailure(403, layer0 ?? 'auth.forbidden', layer0 ? { gate: g } : { permission: key });
 }
 
-function toWire(s: SourceSettings, m: Module, perms: Set<string>): ModuleRow {
+const installedHere = (m: Module) => m.state === 'enabled' || m.state === 'disabled';
+
+/**
+ * Who sees a plugin in the list: an installed one is the workspace's, so everybody; a package that is
+ * not installed here only those it is shown to (06 §12.6 第 2 条).
+ */
+const listedFor = (m: Module, v: Viewer) => !m.pkg || installedHere(m) || visibleTo(m.pkg, v);
+
+function toWire(s: SourceSettings, m: Module, perms: Set<string>, v: Viewer): ModuleRow {
+  const p = m.pkg;
+  const fromHere = !!p && p.workspaceId === v.workspaceId;
   const installed = m.state === 'enabled' || m.state === 'disabled';
   // what is in force here once installed, else what is on offer
   const shown = installed && m.row ? manifestOf(m.row) : (m.offer ?? manifestOf(m.row!));
@@ -224,7 +239,13 @@ function toWire(s: SourceSettings, m: Module, perms: Set<string>): ModuleRow {
     snapshot_expires_at: expires,
     upgradable: !!m.row && installed && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256,
     manage: gate(perms, MANAGE),
-    custom: m.custom,
+    // its makers edit it in the workspace it was made in, if they see it
+    custom: p && fromHere && visibleTo(p, v) ? { kind: p.kind, place: placeOf(p) } : null,
+    package: p && {
+      visibility: p.visibility,
+      from_here: fromHere,
+      by_me: fromHere && p.ownerUserId === v.userId,
+    },
     rev: m.row?.rev ?? null,
   };
 }
@@ -242,7 +263,10 @@ export function listModules(
 ): Promise<ModuleList> {
   return inWorkspace(db, userId, ws, async (tx) => {
     const perms = await permissionsOf(tx, userId);
-    const items = [...(await modulesOf(tx, s)).values()].map((m) => toWire(s, m, perms));
+    const v = await viewerOf(tx, userId);
+    const items = [...(await modulesOf(tx, s)).values()]
+      .filter((m) => listedFor(m, v))
+      .map((m) => toWire(s, m, perms, v));
     return { items, next_cursor: null, has_more: false };
   });
 }
@@ -357,7 +381,12 @@ async function lifecycleIn(
   await lockModules(tx, ctx);
   await lockRoles(tx, ctx);
   await written(tx, ctx, s, id, write);
-  return toWire(s, await moduleOf(tx, s, id), await permissionsOf(tx, userId));
+  return toWire(
+    s,
+    await moduleOf(tx, s, id),
+    await permissionsOf(tx, userId),
+    await viewerOf(tx, userId),
+  );
 }
 
 /** The write, its audit event and the change push; the caller holds the locks. */
@@ -426,9 +455,11 @@ export const installIn = (
 const installing =
   (userId: string | null, id: string, req: InstallModuleRequest): Write =>
   async (tx, ctx, m) => {
+    // a package is installed only by those it is shown to
+    if (m.pkg && userId && !installedHere(m) && !visibleTo(m.pkg, await viewerOf(tx, userId)))
+      throw new ApiFailure(404, 'module.not_found');
     const manifest = offered(m);
-    if (m.state === 'enabled' || m.state === 'disabled')
-      throw new ApiFailure(409, 'module.already_installed');
+    if (installedHere(m)) throw new ApiFailure(409, 'module.already_installed');
     const hostScopes = req.host_scopes ?? [];
     assertDeclared(manifest, hostScopes);
     // anything left over in a role from before is not a grant of this install
