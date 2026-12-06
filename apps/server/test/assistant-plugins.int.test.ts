@@ -313,7 +313,8 @@ describe('plugin tools of the global assistant', () => {
     const next = await ask('owner', [{ answer: '发出去了' }], {});
     expect(JSON.stringify(next.sent[0]!.messages)).toContain('已请人确认');
 
-    // the plugin refuses: the card says so, and is not pressed again
+    // the plugin refuses (no Host API scope approved, so no address to call back): the card says so,
+    // and is not pressed again
     await su.query(
       `update workspace_modules set approved_host_scopes = '{}' where module_id = $1`,
       [ID],
@@ -321,7 +322,7 @@ describe('plugin tools of the global assistant', () => {
     const bad = cardOf(await ask('owner', [use(ASK, { ticket: 'M-8', arguments: { key: 'k2' } })]));
     const failed = (await resolve('owner', bad)).body as unknown as AssistantActionView;
     expect(failed).toMatchObject({ status: 'partial_failed', token: null });
-    expect(failed.items[0]!.output).toContain('没有发出确认：403');
+    expect(failed.items[0]!.output).toContain('没有发出确认：没有获准回调');
     const made = (await callsMade()).length;
     expect((await resolve('owner', { ...failed, token: bad.token! })).status).not.toBe(200);
     expect(await callsMade()).toHaveLength(made);
