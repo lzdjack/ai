@@ -458,6 +458,11 @@ export function fixStep(o: FixOptions): StepHandler {
     let model;
     try {
       model = await o.proxy.openRound(token, {
+        lease: {
+          work_item_id: step.work_item_id,
+          lease_token: step.lease_token,
+          fence: step.fence,
+        },
         max_requests: cfg.limits?.max_requests,
         max_tokens: cfg.limits?.max_tokens,
         gateway: cfg.gateway,

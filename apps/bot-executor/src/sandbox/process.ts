@@ -43,6 +43,8 @@ export interface ProcessSandboxOptions {
    * work dirs (06 §5.3a): a run reads in them only its own directories and what it mounts
    */
   shared: string[];
+  /** a browser on this machine that browser steps launch instead of Playwright's own (M3j) */
+  browserExecutable?: string;
 }
 
 const MAX_OUTPUT = 1024 * 1024;
@@ -288,6 +290,7 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
       NPM_CONFIG_USERCONFIG: npmrc,
       NPM_CONFIG_GLOBALCONFIG: npmrc,
       PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsers(),
+      ...(o.browserExecutable ? { CC_BROWSER_EXECUTABLE: o.browserExecutable } : {}),
       COREPACK_HOME: corepackHome(),
       COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
       NODE_OPTIONS: `--max-old-space-size=${limits.nodeMaxOldSpaceMb}`,

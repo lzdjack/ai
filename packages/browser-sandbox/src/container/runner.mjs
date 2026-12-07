@@ -26,7 +26,14 @@ const ask = (m) =>
   });
 
 const init = JSON.parse(process.env.CC_BROWSER_INIT ?? '{}');
-const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] });
+// a browser already on the executor's machine when it was given one (Chrome, Edge; M3j), with a
+// temporary profile of its own as every launch has
+const browser = await chromium.launch({
+  args: ['--disable-dev-shm-usage'],
+  ...(process.env.CC_BROWSER_EXECUTABLE
+    ? { executablePath: process.env.CC_BROWSER_EXECUTABLE }
+    : {}),
+});
 const ctx = await browser.newContext({
   serviceWorkers: 'block',
   viewport: VIEW,
