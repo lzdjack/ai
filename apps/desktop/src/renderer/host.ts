@@ -82,8 +82,8 @@ function desktopHost(b: HostBridge): HostPlatformAdapter {
     },
     windowChrome: { available: true, platform: b.platform, titleBar: b.titleBar ?? 'system' },
     adminHandoff: adminInBrowser,
-    // a package does not carry the executors yet (07 M3j-2)
-    localRunner: b.runner ? localRunner(b.runner) : missing('later_phase'),
+    // none in a client with no executors to run (a checkout without them, a package built without)
+    localRunner: b.runner ? localRunner(b.runner) : missing('not_in_this_host'),
   };
 }
 

@@ -5,8 +5,13 @@
 //   --version <x>    the package's version (default this package.json's)
 //   --publish        copy what updates need into the server's update feed
 //                    (CC_DESKTOP_UPDATES_DIR, default <data dir>/desktop-updates)
+//   --unsigned       leave the package unsigned (macOS ad hoc) even with a certificate configured: for
+//                    trying it on this computer (signing asks Apple's time-stamp service once per file
+//                    signed, minutes in all, and fails when the service cannot be reached)
 //
-// The package holds only the main process and the preload; the page always comes from the server.
+// The package holds the main process and the preload, and in its resources this computer's executors
+// with the tools their steps call (pack-local-runner.mjs, 06 §5.3a); the page always comes from the
+// server.
 // Its update feed is <server>/desktop/updates/. Signing: macOS signs with the certificate given by
 // CSC_LINK (+ CSC_KEY_PASSWORD) or CSC_NAME, Windows with CSC_LINK / WIN_CSC_LINK, as electron-builder
 // reads them; without one the package is unsigned (macOS ad hoc), and the keychain is never searched
@@ -18,6 +23,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs, parseEnv } from 'node:util';
+import { stageExecutor, stageTools } from './pack-local-runner.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const require = createRequire(import.meta.url);
@@ -35,6 +41,7 @@ const { values: a } = parseArgs({
     server: { type: 'string' },
     version: { type: 'string' },
     publish: { type: 'boolean', default: false },
+    unsigned: { type: 'boolean', default: false },
   },
 });
 const appPort = Number(env('CC_APP_PORT') || 4100);
@@ -44,15 +51,16 @@ if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) throw new Error(`not a version: 
 const out = path.join(dataDir, 'desktop-dist', version);
 const updatesDir = env('CC_DESKTOP_UPDATES_DIR') || path.join(dataDir, 'desktop-updates');
 // electron-builder reads its signing settings from the environment only: hand it those in .env
-for (const k of [
+const SIGNING = [
   'CSC_LINK',
   'CSC_KEY_PASSWORD',
   'CSC_NAME',
   'WIN_CSC_LINK',
   'WIN_CSC_KEY_PASSWORD',
-])
-  if (!process.env[k] && fileEnv[k]) process.env[k] = fileEnv[k];
-const signed = Boolean(env('CSC_LINK') || env('CSC_NAME') || env('WIN_CSC_LINK'));
+];
+if (a.unsigned) for (const k of SIGNING) delete process.env[k];
+else for (const k of SIGNING) if (!process.env[k] && fileEnv[k]) process.env[k] = fileEnv[k];
+const signed = !a.unsigned && Boolean(env('CSC_LINK') || env('CSC_NAME') || env('WIN_CSC_LINK'));
 
 // the main process and the preload, bundled with everything they import but Electron
 execFileSync(process.execPath, [path.join(here, 'build-electron.mjs')], {
@@ -88,6 +96,13 @@ fs.writeFileSync(
   ),
 );
 
+// this computer's executors and the tools their steps call, as the package's resources
+const tools = await stageTools(dataDir);
+const executor = stageExecutor(
+  path.join(here, '../..'),
+  fs.mkdtempSync(path.join(os.tmpdir(), 'cc-desktop-executor-')),
+);
+
 // Electron itself from electron-builder's download cache, the same one `electron`'s install uses
 const electronDir = path.dirname(require.resolve('electron/package.json'));
 const { build } = require('electron-builder');
@@ -102,8 +117,28 @@ const files = await build({
       .version,
     directories: { output: out },
     files: ['dist-electron/**', 'package.json'],
+    // into the resources before signing (read by main.ts runnerSource()); not as extraResources,
+    // which leave out node_modules and do not keep the links between the executors' projects
+    afterPack: async (ctx) => {
+      const resources =
+        ctx.electronPlatformName === 'darwin'
+          ? path.join(
+              ctx.appOutDir,
+              `${ctx.packager.appInfo.productFilename}.app`,
+              'Contents',
+              'Resources',
+            )
+          : path.join(ctx.appOutDir, 'resources');
+      for (const [from, to] of [
+        [executor, 'executor'],
+        [tools, 'tools'],
+      ])
+        fs.cpSync(from, path.join(resources, to), { recursive: true, verbatimSymlinks: true });
+    },
     npmRebuild: false,
     icon: path.join(here, '../../reference/images/logo/AppIcon-1024.png'),
+    // the languages the client has (i18n/); Electron's other 200-odd would each be signed too
+    electronLanguages: ['zh_CN', 'en'],
     protocols: [{ name: zh['app.name'], schemes: ['cloudcraft'] }],
     publish: [{ provider: 'generic', url: new URL('desktop/updates/', server).href }],
     mac: {
@@ -111,6 +146,12 @@ const files = await build({
       target: ['dmg', 'zip'],
       // ad hoc: without a certificate the hardened runtime would refuse Electron's own frameworks
       ...(signed ? {} : { identity: '-', hardenedRuntime: false }),
+      // the executors' sources and dependencies and the tools' own files are sealed with the app;
+      // only programs and native libraries are signed one by one
+      signIgnore: [
+        '/Contents/Resources/(executor|tools)/.+\\.(?!(node|dylib|so)$)[^/.]+$',
+        '/Contents/Resources/(executor|tools)/(.+/)?(LICEN[CS]E|licen[cs]e|README|CHANGELOG|NOTICE|AUTHORS)[^/]*$',
+      ],
     },
     win: { target: ['nsis'] },
     nsis: { oneClick: true, perMachine: false },
@@ -118,6 +159,7 @@ const files = await build({
   },
 });
 fs.rmSync(stage, { recursive: true, force: true });
+fs.rmSync(executor, { recursive: true, force: true });
 
 console.log(`\n${signed ? 'signed' : 'unsigned'} ${version} → ${out}`);
 for (const f of files) console.log(`  ${path.relative(out, f)}`);
