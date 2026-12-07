@@ -49,10 +49,12 @@ function keep(p: Pending | null) {
 }
 
 /** what the browser handed back: traded for tokens with the verifier this client kept */
-async function arrived(back: { code: string } | { error: string }, signedIn: SignedIn) {
+type Back = { code: string } | { error: string; email?: string | undefined };
+
+async function arrived(back: Back, signedIn: SignedIn) {
   const p = pending;
   keep(null);
-  if ('error' in back) return tell({ kind: 'failed', error: back.error });
+  if ('error' in back) return tell({ kind: 'failed', error: back.error, email: back.email });
   // a code for a sign-in this client did not start, or one cancelled
   if (!p) return tell({ kind: 'failed', error: 'sso.code_invalid' });
   try {
@@ -76,7 +78,7 @@ async function arrived(back: { code: string } | { error: string }, signedIn: Sig
 type SignedIn = (me: Me, workspaceId: string) => void;
 
 /** the page in a browser came back from the company's sign-in: `/#sso_code=…` */
-function fromThisPage(): { code: string } | { error: string } | null {
+function fromThisPage(): Back | null {
   if (!inBrowser) return null;
   const h = new URLSearchParams(location.hash.slice(1));
   const code = h.get(SSO_WEB_CODE);
@@ -84,7 +86,8 @@ function fromThisPage(): { code: string } | { error: string } | null {
   if (!code && !error) return null;
   history.replaceState(null, '', `${location.pathname}${location.search}`);
   if (code && /^[A-Za-z0-9_-]{20,200}$/.test(code)) return { code };
-  return { error: error && /^[a-z_.]{1,80}$/.test(error) ? error : 'sso.code_invalid' };
+  if (!error || !/^[a-z_.]{1,80}$/.test(error)) return { error: 'sso.code_invalid' };
+  return { error, email: h.get('email')?.slice(0, 320) };
 }
 
 /** read once at start: the sign-in this page came back from, if it did */
@@ -135,6 +138,7 @@ export function listenForSso(signedIn: SignedIn) {
   if (!inBrowser)
     onLink(
       'sso',
-      (l) => void arrived('code' in l ? { code: l.code } : { error: l.error }, signedIn),
+      (l) =>
+        void arrived('code' in l ? { code: l.code } : { error: l.error, email: l.email }, signedIn),
     );
 }

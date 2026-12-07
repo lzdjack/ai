@@ -34,11 +34,15 @@ const RevQuery = Type.Object({ rev: Type.Integer({ minimum: 0 }) });
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** why it did not finish, and the address the identity provider answered with when the reason names it */
+const failedQuery = (o: Extract<SsoOutcome, { kind: 'failed' }>) =>
+  `error=${encodeURIComponent(o.error)}${o.email ? `&email=${encodeURIComponent(o.email)}` : ''}`;
+
 function linkOf(o: SsoOutcome) {
   return o.kind === 'login'
     ? `cloudcraft://sso?code=${encodeURIComponent(o.code)}`
     : o.kind === 'failed'
-      ? `cloudcraft://sso?error=${encodeURIComponent(o.error)}`
+      ? `cloudcraft://sso?${failedQuery(o)}`
       : null;
 }
 
@@ -100,7 +104,7 @@ function webLinkOf(o: SsoOutcome, publicUrl: string) {
   return o.kind === 'login'
     ? `${page}#${SSO_WEB_CODE}=${encodeURIComponent(o.code)}`
     : o.kind === 'failed'
-      ? `${page}#${SSO_WEB_ERROR}=${encodeURIComponent(o.error)}`
+      ? `${page}#${SSO_WEB_ERROR}=${failedQuery(o).slice('error='.length)}`
       : null;
 }
 

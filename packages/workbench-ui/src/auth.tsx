@@ -59,7 +59,8 @@ export interface AuthCalls {
 /** what came back from the company's sign-in in the browser */
 export type SsoBack =
   | { kind: 'signed_in'; name: string; email: string; workspace: string; provider: string }
-  | { kind: 'failed'; error: string };
+  /** email: the address the identity provider answered with, where the reason names it */
+  | { kind: 'failed'; error: string; email?: string | undefined };
 
 /** 用单点登录: the app keeps the PKCE pair and hears the browser come back (M3p) */
 export interface AuthSso {
@@ -486,7 +487,7 @@ function SsoCard(p: { sso: AuthSso; defaultEmail: string; onBack: (email: string
           tone="red"
           icon={<AlertIcon width={26} height={26} />}
           title={t('auth.sso.failed')}
-          sub={t(`error.${back.error}`)}
+          sub={t(`error.${back.error}`, { email: back.email ?? '' })}
         />
         <div className="au-note is-fill" style={{ marginTop: 22 }}>
           <HelpIcon width={14} height={14} />

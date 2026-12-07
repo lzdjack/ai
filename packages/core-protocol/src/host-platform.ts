@@ -142,7 +142,7 @@ export type DeepLink =
   | { kind: 'join'; invitation: string }
   /** `cloudcraft://sso?code=…` / `?error=…`: the company's sign-in finished in the browser (M3p) */
   | { kind: 'sso'; code: string }
-  | { kind: 'sso'; error: string };
+  | { kind: 'sso'; error: string; email?: string };
 
 /** `cloudcraft://workspaces/<ws>/tickets/<id>[?tab=code]` */
 export const ticketLink = (workspaceId: string, ticketId: string, tab?: 'code') =>
@@ -167,7 +167,9 @@ export function parseDeepLink(link: string): DeepLink | null {
     const code = u.searchParams.get('code') ?? '';
     if (/^[A-Za-z0-9_-]{20,200}$/.test(code)) return { kind: 'sso', code };
     const error = u.searchParams.get('error') ?? '';
-    return /^[a-z_.]{1,80}$/.test(error) ? { kind: 'sso', error } : null;
+    const email = u.searchParams.get('email')?.slice(0, 320);
+    if (!/^[a-z_.]{1,80}$/.test(error)) return null;
+    return email ? { kind: 'sso', error, email } : { kind: 'sso', error };
   }
   const parts = [u.host, ...u.pathname.split('/')].filter(Boolean).map(decodeURIComponent);
   const [a, ws, b, id] = parts;

@@ -167,7 +167,7 @@ export const SsoSignIn = Type.Object({
 });
 export type SsoSignIn = Static<typeof SsoSignIn>;
 
-/** where the web client's page gets the sign-in back: `<page>/#sso_code=…` or `#sso_error=…` */
+/** where the web client's page gets the sign-in back: `<page>/#sso_code=…` or `#sso_error=…[&email=…]` */
 export const SSO_WEB_CODE = 'sso_code';
 export const SSO_WEB_ERROR = 'sso_error';
 
