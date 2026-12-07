@@ -665,6 +665,103 @@
         }
       }
     },
+    "/v1/me/domain-join": {
+      "get": {
+        "operationId": "getMeDomainJoin",
+        "tags": [
+          "me"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyDomainJoin"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMeDomainJoin",
+        "tags": [
+          "me"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainJoin"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postMeDomainJoin",
+        "tags": [
+          "me"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainJoin"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/password": {
       "post": {
         "operationId": "postMePassword",
@@ -12923,6 +13020,88 @@
           }
         }
       },
+      "DomainJoin": {
+        "type": "object",
+        "required": [
+          "id",
+          "workspace_id",
+          "workspace_name",
+          "domain",
+          "status",
+          "member_count",
+          "admin_name",
+          "admin_count",
+          "role_key",
+          "role_name",
+          "org_unit_name",
+          "created_at",
+          "decided_at",
+          "expires_at",
+          "retry_after"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_name": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "joined",
+              "pending",
+              "rejected",
+              "withdrawn",
+              "expired"
+            ]
+          },
+          "member_count": {
+            "type": "integer"
+          },
+          "admin_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "admin_count": {
+            "type": "integer"
+          },
+          "role_key": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "org_unit_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "decided_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "retry_after": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "EnvFieldMapping": {
         "type": "object",
         "required": [
@@ -14921,6 +15100,22 @@
           }
         }
       },
+      "MyDomainJoin": {
+        "type": "object",
+        "required": [
+          "join"
+        ],
+        "properties": {
+          "join": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DomainJoin"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
       "NotificationItem": {
         "type": "object",
         "required": [
@@ -16576,7 +16771,8 @@
         "required": [
           "tokens",
           "user_id",
-          "workspace_id"
+          "workspace_id",
+          "domain_join"
         ],
         "properties": {
           "tokens": {
@@ -16587,6 +16783,14 @@
           },
           "workspace_id": {
             "type": "string"
+          },
+          "domain_join": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DomainJoin"
+              }
+            ],
+            "nullable": true
           }
         }
       },

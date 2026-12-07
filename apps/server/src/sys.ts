@@ -4,7 +4,7 @@
 // delivery segment's cc-sys steps (open MRs, notify) and interrupted release steps; P7: ticket collection;
 // Q1: the ops watch (health numbers past their thresholds go to workspace admins); P10c: the summary
 // of notices held back by someone's quiet hours, when they end; M1a: the daily 待原平台确认 digest;
-// M2v-5: external plugin markets read again once a day.
+// M2v-5: external plugin markets read again once a day; M3o: verified mail domains checked again.
 // M2b: events handed to the plugins subscribed to them, on their own so a plugin holds nothing up;
 // M2b-3: the plugin steps of flows, and plugin calls whose process went down, in the same pool.
 // Dispatch, collection and the other system tasks join this loop with their own steps.
@@ -14,6 +14,7 @@ import { reapExpiredLeases } from './orchestrator/effects.ts';
 import { assignStreamSeq } from './repo/account-repo.ts';
 import type { SourceSettings } from './service/source-service.ts';
 import { runDeliveryNodes } from './service/delivery-service.ts';
+import { ensureDomainRechecks, runDomainRechecks } from './service/domain-service.ts';
 import { purgeExpiredEvidence } from './service/evidence-service.ts';
 import { runCollections } from './service/intake-service.ts';
 import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-service.ts';
@@ -61,6 +62,10 @@ export function startSysLoop(
     marketIntervalMs?: number;
     /** hands events to plugins (06 §12.3); without it none are delivered */
     plugins?: PluginSettings;
+    /** verified mail domains checked again (M3o); without it none are */
+    domains?: { dnsServers?: string[]; everyHours: number };
+    /** how often cc-sys looks for workspaces due for that check */
+    domainIntervalMs?: number;
     onError?: (e: unknown) => void;
   },
 ): SysLoop {
@@ -164,6 +169,21 @@ export function startSysLoop(
         );
       }, o.marketIntervalMs ?? 60_000)
     : null;
+  // verified mail domains (M3o): each workspace's check queues its next one CC_DOMAIN_RECHECK_HOURS later
+  let rechecking: Promise<unknown> = Promise.resolve();
+  const { domains } = o;
+  const recheck = domains
+    ? setInterval(() => {
+        rechecking = rechecking.then(async () => {
+          try {
+            await ensureDomainRechecks(db);
+            await runDomainRechecks(db, domains, owner);
+          } catch (e) {
+            o.onError?.(e);
+          }
+        });
+      }, o.domainIntervalMs ?? 60_000)
+    : null;
   // the deployment's market (06 §12.5): after start, then every CC_MARKET_SYNC_HOURS; unreachable,
   // again a minute later — the core runs meanwhile, only its plugins are missing
   let presetting: Promise<unknown> = Promise.resolve();
@@ -238,12 +258,14 @@ export function startSysLoop(
       clearInterval(push);
       if (hand) clearInterval(hand);
       if (purge) clearInterval(purge);
+      if (recheck) clearInterval(recheck);
       if (sync) clearInterval(sync);
       stopped = true;
       if (preset) clearTimeout(preset);
       await presetting;
       await purging;
       await syncing;
+      await rechecking;
       await handing;
       await Promise.all(handling);
       await running;

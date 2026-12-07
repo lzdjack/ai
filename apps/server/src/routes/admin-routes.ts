@@ -7,6 +7,8 @@
 import {
   ADMIN_CSRF_HEADER,
   AddDomainRequest,
+  DomainJoinQuery,
+  UpdateDomainJoinRequest,
   AuditExportRequest,
   AuditQuery,
   AuditTypesQuery,
@@ -23,6 +25,7 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import * as admin from '../service/admin-service.ts';
 import * as audit from '../service/audit-service.ts';
+import * as domainJoins from '../service/domain-join-service.ts';
 import * as domains from '../service/domain-service.ts';
 import type { AdminCtx } from '../service/admin-service.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -187,10 +190,10 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
   );
 
   // 域名验证: claim a mail domain, prove it with a DNS TXT record
-  app.get(
-    '/admin/api/domains',
-    read((u, w) => domains.listDomains(db, u, w)),
-  );
+  app.get('/admin/api/domains', async (req) => {
+    const a = await auth(req);
+    return domains.listDomains(db, s, a.userId, a.workspaceId);
+  });
   app.post('/admin/api/domains', { schema: { body: AddDomainRequest } }, async (req, reply) => {
     const a = await auth(req);
     const r = await domains.addDomain(db, a.userId, a.workspaceId, req.body as AddDomainRequest);
@@ -217,6 +220,63 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
       return reply.code(204).send();
     },
   );
+
+  // 同域同事自动加入 (M3o): the settings of a verified domain, who joined, the requests waiting
+  app.patch(
+    '/admin/api/domains/:id',
+    { schema: { params: IdParams, body: UpdateDomainJoinRequest } },
+    async (req) => {
+      const a = await auth(req);
+      const { id } = req.params as { id: string };
+      return domainJoins.updateDomainJoin(
+        db,
+        s,
+        a.userId,
+        a.workspaceId,
+        id,
+        req.body as UpdateDomainJoinRequest,
+      );
+    },
+  );
+  app.get(
+    '/admin/api/domains/:id/joins',
+    { schema: { params: IdParams, querystring: DomainJoinQuery } },
+    async (req) => {
+      const a = await auth(req);
+      const { id } = req.params as { id: string };
+      return domainJoins.listDomainJoins(
+        db,
+        s,
+        a.userId,
+        a.workspaceId,
+        id,
+        req.query as DomainJoinQuery,
+      );
+    },
+  );
+  app.post(
+    '/admin/api/domains/:id/joins/approve-all',
+    { schema: { params: IdParams } },
+    async (req) => {
+      const a = await auth(req);
+      const { id } = req.params as { id: string };
+      return domainJoins.approveAll(db, s, a.userId, a.workspaceId, id);
+    },
+  );
+  for (const [verb, approve] of [
+    ['approve', true],
+    ['reject', false],
+  ] as const)
+    app.post(
+      `/admin/api/domain-joins/:id/${verb}`,
+      { schema: { params: IdParams } },
+      async (req, reply) => {
+        const a = await auth(req);
+        const { id } = req.params as { id: string };
+        await domainJoins.decideJoin(db, s, a.userId, a.workspaceId, id, approve);
+        return reply.code(204).send();
+      },
+    );
 
   // 安全审计: the security_audit events by time and type; an export is recorded itself
   app.get('/admin/api/audit/types', { schema: { querystring: AuditTypesQuery } }, async (req) => {

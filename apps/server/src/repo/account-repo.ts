@@ -77,6 +77,71 @@ export async function acceptInvitation(tx: Tx, userId: string, hash: string): Pr
   return r.rows[0]!.ws;
 }
 
+/** 同域加入 (M3o): what app_domain_join did; null when no workspace takes the address */
+export async function domainJoin(
+  tx: Tx,
+  userId: string,
+  requestDays: number,
+  retryDays: number,
+): Promise<{ id: string; workspaceId: string; status: string } | null> {
+  const r = await tx.execute<{ r_join: string; r_workspace: string; r_status: string }>(
+    sql`select * from app_domain_join(${userId}::uuid, ${requestDays}::int, ${retryDays}::int)`,
+  );
+  const row = r.rows[0];
+  return row ? { id: row.r_join, workspaceId: row.r_workspace, status: row.r_status } : null;
+}
+
+/** an admin agrees to or refuses a waiting request in the current workspace; the person */
+export async function decideDomainJoin(
+  tx: Tx,
+  joinId: string,
+  actorId: string,
+  approve: boolean,
+  requestDays: number,
+): Promise<string> {
+  const r = await tx.execute<{ u: string }>(
+    sql`select app_decide_domain_join(${joinId}::uuid, ${actorId}::uuid, ${approve}, ${requestDays}::int) as u`,
+  );
+  return r.rows[0]!.u;
+}
+
+/** the person takes back the request waiting; its id */
+export async function withdrawDomainJoin(tx: Tx, userId: string): Promise<string> {
+  const r = await tx.execute<{ id: string }>(
+    sql`select app_withdraw_domain_join(${userId}::uuid) as id`,
+  );
+  return r.rows[0]!.id;
+}
+
+export type MyDomainJoinRow = {
+  id: string;
+  workspace_id: string;
+  workspace_name: string;
+  domain: string;
+  status: string;
+  member_count: number;
+  admin_name: string | null;
+  admin_count: number;
+  role_key: string;
+  role_name: string | null;
+  org_unit_name: string | null;
+  created_at: Date | string;
+  decided_at: Date | string | null;
+};
+
+/** the person's latest same-domain join (or the one given), across workspaces */
+export async function myDomainJoin(
+  db: Exec,
+  userId: string,
+  requestDays: number,
+  joinId: string | null = null,
+): Promise<MyDomainJoinRow | null> {
+  const r = await db.execute<MyDomainJoinRow>(
+    sql`select * from app_my_domain_join(${userId}::uuid, ${requestDays}::int, ${joinId}::uuid)`,
+  );
+  return r.rows[0] ?? null;
+}
+
 export type TicketChannel = 'client' | 'admin' | 'admin_handoff';
 
 /**

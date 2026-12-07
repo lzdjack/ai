@@ -40,6 +40,8 @@ import {
   TokenPair,
   WorkspaceDetail,
   WsTicket,
+  DomainJoin,
+  MyDomainJoin,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -49,6 +51,7 @@ import type { Notifications } from '../realtime/notifications.ts';
 import * as accounts from '../service/account-service.ts';
 import * as admin from '../service/admin-service.ts';
 import * as devices from '../service/device-service.ts';
+import * as domainJoins from '../service/domain-join-service.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { readAccessToken, verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -125,6 +128,7 @@ export function accountRoutes(
         req.body as Static<typeof RegisterRequest>,
         req.ip,
         (uid, inv) => iam.acceptInvitation(db, s, uid, inv, req.ip),
+        (uid) => domainJoins.joinByDomain(db, s, uid),
       );
       return reply.code(201).send(r);
     },
@@ -181,6 +185,23 @@ export function accountRoutes(
     async (req) => accounts.setPreferences(db, user(req), req.body as UpdatePreferencesRequest),
   );
   app.get('/v1/me/sessions', async (req) => accounts.mySessions(db, user(req)));
+  // 同域同事自动加入 (M3o): the latest join or request (or the one a notice names), withdraw, ask again
+  app.get(
+    '/v1/me/domain-join',
+    {
+      schema: {
+        querystring: Type.Object({ id: Type.Optional(Type.String({ format: 'uuid' })) }),
+        response: { 200: MyDomainJoin },
+      },
+    },
+    async (req) => domainJoins.myJoin(db, s, user(req), (req.query as { id?: string }).id),
+  );
+  app.delete('/v1/me/domain-join', { schema: { response: { 200: DomainJoin } } }, async (req) =>
+    domainJoins.withdraw(db, s, user(req)),
+  );
+  app.post('/v1/me/domain-join', { schema: { response: { 200: DomainJoin } } }, async (req) =>
+    domainJoins.askAgain(db, s, user(req)),
+  );
   // the phone signs itself up for lock-screen pushes (06 §2.8 devices, §13.6 item 4; M3e)
   app.put(
     '/v1/me/devices/:id',

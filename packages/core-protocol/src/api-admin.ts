@@ -2,6 +2,7 @@
 // code, the browser carries it in the URL fragment and trades it for an HttpOnly cookie; writes under
 // /admin/api also carry the CSRF token. Wire fields are snake_case.
 import { Type, type Static } from 'typebox';
+import { Page } from './schema-kit.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 
@@ -299,14 +300,69 @@ export const WorkspaceDomain = Type.Object({
     Type.Literal('dns_error'),
     Type.Null(),
   ]),
+  /** 同域同事自动加入 (M3o): switched on; works only while verified */
+  auto_join: Type.Boolean(),
+  /** switched on but the domain is no longer verified (a recheck failed): nobody joins until verified */
+  auto_join_paused: Type.Boolean(),
+  join_mode: Type.Union([Type.Literal('direct'), Type.Literal('approve')]),
+  /** the role newcomers get; null: the built-in member role */
+  join_role_id: Type.Union([Uuid, Type.Null()]),
+  /** the department newcomers go to; null: none yet */
+  join_org_unit_id: Type.Union([Uuid, Type.Null()]),
+  /** people who joined through this domain */
+  joined_count: Type.Integer(),
+  /** requests waiting for an admin */
+  pending_count: Type.Integer(),
   rev: Type.Integer(),
 });
 export type WorkspaceDomain = Static<typeof WorkspaceDomain>;
+
+export const DomainList = Type.Object({
+  items: Type.Array(WorkspaceDomain),
+  /** false without a mail service: an address cannot be proven, so nobody joins by domain */
+  auto_join_available: Type.Boolean(),
+});
+export type DomainList = Static<typeof DomainList>;
 
 export const AddDomainRequest = Type.Object({
   domain: Type.String({ minLength: 1, maxLength: 260 }),
 });
 export type AddDomainRequest = Static<typeof AddDomainRequest>;
+
+/** the auto-join settings of a verified domain */
+export const UpdateDomainJoinRequest = Type.Object(
+  {
+    auto_join: Type.Optional(Type.Boolean()),
+    join_mode: Type.Optional(Type.Union([Type.Literal('direct'), Type.Literal('approve')])),
+    join_role_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
+    join_org_unit_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
+    rev: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false, minProperties: 2 },
+);
+export type UpdateDomainJoinRequest = Static<typeof UpdateDomainJoinRequest>;
+
+/** someone who joined, or asks to join, through a domain */
+export const DomainJoinRow = Type.Object({
+  id: Uuid,
+  user_id: Uuid,
+  display_name: Type.String(),
+  email: Type.String(),
+  status: Type.Union([Type.Literal('joined'), Type.Literal('pending')]),
+  created_at: Type.String(),
+  decided_at: Type.Union([Type.String(), Type.Null()]),
+});
+export type DomainJoinRow = Static<typeof DomainJoinRow>;
+export const DomainJoinList = Page(DomainJoinRow);
+export type DomainJoinList = Static<typeof DomainJoinList>;
+export const DomainJoinQuery = Type.Object({
+  status: Type.Union([Type.Literal('joined'), Type.Literal('pending')]),
+  cursor: Type.Optional(Type.String({ maxLength: 200 })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+});
+export type DomainJoinQuery = Static<typeof DomainJoinQuery>;
+export const ApprovedAll = Type.Object({ approved: Type.Integer() });
+export type ApprovedAll = Static<typeof ApprovedAll>;
 
 // ── 安全审计 (M2p-5, 06 §2.11): the security_audit events, filtered by time and type, exported ──
 

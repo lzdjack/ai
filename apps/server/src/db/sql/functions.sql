@@ -209,6 +209,36 @@ $$;
 -- Accepting: the user is not a member yet, so this definer function checks the invitation (and its
 -- e-mail when bound), adds the membership and the preset role / project bindings, marks it used and
 -- enters the workspace. The caller records the events in the same transaction.
+-- Puts a person into a workspace (an accepted invitation, a same-domain join): active membership,
+-- the role at workspace level (null: the built-in member role) and, when given and still there, the
+-- department, as primary unless they have one. Called only from the definer functions below.
+create or replace function app_admit_member(p_ws uuid, p_user uuid, p_role uuid, p_org_unit uuid)
+returns void language plpgsql set search_path = public, pg_temp as $$
+declare
+  r uuid := p_role;
+begin
+  if r is null or not exists (
+    select 1 from roles x where x.workspace_id = p_ws and x.id = r and x.deleted_at is null
+  ) then
+    select x.id into r from roles x
+    where x.workspace_id = p_ws and x.is_builtin and x.key = 'member' and x.deleted_at is null;
+  end if;
+  insert into workspace_members (workspace_id, user_id) values (p_ws, p_user)
+  on conflict (workspace_id, user_id) do update
+    set status = 'active', deleted_at = null, rev = workspace_members.rev + 1, updated_at = now();
+  insert into role_bindings (workspace_id, user_id, role_id, scope_type)
+  values (p_ws, p_user, r, 'workspace');
+  if p_org_unit is not null and exists (
+    select 1 from org_units u where u.workspace_id = p_ws and u.id = p_org_unit and u.deleted_at is null
+  ) then
+    insert into org_unit_members (workspace_id, org_unit_id, user_id, is_primary)
+    values (p_ws, p_org_unit, p_user, not exists (
+      select 1 from org_unit_members m where m.workspace_id = p_ws and m.user_id = p_user
+        and m.is_primary and m.deleted_at is null))
+    on conflict do nothing;
+  end if;
+end $$;
+
 create or replace function app_accept_invitation(p_user uuid, p_hash text) returns uuid
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare
@@ -237,26 +267,12 @@ begin
   end if;
   perform set_config('app.current_workspace_id', i.workspace_id::text, true);
   perform set_config('app.current_user_id', p_user::text, true);
-  insert into workspace_members (workspace_id, user_id) values (i.workspace_id, p_user)
-  on conflict (workspace_id, user_id) do update
-    set status = 'active', deleted_at = null, rev = workspace_members.rev + 1, updated_at = now();
-  insert into role_bindings (workspace_id, user_id, role_id, scope_type)
-  values (i.workspace_id, p_user, i.preset_role_id, 'workspace');
+  -- a department invitation link: joins that department
+  perform app_admit_member(i.workspace_id, p_user, i.preset_role_id, i.preset_org_unit_id);
   foreach p in array i.preset_project_ids loop
     insert into role_bindings (workspace_id, user_id, role_id, scope_type, scope_id)
     values (i.workspace_id, p_user, i.preset_role_id, 'project', p);
   end loop;
-  -- a department invitation link: joins that department, as primary unless the member has one
-  if i.preset_org_unit_id is not null and exists (
-    select 1 from org_units u where u.workspace_id = i.workspace_id and u.id = i.preset_org_unit_id
-      and u.deleted_at is null
-  ) then
-    insert into org_unit_members (workspace_id, org_unit_id, user_id, is_primary)
-    values (i.workspace_id, i.preset_org_unit_id, p_user, not exists (
-      select 1 from org_unit_members m where m.workspace_id = i.workspace_id and m.user_id = p_user
-        and m.is_primary and m.deleted_at is null))
-    on conflict do nothing;
-  end if;
   update workspace_invitations
     set accepted_at = now(), accepted_by = p_user, rev = rev + 1, updated_at = now()
   where id = i.id;
@@ -276,6 +292,151 @@ language sql stable security definer set search_path = public, pg_temp as $$
   where m.user_id = p_user and m.status = 'active' and m.deleted_at is null
     and (m.expires_at is null or m.expires_at > now())
   order by w.kind desc, w.created_at
+$$;
+
+-- ---------- 同域同事自动加入 (M3o, 06 §10.1) ----------
+
+-- At sign-up (or asking again): a person whose address is proven joins the workspace that verified
+-- the domain of the address and switched auto-join on — at once, or as a request an admin agrees to.
+-- Nothing when no such workspace, already a member; a request still waiting is answered as it is, a
+-- refusal within p_retry_days likewise (the caller says so). Sets the workspace context for the
+-- caller's bookkeeping.
+create or replace function app_domain_join(p_user uuid, p_request_days int, p_retry_days int)
+returns table (r_join uuid, r_workspace uuid, r_status text)
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  u record;
+  d record;
+  j record;
+  st text;
+  jid uuid;
+begin
+  select * into u from users x where x.id = p_user and x.status = 'active';
+  if u.id is null or u.email_verified_at is null then return; end if;
+  select * into d from workspace_domains w
+  where w.domain = lower(split_part(u.email, '@', 2)) and w.status = 'verified' and w.auto_join
+    and w.deleted_at is null;
+  if d.id is null then return; end if;
+  if exists (
+    select 1 from workspace_members m where m.workspace_id = d.workspace_id and m.user_id = p_user
+      and m.status = 'active' and m.deleted_at is null
+      and (m.expires_at is null or m.expires_at > now())
+  ) then return; end if;
+  perform pg_advisory_xact_lock(hashtext('cc:domain_join'), hashtext(d.workspace_id::text || p_user::text));
+  select * into j from workspace_domain_joins x
+  where x.workspace_id = d.workspace_id and x.user_id = p_user and x.deleted_at is null
+    and (x.status = 'pending'
+      or (x.status = 'rejected' and x.decided_at > now() - make_interval(days => p_retry_days)))
+  order by x.created_at desc limit 1;
+  perform set_config('app.current_workspace_id', d.workspace_id::text, true);
+  perform set_config('app.current_user_id', p_user::text, true);
+  if j.id is not null then
+    if j.status = 'rejected' or j.created_at > now() - make_interval(days => p_request_days) then
+      return query select j.id, d.workspace_id, j.status;
+      return;
+    end if;
+    update workspace_domain_joins set status = 'expired', rev = rev + 1, updated_at = now()
+    where id = j.id;
+  end if;
+  if d.join_mode = 'direct' then
+    perform app_admit_member(d.workspace_id, p_user, d.join_role_id, d.join_org_unit_id);
+    perform set_config('app.visible_project_ids', app_resolve_visibility(p_user, d.workspace_id)::text, true);
+    st := 'joined';
+  else
+    st := 'pending';
+  end if;
+  insert into workspace_domain_joins (workspace_id, user_id, domain_id, status)
+  values (d.workspace_id, p_user, d.id, st) returning id into jid;
+  return query select jid, d.workspace_id, st;
+end $$;
+
+-- An admin agrees to or refuses a request still waiting, in the workspace of the caller's context
+-- (the caller checked the admin). Agreeing admits with the domain's role and department as they are
+-- now. Returns the person.
+create or replace function app_decide_domain_join(p_join uuid, p_actor uuid, p_approve boolean, p_request_days int)
+returns uuid language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  ws uuid := nullif(current_setting('app.current_workspace_id', true), '')::uuid;
+  j record;
+  d record;
+begin
+  select * into j from workspace_domain_joins x
+  where x.id = p_join and x.workspace_id = ws and x.status = 'pending' and x.deleted_at is null
+    and x.created_at > now() - make_interval(days => p_request_days)
+  for update;
+  if j.id is null then
+    raise exception 'no such request waiting' using errcode = 'P0002';
+  end if;
+  if p_approve then
+    select * into d from workspace_domains w where w.workspace_id = ws and w.id = j.domain_id;
+    perform app_admit_member(ws, j.user_id, d.join_role_id, d.join_org_unit_id);
+  end if;
+  update workspace_domain_joins
+    set status = case when p_approve then 'joined' else 'rejected' end,
+        decided_by = p_actor, decided_at = now(), rev = rev + 1, updated_at = now()
+  where id = j.id;
+  return j.user_id;
+end $$;
+
+-- The person takes back the request still waiting; sets that workspace as the context.
+create or replace function app_withdraw_domain_join(p_user uuid) returns uuid
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  j record;
+begin
+  select * into j from workspace_domain_joins x
+  where x.user_id = p_user and x.status = 'pending' and x.deleted_at is null
+  order by x.created_at desc limit 1 for update;
+  if j.id is null then
+    raise exception 'no request waiting' using errcode = 'P0002';
+  end if;
+  perform set_config('app.current_workspace_id', j.workspace_id::text, true);
+  perform set_config('app.current_user_id', p_user::text, true);
+  update workspace_domain_joins set status = 'withdrawn', rev = rev + 1, updated_at = now()
+  where id = j.id;
+  return j.id;
+end $$;
+
+-- The person's latest same-domain join, for the pages after sign-up: the workspace as the person may
+-- see it before being in it (name, size), the role and department it gives. The admin's name only
+-- once joined. A request past p_request_days reads as expired.
+create or replace function app_my_domain_join(p_user uuid, p_request_days int, p_join uuid)
+returns table (
+  id uuid, workspace_id uuid, workspace_name text, domain text, status text, member_count int,
+  admin_name text, admin_count int, role_key text, role_name text, org_unit_name text,
+  created_at timestamptz, decided_at timestamptz
+)
+language sql stable security definer set search_path = public, pg_temp as $$
+  with j as (
+    select x.* from workspace_domain_joins x
+    where x.user_id = p_user and x.deleted_at is null and (p_join is null or x.id = p_join)
+    order by x.created_at desc limit 1
+  ), admins as (
+    select distinct b.user_id from j
+    join role_bindings b on b.workspace_id = j.workspace_id and b.scope_type = 'workspace'
+      and b.effect = 'allow' and b.deleted_at is null
+    join roles r on r.workspace_id = b.workspace_id and r.id = b.role_id and r.deleted_at is null
+    join workspace_members m on m.workspace_id = b.workspace_id and m.user_id = b.user_id
+      and m.status = 'active' and m.deleted_at is null
+    where app_role_permissions(r.is_builtin, r.key, r.permissions)
+      && array['core:*', 'core:workspace:manage']::text[]
+  )
+  select j.id, j.workspace_id, w.name, d.domain,
+    case when j.status = 'pending' and j.created_at <= now() - make_interval(days => p_request_days)
+      then 'expired' else j.status end,
+    (select count(*)::int from workspace_members m where m.workspace_id = j.workspace_id
+       and m.status = 'active' and m.deleted_at is null and m.account_type = 'human'),
+    case when j.status = 'joined' then
+      (select u.display_name from admins a join users u on u.id = a.user_id order by u.display_name limit 1)
+    end,
+    case when j.status = 'joined' then (select count(*)::int from admins) else 0 end,
+    coalesce(jr.key, 'member'), jr.name, ou.name, j.created_at, j.decided_at
+  from j
+  join workspaces w on w.id = j.workspace_id
+  join workspace_domains d on d.workspace_id = j.workspace_id and d.id = j.domain_id
+  left join roles jr on jr.workspace_id = d.workspace_id and jr.id = d.join_role_id and jr.deleted_at is null
+  left join org_units ou on ou.workspace_id = d.workspace_id and ou.id = d.join_org_unit_id
+    and ou.deleted_at is null
 $$;
 
 -- ---------- change stream relay (06 §3.7, §2.13) ----------
@@ -483,6 +644,15 @@ revoke all on function cc_events_ensure_partitions(int) from public;
 revoke all on function app_preview_invitation(text) from public;
 revoke all on function app_assistant_usage(timestamptz, text) from public;
 revoke all on function app_accept_invitation(uuid, text) from public;
+revoke all on function app_admit_member(uuid, uuid, uuid, uuid) from public;
+revoke all on function app_domain_join(uuid, int, int) from public;
+revoke all on function app_decide_domain_join(uuid, uuid, boolean, int) from public;
+revoke all on function app_withdraw_domain_join(uuid) from public;
+revoke all on function app_my_domain_join(uuid, int, uuid) from public;
+grant execute on function app_domain_join(uuid, int, int) to cc_app;
+grant execute on function app_decide_domain_join(uuid, uuid, boolean, int) to cc_app;
+grant execute on function app_withdraw_domain_join(uuid) to cc_app;
+grant execute on function app_my_domain_join(uuid, int, uuid) to cc_app;
 revoke all on function sys_assign_stream_seq(int) from public;
 revoke all on function sys_ensure_workspace_item(text) from public;
 grant execute on function app_preview_invitation(text) to cc_app;

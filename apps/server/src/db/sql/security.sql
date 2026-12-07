@@ -786,12 +786,25 @@ drop trigger if exists cc_append_only on workspace_counters;
 drop trigger if exists cc_visible_to_creator on workspace_counters;
 drop trigger if exists cc_audit_probe on workspace_counters;
 
--- workspace_domains (workspace, audit)
+-- workspace_domain_joins (workspace, audit, definer)
+alter table workspace_domain_joins enable row level security;
+alter table workspace_domain_joins force row level security;
+drop policy if exists cc_tenant on workspace_domain_joins;
+create policy cc_tenant on workspace_domain_joins using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on workspace_domain_joins;
+create policy cc_definer on workspace_domain_joins to cc_migrator using (true) with check (true);
+drop trigger if exists cc_append_only on workspace_domain_joins;
+drop trigger if exists cc_visible_to_creator on workspace_domain_joins;
+drop trigger if exists cc_audit_probe on workspace_domain_joins;
+create trigger cc_audit_probe after insert or update or delete on workspace_domain_joins for each row execute function cc_audit_probe('workspace_id');
+
+-- workspace_domains (workspace, audit, definer)
 alter table workspace_domains enable row level security;
 alter table workspace_domains force row level security;
 drop policy if exists cc_tenant on workspace_domains;
 create policy cc_tenant on workspace_domains using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on workspace_domains;
+create policy cc_definer on workspace_domains to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on workspace_domains;
 drop trigger if exists cc_visible_to_creator on workspace_domains;
 drop trigger if exists cc_audit_probe on workspace_domains;

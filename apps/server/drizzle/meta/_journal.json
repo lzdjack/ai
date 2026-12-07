@@ -421,6 +421,13 @@
       "when": 1796622293503,
       "tag": "0059_module_executor",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796633644201,
+      "tag": "0060_domain_auto_join",
+      "breakpoints": true
     }
   ]
 }

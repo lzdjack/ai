@@ -87,5 +87,9 @@ if (role === 'sys' || role === 'all')
     plugins: pluginSettings(c),
     push: pushSettings(c),
     evidence: { dir: path.join(c.CC_DATA_DIR, 'evidence'), traceDays: c.CC_TRACE_KEEP_DAYS },
+    domains: {
+      dnsServers: accountSettings(c).dnsServers,
+      everyHours: c.CC_DOMAIN_RECHECK_HOURS,
+    },
     onError: (e) => console.error('cc-sys', e),
   });
