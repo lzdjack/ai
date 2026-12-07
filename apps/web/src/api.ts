@@ -25,6 +25,12 @@ import {
   type ScopedConfigProject,
   type ScopedConfigRequest,
   type UpdatePolicyRuleRequest,
+  type GroupAdmin,
+  type GroupAdminList,
+  type GroupInviteRequest,
+  type GroupMembership,
+  type GroupPeriod,
+  type GroupSummary,
 } from '@cloudcraft/core-protocol';
 
 export class AdminApiError extends Error {
@@ -79,8 +85,11 @@ export const adminApi = {
   preview: (token: string) =>
     call<AdminHandoffPreview>('POST', '/v1/auth/admin-handoff/preview', { token }),
   /** uses the code; the cookie is set by the answer */
-  exchange: (token: string) =>
-    call<AdminSession>('POST', '/v1/auth/admin-handoff/exchange', { token }).then(signedIn),
+  exchange: (token: string, accept = false) =>
+    call<AdminSession>('POST', '/v1/auth/admin-handoff/exchange', { token, accept }).then(signedIn),
+  /** 暂不接受 being a group admin, from the confirmation page (M3q); the code is spent */
+  declineHandoff: (token: string) =>
+    call<unknown>('POST', '/v1/auth/admin-handoff/decline', { token }),
   session: () => call<AdminSession>('GET', '/admin/api/session').then(signedIn),
   logout: () => call<unknown>('POST', '/admin/api/logout'),
   orgUnits: () => items(call<{ items: OrgUnitRow[] }>('GET', '/admin/api/org-units')),
@@ -178,6 +187,27 @@ export const adminApi = {
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
     return Number(res.headers.get('x-audit-count') ?? 0);
   },
+  // 集团管理后台 (M3q)
+  groupSummary: (period: GroupPeriod) =>
+    call<GroupSummary>('GET', `/admin/api/group/summary?period=${period}`),
+  inviteWorkspace: (r: GroupInviteRequest) => call<unknown>('POST', '/admin/api/group/invites', r),
+  resendInvite: (id: string) => call<unknown>('POST', `/admin/api/group/invites/${id}/resend`),
+  withdrawInvite: (id: string) => call<unknown>('DELETE', `/admin/api/group/invites/${id}`),
+  groupAdmins: (): Promise<GroupAdmin[]> =>
+    items(call<GroupAdminList>('GET', '/admin/api/group/admins')),
+  addGroupAdmin: (email: string) =>
+    items(call<GroupAdminList>('POST', '/admin/api/group/admins', { email })),
+  removeGroupAdmin: (id: string) =>
+    items(call<GroupAdminList>('DELETE', `/admin/api/group/admins/${id}`)),
+  // 所属集团
+  membership: () => call<GroupMembership>('GET', '/admin/api/group-membership'),
+  createGroup: (name: string) => call<unknown>('POST', '/admin/api/group-membership', { name }),
+  decideGroupInvite: (id: string, accept: boolean) =>
+    call<unknown>(
+      'POST',
+      `/admin/api/group-membership/invites/${id}/${accept ? 'accept' : 'reject'}`,
+    ),
+  leaveGroup: () => call<unknown>('POST', '/admin/api/group-membership/leave'),
   /** /admin's own change stream (ws_tickets channel 'admin'), with a ticket good for 15 seconds */
   async streamUrl(): Promise<string> {
     const { ticket } = await call<{ ticket: string }>('POST', '/admin/api/ws-ticket');

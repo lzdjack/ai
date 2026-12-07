@@ -466,3 +466,178 @@
 .adm-aud-num {
   font-variant-numeric: tabular-nums;
 }
+
+/* 集团（设计图 PC-企业管理后台-集团汇总 / -集团管理员 / -所属集团 / -集团入口与确认） */
+.adm-big.is-purple,
+.adm-logo.is-group,
+.adm-grp-logo {
+  background: linear-gradient(155deg, var(--purple), #db2777);
+}
+.adm-grp-logo {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  flex: none;
+  color: #fff;
+}
+.adm-grp-logo.is-muted {
+  background: var(--fill);
+  color: var(--text-3);
+}
+.adm-grp-ws {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex: none;
+  color: #fff;
+}
+.adm-grp-ws.is-0 {
+  background: linear-gradient(155deg, var(--blue), var(--purple));
+}
+.adm-grp-ws.is-1 {
+  background: linear-gradient(155deg, #f59e0b, #ea580c);
+}
+.adm-grp-ws.is-2 {
+  background: linear-gradient(155deg, var(--green), var(--teal));
+}
+.adm-grp-ws.is-3 {
+  background: linear-gradient(155deg, var(--indigo), var(--purple));
+}
+.adm-grp-ws.is-muted {
+  background: var(--fill);
+  color: var(--text-3);
+}
+.adm-grp-stat {
+  flex: 1;
+  min-width: 0;
+  padding: 13px 16px;
+  gap: 4px;
+}
+.adm-grp-num {
+  font-size: 24px;
+  line-height: 1.2;
+}
+.adm-grp-num.is-green {
+  color: var(--ink-green);
+}
+.adm-grp-tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) 96px 56px 72px 76px 116px 100px 90px;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--hair);
+  flex: none;
+}
+.adm-grp-tr.is-head,
+.adm-grp-atr.is-head {
+  height: auto;
+  padding-bottom: 8px;
+}
+.adm-grp-tr .is-num,
+.adm-grp-atr .is-num {
+  text-align: right;
+}
+.adm-grp-tag {
+  width: max-content;
+  height: 22px;
+}
+.adm-grp-wait {
+  height: 56px;
+  padding: 0 8px;
+  flex: none;
+}
+.adm-grp-note {
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--fill);
+}
+.adm-grp-note-ic {
+  flex: none;
+  color: var(--text-3);
+}
+.adm-grp-adm-grid {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+}
+.adm-grp-mem-grid {
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+.adm-grp-atr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px 120px 96px;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--hair);
+  flex: none;
+}
+.adm-grp-atr.is-pending .f13 {
+  color: var(--text-2);
+}
+.adm-grp-can {
+  min-height: 26px;
+}
+.adm-grp-yes {
+  flex: none;
+  color: var(--ink-green);
+}
+.adm-grp-no {
+  flex: none;
+  color: var(--text-3);
+}
+.adm-grp-hr {
+  height: 1px;
+  background: var(--hair);
+  margin: 4px 0;
+}
+.adm-grp-main {
+  gap: 14px;
+  padding: 18px 20px;
+}
+.adm-grp-well {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+}
+.adm-grp-pur {
+  flex: none;
+  color: var(--ink-purple);
+}
+.adm-grp-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.adm-grp-box {
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+}
+.adm-grp-box.is-see {
+  background: color-mix(in srgb, var(--green) 6%, var(--glass-2));
+  border-color: color-mix(in srgb, var(--green) 22%, transparent);
+}
+.adm-grp-li {
+  min-height: 28px;
+}
+.adm-grp-pt {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.adm-grp-kv {
+  min-height: 40px;
+  border-bottom: 1px solid var(--hair);
+  line-height: 1.55;
+}
+.adm-grp-k {
+  width: 96px;
+  flex: none;
+}
+.adm-grp-dlg {
+  width: min(520px, calc(100vw - 32px));
+}

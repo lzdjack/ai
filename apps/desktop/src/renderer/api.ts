@@ -87,6 +87,7 @@ import type {
   RoleRow,
   WorkspaceDetail,
   AdminHandoff,
+  MyGroupList,
   NotificationList,
   McpToolResult,
   PluginAppResource,
@@ -273,6 +274,9 @@ const signedIn = (t: TokenPair, remember = true) =>
 export const api = {
   /** 企业管理后台 ↗: a 60-second one-time code for `/admin/#token=…` (06 §10.1) */
   adminHandoff: (ws: string) => call<AdminHandoff>('POST', `/v1/workspaces/${ws}/admin-handoff`),
+  /** 集团管理后台 ↗ (M3q): the groups the person looks after or is asked to, and a code for one */
+  myGroups: () => call<MyGroupList>('GET', '/v1/me/groups').then((r) => r.items),
+  groupHandoff: (org: string) => call<AdminHandoff>('POST', `/v1/groups/${org}/admin-handoff`),
   /** 「我的账号」 language and skin, kept on the account */
   setPreferences: (b: UpdatePreferencesRequest) => call<Me>('PATCH', '/v1/me/preferences', b),
   hasSession: () => !!session,

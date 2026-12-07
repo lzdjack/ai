@@ -15,6 +15,7 @@ import {
   type DomainJoin,
   type InvitationPreview,
   type Me,
+  type MyGroup,
 } from '@cloudcraft/core-protocol';
 import {
   AccountMenu,
@@ -154,6 +155,30 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       .adminHandoff(ws)
       .then((h) => opener.open(adminHandoffUrl(location.origin, h.token)))
       .catch(() => setCanAdmin(false));
+  };
+
+  // 集团管理后台 ↗ (M3q): whatever workspace is open, for a group admin or one asked to be
+  const [groups, setGroups] = useState<MyGroup[]>([]);
+  const userId = user?.id;
+  useEffect(() => {
+    setGroups([]);
+    if (!userId || !host.adminHandoff.available) return;
+    let gone = false;
+    api.myGroups().then(
+      (g) => !gone && setGroups(g),
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, [userId, ws]);
+  const openGroup = (org: string) => {
+    if (!host.adminHandoff.available) return;
+    const opener = host.adminHandoff;
+    void api
+      .groupHandoff(org)
+      .then((h) => opener.open(adminHandoffUrl(location.origin, h.token)))
+      .catch(() => setGroups((g) => g.filter((x) => x.id !== org)));
   };
 
   const shown = useRef<Invite | null>(null);
@@ -448,6 +473,8 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
             }}
             onInvitation={(invitation) => offer({ invitation, source: 'typed' })}
             onAdmin={canAdmin ? openAdmin : undefined}
+            groups={groups}
+            onGroup={openGroup}
             onLogout={() => {
               if (invite) watcher.released(invite.invitation);
               setInvite(null);
