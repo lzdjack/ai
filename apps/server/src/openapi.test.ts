@@ -31,6 +31,9 @@ const MOBILE = [
   'GET /v1/invitations/preview',
   'POST /v1/invitations/accept',
   'GET /v1/me',
+  // 同域同事自动加入（M3o）
+  'GET /v1/me/domain-join',
+  'DELETE /v1/me/domain-join',
   'PATCH /v1/me/preferences',
   'POST /v1/me/password',
   'POST /v1/workspaces',

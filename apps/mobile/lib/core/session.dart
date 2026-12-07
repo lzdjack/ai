@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/export.dart';
+import 'domain_join.dart';
 import 'local_store.dart';
 
 /// Where the refresh token lives between launches.
@@ -239,6 +240,8 @@ class AuthNotifier extends Notifier<Auth> {
         body: RegisterRequest(email: e, code: code.trim(), password: password, displayName: e.split('@').first),
       ),
     );
+    // 同域同事自动加入: shown before the workspace opens
+    ref.read(domainJoinProvider.notifier).show(r.domainJoin);
     await _signedIn(r.tokens, remember: true);
   }
 
