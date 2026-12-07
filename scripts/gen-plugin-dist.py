@@ -236,6 +236,7 @@ def perm(t, note):
 inst_body = f'''<div class="flab">用谁的服务</div>
   {vis("server", "用开发者的服务", "装上就能用。调用时报错内容、工单标题会经过 dev-tools 团队的服务器", on=True)}
   {vis("shield", "用我们自己部署的", "照作者的部署说明部署一份，数据只到你们自己的服务器", extra='<div class="inbox t3" style="margin-top:6px">填你们部署的地址</div>')}
+  {vis("monitor", "跑在我们的执行器上", "执行器照部署说明把服务起在那台机器上，不用另找服务器、不用开端口")}
   <div class="flab">本空间填<span>管理员填一次，全空间共用</span></div>
   <div class="cc-field"><div class="cc-field-hd">Sentry 地址<span class="cc-field-req">*</span></div><div class="inbox mono">https://sentry.tita.cloud</div></div>
   <div class="cc-field" style="margin-top:10px"><div class="cc-field-hd">要收单的项目</div><div class="row g6" style="flex-wrap:wrap"><span class="cc-chip is-selected">demo-web</span><span class="cc-chip is-selected">demo-api</span><span class="cc-chip">{I("plus",12,2.4)}添加</span></div></div>
@@ -245,9 +246,63 @@ inst_body = f'''<div class="flab">用谁的服务</div>
   <div class="flab">插件要的权限<span>不会自动给已有角色</span></div>
   <div class="card flat" style="padding:4px 14px">{perm("读工单和报错","查重、追加到原单")}{perm("建工单","新报错自动建单，每次要人确认")}{perm("改工单状态","发布后标记已解决，每次要人确认")}</div>
   <div class="f12 t3" style="margin-top:8px;line-height:1.55">装好后到「设置 → 成员与身份 → 角色与权限」给角色勾上，勾之前谁都用不了。</div>'''
+inst_body = f'<div class="fade-b" style="flex:1;min-height:0;overflow:hidden">{inst_body}</div>'
 inst_foot = f'<span class="f12 t3 grow">装好后整个插件一起生效</span><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("download",14,2.4)}安装</button>'
 html = page("插件市场 · 安装 · PC", "mkt", CSS + DCSS + left + main + right + drawer("alert", GR["violet"], "安装「Sentry 报错收单」", "社区插件 · dev-tools 团队", inst_body, inst_foot, '<span class="tag tg-n">社区</span>'))
 (OUT / "pc-market-install.html").write_text(html, encoding="utf-8")
+
+# 安装抽屉 · 跑在我们的执行器上（M3t）：部署说明写了服务怎么起，执行器照着把服务起在本机，调用走执行器的出站连接
+runner_pick = (f'<div class="inbox" style="margin-top:6px"><span class="cc-dot" style="background:var(--green)"></span>'
+               f'<span class="w6">测试组构建机</span><span class="f12 t3">团队执行器 · 在线</span><span class="grow"></span>{I("chevd",12)}</div>')
+
+
+def envf(label, key, val, secret=False, hint=""):
+    tg = f'<span class="tag tg-n">{I("lock",10,2.4)}密文</span>' if secret else ""
+    h = f'<span class="cc-field-hint">{hint}</span>' if hint else ""
+    return (f'<div class="cc-field"><div class="cc-field-hd">{label}<span class="cc-field-req">*</span>'
+            f'<span class="mono f11 t3" style="font-weight:400">{key}</span>{tg}{h}</div><div class="inbox mono">{val}</div></div>')
+
+
+ex_body = f'''<div class="flab">用谁的服务</div>
+  {vis("server", "用开发者的服务", "装上就能用。调用时报错内容、工单标题会经过 dev-tools 团队的服务器")}
+  {vis("shield", "用我们自己部署的", "照作者的部署说明部署一份，数据只到你们自己的服务器")}
+  {vis("monitor", "跑在我们的执行器上", "执行器照作者的部署说明把服务起在那台机器上，不用另找服务器、不用开端口，数据不出你们的机器", on=True, extra=runner_pick)}
+  <div class="flab">服务启动要填的<span>作者的部署说明里列的</span></div>
+  {envf("你们的 Sentry 地址", "SENTRY_URL", "https://sentry.tita.cloud")}
+  <div style="margin-top:10px">{envf("能读事件的访问令牌", "SENTRY_TOKEN", "••••••••••••••••••••", secret=True, hint="在 Sentry 的个人设置里生成")}</div>
+  <div class="row g6 f12 t3" style="margin-top:8px;line-height:1.55">{I("lock",12,2.3,"flex:none")}<span>加密后只交给测试组构建机，起服务时才解开，平台和作者都看不到</span></div>
+  <div class="flab">本空间填<span>管理员填一次，全空间共用</span></div>
+  <div class="cc-field"><div class="cc-field-hd">Sentry 地址<span class="cc-field-req">*</span></div><div class="inbox mono">https://sentry.tita.cloud</div></div>
+  <div class="cc-field" style="margin-top:10px"><div class="cc-field-hd">要收单的项目</div><div class="row g6" style="flex-wrap:wrap"><span class="cc-chip is-selected">demo-web</span><span class="cc-chip is-selected">demo-api</span><span class="cc-chip">{I("plus",12,2.4)}添加</span></div></div>
+  <div class="flab">谁能用上</div>
+  <div class="inbox"><span class="grow">替这些人装好：前端组、测试组</span>{I("chevd",12)}</div>'''
+ex_body = f'<div class="fade-b" style="flex:1;min-height:0;overflow:hidden">{ex_body}</div>'
+ex_foot = f'<span class="f12 t3 grow">装好后执行器拉起服务，一般不到一分钟</span><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("download",14,2.4)}安装</button>'
+html = page("插件市场 · 安装 · 我的执行器 · PC", "mkt", CSS + DCSS + left + main + right + drawer("alert", GR["violet"], "安装「Sentry 报错收单」", "社区插件 · dev-tools 团队", ex_body, ex_foot, '<span class="tag tg-n">社区</span>'))
+(OUT / "pc-market-install-executor.html").write_text(html, encoding="utf-8")
+
+
+# 详情 · 跑在执行器上的服务状态（M3t）：已装、跑在测试组构建机上，服务没起来
+left_run = left.replace(row("Sentry 报错收单", "社区 · dev-tools 团队", ic("alert"), GR["violet"], "社区", "tg-n", on=True),
+                        row("Sentry 报错收单", "跑在测试组构建机上", ic("alert"), GR["violet"], "启动失败", "tg-r", on=True), 1)
+run_err = (f'<div class="cc-banner cc-banner-err" style="align-items:flex-start">{I("alert",15,2.3,"margin-top:1px;flex:none")}<div class="col grow" style="gap:5px;min-width:0">'
+           f'<b>服务没起来</b><span class="f12" style="line-height:1.6;color:var(--text-2)">测试组构建机照部署说明起服务时出错了，用到这个插件的地方暂时用不了。改好启动要填的值，或换一台执行器，会重新起。</span>'
+           f'<div class="mono f12" style="padding:7px 10px;border-radius:var(--r-sm);background:var(--well);color:var(--text-2)">SENTRY_TOKEN 无效：Sentry 返回 401</div>'
+           f'<div class="row g8" style="margin-top:2px"><button class="cc-btn cc-btn-sm cc-btn-sec">改启动要填的值</button><button class="cc-btn cc-btn-sm cc-btn-sec">换一台执行器</button><span class="f12 t3">执行器 2 分钟前报的</span></div></div></div>')
+_btns = ('      <button class="cc-btn cc-btn-md cc-btn-sec">自己部署一份</button>\n'
+         f'      <button class="cc-btn cc-btn-md cc-btn-pri">{I("download",14,2.4)}安装</button>')
+main_run = main.replace(_btns, '<button class="cc-btn cc-btn-md cc-btn-sec">改运行方式</button><button class="cc-btn cc-btn-md cc-btn-sec">插件设置</button>', 1)
+main_run = main_run.replace("dev-tools 团队 · 放在公共目录 · 128 个团队在用 · 3 天前更新", "dev-tools 团队 · 已安装 · 启用中 · 跑在测试组构建机上", 1)
+_i0 = main_run.index('<div class="cc-banner cc-banner-warn"')
+_i1 = main_run.index('</div></div>', _i0) + len('</div></div>')
+main_run = main_run[:_i0] + run_err + main_run[_i1:]
+right_run = right.replace('<span class="f12 w6" style="color:var(--ink-orange)">开发者的服务器</span>', '<span class="f12 w6">测试组构建机</span>', 1)
+right_run = right_run.replace('<div class="f12 t3" style="margin-top:8px;line-height:1.55">插件里没有任何人的数据和账号，装上后用你们自己填的配置。</div>',
+    '<div class="kv2"><span class="t2">服务状态</span><span class="row g6 f12 w6" style="color:var(--ink-red)"><span class="cc-dot" style="background:var(--red)"></span>启动失败</span></div>'
+    '<div class="f12 t3" style="margin-top:8px;line-height:1.55">服务跑在你们自己的执行器上，数据不出你们的机器。</div>', 1)
+assert left_run.count("启动失败") and "改运行方式" in main_run and "服务状态" in right_run
+html = page("插件市场 · 跑在执行器上的服务状态 · PC", "mkt", CSS + left_run + main_run + right_run)
+(OUT / "pc-market-executor-state.html").write_text(html, encoding="utf-8")
 
 
 # =====================================================================
@@ -463,6 +518,7 @@ def m_install():
   <div class="flb" style="margin-top:4px">用谁的服务</div>
   <div class="mopt on"><span class="cc-m-radio is-checked"></span><div class="grow"><b>用开发者的服务</b><em>装上就能用，数据会经过 dev-tools 团队的服务器</em></div></div>
   <div class="mopt"><span class="cc-m-radio"></span><div class="grow"><b>用我们自己部署的</b><em>照部署说明部署一份，填你们的地址</em></div></div>
+  <div class="mopt"><span class="cc-m-radio"></span><div class="grow"><b>跑在我们的执行器上</b><em>执行器照部署说明把服务起在那台机器上</em></div></div>
   <div class="flb">Sentry 地址<span style="color:var(--ink-red);margin-left:3px">*</span><span class="t3" style="font-weight:400;margin-left:6px">本空间填，全空间共用</span></div>
   <div class="cc-m-input is-focus mono" style="font-size:13.5px">https://sentry.tita.cloud<span class="cur"></span></div>
   <div class="flb">要收单的项目</div>
@@ -610,6 +666,72 @@ def m_deploy():
     return mphone(f'{mnav("插件市场", "插件详情")}<div class="pad" style="opacity:.9"></div>', sheet)
 
 
+def m_install_exec():
+    """安装 · 跑在我们的执行器上：选哪台执行器，填部署说明里列的启动值，加密后只交给那台执行器。"""
+    def env(label, key, val, secret=False):
+        lock = f'<span class="tag tg-n" style="margin-left:6px">{I("lock", 10, 2)}密文</span>' if secret else ""
+        return (f'<div class="flb" style="display:flex;align-items:center">{label}<span style="color:var(--ink-red);margin-left:3px">*</span>'
+                f'<span class="mono t3" style="font-weight:400;margin-left:6px;font-size:11px">{key}</span>{lock}</div><div class="cc-m-input mono" style="font-size:13.5px">{val}</div>')
+    sheet = f'''<div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="cc-m-sheet-hd"><span class="f16 w7 grow">安装「Sentry 报错收单」</span><span class="f13 t3">取消</span></div>
+  <div class="flb" style="margin-top:4px">用谁的服务</div>
+  <div class="mopt"><span class="cc-m-radio"></span><div class="grow"><b>用开发者的服务</b><em>装上就能用，数据会经过 dev-tools 团队的服务器</em></div></div>
+  <div class="mopt"><span class="cc-m-radio"></span><div class="grow"><b>用我们自己部署的</b><em>照部署说明部署一份，填你们的地址</em></div></div>
+  <div class="mopt on"><span class="cc-m-radio is-checked"></span><div class="grow"><b>跑在我们的执行器上</b><em>不用另找服务器、不用开端口，数据不出机器</em>
+    <div class="cc-m-select" style="margin-top:8px"><span class="cc-sel-val row g6"><span class="cc-dot" style="background:var(--green)"></span>测试组构建机</span><span class="cc-sel-sub">在线</span><span class="cc-sel-caret">{I("chevd", 14)}</span></div></div></div>
+  {env("你们的 Sentry 地址", "SENTRY_URL", "https://sentry.tita.cloud")}
+  {env("能读事件的访问令牌", "SENTRY_TOKEN", "••••••••••••••••", True)}
+  <div class="minfo" style="margin-top:12px">{I("lock", 14, 2, "color:var(--ink-blue);flex:none;margin-top:2px")}<span>加密后只交给这台执行器，平台和作者看不到</span></div>
+  <button class="bigbtn" style="margin-top:14px;background:var(--btn-pri-bg);color:#fff">{I("download", 16, 2.2)}安装</button>
+</div>'''
+    return mphone(f'{mnav("插件市场", "插件详情")}<div class="pad" style="opacity:.9">{gh("社区", 128)}</div>', sheet)
+
+
+def m_states_exec():
+    """已安装：跑在执行器上的插件标服务状态（运行中、启动中、启动失败、执行器离线），其余照旧。"""
+    srch = f'<span class="nb2 glass">{I("search", 17)}</span>'
+    inner = f'''{mnav("设置", "插件市场", srch)}
+<div class="pad mfeather" style="height:700px">
+  <div class="cc-m-seg" style="margin-top:4px"><span>全部</span><span class="on">已安装 6</span><span>我发布的 1</span></div>
+  {gh("跑在我们的执行器上", 4)}
+  <div class="grp glass">
+    {mrow("Sentry 报错收单", "测试组构建机", "alert", "violet", "", mtag("启动失败", "r"))}
+    {mrow("集团统一登录", "办公室 Mac mini", "key", "slate", "", mtag("执行器离线", "n"))}
+    {mrow("质量周报", "测试组构建机", "book", "teal", "", mtag("启动中", "b"))}
+    {mrow("发布前检查清单", "测试组构建机", "check", "orange", "", mtag("运行中", "g"))}
+  </div>
+  {gh("官方认证", 2)}
+  <div class="grp glass">
+    {mrow("GitLab 集成", "同步代码、合并请求和改动", "git", "blue", "官方认证", DONE)}
+    {mrow("Token 费用", "每单、每天花了多少", "zap", "pink", "官方认证", DONE)}
+  </div>
+  <div class="f12 t3" style="margin:12px 6px 0;line-height:1.55">改启动要填的值、换执行器，到电脑上做。</div>
+</div>'''
+    return mphone(inner)
+
+
+def m_detail_exec():
+    """详情 · 执行器离线：写清跑在哪台执行器、现在用不了、连上后自动恢复。"""
+    def kv(k, v):
+        return f'<div class="mkv"><span class="grow f13 w6">{k}</span><span class="f12 t3">{v}</span></div>'
+    inner = f'''{mnav("插件市场", "插件详情")}
+<div class="pad mfeather" style="height:640px">
+  <div class="row g12" style="margin-top:4px;align-items:flex-start">
+    <span class="mi" style="width:52px;height:52px;border-radius:15px;background:{GR["slate"]};display:flex;align-items:center;justify-content:center;color:#fff;flex:none">{I("key", 26, 2.2)}</span>
+    <div class="col grow" style="min-width:0;gap:5px"><div style="font-size:18px;font-weight:700" class="ell">集团统一登录</div>
+    <div class="row g6"><span class="tag tg-n">集团插件库</span><span class="tag tg-n">v2.1.0</span><span class="f12 t3 ell">已安装 · 启用中</span></div></div>
+  </div>
+  <div class="mwarn" style="margin-top:12px"><div class="row g6 f13 w7" style="color:var(--ink-orange)">{I("monitor", 14, 2.2)}办公室 Mac mini 离线了</div>
+  <div class="f12 t2" style="margin-top:4px;line-height:1.55">服务跑在它上面，用到这个插件的地方暂时用不了；连上后自动恢复，换一台到电脑上改。</div></div>
+  <div class="sec2">运行在</div>
+  <div class="card2" style="padding:2px 14px">{kv("执行器", "办公室 Mac mini")}{kv("服务状态", "执行器离线")}{kv("最后在线", "今天 09:42")}</div>
+  <div class="sec2">谁能用上</div>
+  <div class="card2" style="padding:2px 14px">{kv("替这些人装好", "全空间")}<div class="mkv"><span class="grow f13" style="color:var(--ink-green);font-weight:600">你能用</span></div></div>
+</div>'''
+    return mphone(inner)
+
+
 def mboard(title, phones):
     cols = "".join(f'<div class="col3">{fn()}<div class="lbl">{t}<em>{d}</em></div></div>' for fn, t, d in phones)
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
@@ -624,6 +746,7 @@ MB = {
     "m-plugin-dist.html": ("移动端 · 插件市场按来源", [(m_sources, "插件市场", "按来源分组，标官方认证 / 社区"), (m_detail, "插件详情", "数据会经过开发者的服务器"), (m_install, "安装", "选服务、填本空间配置、谁能用上")]),
     "m-plugin-dist2.html": ("移动端 · 插件推荐、发布与安装策略", [(m_onboard, "首次使用 · 推荐插件", "一键装，可跳过"), (m_publish, "发布", "谁看得见：四档"), (m_policy, "谁能用上", "管理员按角色或部门装好")]),
     "m-plugin-dist3.html": ("移动端 · 插件状态与部署说明", [(m_states, "已安装的状态", "可升级、待批准、已停用"), (m_detail_states, "详情里的状态", "处理到电脑上，部署说明能看"), (m_deploy, "部署说明", "只读，内容同电脑")]),
+    "m-plugin-dist4.html": ("移动端 · 插件跑在我们的执行器上", [(m_install_exec, "安装 · 跑在执行器上", "选执行器，填启动值"), (m_states_exec, "已安装的服务状态", "运行中、启动中、启动失败、执行器离线"), (m_detail_exec, "详情 · 执行器离线", "连上后自动恢复，换执行器到电脑上")]),
 }
 for fn, (t, ph) in MB.items():
     (OUT / fn).write_text(mboard(t, ph), encoding="utf-8")

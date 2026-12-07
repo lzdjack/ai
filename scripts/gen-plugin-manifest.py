@@ -95,6 +95,7 @@ def p_secrets():
     body = f'''<div class="flab">用谁的服务</div>
   {pick("用开发者的服务", "sentry-mcp.devtools.io · dev-tools 团队", True)}
   {pick("用我们自己部署的", "照作者的部署说明部署一份，填你们的地址", False)}
+  {pick("跑在我们的执行器上", "执行器照部署说明把服务起在那台机器上", False)}
   <div class="flab">要发给服务的密钥<span>勾了才发，没勾的开发者拿不到</span></div>
   <div>{secret("Sentry 访问令牌", "本人填", "tg-p", "读报错的调用栈和出现次数，把修好的报错标成已解决", note="装好后每人在插件设置里填自己的")}
   {secret("收单签名密钥", "本空间填", "tg-b", "核对推过来的新报错确实来自你们的 Sentry", value=True)}
