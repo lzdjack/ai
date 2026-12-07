@@ -17,6 +17,7 @@
 15. reference/src/v5/web-admin-audit.html    (1440×900)  → PC-企业管理后台-安全审计（M2p-5 按时间 / 类型筛选与导出）
 16. reference/src/v5/web-admin-domain-join.html (1440×900) → PC-企业管理后台-域名自动加入（M3o 同域注册自动进空间、每天复查）
 17. reference/src/v5/web-admin-group.html    (1440×900)  → PC-企业管理后台-集团汇总（M3q 集团下各空间的汇总，看不到单）
+21. reference/src/v5/web-admin-group-none.html 等 (1440×900) → PC-企业管理后台-所属集团-未加入 / -已加入、邀请空间加入、添加集团管理员、集团入口与确认（M3q）
 
 用法：python3 scripts/gen-org-suite.py
 """
@@ -1923,6 +1924,174 @@ def build_web_admin_group_invite():
                           brand=("数据平台组", "网页管理后台", "#10B981,#0E7490", "shield"))
 
 
+# =====================================================================
+# 21. 所属集团：还没加入 / 已加入；集团管理后台的两个弹窗；入口与确认（M3q，定稿图之外的状态）
+# =====================================================================
+GROUP_SIDE_NOTE = lambda: f"""<div class="wcard" style="padding:16px 18px;gap:12px">
+        <span class="f14 w7">集团是什么</span>
+        <div class="col g10 f12 t2" style="line-height:1.6">
+          <div class="row g8" style="align-items:flex-start">{I("layers",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>集团把几个企业空间放在一起看数字：成员人数、在修和修好的单、平均用时、执行器在线台数。</span></div>
+          <div class="row g8" style="align-items:flex-start">{I("eye",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>集团看不到单、代码、成员名单、连接器和操作记录，也改不了本空间的任何设置。</span></div>
+          <div class="row g8" style="align-items:flex-start">{I("users",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>集团管理员从集团下各空间的成员里选，在桌面端头像菜单进「集团管理后台」。</span></div>
+          <div class="row g8" style="align-items:flex-start">{I("lock",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>一个空间同一时间只能在一个集团里，加入和退出都由本空间的管理员决定。</span></div>
+        </div>
+      </div>"""
+
+
+def membership_page(card_html, nav_count=""):
+    nav = WEB_ADMIN_NAV_M2 + [("link", "所属集团", nav_count, "group")]
+    body = f"""<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">所属集团</span>
+        <div class="f12 t3" style="margin-top:2px">加入集团后，集团管理员能看到本空间的数字汇总。加入和退出都由本空间的管理员决定。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
+      {card_html}
+      {GROUP_SIDE_NOTE()}
+    </div>"""
+    return web_admin_wrap("企业管理后台 · 所属集团", "/admin/group-membership", "group", body,
+                          nav_items=nav,
+                          side_bottom=admin_user_card("赵", "赵某", "zhao@company.com"), pill=None, back_link=False,
+                          brand=("数据平台组", "网页管理后台", "#10B981,#0E7490", "shield"))
+
+
+def build_web_admin_group_none():
+    card = f"""<div class="wcard" style="padding:18px 20px;gap:14px">
+        <div class="row g12">
+          <span class="ic-box" style="width:44px;height:44px;border-radius:12px;background:var(--fill);color:var(--text-3)">{I("layers",22,2)}</span>
+          <div class="col grow">
+            <span class="f16 w7">本空间还没有加入集团</span>
+            <span class="f12 t3" style="margin-top:3px">集团管理员邀请本空间时，邀请会出现在这一页，等你同意或拒绝。</span>
+          </div>
+        </div>
+        <div style="height:1px;background:var(--hair)"></div>
+        <div class="col g10">
+          <span class="f14 w7">新建一个集团</span>
+          <span class="f12 t2" style="line-height:1.6">本空间成为集团的第一个空间，你成为第一位集团管理员。之后在集团管理后台邀请其他空间加入。</span>
+          <div class="cc-field"><div class="cc-field-hd">集团名称</div>
+            <label class="cc-input"><span class="grow">云匠集团</span></label>
+          </div>
+          <div class="row g8"><span class="cc-btn cc-btn-md cc-btn-pri">{I("plus",14,2.4)}新建集团</span><span class="grow"></span><span class="f11 t3">新建会记进安全审计</span></div>
+        </div>
+        <span class="grow"></span>
+      </div>"""
+    return membership_page(card)
+
+
+def build_web_admin_group_joined():
+    def kv(k, v):
+        return f'<div class="row g12" style="min-height:40px;border-bottom:1px solid var(--hair)"><span class="f12 t3" style="width:96px;flex:none">{k}</span><span class="f13 t2 grow" style="line-height:1.55">{v}</span></div>'
+    card = f"""<div class="wcard" style="padding:18px 20px;gap:14px">
+        <div class="row g12">
+          <span class="ic-box" style="width:44px;height:44px;border-radius:12px;background:linear-gradient(155deg,#7C3AED,#DB2777)">{I("layers",22,2)}</span>
+          <div class="col grow">
+            <div class="row g8"><span class="f16 w7">云匠集团</span><span class="tag tg-g" style="height:20px;font-size:11px">已加入</span></div>
+            <span class="f12 t3" style="margin-top:3px">12 月 6 日加入 · 集团管理员能看到本空间的数字汇总</span>
+          </div>
+        </div>
+        <div class="col">
+          {kv("集团里的空间", "星辰研发中心、商业化事业部、海外业务线、数据平台组")}
+          {kv("集团管理员", "王某、孙某")}
+        </div>
+        <span class="grow"></span>
+        <div class="row g8">
+          <span class="cc-btn cc-btn-md cc-btn-sec" style="color:var(--ink-red)">退出集团</span>
+          <span class="grow"></span>
+          <span class="f11 t3">退出会记进安全审计，集团管理员会收到通知</span>
+        </div>
+      </div>"""
+    return membership_page(card)
+
+
+def group_dialog(title, sub, fields_html, note, ok):
+    return f"""<div class="cc-dialog" style="position:absolute;border:1px solid var(--stroke);box-shadow:var(--shadow-dialog);width:520px">
+  <div class="cc-drawer-hd">
+    <div class="col grow"><div class="f17 w7">{title}</div><div class="f12 t3" style="margin-top:2px">{sub}</div></div>
+    <span class="cc-close">{I("x",15,2.2)}</span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:14px">
+    {fields_html}
+    <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+      {I("lock",14,2.2,"color:var(--text-3);flex:none")}
+      <div class="f12 t2" style="line-height:1.55">{note}</div>
+    </div>
+  </div>
+  <div class="cc-drawer-ft">
+    <button class="cc-btn cc-btn-sm cc-btn-glass" style="margin-left:auto">取消</button>
+    <button class="cc-btn cc-btn-sm cc-btn-pri">{I("check",13,2.6)}{ok}</button>
+  </div>
+</div>"""
+
+
+def field(label, value, hint="", mono=False):
+    h = f'<span class="cc-field-hint">{hint}</span>' if hint else ""
+    return f'<div class="cc-field"><div class="cc-field-hd"><span>{label}</span>{h}</div><label class="cc-input"><span class="grow{" mono" if mono else ""}">{value}</span></label></div>'
+
+
+def build_web_admin_group_invite_dialog():
+    dlg = group_dialog("邀请空间加入", "对方空间的管理员同意后才加入",
+                       field("空间名称", "数据平台组", "和对方空间的名称完全一致") +
+                       field("这个空间的一位管理员的邮箱", "zhao@company.com", mono=True),
+                       "名称和邮箱对得上才会发出邀请，对不上时不会告诉你哪一项不对。邀请 7 天内有效，已在别的集团里的空间邀请不了。",
+                       "发出邀请")
+    return build_web_admin_group().replace('<script src="icons.js">', f'<div class="scrim"></div>{dlg}<script src="icons.js">', 1)
+
+
+def build_web_admin_group_admin_dialog():
+    dlg = group_dialog("添加集团管理员", "对方接受后才生效",
+                       field("邮箱", "emma@company.com", "集团下任一空间的成员", mono=True),
+                       "对方会收到通知，在桌面端头像菜单进「集团管理后台」后选择接受或暂不接受。集团管理员身份不给任何空间里的权限。",
+                       "添加")
+    return build_web_admin_group_admins().replace('<script src="icons.js">', f'<div class="scrim"></div>{dlg}<script src="icons.js">', 1)
+
+
+def build_web_admin_group_entry():
+    css = """
+.root{background:var(--wall);padding:18px}
+.eb{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:18px;width:100%;height:100%}
+.et{display:flex;flex-direction:column;gap:8px;min-height:0}
+.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.el b{font-size:15px}.el em{font-style:normal;font-size:12.5px;color:var(--text-3)}
+.ep{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 36px;text-align:center}
+.mi{height:36px;padding:0 10px;border-radius:9px;display:flex;align-items:center;gap:10px;font-size:13px}
+"""
+    def tile(no, name, when, body):
+        return f'<div class="et"><div class="el"><span class="no">{no}</span><b>{name}</b><em>{when}</em></div><section class="glass ep">{body}</section></div>'
+    big = lambda grad, ic: f'<span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(155deg,{grad})">{I(ic,24,2.2)}</span>'
+    menu = f"""<div class="card col" style="width:340px;padding:12px;gap:4px;text-align:left;border-radius:18px">
+    <div class="row g10" style="padding:4px 6px 10px;border-bottom:1px solid var(--hair)">
+      <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(150deg,#FFB27A,#F0584A)">王</span>
+      <div class="col"><span class="f13 w7">王某</span><span class="f11 t3 mono">wang@company.com</span></div>
+    </div>
+    <div class="mi">{I("user",15)}<span>我的账号</span></div>
+    <div class="mi">{I("shield",15)}<span class="grow">企业管理后台</span><span style="color:var(--ink-blue)">{I("ext",13)}</span></div>
+    <div class="mi" style="background:var(--fill);font-weight:600">{I("layers",15)}<span class="grow">集团管理后台 · 云匠集团</span><span style="color:var(--ink-blue)">{I("ext",13)}</span></div>
+    <div class="mi">{I("ext",15)}<span>退出登录</span></div>
+  </div>
+  <div class="f12 t3" style="margin-top:12px;line-height:1.6">你是集团管理员，或有人邀请你担任时出现；<br>不论当前在哪个空间。被邀请时项后面标「等你接受」。</div>"""
+    t1 = tile(1, "头像菜单里的入口", "集团管理员和被邀请担任的人才有", menu)
+    t2 = tile(2, "确认进入集团管理后台", "跳转链接 60 秒内有效，只能用一次", f"""{big("#7C3AED,#DB2777","layers")}
+  <div class="f18 w7" style="margin-top:12px">确认进入「云匠集团」集团管理后台？</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">集团管理后台只看各空间的数字汇总，<br>看不到任何空间里的单、代码和成员。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}确认进入</button></div>""")
+    t3 = tile(3, "被邀请担任集团管理员", "接受后才生效；暂不接受会告诉邀请的人", f"""{big("#7C3AED,#DB2777","users")}
+  <div class="f18 w7" style="margin-top:12px">王某邀请你担任「云匠集团」的集团管理员</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">接受后你能看各空间的数字汇总、邀请空间加入、增减集团管理员；<br>不会因此得到任何空间里的权限。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-sec">暂不接受</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}接受并进入</button></div>""")
+    t4 = tile(4, "退出集团前确认", "在本空间的「所属集团」点「退出集团」", f"""<div class="cc-dialog cc-dialog-sm" style="position:static;transform:none;text-align:left;border:1px solid var(--stroke);box-shadow:var(--shadow-dialog)">
+  <div class="cc-drawer-hd"><div class="col grow"><div class="f17 w7">退出云匠集团？</div><div class="f12 t3" style="margin-top:2px">集团管理员会收到通知</div></div></div>
+  <div class="cc-drawer-bd"><div class="f13 t2" style="line-height:1.6">退出后集团马上看不到本空间的数字，以前的也不再显示。空间里的成员、单和设置都不变。要回来得等集团再次邀请。</div></div>
+  <div class="cc-drawer-ft"><button class="cc-btn cc-btn-sm cc-btn-glass" style="margin-left:auto">取消</button><button class="cc-btn cc-btn-sm cc-btn-danger-solid">退出集团</button></div>
+</div>""")
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>集团管理后台 · 入口与确认</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
+<style>{css}</style></head><body><div class="root"><div class="eb">{t1}{t2}{t3}{t4}</div></div>
+<script src="icons.js"></script></body></html>"""
+
+
 FILES = {
     "pc-org-defaults.html": build_org_defaults(),
     "pc-member-edit.html": build_member_edit(),
@@ -1944,6 +2113,11 @@ FILES = {
     "web-admin-domain-join-approve.html": build_web_admin_domain_join(approve=True),
     "web-admin-group-admins.html": build_web_admin_group_admins(),
     "web-admin-group-invite.html": build_web_admin_group_invite(),
+    "web-admin-group-none.html": build_web_admin_group_none(),
+    "web-admin-group-joined.html": build_web_admin_group_joined(),
+    "web-admin-group-invite-dialog.html": build_web_admin_group_invite_dialog(),
+    "web-admin-group-admin-dialog.html": build_web_admin_group_admin_dialog(),
+    "web-admin-group-entry.html": build_web_admin_group_entry(),
     "domain-joined-pc.html": build_domain_joined_pc(),
     "domain-join-wait-pc.html": build_domain_joined_pc(wait=True),
     "m-domain-join.html": build_m_domain_join(),

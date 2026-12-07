@@ -1,0 +1,81 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>企业管理后台 · 所属集团</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{background:var(--wall);padding:18px;display:flex;flex-direction:column;gap:12px}
+.bwin{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--stroke)}
+.bbar{height:48px;padding:0 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--glass-2) 78%,transparent)}
+.dots{display:flex;gap:7px}.dots i{width:11px;height:11px;border-radius:50%;display:block}
+.urlbox{height:30px;padding:0 12px;border-radius:9px;background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;min-width:340px;font-size:12px;color:var(--text-2)}
+.wbody{flex:1;min-height:0;display:flex}
+.wside{width:254px;flex:none;border-right:1px solid var(--hair);padding:16px 12px;display:flex;flex-direction:column;gap:4px;background:color-mix(in srgb,var(--text) 2%,transparent)}
+.wnav{height:38px;padding:0 10px;border-radius:10px;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text-2);font-weight:500}
+.wnav.on{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue);font-weight:700}
+.wmain{flex:1;min-width:0;padding:18px 22px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.wgrid{flex:1;min-height:0;display:grid;grid-template-columns:1.02fr 1.18fr;gap:14px}
+.wcard{border-radius:16px;padding:14px 16px;background:var(--glass-2);border:1px solid var(--stroke);display:flex;flex-direction:column;gap:10px;min-height:0}
+.tnode{display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:8px;font-size:12.5px}
+.tnode.on{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue);font-weight:700}
+</style></head><body><div class="root">
+  <div class="bwin glass">
+    <div class="bbar">
+      <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+      <div class="urlbox"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span><span class="mono">https://craft.company.com/admin/group-membership</span><span class="tag tg-g" style="height:18px;font-size:10px;margin-left:auto">已登录</span></div>
+      
+      <span class="grow"></span>
+      
+    </div>
+    <div class="wbody">
+      <aside class="wside">
+        <div class="row g10" style="padding:4px 6px 12px;border-bottom:1px solid var(--hair);margin-bottom:6px">
+          <span class="ic-box" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(155deg,#10B981,#0E7490)"><i data-i="shield" data-s="16" data-w="2"></i></span>
+          <div class="col"><span class="f13 w7">数据平台组</span><span class="f11 t3">网页管理后台</span></div>
+        </div>
+        <div class="wnav"><i data-i="users" data-s="15"></i><span class="grow ell">组织架构</span><span class="f11 t3 mono">24</span></div><div class="wnav"><i data-i="lock" data-s="15"></i><span class="grow ell">角色策略</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="layers" data-s="15"></i><span class="grow ell">配置下发与锁定</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="globe" data-s="15"></i><span class="grow ell">域名验证</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="shield" data-s="15"></i><span class="grow ell">安全审计</span><span class="f11 t3 mono"></span></div><div class="wnav on"><i data-i="link" data-s="15"></i><span class="grow ell">所属集团</span><span class="f11 t3 mono"></span></div>
+        <span class="grow"></span>
+        <div class="card row g8" style="padding:9px 10px">
+          <span class="av" style="width:30px;height:30px;font-size:12px;background:linear-gradient(150deg,#FFB27A,#F0584A)">赵</span>
+          <div class="col grow" style="min-width:0"><span class="f12 w7">赵某</span><span class="f11 t3 mono ell">zhao@company.com</span></div>
+          <button class="cc-btn cc-btn-xs cc-btn-sec">退出</button>
+        </div>
+      </aside>
+      <main class="wmain"><div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">所属集团</span>
+        <div class="f12 t3" style="margin-top:2px">加入集团后，集团管理员能看到本空间的数字汇总。加入和退出都由本空间的管理员决定。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:18px 20px;gap:14px">
+        <div class="row g12">
+          <span class="ic-box" style="width:44px;height:44px;border-radius:12px;background:var(--fill);color:var(--text-3)"><i data-i="layers" data-s="22" data-w="2"></i></span>
+          <div class="col grow">
+            <span class="f16 w7">本空间还没有加入集团</span>
+            <span class="f12 t3" style="margin-top:3px">集团管理员邀请本空间时，邀请会出现在这一页，等你同意或拒绝。</span>
+          </div>
+        </div>
+        <div style="height:1px;background:var(--hair)"></div>
+        <div class="col g10">
+          <span class="f14 w7">新建一个集团</span>
+          <span class="f12 t2" style="line-height:1.6">本空间成为集团的第一个空间，你成为第一位集团管理员。之后在集团管理后台邀请其他空间加入。</span>
+          <div class="cc-field"><div class="cc-field-hd">集团名称</div>
+            <label class="cc-input"><span class="grow">云匠集团</span></label>
+          </div>
+          <div class="row g8"><span class="cc-btn cc-btn-md cc-btn-pri"><i data-i="plus" data-s="14" data-w="2.4"></i>新建集团</span><span class="grow"></span><span class="f11 t3">新建会记进安全审计</span></div>
+        </div>
+        <span class="grow"></span>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <span class="f14 w7">集团是什么</span>
+        <div class="col g10 f12 t2" style="line-height:1.6">
+          <div class="row g8" style="align-items:flex-start"><i data-i="layers" data-s="14" data-w="2.2" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>集团把几个企业空间放在一起看数字：成员人数、在修和修好的单、平均用时、执行器在线台数。</span></div>
+          <div class="row g8" style="align-items:flex-start"><i data-i="eye" data-s="14" data-w="2.2" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>集团看不到单、代码、成员名单、连接器和操作记录，也改不了本空间的任何设置。</span></div>
+          <div class="row g8" style="align-items:flex-start"><i data-i="users" data-s="14" data-w="2.2" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>集团管理员从集团下各空间的成员里选，在桌面端头像菜单进「集团管理后台」。</span></div>
+          <div class="row g8" style="align-items:flex-start"><i data-i="lock" data-s="14" data-w="2.2" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>一个空间同一时间只能在一个集团里，加入和退出都由本空间的管理员决定。</span></div>
+        </div>
+      </div>
+    </div></main>
+    </div>
+  </div>
+</div>
+<script src="icons.js"></script></body></html>
