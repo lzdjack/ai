@@ -182,6 +182,21 @@ html.dark .island{
 .isl-mono{font-family:"SF Mono",ui-monospace,monospace;font-size:11.5px;color:var(--text-3);white-space:nowrap}
 .isl-lnk{color:var(--ink-blue);font-weight:600;font-size:12px;white-space:nowrap}
 
+/* 出错态：进度条转橙、胶囊里写原因和怎么办 */
+.failed .bar-fill{width:8%;background:linear-gradient(90deg,var(--orange),color-mix(in srgb,var(--orange) 70%,var(--red)));box-shadow:none}
+.failed .bar-head{display:none}
+.err-dot{width:7px;height:7px;border-radius:50%;background:var(--orange);flex:none;
+  box-shadow:0 0 0 3.5px color-mix(in srgb,var(--orange) 24%,transparent)}
+.isl-why{margin-top:10px;font-size:12.5px;line-height:1.62;color:var(--text-2)}
+.dot.bad{width:18px;border-radius:99px;background:var(--orange)}
+.isl-bad{color:var(--ink-orange);font-weight:600}
+.acts-row{display:flex;align-items:center;gap:10px}
+.pri-btn{
+  height:var(--ctl-lg);padding:0 24px;border-radius:var(--r-lg);
+  display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:#fff;
+  background:var(--btn-pri-bg);box-shadow:0 12px 26px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent);
+}
+
 /* 底部克制操作区 */
 .bottom{
   position:absolute;left:0;right:0;bottom:42px;

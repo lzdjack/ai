@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """生成 PC 执行器首次初始化 Loading 页（终版：水波纹星光 + 灵动岛单胶囊）
-- reference/src/v5/runner-init-pc.html（1440×900）
+- reference/src/v5/runner-init-pc.html（1440×900，准备中）
+- reference/src/v5/runner-init-err-pc.html（1440×900，出错：以缺 Git 为例；下载失败等同一结构，只换文案和按钮）
 特点：
 - 无白框悬浮图标 + 5 层水波纹扩散环（实装 CSS @keyframes rippleOut 60fps 扩散）+ 流光弧线与品牌星光点缀
 - 灵动岛式单胶囊微展开：天然免疫后续增加初始化步骤与英文（en-US）文案变长，不撑爆布局
@@ -194,6 +195,21 @@ html.dark .island{
 .isl-mono{font-family:"SF Mono",ui-monospace,monospace;font-size:11.5px;color:var(--text-3);white-space:nowrap}
 .isl-lnk{color:var(--ink-blue);font-weight:600;font-size:12px;white-space:nowrap}
 
+/* 出错态：进度条转橙、胶囊里写原因和怎么办 */
+.failed .bar-fill{width:8%;background:linear-gradient(90deg,var(--orange),color-mix(in srgb,var(--orange) 70%,var(--red)));box-shadow:none}
+.failed .bar-head{display:none}
+.err-dot{width:7px;height:7px;border-radius:50%;background:var(--orange);flex:none;
+  box-shadow:0 0 0 3.5px color-mix(in srgb,var(--orange) 24%,transparent)}
+.isl-why{margin-top:10px;font-size:12.5px;line-height:1.62;color:var(--text-2)}
+.dot.bad{width:18px;border-radius:99px;background:var(--orange)}
+.isl-bad{color:var(--ink-orange);font-weight:600}
+.acts-row{display:flex;align-items:center;gap:10px}
+.pri-btn{
+  height:var(--ctl-lg);padding:0 24px;border-radius:var(--r-lg);
+  display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:#fff;
+  background:var(--btn-pri-bg);box-shadow:0 12px 26px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent);
+}
+
 /* 底部克制操作区 */
 .bottom{
   position:absolute;left:0;right:0;bottom:42px;
@@ -221,11 +237,73 @@ ARR = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="curre
 STAR_L = '<svg width="16" height="16" viewBox="0 0 24 24" fill="url(#sg1)"><defs><linearGradient id="sg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#60A5FA"/><stop offset="100%" stop-color="#A78BFA"/></linearGradient></defs><path d="M12 2l2.1 7.9L22 12l-7.9 2.1L12 22l-2.1-7.9L2 12l7.9-2.1z"/></svg>'
 STAR_S = '<svg width="11" height="11" viewBox="0 0 24 24" fill="url(#sg2)"><defs><linearGradient id="sg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#C084FC"/><stop offset="100%" stop-color="#60A5FA"/></linearGradient></defs><path d="M12 2l2.1 7.9L22 12l-7.9 2.1L12 22l-2.1-7.9L2 12l7.9-2.1z"/></svg>'
 
-HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>执行器首次初始化 · PC</title>
+def page(err):
+    root_cls = "root failed" if err else "root"
+    title = "还差一步：这台电脑没装 Git" if err else "正在准备这台电脑"
+    if err:
+        island = f'''<div class="island">
+      <div class="isl-top">
+        <div class="isl-l">
+          <span class="err-dot"></span>
+          <span>没找到 Git</span>
+        </div>
+        <div class="isl-r"><span class="isl-bad">第 1 步没通过</span></div>
+      </div>
+      <div class="isl-why">修 Bug 要用 Git 拉代码、提交改动。点「安装 Git」后按系统弹出的窗口装好（约 3 分钟），装完这里会自动接着准备。</div>
+      <div class="isl-bot">
+        <div class="dots">
+          <span class="dot bad"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="dot"></span>
+          <span class="step-cnt">1 / 4</span>
+        </div>
+        <span class="isl-lnk">复制出错信息</span>
+      </div>
+    </div>'''
+        bottom = f'''<div class="acts-row">
+      <span class="pri-btn">安装 Git {ARR}</span>
+      <span class="ghost-btn">已经装了，重新检查</span>
+    </div>
+    <div class="sub-links">
+      <span class="lnk">先跳过，进入工作台 ›</span>
+      <span class="vbar"></span>
+      <span class="lnk">改用团队服务器 ›</span>
+    </div>'''
+    else:
+        island = f'''<div class="island">
+      <div class="isl-top">
+        <div class="isl-l">
+          <span class="live-dot"></span>
+          <span>下载浏览器组件（没装 Chrome 时才要）</span>
+        </div>
+        <div class="isl-r">
+          <span class="isl-pct">68%</span>
+          <span>· 约 18 秒</span>
+        </div>
+      </div>
+      <div class="isl-bot">
+        <div class="dots">
+          <span class="dot ok"></span>
+          <span class="dot ok"></span>
+          <span class="dot run"></span>
+          <span class="dot"></span>
+          <span class="step-cnt">3 / 4</span>
+        </div>
+        <span class="isl-mono">112 / 165 MB · 6.2 MB/s</span>
+      </div>
+    </div>'''
+        bottom = f'''<div class="ghost-btn">先进入工作台 · 后台继续准备 {ARR}</div>
+    <div class="sub-links">
+      <span>只准备一次，以后打开电脑就能接单</span>
+      <span class="vbar"></span>
+      <span class="lnk">改用团队服务器 ›</span>
+    </div>'''
+    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>执行器首次初始化 · PC</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
 <style>{STYLE}</style></head><body>
-<div class="root">
+<div class="{root_cls}">
 
   <div class="stage">
     <div class="hero-orb">
@@ -247,7 +325,7 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
       <img class="logo-float" src="logo.svg" width="152" height="152" alt="">
     </div>
 
-    <div class="nm">正在准备这台电脑</div>
+    <div class="nm">{title}</div>
     <div class="sub-brand">CloudCraft</div>
 
     <div class="bar-wrap">
@@ -256,40 +334,16 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
       </div>
     </div>
 
-    <div class="island">
-      <div class="isl-top">
-        <div class="isl-l">
-          <span class="live-dot"></span>
-          <span>下载浏览器组件（没装 Chrome 时才要）</span>
-        </div>
-        <div class="isl-r">
-          <span class="isl-pct">68%</span>
-          <span>· 约 18 秒</span>
-        </div>
-      </div>
-      <div class="isl-bot">
-        <div class="dots">
-          <span class="dot ok"></span>
-          <span class="dot ok"></span>
-          <span class="dot run"></span>
-          <span class="dot"></span>
-          <span class="step-cnt">3 / 4</span>
-        </div>
-        <span class="isl-mono">112 / 165 MB · 6.2 MB/s</span>
-      </div>
-    </div>
+    {island}
   </div>
 
   <div class="bottom">
-    <div class="ghost-btn">先进入工作台 · 后台继续准备 {ARR}</div>
-    <div class="sub-links">
-      <span>只准备一次，以后打开电脑就能接单</span>
-      <span class="vbar"></span>
-      <span class="lnk">改用团队服务器 ›</span>
-    </div>
+    {bottom}
   </div>
 </div>
 </body></html>'''
 
-(OUT / "runner-init-pc.html").write_text(HTML, encoding="utf-8")
-print("ok: runner-init-pc.html (Dynamic Island final)")
+
+(OUT / "runner-init-pc.html").write_text(page(False), encoding="utf-8")
+(OUT / "runner-init-err-pc.html").write_text(page(True), encoding="utf-8")
+print("ok: runner-init-pc.html, runner-init-err-pc.html")
