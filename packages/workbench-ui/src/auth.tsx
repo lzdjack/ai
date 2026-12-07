@@ -28,6 +28,7 @@ import {
   SparkFillIcon,
   UserIcon,
   UsersIcon,
+  WarnIcon,
   CheckIcon,
   GlobeIcon,
   HelpIcon,
@@ -462,7 +463,7 @@ function SsoCard(p: { sso: AuthSso; defaultEmail: string; onBack: (email: string
           sub={t('auth.sso.welcome_sub', { workspace: back.workspace, provider: back.provider })}
         />
         <div className="au-who">
-          <Avatar name={back.name} label={back.name} size={34} fontSize={13} />
+          <Avatar name={back.name} label={back.name.slice(0, 1)} size={34} fontSize={13} />
           <div className="col grow" style={{ minWidth: 0 }}>
             <span className="f13 w6">{back.name}</span>
             <span className="f12 t3">{back.email}</span>
@@ -485,7 +486,7 @@ function SsoCard(p: { sso: AuthSso; defaultEmail: string; onBack: (email: string
       <AuthShell kind="sso">
         <SsoTile
           tone="red"
-          icon={<AlertIcon width={26} height={26} />}
+          icon={<WarnIcon width={26} height={26} />}
           title={t('auth.sso.failed')}
           sub={t(`error.${back.error}`, { email: back.email ?? '' })}
         />
@@ -586,7 +587,7 @@ function SsoCard(p: { sso: AuthSso; defaultEmail: string; onBack: (email: string
           </label>
           {off ? (
             <div className="au-err is-strong">
-              <AlertIcon width={14} height={14} />
+              <WarnIcon width={14} height={14} />
               <span>
                 {withValue(t, 'auth.sso.off', 'domain', <span className="mono">{domain}</span>)}
               </span>

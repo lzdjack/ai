@@ -82,7 +82,7 @@ body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:c
   font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--t1)}
 .card{width:min(380px,calc(100vw - 48px));padding:40px 28px 32px;border-radius:22px;background:var(--card);
   box-shadow:0 18px 50px rgba(0,0,0,.08);text-align:center}
-.ic{width:64px;height:64px;margin:0 auto 18px;border-radius:20px;display:flex;align-items:center;justify-content:center;
+.ic{width:64px;height:64px;margin:0 auto 18px;border-radius:50%;display:flex;align-items:center;justify-content:center;
   background:color-mix(in srgb,${ok ? 'var(--ok)' : 'var(--bad)'} 14%,transparent);color:${ok ? 'var(--ok)' : 'var(--bad)'}}
 h1{margin:0;font-size:20px;font-weight:700}
 p{margin:8px 0 0;color:var(--t2)}

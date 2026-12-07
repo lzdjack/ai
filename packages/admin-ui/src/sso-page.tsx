@@ -261,9 +261,8 @@ export function AdminSsoPage(p: {
     <div className="cc-field" style={{ gap: 5 }}>
       <div className="cc-field-hd">{label}</div>
       <div className="row g6">
-        <label className="cc-input cc-input-sm grow">
+        <label className={`cc-input cc-input-sm grow${o.mono ? ' mono f12' : ''}`}>
           <input
-            className={o.mono ? 'mono' : undefined}
             value={value}
             placeholder={o.placeholder}
             aria-label={label}

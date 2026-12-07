@@ -1516,7 +1516,7 @@
   "error.sso.https_required": "登录服务的地址要以 https:// 开头",
   "error.sso.metadata_invalid": "读不出身份提供方的元数据，请检查地址或文件",
   "error.sso.attempt_expired": "这次登录已过期，请回到云匠重新开始",
-  "error.sso.denied": "你在公司的登录页取消了登录，或没有使用这个应用的权限",
+  "error.sso.denied": "公司的登录页没有放行，可能是还没给你开通云匠。找公司管理员确认后再试。",
   "error.sso.provider_error": "公司的登录服务返回了错误，请联系管理员",
   "error.sso.answer_invalid": "公司登录服务的回应没有通过校验，请重新登录；一直这样请联系管理员",
   "error.sso.no_email": "公司的登录服务没有给出邮箱地址，请联系管理员",

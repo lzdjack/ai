@@ -1487,7 +1487,7 @@
   "error.sso.https_required": "The sign-in service address must start with https://",
   "error.sso.metadata_invalid": "The identity provider's metadata can't be read. Check the address or file.",
   "error.sso.attempt_expired": "This sign-in has expired. Go back to CloudCraft and start again.",
-  "error.sso.denied": "You cancelled on your company's sign-in page, or you don't have access to this app.",
+  "error.sso.denied": "Your company's sign-in didn't let you through. You may not have access to CloudCraft yet; check with your company's admin and try again.",
   "error.sso.provider_error": "Your company's sign-in service returned an error. Contact your admin.",
   "error.sso.answer_invalid": "The answer from your company's sign-in service didn't check out. Sign in again; if it keeps happening, contact your admin.",
   "error.sso.no_email": "Your company's sign-in service didn't give an email address. Contact your admin.",
