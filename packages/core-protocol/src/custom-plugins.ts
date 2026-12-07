@@ -11,6 +11,15 @@ import { APP_SLOTS } from './plugin-apps.ts';
 export const CUSTOM_PREFIX = 'own-';
 export const isCustomId = (id: string) => id.startsWith(CUSTOM_PREFIX);
 
+/**
+ * Where a service keeps the manifest it was written with (06 §12.7 第 2 条): a resource, read once when
+ * it is registered or refreshed. A service without it is a plain MCP service and gets a draft.
+ */
+export const MANIFEST_URI = 'cloudcraft://manifest';
+/** Ids of certified plugins (06 §12.7 第 5 条); no other author may give a plugin one. */
+export const CERTIFIED_PREFIXES = ['connector-', 'module-'] as const;
+export const isCertifiedId = (id: string) => CERTIFIED_PREFIXES.some((p) => id.startsWith(p));
+
 export const CUSTOM_KINDS = ['yaml', 'mcp'] as const;
 export type CustomKind = (typeof CUSTOM_KINDS)[number];
 /** 「放到哪」: steps of a flow, buttons on a ticket, or both */
@@ -142,7 +151,14 @@ export const McpDeploy = Type.Object(
 export type McpDeploy = Static<typeof McpDeploy>;
 
 export const ProbeMcpRequest = Type.Object(
-  { ...Reach, id: Type.Optional(Type.String()) },
+  {
+    ...Reach,
+    id: Type.Optional(Type.String()),
+    /** for the draft a plain service gets (06 §12.7 第 7 条), as the form has them so far */
+    name: Type.Optional(Type.String({ maxLength: 40 })),
+    look: Type.Optional(Type.Enum(MCP_LOOKS)),
+    place: Type.Optional(Place),
+  },
   { additionalProperties: false },
 );
 export type ProbeMcpRequest = Static<typeof ProbeMcpRequest>;
@@ -185,6 +201,13 @@ export type McpAppChoice = Static<typeof McpAppChoice>;
 export const ProbeMcpResult = Type.Object({
   tools: Type.Array(McpOffer),
   apps: Type.Array(McpAppOffer),
+  /**
+   * the service gave its manifest (`cloudcraft://manifest`): the plugin is what it says, and the form
+   * only shows it. false: a plain MCP service, of which `manifest` is the draft the form writes
+   */
+  declared: Type.Boolean(),
+  /** the manifest that would be saved (清单原文) */
+  manifest: Type.Record(Type.String(), Type.Unknown()),
 });
 export type ProbeMcpResult = Static<typeof ProbeMcpResult>;
 
@@ -265,8 +288,10 @@ export const CustomPlugin = Type.Object({
       host_scopes: Type.Array(HostScopeSchema),
       hosted: Type.Boolean(),
       deploy: Nullable(McpDeploy),
-      /** how: signed — the key the service checks the tokens with */
+      /** how: signed, or a declared service — the key the service checks the tokens with */
       signing_key: Nullable(Type.String()),
+      /** the service gave its manifest; false: 「未声明清单」, a draft made of its tools */
+      declared: Type.Boolean(),
     }),
   ),
 });

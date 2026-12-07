@@ -27,7 +27,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { artifactLinks, artifactOfLink } from '../src/service/artifact-links.ts';
-import type { RemoteTool } from '../src/service/mcp-client.ts';
+import { mcpResource, type RemoteTool } from '../src/service/mcp-client.ts';
 import { runServed, servedModules } from '../src/service/served-modules.ts';
 import { isServed, isServedRelease, serviceCatalog } from '../src/service/service-connectors.ts';
 
@@ -319,8 +319,11 @@ describe('官方集成整套服务的插件（M2u-3b）', () => {
     expect(await runServed(s, { view }, host)).toEqual({ error: null, result: { text: '¥1.0' } });
     expect(calls.at(-1)!.meta).toEqual({ [APP_HOST_META]: host, [VIEW_META]: view });
 
-    const page = await runServed(s, { resource: { uri: PAGE } }, host);
-    expect(page.result).toMatchObject({ uri: PAGE, mimeType: MCP_APP_MIME });
+    // the interface is read with the resource call of any plugin (plugin-view-service pluginApp)
+    expect(await mcpResource(s.target, 5000, PAGE)).toMatchObject({
+      uri: PAGE,
+      mimeType: MCP_APP_MIME,
+    });
   });
 
   it('能力没有工具、订阅了事件没有事件工具、卡片没有视图工具的插件不收', () => {

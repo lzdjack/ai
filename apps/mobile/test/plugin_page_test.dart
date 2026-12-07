@@ -65,6 +65,9 @@ Map<String, Object?> _module(String id, String name, {bool official = false, boo
   'package': null,
   'service': null,
   'call_limits': null,
+  'review': null,
+  'undeclared': false,
+  'approved_secrets': null,
   'rev': 1,
 };
 

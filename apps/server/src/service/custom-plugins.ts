@@ -1,11 +1,11 @@
 // What a workspace's own plugins are made of (docs/06 §12.1 L1, L2): the manifest each gives, read by
-// everything that reads manifests, and where a call to one goes. Served plugins are called on their MCP
-// service (served-modules.ts); an enterprise MCP service is called through the host; a YAML file runs as a flow of its own.
+// everything that reads manifests, and where a call to one goes. Every remote plugin, official or not,
+// is run at its MCP service the same way (served-modules.ts, 06 §12.7 第 3 条); a YAML file runs as a
+// flow of its own.
 import crypto from 'node:crypto';
 import {
   APP_SLOTS,
   extKey,
-  isCustomId,
   isSlot,
   type CustomKind,
   type CustomPlace,
@@ -14,9 +14,7 @@ import {
   type McpDeploy,
   type McpHow,
   type McpLook,
-  type McpToolResult,
   type McpWho,
-  type PluginCall,
   type PluginManifest,
   type PluginVisibility,
   type RunBy,
@@ -35,8 +33,8 @@ import {
 } from '../db/schema/index.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
-import { mcpCall, McpError, type McpTarget, type RemoteTool } from './mcp-client.ts';
-import type { Served } from './served-modules.ts';
+import type { McpTarget, RemoteTool } from './mcp-client.ts';
+import { remoteModule, type ServedModule } from './served-modules.ts';
 import type { SourceSettings } from './source-service.ts';
 
 /**
@@ -95,6 +93,12 @@ export interface McpSpec {
   hosted?: boolean;
   /** how others run it themselves (M2v-4); missing: they cannot */
   deploy?: McpDeploy | null;
+  /**
+   * the service gave its manifest (06 §12.7 第 2 条): the plugin is what it says, each call carries a
+   * credential the core signs and the tools are checked against it. false or missing: a draft made of
+   * the service's tools (「未声明清单」)
+   */
+  declared?: boolean;
 }
 
 /** The view of an interface the admin placed: `app-<n>`, in the order of `apps`. */
@@ -420,8 +424,9 @@ export function mcpManifest(
 ): PluginManifest {
   const ownAccount = s.who === 'person';
   const keyOf = (t: McpTool) => (!t.readOnly ? actionOf(t) : ownAccount ? null : VIEW);
-  // a tool that fills a slot of the core is called by the core only (06 §12.5): no button, step or AI
-  const tools = s.tools.filter((t) => !isSlot(t.slot));
+  // a tool that fills a slot of the core is called by the core only (06 §12.5), and the view and event
+  // tools by the runtime (served-modules.ts): no button, step or AI
+  const tools = s.tools.filter((t) => !isSlot(t.slot) && !t.view && !t.event);
   const placed = (s.apps ?? []).flatMap((a, n) => (a.place === 'none' ? [] : [{ a, n }]));
   return {
     id,
@@ -491,29 +496,42 @@ export function mcpManifest(
 // ---------- where a call goes ----------
 
 /**
- * A plugin's own code: served whole by the official integrations (served-modules.ts); the core runs
- * no plugin code of its own (06 §12.5, M2u-4).
+ * A remote plugin's code, the same for every remote plugin (06 §12.7 第 3 条): its MCP service, at the
+ * address of the official integrations (`fixed`, M2w-4 takes it away) or where it was registered,
+ * reached for each person with `spec` (reachFor).
  */
-export type ModuleCode = { kind: 'served'; served: Served };
+export interface RemoteCode {
+  kind: 'remote';
+  module: ServedModule;
+  fixed: McpTarget | null;
+  spec: McpSpec | null;
+  /** the workspace the package was made in: its signing key goes by it */
+  owner: string | null;
+}
 
-export type Target = ModuleCode | { kind: 'mcp'; spec: McpSpec } | { kind: 'yaml'; spec: YamlSpec };
+export type Target = RemoteCode | { kind: 'yaml'; spec: YamlSpec };
 
-export const isCode = (t: Target | null): t is ModuleCode => t?.kind === 'served';
+export const isRemote = (t: Target | null): t is RemoteCode => t?.kind === 'remote';
 
-/** Where calls to each plugin go now; null: its code is not loaded, or its makers removed it. */
+/** Where calls to each plugin go now; null: its code is not reached, or its makers removed it. */
 export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string) => Target | null> {
   const own = new Map((await installedRows(tx)).map((r) => [r.moduleId, r]));
   const service = s.integrations;
   return (id) => {
     const module = service?.modules.get(id);
     if (service && module)
-      return {
-        kind: 'served',
-        served: { target: service.target, timeoutMs: service.timeoutMs, module },
-      };
-    const r = isCustomId(id) ? own.get(id) : undefined;
+      return { kind: 'remote', module, fixed: service.target, spec: null, owner: null };
+    const r = own.get(id);
     if (!r) return null;
-    return r.kind === 'mcp' ? { kind: 'mcp', spec: mcpOf(r) } : { kind: 'yaml', spec: yamlOf(r) };
+    if (r.kind !== 'mcp') return { kind: 'yaml', spec: yamlOf(r) };
+    const spec = mcpOf(r);
+    return {
+      kind: 'remote',
+      module: remoteModule(r.manifestJson as PluginManifest, spec.tools, !!spec.declared),
+      fixed: null,
+      spec,
+      owner: r.workspaceId,
+    };
   };
 }
 
@@ -557,29 +575,50 @@ function signToken(
 }
 
 /**
- * How a service is reached for one person: with their own token (or the shared one), or with a token
- * signed for this call. 409 when there is none to use.
+ * How a service is reached for one call. A declared plugin's service always gets a short-lived
+ * credential the core signs (06 §12.7 第 8 条) — for its address, the workspace and plugin, whoever acts
+ * — with the key of the package (`owner`'s), which its author is shown; it keeps the tenants apart by
+ * `ws`. A draft's: the person's own token (or the shared one), or a token signed in their name. 409
+ * when there is none to use.
  */
 export async function reachOf(
   tx: Tx,
   masterKey: Buffer,
   workspaceId: string,
   moduleId: string,
-  spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid'>,
+  spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid' | 'declared'>,
   settings: Record<string, unknown>,
   userId: string | null,
+  owner: string = workspaceId,
 ): Promise<McpTarget> {
+  const person = async () => {
+    if (!userId) return null;
+    const [u] = await tx
+      .select({ email: users.email, name: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId));
+    return u ?? null;
+  };
+  const aud = new URL(spec.url).origin;
+  if (spec.declared) {
+    if (!spec.kid) throw new ApiFailure(409, 'custom.token_missing');
+    const u = await person();
+    const key = signingKey(masterKey, owner, moduleId, spec.kid);
+    return {
+      url: spec.url,
+      token: signToken(key, spec.kid, {
+        aud,
+        ws: workspaceId,
+        plugin: moduleId,
+        ...(u ? { sub: userId, email: u.email, name: u.name } : {}),
+      }),
+    };
+  }
   if (spec.who === 'none') return { url: spec.url, token: null };
   if (spec.who === 'person' && spec.how === 'signed') {
-    const [u] = userId
-      ? await tx
-          .select({ email: users.email, name: users.displayName })
-          .from(users)
-          .where(eq(users.id, userId))
-      : [];
+    const u = await person();
     if (!u || !spec.kid) throw new ApiFailure(409, 'custom.token_missing');
     const key = signingKey(masterKey, workspaceId, moduleId, spec.kid);
-    const aud = new URL(spec.url).origin;
     return {
       url: spec.url,
       token: signToken(key, spec.kid, { sub: userId, email: u.email, name: u.name, aud }),
@@ -590,6 +629,29 @@ export async function reachOf(
   return { url: spec.url, token };
 }
 
+/** How a remote plugin's service is reached for one call (none: an event, a slot). */
+export const reachFor = (
+  tx: Tx,
+  masterKey: Buffer,
+  workspaceId: string,
+  moduleId: string,
+  code: RemoteCode,
+  settings: Record<string, unknown>,
+  userId: string | null,
+): Promise<McpTarget> =>
+  code.fixed
+    ? Promise.resolve(code.fixed)
+    : reachOf(
+        tx,
+        masterKey,
+        workspaceId,
+        moduleId,
+        code.spec!,
+        settings,
+        userId,
+        code.owner ?? workspaceId,
+      );
+
 /** `{{ticket}}`, `{{title}}` and `{{project}}` in a step's texts, as the ticket has them. */
 export const fillText = (v: unknown, values: Record<string, string>): unknown =>
   typeof v === 'string'
@@ -599,27 +661,6 @@ export const fillText = (v: unknown, values: Record<string, string>): unknown =>
       : v && typeof v === 'object'
         ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillText(x, values)]))
         : v;
-
-/** One call at the service, as a plugin's run answers (plugin-call-service outcomeOf). */
-export async function runMcp(
-  spec: McpSpec,
-  reach: McpTarget,
-  call: Pick<PluginCall, 'tool' | 'arguments'>,
-  timeoutMs: number,
-  meta?: Record<string, unknown>,
-): Promise<{ error: string | null; result?: McpToolResult }> {
-  const tool = spec.tools.find((t) => t.name === call.tool);
-  if (!tool) return { error: 'capability.not_found' };
-  try {
-    return {
-      error: null,
-      result: await mcpCall(reach, timeoutMs, tool.remote, call.arguments, meta),
-    };
-  } catch (e) {
-    if (!(e instanceof McpError)) throw e;
-    return { error: tr(`mcp.err.${e.code}`) };
-  }
-}
 
 /** The key a capability of the plugin is under, or null. */
 export const permissionOf = (m: PluginManifest, tool: string) => {

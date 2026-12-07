@@ -129,6 +129,11 @@ export const PluginContributes = Type.Object({
         /** writing tools and commands must name one of this manifest's `permissions` */
         required_permission: Type.Optional(Action),
         read_only: Type.Optional(Type.Boolean()),
+        /**
+         * running it twice does no more than running it once: a call cut off when the core went
+         * down is run again by itself; otherwise it stops there for people (06 §12.7 第 4 条)
+         */
+        idempotent: Type.Optional(Type.Boolean()),
         /** as MCP describes a tool: what people and models read, and what it takes */
         title: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
         description: Type.Optional(Type.String({ maxLength: 500 })),
@@ -286,6 +291,93 @@ export function manifestKeys(m: PluginManifest): Map<string, PluginRiskLevel> {
 export const subscribedEvents = (m: PluginManifest): string[] =>
   (m.contributes?.capabilities ?? []).filter((c) => c.kind === 'event').map((c) => c.name);
 
+/**
+ * What a new version of a plugin changes that a workspace's admin must agree to before it is used
+ * (06 §12.7 第 2 条): data it newly asks for, events it newly takes, secrets it newly wants sent, new
+ * capabilities, contributions and keys, and a tool that wrote before and now says it only reads. Other
+ * changes (input fields, texts) go with the version.
+ */
+export const REVIEW_KINDS = [
+  'host_scope',
+  'event',
+  'secret',
+  'capability',
+  'read_only',
+  'contribution',
+  'permission',
+] as const;
+export type ReviewKind = (typeof REVIEW_KINDS)[number];
+export const ReviewItem = Type.Object({
+  kind: Type.Enum(REVIEW_KINDS),
+  /** the scope, topic, field key, capability name, view id or key */
+  name: Type.String(),
+  /** what people read: a capability's title, a secret's purpose */
+  title: Type.String(),
+  /** capability: whether it only reads */
+  read_only: Type.Optional(Type.Boolean()),
+});
+export type ReviewItem = Static<typeof ReviewItem>;
+
+interface ConfigProp {
+  format?: string;
+  title?: string;
+  purpose?: string;
+}
+const propsOf = (m: PluginManifest) =>
+  ((m.contributes?.configuration as { properties?: Record<string, ConfigProp> } | undefined)
+    ?.properties ?? {}) as Record<string, ConfigProp>;
+
+/** The secret fields of a manifest's settings, each with what it is sent for. */
+export function secretFieldsOf(
+  m: PluginManifest,
+): { key: string; title: string; purpose: string }[] {
+  return Object.entries(propsOf(m))
+    .filter(([, f]) => f?.format === 'secret')
+    .map(([key, f]) => ({ key, title: f.title ?? key, purpose: f.purpose ?? '' }));
+}
+
+/** What `to` brings that needs the review; empty: it may be taken as it is. */
+export function reviewOf(from: PluginManifest, to: PluginManifest): ReviewItem[] {
+  const out: ReviewItem[] = [];
+  const had = new Set(from.host_scopes ?? []);
+  for (const x of to.host_scopes ?? [])
+    if (!had.has(x)) out.push({ kind: 'host_scope', name: x, title: x });
+  const caps = new Map((from.contributes?.capabilities ?? []).map((c) => [c.name, c]));
+  for (const c of to.contributes?.capabilities ?? []) {
+    const was = caps.get(c.name);
+    const title = c.title ?? c.name;
+    if (c.kind === 'event') {
+      if (!was) out.push({ kind: 'event', name: c.name, title: c.name });
+    } else if (!was || was.kind === 'event')
+      out.push({ kind: 'capability', name: c.name, title, read_only: !!c.read_only });
+    else if (!was.read_only && c.read_only) out.push({ kind: 'read_only', name: c.name, title });
+    else if (JSON.stringify(was.craft ?? []) !== JSON.stringify(c.craft ?? []))
+      out.push({ kind: 'contribution', name: c.name, title });
+  }
+  const secrets = new Set(secretFieldsOf(from).map((f) => f.key));
+  for (const f of secretFieldsOf(to))
+    if (!secrets.has(f.key)) out.push({ kind: 'secret', name: f.key, title: f.purpose || f.title });
+  const views = new Set((from.contributes?.views ?? []).map((v) => `${v.id}@${v.slot}`));
+  for (const v of to.contributes?.views ?? [])
+    if (!views.has(`${v.id}@${v.slot}`))
+      out.push({ kind: 'contribution', name: v.id, title: v.title ?? v.id });
+  const themes = new Set((from.contributes?.themes ?? []).map((t) => t.id));
+  for (const t of to.contributes?.themes ?? [])
+    if (!themes.has(t.id)) out.push({ kind: 'contribution', name: t.id, title: t.name });
+  const keys = new Set((from.permissions ?? []).map((p) => p.action));
+  // a new capability's own key comes with it
+  const added = new Set(out.filter((x) => x.kind === 'capability').map((x) => x.name));
+  const named = new Set(
+    (to.contributes?.capabilities ?? []).flatMap((c) =>
+      added.has(c.name) && c.required_permission ? [c.required_permission] : [],
+    ),
+  );
+  for (const p of to.permissions ?? [])
+    if (!keys.has(p.action) && !named.has(p.action))
+      out.push({ kind: 'permission', name: p.action, title: p.name });
+  return out;
+}
+
 // ---------- wire contracts ----------
 
 /** not_installed has no row; uninstalled keeps a snapshot for the retention period (06 §12.2). */
@@ -398,6 +490,15 @@ export const ModuleRow = Type.Object({
   snapshot_expires_at: Type.Union([Type.String(), Type.Null()]),
   /** the version on offer is not the installed one */
   upgradable: Type.Boolean(),
+  /**
+   * upgradable: what the version on offer brings that the admin must agree to (「待复核」); empty:
+   * nothing, null: not upgradable. Until then the installed version runs
+   */
+  review: Type.Union([Type.Array(ReviewItem), Type.Null()]),
+  /** registered from a plain MCP service that gave no manifest of ours (「未声明清单」) */
+  undeclared: Type.Boolean(),
+  /** installed: the secret fields this workspace agreed to send to the author's service */
+  approved_secrets: Type.Union([Type.Array(Type.String()), Type.Null()]),
   /** install, enable, disable, uninstall, upgrade and review */
   manage: ActionGate,
   /** who it is installed for once installed here; null when it is not */
@@ -478,6 +579,13 @@ export const InstallModuleRequest = Type.Object({
   run_by: Type.Optional(Type.Enum(RUN_BY)),
   /** run_by self: the address of the workspace's own service */
   service_url: Type.Optional(ServiceUrl),
+  /**
+   * the secret fields agreed to be sent to the author's service (06 §12.7 第 8 条), each by its key;
+   * left out: none. One not agreed to is not sent, and what needs it does not work
+   */
+  secrets: Type.Optional(
+    Type.Array(Type.String({ maxLength: 64 }), { maxItems: 50, uniqueItems: true }),
+  ),
 });
 export type InstallModuleRequest = Static<typeof InstallModuleRequest>;
 
@@ -498,6 +606,17 @@ export const SetInstallPolicyRequest = Type.Object(
   { additionalProperties: false },
 );
 export type SetInstallPolicyRequest = Static<typeof SetInstallPolicyRequest>;
+
+/**
+ * 「同意并升级」: everything the new version brings that needs the review (`ModuleRow.review`) is agreed
+ * to with it — its keys may be given, its scopes called, its secrets sent. Left out: keys and scopes
+ * wait as before, and a version bringing anything else is refused until agreed to.
+ */
+export const UpgradeModuleQuery = Type.Object({
+  rev: Type.Optional(Type.Integer()),
+  approve: Type.Optional(Type.Boolean()),
+});
+export type UpgradeModuleQuery = Static<typeof UpgradeModuleQuery>;
 
 /** The review after an upgrade: keys and Host API scopes; at least one of the two. */
 export const ApproveModulePermissionsRequest = Type.Object({

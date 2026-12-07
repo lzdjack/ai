@@ -12,6 +12,7 @@ import {
   type ModuleList,
   type ModuleRow,
   type PluginMarket as MarketRepo,
+  type ReviewItem,
   type PluginMarketList,
   type SetAssistantReadsRequest,
   type SetInstallPolicyRequest,
@@ -21,6 +22,8 @@ import {
   CheckBoldIcon,
   ChevronRightIcon,
   GitIcon,
+  HistoryIcon,
+  RefreshIcon,
   ScrollArea,
   PlusIcon,
   SearchIcon,
@@ -30,9 +33,11 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { errText } from './onboarding-parts.tsx';
+import { Drawer } from './onboarding-drawers.tsx';
 import { KindMark, OwnPluginDrawer, type OwnPluginCalls } from './own-plugin-drawers.tsx';
 import {
   ConfigCard,
+  fieldsOf,
   ForMeCard,
   InstallDrawer,
   ServiceBanner,
@@ -53,7 +58,8 @@ export interface MarketCalls extends PluginSettingsCalls {
   modules(): Promise<ModuleList>;
   install(id: string, body: InstallModuleRequest): Promise<ModuleRow>;
   setState(id: string, body: SetModuleStateRequest): Promise<ModuleRow>;
-  upgrade(id: string, rev: number | null): Promise<ModuleRow>;
+  /** `approve`: 同意并升级, everything the new version brings that needs the review (06 §12.7 第 2 条) */
+  upgrade(id: string, rev: number | null, approve?: boolean): Promise<ModuleRow>;
   approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
   uninstall(id: string, rev: number | null): Promise<ModuleRow>;
   setAssistantReads(id: string, body: SetAssistantReadsRequest): Promise<ModuleRow>;
@@ -428,17 +434,21 @@ function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: ()
       ? ['n', 'mk.badge.disabled']
       : waitingCount(m)
         ? ['o', 'mk.badge.waiting']
-        : m.upgradable
-          ? ['o', 'mk.badge.upgrade']
-          : m.official && installed(m)
-            ? ['b', 'mk.badge.official']
-            : m.state === 'enabled'
-              ? ['g', 'mk.badge.enabled']
-              : m.state === 'uninstalled'
-                ? ['n', 'mk.badge.uninstalled']
-                : m.origin === 'community'
-                  ? ['n', 'mk.badge.community']
-                  : null;
+        : m.review?.length
+          ? ['b', 'mk.badge.review']
+          : m.upgradable
+            ? ['o', 'mk.badge.upgrade']
+            : m.undeclared
+              ? ['o', 'mk.badge.undeclared']
+              : m.official && installed(m)
+                ? ['b', 'mk.badge.official']
+                : m.state === 'enabled'
+                  ? ['g', 'mk.badge.enabled']
+                  : m.state === 'uninstalled'
+                    ? ['n', 'mk.badge.uninstalled']
+                    : m.origin === 'community'
+                      ? ['n', 'mk.badge.community']
+                      : null;
   return (
     <div
       className={`wb-row mk-row${p.on ? ' is-on' : ''}`}
@@ -607,6 +617,9 @@ function Detail(p: {
               <span className="cc-tag cc-tag-n">{t('mk.badge.community')}</span>
             ) : null}
             <span className="cc-tag cc-tag-n mono">v{m.installed_version ?? m.version}</span>
+            {m.undeclared ? (
+              <span className="cc-tag cc-tag-o">{t('mk.badge.undeclared')}</span>
+            ) : null}
             {installed(m) ? (
               <span className="cc-tag cc-tag-n" title={t('mk.projects_tip')}>
                 {t('mk.projects')}
@@ -656,7 +669,7 @@ function Detail(p: {
             <>
               {m.upgradable && !m.projected ? (
                 <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('upgrade')}>
-                  {t('mk.upgrade', { v: m.version })}
+                  {m.review?.length ? t('mk.rv.open') : t('mk.upgrade', { v: m.version })}
                 </button>
               ) : null}
               {m.state === 'disabled' ? (
@@ -682,6 +695,17 @@ function Detail(p: {
       </div>
       <ScrollArea className="grow">
         <div className="col mk-body">
+          {m.review?.length ? (
+            <div className="cc-banner cc-banner-info">
+              <RefreshIcon width={15} height={15} style={{ flex: 'none', marginTop: 2 }} />
+              <span className="col" style={{ gap: 2 }}>
+                <b>{t('mk.rv.banner', { v: m.version })}</b>
+                <span>
+                  {t('mk.rv.banner_sub', { n: m.review.length, old: m.installed_version ?? '' })}
+                </span>
+              </span>
+            </div>
+          ) : null}
           <ServiceBanner m={m} />
           <ForMeCard
             m={m}
@@ -1034,8 +1058,19 @@ function ActDialog(p: {
           }
         />
       );
-    case 'enable':
     case 'upgrade':
+    case 'enable':
+      if (p.kind === 'upgrade' && m.review?.length)
+        return (
+          <ReviewDrawer
+            m={m}
+            items={m.review}
+            busy={busy}
+            error={error}
+            onClose={p.onClose}
+            onSubmit={() => run(() => calls.upgrade(m.id, m.rev, true), p.onDone)}
+          />
+        );
       return (
         <SmallDialog
           title={t(`mk.ask.${p.kind}`, { name: m.name, v: m.version })}
@@ -1115,6 +1150,125 @@ function ActDialog(p: {
         />
       );
   }
+}
+
+/** the tone of each kind of change a new version brings (design PC-插件市场-新版本复核) */
+const REVIEW_TONE: Record<ReviewItem['kind'], string> = {
+  host_scope: 'b',
+  event: 't',
+  secret: 'p',
+  capability: 'n',
+  read_only: 'o',
+  contribution: 'n',
+  permission: 'n',
+};
+
+/**
+ * 复核新版本 (06 §12.7 第 2 条): what the service's new manifest brings that the admin agrees to first.
+ * Until then the installed version runs.
+ */
+function ReviewDrawer(p: {
+  m: ModuleRow;
+  items: ReviewItem[];
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  const t = useT();
+  const { m } = p;
+  const old = m.installed_version ?? '';
+  const fields = new Map(fieldsOf(m).map((f) => [f.key, f]));
+  const line = (x: ReviewItem): [string, string] => {
+    switch (x.kind) {
+      case 'host_scope':
+        return [t(`mk.scope.${x.name}`), t('mk.rv.sub.host_scope')];
+      case 'event':
+        return [t(`mk.event.${x.name}`), t('mk.rv.sub.event', { name: x.name })];
+      case 'secret': {
+        const f = fields.get(x.name);
+        const who = t(`mk.rv.fill.${f?.scope === 'user' ? 'user' : 'workspace'}`);
+        return [`${f?.title ?? x.name} · ${who}`, t('mk.rv.sub.secret', { purpose: x.title })];
+      }
+      case 'capability':
+        return [
+          `${x.title} · ${t(x.read_only ? 'mk.rv.reads' : 'mk.rv.writes')}`,
+          t(x.read_only ? 'mk.rv.sub.capability_read' : 'mk.rv.sub.capability'),
+        ];
+      default:
+        return [x.title, t(`mk.rv.sub.${x.kind}`)];
+    }
+  };
+  return (
+    <Drawer
+      icon={<PluginMark item={markOf(m)} size={40} />}
+      title={
+        <div className="row g8">
+          <span className="ell" style={{ fontSize: 17, fontWeight: 800 }}>
+            {t('mk.rv.title', { name: m.name })}
+          </span>
+          <span className="cc-tag cc-tag-n mono">{`${old} → ${m.version}`}</span>
+        </div>
+      }
+      sub={t('mk.rv.title_sub')}
+      width={560}
+      gap={16}
+      onClose={p.onClose}
+      footer={
+        <>
+          <span className="f12 t3 grow">{t('mk.rv.foot')}</span>
+          <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
+            {t('mk.rv.later')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-lg cc-btn-pri"
+            disabled={p.busy}
+            onClick={p.onSubmit}
+          >
+            <CheckBoldIcon width={13} height={13} />
+            {t('mk.rv.agree')}
+          </button>
+        </>
+      }
+    >
+      <div className="col">
+        <div className="row" style={{ marginBottom: 4 }}>
+          <span className="mk-sec grow">{t('mk.rv.needs')}</span>
+          <span className="f12 t3">{t('mk.rv.count', { n: p.items.length })}</span>
+        </div>
+        {p.items.map((x) => {
+          const [title, sub] = line(x);
+          return (
+            <div
+              key={`${x.kind}/${x.name}`}
+              className={`row g12 mk-rv${x.kind === 'read_only' ? ' is-warn' : ''}`}
+            >
+              <span className={`cc-tag cc-tag-${REVIEW_TONE[x.kind]} mk-rv-k`}>
+                {t(`mk.rv.kind.${x.kind}`)}
+              </span>
+              <span className="col grow" style={{ gap: 3, minWidth: 0 }}>
+                <span className="f13 w7">{title}</span>
+                <span className="f12 t2">{sub}</span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="col g6">
+        <div className="row">
+          <span className="mk-sec grow">{t('mk.rv.rest')}</span>
+          <span className="f12 t3">{t('mk.rv.rest_sub')}</span>
+        </div>
+        <div className="f13 t2">{t('mk.rv.rest_body')}</div>
+      </div>
+      <div className="cc-banner cc-banner-info">
+        <HistoryIcon width={15} height={15} style={{ flex: 'none', marginTop: 2 }} />
+        <span>{t('mk.rv.hold', { old })}</span>
+      </div>
+      {p.error ? <div className="ob-err">{p.error}</div> : null}
+    </Drawer>
+  );
 }
 
 /** Reviewing after an upgrade: what is left to allow, nothing ticked. */

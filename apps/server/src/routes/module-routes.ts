@@ -17,6 +17,7 @@ import {
   InstallModuleRequest,
   ModuleRecordQuery,
   ModuleRevQuery,
+  UpgradeModuleQuery,
   SetAssistantReadsRequest,
   SetInstallPolicyRequest,
   SetModuleRuntimeRequest,
@@ -161,8 +162,19 @@ export function moduleRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/upgrade',
-    { schema: { params: Module, querystring: ModuleRevQuery } },
-    async (req) => mod.upgradeModule(db, s, user(req), p(req).ws, p(req).id, rev(req)),
+    {
+      schema: { params: Module, querystring: UpgradeModuleQuery },
+    },
+    async (req) =>
+      mod.upgradeModule(
+        db,
+        s,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        rev(req),
+        (req.query as UpgradeModuleQuery).approve ?? false,
+      ),
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/permissions/approve',

@@ -393,6 +393,13 @@
       "when": 1796560122525,
       "tag": "0055_ticket_attachments",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796578756300,
+      "tag": "0056_plugin_secret_consent",
+      "breakpoints": true
     }
   ]
 }

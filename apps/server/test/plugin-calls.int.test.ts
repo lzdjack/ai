@@ -1,9 +1,11 @@
 // The capability registry and plugin calls (docs/06 §12.1 ②, §12.2, §7.1; M2b-3). The test plugin in
 // fixtures/plugins offers a reading tool and a writing command; the same command is pressed as a
 // button, mapped to `craft rollback` and run as a `plugin_step` of a flow. Who lacks its key is
-// refused everywhere; a step whose service went down is handed over again with the same call id,
-// a limited number of times; a disabled plugin offers nothing and its steps stop.
-import type { CapabilityList, McpToolResult } from '@cloudcraft/core-protocol';
+// refused everywhere; a step that changes something is asked about first, as for every plugin (06
+// §12.7 第 4 条); a step whose service went down is handed over again with the same call id when its
+// tool only reads, a limited number of times, and stops for people otherwise; a disabled plugin
+// offers nothing and its steps stop.
+import type { CapabilityList, McpToolResult, NotificationList } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -156,7 +158,11 @@ async function until<T>(f: () => Promise<T | undefined>, ms = 10_000): Promise<T
 }
 
 /** A flow of one plugin step, moved by `who`. */
-const stepFlow = (who: Who, args: Record<string, unknown> = { env: 'prod' }) => {
+const stepFlow = (
+  who: Who,
+  args: Record<string, unknown> = { env: 'prod' },
+  tool: 'deploy' | 'status' = 'deploy',
+) => {
   const plan: Plan = {
     plan_schema_version: PLAN_SCHEMA_VERSION,
     nodes: [
@@ -165,7 +171,7 @@ const stepFlow = (who: Who, args: Record<string, unknown> = { env: 'prod' }) => 
         kind: 'auto',
         node_kind: 'plugin_step',
         title: '执行部署',
-        config: { plugin_id: ID, step_id: 'deploy', arguments: args },
+        config: { plugin_id: ID, step_id: tool, arguments: args },
         hold_on_fail: true,
       },
     ],
@@ -183,6 +189,15 @@ const ended = (flowId: string) =>
     const [r] = await runOf(flowId);
     return r && ['done', 'failed'].includes(r.status) ? r : undefined;
   });
+/** The card a step that changes something waits on, answered by who moved the flow. */
+const confirmStep = async (who: Who, approve = true, meanwhile?: () => Promise<void>) => {
+  const card = await until(async () => {
+    const list = (await ok(who, 'GET', '/notifications')) as NotificationList;
+    return list.items.find((n) => n.confirm?.state === 'pending');
+  });
+  await meanwhile?.();
+  await ok(who, 'POST', `/confirmations/${card.confirm!.id}/decide`, { approve });
+};
 const startSys = () => {
   sys = startSysLoop(db, {
     reapIntervalMs: 60_000,
@@ -277,7 +292,10 @@ describe('plugin capabilities (06 §12.2)', () => {
 
   it('a plugin step of a flow runs for whoever moved the flow, and stops for who may not', async () => {
     startSys();
-    const done = await ended(await stepFlow('ops'));
+    // it changes something: asked first, of an official plugin as of any other
+    const asked = await stepFlow('ops');
+    await confirmStep('ops');
+    const done = await ended(asked);
     expect(done.status).toBe('done');
     expect(done.actorUserId).toBe(userId.ops);
     expect(done.structuredOutput).toMatchObject({
@@ -287,13 +305,22 @@ describe('plugin capabilities (06 §12.2)', () => {
     // not allowed: the step fails and waits for a person, like any step with outside effects
     const refused = await ended(await stepFlow('member'));
     expect([refused.status, refused.errorRaw]).toEqual(['failed', 'plugin_refused:auth.forbidden']);
-    const failed = await ended(await stepFlow('ops', { fail: true }));
+    const failing = await stepFlow('ops', { fail: true });
+    await confirmStep('ops');
+    const failed = await ended(failing);
     expect([failed.status, failed.errorRaw]).toEqual(['failed', '执行失败：目标拒绝']);
+    const declining = await stepFlow('ops');
+    await confirmStep('ops', false);
+    const declined = await ended(declining);
+    expect([declined.status, declined.errorRaw]).toEqual([
+      'failed',
+      'plugin_refused:custom.declined',
+    ]);
     await stopSys();
     expect(sysErrors).toEqual([]);
   });
 
-  it('a step cut off with its service is handed over again with the same call id, a few times', async () => {
+  it('a step cut off with its service is handed over again when it only reads, a few times', async () => {
     const as = { userId: A.userId, workspaceId: A.workspaceId };
     const itemOf = async (flowId: string) => {
       const [run] = await runOf(flowId);
@@ -318,7 +345,7 @@ describe('plugin capabilities (06 §12.2)', () => {
       await reapExpiredLeases(db, { owner: 'reaper' });
     };
 
-    const resumed = await stepFlow('ops');
+    const resumed = await stepFlow('ops', {}, 'status');
     await dies();
     expect((await itemOf(resumed)).status).toBe('queued');
     startSys();
@@ -329,14 +356,23 @@ describe('plugin capabilities (06 §12.2)', () => {
     await stopSys();
 
     // taken down every time: it stops after CC_PLUGIN_STEP_ATTEMPTS and waits for a person
-    const worn = await stepFlow('ops');
+    const worn = await stepFlow('ops', {}, 'status');
     await dies();
     await dies();
     startSys();
     const lost = await ended(worn);
     expect([lost.status, lost.errorRaw]).toEqual(['failed', 'executor_lost']);
+
+    // a tool that changes something and does not say it may run twice is not run again by itself
+    const once = await stepFlow('ops');
+    // confirmed with nobody to take it at once, then taken by a cc-sys that goes down with it
+    await confirmStep('ops', true, stopSys);
+    await dies();
+    startSys();
+    const stopped = await ended(once);
+    expect([stopped.status, stopped.errorRaw]).toEqual(['failed', 'executor_lost']);
     await stopSys();
-  });
+  }, 20_000);
 
   it('a disabled plugin offers nothing; its calls and steps are refused', async () => {
     await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'disabled' });

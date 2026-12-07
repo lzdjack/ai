@@ -139,6 +139,7 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                                 children: [
                                   ?sourceTag(m, l),
                                   CcTag('v${m.installedVersion ?? m.version}'),
+                                  if (m.undeclared) CcTag(l.mkBadgeUndeclared, tone: CcTagTone.orange),
                                   Text(
                                     _stateText(m, l),
                                     style: TextStyle(
@@ -153,12 +154,19 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                         ),
                       ],
                     ),
-                    if (isInstalled(m) && m.upgradable && !m.projected)
+                    if (isInstalled(m) && m.upgradable && !m.projected && (m.review?.isEmpty ?? true))
                       CcNotice(
                         blue: true,
                         icon: CupertinoIcons.arrow_down_to_line,
                         title: l.mMkUpgradeTitle(m.version),
                         sub: l.mMkUpgradeSub,
+                      ),
+                    if (m.review?.isNotEmpty ?? false)
+                      CcNotice(
+                        blue: true,
+                        icon: CupertinoIcons.arrow_2_circlepath,
+                        title: l.mMkReviewTitle(m.version),
+                        sub: l.mMkReviewSub(m.review!.length, m.installedVersion ?? ''),
                       ),
                     if (wait.scopes + wait.keys > 0)
                       CcNotice(
@@ -425,6 +433,9 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
   late final _fields = fieldsOf(widget.m);
   late final _ours = _fields.where((f) => f.scope == 'workspace').toList();
   late final _theirs = _fields.where((f) => f.scope == 'user').toList();
+
+  /// secrets whose handing to the service the admin agrees to one by one — done on the computer (06 §12.7 第 7 条)
+  late final _consent = _fields.where((f) => f.secret && f.purpose.isNotEmpty).toList();
   late final _text = {for (final f in _ours) f.key: TextEditingController()};
   final _url = TextEditingController();
   final _flags = <String, bool>{};
@@ -631,9 +642,20 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
               style: TextStyle(fontSize: 11, color: c.text3, height: 1.5),
             ),
           ),
+        if (_consent.isNotEmpty)
+          CcNotice(
+            icon: CupertinoIcons.lock,
+            title: l.mMkSecretsPcTitle,
+            sub: l.mMkSecretsPcSub(_consent.map((f) => f.purpose).join(l.obListSep)),
+          ),
         if (_error != null) CcErrorText(_error!),
         const SizedBox(height: 14),
-        CcPrimaryButton(icon: CupertinoIcons.arrow_down_to_line, label: l.mkInstall, busy: _busy, onPressed: _submit),
+        CcPrimaryButton(
+          icon: CupertinoIcons.arrow_down_to_line,
+          label: l.mkInstall,
+          busy: _busy,
+          onPressed: _consent.isEmpty ? _submit : null,
+        ),
       ],
     );
   }

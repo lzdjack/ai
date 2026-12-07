@@ -44,6 +44,7 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import { mcpUrlAllowed, toolsOf } from './mcp-client.ts';
+import { hostedUrlAllowed } from './outbound.ts';
 import { actorPerms } from './role-service.ts';
 import { openSecret, sealSecret } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -223,6 +224,9 @@ async function makeOf(
 function mcpOf(moduleId: string, e: MarketMcpEntry, was: McpSpec | null): Made | Problem {
   if (!mcpUrlAllowed(e.url)) return { id: e.id, code: 'custom.url_refused' };
   if (e.hosted === false && !e.deploy) return { id: e.id, code: 'custom.deploy_required' };
+  // others use the author's service across networks (06 §12.7 第 9 条)
+  if (e.hosted !== false && !hostedUrlAllowed(e.url))
+    return { id: e.id, code: 'custom.https_required' };
   const found = toolsOf(e.tools);
   if (!found.length) return { id: e.id, code: 'market.no_tools' };
   const shown = new Set(found.flatMap((t) => (t.ui ? [t.ui] : [])));

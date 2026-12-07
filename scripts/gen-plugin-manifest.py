@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""插件清单设计图（M2w-2，`06` §12.7 第 2、7、8 条），三张：
+1. 登记表单改成清单编辑器：没为云匠写清单的普通 MCP 服务生成草稿清单，工具一律当会改东西，市场里标「未声明清单」。
+2. 安装时逐项同意密钥：每个密钥写明用途，勾了才发给开发者的服务；密钥只发给存入时的服务地址。
+3. 刷新出新版本要复核：新要的数据、事件、密钥、能力，和改标只读的，管理员同意才生效；其余随新版本生效。
+复用 gen-plugin-dist.py 的按来源市场、抽屉和样式，shell_pc.py 的外壳。
+用法：python3 scripts/gen-plugin-manifest.py
+"""
+import importlib.util
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = ROOT / "reference" / "src" / "v5"
+sys.path.insert(0, str(ROOT / "scripts"))
+from shell_pc import page, I  # noqa: E402
+
+
+def load(fn):
+    spec = importlib.util.spec_from_file_location(fn.replace("-", "_"), ROOT / "scripts" / f"{fn}.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+PD = load("gen-plugin-dist")
+GR = PD.GR
+
+MCSS = '''<style>
+.mf-tool{display:flex;align-items:flex-start;gap:10px;padding:9px 0}
+.mf-tool+.mf-tool{border-top:1px solid var(--hair)}
+.mf-tool .tag{margin-top:1px}
+.cc-drawer-bd>.flab{margin:6px 0 -4px}
+.mf-none{display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border-radius:14px;border:1.5px dashed color-mix(in srgb,var(--text) 16%,transparent);color:var(--text-2)}
+.pick{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;border:1px solid var(--hair)}
+.pick.on{border-color:color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 7%,transparent)}
+.sec-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0}
+.sec-row+.sec-row{border-top:1px solid var(--hair)}
+.sec-row .cc-checkbox{margin-top:2px;flex:none}
+.chg{display:flex;gap:12px;align-items:flex-start;padding:10px 0}
+.chg+.chg{border-top:1px solid var(--hair)}
+.chg>.tag{width:78px;justify-content:center;flex:none;margin-top:1px}
+.pw{display:flex;align-items:center;height:var(--ctl-sm);padding:0 10px;border-radius:var(--r-sm);background:var(--glass-2);border:1px solid var(--border-ctl);font-size:13px;letter-spacing:2px;color:var(--text-2);margin-top:7px;width:260px}
+</style>'''
+
+# 左栏：「本空间」里多一个登记过、没有清单的插件，标「未声明清单」
+UNDECLARED = '<span class="tag tg-o">未声明清单</span>'
+left = PD.left.replace(
+    f'{PD.head("本空间", 2)}',
+    f'{PD.head("本空间", 3)}'
+    + PD.row("工时系统", "王敏接入 · 本工作区可见", PD.ic("clock"), GR["orange"]).replace(
+        '<span class="f13 w6 ell grow">工时系统</span>', f'<span class="f13 w6 ell grow">工时系统</span>{UNDECLARED}', 1),
+    1)
+
+
+def field(label, value, mono=False):
+    v = f'<span class="mono grow">{value}</span>' if mono else value
+    return f'<div class="grow" style="min-width:0"><div class="flab" style="margin:0 0 7px">{label}</div><div class="inbox">{v}</div></div>'
+
+
+def tool(name, desc, said_read=False):
+    said = '<span class="t3"> · 服务标了只读</span>' if said_read else ""
+    return (f'<div class="mf-tool"><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{name}</span>'
+            f'<span class="f12 t3 ell">{desc}{said}</span></div><span class="tag tg-o">会改东西 · 每次要人确认</span></div>')
+
+
+def p_draft():
+    icon = f'<span class="mk-ic" style="width:20px;height:20px;border-radius:6px;background:{GR["purple"]}">{I("list",12,2.2,"color:#fff")}</span><span style="margin-left:8px">审批</span>'
+    body = f'''<div class="row g10"><div class="cc-seg cc-seg-sm" style="width:200px;display:flex"><span class="on" style="flex:1">填表</span><span style="flex:1">清单原文</span></div>
+    <span class="f12 t3 grow" style="text-align:right">表单只帮你写清单，两边改的是同一份</span></div>
+  <div class="row">{field("服务地址","https://mcp.company.com/approval",True)}</div>
+  <div class="cc-banner cc-banner-warn" style="align-items:flex-start">{I("alert",15,2.3,"margin-top:1px;flex:none")}<div class="col grow" style="gap:3px"><b>连上了，但服务没有提供云匠插件清单</b><span class="f12" style="line-height:1.6">按它的 4 项能力生成了草稿清单，确认后存下。作者以后补上清单，重新连接就按清单来。</span></div><span class="lnk w6 f12" style="flex:none;margin-top:1px">重新连</span></div>
+  <div class="row g12">{field("名称","研发审批系统")}{field("图标与颜色",icon)}</div>
+  <div class="row g12">{field("谁登录","每人用自己的账号")}{field("怎么登录","访问令牌")}{field("放在哪","流程节点和工单按钮")}</div>
+  <div class="flab">它能做的事<span>没有清单时一律当会改东西，服务标的「只读」不采信</span></div>
+  <div>{tool("查审批单","按单号查状态和审批人",True)}{tool("列出待我审批","只返回当前操作人的",True)}{tool("提交审批","从工单里发起一张审批单")}{tool("删除审批单","删掉一张还没审批的单")}</div>
+  <div class="flab">能用云匠的哪些数据</div>
+  <div class="mf-none">{I("lock",15,2.2,"flex:none;margin-top:2px;color:var(--text-3)")}<span class="f12" style="line-height:1.6">没有清单的插件读不了云匠的数据，也收不到工单的动静；要用请作者写进清单。</span></div>'''
+    foot = f'<span class="f12 t3 grow">接入后在「本空间」里，标「未声明清单」</span><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}接入</button>'
+    dr = PD.drawer("link", GR["purple"], "接入 MCP 服务", "把公司已有的系统接进来，按钮和流程都能用", body, foot, UNDECLARED, w=640)
+    return page("插件市场 · 接入 MCP · 草稿清单 · PC", "mkt", PD.CSS + PD.DCSS + MCSS + left + PD.main + PD.right + dr)
+
+
+def secret(name, who, whotag, use, on=True, value=False, note=""):
+    pw = '<div class="pw">••••••••••••••••</div>' if value else ""
+    nt = f'<span class="f12 t3" style="line-height:1.55">{note}</span>' if note else ""
+    return (f'<div class="sec-row"><span class="cc-checkbox{" is-checked" if on else ""}">{I("check",12,3) if on else ""}</span><div class="col grow" style="min-width:0;gap:3px">'
+            f'<div class="row g6"><span class="f13 w6">{name}</span><span class="tag tg-n">{I("lock",11,2.4)}密文</span><span class="tag {whotag}">{who}</span></div>'
+            f'<span class="f12 t2" style="line-height:1.55">用途：{use}</span>{nt}{pw}</div></div>')
+
+
+def p_secrets():
+    pick = lambda t, d, on: (f'<div class="pick{" on" if on else ""}"><span class="cc-radio{" is-checked" if on else ""}"></span>'
+                             f'<span class="f13 w6" style="flex:none">{t}</span><span class="f12 t3 grow ell">{d}</span></div>')
+    body = f'''<div class="flab">用谁的服务</div>
+  {pick("用开发者的服务", "sentry-mcp.devtools.io · dev-tools 团队", True)}
+  {pick("用我们自己部署的", "照作者的部署说明部署一份，填你们的地址", False)}
+  <div class="flab">要发给服务的密钥<span>勾了才发，没勾的开发者拿不到</span></div>
+  <div>{secret("Sentry 访问令牌", "本人填", "tg-p", "读报错的调用栈和出现次数，把修好的报错标成已解决", note="装好后每人在插件设置里填自己的")}
+  {secret("收单签名密钥", "本空间填", "tg-b", "核对推过来的新报错确实来自你们的 Sentry", value=True)}
+  {secret("群机器人地址", "本空间填", "tg-b", "新报错建单后发一条到群里", on=False, note="不勾也能装，只是不发群消息")}</div>
+  <div class="cc-banner cc-banner-info" style="align-items:flex-start">{I("key",14,2.3,"margin-top:2px;flex:none")}<span class="f12" style="line-height:1.6">密钥只发给 sentry-mcp.devtools.io。插件换了地址（升级换了托管地址，或改用你们自己部署的），存下的密钥就作废，要重填。</span></div>
+  <div class="flab">本空间填</div>
+  <div class="cc-field"><div class="cc-field-hd">Sentry 地址<span class="cc-field-req">*</span></div><div class="inbox mono">https://sentry.tita.cloud</div></div>'''
+    foot = f'<span class="f12 t3 grow">同意了哪些密钥记进操作记录，之后在插件设置里改</span><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("download",14,2.4)}安装</button>'
+    dr = PD.drawer("alert", GR["violet"], "安装「Sentry 报错收单」", "社区插件 · dev-tools 团队 · 清单 0.4.2", body, foot, '<span class="tag tg-n">社区</span>', w=640)
+    return page("插件市场 · 安装 · 逐项同意密钥 · PC", "mkt", PD.CSS + PD.DCSS + MCSS + PD.left + PD.main + PD.right + dr)
+
+
+# ---------- 3. 刷新出新版本要复核 ----------
+left_review = left.replace('mk-item on', 'mk-item').replace(
+    f'{PD.head("本空间", 3)}',
+    f'{PD.head("本空间", 4)}'
+    + PD.row("研发审批系统", "王敏接入 · 本工作区可见", PD.ic("list"), GR["purple"], "待复核", "tg-b", on=True),
+    1)
+
+
+def rtool(name, desc, read):
+    tag = '<span class="tag tg-g">只读</span>' if read else '<span class="tag tg-o">会改东西 · 每次要人确认</span>'
+    return f'<div class="tool"><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{name}</span><span class="f12 t3 ell">{desc}</span></div>{tag}</div>'
+
+
+main_review = f'''<main class="glass pn grow" style="min-width:0;padding:18px 22px;gap:12px">
+  <div class="row g14" style="align-items:flex-start;padding-bottom:13px;border-bottom:1px solid var(--hair)">
+    <span class="mk-ic" style="width:52px;height:52px;border-radius:14px;background:{GR["purple"]}">{I("list",26,2.1,"color:#fff")}</span>
+    <div class="col grow" style="min-width:0;gap:5px">
+      <div class="row g8"><h1 class="f18 w7" style="font-size:19px;white-space:nowrap">研发审批系统</h1><span class="tag tg-n">本空间</span><span class="tag tg-n mono">v1.2.0</span></div>
+      <div class="f12 t2" style="line-height:1.5">王敏接入 · 本工作区可见 · 清单来自服务 · 今天 10:20 刷新</div>
+    </div>
+    <div class="row g8" style="flex:none"><button class="cc-btn cc-btn-md cc-btn-pri">复核新版本</button></div>
+  </div>
+  <div class="cc-banner cc-banner-info" style="align-items:flex-start">{I("refresh",15,2.3,"margin-top:1px;flex:none")}<div class="col" style="gap:3px"><b>服务的清单有新版本 1.3.0</b><span class="f12" style="line-height:1.6">多要了云匠的数据和一个密钥，还有一项改成了只读。你复核之前，照旧按 1.2.0 跑。</span></div></div>
+  <div class="card" style="padding:12px 16px">
+    <div class="row"><span class="sec">能做的事</span><span class="grow"></span><span class="f12 t3">1.2.0 · 4 项</span></div>
+    {rtool("查审批单","按单号查状态和审批人",True)}{rtool("列出待我审批","只返回当前操作人的",False)}{rtool("提交审批","从工单里发起一张审批单",False)}{rtool("删除审批单","删掉一张还没审批的单",False)}
+  </div>
+</main>'''
+
+right_review = f'''<aside class="glass pn" style="width:288px;flex:none;padding:16px 14px;gap:12px">
+  <div class="card" style="padding:13px 14px">
+    <div class="mini">来源</div>
+    <div class="kv2"><span class="t2">接入人</span><span class="f12 w6">王敏</span></div>
+    <div class="kv2"><span class="t2">运行在</span><span class="f12 w6">你们自己的服务器</span></div>
+    <div class="kv2"><span class="t2">现在用的</span><span class="f12 w6 mono">1.2.0</span></div>
+    <div class="kv2"><span class="t2">服务上的</span><span class="f12 w6 mono" style="color:var(--ink-blue)">1.3.0</span></div>
+    <div class="f12 t3" style="margin-top:8px;line-height:1.55">每个版本存下就不再改。服务报的能力和清单对不上时，那一项不调。</div>
+  </div>
+</aside>'''
+
+
+def chg(kind, tone, title, desc, warn=False):
+    bg = "background:color-mix(in srgb,var(--orange) 7%,transparent);border-radius:12px;padding:10px 10px;margin:0 -10px" if warn else ""
+    return (f'<div class="chg" style="{bg}"><span class="tag {tone}">{kind}</span><div class="col grow" style="min-width:0;gap:3px">'
+            f'<span class="f13 w6">{title}</span><span class="f12 t2" style="line-height:1.55">{desc}</span></div></div>')
+
+
+def p_review():
+    body = f'''<div class="flab">要你同意才生效<span>5 项</span></div>
+  <div>{chg("新要的数据", "tg-b", "读工单", "从工单带出标题和改动的仓库，填进审批单")}
+  {chg("新收的动静", "tg-t", "工单发布之后", "发布后自动关掉对应的审批单")}
+  {chg("新要的密钥", "tg-p", "回调签名密钥 · 本空间填", "用途：核对审批结果确实来自审批系统。同意了才发给服务")}
+  {chg("新能力", "tg-n", "催办 · 会改东西", "给审批人发催办提醒；角色里勾上才能用")}
+  {chg("改成只读", "tg-o", "列出待我审批", "原来算会改东西。改成只读后不再出确认卡，中断了也会自动重跑。确认它真的只是查", True)}</div>
+  <div class="flab">随新版本直接生效<span>不用逐项看</span></div>
+  <div class="f12 t2" style="line-height:1.7">「提交审批」多了一个可以不填的「抄送人」；2 处说明文字改了。</div>
+  <div class="cc-banner cc-banner-info" style="align-items:flex-start">{I("history",14,2.3,"margin-top:2px;flex:none")}<span class="f12" style="line-height:1.6">先不升级就一直按 1.2.0 跑；服务上和 1.2.0 对不上的能力先停用，等你复核。</span></div>'''
+    foot = f'<span class="f12 t3 grow">同意后记一条操作记录</span><button class="cc-btn cc-btn-md cc-btn-sec">先不升级</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}同意并升级</button>'
+    dr = PD.drawer("list", GR["purple"], "复核「研发审批系统」新版本", "服务的清单变了，下面几项要你同意才生效", body, foot, '<span class="tag tg-n mono">1.2.0 → 1.3.0</span>', w=640)
+    return page("插件市场 · 新版本复核 · PC", "mkt", PD.CSS + PD.DCSS + MCSS + left_review + main_review + right_review + dr)
+
+
+for name, fn in (("pc-manifest-draft", p_draft), ("pc-manifest-secrets", p_secrets), ("pc-manifest-review", p_review)):
+    (OUT / f"{name}.html").write_text(fn(), encoding="utf-8")
+    print("ok:", name)

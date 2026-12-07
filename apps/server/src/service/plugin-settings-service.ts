@@ -3,7 +3,9 @@
 // workspace's, a project's, a person's. Each field says its level (`scope`); the workspace level
 // needs core:plugins:manage, a project's core:projects:manage in it, a person's only that person.
 // A `format: "secret"` field is sealed into secret_items like a connector's credential and never
-// sent back; the row holds only its id. A plugin run gets them merged and opened (HostAccess.settings).
+// sent back; the row holds only its id and the address of the service it was given for: once the service
+// is elsewhere it is not sent, and is filled in again (06 §12.7 第 8 条). A plugin run gets them merged
+// and opened (HostAccess.settings).
 import {
   configFields,
   settingFilled,
@@ -20,13 +22,16 @@ import { moduleConfigs, projects, secretItems } from '../db/schema/index.ts';
 import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
+import { installedRow, mcpOf } from './custom-plugins.ts';
 import { manifestOf, moduleRows, type ModuleEntity } from './module-keys.ts';
 import { purgeSecret } from './oplog-service.ts';
 import type { ModuleManifests } from './plugins.ts';
 import { openSecret, sealSecret } from './secrets.ts';
 
 type Scalar = string | number | boolean;
-type Stored = Record<string, Scalar | { $secret: string }>;
+/** `url`: the service's address when the secret was stored; missing: stored before secrets were bound */
+type Ref = { $secret: string; url?: string };
+type Stored = Record<string, Scalar | Ref>;
 
 /**
  * The fields the drawer draws (configFields), in the order the plugin wrote them: the loaded manifest's,
@@ -38,8 +43,24 @@ export function settingFields(m: ModuleEntity, loaded?: ModuleManifests): Plugin
   return configFields(man.contributes?.configuration);
 }
 
-const isRef = (v: unknown): v is { $secret: string } =>
+const isRef = (v: unknown): v is Ref =>
   !!v && typeof v === 'object' && typeof (v as { $secret?: unknown }).$secret === 'string';
+
+/** Where a remote plugin's calls go here now; null: no service of its own (a loaded plugin). */
+async function addressOf(tx: Tx, moduleId: string): Promise<string | null> {
+  const r = await installedRow(tx, moduleId);
+  return r?.kind === 'mcp' ? mcpOf(r).url : null;
+}
+
+/** A secret kept for an address the service is no longer at. */
+const staleAt = (v: Ref, address: () => Promise<string | null>) =>
+  v.url !== undefined ? address().then((a) => a !== null && a !== v.url) : Promise.resolve(false);
+
+/** The address, read once and only when a bound secret asks for it. */
+const lazy = (tx: Tx, moduleId: string) => {
+  let p: Promise<string | null> | null = null;
+  return () => (p ??= addressOf(tx, moduleId));
+};
 
 async function rowOf(tx: Tx, moduleId: string, scope: PluginSettingScope, scopeId: string | null) {
   const [r] = await tx
@@ -85,6 +106,7 @@ async function levelOf(
   row: typeof moduleConfigs.$inferSelect | null,
   scope: PluginSettingScope,
   editable: boolean,
+  address: () => Promise<string | null>,
 ): Promise<PluginSettingLevel> {
   const stored = (row?.configJson ?? {}) as Stored;
   const mine = fields.filter((f) => f.scope === scope);
@@ -96,14 +118,17 @@ async function levelOf(
   );
   const values: Record<string, Scalar> = {};
   const secrets: Record<string, string> = {};
+  const stale: string[] = [];
   for (const f of mine) {
     const v = stored[f.key];
     if (f.secret) {
       const hint = isRef(v) ? hints.get(v.$secret) : undefined;
-      if (hint !== undefined) secrets[f.key] = hint;
+      if (hint === undefined) continue;
+      if (await staleAt(v as Ref, address)) stale.push(f.key);
+      else secrets[f.key] = hint;
     } else if (v !== undefined && !isRef(v)) values[f.key] = v;
   }
-  return { values, secrets, editable };
+  return { values, secrets, stale, editable };
 }
 
 const MANAGE_PLUGINS = 'core:plugins:manage';
@@ -124,6 +149,7 @@ export function getPluginSettings(
     if (q.project_id) await projectOf(tx, q.project_id);
     const perms = await permissionsOf(tx, userId, q.project_id);
     const enabled = m.status === 'enabled';
+    const address = lazy(tx, moduleId);
     return {
       module_id: moduleId,
       module_name: manifestOf(m).name,
@@ -134,6 +160,7 @@ export function getPluginSettings(
         await rowOf(tx, moduleId, 'workspace', null),
         'workspace',
         enabled && gate(perms, MANAGE_PLUGINS).allowed,
+        address,
       ),
       project: q.project_id
         ? await levelOf(
@@ -142,9 +169,17 @@ export function getPluginSettings(
             await rowOf(tx, moduleId, 'project', q.project_id),
             'project',
             enabled && gate(perms, MANAGE_PROJECT).allowed,
+            address,
           )
         : null,
-      user: await levelOf(tx, fields, await rowOf(tx, moduleId, 'user', userId), 'user', enabled),
+      user: await levelOf(
+        tx,
+        fields,
+        await rowOf(tx, moduleId, 'user', userId),
+        'user',
+        enabled,
+        address,
+      ),
     };
   });
 }
@@ -205,6 +240,7 @@ export async function saveSettingsIn(
 
   const scopeId = req.scope === 'workspace' ? null : (req.project_id ?? userId);
   const row = await rowOf(tx, moduleId, req.scope, scopeId);
+  const address = lazy(tx, moduleId);
   const next: Stored = { ...((row?.configJson ?? {}) as Stored) };
   for (const [k, v] of Object.entries(req.values)) {
     const f = fields.get(k)!;
@@ -221,6 +257,8 @@ export async function saveSettingsIn(
     }
     if (value === '') continue; // keeps the stored secret
     const sealed = sealSecret(masterKey, { value });
+    // given for the service where it is now
+    const url = (await address()) ?? undefined;
     if (isRef(old)) {
       const [cur] = await tx.select().from(secretItems).where(eq(secretItems.id, old.$secret));
       if (cur?.ciphertext) {
@@ -230,6 +268,7 @@ export async function saveSettingsIn(
           hint: sealed.hint,
           keyEpoch: cur.keyEpoch + 1,
         } as never);
+        next[k] = { $secret: cur.id, ...(url ? { url } : {}) };
         continue;
       }
     }
@@ -240,7 +279,7 @@ export async function saveSettingsIn(
       wrappedDek: sealed.wrappedDek,
       hint: sealed.hint,
     });
-    next[k] = { $secret: secret.id };
+    next[k] = { $secret: secret.id, ...(url ? { url } : {}) };
   }
   const secretIds = Object.values(next).flatMap((v) => (isRef(v) ? [v.$secret] : []));
   if (!Object.keys(next).length) {
@@ -274,6 +313,7 @@ export async function settingsFor(
   const fields = settingFields(m);
   if (!fields.length) return {};
   const out: Record<string, unknown> = {};
+  const address = lazy(tx, m.moduleId);
   const levels: [PluginSettingScope, string | null][] = [['workspace', null]];
   if (projectId) levels.push(['project', projectId]);
   if (userId) levels.push(['user', userId]);
@@ -283,12 +323,18 @@ export async function settingsFor(
     const stored = (row?.configJson ?? {}) as Stored;
     for (const f of fields) {
       if (f.scope !== scope) continue;
+      // a secret the manifest asks for, for a purpose, goes to the author's service only once this
+      // workspace agreed to it (06 §12.7 第 8 条); its own one is the workspace's to give
+      if (f.secret && f.purpose && m.runBy === 'author' && !m.approvedSecrets.includes(f.key))
+        continue;
       const v = stored[f.key];
       if (v === undefined) continue;
       if (!isRef(v)) {
         out[f.key] = v;
         continue;
       }
+      // given for an address the service is no longer at: never sent there (06 §12.7 第 8 条)
+      if (await staleAt(v, address)) continue;
       const [s] = await tx.select().from(secretItems).where(eq(secretItems.id, v.$secret));
       if (s?.ciphertext && s.wrappedDek)
         out[f.key] = openSecret(masterKey, {

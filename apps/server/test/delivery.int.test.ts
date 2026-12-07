@@ -2761,6 +2761,18 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
           },
         }),
     );
+    // a step that changes something is asked about first (06 §12.7 第 4 条); a yes still is nobody's own click
+    type Note = { confirm?: { id: string; state: string } };
+    let card: Note | undefined;
+    for (let i = 0; i < 200 && !card; i++) {
+      const list = (await call('GET', `${ws()}/notifications`)).body.items as Note[];
+      card = list.find((n) => n.confirm?.state === 'pending');
+      if (!card) await new Promise((ok) => setTimeout(ok, 50));
+    }
+    expect(
+      (await call('POST', `${ws()}/confirmations/${card!.confirm!.id}/decide`, { approve: true }))
+        .status,
+    ).toBe(200);
     let run: { status: string; error_raw: string | null } | undefined;
     for (let i = 0; i < 200 && run?.status !== 'failed'; i++) {
       run = (

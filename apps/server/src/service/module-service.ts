@@ -6,9 +6,10 @@
 import {
   assistantToolsOf,
   extKey,
-  isCustomId,
   isReadKey,
   manifestKeys,
+  reviewOf,
+  secretFieldsOf,
   settingFilled,
   type AddModuleRecordRequest,
   type ApproveModulePermissionsRequest,
@@ -121,7 +122,7 @@ interface Module {
  * Key order does not change what a manifest says, so it does not change its hash; nor does the wizard's
  * suggestion, which grants nothing and is no reason to upgrade.
  */
-function manifestHash(full: PluginManifest): string {
+export function manifestHash(full: PluginManifest): string {
   const m = { ...full };
   delete m.recommend;
   const sorted = (v: unknown): unknown =>
@@ -191,7 +192,7 @@ async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<
     const state = stateOf(s, row, connected.has(id), !!offer);
     const pkg = own.get(id)?.row ?? null;
     // one its makers removed: nothing left to install
-    if (!offer && isCustomId(id) && row?.status === 'uninstalled') continue;
+    if (!offer && row?.status === 'uninstalled') continue;
     out.set(id, {
       id,
       offer,
@@ -304,7 +305,10 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who, markets }: Seen):
         : []
       : null,
     snapshot_expires_at: expires,
-    upgradable: !!m.row && installed && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256,
+    upgradable: upgradable(m),
+    review: upgradable(m) ? reviewOf(manifestOf(m.row!), m.offer!) : null,
+    undeclared: !!p && p.kind === 'mcp' && !mcpOf(p).declared,
+    approved_secrets: installed && m.row ? m.row.approvedSecrets : null,
     manage: gate(perms, MANAGE),
     install_policy: installed && m.row ? policyOf(m.row) : null,
     for_me: installed && m.row ? (m.projected ? 'on' : forMe(m.row, who)) : null,
@@ -323,6 +327,15 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who, markets }: Seen):
     call_limits: installed && m.row ? (m.row.callLimits ?? CALL_LIMIT_DEFAULTS) : null,
     rev: m.row?.rev ?? null,
   };
+}
+
+const upgradable = (m: Module) =>
+  !!m.row && installedHere(m) && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256;
+
+/** What the version on offer brings that this workspace's admin has to agree to first (06 §12.7 第 2 条). */
+export async function reviewOn(tx: Tx, s: SourceSettings, id: string) {
+  const m = await moduleOf(tx, s, id);
+  return upgradable(m) ? reviewOf(manifestOf(m.row!), m.offer!) : [];
 }
 
 /**
@@ -609,6 +622,7 @@ export const installModule = (
 /**
  * The same in the caller's transaction (the wizard's one-click install, a package saved by who may
  * install it): on for everybody, its settings filled in later in 「插件设置」 — a call still checks them.
+ * A package saved here brings the host scopes its maker agreed to in the manifest editor.
  */
 export const installIn = (
   tx: Tx,
@@ -616,7 +630,8 @@ export const installIn = (
   s: SourceSettings,
   userId: string,
   id: string,
-): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, installing(s, userId, id, {}, false));
+  req: InstallModuleRequest = {},
+): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, installing(s, userId, id, req, false));
 
 const installing =
   (
@@ -637,6 +652,14 @@ const installing =
     const policy = req.policy ?? EVERYBODY;
     await assertPolicy(tx, policy);
     const service = serviceChoice(m, ctx.workspaceId, req.run_by ?? 'author', req.service_url);
+    // the secrets agreed to, each named by the manifest (06 §12.7 第 8 条)
+    const secrets = req.secrets ?? (filled ? [] : secretFieldsOf(manifest).map((f) => f.key));
+    const strays = secrets.filter((k) => !secretFieldsOf(manifest).some((f) => f.key === k));
+    if (strays.length)
+      throw new ApiFailure(400, 'module.secret_not_declared', {
+        keys: strays,
+        names: strays.join(', '),
+      });
     // anything left over in a role from before is not a grant of this install
     const { holders } = await takeGrants(tx, ctx, id, '');
     const kept =
@@ -648,6 +671,7 @@ const installing =
       manifestSha256: manifestHash(manifest),
       approvedPermissions: Object.fromEntries(manifestKeys(manifest)) as Approved,
       approvedHostScopes: hostScopes as string[],
+      approvedSecrets: secrets,
       assistantReads: null,
       installedBy: userId,
       uninstalledAt: null,
@@ -673,6 +697,7 @@ const installing =
       after: {
         registered: values.approvedPermissions,
         host_scopes: hostScopes,
+        secrets,
         policy,
         run_by: service.runBy,
         restored_denies: denies,
@@ -879,7 +904,8 @@ export const upgradeModule = (
   ws: string,
   id: string,
   rev?: number,
-): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, upgrading(id, rev));
+  approve = false,
+): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, upgrading(id, rev, approve));
 
 /** The same in the caller's transaction. */
 export const upgradeIn = (
@@ -890,13 +916,24 @@ export const upgradeIn = (
   id: string,
 ): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, upgrading(id));
 
+/**
+ * What only waits after an upgrade (pendingKeys, scopes to approve); anything else a version brings that
+ * needs the review is agreed to before it is taken (06 §12.7 第 2 条).
+ */
+const WAITS = new Set(['permission', 'host_scope', 'capability']);
+
 const upgrading =
-  (id: string, rev?: number): Write =>
+  (id: string, rev?: number, approve = false): Write =>
   async (tx, ctx, m) => {
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     const manifest = offered(m);
     const sha = manifestHash(manifest);
     if (sha === m.row.manifestSha256) throw new ApiFailure(409, 'module.up_to_date');
+    const review = reviewOf(manifestOf(m.row), manifest);
+    const held = review.filter((x) => !WAITS.has(x.kind));
+    if (held.length && !approve)
+      throw new ApiFailure(409, 'module.review_required', { items: held.map((x) => x.name) });
+    const agreed = approve ? review : [];
     const next = manifestKeys(manifest);
     const before = approvedOf(m.row);
     const dropped = new Set(
@@ -914,15 +951,23 @@ const upgrading =
         manifestSha256: sha,
         // whoever let a tool through read what this version said of it
         assistantReads: null,
-        // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review
-        approvedPermissions: Object.fromEntries(
-          Object.entries(before)
-            .filter(([k]) => next.has(k))
-            .map(([k, risk]) => [k, next.get(k) === 'normal' ? 'normal' : risk]),
-        ),
-        approvedHostScopes: m.row.approvedHostScopes.filter((x) =>
-          manifest.host_scopes?.includes(x as HostScope),
-        ),
+        // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review.
+        // 同意并升级: every key of the new version as it is
+        approvedPermissions: approve
+          ? (Object.fromEntries(next) as Approved)
+          : Object.fromEntries(
+              Object.entries(before)
+                .filter(([k]) => next.has(k))
+                .map(([k, risk]) => [k, next.get(k) === 'normal' ? 'normal' : risk]),
+            ),
+        approvedHostScopes: [
+          ...m.row.approvedHostScopes,
+          ...agreed.filter((x) => x.kind === 'host_scope').map((x) => x.name),
+        ].filter((x) => manifest.host_scopes?.includes(x as HostScope)),
+        approvedSecrets: [
+          ...m.row.approvedSecrets,
+          ...agreed.filter((x) => x.kind === 'secret').map((x) => x.name),
+        ].filter((k) => secretFieldsOf(manifest).some((f) => f.key === k)),
       },
       { expectedRev: rev },
     );
@@ -932,6 +977,7 @@ const upgrading =
       before: { version: m.row.version, manifest_sha256: m.row.manifestSha256 },
       after: {
         pending: [...pendingKeys(row)],
+        agreed: agreed.map((x) => `${x.kind}:${x.name}`),
         dropped: [...dropped],
         taken: snapshot.roles,
         host_scopes: row.approvedHostScopes,

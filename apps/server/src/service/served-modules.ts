@@ -1,8 +1,8 @@
-// Plugins the official integrations serve whole (docs/06 §12.5, M2u-3b; contract: slot-contract
-// modules.ts): 紧急回滚 and Token 费用 run in the service, the core loads no plugin code of its own
-// (M2u-4). A served plugin has the manifest, keys, settings, records and Host API of any plugin; each
-// call, card, interface and event goes over MCP. What the service answers is checked by the caller
-// (plugin-call-service outcomeOf, plugin-view-service).
+// The one way a remote plugin's code is run (docs/06 §12.7 第 3 条, M2w-1): a call, a card or an event
+// goes to the plugin's MCP service the same way, whoever maintains it — the official integrations or a
+// plugin registered or taken from a market. A plugin has the manifest, keys, settings, records and Host
+// API of any plugin; each call carries the settings filled for it. What the service answers is checked
+// by the caller (plugin-call-service outcomeOf, plugin-view-service).
 import {
   APP_HOST_META,
   CALL_META,
@@ -13,23 +13,37 @@ import {
   type HostEvent,
   type PluginCall,
   type PluginManifest,
-  type PluginResourceRequest,
   type PluginViewRequest,
 } from '@cloudcraft/core-protocol';
-import { mcpCall, McpError, mcpResource, type McpTarget, type RemoteTool } from './mcp-client.ts';
+import { tr } from './i18n.ts';
+import {
+  mcpCall,
+  McpError,
+  type McpTarget,
+  type RemoteTool,
+  type ToolExpect,
+} from './mcp-client.ts';
 
 /** a page's data (a release's history, a week of costs) is more than a tool's answer to a person */
 const ANSWER_LIMIT = 1_000_000;
 
-/** One plugin of the service: its manifest, the tool of each capability, its view and event tools. */
+/**
+ * One plugin at its service: its manifest, the tool at the service of each capability, its view and
+ * event tools (null: it draws no cards of its own / takes no events).
+ */
 export interface ServedModule {
   manifest: PluginManifest;
   tools: ReadonlyMap<string, string>;
   view: string | null;
   event: string | null;
+  /**
+   * what the manifest says of each tool at the service, checked before it is called (06 §12.7 第 2
+   * 条); a tool not here is not checked
+   */
+  expects: ReadonlyMap<string, ToolExpect>;
 }
 
-/** The service, as a plugin's code is reached there. */
+/** The service, as a plugin's code is reached there for one call. */
 export interface Served {
   target: McpTarget;
   timeoutMs: number;
@@ -61,8 +75,45 @@ export function servedModules(raw: unknown[], tools: RemoteTool[]): ServedModule
     const view = own.find((t) => t.view)?.name ?? null;
     if (!view && (m.contributes?.views ?? []).some((v) => !v.ui))
       throw new Error(`${m.id}: its cards have no view tool`);
-    return { manifest: m, tools: byCap, view, event };
+    return { manifest: m, tools: byCap, view, event, expects: new Map() };
   });
+}
+
+/**
+ * A plugin registered by its address or taken from a market, as its service is run: its capabilities
+ * are the tools it was registered with, under the names its manifest gives them. Each is checked
+ * against the manifest before it is called; whether it only reads, only where the manifest is the
+ * author's own word (`declared`) — a draft takes every tool as writing.
+ */
+export function remoteModule(
+  manifest: PluginManifest,
+  tools: readonly { name: string; remote: string; view: boolean; event: boolean }[],
+  declared: boolean,
+): ServedModule {
+  const caps = new Map((manifest.contributes?.capabilities ?? []).map((c) => [c.name, c]));
+  const own = tools.filter((t) => !t.view && !t.event);
+  return {
+    manifest,
+    tools: new Map(own.map((t) => [t.name, t.remote])),
+    view: tools.find((t) => t.view)?.remote ?? null,
+    event: tools.find((t) => t.event)?.remote ?? null,
+    expects: new Map(
+      own.flatMap((t) => {
+        const c = caps.get(t.name);
+        return c
+          ? [
+              [
+                t.remote,
+                {
+                  schema: (c.input_schema as Record<string, unknown> | undefined) ?? null,
+                  readOnly: declared ? !!c.read_only : null,
+                },
+              ] as const,
+            ]
+          : [];
+      }),
+    ),
+  };
 }
 
 /**
@@ -71,13 +122,9 @@ export function servedModules(raw: unknown[], tools: RemoteTool[]): ServedModule
  */
 export async function runServed(
   s: Served,
-  work:
-    | { call: PluginCall }
-    | { view: PluginViewRequest }
-    | { resource: PluginResourceRequest }
-    | { event: HostEvent },
+  work: { call: PluginCall } | { view: PluginViewRequest } | { event: HostEvent },
   host: HostAccess,
-): Promise<{ error: string | null; result?: unknown }> {
+): Promise<{ error: string | null; result?: unknown; timeout?: true }> {
   try {
     if ('event' in work) {
       if (!s.module.event) return { error: 'the plugin takes no events' };
@@ -93,10 +140,6 @@ export async function runServed(
       );
       if (r.isError) return { error: r.content.map((c) => c.text).join('\n') || 'refused' };
       return { error: null };
-    }
-    if ('resource' in work) {
-      const c = await mcpResource(s.target, s.timeoutMs, work.resource.uri);
-      return c ? { error: null, result: c } : { error: 'the service has no such interface' };
     }
     if ('view' in work) {
       if (!s.module.view) return { error: 'the plugin draws no cards' };
@@ -128,12 +171,18 @@ export async function runServed(
           [CALL_META]: work.call,
         },
         ANSWER_LIMIT,
+        s.module.expects.get(tool),
       ),
     };
   } catch (e) {
     if (!(e instanceof McpError)) throw e;
-    // callers tell a late answer by these words (plugin-view-service TIMEOUT)
-    if (e.code === 'timeout') return { error: `no answer within ${s.timeoutMs} ms` };
-    return { error: `the integrations service: ${e.message}` };
+    // the same words for every plugin, as people read them, with the reason a service gave when it
+    // refused; a late answer is told apart by `timeout`
+    return {
+      error: e.reason
+        ? tr('mcp.err.refused_because', { reason: e.reason })
+        : tr(`mcp.err.${e.code}`),
+      ...(e.code === 'timeout' ? { timeout: true } : {}),
+    };
   }
 }
