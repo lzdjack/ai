@@ -4,6 +4,7 @@
 import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/theme.dart';
 import '../gen/tokens.dart';
@@ -328,7 +329,7 @@ class CcSegmented<T> extends StatelessWidget {
   }
 }
 
-/// `.cc-m-btn-lg.cc-m-btn-pri`
+/// `.cc-m-btn-lg.cc-m-btn-pri` (`.bigbtn.sec` with [secondary])
 class CcPrimaryButton extends StatelessWidget {
   const CcPrimaryButton({
     super.key,
@@ -338,14 +339,22 @@ class CcPrimaryButton extends StatelessWidget {
     this.icon,
     this.trailing,
     this.danger = false,
+    this.secondary = false,
+    this.leading,
   });
   final String label;
 
   /// red, for what cannot be taken back (停用并交接)
   final bool danger;
 
+  /// the quieter one under a primary button: grey fill, dark words (用单点登录, 重新打开)
+  final bool secondary;
+
   /// an icon before the words (`.bigbtn` with an icon)
   final IconData? icon;
+
+  /// a drawn icon before the words, where the icon font has none ([CcKeyIcon])
+  final Widget? leading;
 
   /// an icon after the words (继续：… ›)
   final IconData? trailing;
@@ -365,24 +374,31 @@ class CcPrimaryButton extends StatelessWidget {
           height: CcSize.mBtnH,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: danger ? c.btnDangerBg : c.btnPriBg,
+            color: secondary ? c.fill : (danger ? c.btnDangerBg : c.btnPriBg),
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
-              BoxShadow(
-                color: tint(danger ? c.btnDangerBg : c.btnPriBg, .85),
-                offset: const Offset(0, 8),
-                blurRadius: 20,
-                spreadRadius: -10,
-              ),
+              if (!secondary)
+                BoxShadow(
+                  color: tint(danger ? c.btnDangerBg : c.btnPriBg, .85),
+                  offset: const Offset(0, 8),
+                  blurRadius: 20,
+                  spreadRadius: -10,
+                ),
             ],
           ),
           child: busy
-              ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF))
+              ? CupertinoActivityIndicator(color: secondary ? c.text2 : const Color(0xFFFFFFFF))
               : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (icon != null) ...[
-                      Icon(icon, size: 17, color: const Color(0xFFFFFFFF)),
+                      Icon(icon, size: 17, color: secondary ? c.text : const Color(0xFFFFFFFF)),
+                      const SizedBox(width: 7),
+                    ] else if (leading != null) ...[
+                      IconTheme(
+                        data: IconThemeData(size: 17, color: secondary ? c.text : const Color(0xFFFFFFFF)),
+                        child: leading!,
+                      ),
                       const SizedBox(width: 7),
                     ],
                     // a narrow button (half a dock) cuts a long label short instead of overflowing
@@ -391,12 +407,16 @@ class CcPrimaryButton extends StatelessWidget {
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 16, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          color: secondary ? c.text : const Color(0xFFFFFFFF),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     if (trailing != null) ...[
                       const SizedBox(width: 7),
-                      Icon(trailing, size: 17, color: const Color(0xFFFFFFFF)),
+                      Icon(trailing, size: 17, color: secondary ? c.text : const Color(0xFFFFFFFF)),
                     ],
                   ],
                 ),
@@ -583,6 +603,30 @@ class CcToast extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The key of 用单点登录: ui-kit's `KeyIcon` (packages/ui-kit/src/icons.tsx), which the icon font lacks.
+/// Size and colour from [size]/[color], else the surrounding [IconTheme].
+class CcKeyIcon extends StatelessWidget {
+  const CcKeyIcon({super.key, this.size, this.color});
+  final double? size;
+  final Color? color;
+
+  static const _svg =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" '
+      'stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M16 7l3 3M18 5l2 2"/></svg>';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = IconTheme.of(context);
+    final s = size ?? t.size ?? 17;
+    return SvgPicture.string(
+      _svg,
+      width: s,
+      height: s,
+      colorFilter: ColorFilter.mode(color ?? t.color ?? context.cc.text, BlendMode.srcIn),
     );
   }
 }

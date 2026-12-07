@@ -225,6 +225,25 @@ class AuthNotifier extends Notifier<Auth> {
     await _signedIn(t, remember: remember);
   }
 
+  /// 用单点登录 (M3p): the company's sign-in page for the address; [challenge] is of the verifier kept by
+  /// the caller (core/sso.dart).
+  Future<SsoStart> ssoStart(String email, String challenge) => _call(
+    () => api.auth.postAuthSsoStart(
+      body: SsoStartRequest(email: email.trim(), client: SsoClient.mobile, codeChallenge: challenge),
+    ),
+  );
+
+  /// The code back from the browser and its verifier: signed in, into the workspace of that sign-in.
+  Future<void> ssoExchange(String code, String verifier) async {
+    final r = await _call(
+      () => api.auth.postAuthSsoExchange(
+        body: SsoExchangeRequest(code: code, codeVerifier: verifier),
+      ),
+    );
+    state = Auth(state.status, me: state.me, workspaceId: r.workspaceId);
+    await _signedIn(r.tokens, remember: true);
+  }
+
   Future<void> sendRegisterCode(String email) => _call(
     () => api.auth.postAuthOtp(
       body: OtpRequest(email: email.trim(), purpose: OtpRequestPurpose.register),

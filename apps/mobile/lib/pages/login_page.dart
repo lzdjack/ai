@@ -1,5 +1,7 @@
 // 登录 / 注册 (定稿图 `移动端-登录` screens 1–3): segments switch the two; a wrong password shows on the field.
 // 忘记密码 opens 重置登录密码, and a copied invitation or reset link opens its page (pages/auth_extra_pages.dart).
+// 用单点登录 opens pages/sso_page.dart; a password sign-in the company has closed turns the page to it
+// (定稿图 `移动端-单点登录` 3).
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -9,9 +11,11 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../core/invite.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
+import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
 import 'auth_extra_pages.dart';
+import 'sso_page.dart';
 
 enum _Mode { login, register }
 
@@ -30,6 +34,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   var _remember = true;
   var _busy = false;
   String? _error;
+
+  /// the domain whose addresses sign in only with single sign-on (`auth.sso_required`)
+  String? _required;
 
   /// seconds until a new code can be asked for
   var _wait = 0;
@@ -83,6 +90,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     setState(() {
       _busy = true;
       _error = null;
+      _required = null;
     });
     try {
       if (_mode == _Mode.login) {
@@ -91,11 +99,23 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         await ref.read(authProvider.notifier).register(_email.text, _code.text, _password.text);
       }
     } on ApiFailure catch (f) {
-      if (mounted) setState(() => _error = _message(l, f));
+      final d = f.data;
+      final domain = f.code == 'auth.sso_required' && d is Map ? d['domain'] : null;
+      if (mounted) {
+        setState(() {
+          if (domain is String) {
+            _required = domain;
+          } else {
+            _error = _message(l, f);
+          }
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  void _sso() => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => SsoPage(email: _email.text)));
 
   Future<void> _sendCode() async {
     final l = L.of(context);
@@ -161,6 +181,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             onChanged: (m) => setState(() {
                               _mode = m;
                               _error = null;
+                              _required = null;
                             }),
                             items: [
                               (
@@ -225,6 +246,28 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             autofillHints: [login ? AutofillHints.password : AutofillHints.newPassword],
                             onSubmitted: (_) => _ready ? _submit() : null,
                           ),
+                          if (_required != null && login) ...[
+                            const SizedBox(height: 14),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: Color.alphaBlend(tint(c.orange, .09), c.glass2),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: tint(c.orange, .28)),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: CcKeyIcon(size: 15, color: c.inkOrange),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(child: _requiredText(l, c, _required!)),
+                                ],
+                              ),
+                            ),
+                          ],
                           if (_error != null) ...[
                             const SizedBox(height: 8),
                             Row(
@@ -268,17 +311,34 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  ListenableBuilder(
-                    listenable: Listenable.merge([_email, _password, _code]),
-                    builder: (context, _) => CcPrimaryButton(
-                      label: login ? l.authLogin : l.mLoginRegisterSubmit,
-                      busy: _busy,
-                      onPressed: _ready ? _submit : null,
+                  if (_required != null && login)
+                    CcPrimaryButton(label: l.authSsoEntry, leading: const CcKeyIcon(), onPressed: _sso)
+                  else ...[
+                    ListenableBuilder(
+                      listenable: Listenable.merge([_email, _password, _code]),
+                      builder: (context, _) => CcPrimaryButton(
+                        label: login ? l.authLogin : l.mLoginRegisterSubmit,
+                        busy: _busy,
+                        onPressed: _ready ? _submit : null,
+                      ),
                     ),
-                  ),
+                    if (login) ...[
+                      const SizedBox(height: 10),
+                      CcPrimaryButton(
+                        label: l.authSsoEntry,
+                        secondary: true,
+                        leading: const CcKeyIcon(),
+                        onPressed: _sso,
+                      ),
+                    ],
+                  ],
                   const SizedBox(height: 12),
                   Text(
-                    login ? l.mLoginFooter : l.mLoginRegisterFooter,
+                    _required != null && login
+                        ? l.authSsoRequiredNote
+                        : login
+                        ? l.mLoginFooter
+                        : l.mLoginRegisterFooter,
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 13, color: c.text3),
                   ),
@@ -291,6 +351,24 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       ),
     );
   }
+}
+
+/// 「@company.com 的邮箱要用公司账号单点登录…」 with the domain in bold code font
+Widget _requiredText(L l, CcColors c, String domain) {
+  final parts = l.authSsoRequired('\u0001').split('\u0001');
+  return Text.rich(
+    TextSpan(
+      style: TextStyle(fontSize: 13, color: c.text2, height: 1.55),
+      children: [
+        TextSpan(text: parts.first),
+        TextSpan(
+          text: '@$domain',
+          style: TextStyle(fontFamily: 'Menlo', fontWeight: FontWeight.w700, color: c.text),
+        ),
+        if (parts.length > 1) TextSpan(text: parts[1]),
+      ],
+    ),
+  );
 }
 
 /// 「获取验证码」 / 「58s 后重发」 inside the code field.

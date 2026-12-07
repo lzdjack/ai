@@ -139,7 +139,7 @@ Future<void> _signIn(WidgetTester tester, String password) async {
   await tester.enterText(fields.at(0), 'me@demo.test');
   await tester.enterText(fields.at(1), password);
   await tester.pump();
-  await tester.tap(find.byType(CcPrimaryButton));
+  await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
   for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 50));
   }
