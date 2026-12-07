@@ -64,8 +64,50 @@ export interface HostAdminHandoff {
   open(url: string): Promise<void>;
 }
 
-/** M3: the runner built into the desktop client; its calls come with it (06 §13.6) */
-export type HostLocalRunner = Record<string, never>;
+/** the steps of preparing this computer (PC-执行器初始化), in order */
+export const LOCAL_RUNNER_STEPS = ['tools', 'register', 'browser', 'connect'] as const;
+export type LocalRunnerStep = (typeof LOCAL_RUNNER_STEPS)[number];
+/** commands the executor's steps call on this computer */
+export type LocalRunnerTool = 'git' | 'node' | 'pnpm' | 'rg';
+/** the two executors this computer runs for a personal space, one per key domain (06 §2.10) */
+export type LocalRunnerRole = 'bot' | 'release';
+
+export interface LocalRunnerStatus {
+  /** none: never prepared for this space, or its executors were removed in 设置 → 执行器 */
+  state: 'none' | 'preparing' | 'running' | 'failed';
+  /** the step under way, or the one that failed */
+  step: LocalRunnerStep | null;
+  /** the commands not found (the tools step failed) */
+  missing: LocalRunnerTool[];
+  /** the browser download, while there is one (no Chrome or Edge on this computer) */
+  download: { received_mb: number; total_mb: number; mb_per_s: number } | null;
+  /** what went wrong, for 复制出错信息 */
+  detail: string | null;
+}
+
+/**
+ * M3j: the executors built into the desktop client (06 §5.3a). They work for the signed-in user's
+ * personal space only; the page registers them (it holds the session) and the host runs them.
+ */
+export interface HostLocalRunner {
+  /** this computer's name, the executors' default name */
+  computerName: string;
+  status(workspaceId: string): Promise<LocalRunnerStatus>;
+  onStatus(fn: (workspaceId: string, s: LocalRunnerStatus) => void): () => void;
+  /**
+   * Checks the tools, registers the executors not registered yet (`enroll` returns their one-time
+   * tokens), gets a browser and starts them. Returns once they are registered; the rest goes on in
+   * the background (先进入工作台 · 后台继续准备). Called again after a failure, it starts over.
+   */
+  prepare(
+    workspaceId: string,
+    enroll: (roles: LocalRunnerRole[]) => Promise<Partial<Record<LocalRunnerRole, string>>>,
+  ): Promise<void>;
+  /** starts this computer's executors for the space if they were prepared before (a new app run) */
+  resume(workspaceId: string): Promise<void>;
+  /** Git: the system's installer; the others: their download page in the browser */
+  installTool(tool: LocalRunnerTool): Promise<void>;
+}
 
 export interface HostPlatformAdapter {
   host: 'desktop' | 'web';

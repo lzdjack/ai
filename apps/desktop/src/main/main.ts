@@ -8,6 +8,7 @@
 // renderer's dev server (CC_WEB_PORT, default 4300, which also proxies /v1 to cc-app). A package
 // updates itself (updater.ts). The window draws no system title bar on macOS and Windows: the page's
 // top bar is the title bar, with the window buttons inside it (07 M2m).
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,8 +25,10 @@ import {
   shell,
   type IpcMainInvokeEvent,
 } from 'electron';
+import type { LocalRunnerRole, LocalRunnerTool } from '@cloudcraft/core-protocol';
 import messages from '../../../../i18n/zh-CN.json';
-import { CHANNEL, titleBarOf } from '../bridge.ts';
+import { CHANNEL, RUNNER_ARG, titleBarOf } from '../bridge.ts';
+import { localRunners } from './local-runner.ts';
 import { startUpdater, type Updater } from './updater.ts';
 
 const SCHEME = 'cloudcraft';
@@ -50,14 +53,14 @@ function packageSetup(): PackageSetup {
 
 const SETUP = packageSetup();
 
+/** the local data directory of development (docs/07 §3) */
+const devData = () => process.env.CC_DATA_DIR || path.join(os.homedir(), '.cloudcraft-dev');
+
 function pageUrl(): string {
   if (process.env.CC_DESKTOP_URL) return process.env.CC_DESKTOP_URL;
   if (SETUP.server_url) return SETUP.server_url;
   // only CC_WEB_PORT is read from the local env file, like the renderer's vite.config.ts
-  const envFile = path.join(
-    process.env.CC_DATA_DIR || path.join(os.homedir(), '.cloudcraft-dev'),
-    '.env',
-  );
+  const envFile = path.join(devData(), '.env');
   const fileEnv = fs.existsSync(envFile) ? parseEnv(fs.readFileSync(envFile, 'utf8')) : {};
   return `http://127.0.0.1:${Number(process.env.CC_WEB_PORT || fileEnv.CC_WEB_PORT || 4300)}/`;
 }
@@ -125,6 +128,48 @@ function writeStore(s: Record<string, string>) {
   const tmp = `${storeFile()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 });
   fs.renameSync(tmp, storeFile());
+}
+
+// ---------- the executors built in (M3j) ----------
+
+/** set once the app is ready (its profile directory follows its name); none in a package yet (M3j-2) */
+let runners: ReturnType<typeof localRunners> | null = null;
+
+function computerName(): string {
+  if (process.platform === 'darwin')
+    try {
+      const name = execFileSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim();
+      if (name) return name.slice(0, 40);
+    } catch {
+      // the host name below
+    }
+  return os
+    .hostname()
+    .replace(/\.local$/, '')
+    .slice(0, 40);
+}
+const COMPUTER = computerName();
+
+/** the checkout the client runs from in development: where pnpm-workspace.yaml is, above the app */
+function checkoutRoot(): string | null {
+  for (let d = app.getAppPath(); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, 'pnpm-workspace.yaml'))) return d;
+    if (path.dirname(d) === d) return null;
+  }
+}
+
+function startRunners() {
+  const root = app.isPackaged ? null : checkoutRoot();
+  if (!root) return;
+  runners = localRunners({
+    root,
+    base: path.join(devData(), 'desktop-runner'),
+    server: PAGE.origin,
+    // the page's session lives in the app's profile; the dev secrets beside the data
+    denyRead: [app.getPath('userData'), path.join(devData(), '.env')],
+    changed: (ws, s) => win?.webContents.send(CHANNEL.runnerChanged, ws, s),
+    openExternal: (url) => void shell.openExternal(url),
+  });
 }
 
 // ---------- calls from the page ----------
@@ -219,6 +264,27 @@ handle(CHANNEL.saveFile, async (name: string, data: Uint8Array) => {
   return 'saved';
 });
 
+const runnerOf = () => {
+  if (!runners) throw new Error('no executors in this build');
+  return runners;
+};
+const wsArg = (v: unknown) => text(v, 64);
+handle(CHANNEL.runnerStatus, (ws: string) => runnerOf().status(wsArg(ws)));
+handle(CHANNEL.runnerCheck, (ws: string) => runnerOf().check(wsArg(ws)));
+handle(CHANNEL.runnerStart, (ws: string, tokens: Record<string, unknown>) => {
+  const t: Partial<Record<LocalRunnerRole, string>> = {};
+  for (const role of ['bot', 'release'] as const)
+    if (tokens?.[role] !== undefined) t[role] = text(tokens[role], 200);
+  runnerOf().start(wsArg(ws), t);
+});
+handle(CHANNEL.runnerFail, (ws: string, detail: string) =>
+  runnerOf().fail(wsArg(ws), text(detail, 4000)),
+);
+handle(CHANNEL.runnerResume, (ws: string) => runnerOf().resume(wsArg(ws)));
+handle(CHANNEL.runnerInstall, (tool: string) =>
+  runnerOf().install(text(tool, 10) as LocalRunnerTool),
+);
+
 // ---------- the window ----------
 
 /** the top bar's height in the page (shell.css .cc-topbar) */
@@ -244,6 +310,7 @@ function createWindow() {
     ...chrome(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      ...(runners ? { additionalArguments: [RUNNER_ARG + encodeURIComponent(COMPUTER)] } : {}),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -337,6 +404,7 @@ void app.whenReady().then(() => {
       tell,
     });
   setMenu();
+  startRunners();
   createWindow();
   // macOS: clicking the Dock icon with no window open
   app.on('activate', () => {
@@ -344,6 +412,7 @@ void app.whenReady().then(() => {
     else show();
   });
 });
+app.on('before-quit', () => runners?.stopAll());
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

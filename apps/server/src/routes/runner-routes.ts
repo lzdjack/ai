@@ -2,6 +2,7 @@
 // not a control frame stays HTTPS: enrollment, which carries its one-time token, and files, with
 // `Authorization: Runner <runner_id>:<secret>`.
 import fs from 'node:fs';
+import http from 'node:http';
 import {
   ARTIFACT_LIMIT,
   ProviderCallRequest,
@@ -24,12 +25,19 @@ import {
   RegisterRunnerResponse,
   RotateKeysRequest,
   RotateKeysResponse,
+  CloseModelRoundRequest,
+  ModelRoundUsage,
+  OpenModelRoundRequest,
+  OpenModelRoundResponse,
+  RUNNER_MODEL_AUTH,
   UploadEvidenceRequest,
   type RunnerRpc,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Static, TSchema } from 'typebox';
-import { RunnerAuthError, type Db } from '../db/client.ts';
+import { RunnerAuthError, withRunnerTx, type Db } from '../db/client.ts';
+import type { ModelProxy } from '../service/model-proxy.ts';
+import { closeModelRound, openModelRound } from '../service/runner-model-service.ts';
 import {
   completeRoundStep,
   heartbeatAndPoll,
@@ -51,8 +59,14 @@ import {
   uploadArtifact,
 } from '../service/release-step-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
+import { ApiFailure } from '../service/errors.ts';
 
 const AUTH = /^Runner ([0-9a-f-]{36}):(\S+)$/;
+const MODEL_AUTH = /^([0-9a-f-]{36}):(\S+)$/;
+/** a model request carries the whole conversation so far */
+const MODEL_BODY_LIMIT = 32 * 1024 * 1024;
+/** request headers that belong to this hop, not the next */
+const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', RUNNER_MODEL_AUTH]);
 
 function runnerAuth(req: FastifyRequest) {
   const m = AUTH.exec(req.headers.authorization ?? '');
@@ -68,6 +82,7 @@ export function runnerRoutes(
   evidenceDir: string,
   artifactDir: string,
   notes: Notifications,
+  proxy?: ModelProxy,
 ) {
   const opts = { bodyLimit: RUNNER_FRAME_LIMIT };
   app.post<{ Body: RegisterRunnerRequest }>(
@@ -103,6 +118,47 @@ export function runnerRoutes(
     const file = artifactOfLink(sources.masterKey, artifactDir, req.params);
     if (!file) return reply.code(404).send({ code: 'artifact.not_found', message: 'not found' });
     return reply.type('application/octet-stream').send(fs.createReadStream(file));
+  });
+
+  // model traffic of an executor on another machine (M3j), streamed to the model proxy as it comes:
+  // signed in as the runner, the round token stays in the request for the proxy to check
+  app.register(async (f) => {
+    f.removeAllContentTypeParsers();
+    f.addContentTypeParser('*', { bodyLimit: MODEL_BODY_LIMIT }, (_req, _payload, done) =>
+      done(null),
+    );
+    f.all(`${RUNNER_PATHS.model}/*`, async (req, reply) => {
+      const m = MODEL_AUTH.exec(String(req.headers[RUNNER_MODEL_AUTH] ?? ''));
+      if (!m) throw new RunnerAuthError();
+      await withRunnerTx(db, { runnerId: m[1]!, secret: m[2]! }, async () => {});
+      if (!proxy) throw new ApiFailure(503, 'model.proxy_unreachable');
+      const port = (await proxy.info().catch(() => null))?.port;
+      if (!port) throw new ApiFailure(503, 'model.proxy_unreachable');
+      const headers = Object.fromEntries(
+        Object.entries(req.headers).filter(([k]) => !HOP.has(k.toLowerCase())),
+      );
+      reply.hijack();
+      const up = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          method: req.method,
+          path: `/llm${req.url.slice(RUNNER_PATHS.model.length)}`,
+          headers,
+        },
+        (res) => {
+          reply.raw.writeHead(res.statusCode ?? 502, res.headers);
+          res.pipe(reply.raw);
+        },
+      );
+      up.on('error', () => {
+        if (!reply.raw.headersSent) reply.raw.writeHead(502);
+        reply.raw.end();
+      });
+      req.raw.on('aborted', () => up.destroy());
+      reply.raw.on('close', () => up.destroy());
+      req.raw.pipe(up);
+    });
   });
 
   const rpc = <B extends TSchema>(
@@ -143,6 +199,17 @@ export function runnerRoutes(
       ProviderCallResult,
     ),
     rotateKeys: rpc(RotateKeysRequest, (a, b) => rotateKeys(db, a, b), RotateKeysResponse),
+    // model rounds of an executor on another machine (M3j)
+    openModelRound: rpc(
+      OpenModelRoundRequest,
+      (a, b) => openModelRound(db, proxy, a, b),
+      OpenModelRoundResponse,
+    ),
+    closeModelRound: rpc(
+      CloseModelRoundRequest,
+      (a, b) => closeModelRound(db, proxy, a, b),
+      ModelRoundUsage,
+    ),
   };
   runnerTunnel(app, db, notes, rpcs);
 }

@@ -20,6 +20,23 @@ export const CreateRunnerRequest = Type.Object(
 );
 export type CreateRunnerRequest = Static<typeof CreateRunnerRequest>;
 
+/**
+ * 「使用这台电脑」(M3j): the caller's own executor, built into the desktop client. Only in a personal
+ * space; the token goes to the desktop client, which enrolls with it at once.
+ */
+/**
+ * 「使用这台电脑」(M3j): the desktop client registers two personal executors, one per key domain
+ * (06 §2.10): the Bot executor and the release executor.
+ */
+export const CreateThisComputerRequest = Type.Object(
+  {
+    name: Type.String({ minLength: 1, maxLength: 60 }),
+    role: Type.Union([Type.Literal('bot'), Type.Literal('release')]),
+  },
+  closed,
+);
+export type CreateThisComputerRequest = Static<typeof CreateThisComputerRequest>;
+
 /** The token is shown once; the server keeps only its hash. */
 export const RunnerEnrollment = Type.Object({
   runner: RunnerSummary,

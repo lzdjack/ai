@@ -697,6 +697,14 @@ export const GitIcon = line(
 );
 
 // 设置 → 通知 (reference/src/v5/icons.js: monitor, lock).
+export const LaptopIcon = line(
+  22,
+  2,
+  <>
+    <rect x="3" y="4" width="18" height="12" rx="2" />
+    <path d="M2 20h20" />
+  </>,
+);
 export const MonitorIcon = line(
   16,
   2,

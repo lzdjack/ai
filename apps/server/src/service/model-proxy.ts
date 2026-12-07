@@ -30,7 +30,12 @@ export interface ModelProxy {
   openRound(
     token: string,
     /** model: another one of the server's own gateway (not with gateway, which names its own) */
-    o: { max_requests: number; gateway?: ModelGateway; model?: string },
+    o: {
+      max_requests?: number;
+      max_tokens?: number | null;
+      gateway?: ModelGateway;
+      model?: string;
+    },
   ): Promise<{ api: LlmApi; model: string }>;
   /** what the round used; null when the token was not open */
   closeRound(token: string): Promise<ModelUsage | null>;
@@ -46,6 +51,17 @@ export interface ModelUsage {
   cacheRead: number;
 }
 
+/** The proxy answered with something else than 200 (409: no model set up, or a seal it cannot open). */
+export class ModelProxyError extends Error {
+  constructor(
+    path: string,
+    readonly status: number,
+  ) {
+    super(`model proxy ${path}: ${status}`);
+    this.name = 'ModelProxyError';
+  }
+}
+
 export function modelProxy(socketPath: string): ModelProxy {
   const call = <T>(method: string, path: string, body?: unknown, timeoutMs = 3_000) =>
     new Promise<T>((resolve, reject) => {
@@ -55,7 +71,7 @@ export function modelProxy(socketPath: string): ModelProxy {
         res.on('end', () =>
           res.statusCode === 200
             ? resolve(JSON.parse(text) as T)
-            : reject(new Error(`model proxy ${path}: ${res.statusCode}`)),
+            : reject(new ModelProxyError(path, res.statusCode ?? 0)),
         );
       });
       req.on('timeout', () => req.destroy(new Error('timeout')));

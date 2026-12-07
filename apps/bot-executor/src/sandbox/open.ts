@@ -17,6 +17,8 @@ export interface IsolationConfig {
    * by a run only where they are its own (06 §5.3a)
    */
   shared: string[];
+  /** process mode: a browser on this machine that browser steps launch (Chrome, Edge; M3j) */
+  browserExecutable?: string;
 }
 
 /** Commands steps call that the code image would bring; the engine's own is the engine's to need. */
@@ -42,5 +44,6 @@ export function openSandbox(
     seatbelt: c.seatbelt,
     denyRead: c.denyRead,
     shared: c.shared,
+    ...(c.browserExecutable ? { browserExecutable: c.browserExecutable } : {}),
   });
 }

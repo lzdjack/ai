@@ -115,6 +115,7 @@ RENDERS = [
     ("v5/pc-newticket.html", "", "pages/PC-手动新建工单"),
     ("v5/pc-reject.html", "", "pages/PC-打回原因"),
     ("v5/runner-init-pc.html", "", "pages/PC-执行器初始化"),
+    ("v5/runner-init-err-pc.html", "", "pages/PC-执行器初始化-出错"),
     ("v5/pc-log.html", "", "pages/PC-执行日志报错"),
     ("v5/pc-queue.html", "", "pages/PC-排队"),
     ("v5/pc-market.html", "", "pages/PC-插件市场"),

@@ -13,7 +13,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
-import { proxyClient } from './agent/proxy-client.ts';
+import { proxyClient, serverModel } from './agent/proxy-client.ts';
 import { loadRuntime } from './agent/registry.ts';
 import { startRunnerLoop, type StepHandler } from './runner/loop.ts';
 import { gitAuthSource } from './runner/credentials.ts';
@@ -72,6 +72,17 @@ const Env = Type.Object({
   CC_AGENT_RUNTIME: Type.String({ default: '@cloudcraft/runtime-pi' }),
   /** the model proxy's control socket; defaults to <data dir>/run/llm-proxy.sock */
   CC_LLM_PROXY_SOCKET: Type.Optional(Type.String()),
+  /**
+   * where model rounds go (M3j): proxy, the model proxy beside this executor (its socket); server,
+   * through cc-app to the server's model proxy, for an executor on another machine. Unset: proxy when
+   * its socket is there, else server.
+   */
+  CC_RUNNER_MODEL: Type.Optional(Type.Union([Type.Literal('proxy'), Type.Literal('server')])),
+  /**
+   * process mode: a browser already on this machine (Chrome, Edge) that browser steps launch instead
+   * of a Playwright download (M3j); with its own temporary profile, never the user's
+   */
+  CC_BROWSER_EXECUTABLE: Type.Optional(Type.String()),
   /** the Repo Atlas of each repository the AI step starts with (06 §5.7 item 4); 0 lines: none */
   CC_ATLAS_MAX_LINES: Type.Integer({ minimum: 0, default: ATLAS_DEFAULTS.maxLines }),
   CC_ATLAS_MAX_TOKENS: Type.Integer({ minimum: 0, default: ATLAS_DEFAULTS.maxTokens }),
@@ -169,6 +180,7 @@ try {
       ],
       // every workspace's caches and every executor's work dirs on this machine: a run reads only its own
       shared: [cachesDir(env.CC_DATA_DIR), sandboxesDir],
+      ...(env.CC_BROWSER_EXECUTABLE ? { browserExecutable: env.CC_BROWSER_EXECUTABLE } : {}),
     },
     { sandboxesDir, contextDir: sandboxDir },
   );
@@ -176,7 +188,11 @@ try {
   console.error((e as Error).message);
   process.exit(1);
 }
-if (sandbox.isolation !== 'container' && !fs.existsSync(playwrightBrowsers()))
+if (
+  sandbox.isolation !== 'container' &&
+  !env.CC_BROWSER_EXECUTABLE &&
+  !fs.existsSync(playwrightBrowsers())
+)
   log(
     'no Playwright browsers on this machine: browser steps fail until `npx playwright install chromium`',
   );
@@ -265,6 +281,14 @@ const npm = {
       })
     : null,
 };
+// model rounds: the proxy beside this executor, or the server's (M3j)
+const proxySocket = env.CC_LLM_PROXY_SOCKET ?? path.join(env.CC_DATA_DIR, 'run', 'llm-proxy.sock');
+const modelVia = env.CC_RUNNER_MODEL ?? (fs.existsSync(proxySocket) ? 'proxy' : 'server');
+const model =
+  modelVia === 'proxy'
+    ? proxyClient(proxySocket)
+    : serverModel({ server: env.CC_RUNNER_SERVER, transport, creds });
+log(`model rounds via ${modelVia === 'proxy' ? proxySocket : env.CC_RUNNER_SERVER}`);
 const handlers: Record<string, StepHandler> = {
   // a bundle's component package and the units upgraded to it (04 §5 rules ②③)
   package_publish: packagePublish(npm),
@@ -306,9 +330,7 @@ const handlers: Record<string, StepHandler> = {
   fix: fixStep({
     sandbox,
     workspaces,
-    proxy: proxyClient(
-      env.CC_LLM_PROXY_SOCKET ?? path.join(env.CC_DATA_DIR, 'run', 'llm-proxy.sock'),
-    ),
+    proxy: model,
     runtime,
     labels,
     slots,
@@ -353,6 +375,8 @@ const loop = startRunnerLoop({
   rotateKeys: () => rotateIdentity({ dir, transport, creds }),
   log,
 });
+// the desktop client that started this executor (M3j) learns it is taking work
+process.send?.({ cc_runner: 'up', runner_id: creds.runnerId, workspace_id: creds.workspaceId });
 log(
   `up, slots ${Object.entries(slots.limits)
     .map(([k, n]) => `${k} ${n}`)

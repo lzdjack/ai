@@ -127,6 +127,14 @@ export async function getRunner(tx: Tx, runnerId: string) {
   return r!;
 }
 
+/** Whether the transaction's workspace is a personal space (a personal executor works only there, M3j). */
+export async function inPersonalSpace(tx: Tx) {
+  const r = await tx.execute<{ personal: boolean }>(sql`
+    select kind = 'personal' as personal from workspaces
+     where id = current_setting('app.current_workspace_id', true)::uuid`);
+  return r.rows[0]?.personal === true;
+}
+
 /** Heartbeat: not an event-worthy change (runners has no leak probe). */
 export async function touchRunner(tx: Tx, runnerId: string, host?: RunnerHost) {
   await tx

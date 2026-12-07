@@ -1,6 +1,7 @@
 // /v1 routes of the settings pages 执行器, 我的账号 and 全局 AI (docs/01 §10; 06 §2.3, §2.4, §5.4).
 import {
   CreateRunnerRequest,
+  CreateThisComputerRequest,
   EngineScoreQuery,
   SaveEngineRouteRequest,
   RenameRunnerRequest,
@@ -60,6 +61,23 @@ export function settingsRoutes(
       reply
         .code(201)
         .send(await admin.createRunner(db, user(req), p(req).ws, req.body as CreateRunnerRequest)),
+  );
+  app.post(
+    `${R}/this-computer`,
+    {
+      schema: { params: Ws, body: CreateThisComputerRequest, response: { 201: RunnerEnrollment } },
+    },
+    async (req, reply) =>
+      reply
+        .code(201)
+        .send(
+          await admin.createThisComputer(
+            db,
+            user(req),
+            p(req).ws,
+            req.body as CreateThisComputerRequest,
+          ),
+        ),
   );
   app.patch(
     `${R}/:id`,
