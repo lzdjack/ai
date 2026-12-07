@@ -500,6 +500,8 @@ export const GroupSummary = Type.Object({
   /** fixed in the period before, for 比上个… */
   fixed_before: Type.Integer(),
   fix_seconds: Nullable(Type.Number()),
+  /** how long a new invitation stays open (CC_GROUP_INVITE_DAYS) */
+  invite_days: Type.Integer(),
 });
 export type GroupSummary = Static<typeof GroupSummary>;
 
@@ -541,6 +543,8 @@ export const GroupMembershipInvite = Type.Object({
   id: Uuid,
   organization_name: Type.String(),
   invited_by_name: Type.String(),
+  /** shown with the name, so the admin can tell who really sent it */
+  invited_by_email: Type.String(),
   created_at: Type.String(),
   expires_at: Type.String(),
   /** the workspaces already in that group */

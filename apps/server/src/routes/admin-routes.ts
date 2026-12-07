@@ -342,7 +342,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
 
   // 集团管理后台 (M3q, 06 §10.1): the group's numbers, invitations and admins
   app.get('/admin/api/group/summary', { schema: { querystring: GroupSummaryQuery } }, async (req) =>
-    groups.summary(db, await groupAuth(req), (req.query as GroupSummaryQuery).period ?? '30d'),
+    groups.summary(db, s, await groupAuth(req), (req.query as GroupSummaryQuery).period ?? '30d'),
   );
   app.patch('/admin/api/group', { schema: { body: GroupNameRequest } }, async (req, reply) => {
     await groups.rename(db, await groupAuth(req), (req.body as GroupNameRequest).name);

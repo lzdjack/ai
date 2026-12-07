@@ -80,7 +80,12 @@ async function summaryRows(tx: Tx, orgId: string, userId: string, since: Date, u
 }
 
 /** 各空间汇总 */
-export async function summary(db: Db, a: AdminCtx, period: GroupPeriod): Promise<GroupSummary> {
+export async function summary(
+  db: Db,
+  s: AccountSettings,
+  a: AdminCtx,
+  period: GroupPeriod,
+): Promise<GroupSummary> {
   const orgId = await groupOf(db, a);
   const w = windows(period);
   return db.orm.transaction(async (tx) => {
@@ -122,6 +127,7 @@ export async function summary(db: Db, a: AdminCtx, period: GroupPeriod): Promise
       fixed_total: fixed,
       fixed_before: prev.reduce((n, r) => n + r.fixed_count, 0),
       fix_seconds: fixed ? seconds / fixed : null,
+      invite_days: inviteDays(s),
     };
   });
 }
@@ -358,6 +364,7 @@ async function readMembership(tx: Tx, wsId: string): Promise<GroupMembership> {
       orgId: organizationInvites.organizationId,
       orgName: organizations.name,
       by: users.displayName,
+      byEmail: users.email,
       createdAt: organizationInvites.createdAt,
       expiresAt: organizationInvites.expiresAt,
     })
@@ -414,6 +421,7 @@ async function readMembership(tx: Tx, wsId: string): Promise<GroupMembership> {
         id: i.id,
         organization_name: i.orgName,
         invited_by_name: i.by,
+        invited_by_email: i.byEmail,
         created_at: i.createdAt.toISOString(),
         expires_at: i.expiresAt.toISOString(),
         workspace_names: await namesIn(tx, i.orgId, wsId),
