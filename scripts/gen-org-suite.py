@@ -436,6 +436,7 @@ WEB_ADMIN_NAV_M2 = [
     ("lock", "角色策略", "", "roles"),
     ("layers", "配置下发与锁定", "", "scoped"),
     ("globe", "域名验证", "", "domains"),
+    ("key", "单点登录", "", "sso"),
     ("shield", "安全审计", "", "audit"),
 ]
 WEB_ADMIN_SIDE_BLUEPRINT = '''<div class="card" style="padding:10px 11px;gap:4px">
@@ -2092,6 +2093,155 @@ def build_web_admin_group_entry():
 <script src="icons.js"></script></body></html>"""
 
 
+
+# =====================================================================
+# 22. PC-企业管理后台-单点登录（M3p）
+# =====================================================================
+def build_web_admin_sso(saml=False):
+    COLS = "grid-template-columns:minmax(96px,1fr) 48px 100px 86px 72px 128px"
+    tag = lambda cls, t: f'<span class="tag {cls}" style="height:22px;font-size:11px;width:max-content">{t}</span>'
+    btn = lambda t, cls="cc-btn-sec": f'<span class="cc-btn cc-btn-sm {cls}">{t}</span>'
+
+    def row(name, proto, domain, st, last, ops, sel=False):
+        bg = "background:color-mix(in srgb,var(--blue) 7%,transparent);border-radius:10px;" if sel else ""
+        return f'''<div style="display:grid;{COLS};align-items:center;gap:12px;height:54px;padding:0 8px;border-bottom:1px solid var(--hair);{bg}">
+  <span class="f13 w6 ell">{name}</span>
+  <span class="f12 t2 mono">{proto}</span>
+  <span class="f12 mono ell">{domain}</span>
+  {st}
+  <span class="f12 t3">{last}</span>
+  <div class="row g6" style="justify-content:flex-end">{ops}</div>
+</div>'''
+
+    head = (f'<div style="display:grid;{COLS};gap:12px;padding:0 8px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6">'
+            '<span>名称</span><span>方式</span><span>适用域名</span><span>状态</span><span>最近登录</span><span style="text-align:right">操作</span></div>')
+    rows = "".join([
+        row("公司统一登录", "OIDC", "company.com", tag("tg-g", "已启用"), "今天 09:30",
+            btn("设置") + btn("停用", "cc-btn-ghost"), sel=not saml),
+        row("海外子公司", "SAML", "company.cn", tag("tg-o", "域名待验证"), "还没人用",
+            btn("设置") + btn("删除", "cc-btn-ghost"), sel=saml),
+    ])
+    top = f'''<div class="row g8">
+  <div class="col grow"><span class="f14 w7">身份提供方</span><span class="f11 t3" style="margin-top:2px">同事输入公司邮箱后，按邮箱域名找到对应的身份提供方去登录。</span></div>
+  <span class="cc-btn cc-btn-sm cc-btn-pri">{I("plus",13,2.4)}添加身份提供方</span>
+</div>'''
+
+    def inp(label, val, hint="", mono=True, right=""):
+        h = f'<div class="f11 t3" style="margin-top:4px;line-height:1.5">{hint}</div>' if hint else ""
+        cls = "mono" if mono else ""
+        return f'''<div class="cc-field" style="gap:5px">
+  <div class="cc-field-hd">{label}</div>
+  <div class="row g6"><div class="cc-input cc-input-sm grow"><span class="{cls} f12 ell" style="min-width:0">{val}</span></div>{right}</div>{h}
+</div>'''
+
+    def sel_field(label, val, sub):
+        return f'''<div class="cc-field" style="gap:5px">
+  <div class="cc-field-hd">{label}</div>
+  <div class="cc-select cc-select-sm"><span class="cc-sel-val">{val}</span><span class="cc-sel-sub">{sub}</span><span class="cc-sel-caret">{I("chevd",12)}</span></div>
+</div>'''
+
+    copy = f'<span class="cc-btn cc-btn-sm cc-btn-sec">{I("copy",12,2.2)}复制</span>'
+    oidc_card = f'''      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="row g10">
+          <div class="col grow"><span class="f16 w7">公司统一登录</span><span class="f11 t3" style="margin-top:3px"><span class="mono">OIDC</span> · <span class="mono">company.com</span></span></div>
+          <span class="cc-switch on"></span>
+        </div>
+        <div class="cc-field" style="gap:5px">
+          <div class="cc-field-hd">对接方式</div>
+          <div class="cc-seg cc-seg-sm" style="width:max-content"><span class="on">OIDC</span><span>SAML</span></div>
+        </div>
+        {inp("签发方地址", "https://sso.company.com", "填身份提供方给的地址，其余设置从这个地址自动读取。")}
+        <div class="row g10">
+          <div class="grow" style="min-width:0">{inp("客户端 ID", "cloudcraft")}</div>
+          <div class="grow" style="min-width:0">{inp("客户端密钥", "已保存 ••••••••", right=btn("更换"))}</div>
+        </div>
+        {inp("回调地址", "https://craft.company.com/sso/k7q2m9/callback", "复制到身份提供方的应用设置里。", right=copy)}
+        <div class="cc-field" style="gap:5px">
+          <div class="cc-field-hd">登录要求</div>
+          <div class="cc-seg cc-seg-sm" style="width:max-content"><span class="on">也能用邮箱密码</span><span>必须用单点登录</span></div>
+        </div>
+        <div class="row g10" style="padding-top:2px">
+          <div class="col grow"><span class="f12 w6">第一次登录的人自动加入本空间</span><span class="f11 t3" style="margin-top:2px">没有云匠账号的会自动建一个</span></div>
+          <span class="cc-switch on"></span>
+        </div>
+        <div class="row g10">
+          <div class="grow" style="min-width:0">{sel_field("加入后的角色", "成员", "空间默认角色")}</div>
+          <div class="grow" style="min-width:0">{sel_field("放进哪个部门", "待分配", "之后再分")}</div>
+        </div>
+        <span class="grow"></span>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--green) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--green) 24%,transparent)">
+          {I("check",14,2.4,"color:var(--ink-green);flex:none")}
+          <div class="f11 t2 grow" style="line-height:1.55">今天 09:28 测试登录通过（<span class="mono">lin@company.com</span>）。改了设置要重新测试才能保存。</div>
+        </div>
+        <div class="row g8" style="justify-content:flex-end">{btn("测试登录")}<span class="cc-btn cc-btn-sm cc-btn-pri">保存</span></div>
+      </div>
+'''
+    def mini_copy(label, val):
+        return f'''<div class="col" style="gap:3px">
+  <span class="f11 t3">{label}</span>
+  <div class="row g6"><span class="mono f12 ell grow" style="min-width:0">{val}</span><span class="f11 lnk" style="flex:none">{I("copy",11,2.2)}复制</span></div>
+</div>'''
+    saml_card = f'''      <div class="wcard" style="padding:16px 18px;gap:10px">
+        <div class="row g10">
+          <div class="col grow"><span class="f16 w7">海外子公司</span><span class="f11 t3" style="margin-top:3px"><span class="mono">SAML</span> · <span class="mono">company.cn</span></span></div>
+          <span class="cc-switch is-disabled"></span>
+        </div>
+        <div class="cc-field" style="gap:5px">
+          <div class="cc-field-hd">对接方式</div>
+          <div class="cc-seg cc-seg-sm" style="width:max-content"><span>OIDC</span><span class="on">SAML</span></div>
+        </div>
+        {inp("身份提供方的元数据地址", "https://idp.company.cn/saml/metadata", "登录地址和签名证书从这里读取，也可以上传元数据文件。")}
+        <div class="col" style="gap:6px;padding:9px 12px;border-radius:11px;background:var(--fill)">
+          <div class="row g8"><span class="f12 w6 grow">填到身份提供方那边</span><span class="f11 lnk">{I("download",11,2.2)}下载本系统的元数据</span></div>
+          {mini_copy("实体 ID", "https://craft.company.com/sso/p3x8w1")}
+          {mini_copy("接收地址", "https://craft.company.com/sso/p3x8w1/acs")}
+        </div>
+        <div class="cc-field" style="gap:5px">
+          <div class="cc-field-hd">登录要求</div>
+          <div class="cc-seg cc-seg-sm" style="width:max-content"><span>也能用邮箱密码</span><span class="on">必须用单点登录</span></div>
+          <div class="f11 t3" style="margin-top:4px;line-height:1.5">空间拥有者仍可用邮箱密码登录，公司登录出问题时不至于谁都进不来。</div>
+        </div>
+        <div class="row g10" style="padding-top:2px">
+          <div class="col grow"><span class="f12 w6">第一次登录的人自动加入本空间</span><span class="f11 t3" style="margin-top:2px">没有云匠账号的会自动建一个</span></div>
+          <span class="cc-switch on"></span>
+        </div>
+        <div class="row g10">
+          <div class="grow" style="min-width:0">{sel_field("加入后的角色", "成员", "空间默认角色")}</div>
+          <div class="grow" style="min-width:0">{sel_field("放进哪个部门", "海外事业部", "")}</div>
+        </div>
+        <span class="grow"></span>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--orange) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 26%,transparent)">
+          {I("alert",14,2.2,"color:var(--ink-orange);flex:none")}
+          <div class="f11 t2 grow" style="line-height:1.55">域名验证通过后才能测试登录；可以先保存，测试通过才能打开。</div>
+        </div>
+        <div class="row g8" style="justify-content:flex-end"><span class="cc-btn cc-btn-sm cc-btn-sec is-disabled">测试登录</span><span class="cc-btn cc-btn-sm cc-btn-pri">保存</span></div>
+      </div>
+'''
+    right = saml_card if saml else oidc_card
+    body = f'''<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">单点登录</span>
+        <div class="f12 t3" style="margin-top:2px">同事用公司的统一账号登录云匠，不用另记一套密码。只对已验证的域名生效；改动记进安全审计。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:14px 16px;gap:10px">
+        {top}
+        <div class="col" style="flex:1;min-height:0">{head}{rows}</div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--orange) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 26%,transparent)">
+          {I("alert",14,2.2,"color:var(--ink-orange);flex:none")}
+          <div class="f12 t2" style="line-height:1.55"><b>海外子公司</b>还不能用：<b class="mono">company.cn</b> 没有通过域名验证。去「域名验证」加上记录，验证通过后自动可用。</div>
+        </div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+          {I("lock",14,2.2,"color:var(--text-3);flex:none")}
+          <div class="f11 t2" style="line-height:1.55">停用后，这些同事回到邮箱密码登录。第一次用单点登录建的账号没有密码，要在登录页点「忘记密码」，用邮箱验证码设一个。</div>
+        </div>
+      </div>
+{right}
+    </div>'''
+    return web_admin_wrap("企业管理后台 · 单点登录", "/admin/sso", "sso", body,
+                          nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
+
 FILES = {
     "pc-org-defaults.html": build_org_defaults(),
     "pc-member-edit.html": build_member_edit(),
@@ -2109,6 +2259,8 @@ FILES = {
     "web-admin-domains.html": build_web_admin_domains(),
     "web-admin-audit.html": build_web_admin_audit(),
     "web-admin-domain-join.html": build_web_admin_domain_join(),
+    "web-admin-sso.html": build_web_admin_sso(),
+    "web-admin-sso-saml.html": build_web_admin_sso(saml=True),
     "web-admin-group.html": build_web_admin_group(),
     "web-admin-domain-join-approve.html": build_web_admin_domain_join(approve=True),
     "web-admin-group-admins.html": build_web_admin_group_admins(),

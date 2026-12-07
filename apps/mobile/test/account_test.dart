@@ -229,7 +229,7 @@ Future<L> _start(
     await tester.enterText(fields.at(0), 'me@demo.test');
     await tester.enterText(fields.at(1), 'right');
     await tester.pump();
-    await tester.tap(find.byType(CcPrimaryButton));
+    await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
     await _settle(tester);
   }
   return lookupL(const Locale('zh'));

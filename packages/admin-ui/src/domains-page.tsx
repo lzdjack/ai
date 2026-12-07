@@ -49,7 +49,7 @@ const hm = (d: Date) =>
   `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 /** 今天 09:12 · 昨天 17:40 · 12 月 5 日; asked: 今天 09:12 申请 · 12 月 5 日申请 */
-function ago(t: ReturnType<typeof useT>, iso: string, asked = false) {
+export function ago(t: ReturnType<typeof useT>, iso: string, asked = false) {
   const d = new Date(iso);
   const days = Math.round(
     (new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86_400_000,

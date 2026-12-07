@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { ApolloState } from './apollo/index.ts';
 import type { ApprovalState } from './approval/index.ts';
 import type { JiraState } from './jira/index.ts';
+import type { SsoState } from './sso/index.ts';
 import type { TitaState } from './tita/index.ts';
 
 export type GitlabRole = 'maintainer' | 'developer';
@@ -72,6 +73,7 @@ export interface SimState {
   tita?: TitaState;
   approval?: ApprovalState;
   dns?: DnsState;
+  sso?: SsoState;
 }
 
 const empty = (): SimState => ({

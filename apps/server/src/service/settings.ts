@@ -34,6 +34,7 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
       retryDays: c.CC_DOMAIN_JOIN_RETRY_DAYS,
     },
     groupInviteDays: c.CC_GROUP_INVITE_DAYS,
+    ssoAllowHttp: c.CC_SSO_ALLOW_HTTP,
     dnsServers: c.CC_DNS_SERVERS?.split(',')
       .map((x) => x.trim())
       .filter(Boolean),

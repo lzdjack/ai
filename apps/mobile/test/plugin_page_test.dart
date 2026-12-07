@@ -149,7 +149,7 @@ Future<(ProviderContainer, L)> _signedIn(WidgetTester tester, PluginServer serve
   await tester.enterText(fields.at(0), 'me@demo.test');
   await tester.enterText(fields.at(1), 'right');
   await tester.pump();
-  await tester.tap(find.byType(CcPrimaryButton));
+  await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
   await _pump(tester);
   return (ProviderScope.containerOf(tester.element(find.byType(CcApp))), lookupL(const Locale('zh')));
 }

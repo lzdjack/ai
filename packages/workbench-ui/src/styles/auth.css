@@ -444,3 +444,130 @@ html.dark .au-sub {
 [data-titlebar='windows'] .au-ver {
   right: calc(30px + var(--cc-wco));
 }
+
+/* 用单点登录 (designs PC-登录-单点登录, -异常; M3p) */
+.au-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.au-or > span {
+  flex: 1;
+  height: 1px;
+  background: var(--hair);
+}
+.au-btn.is-sec {
+  background: var(--fill);
+  color: var(--text);
+  box-shadow: none;
+}
+.au-tx {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-2);
+  text-align: center;
+  cursor: pointer;
+}
+.au-tx.au-lnk {
+  color: var(--ink-blue);
+}
+.au-card.is-sso {
+  width: 430px;
+  min-height: 560px;
+  padding: 30px 34px 26px;
+}
+.au-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.au-hero-t {
+  font-size: 19px;
+  font-weight: 700;
+  margin-top: 6px;
+  color: var(--text);
+}
+.au-hero-s {
+  font-size: 13px;
+  line-height: 1.55;
+  margin-top: 6px;
+  color: var(--text-2);
+}
+.au-tile {
+  width: 56px;
+  height: 56px;
+  margin-top: 6px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.au-tile.is-blue {
+  background: color-mix(in srgb, var(--blue) 14%, transparent);
+  color: var(--ink-blue);
+}
+.au-tile.is-red {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  color: var(--ink-red);
+}
+.au-note {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  text-align: left;
+}
+.au-note > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.au-note.is-fill {
+  background: var(--fill);
+}
+.au-note.is-orange {
+  background: color-mix(in srgb, var(--orange) 9%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--orange) 28%, transparent);
+}
+.au-note.is-orange > svg {
+  color: var(--ink-orange);
+}
+.au-note b {
+  color: var(--text);
+}
+.au-err.is-strong {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.au-err.is-strong > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.au-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 30px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--fill);
+  text-align: left;
+}

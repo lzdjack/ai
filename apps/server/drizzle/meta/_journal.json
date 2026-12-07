@@ -435,6 +435,13 @@
       "when": 1796637002301,
       "tag": "0061_group_view",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796663178566,
+      "tag": "0062_sso",
+      "breakpoints": true
     }
   ]
 }

@@ -98,6 +98,8 @@ export const ConfigSchema = Type.Object({
   CC_DNS_SERVERS: Type.Optional(Type.String({ minLength: 1 })),
   // 同域同事自动加入（06 §10.1，M3o）：加入申请几天没人处理算失效；被拒后几天内不能再申请同一个空间；
   // 已验证的域名隔几小时自动复查一次验证记录
+  // 单点登录（06 §10.1，M3p）：身份提供方的地址允许用 http。只给本机连模拟服务用，dev:up 会打开；正式环境不要开
+  CC_SSO_ALLOW_HTTP: Type.Boolean({ default: false }),
   CC_DOMAIN_JOIN_REQUEST_DAYS: Type.Integer({ minimum: 1, maximum: 90, default: 7 }),
   CC_DOMAIN_JOIN_RETRY_DAYS: Type.Integer({ minimum: 0, maximum: 90, default: 7 }),
   // 集团邀请空间加入（06 §10.1，M3q）：邀请几天没人处理算失效

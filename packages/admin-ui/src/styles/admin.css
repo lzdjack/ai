@@ -297,6 +297,29 @@
   color: var(--ink-red);
 }
 
+.adm-callout.is-warn {
+  background: color-mix(in srgb, var(--orange) 8%, var(--glass-2));
+  border-color: color-mix(in srgb, var(--orange) 26%, transparent);
+}
+.adm-callout.is-warn .adm-callout-ic,
+.adm-callout.is-warn b {
+  color: var(--ink-orange);
+}
+.adm-callout.is-ok {
+  background: color-mix(in srgb, var(--green) 8%, var(--glass-2));
+  border-color: color-mix(in srgb, var(--green) 24%, transparent);
+}
+.adm-callout.is-ok .adm-callout-ic {
+  color: var(--ink-green);
+}
+.adm-callout.is-plain {
+  background: var(--fill);
+  border-color: transparent;
+}
+.adm-callout.is-plain .adm-callout-ic {
+  color: var(--text-3);
+}
+
 /* 配置下发与锁定 */
 .adm-cfg-grid {
   grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr);
@@ -388,6 +411,37 @@
 }
 .adm-dom-tr .cc-tag {
   justify-self: start;
+}
+/* 单点登录 */
+.adm-sso-grid {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+.adm-sso-tr {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) 48px 100px 86px 72px 128px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--hair);
+}
+.adm-sso-tr.is-head {
+  padding-bottom: 8px;
+}
+.adm-sso-tr.is-row {
+  height: 54px;
+  cursor: pointer;
+}
+.adm-sso-tr.is-on {
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+  border-radius: 10px;
+}
+.adm-sso-tr .cc-tag {
+  justify-self: start;
+}
+.adm-sso-box {
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--fill);
 }
 /* 同域同事自动加入 */
 .adm-dj-person {

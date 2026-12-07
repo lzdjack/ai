@@ -281,6 +281,22 @@ afterAll(async () => {
  * The executor: takes the ticket's first step, then each next one through take_next. It asks for
  * several steps at once, since tickets other tests left unplayed are queued ahead of this one.
  */
+/**
+ * This flow's next step, as a heartbeat hands it out. A heartbeat leases the oldest due steps of any
+ * flow up to its free slots, and this test runner works only the flow it plays: the others stay leased
+ * until the lease reaper puts them back at the front of the queue, where they can fill every slot of a
+ * later heartbeat. So it beats again while steps of other flows come back, as a busy executor would.
+ */
+async function takeStep(flowId: string, body: Record<string, unknown> = {}) {
+  for (;;) {
+    const hb = (
+      await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 8, leases: [], ...body })
+    ).body as unknown as HeartbeatResponse;
+    const mine = hb.assigned.find((s) => s.flow_instance_id === flowId);
+    if (mine || hb.assigned.length === 0) return mine;
+  }
+}
+
 async function playRound(
   flowId: string,
   outputs: {
@@ -291,9 +307,7 @@ async function playRound(
     prepare?: Record<string, unknown>;
   },
 ) {
-  const hb = (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 8, leases: [] }))
-    .body as unknown as HeartbeatResponse;
-  let step: StepAssignment | undefined = hb.assigned.find((s) => s.flow_instance_id === flowId);
+  let step = await takeStep(flowId);
   const seen: StepAssignment[] = [];
   while (step) {
     seen.push(step);
@@ -1637,8 +1651,7 @@ describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2
       return r.body.next as StepAssignment;
     };
     const start = async (flowId: string) => {
-      const hb = await heartbeat({ free_slots: 8 });
-      const prepare = hb.assigned.find((s) => s.flow_instance_id === flowId)!;
+      const prepare = (await takeStep(flowId))!;
       return complete(prepare, 'done', {});
     };
     const shot = async (s: StepAssignment, name: string) => {
@@ -1793,8 +1806,7 @@ describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2
     });
     expect(rule.latest.body).toContain('先用普通员工账号复现');
 
-    const hb = await heartbeat({ free_slots: 8 });
-    const again = hb.assigned.find((s) => s.flow_instance_id === created.body.flow_id)!;
+    const again = (await takeStep(created.body.flow_id as string))!;
     const material = again.config.material as {
       supplements: unknown;
       evidence: { ref: string; id: string }[];
@@ -2130,8 +2142,7 @@ describe('我来接手（M1b）', () => {
         leases: leases.map((l) => ({ ...l })),
       })
     ).body as unknown as HeartbeatResponse;
-  const take = async (flowId: string) =>
-    (await beat()).assigned.find((s) => s.flow_instance_id === flowId);
+  const take = takeStep;
   const done = (
     s: StepAssignment,
     output: Record<string, unknown> = {},
@@ -2442,11 +2453,7 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
   };
   const detail = async (id: string) =>
     (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as Detail;
-  const take = async (flowId: string) =>
-    (
-      (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 8, leases: [] }))
-        .body as unknown as HeartbeatResponse
-    ).assigned.find((s) => s.flow_instance_id === flowId);
+  const take = takeStep;
   const write = async (
     s: StepAssignment,
     o: { error?: string; retryable?: boolean; output?: Record<string, unknown>; asked?: true } = {},
@@ -2967,9 +2974,7 @@ describe('验证棘轮（M2i-4，06 §5.7）', () => {
 
   it('弱化测试当场停下并升到最高风险，重试后再交付仍要细审', async () => {
     const tk = await setup('删断言');
-    const hb = (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 8, leases: [] }))
-      .body as unknown as HeartbeatResponse;
-    let s = hb.assigned.find((x) => x.flow_instance_id === tk.flow);
+    let s = await takeStep(tk.flow);
     while (s) {
       const bad = s.node_key === 'verify';
       const r = await rpc(server, runnerAuth, 'completeRoundStep', {

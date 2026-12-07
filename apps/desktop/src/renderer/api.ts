@@ -114,6 +114,9 @@ import type {
   CodeService,
   CodeSourceCheck,
   SetCodeSourceRequest,
+  SsoClient,
+  SsoSignIn,
+  SsoStart,
 } from '@cloudcraft/core-protocol';
 import type {
   IntakeCalls,
@@ -301,6 +304,15 @@ export const api = {
   async login(email: string, password: string, remember: boolean) {
     const t = await call<TokenPair>('POST', '/v1/auth/login', { email, password });
     save((session = { access: t.access_token, refresh: t.refresh_token, remember }));
+  },
+  /** 用单点登录 (M3p): the company's sign-in page for the address */
+  ssoStart: (email: string, client: SsoClient, code_challenge: string) =>
+    call<SsoStart>('POST', '/v1/auth/sso/start', { email, client, code_challenge }),
+  /** the code back from the browser and the verifier kept here: signed in */
+  async ssoExchange(code: string, code_verifier: string) {
+    const r = await call<SsoSignIn>('POST', '/v1/auth/sso/exchange', { code, code_verifier });
+    signedIn(r.tokens);
+    return r;
   },
   requestCode: (email: string, purpose: OtpRequest['purpose']) =>
     call<unknown>('POST', '/v1/auth/otp', { email, purpose }).then(() => undefined),

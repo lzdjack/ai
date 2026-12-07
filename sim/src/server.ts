@@ -9,6 +9,7 @@ import { EnvSites, type LiveRelease } from './envsite/index.ts';
 import { Faults } from './faults.ts';
 import { GitlabSim } from './gitlab/index.ts';
 import { JiraSim } from './jira/index.ts';
+import { SsoSim } from './sso/index.ts';
 import { TitaSim } from './tita/index.ts';
 import { NpmSim } from './npm/index.ts';
 import { OssSim } from './oss/index.ts';
@@ -81,6 +82,7 @@ export async function buildSim(opts: SimOptions): Promise<FastifyInstance> {
   push.register(app);
   envs.register(app);
   dns.register(app);
+  new SsoSim(store).register(app);
 
   // 控制台（07 §5.3）：给质检看状态、开关故障
   const page = fs.readFileSync(path.join(import.meta.dirname, 'console.html'), 'utf8');

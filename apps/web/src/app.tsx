@@ -14,10 +14,12 @@ import {
   AdminAuditPage,
   AdminDomainsPage,
   AdminScopedPage,
+  AdminSsoPage,
   AdminShell,
   type PolicyCalls,
   type AuditCalls,
   type DomainCalls,
+  type SsoCalls,
   type ScopedCalls,
   type AdminNoticeKind,
   type AdminSection,
@@ -40,6 +42,7 @@ import {
   type RoleRow,
   type ScopedConfig,
   type DomainList,
+  type SsoProvider,
   type GroupAdmin,
   type GroupMembership,
   type GroupPeriod,
@@ -217,6 +220,14 @@ const domainCalls: DomainCalls = {
   approveAll: adminApi.approveAllJoins,
 };
 
+const ssoCalls: SsoCalls = {
+  add: adminApi.addSso,
+  update: adminApi.updateSso,
+  remove: adminApi.removeSso,
+  test: adminApi.testSso,
+  testResult: adminApi.ssoTestResult,
+};
+
 const auditCalls: AuditCalls = {
   types: adminApi.auditTypes,
   list: adminApi.audit,
@@ -249,12 +260,14 @@ interface AdminData {
   projects: PolicyProject[];
   configs: ScopedConfig[];
   domains: DomainList;
+  /** 单点登录; empty for a personal workspace */
+  sso: SsoProvider[];
   /** 所属集团; null for a personal workspace */
   membership: GroupMembership | null;
 }
 
 async function loadAll(enterprise: boolean): Promise<AdminData> {
-  const [units, members, roles, rules, permissions, projects, configs, domains, membership] =
+  const [units, members, roles, rules, permissions, projects, configs, domains, membership, sso] =
     await Promise.all([
       adminApi.orgUnits(),
       adminApi.members(),
@@ -265,8 +278,9 @@ async function loadAll(enterprise: boolean): Promise<AdminData> {
       adminApi.configs(),
       adminApi.domains(),
       enterprise ? adminApi.membership() : null,
+      enterprise ? adminApi.ssoProviders().then((r) => r.items) : [],
     ]);
-  return { units, members, roles, rules, permissions, projects, configs, domains, membership };
+  return { units, members, roles, rules, permissions, projects, configs, domains, membership, sso };
 }
 
 const waiting = (d: AdminData) => d.domains.items.reduce((n, x) => n + x.pending_count, 0);
@@ -345,6 +359,16 @@ function Signed(p: {
           roles={data.roles}
           units={data.units}
           calls={domainCalls}
+          onChanged={() => void reload().catch(() => {})}
+        />
+      ) : null}
+      {data && section === 'sso' && p.session.enterprise ? (
+        <AdminSsoPage
+          providers={data.sso}
+          domains={data.domains.items}
+          roles={data.roles}
+          units={data.units}
+          calls={ssoCalls}
           onChanged={() => void reload().catch(() => {})}
         />
       ) : null}
