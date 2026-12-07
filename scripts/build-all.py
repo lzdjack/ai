@@ -41,6 +41,7 @@ GENERATORS = [
     ("gen-m2-gaps.py",),            # 依赖 gen-market 的市场页
     ("gen-plugin-dist.py",),        # 依赖 gen-market、gen-onboard、gen-onboard-m
     ("gen-plugin-manifest.py",),    # 依赖 gen-plugin-dist
+    ("gen-local-dir.py",),          # 依赖 gen-plugin-dist 的第 1 步
     ("gen-components.py",),
     ("gen-components-2.py",),
     ("gen-mobile-components.py",),
@@ -151,6 +152,8 @@ RENDERS = [
     ("v5/onboard-pc-1-new.html", "", "pages/PC-步骤器-1-新建连接器鉴权"),
     ("v5/onboard-pc-1.html", "", "pages/PC-步骤器-1-连接器与鉴权"),
     ("v5/onboard-pc-1-plugins.html", "", "pages/PC-步骤器-1-插件推荐"),
+    ("v5/onboard-pc-1-local.html", "", "pages/PC-步骤器-1-本机代码目录-未选"),
+    ("v5/onboard-pc-1-local-dirs.html", "", "pages/PC-步骤器-1-本机代码目录-增减目录"),
     ("v5/onboard-pc-2-tune.html", "", "pages/PC-步骤器-2-微调配置"),
     ("v5/onboard-pc-2-pick.html", "", "pages/PC-步骤器-2-挑选仓库"),
     ("v5/onboard-pc-2.html", "", "pages/PC-步骤器-2-授权项目与代码"),
