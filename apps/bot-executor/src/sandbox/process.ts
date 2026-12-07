@@ -128,6 +128,18 @@ const realOr = (p: string) => {
 const subpaths = (ps: string[]) =>
   [...new Set(ps.flatMap((p) => [p, realOr(p)]))].map((p) => `(subpath ${sbString(p)})`).join(' ');
 
+const literals = (ps: string[]) =>
+  [...new Set(ps.flatMap((p) => [p, realOr(p)]))].map((p) => `(literal ${sbString(p)})`).join(' ');
+const under = (p: string, root: string) => p === root || p.startsWith(root + path.sep);
+/** the folders above each of `own` that lie inside one of `shared`, the shared folder included */
+function ancestorsWithin(own: string[], shared: string[]): string[] {
+  const out: string[] = [];
+  for (const p of own)
+    for (let d = path.dirname(p); d !== path.dirname(d); d = path.dirname(d))
+      if (shared.some((s) => under(d, s))) out.push(d);
+  return out;
+}
+
 /** sandbox-exec profile; the last matching rule wins. */
 function seatbeltProfile(o: {
   denyRead: string[];
@@ -142,6 +154,9 @@ function seatbeltProfile(o: {
   if (o.shared.length) {
     rules.push(`(deny file-read* ${subpaths(o.shared)})`);
     if (o.own.length) rules.push(`(allow file-read* ${subpaths(o.own)})`);
+    // the folders down to its own may be looked at (stat, as `mkdir -p` does), not listed
+    const above = ancestorsWithin(o.own, o.shared);
+    if (above.length) rules.push(`(allow file-read-metadata ${literals(above)})`);
   }
   // after the run's own: nothing it mounts opens the user's keys again
   rules.push(`(deny file-read* ${subpaths(o.denyRead)})`);
