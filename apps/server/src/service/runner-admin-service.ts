@@ -105,7 +105,7 @@ export function createThisComputer(
     if (!name) throw new ApiFailure(400, 'runner.name_required');
     const { runnerId, token } = await issueEnrollToken(tx, ctx, {
       name,
-      roles: ['bot'],
+      roles: [req.role],
       personalOf: userId,
     });
     const runner = await one(tx, runnerId);

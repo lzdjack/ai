@@ -22,12 +22,14 @@ import {
   runnerKeys as runnerKeys_,
   runners,
   tickets,
+  users,
   workItems,
 } from '../src/db/schema/index.ts';
-import { insertRow, updateRow } from '../src/db/write.ts';
+import { createWorkspace, insertRow, updateRow } from '../src/db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
-import { revokeRunner } from '../src/service/runner-admin-service.ts';
+import { ModelProxyError, type ModelProxy } from '../src/service/model-proxy.ts';
+import { createThisComputer, revokeRunner } from '../src/service/runner-admin-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { startSysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -568,5 +570,127 @@ describe('远程执行器：隧道、吊销、轮换、签名（M3l）', () => {
     expect(
       (await rpc(server, r2, 'completeRoundStep', attest(next.attestKey, result))).status,
     ).toBe(200);
+  });
+});
+
+describe('PC 客户端里的本机执行器（M3j）', () => {
+  /** a personal space as signing up makes one, with a round waiting for an executor */
+  async function personalSpace(slug: string): Promise<Space> {
+    const [user] = await db.orm
+      .insert(users)
+      .values({ email: `${slug}@test.local`, displayName: slug })
+      .returning();
+    const { workspaceId, projectId } = await db.orm.transaction(async (tx) => {
+      const ctx = await createWorkspace(tx, user!.id, { kind: 'personal', slug, name: slug });
+      const p = await insertRow(tx, ctx, projects, { name: `${slug} project`, slug: 'main' });
+      return { workspaceId: ctx.workspaceId, projectId: p.id };
+    });
+    const s = { userId: user!.id, workspaceId, projectId, flowId: '' };
+    return { ...s, flowId: await startFlow(s) };
+  }
+  async function register(token: string): Promise<Runner> {
+    const keys = runnerKeys();
+    const r = await post(RUNNER_PATHS.registerRunner, { enroll_token: token, ...keys.fields });
+    expect(r.status).toBe(200);
+    return { id: r.body.runner_id as string, secret: keys.secret, attestKey: keys.attestKey };
+  }
+
+  it('「使用这台电脑」只在个人空间：登记成本人的个人执行器，接个人空间的单；个人执行器不接团队空间的单', async () => {
+    const team = await seedSpace(db, 'pc-team');
+    const thisComputer = (s: Space) =>
+      createThisComputer(db, s.userId, s.workspaceId, { name: '我的 MacBook', role: 'bot' });
+    await expect(thisComputer(team)).rejects.toMatchObject({
+      status: 409,
+      code: 'runner.personal_space_only',
+    });
+
+    const me = await personalSpace('pc-me');
+    const made = await thisComputer(me);
+    expect(made.runner).toMatchObject({ name: '我的 MacBook', roles: ['bot'] });
+    const [row] = await asUser(me, (tx) =>
+      tx.select().from(runners).where(eq(runners.id, made.runner.id)),
+    );
+    expect(row).toMatchObject({ scope: 'personal', ownerUserId: me.userId });
+    const mine = await register(made.token);
+    const [step] = (await heartbeat(mine, 2)).assigned;
+    expect(step?.flow_instance_id).toBe(me.flowId);
+    expect(await complete(mine, step!)).toMatchObject({ status: 200 });
+
+    // a personal executor that somehow belongs to a team space claims nothing there
+    const { token } = await asUser(team, (tx, ctx) =>
+      issueEnrollToken(tx, ctx, { name: 'stray', personalOf: team.userId }),
+    );
+    const stray = await register(token);
+    await startFlow(team);
+    expect((await heartbeat(stray, 2)).assigned).toEqual([]);
+  });
+
+  it('模型轮次经服务器：拿着这一步的租约才开得出来，没配模型如实报；收尾交回用量', async () => {
+    const opened: { token: string; o: object }[] = [];
+    let noModel = false;
+    const proxy: ModelProxy = {
+      info: () => Promise.reject(new Error('not used')),
+      try: () => Promise.reject(new Error('not used')),
+      openRound: async (token, o) => {
+        if (noModel) throw new ModelProxyError('/rounds', 409);
+        opened.push({ token, o });
+        return { api: 'openai-responses', model: 'server-model' };
+      },
+      closeRound: async () => ({
+        requests: 2,
+        failed: 0,
+        ms: 900,
+        input: 120,
+        output: 30,
+        cacheRead: 0,
+      }),
+    };
+    const withProxy = buildApp({
+      db,
+      runner: { leaseSeconds: 30, pollMs: 100 },
+      accounts: testAccounts().settings,
+      sources: testSources(),
+      modelProxy: proxy,
+    });
+    await withProxy.ready();
+    try {
+      const me = await personalSpace('pc-model');
+      const made = await createThisComputer(db, me.userId, me.workspaceId, {
+        name: 'pc',
+        role: 'bot',
+      });
+      const r = await register(made.token);
+      const [step] = (await heartbeat(r, 1)).assigned;
+      const held = {
+        work_item_id: step!.work_item_id,
+        lease_token: step!.lease_token,
+        fence: step!.fence,
+      };
+      const token = 'a'.repeat(64);
+      const open = (lease: typeof held) =>
+        rpc(withProxy, r, 'openModelRound', { ...lease, token, max_requests: 5, max_tokens: null });
+
+      expect(await open({ ...held, lease_token: crypto.randomUUID() })).toMatchObject({
+        status: 409,
+        body: { code: 'runner.lease_lost' },
+      });
+      expect(opened).toEqual([]);
+      expect(await open(held)).toMatchObject({
+        status: 200,
+        body: { api: 'openai-responses', model: 'server-model' },
+      });
+      expect(opened).toEqual([{ token, o: { max_requests: 5, max_tokens: null } }]);
+      noModel = true;
+      expect(await open(held)).toMatchObject({
+        status: 409,
+        body: { code: 'model.not_available' },
+      });
+      expect(await rpc(withProxy, r, 'closeModelRound', { token })).toMatchObject({
+        status: 200,
+        body: { requests: 2, input: 120, output: 30 },
+      });
+    } finally {
+      await withProxy.close();
+    }
   });
 });
