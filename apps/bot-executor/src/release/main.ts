@@ -10,9 +10,9 @@ import { kernelGit } from '@cloudcraft/kernel-git';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
 import { hostInfo } from '../runner/host.ts';
-import { loadOrEnroll } from '../runner/identity.ts';
+import { loadOrEnroll, rotateIdentity } from '../runner/identity.ts';
 import { startRunnerLoop } from '../runner/loop.ts';
-import { httpTransport } from '../runner/transport.ts';
+import { runnerTransport } from '../runner/transport.ts';
 import { releaseHandlers } from './steps.ts';
 
 const Env = Type.Object({
@@ -42,7 +42,14 @@ const log = (m: string) => console.log(`[release] ${m}`);
 // the core's own Git: a repository of it is merged with its own token (06 §12.5)
 const plugins = new Map<string, ConnectorPlugin>([[KERNEL_GIT, kernelGit()]]);
 
-const transport = httpTransport(env.CC_RUNNER_SERVER);
+// unbound (解绑) or no longer recognised: nothing it does would be accepted
+const shutdown = (code: number) => process.exit(code);
+const transport = runnerTransport(env.CC_RUNNER_SERVER, {
+  onRefused: (e) => {
+    log(`${e.message}: stopping`);
+    shutdown(3);
+  },
+});
 const creds = await loadOrEnroll({
   dir,
   server: env.CC_RUNNER_SERVER,
@@ -64,6 +71,7 @@ const loop = startRunnerLoop({
   slots: env.CC_RUNNER_SLOTS,
   host: hostInfo({ slots: env.CC_RUNNER_SLOTS }),
   handlerFor: (step) => handlers[String(step.config.action)] ?? null,
+  rotateKeys: () => rotateIdentity({ dir, transport, creds, keyRole: 'release_exec' }),
   log,
 });
 log(`up, ${env.CC_RUNNER_SLOTS} slot(s)`);

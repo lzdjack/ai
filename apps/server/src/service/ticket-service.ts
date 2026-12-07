@@ -109,6 +109,7 @@ import {
   secondReviewView,
   type SecondReviewSettings,
 } from './second-review-service.ts';
+import type { Attestation } from './runner-service.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
 import { attachmentsFor } from './evidence-service.ts';
@@ -1558,8 +1559,11 @@ export async function roundStepFinished(
   flowId: string,
   nodeRunId: string,
   outcome: 'done' | 'failed' | 'asked',
-  /** retried: the orchestrator runs it again by itself, nobody is asked (06 §5.8) */
-  o: { retried?: boolean; retries?: number } = {},
+  /**
+   * retried: the orchestrator runs it again by itself, nobody is asked (06 §5.8); attestation: the
+   * executor's signature of the result, kept with a replay verdict
+   */
+  o: { retried?: boolean; retries?: number; attestation?: Attestation } = {},
 ) {
   if (o.retried) return;
   const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flowId));
@@ -1596,6 +1600,7 @@ export async function roundStepFinished(
         round_id: round.id,
         verify_node_run_id: nodeRunId,
         fence_token: round.fenceToken,
+        ...(o.attestation ? { attestation: o.attestation } : {}),
       },
     });
 }
@@ -1915,6 +1920,8 @@ interface Pending {
   verdict: Record<string, unknown>;
   digests: Record<string, unknown>;
   verifyNodeRunId: string;
+  /** the executor's signature of the replay result; none when a person replayed it */
+  attestation: Attestation | null;
   rules: RiskRules;
 }
 
@@ -1928,7 +1935,12 @@ async function deliverOne(
   const pending = await withLeaseTx(db, lease, async (tx): Promise<Pending | null> => {
     const [item] = (
       await tx.execute<{
-        payload: { round_id: string; verify_node_run_id: string; fence_token?: number };
+        payload: {
+          round_id: string;
+          verify_node_run_id: string;
+          fence_token?: number;
+          attestation?: Attestation;
+        };
       }>(sql`select payload from work_items where id = ${lease.workItemId}`)
     ).rows;
     const [round] = await tx.select().from(rounds).where(eq(rounds.id, item!.payload.round_id));
@@ -2031,6 +2043,7 @@ async function deliverOne(
     return {
       round,
       verifyNodeRunId: verify.id,
+      attestation: item!.payload.attestation ?? null,
       // the review levels the workspace sets apply to every project (配置下发)
       rules: { ...((project?.rules ?? {}) as RiskRules), ...(await workspaceRiskRules(tx)) },
       verdict,
@@ -2171,6 +2184,7 @@ async function recordDelivery(
     verdict: p.verdict,
     digests: p.digests,
     passed: true,
+    attestation: p.attestation,
   });
   await updateRow(tx, ctx, rounds, round.id, {
     status: 'delivered',

@@ -1,6 +1,5 @@
 // /v1 routes of accounts, workspaces, invitations, notifications and the WebSocket (docs/06 §2.3,
 // §3.7, §10.1). Clients authenticate with `Authorization: Bearer <access token>`.
-import websocket from '@fastify/websocket';
 import {
   AcceptInvitationRequest,
   ChangePasswordRequest,
@@ -502,7 +501,6 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
     const h = await startHub(db);
     hub = h;
     f.addHook('onClose', async () => h.close());
-    await f.register(websocket);
     f.post(
       '/v1/ws-ticket',
       { schema: { body: WsTicketRequest, response: { 200: WsTicket } } },

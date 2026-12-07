@@ -41,6 +41,7 @@ import { createCollectedTicket } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space, servePlugins } from './fixtures.ts';
+import { rpc, runnerKeys } from './runner-rpc.ts';
 
 const sha = () => crypto.randomBytes(20).toString('hex');
 
@@ -267,24 +268,15 @@ async function enroll(roles: string[]) {
     { userId: A.userId, workspaceId: A.workspaceId },
     (tx, ctx) => issueEnrollToken(tx, ctx, { name: roles.join('+'), roles }),
   );
-  const keys = crypto.generateKeyPairSync('x25519');
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
-  const pub = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const keys = runnerKeys(roles.includes('release') ? 'release_exec' : 'bot_exec');
   const reg = await call(
     'POST',
     RUNNER_PATHS.registerRunner,
-    {
-      enroll_token: token,
-      [roles.includes('release') ? 'release_exec_public_key' : 'bot_exec_public_key']: pub,
-      secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
-    },
+    { enroll_token: token, ...keys.fields },
     '',
   );
   expect(reg.status).toBe(200);
-  return {
-    auth: `Runner ${reg.body.runner_id as string}:${secret}`,
-    key: keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-  };
+  return { auth: `Runner ${reg.body.runner_id as string}:${keys.secret}`, key: keys.execKey };
 }
 
 beforeAll(async () => {
@@ -365,9 +357,8 @@ const lease = (s: StepAssignment) => ({
 /** Polls a runner until it gets a step of the flow (cc-sys and the lock may take a moment). */
 async function take(auth: string, flowId: string) {
   for (let i = 0; i < 100; i++) {
-    const hb = (
-      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, auth)
-    ).body as unknown as HeartbeatResponse;
+    const hb = (await rpc(server, auth, 'heartbeatAndPoll', { free_slots: 1, leases: [] }))
+      .body as unknown as HeartbeatResponse;
     const s = hb.assigned.find((x) => x.flow_instance_id === flowId);
     if (s) return s;
     await new Promise((r) => setTimeout(r, 50));
@@ -381,12 +372,12 @@ async function complete(
   output: Record<string, unknown>,
   error?: string,
 ) {
-  const r = await call(
-    'POST',
-    RUNNER_PATHS.completeRoundStep,
-    { ...lease(s), outcome: error ? 'failed' : 'done', output, ...(error ? { error } : {}) },
-    auth,
-  );
+  const r = await rpc(server, auth, 'completeRoundStep', {
+    ...lease(s),
+    outcome: error ? 'failed' : 'done',
+    output,
+    ...(error ? { error } : {}),
+  });
   expect(r.status).toBe(200);
 }
 
@@ -434,12 +425,12 @@ async function finishRound(first: StepAssignment, branch: string, head = sha()) 
               pushed: [{ repo: 'demo-web', branch, head_sha: head }],
             })
           : {};
-    const r = await call(
-      'POST',
-      RUNNER_PATHS.completeRoundStep,
-      { ...lease(step), outcome: 'done', output, take_next: true },
-      botAuth,
-    );
+    const r = await rpc(server, botAuth, 'completeRoundStep', {
+      ...lease(step),
+      outcome: 'done',
+      output,
+      take_next: true,
+    });
     step = r.body.next as StepAssignment | undefined;
   }
   return head;
@@ -510,7 +501,7 @@ async function releaseRows(ticketId: string, auth?: string) {
 async function playMerge(flowId: string, branchHead: (target: string) => void) {
   const s = await take(relAuth, flowId);
   expect(s.config.action).toBe('merge');
-  const env = await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(s), relAuth);
+  const env = await rpc(server, relAuth, 'fetchStepSecrets', lease(s));
   const secrets = openFromServer(relKey, env.body as never) as unknown as StepSecrets;
   const mr = mrs.get(String(s.config.mr_iid))!;
   merged.push({
@@ -532,9 +523,7 @@ async function playRelease(flowId: string, ref: string, mergeSha: string, target
   const build = await take(botAuth, flowId);
   expect(build.config).toMatchObject({ action: 'build', ref, target_repo: target });
   // the build sandbox gets no account: step secrets are for the release executor only
-  expect((await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(build), botAuth)).status).toBe(
-    403,
-  );
+  expect((await rpc(server, botAuth, 'fetchStepSecrets', lease(build))).status).toBe(403);
   const commit = sha();
   ancestry.set(commit, new Set([mergeSha, ...(ancestry.get(mergeSha) ?? [])]));
   const file = Buffer.from(`<h1>${commit}</h1>`);
@@ -571,7 +560,7 @@ async function playRelease(flowId: string, ref: string, mergeSha: string, target
   const rel = await take(relAuth, flowId);
   const secrets = openFromServer(
     relKey,
-    (await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(rel), relAuth)).body as never,
+    (await rpc(server, relAuth, 'fetchStepSecrets', lease(rel))).body as never,
   ) as unknown as StepSecrets;
   return { build, rel, secrets, version, commit };
 }
@@ -831,12 +820,11 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     // the late write-back of the dead attempt is refused
     expect(
       (
-        await call(
-          'POST',
-          RUNNER_PATHS.completeRoundStep,
-          { ...lease(p.rel), outcome: 'done', output: {} },
-          relAuth,
-        )
+        await rpc(server, relAuth, 'completeRoundStep', {
+          ...lease(p.rel),
+          outcome: 'done',
+          output: {},
+        })
       ).status,
     ).toBe(409);
 
@@ -1012,12 +1000,12 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     ]);
     const s = await take(botAuth, r2.flow_id);
     expect(s.config.branch).toBe(branch);
-    const fix = await call(
-      'POST',
-      RUNNER_PATHS.completeRoundStep,
-      { ...lease(s), outcome: 'done', output: {}, take_next: true },
-      botAuth,
-    );
+    const fix = await rpc(server, botAuth, 'completeRoundStep', {
+      ...lease(s),
+      outcome: 'done',
+      output: {},
+      take_next: true,
+    });
     const next = fix.body.next as StepAssignment;
     expect((next.config.material as { review: unknown }).review).toEqual({
       round_no: 1,
@@ -1255,12 +1243,12 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect(r2.cause).toBe('code_rejected');
     const prep = await take(botAuth, r2.flow_id);
     expect(prep.node_key).toBe('prepare');
-    const after = await call(
-      'POST',
-      RUNNER_PATHS.completeRoundStep,
-      { ...lease(prep), outcome: 'done', output: {}, take_next: true },
-      botAuth,
-    );
+    const after = await rpc(server, botAuth, 'completeRoundStep', {
+      ...lease(prep),
+      outcome: 'done',
+      output: {},
+      take_next: true,
+    });
     // the AI step is not run again: the check replays what round 1 delivered
     const check =
       (after.body.next as StepAssignment | undefined) ?? (await take(botAuth, r2.flow_id));
@@ -1565,12 +1553,12 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
                 pushed: changed.map((repo) => ({ repo, branch, head_sha: head[repo] })),
               })
             : {};
-      const r = await call(
-        'POST',
-        RUNNER_PATHS.completeRoundStep,
-        { ...lease(step), outcome: 'done', output, take_next: true },
-        botAuth,
-      );
+      const r = await rpc(server, botAuth, 'completeRoundStep', {
+        ...lease(step),
+        outcome: 'done',
+        output,
+        take_next: true,
+      });
       step = r.body.next as StepAssignment | undefined;
     }
     await approve(id, 1);
@@ -1839,12 +1827,12 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
                 pushed: [{ repo: 'demo-kit', branch, head_sha: head }],
               })
             : {};
-      const r = await call(
-        'POST',
-        RUNNER_PATHS.completeRoundStep,
-        { ...lease(step), outcome: 'done', output, take_next: true },
-        botAuth,
-      );
+      const r = await rpc(server, botAuth, 'completeRoundStep', {
+        ...lease(step),
+        outcome: 'done',
+        output,
+        take_next: true,
+      });
       step = r.body.next as StepAssignment | undefined;
     }
     await approve(id, 1);
@@ -2124,31 +2112,26 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     const q = await collected(tita, 'OKR-413');
     let step: StepAssignment | undefined = await take(botAuth, q.flowId);
     while (step) {
-      const r = await call(
-        'POST',
-        RUNNER_PATHS.completeRoundStep,
-        {
-          ...lease(step),
-          outcome: 'done',
-          output:
-            step.node_key === 'fix'
-              ? {
-                  diagnosis: {
-                    category: 'third_party',
-                    root_cause: 'r',
-                    summary: 's',
-                    attempts: ['a'],
-                  },
-                  changes: [],
-                  touched_tests: [],
-                }
-              : step.node_key === 'verify'
-                ? { diagnosis: true, verdict: {} }
-                : {},
-          take_next: true,
-        },
-        botAuth,
-      );
+      const r = await rpc(server, botAuth, 'completeRoundStep', {
+        ...lease(step),
+        outcome: 'done',
+        output:
+          step.node_key === 'fix'
+            ? {
+                diagnosis: {
+                  category: 'third_party',
+                  root_cause: 'r',
+                  summary: 's',
+                  attempts: ['a'],
+                },
+                changes: [],
+                touched_tests: [],
+              }
+            : step.node_key === 'verify'
+              ? { diagnosis: true, verdict: {} }
+              : {},
+        take_next: true,
+      });
       step = r.body.next as StepAssignment | undefined;
     }
     await approve(q.id, 1);
@@ -2317,7 +2300,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     const s = await take(relAuth, await rollbackFlow(before));
     const secrets = openFromServer(
       relKey,
-      (await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(s), relAuth)).body as never,
+      (await rpc(server, relAuth, 'fetchStepSecrets', lease(s))).body as never,
     ) as unknown as StepSecrets;
     await complete(relAuth, s, output);
     return { r: await pressed, s, secrets };
@@ -2610,7 +2593,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     expect(refusal(await press('history', place))).toBe('rollback.no_executor');
     expect(await flows()).toEqual(before);
 
-    await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 0, leases: [] }, relAuth);
+    await rpc(server, relAuth, 'heartbeatAndPoll', { free_slots: 0, leases: [] });
     expect(data(await press('targets')).release_executor).toMatchObject({ online: true });
     const h = await reading('history', place, { items: [] });
     expect(data(h.r).items).toEqual([]);
@@ -2627,9 +2610,8 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     expect((await view(queued.id)).release_tasks[0]!.status).toBe('paused');
     // the executor is publishing: the rollback waits for that step to end
     const flowId = await flowOf(String(row.id));
-    const hb = (
-      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, relAuth)
-    ).body as unknown as HeartbeatResponse;
+    const hb = (await rpc(server, relAuth, 'heartbeatAndPoll', { free_slots: 1, leases: [] }))
+      .body as unknown as HeartbeatResponse;
     expect(hb.assigned.map((x) => x.flow_instance_id)).not.toContain(flowId);
     await complete(relAuth, p.rel, { revision: String(seq + 1) });
     const v = await view(running.id);
@@ -2685,9 +2667,8 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     const row = data(await confirm((await previewed()).preview.preview_id));
     const s = await take(relAuth, await flowOf(String(row.id)));
     const late = await toProduction('回滚期间发起的单');
-    const hb = (
-      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, botAuth)
-    ).body as unknown as HeartbeatResponse;
+    const hb = (await rpc(server, botAuth, 'heartbeatAndPoll', { free_slots: 1, leases: [] }))
+      .body as unknown as HeartbeatResponse;
     expect(hb.assigned.map((x) => x.flow_instance_id)).not.toContain(late.flowId);
     expect((await view(late.id)).release_tasks[0]!.status).toBe('waiting_lock');
     await complete(relAuth, s, matched);

@@ -68,6 +68,8 @@ export const ConfigSchema = Type.Object({
   // 执行器租约（06 §2.12、§5.8）：租约时长、执行器多久来领一次活、后台多久回收一次过期租约
   CC_RUNNER_LEASE_SECONDS: Type.Integer({ minimum: 2, default: 60 }),
   CC_RUNNER_POLL_MS: Type.Integer({ minimum: 200, default: 5000 }),
+  // 执行器密钥用多少天就换（06 §2.10）：到期后不再派新活，空闲时执行器换一套新密钥，旧的当场作废
+  CC_RUNNER_KEY_DAYS: Type.Integer({ minimum: 1, default: 90 }),
   CC_SYS_REAP_INTERVAL_MS: Type.Integer({ minimum: 200, default: 15000 }),
   // 账号（06 §10.1、§2.9）：访问令牌签名密钥、验证码哈希的 pepper（dev:up 自动生成）；每个维度每小时
   // 最多几次登录 / 发验证码 / 试邀请口令；邀请链接里用的对外地址

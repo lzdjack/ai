@@ -34,6 +34,7 @@ import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { ModelGateway, ModelProxy } from '../src/service/model-proxy.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { rpc, runnerKeys as newRunnerKeys } from './runner-rpc.ts';
 
 let t: TestDb;
 let db: Db;
@@ -94,19 +95,11 @@ async function call<T = Record<string, unknown>>(
 }
 
 async function enroll(token: string, release = false) {
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
-  const key = crypto
-    .generateKeyPairSync('x25519')
-    .publicKey.export({ type: 'spki', format: 'der' })
-    .toString('base64');
+  const keys = newRunnerKeys(release ? 'release_exec' : 'bot_exec');
   const r = await call<{ runner_id: string }>('POST', RUNNER_PATHS.registerRunner, {
-    body: {
-      enroll_token: token,
-      [release ? 'release_exec_public_key' : 'bot_exec_public_key']: key,
-      secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
-    },
+    body: { enroll_token: token, ...keys.fields },
   });
-  return { status: r.status, runner: { id: r.body.runner_id, secret } };
+  return { status: r.status, runner: { id: r.body.runner_id, secret: keys.secret } };
 }
 
 const HOST: RunnerHost = {
@@ -122,10 +115,14 @@ const HOST: RunnerHost = {
 };
 
 const heartbeat = (runner: { id: string; secret: string }, freeSlots = 0) =>
-  call<HeartbeatResponse>('POST', RUNNER_PATHS.heartbeatAndPoll, {
-    runner,
-    body: { free_slots: freeSlots, leases: [], host: HOST },
-  });
+  rpc(server, runner, 'heartbeatAndPoll', {
+    free_slots: freeSlots,
+    leases: [],
+    host: HOST,
+  }) as Promise<{
+    status: number;
+    body: HeartbeatResponse;
+  }>;
 
 const list = async () =>
   (await call<{ items: RunnerSummary[] }>('GET', `${ws()}/runners`)).body.items;
@@ -237,7 +234,7 @@ describe('设置 → 执行器', () => {
     const keys = await asUser((tx) =>
       tx.select().from(runnerKeys).where(eq(runnerKeys.runnerId, runner.id)),
     );
-    expect(keys.map((k) => k.status)).toEqual(['revoked']);
+    expect(keys.map((k) => k.status)).toEqual(['revoked', 'revoked']);
     expect(
       (await call('POST', `${ws()}/runners/${runner.id}/drain`, { body: { drain_mode: true } }))
         .body.code,
@@ -461,16 +458,13 @@ describe('设置 → 全局 AI', () => {
     const step = (await heartbeat(runner, 4)).body.assigned.find(
       (s) => s.flow_instance_id === flow,
     )!;
-    const done = await call('POST', RUNNER_PATHS.completeRoundStep, {
-      runner,
-      body: {
-        work_item_id: step.work_item_id,
-        lease_token: step.lease_token,
-        fence: step.fence,
-        outcome: 'done',
-        output: {
-          usage: { requests: 4, failed: 1, ms: 6000, input: 10, output: 5, cacheRead: 0 },
-        },
+    const done = await rpc(server, runner, 'completeRoundStep', {
+      work_item_id: step.work_item_id,
+      lease_token: step.lease_token,
+      fence: step.fence,
+      outcome: 'done',
+      output: {
+        usage: { requests: 4, failed: 1, ms: 6000, input: 10, output: 5, cacheRead: 0 },
       },
     });
     expect(done).toMatchObject({ status: 200 });

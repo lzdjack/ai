@@ -1,5 +1,6 @@
-// RunnerTransport over HTTP (docs/06 §5.3a): POST + JSON, frames capped at 64 KB. Authorization is
-// `Runner <runner_id>:<secret>` on every call except enrollment, which carries its one-time token.
+// RunnerTransport (docs/06 §5.3a). Control calls go through the tunnel (runner-tunnel.ts); what is
+// not a control frame stays HTTPS: enrollment, which carries its one-time token, and files, with
+// `Authorization: Runner <runner_id>:<secret>`.
 import fs from 'node:fs';
 import {
   ARTIFACT_LIMIT,
@@ -21,17 +22,23 @@ import {
   RUNNER_PATHS,
   RegisterRunnerRequest,
   RegisterRunnerResponse,
+  RotateKeysRequest,
+  RotateKeysResponse,
   UploadEvidenceRequest,
+  type RunnerRpc,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Static, TSchema } from 'typebox';
 import { RunnerAuthError, type Db } from '../db/client.ts';
 import {
   completeRoundStep,
   heartbeatAndPoll,
   registerRunner,
+  rotateKeys,
   type RunnerSettings,
   fetchCredential,
 } from '../service/runner-service.ts';
+import { runnerTunnel, type RunnerAuth, type TunnelRpc } from './runner-tunnel.ts';
 import { ARTIFACT_LINK_PATH, artifactOfLink, type LinkParts } from '../service/artifact-links.ts';
 import { uploadEvidence } from '../service/evidence-service.ts';
 import {
@@ -66,24 +73,6 @@ export function runnerRoutes(
     { ...opts, schema: { body: RegisterRunnerRequest, response: { 200: RegisterRunnerResponse } } },
     (req) => registerRunner(db, s, req.body),
   );
-  app.post<{ Body: HeartbeatRequest }>(
-    RUNNER_PATHS.heartbeatAndPoll,
-    { ...opts, schema: { body: HeartbeatRequest, response: { 200: HeartbeatResponse } } },
-    (req) => heartbeatAndPoll(db, s, runnerAuth(req), req.body),
-  );
-  app.post<{ Body: CompleteStepRequest }>(
-    RUNNER_PATHS.completeRoundStep,
-    { ...opts, schema: { body: CompleteStepRequest, response: { 200: CompleteStepResponse } } },
-    async (req) => {
-      const next = await completeRoundStep(db, s, runnerAuth(req), req.body);
-      return { accepted: true, ...(next ? { next } : {}) };
-    },
-  );
-  app.post<{ Body: FetchCredentialRequest }>(
-    RUNNER_PATHS.fetchCredential,
-    { ...opts, schema: { body: FetchCredentialRequest, response: { 200: CredentialEnvelope } } },
-    (req) => fetchCredential(db, sources, runnerAuth(req), req.body),
-  );
   // screenshots are bigger than a control frame: one file per call, base64 in JSON
   app.post<{ Body: UploadEvidenceRequest }>(
     RUNNER_PATHS.uploadEvidence,
@@ -93,7 +82,7 @@ export function runnerRoutes(
     },
     (req) => uploadEvidence(db, evidenceDir, runnerAuth(req), req.body),
   );
-  // delivery steps (06 §7.1): craft build output in, artifact files out, the release step's accounts
+  // delivery steps (06 §7.1): craft build output in, artifact files out
   app.post<{ Body: UploadArtifactRequest }>(
     RUNNER_PATHS.uploadArtifact,
     {
@@ -107,30 +96,51 @@ export function runnerRoutes(
     { ...opts, schema: { body: FetchArtifactRequest } },
     (req) => fetchArtifact(db, artifactDir, runnerAuth(req), req.body),
   );
-  app.post<{ Body: HeldLease }>(
-    RUNNER_PATHS.fetchStepSecrets,
-    { ...opts, schema: { body: HeldLease, response: { 200: CredentialEnvelope } } },
-    (req) => fetchStepSecrets(db, sources, runnerAuth(req), req.body),
-  );
-  app.post<{ Body: CheckAncestryRequest }>(
-    RUNNER_PATHS.checkAncestry,
-    { ...opts, schema: { body: CheckAncestryRequest } },
-    (req) => checkAncestry(db, sources, runnerAuth(req), req.body),
-  );
-  app.post<{ Body: ProviderCallRequest }>(
-    RUNNER_PATHS.providerCall,
-    { ...opts, schema: { body: ProviderCallRequest, response: { 200: ProviderCallResult } } },
-    (req) => providerCall(db, sources, runnerAuth(req), req.body),
-  );
   // a connector service fetches the files it publishes by the short-lived link it was handed
   app.get<{ Params: LinkParts }>(`${ARTIFACT_LINK_PATH}/:ws/:sha/:exp/:mac`, async (req, reply) => {
     const file = artifactOfLink(sources.masterKey, artifactDir, req.params);
     if (!file) return reply.code(404).send({ code: 'artifact.not_found', message: 'not found' });
     return reply.type('application/octet-stream').send(fs.createReadStream(file));
   });
-  app.post<{ Body: HeldLease }>(
-    RUNNER_PATHS.mergeOnServer,
-    { ...opts, schema: { body: HeldLease, response: { 200: MergeOnServerResult } } },
-    (req) => mergeOnServer(db, sources, runnerAuth(req), req.body),
-  );
+
+  const rpc = <B extends TSchema>(
+    body: B,
+    run: (auth: RunnerAuth, b: Static<B>) => Promise<unknown>,
+    reply?: TSchema,
+  ): TunnelRpc => ({ body, run: run as TunnelRpc['run'], ...(reply ? { reply } : {}) });
+  const rpcs: Record<RunnerRpc, TunnelRpc> = {
+    heartbeatAndPoll: rpc(
+      HeartbeatRequest,
+      (a, b) => heartbeatAndPoll(db, s, a, b),
+      HeartbeatResponse,
+    ),
+    completeRoundStep: rpc(
+      CompleteStepRequest,
+      async (a, b) => {
+        const next = await completeRoundStep(db, s, a, b);
+        return { accepted: true, ...(next ? { next } : {}) };
+      },
+      CompleteStepResponse,
+    ),
+    fetchCredential: rpc(
+      FetchCredentialRequest,
+      (a, b) => fetchCredential(db, sources, a, b),
+      CredentialEnvelope,
+    ),
+    // delivery steps (06 §7.1): the release step's accounts, ancestry and merges on the platform
+    fetchStepSecrets: rpc(
+      HeldLease,
+      (a, b) => fetchStepSecrets(db, sources, a, b),
+      CredentialEnvelope,
+    ),
+    checkAncestry: rpc(CheckAncestryRequest, (a, b) => checkAncestry(db, sources, a, b)),
+    mergeOnServer: rpc(HeldLease, (a, b) => mergeOnServer(db, sources, a, b), MergeOnServerResult),
+    providerCall: rpc(
+      ProviderCallRequest,
+      (a, b) => providerCall(db, sources, a, b),
+      ProviderCallResult,
+    ),
+    rotateKeys: rpc(RotateKeysRequest, (a, b) => rotateKeys(db, a, b), RotateKeysResponse),
+  };
+  runnerTunnel(app, db, rpcs);
 }

@@ -16,7 +16,6 @@ import {
 } from '@cloudcraft/core-protocol';
 import { asc, eq } from 'drizzle-orm';
 import { spawn, type ChildProcess } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,6 +47,7 @@ import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { rpc, runnerKeys } from './runner-rpc.ts';
 
 const FILE = `name: 测试环境一键发布
 version: 1.0.0
@@ -337,35 +337,24 @@ async function post(url: string, body: unknown, r?: Runner) {
 }
 async function enroll(name: string): Promise<Runner> {
   const { token: one } = await inA((tx, ctx) => issueEnrollToken(tx, ctx, { name }));
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
-  const r = await post(RUNNER_PATHS.registerRunner, {
-    enroll_token: one,
-    bot_exec_public_key: crypto
-      .generateKeyPairSync('x25519')
-      .publicKey.export({ type: 'spki', format: 'der' })
-      .toString('base64'),
-    secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
-  });
-  return { id: r.body.runner_id as string, secret };
+  const keys = runnerKeys();
+  const r = await post(RUNNER_PATHS.registerRunner, { enroll_token: one, ...keys.fields });
+  return { id: r.body.runner_id as string, secret: keys.secret };
 }
 async function poll(r: Runner) {
-  const { body } = await post(RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, r);
+  const { body } = await rpc(server, r, 'heartbeatAndPoll', { free_slots: 1, leases: [] });
   return (body as unknown as HeartbeatResponse).assigned[0];
 }
 const work = (r: Runner) => until('a command', () => poll(r));
 const finish = (r: Runner, s: StepAssignment, outcome: 'done' | 'failed' = 'done') =>
-  post(
-    RUNNER_PATHS.completeRoundStep,
-    {
-      work_item_id: s.work_item_id,
-      lease_token: s.lease_token,
-      fence: s.fence,
-      outcome,
-      output: { repo: s.repos[0]!.name, text: 'ok' },
-      ...(outcome === 'failed' ? { error: 'exit 1' } : {}),
-    },
-    r,
-  );
+  rpc(server, r, 'completeRoundStep', {
+    work_item_id: s.work_item_id,
+    lease_token: s.lease_token,
+    fence: s.fence,
+    outcome,
+    output: { repo: s.repos[0]!.name, text: 'ok' },
+    ...(outcome === 'failed' ? { error: 'exit 1' } : {}),
+  });
 
 describe('YAML 插件（06 §12.1 L1）', () => {
   let own: CustomPlugin;

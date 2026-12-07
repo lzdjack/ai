@@ -337,6 +337,8 @@ export async function startHarness(
     asOwner,
     startExecutor,
     killExecutor,
+    /** where the Bot executor keeps its identity (credentials.json, keys) */
+    runnerDir,
     /** the release executor (06 §1.2): its own process, identity and release_exec key; restartable */
     startReleaseExecutor: (env: Record<string, string | undefined> = {}) =>
       spawnRunner('release', env),

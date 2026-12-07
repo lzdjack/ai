@@ -1,13 +1,14 @@
 // HTTP entry of cc-app (docs/06 §1.2): request ids, the ApiError shape, a health check and the
-// RunnerTransport routes (E1) and the /v1 account routes with the WebSocket (P2; routes → service →
-// repo, contracts in core-protocol).
+// RunnerTransport (HTTPS calls and the control tunnel) and the /v1 account routes with the WebSocket
+// (P2; routes → service → repo, contracts in core-protocol).
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import type { ApiError } from '@cloudcraft/core-protocol';
+import { RUNNER_FRAME_LIMIT, type ApiError } from '@cloudcraft/core-protocol';
+import websocket from '@fastify/websocket';
 import Fastify, { type FastifyError, type RouteOptions } from 'fastify';
-import { LeaseLostError, RunnerAuthError, type Db } from './db/client.ts';
-import { NotFoundError, RevConflictError } from './db/write.ts';
+import type { Db } from './db/client.ts';
+import { apiErrorOf } from './routes/api-error.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { adminRoutes } from './routes/admin-routes.ts';
 import { adminWebRoutes } from './routes/admin-web.ts';
@@ -31,9 +32,8 @@ import { runnerRoutes } from './routes/runner-routes.ts';
 import { sourceRoutes } from './routes/source-routes.ts';
 import type { SourceSettings } from './service/source-service.ts';
 import type { AccountSettings } from './service/account-service.ts';
-import { ApiFailure } from './service/errors.ts';
-import { hasText, localeOf, tr } from './service/i18n.ts';
-import { OutputTooLargeError, type RunnerSettings } from './service/runner-service.ts';
+import { localeOf } from './service/i18n.ts';
+import type { RunnerSettings } from './service/runner-service.ts';
 import type { PluginSettings } from './service/plugin-event-service.ts';
 import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-view-service.ts';
 
@@ -86,30 +86,11 @@ export function buildApp(o: {
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
     const send = (status: number, body: ApiError) => reply.status(status).send(body);
-    if (err instanceof ApiFailure) {
-      if (err.retryAfter) reply.header('retry-after', String(err.retryAfter));
-      const key = `error.${err.code}`;
-      return send(err.status, {
-        code: err.code,
-        // a text may name what the failure carries ({branch}, {error_raw})
-        message: hasText(key)
-          ? tr(
-              key,
-              err.data as Record<string, string> | undefined,
-              localeOf(req.headers['accept-language']),
-            )
-          : err.code,
-        ...(err.data === undefined ? {} : { data: err.data }),
-      });
+    const known = apiErrorOf(err, localeOf(req.headers['accept-language']));
+    if (known) {
+      if (known.retryAfter) reply.header('retry-after', String(known.retryAfter));
+      return send(known.status, known.body);
     }
-    if (err instanceof NotFoundError) return send(404, { code: err.code, message: err.message });
-    if (err instanceof RevConflictError)
-      return send(409, { code: err.code, message: err.message, data: { rev: err.currentRev } });
-    if (err instanceof RunnerAuthError) return send(401, { code: err.code, message: err.message });
-    if (err instanceof LeaseLostError)
-      return send(409, { code: 'runner.lease_lost', message: err.message });
-    if (err instanceof OutputTooLargeError)
-      return send(413, { code: err.code, message: err.message });
     if (err.validation) return send(400, { code: 'common.invalid_request', message: err.message });
     if (err.statusCode === 413)
       return send(413, { code: 'common.payload_too_large', message: err.message });
@@ -117,6 +98,9 @@ export function buildApp(o: {
     return send(500, { code: 'common.internal', message: 'internal error' });
   });
 
+  // one WebSocket server for the client change stream and the executors' control tunnel; nothing
+  // either receives is bigger than a control frame
+  app.register(websocket, { options: { maxPayload: RUNNER_FRAME_LIMIT } });
   runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir);
   accountRoutes(app, o.db, o.accounts);
   adminRoutes(app, o.db, o.accounts);

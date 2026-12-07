@@ -33,11 +33,11 @@ export {
 } from './sandbox/deps.ts';
 export {
   RunnerApiError,
-  httpTransport,
+  runnerTransport,
   type RunnerCredentials,
   type RunnerTransport,
 } from './runner/transport.ts';
-export { loadOrEnroll } from './runner/identity.ts';
+export { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
 export {
   startRunnerLoop,
   type RunnerLoop,

@@ -1,10 +1,9 @@
 // RunnerTransport (docs/06 §5.3a, §2.12): how an executor talks to cc-app. Executors never connect
-// to the database; every call is authenticated by the runner's long-term secret, and every write-back
-// carries the lease token and fence it was handed, so a runner that lost its lease cannot write.
-//
-// Implemented now (E1): registerRunner, heartbeatAndPoll, completeRoundStep, over HTTP POST with JSON
-// bodies of at most RUNNER_FRAME_LIMIT bytes. A step's log goes up whole when the step ends
-// (uploadEvidence, P11a); reportRoundEvent and streamLogChunk are not there yet.
+// to the database and open no port: control calls go through one outbound WebSocket tunnel
+// (RUNNER_TUNNEL_PATH), frames of at most RUNNER_FRAME_LIMIT bytes; enrollment and files (evidence,
+// artifacts) are outbound HTTPS. Every call is authenticated by the runner's long-term secret, every
+// write-back carries the lease token and fence it was handed, so a runner that lost its lease cannot
+// write, and is signed with the runner's attest key, so a result nobody signed is refused.
 import { Type, type Static } from 'typebox';
 import { EVIDENCE_TYPES } from './round-record.ts';
 
@@ -13,18 +12,59 @@ export const RUNNER_FRAME_LIMIT = 64 * 1024;
 /** structured output of one step, inside a frame */
 export const STEP_OUTPUT_LIMIT = 16 * 1024;
 
+/** Calls that are not control frames: enrollment (no secret yet) and files, over HTTPS. */
 export const RUNNER_PATHS = {
   registerRunner: '/v1/runner/register',
-  heartbeatAndPoll: '/v1/runner/heartbeat',
-  completeRoundStep: '/v1/runner/complete',
-  fetchCredential: '/v1/runner/credential',
   uploadEvidence: '/v1/runner/evidence',
   uploadArtifact: '/v1/runner/artifact',
   fetchArtifact: '/v1/runner/artifact/fetch',
-  fetchStepSecrets: '/v1/runner/step-secrets',
-  checkAncestry: '/v1/runner/ancestry',
-  mergeOnServer: '/v1/runner/merge',
-  providerCall: '/v1/runner/provider-call',
+} as const;
+
+/** The control tunnel: the executor dials out, says hello with its secret, then sends calls. */
+export const RUNNER_TUNNEL_PATH = '/v1/runner/tunnel';
+
+/** Control calls through the tunnel (TunnelRequest.method). */
+export const RUNNER_RPCS = [
+  'heartbeatAndPoll',
+  'completeRoundStep',
+  'fetchCredential',
+  'fetchStepSecrets',
+  'checkAncestry',
+  'mergeOnServer',
+  'providerCall',
+  'rotateKeys',
+] as const;
+export type RunnerRpc = (typeof RUNNER_RPCS)[number];
+
+/** First frame on a tunnel; the server answers TunnelWelcome or closes with RUNNER_CLOSE.unauthorized. */
+export const TunnelHello = Type.Object({
+  op: Type.Literal('hello'),
+  runner_id: Type.String({ format: 'uuid' }),
+  secret: Type.String({ minLength: 20, maxLength: 200 }),
+});
+export type TunnelHello = Static<typeof TunnelHello>;
+export const TunnelWelcome = Type.Object({ op: Type.Literal('welcome') });
+export type TunnelWelcome = Static<typeof TunnelWelcome>;
+
+/** One call; any number may be in flight, each answered by its id. */
+export const TunnelRequest = Type.Object({
+  id: Type.Integer({ minimum: 0 }),
+  method: Type.Union(RUNNER_RPCS.map((m) => Type.Literal(m))),
+  body: Type.Unknown(),
+});
+export type TunnelRequest = Static<typeof TunnelRequest>;
+
+/** The answer to a call: its result, or the ApiError an HTTP call would have had, with its status. */
+export type TunnelReply =
+  | { id: number; result: unknown }
+  | { id: number; error: { status: number; code: string; message: string; data?: unknown } };
+
+/** Why the server closed a tunnel; the executor does not dial again with the same secret. */
+export const RUNNER_CLOSE = {
+  /** hello missing, late or with a secret that does not match */
+  unauthorized: 4401,
+  /** the runner was unbound (解绑) while connected */
+  revoked: 4403,
 } as const;
 
 /** A built target's files in one upload (M1: the server keeps them on disk, 06 §7.1 craft build). */
@@ -49,6 +89,8 @@ export const RegisterRunnerRequest = Type.Object({
    * only to it. A runner registers exactly one of the two.
    */
   release_exec_public_key: Type.Optional(Type.String({ minLength: 40, maxLength: 200 })),
+  /** Ed25519 public key (base64 SPKI DER) the runner signs its results with (attest) */
+  attest_public_key: Type.String({ minLength: 40, maxLength: 200 }),
   /** sha256 of the long-term secret the runner generated; the secret itself is never sent */
   secret_sha256: Type.String({ pattern: '^[0-9a-f]{64}$' }),
 });
@@ -180,6 +222,11 @@ export const HeartbeatResponse = Type.Object({
    * its running steps are written back. Optional so older executors keep working.
    */
   drain_mode: Type.Optional(Type.Boolean()),
+  /**
+   * The runner's keys are older than the workspace allows (CC_RUNNER_KEY_DAYS): it is handed nothing
+   * new, and once it holds no lease it is told to replace them with rotateKeys.
+   */
+  rotate_keys: Type.Optional(Type.Boolean()),
   /** people's notes for AI steps it runs (06 §5.5), until it reports them read */
   supplements: Type.Optional(
     Type.Array(
@@ -218,6 +265,11 @@ export const CompleteStepRequest = Type.Object({
   take_next: Type.Optional(Type.Boolean()),
   /** what became of people's notes the step got, not yet told with a heartbeat (06 §5.5) */
   supplements: Type.Optional(Type.Array(SupplementAck, { maxItems: 100 })),
+  /**
+   * Ed25519 signature (base64) with the runner's attest key over sha256 of attestedBytes(request):
+   * a result whose signature does not match is refused (06 §5.7).
+   */
+  attestation: Type.Object({ signature: Type.String({ minLength: 60, maxLength: 200 }) }),
 });
 export type CompleteStepRequest = Static<typeof CompleteStepRequest>;
 
@@ -239,7 +291,39 @@ export const RUNNER_ERRORS = {
   unauthorized: 'runner.unauthorized',
   leaseLost: 'runner.lease_lost',
   outputTooLarge: 'runner.output_too_large',
+  badSignature: 'runner.bad_signature',
 } as const;
+
+/** JSON with object keys sorted at every level: the same value always gives the same bytes. */
+export function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map((x) => canonicalJson(x ?? null)).join(',')}]`;
+  if (v && typeof v === 'object')
+    return `{${Object.keys(v)
+      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  return JSON.stringify(v);
+}
+
+/** What a write-back's attestation signs (its sha256): the request without the attestation. */
+export function attestedBytes(req: Omit<CompleteStepRequest, 'attestation'>): string {
+  return canonicalJson({ ...req, attestation: undefined });
+}
+
+/**
+ * New keys and secret for the runner (rotation, 06 §2.10): the old ones stop working in the same
+ * transaction. Sent only while it holds no lease.
+ */
+export const RotateKeysRequest = Type.Object({
+  /** the runner's own key domain: X25519, base64 SPKI DER */
+  exec_public_key: Type.String({ minLength: 40, maxLength: 200 }),
+  attest_public_key: Type.String({ minLength: 40, maxLength: 200 }),
+  secret_sha256: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+});
+export type RotateKeysRequest = Static<typeof RotateKeysRequest>;
+export const RotateKeysResponse = Type.Object({ epoch: Type.Integer() });
+export type RotateKeysResponse = Static<typeof RotateKeysResponse>;
 
 /** The credential of one repo of a step the runner holds, sealed to the runner's bot_exec key. */
 export const FetchCredentialRequest = Type.Object({

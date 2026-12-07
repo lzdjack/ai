@@ -1,6 +1,10 @@
-// RunnerTransport client over HTTP (docs/06 §5.3a). The executor never touches the database.
+// RunnerTransport client (docs/06 §5.3a). The executor never touches the database and opens no port:
+// control calls go through the outbound tunnel (tunnel.ts), enrollment and files over HTTPS. A
+// write-back is signed here with the runner's attest key.
+import crypto from 'node:crypto';
 import {
   RUNNER_PATHS,
+  attestedBytes,
   type CompleteStepRequest,
   type CompleteStepResponse,
   type CredentialEnvelope,
@@ -17,7 +21,10 @@ import {
   type MergeOnServerResult,
   type ProviderCallRequest,
   type ProviderCallResult,
+  type RotateKeysRequest,
+  type RotateKeysResponse,
 } from '@cloudcraft/core-protocol';
+import { tunnelClient } from './tunnel.ts';
 
 /** A refused call; `code` is the server's ApiError code (e.g. runner.lease_lost). */
 export class RunnerApiError extends Error {
@@ -31,12 +38,37 @@ export class RunnerApiError extends Error {
   }
 }
 
+/**
+ * Who the executor is to cc-app. One object for the life of the process: rotation replaces its secret
+ * and key in place.
+ */
 export interface RunnerCredentials {
   runnerId: string;
   secret: string;
+  /** Ed25519 private key (pkcs8 PEM) its results are signed with */
+  attestKey: string;
 }
 
-export function httpTransport(server: string) {
+/** A write-back without its attestation; the transport signs it. */
+export type UnsignedCompleteStep = Omit<CompleteStepRequest, 'attestation'>;
+
+export function signCompleteStep(
+  creds: RunnerCredentials,
+  req: UnsignedCompleteStep,
+): CompleteStepRequest {
+  const digest = crypto.createHash('sha256').update(attestedBytes(req)).digest();
+  const signature = crypto.sign(null, digest, creds.attestKey).toString('base64');
+  return { ...req, attestation: { signature } };
+}
+
+export function runnerTransport(
+  server: string,
+  o: {
+    /** the server closed the tunnel for good: the runner was unbound or its secret stopped working */
+    onRefused?: (e: RunnerApiError) => void;
+  } = {},
+) {
+  const tunnel = tunnelClient(server, o);
   async function call<T>(path: string, body: unknown, creds?: RunnerCredentials): Promise<T> {
     const r = await fetch(new URL(path, server), {
       method: 'POST',
@@ -55,27 +87,32 @@ export function httpTransport(server: string) {
   return {
     registerRunner: (req: RegisterRunnerRequest) =>
       call<RegisterRunnerResponse>(RUNNER_PATHS.registerRunner, req),
-    heartbeatAndPoll: (creds: RunnerCredentials, req: HeartbeatRequest) =>
-      call<HeartbeatResponse>(RUNNER_PATHS.heartbeatAndPoll, req, creds),
-    completeRoundStep: (creds: RunnerCredentials, req: CompleteStepRequest) =>
-      call<CompleteStepResponse>(RUNNER_PATHS.completeRoundStep, req, creds),
-    fetchCredential: (creds: RunnerCredentials, req: FetchCredentialRequest) =>
-      call<CredentialEnvelope>(RUNNER_PATHS.fetchCredential, req, creds),
     uploadEvidence: (creds: RunnerCredentials, req: UploadEvidenceRequest) =>
       call<{ id: string }>(RUNNER_PATHS.uploadEvidence, req, creds),
     uploadArtifact: (creds: RunnerCredentials, req: UploadArtifactRequest) =>
       call<{ files: number }>(RUNNER_PATHS.uploadArtifact, req, creds),
     fetchArtifact: (creds: RunnerCredentials, req: FetchArtifactRequest) =>
       call<{ data_base64: string }>(RUNNER_PATHS.fetchArtifact, req, creds),
+    heartbeatAndPoll: (creds: RunnerCredentials, req: HeartbeatRequest) =>
+      tunnel.call<HeartbeatResponse>(creds, 'heartbeatAndPoll', req),
+    completeRoundStep: (creds: RunnerCredentials, req: UnsignedCompleteStep) =>
+      tunnel.call<CompleteStepResponse>(creds, 'completeRoundStep', signCompleteStep(creds, req)),
+    fetchCredential: (creds: RunnerCredentials, req: FetchCredentialRequest) =>
+      tunnel.call<CredentialEnvelope>(creds, 'fetchCredential', req),
     fetchStepSecrets: (creds: RunnerCredentials, req: HeldLease) =>
-      call<CredentialEnvelope>(RUNNER_PATHS.fetchStepSecrets, req, creds),
+      tunnel.call<CredentialEnvelope>(creds, 'fetchStepSecrets', req),
     checkAncestry: (creds: RunnerCredentials, req: CheckAncestryRequest) =>
-      call<{ is_ancestor: boolean }>(RUNNER_PATHS.checkAncestry, req, creds),
+      tunnel.call<{ is_ancestor: boolean }>(creds, 'checkAncestry', req),
     mergeOnServer: (creds: RunnerCredentials, req: HeldLease) =>
-      call<MergeOnServerResult>(RUNNER_PATHS.mergeOnServer, req, creds),
+      tunnel.call<MergeOnServerResult>(creds, 'mergeOnServer', req),
     providerCall: (creds: RunnerCredentials, req: ProviderCallRequest) =>
-      call<ProviderCallResult>(RUNNER_PATHS.providerCall, req, creds),
+      tunnel.call<ProviderCallResult>(creds, 'providerCall', req),
+    rotateKeys: (creds: RunnerCredentials, req: RotateKeysRequest) =>
+      tunnel.call<RotateKeysResponse>(creds, 'rotateKeys', req),
+    /** whether cc-app accepts these credentials (a tunnel of their own, closed right after) */
+    accepts: (creds: RunnerCredentials) => tunnel.accepts(creds),
+    close: () => tunnel.close(),
   };
 }
 
-export type RunnerTransport = ReturnType<typeof httpTransport>;
+export type RunnerTransport = ReturnType<typeof runnerTransport>;
