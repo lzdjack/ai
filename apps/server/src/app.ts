@@ -8,6 +8,7 @@ import { RUNNER_FRAME_LIMIT, type ApiError } from '@cloudcraft/core-protocol';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyError, type RouteOptions } from 'fastify';
 import type { Db } from './db/client.ts';
+import { notifications } from './realtime/notifications.ts';
 import { apiErrorOf } from './routes/api-error.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { adminRoutes } from './routes/admin-routes.ts';
@@ -101,8 +102,11 @@ export function buildApp(o: {
   // one WebSocket server for the client change stream and the executors' control tunnel; nothing
   // either receives is bigger than a control frame
   app.register(websocket, { options: { maxPayload: RUNNER_FRAME_LIMIT } });
-  runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir);
-  accountRoutes(app, o.db, o.accounts);
+  // the process's one LISTEN connection, for the change stream, sign-outs and executor revocations
+  const notes = notifications(o.db);
+  app.addHook('onClose', () => notes.close());
+  runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir, notes);
+  accountRoutes(app, o.db, o.accounts, notes);
   adminRoutes(app, o.db, o.accounts);
   if (o.adminWebDir && !adminWebRoutes(app, o.adminWebDir))
     app.log.warn(

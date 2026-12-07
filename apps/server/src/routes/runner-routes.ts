@@ -38,6 +38,7 @@ import {
   type RunnerSettings,
   fetchCredential,
 } from '../service/runner-service.ts';
+import type { Notifications } from '../realtime/notifications.ts';
 import { runnerTunnel, type RunnerAuth, type TunnelRpc } from './runner-tunnel.ts';
 import { ARTIFACT_LINK_PATH, artifactOfLink, type LinkParts } from '../service/artifact-links.ts';
 import { uploadEvidence } from '../service/evidence-service.ts';
@@ -66,6 +67,7 @@ export function runnerRoutes(
   sources: SourceSettings,
   evidenceDir: string,
   artifactDir: string,
+  notes: Notifications,
 ) {
   const opts = { bodyLimit: RUNNER_FRAME_LIMIT };
   app.post<{ Body: RegisterRunnerRequest }>(
@@ -142,5 +144,5 @@ export function runnerRoutes(
     ),
     rotateKeys: rpc(RotateKeysRequest, (a, b) => rotateKeys(db, a, b), RotateKeysResponse),
   };
-  runnerTunnel(app, db, rpcs);
+  runnerTunnel(app, db, notes, rpcs);
 }

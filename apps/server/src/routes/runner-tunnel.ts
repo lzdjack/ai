@@ -12,12 +12,12 @@ import {
   type TunnelReply,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance } from 'fastify';
-import type pg from 'pg';
 import { Value } from 'typebox/value';
 import type { TSchema } from 'typebox';
 import { RunnerAuthError, withRunnerTx, type Db } from '../db/client.ts';
 import { localeOf } from '../service/i18n.ts';
 import { RUNNER_REVOKED } from '../service/runner-admin-service.ts';
+import type { Notifications } from '../realtime/notifications.ts';
 import { apiErrorOf } from './api-error.ts';
 
 export type RunnerAuth = { runnerId: string; secret: string };
@@ -41,18 +41,19 @@ interface Socket {
   readyState: number;
 }
 
-export function runnerTunnel(app: FastifyInstance, db: Db, rpcs: Record<RunnerRpc, TunnelRpc>) {
+export function runnerTunnel(
+  app: FastifyInstance,
+  db: Db,
+  notes: Notifications,
+  rpcs: Record<RunnerRpc, TunnelRpc>,
+) {
   app.register(async (f) => {
     const open = new Map<string, Set<Socket>>();
-    const listener: pg.PoolClient = await db.pool.connect();
-    await listener.query(`listen ${RUNNER_REVOKED}`);
-    listener.on('notification', (n) => {
-      for (const s of open.get(n.payload ?? '') ?? []) s.close(RUNNER_CLOSE.revoked, 'revoked');
+    await notes.on(RUNNER_REVOKED, (runnerId) => {
+      for (const s of open.get(runnerId) ?? []) s.close(RUNNER_CLOSE.revoked, 'revoked');
     });
     f.addHook('onClose', async () => {
       for (const set of open.values()) for (const s of set) s.close(1001, 'server stopping');
-      await listener.query(`unlisten ${RUNNER_REVOKED}`).catch(() => {});
-      listener.release();
     });
 
     f.get(RUNNER_TUNNEL_PATH, { websocket: true }, (socket: Socket, req) => {
