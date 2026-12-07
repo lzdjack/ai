@@ -19,6 +19,36 @@ export const RG_VERSION = '16.0.0';
 export const GIT_VERSION = '2.56.1';
 const GIT_BUILD = '238326e';
 
+/**
+ * What of the dependencies nothing runs (06 §5.3a): type declarations, source maps and notes, the
+ * type-only @types packages, and of TypeScript all but the compiler's own module (the repository
+ * atlas only parses: apps/bot-executor/src/steps/atlas.ts). Pi's own packages stay whole: it reads
+ * its README, docs, examples and changelog while it runs.
+ */
+const KEEP_WHOLE = ['@earendil-works'];
+const NOT_RUN = /\.(d\.[cm]?ts|map|md)$/i;
+
+function leaveOutOfDependencies(modules) {
+  fs.rmSync(path.join(modules, '@types'), { recursive: true, force: true });
+  const ts = path.join(modules, 'typescript', 'lib');
+  for (const f of fs.readdirSync(ts))
+    if (f !== 'typescript.js') fs.rmSync(path.join(ts, f), { recursive: true, force: true });
+  // links are not followed: the executors' own projects are links into the sources beside
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (!(dir === modules && KEEP_WHOLE.includes(e.name))) walk(f);
+      } else if (e.isFile() && NOT_RUN.test(e.name)) fs.rmSync(f);
+    }
+  };
+  walk(modules);
+  // commands whose programs went with them (TypeScript's tsc, tsserver)
+  const bin = path.join(modules, '.bin');
+  for (const f of fs.readdirSync(bin))
+    if (!fs.existsSync(path.join(bin, f))) fs.rmSync(path.join(bin, f));
+}
+
 /** the executors' package and the directories they read beside their sources */
 const EXECUTOR = '@cloudcraft/bot-executor';
 const BESIDE = ['infra/sandbox'];
@@ -276,6 +306,7 @@ export function stageExecutor(root, dest, pnpm = 'pnpm') {
     if (d.isDirectory() && fs.readdirSync(path.join(dest, d.name)).length === 0)
       fs.rmdirSync(path.join(dest, d.name));
   for (const d of BESIDE) fs.cpSync(path.join(root, d), path.join(dest, d), { recursive: true });
+  leaveOutOfDependencies(path.join(dest, 'node_modules'));
   fs.rmSync(path.join(dest, 'pnpm-lock.yaml'));
   fs.rmSync(path.join(dest, 'pnpm-workspace.yaml'));
   return dest;
