@@ -35,6 +35,7 @@ import { driveAgent, type DriveLimits, type DriveResult } from '../agent/driver.
 import { SupplementInbox, supplementText, type Supplement } from '../agent/supplements.ts';
 import type { ProxyClient, RoundUsage, SealedGateway } from '../agent/proxy-client.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
+import type { SlotPool } from '../runner/slots.ts';
 import { WORK, agentSandbox, type Sandbox } from '../sandbox/sandbox.ts';
 import { atlasPrompt, type Atlas } from './atlas.ts';
 import { prepareLog } from './prepare.ts';
@@ -53,6 +54,8 @@ export interface FixOptions {
   proxy: ProxyClient;
   runtime: AgentRuntimePlugin;
   labels?: Record<string, string>;
+  /** the Bot's own browser waits for a browser slot (06 §5.3a) */
+  slots: SlotPool;
 }
 
 /** What the plan's ai_agent node carries (E2; P4 takes the ticket from the round instead). */
@@ -323,10 +326,14 @@ const modelUnreachable = (
 function openOwnBrowser(
   b: NonNullable<FixConfig['browser']>,
   sb: Sandbox,
+  slots: SlotPool,
   signal: AbortSignal,
   labels?: Record<string, string>,
 ) {
   let bot: BotBrowser | null = null;
+  // the browser slot is taken on the first call and given back when the step ends (06 §5.3a)
+  let slot: Promise<() => void> | null = null;
+  const ready = () => (slot ??= slots.take('browser', signal));
   const stats = { calls: 0, auth_required: 0, read_only_blocked: 0 };
   const use = () => {
     if (bot) return bot;
@@ -349,11 +356,15 @@ function openOwnBrowser(
     return r.ok ? { ok: true as const, text: r.text } : { ok: false as const, text: r.text };
   };
   const tools: RoundBrowser = {
-    open: (p) => done(use().open(p)),
-    snapshot: () => done(use().snapshot()),
-    act: (a) => done(use().act(a)),
+    open: async (p) => (await ready(), done(use().open(p))),
+    snapshot: async () => (await ready(), done(use().snapshot())),
+    act: async (a) => (await ready(), done(use().act(a))),
   };
-  return { tools, stats, close: async () => bot?.close() };
+  const close = async () => {
+    await bot?.close();
+    if (slot) (await slot.catch(() => () => {}))();
+  };
+  return { tools, stats, close };
 }
 
 export function fixStep(o: FixOptions): StepHandler {
@@ -380,7 +391,9 @@ export function fixStep(o: FixOptions): StepHandler {
     const token = crypto.randomBytes(32).toString('hex');
     // where the workspace is as the engine sees it: in the prompt, and for paths the model hands back
     const work = o.sandbox.at(ws.state.mounts, WORK.container);
-    const own = hasBrowser(cfg) ? openOwnBrowser(cfg.browser!, o.sandbox, signal, o.labels) : null;
+    const own = hasBrowser(cfg)
+      ? openOwnBrowser(cfg.browser!, o.sandbox, o.slots, signal, o.labels)
+      : null;
     const host = createToolHost({
       round: {
         workDir: ws.workDir,

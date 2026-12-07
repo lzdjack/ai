@@ -6,6 +6,7 @@ import {
   RUNNER_FRAME_LIMIT,
   RUNNER_PATHS,
   type HeartbeatResponse,
+  type IsolationTier,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
 import { asc, eq } from 'drizzle-orm';
@@ -16,11 +17,14 @@ import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import {
   flowInstances,
   nodeRuns,
+  projects,
+  rounds,
   runnerKeys as runnerKeys_,
   runners,
+  tickets,
   workItems,
 } from '../src/db/schema/index.ts';
-import { updateRow } from '../src/db/write.ts';
+import { insertRow, updateRow } from '../src/db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { revokeRunner } from '../src/service/runner-admin-service.ts';
@@ -316,6 +320,89 @@ describe('执行器协议（RunnerTransport）', () => {
     // flows of B are untouched by all of this
     const flowsB = await asUser(B, (tx) => tx.select().from(flowInstances));
     expect(flowsB).toHaveLength(1);
+  });
+
+  it('按风险匹配隔离等级：单以前交付过 L2，只派给隔离够强的执行器，并记下实际等级', async () => {
+    const host = (isolation: IsolationTier) => ({
+      os: 'macOS',
+      arch: 'arm64',
+      cpus: 4,
+      memory_gb: 8,
+      cpu_used: 0,
+      memory_used: null,
+      slots: 2,
+      isolation,
+      version: 'test',
+      engine: null,
+    });
+    const beat = async (r: Runner, isolation: IsolationTier) => {
+      const res = await rpc(server, r, 'heartbeatAndPoll', {
+        free_slots: 4,
+        leases: [],
+        host: host(isolation),
+      });
+      expect(res.status).toBe(200);
+      return (res.body as unknown as HeartbeatResponse).assigned;
+    };
+    const plain = await enroll(A, 'plain-process');
+    const fenced = await enroll(A, 'sandbox-exec');
+    // a ticket whose earlier round was delivered at L2; its next round is a flow of the ticket
+    const roundOf = async (level: 'L0' | 'L2') => {
+      const flowId = await startFlow(A);
+      await asUser(A, async (tx, ctx) => {
+        const tk = await insertRow(tx, ctx, tickets, { projectId: A.projectId, title: level });
+        await insertRow(tx, ctx, rounds, {
+          projectId: A.projectId,
+          ticketId: tk.id,
+          roundNo: 1,
+          status: 'delivered',
+          riskLevel: level,
+        });
+        await updateRow(tx, ctx, flowInstances, flowId, { ticketId: tk.id });
+      });
+      return flowId;
+    };
+    const su = new pg.Client({ connectionString: t.superUrl });
+    await su.connect();
+    // the round waited its turn: offer it again now
+    const due = (flowId: string) =>
+      su.query(
+        `update work_items set run_after = now() where status = 'queued' and payload->>'flow_instance_id' = $1`,
+        [flowId],
+      );
+    try {
+      const low = await roundOf('L0');
+      const high = await roundOf('L2');
+      // a plain host process takes the L0 ticket's round, not the L2 one's
+      const toPlain = await beat(plain, 'process');
+      expect(toPlain.some((s) => s.flow_instance_id === low)).toBe(true);
+      expect(toPlain.some((s) => s.flow_instance_id === high)).toBe(false);
+      await due(high);
+      const toFenced = await beat(fenced, 'process_sandboxed');
+      const step = toFenced.find((s) => s.flow_instance_id === high);
+      expect(step).toBeDefined();
+      const runs = await runsOf(A, high);
+      expect(runs.find((x) => x.id === step!.node_run_id)!.isolationTier).toBe('process_sandboxed');
+      expect((await runsOf(A, low))[0]!.isolationTier).toBe('process');
+
+      // the project asks for containers at L2: sandbox-exec is not enough any more
+      await asUser(A, (tx, ctx) =>
+        updateRow(tx, ctx, projects, A.projectId, {
+          riskRules: { isolation: { L2: 'container' } },
+        }),
+      );
+      const higher = await roundOf('L2');
+      expect(
+        (await beat(fenced, 'process_sandboxed')).some((s) => s.flow_instance_id === higher),
+      ).toBe(false);
+      await due(higher);
+      expect((await beat(fenced, 'container')).some((s) => s.flow_instance_id === higher)).toBe(
+        true,
+      );
+    } finally {
+      await asUser(A, (tx, ctx) => updateRow(tx, ctx, projects, A.projectId, { riskRules: {} }));
+      await su.end();
+    }
   });
 
   it('一段执行节点留在同一台执行器：写回时要下一步，就在同一事务里把它租给自己；排空中不给', async () => {

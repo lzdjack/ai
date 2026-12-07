@@ -4,11 +4,15 @@
 // together with advance(). Its keys are replaced when they are older than the workspace allows.
 import crypto from 'node:crypto';
 import {
+  DEFAULT_RISK_RULES,
   KERNEL_GIT,
   ENROLL_TOKEN_PREFIX,
   STEP_OUTPUT_LIMIT,
   WORKSPACE_LOST,
   attestedBytes,
+  isolationAtLeast,
+  type IsolationTier,
+  type RiskRules,
   type CompleteStepRequest,
   type CredentialEnvelope,
   type FetchCredentialRequest,
@@ -22,7 +26,7 @@ import {
   type SkillsSnapshot,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
   withEnrollTx,
@@ -34,6 +38,7 @@ import {
 import {
   connectors,
   nodeRuns,
+  projects,
   rounds,
   runnerKeys,
   runners,
@@ -70,7 +75,10 @@ import {
   touchRunner,
 } from '../repo/runner-repo.ts';
 import { connectorsIn } from './workspace-connectors.ts';
-/** How long a round waits before it is offered again when this executor runs another engine. */
+/**
+ * How long a round waits before it is offered again when this executor runs another engine or keeps
+ * runs apart less strongly than the round's risk asks for.
+ */
 const ENGINE_WAIT_SECONDS = 15;
 
 export interface RunnerSettings {
@@ -305,6 +313,33 @@ export async function preparedBranch(tx: Tx, flowId: string, plan: Plan): Promis
   return typeof branch === 'string' && branch ? branch : null;
 }
 
+/**
+ * The weakest isolation a round may run in (06 §5.3, §13.6 item 15): the project's rule for the
+ * ticket's risk. A round's own level is known only once it is delivered, so the ticket counts at the
+ * highest level an earlier round of it was delivered at, L0 before any.
+ */
+async function isolationNeeded(
+  tx: Tx,
+  flow: { projectId: string; ticketId: string | null },
+): Promise<IsolationTier> {
+  const [p] = await tx
+    .select({ rules: projects.riskRules })
+    .from(projects)
+    .where(eq(projects.id, flow.projectId));
+  const tiers = {
+    ...DEFAULT_RISK_RULES.isolation,
+    ...((p?.rules ?? {}) as RiskRules).isolation,
+  };
+  const delivered = flow.ticketId
+    ? await tx
+        .selectDistinct({ level: rounds.riskLevel })
+        .from(rounds)
+        .where(and(eq(rounds.ticketId, flow.ticketId), isNotNull(rounds.riskLevel)))
+    : [];
+  const level = (['L2', 'L1'] as const).find((l) => delivered.some((d) => d.level === l)) ?? 'L0';
+  return tiers[level] ?? 'process';
+}
+
 async function assignment(
   tx: Tx,
   ctx: ActorCtx,
@@ -329,20 +364,22 @@ async function assignment(
     await defer(tx, item.id, 3);
     return null;
   }
+  const [r] = await tx.select({ host: runners.host }).from(runners).where(eq(runners.id, runnerId));
+  const host = r?.host as RunnerHost | null;
   // 按单选模型 (M2f-2): a round whose route names an engine starts only on an executor that runs it;
   // the rest of the segment stays there (next)
   if (flow.kind === 'round' && !next) {
     const engine = plan.nodes.find((n) => n.node_kind === 'ai_agent' && n.config?.engine_id)?.config
       ?.engine_id;
-    if (typeof engine === 'string') {
-      const [r] = await tx
-        .select({ host: runners.host })
-        .from(runners)
-        .where(eq(runners.id, runnerId));
-      if ((r?.host as RunnerHost | null)?.engine?.id !== engine) {
-        await defer(tx, item.id, ENGINE_WAIT_SECONDS);
-        return null;
-      }
+    if (typeof engine === 'string' && host?.engine?.id !== engine) {
+      await defer(tx, item.id, ENGINE_WAIT_SECONDS);
+      return null;
+    }
+    // 按风险匹配隔离等级 (M3m): a segment starts only on an executor that keeps runs apart at least
+    // as strongly as the project asks for the ticket's risk; one that never said counts as the weakest
+    if (!isolationAtLeast(host?.isolation ?? 'process', await isolationNeeded(tx, flow))) {
+      await defer(tx, item.id, ENGINE_WAIT_SECONDS);
+      return null;
     }
   }
   // a step run again after its workspace was dropped builds it on the branch this round's prepare
@@ -391,7 +428,10 @@ async function assignment(
   }
   let repos = plan.repos ?? [];
   if (isPluginRun(flow)) ({ config, repos } = await prepareCommand(tx, ctx, run, flow, node));
-  const taken = await updateRow(tx, ctx, nodeRuns, run.id, { executorId: runnerId });
+  const taken = await updateRow(tx, ctx, nodeRuns, run.id, {
+    executorId: runnerId,
+    isolationTier: host?.isolation ?? null,
+  });
   // handing a delivery step out also starts its release record
   await publishNodeRun(tx, ctx, flow.ticketId, taken);
   return {

@@ -17,9 +17,11 @@ import { proxyClient } from './agent/proxy-client.ts';
 import { loadRuntime } from './agent/registry.ts';
 import { startRunnerLoop, type StepHandler } from './runner/loop.ts';
 import { gitAuthSource } from './runner/credentials.ts';
-import { hostInfo } from './runner/host.ts';
+import { hostInfo, memoryUsed } from './runner/host.ts';
 import { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
+import { defaultSlots, SlotPool } from './runner/slots.ts';
 import { runnerTransport } from './runner/transport.ts';
+import { cachesDir, workspaceCaches } from './sandbox/caches.ts';
 import { openSandbox } from './sandbox/open.ts';
 import { playwrightBrowsers } from './sandbox/process.ts';
 import type { Sandbox } from './sandbox/sandbox.ts';
@@ -55,7 +57,16 @@ const Env = Type.Object({
   CC_NPM_REGISTRY: Type.Optional(Type.String({ pattern: '^https?://' })),
   /** its publish token; stays on the host, never in a container */
   CC_NPM_TOKEN: Type.Optional(Type.String()),
-  CC_RUNNER_SLOTS: Type.Integer({ minimum: 1, maximum: 32, default: 1 }),
+  /**
+   * slots (06 §5.3a): rounds fixed at once, and how many browsers, builds and video encodes may run at
+   * the same time; unset ones follow the machine's size (runner/slots.ts)
+   */
+  CC_RUNNER_SLOTS: Type.Optional(Type.Integer({ minimum: 1, maximum: 32 })),
+  CC_RUNNER_BROWSER_SLOTS: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 })),
+  CC_RUNNER_BUILD_SLOTS: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 })),
+  CC_RUNNER_TRANSCODE_SLOTS: Type.Optional(Type.Integer({ minimum: 1, maximum: 16 })),
+  /** share of memory in use above which no new round is taken (where the system tells it) */
+  CC_RUNNER_MEMORY_PAUSE: Type.Number({ exclusiveMinimum: 0, maximum: 1, default: 0.85 }),
   /** engine plugin to load (module name; its default export is an AgentRuntimePlugin) */
   CC_AGENT_RUNTIME: Type.String({ default: '@cloudcraft/runtime-pi' }),
   /** the model proxy's control socket; defaults to <data dir>/run/llm-proxy.sock */
@@ -122,6 +133,7 @@ log(`${creds.enrolled ? 'enrolled as' : 'signed in as'} ${creds.runnerId}`);
 // a previous run of this executor may have died mid-step: its runs and work dirs are stale
 // (the server reclaims its leases on its own)
 const sandboxesDir = path.join(env.CC_DATA_DIR, 'sandboxes');
+const caches = workspaceCaches(env.CC_DATA_DIR, creds.workspaceId);
 const workRoot = path.join(sandboxesDir, `runner-${creds.runnerId}`);
 const sandboxDir = path.resolve(import.meta.dirname, '../../../infra/sandbox');
 let sandbox: Sandbox;
@@ -136,6 +148,8 @@ try {
         path.join(env.CC_DATA_DIR, '.env'),
         ...env.CC_EXECUTOR_DENY_READ.split(',').flatMap((x) => (x.trim() ? [x.trim()] : [])),
       ],
+      // every workspace's caches and every executor's work dirs on this machine: a run reads only its own
+      shared: [cachesDir(env.CC_DATA_DIR), sandboxesDir],
     },
     { sandboxesDir, contextDir: sandboxDir },
   );
@@ -169,7 +183,14 @@ const labels = {
   [RUNNER_LABEL]: creds.runnerId,
   ...(owner ? { [OWNER_LABEL]: ownerText(owner) } : {}),
 };
-const cacheRoot = path.join(env.CC_DATA_DIR, 'pnpm-store');
+const cacheRoot = caches.deps;
+const slots = new SlotPool({
+  ...defaultSlots(os.cpus().length, os.totalmem() / 1024 ** 3),
+  ...(env.CC_RUNNER_SLOTS ? { fix: env.CC_RUNNER_SLOTS } : {}),
+  ...(env.CC_RUNNER_BROWSER_SLOTS ? { browser: env.CC_RUNNER_BROWSER_SLOTS } : {}),
+  ...(env.CC_RUNNER_BUILD_SLOTS ? { build: env.CC_RUNNER_BUILD_SLOTS } : {}),
+  ...(env.CC_RUNNER_TRANSCODE_SLOTS ? { transcode: env.CC_RUNNER_TRANSCODE_SLOTS } : {}),
+});
 const runtime = await loadRuntime(env.CC_AGENT_RUNTIME);
 // clone / push credentials: envelopes from the server; the executor's own token only for repos
 // without a credential reference (local drills)
@@ -186,7 +207,7 @@ const workspaces = new Workspaces({
   gitAuth,
   labels,
   atlas: {
-    dir: path.join(env.CC_DATA_DIR, 'repo-atlas'),
+    dir: caches.atlas,
     limits: {
       maxLines: env.CC_ATLAS_MAX_LINES,
       maxTokens: env.CC_ATLAS_MAX_TOKENS,
@@ -210,9 +231,11 @@ const uploadEvidence = async (
     data_base64: data.toString('base64'),
   });
 };
+// publishing a package is a release: its dependencies come from the release cache
 const npm = {
   sandbox,
-  cacheRoot,
+  cacheRoot: caches.release,
+  slots,
   workRoot,
   gitAuth,
   labels,
@@ -233,6 +256,7 @@ const handlers: Record<string, StepHandler> = {
     workRoot,
     gitAuth,
     labels,
+    slots,
   }),
   // the Bot signs in to an environment with an account people registered (01 §11 step 3)
   env_login: envLogin({
@@ -241,12 +265,14 @@ const handlers: Record<string, StepHandler> = {
     keyFile: path.join(dir, 'bot_exec.key'),
     sandbox,
     labels,
+    slots,
   }),
   prepare: prepareStep(workspaces),
   // craft build of a release (build sandbox: no credentials in the container, no network)
   release_build: releaseBuild({
     sandbox,
-    cacheRoot,
+    cacheRoot: caches.release,
+    slots,
     workRoot,
     gitAuth,
     labels,
@@ -266,6 +292,7 @@ const handlers: Record<string, StepHandler> = {
     ),
     runtime,
     labels,
+    slots,
   }),
   plugin_command: pluginCommand({ sandbox, workRoot, gitAuth, labels }),
   command_release: commandRelease({ sandbox, workRoot, gitAuth, labels }),
@@ -276,6 +303,7 @@ const handlers: Record<string, StepHandler> = {
     labels,
     uploadEvidence,
     ffmpeg: env.CC_FFMPEG,
+    slots,
   }),
 };
 /** By node kind; a deterministic_verify node names its check in config.action. */
@@ -293,17 +321,21 @@ const handlerFor = (step: { node_kind: string; config: Record<string, unknown> }
 const loop = startRunnerLoop({
   transport,
   creds,
-  slots: env.CC_RUNNER_SLOTS,
+  slots: slots.limits.fix,
   handlerFor,
   uploadLog: (step, sections) =>
     uploadEvidence(step, STEP_LOG_NAME, EVIDENCE_TYPES.log, packLog(sections)),
-  host: hostInfo({ slots: env.CC_RUNNER_SLOTS, runtime }),
+  host: hostInfo({ slots: slots.limits.fix, runtime, isolation: sandbox.isolation }),
+  // memory above the line: no new round until it is back under (systems that do not tell: never)
+  paused: () => (memoryUsed() ?? 0) > env.CC_RUNNER_MEMORY_PAUSE,
   onSegmentEnd: (step) => workspaces.release(step.flow_instance_id),
   rotateKeys: () => rotateIdentity({ dir, transport, creds }),
   log,
 });
 log(
-  `up, ${env.CC_RUNNER_SLOTS} slot(s), isolation ${sandbox.isolation}, engine ${runtime.manifest.name}`,
+  `up, slots ${Object.entries(slots.limits)
+    .map(([k, n]) => `${k} ${n}`)
+    .join(', ')}, isolation ${sandbox.isolation}, engine ${runtime.manifest.name}`,
 );
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.once(sig, () => {

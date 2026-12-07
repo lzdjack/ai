@@ -69,7 +69,7 @@ const loop = startRunnerLoop({
   transport,
   creds,
   slots: env.CC_RUNNER_SLOTS,
-  host: hostInfo({ slots: env.CC_RUNNER_SLOTS }),
+  host: hostInfo({ slots: env.CC_RUNNER_SLOTS, isolation: null }),
   handlerFor: (step) => handlers[String(step.config.action)] ?? null,
   rotateKeys: () => rotateIdentity({ dir, transport, creds, keyRole: 'release_exec' }),
   log,

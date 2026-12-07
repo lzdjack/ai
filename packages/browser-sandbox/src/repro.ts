@@ -35,7 +35,11 @@ export interface BrowserRunOptions {
   /** answers injected for matching requests (06 §5.2 route interception, §14.6 item 6) */
   mockRules?: MockRule[];
   /** record the run (06 §5.2): the video needs ffmpeg on the host, replay.json does not */
-  record?: { ffmpeg: string };
+  record?: {
+    ffmpeg: string;
+    /** the encode runs inside it, e.g. once a transcode slot is free (06 §5.3a); default: at once */
+    gate?: <T>(encode: () => Promise<T>) => Promise<T>;
+  };
   /** what this run should do; a trace is kept when it does otherwise (default: pass) */
   expectPass?: boolean;
   /** values to take out of the trace wherever they appear (accounts, cookies) */
@@ -309,7 +313,8 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     await cmd({ op: 'record_stop' });
     const duration = r.now();
     const base = path.join(o.outDir, o.prefix);
-    const video = await r.encode(o.record!.ffmpeg, `${base}-replay.mp4`, duration);
+    const encode = () => r.encode(o.record!.ffmpeg, `${base}-replay.mp4`, duration);
+    const video = await (o.record!.gate ? o.record!.gate(encode) : encode());
     if (video) res.video = video;
     const file: ReplayFile = {
       schema: 1,

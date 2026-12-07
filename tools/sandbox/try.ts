@@ -11,6 +11,7 @@ import path from 'node:path';
 import {
   depsKey,
   installRoundDeps,
+  workspaceCaches,
   type DockerSandbox,
   type RunResult,
 } from '@cloudcraft/bot-executor';
@@ -23,7 +24,8 @@ const cold = process.argv.includes('--cold');
 const keep = process.argv.includes('--keep');
 if (process.argv.includes('--process')) process.env.CC_EXECUTOR_ISOLATION = 'process';
 const c = loadConfig();
-const cacheRoot = path.join(c.CC_DATA_DIR, 'pnpm-store');
+// a workspace of its own: this drill runs no executor and belongs to no team
+const cacheRoot = workspaceCaches(c.CC_DATA_DIR, 'sandbox-try').deps;
 const roundDir = path.join(c.CC_DATA_DIR, 'sandboxes', `try-${Date.now()}`);
 const workDir = path.join(roundDir, 'work');
 const timings: Array<[string, number]> = [];

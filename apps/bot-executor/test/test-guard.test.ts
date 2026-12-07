@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { RatchetTest, RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
 import { afterAll, beforeEach, expect, it } from 'vitest';
+import { defaultSlots, SlotPool } from '../src/runner/slots.ts';
 import { replayStep } from '../src/steps/replay.ts';
 import { weakenedTests } from '../src/steps/test-guard.ts';
 import { Workspaces, changesOf } from '../src/steps/workspace.ts';
@@ -14,6 +15,7 @@ import type { Sandbox } from '../src/sandbox/sandbox.ts';
 
 /** these paths start nothing in a sandbox */
 const noSandbox = {} as Sandbox;
+const slots = new SlotPool(defaultSlots(4, 8));
 
 const FLOW = '0f0f0f0f-0000-4000-8000-000000000009';
 const roots: string[] = [];
@@ -168,6 +170,7 @@ it('冻结的复现测试：改弱、删掉都拦下；回放前就停住，不�
   ws.save();
   const replay = replayStep({
     sandbox: noSandbox,
+    slots,
     workspaces,
     gitAuth: () => Promise.reject(new Error('pushes nothing')),
   });

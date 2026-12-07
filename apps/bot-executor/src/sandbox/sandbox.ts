@@ -9,7 +9,7 @@
 // wherever the mount is as the run sees it, and scripts say "$CC_WORK/…". Text that is not a shell
 // script (the AI's system prompt, paths the model hands back) asks the sandbox: `sandbox.at(mounts, p)`.
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { AgentSandbox, SandboxMount } from '@cloudcraft/core-protocol';
+import type { AgentSandbox, IsolationTier, SandboxMount } from '@cloudcraft/core-protocol';
 
 /** Defaults follow the compact tier build slot in 06 §5.3a; callers override per executor config. */
 export interface SandboxLimits {
@@ -92,13 +92,8 @@ export interface RoundNetwork {
   close(): void;
 }
 
-/**
- * How strongly a run is kept apart from the machine (06 §5.3, recorded as `isolation_tier`):
- * container: Docker, non-root, no capabilities, its own network; process_sandboxed: a host process
- * under the OS sandbox (keys unreadable, writes and network fenced); process: a host process with a
- * clean environment and its own HOME only.
- */
-export type IsolationTier = 'container' | 'process_sandboxed' | 'process';
+/** How strongly a run is kept apart from the machine (06 §5.3, recorded as `isolation_tier`). */
+export type { IsolationTier };
 
 export interface Sandbox {
   readonly isolation: IsolationTier;

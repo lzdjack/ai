@@ -110,6 +110,18 @@ export const LeaseRef = Type.Object({
 });
 export type LeaseRef = Static<typeof LeaseRef>;
 
+/**
+ * How strongly an executor keeps its runs apart from its machine (06 §5.3, `isolation_tier`), weakest
+ * first: process — a host process with a clean environment and its own HOME only; process_sandboxed —
+ * a host process under the OS sandbox (keys unreadable, writes and network fenced); container — Docker,
+ * non-root, no capabilities, its own network.
+ */
+export const ISOLATION_TIERS = ['process', 'process_sandboxed', 'container'] as const;
+export type IsolationTier = (typeof ISOLATION_TIERS)[number];
+/** a tier is at least another when it comes no earlier in ISOLATION_TIERS */
+export const isolationAtLeast = (have: IsolationTier, need: IsolationTier) =>
+  ISOLATION_TIERS.indexOf(have) >= ISOLATION_TIERS.indexOf(need);
+
 /** What the executor's machine is and how busy it is (设置 → 执行器); never a path or an account. */
 export const RunnerHost = Type.Object({
   os: Type.String({ maxLength: 40 }),
@@ -121,7 +133,10 @@ export const RunnerHost = Type.Object({
   /** null where the system does not tell (macOS counts its file cache as used) */
   // null first: the validator would otherwise read it as 0
   memory_used: Type.Union([Type.Null(), Type.Number({ minimum: 0, maximum: 1 })]),
+  /** rounds it fixes at once (the fix slots, 06 §5.3a) */
   slots: Type.Integer({ minimum: 0, maximum: 32 }),
+  /** how its runs are kept apart; null: it runs no sandbox (the release executor) */
+  isolation: Type.Union([Type.Null(), Type.Enum([...ISOLATION_TIERS])]),
   version: Type.String({ maxLength: 40 }),
   /** the engine plugin it loaded; the release executor has none */
   engine: Type.Union([

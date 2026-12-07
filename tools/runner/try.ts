@@ -6,7 +6,7 @@
 // 用的是 dev:up 建好的本地库和演示团队；--cold 先删依赖缓存。需要 Docker。
 import fs from 'node:fs';
 import path from 'node:path';
-import { depsKey } from '@cloudcraft/bot-executor';
+import { depsKey, workspaceCaches } from '@cloudcraft/bot-executor';
 import { loadConfig } from '@cloudcraft/config';
 import { PLAN_SCHEMA_VERSION, schema, type Plan } from '@cloudcraft/server';
 import { and, eq } from 'drizzle-orm';
@@ -62,8 +62,7 @@ await withSim(c, async (simBase) => {
       for (const repo of DEMO_REPOS)
         fs.rmSync(
           path.join(
-            c.CC_DATA_DIR,
-            'pnpm-store',
+            workspaceCaches(c.CC_DATA_DIR, h.team.ws).deps,
             depsKey(path.join(ROOT, 'fixtures', repo), sandbox.cacheTag),
           ),
           { recursive: true, force: true },

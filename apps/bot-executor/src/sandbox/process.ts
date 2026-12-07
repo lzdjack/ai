@@ -38,6 +38,11 @@ export interface ProcessSandboxOptions {
   seatbelt: boolean;
   /** files and directories a run must not read besides the built-in list: the executor's identity, … */
   denyRead: string[];
+  /**
+   * directories shared by the executors of this machine — every workspace's caches, every executor's
+   * work dirs (06 §5.3a): a run reads in them only its own directories and what it mounts
+   */
+  shared: string[];
 }
 
 const MAX_OUTPUT = 1024 * 1024;
@@ -124,11 +129,19 @@ const subpaths = (ps: string[]) =>
 /** sandbox-exec profile; the last matching rule wins. */
 function seatbeltProfile(o: {
   denyRead: string[];
+  shared: string[];
+  /** its own directories and mounts: readable inside `shared` */
+  own: string[];
   writable: string[];
   readonly: string[];
   network: string;
 }): string {
   const rules = ['(version 1)', '(allow default)'];
+  if (o.shared.length) {
+    rules.push(`(deny file-read* ${subpaths(o.shared)})`);
+    if (o.own.length) rules.push(`(allow file-read* ${subpaths(o.own)})`);
+  }
+  // after the run's own: nothing it mounts opens the user's keys again
   rules.push(`(deny file-read* ${subpaths(o.denyRead)})`);
   rules.push(`(deny file-write* ${subpaths([os.homedir()])})`);
   if (o.writable.length) rules.push(`(allow file-write* ${subpaths(o.writable)})`);
@@ -293,6 +306,8 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
     if (seatbelt) {
       const profile = seatbeltProfile({
         denyRead,
+        shared: o.shared,
+        own: [runDir, ...outer.map((m) => m.host)],
         writable: [
           runDir,
           ...outer.filter((m) => !m.readonly).map((m) => m.host),

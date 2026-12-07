@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { openSandbox, type Sandbox } from '@cloudcraft/bot-executor';
+import { cachesDir, openSandbox, type Sandbox } from '@cloudcraft/bot-executor';
 import { databaseUrls, type Config } from '@cloudcraft/config';
 import {
   accountSettings,
@@ -232,6 +232,7 @@ export function drillSandbox(c: Config): Sandbox {
         path.join(c.CC_DATA_DIR, '.env'),
         ...(e.CC_EXECUTOR_DENY_READ ?? '').split(',').flatMap((x) => (x.trim() ? [x.trim()] : [])),
       ],
+      shared: [cachesDir(c.CC_DATA_DIR), path.join(c.CC_DATA_DIR, 'sandboxes')],
     },
     {
       sandboxesDir: path.join(c.CC_DATA_DIR, 'sandboxes'),

@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { StepAssignment, UploadArtifactRequest } from '@cloudcraft/core-protocol';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
+import type { SlotPool } from '../runner/slots.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
 import { WORK, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import { clone, git } from './git.ts';
@@ -22,6 +23,8 @@ export interface ReleaseBuildOptions {
   workRoot: string;
   gitAuth: GitAuth;
   labels?: Record<string, string>;
+  /** each build waits for a build slot (06 §5.3a) */
+  slots: SlotPool;
   upload: (
     step: StepAssignment,
     a: Omit<UploadArtifactRequest, 'work_item_id' | 'lease_token' | 'fence'>,
@@ -77,14 +80,16 @@ export function releaseBuild(o: ReleaseBuildOptions): StepHandler {
         };
       // build in dependency order up to the target (it links to the libraries' build output)
       for (const r of step.repos) {
-        const b = await o.sandbox.run({
-          image: 'code',
-          network: 'none',
-          mounts: deps.mounts,
-          script: `cd "$${WORK.env}"/${sh(r.name)} && ${r.build_command}`,
-          signal,
-          labels: o.labels,
-        });
+        const b = await o.slots.hold('build', signal, () =>
+          o.sandbox.run({
+            image: 'code',
+            network: 'none',
+            mounts: deps.mounts,
+            script: `cd "$${WORK.env}"/${sh(r.name)} && ${r.build_command}`,
+            signal,
+            labels: o.labels,
+          }),
+        );
         if (!b.ok)
           return {
             outcome: 'failed',
