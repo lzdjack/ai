@@ -226,6 +226,17 @@ describe('插件跑在安装方执行器（M3t）', () => {
     expect(reg.statusCode).toBe(200);
     const runner = { id: reg.json<{ runner_id: string }>().runner_id, secret: keys.secret };
 
+    // the install drawer lists the workspace's team executors to whoever manages plugins, no other
+    // workspace's
+    expect(
+      (await ok<{ items: { id: string; name: string }[] }>('b', 'GET', '/module-executors')).items,
+    ).toEqual([expect.objectContaining({ id: runner.id, name: 'b-office' })]);
+    expect(
+      (await ok<{ items: { id: string }[] }>('a', 'GET', '/module-executors')).items.map(
+        (r) => r.id,
+      ),
+    ).not.toContain(runner.id);
+
     const install = (body: object) =>
       call('b', 'POST', `/modules/${plugin.id}/install`, { settings: { token: KEY }, ...body });
     expect(await install({ run_by: 'executor' })).toMatchObject({

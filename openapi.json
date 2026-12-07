@@ -3445,6 +3445,47 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/module-executors": {
+      "get": {
+        "operationId": "getWorkspacesModuleExecutors",
+        "tags": [
+          "module-executors"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleExecutorList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/module-recommendations": {
       "get": {
         "operationId": "getWorkspacesModuleRecommendations",
@@ -14394,6 +14435,48 @@
           }
         }
       },
+      "ModuleExecutor": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "online"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModuleExecutorList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleExecutor"
+            }
+          },
+          "next_cursor": {
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
       "ModuleList": {
         "type": "object",
         "required": [
@@ -14716,7 +14799,8 @@
               "id",
               "name",
               "state",
-              "error"
+              "error",
+              "last_seen_at"
             ],
             "properties": {
               "id": {
@@ -14736,6 +14820,11 @@
               },
               "error": {
                 "type": "string",
+                "nullable": true
+              },
+              "last_seen_at": {
+                "type": "string",
+                "format": "date-time",
                 "nullable": true
               }
             },

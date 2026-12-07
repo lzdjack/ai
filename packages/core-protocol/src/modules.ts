@@ -487,6 +487,8 @@ export const ModuleService = Type.Object({
       name: Type.String(),
       state: Type.Enum(['running', 'starting', 'failed', 'offline']),
       error: Type.Union([Type.String(), Type.Null()]),
+      /** its last heartbeat; null: it never sent one */
+      last_seen_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
     }),
     Type.Null(),
   ]),
@@ -584,6 +586,24 @@ export const ModuleRow = Type.Object({
   rev: Type.Union([Type.Integer(), Type.Null()]),
 });
 export type ModuleRow = Static<typeof ModuleRow>;
+
+/**
+ * An executor a plugin's service may be run on (M3t): the workspace's code executors that are not
+ * unbound, for whoever manages plugins — 安装 and 改运行方式 pick one.
+ */
+export const ModuleExecutor = Type.Object({
+  id: Type.String({ format: 'uuid' }),
+  name: Type.String(),
+  /** a heartbeat within the last minute */
+  online: Type.Boolean(),
+});
+export type ModuleExecutor = Static<typeof ModuleExecutor>;
+export const ModuleExecutorList = Type.Object({
+  items: Type.Array(ModuleExecutor),
+  next_cursor: Type.Null(),
+  has_more: Type.Boolean(),
+});
+export type ModuleExecutorList = Static<typeof ModuleExecutorList>;
 
 export const ModuleList = Type.Object({
   items: Type.Array(ModuleRow),

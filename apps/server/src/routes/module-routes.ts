@@ -24,6 +24,7 @@ import {
   SetModuleStateRequest,
   DecidedConfirm,
   McpToolResult,
+  ModuleExecutorList,
   ModuleList,
   RecommendedModuleList,
   ModuleRow,
@@ -84,6 +85,12 @@ export function moduleRoutes(
     '/v1/workspaces/:ws/modules',
     { schema: { params: Workspace, response: { 200: ModuleList } } },
     async (req) => mod.listModules(db, s, user(req), p(req).ws),
+  );
+  // the executors a plugin's service may be run on (06 §12.6 第 4 条, M3t)
+  app.get(
+    '/v1/workspaces/:ws/module-executors',
+    { schema: { params: Workspace, response: { 200: ModuleExecutorList } } },
+    async (req) => mod.listModuleExecutors(db, user(req), p(req).ws),
   );
   // the first-run wizard's suggestions (06 §12.6 第 3 条)
   app.get(

@@ -25,6 +25,7 @@ export async function executorsSeen(tx: Tx, ids: string[]) {
           online: sql<boolean>`coalesce(${runners.status} = 'online'
             and ${runners.lastHeartbeatAt} > now() - interval '1 minute', false)`,
           plugins: sql<RunnerPluginState[] | null>`${runners.host}->'plugins'`,
+          seen: runners.lastHeartbeatAt,
         })
         .from(runners)
         .where(and(inArray(runners.id, [...new Set(ids)]), sql`${runners.deletedAt} is null`))
@@ -33,10 +34,38 @@ export async function executorsSeen(tx: Tx, ids: string[]) {
   /** a plugin's service on one of them: offline while it is not connected, starting until reported */
   return (runnerId: string, moduleId: string): ExecutorPlugin => {
     const r = by.get(runnerId);
-    if (!r?.online) return { id: runnerId, name: r?.name ?? '', state: 'offline', error: null };
+    const last_seen_at = r?.seen ? new Date(r.seen).toISOString() : null;
+    if (!r?.online)
+      return { id: runnerId, name: r?.name ?? '', state: 'offline', error: null, last_seen_at };
     const p = (r.plugins ?? []).find((x) => x.module_id === moduleId);
-    return { id: r.id, name: r.name, state: p?.state ?? 'starting', error: p?.error ?? null };
+    return {
+      id: r.id,
+      name: r.name,
+      state: p?.state ?? 'starting',
+      error: p?.error ?? null,
+      last_seen_at,
+    };
   };
+}
+
+/** The executors a plugin's service may be run on (M3t): code executors that are not unbound. */
+export async function pluginExecutors(tx: Tx) {
+  return tx
+    .select({
+      id: runners.id,
+      name: runners.name,
+      online: sql<boolean>`coalesce(${runners.status} = 'online'
+        and ${runners.lastHeartbeatAt} > now() - interval '1 minute', false)`,
+    })
+    .from(runners)
+    .where(
+      and(
+        sql`${runners.deletedAt} is null`,
+        sql`${runners.status} <> 'revoked'`,
+        sql`'bot' = any(${runners.runnerRoles})`,
+      ),
+    )
+    .orderBy(runners.name);
 }
 
 /** How one plugin service an executor runs is doing (M3t). */

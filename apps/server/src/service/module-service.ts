@@ -15,6 +15,7 @@ import {
   type ApproveModulePermissionsRequest,
   type HostScope,
   type InstallModuleRequest,
+  type ModuleExecutorList,
   type ModuleList,
   type ModuleRecordList,
   type ModuleRecordQuery,
@@ -78,7 +79,7 @@ import { saveSettingsIn, settingFields, settingsFor } from './plugin-settings-se
 import { bumpEpoch } from './org-service.ts';
 import { mcpUrlAllowed } from './mcp-client.ts';
 import { sealSecret } from './secrets.ts';
-import { executorsSeen } from '../repo/runner-repo.ts';
+import { executorsSeen, pluginExecutors } from '../repo/runner-repo.ts';
 import {
   customOffers,
   mcpOf,
@@ -470,6 +471,19 @@ export const moduleState = async (tx: Tx, s: SourceSettings, id: string) =>
   (await moduleOf(tx, s, id)).state;
 
 /** Every member sees the list; what they may do is in the gates. */
+/** The executors a plugin's service may be run on (M3t), for whoever manages plugins. */
+export function listModuleExecutors(
+  db: Db,
+  userId: string,
+  ws: string,
+): Promise<ModuleExecutorList> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    if (!gate(await permissionsOf(tx, userId), MANAGE).allowed)
+      throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
+    return { items: await pluginExecutors(tx), next_cursor: null, has_more: false };
+  });
+}
+
 export function listModules(
   db: Db,
   s: SourceSettings,
