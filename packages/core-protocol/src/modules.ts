@@ -476,8 +476,31 @@ export const ModuleService = Type.Object({
   run_by: Type.Union([Type.Enum(RUN_BY), Type.Null()]),
   /** run_by self: the address of the workspace's own service */
   service_url: Type.Union([Type.String(), Type.Null()]),
+  /**
+   * run_by executor (M3t): the executor that runs the service and how it is doing there — running;
+   * starting; failed (error says why, as the executor reported it); offline: the executor is not
+   * connected, so the plugin cannot be used. null otherwise
+   */
+  executor: Type.Union([
+    Type.Object({
+      id: Type.String(),
+      name: Type.String(),
+      state: Type.Enum(['running', 'starting', 'failed', 'offline']),
+      error: Type.Union([Type.String(), Type.Null()]),
+    }),
+    Type.Null(),
+  ]),
 });
 export type ModuleService = Static<typeof ModuleService>;
+
+/**
+ * run_by executor: the values of the deployment's environment variables (06 §12.6 第 4 条), each by its
+ * name. Kept sealed and handed only to the executor that runs the service
+ */
+export const DeployEnvValues = Type.Record(
+  Type.String({ pattern: '^[A-Za-z_][A-Za-z0-9_]*$', maxLength: 64 }),
+  Type.String({ maxLength: 4000 }),
+);
 
 /**
  * The market's groups (06 §12.6 第 2 条): 官方认证 (and what came with the deployment), made in this
@@ -611,6 +634,10 @@ export const InstallModuleRequest = Type.Object({
   run_by: Type.Optional(Type.Enum(RUN_BY)),
   /** run_by self: the address of the workspace's own service */
   service_url: Type.Optional(ServiceUrl),
+  /** run_by executor: which of the workspace's executors runs the service */
+  runner_id: Type.Optional(Type.String({ format: 'uuid' })),
+  /** run_by executor: the deployment's environment, every variable it lists */
+  deploy_env: Type.Optional(DeployEnvValues),
   /**
    * the secret fields agreed to be sent to the author's service (06 §12.7 第 8 条), each by its key;
    * left out: none. One not agreed to is not sent, and what needs it does not work
@@ -626,6 +653,9 @@ export const SetModuleRuntimeRequest = Type.Object(
   {
     run_by: Type.Optional(Type.Enum(RUN_BY)),
     service_url: Type.Optional(ServiceUrl),
+    runner_id: Type.Optional(Type.String({ format: 'uuid' })),
+    /** left out when the executor stays the same: the values kept */
+    deploy_env: Type.Optional(DeployEnvValues),
     call_limits: Type.Optional(Type.Union([CallLimits, Type.Null()])),
     rev: Type.Optional(Type.Integer()),
   },

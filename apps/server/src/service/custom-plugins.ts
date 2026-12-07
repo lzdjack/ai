@@ -23,6 +23,7 @@ import {
 import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Tx } from '../db/client.ts';
+import { executorPluginState } from '../repo/runner-repo.ts';
 import {
   orgUnitMembers,
   orgUnits,
@@ -67,6 +68,8 @@ export interface CustomEntity {
   /** 由谁运行 as this workspace installed it (06 §12.6 第 4 条); null: not installed here */
   runBy: RunBy | null;
   serviceUrl: string | null;
+  /** run_by executor: the executor that runs it */
+  runnerId: string | null;
   /** marked 「官方认证」 by the platform's operators (06 §12.6 第 2 条) */
   verified: boolean;
   /** the external market of the owner workspace it was taken from; null: made by hand */
@@ -101,6 +104,11 @@ export interface McpSpec {
    * the service's tools (「未声明清单」)
    */
   declared?: boolean;
+  /**
+   * never stored: set where the workspace runs the service on one of its executors (M3t) — calls go
+   * down that executor's tunnel to `url` on its own loopback
+   */
+  runner?: string;
 }
 
 /** The view of an interface the admin placed: `app-<n>`, in the order of `apps`. */
@@ -170,6 +178,7 @@ async function packagesOf(
       installed,
       runBy: workspaceModules.runBy,
       serviceUrl: workspaceModules.serviceUrl,
+      runnerId: workspaceModules.runnerId,
     })
     .from(pluginPackages)
     .leftJoin(workspaceModules, and(eq(workspaceModules.moduleId, pluginPackages.moduleId), live))
@@ -206,28 +215,42 @@ async function packagesOf(
       ),
     );
   // a version installed before versions were kept may be missing: then the newest
-  const out = rows.map(({ p, newest, installed, runBy, serviceUrl }) => {
+  const out = rows.map(({ p, newest, installed, runBy, serviceUrl, runnerId }) => {
     const v = installed ?? newest;
-    // calls go only to the workspace's own service once it runs one (06 §12.6 第 4 条)
-    const own = at === 'installed' && p.kind === 'mcp' && runBy === 'self' && serviceUrl;
-    return entityOf(p, v, own ? { ...(v.spec as McpSpec), url: serviceUrl } : v.spec, {
+    const run = {
       runBy: (runBy as RunBy | null) ?? null,
       serviceUrl: serviceUrl ?? null,
-    });
+      runnerId: runnerId ?? null,
+    };
+    if (at !== 'installed' || p.kind !== 'mcp') return entityOf(p, v, v.spec, run);
+    const spec = v.spec as McpSpec;
+    // calls go only to the workspace's own service once it runs one (06 §12.6 第 4 条)
+    if (runBy === 'self' && serviceUrl) return entityOf(p, v, { ...spec, url: serviceUrl }, run);
+    // or to the one its executor started: on that machine's loopback, through its tunnel (M3t)
+    if (runBy === 'executor' && runnerId && spec.deploy?.port)
+      return entityOf(p, v, { ...spec, url: executorUrl(spec), runner: runnerId }, run);
+    return entityOf(p, v, spec, run);
   });
   if (!all) return out;
   const here = new Set(out.map((r) => r.moduleId));
+  const none = { runBy: null, serviceUrl: null, runnerId: null };
   for (const { p, newest } of await publicCatalog(tx))
-    if (!here.has(p.moduleId))
-      out.push(entityOf(p, newest, newest.spec, { runBy: null, serviceUrl: null }));
+    if (!here.has(p.moduleId)) out.push(entityOf(p, newest, newest.spec, none));
   return out;
 }
+
+/**
+ * Where an executor's copy of the service answers on that machine (M3t): the port of the deployment
+ * notes and the path of the author's address. The core never connects to it; the executor does.
+ */
+export const executorUrl = (spec: McpSpec) =>
+  `http://127.0.0.1:${spec.deploy!.port}${new URL(spec.url).pathname}`;
 
 const entityOf = (
   p: PackageRow,
   v: VersionRow,
   spec: unknown,
-  run: { runBy: RunBy | null; serviceUrl: string | null },
+  run: { runBy: RunBy | null; serviceUrl: string | null; runnerId: string | null },
 ): CustomEntity => ({
   id: p.id,
   moduleId: p.moduleId,
@@ -607,7 +630,7 @@ export function signedTarget(
   masterKey: Buffer,
   workspaceId: string,
   moduleId: string,
-  spec: Pick<McpSpec, 'url' | 'kid'>,
+  spec: Pick<McpSpec, 'url' | 'kid' | 'runner'>,
   owner: string | null,
   person: { id: string; email: string; name: string } | null,
 ): McpTarget {
@@ -615,6 +638,7 @@ export function signedTarget(
   const key = signingKey(masterKey, owner, moduleId, spec.kid);
   return {
     url: spec.url,
+    ...(spec.runner ? { runner: { id: spec.runner, module: moduleId } } : {}),
     token: signToken(key, spec.kid, {
       aud: new URL(spec.url).origin,
       ws: workspaceId,
@@ -636,11 +660,18 @@ export async function reachOf(
   masterKey: Buffer,
   workspaceId: string,
   moduleId: string,
-  spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid' | 'declared'>,
+  spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid' | 'declared' | 'runner'>,
   settings: Record<string, unknown>,
   userId: string | null,
   owner: string | null = workspaceId,
 ): Promise<McpTarget> {
+  // run on an executor: only while it is connected and the service is up there (M3t)
+  if (spec.runner) {
+    const state = await executorPluginState(tx, spec.runner, moduleId);
+    if (state.state !== 'running')
+      throw new ApiFailure(409, 'plugin.executor_unavailable', { state: state.state });
+  }
+  const via = spec.runner ? { runner: { id: spec.runner, module: moduleId } } : {};
   const person = async () => {
     if (!userId) return null;
     const [u] = await tx
@@ -654,7 +685,7 @@ export async function reachOf(
     const u = await person();
     return signedTarget(masterKey, workspaceId, moduleId, spec, owner, u && { id: userId!, ...u });
   }
-  if (spec.who === 'none') return { url: spec.url, token: null };
+  if (spec.who === 'none') return { url: spec.url, token: null, ...via };
   if (spec.who === 'person' && spec.how === 'signed') {
     const u = await person();
     if (!u || !spec.kid) throw new ApiFailure(409, 'custom.token_missing');
@@ -662,11 +693,12 @@ export async function reachOf(
     return {
       url: spec.url,
       token: signToken(key, spec.kid, { sub: userId, email: u.email, name: u.name, aud }),
+      ...via,
     };
   }
   const token = settings[TOKEN_FIELD];
   if (typeof token !== 'string' || !token) throw new ApiFailure(409, 'custom.token_missing');
-  return { url: spec.url, token };
+  return { url: spec.url, token, ...via };
 }
 
 /** How a remote plugin's service is reached for one call (none: an event, a slot). */

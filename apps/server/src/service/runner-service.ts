@@ -13,6 +13,8 @@ import {
   isolationAtLeast,
   type IsolationTier,
   type RiskRules,
+  type RunnerPluginSpec,
+  type RunnerPluginState,
   type CompleteStepRequest,
   type CredentialEnvelope,
   type FetchCredentialRequest,
@@ -26,7 +28,7 @@ import {
   type SkillsSnapshot,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
   withEnrollTx,
@@ -44,6 +46,7 @@ import {
   runners,
   secretDeliveries,
   secretItems,
+  workspaceModules,
 } from '../db/schema/index.ts';
 import { gatewayOf } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
@@ -75,6 +78,7 @@ import {
   touchRunner,
 } from '../repo/runner-repo.ts';
 import { connectorsIn } from './workspace-connectors.ts';
+import { installedRows, mcpOf } from './custom-plugins.ts';
 /**
  * How long a round waits before it is offered again when this executor runs another engine or keeps
  * runs apart less strongly than the round's risk asks for.
@@ -236,6 +240,7 @@ export async function heartbeatAndPoll(
   s: RunnerSettings,
   auth: { runnerId: string; secret: string },
   req: HeartbeatRequest,
+  masterKey: Buffer,
 ): Promise<HeartbeatResponse> {
   // first and on its own: it locks rounds, which a write-back locks after the work item
   if (req.supplements?.length)
@@ -254,6 +259,9 @@ export async function heartbeatAndPoll(
     if (!runner.drainMode && !due)
       assigned.push(...(await claimSteps(tx, ctx, s, runner, req.free_slots)));
     const supplements = await unreadSupplements(tx, [...renewed]);
+    const plugins = runner.runnerRoles.includes('bot')
+      ? await pluginsToRun(tx, masterKey, auth.runnerId, req.host?.plugins ?? [])
+      : null;
     return {
       lost,
       assigned,
@@ -261,8 +269,88 @@ export async function heartbeatAndPoll(
       ...(runner.drainMode ? { drain_mode: true } : {}),
       ...(due && renewed.size === 0 ? { rotate_keys: true } : {}),
       ...(supplements.length ? { supplements } : {}),
+      ...(plugins ? { plugins } : {}),
     };
   });
+}
+
+/**
+ * The plugin services this executor is to run (06 §12.6 第 4 条, M3t): every enabled plugin the workspace
+ * runs on it. A revision names what it is started with — the version, the deployment notes and the
+ * environment — and only a revision the executor does not run yet comes with the notes and the
+ * environment, sealed to its bot_exec key and recorded like any secret it is handed (06 §2.10).
+ */
+async function pluginsToRun(
+  tx: Tx,
+  masterKey: Buffer,
+  runnerId: string,
+  running: RunnerPluginState[],
+): Promise<RunnerPluginSpec[]> {
+  const mine = await tx
+    .select({
+      moduleId: workspaceModules.moduleId,
+      secretId: workspaceModules.deploySecretId,
+      workspaceId: workspaceModules.workspaceId,
+    })
+    .from(workspaceModules)
+    .where(
+      and(
+        eq(workspaceModules.runnerId, runnerId),
+        eq(workspaceModules.runBy, 'executor'),
+        eq(workspaceModules.status, 'enabled'),
+        isNull(workspaceModules.deletedAt),
+      ),
+    );
+  if (!mine.length) return [];
+  const pkgs = new Map((await installedRows(tx)).map((r) => [r.moduleId, r]));
+  const out: RunnerPluginSpec[] = [];
+  for (const m of mine) {
+    const p = pkgs.get(m.moduleId);
+    const spec = p?.kind === 'mcp' ? mcpOf(p) : null;
+    if (!p || !spec?.deploy?.port) continue;
+    const deploy = { run: spec.deploy.run, port: spec.deploy.port };
+    const [secret] = m.secretId
+      ? await tx.select().from(secretItems).where(eq(secretItems.id, m.secretId))
+      : [];
+    const revision = crypto
+      .createHash('sha256')
+      .update(JSON.stringify([m.moduleId, p.version, deploy, secret?.id ?? null, secret?.keyEpoch]))
+      .digest('hex')
+      .slice(0, 32);
+    if (running.some((r) => r.module_id === m.moduleId && r.revision === revision)) {
+      out.push({ module_id: m.moduleId, revision });
+      continue;
+    }
+    let env: CredentialEnvelope | null = null;
+    if (secret?.ciphertext && secret.wrappedDek) {
+      const value = openSecret(masterKey, {
+        ciphertext: secret.ciphertext,
+        wrappedDek: secret.wrappedDek,
+      });
+      const key = await botKeyOf(tx, runnerId);
+      env = sealToRunner(key.publicKey, key.keyFingerprint, secret.id, {
+        env: value.env ?? {},
+      });
+      await tx
+        .insert(secretDeliveries)
+        .values({
+          workspaceId: m.workspaceId,
+          secretId: secret.id,
+          runnerId,
+          keyEpoch: secret.keyEpoch,
+        })
+        .onConflictDoUpdate({
+          target: [
+            secretDeliveries.workspaceId,
+            secretDeliveries.secretId,
+            secretDeliveries.runnerId,
+          ],
+          set: { lastDeliveredAt: sql`now()`, keyEpoch: secret.keyEpoch },
+        });
+    }
+    out.push({ module_id: m.moduleId, revision, deploy: { ...deploy, env } });
+  }
+  return out;
 }
 
 /** Leases up to `limit` sandbox steps of the kinds the runner's roles take. */

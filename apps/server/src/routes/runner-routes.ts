@@ -113,7 +113,7 @@ export function runnerRoutes(
   const rpcs: Record<RunnerRpc, TunnelRpc> = {
     heartbeatAndPoll: rpc(
       HeartbeatRequest,
-      (a, b) => heartbeatAndPoll(db, s, a, b),
+      (a, b) => heartbeatAndPoll(db, s, a, b, sources.masterKey),
       HeartbeatResponse,
     ),
     completeRoundStep: rpc(

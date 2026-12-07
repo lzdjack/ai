@@ -31,8 +31,9 @@ import {
   type SetModuleRuntimeRequest,
   type RunBy,
   CALL_LIMIT_DEFAULTS,
+  executorDeployable,
 } from '@cloudcraft/core-protocol';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
@@ -43,6 +44,8 @@ import {
   tickets,
   workspaceModules,
   pluginMarkets,
+  runners,
+  secretItems,
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
 import { sha256 } from './auth-crypto.ts';
@@ -74,6 +77,8 @@ import { recordPage, wireRecord } from './module-records.ts';
 import { saveSettingsIn, settingFields, settingsFor } from './plugin-settings-service.ts';
 import { bumpEpoch } from './org-service.ts';
 import { mcpUrlAllowed } from './mcp-client.ts';
+import { sealSecret } from './secrets.ts';
+import { executorsSeen } from '../repo/runner-repo.ts';
 import {
   customOffers,
   mcpOf,
@@ -227,9 +232,20 @@ interface Seen {
   v: Viewer;
   who: Person;
   markets: Map<string, string>;
+  /** how the services the workspace's executors run are doing (M3t) */
+  executors: Awaited<ReturnType<typeof executorsSeen>>;
 }
 
 const seenBy = async (tx: Tx, userId: string): Promise<Seen> => ({
+  executors: await executorsSeen(
+    tx,
+    (
+      await tx
+        .select({ id: workspaceModules.runnerId })
+        .from(workspaceModules)
+        .where(and(isNotNull(workspaceModules.runnerId), isNull(workspaceModules.deletedAt)))
+    ).map((r) => r.id!),
+  ),
   perms: await permissionsOf(tx, userId),
   v: await viewerOf(tx, userId),
   who: await personOf(tx, userId),
@@ -248,7 +264,11 @@ function originOf(official: boolean, p: CustomEntity | null, v: Viewer): ModuleO
   return p.visibility === 'people' && p.ownerUserId !== v.userId ? 'shared' : 'here';
 }
 
-function toWire(s: SourceSettings, m: Module, { perms, v, who, markets }: Seen): ModuleRow {
+function toWire(
+  s: SourceSettings,
+  m: Module,
+  { perms, v, who, markets, executors }: Seen,
+): ModuleRow {
   const p = m.pkg;
   const fromHere = !!p && p.workspaceId === v.workspaceId;
   const installed = m.state === 'enabled' || m.state === 'disabled';
@@ -308,7 +328,7 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who, markets }: Seen):
     },
     service:
       p && remoteElsewhere(p, v.workspaceId)
-        ? serviceOf(p, installed ? m.row : null, gate(perms, MANAGE).allowed)
+        ? serviceOf(p, installed ? m.row : null, gate(perms, MANAGE).allowed, executors)
         : null,
     call_limits: installed && m.row ? (m.row.callLimits ?? CALL_LIMIT_DEFAULTS) : null,
     rev: m.row?.rev ?? null,
@@ -332,40 +352,117 @@ const remoteElsewhere = (p: CustomEntity, ws: string) =>
   p.kind === 'mcp' && (p.workspaceId !== ws || !!p.marketId);
 
 /** The workspace's own address is for those who manage plugins. */
-function serviceOf(p: CustomEntity, row: ModuleEntity | null, manager: boolean) {
+function serviceOf(
+  p: CustomEntity,
+  row: ModuleEntity | null,
+  manager: boolean,
+  executors: Seen['executors'],
+) {
   const spec = mcpOf(p);
   return {
     hosted: spec.hosted ?? true,
     deploy: spec.deploy ?? null,
     run_by: row ? (row.runBy as RunBy) : null,
     service_url: manager ? (row?.serviceUrl ?? null) : null,
+    executor:
+      row?.runBy === 'executor' && row.runnerId ? executors(row.runnerId, p.moduleId) : null,
   };
+}
+
+interface ServiceChoice {
+  runBy: RunBy;
+  serviceUrl: string | null;
+  runnerId: string | null;
 }
 
 /**
  * Whose service is used, checked against what the package offers: the author's only if they host it,
- * one's own only after their deployment notes and at an address that may be called. Anything else uses
- * no service of its own to choose.
+ * one's own only after their deployment notes and at an address that may be called, one of the
+ * workspace's executors only after notes that say the port (M3t) and only a code executor of its own
+ * that is not unbound. Anything else uses no service of its own to choose.
  */
-function serviceChoice(
+async function serviceChoice(
+  tx: Tx,
   m: Module,
   ws: string,
   runBy: RunBy,
   url: string | null | undefined,
-): { runBy: RunBy; serviceUrl: string | null } {
+  runnerId: string | null | undefined,
+): Promise<ServiceChoice> {
+  const none = { serviceUrl: null, runnerId: null };
   if (!m.pkg || !remoteElsewhere(m.pkg, ws)) {
-    if (runBy !== 'author' || url) throw new ApiFailure(400, 'module.no_service_choice');
-    return { runBy: 'author', serviceUrl: null };
+    if (runBy !== 'author' || url || runnerId)
+      throw new ApiFailure(400, 'module.no_service_choice');
+    return { runBy: 'author', ...none };
   }
   const spec = mcpOf(m.pkg);
   if (runBy === 'author') {
     if (spec.hosted === false) throw new ApiFailure(409, 'module.not_hosted');
-    return { runBy, serviceUrl: null };
+    return { runBy, ...none };
   }
   if (!spec.deploy) throw new ApiFailure(409, 'module.no_deploy');
+  if (runBy === 'executor') {
+    if (!executorDeployable(spec.deploy)) throw new ApiFailure(409, 'module.no_executor_deploy');
+    if (!runnerId) throw new ApiFailure(400, 'module.runner_required');
+    const [r] = await tx
+      .select({ id: runners.id })
+      .from(runners)
+      .where(
+        and(
+          eq(runners.id, runnerId),
+          isNull(runners.deletedAt),
+          ne(runners.status, 'revoked'),
+          sql`'bot' = any(${runners.runnerRoles})`,
+        ),
+      );
+    if (!r) throw new ApiFailure(404, 'module.runner_not_found');
+    return { runBy, serviceUrl: null, runnerId };
+  }
   if (!url) throw new ApiFailure(400, 'module.service_url_required');
   if (!mcpUrlAllowed(url)) throw new ApiFailure(400, 'custom.url_refused');
-  return { runBy, serviceUrl: url };
+  return { runBy, serviceUrl: url, runnerId: null };
+}
+
+/**
+ * The environment an executor starts the service with (M3t): every variable of the deployment notes,
+ * sealed as a workspace secret; a new secret each time it is set, the one before removed. Left out when
+ * the service already ran on an executor: the values kept. Not run on an executor: none.
+ */
+async function deployEnvOf(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  m: Module,
+  choice: ServiceChoice,
+  values: Record<string, string> | undefined,
+): Promise<string | null> {
+  const was = m.row?.deploySecretId ?? null;
+  const drop = async () => {
+    if (was) await softDelete(tx, ctx, secretItems, was);
+  };
+  if (choice.runBy !== 'executor') {
+    await drop();
+    return null;
+  }
+  const names = (mcpOf(m.pkg!).deploy?.env ?? []).map((e) => e.name);
+  if (values === undefined && m.row?.runBy === 'executor' && (was || !names.length)) return was;
+  const given = values ?? {};
+  const strays = Object.keys(given).filter((k) => !names.includes(k));
+  if (strays.length)
+    throw new ApiFailure(400, 'module.deploy_env_not_declared', { names: strays.join(', ') });
+  const missing = names.filter((n) => !given[n]);
+  if (missing.length)
+    throw new ApiFailure(400, 'module.deploy_env_required', { names: missing.join(', ') });
+  await drop();
+  if (!names.length) return null;
+  const sealed = sealSecret(s.masterKey, { env: given });
+  const secret = await insertRow(tx, ctx, secretItems, {
+    credentialClass: 'workspace_secret',
+    ciphertext: sealed.ciphertext,
+    wrappedDek: sealed.wrappedDek,
+    hint: sealed.hint,
+  });
+  return secret.id;
 }
 
 /** One plugin as its manager sees it, in the caller's transaction. */
@@ -636,7 +733,15 @@ const installing =
     assertDeclared(manifest, hostScopes);
     const policy = req.policy ?? EVERYBODY;
     await assertPolicy(tx, policy);
-    const service = serviceChoice(m, ctx.workspaceId, req.run_by ?? 'author', req.service_url);
+    const service = await serviceChoice(
+      tx,
+      m,
+      ctx.workspaceId,
+      req.run_by ?? 'author',
+      req.service_url,
+      req.runner_id,
+    );
+    const deploySecretId = await deployEnvOf(tx, ctx, s, m, service, req.deploy_env);
     // the secrets agreed to, each named by the manifest (06 §12.7 第 8 条)
     const secrets = req.secrets ?? (filled ? [] : secretFieldsOf(manifest).map((f) => f.key));
     const strays = secrets.filter((k) => !secretFieldsOf(manifest).some((f) => f.key === k));
@@ -664,6 +769,8 @@ const installing =
       installPolicy: policy,
       runBy: service.runBy,
       serviceUrl: service.serviceUrl,
+      runnerId: service.runnerId,
+      deploySecretId,
     };
     const row = m.row
       ? await updateRow(tx, ctx, workspaceModules, m.row.id, values)
@@ -751,22 +858,31 @@ export function setModuleRuntime(
     if (!m.row || !installedHere(m)) throw new ApiFailure(409, 'module.not_installed');
     const runBy = req.run_by ?? (m.row.runBy as RunBy);
     const url = runBy === 'self' ? (req.service_url ?? m.row.serviceUrl) : req.service_url;
-    const service = serviceChoice(m, ctx.workspaceId, runBy, url);
+    const runner = runBy === 'executor' ? (req.runner_id ?? m.row.runnerId) : req.runner_id;
+    const service = await serviceChoice(tx, m, ctx.workspaceId, runBy, url, runner);
+    const deploySecretId = await deployEnvOf(tx, ctx, s, m, service, req.deploy_env);
     const callLimits = req.call_limits === undefined ? m.row.callLimits : req.call_limits;
     const row = await updateRow(
       tx,
       ctx,
       workspaceModules,
       m.row.id,
-      { runBy: service.runBy, serviceUrl: service.serviceUrl, callLimits },
+      {
+        runBy: service.runBy,
+        serviceUrl: service.serviceUrl,
+        runnerId: service.runnerId,
+        deploySecretId,
+        callLimits,
+      },
       { expectedRev: req.rev },
     );
-    // the address is the workspace's own, but it stays out of the log like the package's
+    // the address and the environment are the workspace's own, but stay out of the log like the
+    // package's; which executor runs it is said
     return {
       row,
       change: 'runtime',
-      before: { run_by: m.row.runBy, call_limits: m.row.callLimits },
-      after: { run_by: service.runBy, call_limits: callLimits },
+      before: { run_by: m.row.runBy, runner_id: m.row.runnerId, call_limits: m.row.callLimits },
+      after: { run_by: service.runBy, runner_id: service.runnerId, call_limits: callLimits },
       affected: [],
     };
   });

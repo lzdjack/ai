@@ -252,7 +252,8 @@ function FieldInput(p: {
 type Service = NonNullable<ModuleRow['service']>;
 
 /** The ways of running it there are: the author's when they host it, one's own after their notes. */
-const waysOf = (s: Service): RunBy[] => [
+// 我的执行器 (M3t) waits for its design
+const waysOf = (s: Service): ('author' | 'self')[] => [
   ...(s.hosted ? (['author'] as const) : []),
   ...(s.deploy ? (['self'] as const) : []),
 ];
@@ -319,7 +320,8 @@ export function ServiceBanner(p: { m: ModuleRow }) {
   const t = useT();
   const [notes, setNotes] = useState(false);
   const s = p.m.service;
-  if (!s?.hosted || s.run_by === 'self') return null;
+  // data goes through the author's servers only when their service is used
+  if (!s?.hosted || s.run_by === 'self' || s.run_by === 'executor') return null;
   return (
     <div className="cc-banner cc-banner-warn mk-svc-warn">
       <WarnIcon width={15} height={15} style={{ flex: 'none', marginTop: 1 }} />

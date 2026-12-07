@@ -12,8 +12,9 @@ import {
   EVENT_META,
   type McpToolResult,
 } from '@cloudcraft/core-protocol';
-import { fetch, type Response } from 'undici';
+import { fetch, Response } from 'undici';
 import { isRefused, outboundDispatcher, urlAllowed } from './outbound.ts';
+import { relayCall } from './runner-relay.ts';
 
 const PROTOCOL = '2025-06-18';
 const MAX_BODY = 2 * 1024 * 1024;
@@ -22,6 +23,40 @@ export interface McpTarget {
   url: string;
   /** sent as a bearer token; null: none */
   token: string | null;
+  /**
+   * the service runs on this executor of the workspace (M3t): requests go down its tunnel to `url` on
+   * that machine's loopback, never from here
+   */
+  runner?: { id: string; module: string };
+}
+
+/**
+ * One request to a service on an executor (runner-relay.ts), answered like fetch would: only the
+ * headers the MCP exchange reads come back.
+ */
+async function relayed(
+  target: McpTarget & { runner: { id: string; module: string } },
+  method: 'POST' | 'DELETE',
+  headers: Record<string, string>,
+  body: string | null,
+  signal: AbortSignal,
+): Promise<Response> {
+  const url = new URL(target.url);
+  const a = await relayCall(
+    target.runner.id,
+    {
+      moduleId: target.runner.module,
+      path: url.pathname + url.search,
+      method,
+      headers,
+      body: Buffer.from(body ?? ''),
+    },
+    signal,
+  );
+  return new Response(a.status === 204 || a.status === 202 ? null : new Uint8Array(a.body), {
+    status: a.status,
+    headers: a.headers,
+  });
 }
 
 /**
@@ -111,27 +146,38 @@ async function exchange<T>(
   timeoutMs: number,
   fn: (ask: Ask) => Promise<T>,
 ): Promise<T> {
-  if (!mcpUrlAllowed(target.url)) throw new McpError('refused', 'this address is not allowed');
+  // an executor's loopback is never called from here: the executor does (M3t)
+  if (!target.runner && !mcpUrlAllowed(target.url))
+    throw new McpError('refused', 'this address is not allowed');
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), timeoutMs);
   let session: string | null = null;
   let n = 0;
   const post = async (body: object) => {
-    const res = await fetch(target.url, {
-      method: 'POST',
-      dispatcher: outboundDispatcher,
-      // a redirect could carry the credential somewhere else
-      redirect: 'error',
-      signal: stop.signal,
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': PROTOCOL,
-        ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
-        ...(session ? { 'mcp-session-id': session } : {}),
-      },
-      body: JSON.stringify(body),
-    });
+    const headers = {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': PROTOCOL,
+      ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
+      ...(session ? { 'mcp-session-id': session } : {}),
+    };
+    const res = target.runner
+      ? await relayed(
+          { ...target, runner: target.runner },
+          'POST',
+          headers,
+          JSON.stringify(body),
+          stop.signal,
+        )
+      : await fetch(target.url, {
+          method: 'POST',
+          dispatcher: outboundDispatcher,
+          // a redirect could carry the credential somewhere else
+          redirect: 'error',
+          signal: stop.signal,
+          headers,
+          body: JSON.stringify(body),
+        });
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
       throw new McpError('sign_in', `signed in: ${res.status}`);
@@ -170,18 +216,29 @@ async function exchange<T>(
     clearTimeout(timer);
     stop.abort();
     // the session ends with the exchange; a service that does not know how is left alone
+    const end = {
+      'mcp-session-id': session ?? '',
+      'mcp-protocol-version': PROTOCOL,
+      ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
+    };
     if (session)
-      void fetch(target.url, {
-        method: 'DELETE',
-        dispatcher: outboundDispatcher,
-        redirect: 'error',
-        signal: AbortSignal.timeout(2000),
-        headers: {
-          'mcp-session-id': session,
-          'mcp-protocol-version': PROTOCOL,
-          ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
-        },
-      }).then(
+      void (
+        target.runner
+          ? relayed(
+              { ...target, runner: target.runner },
+              'DELETE',
+              end,
+              null,
+              AbortSignal.timeout(2000),
+            )
+          : fetch(target.url, {
+              method: 'DELETE',
+              dispatcher: outboundDispatcher,
+              redirect: 'error',
+              signal: AbortSignal.timeout(2000),
+              headers: end,
+            })
+      ).then(
         (r) => r.body?.cancel(),
         () => undefined,
       );

@@ -10,6 +10,7 @@ import type {
   StepAssignment,
   StepLogSection,
   SupplementAck,
+  RunnerPluginSpec,
 } from '@cloudcraft/core-protocol';
 import { RunnerApiError, type RunnerCredentials, type RunnerTransport } from './transport.ts';
 
@@ -91,6 +92,8 @@ export function startRunnerLoop(o: {
   host?: () => RunnerHost;
   /** replaces the runner's secret and keys; called when the server asks and nothing is running */
   rotateKeys?: () => Promise<void>;
+  /** the plugin services the server wants running here, with each heartbeat's answer (M3t) */
+  onPlugins?: (plugins: RunnerPluginSpec[]) => void;
   log?: (msg: string) => void;
 }): RunnerLoop {
   const log = o.log ?? (() => {});
@@ -192,6 +195,7 @@ export function startRunnerLoop(o: {
           }
         : {}),
     });
+    if (r.plugins) o.onPlugins?.(r.plugins);
     for (const t of told)
       if (t.running.acks.get(t.ack.id) === t.ack) t.running.fresh.delete(t.ack.id);
     for (const s of r.supplements ?? [])

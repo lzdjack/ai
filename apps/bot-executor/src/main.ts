@@ -21,6 +21,7 @@ import { hostInfo, memoryUsed } from './runner/host.ts';
 import { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
 import { defaultSlots, SlotPool } from './runner/slots.ts';
 import { runnerTransport } from './runner/transport.ts';
+import { pluginHost } from './runner/plugins.ts';
 import { cachesDir, workspaceCaches } from './sandbox/caches.ts';
 import { openSandbox } from './sandbox/open.ts';
 import { playwrightBrowsers } from './sandbox/process.ts';
@@ -115,12 +116,22 @@ const dir = env.CC_RUNNER_DIR ?? path.join(env.CC_DATA_DIR, 'runner');
 const log = (m: string) => console.log(`[runner] ${m}`);
 
 // unbound (解绑) or no longer recognised: nothing it does would be accepted
-let shutdown = (code: number) => process.exit(code);
+let shutdown: (code: number) => void = (code) => process.exit(code);
+/** plugin services this executor runs for its workspace (M3t); set once it knows who it is */
+let plugins: ReturnType<typeof pluginHost> | null = null;
 const transport = runnerTransport(env.CC_RUNNER_SERVER, {
   onRefused: (e) => {
     log(`${e.message}: stopping`);
     shutdown(3);
   },
+  onPluginCall: (c) =>
+    plugins
+      ? plugins.call(c)
+      : Promise.resolve({
+          status: 503,
+          headers: { 'content-type': 'text/plain' },
+          body: Buffer.from('this executor is still starting'),
+        }),
 });
 const creds = await loadOrEnroll({
   dir,
@@ -129,6 +140,14 @@ const creds = await loadOrEnroll({
   enrollToken: env.CC_RUNNER_ENROLL_TOKEN,
 });
 log(`${creds.enrolled ? 'enrolled as' : 'signed in as'} ${creds.runnerId}`);
+const pluginsAt = pluginHost({
+  dir: path.join(env.CC_DATA_DIR, 'plugins', creds.runnerId),
+  keyFile: path.join(dir, 'bot_exec.key'),
+  runnerId: creds.runnerId,
+  ...(env.CC_NPM_REGISTRY ? { registry: env.CC_NPM_REGISTRY } : {}),
+  log,
+});
+plugins = pluginsAt;
 
 // a previous run of this executor may have died mid-step: its runs and work dirs are stale
 // (the server reclaims its leases on its own)
@@ -168,7 +187,7 @@ const leftovers = sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
 shutdown = (code) => {
   sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
   fs.rmSync(workRoot, { recursive: true, force: true });
-  process.exit(code);
+  void pluginsAt.stop().finally(() => process.exit(code));
 };
 fs.rmSync(workRoot, { recursive: true, force: true });
 if (leftovers) log(`ended ${leftovers} run(s) left from a previous life of this executor`);
@@ -318,6 +337,7 @@ const handlerFor = (step: { node_kind: string; config: Record<string, unknown> }
   return handlers[String(step.config.action)] ?? null;
 };
 
+const machine = hostInfo({ slots: slots.limits.fix, runtime, isolation: sandbox.isolation });
 const loop = startRunnerLoop({
   transport,
   creds,
@@ -325,7 +345,8 @@ const loop = startRunnerLoop({
   handlerFor,
   uploadLog: (step, sections) =>
     uploadEvidence(step, STEP_LOG_NAME, EVIDENCE_TYPES.log, packLog(sections)),
-  host: hostInfo({ slots: slots.limits.fix, runtime, isolation: sandbox.isolation }),
+  host: () => ({ ...machine(), plugins: pluginsAt.states() }),
+  onPlugins: (specs) => pluginsAt.apply(specs),
   // memory above the line: no new round until it is back under (systems that do not tell: never)
   paused: () => (memoryUsed() ?? 0) > env.CC_RUNNER_MEMORY_PAUSE,
   onSegmentEnd: (step) => workspaces.release(step.flow_instance_id),
@@ -340,5 +361,8 @@ log(
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.once(sig, () => {
     log('draining: finishing running steps, taking no new ones');
-    void loop.stop().then(() => process.exit(0));
+    void loop
+      .stop()
+      .then(() => pluginsAt.stop())
+      .then(() => process.exit(0));
   });

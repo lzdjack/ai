@@ -3,12 +3,18 @@
 // long-term secret; then any number of calls, each answered by its id. Every call still enters the
 // database as the runner (withRunnerTx), so a secret that stopped working stops working mid-tunnel too.
 // 解绑 NOTIFYs RUNNER_REVOKED: the runner's tunnels are closed at once (RUNNER_CLOSE.revoked).
+// The other way round, calls to plugin services the executor runs (M3t) go down the tunnel as
+// plugin_call frames and come back as plugin_reply frames (runner-relay.ts).
+import crypto from 'node:crypto';
 import {
   RUNNER_CLOSE,
   RUNNER_TUNNEL_PATH,
   TunnelHello,
+  TunnelPluginReply,
   TunnelRequest,
+  pluginParts,
   type RunnerRpc,
+  type TunnelPluginCall,
   type TunnelReply,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance } from 'fastify';
@@ -17,6 +23,7 @@ import type { TSchema } from 'typebox';
 import { RunnerAuthError, withRunnerTx, type Db } from '../db/client.ts';
 import { localeOf } from '../service/i18n.ts';
 import { RUNNER_REVOKED } from '../service/runner-admin-service.ts';
+import { linkRunner, type PluginAnswer, type PluginRequest } from '../service/runner-relay.ts';
 import type { Notifications } from '../realtime/notifications.ts';
 import { apiErrorOf } from './api-error.ts';
 
@@ -60,17 +67,79 @@ export function runnerTunnel(
       const locale = localeOf(req.headers['accept-language']);
       let auth: RunnerAuth | null = null;
       let entered: Promise<boolean> | null = null;
+      let unlink: (() => void) | null = null;
+      /** plugin calls down this tunnel waiting for their answer, by id */
+      const calls = new Map<
+        string,
+        { take: (f: TunnelPluginReply) => void; fail: (e: Error) => void }
+      >();
       const drop = () => {
         if (auth) open.get(auth.runnerId)?.delete(socket);
+        unlink?.();
+        unlink = null;
+        for (const c of calls.values()) c.fail(new Error('the executor disconnected'));
+        calls.clear();
       };
       const late = setTimeout(() => socket.close(RUNNER_CLOSE.unauthorized, 'no hello'), HELLO_MS);
       socket.on('close', () => {
         clearTimeout(late);
         drop();
       });
-      const send = (r: TunnelReply | { op: 'welcome' }) => {
+      const send = (r: TunnelReply | TunnelPluginCall | { op: 'welcome' }) => {
         if (socket.readyState === 1) socket.send(JSON.stringify(r));
       };
+
+      /** One call to a plugin service on this executor, its body in parts each way. */
+      const pluginCall = (req: PluginRequest, signal: AbortSignal) =>
+        new Promise<PluginAnswer>((resolve, reject) => {
+          const id = crypto.randomUUID();
+          const got: string[] = [];
+          let head: TunnelPluginReply['head'];
+          let count = 0;
+          const done = () => {
+            calls.delete(id);
+            signal.removeEventListener('abort', stop);
+          };
+          const stop = () => {
+            done();
+            reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'));
+          };
+          signal.addEventListener('abort', stop, { once: true });
+          calls.set(id, {
+            take: (f) => {
+              if (got[f.part] !== undefined) return;
+              got[f.part] = f.data;
+              head ??= f.head;
+              if (++count < f.parts || !head) return;
+              done();
+              resolve({ ...head, body: Buffer.from(got.join(''), 'base64') });
+            },
+            fail: (e) => {
+              done();
+              reject(e);
+            },
+          });
+          const parts = pluginParts(req.body);
+          parts.forEach((data, part) =>
+            send({
+              op: 'plugin_call',
+              id,
+              part,
+              parts: parts.length,
+              ...(part === 0
+                ? {
+                    head: {
+                      module_id: req.moduleId,
+                      method: req.method,
+                      path: req.path,
+                      headers: req.headers,
+                    },
+                  }
+                : {}),
+              data,
+            }),
+          );
+        });
 
       async function hello(frame: unknown) {
         clearTimeout(late);
@@ -94,6 +163,7 @@ export function runnerTunnel(
           return false;
         }
         send({ op: 'welcome' });
+        unlink = linkRunner(auth.runnerId, pluginCall);
         return true;
       }
 
@@ -137,6 +207,10 @@ export function runnerTunnel(
         if (!entered) {
           entered = hello(frame);
           return;
+        }
+        if ((frame as { op?: unknown }).op === 'plugin_reply') {
+          if (!Value.Check(TunnelPluginReply, frame)) return socket.close(1008, 'not a reply');
+          return calls.get(frame.id)?.take(frame);
         }
         // calls sent right after the hello wait for it
         void entered.then(async (ok) => {

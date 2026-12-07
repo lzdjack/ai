@@ -12699,6 +12699,13 @@
           }
         }
       },
+      "DeployEnvValues": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      },
       "DeviceList": {
         "type": "object",
         "required": [
@@ -13278,7 +13285,8 @@
           "run_by": {
             "enum": [
               "author",
-              "self"
+              "self",
+              "executor"
             ],
             "type": "string"
           },
@@ -13287,6 +13295,13 @@
             "minLength": 1,
             "maxLength": 500,
             "pattern": "^https?://[^\\s]+$"
+          },
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deploy_env": {
+            "$ref": "#/components/schemas/DeployEnvValues"
           },
           "secrets": {
             "type": "array",
@@ -14667,7 +14682,8 @@
           "hosted",
           "deploy",
           "run_by",
-          "service_url"
+          "service_url",
+          "executor"
         ],
         "properties": {
           "hosted": {
@@ -14684,13 +14700,45 @@
           "run_by": {
             "enum": [
               "author",
-              "self"
+              "self",
+              "executor"
             ],
             "type": "string",
             "nullable": true
           },
           "service_url": {
             "type": "string",
+            "nullable": true
+          },
+          "executor": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "state",
+              "error"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "running",
+                  "starting",
+                  "failed",
+                  "offline"
+                ],
+                "type": "string"
+              },
+              "error": {
+                "type": "string",
+                "nullable": true
+              }
+            },
             "nullable": true
           }
         }
@@ -18138,6 +18186,7 @@
           "cpu_used",
           "memory_used",
           "slots",
+          "isolation",
           "version",
           "engine"
         ],
@@ -18174,6 +18223,15 @@
             "minimum": 0,
             "maximum": 32
           },
+          "isolation": {
+            "enum": [
+              "process",
+              "process_sandboxed",
+              "container"
+            ],
+            "type": "string",
+            "nullable": true
+          },
           "version": {
             "type": "string",
             "maxLength": 40
@@ -18200,6 +18258,13 @@
               }
             },
             "nullable": true
+          },
+          "plugins": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/RunnerPluginState"
+            }
           }
         }
       },
@@ -18223,6 +18288,36 @@
           },
           "has_more": {
             "type": "boolean"
+          }
+        }
+      },
+      "RunnerPluginState": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "revision",
+          "state"
+        ],
+        "properties": {
+          "module_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "state": {
+            "enum": [
+              "starting",
+              "running",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "maxLength": 300
           }
         }
       },
@@ -19037,7 +19132,8 @@
           "run_by": {
             "enum": [
               "author",
-              "self"
+              "self",
+              "executor"
             ],
             "type": "string"
           },
@@ -19046,6 +19142,13 @@
             "minLength": 1,
             "maxLength": 500,
             "pattern": "^https?://[^\\s]+$"
+          },
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deploy_env": {
+            "$ref": "#/components/schemas/DeployEnvValues"
           },
           "call_limits": {
             "allOf": [

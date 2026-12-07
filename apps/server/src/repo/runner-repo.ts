@@ -1,6 +1,6 @@
 // SQL for executors and their leases (docs/06 §2.12, §5.3a). Every function runs inside a runner
 // transaction (withRunnerTx / withEnrollTx), so RLS keeps it to the runner's workspace.
-import type { RunnerHost } from '@cloudcraft/core-protocol';
+import type { ModuleService, RunnerHost, RunnerPluginState } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 import { flowInstances, nodeRuns, runners, workItems } from '../db/schema/index.ts';
@@ -9,6 +9,39 @@ export const leaseOwner = (runnerId: string) => `runner:${runnerId}`;
 
 /** an executor counts as online while its last heartbeat is this fresh */
 export const HEARTBEAT_FRESH = sql`r.last_heartbeat_at > now() - interval '1 minute'`;
+
+type ExecutorPlugin = NonNullable<ModuleService['executor']>;
+
+/**
+ * How the plugin services some executors run are doing (M3t): each executor's name, whether it is
+ * connected, and the services as its last heartbeat reported them.
+ */
+export async function executorsSeen(tx: Tx, ids: string[]) {
+  const rows = ids.length
+    ? await tx
+        .select({
+          id: runners.id,
+          name: runners.name,
+          online: sql<boolean>`coalesce(${runners.status} = 'online'
+            and ${runners.lastHeartbeatAt} > now() - interval '1 minute', false)`,
+          plugins: sql<RunnerPluginState[] | null>`${runners.host}->'plugins'`,
+        })
+        .from(runners)
+        .where(and(inArray(runners.id, [...new Set(ids)]), sql`${runners.deletedAt} is null`))
+    : [];
+  const by = new Map(rows.map((r) => [r.id, r]));
+  /** a plugin's service on one of them: offline while it is not connected, starting until reported */
+  return (runnerId: string, moduleId: string): ExecutorPlugin => {
+    const r = by.get(runnerId);
+    if (!r?.online) return { id: runnerId, name: r?.name ?? '', state: 'offline', error: null };
+    const p = (r.plugins ?? []).find((x) => x.module_id === moduleId);
+    return { id: r.id, name: r.name, state: p?.state ?? 'starting', error: p?.error ?? null };
+  };
+}
+
+/** How one plugin service an executor runs is doing (M3t). */
+export const executorPluginState = async (tx: Tx, runnerId: string, moduleId: string) =>
+  (await executorsSeen(tx, [runnerId]))(runnerId, moduleId);
 
 /**
  * Whether a release executor would take a step now (online, not draining) and, either way, the one

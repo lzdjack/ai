@@ -414,6 +414,13 @@
       "when": 1796616538834,
       "tag": "0058_runner_attest_key",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796622293503,
+      "tag": "0059_module_executor",
+      "breakpoints": true
     }
   ]
 }

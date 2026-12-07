@@ -9,6 +9,7 @@ import websocket from '@fastify/websocket';
 import Fastify, { type FastifyError, type RouteOptions } from 'fastify';
 import type { Db } from './db/client.ts';
 import { notifications } from './realtime/notifications.ts';
+import { relayAcross } from './service/runner-relay.ts';
 import { apiErrorOf } from './routes/api-error.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { adminRoutes } from './routes/admin-routes.ts';
@@ -105,6 +106,8 @@ export function buildApp(o: {
   // the process's one LISTEN connection, for the change stream, sign-outs and executor revocations
   const notes = notifications(o.db);
   app.addHook('onClose', () => notes.close());
+  // calls to plugin services on executors whose tunnel this process holds (M3t)
+  void relayAcross(o.db, notes, { serve: true });
   runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir, notes);
   accountRoutes(app, o.db, o.accounts, notes);
   adminRoutes(app, o.db, o.accounts);
