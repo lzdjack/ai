@@ -3,6 +3,7 @@
 // never sees Electron or Node.
 import type {
   LocalRunnerRole,
+  LocalFolder,
   LocalRunnerStatus,
   LocalRunnerTool,
 } from '@cloudcraft/core-protocol';
@@ -30,10 +31,17 @@ export const CHANNEL = {
   runnerInstall: 'host:runner:install',
   /** main → page: a space's executors changed state */
   runnerChanged: 'host:runner:changed',
+  /** 本机代码目录 (M3k) */
+  runnerBot: 'host:runner:bot',
+  folderPick: 'host:folder:pick',
+  folderScan: 'host:folder:scan',
+  folderAllow: 'host:folder:allow',
 } as const;
 
 /** the window's argument that hands the preload this computer's name when executors run here */
 export const RUNNER_ARG = '--cc-runner=';
+/** and the user's home folder, to show paths as ~/… */
+export const HOME_ARG = '--cc-home=';
 
 /**
  * Who draws the title bar (07 M2m): on macOS and Windows the page's top bar is the title bar and
@@ -67,4 +75,9 @@ export interface RunnerBridge {
   resume(ws: string): Promise<void>;
   install(tool: LocalRunnerTool): Promise<void>;
   onChanged(fn: (ws: string, s: LocalRunnerStatus) => void): () => void;
+  home: string;
+  botExecutor(ws: string): Promise<string | null>;
+  pickFolder(): Promise<string | null>;
+  scanFolders(roots: string[]): Promise<LocalFolder[]>;
+  allowFolders(ws: string, roots: string[]): Promise<void>;
 }

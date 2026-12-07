@@ -51,6 +51,11 @@ function localRunner(r: RunnerBridge): HostCapability<HostLocalRunner> {
     },
     resume: r.resume,
     installTool: r.install,
+    home: r.home,
+    botExecutor: r.botExecutor,
+    pickFolder: r.pickFolder,
+    scanFolders: r.scanFolders,
+    allowFolders: r.allowFolders,
   };
 }
 

@@ -254,6 +254,9 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../../packages/core-protocol
+      '@cloudcraft/kernel-git':
+        specifier: workspace:*
+        version: link:../../packages/kernel-git
       '@cloudcraft/ui-kit':
         specifier: workspace:*
         version: link:../../packages/ui-kit

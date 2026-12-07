@@ -2,6 +2,7 @@
 // explicit capabilities. Each one is either there or says why not; nothing is a silent no-op, so a
 // screen that needs one shows its own way around it (the web build has no window chrome, M2 brings
 // the admin hand-off, M3 the local runner). The shared packages reach the host only through this.
+import type { LocalFolder } from './slots.ts';
 
 /** why a capability is missing: this host cannot do it, or a later phase brings it */
 export type HostUnavailableReason = 'not_in_this_host' | 'later_phase';
@@ -107,6 +108,16 @@ export interface HostLocalRunner {
   resume(workspaceId: string): Promise<void>;
   /** Git: the system's installer; the others: their download page in the browser */
   installTool(tool: LocalRunnerTool): Promise<void>;
+  /** the user's home folder, to show paths as ~/… */
+  home: string;
+  /** 本机代码目录 (M3k): this computer's Bot executor for the space, once it is registered */
+  botExecutor(workspaceId: string): Promise<string | null>;
+  /** the system's choose-folder window; null when it was cancelled */
+  pickFolder(): Promise<string | null>;
+  /** the Git repositories in each folder */
+  scanFolders(roots: string[]): Promise<LocalFolder[]>;
+  /** the folders this computer's Bot executor may work in for the space, and no other */
+  allowFolders(workspaceId: string, roots: string[]): Promise<void>;
 }
 
 export interface HostPlatformAdapter {
