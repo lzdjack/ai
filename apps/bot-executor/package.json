@@ -13,6 +13,7 @@
     "@cloudcraft/kernel-git": "workspace:*",
     "@cloudcraft/mcp-tool-host": "workspace:*",
     "@cloudcraft/runtime-pi": "workspace:*",
+    "tsx": "4.23.15",
     "typebox": "1.4.7",
     "typescript": "6.0.3"
   }

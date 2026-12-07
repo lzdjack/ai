@@ -11,8 +11,9 @@
 // 执行器) has its identity deleted.
 //
 // Each space's identities are kept apart (<base>/runner/<space>/<role>); steps never read them, nor
-// the app's own profile with the session in it. The executors run from the repository's source with
-// Electron as Node; a package does not carry them yet (07 M3j-2).
+// the app's own profile with the session in it. The executors run from source with Electron as Node:
+// the checkout's in development; a package carries them with their dependencies, and the tools the
+// steps call, which then come first on the PATH (pack-local-runner.mjs).
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -76,8 +77,10 @@ const KEEP_ENV = [
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface LocalRunnerOptions {
-  /** the repository the executors run from */
+  /** the repository the executors run from (a package: the copy it carries) */
   root: string;
+  /** the tools a package carries, put before the computer's own (its tools.json names the directories) */
+  tools?: string;
   /** where they keep identities, data and logs */
   base: string;
   /** cc-app, where the page comes from */
@@ -378,7 +381,9 @@ export function localRunners(o: LocalRunnerOptions) {
   }
 
   function envPath(): Promise<string> {
-    return (searchPath ??= loginPath());
+    return (searchPath ??= loginPath().then((p) =>
+      [...carried(o.tools), p].filter(Boolean).join(path.delimiter),
+    ));
   }
 
   /** 本机代码目录 (M3k): the space's Bot executor here, once registered (its id, not its secret) */
@@ -432,6 +437,13 @@ function childEnv(PATH: string): Record<string, string> {
   const env: Record<string, string> = { PATH };
   for (const k of KEEP_ENV) if (process.env[k]) env[k] = process.env[k]!;
   return env;
+}
+
+/** The directories on PATH of the tools a package carries. */
+function carried(dir: string | undefined): string[] {
+  if (!dir) return [];
+  const t = JSON.parse(fs.readFileSync(path.join(dir, 'tools.json'), 'utf8')) as { path: string[] };
+  return t.path.map((d) => path.join(dir, d));
 }
 
 /** The login shell's PATH with the app's own: an app opened from the Dock gets a bare one. */

@@ -7,6 +7,9 @@
 //   5. 关掉客户端执行器跟着停；再开客户端，执行器自动接上，不再出选择页
 //   6. 在「设置 → 执行器」解绑 Bot 执行器：本机两台执行器停下，这台电脑上的身份被删掉
 // 客户端窗口截图放在 ~/.cloudcraft-dev/qa/。
+//
+// --packaged（M3j-2）：起 pnpm desktop:pack 打好的安装包（macOS），执行器和 Git、Node、pnpm、rg 都用包里
+// 带的；页面仍从本机 pnpm dev 来。第 3 步之后多核对执行器的 PATH 开头是包里的工具。
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -27,8 +30,8 @@ const appBase = `http://127.0.0.1:${c.CC_APP_PORT}`;
 const mailpit = `http://127.0.0.1:${c.CC_MAILPIT_UI_PORT}`;
 const DESKTOP = path.join(ROOT, 'apps', 'desktop');
 const PASSWORD = 'demo-password-123';
-/** where the client keeps this computer's executors in development (apps/desktop main.ts) */
-const RUNNER_BASE = path.join(c.CC_DATA_DIR, 'desktop-runner');
+const PACKAGED = process.argv.includes('--packaged');
+const SHOT = PACKAGED ? 'M3j-2' : 'M3j';
 const fail = (m: string): never => {
   throw new Error(m);
 };
@@ -145,19 +148,49 @@ await seedDemoRepos(c);
 const env = await deployDemoEnv(c);
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-local-runner-'));
 const userData = path.join(scratch, 'user-data');
+/** where the client keeps this computer's executors (apps/desktop main.ts runnerSource) */
+const RUNNER_BASE = PACKAGED
+  ? path.join(scratch, 'CloudCraft Runner')
+  : path.join(c.CC_DATA_DIR, 'desktop-runner');
 const qa = path.join(c.CC_DATA_DIR, 'qa');
 fs.mkdirSync(qa, { recursive: true });
 const ok: string[] = [];
 let electronApp: ElectronApplication | null = null;
 
-const build = spawnSync(process.execPath, ['build-electron.mjs'], {
-  cwd: DESKTOP,
-  stdio: 'inherit',
-});
-if (build.status !== 0) fail('客户端打包失败');
-const electronBin = createRequire(path.join(DESKTOP, 'package.json'))(
-  'electron',
-) as unknown as string;
+/** the package pnpm desktop:pack made for this version (macOS) */
+function packagedApp(): string {
+  if (process.platform !== 'darwin') return fail('--packaged 只走查 macOS 的安装包');
+  const { version } = JSON.parse(fs.readFileSync(path.join(DESKTOP, 'package.json'), 'utf8')) as {
+    version: string;
+  };
+  const name = (JSON.parse(fs.readFileSync(path.join(ROOT, 'i18n', 'zh-CN.json'), 'utf8')) as Json)[
+    'app.name'
+  ] as string;
+  const dir = process.arch === 'arm64' ? 'mac-arm64' : 'mac';
+  const bin = path.join(
+    c.CC_DATA_DIR,
+    'desktop-dist',
+    version,
+    dir,
+    `${name}.app`,
+    'Contents',
+    'MacOS',
+    name,
+  );
+  return fs.existsSync(bin) ? bin : fail(`没有打好的安装包：${bin}（先 pnpm desktop:pack）`);
+}
+if (!PACKAGED) {
+  const build = spawnSync(process.execPath, ['build-electron.mjs'], {
+    cwd: DESKTOP,
+    stdio: 'inherit',
+  });
+  if (build.status !== 0) fail('客户端打包失败');
+}
+const electronBin = PACKAGED
+  ? packagedApp()
+  : (createRequire(path.join(DESKTOP, 'package.json'))('electron') as unknown as string);
+/** the package's resources, where it carries the executors and their tools */
+const RESOURCES = path.join(path.dirname(path.dirname(electronBin)), 'Resources');
 
 /** the model proxy cc-app opens rounds on: one already running, else one with no model behind it */
 const proxySocket = path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock');
@@ -175,10 +208,15 @@ const proxyUp = () =>
 async function launch(engineFile: string): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await _electron.launch({
     executablePath: electronBin,
-    args: [path.join(DESKTOP, 'dist-electron', 'main.cjs'), `--user-data-dir=${userData}`],
+    args: [
+      ...(PACKAGED ? [] : [path.join(DESKTOP, 'dist-electron', 'main.cjs')]),
+      `--user-data-dir=${userData}`,
+    ],
     cwd: DESKTOP,
     env: {
       ...(process.env as Record<string, string>),
+      // the package opens its server's page; here the one pnpm dev serves
+      ...(PACKAGED ? { CC_DESKTOP_URL: `http://127.0.0.1:${c.CC_WEB_PORT}/` } : {}),
       // the drill engine: the round is real, no model is called
       CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
       CC_PATCH_ENGINE_FILE: engineFile,
@@ -191,9 +229,19 @@ async function launch(engineFile: string): Promise<{ app: ElectronApplication; p
 
 /** the client's executors for this space, as processes */
 const executorPids = () =>
-  spawnSync('pgrep', ['-f', `desktop-runner/runner/${wsId}`], { encoding: 'utf8' })
+  spawnSync(
+    'pgrep',
+    ['-f', PACKAGED ? 'Resources/executor/apps/bot-executor/src' : `desktop-runner/runner/${wsId}`],
+    { encoding: 'utf8' },
+  )
     .stdout.split('\n')
     .filter(Boolean);
+
+/** the PATH an executor process runs with (ps shows a process's environment to its own user) */
+const executorPath = (pid: string) =>
+  / PATH=(\S+)/.exec(
+    spawnSync('ps', ['eww', '-o', 'command=', '-p', pid], { encoding: 'utf8' }).stdout,
+  )?.[1] ?? fail(`读不到执行器 ${pid} 的 PATH`);
 
 await withSim(c, async (simBase) => {
   const proxy = (await proxyUp())
@@ -226,15 +274,16 @@ await withSim(c, async (simBase) => {
     await page.locator('input[type=email]').fill(account.email);
     await page.locator('input[type=password]').fill(PASSWORD);
     await page.locator('button[type=submit]').click();
-    await page.getByText('选择云匠在哪里为你干活').waitFor({ timeout: 20_000 });
-    await page.screenshot({ path: path.join(qa, 'M3j-选择执行环境.png') });
+    // a package's first start checks the whole app first
+    await page.getByText('选择云匠在哪里为你干活').waitFor({ timeout: 60_000 });
+    await page.screenshot({ path: path.join(qa, `${SHOT}-选择执行环境.png`) });
     ok.push('✓ 登录后个人空间还没有执行器，出「选择执行环境」');
 
     // ---------- 3. 使用这台电脑: preparing, then both executors online ----------
     const t0 = Date.now();
     await page.getByRole('button', { name: '使用这台电脑并继续' }).click();
     await page.getByText('正在准备这台电脑').waitFor({ timeout: 10_000 });
-    await page.screenshot({ path: path.join(qa, 'M3j-执行器初始化.png') });
+    await page.screenshot({ path: path.join(qa, `${SHOT}-执行器初始化.png`) });
     await page.getByText('工单', { exact: true }).first().waitFor({ timeout: 120_000 });
     const tReady = Date.now() - t0;
     const rs = await waitFor('两台执行器都在线', () => bothOnline(t0), 30_000);
@@ -242,6 +291,28 @@ await withSim(c, async (simBase) => {
     ok.push(`✓ 点「使用这台电脑并继续」${sec(tReady)} 后进入工作台；在线：${names}`);
     if (!fs.existsSync(path.join(RUNNER_BASE, 'runner', wsId, 'bot', 'credentials.json')))
       fail('本机没有存下 Bot 执行器的身份');
+    if (PACKAGED) {
+      const pids = executorPids();
+      if (pids.length !== 2) fail(`包里的执行器应有两个进程，看到 ${pids.length} 个`);
+      const tools = path.join(RESOURCES, 'tools');
+      const want = ['bin', 'node/bin', 'rg'].map((d) => path.join(tools, d));
+      for (const pid of pids) {
+        const first = executorPath(pid).split(':').slice(0, 3);
+        if (first.join(':') !== want.join(':'))
+          fail(`执行器 ${pid} 的 PATH 开头不是包里的工具：${first.join(':')}`);
+      }
+      // what those directories give, with nothing of this computer's before them
+      const v = (cmd: string, args: string[]) =>
+        spawnSync(cmd, args, {
+          encoding: 'utf8',
+          env: { PATH: [...want, '/usr/bin:/bin'].join(':') },
+        })
+          .stdout.trim()
+          .split('\n')[0];
+      ok.push(
+        `✓ 两个执行器进程都从安装包启动，PATH 开头是包里的工具：${v('git', ['--version'])}、node ${v('node', ['--version'])}、pnpm ${v('pnpm', ['--version'])}、${v('rg', ['--version'])}`,
+      );
+    }
 
     // ---------- 4. a ticket fixed by this computer ----------
     const ticket = await call('POST', `${ws}/projects/${project}/tickets`, {
@@ -287,20 +358,27 @@ await withSim(c, async (simBase) => {
     );
     await waitFor('解绑后本机执行器停下', async () => executorPids().length === 0, 15_000);
     ok.push('✓ 解绑 Bot 执行器后，本机两台执行器停下，身份从这台电脑删掉');
-    console.log(`\n${ok.join('\n')}\n· 截图：${qa}/M3j-*.png`);
+    console.log(`\n${ok.join('\n')}\n· 截图：${qa}/${SHOT}-*.png`);
   } catch (e) {
     console.error(`\n${ok.join('\n')}\n✗ ${(e as Error).message}`);
     process.exitCode = 1;
     // what the window showed when it stopped
     const shown = await electronApp?.firstWindow().catch(() => null);
     if (shown) {
-      await shown.screenshot({ path: path.join(qa, 'M3j-失败时.png') }).catch(() => {});
+      await shown.screenshot({ path: path.join(qa, `${SHOT}-失败时.png`) }).catch(() => {});
       const text = await shown
         .locator('body')
         .innerText()
         .catch(() => '');
-      console.error(`· 失败时窗口：${qa}/M3j-失败时.png\n${text.slice(0, 600)}`);
+      console.error(`· 失败时窗口：${qa}/${SHOT}-失败时.png\n${text.slice(0, 600)}`);
     }
+    // the executors' own output, before the scratch directory goes
+    const logs = path.join(RUNNER_BASE, 'logs');
+    for (const f of fs.existsSync(logs) ? fs.readdirSync(logs) : [])
+      if (f.startsWith(wsId))
+        console.error(
+          `· ${f}\n${fs.readFileSync(path.join(logs, f), 'utf8').trim().split('\n').slice(-15).join('\n')}`,
+        );
   } finally {
     await electronApp?.close().catch(() => {});
     await proxy?.close();

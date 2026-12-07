@@ -133,7 +133,7 @@ function writeStore(s: Record<string, string>) {
 
 // ---------- the executors built in (M3j) ----------
 
-/** set once the app is ready (its profile directory follows its name); none in a package yet (M3j-2) */
+/** set once the app is ready (its profile directory follows its name); none without executors to run */
 let runners: ReturnType<typeof localRunners> | null = null;
 
 function computerName(): string {
@@ -159,15 +159,41 @@ function checkoutRoot(): string | null {
   }
 }
 
-function startRunners() {
-  const root = app.isPackaged ? null : checkoutRoot();
-  if (!root) return;
-  runners = localRunners({
+/**
+ * Where the executors come from: the checkout in development; in a package the copy in its resources
+ * with the tools their steps call (pack-local-runner.mjs). A package keeps their identities and data
+ * beside the app's profile, not in it: steps never read the profile, and it holds the page's session.
+ */
+function runnerSource() {
+  if (!app.isPackaged) {
+    const root = checkoutRoot();
+    return root
+      ? {
+          root,
+          base: path.join(devData(), 'desktop-runner'),
+          // the dev secrets beside the data
+          denyRead: [path.join(devData(), '.env')],
+        }
+      : null;
+  }
+  const root = path.join(process.resourcesPath, 'executor');
+  if (!fs.existsSync(root)) return null;
+  return {
     root,
-    base: path.join(devData(), 'desktop-runner'),
+    tools: path.join(process.resourcesPath, 'tools'),
+    base: path.join(path.dirname(app.getPath('userData')), 'CloudCraft Runner'),
+    denyRead: [],
+  };
+}
+
+function startRunners() {
+  const from = runnerSource();
+  if (!from) return;
+  runners = localRunners({
+    ...from,
     server: PAGE.origin,
-    // the page's session lives in the app's profile; the dev secrets beside the data
-    denyRead: [app.getPath('userData'), path.join(devData(), '.env')],
+    // the page's session lives in the app's profile
+    denyRead: [app.getPath('userData'), ...from.denyRead],
     changed: (ws, s) => win?.webContents.send(CHANNEL.runnerChanged, ws, s),
     openExternal: (url) => void shell.openExternal(url),
   });

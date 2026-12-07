@@ -242,6 +242,9 @@ importers:
       '@cloudcraft/runtime-pi':
         specifier: workspace:*
         version: link:../../plugins/runtime-pi
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
       typebox:
         specifier: 1.4.7
         version: 1.4.7
@@ -553,13 +556,12 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../../packages/core-protocol
-      typebox:
-        specifier: 1.4.7
-        version: 1.4.7
-    devDependencies:
       '@earendil-works/pi-coding-agent':
         specifier: 1.5.2
         version: 1.5.2(@aws-sdk/credential-provider-node@3.972.99)(@smithy/signature-v4@5.7.5)(supports-color@7.2.0)(ws@8.23.0)(zod@4.6.7)
+      typebox:
+        specifier: 1.4.7
+        version: 1.4.7
 
   sim:
     dependencies:
