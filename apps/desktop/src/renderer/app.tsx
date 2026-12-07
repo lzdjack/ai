@@ -27,7 +27,6 @@ import {
   applySkin,
   useLocalePref,
   useT,
-  useTheme,
   useThemePref,
   type LocalePref,
   type DockKind,
@@ -134,14 +133,8 @@ function thisDevice(t: ReturnType<typeof useT>): NotifyDevice {
   };
 }
 
-function ThemeFollower() {
-  useTheme();
-  return null;
-}
-
 function Shell(p: {
   me: Me;
-  forcedTheme: boolean;
   status: StatusPillProps[];
   chatBadge?: number;
   releaseBadge?: number;
@@ -189,13 +182,12 @@ function Shell(p: {
         />
       }
     >
-      {p.forcedTheme ? null : <ThemeFollower />}
       {p.children}
     </AppShell>
   );
 }
 
-function DemoApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
+function DemoApp({ me }: { me: Me }) {
   const t = useT();
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
   const [selected, setSelected] = useState('TK-20871');
@@ -205,7 +197,6 @@ function DemoApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
   return (
     <Shell
       me={me}
-      forcedTheme={forcedTheme}
       active={dock}
       onDock={setDock}
       status={[
@@ -238,8 +229,8 @@ export interface AppEntry {
 
 /**
  * 「我的账号」 language and skin (06 §9.1, §12.2 themes), kept on the account so every device
- * follows: the language switches at once; the skin comes from an enabled plugin, and one no longer
- * installed falls back to the default look.
+ * follows (Root applies the account's language on signing in): the skin comes from an enabled
+ * plugin, and one no longer installed falls back to the default look.
  */
 function useLook(me: Me, ws: string, follow: (read: () => Promise<unknown>) => () => void) {
   const locale = useLocalePref();
@@ -247,7 +238,6 @@ function useLook(me: Me, ws: string, follow: (read: () => Promise<unknown>) => (
   const [themes, setThemes] = useState<PluginTheme[]>([]);
   const views = useMemo(() => pluginCalls(ws), [ws]);
   const { setPref } = locale;
-  useEffect(() => setPref(me.locale as LocalePref), [me.locale, setPref]);
   useEffect(() => {
     const read = () =>
       views.views().then(
@@ -274,7 +264,6 @@ function useLook(me: Me, ws: string, follow: (read: () => Promise<unknown>) => (
 }
 
 export interface AppProps {
-  forcedTheme: boolean;
   me: Me;
   /** the workspace on screen (switched in the avatar menu) */
   workspaceId: string;
@@ -287,20 +276,11 @@ export interface AppProps {
 }
 
 export function App(p: AppProps) {
-  if (new URLSearchParams(location.search).get('demo') === '1')
-    return <DemoApp forcedTheme={p.forcedTheme} me={p.me} />;
+  if (new URLSearchParams(location.search).get('demo') === '1') return <DemoApp me={p.me} />;
   return <LiveApp {...p} />;
 }
 
-function LiveApp({
-  forcedTheme,
-  me,
-  workspaceId: ws,
-  entry,
-  onOpenWizard,
-  account,
-  password,
-}: AppProps) {
+function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(ws), [ws]);
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
@@ -844,7 +824,6 @@ function LiveApp({
   };
   const shell = {
     me,
-    forcedTheme,
     bell: (
       <NotifyBell
         calls={notices}

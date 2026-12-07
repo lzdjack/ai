@@ -17,6 +17,7 @@ import {
   type Me,
   type MyGroup,
 } from '@cloudcraft/core-protocol';
+import { useLocalePref, type LocalePref } from '@cloudcraft/ui-kit';
 import {
   AccountMenu,
   AuthScreen,
@@ -70,7 +71,7 @@ interface Invite {
 const resetTokenOf = (path: string) => /^\/reset\/([A-Za-z0-9_-]{20,})\/?$/.exec(path)?.[1] ?? null;
 const leavePath = () => history.replaceState(null, '', `/${location.search}`);
 
-export function Root({ forcedTheme }: { forcedTheme: boolean }) {
+export function Root() {
   const [me, setMe] = useState<Me | null | 'loading'>(api.hasSession() ? 'loading' : null);
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   useEffect(() => {
@@ -117,6 +118,12 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     if (me === 'loading') api.me().then(setMe, () => setMe(null));
   }, [me]);
   const user = me && me !== 'loading' ? me : null;
+  // the account's language (06 §9.1), from the first screen after signing in on
+  const { setPref } = useLocalePref();
+  const accountLocale = user?.locale as LocalePref | undefined;
+  useEffect(() => {
+    if (accountLocale) setPref(accountLocale);
+  }, [accountLocale, setPref]);
   const ws = user ? currentWorkspace(user, picked) : undefined;
   const calls = useMemo(() => (ws ? onboardingCalls(ws) : null), [ws]);
   useEffect(() => {
@@ -454,7 +461,6 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     <>
       <App
         key={ws}
-        forcedTheme={forcedTheme}
         me={me}
         workspaceId={ws}
         entry={entry}
