@@ -424,6 +424,9 @@ export function processSandbox(o: ProcessSandboxOptions): Sandbox {
       const port = await freePort();
       const relay: ChildProcess = spawn(process.execPath, [path.join(o.contextDir, 'relay.mjs')], {
         env: {
+          // in the desktop client the executor runs on Electron as Node (06 §5.3a M3j): without
+          // this a package's program would start another client instead of the relay
+          ELECTRON_RUN_AS_NODE: '1',
           RELAY_TOKEN: token,
           RELAY_ROUTES: routes,
           RELAY_HOST: '127.0.0.1',
