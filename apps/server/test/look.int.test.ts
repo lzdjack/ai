@@ -1,21 +1,36 @@
-// 外观与语言（M2o-1 主题插件、M2n 多语言）：主题由插件声明、只改颜色；语言记在账号上，报错按请求的语言出。
+// 外观与语言（M2o-1 主题插件、M2n 多语言）：主题由插件声明、只改颜色，从预置市场的声明式条目来（M2w-4）；
+// 语言记在账号上，报错按请求的语言出。
 import fs from 'node:fs';
 import path from 'node:path';
+import type { TestPlugin } from '../../../fixtures/plugin-service/index.ts';
 import { parseManifest } from '@cloudcraft/core-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, type Db } from '../src/db/client.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
-import { loadModules } from '../src/service/plugins.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from './fixtures.ts';
 
-const ID = 'theme-high-contrast';
-const ENTRY = path.resolve(
-  import.meta.dirname,
-  '../../../plugins/theme-high-contrast/src/index.ts',
-);
+const ID = 'theme-test';
+/** a theme: a manifest with nothing to run */
+const THEME: TestPlugin = {
+  manifest: {
+    id: ID,
+    name: '测试主题',
+    version: '1.0.0',
+    contributes: {
+      themes: [
+        {
+          id: 'high-contrast',
+          name: '高对比',
+          swatch: ['#E2E8F0', '#334155'],
+          tokens: { light: { '--text': '#000000' }, dark: { '--text': '#FFFFFF' } },
+        },
+      ],
+    },
+  } as TestPlugin['manifest'],
+};
 const EN = JSON.parse(
   fs.readFileSync(path.resolve(import.meta.dirname, '../../../i18n/en-US.json'), 'utf8'),
 ) as Record<string, string>;
@@ -24,6 +39,7 @@ let t: TestDb;
 let db: Db;
 let A: Space;
 let server: ReturnType<typeof buildApp>;
+let stopPlugins: (() => Promise<void>) | undefined;
 let owner = '';
 const { settings } = testAccounts();
 const sources = testSources(new Map());
@@ -51,7 +67,7 @@ beforeAll(async () => {
   t = await createTestDb();
   db = createDb(t.appUrl, { max: 4 });
   A = await seedSpace(db, 'look-a');
-  sources.modules = await loadModules([ENTRY]);
+  stopPlugins = await serveTestPlugins(db, sources, [THEME]);
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
@@ -62,6 +78,7 @@ beforeAll(async () => {
   owner = signAccessToken(settings, A.userId);
 });
 afterAll(async () => {
+  await stopPlugins?.();
   await server?.close();
   await db?.close();
   await t?.drop();

@@ -36,7 +36,7 @@
   - iOS 运行时和编译产物很占地方（运行时约 10 GB），磁盘剩不到几 GB 时编译会报 `No space left on device`；`build/` 可以随时删。
 - **Mac 桌面预览**：`../../tools/mobile/bin/flutter build macos --debug`，再 `open -n build/macos/Build/Products/Debug/cloudcraft.app --args -AppleLanguages "(zh-Hans)"`（不加参数就跟系统语言）。窗口按 iPhone 大小打开，已经加了联网权限；钥匙串在没签名的桌面版里用不了，「记住我」会失效，属正常。
 - **组件预览（Widget Previewer，3.47 起正式版）**：给返回组件的顶层函数加 `@Preview()`（`package:flutter/widget_previews.dart`），`../../tools/mobile/bin/flutter widget-preview start` 在浏览器里实时看，改代码自动刷新，适合单独调一个卡片的亮暗。
-- **插件页（M3s）走查**：核心要带集成服务的 `CC_INTEGRATIONS_MCP_URL` / `_TOKEN` 才有 Token 费用等官方插件页；4100 被别的会话占着时另起一套（`CC_APP_PORT=4101 CC_APP_SANDBOX_PORT=4141`），编译时 `--dart-define=CC_SERVER=http://127.0.0.1:4101`。界面在 WebView 里，Flutter 的组件树看不到它，验证靠截图；首次打开 Token 费用要算 10 秒左右，截早了是「正在算费用…」。
+- **插件页（M3s）走查**：核心的预置市场 `CC_PLUGIN_MARKET` 要指向在跑的集成服务（它的 `CI_SIGNING_KEY` 取 `pnpm plugins:keys`），并在插件市场装上，才有 Token 费用等官方插件页；4100 被别的会话占着时另起一套（`CC_APP_PORT=4101 CC_APP_SANDBOX_PORT=4141`），编译时 `--dart-define=CC_SERVER=http://127.0.0.1:4101`。界面在 WebView 里，Flutter 的组件树看不到它，验证靠截图；首次打开 Token 费用要算 10 秒左右，截早了是「正在算费用…」。
 - **离线走查（M3h）**：起一个本机 TCP 中转（如 127.0.0.1:4199 → 4100），编译时 `--dart-define=CC_SERVER=http://127.0.0.1:4199`；按 PID 停掉中转就是断网，再起就是联网（重连按 1 秒起翻倍、最多 30 秒）。断网时在本单 AI 排了队的话，联网前先撤回，不然联网就发出去、可能跑真模型。测试里用 `sqflite_common_ffi` 的内存库（见 `test/offline_test.dart`）。
 - Android 模拟器里本机地址是 `10.0.2.2`：`--dart-define=CC_SERVER=http://10.0.2.2:4100`。
 

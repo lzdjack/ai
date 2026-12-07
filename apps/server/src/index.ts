@@ -6,6 +6,8 @@ export { accountSettings, pluginSettings, sourceSettings } from './service/setti
 export { signAccessToken } from './service/auth-crypto.ts';
 export { modelProxy } from './service/model-proxy.ts';
 export { openSecret } from './service/secrets.ts';
+export { presetKey } from './service/custom-plugins.ts';
+export { syncPresetMarket } from './service/preset-market-service.ts';
 export { listRunners, setRunnerDrain } from './service/runner-admin-service.ts';
 export {
   currentSkillsOf,

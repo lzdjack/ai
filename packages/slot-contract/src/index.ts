@@ -5,8 +5,9 @@
 // A tool fills a slot by naming it in `_meta["cloudcraft/slot"]`. Two ways a service is used:
 // - bound: a repository is bound to the service, which holds its own credentials; the code slots are
 //   called with `repo` and nothing else (M2u-1).
-// - connector types: the service says in the catalog (`resources/read` of CATALOG_URI) which kinds of
-//   connector it implements; its tools name theirs in `_meta["cloudcraft/connector"]`. A connector of such
+// - connector types: the plugin's manifest (`resources/read` of MANIFEST_URI, modules.ts) declares in
+//   `contributes.connectors` which kinds of connector it implements (ConnectorType); its tools name
+//   theirs in `_meta["cloudcraft/connector"]`. A connector of such
 //   a type keeps its settings and credentials in the core, which sends them with each call in
 //   `_meta["cloudcraft/connection"]`; the service keeps nothing.
 // A slot name carries its version, so fields can be added later without breaking older services.
@@ -16,7 +17,7 @@ import { Type, type Static, type TSchema } from 'typebox';
 export * from './apps.ts';
 export * from './modules.ts';
 
-export const CONTRACT_VERSION = '1.3.0';
+export const CONTRACT_VERSION = '2.0.0';
 
 /** On a tool: which slot of the core it fills. */
 export const SLOT_META = 'cloudcraft/slot';
@@ -24,8 +25,6 @@ export const SLOT_META = 'cloudcraft/slot';
 export const CONNECTOR_META = 'cloudcraft/connector';
 /** In a `tools/call` of a connector type: the connector's settings and credentials (Connection). */
 export const CONNECTION_META = 'cloudcraft/connection';
-/** The catalog of connector types a service implements: `resources/read`, JSON (Catalog). */
-export const CATALOG_URI = 'cloudcraft://connectors';
 /** On a refused merge's structuredContent: why (MergeRefusal). */
 export const MERGE_REFUSAL_FIELD = 'merge_refusal';
 /** How the connector drawer renders a trigger field: see TriggerWidget. */
@@ -467,14 +466,6 @@ export const ConnectorType = Type.Object({
   recommend: Type.Optional(PluginRecommend),
 });
 export type ConnectorType = Static<typeof ConnectorType>;
-
-export const Catalog = Type.Object({
-  contract: Type.String(),
-  connectors: Type.Array(ConnectorType),
-  /** plugins the service serves whole (modules.ts): manifests in the core's format, checked there */
-  modules: Type.Optional(Type.Array(Json)),
-});
-export type Catalog = Static<typeof Catalog>;
 
 /** `{field}` / `{field|default}` of a rollbackScope template, filled from a target. */
 export function fillTemplate(template: string, target: Record<string, unknown>): string {

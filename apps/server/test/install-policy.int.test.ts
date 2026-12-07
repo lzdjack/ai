@@ -61,7 +61,7 @@ beforeAll(async () => {
   t = await createTestDb();
   db = createDb(t.appUrl, { max: 6 });
   A = await seedSpace(db, 'policy-a');
-  stopPlugins = await servePlugins(sources, [PLUGIN]);
+  stopPlugins = await servePlugins(db, sources, [PLUGIN]);
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
@@ -175,6 +175,8 @@ describe('谁能用上（自动装好 / 可安装）与要填的配置', () => {
     const m = await ok<ModuleRow>('owner', 'POST', `/modules/${ID}/install`, {
       settings: { base_url: 'http://svc.test' },
       policy: { mode: 'auto', role_ids: [role.fe], department_ids: [qaDept] },
+      // agreed to go to the plugin's service (06 §12.7 第 8 条)
+      secrets: ['my_token'],
     });
     expect(m.install_policy).toEqual({
       mode: 'auto',

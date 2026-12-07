@@ -7,7 +7,7 @@ import {
   APP_SLOTS,
   extKey,
   isSlot,
-  type CustomKind,
+  type PackageKind,
   type CustomPlace,
   type HostScope,
   type McpAppChoice,
@@ -35,7 +35,6 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import type { McpTarget, RemoteTool } from './mcp-client.ts';
 import { remoteModule, type ServedModule } from './served-modules.ts';
-import type { SourceSettings } from './source-service.ts';
 
 /**
  * A package as one workspace reads it (06 §12.6): the package row with one of its versions — the newest,
@@ -45,9 +44,12 @@ export interface CustomEntity {
   /** the package's id */
   id: string;
   moduleId: string;
-  kind: CustomKind;
-  /** the workspace it was made in: signing keys and editing go by it */
-  workspaceId: string;
+  kind: PackageKind;
+  /**
+   * the workspace it was made in: signing keys and editing go by it; null: the deployment's market
+   * brought it (06 §12.7 第 5 条)
+   */
+  workspaceId: string | null;
   ownerUserId: string | null;
   visibility: PluginVisibility;
   shareUserIds: string[];
@@ -229,7 +231,7 @@ const entityOf = (
 ): CustomEntity => ({
   id: p.id,
   moduleId: p.moduleId,
-  kind: p.kind as CustomKind,
+  kind: p.kind as PackageKind,
   workspaceId: p.ownerWorkspaceId,
   ownerUserId: p.ownerUserId,
   visibility: p.visibility as PluginVisibility,
@@ -258,6 +260,16 @@ export const installedRows = (tx: Tx) => packagesOf(tx, 'installed');
 export async function customRow(tx: Tx, moduleId: string): Promise<CustomEntity | null> {
   const [r] = await packagesOf(tx, 'latest', moduleId);
   return r && !r.deletedAt && r.workspaceId === (await currentWorkspace(tx)) ? r : null;
+}
+
+/** Whether any package, of any workspace or of the deployment's market, has the id (removed ones too). */
+export async function packageTaken(tx: Tx, moduleId: string): Promise<boolean> {
+  const [r] = await tx
+    .select({ id: pluginPackages.id })
+    .from(pluginPackages)
+    .where(eq(pluginPackages.moduleId, moduleId))
+    .limit(1);
+  return !!r;
 }
 
 /** The version of one package that calls to it go to here; null: none. */
@@ -496,16 +508,14 @@ export function mcpManifest(
 // ---------- where a call goes ----------
 
 /**
- * A remote plugin's code, the same for every remote plugin (06 §12.7 第 3 条): its MCP service, at the
- * address of the official integrations (`fixed`, M2w-4 takes it away) or where it was registered,
- * reached for each person with `spec` (reachFor).
+ * A remote plugin's code, the same for every remote plugin (06 §12.7 第 3 条): its MCP service where its
+ * package says, reached for each person with `spec` (reachFor).
  */
 export interface RemoteCode {
   kind: 'remote';
   module: ServedModule;
-  fixed: McpTarget | null;
-  spec: McpSpec | null;
-  /** the workspace the package was made in: its signing key goes by it */
+  spec: McpSpec;
+  /** the workspace the package was made in, its signing key goes by it; null: the deployment's market */
   owner: string | null;
 }
 
@@ -513,22 +523,20 @@ export type Target = RemoteCode | { kind: 'yaml'; spec: YamlSpec };
 
 export const isRemote = (t: Target | null): t is RemoteCode => t?.kind === 'remote';
 
-/** Where calls to each plugin go now; null: its code is not reached, or its makers removed it. */
-export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string) => Target | null> {
+/**
+ * Where calls to each plugin go now; null: it has no code (a theme), or it is not installed here, or its
+ * makers removed it.
+ */
+export async function targetsOf(tx: Tx): Promise<(id: string) => Target | null> {
   const own = new Map((await installedRows(tx)).map((r) => [r.moduleId, r]));
-  const service = s.integrations;
   return (id) => {
-    const module = service?.modules.get(id);
-    if (service && module)
-      return { kind: 'remote', module, fixed: service.target, spec: null, owner: null };
     const r = own.get(id);
-    if (!r) return null;
-    if (r.kind !== 'mcp') return { kind: 'yaml', spec: yamlOf(r) };
+    if (!r || r.kind === 'declarative') return null;
+    if (r.kind === 'yaml') return { kind: 'yaml', spec: yamlOf(r) };
     const spec = mcpOf(r);
     return {
       kind: 'remote',
       module: remoteModule(r.manifestJson as PluginManifest, spec.tools, !!spec.declared),
-      fixed: null,
       spec,
       owner: r.workspaceId,
     };
@@ -544,13 +552,29 @@ export async function notForFlows(tx: Tx): Promise<Set<string>> {
 
 // ---------- calling an MCP service ----------
 
-/** Each plugin's own key, and a new one when its makers change it; never stored. */
-export function signingKey(masterKey: Buffer, workspaceId: string, moduleId: string, kid: string) {
+/**
+ * Each plugin's own key, and a new one when its makers change it; never stored. A package made in a
+ * workspace (`owner`) has the key its author is shown; one of the deployment's market (owner null) has
+ * one its service derives from the market's key (`presetKey`), so a service of many plugins is given one.
+ */
+export function signingKey(masterKey: Buffer, owner: string | null, moduleId: string, kid: string) {
+  if (owner === null)
+    return crypto
+      .createHmac('sha256', presetKey(masterKey))
+      .update(`${moduleId}:${kid}`)
+      .digest('base64url');
   return crypto
     .createHmac('sha256', masterKey)
-    .update(`mcp-signing:${workspaceId}:${moduleId}:${kid}`)
+    .update(`mcp-signing:${owner}:${moduleId}:${kid}`)
     .digest('base64url');
 }
+
+/**
+ * The key the services of the deployment's market are given (`pnpm plugins:keys`): each of its plugins
+ * signs with HMAC-SHA256(this key, "<plugin>:<kid>").
+ */
+export const presetKey = (masterKey: Buffer) =>
+  crypto.createHmac('sha256', masterKey).update('mcp-signing:preset').digest('base64url');
 
 const SIGNED_SECONDS = 60;
 
@@ -584,7 +608,7 @@ export function signedTarget(
   workspaceId: string,
   moduleId: string,
   spec: Pick<McpSpec, 'url' | 'kid'>,
-  owner: string,
+  owner: string | null,
   person: { id: string; email: string; name: string } | null,
 ): McpTarget {
   if (!spec.kid) throw new ApiFailure(409, 'custom.token_missing');
@@ -615,7 +639,7 @@ export async function reachOf(
   spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid' | 'declared'>,
   settings: Record<string, unknown>,
   userId: string | null,
-  owner: string = workspaceId,
+  owner: string | null = workspaceId,
 ): Promise<McpTarget> {
   const person = async () => {
     if (!userId) return null;
@@ -655,18 +679,7 @@ export const reachFor = (
   settings: Record<string, unknown>,
   userId: string | null,
 ): Promise<McpTarget> =>
-  code.fixed
-    ? Promise.resolve(code.fixed)
-    : reachOf(
-        tx,
-        masterKey,
-        workspaceId,
-        moduleId,
-        code.spec!,
-        settings,
-        userId,
-        code.owner ?? workspaceId,
-      );
+  reachOf(tx, masterKey, workspaceId, moduleId, code.spec, settings, userId, code.owner);
 
 /** `{{ticket}}`, `{{title}}` and `{{project}}` in a step's texts, as the ticket has them. */
 export const fillText = (v: unknown, values: Record<string, string>): unknown =>

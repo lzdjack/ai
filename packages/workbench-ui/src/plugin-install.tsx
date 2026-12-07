@@ -674,7 +674,7 @@ export function ForMeCard(p: {
   const { m } = p;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (m.state !== 'enabled' || !m.install_policy || m.projected) return null;
+  if (m.state !== 'enabled' || !m.install_policy) return null;
   const mine = (on: boolean) => {
     setBusy(true);
     setError(null);

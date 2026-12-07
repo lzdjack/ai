@@ -343,14 +343,7 @@ export function moduleRoutes(
       },
     },
     async (req) =>
-      cfg.getPluginSettings(
-        db,
-        s.modules,
-        user(req),
-        p(req).ws,
-        p(req).id,
-        req.query as PluginSettingsQuery,
-      ),
+      cfg.getPluginSettings(db, user(req), p(req).ws, p(req).id, req.query as PluginSettingsQuery),
   );
   app.put(
     '/v1/workspaces/:ws/modules/:id/settings',
@@ -364,7 +357,6 @@ export function moduleRoutes(
     async (req) =>
       cfg.savePluginSettings(
         db,
-        s.modules,
         s.masterKey,
         user(req),
         p(req).ws,

@@ -40,14 +40,7 @@ import { ensureDigests, runDigests } from '../src/service/platform-digest-servic
 import { createCollectedTicket } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import {
-  seedSpace,
-  testAccounts,
-  testSources,
-  type Space,
-  offerManifests,
-  servePlugins,
-} from './fixtures.ts';
+import { seedSpace, testAccounts, testSources, type Space, servePlugins } from './fixtures.ts';
 
 const sha = () => crypto.randomBytes(20).toString('hex');
 
@@ -1325,7 +1318,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       import.meta.dirname,
       '../../../fixtures/plugins/host-probe/index.ts',
     );
-    await offerManifests(sources, [probe]);
+    await servePlugins(db, sources, [probe]);
     const scopes = ['tickets:read', 'tickets.triggerRework'];
     const inst = await call('POST', `${ws()}/modules/host-probe/install`, { host_scopes: scopes });
     expect(inst.status).toBe(201);
@@ -2273,7 +2266,6 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
   let stopPlugins: (() => Promise<void>) | undefined;
   afterAll(async () => {
     await stopPlugins?.();
-    delete sources.integrations;
   });
   const PLUGIN = 'rollback-probe';
   const scopes = ['releases:read', 'releases.rollback'];
@@ -2431,7 +2423,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       import.meta.dirname,
       '../../../fixtures/plugins/rollback-probe/index.ts',
     );
-    stopPlugins = await servePlugins(sources, [entry]);
+    stopPlugins = await servePlugins(db, sources, [entry]);
     const inst = await call('POST', `${ws()}/modules/${PLUGIN}/install`, { host_scopes: scopes });
     expect(inst.status).toBe(201);
     // no role has the plugin's keys until someone grants them, the owner's included

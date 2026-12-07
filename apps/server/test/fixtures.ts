@@ -7,9 +7,13 @@ import { createWorkspace, insertRow } from '../src/db/write.ts';
 import crypto from 'node:crypto';
 import type { AccountSettings } from '../src/service/account-service.ts';
 import type { SourceSettings } from '../src/service/source-service.ts';
-import { loadModules, loadService } from '../src/service/plugins.ts';
-import { parseManifest } from '@cloudcraft/core-protocol';
-import { startPluginService, type TestPlugin } from '../../../fixtures/plugin-service/index.ts';
+import { presetKey } from '../src/service/custom-plugins.ts';
+import { syncPresetMarket } from '../src/service/preset-market-service.ts';
+import {
+  startPluginService,
+  type PluginService,
+  type TestPlugin,
+} from '../../../fixtures/plugin-service/index.ts';
 
 export const PLAN: Plan = {
   plan_schema_version: PLAN_SCHEMA_VERSION,
@@ -67,29 +71,50 @@ export function testSources(connectors: SourceSettings['connectors'] = new Map()
 }
 
 /**
- * Serves the test plugins (modules exporting a manifest and handlers) at a plugin service and puts them
- * on offer, the way the official integrations' plugins are (06 §12.5, M2u-4). Returns how to stop it.
+ * Serves the test plugins (modules exporting a manifest and handlers) at a plugin service and takes it
+ * as the deployment's preset market, the way the official integrations' plugins are (06 §12.5,
+ * M2w-4). Returns how to stop the service.
  */
 export async function servePlugins(
+  db: Db,
   sources: SourceSettings,
   files: string[],
 ): Promise<() => Promise<void>> {
   const plugins = await Promise.all(
     files.map(async (f) => ((await import(f)) as { default: TestPlugin }).default),
   );
-  const svc = await startPluginService(plugins);
-  const { service } = await loadService({ url: svc.url, token: svc.token }, 10_000);
-  sources.integrations = service;
-  sources.modules = await loadModules([], service);
-  return svc.close;
+  return serveTestPlugins(db, sources, plugins);
 }
 
-/** Puts test plugins' manifests on offer with none of their code reachable: for the lifecycle alone. */
-export async function offerManifests(sources: SourceSettings, files: string[]): Promise<void> {
-  sources.modules = new Map();
-  for (const f of files) {
-    const parsed = parseManifest(((await import(f)) as { default: TestPlugin }).default.manifest);
-    if (!parsed.ok) throw new Error(`${f}: ${JSON.stringify(parsed.issues)}`);
-    sources.modules.set(parsed.manifest.id, parsed.manifest);
+/**
+ * each test file's plugin service, by its sources; started again, at the address it had: a plugin taken
+ * again is the same plugin
+ */
+const services = new Map<SourceSettings, PluginService>();
+const ports = new Map<SourceSettings, number>();
+
+/** servePlugins for plugins made in the test; called again, the service serves these instead */
+export async function serveTestPlugins(
+  db: Db,
+  sources: SourceSettings,
+  plugins: TestPlugin[],
+): Promise<() => Promise<void>> {
+  let svc = services.get(sources);
+  if (svc) svc.set(plugins);
+  else {
+    svc = await startPluginService(plugins, {
+      signingKey: presetKey(sources.masterKey),
+      port: ports.get(sources),
+    });
+    services.set(sources, svc);
+    ports.set(sources, Number(new URL(svc.url).port));
   }
+  sources.presetMarket = svc.market;
+  const r = await syncPresetMarket(db, sources);
+  if (!r.read || r.problems.length) throw new Error(`preset market: ${JSON.stringify(r.problems)}`);
+  const stop = svc;
+  return async () => {
+    services.delete(sources);
+    await stop.close();
+  };
 }

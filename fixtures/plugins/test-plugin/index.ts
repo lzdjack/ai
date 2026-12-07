@@ -228,10 +228,10 @@ export default {
         type: 'object',
         properties: {
           endpoint: { type: 'string', title: '服务地址', description: '测试服务的根地址' },
-          token: { type: 'string', format: 'secret', title: '访问令牌' },
+          token: { type: 'string', format: 'secret', title: '访问令牌', purpose: '调用部署平台' },
           env: { type: 'string', enum: ['测试', '正式'], title: '默认环境', scope: 'project' },
           label: { type: 'string', title: '我的称呼', scope: 'user' },
-          my_token: { type: 'string', format: 'secret', title: '我的令牌', scope: 'user' },
+          my_token: { type: 'string', format: 'secret', title: '我的令牌', scope: 'user', purpose: '以本人身份调用' },
           notify: { type: 'boolean', title: '出错时提醒我', scope: 'user' },
         },
       },

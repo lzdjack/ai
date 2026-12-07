@@ -8,6 +8,19 @@ import { BUGS_DIR, DEMO_NAMESPACE, DEMO_REPOS, browserReproOf, type Bug } from '
 type Json = Record<string, unknown>;
 export type Call = (method: string, p: string, body?: unknown) => Promise<Json>;
 
+/**
+ * A plugin of the preset market installed and enabled in the workspace, as an admin does in the
+ * market before connecting (a connector type is usable only while its plugin is): nothing when it is.
+ */
+export async function ensurePlugin(call: Call, ws: string, id: string, hostScopes: string[] = []) {
+  const found = ((await call('GET', `${ws}/modules`)).items as Json[]).find((m) => m.id === id);
+  if (!found) throw new Error(`插件市场里没有 ${id}（预置市场没同步好？）`);
+  if (!found.installed_version)
+    await call('POST', `${ws}/modules/${id}/install`, { host_scopes: hostScopes });
+  else if (found.state !== 'enabled')
+    await call('PUT', `${ws}/modules/${id}/state`, { state: 'enabled' });
+}
+
 export async function setupDemoProject(o: {
   call: Call;
   ws: string;
@@ -16,6 +29,7 @@ export async function setupDemoProject(o: {
   testEnvUrl: string;
 }) {
   const { call, ws, simBase } = o;
+  await ensurePlugin(call, ws, 'connector-gitlab');
   const conns = (await call('GET', `${ws}/connectors`)).items as Json[];
   const conn =
     conns.find(

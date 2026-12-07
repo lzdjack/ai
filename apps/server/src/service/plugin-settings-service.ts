@@ -25,7 +25,6 @@ import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import { installedRow, mcpOf } from './custom-plugins.ts';
 import { manifestOf, moduleRows, type ModuleEntity } from './module-keys.ts';
 import { purgeSecret } from './oplog-service.ts';
-import type { ModuleManifests } from './plugins.ts';
 import { openSecret, sealSecret } from './secrets.ts';
 
 type Scalar = string | number | boolean;
@@ -33,14 +32,9 @@ type Scalar = string | number | boolean;
 type Ref = { $secret: string; url?: string };
 type Stored = Record<string, Scalar | Ref>;
 
-/**
- * The fields the drawer draws (configFields), in the order the plugin wrote them: the loaded manifest's,
- * as the stored copy (jsonb) sorts its keys.
- */
-export function settingFields(m: ModuleEntity, loaded?: ModuleManifests): PluginSettingField[] {
-  const own = loaded?.get(m.moduleId);
-  const man = own && own.version === manifestOf(m).version ? own : manifestOf(m);
-  return configFields(man.contributes?.configuration);
+/** The fields the drawer draws (configFields), in the order the plugin wrote them. */
+export function settingFields(m: ModuleEntity): PluginSettingField[] {
+  return configFields(manifestOf(m).contributes?.configuration);
 }
 
 const isRef = (v: unknown): v is Ref =>
@@ -137,7 +131,6 @@ const MANAGE_PROJECT = 'core:projects:manage';
 /** The caller's view of a plugin's settings: every level they can see, and which they may change. */
 export function getPluginSettings(
   db: Db,
-  loaded: ModuleManifests | undefined,
   userId: string,
   ws: string,
   moduleId: string,
@@ -145,7 +138,7 @@ export function getPluginSettings(
 ): Promise<PluginSettingsView> {
   return inWorkspace(db, userId, ws, async (tx) => {
     const m = await moduleOf(tx, moduleId);
-    const fields = settingFields(m, loaded);
+    const fields = settingFields(m);
     if (q.project_id) await projectOf(tx, q.project_id);
     const perms = await permissionsOf(tx, userId, q.project_id);
     const enabled = m.status === 'enabled';
@@ -199,7 +192,6 @@ function valueOf(f: PluginSettingField, v: unknown): Scalar {
 /** Writes one level; a level left with nothing goes to the recycle bin. */
 export function savePluginSettings(
   db: Db,
-  loaded: ModuleManifests | undefined,
   masterKey: Buffer,
   userId: string,
   ws: string,
@@ -208,7 +200,7 @@ export function savePluginSettings(
 ): Promise<PluginSettingsView> {
   return inWorkspace(db, userId, ws, (tx, ctx) =>
     saveSettingsIn(tx, ctx, masterKey, userId, moduleId, req),
-  ).then(() => getPluginSettings(db, loaded, userId, ws, moduleId, { project_id: req.project_id }));
+  ).then(() => getPluginSettings(db, userId, ws, moduleId, { project_id: req.project_id }));
 }
 
 /** The same in the caller's transaction. */

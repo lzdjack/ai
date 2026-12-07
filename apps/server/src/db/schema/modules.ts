@@ -7,6 +7,7 @@ import {
   foreignKey,
   index,
   integer,
+  json,
   jsonb,
   pgTable,
   text,
@@ -31,8 +32,11 @@ export const workspaceModules = workspaceTable(
     moduleId: text().notNull(),
     version: text().notNull(),
     status: text().notNull(),
-    /** the manifest as installed, and its pinned hash (06 §12.2 manifest_sha256) */
-    manifestJson: jsonb().notNull(),
+    /**
+     * the manifest as installed, and its pinned hash (06 §12.2 manifest_sha256); json, not jsonb: its
+     * fields keep the order the author wrote them in (the settings drawer draws them so)
+     */
+    manifestJson: json().notNull(),
     manifestSha256: text().notNull(),
     /** registered keys a role may be given, with the risk level that was reviewed: {key: risk} */
     approvedPermissions: jsonb().notNull().default({}),
@@ -152,9 +156,11 @@ export const pluginPackages = pgTable(
     /** `own-…`, unique on the platform: plugin keys are `ext:<module_id>:*` */
     moduleId: text().notNull(),
     kind: text().notNull(),
-    ownerWorkspaceId: uuid()
-      .notNull()
-      .references(() => workspaces.id),
+    /**
+     * the workspace it was made in; null: the deployment's market brought it (06 §12.7 第 5 条) —
+     * public, certified, kept by that market's syncs only
+     */
+    ownerWorkspaceId: uuid().references(() => workspaces.id),
     /** who made it; null for packages made before M2v-2 whose maker was not recorded */
     ownerUserId: uuid().references(() => users.id),
     visibility: text().notNull().default('self'),
@@ -199,7 +205,11 @@ export const pluginPackages = pgTable(
     index('plugin_packages_public_idx')
       .on(t.visibility)
       .where(sql`visibility = 'public' and deleted_at is null`),
-    enumCheck('plugin_packages_kind_check', 'kind', ['mcp', 'yaml']),
+    check(
+      'plugin_packages_preset_check',
+      sql`owner_workspace_id is not null or (visibility = 'public' and market_id is null)`,
+    ),
+    enumCheck('plugin_packages_kind_check', 'kind', ['mcp', 'yaml', 'declarative']),
     enumCheck('plugin_packages_visibility_check', 'visibility', [
       'self',
       'people',
@@ -226,7 +236,8 @@ export const pluginVersions = pgTable(
     source: text(),
     spec: jsonb().notNull(),
     place: text().notNull().default('both'),
-    manifestJson: jsonb().notNull(),
+    /** json, not jsonb: the author's order of fields is kept */
+    manifestJson: json().notNull(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

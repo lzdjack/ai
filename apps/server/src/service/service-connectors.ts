@@ -1,13 +1,10 @@
-// Connectors of connector types a plugin's service implements (docs/06 §12.5, §12.7 第 6 条): a type —
-// in the catalog of the official integrations (`cloudcraft://connectors`, until M2w-4) or in a plugin's
-// manifest (`contributes.connectors`) — stands here as a connector plugin under its id, so connectors,
+// Connectors of connector types a plugin's service implements (docs/06 §12.5, §12.7 第 6 条): a type in a
+// plugin's manifest (`contributes.connectors`) stands here as a connector plugin under its id, so connectors,
 // repositories and release settings made with it keep working. The service keeps nothing: each call
 // brings the connector's settings and credentials in `_meta["cloudcraft/connection"]`. Only the server
 // calls it; the release executor has its steps on such a connector done here (provider-call).
 import {
-  CATALOG_URI,
   CONNECTION_META,
-  Catalog,
   MERGE_REFUSAL_FIELD,
   MergeRefused,
   REQUIRED_SLOTS,
@@ -30,15 +27,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { TSchema } from 'typebox';
 import Value from 'typebox/value';
-import {
-  mcpCall,
-  McpError,
-  mcpResource,
-  mcpTools,
-  type McpTarget,
-  type RemoteTool,
-} from './mcp-client.ts';
-import { servedModules, type ServedModule } from './served-modules.ts';
+import { mcpCall, McpError, type McpTarget, type RemoteTool } from './mcp-client.ts';
 
 type Obj = Record<string, unknown>;
 const REFUSALS: MergeRefusal[] = ['conflict', 'head_changed', 'forbidden', 'not_open', 'other'];
@@ -266,31 +255,6 @@ export function missingSlots(
     // rollback is all of its slots or none
     ...(rollback.length ? ROLLBACK_SLOTS.filter((x) => !own.has(x)) : []),
   ];
-}
-
-/**
- * What the official integrations service has: its connector types, each as a plugin calling the
- * service's slots, and the plugins it serves whole (served-modules.ts).
- */
-export async function serviceCatalog(
-  target: McpTarget,
-  timeoutMs: number,
-): Promise<{ connectors: ConnectorPlugin[]; types: ConnectorType[]; modules: ServedModule[] }> {
-  const res = await mcpResource(target, timeoutMs, CATALOG_URI);
-  let catalog: unknown = null;
-  try {
-    catalog = typeof res?.text === 'string' ? JSON.parse(res.text) : null;
-  } catch {
-    /* checked below */
-  }
-  if (!Value.Check(Catalog, catalog))
-    throw new Error(`the connector service has no catalog of connectors (${CATALOG_URI})`);
-  const tools = await mcpTools(target, timeoutMs);
-  return {
-    connectors: typeConnectors(catalog.connectors, tools, () => target, timeoutMs),
-    types: catalog.connectors,
-    modules: servedModules(catalog.modules ?? [], tools),
-  };
 }
 
 export const isServedRelease = (p: ConnectorPlugin): p is ServedRelease =>

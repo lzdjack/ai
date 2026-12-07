@@ -237,6 +237,7 @@ beforeAll(async () => {
   B = await seedSpace(db, 'host-b');
   evidenceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-host-'));
   stopPlugins = await servePlugins(
+    db,
     sources,
     [PROBE, HANG, OTHER].map((id) => path.join(PLUGINS, id, 'index.ts')),
   );

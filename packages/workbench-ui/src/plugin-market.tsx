@@ -596,11 +596,9 @@ function Detail(p: {
       ? t('mk.note.disabled')
       : m.state === 'uninstalled'
         ? t('mk.note.uninstalled')
-        : m.projected
-          ? t('mk.note.in_use')
-          : m.market
-            ? t('mk.note.market', { name: m.market.name })
-            : null;
+        : m.market
+          ? t('mk.note.market', { name: m.market.name })
+          : null;
   return (
     <main className="glass panel col grow wb-main mk-main">
       <div className="row g14 mk-head">
@@ -667,7 +665,7 @@ function Detail(p: {
             </>
           ) : (
             <>
-              {m.upgradable && !m.projected ? (
+              {m.upgradable ? (
                 <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('upgrade')}>
                   {m.review?.length ? t('mk.rv.open') : t('mk.upgrade', { v: m.version })}
                 </button>
@@ -681,12 +679,7 @@ function Detail(p: {
                   {t('mk.enable')}
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="cc-btn cc-btn-red"
-                disabled={m.projected}
-                onClick={() => p.onAct('off')}
-              >
+              <button type="button" className="cc-btn cc-btn-red" onClick={() => p.onAct('off')}>
                 {t(m.state === 'disabled' ? 'mk.uninstall' : 'mk.off')}
               </button>
             </>

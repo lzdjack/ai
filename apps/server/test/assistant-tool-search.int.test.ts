@@ -5,7 +5,7 @@ import { AI_LIMIT_DEFAULTS, type GlobalAiThread } from '@cloudcraft/core-protoco
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startPluginService, type TestPlugin } from '../../../fixtures/plugin-service/index.ts';
+import type { TestPlugin } from '../../../fixtures/plugin-service/index.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { tickets } from '../src/db/schema/index.ts';
@@ -14,9 +14,8 @@ import { SEARCH_TOOLS, toolName } from '../src/service/assistant-plugins.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
-import { loadModules, loadService } from '../src/service/plugins.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from './fixtures.ts';
 
 const COUNT = 100;
 /** the one plugin the question is about */
@@ -148,11 +147,7 @@ beforeAll(async () => {
   db = createDb(t.appUrl, { max: 6 });
   A = await seedSpace(db, 'ats-a');
   await new Promise<void>((done) => model.listen(0, '127.0.0.1', done));
-  const svc = await startPluginService(PLUGINS);
-  stopPlugins = svc.close;
-  const { service } = await loadService({ url: svc.url, token: svc.token }, 10_000);
-  sources.integrations = service;
-  sources.modules = await loadModules([], service);
+  stopPlugins = await serveTestPlugins(db, sources, PLUGINS);
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },

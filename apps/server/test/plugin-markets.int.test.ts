@@ -219,6 +219,12 @@ describe('外部市场（M2v-5）', () => {
         { id: 'release', kind: 'yaml', source: 'release.yaml', place: 'ticket' },
         boardEntry('1.0.0', '看全部清单'),
         { id: 'notes', kind: 'yaml', source: 'missing.yaml', place: 'flow' },
+        // what only the deployment's own market may list (M2w-4)
+        {
+          id: 'skin',
+          kind: 'declarative',
+          manifest: { id: 'skin', name: 'Skin', version: '1.0.0' },
+        },
       ]),
     );
     // not before its day
@@ -242,14 +248,15 @@ describe('外部市场（M2v-5）', () => {
     expect(after.problems.map((p) => [p.id, p.code]).sort()).toEqual([
       ['board', 'market.same_version'],
       ['notes', 'market.no_source'],
+      ['skin', 'market.preset_only'],
     ]);
     expect(after.problems.find((p) => p.id === 'board')!.message).toContain('1.0.0');
     expect(Date.parse(after.next_sync_at!) - Date.now()).toBeGreaterThan(23 * 3_600_000);
 
     // read again with nothing changed (the commit was not kept, so the whole file is read): the same
-    // two problems, nothing taken as changed
+    // problems, nothing taken as changed
     const again = await ok<PluginMarket>('b', 'POST', `/plugin-markets/${m.id}/sync`);
-    expect(again.problems.map((p) => p.id).sort()).toEqual(['board', 'notes']);
+    expect(again.problems.map((p) => p.id).sort()).toEqual(['board', 'notes', 'skin']);
 
     // taken out of the file: off the market, the workspace keeps what it installed
     git.commit(

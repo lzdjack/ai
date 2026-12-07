@@ -11,17 +11,18 @@ import { APP_SLOTS } from './plugin-apps.ts';
 export const CUSTOM_PREFIX = 'own-';
 export const isCustomId = (id: string) => id.startsWith(CUSTOM_PREFIX);
 
-/**
- * Where a service keeps the manifest it was written with (06 §12.7 第 2 条): a resource, read once when
- * it is registered or refreshed. A service without it is a plain MCP service and gets a draft.
- */
-export const MANIFEST_URI = 'cloudcraft://manifest';
 /** Ids of certified plugins (06 §12.7 第 5 条); no other author may give a plugin one. */
 export const CERTIFIED_PREFIXES = ['connector-', 'module-'] as const;
 export const isCertifiedId = (id: string) => CERTIFIED_PREFIXES.some((p) => id.startsWith(p));
 
 export const CUSTOM_KINDS = ['yaml', 'mcp'] as const;
 export type CustomKind = (typeof CUSTOM_KINDS)[number];
+/**
+ * What a package is (06 §12.7 第 1 条): the kinds people make here, and a manifest with nothing to run
+ * (a theme), which only a market brings.
+ */
+export const PACKAGE_KINDS = [...CUSTOM_KINDS, 'declarative'] as const;
+export type PackageKind = (typeof PACKAGE_KINDS)[number];
 /** 「放到哪」: steps of a flow, buttons on a ticket, or both */
 export const CUSTOM_PLACES = ['both', 'flow', 'ticket'] as const;
 export type CustomPlace = (typeof CUSTOM_PLACES)[number];

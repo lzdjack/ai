@@ -852,7 +852,7 @@ describe('a plugin declaring a connector type (M2w-3)', () => {
     expect((await off()).status).toBe(200);
     expect(await types()).not.toContain(TYPE);
     const before = seen.length;
-    expect((await make('three')).body.code).toBe('connector.plugin_not_installed');
+    expect((await make('three')).body.code).toBe('module.disabled');
     expect(seen.length).toBe(before);
   });
 });

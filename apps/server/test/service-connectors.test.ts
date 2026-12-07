@@ -1,8 +1,9 @@
-// Connectors of a connector service (docs/06 §12.5, M2u-3a): what the core makes of a service's catalog
-// and what it sends on each call — the connection in `_meta`, the slot's arguments, the merge refusal
-// it reacts to — and the short-lived links a release connector of a service fetches built files by.
-// Plugins the service serves whole (M2u-3b): checked at load, called with the Host API in `_meta`, their
-// cards and pages fetched. A fake MCP service over plain HTTP; no database.
+// Connectors of the connector types a plugin's manifest declares (docs/06 §12.5, §12.7 第 6 条): what the
+// core makes of the types and the slot tools at the service, and what it sends on each call — the
+// connection in `_meta`, the slot's arguments, the merge refusal it reacts to — and the short-lived links
+// a release connector of a service fetches built files by. A plugin with capabilities, cards and pages
+// (06 §12.7 第 2、3 条): checked against its tools, called with the Host API in `_meta`, its cards and
+// pages fetched. A fake MCP service over plain HTTP; no database.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -13,23 +14,24 @@ import {
   APP_HOST_META,
   CALL_META,
   CAPABILITY_META,
-  CATALOG_URI,
   CONNECTION_META,
   CONNECTOR_META,
   MCP_APP_MIME,
-  MODULE_META,
   MergeRefused,
   SLOT_META,
   VIEW_META,
   isCodeSource,
   isReleaseProvider,
   isTicketSource,
+  type ConnectorType,
+  type PluginManifest,
 } from '@cloudcraft/core-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { artifactLinks, artifactOfLink } from '../src/service/artifact-links.ts';
-import { mcpResource, type RemoteTool } from '../src/service/mcp-client.ts';
-import { runServed, servedModules } from '../src/service/served-modules.ts';
-import { isServed, isServedRelease, serviceCatalog } from '../src/service/service-connectors.ts';
+import { declaredSpecOf } from '../src/service/custom-plugin-service.ts';
+import { mcpResource, toolsOf } from '../src/service/mcp-client.ts';
+import { remoteModule, runServed } from '../src/service/served-modules.ts';
+import { isServed, isServedRelease, typeConnectors } from '../src/service/service-connectors.ts';
 
 type Obj = Record<string, unknown>;
 const TOKEN = 'service-token-for-tests';
@@ -52,40 +54,36 @@ const manifest = {
     ],
   },
 };
-const catalog = {
-  contract: '1.1.0',
-  modules: [manifest],
-  connectors: [
-    {
-      id: 'connector-code',
-      name: 'Code',
-      category: 'code_source',
-      configSchema: json,
-      authSchema: json,
+const types = [
+  {
+    id: 'connector-code',
+    name: 'Code',
+    category: 'code_source',
+    configSchema: json,
+    authSchema: json,
+  },
+  {
+    id: 'connector-tickets',
+    name: 'Tickets',
+    category: 'ticket_source',
+    configSchema: json,
+    authSchema: json,
+    triggerSchema: { type: 'object', properties: { jql: { type: 'string', default: '' } } },
+    capabilities: { requires_external_confirm: true },
+  },
+  {
+    id: 'connector-release',
+    name: 'Release',
+    category: 'release',
+    configSchema: json,
+    authSchema: json,
+    rollbackScope: {
+      scope: '{app_id}/{cluster|default}',
+      keys: ['{config_key}'],
+      labels: ['{cluster|default}'],
     },
-    {
-      id: 'connector-tickets',
-      name: 'Tickets',
-      category: 'ticket_source',
-      configSchema: json,
-      authSchema: json,
-      triggerSchema: { type: 'object', properties: { jql: { type: 'string', default: '' } } },
-      capabilities: { requires_external_confirm: true },
-    },
-    {
-      id: 'connector-release',
-      name: 'Release',
-      category: 'release',
-      configSchema: json,
-      authSchema: json,
-      rollbackScope: {
-        scope: '{app_id}/{cluster|default}',
-        keys: ['{config_key}'],
-        labels: ['{cluster|default}'],
-      },
-    },
-  ],
-};
+  },
+] as ConnectorType[];
 const slots: [string, string][] = [
   ['connector-code', 'code.verify@1'],
   ['connector-code', 'code.merge@1'],
@@ -106,12 +104,13 @@ const tools = [
   {
     name: 'module-cost__summary',
     inputSchema: { type: 'object' },
-    _meta: { [MODULE_META]: 'module-cost', [CAPABILITY_META]: 'summary' },
+    annotations: { readOnlyHint: true },
+    _meta: { [CAPABILITY_META]: 'summary' },
   },
   {
     name: 'module-cost__view',
     inputSchema: { type: 'object' },
-    _meta: { [MODULE_META]: 'module-cost', [VIEW_META]: true },
+    _meta: { [VIEW_META]: true },
   },
 ];
 
@@ -140,13 +139,9 @@ beforeAll(async () => {
       if (m.method === 'initialize')
         result = { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'f' } };
       else if (m.method === 'tools/list') result = { tools };
-      else if (m.method === 'resources/read')
+      else if (m.method === 'resources/read' && p.uri === PAGE)
         result = {
-          contents: [
-            p.uri === PAGE
-              ? { uri: PAGE, mimeType: MCP_APP_MIME, text: '<!doctype html><p>cost</p>' }
-              : { uri: CATALOG_URI, text: JSON.stringify(catalog) },
-          ],
+          contents: [{ uri: PAGE, mimeType: MCP_APP_MIME, text: '<!doctype html><p>cost</p>' }],
         };
       else {
         const name = String(p.name);
@@ -165,11 +160,11 @@ beforeAll(async () => {
 });
 afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
-const load = async () => (await serviceCatalog({ url, token: TOKEN }, 5000)).connectors;
+const load = (token = TOKEN) => typeConnectors(types, toolsOf(tools), () => ({ url, token }), 5000);
 
-describe('代理连接器（M2u-3a）', () => {
-  it('按目录生成同编号的连接器：分类、能力位、回滚范围照模板填，没填的槽不出方法', async () => {
-    const [code, tickets, release] = await load();
+describe('插件声明的连接器类型（M2u-3a、M2w-3）', () => {
+  it('按类型生成同编号的连接器：分类、能力位、回滚范围照模板填，没填的槽不出方法', async () => {
+    const [code, tickets, release] = load();
     expect([code, tickets, release].map((p) => p!.manifest.id)).toEqual([
       'connector-code',
       'connector-tickets',
@@ -189,11 +184,13 @@ describe('代理连接器（M2u-3a）', () => {
       keys: ['web'],
       labels: ['default'],
     });
-    await expect(serviceCatalog({ url, token: 'wrong' }, 5000)).rejects.toThrow();
+    const [wrong] = load('wrong');
+    if (!isCodeSource(wrong!)) throw new Error('no code source');
+    await expect(wrong.gitAuth({ token: 't' })).rejects.toThrow();
   });
 
   it('每次调用带上设置和凭据；合并被拒照原因抛 MergeRefused，答非所问报错', async () => {
-    const [code] = await load();
+    const [code] = load();
     if (!isCodeSource(code!)) throw new Error('no code source');
     const mr = {
       iid: '7',
@@ -244,7 +241,7 @@ describe('代理连接器（M2u-3a）', () => {
   });
 
   it('发布带链接、本人账号和发布目标；收单的查询语句也经服务', async () => {
-    const [, tickets, release] = await load();
+    const [, tickets, release] = load();
     if (!isServedRelease(release!) || !isTicketSource(tickets!)) throw new Error('kinds');
     answers.set('connector-release__release_publish', {
       location: { k: 1 },
@@ -272,7 +269,7 @@ describe('代理连接器（M2u-3a）', () => {
   });
 });
 
-describe('官方集成整套服务的插件（M2u-3b）', () => {
+describe('服务上的插件（M2u-3b、M2w-4）', () => {
   const host = { url: 'http://core/v1/host', token: 'host-token', settings: { timezone: 'UTC' } };
   const call = {
     id: 'c1',
@@ -285,12 +282,14 @@ describe('官方集成整套服务的插件（M2u-3b）', () => {
     actor: { user_id: 'u' },
   };
 
-  it('目录里的插件照清单校验；调用带上 Host API 与调用本身，卡片和页面也经服务', async () => {
-    const { modules } = await serviceCatalog({ url, token: TOKEN }, 5000);
-    expect(modules.map((m) => [m.manifest.id, [...m.tools], m.view])).toEqual([
-      ['module-cost', [['summary', 'module-cost__summary']], 'module-cost__view'],
+  it('清单照服务的工具校验；调用带上 Host API 与调用本身，卡片和页面也经服务', async () => {
+    const d = declaredSpecOf(manifest, toolsOf(tools));
+    const module = remoteModule(d.manifest, d.tools, true);
+    expect([[...module.tools], module.view]).toEqual([
+      [['summary', 'module-cost__summary']],
+      'module-cost__view',
     ]);
-    const s = { target: { url, token: TOKEN }, timeoutMs: 5000, module: modules[0]! };
+    const s = { target: { url, token: TOKEN }, timeoutMs: 5000, module };
 
     answers.set('module-cost__summary', { days: 7 });
     calls.length = 0;
@@ -327,37 +326,28 @@ describe('官方集成整套服务的插件（M2u-3b）', () => {
   });
 
   it('能力没有工具、订阅了事件没有事件工具、卡片没有视图工具的插件不收', () => {
-    const own = tools
-      .filter((t) => t.name.startsWith('module-cost__'))
-      .map((t): RemoteTool => ({
-        name: t.name,
-        title: '',
-        description: '',
-        readOnly: false,
-        destructive: false,
-        inputSchema: { type: 'object' },
-        ui: null,
-        appOnly: false,
-        slot: null,
-        connector: null,
-        module: 'module-cost',
-        capability: ((t._meta as Obj)[CAPABILITY_META] as string | undefined) ?? null,
-        view: (t._meta as Obj)[VIEW_META] === true,
-        event: false,
-      }));
-    expect(servedModules([manifest], own)).toHaveLength(1);
-    expect(() =>
-      servedModules(
-        [manifest],
+    const own = toolsOf(tools.filter((t) => t.name.startsWith('module-cost__')));
+    const refused = (m: unknown, ts = own) => {
+      try {
+        declaredSpecOf(m, ts);
+        return null;
+      } catch (e) {
+        return (e as { code?: string }).code;
+      }
+    };
+    expect(refused(manifest)).toBeNull();
+    expect(
+      refused(
+        manifest,
         own.filter((t) => t.view),
       ),
-    ).toThrow(/no tool for summary/);
-    expect(() =>
-      servedModules(
-        [manifest],
+    ).toBe('custom.tool_missing');
+    expect(
+      refused(
+        manifest,
         own.filter((t) => !t.view),
       ),
-    ).toThrow(/no view tool/);
+    ).toBe('custom.no_view_tool');
     const evented = {
       ...manifest,
       host_scopes: ['usage:read', 'tickets:read'],
@@ -369,13 +359,16 @@ describe('官方集成整套服务的插件（M2u-3b）', () => {
         ],
       },
     };
-    expect(() => servedModules([evented], own)).toThrow(/no event tool/);
+    expect(refused(evented)).toBe('custom.no_event_tool');
     const withEvents = [
       ...own,
       { ...own[0]!, name: 'module-cost__event', capability: null, event: true },
     ];
-    expect(servedModules([evented], withEvents)[0]!.event).toBe('module-cost__event');
-    expect(() => servedModules([{ id: 'x' }], own)).toThrow(/invalid plugin/);
+    const d = declaredSpecOf(evented, withEvents);
+    expect(remoteModule(d.manifest as PluginManifest, d.tools, true).event).toBe(
+      'module-cost__event',
+    );
+    expect(refused({ id: 'x' })).toBe('custom.manifest_invalid');
   });
 });
 

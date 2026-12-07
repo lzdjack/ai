@@ -21,7 +21,7 @@ import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { ROOT, loadBugs, withSim, type Bug } from '../fixtures/lib.ts';
 import { DEMO_TEST_BRANCH, botToken, seedDemoRepos } from '../fixtures/seed.ts';
-import { drillEngineFile, setupDemoProject } from './demo-project.ts';
+import { drillEngineFile, ensurePlugin, setupDemoProject } from './demo-project.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const PLUGIN = 'module-rollback-apollo';
@@ -75,6 +75,7 @@ await withSim(c, async (simBase) => {
       env_tier: 'production',
       entry_url: envs.prod!.url,
     }).catch(() => null);
+    await ensurePlugin(call, ws, 'connector-tita-apollo');
     const conns = (await call('GET', `${ws}/connectors`)).items as Json[];
     const oss = await sim('/__sim/oss');
     const rel =

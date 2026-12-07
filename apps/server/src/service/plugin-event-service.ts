@@ -129,7 +129,7 @@ export function leaseOfToken(token: string): Lease | null {
 async function deliverOne(db: Db, s: SourceSettings, o: PluginSettings, lease: Lease) {
   const job = await withLeaseTx(db, lease, async (tx) => {
     const x = await eventOfLease(tx, lease.workItemId);
-    const code = x && (await targetsOf(tx, s))(x.module.moduleId);
+    const code = x && (await targetsOf(tx))(x.module.moduleId);
     // disabled, uninstalled, no longer subscribed or reached since: the event is not for it any more
     if (!x || !isRemote(code) || x.row.deliveredAt || !subscribes(x.module, x.row.topic)) {
       await completeWork(tx, lease, 'failed', 'the plugin does not take this event any more');

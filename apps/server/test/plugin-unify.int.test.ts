@@ -213,7 +213,7 @@ beforeAll(async () => {
   });
   signing = plugin.mcp!.signing_key;
   const { rows } = await su.query<{ caps: string[]; scopes: string[] }>(
-    `select array(select c->>'name' from jsonb_array_elements(manifest_json->'contributes'->'capabilities') c
+    `select array(select c->>'name' from json_array_elements(manifest_json->'contributes'->'capabilities') c
        where c->>'kind' <> 'event') as caps, approved_host_scopes as scopes
        from workspace_modules where workspace_id = $1 and module_id = $2`,
     [A.workspaceId, plugin.id],

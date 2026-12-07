@@ -7,7 +7,6 @@ import {
   CONNECTOR_META,
   FIELD_ORDER,
   MANIFEST_URI,
-  MODULE_META,
   SLOT_META,
   VIEW_META,
   EVENT_META,
@@ -204,8 +203,6 @@ export interface RemoteTool {
   slot: string | null;
   /** `_meta["cloudcraft/connector"]`: the connector type of a connector service it is for */
   connector: string | null;
-  /** `_meta["cloudcraft/module"]`: the plugin of the service it belongs to (06 §12.5) */
-  module: string | null;
   /** `_meta["cloudcraft/capability"]`: the capability of that plugin it runs */
   capability: string | null;
   /** `_meta["cloudcraft/view"]`: it draws that plugin's card views */
@@ -249,7 +246,6 @@ export function toolsOf(raws: unknown[], out: RemoteTool[] = []): RemoteTool[] {
       appOnly: !!seenBy && seenBy.includes('app') && !seenBy.includes('model'),
       slot: /^[a-z]+(\.[a-z_]+)+(@\d+)?$/.test(slot) ? slot : null,
       connector: idOf(meta[CONNECTOR_META]),
-      module: idOf(meta[MODULE_META]),
       capability: str(meta[CAPABILITY_META], 64) || null,
       view: meta[VIEW_META] === true,
       event: meta[EVENT_META] === true,

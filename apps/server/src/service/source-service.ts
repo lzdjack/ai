@@ -33,17 +33,10 @@ import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { assertConnectable } from './module-keys.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
-import {
-  codeSourceOf,
-  connectorOf,
-  type ConnectorRegistry,
-  type IntegrationsService,
-  type ModuleManifests,
-} from './plugins.ts';
+import { codeSourceOf, connectorOf, type ConnectorRegistry } from './plugins.ts';
 import { probeRepo } from './probe.ts';
-import { connectorsIn, typeOwners, type ConnectorSources } from './workspace-connectors.ts';
+import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
 import { openSecret, sealSecret } from './secrets.ts';
 import { grants } from '@cloudcraft/core-protocol';
@@ -51,10 +44,11 @@ import { grants } from '@cloudcraft/core-protocol';
 export interface SourceSettings extends ConnectorSources {
   masterKey: Buffer;
   connectors: ConnectorRegistry;
-  /** plugins other than connectors on offer to workspaces (06 §12.2) */
-  modules?: ModuleManifests;
-  /** the official integrations service and the plugins it serves (06 §12.5) */
-  integrations?: IntegrationsService;
+  /**
+   * where the deployment's market file is served (06 §12.7 第 5 条): its plugins are on offer to every
+   * workspace, certified; null: none
+   */
+  presetMarket?: string | null;
   /** days an uninstalled plugin keeps its grants snapshot (default 30) */
   moduleSnapshotDays?: number;
   /** hours between two reads of an external market (default 24, 06 §12.6 第 2 条) */
@@ -106,6 +100,7 @@ export function verifyConnector(
 ) {
   return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:connectors:manage');
+    await assertConnectable(tx, req.plugin_id);
     const plugin = await pluginFor(tx, s, ws, req.plugin_id, req.config);
     return plugin.verify(req.config, req.credential);
   });
@@ -136,8 +131,7 @@ export async function createConnector(
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const plugin = connectorOf(await connectorsIn(tx, s), req.plugin_id);
     // a plugin's connector type: the plugin it came with must be on
-    const owner = (await typeOwners(tx)).get(plugin.manifest.id) ?? plugin.manifest.id;
-    await assertConnectable(tx, ctx, owner);
+    await assertConnectable(tx, plugin.manifest.id, ctx);
     const sealed = sealSecret(s.masterKey, req.credential);
     const secret = await insertRow(tx, ctx, secretItems, {
       // a release provider's credential (upload key) is a workspace secret, never a bot's

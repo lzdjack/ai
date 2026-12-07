@@ -253,9 +253,8 @@ export function OnboardingScreen(p: {
               repos={repos}
               recs={recs}
               installed={
-                modules.filter(
-                  (m) => m.state !== 'not_installed' && m.state !== 'uninstalled' && !m.projected,
-                ).length
+                modules.filter((m) => m.state !== 'not_installed' && m.state !== 'uninstalled')
+                  .length
               }
               calls={calls}
               onModules={refreshModules}
@@ -442,8 +441,7 @@ function StepConnectors(p: {
   };
   const rec = ({ module: m, reason }: RecommendedModule) => {
     const on = m.state === 'enabled' || m.state === 'disabled';
-    // one in use through a connector is removed in 设置 → 连接器, not here
-    const locked = !m.manage.allowed || (on && m.projected);
+    const locked = !m.manage.allowed;
     return (
       <div key={m.id} className={`ob-rcard${on ? ' is-on' : ''}`}>
         <div className="row g10">
@@ -473,9 +471,7 @@ function StepConnectors(p: {
           {busy === m.id
             ? t('ob.s1.rec.working')
             : on
-              ? m.projected
-                ? t('ob.s1.rec.in_use')
-                : t('ob.s1.rec.undo')
+              ? t('ob.s1.rec.undo')
               : t('ob.s1.rec.install')}
         </button>
       </div>
