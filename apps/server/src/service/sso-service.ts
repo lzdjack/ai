@@ -285,7 +285,7 @@ function samlOf(
         return r ? r.at.toISOString() : null;
       },
       removeAsync: async (key) => {
-        if (o.attemptId)
+        if (o.attemptId && key)
           await db.orm
             .update(ssoLoginAttempts)
             .set({ samlRequestId: null })
