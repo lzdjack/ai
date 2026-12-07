@@ -4,6 +4,8 @@
 特点：
 - 无白框悬浮图标 + 5 层水波纹扩散环（实装 CSS @keyframes rippleOut 60fps 扩散）+ 流光弧线与品牌星光点缀
 - 灵动岛式单胶囊微展开：天然免疫后续增加初始化步骤与英文（en-US）文案变长，不撑爆布局
+四步：检查 Git 等工具 → 登记这台电脑 → 准备浏览器（有 Chrome / Edge 就直接用）→ 连上云匠
+M3j 修订：去掉版本号、英文副标题和没做的「切换镜像」
 用法：python3 scripts/gen-runner-init.py
 """
 import pathlib
@@ -13,7 +15,6 @@ OUT = ROOT / "reference" / "src" / "v5"
 
 STYLE = '''
 .root{display:block;background:var(--wall)}
-.ver{position:absolute;right:32px;top:26px;font-size:12px;color:var(--text-3);letter-spacing:.3px}
 
 /* 中央视觉舞台 */
 .stage{
@@ -225,7 +226,6 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
 <style>{STYLE}</style></head><body>
 <div class="root">
-  <span class="ver">v1.0 · 一期</span>
 
   <div class="stage">
     <div class="hero-orb">
@@ -247,8 +247,8 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
       <img class="logo-float" src="logo.svg" width="152" height="152" alt="">
     </div>
 
-    <div class="nm">正在唤醒云匠引擎</div>
-    <div class="sub-brand">CloudCraft · Local Runner</div>
+    <div class="nm">正在准备这台电脑</div>
+    <div class="sub-brand">CloudCraft</div>
 
     <div class="bar-wrap">
       <div class="bar-track">
@@ -260,7 +260,7 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
       <div class="isl-top">
         <div class="isl-l">
           <span class="live-dot"></span>
-          <span>拉取无头浏览器组件（Chromium）</span>
+          <span>下载浏览器组件（没装 Chrome 时才要）</span>
         </div>
         <div class="isl-r">
           <span class="isl-pct">68%</span>
@@ -276,7 +276,6 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
           <span class="step-cnt">3 / 4</span>
         </div>
         <span class="isl-mono">112 / 165 MB · 6.2 MB/s</span>
-        <span class="isl-lnk">切换镜像</span>
       </div>
     </div>
   </div>
@@ -284,9 +283,9 @@ HTML = f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>
   <div class="bottom">
     <div class="ghost-btn">先进入工作台 · 后台继续准备 {ARR}</div>
     <div class="sub-links">
-      <span>首次完成即秒启 · 已装 Chrome 自动 0 下载复用</span>
+      <span>只准备一次，以后打开电脑就能接单</span>
       <span class="vbar"></span>
-      <span class="lnk">连接团队服务器 Runner ›</span>
+      <span class="lnk">改用团队服务器 ›</span>
     </div>
   </div>
 </div>

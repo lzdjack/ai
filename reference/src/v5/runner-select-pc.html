@@ -3,7 +3,6 @@
 <script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
 <style>
 .root{display:block;background:var(--wall)}
-.ver{position:absolute;right:32px;top:26px;font-size:12px;color:var(--text-3);letter-spacing:.3px}
 .aura{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);width:620px;height:620px;border-radius:50%;
   background:conic-gradient(from 200deg,#3B8BFF,#8B5CF6,#EC4899,#38BDF8,#3B8BFF);filter:blur(96px);opacity:.24;pointer-events:none}
 html.dark .aura{opacity:.34}
@@ -15,8 +14,8 @@ html.dark .aura{opacity:.34}
 .ttl{font-family:"Hiragino Sans GB","PingFang SC",sans-serif;font-weight:600;font-size:28px;letter-spacing:.8px;color:var(--text);margin-top:12px}
 .sub{font-size:13.5px;color:var(--text-2);margin-top:8px}
 
-/* 三张并排毛玻璃选择卡 */
-.cards{display:grid;grid-template-columns:repeat(3,286px);gap:18px;margin-top:34px}
+/* 两张并排毛玻璃选择卡 */
+.cards{display:grid;grid-template-columns:repeat(2,320px);gap:18px;margin-top:34px}
 .opt{
   position:relative;border-radius:24px;padding:24px 22px 22px;display:flex;flex-direction:column;
   background:color-mix(in srgb,var(--glass) 82%,transparent);
@@ -49,7 +48,6 @@ html.dark .opt.on{
   box-shadow:0 10px 22px -8px rgba(30,50,120,.38),inset 0 1px 0 rgba(255,255,255,.4)}
 .ic-local{background:linear-gradient(145deg,#38BDF8,#2563EB)}
 .ic-srv{background:linear-gradient(145deg,#34D399,#059669)}
-.ic-cloud{background:linear-gradient(145deg,#A855F7,#6366F1)}
 
 .radio{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border-ctl-hover);display:flex;align-items:center;justify-content:center;flex:none}
 .opt.on .radio{background:var(--btn-pri-bg);border-color:var(--btn-pri-bg);box-shadow:0 4px 12px -3px color-mix(in srgb,var(--btn-pri-bg) 80%,transparent)}
@@ -59,7 +57,6 @@ html.dark .opt.on{
 .badge{height:20px;padding:0 7px;border-radius:6px;font-size:11px;font-weight:700;display:inline-flex;align-items:center}
 .bd-free{color:var(--ink-blue);background:color-mix(in srgb,var(--blue) 13%,transparent)}
 .bd-team{color:var(--ink-green);background:color-mix(in srgb,var(--green) 14%,transparent)}
-.bd-pro{color:#fff;background:linear-gradient(90deg,#6D28D9,#4338CA)}
 
 .opt-desc{font-size:13px;line-height:1.62;color:var(--text-2);margin-top:9px;min-height:64px}
 .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
@@ -88,13 +85,12 @@ html.dark .opt.on{
   <div class="ring" style="width:740px;height:740px"></div>
   <div class="ring" style="width:1060px;height:1060px"></div>
   <div class="aura"></div>
-  <span class="ver">v1.0 · 一期</span>
 
   <div class="stage">
     <div class="head">
       <img class="logo-s" src="logo.svg" width="76" height="76" alt="">
       <div class="ttl">选择云匠在哪里为你干活</div>
-      <div class="sub">仅首次使用时选一次，之后随时可在「设置 → 执行器」自由切换或新增多台机器</div>
+      <div class="sub">只在第一次选，以后在「设置 → 执行器」里随时换，或再加几台机器</div>
     </div>
 
     <div class="cards">
@@ -104,15 +100,15 @@ html.dark .opt.on{
           <span class="radio"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></span>
         </div>
         <div class="opt-name-row">
-          <span class="opt-name">使用本机电脑</span>
+          <span class="opt-name">使用这台电脑</span>
           <span class="badge bd-free">个人免费</span>
         </div>
-        <div class="opt-desc">直接使用当前电脑的算力与环境修 Bug，安装即开跑，无需购买服务器或配置 Docker。</div>
+        <div class="opt-desc">用这台电脑修你个人空间里的 Bug，不用买服务器，装好就能开工。</div>
         <div class="tags">
-          <span class="tg">免 Docker</span>
-          <span class="tg">复用本机 Chrome</span>
+          <span class="tg">不用另装软件</span>
+          <span class="tg">用已装的 Chrome</span>
         </div>
-        <div class="opt-foot">下一步：准备本机运行环境（约 20 秒）</div>
+        <div class="opt-foot">下一步：准备这台电脑（约 20 秒）</div>
       </div>
 
       <div class="opt">
@@ -122,43 +118,26 @@ html.dark .opt.on{
         </div>
         <div class="opt-name-row">
           <span class="opt-name">自有 / 团队服务器</span>
-          <span class="badge bd-team">企业首选</span>
+          <span class="badge bd-team">团队首选</span>
         </div>
-        <div class="opt-desc">在公司内网或自有 Linux 服务器跑一行命令挂载执行器，全员 App 无感使用，源码零出墙。</div>
+        <div class="opt-desc">在公司内网或自己的服务器上运行一行命令，关了电脑也接着修；隔离更严，来路不明的仓库放这里跑。</div>
         <div class="tags">
-          <span class="tg">关电脑通宵修</span>
+          <span class="tg">关电脑也能修</span>
           <span class="tg">代码不出内网</span>
         </div>
-        <div class="opt-foot">下一步：获取一行安装命令并等待上线</div>
-      </div>
-
-      <div class="opt">
-        <div class="opt-top">
-          <span class="ico ic-cloud"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span>
-          <span class="radio"></span>
-        </div>
-        <div class="opt-name-row">
-          <span class="opt-name">云端托管算力</span>
-          <span class="badge bd-pro">Pro</span>
-        </div>
-        <div class="opt-desc">全托管 24 小时云端专属算力池，免下载、免维护，合盖关机照样在云端持续修复与自测。</div>
-        <div class="tags">
-          <span class="tg">免下载秒开</span>
-          <span class="tg">24h 云端在线</span>
-        </div>
-        <div class="opt-foot">下一步：开通或绑定云端托管额度</div>
+        <div class="opt-foot">下一步：拿一行安装命令，等它上线</div>
       </div>
     </div>
 
     <div class="acts">
-      <button class="pri-btn">使用本机电脑并继续 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 5l7 7-7 7"/></svg></button>
+      <button class="pri-btn">使用这台电脑并继续 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 5l7 7-7 7"/></svg></button>
       <div class="skip-row">
-        <span>稍后在设置里再选？</span>
+        <span>还没想好？</span>
         <span class="lnk">先跳过，进入工作台 ›</span>
       </div>
     </div>
   </div>
 
-  <div class="ft"><span class="pill glass"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.2-3.6"/></svg>所有工单、项目配置、Skills 与历史证据均存云端 · 切换执行器 0 数据丢失</span></div>
+  <div class="ft"><span class="pill glass"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.2-3.6"/></svg>工单、项目配置和证据都存在云端 · 换执行器不丢数据</span></div>
 </div>
 </body></html>
