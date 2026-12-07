@@ -3,6 +3,7 @@
 - reference/src/v5/login-pc.html（1440×900）：PC 独立邮箱登录
 - reference/src/v5/register-pc.html（1440×900）：PC 独立邮箱注册（带 6 位邮箱验证码）
 - reference/src/v5/login-m.html（4 屏，1880×1000）：邮箱登录 / 邮箱注册 / 密码错误 / 登录过期回到原工单
+- reference/src/v5/sso-pc.html（1920×900）、sso-error-pc.html（1440×900）、sso-m.html（1880×1000）：单点登录（M3p）
 账号体系（用户 2026-11-24 定）：云匠拥有独立注册与登录（邮箱 + 密码，注册带邮箱验证码；私有部署支持开关开放/仅邀请注册）；
 GitLab / GitHub / Jira / Tita 等外部工具登录后通过「连接器 + 触发器」接入。
 用法：python3 scripts/gen-login.py
@@ -89,6 +90,8 @@ pc_login_card = f'''<div class="card glass" style="width:430px;padding:34px 38px
   <div style="margin-top:14px"><div class="lab">密码</div><div class="inp focus">{LOCK}{DOTS}{EYE}</div></div>
   <div class="row m-act-row" style="margin-top:8px;font-size:13px"><span class="ck">{CHECK}</span><span class="t2" style="margin-left:7px">记住我</span><span class="grow"></span><span class="lnk" style="min-height:var(--m-touch);display:inline-flex;align-items:center">忘记密码？</span></div>
   <button class="btnL pri" style="margin-top:20px">登录</button>
+  <div class="row" style="margin-top:14px;gap:10px;align-items:center"><span class="hr grow"></span><span class="f12 t3">或</span><span class="hr grow"></span></div>
+  <button class="btnL sec" style="margin-top:12px"><i data-i="key" data-s="16"></i>用单点登录</button>
   <div class="f12 t3" style="margin-top:12px;text-align:center">私有部署可在设置中切换「开放注册 / 仅邀请注册」</div>
 </div>'''
 
@@ -155,6 +158,7 @@ p1 = phone(f'''{head_logo}
   <div class="row m-act-row" style="margin-top:8px;font-size:13px"><span class="ck">{CHECK}</span><span class="t2" style="margin-left:7px">记住我</span><span class="grow"></span><span class="lnk" style="min-height:var(--m-touch);display:inline-flex;align-items:center">忘记密码？</span></div>
 </div>
 <div class="pad" style="bottom:56px"><button class="bigbtn pri">登录</button>
+<button class="bigbtn sec" style="margin-top:10px"><i data-i="key" data-s="16"></i>用单点登录</button>
 <div class="f12 t3" style="text-align:center;margin-top:11px">GitLab / Jira / Tita 登录后通过连接器接入</div></div>
 ''')
 
@@ -207,6 +211,145 @@ m = HEAD.format(t="登录与注册 · 移动端", css="m.css", style=m_style) + 
 <div class="col3">{p3}<div class="lbl">密码错误<em>就地红框提示</em></div></div>
 <div class="col3">{p4}<div class="lbl">登录过期<em>重新登录后回到原工单</em></div></div>
 </div>''' + TAIL
+
+# ---------------- 单点登录（M3p） ----------------
+KEY = '<i data-i="key" data-s="16"></i>'
+board_style = pc_style + """
+.sboard{display:flex;align-items:center;justify-content:center;gap:28px;height:100%;position:relative;z-index:2}
+.scol{display:flex;flex-direction:column;align-items:center;gap:16px}
+.scard{border-radius:var(--r-panel);display:flex;flex-direction:column;width:400px;height:560px;padding:30px 32px 26px}
+.slbl{font-size:14px;font-weight:600;color:var(--text-2)}.slbl em{font-style:normal;font-weight:400;color:var(--text-3);margin-left:8px;font-size:12.5px}
+.hero{display:flex;flex-direction:column;align-items:center;text-align:center}
+.ib-o{background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--ink-orange)}
+.ib-g{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--ink-green)}
+.ib-r{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--ink-red)}
+.note{display:flex;gap:8px;padding:10px 12px;border-radius:12px;font-size:12.5px;line-height:1.55;color:var(--text-2)}
+.note-o{background:color-mix(in srgb,var(--orange) 9%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 28%,transparent)}
+.note-f{background:var(--fill)}
+.bwin{border-radius:14px;overflow:hidden;border:1px solid var(--stroke);background:var(--glass-2);display:flex;flex-direction:column;flex:1}
+.bbar{height:34px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--hair);font-size:11.5px;color:var(--text-2)}
+.bbar i.d{width:9px;height:9px;border-radius:50%;display:block}
+"""
+
+
+def mini_logo(t, sub):
+    return f"""<div class="hero"><img src="logo.svg" width="64" height="64" alt="" style="margin:-6px 0 -2px">
+<div style="font-size:19px;font-weight:700;margin-top:6px">{t}</div><div class="f13 t2" style="margin-top:6px;line-height:1.55">{sub}</div></div>"""
+
+
+def ic_hero(cls, icon, t, sub):
+    return f"""<div class="hero"><span class="ib {cls}" style="width:56px;height:56px;margin-top:6px"><i data-i="{icon}" data-s="26" data-w="2.1"></i></span>
+<div style="font-size:19px;font-weight:700;margin-top:14px">{t}</div><div class="f13 t2" style="margin-top:6px;line-height:1.6">{sub}</div></div>"""
+
+
+def board(title, cols, w):
+    return HEAD.format(t=title, css="pc.css", style=board_style) + f"""<div class="root" style="width:{w}px">
+  <div class="aura" style="width:520px;height:520px;left:{w//2-260}px;top:200px;opacity:.22"></div>
+  <div class="sboard">{cols}</div>
+</div>""" + TAIL
+
+
+def col(card, lbl, em):
+    return f'<div class="scol"><div class="scard glass">{card}</div><div class="slbl">{lbl}<em>{em}</em></div></div>'
+
+
+back = '<div class="f13 lnk" style="text-align:center;margin-top:14px">返回邮箱密码登录</div>'
+s1 = f"""{mini_logo("用单点登录", "填公司邮箱，用公司的统一账号登录")}
+<div style="margin-top:28px"><div class="lab">公司邮箱</div><div class="inp focus">{MAIL}<span class="grow">lin.x@company.com</span></div></div>
+<span class="grow"></span>
+<button class="btnL pri">在浏览器里继续</button>{back}"""
+s2 = f"""{ic_hero("ib-b", "globe", "请在浏览器里完成登录", "已在浏览器里打开公司的登录页。<br>登录好以后会自动回到这里。")}
+<div class="row g8" style="justify-content:center;margin-top:22px"><span class="cc-spinner"></span><span class="f13 t2">正在等浏览器里的登录</span></div>
+<span class="grow"></span>
+<div class="note note-f" style="margin-bottom:14px"><i data-i="link" data-s="14" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>浏览器没打开？<span class="lnk">复制登录链接</span>，粘贴到浏览器里打开。10 分钟内有效。</span></div>
+<button class="btnL sec">重新打开浏览器</button>
+<div class="f13 t2" style="text-align:center;margin-top:14px">取消</div>"""
+s3 = f"""<div class="bwin">
+  <div class="bbar"><i class="d" style="background:#FF5F57"></i><i class="d" style="background:#FEBC2E"></i><i class="d" style="background:#28C840"></i><span class="mono" style="margin-left:6px">craft.company.com/sso/done</span></div>
+  <div class="col" style="flex:1;align-items:center;justify-content:center;padding:0 22px 20px">
+    {ic_hero("ib-g", "check", "已登录云匠", "可以关掉这个页面，回到云匠客户端。")}
+    <button class="btnL pri" style="margin-top:24px;width:auto;padding:0 28px">打开云匠</button>
+    <div class="f12 t3" style="margin-top:12px">客户端没有自动打开时点这里</div>
+  </div>
+</div>"""
+s4 = f"""{mini_logo("欢迎回来，林某", "星辰研发中心 · 用公司统一登录进入")}
+<div class="row g10" style="margin-top:30px;padding:12px 14px;border-radius:14px;background:var(--fill)">
+  <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(150deg,#FBC38A,#F08A3C)">林</span>
+  <div class="col grow"><span class="f13 w6">林某</span><span class="f12 t3">lin.x@company.com</span></div>
+  <span class="tag tg-g" style="height:22px;font-size:11px">已登录</span>
+</div>
+<div class="f12 t3" style="margin-top:12px;line-height:1.6">第一次用单点登录时，如果还没有云匠账号，会按管理员的设置自动建好账号、加入空间。</div>
+<span class="grow"></span>
+<div class="row g8" style="justify-content:center"><span class="cc-spinner cc-spinner-sm"></span><span class="f13 t2">正在打开工作台</span></div>"""
+sso_flow = board("单点登录 · PC", col(s1, "1 填公司邮箱", "按邮箱域名找公司的登录方式")
+                 + col(s2, "2 在浏览器里登录", "用系统浏览器，不在客户端里输公司密码")
+                 + col(s3, "3 浏览器里登录完成", "自动回到客户端")
+                 + col(s4, "4 回到客户端", "进工作台"), 1920)
+
+e1 = f"""{mini_logo("用单点登录", "填公司邮箱，用公司的统一账号登录")}
+<div style="margin-top:28px"><div class="lab">公司邮箱</div><div class="inp err">{MAIL}<span class="grow">lin.x@company.org</span></div>
+<div class="errt" style="align-items:flex-start;line-height:1.5"><i data-i="alert" data-s="14" style="margin-top:2px"></i><span><span class="mono">company.org</span> 的邮箱还不能用单点登录，请用邮箱密码登录。</span></div></div>
+<span class="grow"></span>
+<button class="btnL pri">用邮箱密码登录</button>
+<div class="f13 t2" style="text-align:center;margin-top:14px">换一个邮箱</div>"""
+e2 = f"""{ic_hero("ib-r", "alert", "公司登录没有完成", "公司的登录页没有放行，可能是还没给你开通云匠。找公司管理员确认后再试。")}
+<div class="note note-f" style="margin-top:22px"><i data-i="help" data-s="14" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>身份提供方的说明：<span class="mono">access_denied</span>。把这句发给管理员，方便他查。</span></div>
+<span class="grow"></span>
+<button class="btnL pri">重试</button>
+<div class="f13 t2" style="text-align:center;margin-top:14px">返回登录</div>"""
+e3 = f"""<div class="hero"><img src="logo.svg" width="64" height="64" alt="" style="margin:-6px 0 -2px"><div style="font-size:19px;font-weight:700;margin-top:6px">登录</div></div>
+<div style="margin-top:22px"><div class="lab">邮箱</div><div class="inp">{MAIL}<span class="grow">lin.x@company.com</span></div></div>
+<div style="margin-top:12px"><div class="lab">密码</div><div class="inp">{LOCK}{DOTS}{EYE}</div></div>
+<div class="note note-o" style="margin-top:14px"><i data-i="key" data-s="14" style="color:var(--ink-orange);flex:none;margin-top:2px"></i><span><b class="mono">@company.com</b> 的邮箱要用公司账号单点登录，不能用密码登录。</span></div>
+<span class="grow"></span>
+<button class="btnL pri">{KEY}用单点登录</button>
+<div class="f12 t3" style="text-align:center;margin-top:12px">公司的登录出问题时，找空间拥有者</div>"""
+sso_err = board("单点登录 · 异常 · PC", col(e1, "这个邮箱没开单点登录", "就地提示，引导回邮箱密码")
+                + col(e2, "公司登录没有完成", "身份提供方拒绝或出错")
+                + col(e3, "要求必须用单点登录", "密码登录被拦下"), 1440)
+
+# 移动端
+mm = lambda t, sub: f"""<div class="aura" style="width:110px;height:110px;left:139px;top:96px"></div>
+<div class="mid" style="top:96px"><img src="logo.svg" width="88" height="88" style="position:relative" alt="">
+<div style="font-size:21px;font-weight:800;margin-top:4px">{t}</div><div class="f14 t2" style="margin-top:6px;text-align:center;padding:0 30px;line-height:1.55">{sub}</div></div>"""
+mi = lambda cls, icon, t, sub: f"""<div class="mid" style="top:150px"><span class="ib {cls}" style="width:64px;height:64px"><i data-i="{icon}" data-s="30" data-w="2.1"></i></span>
+<div style="font-size:21px;font-weight:800;margin-top:16px">{t}</div><div class="f14 t2" style="margin-top:8px;text-align:center;padding:0 34px;line-height:1.6">{sub}</div></div>"""
+m_ext = """
+.ib-o{background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--ink-orange)}
+.ib-r{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--ink-red)}
+.note{display:flex;gap:8px;padding:12px 14px;border-radius:14px;font-size:13px;line-height:1.55;color:var(--text-2)}
+.note-o{background:color-mix(in srgb,var(--orange) 9%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 28%,transparent)}
+.note-f{background:var(--fill)}
+"""
+q1 = phone(f"""{mm("用单点登录", "填公司邮箱，用公司的统一账号登录")}
+<div class="pad" style="top:330px"><div class="lab">公司邮箱</div><div class="inp focus">{MAIL}<span class="grow">lin.x@company.com</span></div></div>
+<div class="pad" style="bottom:56px"><button class="bigbtn pri">继续</button>
+<div class="f13 lnk" style="text-align:center;min-height:var(--m-touch);display:flex;align-items:center;justify-content:center;margin-top:4px">返回邮箱密码登录</div></div>""")
+q2 = phone(f"""{mi("ib-b", "globe", "正在登录", "公司的登录页在系统浏览器里打开，登录好以后自动回到云匠。")}
+<div class="mid" style="top:360px"><div class="row g8"><span class="cc-spinner"></span><span class="f14 t2">正在等公司的登录</span></div></div>
+<div class="pad" style="bottom:56px"><button class="bigbtn sec">重新打开</button>
+<div class="f13 t2" style="text-align:center;min-height:var(--m-touch);display:flex;align-items:center;justify-content:center;margin-top:4px">取消</div></div>""")
+q3 = phone(f"""{head_logo}
+<div class="pad" style="top:280px">{seg('in')}
+  <div style="margin-top:18px"><div class="lab">邮箱</div><div class="inp">{MAIL}<span class="grow">lin.x@company.com</span></div></div>
+  <div style="margin-top:14px"><div class="lab">密码</div><div class="inp">{LOCK}{DOTS}{EYE}</div></div>
+  <div class="note note-o" style="margin-top:14px"><i data-i="key" data-s="15" style="color:var(--ink-orange);flex:none;margin-top:2px"></i><span><b class="mono">@company.com</b> 的邮箱要用公司账号单点登录，不能用密码登录。</span></div>
+</div>
+<div class="pad" style="bottom:56px"><button class="bigbtn pri">{KEY}用单点登录</button>
+<div class="f12 t3" style="text-align:center;margin-top:11px">公司的登录出问题时，找空间拥有者</div></div>""")
+q4 = phone(f"""{mi("ib-r", "alert", "公司登录没有完成", "公司的登录页没有放行，可能是还没给你开通云匠。找公司管理员确认后再试。")}
+<div class="pad" style="top:400px"><div class="note note-f"><i data-i="help" data-s="15" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>身份提供方的说明：<span class="mono">access_denied</span>。把这句发给管理员，方便他查。</span></div></div>
+<div class="pad" style="bottom:56px"><button class="bigbtn pri">重试</button>
+<div class="f13 t2" style="text-align:center;min-height:var(--m-touch);display:flex;align-items:center;justify-content:center;margin-top:4px">返回登录</div></div>""")
+m_sso = HEAD.format(t="单点登录 · 移动端", css="m.css", style=m_style + m_ext) + f"""<div class="board">
+<div class="col3">{q1}<div class="lbl">填公司邮箱<em>登录页点「用单点登录」进来</em></div></div>
+<div class="col3">{q2}<div class="lbl">在系统浏览器里登录<em>登好自动回来</em></div></div>
+<div class="col3">{q3}<div class="lbl">要求必须用单点登录<em>密码登录被拦下</em></div></div>
+<div class="col3">{q4}<div class="lbl">公司登录没有完成<em>身份提供方拒绝或出错</em></div></div>
+</div>""" + TAIL
+(OUT / "sso-pc.html").write_text(sso_flow, encoding="utf-8")
+(OUT / "sso-error-pc.html").write_text(sso_err, encoding="utf-8")
+(OUT / "sso-m.html").write_text(m_sso, encoding="utf-8")
 
 (OUT / "login-pc.html").write_text(pc_login, encoding="utf-8")
 (OUT / "register-pc.html").write_text(pc_register, encoding="utf-8")

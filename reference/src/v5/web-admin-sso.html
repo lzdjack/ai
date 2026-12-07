@@ -1,0 +1,135 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>企业管理后台 · 单点登录</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{background:var(--wall);padding:18px;display:flex;flex-direction:column;gap:12px}
+.bwin{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--stroke)}
+.bbar{height:48px;padding:0 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--glass-2) 78%,transparent)}
+.dots{display:flex;gap:7px}.dots i{width:11px;height:11px;border-radius:50%;display:block}
+.urlbox{height:30px;padding:0 12px;border-radius:9px;background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;min-width:340px;font-size:12px;color:var(--text-2)}
+.wbody{flex:1;min-height:0;display:flex}
+.wside{width:254px;flex:none;border-right:1px solid var(--hair);padding:16px 12px;display:flex;flex-direction:column;gap:4px;background:color-mix(in srgb,var(--text) 2%,transparent)}
+.wnav{height:38px;padding:0 10px;border-radius:10px;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text-2);font-weight:500}
+.wnav.on{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue);font-weight:700}
+.wmain{flex:1;min-width:0;padding:18px 22px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.wgrid{flex:1;min-height:0;display:grid;grid-template-columns:1.02fr 1.18fr;gap:14px}
+.wcard{border-radius:16px;padding:14px 16px;background:var(--glass-2);border:1px solid var(--stroke);display:flex;flex-direction:column;gap:10px;min-height:0}
+.tnode{display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:8px;font-size:12.5px}
+.tnode.on{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue);font-weight:700}
+</style></head><body><div class="root">
+  <div class="bwin glass">
+    <div class="bbar">
+      <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+      <div class="urlbox"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span><span class="mono">https://craft.company.com/admin/sso</span><span class="tag tg-g" style="height:18px;font-size:10px;margin-left:auto">已登录</span></div>
+      
+      <span class="grow"></span>
+      
+    </div>
+    <div class="wbody">
+      <aside class="wside">
+        <div class="row g10" style="padding:4px 6px 12px;border-bottom:1px solid var(--hair);margin-bottom:6px">
+          <span class="ic-box" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(155deg,#3478F6,#5B21B6)"><i data-i="shield" data-s="16" data-w="2"></i></span>
+          <div class="col"><span class="f13 w7">星辰研发中心</span><span class="f11 t3">网页管理后台</span></div>
+        </div>
+        <div class="wnav"><i data-i="users" data-s="15"></i><span class="grow ell">组织架构</span><span class="f11 t3 mono">24</span></div><div class="wnav"><i data-i="lock" data-s="15"></i><span class="grow ell">角色策略</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="layers" data-s="15"></i><span class="grow ell">配置下发与锁定</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="globe" data-s="15"></i><span class="grow ell">域名验证</span><span class="f11 t3 mono"></span></div><div class="wnav on"><i data-i="key" data-s="15"></i><span class="grow ell">单点登录</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="shield" data-s="15"></i><span class="grow ell">安全审计</span><span class="f11 t3 mono"></span></div>
+        <span class="grow"></span>
+        <div class="card row g8" style="padding:9px 10px">
+          <span class="av" style="width:30px;height:30px;font-size:12px;background:linear-gradient(150deg,#FFB27A,#F0584A)">林</span>
+          <div class="col grow" style="min-width:0"><span class="f12 w7">林某</span><span class="f11 t3 mono ell">lin@company.com</span></div>
+          <button class="cc-btn cc-btn-xs cc-btn-sec">退出</button>
+        </div>
+      </aside>
+      <main class="wmain"><div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">单点登录</span>
+        <div class="f12 t3" style="margin-top:2px">同事用公司的统一账号登录云匠，不用另记一套密码。只对已验证的域名生效；改动记进安全审计。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:14px 16px;gap:10px">
+        <div class="row g8">
+  <div class="col grow"><span class="f14 w7">身份提供方</span><span class="f11 t3" style="margin-top:2px">同事输入公司邮箱后，按邮箱域名找到对应的身份提供方去登录。</span></div>
+  <span class="cc-btn cc-btn-sm cc-btn-pri"><i data-i="plus" data-s="13" data-w="2.4"></i>添加身份提供方</span>
+</div>
+        <div class="col" style="flex:1;min-height:0"><div style="display:grid;grid-template-columns:minmax(96px,1fr) 48px 100px 86px 72px 128px;gap:12px;padding:0 8px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6"><span>名称</span><span>方式</span><span>适用域名</span><span>状态</span><span>最近登录</span><span style="text-align:right">操作</span></div><div style="display:grid;grid-template-columns:minmax(96px,1fr) 48px 100px 86px 72px 128px;align-items:center;gap:12px;height:54px;padding:0 8px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--blue) 7%,transparent);border-radius:10px;">
+  <span class="f13 w6 ell">公司统一登录</span>
+  <span class="f12 t2 mono">OIDC</span>
+  <span class="f12 mono ell">company.com</span>
+  <span class="tag tg-g" style="height:22px;font-size:11px;width:max-content">已启用</span>
+  <span class="f12 t3">今天 09:30</span>
+  <div class="row g6" style="justify-content:flex-end"><span class="cc-btn cc-btn-sm cc-btn-sec">设置</span><span class="cc-btn cc-btn-sm cc-btn-ghost">停用</span></div>
+</div><div style="display:grid;grid-template-columns:minmax(96px,1fr) 48px 100px 86px 72px 128px;align-items:center;gap:12px;height:54px;padding:0 8px;border-bottom:1px solid var(--hair);">
+  <span class="f13 w6 ell">海外子公司</span>
+  <span class="f12 t2 mono">SAML</span>
+  <span class="f12 mono ell">company.cn</span>
+  <span class="tag tg-o" style="height:22px;font-size:11px;width:max-content">域名待验证</span>
+  <span class="f12 t3">还没人用</span>
+  <div class="row g6" style="justify-content:flex-end"><span class="cc-btn cc-btn-sm cc-btn-sec">设置</span><span class="cc-btn cc-btn-sm cc-btn-ghost">删除</span></div>
+</div></div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--orange) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 26%,transparent)">
+          <i data-i="alert" data-s="14" data-w="2.2" style="color:var(--ink-orange);flex:none"></i>
+          <div class="f12 t2" style="line-height:1.55"><b>海外子公司</b>还不能用：<b class="mono">company.cn</b> 没有通过域名验证。去「域名验证」加上记录，验证通过后自动可用。</div>
+        </div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+          <i data-i="lock" data-s="14" data-w="2.2" style="color:var(--text-3);flex:none"></i>
+          <div class="f11 t2" style="line-height:1.55">停用后，这些同事回到邮箱密码登录。第一次用单点登录建的账号没有密码，要在登录页点「忘记密码」，用邮箱验证码设一个。</div>
+        </div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="row g10">
+          <div class="col grow"><span class="f16 w7">公司统一登录</span><span class="f11 t3" style="margin-top:3px"><span class="mono">OIDC</span> · <span class="mono">company.com</span></span></div>
+          <span class="cc-switch on"></span>
+        </div>
+        <div class="cc-field" style="gap:5px">
+          <div class="cc-field-hd">对接方式</div>
+          <div class="cc-seg cc-seg-sm" style="width:max-content"><span class="on">OIDC</span><span>SAML</span></div>
+        </div>
+        <div class="cc-field" style="gap:5px">
+  <div class="cc-field-hd">签发方地址</div>
+  <div class="row g6"><div class="cc-input cc-input-sm grow"><span class="mono f12 ell" style="min-width:0">https://sso.company.com</span></div></div><div class="f11 t3" style="margin-top:4px;line-height:1.5">填身份提供方给的地址，其余设置从这个地址自动读取。</div>
+</div>
+        <div class="row g10">
+          <div class="grow" style="min-width:0"><div class="cc-field" style="gap:5px">
+  <div class="cc-field-hd">客户端 ID</div>
+  <div class="row g6"><div class="cc-input cc-input-sm grow"><span class="mono f12 ell" style="min-width:0">cloudcraft</span></div></div>
+</div></div>
+          <div class="grow" style="min-width:0"><div class="cc-field" style="gap:5px">
+  <div class="cc-field-hd">客户端密钥</div>
+  <div class="row g6"><div class="cc-input cc-input-sm grow"><span class="mono f12 ell" style="min-width:0">已保存 ••••••••</span></div><span class="cc-btn cc-btn-sm cc-btn-sec">更换</span></div>
+</div></div>
+        </div>
+        <div class="cc-field" style="gap:5px">
+  <div class="cc-field-hd">回调地址</div>
+  <div class="row g6"><div class="cc-input cc-input-sm grow"><span class="mono f12 ell" style="min-width:0">https://craft.company.com/sso/k7q2m9/callback</span></div><span class="cc-btn cc-btn-sm cc-btn-sec"><i data-i="copy" data-s="12" data-w="2.2"></i>复制</span></div><div class="f11 t3" style="margin-top:4px;line-height:1.5">复制到身份提供方的应用设置里。</div>
+</div>
+        <div class="cc-field" style="gap:5px">
+          <div class="cc-field-hd">登录要求</div>
+          <div class="cc-seg cc-seg-sm" style="width:max-content"><span class="on">也能用邮箱密码</span><span>必须用单点登录</span></div>
+        </div>
+        <div class="row g10" style="padding-top:2px">
+          <div class="col grow"><span class="f12 w6">第一次登录的人自动加入本空间</span><span class="f11 t3" style="margin-top:2px">没有云匠账号的会自动建一个</span></div>
+          <span class="cc-switch on"></span>
+        </div>
+        <div class="row g10">
+          <div class="grow" style="min-width:0"><div class="cc-field" style="gap:5px">
+  <div class="cc-field-hd">加入后的角色</div>
+  <div class="cc-select cc-select-sm"><span class="cc-sel-val">成员</span><span class="cc-sel-sub">空间默认角色</span><span class="cc-sel-caret"><i data-i="chevd" data-s="12"></i></span></div>
+</div></div>
+          <div class="grow" style="min-width:0"><div class="cc-field" style="gap:5px">
+  <div class="cc-field-hd">放进哪个部门</div>
+  <div class="cc-select cc-select-sm"><span class="cc-sel-val">待分配</span><span class="cc-sel-sub">之后再分</span><span class="cc-sel-caret"><i data-i="chevd" data-s="12"></i></span></div>
+</div></div>
+        </div>
+        <span class="grow"></span>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--green) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--green) 24%,transparent)">
+          <i data-i="check" data-s="14" data-w="2.4" style="color:var(--ink-green);flex:none"></i>
+          <div class="f11 t2 grow" style="line-height:1.55">今天 09:28 测试登录通过（<span class="mono">lin@company.com</span>）。改了设置要重新测试才能保存。</div>
+        </div>
+        <div class="row g8" style="justify-content:flex-end"><span class="cc-btn cc-btn-sm cc-btn-sec">测试登录</span><span class="cc-btn cc-btn-sm cc-btn-pri">保存</span></div>
+      </div>
+
+    </div></main>
+    </div>
+  </div>
+</div>
+<script src="icons.js"></script></body></html>
