@@ -6,13 +6,13 @@
 // 用的是 dev:up 建好的本地库和演示团队；--cold 先删依赖缓存。需要 Docker。
 import fs from 'node:fs';
 import path from 'node:path';
-import { depsKey, ensureSandboxImage } from '@cloudcraft/bot-executor';
+import { depsKey } from '@cloudcraft/bot-executor';
 import { loadConfig } from '@cloudcraft/config';
 import { PLAN_SCHEMA_VERSION, schema, type Plan } from '@cloudcraft/server';
 import { and, eq } from 'drizzle-orm';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { DEMO_NAMESPACE, DEMO_REPOS, ROOT, withSim } from '../fixtures/lib.ts';
-import { fail, sec, startHarness, waitFor } from './harness.ts';
+import { drillSandbox, fail, sec, startHarness, waitFor } from './harness.ts';
 
 const LEASE_SECONDS = 10;
 const cold = process.argv.includes('--cold');
@@ -56,7 +56,7 @@ await withSim(c, async (simBase) => {
 
   const results: string[] = [];
   try {
-    const image = ensureSandboxImage(path.join(ROOT, 'infra', 'sandbox'));
+    const sandbox = drillSandbox(c);
     if (cold) {
       // the lockfile hash only needs the files; take them from the fixture sources
       for (const repo of DEMO_REPOS)
@@ -64,7 +64,7 @@ await withSim(c, async (simBase) => {
           path.join(
             c.CC_DATA_DIR,
             'pnpm-store',
-            depsKey(path.join(ROOT, 'fixtures', repo), image.tag),
+            depsKey(path.join(ROOT, 'fixtures', repo), sandbox.cacheTag),
           ),
           { recursive: true, force: true },
         );

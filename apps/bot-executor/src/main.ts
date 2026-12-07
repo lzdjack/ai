@@ -20,7 +20,9 @@ import { gitAuthSource } from './runner/credentials.ts';
 import { hostInfo } from './runner/host.ts';
 import { loadOrEnroll } from './runner/identity.ts';
 import { httpTransport } from './runner/transport.ts';
-import { ensureSandboxImage, killLabeled } from './sandbox/docker.ts';
+import { openSandbox } from './sandbox/open.ts';
+import { playwrightBrowsers } from './sandbox/process.ts';
+import type { Sandbox } from './sandbox/sandbox.ts';
 import {
   claimWorkRoot,
   OWNER_LABEL,
@@ -65,6 +67,25 @@ const Env = Type.Object({
   CC_ATLAS_KEEP: Type.Integer({ minimum: 1, default: ATLAS_DEFAULTS.keep }),
   /** encodes the browser runs' videos (06 §5.2); without it a run keeps replay.json and screenshots */
   CC_FFMPEG: Type.String({ default: 'ffmpeg' }),
+  /**
+   * docker: every step in a hardened container (default). process: no Docker, steps run as processes
+   * on this machine with a clean environment and their own HOME (06 §5.3 「个人本机 Runner」).
+   */
+  CC_EXECUTOR_ISOLATION: Type.Union([Type.Literal('docker'), Type.Literal('process')], {
+    default: 'docker',
+  }),
+  /**
+   * process mode on macOS: also wrap each run in sandbox-exec — the user's keys unreadable, writes
+   * in the user's home only to the run's own directories, the network shut unless the phase needs
+   * it. Without it a run's network is not fenced at all.
+   */
+  CC_EXECUTOR_SEATBELT: Type.Boolean({ default: true }),
+  /**
+   * process mode with sandbox-exec: more files or directories no run may read, comma-separated, on
+   * top of the user's keys and logins (~/.ssh, ~/.aws, …), this executor's identity and the dev
+   * secrets
+   */
+  CC_EXECUTOR_DENY_READ: Type.String({ default: '' }),
 });
 type Env = Static<typeof Env>;
 
@@ -91,22 +112,47 @@ const creds = await loadOrEnroll({
 });
 log(`${creds.enrolled ? 'enrolled as' : 'signed in as'} ${creds.runnerId}`);
 
-// a previous run of this executor may have died mid-step: its containers and work dirs are stale
+// a previous run of this executor may have died mid-step: its runs and work dirs are stale
 // (the server reclaims its leases on its own)
 const sandboxesDir = path.join(env.CC_DATA_DIR, 'sandboxes');
 const workRoot = path.join(sandboxesDir, `runner-${creds.runnerId}`);
-const leftovers = killLabeled(RUNNER_LABEL, creds.runnerId);
+const sandboxDir = path.resolve(import.meta.dirname, '../../../infra/sandbox');
+let sandbox: Sandbox;
+try {
+  sandbox = openSandbox(
+    {
+      isolation: env.CC_EXECUTOR_ISOLATION,
+      seatbelt: env.CC_EXECUTOR_SEATBELT,
+      denyRead: [
+        // the executor's identity and key, the dev secrets
+        dir,
+        path.join(env.CC_DATA_DIR, '.env'),
+        ...env.CC_EXECUTOR_DENY_READ.split(',').flatMap((x) => (x.trim() ? [x.trim()] : [])),
+      ],
+    },
+    { sandboxesDir, contextDir: sandboxDir },
+  );
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}
+if (sandbox.isolation !== 'container' && !fs.existsSync(playwrightBrowsers()))
+  log(
+    'no Playwright browsers on this machine: browser steps fail until `npx playwright install chromium`',
+  );
+if (sandbox.isolation === 'process')
+  log('steps run as processes on this machine without sandbox-exec: their network is not fenced');
+log(`isolation: ${sandbox.isolation}`);
+const leftovers = sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
 fs.rmSync(workRoot, { recursive: true, force: true });
-if (leftovers) log(`killed ${leftovers} container(s) left from a previous run`);
+if (leftovers) log(`ended ${leftovers} run(s) left from a previous life of this executor`);
 // so may others on this machine, that never came back as themselves
-const orphans = sweepOrphans(sandboxesDir);
-if (orphans.containers || orphans.dirs)
-  log(`removed ${orphans.containers} container(s), ${orphans.dirs} work dir(s) of dead executors`);
+const orphans = sweepOrphans(sandboxesDir, sandbox);
+if (orphans.runs || orphans.dirs)
+  log(`removed ${orphans.runs} run(s), ${orphans.dirs} work dir(s) of dead executors`);
 const owner = ownOwner();
 claimWorkRoot(workRoot, owner);
 
-const sandboxDir = path.resolve(import.meta.dirname, '../../../infra/sandbox');
-const image = ensureSandboxImage(sandboxDir);
 const labels = {
   [RUNNER_LABEL]: creds.runnerId,
   ...(owner ? { [OWNER_LABEL]: ownerText(owner) } : {}),
@@ -122,7 +168,7 @@ const gitAuth = gitAuthSource({
   fallbackToken: env.CC_RUNNER_GIT_TOKEN,
 });
 const workspaces = new Workspaces({
-  image: image.tag,
+  sandbox,
   root: workRoot,
   cacheRoot,
   gitAuth,
@@ -153,7 +199,7 @@ const uploadEvidence = async (
   });
 };
 const npm = {
-  image: image.tag,
+  sandbox,
   cacheRoot,
   workRoot,
   gitAuth,
@@ -170,18 +216,24 @@ const handlers: Record<string, StepHandler> = {
   package_publish: packagePublish(npm),
   dep_upgrade: depUpgrade(npm),
   trial_build: trialBuild({
-    image: image.tag,
+    sandbox,
     cacheRoot,
     workRoot,
     gitAuth,
     labels,
   }),
   // the Bot signs in to an environment with an account people registered (01 §11 step 3)
-  env_login: envLogin({ transport, creds, keyFile: path.join(dir, 'bot_exec.key'), labels }),
+  env_login: envLogin({
+    transport,
+    creds,
+    keyFile: path.join(dir, 'bot_exec.key'),
+    sandbox,
+    labels,
+  }),
   prepare: prepareStep(workspaces),
   // craft build of a release (build sandbox: no credentials in the container, no network)
   release_build: releaseBuild({
-    image: image.tag,
+    sandbox,
     cacheRoot,
     workRoot,
     gitAuth,
@@ -195,8 +247,7 @@ const handlers: Record<string, StepHandler> = {
       }),
   }),
   fix: fixStep({
-    image: image.tag,
-    sandboxDir,
+    sandbox,
     workspaces,
     proxy: proxyClient(
       env.CC_LLM_PROXY_SOCKET ?? path.join(env.CC_DATA_DIR, 'run', 'llm-proxy.sock'),
@@ -204,10 +255,10 @@ const handlers: Record<string, StepHandler> = {
     runtime,
     labels,
   }),
-  plugin_command: pluginCommand({ image: image.tag, workRoot, gitAuth, labels }),
-  command_release: commandRelease({ image: image.tag, workRoot, gitAuth, labels }),
+  plugin_command: pluginCommand({ sandbox, workRoot, gitAuth, labels }),
+  command_release: commandRelease({ sandbox, workRoot, gitAuth, labels }),
   replay: replayStep({
-    image: image.tag,
+    sandbox,
     workspaces,
     gitAuth,
     labels,
@@ -239,7 +290,7 @@ const loop = startRunnerLoop({
   log,
 });
 log(
-  `up, ${env.CC_RUNNER_SLOTS} slot(s), sandbox image ${image.tag}, engine ${runtime.manifest.name}`,
+  `up, ${env.CC_RUNNER_SLOTS} slot(s), isolation ${sandbox.isolation}, engine ${runtime.manifest.name}`,
 );
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.once(sig, () => {

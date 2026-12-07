@@ -9,10 +9,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureSandboxImage } from '@cloudcraft/bot-executor';
 import { loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
-import { ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
+import { loadBugs, withSim } from '../fixtures/lib.ts';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import {
@@ -21,7 +20,7 @@ import {
   type RoundResult,
   type Usage,
 } from '../runner/fix-round.ts';
-import { fail, sec, startHarness } from '../runner/harness.ts';
+import { drillSandbox, fail, sec, startHarness } from '../runner/harness.ts';
 import { avg, costOf as costUsd, k, pct, pricing, usd } from './common.ts';
 
 const EVAL_NAMESPACE = 'eval';
@@ -108,12 +107,8 @@ await withSim(c, async (simBase) => {
         ? `· 单价（美元 / 百万 token）：输入 ${price.input}，缓存命中 ${price.cached}，输出 ${price.output}`
         : '· 没配模型单价（CC_LLM_PRICE_INPUT / CC_LLM_PRICE_OUTPUT），只报用量',
     );
-    const image = ensureSandboxImage(path.join(ROOT, 'infra', 'sandbox'));
-    const iso = await checkRoundIsolation(
-      image.tag,
-      path.join(ROOT, 'infra', 'sandbox'),
-      proxy.info.port,
-    );
+    const sandbox = drillSandbox(c);
+    const iso = await checkRoundIsolation(sandbox, proxy.info.port);
     if (iso.failed.length) throw new Error(`本轮网络隔离自检没过：${iso.failed.join('；')}`);
     console.log('✓ 本轮网络隔离自检 4 项通过\n');
     const gitToken = await botToken(simBase);
@@ -136,7 +131,7 @@ await withSim(c, async (simBase) => {
           simBase,
           namespace: EVAL_NAMESPACE,
           gitToken,
-          image: image.tag,
+          sandbox,
           envUrl: env.url,
           thinking,
           scratch,

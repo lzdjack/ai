@@ -5,7 +5,7 @@
 //   on the pushed branch: it must fail on main and pass on the branch.
 import fs from 'node:fs';
 import path from 'node:path';
-import { installRoundDeps, openRoundNetwork, runContainer } from '@cloudcraft/bot-executor';
+import { WORK, installRoundDeps, sh, type Sandbox } from '@cloudcraft/bot-executor';
 import type { Config } from '@cloudcraft/config';
 import { PLAN_SCHEMA_VERSION, type Plan } from '@cloudcraft/server';
 import { BUGS_DIR, DEMO_REPOS, git, type Bug } from '../fixtures/lib.ts';
@@ -49,19 +49,20 @@ const short = (s: unknown, n = 160) =>
 
 /** 06 §5.3 item 3, §15 item 6: a round network as the AI node gets it. Returns the failed checks. */
 export async function checkRoundIsolation(
-  image: string,
-  contextDir: string,
+  sandbox: Sandbox,
   proxyPort: number,
 ): Promise<{ passed: string[]; failed: string[] }> {
-  const net = await openRoundNetwork({ image, contextDir, routes: { '/llm': proxyPort } });
+  const net = await sandbox.openRoundNetwork({ routes: { '/llm': proxyPort } });
+  // the executor's machine as a run would reach it
+  const host = sandbox.isolation === 'container' ? 'host.docker.internal' : '127.0.0.1';
   try {
-    const probe = await runContainer({
-      image,
+    const probe = await sandbox.run({
+      image: 'code',
       network: net.network,
       mounts: [],
       script: [
         `node -e "fetch('https://registry.npmjs.org/',{signal:AbortSignal.timeout(4000)}).then(()=>console.log('FAIL 能连外网'),()=>console.log('PASS 连不上外网'))"`,
-        `node -e "fetch('http://host.docker.internal:${proxyPort}/',{signal:AbortSignal.timeout(3000)}).then(()=>console.log('FAIL 能直连宿主机'),()=>console.log('PASS 不能直连宿主机'))"`,
+        `node -e "fetch('http://${host}:${proxyPort}/',{signal:AbortSignal.timeout(3000)}).then(()=>console.log('FAIL 能直连宿主机'),()=>console.log('PASS 不能直连宿主机'))"`,
         `node -e "fetch('${net.relayUrl}/llm/responses',{method:'POST'}).then(r=>console.log(r.status===401?'PASS 中继拒绝无令牌请求':'FAIL 中继放行了无令牌请求 '+r.status))"`,
         `node -e "fetch('${net.relayUrl}/other',{headers:{authorization:'Bearer ${net.token}'}}).then(r=>console.log(r.status===404?'PASS 中继只转发登记的路径':'FAIL 中继转发了未登记路径 '+r.status))"`,
       ].join('\n'),
@@ -82,7 +83,7 @@ export interface RoundSetup {
   /** the namespace the demo repos are in on the simulated GitLab */
   namespace: string;
   gitToken: string;
-  image: string;
+  sandbox: Sandbox;
   envUrl: string;
   thinking: string;
   /** a scratch directory of this run (the hidden-test check clones into it) */
@@ -189,7 +190,7 @@ export async function fixRound(s: RoundSetup, bug: Bug): Promise<RoundResult> {
       }
     }
     const deps = await installRoundDeps({
-      image: s.image,
+      sandbox: s.sandbox,
       workDir,
       repos: DEMO_REPOS,
       cacheRoot: path.join(s.c.CC_DATA_DIR, 'pnpm-store'),
@@ -204,15 +205,15 @@ export async function fixRound(s: RoundSetup, bug: Bug): Promise<RoundResult> {
     fs.mkdirSync(path.join(workDir, bug.runIn, 'src', '__hidden__'), { recursive: true });
     fs.copyFileSync(path.join(BUGS_DIR, bug.verify.unit), path.join(workDir, bug.runIn, hidden));
     const test = (tag: string) =>
-      `(cd /work/${bug.runIn} && pnpm exec vitest run ${hidden} >/dev/null 2>&1); echo "RESULT ${tag} $?"`;
-    const check = await runContainer({
-      image: s.image,
+      `(cd "$${WORK.env}"/${sh(bug.runIn)} && pnpm exec vitest run ${hidden} >/dev/null 2>&1); echo "RESULT ${tag} $?"`;
+    const check = await s.sandbox.run({
+      image: 'code',
       network: 'none',
       mounts: deps.mounts,
       script: [
         `git config --global --add safe.directory '*'`,
         test('head'),
-        ...pushed.map((p) => `cd /work/${p.repo} && git checkout -q origin/main`),
+        ...pushed.map((p) => `cd "$${WORK.env}"/${sh(p.repo)} && git checkout -q origin/main`),
         test('base'),
       ].join('\n'),
     });

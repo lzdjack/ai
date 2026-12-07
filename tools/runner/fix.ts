@@ -10,14 +10,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureSandboxImage } from '@cloudcraft/bot-executor';
 import { loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
-import { DEMO_NAMESPACE, ROOT, loadBugs, withSim } from '../fixtures/lib.ts';
+import { DEMO_NAMESPACE, loadBugs, withSim } from '../fixtures/lib.ts';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { checkRoundIsolation, fixRound, printRound } from './fix-round.ts';
-import { fail, sec, startHarness } from './harness.ts';
+import { drillSandbox, fail, sec, startHarness } from './harness.ts';
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => {
@@ -57,12 +56,8 @@ await withSim(c, async (simBase) => {
     console.log(`· ${bug.id} [${bug.level}] ${bug.title}`);
     console.log(`· 模型 ${proxy.info.model}（${proxy.info.api}，thinking=${thinking}）`);
 
-    const image = ensureSandboxImage(path.join(ROOT, 'infra', 'sandbox'));
-    const iso = await checkRoundIsolation(
-      image.tag,
-      path.join(ROOT, 'infra', 'sandbox'),
-      proxy.info.port,
-    );
+    const sandbox = drillSandbox(c);
+    const iso = await checkRoundIsolation(sandbox, proxy.info.port);
     for (const l of iso.passed) console.log(`✓ ${l}`);
     for (const l of iso.failed) console.log(`✗ ${l}`);
     if (iso.failed.length) stop('本轮网络隔离自检没过');
@@ -81,7 +76,7 @@ await withSim(c, async (simBase) => {
         simBase,
         namespace: DEMO_NAMESPACE,
         gitToken,
-        image: image.tag,
+        sandbox,
         envUrl: env.url,
         thinking,
         scratch,

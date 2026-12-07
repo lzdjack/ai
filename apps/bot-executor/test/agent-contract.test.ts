@@ -31,7 +31,7 @@ afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const workDir = path.join(tmp, 'work');
 fs.mkdirSync(path.join(workDir, 'demo-web', 'src'), { recursive: true });
 fs.writeFileSync(path.join(workDir, 'demo-web', 'src', 'sort.test.ts'), 'test');
-const round = { workDir, repos: ['demo-web'] };
+const round = { workDir, workPath: '/work', repos: ['demo-web'] };
 
 const DELIVERY = {
   root_cause: 'sort compares strings',
@@ -218,6 +218,26 @@ describe('宿主工具端', () => {
     expect(
       submit({ ...diagnosis, repro_tests: ['/work/demo-web/src/sort.test.ts'] }),
     ).toMatchObject({ ok: true, record: { repro_tests: ['demo-web/src/sort.test.ts'] } });
+    // an engine running as a process on the executor's machine sees the workspace where it is
+    const onHost = { ...round, workPath: workDir };
+    const absolute = path.join(workDir, 'demo-web/src/sort.test.ts');
+    expect(
+      HOST_TOOLS[SUBMIT_DIAGNOSIS]!.handle(
+        { ...diagnosis, repro_tests: [absolute] } as never,
+        onHost,
+      ) as ToolResult,
+    ).toMatchObject({ ok: true, record: { repro_tests: ['demo-web/src/sort.test.ts'] } });
+    expect(
+      (HOST_TOOLS[SUBMIT_DIAGNOSIS]!.handle(diagnosis as never, onHost) as ToolResult).ok,
+    ).toBe(true);
+    expect(
+      (
+        HOST_TOOLS[SUBMIT_DIAGNOSIS]!.handle(
+          { ...diagnosis, repro_tests: ['/work/demo-web/src/sort.test.ts'] } as never,
+          onHost,
+        ) as ToolResult
+      ).ok,
+    ).toBe(false);
 
     const host = createToolHost({ round, allowed: FINISHING_TOOLS, token: 'a'.repeat(64) });
     await new Promise<void>((r) => host.server.listen(0, '127.0.0.1', r));

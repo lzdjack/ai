@@ -6,10 +6,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { BROWSER_IMAGE, openBotBrowser, type BotBrowser } from '@cloudcraft/browser-sandbox';
+import { openBotBrowser, type BotBrowser } from '@cloudcraft/browser-sandbox';
 import type {
   AgentRuntimePlugin,
-  AgentSandbox,
   NodeSkills,
   RoundRoute,
   StepAssignment,
@@ -36,8 +35,7 @@ import { driveAgent, type DriveLimits, type DriveResult } from '../agent/driver.
 import { SupplementInbox, supplementText, type Supplement } from '../agent/supplements.ts';
 import type { ProxyClient, RoundUsage, SealedGateway } from '../agent/proxy-client.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
-import { ensureImage, startContainer } from '../sandbox/docker.ts';
-import { openRoundNetwork } from '../sandbox/relay.ts';
+import { WORK, agentSandbox, type Sandbox } from '../sandbox/sandbox.ts';
 import { atlasPrompt, type Atlas } from './atlas.ts';
 import { prepareLog } from './prepare.ts';
 import { agentSection, textSection } from './step-log.ts';
@@ -50,9 +48,7 @@ import {
 } from './workspace.ts';
 
 export interface FixOptions {
-  image: string;
-  /** directory holding relay.mjs (infra/sandbox) */
-  sandboxDir: string;
+  sandbox: Sandbox;
   workspaces: Workspaces;
   proxy: ProxyClient;
   runtime: AgentRuntimePlugin;
@@ -199,13 +195,14 @@ ${tests.map((x) => `- ${x.replace(/\s+/g, ' ')}`).join('\n')}`;
 const hasBrowser = (cfg: FixConfig) =>
   !!cfg.browser && cfg.browser_repro !== false && !!cfg.allowed_tools?.includes('browser');
 
-function systemPrompt(step: StepAssignment, cfg: FixConfig, atlas?: Atlas[]): string {
+/** `work`: the workspace as the engine sees it */
+function systemPrompt(step: StepAssignment, cfg: FixConfig, work: string, atlas?: Atlas[]): string {
   const browserNames = new Set(browserRepos(step, cfg).map((r) => r.name));
   const own = hasBrowser(cfg);
   const repos = step.repos
     .map(
       (r) =>
-        `  - /work/${r.name}${r.test_command ? `: tests ${q(r.test_command)}` : ''}${
+        `  - ${work}/${r.name}${r.test_command ? `: tests ${q(r.test_command)}` : ''}${
           r.typecheck_command ? `, typecheck ${q(r.typecheck_command)}` : ''
         }${browserNames.has(r.name) ? ' (browser-verified)' : ''}`,
     )
@@ -231,7 +228,7 @@ function systemPrompt(step: StepAssignment, cfg: FixConfig, atlas?: Atlas[]): st
     : '';
   return `You are fixing one reported bug in a sandboxed checkout.
 
-- Repositories live under /work, dependencies are installed, and there is no network:
+- Repositories live under ${work}, dependencies are installed, and there is no network:
 ${repos}
 - Find the root cause and make the smallest correct fix. Do not edit existing tests, test config,
   package.json or lockfiles.
@@ -325,6 +322,7 @@ const modelUnreachable = (
  */
 function openOwnBrowser(
   b: NonNullable<FixConfig['browser']>,
+  sb: Sandbox,
   signal: AbortSignal,
   labels?: Record<string, string>,
 ) {
@@ -332,28 +330,15 @@ function openOwnBrowser(
   const stats = { calls: 0, auth_required: 0, read_only_blocked: 0 };
   const use = () => {
     if (bot) return bot;
-    ensureImage(BROWSER_IMAGE);
-    const sandbox: AgentSandbox = {
-      start(s) {
-        const c = startContainer({
-          image: BROWSER_IMAGE,
-          network: 'none',
-          mounts: s.mounts ?? [],
-          env: s.env,
-          script: s.command,
-          workdir: '/tmp',
-          labels,
-          signal,
-          limits: { memory: '2g', timeoutMs: 2 * 60 * 60_000 },
-        });
-        return {
-          stdin: c.child.stdin,
-          stdout: c.child.stdout,
-          exited: c.done.then((x) => x.exitCode),
-          kill: c.kill,
-        };
-      },
-    };
+    const sandbox = agentSandbox(sb, {
+      image: 'browser',
+      network: 'none',
+      mounts: [],
+      workdir: '/tmp',
+      labels,
+      signal,
+      limits: { memory: '2g', timeoutMs: 2 * 60 * 60_000 },
+    });
     return (bot = openBotBrowser({ sandbox, envUrl: b.env_url, readOnly: b.read_only }));
   };
   const done = async (p: ReturnType<BotBrowser['snapshot']>) => {
@@ -393,10 +378,13 @@ export function fixStep(o: FixOptions): StepHandler {
     }
     const { ws } = prepared;
     const token = crypto.randomBytes(32).toString('hex');
-    const own = hasBrowser(cfg) ? openOwnBrowser(cfg.browser!, signal, o.labels) : null;
+    // where the workspace is as the engine sees it: in the prompt, and for paths the model hands back
+    const work = o.sandbox.at(ws.state.mounts, WORK.container);
+    const own = hasBrowser(cfg) ? openOwnBrowser(cfg.browser!, o.sandbox, signal, o.labels) : null;
     const host = createToolHost({
       round: {
         workDir: ws.workDir,
+        workPath: work,
         repos: ws.repos.map((r) => r.name),
         browserRepos: browserRepos(step, cfg).map((r) => r.name),
         skills: cfg.skills?.catalog ?? [],
@@ -431,40 +419,26 @@ export function fixStep(o: FixOptions): StepHandler {
         ? { maxConsecutiveToolErrors: cfg.limits.max_consecutive_tool_errors }
         : {}),
     };
-    const containerMs = (limits.timeoutMs ?? 60 * 60_000) + 5 * 60_000;
-    const net = await openRoundNetwork({
-      image: o.image,
-      contextDir: o.sandboxDir,
+    const runMs = (limits.timeoutMs ?? 60 * 60_000) + 5 * 60_000;
+    const net = await o.sandbox.openRoundNetwork({
       routes: { '/llm': info.port, '/tools': (host.server.address() as AddressInfo).port },
       token,
       labels: o.labels,
-      timeoutMs: containerMs,
+      timeoutMs: runMs,
     });
     const stateDir = path.join(ws.dir, 'engine', `${step.node_key}-${step.attempt_no}`);
     const resume = fs.existsSync(stateDir);
     fs.mkdirSync(stateDir, { recursive: true });
     const trajectoryFile = path.join(stateDir, 'trajectory.jsonl');
     const trajectory = fs.createWriteStream(trajectoryFile, { flags: 'a' });
-    const sandbox: AgentSandbox = {
-      start(s) {
-        const c = startContainer({
-          image: o.image,
-          network: net.network,
-          mounts: [...ws.state.mounts, ...(s.mounts ?? [])],
-          env: s.env,
-          script: s.command,
-          labels: o.labels,
-          signal,
-          limits: { timeoutMs: containerMs },
-        });
-        return {
-          stdin: c.child.stdin,
-          stdout: c.child.stdout,
-          exited: c.done.then((r) => r.exitCode),
-          kill: c.kill,
-        };
-      },
-    };
+    const sandbox = agentSandbox(o.sandbox, {
+      image: 'code',
+      network: net.network,
+      mounts: ws.state.mounts,
+      labels: o.labels,
+      signal,
+      limits: { timeoutMs: runMs },
+    });
 
     let drive;
     let usage;
@@ -483,7 +457,7 @@ export function fixStep(o: FixOptions): StepHandler {
           relay: { url: net.relayUrl, token },
           model: { api: model.api, id: model.model },
           tools: host.decls,
-          systemPrompt: systemPrompt(step, cfg, ws.state.atlas),
+          systemPrompt: systemPrompt(step, cfg, work, ws.state.atlas),
           stateDir,
           resume,
           config: cfg.engine ?? {},

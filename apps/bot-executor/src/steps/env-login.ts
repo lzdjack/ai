@@ -3,51 +3,34 @@
 // in from the browser container (no network; the host answers the page's requests). A refused password
 // or an expired cookie is a result, not a failed step: only "could not try at all" fails the step.
 import fs from 'node:fs';
-import { BROWSER_IMAGE, runBrowserLogin } from '@cloudcraft/browser-sandbox';
-import type {
-  AgentSandbox,
-  EnvLoginResult,
-  EnvLoginTarget,
-  StepAssignment,
-} from '@cloudcraft/core-protocol';
+import { runBrowserLogin } from '@cloudcraft/browser-sandbox';
+import type { EnvLoginResult, EnvLoginTarget, StepAssignment } from '@cloudcraft/core-protocol';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import type { RunnerCredentials, RunnerTransport } from '../runner/transport.ts';
-import { ensureImage, startContainer } from '../sandbox/docker.ts';
+import { agentSandbox, type Sandbox } from '../sandbox/sandbox.ts';
 
 export interface EnvLoginOptions {
   transport: RunnerTransport;
   creds: RunnerCredentials;
   /** this executor's bot_exec private key */
   keyFile: string;
+  sandbox: Sandbox;
   labels?: Record<string, string>;
 }
 
 export function envLogin(o: EnvLoginOptions): StepHandler {
   return async (step: StepAssignment, signal: AbortSignal): Promise<StepResult> => {
     const targets = (step.config.targets ?? []) as EnvLoginTarget[];
-    ensureImage(BROWSER_IMAGE);
-    const sandbox: AgentSandbox = {
-      start(s) {
-        const c = startContainer({
-          image: BROWSER_IMAGE,
-          network: 'none',
-          mounts: s.mounts ?? [],
-          env: s.env,
-          script: s.command,
-          workdir: '/tmp',
-          labels: o.labels,
-          signal,
-          limits: { memory: '2g', timeoutMs: 3 * 60_000 },
-        });
-        return {
-          stdin: c.child.stdin,
-          stdout: c.child.stdout,
-          exited: c.done.then((x) => x.exitCode),
-          kill: c.kill,
-        };
-      },
-    };
+    const sandbox = agentSandbox(o.sandbox, {
+      image: 'browser',
+      network: 'none',
+      mounts: [],
+      workdir: '/tmp',
+      labels: o.labels,
+      signal,
+      limits: { memory: '2g', timeoutMs: 3 * 60_000 },
+    });
     const results: EnvLoginResult[] = [];
     for (const t of targets) {
       if (signal.aborted) break;

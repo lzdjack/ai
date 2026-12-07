@@ -1,6 +1,6 @@
 // craft build in the build sandbox (docs/06 §7.1, §7.3; 05 steps 7, 12): the newest commit of the
 // release's branch (test branch / main — never a reused test package), dependencies prepared online,
-// then built in a --network=none container with no credentials. Only the artifact and its sha256
+// then built in the sandbox with no network with no credentials. Only the artifact and its sha256
 // manifest leave: uploaded to cc-app, which accepts it only if the commit contains the reviewed merge.
 // The version is read from the build, never typed in: package.json version + the commit.
 import crypto from 'node:crypto';
@@ -10,14 +10,14 @@ import type { StepAssignment, UploadArtifactRequest } from '@cloudcraft/core-pro
 import type { GitAuth } from '../runner/credentials.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
-import { runContainer } from '../sandbox/docker.ts';
+import { WORK, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import { clone, git } from './git.ts';
 
 const TAIL = 2000;
 const tail = (s: string) => (s.length > TAIL ? s.slice(-TAIL) : s);
 
 export interface ReleaseBuildOptions {
-  image: string;
+  sandbox: Sandbox;
   cacheRoot: string;
   workRoot: string;
   gitAuth: GitAuth;
@@ -61,7 +61,7 @@ export function releaseBuild(o: ReleaseBuildOptions): StepHandler {
         );
       const commit = (await git(path.join(workDir, target), ['rev-parse', 'HEAD'])).trim();
       const deps = await installRoundDeps({
-        image: o.image,
+        sandbox: o.sandbox,
         workDir,
         repos: step.repos.map((r) => r.name),
         cacheRoot: o.cacheRoot,
@@ -77,11 +77,11 @@ export function releaseBuild(o: ReleaseBuildOptions): StepHandler {
         };
       // build in dependency order up to the target (it links to the libraries' build output)
       for (const r of step.repos) {
-        const b = await runContainer({
-          image: o.image,
+        const b = await o.sandbox.run({
+          image: 'code',
           network: 'none',
           mounts: deps.mounts,
-          script: `cd /work/${r.name} && ${r.build_command}`,
+          script: `cd "$${WORK.env}"/${sh(r.name)} && ${r.build_command}`,
           signal,
           labels: o.labels,
         });

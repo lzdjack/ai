@@ -1,4 +1,4 @@
-// Pi extension loaded inside the sandbox container (`pi -e /opt/cc-pi/extension.ts`).
+// Pi extension loaded in the sandbox (`pi -e "$CC_PI_EXT/extension.ts"`).
 // Registers the host tools listed in tools.json (written by the plugin from the node's allowed
 // tools); each call is forwarded through the relay to the host tool server, which validates it and
 // decides the result. Nothing here holds a credential: the round token in bridge.json is only good

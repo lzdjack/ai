@@ -21,7 +21,7 @@ import { Recorder, redactTrace, sha256Of } from './record.ts';
 import { fetchUpstream, openBrowser, type Msg } from './session.ts';
 
 export interface BrowserRunOptions {
-  /** starts the browser container: BROWSER_IMAGE, --network=none, workdir /tmp */
+  /** starts the browser in the sandbox: the browser image, no network, workdir /tmp */
   sandbox: AgentSandbox;
   repro: BrowserRepro;
   distDir: string;
