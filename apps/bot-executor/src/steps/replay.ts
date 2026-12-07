@@ -1,6 +1,6 @@
 // Host replay verdict (docs/06 §5.7): the repro tests the bot delivered must fail on the base commit
 // and pass on the fix, then the changed repos' typecheck and tests must pass, all in a
-// --network=none container. A browser repro (06 §5.2) is replayed on the test environment with the
+// sandbox with no network. A browser repro (06 §5.2) is replayed on the test environment with the
 // repo's base build, then its fix build swapped in: it must stop on an assertion before and pass
 // after, with the four replacement invariants holding both times. The repro files and the test config
 // are fingerprinted (sha256) at this first replay so later rounds can tell when the bot touched them.
@@ -11,7 +11,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BROWSER_IMAGE, runBrowserRepro, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
+import { runBrowserRepro, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
 import {
   EVIDENCE_TYPES,
   RECORDING_NAMES,
@@ -19,7 +19,6 @@ import {
   diffName,
   evidenceName,
   invariantsHold,
-  type AgentSandbox,
   type BrowserRepro,
   type HumanDelivery,
   type RatchetTest,
@@ -28,7 +27,7 @@ import {
   type StepLogSection,
 } from '@cloudcraft/core-protocol';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
-import { ensureImage, runContainer, startContainer } from '../sandbox/docker.ts';
+import { OUT, WORK, agentSandbox, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import type { GitAuth } from '../runner/credentials.ts';
 import { diffSnapshot } from './diff-snapshot.ts';
 import { git } from './git.ts';
@@ -46,7 +45,7 @@ import {
 } from './workspace.ts';
 
 export interface ReplayOptions {
-  image: string;
+  sandbox: Sandbox;
   workspaces: Workspaces;
   gitAuth: GitAuth;
   labels?: Record<string, string>;
@@ -61,7 +60,6 @@ export interface ReplayOptions {
   ffmpeg?: string;
 }
 
-const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const TAIL = 1500;
 
 /** What the replay needs of a delivery; a person's hand-over brings no repro. */
@@ -162,11 +160,11 @@ export function replayStep(o: ReplayOptions): StepHandler {
     }
 
     const run = (tag: string, repo: string, cmd: string) =>
-      `(cd /work/${repo} && ${cmd} >/tmp/${tag}.log 2>&1); echo "RESULT ${tag} $?"; ` +
-      `grep -q AssertionError /tmp/${tag}.log && echo "ASSERT ${tag}"; ` +
-      `tail -c ${TAIL} /tmp/${tag}.log | sed 's/^/LOG ${tag} /'; ` +
-      `tail -c ${SECTION_BYTES} /tmp/${tag}.log >/out/logs/${tag}.log`;
-    // a browser repro needs the repo's build output at base and at the fix, copied out to /out
+      `(cd "$${WORK.env}"/${sh(repo)} && ${cmd} >"\${TMPDIR:-/tmp}/${tag}.log" 2>&1); echo "RESULT ${tag} $?"; ` +
+      `grep -q AssertionError "\${TMPDIR:-/tmp}/${tag}.log" && echo "ASSERT ${tag}"; ` +
+      `tail -c ${TAIL} "\${TMPDIR:-/tmp}/${tag}.log" | sed 's/^/LOG ${tag} /'; ` +
+      `tail -c ${SECTION_BYTES} "\${TMPDIR:-/tmp}/${tag}.log" >"$${OUT.env}/logs/${tag}.log"`;
+    // a browser repro needs the repo's build output at base and at the fix, copied out
     const outDir = path.join(ws.dir, 'replay', `${step.node_key}-${step.attempt_no}`);
     fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(path.join(outDir, 'logs'), { recursive: true });
@@ -174,7 +172,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
       browser
         ? [
             run(`${when}-build-${browser.repo}`, browser.repo, target!.build_command),
-            `cp -R /work/${browser.repo}/${sh(target!.dist_dir!)} /out/${when}-dist`,
+            `cp -R "$${WORK.env}"/${sh(browser.repo)}/${sh(target!.dist_dir!)} "$${OUT.env}/${when}-dist"`,
           ]
         : [];
     const reproRuns = (when: string) =>
@@ -190,7 +188,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
       // base: the code before the fix, with only the bot's repro tests taken from the fix
       ...changes.map(
         (c) =>
-          `cd /work/${c.repo} && git checkout -q --detach ${c.base_sha} && ${
+          `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q --detach ${c.base_sha} && ${
             repro.has(c.repo)
               ? `git checkout -q ${c.head_sha} -- ${repro.get(c.repo)!.map(sh).join(' ')}`
               : 'true'
@@ -200,12 +198,14 @@ export function replayStep(o: ReplayOptions): StepHandler {
       // the base build is of the base code alone, without the repro tests
       ...(browser
         ? [
-            ...changes.map((c) => `cd /work/${c.repo} && git reset -q --hard && git clean -fdq`),
+            ...changes.map(
+              (c) => `cd "$${WORK.env}"/${sh(c.repo)} && git reset -q --hard && git clean -fdq`,
+            ),
             ...build('base'),
           ]
         : []),
       // head: the fix
-      ...changes.map((c) => `cd /work/${c.repo} && git checkout -q -f ${c.head_sha}`),
+      ...changes.map((c) => `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q -f ${c.head_sha}`),
       ...reproRuns('head'),
       ...build('head'),
       ...changes.flatMap((c) => {
@@ -218,12 +218,14 @@ export function replayStep(o: ReplayOptions): StepHandler {
         ];
       }),
       // leave the work tree on the branch again
-      ...changes.map((c) => `cd /work/${c.repo} && git checkout -q -f ${ws.state.branch}`),
+      ...changes.map(
+        (c) => `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q -f ${sh(ws.state.branch)}`,
+      ),
     ].join('\n');
-    const r = await runContainer({
-      image: o.image,
+    const r = await o.sandbox.run({
+      image: 'code',
       network: 'none',
-      mounts: [...ws.state.mounts, { host: outDir, container: '/out' }],
+      mounts: [...ws.state.mounts, { host: outDir, container: OUT.container, env: OUT.env }],
       script,
       signal,
       labels: o.labels,
@@ -244,35 +246,22 @@ export function replayStep(o: ReplayOptions): StepHandler {
     const passes = (k: string) => results[k] === 0;
     const repos = [...repro.keys()];
 
-    // the browser runs, once per build, in a container with no network (06 §5.2)
+    // the browser runs, once per build, in the sandbox with no network (06 §5.2)
     let runs: { base: BrowserRunResult; head: BrowserRunResult } | null = null;
     if (browser && passes(`base-build-${browser.repo}`) && passes(`head-build-${browser.repo}`)) {
       digests[`browser_repro:${browser.repo}`] = crypto
         .createHash('sha256')
         .update(JSON.stringify(browser))
         .digest('hex');
-      ensureImage(BROWSER_IMAGE);
-      const sandbox: AgentSandbox = {
-        start(s) {
-          const c = startContainer({
-            image: BROWSER_IMAGE,
-            network: 'none',
-            mounts: s.mounts ?? [],
-            env: s.env,
-            script: s.command,
-            workdir: '/tmp',
-            labels: o.labels,
-            signal,
-            limits: { memory: '2g', timeoutMs: 5 * 60_000 },
-          });
-          return {
-            stdin: c.child.stdin,
-            stdout: c.child.stdout,
-            exited: c.done.then((x) => x.exitCode),
-            kill: c.kill,
-          };
-        },
-      };
+      const sandbox = agentSandbox(o.sandbox, {
+        image: 'browser',
+        network: 'none',
+        mounts: [],
+        workdir: '/tmp',
+        labels: o.labels,
+        signal,
+        limits: { memory: '2g', timeoutMs: 5 * 60_000 },
+      });
       const runOn = (when: 'base' | 'head') =>
         runBrowserRepro({
           sandbox,
@@ -311,7 +300,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
         ? await runRatchet({
             ws,
             tests: frozen,
-            image: o.image,
+            sandbox: o.sandbox,
             outDir,
             labels: o.labels,
             signal,
@@ -381,7 +370,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
       }),
       ...(ratchet?.log ?? []),
       ...(runs ? [browserSection('base', runs.base), browserSection('head', runs.head)] : []),
-      // what stopped the container itself: a time limit, a git error
+      // what stopped the run itself: a time limit, a git error
       ...(r.ok
         ? []
         : [
@@ -413,7 +402,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
           logs: Object.fromEntries(bad.map((k) => [k, logs[k]?.slice(-TAIL) ?? ''])),
         },
         log,
-        // the container broke before the checks could tell; one that ran out of time may be the fix's doing
+        // the run broke before the checks could tell; one that ran out of time may be the fix's doing
         !bad.length && !r.timedOut && !ratchet?.broken,
       );
     }
@@ -501,15 +490,16 @@ async function replayDiagnosis(
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   const repos = [...byRepo];
-  const r = await runContainer({
-    image: o.image,
+  const r = await o.sandbox.run({
+    image: 'code',
     network: 'none',
-    mounts: [...ws.state.mounts, { host: outDir, container: '/out' }],
+    mounts: [...ws.state.mounts, { host: outDir, container: OUT.container, env: OUT.env }],
     script: repos
       .map(
         ([repo, files], i) =>
-          `(cd /work/${repo} && ${spec.get(repo)!.test_command} ${files.map(sh).join(' ')} ` +
-          `>/tmp/d${i}.log 2>&1); echo "RESULT ${i} $?"; tail -c ${SECTION_BYTES} /tmp/d${i}.log >/out/${i}.log`,
+          `(cd "$${WORK.env}"/${sh(repo)} && ${spec.get(repo)!.test_command} ${files.map(sh).join(' ')} ` +
+          `>"\${TMPDIR:-/tmp}/d${i}.log" 2>&1); echo "RESULT ${i} $?"; ` +
+          `tail -c ${SECTION_BYTES} "\${TMPDIR:-/tmp}/d${i}.log" >"$${OUT.env}/${i}.log"`,
       )
       .join('\n'),
     signal,

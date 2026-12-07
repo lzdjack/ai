@@ -9,7 +9,7 @@ import type { RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
 import type { SubmitDelivery, SubmitDiagnosis } from '@cloudcraft/mcp-tool-host';
 import type { GitAuth } from '../runner/credentials.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
-import type { Mount } from '../sandbox/docker.ts';
+import type { Mount, Sandbox } from '../sandbox/sandbox.ts';
 import { repoAtlas, type Atlas, type AtlasLimits } from './atlas.ts';
 import { BOT_AUTHOR, clone, git } from './git.ts';
 import { SECTION_BYTES } from './step-log.ts';
@@ -39,7 +39,7 @@ export interface WorkspaceState {
 
 export interface Workspace {
   dir: string;
-  /** mounted at /work */
+  /** the workspace mount ($CC_WORK) */
   workDir: string;
   repos: RepoSpec[];
   state: WorkspaceState;
@@ -47,7 +47,7 @@ export interface Workspace {
 }
 
 export interface WorkspaceOptions {
-  image: string;
+  sandbox: Sandbox;
   root: string;
   cacheRoot: string;
   gitAuth: GitAuth;
@@ -165,7 +165,7 @@ export class Workspaces {
     }
 
     const deps = await installRoundDeps({
-      image: this.o.image,
+      sandbox: this.o.sandbox,
       workDir,
       repos: step.repos.map((r) => r.name),
       cacheRoot: this.o.cacheRoot,

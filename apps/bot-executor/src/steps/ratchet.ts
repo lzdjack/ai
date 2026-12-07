@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RatchetTest, RepoSpec, StepLogSection } from '@cloudcraft/core-protocol';
-import { runContainer, type Mount } from '../sandbox/docker.ts';
+import { OUT, WORK, sh, type Mount, type Sandbox } from '../sandbox/sandbox.ts';
 import { git, type GitOptions } from './git.ts';
 import { SECTION_BYTES, textSection } from './step-log.ts';
 import type { Workspace } from './workspace.ts';
@@ -16,17 +16,15 @@ export interface RatchetResult {
   ok: boolean | null;
   /** repositories whose frozen tests failed */
   failed: string[];
-  /** the container itself broke or ran out of time */
+  /** the run itself broke or ran out of time */
   broken: boolean;
   log: StepLogSection[];
 }
 
-const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-
 export async function runRatchet(o: {
   ws: Workspace;
   tests: RatchetTest[];
-  image: string;
+  sandbox: Sandbox;
   outDir: string;
   labels?: Record<string, string>;
   signal: AbortSignal;
@@ -34,7 +32,7 @@ export async function runRatchet(o: {
 }): Promise<RatchetResult> {
   const { ws } = o;
   const spec = new Map(ws.repos.map((r) => [r.name, r]));
-  // outside what the containers can write to
+  // outside what the runs can write to
   const home = path.join(ws.dir, 'ratchet');
   fs.rmSync(home, { recursive: true, force: true });
   const log: StepLogSection[] = [];
@@ -81,22 +79,28 @@ export async function runRatchet(o: {
       const host = path.join(home, String(no), `${mounts.length}`);
       fs.mkdirSync(path.dirname(host), { recursive: true });
       fs.writeFileSync(host, text, { mode: 0o444 });
-      mounts.push({ host, container: `/work/${t.repo}/${t.path}`, readonly: true });
+      // laid over the checkout for this run only (the sandbox puts back what was there)
+      mounts.push({ host, container: `${WORK.container}/${t.repo}/${t.path}`, readonly: true });
       byRepo.set(t.repo, [...(byRepo.get(t.repo) ?? []), t.path]);
     }
     if (!byRepo.size) continue;
     const out = path.join(o.outDir, `ratchet-${no}`);
     fs.mkdirSync(out, { recursive: true });
     const list = [...byRepo];
-    const r = await runContainer({
-      image: o.image,
+    const r = await o.sandbox.run({
+      image: 'code',
       network: 'none',
-      mounts: [...ws.state.mounts, { host: out, container: '/out' }, ...mounts],
+      mounts: [
+        ...ws.state.mounts,
+        { host: out, container: OUT.container, env: OUT.env },
+        ...mounts,
+      ],
       script: list
         .map(
           ([repo, files], i) =>
-            `(cd /work/${repo} && ${spec.get(repo)!.test_command} ${files.map(sh).join(' ')} ` +
-            `>/tmp/r${i}.log 2>&1); echo "RESULT ${i} $?"; tail -c ${SECTION_BYTES} /tmp/r${i}.log >/out/${i}.log`,
+            `(cd "$${WORK.env}"/${sh(repo)} && ${spec.get(repo)!.test_command} ${files.map(sh).join(' ')} ` +
+            `>"\${TMPDIR:-/tmp}/r${i}.log" 2>&1); echo "RESULT ${i} $?"; ` +
+            `tail -c ${SECTION_BYTES} "\${TMPDIR:-/tmp}/r${i}.log" >"$${OUT.env}/${i}.log"`,
         )
         .join('\n'),
       signal: o.signal,

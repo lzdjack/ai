@@ -1,26 +1,42 @@
-// Launching Pi inside the sandbox container (docs/06 §5.4, §11.1).
-// Pi runs as `pi --mode rpc` with a provider that points at the relay; the round token stands in
-// for the API key, and the model proxy on the host swaps in the real key.
+// Launching Pi in the executor's sandbox (docs/06 §5.4, §11.1): a container, or a process on the
+// executor's machine. Pi runs as `pi --mode rpc` with a provider that points at the relay; the round
+// token stands in for the API key, and the model proxy on the host swaps in the real key.
+// What it is given is mounted; the command finds each mount through its variable, wherever the
+// sandbox puts it.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { HostToolDecl, ModelApi } from '@cloudcraft/core-protocol';
 
 export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high';
 
-/** Where things live inside the container; the plugin's state dir is mounted at `round`. */
-export const PI_PATHS = {
-  round: '/round',
-  agentDir: '/round/agent',
-  sessionDir: '/round/session',
-  systemPrompt: '/round/system.md',
-  extensionDir: '/opt/cc-pi',
+/** The plugin's state dir of the round (agent/, session/, system.md) and its extension, read-only. */
+export const PI_MOUNTS = {
+  round: { container: '/round', env: 'CC_PI_ROUND' },
+  extension: { container: '/opt/cc-pi', env: 'CC_PI_EXT' },
 } as const;
 
-/** Host directory to mount read-only at PI_PATHS.extensionDir. */
+/** Host directory mounted at PI_MOUNTS.extension. */
 export const EXTENSION_SRC = import.meta.dirname;
 
+/**
+ * The plugin's own Pi, the version it was built against. A process on the executor's machine reaches
+ * it; a container does not, and runs the Pi of its image (infra/sandbox/Dockerfile, same version).
+ */
+export const PI_CLI = (() => {
+  // the package exports its library (dist/index.js) only; the CLI is next to it
+  const entry = fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'));
+  const pkg = path.resolve(path.dirname(entry), '..');
+  const bin = (
+    JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')) as {
+      bin: { pi: string };
+    }
+  ).bin.pi;
+  return path.join(pkg, bin);
+})();
+
 const PROVIDER = 'cc';
-/** Pi's own tools, limited to the work dir by the container */
+/** Pi's own tools */
 const BUILTIN_TOOLS = ['read', 'bash', 'edit', 'write'];
 
 /** Writes the round's Pi config into `stateDir`. */
@@ -53,7 +69,7 @@ export function writePiRoundFiles(o: {
 }
 
 /**
- * Shell command for the container. Everything Pi would discover on its own (context files,
+ * Shell command for the sandbox. Everything Pi would discover on its own (context files,
  * project extensions, skills, prompt templates, MCP) is off: repo content is untrusted material.
  */
 export function piCommand(o: {
@@ -64,19 +80,28 @@ export function piCommand(o: {
 }): string {
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   return [
-    'pi',
+    // the plugin's own Pi when the sandbox reaches it, the image's otherwise
+    'if [ -f "$CC_PI_CLI" ]; then set -- node "$CC_PI_CLI"; else set -- pi; fi;',
+    `export PI_CODING_AGENT_DIR="$${PI_MOUNTS.round.env}/agent";`,
+    'exec "$@"',
     '--mode rpc',
     `--provider ${PROVIDER}`,
     `--model ${q(o.model)}`,
     `--thinking ${o.thinking}`,
-    `--session-dir ${PI_PATHS.sessionDir}`,
+    `--session-dir "$${PI_MOUNTS.round.env}/session"`,
     ...(o.continueSession ? ['--continue'] : []),
-    `-e ${PI_PATHS.extensionDir}/extension.ts`,
+    `-e "$${PI_MOUNTS.extension.env}/extension.ts"`,
     `--tools ${[...BUILTIN_TOOLS, ...o.tools].join(',')}`,
     '--no-extensions --no-skills --no-prompt-templates --no-themes --no-mcp',
     '--no-context-files --no-approve --offline',
-    `--append-system-prompt ${PI_PATHS.systemPrompt}`,
+    `--append-system-prompt "$${PI_MOUNTS.round.env}/system.md"`,
   ].join(' ');
 }
 
-export const PI_ENV = { PI_CODING_AGENT_DIR: PI_PATHS.agentDir };
+/** Pi offline, no update check, no telemetry (the image sets these too) */
+export const PI_ENV = {
+  CC_PI_CLI: PI_CLI,
+  PI_OFFLINE: '1',
+  PI_SKIP_VERSION_CHECK: '1',
+  PI_TELEMETRY: '0',
+};

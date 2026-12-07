@@ -8,6 +8,10 @@ import type { HumanDelivery, RepoSpec, StepAssignment } from '@cloudcraft/core-p
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { replayStep } from '../src/steps/replay.ts';
 import { Workspaces, changesOf, diagnosisChanges, touchedTests } from '../src/steps/workspace.ts';
+import type { Sandbox } from '../src/sandbox/sandbox.ts';
+
+/** these paths start nothing in a sandbox */
+const noSandbox = {} as Sandbox;
 
 const FLOW = '0f0f0f0f-0000-4000-8000-000000000001';
 let root = '';
@@ -28,7 +32,7 @@ const replay = (heads: Record<string, string>) => {
     config: { action: 'replay', human_delivery: human },
     repos: [spec],
   } as unknown as StepAssignment;
-  return replayStep({ image: 'none', workspaces, gitAuth: async () => ({}) as never })(
+  return replayStep({ sandbox: noSandbox, workspaces, gitAuth: async () => ({}) as never })(
     step,
     new AbortController().signal,
   );
@@ -50,7 +54,7 @@ beforeAll(() => {
     JSON.stringify({ branch: 'fix/demo/M-1', mounts: [] }),
   );
   workspaces = new Workspaces({
-    image: 'none',
+    sandbox: noSandbox,
     root,
     cacheRoot: root,
     gitAuth: async () => ({}) as never,
@@ -90,7 +94,11 @@ it('人工交付：分支没有改动、提交后又推过都不收；改动和�
 });
 
 it('代码目录不在了：没法检查，标可重跑；分支上的结论不标', async () => {
-  const gone = await replayStep({ image: 'none', workspaces, gitAuth: async () => ({}) as never })(
+  const gone = await replayStep({
+    sandbox: noSandbox,
+    workspaces,
+    gitAuth: async () => ({}) as never,
+  })(
     {
       flow_instance_id: '0f0f0f0f-0000-4000-8000-000000000002',
       node_key: 'verify',
@@ -141,7 +149,7 @@ it('诊断结论：只许新增它带的测试文件；没带测试直接交给�
     repos: [spec],
   } as unknown as StepAssignment;
   const r = await replayStep({
-    image: 'none',
+    sandbox: noSandbox,
     workspaces,
     gitAuth: () => Promise.reject(new Error('pushes nothing')),
   })(step, new AbortController().signal);

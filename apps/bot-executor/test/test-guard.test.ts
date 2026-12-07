@@ -10,6 +10,10 @@ import { afterAll, beforeEach, expect, it } from 'vitest';
 import { replayStep } from '../src/steps/replay.ts';
 import { weakenedTests } from '../src/steps/test-guard.ts';
 import { Workspaces, changesOf } from '../src/steps/workspace.ts';
+import type { Sandbox } from '../src/sandbox/sandbox.ts';
+
+/** these paths start nothing in a sandbox */
+const noSandbox = {} as Sandbox;
 
 const FLOW = '0f0f0f0f-0000-4000-8000-000000000009';
 const roots: string[] = [];
@@ -62,7 +66,7 @@ beforeEach(() => {
     JSON.stringify({ branch: 'fix/demo/M-9', mounts: [] }),
   );
   workspaces = new Workspaces({
-    image: 'none',
+    sandbox: noSandbox,
     root,
     cacheRoot: root,
     gitAuth: async () => ({}) as never,
@@ -163,7 +167,7 @@ it('冻结的复现测试：改弱、删掉都拦下；回放前就停住，不�
   ws.state.changes = await changesOf(ws);
   ws.save();
   const replay = replayStep({
-    image: 'none',
+    sandbox: noSandbox,
     workspaces,
     gitAuth: () => Promise.reject(new Error('pushes nothing')),
   });

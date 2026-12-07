@@ -17,12 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import {
-  ensureSandboxImage,
-  installRoundDeps,
-  loadRuntime,
-  runContainer,
-} from '@cloudcraft/bot-executor';
+import { WORK, installRoundDeps, loadRuntime, sh, type Sandbox } from '@cloudcraft/bot-executor';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import {
@@ -40,7 +35,7 @@ import type { NodeSkills } from '@cloudcraft/core-protocol';
 import { ROOT, git, withSim } from '../fixtures/lib.ts';
 import { botToken } from '../fixtures/seed.ts';
 import { checkRoundIsolation, type Usage } from '../runner/fix-round.ts';
-import { fail, sec, startHarness, waitFor } from '../runner/harness.ts';
+import { drillSandbox, fail, sec, startHarness, waitFor } from '../runner/harness.ts';
 import {
   PLATFORM_PASSED,
   SKIPPED,
@@ -201,12 +196,7 @@ await withSim(c, async (simBase) => {
         ? `· 本次模型 ${proxy.info.model}（${proxy.info.api}，thinking=${a.thinking}）`
         : `· 演练引擎（不调模型）${process.env.CC_PATCH_ENGINE_FILE ? `：${process.env.CC_PATCH_ENGINE_FILE}` : '：照人工最终改动打补丁'}`,
     );
-    const image = ensureSandboxImage(path.join(ROOT, 'infra', 'sandbox'));
-    const iso = await checkRoundIsolation(
-      image.tag,
-      path.join(ROOT, 'infra', 'sandbox'),
-      proxy.info.port,
-    );
+    const iso = await checkRoundIsolation(sandbox(), proxy.info.port);
     if (iso.failed.length) throw new Error(`本轮网络隔离自检没过：${iso.failed.join('；')}`);
     h.startExecutor({
       CC_RUNNER_GIT_TOKEN: gitToken,
@@ -455,29 +445,30 @@ await withSim(c, async (simBase) => {
     }
     if (!byRepo.size) return done('unchecked', '冻结的复现测试取不出来');
     const deps = await installRoundDeps({
-      image: imageTag(),
+      sandbox: sandbox(),
       workDir,
       repos: names,
       cacheRoot: path.join(c.CC_DATA_DIR, 'pnpm-store'),
       roundDir: path.join(dir, 'check'),
     });
     if (!deps.ok) return done('hidden', `复核装依赖失败：${deps.label}`);
-    const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-    const copyIn = [...byRepo].map(([repo]) => `cp -r /work/.hidden/${repo}/. /work/${repo}/`);
+    const copyIn = [...byRepo].map(
+      ([repo]) => `cp -r "$${WORK.env}"/.hidden/${sh(repo)}/. "$${WORK.env}"/${sh(repo)}/`,
+    );
     const test = (tag: string) =>
       [...byRepo].map(([repo, files]) => {
         const cmd = x.plan!.repos!.find((s) => s.name === repo)!.test_command!;
-        return `(cd /work/${repo} && ${cmd} ${files.map(q).join(' ')} >/dev/null 2>&1); echo "RESULT ${tag} $?"`;
+        return `(cd "$${WORK.env}"/${sh(repo)} && ${cmd} ${files.map(sh).join(' ')} >/dev/null 2>&1); echo "RESULT ${tag} $?"`;
       });
-    const check = await runContainer({
-      image: imageTag(),
+    const check = await sandbox().run({
+      image: 'code',
       network: 'none',
       mounts: deps.mounts,
       script: [
         `git config --global --add safe.directory '*'`,
         ...copyIn,
         ...test('head'),
-        ...pushed.map((p) => `cd /work/${p.repo} && git checkout -q -f origin/main`),
+        ...pushed.map((p) => `cd "$${WORK.env}"/${sh(p.repo)} && git checkout -q -f origin/main`),
         ...copyIn,
         ...test('base'),
       ].join('\n'),
@@ -496,8 +487,10 @@ await withSim(c, async (simBase) => {
   }
 });
 
-function imageTag() {
-  return ensureSandboxImage(path.join(ROOT, 'infra', 'sandbox')).tag;
+/** the executor's sandbox, opened once (building the image when it runs on Docker) */
+let opened: Sandbox | null = null;
+function sandbox() {
+  return (opened ??= drillSandbox(c));
 }
 
 async function maintainerToken(base: string) {

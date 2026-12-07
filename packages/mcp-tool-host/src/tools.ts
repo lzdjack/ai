@@ -42,7 +42,7 @@ export const SubmitDeliveryParams = Type.Object({
       maxItems: 10,
       description:
         'Test files you wrote that reproduce the bug: they fail before your fix and pass after it. ' +
-        'Paths relative to /work, starting with the repository directory, e.g. demo-web/src/x/y.test.ts.',
+        'Paths relative to the workspace, starting with the repository directory, e.g. demo-web/src/x/y.test.ts.',
     }),
   ),
   browser_repro: Type.Optional(
@@ -66,9 +66,11 @@ export type SubmitDelivery = Static<typeof SubmitDeliveryParams>;
 
 /** What a tool sees of the round. */
 export interface ToolRound {
-  /** host directory mounted at /work */
+  /** the workspace on the host */
   workDir: string;
-  /** repository directories under /work */
+  /** the workspace as the engine sees it (a container path, or the host directory itself) */
+  workPath: string;
+  /** repository directories of the workspace */
   repos: string[];
   /** repositories whose fix is also replayed in a browser (verify_strategy browser_dist_replace) */
   browserRepos?: string[];
@@ -98,9 +100,13 @@ export interface HostTool {
   handle(params: never, round: ToolRound): ToolResult | Promise<ToolResult>;
 }
 
-/** A path the model gave, relative to /work; null unless it names a file inside one of the repos. */
+/**
+ * A path the model gave, relative to the workspace or absolute as the engine sees it; the path
+ * relative to the workspace, or null unless it names a file inside one of the repos.
+ */
 export function workFile(round: ToolRound, p: string): string | null {
-  const rel = path.posix.normalize(p.replace(/^\/work\//, ''));
+  const base = round.workPath.replace(/\/+$/, '');
+  const rel = path.posix.normalize(p.startsWith(`${base}/`) ? p.slice(base.length + 1) : p);
   const [repo] = rel.split('/');
   if (rel.startsWith('..') || path.posix.isAbsolute(rel) || !repo || !round.repos.includes(repo))
     return null;
@@ -141,7 +147,7 @@ const submitDelivery: HostTool = {
     if (absent.length)
       return {
         ok: false,
-        text: `repro test files not found in the repositories under /work: ${absent.join(', ')}`,
+        text: `repro test files not found in the repositories of the workspace: ${absent.join(', ')}`,
       };
     return {
       ok: true,
@@ -187,7 +193,7 @@ export const SubmitDiagnosisParams = Type.Object({
       maxItems: 10,
       description:
         'Test files that assert the expected behavior of the report. The host runs them on the code ' +
-        'as it is: they must pass. Paths relative to /work, starting with the repository directory.',
+        'as it is: they must pass. Paths relative to the workspace, starting with the repository directory.',
     }),
   ),
   next_step: Type.Optional(
@@ -216,7 +222,7 @@ const submitDiagnosis: HostTool = {
     if (absent.length)
       return {
         ok: false,
-        text: `test files not found in the repositories under /work: ${absent.join(', ')}`,
+        text: `test files not found in the repositories of the workspace: ${absent.join(', ')}`,
       };
     return {
       ok: true,

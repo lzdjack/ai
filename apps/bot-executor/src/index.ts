@@ -1,23 +1,27 @@
 // Bot executor (docs/06 §5). E0-5: sandbox container runner and two-phase dependencies.
-// S1: long-running containers driven over stdio, per-round internal network + relay.
+// S1: long-running runs driven over stdio, per-round network + relay. M3i: the sandbox interface,
+// Docker or host processes.
 // E1: RunnerTransport client, enrollment, the heartbeat / step loop and the trial build step.
 // E2: engine driver and registry, workspaces, the AI node and the host replay verdict.
 export {
   DEFAULT_LIMITS,
-  ensureSandboxImage,
-  killLabeled,
-  runContainer,
-  sandboxImageTag,
-  startContainer,
-  type StartedContainer,
+  OUT,
+  WORK,
+  agentSandbox,
+  sh,
+  type IsolationTier,
   type Mount,
+  type RoundNetwork,
   type RunOptions,
   type RunResult,
+  type Sandbox,
+  type SandboxImage,
   type SandboxLimits,
-  type SandboxBackend,
-  useSandboxBackend,
-} from './sandbox/docker.ts';
-export { missingTools, processSandbox, type ProcessSandboxOptions } from './sandbox/process.ts';
+  type StartedContainer,
+} from './sandbox/sandbox.ts';
+export { dockerSandbox, type DockerSandbox } from './sandbox/docker.ts';
+export { processSandbox, type ProcessSandboxOptions } from './sandbox/process.ts';
+export { openSandbox, type IsolationConfig } from './sandbox/open.ts';
 export {
   cloneDepsForRound,
   depsKey,
@@ -27,7 +31,6 @@ export {
   type PreparedDeps,
   type RoundDepsStep,
 } from './sandbox/deps.ts';
-export { RELAY_ALIAS, openRoundNetwork, type RoundNetwork } from './sandbox/relay.ts';
 export {
   RunnerApiError,
   httpTransport,

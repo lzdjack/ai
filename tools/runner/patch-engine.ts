@@ -1,5 +1,5 @@
 // An engine plugin for drills that must not call a model (pnpm runner:browser): in the real round
-// sandbox (internal network, relay, /work mounted) it applies the patches it is configured with and
+// sandbox (round network, relay, the workspace mounted) it applies the patches it is configured with and
 // calls submit_delivery through the relay, the way an agent would. Loaded by the executor through
 // CC_AGENT_RUNTIME like any engine (docs/06 §11.4); it only proves the host side, not an agent.
 // With `ask` it first asks people through ask_user (06 §5.6) and patches only once the task it is
@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import type { AgentEvent, AgentRuntimePlugin } from '@cloudcraft/core-protocol';
 
 interface PatchEngineConfig {
-  /** repo → unified diff, applied with git apply under /work/<repo> */
+  /** repo → unified diff, applied with git apply in that repository of the workspace ($CC_WORK) */
   patches: Record<string, string>;
   /** submit_delivery parameters */
   delivery: unknown;
@@ -41,16 +41,17 @@ fetch(process.env.CC_RELAY + "/tools/ack_supplement", {
 '`;
 
 const SCRIPT = `exec 2>&1; node -e '
-const fs = require("fs"), cp = require("child_process");
+const fs = require("fs"), cp = require("child_process"), os = require("os"), path = require("path");
+const patch = path.join(os.tmpdir(), "fix.patch");
 const patches = JSON.parse(Buffer.from(process.env.CC_PATCHES, "base64").toString());
 for (const [repo, p] of Object.entries(patches)) {
-  fs.writeFileSync("/tmp/fix.patch", p);
-  const git = (args, stdio) => cp.execFileSync("git", ["-c", "safe.directory=*", ...args], { cwd: "/work/" + repo, stdio });
+  fs.writeFileSync(patch, p);
+  const git = (args, stdio) => cp.execFileSync("git", ["-c", "safe.directory=*", ...args], { cwd: path.join(process.env.CC_WORK, repo), stdio });
   // a later round starts from the pushed fix branch: a patch that is already in is skipped
   let applied = false;
-  try { git(["apply", "--reverse", "--check", "/tmp/fix.patch"], "ignore"); applied = true; } catch {}
+  try { git(["apply", "--reverse", "--check", patch], "ignore"); applied = true; } catch {}
   if (applied) console.log("already applied: " + repo);
-  else git(["apply", "/tmp/fix.patch"], "inherit");
+  else git(["apply", patch], "inherit");
 }
 fetch(process.env.CC_RELAY + "/tools/" + process.env.CC_SUBMIT, {
   method: "POST",

@@ -1,28 +1,27 @@
 // pnpm sandbox:try [--cold] [--keep] [--process]：沙箱演练（E0-5 验收，docs/06 §5.3）。
-//   --process：不用 Docker，按本机执行器的进程沙箱跑（M3i，macOS 上带 sandbox-exec）
-//   1. 宿主机用 Bot 令牌从模拟 GitLab 克隆 demo 两仓（令牌只在宿主机，不进容器）
+//   --process：不用 Docker，按本机执行器的进程沙箱跑（M3i，macOS 上带 sandbox-exec；
+//   等同 CC_EXECUTOR_ISOLATION=process，CC_EXECUTOR_SEATBELT 等照执行器的配置）
+//   1. 宿主机用 Bot 令牌从模拟 GitLab 克隆 demo 两仓（令牌只在宿主机，不进沙箱）
 //   2. 阶段 1 联网准备依赖缓存（按 lockfile 哈希，已有就跳过；--cold 先删掉重来）
-//   3. 阶段 2 在 --network=none 容器里离线安装、构建 demo-web
-//   4. 隔离自检：断网、非 root、根文件系统只读、容器里没有令牌和密钥
+//   3. 阶段 2 在断网的沙箱里离线安装、构建 demo-web
+//   4. 隔离自检：断网、非 root、根文件系统只读、沙箱里没有令牌和密钥
 // 输出各步耗时；--keep 保留本轮工作目录便于查看。
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   depsKey,
-  ensureSandboxImage,
   installRoundDeps,
-  processSandbox,
-  runContainer,
-  useSandboxBackend,
+  type DockerSandbox,
   type RunResult,
 } from '@cloudcraft/bot-executor';
 import { loadConfig } from '@cloudcraft/config';
 import { cloneDemoAsBot } from '../fixtures/seed.ts';
-import { DEMO_REPOS, ROOT } from '../fixtures/lib.ts';
+import { DEMO_REPOS } from '../fixtures/lib.ts';
+import { drillSandbox } from '../runner/harness.ts';
 
 const cold = process.argv.includes('--cold');
 const keep = process.argv.includes('--keep');
-const proc = process.argv.includes('--process');
+if (process.argv.includes('--process')) process.env.CC_EXECUTOR_ISOLATION = 'process';
 const c = loadConfig();
 const cacheRoot = path.join(c.CC_DATA_DIR, 'pnpm-store');
 const roundDir = path.join(c.CC_DATA_DIR, 'sandboxes', `try-${Date.now()}`);
@@ -41,18 +40,20 @@ function must(label: string, r: RunResult): void {
   process.exit(1);
 }
 
-if (proc)
-  useSandboxBackend(
-    processSandbox({
-      root: path.join(roundDir, 'proc'),
-      seatbelt: true,
-      secrets: [path.join(c.CC_DATA_DIR, '.env'), path.join(c.CC_DATA_DIR, 'runner')],
-    }),
-  );
-const image = ensureSandboxImage(path.join(ROOT, 'infra', 'sandbox'));
-if (image.built) timings.push(['构建沙箱镜像（只在 Dockerfile 变了时）', image.ms]);
+process.env.CC_EXECUTOR_DENY_READ = [
+  process.env.CC_EXECUTOR_DENY_READ,
+  path.join(c.CC_DATA_DIR, 'runner'),
+]
+  .filter(Boolean)
+  .join(',');
+const sandbox = drillSandbox(c);
+const proc = sandbox.isolation !== 'container';
+const built = proc ? 0 : (sandbox as DockerSandbox).builtMs;
+if (built) timings.push(['构建沙箱镜像（只在 Dockerfile 变了时）', built]);
 console.log(
-  proc ? '· 进程沙箱（不用 Docker）' : `· 沙箱镜像 ${image.tag}${image.built ? '（新构建）' : ''}`,
+  proc
+    ? `· 进程沙箱（不用 Docker${sandbox.isolation === 'process_sandboxed' ? '，带 sandbox-exec' : ''}）`
+    : `· 沙箱镜像 ${sandbox.cacheTag}${built ? '（新构建）' : ''}`,
 );
 
 // 1. 克隆：和真实执行器一样在宿主机做，令牌走请求头，不写进 .git/config
@@ -63,12 +64,12 @@ timings.push(['宿主机克隆两仓', Date.now() - cloneStart]);
 // 2～3. 两阶段依赖：联网准备缓存（--cold 先删掉重来）→ 本轮克隆缓存 → 断网离线安装
 if (cold)
   for (const repo of DEMO_REPOS)
-    fs.rmSync(path.join(cacheRoot, depsKey(path.join(workDir, repo), image.tag)), {
+    fs.rmSync(path.join(cacheRoot, depsKey(path.join(workDir, repo), sandbox.cacheTag)), {
       recursive: true,
       force: true,
     });
 const deps = await installRoundDeps({
-  image: image.tag,
+  sandbox,
   workDir,
   repos: DEMO_REPOS,
   cacheRoot,
@@ -85,10 +86,9 @@ for (const s of deps.steps) {
 }
 if (!deps.ok) must(deps.label, deps.result);
 const mounts = deps.ok ? deps.mounts : [];
-const offline = (script: string) =>
-  runContainer({ image: image.tag, network: 'none', mounts, script });
+const offline = (script: string) => sandbox.run({ image: 'code', network: 'none', mounts, script });
 
-const build = await offline('cd /work/demo-web && pnpm build');
+const build = await offline('cd "$CC_WORK/demo-web" && pnpm build');
 must('阶段 2 构建 demo-web', build);
 timings.push(['阶段 2 构建 demo-web（断网）', build.ms]);
 if (!fs.existsSync(path.join(workDir, 'demo-web', 'dist', 'index.html'))) {
@@ -110,7 +110,7 @@ const probe = await offline(
         ]
       : []),
     `env | grep -qiE 'token|openai|password|secret' && echo 'FAIL 环境变量里有密钥' || echo 'PASS 环境变量里没有密钥'`,
-    `grep -rqs "${botToken}" /work/*/.git/config && echo 'FAIL 工作区里有令牌' || echo 'PASS 工作区里没有令牌'`,
+    `grep -rqs "${botToken}" "$CC_WORK"/*/.git/config && echo 'FAIL 工作区里有令牌' || echo 'PASS 工作区里没有令牌'`,
   ].join('\n'),
 );
 const lines = probe.output.split('\n').filter((l) => /^(PASS|FAIL) /.test(l));

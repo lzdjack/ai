@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { openSandbox, type Sandbox } from '@cloudcraft/bot-executor';
 import { databaseUrls, type Config } from '@cloudcraft/config';
 import {
   accountSettings,
@@ -191,6 +192,35 @@ async function integrationsFor(c: Config): Promise<{ c: Config; proc: ChildProce
   };
 }
 
+/**
+ * How the executor isolates its runs (06 §5.3), as the drills pass it on: CC_EXECUTOR_ISOLATION=process
+ * runs the drill without Docker (CC_EXECUTOR_SEATBELT, CC_EXECUTOR_DENY_READ as for the executor).
+ */
+export const ISOLATION_ENV = [
+  'CC_EXECUTOR_ISOLATION',
+  'CC_EXECUTOR_SEATBELT',
+  'CC_EXECUTOR_DENY_READ',
+] as const;
+
+/** The same sandbox as the executor the drill starts, for what the drill runs itself. */
+export function drillSandbox(c: Config): Sandbox {
+  const e = process.env;
+  return openSandbox(
+    {
+      isolation: e.CC_EXECUTOR_ISOLATION === 'process' ? 'process' : 'docker',
+      seatbelt: e.CC_EXECUTOR_SEATBELT !== 'false',
+      denyRead: [
+        path.join(c.CC_DATA_DIR, '.env'),
+        ...(e.CC_EXECUTOR_DENY_READ ?? '').split(',').flatMap((x) => (x.trim() ? [x.trim()] : [])),
+      ],
+    },
+    {
+      sandboxesDir: path.join(c.CC_DATA_DIR, 'sandboxes'),
+      contextDir: path.join(ROOT, 'infra', 'sandbox'),
+    },
+  );
+}
+
 export async function startHarness(
   config: Config,
   o: {
@@ -252,6 +282,7 @@ export async function startHarness(
         CC_RUNNER_SERVER: server,
         CC_DATA_DIR: c.CC_DATA_DIR,
         CC_RUNNER_DIR: which === 'bot' ? runnerDir : releaseDir,
+        ...Object.fromEntries(ISOLATION_ENV.map((k) => [k, process.env[k]])),
         ...env,
       },
     });

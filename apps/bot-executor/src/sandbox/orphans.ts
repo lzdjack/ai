@@ -1,10 +1,11 @@
-// What an executor that died left on this machine (docs/06 §5.3a): its containers, round networks and
-// work directories. Each carries the process that owns it; only those whose owner is gone are cleared,
+// What an executor that died left on this machine (docs/06 §5.3a): its containers or processes, round
+// networks and work directories. Each carries the process that owns it; only those whose owner is gone are cleared,
 // so other running executors keep theirs. Things without an owner are left alone.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Sandbox } from './sandbox.ts';
 
 export const RUNNER_LABEL = 'cloudcraft.runner';
 export const OWNER_LABEL = 'cloudcraft.owner';
@@ -71,30 +72,15 @@ export function claimWorkRoot(workRoot: string, owner: Owner | null): void {
   if (owner) fs.writeFileSync(path.join(workRoot, OWNER_FILE), ownerText(owner));
 }
 
-function orphansOf(args: string[]): string[] {
-  const r = spawnSync(
-    'docker',
-    [
-      ...args,
-      '--filter',
-      `label=${RUNNER_LABEL}`,
-      '--format',
-      `{{.ID}}\t{{.Label "${OWNER_LABEL}"}}`,
-    ],
-    { encoding: 'utf8' },
-  );
-  return (r.stdout ?? '').split('\n').flatMap((l) => {
-    const [id, owner] = l.split('\t');
-    return id && ownerGone(parseOwner(owner ?? '')) ? [id] : [];
-  });
-}
-
-/** Clears what dead executors left under `sandboxesDir` and in docker. Returns what it removed. */
-export function sweepOrphans(sandboxesDir: string): { containers: number; dirs: number } {
-  const containers = orphansOf(['ps', '--all', '--no-trunc']);
-  if (containers.length) spawnSync('docker', ['rm', '-f', ...containers], { stdio: 'ignore' });
-  const networks = orphansOf(['network', 'ls', '--no-trunc']);
-  if (networks.length) spawnSync('docker', ['network', 'rm', ...networks], { stdio: 'ignore' });
+/**
+ * Clears what dead executors left under `sandboxesDir` and in the sandbox (containers, processes).
+ * Returns what it removed.
+ */
+export function sweepOrphans(
+  sandboxesDir: string,
+  sandbox: Pick<Sandbox, 'sweepOrphans'>,
+): { runs: number; dirs: number } {
+  const runs = sandbox.sweepOrphans();
   let dirs = 0;
   for (const name of fs.existsSync(sandboxesDir) ? fs.readdirSync(sandboxesDir) : []) {
     const dir = path.join(sandboxesDir, name);
@@ -104,5 +90,5 @@ export function sweepOrphans(sandboxesDir: string): { containers: number; dirs: 
     fs.rmSync(dir, { recursive: true, force: true });
     dirs += 1;
   }
-  return { containers: containers.length, dirs };
+  return { runs, dirs };
 }

@@ -8,6 +8,8 @@
 //   out {t:'console', text} | {t:'pageerror', text} | {t:'crash'} | {t:'ready'}
 //   out {t:'frame', data}  a screencast frame (JPEG, base64) while recording; the host stamps the time
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import readline from 'node:readline';
 import { chromium } from 'playwright-core';
 
@@ -302,8 +304,10 @@ async function run(c) {
         await ctx.tracing.stop();
         return null;
       }
-      await ctx.tracing.stop({ path: '/tmp/trace.zip' });
-      return fs.readFileSync('/tmp/trace.zip').toString('base64');
+      // the run's own temp dir
+      const zip = path.join(os.tmpdir(), 'trace.zip');
+      await ctx.tracing.stop({ path: zip });
+      return fs.readFileSync(zip).toString('base64');
     }
     case 'open': {
       docStatus = 0;

@@ -39,6 +39,12 @@ export interface SandboxMount {
   host: string;
   container: string;
   readonly?: boolean;
+  /**
+   * The variable the run gets holding where the mount is as the run sees it: `container` inside a
+   * container, the host path when the executor runs steps as host processes (06 §5.3). Commands name
+   * mounted paths only through it ("$CC_X/…"), never by `container`.
+   */
+  env?: string;
 }
 
 /** A running container whose stdio the engine drives. */
@@ -51,11 +57,14 @@ export interface SandboxProcess {
 }
 
 /**
- * Handed to the engine by the executor: the container is already on the round's isolated network,
- * with the repos at /work and resource limits and labels set. The engine adds its own mounts.
+ * Handed to the engine by the executor: the run is already on the round's isolated network, its
+ * working directory is the workspace (each repository a subdirectory, also in $CC_WORK), resource
+ * limits and labels set. It may be a container or a host process (06 §5.3): the engine adds its own
+ * mounts with `env` names and refers to them in `command` only through those variables.
  */
 export interface AgentSandbox {
   start(o: {
+    /** sh -c */
     command: string;
     env?: Record<string, string>;
     mounts?: SandboxMount[];
