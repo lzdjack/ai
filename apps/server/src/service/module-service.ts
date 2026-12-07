@@ -34,7 +34,7 @@ import {
   CALL_LIMIT_DEFAULTS,
   executorDeployable,
 } from '@cloudcraft/core-protocol';
-import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
@@ -82,6 +82,7 @@ import { sealSecret } from './secrets.ts';
 import { executorsSeen, pluginExecutors } from '../repo/runner-repo.ts';
 import {
   customOffers,
+  executorRuns,
   mcpOf,
   placeOf,
   viewerOf,
@@ -238,15 +239,7 @@ interface Seen {
 }
 
 const seenBy = async (tx: Tx, userId: string): Promise<Seen> => ({
-  executors: await executorsSeen(
-    tx,
-    (
-      await tx
-        .select({ id: workspaceModules.runnerId })
-        .from(workspaceModules)
-        .where(and(isNotNull(workspaceModules.runnerId), isNull(workspaceModules.deletedAt)))
-    ).map((r) => r.id!),
-  ),
+  executors: await executorsSeen(tx, await executorRuns(tx)),
   perms: await permissionsOf(tx, userId),
   v: await viewerOf(tx, userId),
   who: await personOf(tx, userId),

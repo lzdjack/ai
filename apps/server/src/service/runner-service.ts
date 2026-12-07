@@ -74,6 +74,7 @@ import {
   getRunner,
   lockFlowOfWork,
   lockHeldLease,
+  pluginRevision,
   renewLeases,
   touchRunner,
 } from '../repo/runner-repo.ts';
@@ -312,11 +313,7 @@ async function pluginsToRun(
     const [secret] = m.secretId
       ? await tx.select().from(secretItems).where(eq(secretItems.id, m.secretId))
       : [];
-    const revision = crypto
-      .createHash('sha256')
-      .update(JSON.stringify([m.moduleId, p.version, deploy, secret?.id ?? null, secret?.keyEpoch]))
-      .digest('hex')
-      .slice(0, 32);
+    const revision = pluginRevision(m.moduleId, p.version, deploy, secret ?? null);
     if (running.some((r) => r.module_id === m.moduleId && r.revision === revision)) {
       out.push({ module_id: m.moduleId, revision });
       continue;

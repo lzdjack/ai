@@ -23,12 +23,13 @@ import {
 import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Tx } from '../db/client.ts';
-import { executorPluginState } from '../repo/runner-repo.ts';
+import { executorPluginState, pluginRevision } from '../repo/runner-repo.ts';
 import {
   orgUnitMembers,
   orgUnits,
   pluginPackages,
   pluginVersions,
+  secretItems,
   users,
   workspaceModules,
 } from '../db/schema/index.ts';
@@ -649,6 +650,44 @@ export function signedTarget(
 }
 
 /**
+ * The plugin services the workspace's executors are to run (M3t), or the one of `moduleId`: each with
+ * the revision it is to run, null when its package gives no port.
+ */
+export async function executorRuns(tx: Tx, moduleId?: string) {
+  const rows = await tx
+    .select({
+      runnerId: workspaceModules.runnerId,
+      moduleId: workspaceModules.moduleId,
+      secretId: secretItems.id,
+      keyEpoch: secretItems.keyEpoch,
+    })
+    .from(workspaceModules)
+    .leftJoin(secretItems, eq(secretItems.id, workspaceModules.deploySecretId))
+    .where(
+      and(
+        isNotNull(workspaceModules.runnerId),
+        isNull(workspaceModules.deletedAt),
+        moduleId ? eq(workspaceModules.moduleId, moduleId) : undefined,
+      ),
+    );
+  return Promise.all(
+    rows.map(async (r) => {
+      const p = await installedRow(tx, r.moduleId);
+      const d = p?.kind === 'mcp' ? mcpOf(p).deploy : null;
+      const secret = r.secretId ? { id: r.secretId, keyEpoch: r.keyEpoch! } : null;
+      return {
+        runnerId: r.runnerId!,
+        moduleId: r.moduleId,
+        revision:
+          p && d?.port
+            ? pluginRevision(r.moduleId, p.version, { run: d.run, port: d.port }, secret)
+            : null,
+      };
+    }),
+  );
+}
+
+/**
  * How a service is reached for one call. A declared plugin's service always gets a short-lived
  * credential the core signs (06 §12.7 第 8 条) — for its address, the workspace and plugin, whoever acts
  * — with the key of the package (`owner`'s), which its author is shown; it keeps the tenants apart by
@@ -667,7 +706,8 @@ export async function reachOf(
 ): Promise<McpTarget> {
   // run on an executor: only while it is connected and the service is up there (M3t)
   if (spec.runner) {
-    const state = await executorPluginState(tx, spec.runner, moduleId);
+    const [run] = await executorRuns(tx, moduleId);
+    const state = await executorPluginState(tx, spec.runner, moduleId, run?.revision ?? null);
     if (state.state !== 'running')
       throw new ApiFailure(409, 'plugin.executor_unavailable', { state: state.state });
   }

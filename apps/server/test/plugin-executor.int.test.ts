@@ -370,9 +370,26 @@ describe('插件跑在安装方执行器（M3t）', () => {
       error: 'port in use',
     });
 
+    // new values start it anew: the failure reported on the old revision is not shown any more, and
+    // the next heartbeat hands the executor the new one
+    const changed = await ok<ModuleRow>('b', 'PUT', `/modules/${plugin.id}/runtime`, {
+      run_by: 'executor',
+      runner_id: runner.id,
+      deploy_env: { BOARD_TOKEN: KEY },
+    });
+    expect(changed.service?.executor).toMatchObject({ state: 'starting', error: null });
+    const next = (
+      await ex.heartbeat([
+        { module_id: plugin.id, revision: spec.revision, state: 'failed', error: 'port in use' },
+      ])
+    ).plugins![0]!;
+    expect(next.revision).not.toBe(spec.revision);
+    expect(next.deploy).toBeDefined();
+    expect((await row(plugin.id)).service?.executor?.state).toBe('starting');
+
     // the executor stops: calls fail and nothing reaches the service; once its heartbeat is old it
     // is shown offline and calls are refused at once
-    await ex.heartbeat([{ module_id: plugin.id, revision: spec.revision, state: 'running' }]);
+    await ex.heartbeat([{ module_id: plugin.id, revision: next.revision, state: 'running' }]);
     ex.stop();
     await ex.closed;
     const before = callsTo(onExecutor);
