@@ -87,11 +87,18 @@ export function servedModules(raw: unknown[], tools: RemoteTool[]): ServedModule
  */
 export function remoteModule(
   manifest: PluginManifest,
-  tools: readonly { name: string; remote: string; view: boolean; event: boolean }[],
+  tools: readonly {
+    name: string;
+    remote: string;
+    view: boolean;
+    event: boolean;
+    slot?: string | null;
+  }[],
   declared: boolean,
 ): ServedModule {
   const caps = new Map((manifest.contributes?.capabilities ?? []).map((c) => [c.name, c]));
-  const own = tools.filter((t) => !t.view && !t.event);
+  // a tool filling a slot is no capability: the core calls it as a connector or bound service
+  const own = tools.filter((t) => !t.view && !t.event && !t.slot);
   return {
     manifest,
     tools: new Map(own.map((t) => [t.name, t.remote])),

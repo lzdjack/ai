@@ -43,11 +43,12 @@ import {
   type ModuleManifests,
 } from './plugins.ts';
 import { probeRepo } from './probe.ts';
+import { connectorsIn, typeOwners, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
 import { openSecret, sealSecret } from './secrets.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
-export interface SourceSettings {
+export interface SourceSettings extends ConnectorSources {
   masterKey: Buffer;
   connectors: ConnectorRegistry;
   /** plugins other than connectors on offer to workspaces (06 §12.2) */
@@ -70,21 +71,30 @@ export async function need(tx: Tx, userId: string, key: string) {
     throw new ApiFailure(403, 'auth.forbidden', { permission: key });
 }
 
-export function listPlugins(s: SourceSettings, category?: string) {
-  return [...s.connectors.values()]
-    .map((p) => p.manifest)
-    .filter((m) => !category || m.category === category)
-    .map((m) => ({
-      id: m.id,
-      name: m.name,
-      category: m.category,
-      icon: m.icon ?? null,
-      config_schema: m.configSchema,
-      auth_schema: m.authSchema,
-      personal_auth_schema: m.personalAuthSchema ?? null,
-      target_schema: m.targetSchema ?? null,
-      trigger_schema: 'triggerSchema' in m ? (m.triggerSchema as never) : null,
-    }));
+/** The connector types the workspace can connect (06 §10.3), with the schemas their drawers render. */
+export function listPlugins(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  category?: string,
+) {
+  return inWorkspace(db, userId, ws, async (tx) =>
+    [...(await connectorsIn(tx, s)).values()]
+      .map((p) => p.manifest)
+      .filter((m) => !category || m.category === category)
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        category: m.category,
+        icon: m.icon ?? null,
+        config_schema: m.configSchema,
+        auth_schema: m.authSchema,
+        personal_auth_schema: m.personalAuthSchema ?? null,
+        target_schema: m.targetSchema ?? null,
+        trigger_schema: 'triggerSchema' in m ? (m.triggerSchema as never) : null,
+      })),
+  );
 }
 
 export function verifyConnector(
@@ -120,12 +130,14 @@ export async function createConnector(
   ws: string,
   req: CreateConnectorRequest,
 ) {
-  const plugin = connectorOf(s.connectors, req.plugin_id);
   const check = await verifyConnector(db, s, userId, ws, req);
   if (!check.ok)
     throw new ApiFailure(400, 'connector.verify_failed', { error_raw: check.error_raw });
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await assertConnectable(tx, ctx, plugin.manifest.id);
+    const plugin = connectorOf(await connectorsIn(tx, s), req.plugin_id);
+    // a plugin's connector type: the plugin it came with must be on
+    const owner = (await typeOwners(tx)).get(plugin.manifest.id) ?? plugin.manifest.id;
+    await assertConnectable(tx, ctx, owner);
     const sealed = sealSecret(s.masterKey, req.credential);
     const secret = await insertRow(tx, ctx, secretItems, {
       // a release provider's credential (upload key) is a workspace secret, never a bot's
@@ -338,7 +350,7 @@ export async function pluginFor(
   config: Record<string, unknown>,
 ) {
   const b = pluginId === KERNEL_GIT ? bindingOf(config) : null;
-  if (!b) return connectorOf(s.connectors, pluginId);
+  if (!b) return connectorOf(await connectorsIn(tx, s), pluginId);
   return slotConnector(await slotServiceOf(tx, s.masterKey, ws, b), kernelOf(s.connectors));
 }
 
@@ -347,7 +359,7 @@ export async function opened(tx: Tx, s: SourceSettings, connectorId: string) {
   const o = await openConnector(tx, s, connectorId);
   if (o.connector.status === 'disabled') throw new ApiFailure(409, 'connector.disabled');
   const b = o.connector.pluginId === KERNEL_GIT ? bindingOf(o.config) : null;
-  if (!b) return { ...o, plugin: codeSourceOf(s.connectors, o.connector.pluginId) };
+  if (!b) return { ...o, plugin: codeSourceOf(await connectorsIn(tx, s), o.connector.pluginId) };
   const svc = await slotServiceOf(tx, s.masterKey, o.connector.workspaceId, b);
   return { ...o, plugin: slotConnector(svc, kernelOf(s.connectors)) };
 }

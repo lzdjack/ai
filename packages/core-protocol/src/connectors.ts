@@ -406,7 +406,7 @@ export interface RepoRow {
   rev: number;
 }
 
-/** GET /v1/plugins item: an installed connector plugin and the schemas its drawer renders. */
+/** GET /v1/workspaces/:ws/plugins item: a connector type the workspace can connect and the schemas its drawer renders. */
 export interface PluginInfo {
   id: string;
   name: string;

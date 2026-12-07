@@ -72,6 +72,7 @@ import {
   ticketNo,
   ticketSummary,
 } from './ticket-service.ts';
+import { connectorsIn } from './workspace-connectors.ts';
 
 export const INTAKE_COLLECT = 'intake_collect';
 const singletonOf = (connectorId: string) => `collect:${connectorId}`;
@@ -99,7 +100,7 @@ async function sourceConnector(tx: Tx, s: SourceSettings, connectorId: string) {
       ),
     );
   if (!c) throw new ApiFailure(404, 'connector.not_found');
-  return { connector: c, plugin: ticketSourceOf(s.connectors, c.pluginId) };
+  return { connector: c, plugin: ticketSourceOf(await connectorsIn(tx, s), c.pluginId) };
 }
 
 const mappingOf = <T>(v: unknown, d: T): T =>
@@ -563,7 +564,7 @@ async function collectOne(db: Db, s: SourceSettings, lease: Lease) {
       await completeWork(tx, lease);
       return null;
     }
-    const plugin = ticketSourceOf(s.connectors, c.pluginId);
+    const plugin = ticketSourceOf(await connectorsIn(tx, s), c.pluginId);
     const o = await openConnector(tx, s, connectorId);
     const [lastOk] = await tx
       .select({ at: collectRuns.startedAt })

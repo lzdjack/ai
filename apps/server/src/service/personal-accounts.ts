@@ -19,6 +19,7 @@ import { purgeSecret } from './oplog-service.ts';
 import { connectorOf } from './plugins.ts';
 import { openSecret, sealSecret } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
+import { connectorsIn } from './workspace-connectors.ts';
 
 /** The person's account under a shared connector, or null. */
 export async function personalAccountOf(tx: Tx, parentConnectorId: string, userId: string) {
@@ -80,8 +81,9 @@ export function listPersonalAccounts(
           isNull(connectors.deletedAt),
         ),
       );
+    const reg = await connectorsIn(tx, s);
     return shared.flatMap((c) => {
-      const plugin = s.connectors.get(c.pluginId);
+      const plugin = reg.get(c.pluginId);
       if (!plugin?.manifest.personalAuthSchema) return [];
       const m = mine.find((x) => x.c.parentConnectorId === c.id);
       return [
@@ -132,12 +134,15 @@ export async function checkPersonalAccount(
   ws: string,
   connectorId: string,
 ): Promise<PersonalAccountCheck> {
-  const { parent, account } = await inWorkspace(db, userId, ws, async (tx) => ({
-    parent: await sharedConnector(tx, connectorId),
-    account: await openPersonal(tx, s, connectorId, userId),
-  }));
+  const { parent, account, plugin } = await inWorkspace(db, userId, ws, async (tx) => {
+    const parent = await sharedConnector(tx, connectorId);
+    return {
+      parent,
+      account: await openPersonal(tx, s, connectorId, userId),
+      plugin: connectorOf(await connectorsIn(tx, s), parent.pluginId),
+    };
+  });
   if (!account) throw new ApiFailure(404, 'account.not_set');
-  const plugin = connectorOf(s.connectors, parent.pluginId);
   // network outside any transaction
   const r = await verifyWith(plugin, parent.config as Record<string, unknown>, account.credential);
   return r.ok
@@ -168,8 +173,10 @@ export async function savePersonalAccount(
   connectorId: string,
   req: SavePersonalAccountRequest,
 ) {
-  const parent = await inWorkspace(db, userId, ws, (tx) => sharedConnector(tx, connectorId));
-  const plugin = connectorOf(s.connectors, parent.pluginId);
+  const { parent, plugin } = await inWorkspace(db, userId, ws, async (tx) => {
+    const parent = await sharedConnector(tx, connectorId);
+    return { parent, plugin: connectorOf(await connectorsIn(tx, s), parent.pluginId) };
+  });
   if (!plugin.manifest.personalAuthSchema)
     throw new ApiFailure(400, 'account.not_supported', { plugin_id: plugin.manifest.id });
   const config = parent.config as Record<string, unknown>;

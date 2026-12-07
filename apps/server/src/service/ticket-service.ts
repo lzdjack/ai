@@ -95,7 +95,8 @@ import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
 import { roundSkills, saveAnswerRule } from './skill-service.ts';
-import { connectorOf, type ConnectorRegistry } from './plugins.ts';
+import { connectorOf } from './plugins.ts';
+import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import {
   compileRound,
@@ -645,7 +646,7 @@ const platformConfirmView = (r: Awaited<ReturnType<typeof platformConfirmOf>>) =
 async function openPlatformConfirm(
   tx: Tx,
   ctx: ActorCtx,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   t: typeof tickets.$inferSelect,
 ) {
   if (t.sourceType !== 'connector' || !t.connectorId) return;
@@ -653,8 +654,9 @@ async function openPlatformConfirm(
     .select({ pluginId: connectors.pluginId })
     .from(connectors)
     .where(eq(connectors.id, t.connectorId));
-  if (!c || !reg.has(c.pluginId)) return;
-  if (!connectorOf(reg, c.pluginId).manifest.capabilities?.requires_external_confirm) return;
+  const here = c ? await connectorsIn(tx, reg) : null;
+  if (!c || !here?.has(c.pluginId)) return;
+  if (!connectorOf(here, c.pluginId).manifest.capabilities?.requires_external_confirm) return;
   const [had] = await tx
     .select({ id: platformConfirms.id })
     .from(platformConfirms)
@@ -1205,7 +1207,7 @@ export function reviewTicket(
   ws: string,
   id: string,
   req: ReviewRequest,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   from: 'phone' | 'pc' = 'pc',
 ): Promise<TicketDetail> {
   return inWorkspace(db, userId, ws, (tx, ctx) =>
@@ -1276,7 +1278,7 @@ export async function reviewIn(
   userId: string,
   id: string,
   req: ReviewRequest,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   from: 'phone' | 'pc' = 'pc',
 ): Promise<void> {
   const [t] = await tx

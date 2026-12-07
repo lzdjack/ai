@@ -47,7 +47,7 @@ import {
   type Prepared,
 } from './plugin-call-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
-import type { ConnectorRegistry } from './plugins.ts';
+import type { ConnectorSources } from './workspace-connectors.ts';
 import type { SourceSettings } from './source-service.ts';
 import { addSupplement } from './supplement-service.ts';
 import { retryIn, reviewIn, ticketNo } from './ticket-service.ts';
@@ -369,7 +369,7 @@ export async function draftPluginCall(
 async function runItem(
   tx: Tx,
   ctx: ActorCtx,
-  connectors: ConnectorRegistry,
+  connectors: ConnectorSources,
   userId: string,
   i: StoredActionItem,
 ) {
@@ -566,7 +566,7 @@ export async function resolveAction(
   db: Db,
   o: {
     secret: string;
-    connectors: ConnectorRegistry;
+    connectors: ConnectorSources;
     sources: SourceSettings;
     plugins: PluginSettings | undefined;
   },

@@ -87,6 +87,7 @@ import { catalogOf } from './plugins.ts';
 import { isServed } from './service-connectors.ts';
 import { actorPerms, lockRoles } from './role-service.ts';
 import type { SourceSettings } from './source-service.ts';
+import { typeOwners } from './workspace-connectors.ts';
 
 const MANAGE = 'core:plugins:manage';
 const SNAPSHOT_DAYS = 30;
@@ -149,7 +150,9 @@ async function connectedPlugins(tx: Tx): Promise<Set<string>> {
     .selectDistinct({ id: connectors.pluginId })
     .from(connectors)
     .where(and(isNull(connectors.deletedAt), eq(connectors.scope, 'workspace')));
-  return new Set(rows.map((r) => r.id));
+  // a connector type a plugin declares (06 §12.7 第 6 条) counts for the plugin
+  const owners = await typeOwners(tx);
+  return new Set(rows.map((r) => owners.get(r.id) ?? r.id));
 }
 
 /** Served by the official integrations service: a plugin of it, or one of its connector types. */
@@ -177,7 +180,7 @@ function stateOf(
  */
 async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<string, Module>> {
   const own = await customOffers(tx, only);
-  const offers = catalogOf(s.connectors, s.modules);
+  const offers = catalogOf(s.connectors, s.modules, s.integrations?.types);
   for (const [id, x] of own) offers.set(id, x.manifest);
   const rows = new Map((await moduleRows(tx)).map((m) => [m.moduleId, m]));
   if (only) {
@@ -403,14 +406,13 @@ export function listModules(
 }
 
 /** Host names of the workspace's code sources, for a plugin's `recommend.when.code_hosts`. */
-async function codeHosts(tx: Tx, s: SourceSettings): Promise<string[]> {
+async function codeHosts(tx: Tx): Promise<string[]> {
   const rows = await tx
-    .select({ pluginId: connectors.pluginId, config: connectors.config })
+    .select({ config: connectors.config })
     .from(connectors)
-    .where(isNull(connectors.deletedAt));
+    .where(and(isNull(connectors.deletedAt), eq(connectors.category, 'code_source')));
   const hosts: string[] = [];
   for (const r of rows) {
-    if (s.connectors.get(r.pluginId)?.manifest.category !== 'code_source') continue;
     const config = (r.config ?? {}) as Record<string, unknown>;
     for (const v of [config.base_url, config.url]) {
       if (typeof v !== 'string') continue;
@@ -435,7 +437,7 @@ export function recommendModules(
 ): Promise<RecommendedModuleList> {
   return inWorkspace(db, userId, ws, async (tx) => {
     const seen = await seenBy(tx, userId);
-    const hosts = await codeHosts(tx, s);
+    const hosts = await codeHosts(tx);
     const items: RecommendedModule[] = [];
     for (const m of (await modulesOf(tx, s)).values()) {
       const r = m.offer?.recommend;

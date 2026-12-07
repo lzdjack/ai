@@ -18,7 +18,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
 import type { Db } from '../db/client.ts';
-import type { ConnectorRegistry } from '../service/plugins.ts';
+import type { ConnectorSources } from '../service/workspace-connectors.ts';
 import * as host from '../service/host-service.ts';
 
 const Id = Type.Object({ id: Type.String({ format: 'uuid' }) });
@@ -27,7 +27,7 @@ export function hostRoutes(
   app: FastifyInstance,
   db: Db,
   evidenceDir: string,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
 ) {
   const c = (req: FastifyRequest): host.HostCall => ({
     db,

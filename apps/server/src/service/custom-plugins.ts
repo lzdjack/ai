@@ -575,6 +575,32 @@ function signToken(
 }
 
 /**
+ * A declared plugin's service for one call (06 §12.7 第 8 条): with a credential signed for its address,
+ * the workspace and plugin, and whoever acts (none: the workspace's own doing, e.g. a connector's call),
+ * by the key of the package (`owner`'s). 409 without a key.
+ */
+export function signedTarget(
+  masterKey: Buffer,
+  workspaceId: string,
+  moduleId: string,
+  spec: Pick<McpSpec, 'url' | 'kid'>,
+  owner: string,
+  person: { id: string; email: string; name: string } | null,
+): McpTarget {
+  if (!spec.kid) throw new ApiFailure(409, 'custom.token_missing');
+  const key = signingKey(masterKey, owner, moduleId, spec.kid);
+  return {
+    url: spec.url,
+    token: signToken(key, spec.kid, {
+      aud: new URL(spec.url).origin,
+      ws: workspaceId,
+      plugin: moduleId,
+      ...(person ? { sub: person.id, email: person.email, name: person.name } : {}),
+    }),
+  };
+}
+
+/**
  * How a service is reached for one call. A declared plugin's service always gets a short-lived
  * credential the core signs (06 §12.7 第 8 条) — for its address, the workspace and plugin, whoever acts
  * — with the key of the package (`owner`'s), which its author is shown; it keeps the tenants apart by
@@ -601,18 +627,8 @@ export async function reachOf(
   };
   const aud = new URL(spec.url).origin;
   if (spec.declared) {
-    if (!spec.kid) throw new ApiFailure(409, 'custom.token_missing');
     const u = await person();
-    const key = signingKey(masterKey, owner, moduleId, spec.kid);
-    return {
-      url: spec.url,
-      token: signToken(key, spec.kid, {
-        aud,
-        ws: workspaceId,
-        plugin: moduleId,
-        ...(u ? { sub: userId, email: u.email, name: u.name } : {}),
-      }),
-    };
+    return signedTarget(masterKey, workspaceId, moduleId, spec, owner, u && { id: userId!, ...u });
   }
   if (spec.who === 'none') return { url: spec.url, token: null };
   if (spec.who === 'person' && spec.how === 'signed') {

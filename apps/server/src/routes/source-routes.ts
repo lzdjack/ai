@@ -123,10 +123,20 @@ export function sourceRoutes(
   };
   const p = <T>(req: FastifyRequest) => req.params as T;
 
-  app.get('/v1/plugins', { schema: { querystring: PluginQuery } }, async (req) => {
-    user(req);
-    return { items: src.listPlugins(s, (req.query as Static<typeof PluginQuery>).category) };
-  });
+  // the connector types this workspace can connect: its plugins' own too (06 §12.7 第 6 条)
+  app.get(
+    '/v1/workspaces/:ws/plugins',
+    { schema: { params: Ws, querystring: PluginQuery } },
+    async (req) => ({
+      items: await src.listPlugins(
+        db,
+        s,
+        user(req),
+        p<Static<typeof Ws>>(req).ws,
+        (req.query as Static<typeof PluginQuery>).category,
+      ),
+    }),
+  );
   app.post(
     '/v1/workspaces/:ws/connectors/verify',
     { schema: { params: Ws, body: VerifyConnectorRequest } },
@@ -396,7 +406,7 @@ export function sourceRoutes(
         ws,
         id,
         req.body as Static<typeof ReviewRequest>,
-        s.connectors,
+        s,
         req.headers[CLIENT_HEADER] === 'mobile' ? 'phone' : 'pc',
       );
     },

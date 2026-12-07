@@ -7,7 +7,10 @@
 import crypto from 'node:crypto';
 import {
   CUSTOM_PREFIX,
+  CODE_SLOTS,
+  connectorTypesOf,
   isCertifiedId,
+  isSlot,
   parseManifest,
   secretFieldsOf,
   type CheckYamlRequest,
@@ -71,6 +74,7 @@ import {
 } from './mcp-client.ts';
 import { hostedUrlAllowed } from './outbound.ts';
 import { catalogOf } from './plugins.ts';
+import { missingSlots } from './service-connectors.ts';
 import { saveSettingsIn, settingsFor } from './plugin-settings-service.ts';
 import { actorPerms } from './role-service.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -455,6 +459,27 @@ async function declaredOf(
     if (!view) throw new ApiFailure(409, 'custom.no_view_tool');
     out.push({ ...view, remote: view.name });
   }
+  // the tools filling the slots of its connector types (06 §12.7 第 6 条) and the code slots a
+  // repository can be bound to (§12.5 第 2 节): marks on tools, no capability is made of them
+  const types = connectorTypesOf(m);
+  for (const t of types) {
+    const gap = missingSlots(t, tools);
+    if (gap.length)
+      throw new ApiFailure(409, 'custom.slot_missing', {
+        type: t.id,
+        slots: gap,
+        names: `${t.name}: ${gap.join(', ')}`,
+      });
+  }
+  const ids = new Set(types.map((t) => t.id));
+  for (const t of tools)
+    if (
+      t.slot &&
+      isSlot(t.slot) &&
+      (t.connector ? ids.has(t.connector) : (CODE_SLOTS as readonly string[]).includes(t.slot)) &&
+      !out.some((x) => x.remote === t.name)
+    )
+      out.push({ ...t, remote: t.name, view: false, event: false });
   return { manifest: m, tools: out };
 }
 
