@@ -104,6 +104,7 @@ import type {
   PersonalAccountCheck,
   RevokeRunnerResult,
   RunnerEnrollment,
+  CreateThisComputerRequest,
   RunnerStep,
   RunnerSummary,
   SkillAiDraft,
@@ -277,6 +278,9 @@ export const api = {
   /** 集团管理后台 ↗ (M3q): the groups the person looks after or is asked to, and a code for one */
   myGroups: () => call<MyGroupList>('GET', '/v1/me/groups').then((r) => r.items),
   groupHandoff: (org: string) => call<AdminHandoff>('POST', `/v1/groups/${org}/admin-handoff`),
+  /** 「使用这台电脑」 (M3j): a one-time token for one of this computer's personal executors */
+  thisComputer: (ws: string, b: CreateThisComputerRequest) =>
+    call<RunnerEnrollment>('POST', `/v1/workspaces/${ws}/runners/this-computer`, b),
   /** 「我的账号」 language and skin, kept on the account */
   setPreferences: (b: UpdatePreferencesRequest) => call<Me>('PATCH', '/v1/me/preferences', b),
   hasSession: () => !!session,

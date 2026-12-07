@@ -33,10 +33,11 @@ import {
   type PasswordCalls,
 } from '@cloudcraft/workbench-ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, inviteCalls, onboardingCalls, onSignedOut, orgCalls } from './api.ts';
+import { api, inviteCalls, onboardingCalls, onSignedOut, orgCalls, platformCalls } from './api.ts';
 import { App, type AppEntry } from './app.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
+import { RunnerSetup, runnerLeftForLater } from './runner-setup.tsx';
 
 const laterKey = (ws: string) => `cc.onboarding.later.${ws}`;
 const currentKey = (user: string) => `cc.ws.current.${user}`;
@@ -138,9 +139,41 @@ export function Root() {
     );
   }, [ws, calls]);
 
+  const wsKind = user?.workspaces.find((w) => w.id === ws)?.kind;
+  // 首次选择执行环境 (M3j; 01 §14): a personal space with no executor, in a client that runs them;
+  // background: preparing goes on behind the workbench, and its failure brings the screen back
+  const [runnerStage, setRunnerStage] = useState<
+    'unknown' | 'select' | 'init' | 'background' | 'no'
+  >('unknown');
+  useEffect(() => {
+    if (!ws) return;
+    const lr = host.localRunner;
+    if (wsKind !== 'personal' || !lr.available) return setRunnerStage('no');
+    // this computer prepared for the space before: its executors start again
+    lr.resume(ws).catch(() => {});
+    if (runnerLeftForLater(ws)) return setRunnerStage('no');
+    setRunnerStage('unknown');
+    let gone = false;
+    platformCalls(ws)
+      .runners()
+      .then(
+        (rs) => !gone && setRunnerStage(rs.some((x) => x.status !== 'revoked') ? 'no' : 'select'),
+        () => !gone && setRunnerStage('no'),
+      );
+    return () => {
+      gone = true;
+    };
+  }, [ws, wsKind]);
+  useEffect(() => {
+    const lr = host.localRunner;
+    if (runnerStage !== 'background' || !ws || !lr.available) return;
+    return lr.onStatus((w, s) => {
+      if (w === ws && s.state === 'failed') setRunnerStage('init');
+    });
+  }, [runnerStage, ws]);
+
   // 企业管理后台 ↗ (06 §10.1): a team workspace the caller may manage, in a host that opens /admin
   const [canAdmin, setCanAdmin] = useState(false);
-  const wsKind = user?.workspaces.find((w) => w.id === ws)?.kind;
   useEffect(() => {
     setCanAdmin(false);
     if (!ws || wsKind !== 'organization' || !host.adminHandoff.available) return;
@@ -433,6 +466,24 @@ export function Root() {
     />
   ) : null;
 
+  if (ws && runnerStage === 'unknown') return card;
+  const lr = host.localRunner;
+  if (ws && lr.available && (runnerStage === 'select' || runnerStage === 'init'))
+    return (
+      <>
+        <RunnerSetup
+          key={`${ws} ${runnerStage}`}
+          ws={ws}
+          runner={lr}
+          stage={runnerStage}
+          onExit={(how) => {
+            setRunnerStage(how === 'enter' ? 'background' : 'no');
+            if (how === 'team') setEntry({ dock: 'settings', section: 'executors' });
+          }}
+        />
+        {card}
+      </>
+    );
   if (ws && wizard === null) return card;
   const leaveWizard = (to: AppEntry | undefined) => {
     if (to) setEntry(to);

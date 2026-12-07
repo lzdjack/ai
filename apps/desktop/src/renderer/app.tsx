@@ -225,6 +225,8 @@ function DemoApp({ me }: { me: Me }) {
 export interface AppEntry {
   dock: DockKind;
   projectId?: string | null;
+  /** the settings page to open on (改用团队服务器: 执行器) */
+  section?: SettingsSection;
 }
 
 /**
@@ -311,7 +313,9 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const skills = useMemo(() => skillCalls(ws), [ws]);
   const market = useMemo(() => marketCalls(ws), [ws]);
   const theme = useThemePref();
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>('projects');
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(
+    entry?.section ?? 'projects',
+  );
   // bumped when a settings page resolved something: the menu badges are read again
   const [navVersion, setNavVersion] = useState(0);
   // the numbers of the settings menu; executors only show to who may see them
