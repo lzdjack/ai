@@ -4,10 +4,12 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/domain_join.dart';
 import 'core/push.dart';
 import 'core/session.dart';
 import 'core/theme.dart';
 import 'l10n/app_localizations.dart';
+import 'pages/domain_join_page.dart';
 import 'pages/login_page.dart';
 import 'pages/shell_page.dart';
 
@@ -17,6 +19,13 @@ class CcApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authProvider);
+    final join = ref.watch(domainJoinProvider);
+    // signed in (started, signed up or in): a remembered request an admin has since decided
+    ref.listen(authProvider.select((a) => a.status), (was, now) {
+      if (now == AuthStatus.signedIn && was != AuthStatus.signedIn) {
+        ref.read(domainJoinProvider.notifier).check();
+      }
+    });
     // signs the phone up for pushes once signed in, and keeps a tapped push until the shell opens it
     ref.read(pushProvider);
     return CupertinoApp(
@@ -36,6 +45,7 @@ class CcApp extends ConsumerWidget {
       home: switch (auth.status) {
         AuthStatus.starting => const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator())),
         AuthStatus.signedOut => const LoginPage(),
+        AuthStatus.signedIn when join != null => DomainJoinPage(key: ValueKey(join.id), join: join),
         AuthStatus.signedIn => ShellPage(key: ValueKey(auth.workspaceId)),
       },
     );

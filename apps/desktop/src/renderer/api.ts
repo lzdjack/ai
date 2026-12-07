@@ -3,6 +3,8 @@
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
+  DomainJoin,
+  RegisterResult,
   PluginMarket,
   PluginMarketList,
   Bootstrap,
@@ -85,6 +87,7 @@ import type {
   RoleRow,
   WorkspaceDetail,
   AdminHandoff,
+  MyGroupList,
   NotificationList,
   McpToolResult,
   PluginAppResource,
@@ -271,6 +274,9 @@ const signedIn = (t: TokenPair, remember = true) =>
 export const api = {
   /** 企业管理后台 ↗: a 60-second one-time code for `/admin/#token=…` (06 §10.1) */
   adminHandoff: (ws: string) => call<AdminHandoff>('POST', `/v1/workspaces/${ws}/admin-handoff`),
+  /** 集团管理后台 ↗ (M3q): the groups the person looks after or is asked to, and a code for one */
+  myGroups: () => call<MyGroupList>('GET', '/v1/me/groups').then((r) => r.items),
+  groupHandoff: (org: string) => call<AdminHandoff>('POST', `/v1/groups/${org}/admin-handoff`),
   /** 「我的账号」 language and skin, kept on the account */
   setPreferences: (b: UpdatePreferencesRequest) => call<Me>('PATCH', '/v1/me/preferences', b),
   hasSession: () => !!session,
@@ -306,7 +312,7 @@ export const api = {
     workspaceName: string;
     invitation?: string;
   }) {
-    const r = await call<{ tokens: TokenPair }>('POST', '/v1/auth/register', {
+    const r = await call<RegisterResult>('POST', '/v1/auth/register', {
       email: v.email,
       ...(v.code ? { code: v.code } : {}),
       password: v.password,
@@ -321,8 +327,11 @@ export const api = {
         remember: true,
       }),
     );
+    return r;
   },
   me: () => call<Me>('GET', '/v1/me'),
+  // 同域同事自动加入: withdraw the request waiting for an admin
+  withdrawDomainJoin: () => call<DomainJoin>('DELETE', '/v1/me/domain-join'),
   otherSessions: () => call<MySessions>('GET', '/v1/me/sessions').then((r) => r.others),
   async changePassword(body: ChangePasswordRequest) {
     // a token about to expire is renewed first: no refresh may overlap the change

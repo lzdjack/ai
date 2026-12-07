@@ -10,7 +10,9 @@ import {
   type UpdatePreferencesRequest,
   type MySessions,
   type OtpRequest,
+  type DomainJoin,
   type RegisterRequest,
+  type RegisterResult,
   type ResetLink,
   type ResetLinkPreview,
   type ResetLinkRequest,
@@ -72,6 +74,10 @@ export interface AccountSettings extends AuthSecrets {
   dnsServers?: string[];
   /** the most rows one security audit export may hold (CC_AUDIT_EXPORT_MAX_ROWS, default 50000) */
   auditExportMax?: number;
+  /** 同域同事自动加入 (M3o): days a request waits, days a refusal holds (CC_DOMAIN_JOIN_*, default 7) */
+  domainJoin?: { requestDays: number; retryDays: number };
+  /** 集团邀请空间加入 (M3q): days an invitation waits (CC_GROUP_INVITE_DAYS, default 7) */
+  groupInviteDays?: number;
 }
 
 const RESET_LINK_MINUTES = 30;
@@ -187,7 +193,9 @@ export async function register(
   req: RegisterRequest,
   ip: string,
   join: (userId: string, invitation: string) => Promise<string>,
-): Promise<{ tokens: TokenPair; user_id: string; workspace_id: string }> {
+  /** 同域同事自动加入 (M3o): after the account and its own workspace, by the proven address */
+  byDomain: (userId: string) => Promise<DomainJoin | null>,
+): Promise<RegisterResult> {
   const email = normEmail(req.email);
   await limit(db, s, 'register', [`ip:${ip}`, `email:${email}`]);
   // checked before the code is used up, so a weak password can be fixed and resent with the same code
@@ -244,7 +252,14 @@ export async function register(
         );
         return ctx.workspaceId;
       });
-  return { tokens: await issueTokens(db, s, user.id), user_id: user.id, workspace_id: workspaceId };
+  // an invitation names the workspace already; otherwise the domain of a proven address may
+  const domainJoin = req.invitation ? null : await byDomain(user.id);
+  return {
+    tokens: await issueTokens(db, s, user.id),
+    user_id: user.id,
+    workspace_id: workspaceId,
+    domain_join: domainJoin,
+  };
 }
 
 /**

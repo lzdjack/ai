@@ -96,6 +96,13 @@ export const ConfigSchema = Type.Object({
   // 域名验证（06 §10.1）查 TXT 记录用的 DNS 服务器，逗号分隔（如 127.0.0.1:4253）；不填用系统的。
   // 本机 dev:up 写成模拟服务的 DNS
   CC_DNS_SERVERS: Type.Optional(Type.String({ minLength: 1 })),
+  // 同域同事自动加入（06 §10.1，M3o）：加入申请几天没人处理算失效；被拒后几天内不能再申请同一个空间；
+  // 已验证的域名隔几小时自动复查一次验证记录
+  CC_DOMAIN_JOIN_REQUEST_DAYS: Type.Integer({ minimum: 1, maximum: 90, default: 7 }),
+  CC_DOMAIN_JOIN_RETRY_DAYS: Type.Integer({ minimum: 0, maximum: 90, default: 7 }),
+  // 集团邀请空间加入（06 §10.1，M3q）：邀请几天没人处理算失效
+  CC_GROUP_INVITE_DAYS: Type.Integer({ minimum: 1, maximum: 90, default: 7 }),
+  CC_DOMAIN_RECHECK_HOURS: Type.Integer({ minimum: 1, maximum: 24 * 30, default: 24 }),
   // 安全审计导出（06 §2.11）一次最多多少条；超过就让人缩小时间范围，不截断
   CC_AUDIT_EXPORT_MAX_ROWS: Type.Integer({ minimum: 100, maximum: 1000000, default: 50000 }),
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist

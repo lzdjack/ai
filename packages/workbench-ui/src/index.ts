@@ -46,3 +46,4 @@ export * from './plugin-app-frame.tsx';
 export * from './plugin-settings.tsx';
 export type { OwnPluginCalls } from './own-plugin-drawers.tsx';
 export * from './plugin-market.tsx';
+export * from './domain-join.tsx';

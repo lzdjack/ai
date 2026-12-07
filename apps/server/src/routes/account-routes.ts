@@ -40,6 +40,9 @@ import {
   TokenPair,
   WorkspaceDetail,
   WsTicket,
+  DomainJoin,
+  MyDomainJoin,
+  MyGroupList,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -49,6 +52,8 @@ import type { Notifications } from '../realtime/notifications.ts';
 import * as accounts from '../service/account-service.ts';
 import * as admin from '../service/admin-service.ts';
 import * as devices from '../service/device-service.ts';
+import * as domainJoins from '../service/domain-join-service.ts';
+import * as groups from '../service/group-service.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { readAccessToken, verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -59,6 +64,7 @@ import * as rbac from '../service/role-service.ts';
 import { adminAuth } from './admin-routes.ts';
 
 const WsParams = Type.Object({ ws: Type.String({ format: 'uuid' }) });
+const OrgParams = Type.Object({ org: Type.String({ format: 'uuid' }) });
 const ItemParams = Type.Object({
   ws: Type.String({ format: 'uuid' }),
   id: Type.String({ format: 'uuid' }),
@@ -125,6 +131,7 @@ export function accountRoutes(
         req.body as Static<typeof RegisterRequest>,
         req.ip,
         (uid, inv) => iam.acceptInvitation(db, s, uid, inv, req.ip),
+        (uid) => domainJoins.joinByDomain(db, s, uid),
       );
       return reply.code(201).send(r);
     },
@@ -181,6 +188,23 @@ export function accountRoutes(
     async (req) => accounts.setPreferences(db, user(req), req.body as UpdatePreferencesRequest),
   );
   app.get('/v1/me/sessions', async (req) => accounts.mySessions(db, user(req)));
+  // 同域同事自动加入 (M3o): the latest join or request (or the one a notice names), withdraw, ask again
+  app.get(
+    '/v1/me/domain-join',
+    {
+      schema: {
+        querystring: Type.Object({ id: Type.Optional(Type.String({ format: 'uuid' })) }),
+        response: { 200: MyDomainJoin },
+      },
+    },
+    async (req) => domainJoins.myJoin(db, s, user(req), (req.query as { id?: string }).id),
+  );
+  app.delete('/v1/me/domain-join', { schema: { response: { 200: DomainJoin } } }, async (req) =>
+    domainJoins.withdraw(db, s, user(req)),
+  );
+  app.post('/v1/me/domain-join', { schema: { response: { 200: DomainJoin } } }, async (req) =>
+    domainJoins.askAgain(db, s, user(req)),
+  );
   // the phone signs itself up for lock-screen pushes (06 §2.8 devices, §13.6 item 4; M3e)
   app.put(
     '/v1/me/devices/:id',
@@ -239,6 +263,17 @@ export function accountRoutes(
       reply
         .code(201)
         .send(await admin.issueHandoff(db, user(req), (req.params as Static<typeof WsParams>).ws)),
+  );
+  // 集团管理后台 ↗ (M3q): the groups the person looks after or is asked to, and a handoff code for one
+  app.get('/v1/me/groups', { schema: { response: { 200: MyGroupList } } }, async (req) => ({
+    items: await groups.myGroups(db, user(req)),
+  }));
+  app.post('/v1/groups/:org/admin-handoff', { schema: { params: OrgParams } }, async (req, reply) =>
+    reply
+      .code(201)
+      .send(
+        await admin.issueGroupHandoff(db, user(req), (req.params as Static<typeof OrgParams>).org),
+      ),
   );
   app.get(
     '/v1/workspaces/:ws',

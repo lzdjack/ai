@@ -12,13 +12,16 @@ import {
   findInvitation,
   grants,
   type Bootstrap,
+  type DomainJoin,
   type InvitationPreview,
   type Me,
+  type MyGroup,
 } from '@cloudcraft/core-protocol';
 import {
   AccountMenu,
   AuthScreen,
   createInviteWatcher,
+  DomainJoinScreen,
   InviteDeadCard,
   InviteFlow,
   OnboardingScreen,
@@ -85,6 +88,8 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   const [entry, setEntry] = useState<AppEntry | undefined>(undefined);
   const [picked, setPicked] = useState<string | null>(null);
   const [invite, setInvite] = useState<Invite | null>(null);
+  /** signed up into a workspace that verified the address's domain: joined, or asked to join */
+  const [domainJoin, setDomainJoin] = useState<DomainJoin | null>(null);
   /** 退出并用 … 登录: the address the sign-in card starts with */
   const [signInAs, setSignInAs] = useState<string | null>(null);
   /** 忘了现在的密码: the sign-in card opens at the reset */
@@ -103,6 +108,7 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
         // the page the last user was on belongs to their workspace
         setEntry(undefined);
         setReopen(null);
+        setDomainJoin(null);
         setMe(null);
       }),
     [],
@@ -149,6 +155,30 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       .adminHandoff(ws)
       .then((h) => opener.open(adminHandoffUrl(location.origin, h.token)))
       .catch(() => setCanAdmin(false));
+  };
+
+  // 集团管理后台 ↗ (M3q): whatever workspace is open, for a group admin or one asked to be
+  const [groups, setGroups] = useState<MyGroup[]>([]);
+  const userId = user?.id;
+  useEffect(() => {
+    setGroups([]);
+    if (!userId || !host.adminHandoff.available) return;
+    let gone = false;
+    api.myGroups().then(
+      (g) => !gone && setGroups(g),
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, [userId, ws]);
+  const openGroup = (org: string) => {
+    if (!host.adminHandoff.available) return;
+    const opener = host.adminHandoff;
+    void api
+      .groupHandoff(org)
+      .then((h) => opener.open(adminHandoffUrl(location.origin, h.token)))
+      .catch(() => setGroups((g) => g.filter((x) => x.id !== org)));
   };
 
   const shown = useRef<Invite | null>(null);
@@ -307,7 +337,8 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
             },
             register: async (v) => {
               try {
-                await api.register(v);
+                const r = await api.register(v);
+                setDomainJoin(r.domain_join);
               } catch (e) {
                 if (v.invitation && (e as { code?: string }).code === 'invitation.not_found')
                   setOutPreview({ invitation: v.invitation, preview: 'dead' });
@@ -334,6 +365,30 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
           />
         ) : null}
       </>
+    );
+  }
+
+  if (domainJoin) {
+    const personal = () => {
+      setDomainJoin(null);
+      const own = me.workspaces.find((w) => w.kind === 'personal');
+      if (own) choose(own.id, me);
+    };
+    return (
+      <DomainJoinScreen
+        join={domainJoin}
+        email={me.email}
+        onEnter={(id) => {
+          setDomainJoin(null);
+          setWizard(null);
+          choose(id, me);
+        }}
+        onPersonal={personal}
+        onWithdraw={async () => {
+          await api.withdrawDomainJoin();
+          personal();
+        }}
+      />
     );
   }
 
@@ -418,6 +473,8 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
             }}
             onInvitation={(invitation) => offer({ invitation, source: 'typed' })}
             onAdmin={canAdmin ? openAdmin : undefined}
+            groups={groups}
+            onGroup={openGroup}
             onLogout={() => {
               if (invite) watcher.released(invite.invitation);
               setInvite(null);

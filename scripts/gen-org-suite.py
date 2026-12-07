@@ -15,6 +15,9 @@
 13. reference/src/v5/web-admin-scoped.html   (1440×900)  → PC-企业管理后台-配置下发与锁定（M2p-3 空间默认值与锁定）
 14. reference/src/v5/web-admin-domains.html  (1440×900)  → PC-企业管理后台-域名验证（M2p-4 添加域名与 DNS 验证）
 15. reference/src/v5/web-admin-audit.html    (1440×900)  → PC-企业管理后台-安全审计（M2p-5 按时间 / 类型筛选与导出）
+16. reference/src/v5/web-admin-domain-join.html (1440×900) → PC-企业管理后台-域名自动加入（M3o 同域注册自动进空间、每天复查）
+17. reference/src/v5/web-admin-group.html    (1440×900)  → PC-企业管理后台-集团汇总（M3q 集团下各空间的汇总，看不到单）
+21. reference/src/v5/web-admin-group-none.html 等 (1440×900) → PC-企业管理后台-所属集团-未加入 / -已加入、邀请空间加入、添加集团管理员、集团入口与确认（M3q）
 
 用法：python3 scripts/gen-org-suite.py
 """
@@ -443,7 +446,8 @@ WEB_ADMIN_PILL_BLUEPRINT = "企业管理后台 · 网页版（二期蓝图，不
 
 
 def web_admin_wrap(title, url_path, active_nav, body_html, nav_items=None, side_bottom=None,
-                   pill=WEB_ADMIN_PILL_BLUEPRINT, back_link=True):
+                   pill=WEB_ADMIN_PILL_BLUEPRINT, back_link=True,
+                   brand=("星辰研发中心", "网页管理后台", "#3478F6,#5B21B6", "shield")):
     css = '''
 .root{background:var(--wall);padding:18px;display:flex;flex-direction:column;gap:12px}
 .bwin{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--stroke)}
@@ -483,8 +487,8 @@ def web_admin_wrap(title, url_path, active_nav, body_html, nav_items=None, side_
     <div class="wbody">
       <aside class="wside">
         <div class="row g10" style="padding:4px 6px 12px;border-bottom:1px solid var(--hair);margin-bottom:6px">
-          <span class="ic-box" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(155deg,#3478F6,#5B21B6)">{I("shield",16,2)}</span>
-          <div class="col"><span class="f13 w7">星辰研发中心</span><span class="f11 t3">网页管理后台</span></div>
+          <span class="ic-box" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(155deg,{brand[2]})">{I(brand[3],16,2)}</span>
+          <div class="col"><span class="f13 w7">{brand[0]}</span><span class="f11 t3">{brand[1]}</span></div>
         </div>
         {side_html}
         <span class="grow"></span>
@@ -1371,6 +1375,723 @@ def build_web_admin_audit():
                           nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
 
 
+# =====================================================================
+# 16. PC-企业管理后台-域名自动加入（M3o）
+# =====================================================================
+def build_web_admin_domain_join(approve=False):
+    COLS = "grid-template-columns:minmax(0,1fr) 84px 88px 116px 132px"
+    tag = lambda cls, t: f'<span class="tag {cls}" style="height:22px;font-size:11px;width:max-content">{t}</span>'
+    btn = lambda t, cls="cc-btn-sec": f'<span class="cc-btn cc-btn-sm {cls}">{t}</span>'
+
+    def row(domain, st, auto, checked, ops, sel=False):
+        bg = "background:color-mix(in srgb,var(--blue) 7%,transparent);border-radius:10px;" if sel else ""
+        return f'''<div style="display:grid;{COLS};align-items:center;gap:12px;height:54px;padding:0 8px;border-bottom:1px solid var(--hair);{bg}">
+  <span class="mono f13 w6 ell">{domain}</span>
+  {st}
+  <span>{auto}</span>
+  <span class="f12 t3">{checked}</span>
+  <div class="row g6" style="justify-content:flex-end">{ops}</div>
+</div>'''
+
+    head = (f'<div style="display:grid;{COLS};gap:12px;padding:0 8px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6">'
+            '<span>域名</span><span>状态</span><span>自动加入</span><span>最近检查</span><span style="text-align:right">操作</span></div>')
+    rows = "".join([
+        row("company.com", tag("tg-g", "已验证"), tag("tg-b", "已开"), "今天 06:00",
+            btn("设置") + btn("删除", "cc-btn-ghost"), sel=True),
+        row("company.cn", tag("tg-o", "等待验证"), '<span class="f12 t3">验证后可开</span>', "还没检查",
+            btn("验证", "cc-btn-pri") + btn("删除", "cc-btn-ghost")),
+        row("star-old.com", tag("tg-r", "验证失败"), tag("tg-o", "已暂停"), "今天 06:00",
+            btn("重新验证") + btn("删除", "cc-btn-ghost")),
+    ])
+    add = f'''<div class="row g8">
+  <div class="cc-input cc-input-sm grow">{I("globe",13,2,"color:var(--text-3);flex:none")}<input placeholder="填公司邮箱 @ 后面的部分，比如 company.com"></div>
+  <span class="cc-btn cc-btn-sm cc-btn-pri">{I("plus",13,2.4)}添加域名</span>
+</div>'''
+
+    def sel_field(label, val, sub):
+        return f'''<div class="cc-field" style="gap:5px">
+  <div class="cc-field-hd">{label}</div>
+  <div class="cc-select cc-select-sm"><span class="cc-sel-val">{val}</span><span class="cc-sel-sub">{sub}</span><span class="cc-sel-caret">{I("chevd",12)}</span></div>
+</div>'''
+
+    def person(av, grad, name, mail, when):
+        return f'''<div class="row g10" style="height:40px;padding:0 4px;border-bottom:1px solid var(--hair)">
+  <span class="av" style="width:26px;height:26px;font-size:10.5px;background:linear-gradient(150deg,{grad})">{av}</span>
+  <div class="col grow" style="min-width:0"><span class="f12 w6">{name}</span><span class="f11 t3 mono ell">{mail}</span></div>
+  <span class="f11 t3" style="white-space:nowrap">{when}</span>
+</div>'''
+
+    def ask(av, grad, name, mail, when):
+        return f'''<div class="row g10" style="height:46px;padding:0 4px;border-bottom:1px solid var(--hair)">
+  <span class="av" style="width:26px;height:26px;font-size:10.5px;background:linear-gradient(150deg,{grad})">{av}</span>
+  <div class="col grow" style="min-width:0"><span class="f12 w6">{name}<span class="f11 t3" style="font-weight:400;margin-left:6px">{when}</span></span><span class="f11 t3 mono ell">{mail}</span></div>
+  <span class="cc-btn cc-btn-sm cc-btn-ghost">拒绝</span><span class="cc-btn cc-btn-sm cc-btn-pri">同意</span>
+</div>'''
+
+    people = "".join([
+        person("周", "#A5B4FC,#6366F1", "周宁", "zhouning@company.com", "今天 09:12"),
+        person("陈", "#8FD8C9,#3FAE9A", "陈曦", "chenxi@company.com", "昨天 17:40"),
+        person("王", "#FBC38A,#F08A3C", "王磊", "wanglei@company.com", "12 月 5 日"),
+    ])
+    if approve:
+        recent = f'''<div class="col" style="gap:2px">
+          <div class="row"><span class="f12 w7 grow">等你同意<span class="tag tg-o" style="height:18px;font-size:10.5px;margin-left:6px">3</span></span><span class="f11 lnk w6">全部同意</span></div>
+          {ask("周", "#A5B4FC,#6366F1", "周宁", "zhouning@company.com", "今天 09:12 申请")}
+          {ask("陈", "#8FD8C9,#3FAE9A", "陈曦", "chenxi@company.com", "昨天 17:40 申请")}
+          {ask("王", "#FBC38A,#F08A3C", "王磊", "wanglei@company.com", "12 月 5 日申请")}
+          <div class="f11 t3" style="margin-top:6px;line-height:1.55">有人申请时在铃铛里通知管理员。7 天没人处理自动失效，对方可以再申请。</div>
+        </div>'''
+    else:
+        recent = f'''<div class="col" style="gap:2px">
+          <div class="row"><span class="f12 w7 grow">最近自动加入</span><span class="f11 lnk w6">全部 18 人 ›</span></div>
+          {people}
+        </div>'''
+    desc = ('用 <span class="mono">@company.com</span> 邮箱注册、填对邮箱验证码的人先提出申请，管理员同意后才进本空间，不用再发邀请。'
+            if approve else
+            '用 <span class="mono">@company.com</span> 邮箱注册、填对邮箱验证码的人，直接进本空间，不用再发邀请。已经在空间里的人不受影响。')
+    seg = ('<span>直接加入</span><span class="on">管理员同意后加入</span>' if approve
+           else '<span class="on">直接加入</span><span>管理员同意后加入</span>')
+    nav = [(ic, t, ("3" if approve and k == "domains" else c), k) for ic, t, c, k in WEB_ADMIN_NAV_M2]
+
+    body = f'''<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">域名验证</span>
+        <div class="f12 t3" style="margin-top:2px">证明公司的邮箱域名归本空间所有：在域名解析里加一条记录，这里查到就算验证通过。一个域名只能被一个空间验证。改动记进安全审计。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.38fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:14px 16px;gap:10px">
+        {add}
+        <div class="col" style="flex:1;min-height:0">{head}{rows}</div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--red) 7%,var(--glass-2));border:1px solid color-mix(in srgb,var(--red) 26%,transparent)">
+          {I("alert",14,2.2,"color:var(--ink-red);flex:none")}
+          <div class="f12 t2" style="line-height:1.55"><b class="mono">star-old.com</b> 今天早上复查时查不到验证记录，这个域名的自动加入已暂停，已通知管理员。重新加上记录后点「重新验证」，通过后自动恢复。</div>
+        </div>
+        <div class="f11 t3" style="line-height:1.6">公共邮箱的域名（如 qq.com、163.com、gmail.com）不能验证。已验证的域名每天自动复查一次。</div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:13px">
+        <div class="row g10">
+          <div class="col grow"><span class="f16 w7">同域同事自动加入</span><span class="f11 t3 mono" style="margin-top:3px">company.com</span></div>
+          <span class="cc-switch on"></span>
+        </div>
+        <div class="f12 t2" style="line-height:1.6">{desc}</div>
+        <div class="cc-field" style="gap:5px">
+          <div class="cc-field-hd">加入方式</div>
+          <div class="cc-seg cc-seg-sm" style="width:max-content">{seg}</div>
+        </div>
+        <div class="row g10">
+          <div class="grow" style="min-width:0">{sel_field("加入后的角色", "成员", "空间默认角色")}</div>
+          <div class="grow" style="min-width:0">{sel_field("放进哪个部门", "待分配", "之后再分")}</div>
+        </div>
+        {recent}
+        <span class="grow"></span>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+          {I("refresh",14,2.2,"color:var(--text-3);flex:none")}
+          <div class="f11 t2" style="line-height:1.55">每天自动复查一次验证记录，上次今天 06:00 通过。查不到记录时自动加入暂停，重新验证通过后自动恢复。</div>
+        </div>
+        <div class="f11 t3" style="line-height:1.6">没开邮件服务时用不了自动加入：没法确认邮箱是本人的。</div>
+      </div>
+    </div>'''
+    return web_admin_wrap("企业管理后台 · 域名自动加入", "/admin/domains", "domains", body,
+                          nav_items=nav, side_bottom=admin_user_card(), pill=None, back_link=False)
+
+
+# =====================================================================
+# 17. PC-企业管理后台-集团汇总（M3q）
+# =====================================================================
+WEB_ADMIN_NAV_GROUP = [
+    ("layers", "各空间汇总", "3", "sum"),
+    ("users", "集团管理员", "2", "admins"),
+]
+
+
+def build_web_admin_group():
+    def stat(label, value, sub, ink=""):
+        color = f"color:var(--{ink})" if ink else ""
+        return f'''<div class="wcard" style="padding:13px 16px;gap:4px;flex:1;min-width:0">
+  <span class="f11 t3 w6">{label}</span>
+  <span class="w7" style="font-size:24px;line-height:1.2;{color}">{value}</span>
+  <span class="f11 t3">{sub}</span>
+</div>'''
+
+    COLS = "grid-template-columns:minmax(0,1.5fr) 96px 56px 72px 76px 116px 100px 90px"
+    head = (f'<div style="display:grid;{COLS};gap:12px;padding:0 8px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6">'
+            '<span>空间</span><span>管理员</span><span style="text-align:right">成员</span><span style="text-align:right">在修的单</span>'
+            '<span style="text-align:right">修好的单</span><span style="text-align:right">平均修好用时</span><span>执行器</span><span>最近有动静</span></div>')
+
+    def row(icon_grad, name, admin, members, open_, done, avg, runners, active, extra=""):
+        return f'''<div style="display:grid;{COLS};align-items:center;gap:12px;height:56px;padding:0 8px;border-bottom:1px solid var(--hair)">
+  <div class="row g10" style="min-width:0">
+    <span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,{icon_grad})">{I("layers",14,2)}</span>
+    <div class="col" style="min-width:0"><span class="f13 w6 ell">{name}</span>{extra}</div>
+  </div>
+  <span class="f12 t2 ell">{admin}</span>
+  <span class="f13 mono" style="text-align:right">{members}</span>
+  <span class="f13 mono" style="text-align:right">{open_}</span>
+  <span class="f13 mono w6" style="text-align:right">{done}</span>
+  <span class="f13" style="text-align:right">{avg}</span>
+  <span>{runners}</span>
+  <span class="f12 t3">{active}</span>
+</div>'''
+
+    rtag = lambda cls, t: f'<span class="tag {cls}" style="height:22px;font-size:11px;width:max-content">{t}</span>'
+    rows = "".join([
+        row("#3478F6,#5B21B6", "星辰研发中心", "林某", "24", "9", "112", "3.1 小时", rtag("tg-g", "3 台在线"), "刚刚"),
+        row("#F59E0B,#EA580C", "商业化事业部", "孙某", "16", "4", "53", "4.6 小时", rtag("tg-o", "1 / 2 在线"), "12 分钟前"),
+        row("#10B981,#0E7490", "海外业务线", "Emma", "11", "2", "17", "5.8 小时", rtag("tg-r", "没有在线"), "3 天前"),
+    ])
+    pending = f'''<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;height:56px;padding:0 8px">
+  <div class="row g10" style="min-width:0">
+    <span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-3)">{I("layers",14,2)}</span>
+    <div class="col" style="min-width:0"><span class="f13 w6 t2">数据平台组</span><span class="f11 t3">已邀请加入集团，等这个空间的管理员同意 · 邀请 2 天后过期</span></div>
+  </div>
+  <div class="row g6"><span class="cc-btn cc-btn-sm cc-btn-sec">再发一次</span><span class="cc-btn cc-btn-sm cc-btn-ghost">撤回</span></div>
+</div>'''
+
+    body = f'''<div class="row g10" style="align-items:flex-start">
+      <div class="col grow">
+        <span class="f20 w7">各空间汇总</span>
+        <div class="f12 t3" style="margin-top:2px">云匠集团下各空间的数字汇总，看不到空间里的单、代码和成员名单。要管某个空间，用它的管理员身份进它的管理后台。</div>
+      </div>
+      <div class="cc-seg cc-seg-sm" style="flex:none"><span>近 7 天</span><span class="on">近 30 天</span><span>本季度</span></div>
+      <span class="cc-btn cc-btn-sm cc-btn-pri" style="flex:none">{I("plus",13,2.4)}邀请空间加入</span>
+    </div>
+    <div class="row g12">
+      {stat("空间", "3", "另有 1 个等对方同意")}
+      {stat("成员", "49", "按人去重，一人在多个空间算一次")}
+      {stat("修好的单", "182", "比上个 30 天多 24 单", "ink-green")}
+      {stat("平均修好用时", "3.7 小时", "从提单到审核通过")}
+    </div>
+    <div class="wcard" style="flex:1;padding:14px 16px;gap:8px">
+      <div class="row"><span class="f14 w7 grow">空间</span><span class="f11 t3">数字随时现算 · 修好的单、用时按近 30 天</span></div>
+      <div class="col">{head}{rows}{pending}</div>
+      <span class="grow"></span>
+      <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+        {I("lock",14,2.2,"color:var(--text-3);flex:none")}
+        <div class="f11 t2" style="line-height:1.55">空间加入集团要它自己的管理员同意，退出也由空间管理员决定。退出后它的数字马上从这里消失，以前的也不再显示。</div>
+      </div>
+    </div>'''
+    return web_admin_wrap("集团管理后台 · 各空间汇总", "/admin/group", "sum", body,
+                          nav_items=WEB_ADMIN_NAV_GROUP,
+                          side_bottom=admin_user_card("王", "王某", "wang@company.com"), pill=None, back_link=False,
+                          brand=("云匠集团", "集团管理后台", "#7C3AED,#DB2777", "layers"))
+
+
+# =====================================================================
+# 18. 同域注册后：已自动加入 / 等管理员同意（M3o，PC + 移动端）
+# =====================================================================
+def build_domain_joined_pc(wait=False):
+    css = '''
+.root{display:block;background:var(--wall)}
+.aura{position:absolute;border-radius:50%;background:conic-gradient(from 210deg,#4F8BFF,#9B5CFF,#FF5FA8,#FFB14A,#4FD1FF,#4F8BFF);filter:blur(70px);opacity:.36}
+html.dark .aura{opacity:.46}
+.ring{position:absolute;border-radius:50%;border:1px solid color-mix(in srgb,var(--text) 7%,transparent)}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:var(--r-panel);display:flex;flex-direction:column;z-index:2}
+.ft{position:absolute;left:0;right:0;bottom:28px;display:flex;justify-content:center}
+.ver{position:absolute;right:30px;top:26px;font-size:12px;color:var(--text-3)}
+.step{display:flex;align-items:center;gap:10px;height:30px;font-size:12.5px}
+.sdot{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;color:#fff}
+'''
+    kv = lambda k, v: f'<div class="row f12"><span class="t3" style="width:92px;flex:none">{k}</span><span class="w6">{v}</span></div>'
+    space = f'''<div style="border-radius:16px;padding:14px 16px;background:color-mix(in srgb,var(--blue) 7%,var(--glass-2));border:1px solid color-mix(in srgb,var(--blue) 26%,transparent)">
+    <div class="row g10">
+      <span class="ic-box" style="width:36px;height:36px;border-radius:10px;background:linear-gradient(155deg,#3478F6,#5B21B6)">{I("users",18,2.2)}</span>
+      <div class="col grow">
+        <div class="row g6"><span class="f15 w7">星辰研发中心</span><span class="tag tg-b" style="height:18px;font-size:10.5px">企业空间</span></div>
+        <div class="f11 t3" style="margin-top:2px">管理员 林某 等 2 人 · 24 位成员</div>
+      </div>
+    </div>
+    <div class="col g6" style="margin-top:11px;padding-top:10px;border-top:1px solid var(--hair)">
+      {kv("怎么加入的", '同域同事自动加入 · <span class="mono">@company.com</span>')}
+      {kv("角色", "成员（之后管理员可以调整）")}
+      {kv("部门", "待分配，管理员之后会给你分")}
+    </div>
+  </div>'''
+    if not wait:
+        head = f'''<div class="row g8">
+    <span class="tag tg-g" style="height:22px">{I("check",12,2.6)}邮箱验证已通过 · zhouning@company.com</span>
+  </div>
+  <div class="col" style="align-items:center;text-align:center;margin-top:2px">
+    <img src="logo.svg" width="68" height="68" alt="" style="margin:-4px 0 2px">
+    <div class="f20 w7">你已加入「星辰研发中心」</div>
+    <div class="f12 t2" style="margin-top:5px;line-height:1.55">你用的是 <span class="mono">@company.com</span> 邮箱，这个空间开了同域同事自动加入，<br>不用再等邀请。</div>
+  </div>'''
+        mid = space
+        tip = "你还有一个个人空间，点右上角头像就能切换。不想待在这个空间，可以在头像菜单的「我的空间」里退出。"
+        btns = f'''<button class="cc-btn cc-btn-lg cc-btn-pri" style="width:100%">{I("arrowr",15,2.4)}进入星辰研发中心</button>
+    <button class="cc-btn cc-btn-md cc-btn-glass" style="width:100%">先去我的个人空间</button>'''
+        pill = "只有填对邮箱验证码的人才会自动加入"
+        title = "同域自动加入 · PC"
+    else:
+        def step(state, label, sub):
+            if state == "done":
+                dot = f'<span class="sdot" style="background:var(--btn-ok-bg)">{I("check",11,2.8)}</span>'
+            elif state == "wait":
+                dot = f'<span class="sdot" style="background:var(--btn-warn-bg)">{I("clock",11,2.6)}</span>'
+            else:
+                dot = '<span class="sdot" style="border:1.5px solid var(--border-ctl-hover);background:var(--glass-2)"></span>'
+            w = "w7" if state == "wait" else "w6"
+            return f'<div class="step">{dot}<span class="{w}">{label}</span><span class="grow"></span><span class="f11 t3">{sub}</span></div>'
+        head = f'''<div class="row g8">
+    <span class="tag tg-g" style="height:22px">{I("check",12,2.6)}邮箱验证已通过 · zhouning@company.com</span>
+    <span class="grow"></span>
+    <span class="tag tg-o" style="height:22px">{I("clock",12,2.4)}等管理员同意</span>
+  </div>
+  <div class="col" style="align-items:center;text-align:center;margin-top:2px">
+    <img src="logo.svg" width="68" height="68" alt="" style="margin:-4px 0 2px">
+    <div class="f20 w7">已申请加入「星辰研发中心」</div>
+    <div class="f12 t2" style="margin-top:5px;line-height:1.55">这个空间要管理员同意后才能加入，已经通知了管理员。同意后会在铃铛里告诉你，有邮件服务时也发邮件。</div>
+  </div>'''
+        mid = f'''<div style="border-radius:16px;padding:12px 16px;background:var(--glass-2);border:1px solid var(--stroke)">
+    <div class="row g10" style="padding-bottom:8px;border-bottom:1px solid var(--hair);margin-bottom:4px">
+      <span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:linear-gradient(155deg,#3478F6,#5B21B6)">{I("users",15,2.2)}</span>
+      <div class="col grow"><span class="f14 w7">星辰研发中心</span><span class="f11 t3">同域同事加入 · <span class="mono">@company.com</span></span></div>
+    </div>
+    {step("done", "邮箱验证通过", "今天 09:12")}
+    {step("done", "提交加入申请", "今天 09:12")}
+    {step("wait", "管理员同意", "通常一个工作日内")}
+    {step("todo", "进入空间开始修单", "")}
+  </div>'''
+        tip = "等的时候可以先用个人空间。申请 7 天没人处理会自动失效，到时可以再申请，或者请同事直接给你发邀请。"
+        btns = f'''<button class="cc-btn cc-btn-lg cc-btn-pri" style="width:100%">先用我的个人空间</button>
+    <button class="cc-btn cc-btn-md cc-btn-glass" style="width:100%">撤回申请</button>'''
+        pill = "管理员同意前，你看不到这个空间里的任何内容"
+        title = "同域等管理员同意 · PC"
+    card = f'''<div class="card glass" style="width:490px;padding:28px 34px 26px;gap:14px">
+  {head}
+  {mid}
+  <div class="row g8 f11 t2" style="padding:8px 11px;border-radius:11px;background:var(--well);border:1px solid var(--hair);line-height:1.5">
+    {I("layers",14,style="color:var(--ink-blue);flex:none")}
+    <span>{tip}</span>
+  </div>
+  <div class="col g8" style="margin-top:2px">
+    {btns}
+  </div>
+</div>'''
+    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{title}</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
+<style>{css}</style></head><body>
+<div class="root">
+  <div class="ring" style="width:620px;height:620px;left:410px;top:140px"></div>
+  <div class="ring" style="width:900px;height:900px;left:270px;top:0"></div>
+  <div class="aura" style="width:420px;height:420px;left:510px;top:240px"></div>
+  {card}
+  <div class="ft"><span class="pill glass" style="padding:0 14px;height:28px;font-size:12px">{I("shield",13)}{pill}</span></div>
+</div>
+<script src="icons.js"></script></body></html>'''
+
+
+def m_dj_hero(icon_html, title, desc):
+    return f'''<div class="col" style="align-items:center;text-align:center;padding:26px 22px 4px">
+  {icon_html}
+  <div class="w7" style="font-size:21px;margin-top:12px;line-height:1.3">{title}</div>
+  <div class="f13 t2" style="margin-top:8px;line-height:1.6">{desc}</div>
+</div>'''
+
+
+def m_dj_space(rows):
+    kv = "".join(f'<div class="row f13" style="min-height:30px"><span class="t3" style="width:84px;flex:none">{k}</span><span class="w6">{v}</span></div>' for k, v in rows)
+    return f'''<div class="card2" style="margin-top:16px">
+  <div class="row g10" style="padding-bottom:9px;border-bottom:1px solid var(--hair);margin-bottom:5px">
+    <span class="ic-box" style="width:34px;height:34px;border-radius:10px;background:linear-gradient(155deg,#3478F6,#5B21B6)">{I("users",17,2.2)}</span>
+    <div class="col grow"><span class="f15 w7">星辰研发中心</span><span class="f12 t3">企业空间 · 24 位成员</span></div>
+  </div>
+  {kv}
+</div>'''
+
+
+def m_dj_joined():
+    logo = '<img src="logo.svg" width="72" height="72" alt="">'
+    inner = f'''<div class="pad">
+  {m_dj_hero(logo, "你已加入<br>「星辰研发中心」", '你的邮箱是 <span class="mono">@company.com</span>，这个空间开了同域同事自动加入，不用再等邀请。')}
+  {m_dj_space([("怎么加入的", "同域同事自动加入"), ("角色", "成员"), ("部门", "待分配")])}
+  <div class="flat2" style="margin-top:12px"><div class="f12 t2" style="line-height:1.55">你还有一个个人空间，在「我的」里切换。不想待在这个空间，可以在「我的空间」里退出。</div></div>
+</div>
+<div class="dock2 glass">
+  <button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff">进入星辰研发中心</button>
+  <div class="f11 t3" style="text-align:center">只有填对邮箱验证码的人才会自动加入</div>
+</div>'''
+    return phone_m(inner)
+
+
+def m_dj_wait():
+    ic = f'<span style="width:68px;height:68px;border-radius:50%;background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--ink-orange);display:flex;align-items:center;justify-content:center">{I("clock",32,2)}</span>'
+
+    def step(done, label, sub):
+        dot = (f'<span class="ck2" style="background:var(--btn-ok-bg)">{I("check",10,2.8)}</span>' if done == 1 else
+               f'<span class="ck2" style="background:var(--btn-warn-bg)">{I("clock",10,2.6)}</span>' if done == 0 else
+               '<span class="ck2" style="border:1.5px solid var(--border-ctl-hover);background:var(--glass-2)"></span>')
+        w = "w7" if done == 0 else "w6"
+        return f'<div class="row g10 f13" style="min-height:34px">{dot}<span class="{w}">{label}</span><span class="grow"></span><span class="f12 t3">{sub}</span></div>'
+
+    inner = f'''<div class="pad">
+  {m_dj_hero(ic, "已申请加入<br>「星辰研发中心」", "这个空间要管理员同意后才能加入，已经通知了管理员。同意后会在通知里告诉你。")}
+  <div class="card2" style="margin-top:16px;padding:8px 14px">
+    {step(1, "邮箱验证通过", "09:12")}
+    {step(1, "提交加入申请", "09:12")}
+    {step(0, "管理员同意", "等待中")}
+    {step(-1, "进入空间", "")}
+  </div>
+  <div class="flat2" style="margin-top:12px"><div class="f12 t2" style="line-height:1.55">同意前看不到这个空间里的内容。申请 7 天没人处理会自动失效，可以再申请，或请同事发邀请。</div></div>
+</div>
+<div class="dock2 glass">
+  <button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff">先用我的个人空间</button>
+  <button class="bigbtn" style="background:transparent;color:var(--ink-blue);height:36px;font-size:14px">撤回申请</button>
+</div>'''
+    return phone_m(inner)
+
+
+def m_dj_rejected():
+    ic = f'<span style="width:68px;height:68px;border-radius:50%;background:var(--fill);color:var(--text-2);display:flex;align-items:center;justify-content:center">{I("x",30,2)}</span>'
+    inner = f'''<div class="pad">
+  {m_dj_hero(ic, "这次申请没有通过", "「星辰研发中心」的管理员没有同意这次加入申请。你的账号和个人空间不受影响。")}
+  {m_dj_space([("处理时间", "今天 10:05"), ("处理人", "空间管理员")])}
+  <div class="flat2" style="margin-top:12px"><div class="f12 t2" style="line-height:1.55">如果你确实在这个团队，请同事从空间里给你发邀请；收到后在「我的空间」里接受就能加入。</div></div>
+</div>
+<div class="dock2 glass">
+  <button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff">进入我的个人空间</button>
+  <div class="f11 t3" style="text-align:center">7 天内不能再申请这个空间</div>
+</div>'''
+    return phone_m(inner)
+
+
+def build_m_domain_join():
+    phones = [
+        (m_dj_joined, "同域同事自动加入", "注册填对邮箱验证码后直接进空间"),
+        (m_dj_wait, "等管理员同意", "空间设成「管理员同意后加入」时"),
+        (m_dj_rejected, "申请没有通过", "账号和个人空间不受影响"),
+    ]
+    cols = "".join(f'<div class="col3">{fn()}<div class="lbl">{t}<em>{d}</em></div></div>' for fn, t, d in phones)
+    return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>移动端 · 同域自动加入</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
+<script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
+</head><body><div class="board">{cols}</div>
+<script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
+
+
+# =====================================================================
+# 19. 集团管理员（M3q）
+# =====================================================================
+def build_web_admin_group_admins():
+    COLS = "grid-template-columns:minmax(0,1fr) 150px 120px 96px"
+    head = (f'<div style="display:grid;{COLS};gap:12px;padding:0 8px 8px;border-bottom:1px solid var(--hair)" class="f11 t3 w6">'
+            '<span>集团管理员</span><span>来自哪个空间</span><span>添加时间</span><span style="text-align:right">操作</span></div>')
+
+    def row(av, grad, name, mail, space, when, ops, me=False):
+        me_tag = '<span class="tag tg-b" style="height:18px;font-size:10.5px">我</span>' if me else ""
+        return f'''<div style="display:grid;{COLS};align-items:center;gap:12px;height:56px;padding:0 8px;border-bottom:1px solid var(--hair)">
+  <div class="row g10" style="min-width:0">
+    <span class="av" style="width:30px;height:30px;font-size:12px;background:linear-gradient(150deg,{grad})">{av}</span>
+    <div class="col" style="min-width:0"><div class="row g6"><span class="f13 w6">{name}</span>{me_tag}</div><span class="f11 t3 mono ell">{mail}</span></div>
+  </div>
+  <span class="f12 t2 ell">{space}</span>
+  <span class="f12 t3">{when}</span>
+  <div class="row g6" style="justify-content:flex-end">{ops}</div>
+</div>'''
+
+    rows = "".join([
+        row("王", "#FFB27A,#F0584A", "王某", "wang@company.com", "星辰研发中心", "创建集团时", '<span class="cc-btn cc-btn-sm cc-btn-ghost">移除</span>', me=True),
+        row("孙", "#A5B4FC,#6366F1", "孙某", "sun@company.com", "商业化事业部", "11 月 20 日", '<span class="cc-btn cc-btn-sm cc-btn-ghost">移除</span>'),
+    ])
+    pending = f'''<div style="display:grid;{COLS};align-items:center;gap:12px;height:56px;padding:0 8px">
+  <div class="row g10" style="min-width:0">
+    <span class="av" style="width:30px;height:30px;font-size:12px;background:var(--fill);color:var(--text-3)">E</span>
+    <div class="col" style="min-width:0"><div class="row g6"><span class="f13 w6 t2">Emma</span><span class="tag tg-o" style="height:18px;font-size:10.5px">等对方接受</span></div><span class="f11 t3 mono ell">emma@company.com</span></div>
+  </div>
+  <span class="f12 t2 ell">海外业务线</span>
+  <span class="f12 t3">昨天邀请</span>
+  <div class="row g6" style="justify-content:flex-end"><span class="cc-btn cc-btn-sm cc-btn-ghost">撤回</span></div>
+</div>'''
+
+    can = lambda ok, t: (f'<div class="row g8 f12" style="min-height:26px">'
+                         f'{I("check" if ok else "x",13,2.6,"color:var(--ink-green);flex:none" if ok else "color:var(--text-3);flex:none")}'
+                         f'<span class="{"t2" if ok else "t3"}">{t}</span></div>')
+
+    body = f'''<div class="row g10" style="align-items:flex-start">
+      <div class="col grow">
+        <span class="f20 w7">集团管理员</span>
+        <div class="f12 t3" style="margin-top:2px">集团管理员管集团这一层：看各空间汇总、邀请空间加入、增减集团管理员。至少要留一位。</div>
+      </div>
+      <span class="cc-btn cc-btn-sm cc-btn-pri" style="flex:none">{I("plus",13,2.4)}添加集团管理员</span>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:14px 16px;gap:8px">
+        <div class="col">{head}{rows}{pending}</div>
+        <span class="grow"></span>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+          {I("users",14,2.2,"color:var(--text-3);flex:none")}
+          <div class="f11 t2" style="line-height:1.55">只能从集团下各空间的成员里选。对方接受后才生效；增减集团管理员会通知其他集团管理员。只剩一位时不能移除。</div>
+        </div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <span class="f14 w7">集团管理员能做什么</span>
+        <div class="col">
+          {can(True, "看各空间的数字汇总")}
+          {can(True, "邀请空间加入、撤回邀请")}
+          {can(True, "添加、移除集团管理员")}
+          {can(True, "改集团名称")}
+        </div>
+        <div style="height:1px;background:var(--hair)"></div>
+        <div class="col">
+          {can(False, "看空间里的单、对话和代码")}
+          {can(False, "看空间的成员名单和邮箱")}
+          {can(False, "改空间的设置、角色和连接器")}
+          {can(False, "把空间移出集团（由空间管理员决定）")}
+        </div>
+        <span class="grow"></span>
+        <div class="f11 t3" style="line-height:1.6">要管某个空间，用那个空间的管理员身份进它的管理后台。集团管理员身份不会给你任何空间里的权限。</div>
+      </div>
+    </div>'''
+    return web_admin_wrap("集团管理后台 · 集团管理员", "/admin/group/admins", "admins", body,
+                          nav_items=WEB_ADMIN_NAV_GROUP,
+                          side_bottom=admin_user_card("王", "王某", "wang@company.com"), pill=None, back_link=False,
+                          brand=("云匠集团", "集团管理后台", "#7C3AED,#DB2777", "layers"))
+
+
+# =====================================================================
+# 20. 空间管理员收到加入集团邀请（M3q）
+# =====================================================================
+def build_web_admin_group_invite():
+    nav = WEB_ADMIN_NAV_M2 + [("link", "所属集团", "1", "group")]
+    see = lambda t: f'<div class="row g8 f12" style="min-height:28px">{I("check",13,2.6,"color:var(--ink-green);flex:none")}<span class="t2">{t}</span></div>'
+    hide = lambda t: f'<div class="row g8 f12" style="min-height:28px">{I("x",13,2.6,"color:var(--text-3);flex:none")}<span class="t3">{t}</span></div>'
+    body = f'''<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">所属集团</span>
+        <div class="f12 t3" style="margin-top:2px">加入集团后，集团管理员能看到本空间的数字汇总。加入和退出都由本空间的管理员决定。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:18px 20px;gap:14px">
+        <div class="row g12">
+          <span class="ic-box" style="width:44px;height:44px;border-radius:12px;background:linear-gradient(155deg,#7C3AED,#DB2777)">{I("layers",22,2)}</span>
+          <div class="col grow">
+            <div class="row g8"><span class="f16 w7">云匠集团 邀请本空间加入</span><span class="tag tg-o" style="height:20px;font-size:11px">等你决定</span></div>
+            <span class="f12 t3" style="margin-top:3px">王某（<span class="mono">wang@company.com</span>）12 月 5 日发出 · 2 天后过期</span>
+          </div>
+        </div>
+        <div class="row g8" style="padding:10px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">
+          {I("layers",14,2.2,"color:var(--ink-purple);flex:none")}
+          <span class="f12 t2" style="line-height:1.55">集团里已有 3 个空间：星辰研发中心、商业化事业部、海外业务线。</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+          <div style="border-radius:14px;padding:12px 14px;background:color-mix(in srgb,var(--green) 6%,var(--glass-2));border:1px solid color-mix(in srgb,var(--green) 22%,transparent)">
+            <div class="f12 w7" style="margin-bottom:4px">集团能看到</div>
+            {see("空间名称和管理员")}
+            {see("成员人数")}
+            {see("在修和修好的单数")}
+            {see("平均修好用时")}
+            {see("执行器在线台数")}
+            {see("最近有动静的时间")}
+          </div>
+          <div style="border-radius:14px;padding:12px 14px;background:var(--glass-2);border:1px solid var(--stroke)">
+            <div class="f12 w7" style="margin-bottom:4px">集团看不到</div>
+            {hide("单的内容和对话")}
+            {hide("代码和合并请求")}
+            {hide("成员名单和邮箱")}
+            {hide("连接器和密钥")}
+            {hide("操作记录和安全审计")}
+            {hide("任何设置都改不了")}
+          </div>
+        </div>
+        <span class="grow"></span>
+        <div class="row g8">
+          <span class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}同意加入云匠集团</span>
+          <span class="cc-btn cc-btn-md cc-btn-sec">拒绝</span>
+          <span class="grow"></span>
+          <span class="f11 t3">同意和拒绝都会记进安全审计</span>
+        </div>
+      </div>
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <span class="f14 w7">加入以后</span>
+        <div class="col g10 f12 t2" style="line-height:1.6">
+          <div class="row g8" style="align-items:flex-start">{I("layers",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>加入后这一页显示所属集团，本空间的管理员随时可以退出。</span></div>
+          <div class="row g8" style="align-items:flex-start">{I("eye",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>退出后集团马上看不到本空间的数字，以前的也不再显示。</span></div>
+          <div class="row g8" style="align-items:flex-start">{I("users",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>空间里的成员、单和设置都不变，成员也不会收到通知。</span></div>
+          <div class="row g8" style="align-items:flex-start">{I("lock",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>一个空间同一时间只能在一个集团里。</span></div>
+        </div>
+        <span class="grow"></span>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+          {I("help",14,2.2,"color:var(--text-3);flex:none")}
+          <div class="f11 t2" style="line-height:1.55">不认识这个集团或发邀请的人？直接拒绝，对方不会看到本空间的任何信息。</div>
+        </div>
+      </div>
+    </div>'''
+    return web_admin_wrap("企业管理后台 · 所属集团", "/admin/group-membership", "group", body,
+                          nav_items=nav,
+                          side_bottom=admin_user_card("赵", "赵某", "zhao@company.com"), pill=None, back_link=False,
+                          brand=("数据平台组", "网页管理后台", "#10B981,#0E7490", "shield"))
+
+
+# =====================================================================
+# 21. 所属集团：还没加入 / 已加入；集团管理后台的两个弹窗；入口与确认（M3q，定稿图之外的状态）
+# =====================================================================
+GROUP_SIDE_NOTE = lambda: f"""<div class="wcard" style="padding:16px 18px;gap:12px">
+        <span class="f14 w7">集团是什么</span>
+        <div class="col g10 f12 t2" style="line-height:1.6">
+          <div class="row g8" style="align-items:flex-start">{I("layers",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>集团把几个企业空间放在一起看数字：成员人数、在修和修好的单、平均用时、执行器在线台数。</span></div>
+          <div class="row g8" style="align-items:flex-start">{I("eye",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>集团看不到单、代码、成员名单、连接器和操作记录，也改不了本空间的任何设置。</span></div>
+          <div class="row g8" style="align-items:flex-start">{I("users",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>集团管理员从集团下各空间的成员里选，在桌面端头像菜单进「集团管理后台」。</span></div>
+          <div class="row g8" style="align-items:flex-start">{I("lock",14,2.2,"color:var(--text-3);flex:none;margin-top:2px")}<span>一个空间同一时间只能在一个集团里，加入和退出都由本空间的管理员决定。</span></div>
+        </div>
+      </div>"""
+
+
+def membership_page(card_html, nav_count=""):
+    nav = WEB_ADMIN_NAV_M2 + [("link", "所属集团", nav_count, "group")]
+    body = f"""<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">所属集团</span>
+        <div class="f12 t3" style="margin-top:2px">加入集团后，集团管理员能看到本空间的数字汇总。加入和退出都由本空间的管理员决定。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
+      {card_html}
+      {GROUP_SIDE_NOTE()}
+    </div>"""
+    return web_admin_wrap("企业管理后台 · 所属集团", "/admin/group-membership", "group", body,
+                          nav_items=nav,
+                          side_bottom=admin_user_card("赵", "赵某", "zhao@company.com"), pill=None, back_link=False,
+                          brand=("数据平台组", "网页管理后台", "#10B981,#0E7490", "shield"))
+
+
+def build_web_admin_group_none():
+    card = f"""<div class="wcard" style="padding:18px 20px;gap:14px">
+        <div class="row g12">
+          <span class="ic-box" style="width:44px;height:44px;border-radius:12px;background:var(--fill);color:var(--text-3)">{I("layers",22,2)}</span>
+          <div class="col grow">
+            <span class="f16 w7">本空间还没有加入集团</span>
+            <span class="f12 t3" style="margin-top:3px">集团管理员邀请本空间时，邀请会出现在这一页，等你同意或拒绝。</span>
+          </div>
+        </div>
+        <div style="height:1px;background:var(--hair)"></div>
+        <div class="col g10">
+          <span class="f14 w7">新建一个集团</span>
+          <span class="f12 t2" style="line-height:1.6">本空间成为集团的第一个空间，你成为第一位集团管理员。之后在集团管理后台邀请其他空间加入。</span>
+          <div class="cc-field"><div class="cc-field-hd">集团名称</div>
+            <label class="cc-input"><span class="grow">云匠集团</span></label>
+          </div>
+          <div class="row g8"><span class="cc-btn cc-btn-md cc-btn-pri">{I("plus",14,2.4)}新建集团</span><span class="grow"></span><span class="f11 t3">新建会记进安全审计</span></div>
+        </div>
+        <span class="grow"></span>
+      </div>"""
+    return membership_page(card)
+
+
+def build_web_admin_group_joined():
+    def kv(k, v):
+        return f'<div class="row g12" style="min-height:40px;border-bottom:1px solid var(--hair)"><span class="f12 t3" style="width:96px;flex:none">{k}</span><span class="f13 t2 grow" style="line-height:1.55">{v}</span></div>'
+    card = f"""<div class="wcard" style="padding:18px 20px;gap:14px">
+        <div class="row g12">
+          <span class="ic-box" style="width:44px;height:44px;border-radius:12px;background:linear-gradient(155deg,#7C3AED,#DB2777)">{I("layers",22,2)}</span>
+          <div class="col grow">
+            <div class="row g8"><span class="f16 w7">云匠集团</span><span class="tag tg-g" style="height:20px;font-size:11px">已加入</span></div>
+            <span class="f12 t3" style="margin-top:3px">12 月 6 日加入 · 集团管理员能看到本空间的数字汇总</span>
+          </div>
+        </div>
+        <div class="col">
+          {kv("集团里的空间", "星辰研发中心、商业化事业部、海外业务线、数据平台组")}
+          {kv("集团管理员", "王某、孙某")}
+        </div>
+        <span class="grow"></span>
+        <div class="row g8">
+          <span class="cc-btn cc-btn-md cc-btn-sec" style="color:var(--ink-red)">退出集团</span>
+          <span class="grow"></span>
+          <span class="f11 t3">退出会记进安全审计，集团管理员会收到通知</span>
+        </div>
+      </div>"""
+    return membership_page(card)
+
+
+def group_dialog(title, sub, fields_html, note, ok):
+    return f"""<div class="cc-dialog" style="position:absolute;border:1px solid var(--stroke);box-shadow:var(--shadow-dialog);width:520px">
+  <div class="cc-drawer-hd">
+    <div class="col grow"><div class="f17 w7">{title}</div><div class="f12 t3" style="margin-top:2px">{sub}</div></div>
+    <span class="cc-close">{I("x",15,2.2)}</span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:14px">
+    {fields_html}
+    <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+      {I("lock",14,2.2,"color:var(--text-3);flex:none")}
+      <div class="f12 t2" style="line-height:1.55">{note}</div>
+    </div>
+  </div>
+  <div class="cc-drawer-ft">
+    <button class="cc-btn cc-btn-sm cc-btn-glass" style="margin-left:auto">取消</button>
+    <button class="cc-btn cc-btn-sm cc-btn-pri">{I("check",13,2.6)}{ok}</button>
+  </div>
+</div>"""
+
+
+def field(label, value, hint="", mono=False):
+    h = f'<span class="cc-field-hint">{hint}</span>' if hint else ""
+    return f'<div class="cc-field"><div class="cc-field-hd"><span>{label}</span>{h}</div><label class="cc-input"><span class="grow{" mono" if mono else ""}">{value}</span></label></div>'
+
+
+def build_web_admin_group_invite_dialog():
+    dlg = group_dialog("邀请空间加入", "对方空间的管理员同意后才加入",
+                       field("空间名称", "数据平台组", "和对方空间的名称完全一致") +
+                       field("这个空间的一位管理员的邮箱", "zhao@company.com", mono=True),
+                       "名称和邮箱对得上才会发出邀请，对不上时不会告诉你哪一项不对。邀请 7 天内有效，已在别的集团里的空间邀请不了。",
+                       "发出邀请")
+    return build_web_admin_group().replace('<script src="icons.js">', f'<div class="scrim"></div>{dlg}<script src="icons.js">', 1)
+
+
+def build_web_admin_group_admin_dialog():
+    dlg = group_dialog("添加集团管理员", "对方接受后才生效",
+                       field("邮箱", "emma@company.com", "集团下任一空间的成员", mono=True),
+                       "对方会收到通知，在桌面端头像菜单进「集团管理后台」后选择接受或暂不接受。集团管理员身份不给任何空间里的权限。",
+                       "添加")
+    return build_web_admin_group_admins().replace('<script src="icons.js">', f'<div class="scrim"></div>{dlg}<script src="icons.js">', 1)
+
+
+def build_web_admin_group_entry():
+    css = """
+.root{background:var(--wall);padding:18px}
+.eb{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:18px;width:100%;height:100%}
+.et{display:flex;flex-direction:column;gap:8px;min-height:0}
+.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.el b{font-size:15px}.el em{font-style:normal;font-size:12.5px;color:var(--text-3)}
+.ep{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 36px;text-align:center}
+.mi{height:36px;padding:0 10px;border-radius:9px;display:flex;align-items:center;gap:10px;font-size:13px}
+"""
+    def tile(no, name, when, body):
+        return f'<div class="et"><div class="el"><span class="no">{no}</span><b>{name}</b><em>{when}</em></div><section class="glass ep">{body}</section></div>'
+    big = lambda grad, ic: f'<span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(155deg,{grad})">{I(ic,24,2.2)}</span>'
+    menu = f"""<div class="card col" style="width:340px;padding:12px;gap:4px;text-align:left;border-radius:18px">
+    <div class="row g10" style="padding:4px 6px 10px;border-bottom:1px solid var(--hair)">
+      <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(150deg,#FFB27A,#F0584A)">王</span>
+      <div class="col"><span class="f13 w7">王某</span><span class="f11 t3 mono">wang@company.com</span></div>
+    </div>
+    <div class="mi">{I("user",15)}<span>我的账号</span></div>
+    <div class="mi">{I("shield",15)}<span class="grow">企业管理后台</span><span style="color:var(--ink-blue)">{I("ext",13)}</span></div>
+    <div class="mi" style="background:var(--fill);font-weight:600">{I("layers",15)}<span class="grow">集团管理后台 · 云匠集团</span><span style="color:var(--ink-blue)">{I("ext",13)}</span></div>
+    <div class="mi">{I("ext",15)}<span>退出登录</span></div>
+  </div>
+  <div class="f12 t3" style="margin-top:12px;line-height:1.6">你是集团管理员，或有人邀请你担任时出现；<br>不论当前在哪个空间。被邀请时项后面标「等你接受」。</div>"""
+    t1 = tile(1, "头像菜单里的入口", "集团管理员和被邀请担任的人才有", menu)
+    t2 = tile(2, "确认进入集团管理后台", "跳转链接 60 秒内有效，只能用一次", f"""{big("#7C3AED,#DB2777","layers")}
+  <div class="f18 w7" style="margin-top:12px">确认进入「云匠集团」集团管理后台？</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">集团管理后台只看各空间的数字汇总，<br>看不到任何空间里的单、代码和成员。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}确认进入</button></div>""")
+    t3 = tile(3, "被邀请担任集团管理员", "接受后才生效；暂不接受会告诉邀请的人", f"""{big("#7C3AED,#DB2777","users")}
+  <div class="f18 w7" style="margin-top:12px">王某邀请你担任「云匠集团」的集团管理员</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">接受后你能看各空间的数字汇总、邀请空间加入、增减集团管理员；<br>不会因此得到任何空间里的权限。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-sec">暂不接受</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}接受并进入</button></div>""")
+    t4 = tile(4, "退出集团前确认", "在本空间的「所属集团」点「退出集团」", f"""<div class="cc-dialog cc-dialog-sm" style="position:static;transform:none;text-align:left;border:1px solid var(--stroke);box-shadow:var(--shadow-dialog)">
+  <div class="cc-drawer-hd"><div class="col grow"><div class="f17 w7">退出云匠集团？</div><div class="f12 t3" style="margin-top:2px">集团管理员会收到通知</div></div></div>
+  <div class="cc-drawer-bd"><div class="f13 t2" style="line-height:1.6">退出后集团马上看不到本空间的数字，以前的也不再显示。空间里的成员、单和设置都不变。要回来得等集团再次邀请。</div></div>
+  <div class="cc-drawer-ft"><button class="cc-btn cc-btn-sm cc-btn-glass" style="margin-left:auto">取消</button><button class="cc-btn cc-btn-sm cc-btn-danger-solid">退出集团</button></div>
+</div>""")
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>集团管理后台 · 入口与确认</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
+<style>{css}</style></head><body><div class="root"><div class="eb">{t1}{t2}{t3}{t4}</div></div>
+<script src="icons.js"></script></body></html>"""
+
+
 FILES = {
     "pc-org-defaults.html": build_org_defaults(),
     "pc-member-edit.html": build_member_edit(),
@@ -1387,6 +2108,19 @@ FILES = {
     "web-admin-scoped.html": build_web_admin_scoped(),
     "web-admin-domains.html": build_web_admin_domains(),
     "web-admin-audit.html": build_web_admin_audit(),
+    "web-admin-domain-join.html": build_web_admin_domain_join(),
+    "web-admin-group.html": build_web_admin_group(),
+    "web-admin-domain-join-approve.html": build_web_admin_domain_join(approve=True),
+    "web-admin-group-admins.html": build_web_admin_group_admins(),
+    "web-admin-group-invite.html": build_web_admin_group_invite(),
+    "web-admin-group-none.html": build_web_admin_group_none(),
+    "web-admin-group-joined.html": build_web_admin_group_joined(),
+    "web-admin-group-invite-dialog.html": build_web_admin_group_invite_dialog(),
+    "web-admin-group-admin-dialog.html": build_web_admin_group_admin_dialog(),
+    "web-admin-group-entry.html": build_web_admin_group_entry(),
+    "domain-joined-pc.html": build_domain_joined_pc(),
+    "domain-join-wait-pc.html": build_domain_joined_pc(wait=True),
+    "m-domain-join.html": build_m_domain_join(),
 }
 
 for fn, html in FILES.items():

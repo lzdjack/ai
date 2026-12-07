@@ -1,0 +1,53 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>同域自动加入 · PC</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{display:block;background:var(--wall)}
+.aura{position:absolute;border-radius:50%;background:conic-gradient(from 210deg,#4F8BFF,#9B5CFF,#FF5FA8,#FFB14A,#4FD1FF,#4F8BFF);filter:blur(70px);opacity:.36}
+html.dark .aura{opacity:.46}
+.ring{position:absolute;border-radius:50%;border:1px solid color-mix(in srgb,var(--text) 7%,transparent)}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:var(--r-panel);display:flex;flex-direction:column;z-index:2}
+.ft{position:absolute;left:0;right:0;bottom:28px;display:flex;justify-content:center}
+.ver{position:absolute;right:30px;top:26px;font-size:12px;color:var(--text-3)}
+.step{display:flex;align-items:center;gap:10px;height:30px;font-size:12.5px}
+.sdot{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;color:#fff}
+</style></head><body>
+<div class="root">
+  <div class="ring" style="width:620px;height:620px;left:410px;top:140px"></div>
+  <div class="ring" style="width:900px;height:900px;left:270px;top:0"></div>
+  <div class="aura" style="width:420px;height:420px;left:510px;top:240px"></div>
+  <div class="card glass" style="width:490px;padding:28px 34px 26px;gap:14px">
+  <div class="row g8">
+    <span class="tag tg-g" style="height:22px"><i data-i="check" data-s="12" data-w="2.6"></i>邮箱验证已通过 · zhouning@company.com</span>
+  </div>
+  <div class="col" style="align-items:center;text-align:center;margin-top:2px">
+    <img src="logo.svg" width="68" height="68" alt="" style="margin:-4px 0 2px">
+    <div class="f20 w7">你已加入「星辰研发中心」</div>
+    <div class="f12 t2" style="margin-top:5px;line-height:1.55">你用的是 <span class="mono">@company.com</span> 邮箱，这个空间开了同域同事自动加入，<br>不用再等邀请。</div>
+  </div>
+  <div style="border-radius:16px;padding:14px 16px;background:color-mix(in srgb,var(--blue) 7%,var(--glass-2));border:1px solid color-mix(in srgb,var(--blue) 26%,transparent)">
+    <div class="row g10">
+      <span class="ic-box" style="width:36px;height:36px;border-radius:10px;background:linear-gradient(155deg,#3478F6,#5B21B6)"><i data-i="users" data-s="18" data-w="2.2"></i></span>
+      <div class="col grow">
+        <div class="row g6"><span class="f15 w7">星辰研发中心</span><span class="tag tg-b" style="height:18px;font-size:10.5px">企业空间</span></div>
+        <div class="f11 t3" style="margin-top:2px">管理员 林某 等 2 人 · 24 位成员</div>
+      </div>
+    </div>
+    <div class="col g6" style="margin-top:11px;padding-top:10px;border-top:1px solid var(--hair)">
+      <div class="row f12"><span class="t3" style="width:92px;flex:none">怎么加入的</span><span class="w6">同域同事自动加入 · <span class="mono">@company.com</span></span></div>
+      <div class="row f12"><span class="t3" style="width:92px;flex:none">角色</span><span class="w6">成员（之后管理员可以调整）</span></div>
+      <div class="row f12"><span class="t3" style="width:92px;flex:none">部门</span><span class="w6">待分配，管理员之后会给你分</span></div>
+    </div>
+  </div>
+  <div class="row g8 f11 t2" style="padding:8px 11px;border-radius:11px;background:var(--well);border:1px solid var(--hair);line-height:1.5">
+    <i data-i="layers" data-s="14" style="color:var(--ink-blue);flex:none"></i>
+    <span>你还有一个个人空间，点右上角头像就能切换。不想待在这个空间，可以在头像菜单的「我的空间」里退出。</span>
+  </div>
+  <div class="col g8" style="margin-top:2px">
+    <button class="cc-btn cc-btn-lg cc-btn-pri" style="width:100%"><i data-i="arrowr" data-s="15" data-w="2.4"></i>进入星辰研发中心</button>
+    <button class="cc-btn cc-btn-md cc-btn-glass" style="width:100%">先去我的个人空间</button>
+  </div>
+</div>
+  <div class="ft"><span class="pill glass" style="padding:0 14px;height:28px;font-size:12px"><i data-i="shield" data-s="13"></i>只有填对邮箱验证码的人才会自动加入</span></div>
+</div>
+<script src="icons.js"></script></body></html>

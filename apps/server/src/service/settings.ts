@@ -29,6 +29,11 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
     smtpEnabled: c.CC_SMTP_ENABLED,
     adminSessionHours: c.CC_ADMIN_SESSION_HOURS,
     auditExportMax: c.CC_AUDIT_EXPORT_MAX_ROWS,
+    domainJoin: {
+      requestDays: c.CC_DOMAIN_JOIN_REQUEST_DAYS,
+      retryDays: c.CC_DOMAIN_JOIN_RETRY_DAYS,
+    },
+    groupInviteDays: c.CC_GROUP_INVITE_DAYS,
     dnsServers: c.CC_DNS_SERVERS?.split(',')
       .map((x) => x.trim())
       .filter(Boolean),

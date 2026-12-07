@@ -3,6 +3,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
   customType,
   foreignKey,
   index,
@@ -15,6 +16,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { enumCheck, projectTable, users, workspaceTable } from './tenant.ts';
+import { orgUnits, roles } from './iam.ts';
 
 const ts = () => timestamp({ withTimezone: true });
 /** PostgreSQL xid8 (64-bit transaction id), read as a decimal string */
@@ -317,8 +319,30 @@ export const workspaceDomains = workspaceTable(
     verifiedAt: ts(),
     checkedAt: ts(),
     lastError: text(),
+    /**
+     * 同域同事自动加入 (M3o): someone signing up with a proven address at this domain joins. Works only
+     * while the domain stays verified; a failed daily recheck pauses it until verified again.
+     */
+    autoJoin: boolean().notNull().default(false),
+    /** direct: joins at once; approve: asks, an admin agrees */
+    joinMode: text().notNull().default('direct'),
+    /** the role a newcomer gets; null: the built-in member role (the workspace default) */
+    joinRoleId: uuid(),
+    /** the department a newcomer is put in; null: none yet (待分配) */
+    joinOrgUnitId: uuid(),
   },
   (t) => [
+    foreignKey({
+      name: 'workspace_domains_join_role_fk',
+      columns: [t.workspaceId, t.joinRoleId],
+      foreignColumns: [roles.workspaceId, roles.id],
+    }),
+    foreignKey({
+      name: 'workspace_domains_join_org_unit_fk',
+      columns: [t.workspaceId, t.joinOrgUnitId],
+      foreignColumns: [orgUnits.workspaceId, orgUnits.id],
+    }),
+    enumCheck('workspace_domains_join_mode_check', 'join_mode', ['direct', 'approve']),
     uniqueIndex('workspace_domains_ws_domain_key')
       .on(t.workspaceId, t.domain)
       .where(sql`deleted_at is null`),
@@ -332,4 +356,45 @@ export const workspaceDomains = workspaceTable(
       'dns_error',
     ]),
   ],
+  // the sign-up join (app_domain_join) finds the workspace by the domain, across workspaces
+  { definerAccess: true },
+);
+
+/**
+ * 同域加入记录 (M3o): one per person per attempt. Direct joins are written `joined`; with approval
+ * they wait `pending` until an admin agrees (`joined`) or refuses (`rejected`), the person withdraws,
+ * or they run past CC_DOMAIN_JOIN_REQUEST_DAYS (read as expired, written `expired` when asked again).
+ * A refusal keeps the person from asking this workspace again for CC_DOMAIN_JOIN_RETRY_DAYS.
+ * Written by the definer functions (the person is not a member yet).
+ */
+export const workspaceDomainJoins = workspaceTable(
+  'workspace_domain_joins',
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    domainId: uuid().notNull(),
+    status: text().notNull(),
+    decidedBy: uuid().references(() => users.id),
+    decidedAt: ts(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'workspace_domain_joins_domain_fk',
+      columns: [t.workspaceId, t.domainId],
+      foreignColumns: [workspaceDomains.workspaceId, workspaceDomains.id],
+    }),
+    uniqueIndex('workspace_domain_joins_pending_key')
+      .on(t.workspaceId, t.userId)
+      .where(sql`status = 'pending' and deleted_at is null`),
+    index('workspace_domain_joins_user_idx').on(t.userId, t.createdAt),
+    enumCheck('workspace_domain_joins_status_check', 'status', [
+      'joined',
+      'pending',
+      'rejected',
+      'withdrawn',
+      'expired',
+    ]),
+  ],
+  { definerAccess: true },
 );

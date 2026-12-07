@@ -44,8 +44,9 @@
 .cc-select-sm{height:var(--ctl-sm);padding:0 10px;border-radius:var(--r-sm);font-size:var(--fs-sm)}
 .cc-select-lg{height:var(--ctl-lg);padding:0 14px;border-radius:var(--r-lg);font-size:var(--fs-base)}
 .cc-select .cc-sel-val{font-weight:600;color:var(--text);white-space:nowrap}
-.cc-select .cc-sel-sub{flex:1;min-width:0;font-size:var(--fs-xs);color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cc-select .cc-sel-sub{flex:1;min-width:0;font-size:var(--fs-xs);color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .cc-select .cc-sel-sp{flex:1;min-width:0}
+.cc-select .cc-sel-sub+.cc-sel-sp{display:none}
 .cc-select .cc-sel-caret{flex:none;color:var(--text-3);display:inline-flex;align-items:center;margin-left:auto;transition:transform var(--dur-base) var(--ease-std),color var(--dur-fast) var(--ease-std)}
 .cc-select:hover:not(:disabled):not(.is-disabled):not([aria-disabled="true"]){border-color:var(--border-ctl-hover)}
 .cc-select:focus-visible,.cc-select.is-focus,.cc-select.is-open,.cc-select[aria-expanded="true"]{
