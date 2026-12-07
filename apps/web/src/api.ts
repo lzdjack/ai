@@ -18,6 +18,10 @@ import {
   type AuditPage,
   type AuditTypeCount,
   type WorkspaceDomain,
+  type ApprovedAll,
+  type DomainJoinList,
+  type DomainList,
+  type UpdateDomainJoinRequest,
   type ScopedConfigProject,
   type ScopedConfigRequest,
   type UpdatePolicyRuleRequest,
@@ -111,11 +115,23 @@ export const adminApi = {
   updateConfig: (key: string, r: ScopedConfigRequest) =>
     call<ScopedConfig>('PUT', `/admin/api/configs/${encodeURIComponent(key)}`, r),
   // 域名验证
-  domains: () => items(call<{ items: WorkspaceDomain[] }>('GET', '/admin/api/domains')),
+  domains: () => call<DomainList>('GET', '/admin/api/domains'),
   addDomain: (r: AddDomainRequest) => call<WorkspaceDomain>('POST', '/admin/api/domains', r),
   verifyDomain: (id: string) => call<WorkspaceDomain>('POST', `/admin/api/domains/${id}/verify`),
   removeDomain: (id: string, rev: number) =>
     call<unknown>('DELETE', `/admin/api/domains/${id}?rev=${rev}`),
+  // 同域同事自动加入
+  updateDomain: (id: string, r: UpdateDomainJoinRequest) =>
+    call<WorkspaceDomain>('PATCH', `/admin/api/domains/${id}`, r),
+  domainJoins: (id: string, status: 'joined' | 'pending', cursor?: string) =>
+    call<DomainJoinList>(
+      'GET',
+      `/admin/api/domains/${id}/joins?${new URLSearchParams(cursor ? { status, cursor } : { status }).toString()}`,
+    ),
+  decideJoin: (joinId: string, approve: boolean) =>
+    call<unknown>('POST', `/admin/api/domain-joins/${joinId}/${approve ? 'approve' : 'reject'}`),
+  approveAllJoins: (id: string) =>
+    call<ApprovedAll>('POST', `/admin/api/domains/${id}/joins/approve-all`),
   // 安全审计
   auditTypes: (from: string, to: string) =>
     items(

@@ -224,6 +224,7 @@
   flex: none;
 }
 .adm-lnk {
+  color: var(--ink-blue);
   text-align: right;
   border: 0;
   background: none;
@@ -343,7 +344,7 @@
 }
 .adm-dom-tr {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 112px 128px 150px;
+  grid-template-columns: minmax(0, 1fr) 84px 88px 116px 132px;
   align-items: center;
   gap: 12px;
   padding: 0 8px;
@@ -387,6 +388,35 @@
 }
 .adm-dom-tr .cc-tag {
   justify-self: start;
+}
+/* 同域同事自动加入 */
+.adm-dj-person {
+  height: 40px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--hair);
+}
+.adm-dj-person.is-ask {
+  height: 46px;
+}
+.adm-dj-when {
+  font-weight: 400;
+  margin-left: 6px;
+}
+.adm-dj-count {
+  height: 18px;
+  font-size: 10.5px;
+  margin-left: 6px;
+}
+.adm-dj-empty {
+  padding: 12px 4px;
+}
+.adm-dj-more {
+  margin: 8px 4px 0;
+}
+.adm-dj-note {
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: var(--fill);
 }
 
 /* 安全审计 */

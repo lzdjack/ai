@@ -135,6 +135,14 @@ export async function joinByDomain(
     const fresh = row!.updatedAt.getTime() === (await now(tx)).getTime();
     if (fresh) {
       await recordJoinWrites(tx, ctx, userId, j.status === 'joined');
+      // /admin follows it: the waiting count and list
+      await publish(tx, ctx, {
+        entity: 'domain_join',
+        entityId: j.id,
+        op: 'upsert',
+        rev: row!.rev,
+        row: { status: j.status },
+      });
       const [me] = await tx.select().from(users).where(eq(users.id, userId));
       const name = me!.displayName;
       const domain = me!.email.split('@')[1] ?? '';

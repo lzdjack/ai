@@ -30,7 +30,7 @@ import {
   type PolicyRule,
   type RoleRow,
   type ScopedConfig,
-  type WorkspaceDomain,
+  type DomainList,
 } from '@cloudcraft/core-protocol';
 import { useLiveStream, useT, useTheme } from '@cloudcraft/ui-kit';
 import { useEffect, useState } from 'react';
@@ -135,9 +135,13 @@ export function AdminApp(p: { forcedTheme: boolean }) {
 }
 
 // rule writes bump the member's epoch, so a 'member' change covers them; a plugin switched on or
-// off changes which rules wait
+// off changes which rules wait; a same-domain request changes what waits for an admin
 const aboutAdmin = (c: ChangeData) =>
-  c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit' || c.entity === 'module';
+  c.entity === 'member' ||
+  c.entity === 'role' ||
+  c.entity === 'org_unit' ||
+  c.entity === 'module' ||
+  c.entity === 'domain_join';
 
 const policyCalls: PolicyCalls = {
   create: adminApi.createPolicy,
@@ -155,6 +159,10 @@ const domainCalls: DomainCalls = {
   add: adminApi.addDomain,
   verify: adminApi.verifyDomain,
   remove: adminApi.removeDomain,
+  update: adminApi.updateDomain,
+  joins: adminApi.domainJoins,
+  decide: adminApi.decideJoin,
+  approveAll: adminApi.approveAllJoins,
 };
 
 const auditCalls: AuditCalls = {
@@ -171,7 +179,7 @@ interface AdminData {
   permissions: PolicyPermission[];
   projects: PolicyProject[];
   configs: ScopedConfig[];
-  domains: WorkspaceDomain[];
+  domains: DomainList;
 }
 
 async function loadAll(): Promise<AdminData> {
@@ -189,6 +197,8 @@ async function loadAll(): Promise<AdminData> {
   );
   return { units, members, roles, rules, permissions, projects, configs, domains };
 }
+
+const waiting = (d: AdminData) => d.domains.items.reduce((n, x) => n + x.pending_count, 0);
 
 function Signed(p: {
   session: AdminSession;
@@ -212,7 +222,15 @@ function Signed(p: {
     <AdminShell
       session={p.session}
       section={section}
-      counts={data ? { org: data.members.filter((m) => m.status === 'active').length } : {}}
+      counts={
+        data
+          ? {
+              org: data.members.filter((m) => m.status === 'active').length,
+              // requests waiting for an admin (同域同事自动加入)
+              ...(waiting(data) ? { domains: waiting(data) } : {}),
+            }
+          : {}
+      }
       onSection={setSection}
       onLogout={p.onLogout}
     >
@@ -247,7 +265,10 @@ function Signed(p: {
       ) : null}
       {data && section === 'domains' ? (
         <AdminDomainsPage
-          domains={data.domains}
+          domains={data.domains.items}
+          autoJoinAvailable={data.domains.auto_join_available}
+          roles={data.roles}
+          units={data.units}
           calls={domainCalls}
           onChanged={() => void reload().catch(() => {})}
         />
