@@ -3,6 +3,8 @@
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
+  DomainJoin,
+  RegisterResult,
   PluginMarket,
   PluginMarketList,
   Bootstrap,
@@ -306,7 +308,7 @@ export const api = {
     workspaceName: string;
     invitation?: string;
   }) {
-    const r = await call<{ tokens: TokenPair }>('POST', '/v1/auth/register', {
+    const r = await call<RegisterResult>('POST', '/v1/auth/register', {
       email: v.email,
       ...(v.code ? { code: v.code } : {}),
       password: v.password,
@@ -321,8 +323,11 @@ export const api = {
         remember: true,
       }),
     );
+    return r;
   },
   me: () => call<Me>('GET', '/v1/me'),
+  // 同域同事自动加入: withdraw the request waiting for an admin
+  withdrawDomainJoin: () => call<DomainJoin>('DELETE', '/v1/me/domain-join'),
   otherSessions: () => call<MySessions>('GET', '/v1/me/sessions').then((r) => r.others),
   async changePassword(body: ChangePasswordRequest) {
     // a token about to expire is renewed first: no refresh may overlap the change

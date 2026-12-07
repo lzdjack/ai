@@ -64,10 +64,13 @@ export interface AuthError {
   data?: Record<string, unknown> | undefined;
 }
 
-function Shell(p: {
+/** the signed-out backdrop with one card in the middle; also the 同域同事自动加入 card after sign-up */
+export function AuthShell(p: {
   children: ReactNode;
   footer?: string | undefined;
-  kind?: 'invite' | 'reset' | 'state';
+  /** the footer pill's icon: the plug by default */
+  footerIcon?: ReactNode;
+  kind?: 'invite' | 'reset' | 'state' | 'join';
 }) {
   return (
     <div className="au-root">
@@ -79,7 +82,7 @@ function Shell(p: {
       {p.footer ? (
         <div className="au-ft">
           <span className="pill glass">
-            <PlugIcon />
+            {p.footerIcon ?? <PlugIcon />}
             {p.footer}
           </span>
         </div>
@@ -208,7 +211,7 @@ function LoginCard(p: {
     }
   };
   return (
-    <Shell footer={t('auth.footer.login')}>
+    <AuthShell footer={t('auth.footer.login')}>
       <form onSubmit={submit} style={{ display: 'contents' }}>
         <div className="au-brand">
           <img src={logo} width={96} height={96} alt="" style={{ margin: '-8px 0 -4px' }} />
@@ -284,7 +287,7 @@ function LoginCard(p: {
           {t('auth.login.note')}
         </div>
       </form>
-    </Shell>
+    </AuthShell>
   );
 }
 
@@ -423,7 +426,7 @@ function InviteRegisterCard(p: {
   const name = preview.workspace_name;
   const role = roleName(t, preview);
   return (
-    <Shell kind="invite">
+    <AuthShell kind="invite">
       <form onSubmit={r.submit} style={{ display: 'contents' }}>
         <div className="row" style={{ marginBottom: 2 }}>
           <span className="cc-tag cc-tag-b au-inv-tg">
@@ -490,7 +493,7 @@ function InviteRegisterCard(p: {
           {t('auth.inv.note', { name })}
         </div>
       </form>
-    </Shell>
+    </AuthShell>
   );
 }
 
@@ -499,7 +502,7 @@ function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') =
   const r = useRegister(p.calls, '');
   const { v, set, error, busy, submit } = r;
   return (
-    <Shell footer={t('auth.footer.register')}>
+    <AuthShell footer={t('auth.footer.register')}>
       <form onSubmit={submit} style={{ display: 'contents' }}>
         <div className="au-brand">
           <img src={logo} width={84} height={84} alt="" style={{ margin: '-6px 0 -4px' }} />
@@ -550,7 +553,7 @@ function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') =
           {t('auth.register.note')}
         </div>
       </form>
-    </Shell>
+    </AuthShell>
   );
 }
 
@@ -613,7 +616,7 @@ function ResetCard(p: { calls: AuthCalls; defaultEmail: string; onBack: (email: 
         : null;
   const codeBad = error?.code === 'auth.code_invalid';
   return (
-    <Shell kind="reset">
+    <AuthShell kind="reset">
       <form onSubmit={submit} style={{ display: 'contents' }}>
         <div className="row" style={{ marginBottom: 4 }}>
           <button type="button" className="au-lnk au-back" onClick={() => p.onBack(v.email)}>
@@ -673,7 +676,7 @@ function ResetCard(p: { calls: AuthCalls; defaultEmail: string; onBack: (email: 
           {t('auth.reset.note')}
         </div>
       </form>
-    </Shell>
+    </AuthShell>
   );
 }
 
@@ -749,13 +752,13 @@ function StateCard(p: {
   children?: ReactNode;
 }) {
   return (
-    <Shell kind="state">
+    <AuthShell kind="state">
       <div className="au-brand">
         <span className={`inv-big is-${p.tone}`}>{p.icon}</span>
         <div className="au-state-title">{p.title}</div>
       </div>
       {p.children}
-    </Shell>
+    </AuthShell>
   );
 }
 
@@ -959,7 +962,7 @@ function InviteJoinCard(p: {
     }
   };
   return (
-    <Shell kind="invite">
+    <AuthShell kind="invite">
       <form onSubmit={submit} style={{ display: 'contents' }}>
         <div className="row" style={{ marginBottom: 2 }}>
           <span className="cc-tag cc-tag-b au-inv-tg">
@@ -1046,6 +1049,6 @@ function InviteJoinCard(p: {
           {t('auth.join.note')}
         </div>
       </form>
-    </Shell>
+    </AuthShell>
   );
 }

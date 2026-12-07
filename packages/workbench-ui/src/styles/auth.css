@@ -299,6 +299,67 @@ html.dark .au-sub {
 }
 
 /* forgotten password (design PC-重置密码) */
+/* 同域同事自动加入 after sign-up (designs PC-同域自动加入, PC-同域等管理员同意) */
+.au-card.is-join {
+  width: 490px;
+  padding: 28px 34px 26px;
+  gap: 14px;
+}
+.dj-hero {
+  align-items: center;
+  text-align: center;
+  margin-top: 2px;
+}
+.dj-logo {
+  margin: -4px 0 2px;
+}
+.dj-sub {
+  margin-top: 5px;
+  line-height: 1.55;
+}
+.dj-steps {
+  border-radius: 16px;
+  padding: 12px 16px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+}
+.dj-steps-hd {
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--hair);
+}
+.dj-ic-sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+.dj-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  font-size: 12.5px;
+}
+.dj-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: #fff;
+}
+.dj-dot.is-done {
+  background: var(--btn-ok-bg);
+}
+.dj-dot.is-wait {
+  background: var(--btn-warn-bg);
+}
+.dj-dot.is-todo {
+  border: 1.5px solid var(--border-ctl-hover);
+  background: var(--glass-2);
+}
 .au-card.is-reset {
   width: 450px;
   padding: 28px 36px 26px;
