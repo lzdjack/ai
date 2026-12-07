@@ -222,6 +222,7 @@ describe('集团（M3q，06 §10.1）', () => {
           id: inv.body.id,
           organization_name: '华东集团',
           invited_by_name: 'grp-a',
+          invited_by_email: 'grp-a@test.local',
           workspace_names: ['grp-a'],
         },
       ],
