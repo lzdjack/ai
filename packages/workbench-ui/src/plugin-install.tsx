@@ -3,13 +3,16 @@
 // permissions it brings. The detail page shows what is filled after install and, once installed, who it
 // is on for: who manages plugins changes that, a member named for 可安装 installs it for themselves.
 // A remote package made elsewhere also asks whose service it uses (06 §12.6 第 4 条): the author's, of
-// which the market warns, or one the workspace deploys itself after the author's notes.
+// which the market warns, one the workspace deploys itself after the author's notes, or one of the
+// workspace's executors starts after them (M3t, design PC-插件市场-安装-我的执行器).
 import {
   configFields,
+  executorDeployable,
   settingFilled,
   type HostScope,
   type InstallModuleRequest,
   type InstallPolicy,
+  type ModuleExecutor,
   type ModuleRow,
   type PluginSettingField,
   type RunBy,
@@ -17,9 +20,11 @@ import {
 import {
   CheckBoldIcon,
   ChevronDownIcon,
+  ClockIcon,
   DownloadIcon,
   KeyIcon,
   LockIcon,
+  MonitorIcon,
   ServerIcon,
   ShieldIcon,
   useT,
@@ -27,6 +32,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState } from 'react';
 import { Drawer } from './onboarding-drawers.tsx';
+import { ago } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
 import { roleName } from './org-parts.tsx';
 import { PluginMark } from './plugin-slots.tsx';
@@ -251,12 +257,84 @@ function FieldInput(p: {
 
 type Service = NonNullable<ModuleRow['service']>;
 
-/** The ways of running it there are: the author's when they host it, one's own after their notes. */
-// 我的执行器 (M3t) waits for its design
-const waysOf = (s: Service): ('author' | 'self')[] => [
+/**
+ * The ways of running it there are: the author's when they host it, one's own after their notes, and
+ * on one of the workspace's executors when the notes give the port it listens on (M3t).
+ */
+export const waysOf = (s: Service): RunBy[] => [
   ...(s.hosted ? (['author'] as const) : []),
   ...(s.deploy ? (['self'] as const) : []),
+  ...(executorDeployable(s.deploy) ? (['executor'] as const) : []),
 ];
+
+/** 用谁的服务 as a drawer has it so far. */
+export interface ServiceChoice {
+  runBy: RunBy;
+  url: string;
+  runner: string;
+  env: Record<string, string>;
+}
+
+/** What a drawer starts from: what is in use once installed, else the author's when on offer. */
+export function firstChoice(s: Service): ServiceChoice {
+  const ways = waysOf(s);
+  return {
+    runBy: s.run_by ?? (ways.includes('author') ? 'author' : (ways[0] ?? 'self')),
+    url: s.service_url ?? '',
+    runner: s.executor?.id ?? '',
+    env: {},
+  };
+}
+
+/** The executor already runs it with values kept: blank values keep them. */
+const keepsEnv = (s: Service, c: ServiceChoice) =>
+  s.run_by === 'executor' && s.executor?.id === c.runner;
+
+/** Why the choice cannot be sent yet, or null. */
+export function choiceProblem(s: Service, c: ServiceChoice, t: ReturnType<typeof useT>) {
+  if (c.runBy === 'self' && !c.url.trim()) return t('mk.svc.url_missing');
+  if (c.runBy !== 'executor') return null;
+  if (!c.runner) return t('mk.svc.exec_missing');
+  const env = s.deploy?.env ?? [];
+  const blank = env.filter((e) => !c.env[e.name]?.trim());
+  // kept values are replaced all together or not at all
+  if (keepsEnv(s, c) && blank.length === env.length) return null;
+  return blank.length
+    ? t('mk.svc.env_missing', { names: blank.map((e) => e.name).join(t('ob.list_sep')) })
+    : null;
+}
+
+/** The request's part for whose service it uses. */
+export function choiceBody(s: Service, c: ServiceChoice) {
+  if (c.runBy === 'self') return { run_by: c.runBy, service_url: c.url.trim() };
+  if (c.runBy !== 'executor') return { run_by: c.runBy };
+  const env = s.deploy?.env ?? [];
+  const kept = keepsEnv(s, c) && env.every((e) => !c.env[e.name]?.trim());
+  return {
+    run_by: c.runBy,
+    runner_id: c.runner,
+    ...(kept
+      ? {}
+      : { deploy_env: Object.fromEntries(env.map((e) => [e.name, c.env[e.name] ?? ''])) }),
+  };
+}
+
+/** The executors a plugin's service may run on, loaded once the way is on offer. */
+export function useExecutors(s: Service | null, load: () => Promise<ModuleExecutor[]>) {
+  const [list, setList] = useState<ModuleExecutor[] | null>(null);
+  const wanted = !!s && waysOf(s).includes('executor');
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    load()
+      .then((l) => live && setList(l))
+      .catch(() => live && setList([]));
+    return () => {
+      live = false;
+    };
+  }, [wanted]);
+  return list;
+}
 
 /** 部署说明: what to run, on which port, with what environment. */
 export function DeployDialog(p: { m: ModuleRow; onClose: () => void }) {
@@ -341,21 +419,154 @@ export function ServiceBanner(p: { m: ModuleRow }) {
   );
 }
 
-/** 用谁的服务: the author's, or the address of the workspace's own. */
-function ServicePicker(p: {
-  s: Service;
-  value: RunBy;
-  url: string;
-  onChange: (v: RunBy) => void;
-  onUrl: (url: string) => void;
+/** An executor in the picker: green when connected. */
+function ExecutorFace(p: { r: ModuleExecutor }) {
+  const t = useT();
+  return (
+    <span className="row g8" style={{ minWidth: 0 }}>
+      <span
+        className="cc-dot"
+        style={{ background: p.r.online ? 'var(--green)' : 'var(--text-3)' }}
+        aria-hidden
+      />
+      <span className="w6 ell">{p.r.name}</span>
+      <span className="f12 t3">{t(p.r.online ? 'mk.svc.exec_on' : 'mk.svc.exec_off')}</span>
+    </span>
+  );
+}
+
+/**
+ * How the service an executor runs is doing (design PC-插件市场-执行器上的服务状态): starting, failed with
+ * what the executor reported, or the executor not connected. Nothing while it runs.
+ */
+export function ExecutorBanner(p: { m: ModuleRow; onEnv?: () => void; onMove?: () => void }) {
+  const t = useT();
+  const s = p.m.service;
+  const x = s?.run_by === 'executor' ? s.executor : null;
+  if (!x || x.state === 'running' || !(p.m.state === 'enabled' || p.m.state === 'disabled'))
+    return null;
+  const seen = x.last_seen_at ? ago(t, x.last_seen_at) : null;
+  const tone = { failed: 'err', starting: 'info', offline: 'warn' }[x.state];
+  const Icon = x.state === 'starting' ? ClockIcon : WarnIcon;
+  return (
+    <div className={`cc-banner cc-banner-${tone} mk-svc-warn`}>
+      <Icon width={15} height={15} style={{ flex: 'none', marginTop: 1 }} />
+      <div className="col grow" style={{ gap: 5, minWidth: 0 }}>
+        <b>{t(`mk.exec.${x.state}`)}</b>
+        <span className="f12 t2" style={{ lineHeight: 1.6 }}>
+          {t(`mk.exec.${x.state}_sub`, { name: x.name })}
+        </span>
+        {x.state === 'failed' && x.error ? (
+          <div className="mono f12 mk-exec-err">{x.error}</div>
+        ) : null}
+        {x.state === 'starting' ? null : (
+          <div className="row g8" style={{ marginTop: 2, flexWrap: 'wrap' }}>
+            {x.state === 'failed' && p.onEnv && s?.deploy?.env.length ? (
+              <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onEnv}>
+                {t('mk.exec.env')}
+              </button>
+            ) : null}
+            {p.onMove ? (
+              <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onMove}>
+                {t('mk.exec.move')}
+              </button>
+            ) : null}
+            {seen ? (
+              <span className="f12 t3">
+                {t(x.state === 'failed' ? 'mk.exec.reported' : 'mk.exec.seen', { ago: seen })}
+              </span>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 改运行方式: whose service an installed plugin uses. `move` starts on another executor, for 换一台执行器;
+ * otherwise the current choice, values kept unless typed again.
+ */
+export function RuntimeDrawer(p: {
+  m: ModuleRow;
+  move?: boolean;
+  busy: boolean;
+  error: string | null;
+  loadExecutors: () => Promise<ModuleExecutor[]>;
+  onClose: () => void;
+  onSubmit: (body: ReturnType<typeof choiceBody>) => void;
 }) {
   const t = useT();
-  const icons = { author: ServerIcon, self: ShieldIcon } as const;
+  const s = p.m.service;
+  const [choice, setChoice] = useState<ServiceChoice | null>(() => (s ? firstChoice(s) : null));
+  const executors = useExecutors(s, p.loadExecutors);
+  // 换一台执行器: another one, connected first, once the list is in
+  useEffect(() => {
+    if (!p.move || !executors || !choice || choice.runner !== s?.executor?.id) return;
+    const other = executors.filter((r) => r.id !== s.executor?.id);
+    const next = other.find((r) => r.online) ?? other[0];
+    if (next) setChoice({ ...choice, runBy: 'executor', runner: next.id });
+  }, [executors]);
+  if (!s || !choice) return null;
+  const problem = choiceProblem(s, choice, t);
+  return (
+    <Drawer
+      icon={<PluginMark item={markOf(p.m)} size={40} />}
+      title={
+        <span className="ell" style={{ fontSize: 17, fontWeight: 800 }}>
+          {t('mk.runtime.title', { name: p.m.name })}
+        </span>
+      }
+      sub={t('mk.runtime.sub')}
+      width={560}
+      gap={16}
+      onClose={p.onClose}
+      footer={
+        <>
+          <span className="f12 t3 grow">
+            {choice.runBy === 'executor' ? t('mk.runtime.foot_exec') : null}
+          </span>
+          <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
+            {t('mk.cancel')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-lg cc-btn-pri"
+            disabled={p.busy || !!problem}
+            title={problem ?? undefined}
+            onClick={() => p.onSubmit(choiceBody(s, choice))}
+          >
+            {t('mk.runtime.save')}
+          </button>
+        </>
+      }
+    >
+      <ServiceSection s={s} value={choice} executors={executors} onChange={setChoice} />
+      {p.error ? <div className="ob-err">{p.error}</div> : null}
+    </Drawer>
+  );
+}
+
+/** 用谁的服务: the author's, the address of the workspace's own, or one of its executors. */
+function ServicePicker(p: {
+  s: Service;
+  value: ServiceChoice;
+  executors: ModuleExecutor[] | null;
+  onChange: (v: ServiceChoice) => void;
+}) {
+  const t = useT();
+  const icons = { author: ServerIcon, self: ShieldIcon, executor: MonitorIcon } as const;
+  const c = p.value;
+  const pick = (runBy: RunBy) => {
+    if (runBy === c.runBy) return;
+    const first = p.executors?.find((r) => r.online) ?? p.executors?.[0];
+    p.onChange({ ...c, runBy, runner: c.runner || (first?.id ?? '') });
+  };
   return (
     <div className="col g8" role="radiogroup" aria-label={t('mk.svc.title')}>
       {waysOf(p.s).map((x) => {
         const Icon = icons[x];
-        const on = p.value === x;
+        const on = c.runBy === x;
         return (
           <div
             key={x}
@@ -363,9 +574,9 @@ function ServicePicker(p: {
             tabIndex={0}
             aria-checked={on}
             className={`row g10 mk-opt mk-svc${on ? ' is-on' : ''}`}
-            onClick={() => p.onChange(x)}
+            onClick={() => pick(x)}
             onKeyDown={(e) => {
-              if (e.key === ' ' || e.key === 'Enter') p.onChange(x);
+              if (e.target === e.currentTarget && (e.key === ' ' || e.key === 'Enter')) pick(x);
             }}
           >
             <span className={`cc-radio${on ? ' is-checked' : ''}`} aria-hidden />
@@ -378,19 +589,117 @@ function ServicePicker(p: {
               {x === 'self' ? (
                 <label className="ob-dinp mk-svc-url">
                   <input
-                    value={p.url}
+                    value={c.url}
                     placeholder={t('mk.svc.url')}
                     aria-label={t('mk.svc.url')}
-                    onFocus={() => p.onChange('self')}
-                    onChange={(e) => p.onUrl(e.target.value)}
+                    onFocus={() => pick('self')}
+                    onChange={(e) => p.onChange({ ...c, runBy: 'self', url: e.target.value })}
                   />
                 </label>
+              ) : null}
+              {x === 'executor' && on ? (
+                <div className="mk-svc-url">
+                  {p.executors === null ? (
+                    <span className="f12 t3">{t('mk.svc.exec_loading')}</span>
+                  ) : p.executors.length ? (
+                    <PickMenu
+                      value={c.runner}
+                      options={p.executors.map(
+                        (r) => [r.id, <ExecutorFace key={r.id} r={r} />] as const,
+                      )}
+                      className="cc-select-lg"
+                      label={t('mk.svc.exec_pick')}
+                      style={{ display: 'block' }}
+                      onChange={(runner) => p.onChange({ ...c, runner })}
+                    />
+                  ) : (
+                    <span className="f12 t3">{t('mk.svc.exec_none')}</span>
+                  )}
+                </div>
               ) : null}
             </span>
           </div>
         );
       })}
     </div>
+  );
+}
+
+/**
+ * 服务启动要填的: the values the author's notes list, handed sealed to the executor only. Values kept
+ * on the executor running it are not shown again: blank keeps them.
+ */
+function EnvFields(p: {
+  s: Service;
+  value: ServiceChoice;
+  executors: ModuleExecutor[] | null;
+  onChange: (v: ServiceChoice) => void;
+}) {
+  const t = useT();
+  const env = p.s.deploy?.env ?? [];
+  const c = p.value;
+  if (c.runBy !== 'executor' || !env.length) return null;
+  const keep = keepsEnv(p.s, c);
+  const name = p.executors?.find((r) => r.id === c.runner)?.name ?? '';
+  return (
+    <div className="col g12">
+      <div className="row">
+        <span className="mk-sec grow">{t('mk.svc.env_title')}</span>
+        <span className="f12 t3">{t(keep ? 'mk.svc.env_keep_sub' : 'mk.svc.env_sub')}</span>
+      </div>
+      {env.map((e) => (
+        <div key={e.name}>
+          <div className="ob-flab">
+            {e.description || e.name}
+            {keep ? null : <i className="cc-field-req">*</i>}
+            <span className="mono">{e.name}</span>
+            {e.secret ? (
+              <span className="cc-tag cc-tag-n">
+                <LockIcon width={11} height={11} />
+                {t('mk.cfg.secret')}
+              </span>
+            ) : null}
+          </div>
+          <label className="ob-dinp">
+            <input
+              className="mono"
+              type={e.secret ? 'password' : 'text'}
+              autoComplete="off"
+              aria-label={e.description || e.name}
+              placeholder={keep ? t('mk.svc.env_keep') : undefined}
+              value={c.env[e.name] ?? ''}
+              onChange={(ev) => p.onChange({ ...c, env: { ...c.env, [e.name]: ev.target.value } })}
+            />
+          </label>
+        </div>
+      ))}
+      {env.some((e) => e.secret) ? (
+        <div className="row g6 f12 t3" style={{ alignItems: 'flex-start', lineHeight: 1.55 }}>
+          <LockIcon width={12} height={12} style={{ flex: 'none', marginTop: 3 }} />
+          <span>{t('mk.svc.env_sealed', { name: name || t('mk.svc.exec_this') })}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** 用谁的服务 and, on an executor, what its service starts with. */
+export function ServiceSection(p: {
+  s: Service;
+  value: ServiceChoice;
+  executors: ModuleExecutor[] | null;
+  onChange: (v: ServiceChoice) => void;
+}) {
+  const t = useT();
+  if (!waysOf(p.s).length) return null;
+  return (
+    <>
+      <div className="col g10">
+        <span className="mk-sec">{t('mk.svc.title')}</span>
+        <ServicePicker {...p} />
+      </div>
+      <EnvFields {...p} />
+    </>
   );
 }
 
@@ -404,6 +713,7 @@ export function InstallDrawer(p: {
   busy: boolean;
   error: string | null;
   onClose: () => void;
+  loadExecutors: () => Promise<ModuleExecutor[]>;
   onSubmit: (body: InstallModuleRequest) => void;
 }) {
   const t = useT();
@@ -423,9 +733,11 @@ export function InstallDrawer(p: {
     () => new Set(m.host_scopes.map((x) => x.scope)),
   );
   const service = m.service;
-  const [runBy, setRunBy] = useState<RunBy>(service && !service.hosted ? 'self' : 'author');
-  const [url, setUrl] = useState('');
-  const noUrl = !!service && runBy === 'self' && !url.trim();
+  const [choice, setChoice] = useState<ServiceChoice>(() =>
+    service ? firstChoice(service) : { runBy: 'author', url: '', runner: '', env: {} },
+  );
+  const executors = useExecutors(service, p.loadExecutors);
+  const noService = service ? choiceProblem(service, choice, t) : null;
   const missing = [
     ...ours,
     ...secrets.filter((f) => f.scope === 'workspace' && agreed.has(f.key)),
@@ -448,9 +760,7 @@ export function InstallDrawer(p: {
       ...(secrets.length
         ? { secrets: secrets.map((f) => f.key).filter((k) => agreed.has(k)) }
         : {}),
-      ...(service
-        ? { run_by: runBy, ...(runBy === 'self' ? { service_url: url.trim() } : {}) }
-        : {}),
+      ...(service ? choiceBody(service, choice) : {}),
     });
   };
   return (
@@ -471,7 +781,13 @@ export function InstallDrawer(p: {
       footer={
         <>
           <span className="f12 t3 grow">
-            {t(secrets.length ? 'mk.inst.foot_secrets' : 'mk.inst.foot')}
+            {t(
+              service && choice.runBy === 'executor'
+                ? 'mk.inst.foot_exec'
+                : secrets.length
+                  ? 'mk.inst.foot_secrets'
+                  : 'mk.inst.foot',
+            )}
           </span>
           <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
             {t('mk.cancel')}
@@ -479,10 +795,10 @@ export function InstallDrawer(p: {
           <button
             type="button"
             className="cc-btn cc-btn-lg cc-btn-pri"
-            disabled={p.busy || missing.length > 0 || noUrl}
+            disabled={p.busy || missing.length > 0 || !!noService}
             title={
-              noUrl
-                ? t('mk.svc.url_missing')
+              noService
+                ? noService
                 : missing.length
                   ? t('mk.inst.missing', {
                       names: missing.map((f) => f.title).join(t('ob.list_sep')),
@@ -497,11 +813,8 @@ export function InstallDrawer(p: {
         </>
       }
     >
-      {service && waysOf(service).length ? (
-        <div className="col g10">
-          <span className="mk-sec">{t('mk.svc.title')}</span>
-          <ServicePicker s={service} value={runBy} url={url} onChange={setRunBy} onUrl={setUrl} />
-        </div>
+      {service ? (
+        <ServiceSection s={service} value={choice} executors={executors} onChange={setChoice} />
       ) : null}
       {secrets.length ? (
         <div className="col">
