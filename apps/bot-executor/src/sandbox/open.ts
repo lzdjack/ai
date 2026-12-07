@@ -12,6 +12,11 @@ export interface IsolationConfig {
   seatbelt: boolean;
   /** process mode with sandbox-exec: what no run may read besides the user's keys and logins */
   denyRead: string[];
+  /**
+   * process mode with sandbox-exec: directories of every workspace and executor on this machine, read
+   * by a run only where they are its own (06 §5.3a)
+   */
+  shared: string[];
 }
 
 /** Commands steps call that the code image would bring; the engine's own is the engine's to need. */
@@ -36,5 +41,6 @@ export function openSandbox(
     contextDir: at.contextDir,
     seatbelt: c.seatbelt,
     denyRead: c.denyRead,
+    shared: c.shared,
   });
 }

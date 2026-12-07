@@ -2992,6 +2992,23 @@ describe('验证棘轮（M2i-4，06 §5.7）', () => {
     );
     expect(n.rows.some((x) => x.body.includes('demo-web/src/old.test.ts'))).toBe(true);
 
+    // an L2 ticket goes only to an executor that keeps runs apart well enough (M3m): this one says so
+    const host = {
+      os: 'darwin',
+      arch: 'arm64',
+      cpus: 8,
+      memory_gb: 16,
+      cpu_used: 0.1,
+      memory_used: null,
+      slots: 8,
+      isolation: 'process_sandboxed',
+      version: '0.1.0',
+      engine: null,
+    };
+    expect(
+      (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 0, leases: [], host }))
+        .status,
+    ).toBe(200);
     expect((await call('POST', `${ws()}/tickets/${tk.id}/retry`, {})).status).toBe(200);
     await tk.play(tk.flow, sha());
     const d = (await waitStatus(tk.id, 'in_review')) as unknown as Detail;
@@ -3758,6 +3775,7 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
           cpu_used: 0.1,
           memory_used: null,
           slots: 8,
+          isolation: 'process_sandboxed',
           version: '0.1.0',
           engine: { id: engine, name: engine, version: '1.0.0' },
         },

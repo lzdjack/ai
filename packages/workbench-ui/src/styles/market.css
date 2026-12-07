@@ -253,6 +253,18 @@ button.mk-place:hover {
   white-space: pre-wrap;
 }
 
+/* —— 跑在执行器上的服务状态（定稿图 PC-插件市场-执行器上的服务状态）—— */
+.mk-exec-err {
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.mk-exec-bad {
+  color: var(--ink-red);
+}
+
 /* —— 安装填配置与谁能用上（定稿图 PC-插件市场-安装填配置）—— */
 .mk-pol-sel {
   width: 100%;

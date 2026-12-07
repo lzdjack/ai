@@ -5,7 +5,13 @@
 //   on the pushed branch: it must fail on main and pass on the branch.
 import fs from 'node:fs';
 import path from 'node:path';
-import { WORK, installRoundDeps, sh, type Sandbox } from '@cloudcraft/bot-executor';
+import {
+  WORK,
+  installRoundDeps,
+  sh,
+  workspaceCaches,
+  type Sandbox,
+} from '@cloudcraft/bot-executor';
 import type { Config } from '@cloudcraft/config';
 import { PLAN_SCHEMA_VERSION, type Plan } from '@cloudcraft/server';
 import { BUGS_DIR, DEMO_REPOS, git, type Bug } from '../fixtures/lib.ts';
@@ -193,7 +199,7 @@ export async function fixRound(s: RoundSetup, bug: Bug): Promise<RoundResult> {
       sandbox: s.sandbox,
       workDir,
       repos: DEMO_REPOS,
-      cacheRoot: path.join(s.c.CC_DATA_DIR, 'pnpm-store'),
+      cacheRoot: workspaceCaches(s.c.CC_DATA_DIR, s.h.team.ws).deps,
       roundDir: dir,
     });
     if (!deps.ok) {

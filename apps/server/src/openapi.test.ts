@@ -79,6 +79,8 @@ const MOBILE = [
   'POST /v1/workspaces/{ws}/notifications/test',
   // 插件市场与执行器、插件自带界面、紧急回滚
   'GET /v1/workspaces/{ws}/modules',
+  'GET /v1/workspaces/{ws}/module-executors',
+  'PUT /v1/workspaces/{ws}/modules/{id}/runtime',
   'POST /v1/workspaces/{ws}/modules/{id}/install',
   'PUT /v1/workspaces/{ws}/modules/{id}/state',
   'PUT /v1/workspaces/{ws}/modules/{id}/install-policy',

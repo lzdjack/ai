@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { OWNER_LABEL } from '../src/sandbox/orphans.ts';
+import { cachesDir, workspaceCaches } from '../src/sandbox/caches.ts';
 import { processSandbox } from '../src/sandbox/process.ts';
 import { OUT, WORK, type Mount } from '../src/sandbox/sandbox.ts';
 
@@ -45,8 +46,14 @@ afterAll(() => {
 });
 
 const root = (seatbelt: boolean) => path.join(dir, seatbelt ? 'sb' : 'plain');
-const sandboxOf = (seatbelt: boolean) =>
-  processSandbox({ root: root(seatbelt), contextDir: RELAY_DIR, seatbelt, denyRead: [secret] });
+const sandboxOf = (seatbelt: boolean, shared: string[] = []) =>
+  processSandbox({
+    root: root(seatbelt),
+    contextDir: RELAY_DIR,
+    seatbelt,
+    denyRead: [secret],
+    shared,
+  });
 
 const frozenAt = () => path.join(work, 'repo', 'frozen.test.ts');
 const frozen = (): Mount => {
@@ -205,6 +212,53 @@ describe('process sandbox', () => {
       } finally {
         net.close();
         fs.rmSync(outside, { force: true });
+      }
+    },
+  );
+
+  it.runIf(mac)(
+    "sandbox-exec: two workspaces' runs at once, each reads its own cache clone and never the other's",
+    async () => {
+      // what main.ts sets up: every workspace's caches and the work dirs are shared, a run reads in them
+      // only its own run directory and what it mounts
+      const data = path.join(dir, 'data');
+      const caches = workspaceCaches(data, 'ws-a');
+      const other = workspaceCaches(data, 'ws-b');
+      const sandbox = sandboxOf(true, [cachesDir(data), path.join(dir, 'sb')]);
+      const roundOf = (c: typeof caches, ws: string) => {
+        fs.mkdirSync(path.join(c.deps, 'k1'), { recursive: true });
+        fs.writeFileSync(path.join(c.deps, 'k1', 'pkg.txt'), ws);
+        return {
+          host: path.join(c.deps, 'k1'),
+          container: '/deps',
+          env: 'CC_DEPS',
+          readonly: true,
+        };
+      };
+      const a = roundOf(caches, 'ws-a');
+      roundOf(other, 'ws-b');
+      const probe = (theirs: string) =>
+        [
+          'cat "$CC_DEPS/pkg.txt" | sed "s/^/own=/"',
+          `cat ${path.join(theirs, 'k1', 'pkg.txt')} 2>/dev/null && echo other=read || echo other=denied`,
+          `ls ${theirs} >/dev/null 2>&1 && echo list=read || echo list=denied`,
+          `ls ${path.join(dir, 'sb')} >/dev/null 2>&1 && echo runs=read || echo runs=denied`,
+        ].join('\n');
+      const [ra, rb] = await Promise.all([
+        sandbox.run({ image: 'code', network: 'none', mounts: [a], script: probe(other.deps) }),
+        sandbox.run({
+          image: 'code',
+          network: 'none',
+          mounts: [{ ...a, host: path.join(other.deps, 'k1') }],
+          script: probe(caches.deps),
+        }),
+      ]);
+      expect(ra.output).toContain('own=ws-a');
+      expect(rb.output).toContain('own=ws-b');
+      for (const r of [ra, rb]) {
+        expect(r.output).toContain('other=denied');
+        expect(r.output).toContain('list=denied');
+        expect(r.output).toContain('runs=denied');
       }
     },
   );

@@ -10,6 +10,7 @@ import type {
   StepAssignment,
   StepLogSection,
   SupplementAck,
+  RunnerPluginSpec,
 } from '@cloudcraft/core-protocol';
 import { RunnerApiError, type RunnerCredentials, type RunnerTransport } from './transport.ts';
 
@@ -85,10 +86,14 @@ export function startRunnerLoop(o: {
   uploadLog?: (step: StepAssignment, log: StepLogSection[]) => Promise<void>;
   /** the flow's segment left this runner (finished, failed over, or the lease was lost) */
   onSegmentEnd?: (step: StepAssignment) => void;
+  /** true while no new round should be taken (memory above the pause line, 06 §5.3a) */
+  paused?: () => boolean;
   /** how the machine is doing, sent with each heartbeat (设置 → 执行器) */
   host?: () => RunnerHost;
   /** replaces the runner's secret and keys; called when the server asks and nothing is running */
   rotateKeys?: () => Promise<void>;
+  /** the plugin services the server wants running here, with each heartbeat's answer (M3t) */
+  onPlugins?: (plugins: RunnerPluginSpec[]) => void;
   log?: (msg: string) => void;
 }): RunnerLoop {
   const log = o.log ?? (() => {});
@@ -99,6 +104,7 @@ export function startRunnerLoop(o: {
   /** last drain_mode the server reported, to log only the changes */
   let draining = false;
   let idleLogged = false;
+  let pausedLogged = false;
   let timer: NodeJS.Timeout | undefined;
   let ticking: Promise<void> = Promise.resolve();
 
@@ -166,11 +172,15 @@ export function startRunnerLoop(o: {
   }
 
   async function tick(): Promise<number> {
+    const paused = o.paused?.() === true;
+    if (paused !== pausedLogged)
+      log(paused ? 'memory above the pause line: taking no new steps' : 'memory fine again');
+    pausedLogged = paused;
     const told = [...active.values()].flatMap((a) =>
       [...a.fresh].map((id) => ({ running: a, ack: a.acks.get(id)! })),
     );
     const r = await o.transport.heartbeatAndPoll(o.creds, {
-      free_slots: stopped ? 0 : Math.max(0, o.slots - active.size),
+      free_slots: stopped || paused ? 0 : Math.max(0, o.slots - active.size),
       leases: [...active.values()].map((a) => ({
         work_item_id: a.step.work_item_id,
         lease_token: a.step.lease_token,
@@ -185,6 +195,7 @@ export function startRunnerLoop(o: {
           }
         : {}),
     });
+    if (r.plugins) o.onPlugins?.(r.plugins);
     for (const t of told)
       if (t.running.acks.get(t.ack.id) === t.ack) t.running.fresh.delete(t.ack.id);
     for (const s of r.supplements ?? [])

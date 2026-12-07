@@ -108,6 +108,7 @@ const HOST: RunnerHost = {
   cpus: 10,
   memory_gb: 32,
   cpu_used: 0.25,
+  isolation: 'process_sandboxed',
   memory_used: null,
   slots: 2,
   version: '0.0.0',

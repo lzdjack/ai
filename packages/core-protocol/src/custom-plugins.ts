@@ -121,9 +121,27 @@ const Reach = {
   /** one's own (or the shared) token; left out: the saved one of the plugin being changed */
   token: Type.Optional(Token),
 };
-/** 由谁运行 (06 §12.6 第 4 条): the author's service, or one the installing workspace runs itself */
-export const RUN_BY = ['author', 'self'] as const;
+/**
+ * 由谁运行 (06 §12.6 第 4 条): the author's service, one the installing workspace runs itself, or one an
+ * executor of the installing workspace starts after the author's deployment notes (M3t)
+ */
+export const RUN_BY = ['author', 'self', 'executor'] as const;
 export type RunBy = (typeof RUN_BY)[number];
+
+/**
+ * What a deployment's `run` names, as an executor starts it (06 §12.6 第 4 条): `npm:<package>` or a
+ * scoped package (`@scope/name`) — an npm package it runs with npx; an https address — an executable it
+ * downloads; anything else — a container image.
+ */
+export const deployRunOf = (run: string): 'npm' | 'file' | 'image' =>
+  run.startsWith('npm:') || run.startsWith('@')
+    ? 'npm'
+    : run.startsWith('https://')
+      ? 'file'
+      : 'image';
+
+/** An executor can start the service only where the notes say which port it listens on. */
+export const executorDeployable = (d: { port?: number } | null | undefined) => !!d?.port;
 
 /**
  * 部署说明: how somebody else runs the service themselves — an image, npm package or executable, the

@@ -5,6 +5,7 @@
 // write-back carries the lease token and fence it was handed, so a runner that lost its lease cannot
 // write, and is signed with the runner's attest key, so a result nobody signed is refused.
 import { Type, type Static } from 'typebox';
+import { CredentialEnvelope } from './connectors.ts';
 import { EVIDENCE_TYPES } from './round-record.ts';
 
 /** control frames stay small; logs, recordings and bundles go through presigned uploads */
@@ -59,6 +60,65 @@ export type TunnelReply =
   | { id: number; result: unknown }
   | { id: number; error: { status: number; code: string; message: string; data?: unknown } };
 
+/**
+ * A call to a plugin service the executor runs (06 §12.6 第 4 条, M3t): the server sends it down the
+ * tunnel, the executor passes it to the service on its own loopback and sends the answer back. A body
+ * goes in base64 parts so no frame is over RUNNER_FRAME_LIMIT; the first part carries the head.
+ */
+/** base64 characters in one part: with the rest of the frame well under RUNNER_FRAME_LIMIT */
+export const PLUGIN_PART_CHARS = 40 * 1024;
+/** the largest body a plugin call or answer may have (the MCP client's own limit) */
+export const PLUGIN_BODY_LIMIT = 2 * 1024 * 1024;
+const PLUGIN_PARTS_MAX = Math.ceil((PLUGIN_BODY_LIMIT * 4) / 3 / PLUGIN_PART_CHARS) + 1;
+export const TunnelPluginCall = Type.Object({
+  op: Type.Literal('plugin_call'),
+  id: Type.String({ maxLength: 40 }),
+  part: Type.Integer({ minimum: 0 }),
+  parts: Type.Integer({ minimum: 1, maximum: PLUGIN_PARTS_MAX }),
+  head: Type.Optional(
+    Type.Object({
+      module_id: Type.String({ maxLength: 100 }),
+      method: Type.Enum(['POST', 'DELETE']),
+      /** path and query on the service's loopback address */
+      path: Type.String({ maxLength: 500, pattern: '^/' }),
+      headers: Type.Record(Type.String(), Type.String()),
+    }),
+  ),
+  data: Type.String(),
+});
+export type TunnelPluginCall = Static<typeof TunnelPluginCall>;
+/** The service's answer, in parts the same way; status 502 when the executor could not reach it. */
+export const TunnelPluginReply = Type.Object({
+  op: Type.Literal('plugin_reply'),
+  id: Type.String({ maxLength: 40 }),
+  part: Type.Integer({ minimum: 0 }),
+  parts: Type.Integer({ minimum: 1, maximum: PLUGIN_PARTS_MAX }),
+  head: Type.Optional(
+    Type.Object({
+      status: Type.Integer({ minimum: 100, maximum: 599 }),
+      headers: Type.Record(Type.String(), Type.String()),
+    }),
+  ),
+  data: Type.String(),
+});
+export type TunnelPluginReply = Static<typeof TunnelPluginReply>;
+/** A body cut into the parts of TunnelPluginCall / TunnelPluginReply (at least one, maybe empty). */
+export function pluginParts(body: Buffer): string[] {
+  const b64 = body.toString('base64');
+  const out: string[] = [];
+  for (let i = 0; i < b64.length; i += PLUGIN_PART_CHARS)
+    out.push(b64.slice(i, i + PLUGIN_PART_CHARS));
+  return out.length ? out : [''];
+}
+/** Headers a plugin call or answer carries; the rest stay where they are. */
+export const PLUGIN_HEADERS = [
+  'content-type',
+  'accept',
+  'authorization',
+  'mcp-session-id',
+  'mcp-protocol-version',
+] as const;
+
 /** Why the server closed a tunnel; the executor does not dial again with the same secret. */
 export const RUNNER_CLOSE = {
   /** hello missing, late or with a secret that does not match */
@@ -110,6 +170,48 @@ export const LeaseRef = Type.Object({
 });
 export type LeaseRef = Static<typeof LeaseRef>;
 
+/**
+ * How strongly an executor keeps its runs apart from its machine (06 §5.3, `isolation_tier`), weakest
+ * first: process — a host process with a clean environment and its own HOME only; process_sandboxed —
+ * a host process under the OS sandbox (keys unreadable, writes and network fenced); container — Docker,
+ * non-root, no capabilities, its own network.
+ */
+export const ISOLATION_TIERS = ['process', 'process_sandboxed', 'container'] as const;
+export type IsolationTier = (typeof ISOLATION_TIERS)[number];
+/** a tier is at least another when it comes no earlier in ISOLATION_TIERS */
+export const isolationAtLeast = (have: IsolationTier, need: IsolationTier) =>
+  ISOLATION_TIERS.indexOf(have) >= ISOLATION_TIERS.indexOf(need);
+
+/**
+ * A plugin service the executor runs (M3t), as it reports it: the revision it was handed, and whether
+ * it is up — starting until its port answers; failed with why (the service exited or never came up).
+ */
+export const RunnerPluginState = Type.Object({
+  module_id: Type.String({ maxLength: 100 }),
+  revision: Type.String({ maxLength: 64 }),
+  state: Type.Enum(['starting', 'running', 'failed']),
+  error: Type.Optional(Type.String({ maxLength: 300 })),
+});
+export type RunnerPluginState = Static<typeof RunnerPluginState>;
+
+/**
+ * A plugin service the executor is to run (06 §12.6 第 4 条): the whole set comes with every heartbeat,
+ * and one left out is stopped. `deploy` only when the executor does not already run this revision: the
+ * author's notes and the workspace's values for its environment, sealed to the executor's bot_exec key.
+ */
+export const RunnerPluginSpec = Type.Object({
+  module_id: Type.String({ maxLength: 100 }),
+  revision: Type.String({ maxLength: 64 }),
+  deploy: Type.Optional(
+    Type.Object({
+      run: Type.String({ maxLength: 300 }),
+      port: Type.Integer({ minimum: 1, maximum: 65535 }),
+      env: Type.Union([CredentialEnvelope, Type.Null()]),
+    }),
+  ),
+});
+export type RunnerPluginSpec = Static<typeof RunnerPluginSpec>;
+
 /** What the executor's machine is and how busy it is (设置 → 执行器); never a path or an account. */
 export const RunnerHost = Type.Object({
   os: Type.String({ maxLength: 40 }),
@@ -121,7 +223,10 @@ export const RunnerHost = Type.Object({
   /** null where the system does not tell (macOS counts its file cache as used) */
   // null first: the validator would otherwise read it as 0
   memory_used: Type.Union([Type.Null(), Type.Number({ minimum: 0, maximum: 1 })]),
+  /** rounds it fixes at once (the fix slots, 06 §5.3a) */
   slots: Type.Integer({ minimum: 0, maximum: 32 }),
+  /** how its runs are kept apart; null: it runs no sandbox (the release executor) */
+  isolation: Type.Union([Type.Null(), Type.Enum([...ISOLATION_TIERS])]),
   version: Type.String({ maxLength: 40 }),
   /** the engine plugin it loaded; the release executor has none */
   engine: Type.Union([
@@ -132,6 +237,8 @@ export const RunnerHost = Type.Object({
     }),
     Type.Null(),
   ]),
+  /** the plugin services it runs for the workspace (M3t) and how each is doing */
+  plugins: Type.Optional(Type.Array(RunnerPluginState, { maxItems: 50 })),
 });
 export type RunnerHost = Static<typeof RunnerHost>;
 
@@ -237,6 +344,8 @@ export const HeartbeatResponse = Type.Object({
       }),
     ),
   ),
+  /** the plugin services it is to run (M3t); left out by the release executor, which runs none */
+  plugins: Type.Optional(Type.Array(RunnerPluginSpec)),
 });
 export type HeartbeatResponse = Static<typeof HeartbeatResponse>;
 

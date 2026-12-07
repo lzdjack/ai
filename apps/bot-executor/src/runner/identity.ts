@@ -76,7 +76,7 @@ export async function loadOrEnroll(o: {
   enrollToken?: string;
   /** which key domain this process holds (06 §2.10): the Bot executor or the release executor */
   keyRole?: KeyRole;
-}): Promise<RunnerCredentials & { enrolled: boolean }> {
+}): Promise<RunnerCredentials & { enrolled: boolean; workspaceId: string }> {
   const role = o.keyRole ?? 'bot_exec';
   const p = files(o.dir, role);
   if (fs.existsSync(p.cred) && !o.enrollToken) {
@@ -100,6 +100,7 @@ export async function loadOrEnroll(o: {
         throw new Error('this executor has no attest key: enroll it again with a new token');
       return {
         runnerId: now.runnerId,
+        workspaceId: now.workspaceId,
         secret: now.secret,
         attestKey: fs.readFileSync(p.attest, 'utf8'),
         enrolled: false,
@@ -122,7 +123,13 @@ export async function loadOrEnroll(o: {
     { server: o.server, runnerId: r.runner_id, workspaceId: r.workspace_id, secret: f.secret },
     f,
   );
-  return { runnerId: r.runner_id, secret: f.secret, attestKey: f.attestKey, enrolled: true };
+  return {
+    runnerId: r.runner_id,
+    workspaceId: r.workspace_id,
+    secret: f.secret,
+    attestKey: f.attestKey,
+    enrolled: true,
+  };
 }
 
 /**

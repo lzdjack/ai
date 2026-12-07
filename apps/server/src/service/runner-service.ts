@@ -4,11 +4,17 @@
 // together with advance(). Its keys are replaced when they are older than the workspace allows.
 import crypto from 'node:crypto';
 import {
+  DEFAULT_RISK_RULES,
   KERNEL_GIT,
   ENROLL_TOKEN_PREFIX,
   STEP_OUTPUT_LIMIT,
   WORKSPACE_LOST,
   attestedBytes,
+  isolationAtLeast,
+  type IsolationTier,
+  type RiskRules,
+  type RunnerPluginSpec,
+  type RunnerPluginState,
   type CompleteStepRequest,
   type CredentialEnvelope,
   type FetchCredentialRequest,
@@ -22,7 +28,7 @@ import {
   type SkillsSnapshot,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
   withEnrollTx,
@@ -34,11 +40,13 @@ import {
 import {
   connectors,
   nodeRuns,
+  projects,
   rounds,
   runnerKeys,
   runners,
   secretDeliveries,
   secretItems,
+  workspaceModules,
 } from '../db/schema/index.ts';
 import { gatewayOf } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
@@ -66,11 +74,16 @@ import {
   getRunner,
   lockFlowOfWork,
   lockHeldLease,
+  pluginRevision,
   renewLeases,
   touchRunner,
 } from '../repo/runner-repo.ts';
 import { connectorsIn } from './workspace-connectors.ts';
-/** How long a round waits before it is offered again when this executor runs another engine. */
+import { installedRows, mcpOf } from './custom-plugins.ts';
+/**
+ * How long a round waits before it is offered again when this executor runs another engine or keeps
+ * runs apart less strongly than the round's risk asks for.
+ */
 const ENGINE_WAIT_SECONDS = 15;
 
 export interface RunnerSettings {
@@ -228,6 +241,7 @@ export async function heartbeatAndPoll(
   s: RunnerSettings,
   auth: { runnerId: string; secret: string },
   req: HeartbeatRequest,
+  masterKey: Buffer,
 ): Promise<HeartbeatResponse> {
   // first and on its own: it locks rounds, which a write-back locks after the work item
   if (req.supplements?.length)
@@ -246,6 +260,9 @@ export async function heartbeatAndPoll(
     if (!runner.drainMode && !due)
       assigned.push(...(await claimSteps(tx, ctx, s, runner, req.free_slots)));
     const supplements = await unreadSupplements(tx, [...renewed]);
+    const plugins = runner.runnerRoles.includes('bot')
+      ? await pluginsToRun(tx, masterKey, auth.runnerId, req.host?.plugins ?? [])
+      : null;
     return {
       lost,
       assigned,
@@ -253,8 +270,84 @@ export async function heartbeatAndPoll(
       ...(runner.drainMode ? { drain_mode: true } : {}),
       ...(due && renewed.size === 0 ? { rotate_keys: true } : {}),
       ...(supplements.length ? { supplements } : {}),
+      ...(plugins ? { plugins } : {}),
     };
   });
+}
+
+/**
+ * The plugin services this executor is to run (06 §12.6 第 4 条, M3t): every enabled plugin the workspace
+ * runs on it. A revision names what it is started with — the version, the deployment notes and the
+ * environment — and only a revision the executor does not run yet comes with the notes and the
+ * environment, sealed to its bot_exec key and recorded like any secret it is handed (06 §2.10).
+ */
+async function pluginsToRun(
+  tx: Tx,
+  masterKey: Buffer,
+  runnerId: string,
+  running: RunnerPluginState[],
+): Promise<RunnerPluginSpec[]> {
+  const mine = await tx
+    .select({
+      moduleId: workspaceModules.moduleId,
+      secretId: workspaceModules.deploySecretId,
+      workspaceId: workspaceModules.workspaceId,
+    })
+    .from(workspaceModules)
+    .where(
+      and(
+        eq(workspaceModules.runnerId, runnerId),
+        eq(workspaceModules.runBy, 'executor'),
+        eq(workspaceModules.status, 'enabled'),
+        isNull(workspaceModules.deletedAt),
+      ),
+    );
+  if (!mine.length) return [];
+  const pkgs = new Map((await installedRows(tx)).map((r) => [r.moduleId, r]));
+  const out: RunnerPluginSpec[] = [];
+  for (const m of mine) {
+    const p = pkgs.get(m.moduleId);
+    const spec = p?.kind === 'mcp' ? mcpOf(p) : null;
+    if (!p || !spec?.deploy?.port) continue;
+    const deploy = { run: spec.deploy.run, port: spec.deploy.port };
+    const [secret] = m.secretId
+      ? await tx.select().from(secretItems).where(eq(secretItems.id, m.secretId))
+      : [];
+    const revision = pluginRevision(m.moduleId, p.version, deploy, secret ?? null);
+    if (running.some((r) => r.module_id === m.moduleId && r.revision === revision)) {
+      out.push({ module_id: m.moduleId, revision });
+      continue;
+    }
+    let env: CredentialEnvelope | null = null;
+    if (secret?.ciphertext && secret.wrappedDek) {
+      const value = openSecret(masterKey, {
+        ciphertext: secret.ciphertext,
+        wrappedDek: secret.wrappedDek,
+      });
+      const key = await botKeyOf(tx, runnerId);
+      env = sealToRunner(key.publicKey, key.keyFingerprint, secret.id, {
+        env: value.env ?? {},
+      });
+      await tx
+        .insert(secretDeliveries)
+        .values({
+          workspaceId: m.workspaceId,
+          secretId: secret.id,
+          runnerId,
+          keyEpoch: secret.keyEpoch,
+        })
+        .onConflictDoUpdate({
+          target: [
+            secretDeliveries.workspaceId,
+            secretDeliveries.secretId,
+            secretDeliveries.runnerId,
+          ],
+          set: { lastDeliveredAt: sql`now()`, keyEpoch: secret.keyEpoch },
+        });
+    }
+    out.push({ module_id: m.moduleId, revision, deploy: { ...deploy, env } });
+  }
+  return out;
 }
 
 /** Leases up to `limit` sandbox steps of the kinds the runner's roles take. */
@@ -305,6 +398,33 @@ export async function preparedBranch(tx: Tx, flowId: string, plan: Plan): Promis
   return typeof branch === 'string' && branch ? branch : null;
 }
 
+/**
+ * The weakest isolation a round may run in (06 §5.3, §13.6 item 15): the project's rule for the
+ * ticket's risk. A round's own level is known only once it is delivered, so the ticket counts at the
+ * highest level an earlier round of it was delivered at, L0 before any.
+ */
+async function isolationNeeded(
+  tx: Tx,
+  flow: { projectId: string; ticketId: string | null },
+): Promise<IsolationTier> {
+  const [p] = await tx
+    .select({ rules: projects.riskRules })
+    .from(projects)
+    .where(eq(projects.id, flow.projectId));
+  const tiers = {
+    ...DEFAULT_RISK_RULES.isolation,
+    ...((p?.rules ?? {}) as RiskRules).isolation,
+  };
+  const delivered = flow.ticketId
+    ? await tx
+        .selectDistinct({ level: rounds.riskLevel })
+        .from(rounds)
+        .where(and(eq(rounds.ticketId, flow.ticketId), isNotNull(rounds.riskLevel)))
+    : [];
+  const level = (['L2', 'L1'] as const).find((l) => delivered.some((d) => d.level === l)) ?? 'L0';
+  return tiers[level] ?? 'process';
+}
+
 async function assignment(
   tx: Tx,
   ctx: ActorCtx,
@@ -329,20 +449,22 @@ async function assignment(
     await defer(tx, item.id, 3);
     return null;
   }
+  const [r] = await tx.select({ host: runners.host }).from(runners).where(eq(runners.id, runnerId));
+  const host = r?.host as RunnerHost | null;
   // 按单选模型 (M2f-2): a round whose route names an engine starts only on an executor that runs it;
   // the rest of the segment stays there (next)
   if (flow.kind === 'round' && !next) {
     const engine = plan.nodes.find((n) => n.node_kind === 'ai_agent' && n.config?.engine_id)?.config
       ?.engine_id;
-    if (typeof engine === 'string') {
-      const [r] = await tx
-        .select({ host: runners.host })
-        .from(runners)
-        .where(eq(runners.id, runnerId));
-      if ((r?.host as RunnerHost | null)?.engine?.id !== engine) {
-        await defer(tx, item.id, ENGINE_WAIT_SECONDS);
-        return null;
-      }
+    if (typeof engine === 'string' && host?.engine?.id !== engine) {
+      await defer(tx, item.id, ENGINE_WAIT_SECONDS);
+      return null;
+    }
+    // 按风险匹配隔离等级 (M3m): a segment starts only on an executor that keeps runs apart at least
+    // as strongly as the project asks for the ticket's risk; one that never said counts as the weakest
+    if (!isolationAtLeast(host?.isolation ?? 'process', await isolationNeeded(tx, flow))) {
+      await defer(tx, item.id, ENGINE_WAIT_SECONDS);
+      return null;
     }
   }
   // a step run again after its workspace was dropped builds it on the branch this round's prepare
@@ -391,7 +513,10 @@ async function assignment(
   }
   let repos = plan.repos ?? [];
   if (isPluginRun(flow)) ({ config, repos } = await prepareCommand(tx, ctx, run, flow, node));
-  const taken = await updateRow(tx, ctx, nodeRuns, run.id, { executorId: runnerId });
+  const taken = await updateRow(tx, ctx, nodeRuns, run.id, {
+    executorId: runnerId,
+    isolationTier: host?.isolation ?? null,
+  });
   // handing a delivery step out also starts its release record
   await publishNodeRun(tx, ctx, flow.ticketId, taken);
   return {

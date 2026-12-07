@@ -1920,6 +1920,8 @@ interface Pending {
   verdict: Record<string, unknown>;
   digests: Record<string, unknown>;
   verifyNodeRunId: string;
+  /** how the executor that replayed it keeps runs apart (node_runs.isolation_tier) */
+  verifyIsolation: string | null;
   /** the executor's signature of the replay result; none when a person replayed it */
   attestation: Attestation | null;
   rules: RiskRules;
@@ -2043,6 +2045,7 @@ async function deliverOne(
     return {
       round,
       verifyNodeRunId: verify.id,
+      verifyIsolation: verify.isolationTier,
       attestation: item!.payload.attestation ?? null,
       // the review levels the workspace sets apply to every project (配置下发)
       rules: { ...((project?.rules ?? {}) as RiskRules), ...(await workspaceRiskRules(tx)) },
@@ -2181,6 +2184,7 @@ async function recordDelivery(
     projectId: round.projectId,
     roundId: round.id,
     nodeRunId: p.verifyNodeRunId,
+    isolationTier: p.verifyIsolation,
     verdict: p.verdict,
     digests: p.digests,
     passed: true,

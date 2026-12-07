@@ -24,7 +24,7 @@ import {
   type RotateKeysRequest,
   type RotateKeysResponse,
 } from '@cloudcraft/core-protocol';
-import { tunnelClient } from './tunnel.ts';
+import { tunnelClient, type PluginCall, type PluginReply } from './tunnel.ts';
 
 /** A refused call; `code` is the server's ApiError code (e.g. runner.lease_lost). */
 export class RunnerApiError extends Error {
@@ -66,6 +66,8 @@ export function runnerTransport(
   o: {
     /** the server closed the tunnel for good: the runner was unbound or its secret stopped working */
     onRefused?: (e: RunnerApiError) => void;
+    /** a call to one of the plugin services this executor runs (M3t) */
+    onPluginCall?: (call: PluginCall) => Promise<PluginReply>;
   } = {},
 ) {
   const tunnel = tunnelClient(server, o);

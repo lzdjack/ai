@@ -18,6 +18,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { deletion, enumCheck, projects, users, workspaces, workspaceTable } from './tenant.ts';
 import { repos, secretItems } from './sources.ts';
+import { runners } from './runner.ts';
 import { environments, tickets } from './tickets.ts';
 
 /**
@@ -66,10 +67,13 @@ export const workspaceModules = workspaceTable(
       .default({ mode: 'auto', role_ids: [], department_ids: [] }),
     /**
      * 由谁运行 (06 §12.6 第 4 条), for a remote package made elsewhere: author — the author's service;
-     * self — the workspace's own, at service_url
+     * self — the workspace's own, at service_url; executor — started by runner_id after the author's
+     * deployment notes (M3t), with the environment in deploy_secret_id (workspace_secret)
      */
     runBy: text().notNull().default('author'),
     serviceUrl: text(),
+    runnerId: uuid(),
+    deploySecretId: uuid(),
     /** 调用配额 (06 §12.6 第 5 条); null: the defaults (CALL_LIMIT_DEFAULTS) */
     callLimits: jsonb().$type<{
       timeout_seconds: number;
@@ -80,11 +84,25 @@ export const workspaceModules = workspaceTable(
   (t) => [
     uniqueIndex('workspace_modules_module_key').on(t.workspaceId, t.moduleId),
     enumCheck('workspace_modules_status_check', 'status', ['enabled', 'disabled', 'uninstalled']),
-    enumCheck('workspace_modules_run_by_check', 'run_by', ['author', 'self']),
+    enumCheck('workspace_modules_run_by_check', 'run_by', ['author', 'self', 'executor']),
     check(
       'workspace_modules_service_url_check',
       sql`(run_by = 'self') = (service_url is not null)`,
     ),
+    check(
+      'workspace_modules_runner_check',
+      sql`(run_by = 'executor') = (runner_id is not null) and (deploy_secret_id is null or run_by = 'executor')`,
+    ),
+    foreignKey({
+      name: 'workspace_modules_runner_fk',
+      columns: [t.workspaceId, t.runnerId],
+      foreignColumns: [runners.workspaceId, runners.id],
+    }),
+    foreignKey({
+      name: 'workspace_modules_deploy_secret_fk',
+      columns: [t.workspaceId, t.deploySecretId],
+      foreignColumns: [secretItems.workspaceId, secretItems.id],
+    }),
   ],
 );
 

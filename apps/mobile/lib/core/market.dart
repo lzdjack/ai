@@ -38,7 +38,19 @@ int _rank(ModuleRow m) {
   return (c.runtimes?.isNotEmpty ?? false) ? 2 : 3;
 }
 
-List<MarketGroup> groupMarket(List<ModuleRow> shown, L l) {
+/// 跑在我们的执行器上 is on offer when the deploy notes give the port the service listens on (core-protocol
+/// `executorDeployable`, M3t).
+bool executorDeployable(McpDeploy? d) => (d?.port ?? 0) > 0;
+
+/// The executor an installed plugin's service runs on, and how it is doing; null for any other way.
+ModuleServiceExecutor? executorOf(ModuleRow m) =>
+    isInstalled(m) && m.service?.runBy == ModuleServiceRunBy.executor ? m.service!.executor : null;
+
+/// The market's groups; with `byExecutor` (已安装) the plugins running on the workspace's executors come first, in a
+/// group of their own (定稿图 `移动端-插件跑在执行器上` screen 2).
+List<MarketGroup> groupMarket(List<ModuleRow> all, L l, {bool byExecutor = false}) {
+  final onExec = byExecutor ? all.where((m) => executorOf(m) != null).toList() : const <ModuleRow>[];
+  final shown = byExecutor ? all.where((m) => executorOf(m) == null).toList() : all;
   final markets = <String, String>{};
   for (final m in shown) {
     final mk = m.market;
@@ -51,6 +63,7 @@ List<MarketGroup> groupMarket(List<ModuleRow> shown, L l) {
     _ => l.mkGroupCommunity,
   };
   return [
+    MarketGroup(key: 'executor', label: l.mkSvcExecutor, items: onExec),
     for (final o in marketOrigins)
       MarketGroup(key: o.json!, label: label(o), items: shown.where((m) => m.origin == o).toList()),
     for (final e in markets.entries)
@@ -65,7 +78,7 @@ List<MarketGroup> groupMarket(List<ModuleRow> shown, L l) {
 /// What it adds, as one line: a manifest has no written description.
 String kindsOf(ModuleRow m, L l) {
   final c = m.contributes;
-  final caps = (c.capabilities ?? const <Capabilities>[]).where((x) => x.kind != Kind2.event).length;
+  final caps = (c.capabilities ?? const <PluginCapability>[]).where((x) => x.kind != PluginCapabilityKind.event).length;
   return [
     if (m.custom != null) m.custom!.kind.json == 'yaml' ? l.mkOwnKindYaml : l.mkOwnKindMcp,
     for (final x in c.connectors ?? const <Connectors2>[])
@@ -157,16 +170,17 @@ bool settingFilled(Object? v) => v is bool || (v is num && v.isFinite) || (v is 
     : (scopes: 0, keys: 0);
 
 /// 「能做的事」: its tools and commands; events are not something it does.
-List<Capabilities> capsOf(ModuleRow m) => [
-  for (final c in m.contributes.capabilities ?? const <Capabilities>[])
-    if (c.kind != Kind2.event) c,
+List<PluginCapability> capsOf(ModuleRow m) => [
+  for (final c in m.contributes.capabilities ?? const <PluginCapability>[])
+    if (c.kind != PluginCapabilityKind.event) c,
 ];
 
 /// What one of its permissions lets do: 只读 when every tool behind it only reads.
 bool readsOnly(ModuleRow m, ModulePermissionRow p) {
   final tools = [
-    for (final c in m.contributes.capabilities ?? const <Capabilities>[])
-      if (c.kind != Kind2.event && c.requiredPermission != null && p.key.endsWith(c.requiredPermission!)) c,
+    for (final c in m.contributes.capabilities ?? const <PluginCapability>[])
+      if (c.kind != PluginCapabilityKind.event && c.requiredPermission != null && p.key.endsWith(c.requiredPermission!))
+        c,
   ];
   return tools.isNotEmpty && tools.every((c) => c.readOnly ?? false);
 }
@@ -218,6 +232,27 @@ String policyLine(InstallPolicy p, Audience? a, L l) {
   final list = names.join(l.obListSep);
   if (p.mode == InstallPolicyMode.self) return names.isEmpty ? l.mkPolicySelfAll : l.mkPolicySelfSome(list);
   return names.isEmpty ? l.mkPolicyAutoAll : l.mkPolicyAutoSome(list);
+}
+
+/// The workspace's executors a plugin's service may run on, for 跑在我们的执行器上 (06 §12.6 第 4 条).
+final moduleExecutorsProvider = FutureProvider.autoDispose<List<ModuleExecutor>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId))!;
+  try {
+    return (await ref.read(apiProvider).moduleExecutors.getWorkspacesModuleExecutors(ws: ws)).items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
+/// 「今天 09:42」: when an executor was last seen.
+String seenAt(DateTime at, L l) {
+  final t = at.toLocal();
+  final now = DateTime.now();
+  final time = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  final days = DateTime(now.year, now.month, now.day).difference(DateTime(t.year, t.month, t.day)).inDays;
+  if (days == 0) return l.mMkSeenToday(time);
+  if (days == 1) return l.mMkSeenYesterday(time);
+  return l.mMkSeenDate('${t.month}', '${t.day}', time);
 }
 
 /// Every plugin the caller may see, as the computer's market reads them.

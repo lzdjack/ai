@@ -8,6 +8,7 @@ import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
 import { WORK, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import type { GitAuth } from '../runner/credentials.ts';
+import type { SlotPool } from '../runner/slots.ts';
 import { clone } from './git.ts';
 
 const TAIL = 2000;
@@ -23,6 +24,8 @@ export interface TrialBuildOptions {
   gitAuth: GitAuth;
   /** labels for every run of this executor (crash cleanup) */
   labels?: Record<string, string>;
+  /** each build waits for a build slot (06 §5.3a) */
+  slots: SlotPool;
 }
 
 export function trialBuild(o: TrialBuildOptions): StepHandler {
@@ -59,14 +62,16 @@ export function trialBuild(o: TrialBuildOptions): StepHandler {
 
       const builds = [];
       for (const r of step.repos) {
-        const b = await o.sandbox.run({
-          image: 'code',
-          network: 'none',
-          mounts: deps.mounts,
-          script: `cd "$${WORK.env}"/${sh(r.name)} && ${r.build_command}`,
-          signal,
-          labels: o.labels,
-        });
+        const b = await o.slots.hold('build', signal, () =>
+          o.sandbox.run({
+            image: 'code',
+            network: 'none',
+            mounts: deps.mounts,
+            script: `cd "$${WORK.env}"/${sh(r.name)} && ${r.build_command}`,
+            signal,
+            labels: o.labels,
+          }),
+        );
         builds.push({
           repo: r.name,
           ok: b.ok,

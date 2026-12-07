@@ -4,7 +4,7 @@ import { BotQuestionView } from './api-assistant.ts';
 import { AttachmentIds, TicketAttachment } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { Nullable, Page } from './schema-kit.ts';
-import { SUPPLEMENT_STATUSES } from './runner-transport.ts';
+import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
 
 export const TICKET_STATUSES = [
@@ -169,6 +169,12 @@ export interface RiskRules {
    * confirmed twice (01 §16.4 item 2); false (default): the phone sends it back or hands it to PC
    */
   mobile_l2_approve?: boolean;
+  /**
+   * the weakest isolation an executor may run a round of each risk level in (06 §5.3, §13.6 item 15).
+   * A round's level is known once it is delivered; until then it counts as the highest level an earlier
+   * round of the ticket was delivered at, L0 for the first one
+   */
+  isolation?: Partial<Record<RiskLevel, IsolationTier>>;
 }
 
 /** A repro test of an earlier round the host keeps running; frozen into the round's plan. */
@@ -191,6 +197,8 @@ export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   ratchet_skip: ['approach_rejected'],
   ratchet: true,
   mobile_l2_approve: false,
+  // a ticket whose fix was L2 before is fixed again only where keys and the network are fenced
+  isolation: { L0: 'process', L1: 'process', L2: 'process_sandboxed' },
 };
 
 /** One repo's facts of a delivery: read by the host from git and checked against the remote branch. */

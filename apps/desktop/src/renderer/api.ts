@@ -38,6 +38,7 @@ import type {
   Me,
   UpdatePreferencesRequest,
   PluginInfo,
+  ModuleExecutorList,
   ModuleList,
   ModuleRow,
   RecommendedModuleList,
@@ -633,6 +634,9 @@ export function marketCalls(ws: string): MarketCalls {
     modules: () => call<ModuleList>('GET', w),
     install: (id, body) => call<ModuleRow>('POST', `${of(id)}/install`, body),
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),
+    executors: () =>
+      call<ModuleExecutorList>('GET', `/v1/workspaces/${ws}/module-executors`).then((l) => l.items),
+    setRuntime: (id, body) => call<ModuleRow>('PUT', `${of(id)}/runtime`, body),
     upgrade: (id, rev, approve) => {
       const q = new URLSearchParams({
         ...(rev === null ? {} : { rev: String(rev) }),

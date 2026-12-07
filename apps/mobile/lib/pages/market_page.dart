@@ -58,7 +58,8 @@ class _MarketPageState extends ConsumerState<MarketPage> {
             (word.isEmpty || '${m.name} ${m.id} ${kindsOf(m, l)}'.toLowerCase().contains(word)))
           m,
     ];
-    final groups = groupMarket(shown, l);
+    final groups = groupMarket(shown, l, byExecutor: _filter == _Filter.installed);
+    final onExec = groups.any((g) => g.key == 'executor');
     return CcPushedPage(
       child: Column(
         children: [
@@ -144,7 +145,12 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                             children: [
                               for (final (i, m) in g.items.indexed) ...[
                                 if (i > 0) Container(height: 1, margin: const EdgeInsets.only(left: 59), color: c.hair),
-                                _MarketRow(m: m, onTap: () => _open(m), onInstall: () => _open(m, install: true)),
+                                _MarketRow(
+                                  m: m,
+                                  onExec: g.key == 'executor',
+                                  onTap: () => _open(m),
+                                  onInstall: () => _open(m, install: true),
+                                ),
                               ],
                             ],
                           ),
@@ -154,7 +160,10 @@ class _MarketPageState extends ConsumerState<MarketPage> {
                       if (_filter == _Filter.installed && groups.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(6, 12, 6, 0),
-                          child: Text(l.mMkOnPc, style: TextStyle(fontSize: 12, color: c.text3, height: 1.55)),
+                          child: Text(
+                            onExec ? l.mMkOnPcExec : l.mMkOnPc,
+                            style: TextStyle(fontSize: 12, color: c.text3, height: 1.55),
+                          ),
                         ),
                     ],
                   ),
@@ -172,8 +181,11 @@ class _MarketPageState extends ConsumerState<MarketPage> {
 /// computer's order, 定稿图 `移动端-插件状态与部署说明` screen 1), else ✓ 已装, 安装, or a chevron for a community
 /// plugin (it is looked at before it is installed: its data goes to the author's servers).
 class _MarketRow extends StatelessWidget {
-  const _MarketRow({required this.m, required this.onTap, required this.onInstall});
+  const _MarketRow({required this.m, required this.onTap, required this.onInstall, this.onExec = false});
   final ModuleRow m;
+
+  /// in 跑在我们的执行器上: the executor stands where the source tag would (定稿图 screen 2)
+  final bool onExec;
   final VoidCallback onTap;
   final VoidCallback onInstall;
 
@@ -182,8 +194,11 @@ class _MarketRow extends StatelessWidget {
     final l = L.of(context);
     final c = context.cc;
     final wait = waitingOf(m);
+    final exec = executorOf(m);
     final Widget right = m.state == ModuleRowState.disabled
         ? CcTag(l.mkBadgeDisabled)
+        : exec != null && exec.state != ModuleServiceExecutorState.running
+        ? execTag(exec, l)
         : wait.scopes + wait.keys > 0
         ? CcTag(l.mkBadgeWaiting, tone: CcTagTone.orange)
         : m.review?.isNotEmpty ?? false
@@ -192,6 +207,8 @@ class _MarketRow extends StatelessWidget {
         ? CcTag(l.mkBadgeUpgrade, tone: CcTagTone.orange)
         : m.undeclared
         ? CcTag(l.mkBadgeUndeclared, tone: CcTagTone.orange)
+        : exec != null
+        ? execTag(exec, l)
         : isInstalled(m)
         ? Row(
             mainAxisSize: MainAxisSize.min,
@@ -251,12 +268,12 @@ class _MarketRow extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        ?sourceTag(m, l),
+                        if (!onExec) ?sourceTag(m, l),
                       ],
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      kindsOf(m, l),
+                      exec?.name ?? kindsOf(m, l),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: c.text3),
@@ -273,6 +290,15 @@ class _MarketRow extends StatelessWidget {
     );
   }
 }
+
+/// How the service on an executor is doing (定稿图 `移动端-插件跑在执行器上` screen 2): 运行中, 启动中, 启动失败 or
+/// 执行器离线.
+CcTag execTag(ModuleServiceExecutor x, L l) => switch (x.state) {
+  ModuleServiceExecutorState.failed => CcTag(l.mkBadgeExecFailed, tone: CcTagTone.red),
+  ModuleServiceExecutorState.offline => CcTag(l.mkBadgeExecOffline),
+  ModuleServiceExecutorState.starting => CcTag(l.mkBadgeExecStarting, tone: CcTagTone.blue),
+  _ => CcTag(l.mkSrcStateRunning, tone: CcTagTone.green),
+};
 
 /// 「官方认证」 (blue, with the shield) or 「社区」 (gray) after a plugin's name.
 Widget? sourceTag(ModuleRow m, L l) => m.official

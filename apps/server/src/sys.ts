@@ -28,6 +28,7 @@ import { ensureDigests, runDigests } from './service/platform-digest-service.ts'
 import { deliveryStepInterrupted } from './service/release-step-service.ts';
 import { runSecondReviews, type SecondReviewSettings } from './service/second-review-service.ts';
 import { deliverRounds, roundStepFinished } from './service/ticket-service.ts';
+import { relayFrom } from './service/runner-relay.ts';
 
 export interface SysLoop {
   stop(): Promise<void>;
@@ -64,6 +65,8 @@ export function startSysLoop(
   },
 ): SysLoop {
   const owner = `cc-sys:${os.hostname()}:${process.pid}`;
+  // plugin steps and events may call services on executors, whose tunnels cc-app holds (M3t)
+  const unrelay = relayFrom(db);
   let running: Promise<unknown> = Promise.resolve();
   const timer = setInterval(() => {
     running = running.then(() =>
@@ -224,6 +227,7 @@ export function startSysLoop(
   }, o.streamIntervalMs ?? 200);
   return {
     async stop() {
+      await unrelay();
       clearInterval(timer);
       clearInterval(relay);
       if (deliver) clearInterval(deliver);

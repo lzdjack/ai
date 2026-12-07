@@ -17,7 +17,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { WORK, installRoundDeps, loadRuntime, sh, type Sandbox } from '@cloudcraft/bot-executor';
+import {
+  WORK,
+  installRoundDeps,
+  loadRuntime,
+  sh,
+  workspaceCaches,
+  type Sandbox,
+} from '@cloudcraft/bot-executor';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import {
@@ -448,7 +455,7 @@ await withSim(c, async (simBase) => {
       sandbox: sandbox(),
       workDir,
       repos: names,
-      cacheRoot: path.join(c.CC_DATA_DIR, 'pnpm-store'),
+      cacheRoot: workspaceCaches(c.CC_DATA_DIR, h.team.ws).deps,
       roundDir: path.join(dir, 'check'),
     });
     if (!deps.ok) return done('hidden', `复核装依赖失败：${deps.label}`);

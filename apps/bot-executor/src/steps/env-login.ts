@@ -7,6 +7,7 @@ import { runBrowserLogin } from '@cloudcraft/browser-sandbox';
 import type { EnvLoginResult, EnvLoginTarget, StepAssignment } from '@cloudcraft/core-protocol';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
+import type { SlotPool } from '../runner/slots.ts';
 import type { RunnerCredentials, RunnerTransport } from '../runner/transport.ts';
 import { agentSandbox, type Sandbox } from '../sandbox/sandbox.ts';
 
@@ -17,6 +18,8 @@ export interface EnvLoginOptions {
   keyFile: string;
   sandbox: Sandbox;
   labels?: Record<string, string>;
+  /** the sign-ins wait for a browser slot (06 §5.3a) */
+  slots: SlotPool;
 }
 
 export function envLogin(o: EnvLoginOptions): StepHandler {
@@ -32,42 +35,51 @@ export function envLogin(o: EnvLoginOptions): StepHandler {
       limits: { memory: '2g', timeoutMs: 3 * 60_000 },
     });
     const results: EnvLoginResult[] = [];
-    for (const t of targets) {
-      if (signal.aborted) break;
-      const ids = {
-        credential_ref: t.credential_ref,
-        ...(t.account_id ? { account_id: t.account_id } : {}),
-      };
-      let secret: string;
-      try {
-        const env = await o.transport.fetchCredential(o.creds, {
-          work_item_id: step.work_item_id,
-          lease_token: step.lease_token,
-          fence: step.fence,
-          secret_id: t.credential_ref,
-        });
-        secret = String(openFromServer(fs.readFileSync(o.keyFile, 'utf8'), env).secret ?? '');
-      } catch (e) {
-        results.push({
-          ...ids,
-          state: 'failed',
-          opened: false,
-          error: `credential: ${(e as Error).message}`.slice(0, 500),
-          ms: 0,
-        });
-        continue;
-      }
-      const r = await runBrowserLogin({
-        sandbox,
-        entryUrl: t.entry_url,
-        credentialType: t.credential_type,
-        ...(t.account_name ? { accountName: t.account_name } : {}),
-        secret,
-        signal,
-      });
-      results.push({ ...ids, ...r });
+    const free = await o.slots.take('browser', signal);
+    try {
+      await signIn();
+    } finally {
+      free();
     }
     if (signal.aborted) return { outcome: 'failed', output: { results }, error: 'aborted' };
     return { outcome: 'done', output: { results } };
+
+    async function signIn() {
+      for (const t of targets) {
+        if (signal.aborted) break;
+        const ids = {
+          credential_ref: t.credential_ref,
+          ...(t.account_id ? { account_id: t.account_id } : {}),
+        };
+        let secret: string;
+        try {
+          const env = await o.transport.fetchCredential(o.creds, {
+            work_item_id: step.work_item_id,
+            lease_token: step.lease_token,
+            fence: step.fence,
+            secret_id: t.credential_ref,
+          });
+          secret = String(openFromServer(fs.readFileSync(o.keyFile, 'utf8'), env).secret ?? '');
+        } catch (e) {
+          results.push({
+            ...ids,
+            state: 'failed',
+            opened: false,
+            error: `credential: ${(e as Error).message}`.slice(0, 500),
+            ms: 0,
+          });
+          continue;
+        }
+        const r = await runBrowserLogin({
+          sandbox,
+          entryUrl: t.entry_url,
+          credentialType: t.credential_type,
+          ...(t.account_name ? { accountName: t.account_name } : {}),
+          secret,
+          signal,
+        });
+        results.push({ ...ids, ...r });
+      }
+    }
   };
 }

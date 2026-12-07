@@ -29,6 +29,7 @@ import {
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { OUT, WORK, agentSandbox, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import type { GitAuth } from '../runner/credentials.ts';
+import type { SlotPool } from '../runner/slots.ts';
 import { diffSnapshot } from './diff-snapshot.ts';
 import { git } from './git.ts';
 import { runRatchet } from './ratchet.ts';
@@ -58,6 +59,8 @@ export interface ReplayOptions {
   ) => Promise<void>;
   /** records the browser runs (06 §5.2): the video needs it, replay.json does not */
   ffmpeg?: string;
+  /** builds, browsers and video encodes wait for their slots (06 §5.3a) */
+  slots: SlotPool;
 }
 
 const TAIL = 1500;
@@ -222,14 +225,17 @@ export function replayStep(o: ReplayOptions): StepHandler {
         (c) => `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q -f ${sh(ws.state.branch)}`,
       ),
     ].join('\n');
-    const r = await o.sandbox.run({
-      image: 'code',
-      network: 'none',
-      mounts: [...ws.state.mounts, { host: outDir, container: OUT.container, env: OUT.env }],
-      script,
-      signal,
-      labels: o.labels,
-    });
+    // tests and builds at base and at the fix: one run, under a build slot (06 §5.3a)
+    const r = await o.slots.hold('build', signal, () =>
+      o.sandbox.run({
+        image: 'code',
+        network: 'none',
+        mounts: [...ws.state.mounts, { host: outDir, container: OUT.container, env: OUT.env }],
+        script,
+        signal,
+        labels: o.labels,
+      }),
+    );
 
     const results: Record<string, number> = {};
     const asserted: string[] = [];
@@ -262,21 +268,27 @@ export function replayStep(o: ReplayOptions): StepHandler {
         signal,
         limits: { memory: '2g', timeoutMs: 5 * 60_000 },
       });
+      // each browser run under a browser slot, its video encoded under a transcode slot
       const runOn = (when: 'base' | 'head') =>
-        runBrowserRepro({
-          sandbox,
-          repro: browser,
-          distDir: path.join(outDir, `${when}-dist`),
-          envUrl: envUrl!,
-          assetUrlPatterns: target!.asset_url_patterns!,
-          outDir: path.join(outDir, 'shots'),
-          prefix: when,
-          signal,
-          mockRules: browser.mock_rules ?? [],
-          record: { ffmpeg: o.ffmpeg ?? 'ffmpeg' },
-          // the bug shows before the fix and is gone after it; a trace is kept when not
-          expectPass: when === 'head',
-        });
+        o.slots.hold('browser', signal, () =>
+          runBrowserRepro({
+            sandbox,
+            repro: browser,
+            distDir: path.join(outDir, `${when}-dist`),
+            envUrl: envUrl!,
+            assetUrlPatterns: target!.asset_url_patterns!,
+            outDir: path.join(outDir, 'shots'),
+            prefix: when,
+            signal,
+            mockRules: browser.mock_rules ?? [],
+            record: {
+              ffmpeg: o.ffmpeg ?? 'ffmpeg',
+              gate: (encode) => o.slots.hold('transcode', undefined, encode),
+            },
+            // the bug shows before the fix and is gone after it; a trace is kept when not
+            expectPass: when === 'head',
+          }),
+        );
       runs = { base: await runOn('base'), head: await runOn('head') };
       const upload = (side: 'base' | 'head', name: string, type: string, file?: string) =>
         file

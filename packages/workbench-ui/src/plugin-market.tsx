@@ -10,7 +10,9 @@ import {
   type HostScope,
   type InstallModuleRequest,
   type ModuleList,
+  type ModuleExecutor,
   type ModuleRow,
+  type SetModuleRuntimeRequest,
   type PluginMarket as MarketRepo,
   type ReviewItem,
   type PluginMarketList,
@@ -40,7 +42,10 @@ import {
   fieldsOf,
   ForMeCard,
   InstallDrawer,
+  ExecutorBanner,
+  RuntimeDrawer,
   ServiceBanner,
+  waysOf,
   PolicyDialog,
   useAudience,
   type Audience,
@@ -58,6 +63,10 @@ export interface MarketCalls extends PluginSettingsCalls {
   modules(): Promise<ModuleList>;
   install(id: string, body: InstallModuleRequest): Promise<ModuleRow>;
   setState(id: string, body: SetModuleStateRequest): Promise<ModuleRow>;
+  /** the executors that may run a plugin's service (M3t, 06 §12.6 第 4 条) */
+  executors(): Promise<ModuleExecutor[]>;
+  /** 改运行方式: whose service an installed plugin uses */
+  setRuntime(id: string, body: SetModuleRuntimeRequest): Promise<ModuleRow>;
   /** `approve`: 同意并升级, everything the new version brings that needs the review (06 §12.7 第 2 条) */
   upgrade(id: string, rev: number | null, approve?: boolean): Promise<ModuleRow>;
   approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
@@ -426,29 +435,39 @@ function MakeMenu(p: {
   );
 }
 
+/** an installed plugin's service on an executor, when it is not running */
+const EXEC_BADGE = {
+  failed: ['r', 'mk.badge.exec_failed'],
+  offline: ['n', 'mk.badge.exec_offline'],
+  starting: ['b', 'mk.badge.exec_starting'],
+} as const;
+
 function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: () => void }) {
   const t = useT();
   const { m } = p;
-  const badge: [string, string] | null =
+  const exec = installed(m) && m.service?.run_by === 'executor' ? m.service.executor : null;
+  const badge: readonly [string, string] | null =
     m.state === 'disabled'
       ? ['n', 'mk.badge.disabled']
-      : waitingCount(m)
-        ? ['o', 'mk.badge.waiting']
-        : m.review?.length
-          ? ['b', 'mk.badge.review']
-          : m.upgradable
-            ? ['o', 'mk.badge.upgrade']
-            : m.undeclared
-              ? ['o', 'mk.badge.undeclared']
-              : m.official && installed(m)
-                ? ['b', 'mk.badge.official']
-                : m.state === 'enabled'
-                  ? ['g', 'mk.badge.enabled']
-                  : m.state === 'uninstalled'
-                    ? ['n', 'mk.badge.uninstalled']
-                    : m.origin === 'community'
-                      ? ['n', 'mk.badge.community']
-                      : null;
+      : exec && exec.state !== 'running'
+        ? EXEC_BADGE[exec.state]
+        : waitingCount(m)
+          ? ['o', 'mk.badge.waiting']
+          : m.review?.length
+            ? ['b', 'mk.badge.review']
+            : m.upgradable
+              ? ['o', 'mk.badge.upgrade']
+              : m.undeclared
+                ? ['o', 'mk.badge.undeclared']
+                : m.official && installed(m)
+                  ? ['b', 'mk.badge.official']
+                  : m.state === 'enabled'
+                    ? ['g', 'mk.badge.enabled']
+                    : m.state === 'uninstalled'
+                      ? ['n', 'mk.badge.uninstalled']
+                      : m.origin === 'community'
+                        ? ['n', 'mk.badge.community']
+                        : null;
   return (
     <div
       className={`wb-row mk-row${p.on ? ' is-on' : ''}`}
@@ -480,7 +499,9 @@ function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: ()
             </button>
           ) : null}
         </div>
-        <div className="f12 t3 ell mk-sub">{kindsOf(m, t)}</div>
+        <div className="f12 t3 ell mk-sub">
+          {exec ? t('mk.svc.on_exec', { name: exec.name }) : kindsOf(m, t)}
+        </div>
       </div>
     </div>
   );
@@ -599,6 +620,7 @@ function Detail(p: {
         : m.market
           ? t('mk.note.market', { name: m.market.name })
           : null;
+  const onExec = installed(m) && m.service?.run_by === 'executor' ? m.service.executor : null;
   return (
     <main className="glass panel col grow wb-main mk-main">
       <div className="row g14 mk-head">
@@ -625,10 +647,25 @@ function Detail(p: {
             ) : null}
           </div>
           <div className="f12 t2" style={{ lineHeight: 1.5 }}>
-            {[kindsOf(m, t), note, can ? null : t('mk.read_only')].filter(Boolean).join(' · ')}
+            {[
+              kindsOf(m, t),
+              note,
+              onExec ? t('mk.svc.on_exec', { name: onExec.name }) : null,
+              can ? null : t('mk.read_only'),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </div>
         </div>
         <div className="row g8" style={{ flex: 'none' }}>
+          {can &&
+          installed(m) &&
+          m.service &&
+          (waysOf(m.service).length > 1 || m.service.run_by === 'executor') ? (
+            <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('runtime')}>
+              {t('mk.runtime.open')}
+            </button>
+          ) : null}
           {m.state === 'enabled' && c.configuration ? (
             <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('settings')}>
               {t('mk.settings')}
@@ -700,6 +737,10 @@ function Detail(p: {
             </div>
           ) : null}
           <ServiceBanner m={m} />
+          <ExecutorBanner
+            m={m}
+            {...(can ? { onEnv: () => p.onAct('runtime'), onMove: () => p.onAct('move') } : {})}
+          />
           <ForMeCard
             m={m}
             audience={p.audience}
@@ -843,16 +884,26 @@ function AssistantReads(p: {
  * 来源 (定稿图 `PC-插件市场-按来源` right column): who it is shown to, whether it is 官方认证, and whose
  * servers it runs on — the phone's detail shows the same (apps/mobile/lib/pages/market_detail_page.dart).
  */
+const EXEC_DOT = {
+  running: 'var(--green)',
+  starting: 'var(--blue)',
+  failed: 'var(--red)',
+  offline: 'var(--text-3)',
+} as const;
+
 function SourceCard(p: { m: ModuleRow }) {
   const t = useT();
   const { m } = p;
   const s = m.service;
-  const author = s ? (installed(m) ? s.run_by !== 'self' : s.hosted) : false;
+  const exec = s && installed(m) && s.run_by === 'executor' ? s.executor : null;
+  const author = s ? (installed(m) ? s.run_by === 'author' : s.hosted) : false;
   const runsOn = !s
     ? null
-    : installed(m)
-      ? t(s.run_by === 'self' ? 'mk.src.run_self' : 'mk.src.run_author')
-      : t(s.hosted ? 'mk.src.run_author' : 'mk.src.run_deploy');
+    : exec
+      ? exec.name
+      : installed(m)
+        ? t(s.run_by === 'self' ? 'mk.src.run_self' : 'mk.src.run_author')
+        : t(s.hosted ? 'mk.src.run_author' : 'mk.src.run_deploy');
   return (
     <div className="card mk-rcard">
       <div className="wb-mini">{t('mk.src.title')}</div>
@@ -874,7 +925,16 @@ function SourceCard(p: { m: ModuleRow }) {
           <span className={author ? 'f12 w6 mk-wait' : 'f12 w6'}>{runsOn}</span>
         </div>
       ) : null}
-      <div className="f12 t3 mk-foot">{t('mk.src.foot')}</div>
+      {exec ? (
+        <div className="wb-kv">
+          <span className="t2">{t('mk.src.state')}</span>
+          <span className={`row g6 f12 w6${exec.state === 'failed' ? ' mk-exec-bad' : ''}`}>
+            <span className="cc-dot" style={{ background: EXEC_DOT[exec.state] }} aria-hidden />
+            {t(`mk.src.state_${exec.state}`)}
+          </span>
+        </div>
+      ) : null}
+      <div className="f12 t3 mk-foot">{t(exec ? 'mk.src.foot_exec' : 'mk.src.foot')}</div>
     </div>
   );
 }
@@ -974,7 +1034,18 @@ function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKin
 
 // ---------- what is done to it ----------
 
-type Act = 'install' | 'review' | 'policy' | 'upgrade' | 'enable' | 'off' | 'settings' | 'delete';
+type Act =
+  | 'install'
+  | 'review'
+  | 'policy'
+  | 'upgrade'
+  | 'enable'
+  | 'off'
+  | 'settings'
+  | 'delete'
+  /** 改运行方式, or 换一台执行器 (move) */
+  | 'runtime'
+  | 'move';
 
 function ActDialog(p: {
   kind: Act;
@@ -1017,8 +1088,22 @@ function ActDialog(p: {
           audience={p.audience}
           busy={busy}
           error={error}
+          loadExecutors={calls.executors}
           onClose={p.onClose}
           onSubmit={(body) => run(() => calls.install(m.id, body), p.onDone)}
+        />
+      );
+    case 'runtime':
+    case 'move':
+      return (
+        <RuntimeDrawer
+          m={m}
+          move={p.kind === 'move'}
+          busy={busy}
+          error={error}
+          loadExecutors={calls.executors}
+          onClose={p.onClose}
+          onSubmit={(body) => run(() => calls.setRuntime(m.id, { ...body, ...rev }), p.onDone)}
         />
       );
     case 'policy':

@@ -3445,6 +3445,47 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/module-executors": {
+      "get": {
+        "operationId": "getWorkspacesModuleExecutors",
+        "tags": [
+          "module-executors"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleExecutorList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/module-recommendations": {
       "get": {
         "operationId": "getWorkspacesModuleRecommendations",
@@ -12699,6 +12740,13 @@
           }
         }
       },
+      "DeployEnvValues": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      },
       "DeviceList": {
         "type": "object",
         "required": [
@@ -13278,7 +13326,8 @@
           "run_by": {
             "enum": [
               "author",
-              "self"
+              "self",
+              "executor"
             ],
             "type": "string"
           },
@@ -13287,6 +13336,13 @@
             "minLength": 1,
             "maxLength": 500,
             "pattern": "^https?://[^\\s]+$"
+          },
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deploy_env": {
+            "$ref": "#/components/schemas/DeployEnvValues"
           },
           "secrets": {
             "type": "array",
@@ -14379,6 +14435,48 @@
           }
         }
       },
+      "ModuleExecutor": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "online"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModuleExecutorList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleExecutor"
+            }
+          },
+          "next_cursor": {
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
       "ModuleList": {
         "type": "object",
         "required": [
@@ -14667,7 +14765,8 @@
           "hosted",
           "deploy",
           "run_by",
-          "service_url"
+          "service_url",
+          "executor"
         ],
         "properties": {
           "hosted": {
@@ -14684,13 +14783,58 @@
           "run_by": {
             "enum": [
               "author",
-              "self"
+              "self",
+              "executor"
             ],
             "type": "string",
             "nullable": true
           },
           "service_url": {
             "type": "string",
+            "nullable": true
+          },
+          "executor": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModuleServiceExecutor"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "ModuleServiceExecutor": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "state",
+          "error",
+          "last_seen_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "starting",
+              "failed",
+              "offline"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
             "nullable": true
           }
         }
@@ -15315,6 +15459,71 @@
           }
         }
       },
+      "PluginCapability": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{1,62}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tool",
+              "command",
+              "event"
+            ]
+          },
+          "required_permission": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "input_schema": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "object"
+                ]
+              }
+            }
+          },
+          "craft": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/CraftSlotSchema"
+            }
+          },
+          "app_only": {
+            "type": "boolean"
+          }
+        }
+      },
       "PluginCard": {
         "type": "object",
         "required": [
@@ -15568,69 +15777,7 @@
           "capabilities": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "name",
-                "kind"
-              ],
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9._-]{1,62}$"
-                },
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "tool",
-                    "command",
-                    "event"
-                  ]
-                },
-                "required_permission": {
-                  "type": "string",
-                  "maxLength": 80,
-                  "pattern": "^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$"
-                },
-                "read_only": {
-                  "type": "boolean"
-                },
-                "idempotent": {
-                  "type": "boolean"
-                },
-                "title": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 40
-                },
-                "description": {
-                  "type": "string",
-                  "maxLength": 500
-                },
-                "input_schema": {
-                  "type": "object",
-                  "required": [
-                    "type"
-                  ],
-                  "properties": {
-                    "type": {
-                      "type": "string",
-                      "enum": [
-                        "object"
-                      ]
-                    }
-                  }
-                },
-                "craft": {
-                  "type": "array",
-                  "uniqueItems": true,
-                  "items": {
-                    "$ref": "#/components/schemas/CraftSlotSchema"
-                  }
-                },
-                "app_only": {
-                  "type": "boolean"
-                }
-              }
+              "$ref": "#/components/schemas/PluginCapability"
             }
           },
           "configuration": {
@@ -18138,6 +18285,7 @@
           "cpu_used",
           "memory_used",
           "slots",
+          "isolation",
           "version",
           "engine"
         ],
@@ -18174,6 +18322,15 @@
             "minimum": 0,
             "maximum": 32
           },
+          "isolation": {
+            "enum": [
+              "process",
+              "process_sandboxed",
+              "container"
+            ],
+            "type": "string",
+            "nullable": true
+          },
           "version": {
             "type": "string",
             "maxLength": 40
@@ -18200,6 +18357,13 @@
               }
             },
             "nullable": true
+          },
+          "plugins": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/RunnerPluginState"
+            }
           }
         }
       },
@@ -18223,6 +18387,36 @@
           },
           "has_more": {
             "type": "boolean"
+          }
+        }
+      },
+      "RunnerPluginState": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "revision",
+          "state"
+        ],
+        "properties": {
+          "module_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "state": {
+            "enum": [
+              "starting",
+              "running",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "maxLength": 300
           }
         }
       },
@@ -19037,7 +19231,8 @@
           "run_by": {
             "enum": [
               "author",
-              "self"
+              "self",
+              "executor"
             ],
             "type": "string"
           },
@@ -19046,6 +19241,13 @@
             "minLength": 1,
             "maxLength": 500,
             "pattern": "^https?://[^\\s]+$"
+          },
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deploy_env": {
+            "$ref": "#/components/schemas/DeployEnvValues"
           },
           "call_limits": {
             "allOf": [

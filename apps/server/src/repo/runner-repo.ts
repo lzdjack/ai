@@ -1,6 +1,7 @@
 // SQL for executors and their leases (docs/06 §2.12, §5.3a). Every function runs inside a runner
 // transaction (withRunnerTx / withEnrollTx), so RLS keeps it to the runner's workspace.
-import type { RunnerHost } from '@cloudcraft/core-protocol';
+import crypto from 'node:crypto';
+import type { ModuleService, RunnerHost, RunnerPluginState } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 import { flowInstances, nodeRuns, runners, workItems } from '../db/schema/index.ts';
@@ -9,6 +10,97 @@ export const leaseOwner = (runnerId: string) => `runner:${runnerId}`;
 
 /** an executor counts as online while its last heartbeat is this fresh */
 export const HEARTBEAT_FRESH = sql`r.last_heartbeat_at > now() - interval '1 minute'`;
+
+type ExecutorPlugin = NonNullable<ModuleService['executor']>;
+
+/**
+ * What an executor starts a plugin's service with, named (M3t): the installed version, the notes' run
+ * and port, and the sealed environment with its key epoch. A new one restarts the service.
+ */
+export const pluginRevision = (
+  moduleId: string,
+  version: string,
+  deploy: { run: string; port: number },
+  secret: { id: string; keyEpoch: number } | null,
+) =>
+  crypto
+    .createHash('sha256')
+    .update(JSON.stringify([moduleId, version, deploy, secret?.id ?? null, secret?.keyEpoch]))
+    .digest('hex')
+    .slice(0, 32);
+
+/**
+ * How the plugin services some executors run are doing (M3t): each executor's name, whether it is
+ * connected, and the services as its last heartbeat reported them. A report on another revision than
+ * the one now asked for is old: starting until the executor reports the new one.
+ */
+export async function executorsSeen(
+  tx: Tx,
+  mods: { runnerId: string; moduleId: string; revision: string | null }[],
+) {
+  const ids = mods.map((m) => m.runnerId);
+  const wanted = new Map(mods.map((m) => [`${m.runnerId}/${m.moduleId}`, m.revision]));
+  const rows = ids.length
+    ? await tx
+        .select({
+          id: runners.id,
+          name: runners.name,
+          online: sql<boolean>`coalesce(${runners.status} = 'online'
+            and ${runners.lastHeartbeatAt} > now() - interval '1 minute', false)`,
+          plugins: sql<RunnerPluginState[] | null>`${runners.host}->'plugins'`,
+          seen: runners.lastHeartbeatAt,
+        })
+        .from(runners)
+        .where(and(inArray(runners.id, [...new Set(ids)]), sql`${runners.deletedAt} is null`))
+    : [];
+  const by = new Map(rows.map((r) => [r.id, r]));
+  /** a plugin's service on one of them: offline while it is not connected, starting until reported */
+  return (runnerId: string, moduleId: string): ExecutorPlugin => {
+    const r = by.get(runnerId);
+    const last_seen_at = r?.seen ? new Date(r.seen).toISOString() : null;
+    if (!r?.online)
+      return { id: runnerId, name: r?.name ?? '', state: 'offline', error: null, last_seen_at };
+    const revision = wanted.get(`${runnerId}/${moduleId}`) ?? null;
+    const p = (r.plugins ?? []).find(
+      (x) => x.module_id === moduleId && (revision === null || x.revision === revision),
+    );
+    return {
+      id: r.id,
+      name: r.name,
+      state: p?.state ?? 'starting',
+      error: p?.error ?? null,
+      last_seen_at,
+    };
+  };
+}
+
+/** The executors a plugin's service may be run on (M3t): code executors that are not unbound. */
+export async function pluginExecutors(tx: Tx) {
+  return tx
+    .select({
+      id: runners.id,
+      name: runners.name,
+      online: sql<boolean>`coalesce(${runners.status} = 'online'
+        and ${runners.lastHeartbeatAt} > now() - interval '1 minute', false)`,
+    })
+    .from(runners)
+    .where(
+      and(
+        sql`${runners.deletedAt} is null`,
+        sql`${runners.status} <> 'revoked'`,
+        sql`'bot' = any(${runners.runnerRoles})`,
+      ),
+    )
+    .orderBy(runners.name);
+}
+
+/** How one plugin service an executor runs is doing (M3t). */
+export const executorPluginState = async (
+  tx: Tx,
+  runnerId: string,
+  moduleId: string,
+  revision: string | null,
+) => (await executorsSeen(tx, [{ runnerId, moduleId, revision }]))(runnerId, moduleId);
 
 /**
  * Whether a release executor would take a step now (online, not draining) and, either way, the one

@@ -22,6 +22,7 @@ export {
 export { dockerSandbox, type DockerSandbox } from './sandbox/docker.ts';
 export { processSandbox, type ProcessSandboxOptions } from './sandbox/process.ts';
 export { openSandbox, type IsolationConfig } from './sandbox/open.ts';
+export { cachesDir, workspaceCaches } from './sandbox/caches.ts';
 export {
   cloneDepsForRound,
   depsKey,
@@ -38,6 +39,13 @@ export {
   type RunnerTransport,
 } from './runner/transport.ts';
 export { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
+export {
+  SLOT_KINDS,
+  SlotPool,
+  defaultSlots,
+  type SlotKind,
+  type SlotLimits,
+} from './runner/slots.ts';
 export {
   startRunnerLoop,
   type RunnerLoop,
