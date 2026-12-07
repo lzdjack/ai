@@ -65,6 +65,7 @@ import {
   renewLeases,
   touchRunner,
 } from '../repo/runner-repo.ts';
+import { connectorsIn } from './workspace-connectors.ts';
 /** How long a round waits before it is offered again when this executor runs another engine. */
 const ENGINE_WAIT_SECONDS = 15;
 
@@ -491,7 +492,7 @@ export async function fetchCredential(
       await record(row.secret.keyEpoch);
       return { svc, key };
     }
-    const plugin = codeSourceOf(sources.connectors, row.connector.pluginId);
+    const plugin = codeSourceOf(await connectorsIn(tx, sources), row.connector.pluginId);
     const credential = openSecret(sources.masterKey, {
       ciphertext: row.secret.ciphertext,
       wrappedDek: row.secret.wrappedDek,

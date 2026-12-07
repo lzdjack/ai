@@ -768,39 +768,6 @@
         }
       }
     },
-    "/v1/plugins": {
-      "get": {
-        "operationId": "getPlugins",
-        "tags": [
-          "plugins"
-        ],
-        "parameters": [
-          {
-            "name": "category",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces": {
       "post": {
         "operationId": "postWorkspaces",
@@ -5894,6 +5861,48 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/plugins": {
+      "get": {
+        "operationId": "getWorkspacesPlugins",
+        "tags": [
+          "plugins"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -15355,6 +15364,7 @@
         "properties": {
           "connectors": {
             "type": "array",
+            "maxItems": 10,
             "items": {
               "type": "object",
               "required": [
@@ -15369,6 +15379,74 @@
                     "release",
                     "notify"
                   ]
+                },
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,59}$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "icon": {
+                  "type": "string",
+                  "maxLength": 20000
+                },
+                "configSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "authSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "personalAuthSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "targetSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "triggerSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "rollbackScope": {
+                  "type": "object",
+                  "required": [
+                    "scope",
+                    "keys"
+                  ],
+                  "properties": {
+                    "scope": {
+                      "type": "string"
+                    },
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "capabilities": {
+                  "type": "object",
+                  "properties": {
+                    "requires_external_confirm": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "recommend": {
+                  "$ref": "#/components/schemas/PluginRecommend"
                 }
               }
             }
@@ -15562,6 +15640,33 @@
           "configuration": {
             "type": "object",
             "properties": {}
+          }
+        }
+      },
+      "PluginRecommend": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "when": {
+            "type": "object",
+            "properties": {
+              "code_hosts": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 10,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]{1,39}$"
+                }
+              }
+            }
           }
         }
       },

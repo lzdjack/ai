@@ -4,7 +4,7 @@
 // existing role, and decides every gate from the module's state in the workspace.
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { PluginRecommend } from '@cloudcraft/slot-contract';
+import { ConnectorType, PluginRecommend } from '@cloudcraft/slot-contract';
 import { CraftSlotSchema } from './capabilities.ts';
 import {
   CUSTOM_KINDS,
@@ -73,6 +73,12 @@ export type PluginPermission = Static<typeof PluginPermission>;
 
 /** The five contribution points (06 §12.2). Each part is optional; an empty manifest adds nothing. */
 export const PluginContributes = Type.Object({
+  /**
+   * Connector types (06 §12.7 第 6 条): with an `id`, a kind of connector the plugin's service
+   * implements, the same as a connector type of a service's catalog — people make connections of it
+   * in 「设置 → 连接器」, each as many times as they like. Without one it only says what kind of
+   * connector it is.
+   */
   connectors: Type.Optional(
     Type.Array(
       Type.Object({
@@ -82,7 +88,9 @@ export const PluginContributes = Type.Object({
           Type.Literal('release'),
           Type.Literal('notify'),
         ]),
+        ...Type.Partial(Type.Omit(ConnectorType, ['category'])).properties,
       }),
+      { maxItems: 10 },
     ),
   ),
   runtimes: Type.Optional(Type.Array(Type.Object({ id: Id }))),
@@ -260,6 +268,18 @@ export function parseManifest(
         issues.push({ path: at, code: 'manifest.ui_slot' });
     }
   });
+  const types = new Set<string>();
+  (c.connectors ?? []).forEach((t, i) => {
+    if (t.id === undefined) return;
+    const at = `/contributes/connectors/${i}`;
+    // a connection keeps its type's id: under the plugin's own, so no other plugin can take it
+    if (t.id !== m.id && !t.id.startsWith(`${m.id}-`))
+      issues.push({ path: `${at}/id`, code: 'manifest.connector_id' });
+    if (types.has(t.id)) issues.push({ path: `${at}/id`, code: 'manifest.duplicate_name' });
+    types.add(t.id);
+    if (!Value.Check(ConnectorType, { ...t, name: t.name ?? m.name }))
+      issues.push({ path: at, code: 'manifest.connector_type' });
+  });
   const names = new Set<string>();
   (c.capabilities ?? []).forEach((cap, i) => {
     if (names.has(cap.name))
@@ -278,6 +298,17 @@ export function parseManifest(
       issues.push({ path, code: 'manifest.permission_required' });
   });
   return issues.length ? { ok: false, issues } : { ok: true, manifest: m };
+}
+
+/**
+ * The connector types a manifest declares (06 §12.7 第 6 条), as a service's catalog gives them; one
+ * without a name is called by the plugin's.
+ */
+export function connectorTypesOf(m: PluginManifest): ConnectorType[] {
+  return (m.contributes?.connectors ?? []).flatMap((t) => {
+    const x = { ...t, name: t.name ?? m.name };
+    return t.id !== undefined && Value.Check(ConnectorType, x) ? [x as ConnectorType] : [];
+  });
 }
 
 /** The registered keys of a manifest with their risk levels. */
@@ -361,6 +392,9 @@ export function reviewOf(from: PluginManifest, to: PluginManifest): ReviewItem[]
   for (const v of to.contributes?.views ?? [])
     if (!views.has(`${v.id}@${v.slot}`))
       out.push({ kind: 'contribution', name: v.id, title: v.title ?? v.id });
+  const kinds = new Set(connectorTypesOf(from).map((t) => t.id));
+  for (const t of connectorTypesOf(to))
+    if (!kinds.has(t.id)) out.push({ kind: 'contribution', name: t.id, title: t.name });
   const themes = new Set((from.contributes?.themes ?? []).map((t) => t.id));
   for (const t of to.contributes?.themes ?? [])
     if (!themes.has(t.id)) out.push({ kind: 'contribution', name: t.id, title: t.name });

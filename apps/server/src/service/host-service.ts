@@ -69,7 +69,7 @@ import { leaseOfToken, reposOf } from './plugin-event-service.ts';
 import { deliveredDiffs } from './round-record-service.ts';
 import * as rb from './rollback-service.ts';
 import type { Caller } from './rollback-service.ts';
-import type { ConnectorRegistry } from './plugins.ts';
+import type { ConnectorSources } from './workspace-connectors.ts';
 import { reworkInReview, ticketNo } from './ticket-service.ts';
 
 export interface HostCall {
@@ -476,7 +476,7 @@ function asPerson<T>(
   });
 }
 
-export const hostRollbackTargets = (c: HostCall, reg: ConnectorRegistry) =>
+export const hostRollbackTargets = (c: HostCall, reg: ConnectorSources) =>
   asPerson(c, 'releases:read', async (tx, _ctx, projectId, who): Promise<RollbackTargetList> => ({
     items: await rb.rollbackTargets(tx, reg, projectId, who.userId),
     release_executor: await releaseExecutorState(tx),
@@ -484,14 +484,14 @@ export const hostRollbackTargets = (c: HostCall, reg: ConnectorRegistry) =>
 
 export const hostStartRollbackRead = (
   c: HostCall,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   req: StartRollbackReadRequest,
 ) =>
   asPerson(c, 'releases:read', (tx, ctx, projectId, who) =>
     rb.startRollbackRead(tx, ctx, reg, projectId, who, req),
   );
 
-export const hostRollbackRead = (c: HostCall, reg: ConnectorRegistry, id: string) =>
+export const hostRollbackRead = (c: HostCall, reg: ConnectorSources, id: string) =>
   asPerson(c, 'releases:read', (tx, _ctx, projectId, who) =>
     rb.rollbackRead(tx, reg, projectId, who, id),
   );
@@ -504,7 +504,7 @@ export const hostRollbacks = (c: HostCall, q: RollbackQuery) =>
 export const hostRollback = (c: HostCall, id: string) =>
   asPerson(c, 'releases:read', (tx, _ctx, projectId) => rb.rollbackRow(tx, projectId, id));
 
-export const hostStartRollback = (c: HostCall, reg: ConnectorRegistry, req: StartRollbackRequest) =>
+export const hostStartRollback = (c: HostCall, reg: ConnectorSources, req: StartRollbackRequest) =>
   asPerson(c, 'releases.rollback', (tx, ctx, projectId, who, m) =>
     rb.startRollback(tx, ctx, reg, projectId, who, req, m),
   );

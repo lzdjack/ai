@@ -141,7 +141,7 @@ export function buildApp(o: {
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
   customPluginRoutes(app, o.db, o.accounts, o.sources);
-  hostRoutes(app, o.db, evidenceDir, o.sources.connectors);
+  hostRoutes(app, o.db, evidenceDir, o.sources);
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
@@ -152,7 +152,7 @@ export function buildApp(o: {
   assistantRoutes(app, o.db, o.accounts, {
     evidenceDir,
     proxy: o.modelProxy,
-    connectors: o.sources.connectors,
+    connectors: o.sources,
     sources: o.sources,
     plugins: o.plugins,
   });

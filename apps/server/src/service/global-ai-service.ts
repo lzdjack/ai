@@ -62,7 +62,7 @@ import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { tr } from './i18n.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
-import type { ConnectorRegistry } from './plugins.ts';
+import type { ConnectorSources } from './workspace-connectors.ts';
 import type { SourceSettings } from './source-service.ts';
 import {
   citationsOf,
@@ -77,7 +77,7 @@ import {
 export interface GlobalAiDeps extends TicketAiDeps {
   /** what a card's token is derived from */
   secret: string;
-  connectors: ConnectorRegistry;
+  connectors: ConnectorSources;
   /** plugins' tools; without `plugins` none can run and none is offered */
   sources: SourceSettings;
   plugins: PluginSettings | undefined;

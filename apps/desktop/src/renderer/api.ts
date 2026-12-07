@@ -374,7 +374,7 @@ interface Page<T> {
 export function onboardingCalls(ws: string): OnboardingCalls {
   const w = `/v1/workspaces/${ws}`;
   return {
-    plugins: () => call<Page<PluginInfo>>('GET', '/v1/plugins').then((r) => r.items),
+    plugins: () => call<Page<PluginInfo>>('GET', `${w}/plugins`).then((r) => r.items),
     connectors: () => call<Page<ConnectorRow>>('GET', `${w}/connectors`).then((r) => r.items),
     verify: (v) => call<VerifyResult>('POST', `${w}/connectors/verify`, v),
     createConnector: (v) => call<ConnectorRow>('POST', `${w}/connectors`, v),

@@ -52,7 +52,7 @@ import { permissionsOf, rolePermissions } from './iam-service.ts';
 import { keyGate, manifestOf, moduleRows, type ModuleEntity } from './module-keys.ts';
 import { notify } from './notify-service.ts';
 import { personalAccountOf } from './personal-accounts.ts';
-import type { ConnectorRegistry } from './plugins.ts';
+import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { lockReleases, openReleaseStep, pauseRelease, type ReleaseTask } from './release-pause.ts';
 import { ticketNo } from './ticket-service.ts';
 import { membersSeeing } from '../repo/module-repo.ts';
@@ -96,7 +96,7 @@ export const isRollbackStep = (flow: Flow) => flow.kind === 'rollback';
 // ---------- what can be rolled back ----------
 
 /** Release settings whose provider can roll back, with where each target's version lives. */
-async function rollable(tx: Tx, reg: ConnectorRegistry, projectId: string) {
+async function rollable(tx: Tx, reg: ConnectorSources, projectId: string) {
   const rows = await tx
     .select({ rc: releaseConfigs, repo: repos, conn: connectors })
     .from(releaseConfigs)
@@ -114,8 +114,9 @@ async function rollable(tx: Tx, reg: ConnectorRegistry, projectId: string) {
       ),
     )
     .orderBy(asc(repos.path));
+  const here = await connectorsIn(tx, reg);
   return rows.flatMap((r) => {
-    const plugin = reg.get(r.conn.pluginId);
+    const plugin = here.get(r.conn.pluginId);
     if (!plugin || !isReleaseProvider(plugin) || !plugin.rollback) return [];
     const where = plugin.rollback.scopeOf(r.rc.targetRef as Record<string, unknown>);
     const labels = where.labels ?? [];
@@ -125,7 +126,7 @@ async function rollable(tx: Tx, reg: ConnectorRegistry, projectId: string) {
 
 async function targetOf(
   tx: Tx,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   projectId: string,
   repoId: string,
   environmentId: string,
@@ -161,7 +162,7 @@ const needAccount = async (tx: Tx, connectorId: string, userId: string) => {
 
 export async function rollbackTargets(
   tx: Tx,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   projectId: string,
   userId: string,
 ): Promise<RollbackTarget[]> {
@@ -218,7 +219,7 @@ function startStep(tx: Tx, ctx: ActorCtx, projectId: string, config: StepConfig)
 export async function startRollbackRead(
   tx: Tx,
   ctx: ActorCtx,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   projectId: string,
   who: Caller,
   req: StartRollbackReadRequest,
@@ -271,7 +272,7 @@ async function readOf(tx: Tx, projectId: string, who: Caller, id: string) {
 
 export async function rollbackRead(
   tx: Tx,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   projectId: string,
   who: Caller,
   id: string,
@@ -362,7 +363,7 @@ async function historyOf(
 /** The targets in the same place whose own items change. */
 async function affected(
   tx: Tx,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   projectId: string,
   c: StepConfig,
   changed: string[],
@@ -374,7 +375,7 @@ async function affected(
 
 async function previewOf(
   tx: Tx,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   projectId: string,
   c: StepConfig,
   out: Record<string, unknown>,
@@ -419,7 +420,7 @@ async function releasesIn(tx: Tx, repoIds: string[], environmentId: string) {
 export async function startRollback(
   tx: Tx,
   ctx: ActorCtx,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   projectId: string,
   who: Caller,
   req: StartRollbackRequest,

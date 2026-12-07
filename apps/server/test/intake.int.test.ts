@@ -11,6 +11,8 @@ import type {
   RecentIntake,
   TicketSourceConnector,
 } from '@cloudcraft/core-protocol';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { Type } from 'typebox';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -636,5 +638,221 @@ describe('intake (06 §4)', () => {
       headers: { authorization: `Bearer ${other}` },
     });
     expect(mineFromB.json().items).toEqual([]);
+  });
+});
+
+// A connector type a plugin declares in its manifest (06 §12.7 第 6 条, M2w-3): a workspace's own
+// plugin, registered by the address of its service, brings a kind of ticket source people connect in
+// 「设置 → 连接器」 as many times as they like; its calls go to the plugin's service with a credential
+// signed for the plugin and the workspace, the connection's settings in `_meta`.
+describe('a plugin declaring a connector type (M2w-3)', () => {
+  const TYPE = 'helpdesk';
+  const manifest = {
+    id: TYPE,
+    name: '服务台',
+    version: '1.0.0',
+    contributes: {
+      connectors: [
+        {
+          id: TYPE,
+          category: 'ticket_source',
+          configSchema: { type: 'object', properties: { base_url: { type: 'string' } } },
+          authSchema: {
+            type: 'object',
+            properties: { token: { type: 'string' } },
+            required: ['token'],
+          },
+          triggerSchema: {
+            type: 'object',
+            properties: { queue: { type: 'string', minLength: 1 } },
+            required: ['queue'],
+          },
+        },
+      ],
+    },
+  };
+  const slots = ['verify', 'list_projects', 'query_text', 'pull'];
+  const tools = slots.map((x) => ({
+    name: `${TYPE}__${x}`,
+    description: x,
+    inputSchema: { type: 'object' },
+    _meta: { 'cloudcraft/slot': `tickets.${x}@1`, 'cloudcraft/connector': TYPE },
+  }));
+  const seen: { bearer: string; name: string; connection: Record<string, unknown> }[] = [];
+  let svc: http.Server;
+  let url = '';
+  let pending: Report[] = [];
+  const answer = (name: string, args: Record<string, unknown>): Record<string, unknown> => {
+    const slot = name.split('__')[1];
+    if (slot === 'verify')
+      return {
+        ok: true,
+        latency_ms: 1,
+        identity: 'bot',
+        scopes: [],
+        has_merge_perm: null,
+        visible_repo_count: null,
+      };
+    if (slot === 'list_projects') return { items: [{ key: 'HD', name: 'Helpdesk' }] };
+    if (slot === 'query_text')
+      return { text: `queue = ${String((args.condition as { queue: string }).queue)}` };
+    const conds = args.conditions as { id: string; condition: { queue: string } }[];
+    const items = pending.flatMap(({ tags, ...r }) => {
+      const matched = conds.filter((c) => tags.includes(c.condition.queue)).map((c) => c.id);
+      return matched.length ? [{ ...structuredClone(r), matched }] : [];
+    });
+    return { items, total: items.length };
+  };
+  const claims = (bearer: string) =>
+    JSON.parse(Buffer.from(bearer.split('.')[1] ?? '', 'base64url').toString() || '{}') as Record<
+      string,
+      unknown
+    >;
+  const make = async (name: string) =>
+    call('POST', `${ws()}/connectors`, {
+      plugin_id: TYPE,
+      name,
+      config: { base_url: `http://${name}.test` },
+      credential: { token: `${name}-token` },
+    });
+  async function pull(connectorId: string) {
+    const st = async () =>
+      ((await call('GET', `${ws()}/intake/sources`)).body.items as CollectStatus[]).find(
+        (x) => x.connector_id === connectorId,
+      )!;
+    const before = (await st()).last_run?.started_at ?? '';
+    await call('POST', `${ws()}/connectors/${connectorId}/collect`);
+    for (let i = 0; i < 200; i += 1) {
+      const s = await st();
+      if (s.last_run && s.last_run.started_at !== before && s.last_run.finished_at) return s;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('collection did not run');
+  }
+
+  beforeAll(async () => {
+    svc = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString()));
+      req.on('end', () => {
+        const m = JSON.parse(body) as {
+          id?: number;
+          method: string;
+          params?: {
+            name?: string;
+            uri?: string;
+            arguments?: Record<string, unknown>;
+            _meta?: unknown;
+          };
+        };
+        if (m.id === undefined) return void res.writeHead(202).end();
+        const p = m.params ?? {};
+        const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+        let result: unknown;
+        if (m.method === 'initialize')
+          result = { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'hd' } };
+        else if (m.method === 'tools/list') result = { tools };
+        else if (m.method === 'resources/read')
+          result =
+            p.uri === 'cloudcraft://manifest'
+              ? { contents: [{ uri: p.uri, text: JSON.stringify(manifest) }] }
+              : { contents: [] };
+        else {
+          const meta = (p._meta ?? {}) as Record<string, Record<string, unknown>>;
+          seen.push({
+            bearer,
+            name: p.name ?? '',
+            connection: meta['cloudcraft/connection'] ?? {},
+          });
+          const out = answer(p.name ?? '', p.arguments ?? {});
+          result = {
+            content: [{ type: 'text', text: JSON.stringify(out) }],
+            structuredContent: out,
+          };
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
+      });
+    });
+    await new Promise<void>((r) => svc.listen(0, '127.0.0.1', r));
+    url = `http://127.0.0.1:${(svc.address() as AddressInfo).port}/mcp`;
+  });
+  afterAll(async () => {
+    await new Promise((r) => svc?.close(r));
+  });
+
+  it('is connected twice, collects through the service, and goes away with the plugin', async () => {
+    // before the plugin is there, the workspace has no such kind of connector
+    const types = async () =>
+      ((await call('GET', `${ws()}/plugins`)).body.items as { id: string }[]).map((x) => x.id);
+    expect(await types()).not.toContain(TYPE);
+    expect((await make('one')).body.code).toBe('connector.plugin_not_installed');
+
+    const saved = await call('POST', `${ws()}/own-plugins/mcp`, {
+      url,
+      who: 'shared',
+      how: 'token',
+      token: 'hd-key',
+      name: '服务台',
+      look: 'service',
+      place: 'both',
+    });
+    expect([saved.status, saved.body.id]).toEqual([201, TYPE]);
+    expect(await types()).toContain(TYPE);
+
+    // two connections of the one type, each with its own settings and credential
+    const one = await make('one');
+    const two = await make('two');
+    expect([one.status, two.status]).toEqual([201, 201]);
+    const verifies = seen.filter((x) => x.name === `${TYPE}__verify`);
+    expect(verifies.map((x) => x.connection.credential)).toEqual([
+      { token: 'one-token' },
+      { token: 'two-token' },
+    ]);
+    // each call carries a credential signed for this workspace and plugin, never the shared key
+    for (const v of verifies) {
+      expect(v.bearer).not.toBe('hd-key');
+      expect(claims(v.bearer)).toMatchObject({ ws: A.workspaceId, plugin: TYPE });
+    }
+
+    const id = one.body.id as string;
+    expect(
+      (
+        await call('PUT', `${ws()}/connectors/${id}/triggers`, {
+          project_id: A.projectId,
+          condition: {},
+        })
+      ).body.code,
+    ).toBe('trigger.condition_invalid');
+    const preview = await call('POST', `${ws()}/connectors/${id}/triggers/preview`, {
+      condition: { queue: 'web' },
+    });
+    expect(preview.body).toMatchObject({ total: 0, query_text: 'queue = web' });
+    const trig = await call('PUT', `${ws()}/connectors/${id}/triggers`, {
+      project_id: A.projectId,
+      condition: { queue: 'web' },
+    });
+    expect(trig.status).toBe(200);
+    const r = report({ tags: ['web'] });
+    pending = [r];
+    expect((await pull(id)).last_run).toMatchObject({ ok: true, created: 1 });
+    expect(await ticketsOf(r.external_id)).toHaveLength(1);
+    const pulls = seen.filter((x) => x.name === `${TYPE}__pull`);
+    expect(pulls.at(-1)!.connection).toMatchObject({
+      config: { base_url: 'http://one.test' },
+      credential: { token: 'one-token' },
+    });
+
+    // a plugin is not turned off under connections in use: they are removed first, then its kind of
+    // connector is gone and nothing reaches its service
+    const off = () => call('PUT', `${ws()}/modules/${TYPE}/state`, { state: 'disabled' });
+    expect((await off()).body.code).toBe('module.in_use');
+    for (const c of [one, two])
+      expect((await call('DELETE', `${ws()}/connectors/${c.body.id as string}`)).status).toBe(200);
+    expect((await off()).status).toBe(200);
+    expect(await types()).not.toContain(TYPE);
+    const before = seen.length;
+    expect((await make('three')).body.code).toBe('connector.plugin_not_installed');
+    expect(seen.length).toBe(before);
   });
 });

@@ -58,8 +58,9 @@ export async function filledSlots(tx: Tx, moduleId: string) {
   if (!row || row.kind !== 'mcp') return null;
   const spec = mcpOf(row);
   const tools = new Map<CodeSlot, string>();
+  // a code slot of one of its connector types is that type's, not the binding's
   for (const t of spec.tools)
-    if (isSlot(t.slot) && (CODE_SLOTS as readonly string[]).includes(t.slot))
+    if (!t.connector && isSlot(t.slot) && (CODE_SLOTS as readonly string[]).includes(t.slot))
       tools.set(t.slot as CodeSlot, t.remote);
   return { spec, tools };
 }

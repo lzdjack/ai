@@ -1,6 +1,6 @@
-// Connectors a connector service gives (docs/06 §12.5, M2u-3): the official integrations (GitLab, Jira,
-// Tita, Apollo) run as an MCP service of their own, and each connector type of its catalog
-// (`cloudcraft://connectors`) stands here as a connector plugin under the same id, so connectors,
+// Connectors of connector types a plugin's service implements (docs/06 §12.5, §12.7 第 6 条): a type —
+// in the catalog of the official integrations (`cloudcraft://connectors`, until M2w-4) or in a plugin's
+// manifest (`contributes.connectors`) — stands here as a connector plugin under its id, so connectors,
 // repositories and release settings made with it keep working. The service keeps nothing: each call
 // brings the connector's settings and credentials in `_meta["cloudcraft/connection"]`. Only the server
 // calls it; the release executor has its steps on such a connector done here (provider-call).
@@ -10,6 +10,7 @@ import {
   Catalog,
   MERGE_REFUSAL_FIELD,
   MergeRefused,
+  REQUIRED_SLOTS,
   ROLLBACK_SLOTS,
   SLOT_SCHEMAS,
   fillTemplate,
@@ -29,7 +30,14 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { TSchema } from 'typebox';
 import Value from 'typebox/value';
-import { mcpCall, McpError, mcpResource, mcpTools, type McpTarget } from './mcp-client.ts';
+import {
+  mcpCall,
+  McpError,
+  mcpResource,
+  mcpTools,
+  type McpTarget,
+  type RemoteTool,
+} from './mcp-client.ts';
 import { servedModules, type ServedModule } from './served-modules.ts';
 
 type Obj = Record<string, unknown>;
@@ -63,7 +71,10 @@ const ofCtx = (ctx: ReleaseContext): Connection => ({
   target: ctx.target,
 });
 
-function caller(target: McpTarget, timeoutMs: number, tools: Map<ServiceSlot, string>) {
+/** Where the service is for one call: a plugin's own is reached with a credential signed for it. */
+export type Reach = () => McpTarget;
+
+function caller(reach: Reach, timeoutMs: number, tools: Map<ServiceSlot, string>) {
   return async <S extends ServiceSlot>(
     slot: S,
     c: Connection,
@@ -74,7 +85,7 @@ function caller(target: McpTarget, timeoutMs: number, tools: Map<ServiceSlot, st
     let r;
     try {
       r = await mcpCall(
-        target,
+        reach(),
         timeoutMs,
         name,
         args as Obj,
@@ -217,13 +228,54 @@ function release(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boolean)
 }
 
 /**
- * What the service has: its connector types, each as a plugin calling the service's slots, and the
- * plugins it serves whole (served-modules.ts).
+ * Each connector type as a connector plugin calling the service's tools that fill its slots: those
+ * naming it in `_meta["cloudcraft/connector"]`.
+ */
+export function typeConnectors(
+  types: readonly ConnectorType[],
+  tools: readonly Pick<RemoteTool, 'name' | 'slot' | 'connector'>[],
+  reach: Reach,
+  timeoutMs: number,
+): ConnectorPlugin[] {
+  return types.map((t) => {
+    const own = new Map<ServiceSlot, string>();
+    for (const x of tools)
+      if (x.connector === t.id && x.slot && isSlot(x.slot)) own.set(x.slot, x.name);
+    const has = (s: ServiceSlot) => own.has(s);
+    const call = caller(reach, timeoutMs, own);
+    const p =
+      t.category === 'code_source'
+        ? codeSource(t, call, has)
+        : t.category === 'ticket_source'
+          ? ticketSource(t, call, has)
+          : release(t, call, has);
+    served.add(p);
+    return p;
+  });
+}
+
+/** The slots of a connector type its service does not fill, of those it must (REQUIRED_SLOTS). */
+export function missingSlots(
+  t: ConnectorType,
+  tools: readonly Pick<RemoteTool, 'slot' | 'connector'>[],
+): ServiceSlot[] {
+  const own = new Set(tools.filter((x) => x.connector === t.id).map((x) => x.slot));
+  const rollback = ROLLBACK_SLOTS.filter((x) => own.has(x));
+  return [
+    ...REQUIRED_SLOTS[t.category].filter((x) => !own.has(x)),
+    // rollback is all of its slots or none
+    ...(rollback.length ? ROLLBACK_SLOTS.filter((x) => !own.has(x)) : []),
+  ];
+}
+
+/**
+ * What the official integrations service has: its connector types, each as a plugin calling the
+ * service's slots, and the plugins it serves whole (served-modules.ts).
  */
 export async function serviceCatalog(
   target: McpTarget,
   timeoutMs: number,
-): Promise<{ connectors: ConnectorPlugin[]; modules: ServedModule[] }> {
+): Promise<{ connectors: ConnectorPlugin[]; types: ConnectorType[]; modules: ServedModule[] }> {
   const res = await mcpResource(target, timeoutMs, CATALOG_URI);
   let catalog: unknown = null;
   try {
@@ -234,23 +286,11 @@ export async function serviceCatalog(
   if (!Value.Check(Catalog, catalog))
     throw new Error(`the connector service has no catalog of connectors (${CATALOG_URI})`);
   const tools = await mcpTools(target, timeoutMs);
-  const out: ConnectorPlugin[] = [];
-  for (const t of catalog.connectors) {
-    const own = new Map<ServiceSlot, string>();
-    for (const x of tools)
-      if (x.connector === t.id && x.slot && isSlot(x.slot)) own.set(x.slot, x.name);
-    const has = (s: ServiceSlot) => own.has(s);
-    const call = caller(target, timeoutMs, own);
-    const p =
-      t.category === 'code_source'
-        ? codeSource(t, call, has)
-        : t.category === 'ticket_source'
-          ? ticketSource(t, call, has)
-          : release(t, call, has);
-    served.add(p);
-    out.push(p);
-  }
-  return { connectors: out, modules: servedModules(catalog.modules ?? [], tools) };
+  return {
+    connectors: typeConnectors(catalog.connectors, tools, () => target, timeoutMs),
+    types: catalog.connectors,
+    modules: servedModules(catalog.modules ?? [], tools),
+  };
 }
 
 export const isServedRelease = (p: ConnectorPlugin): p is ServedRelease =>

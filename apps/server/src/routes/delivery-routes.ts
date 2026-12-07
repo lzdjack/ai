@@ -155,7 +155,7 @@ export function deliveryRoutes(
     const { ws, id } = item(req);
     return saveReleaseConfig(
       db,
-      s.connectors,
+      s,
       user(req),
       ws,
       id,

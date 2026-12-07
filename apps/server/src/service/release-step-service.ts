@@ -74,6 +74,7 @@ import { sealToRunner } from './secrets.ts';
 import { isServed, isServedRelease, type ServedRelease } from './service-connectors.ts';
 import { openConnector, opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
+import { connectorsIn } from './workspace-connectors.ts';
 
 type Run = typeof nodeRuns.$inferSelect;
 type Flow = typeof flowInstances.$inferSelect;
@@ -541,7 +542,7 @@ export async function fetchStepSecrets(
       );
     if (!key) throw new ApiFailure(403, 'runner.credential_not_for_bot');
     // a connector of a connector service is called by the server only: no secret leaves here
-    const plugin = s.connectors.get(shared.connector.pluginId);
+    const plugin = (await connectorsIn(tx, s)).get(shared.connector.pluginId);
     if (plugin && isServed(plugin)) {
       const category = plugin.manifest.category;
       if (category !== 'code_source' && category !== 'release')
@@ -817,7 +818,7 @@ export async function providerCall(
       ? rollbackAccount(flow)
       : await deliveryAccount(tx, auth.runnerId, req);
     const shared = await openConnector(tx, s, connectorId);
-    const plugin = s.connectors.get(shared.connector.pluginId);
+    const plugin = (await connectorsIn(tx, s)).get(shared.connector.pluginId);
     if (!plugin || !isServedRelease(plugin)) throw new ApiFailure(409, 'runner.not_served');
     const personal = userId ? await openPersonal(tx, s, connectorId, userId) : null;
     if (!personal)

@@ -13,6 +13,7 @@ import {
   isTicketSource,
   type CodeSourceConnector,
   type ConnectorPlugin,
+  type ConnectorType,
   type ReleaseProviderConnector,
   type TicketSourceConnector,
 } from '@cloudcraft/core-protocol';
@@ -21,7 +22,14 @@ import type { McpTarget } from './mcp-client.ts';
 import { serviceCatalog } from './service-connectors.ts';
 import type { ServedModule } from './served-modules.ts';
 
+/**
+ * The deployment's own connectors, the same for every workspace: the core's Git and command release
+ * and, until M2w-4, the integrations service's connector types. A workspace has these and the types
+ * its enabled plugins declare (workspace-connectors.ts `connectorsIn`).
+ */
 export type ConnectorRegistry = Map<string, ConnectorPlugin>;
+/** The connectors one workspace can use, by connector type id. */
+export type Connectors = ReadonlyMap<string, ConnectorPlugin>;
 
 /** The official integrations service (06 §12.5): one for every workspace, set by deployment. */
 export interface IntegrationsService {
@@ -29,6 +37,8 @@ export interface IntegrationsService {
   timeoutMs: number;
   /** the plugins it serves whole, by id (M2u-3b) */
   modules: ReadonlyMap<string, ServedModule>;
+  /** its connector types, by id: each is a plugin of the market with that one type */
+  types: ReadonlyMap<string, ConnectorType>;
 }
 
 /** Reads the service's catalog; it may still be starting next to the server. */
@@ -44,6 +54,7 @@ export async function loadService(
           target,
           timeoutMs,
           modules: new Map(got.modules.map((m) => [m.manifest.id, m])),
+          types: new Map(got.types.map((t) => [t.id, t])),
         },
         connectors: got.connectors,
       };
@@ -95,9 +106,16 @@ export async function loadModules(
   return out;
 }
 
-/** Connector plugins seen as plugins: one `connectors` contribution, no permissions of their own. */
+/**
+ * Connector plugins seen as plugins: their connector type as their one contribution, no permissions of
+ * their own.
+ */
 const BUILTIN_VERSION = '1.0.0';
-export function catalogOf(connectors: ConnectorRegistry, modules?: ModuleManifests) {
+export function catalogOf(
+  connectors: ConnectorRegistry,
+  modules?: ModuleManifests,
+  types?: ReadonlyMap<string, ConnectorType>,
+) {
   const out: ModuleManifests = new Map();
   for (const p of connectors.values()) {
     // the core's own are no plugins: nothing to install, disable or remove
@@ -107,7 +125,9 @@ export function catalogOf(connectors: ConnectorRegistry, modules?: ModuleManifes
       name: p.manifest.name,
       version: BUILTIN_VERSION,
       ...(p.manifest.icon ? { icon: p.manifest.icon } : {}),
-      contributes: { connectors: [{ category: p.manifest.category }] },
+      contributes: {
+        connectors: [types?.get(p.manifest.id) ?? { category: p.manifest.category }],
+      },
       ...(p.manifest.recommend ? { recommend: p.manifest.recommend } : {}),
     });
   }
@@ -115,30 +135,27 @@ export function catalogOf(connectors: ConnectorRegistry, modules?: ModuleManifes
   return out;
 }
 
-export function connectorOf(reg: ConnectorRegistry, pluginId: string): ConnectorPlugin {
+export function connectorOf(reg: Connectors, pluginId: string): ConnectorPlugin {
   const p = reg.get(pluginId);
   if (!p) throw new ApiFailure(400, 'connector.plugin_not_installed', { plugin_id: pluginId });
   return p;
 }
 
-export function codeSourceOf(reg: ConnectorRegistry, pluginId: string): CodeSourceConnector {
+export function codeSourceOf(reg: Connectors, pluginId: string): CodeSourceConnector {
   const p = connectorOf(reg, pluginId);
   if (!isCodeSource(p))
     throw new ApiFailure(400, 'connector.not_code_source', { plugin_id: pluginId });
   return p;
 }
 
-export function releaseProviderOf(
-  reg: ConnectorRegistry,
-  pluginId: string,
-): ReleaseProviderConnector {
+export function releaseProviderOf(reg: Connectors, pluginId: string): ReleaseProviderConnector {
   const p = connectorOf(reg, pluginId);
   if (!isReleaseProvider(p))
     throw new ApiFailure(400, 'connector.not_release_provider', { plugin_id: pluginId });
   return p;
 }
 
-export function ticketSourceOf(reg: ConnectorRegistry, pluginId: string): TicketSourceConnector {
+export function ticketSourceOf(reg: Connectors, pluginId: string): TicketSourceConnector {
   const p = connectorOf(reg, pluginId);
   if (!isTicketSource(p))
     throw new ApiFailure(400, 'connector.not_ticket_source', { plugin_id: pluginId });
