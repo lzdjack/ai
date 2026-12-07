@@ -407,9 +407,15 @@ export function InstallDrawer(p: {
   const t = useT();
   const { m } = p;
   const fields = fieldsOf(m);
-  const ours = fields.filter((f) => f.scope === 'workspace');
-  const theirs = fields.filter((f) => f.scope === 'user');
+  // a secret with its purpose is sent to the service only once agreed to, item by item (06 §12.7 第 8 条)
+  const secrets = fields.filter((f) => f.secret && f.purpose);
+  const rest = fields.filter((f) => !secrets.includes(f));
+  const ours = rest.filter((f) => f.scope === 'workspace');
+  const theirs = rest.filter((f) => f.scope === 'user');
   const [values, setValues] = useState<Record<string, unknown>>({});
+  const [agreed, setAgreed] = useState<ReadonlySet<string>>(
+    () => new Set(secrets.map((f) => f.key)),
+  );
   const [policy, setPolicy] = useState<InstallPolicy>(m.install_policy ?? EVERYBODY);
   const [scopes, setScopes] = useState<ReadonlySet<HostScope>>(
     () => new Set(m.host_scopes.map((x) => x.scope)),
@@ -418,7 +424,10 @@ export function InstallDrawer(p: {
   const [runBy, setRunBy] = useState<RunBy>(service && !service.hosted ? 'self' : 'author');
   const [url, setUrl] = useState('');
   const noUrl = !!service && runBy === 'self' && !url.trim();
-  const missing = ours.filter((f) => f.required && !settingFilled(valueOf(f, values[f.key])));
+  const missing = [
+    ...ours,
+    ...secrets.filter((f) => f.scope === 'workspace' && agreed.has(f.key)),
+  ].filter((f) => f.required && !settingFilled(valueOf(f, values[f.key])));
   const flip = (k: HostScope) => {
     const next = new Set(scopes);
     if (!next.delete(k)) next.add(k);
@@ -426,7 +435,7 @@ export function InstallDrawer(p: {
   };
   const submit = () => {
     const filled = Object.fromEntries(
-      ours
+      [...ours, ...secrets.filter((f) => f.scope === 'workspace' && agreed.has(f.key))]
         .map((f) => [f.key, valueOf(f, values[f.key])] as const)
         .filter(([, v]) => settingFilled(v)),
     );
@@ -434,6 +443,9 @@ export function InstallDrawer(p: {
       host_scopes: m.host_scopes.map((x) => x.scope).filter((x) => scopes.has(x)),
       policy,
       ...(Object.keys(filled).length ? { settings: filled } : {}),
+      ...(secrets.length
+        ? { secrets: secrets.map((f) => f.key).filter((k) => agreed.has(k)) }
+        : {}),
       ...(service
         ? { run_by: runBy, ...(runBy === 'self' ? { service_url: url.trim() } : {}) }
         : {}),
@@ -456,7 +468,9 @@ export function InstallDrawer(p: {
       onClose={p.onClose}
       footer={
         <>
-          <span className="f12 t3 grow">{t('mk.inst.foot')}</span>
+          <span className="f12 t3 grow">
+            {t(secrets.length ? 'mk.inst.foot_secrets' : 'mk.inst.foot')}
+          </span>
           <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
             {t('mk.cancel')}
           </button>
@@ -485,6 +499,65 @@ export function InstallDrawer(p: {
         <div className="col g10">
           <span className="mk-sec">{t('mk.svc.title')}</span>
           <ServicePicker s={service} value={runBy} url={url} onChange={setRunBy} onUrl={setUrl} />
+        </div>
+      ) : null}
+      {secrets.length ? (
+        <div className="col">
+          <div className="row" style={{ marginBottom: 2 }}>
+            <span className="mk-sec grow">{t('mk.sk.title')}</span>
+            <span className="f12 t3">{t('mk.sk.title_sub')}</span>
+          </div>
+          {secrets.map((f) => {
+            const on = agreed.has(f.key);
+            return (
+              <div key={f.key} className="row g10 mk-sk">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={on}
+                  aria-label={f.title}
+                  className={`cc-checkbox${on ? ' is-checked' : ''}`}
+                  onClick={() => {
+                    const next = new Set(agreed);
+                    if (!next.delete(f.key)) next.add(f.key);
+                    setAgreed(next);
+                  }}
+                >
+                  {on ? <CheckBoldIcon width={11} height={11} /> : null}
+                </button>
+                <span className="col grow" style={{ gap: 4, minWidth: 0 }}>
+                  <span className="row g6">
+                    <span className="f13 w7">{f.title}</span>
+                    <span className="cc-tag cc-tag-n">
+                      <LockIcon width={11} height={11} />
+                      {t('mk.cfg.secret')}
+                    </span>
+                    <span className={`cc-tag cc-tag-${f.scope === 'user' ? 'p' : 'b'}`}>
+                      {t(`mk.rv.fill.${f.scope === 'user' ? 'user' : 'workspace'}`)}
+                    </span>
+                  </span>
+                  <span className="f12 t2">{t('mk.sk.purpose', { purpose: f.purpose })}</span>
+                  {!on ? (
+                    <span className="f12 t3">{t('mk.sk.off')}</span>
+                  ) : f.scope === 'user' ? (
+                    <span className="f12 t3">{t('mk.sk.later')}</span>
+                  ) : (
+                    <div className="mk-sk-in">
+                      <FieldInput
+                        f={f}
+                        value={values[f.key]}
+                        onChange={(v) => setValues({ ...values, [f.key]: v })}
+                      />
+                    </div>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+          <div className="cc-banner cc-banner-info" style={{ marginTop: 8 }}>
+            <KeyIcon width={15} height={15} style={{ flex: 'none', marginTop: 2 }} />
+            <span>{t('mk.sk.bound')}</span>
+          </div>
         </div>
       ) : null}
       {ours.length ? (

@@ -633,7 +633,13 @@ export function marketCalls(ws: string): MarketCalls {
     modules: () => call<ModuleList>('GET', w),
     install: (id, body) => call<ModuleRow>('POST', `${of(id)}/install`, body),
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),
-    upgrade: (id, rev) => call<ModuleRow>('POST', `${of(id)}/upgrade${at(rev)}`),
+    upgrade: (id, rev, approve) => {
+      const q = new URLSearchParams({
+        ...(rev === null ? {} : { rev: String(rev) }),
+        ...(approve ? { approve: 'true' } : {}),
+      }).toString();
+      return call<ModuleRow>('POST', `${of(id)}/upgrade${q ? `?${q}` : ''}`);
+    },
     approve: (id, body) => call<ModuleRow>('POST', `${of(id)}/permissions/approve`, body),
     setAssistantReads: (id, body) => call<ModuleRow>('PUT', `${of(id)}/assistant-reads`, body),
     setPolicy: (id, body) => call<ModuleRow>('PUT', `${of(id)}/install-policy`, body),

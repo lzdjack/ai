@@ -4426,6 +4426,14 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "approve",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -13270,6 +13278,15 @@
             "minLength": 1,
             "maxLength": 500,
             "pattern": "^https?://[^\\s]+$"
+          },
+          "secrets": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            }
           }
         }
       },
@@ -14425,6 +14442,9 @@
           "assistant_reads",
           "snapshot_expires_at",
           "upgradable",
+          "review",
+          "undeclared",
+          "approved_secrets",
           "manage",
           "install_policy",
           "for_me",
@@ -14525,6 +14545,23 @@
           },
           "upgradable": {
             "type": "boolean"
+          },
+          "review": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewItem"
+            },
+            "nullable": true
+          },
+          "undeclared": {
+            "type": "boolean"
+          },
+          "approved_secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
           },
           "manage": {
             "$ref": "#/components/schemas/ActionGate"
@@ -15537,6 +15574,7 @@
           "type",
           "enum",
           "secret",
+          "purpose",
           "scope",
           "required"
         ],
@@ -15568,6 +15606,9 @@
           "secret": {
             "type": "boolean"
           },
+          "purpose": {
+            "type": "string"
+          },
           "scope": {
             "enum": [
               "workspace",
@@ -15586,6 +15627,7 @@
         "required": [
           "values",
           "secrets",
+          "stale",
           "editable"
         ],
         "properties": {
@@ -15608,6 +15650,12 @@
           "secrets": {
             "type": "object",
             "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "stale": {
+            "type": "array",
+            "items": {
               "type": "string"
             }
           },
@@ -15907,6 +15955,28 @@
             "maxLength": 4000
           },
           "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "look": {
+            "enum": [
+              "approval",
+              "data",
+              "deploy",
+              "message",
+              "service"
+            ],
+            "type": "string"
+          },
+          "place": {
+            "enum": [
+              "both",
+              "flow",
+              "ticket"
+            ],
             "type": "string"
           }
         },
@@ -17197,6 +17267,37 @@
           }
         },
         "additionalProperties": false
+      },
+      "ReviewItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "title"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "host_scope",
+              "event",
+              "secret",
+              "capability",
+              "read_only",
+              "contribution",
+              "permission"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean"
+          }
+        }
       },
       "ReviewLocation": {
         "type": "object",

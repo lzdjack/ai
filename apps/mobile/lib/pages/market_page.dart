@@ -186,8 +186,12 @@ class _MarketRow extends StatelessWidget {
         ? CcTag(l.mkBadgeDisabled)
         : wait.scopes + wait.keys > 0
         ? CcTag(l.mkBadgeWaiting, tone: CcTagTone.orange)
+        : m.review?.isNotEmpty ?? false
+        ? CcTag(l.mkBadgeReview, tone: CcTagTone.blue)
         : isInstalled(m) && m.upgradable
         ? CcTag(l.mkBadgeUpgrade, tone: CcTagTone.orange)
+        : m.undeclared
+        ? CcTag(l.mkBadgeUndeclared, tone: CcTagTone.orange)
         : isInstalled(m)
         ? Row(
             mainAxisSize: MainAxisSize.min,

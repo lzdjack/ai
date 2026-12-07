@@ -16,7 +16,13 @@ import {
   type PluginViewRequest,
 } from '@cloudcraft/core-protocol';
 import { tr } from './i18n.ts';
-import { mcpCall, McpError, type McpTarget, type RemoteTool } from './mcp-client.ts';
+import {
+  mcpCall,
+  McpError,
+  type McpTarget,
+  type RemoteTool,
+  type ToolExpect,
+} from './mcp-client.ts';
 
 /** a page's data (a release's history, a week of costs) is more than a tool's answer to a person */
 const ANSWER_LIMIT = 1_000_000;
@@ -30,6 +36,11 @@ export interface ServedModule {
   tools: ReadonlyMap<string, string>;
   view: string | null;
   event: string | null;
+  /**
+   * what the manifest says of each tool at the service, checked before it is called (06 §12.7 第 2
+   * 条); a tool not here is not checked
+   */
+  expects: ReadonlyMap<string, ToolExpect>;
 }
 
 /** The service, as a plugin's code is reached there for one call. */
@@ -64,23 +75,44 @@ export function servedModules(raw: unknown[], tools: RemoteTool[]): ServedModule
     const view = own.find((t) => t.view)?.name ?? null;
     if (!view && (m.contributes?.views ?? []).some((v) => !v.ui))
       throw new Error(`${m.id}: its cards have no view tool`);
-    return { manifest: m, tools: byCap, view, event };
+    return { manifest: m, tools: byCap, view, event, expects: new Map() };
   });
 }
 
 /**
  * A plugin registered by its address or taken from a market, as its service is run: its capabilities
- * are the tools it was registered with, under the names its manifest gives them.
+ * are the tools it was registered with, under the names its manifest gives them. Each is checked
+ * against the manifest before it is called; whether it only reads, only where the manifest is the
+ * author's own word (`declared`) — a draft takes every tool as writing.
  */
 export function remoteModule(
   manifest: PluginManifest,
   tools: readonly { name: string; remote: string; view: boolean; event: boolean }[],
+  declared: boolean,
 ): ServedModule {
+  const caps = new Map((manifest.contributes?.capabilities ?? []).map((c) => [c.name, c]));
+  const own = tools.filter((t) => !t.view && !t.event);
   return {
     manifest,
-    tools: new Map(tools.filter((t) => !t.view && !t.event).map((t) => [t.name, t.remote])),
+    tools: new Map(own.map((t) => [t.name, t.remote])),
     view: tools.find((t) => t.view)?.remote ?? null,
     event: tools.find((t) => t.event)?.remote ?? null,
+    expects: new Map(
+      own.flatMap((t) => {
+        const c = caps.get(t.name);
+        return c
+          ? [
+              [
+                t.remote,
+                {
+                  schema: (c.input_schema as Record<string, unknown> | undefined) ?? null,
+                  readOnly: declared ? !!c.read_only : null,
+                },
+              ] as const,
+            ]
+          : [];
+      }),
+    ),
   };
 }
 
@@ -139,6 +171,7 @@ export async function runServed(
           [CALL_META]: work.call,
         },
         ANSWER_LIMIT,
+        s.module.expects.get(tool),
       ),
     };
   } catch (e) {

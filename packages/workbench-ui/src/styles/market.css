@@ -590,3 +590,68 @@ em.mk-sync {
   width: 160px;
   flex: none;
 }
+
+/* —— 插件清单（定稿图 PC-插件市场-接入MCP-草稿清单 / 安装同意密钥 / 新版本复核，01 §15.4）—— */
+.mk-rv {
+  align-items: flex-start;
+  padding: 10px 0;
+}
+.mk-rv + .mk-rv {
+  border-top: 1px solid var(--hair);
+}
+.mk-rv.is-warn {
+  margin: 0 -10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--orange) 7%, transparent);
+}
+.mk-rv-k {
+  width: 78px;
+  justify-content: center;
+  flex: none;
+  margin-top: 1px;
+}
+.mk-sk {
+  align-items: flex-start;
+  padding: 10px 0;
+}
+.mk-sk + .mk-sk {
+  border-top: 1px solid var(--hair);
+}
+.mk-sk > .cc-checkbox {
+  margin-top: 2px;
+  flex: none;
+}
+.mk-sk-in {
+  margin-top: 7px;
+  width: 260px;
+}
+.own-none {
+  align-items: flex-start;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1.5px dashed color-mix(in srgb, var(--text) 16%, transparent);
+  color: var(--text-2);
+}
+.own-none svg {
+  flex: none;
+  margin-top: 2px;
+}
+.own-raw {
+  width: 100%;
+  min-height: 360px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--glass-2);
+  border: 1px solid var(--border-ctl);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.own-tool-sub {
+  align-items: flex-start;
+}
+.own-tool-sub > .cc-tag {
+  margin-top: 1px;
+}

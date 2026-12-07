@@ -41,6 +41,11 @@ export const workspaceModules = workspaceTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /** secret fields agreed at install or in a review to be sent to the author's service (06 §12.7 第 8 条) */
+    approvedSecrets: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     /** tools the global assistant runs without a confirm card, for this manifest only (06 §11.3) */
     assistantReads: jsonb().$type<{ manifest_sha256: string; tools: string[] }>(),
     installedBy: uuid().references(() => users.id),

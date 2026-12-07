@@ -342,18 +342,22 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     expect((await grant('owner', 'ops', [AUDIT])).status).toBe(200);
     expect((await gates('custom'))[AUDIT]).toBe('ok');
 
-    // back to the earlier manifest: the key it dropped is new again, and held by nobody
+    // back to the earlier manifest: it brings an event, secrets and a theme again, which the admin
+    // agrees to first (06 §12.7 第 2 条); agreed, the key it dropped is approved and held by nobody
     await offer('index.ts');
-    await ok('owner', 'POST', `/modules/${ID}/upgrade`);
+    expect(await call('owner', 'POST', `/modules/${ID}/upgrade`)).toMatchObject({
+      status: 409,
+      body: { code: 'module.review_required' },
+    });
+    await ok('owner', 'POST', `/modules/${ID}/upgrade?approve=true`);
     const back = await module('owner');
-    expect(back.permissions.find((p) => p.key === DEPLOY)?.pending).toBe(true);
+    expect(back.permissions.find((p) => p.key === DEPLOY)?.pending).toBe(false);
     expect(await scopes()).toEqual({
       'tickets:read': true,
-      'storage.get': false,
-      'tickets.requestConfirm': false,
+      'storage.get': true,
+      'tickets.requestConfirm': true,
     });
     expect((await role('ops')).permissions).not.toContain(AUDIT);
-    expect((await approve('owner', [DEPLOY])).status).toBe(200);
     expect((await gates('custom'))[DEPLOY]).toBe('RBAC_DENIED');
   });
 
@@ -437,7 +441,6 @@ describe('the plugin lifecycle (06 §12.2)', () => {
       'upgrade',
       'approve',
       'upgrade',
-      'approve',
       'uninstall',
       'reinstall',
       'uninstall',
