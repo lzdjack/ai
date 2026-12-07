@@ -1,7 +1,10 @@
 // git on the host for the round's repos. The credential stays on the host: it is sent as an HTTP
 // header for one command and never written into .git/config or the container.
 import { execFile } from 'node:child_process';
+import path from 'node:path';
 import { promisify } from 'node:util';
+import { LOCAL_RECEIVE_PACK } from '@cloudcraft/kernel-git';
+import { insideAllowed } from '@cloudcraft/kernel-git/local';
 
 const exec = promisify(execFile);
 
@@ -47,6 +50,19 @@ export async function git(cwd: string, args: string[], o: GitOptions = {}): Prom
   return r.stdout;
 }
 
+/** 本机代码目录 (M3k): the folders a repository may be cloned from by its path; none until set */
+let localFolders: () => string[] = () => [];
+export function allowLocalClones(allowed: () => string[]) {
+  localFolders = allowed;
+}
+
 export async function clone(url: string, ref: string, dir: string, o: GitOptions = {}) {
-  await git(process.cwd(), ['clone', '-q', '--branch', ref, url, dir], o);
+  const local = path.isAbsolute(url) || url.startsWith('file:') || url.startsWith('.');
+  if (!local) return void (await git(process.cwd(), ['clone', '-q', '--branch', ref, url, dir], o));
+  const from = insideAllowed(url, localFolders());
+  if (!from) throw new Error(`${url} is not in a folder picked on this computer`);
+  // copied, never hard-linked: nothing done in the copy reaches the folder's own files; pushes back
+  // (the fix branch) run none of its hooks
+  await git(process.cwd(), ['clone', '-q', '--no-local', '--branch', ref, from, dir], o);
+  await git(dir, ['config', 'remote.origin.receivepack', LOCAL_RECEIVE_PACK]);
 }
