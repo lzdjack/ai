@@ -2,17 +2,20 @@
 // identity provider comes back to /sso/<slug>/callback (OIDC) or /sso/<slug>/acs (SAML), and the
 // browser is shown the outcome (design PC-登录-单点登录 3): signed in, with 「打开云匠」 carrying the
 // one-time code to `cloudcraft://sso`, or why it did not finish. The phone's sign-in session waits for
-// that scheme, so for the phone the outcome is a redirect to it. /sso/<slug>/metadata is this
+// that scheme, so for the phone the outcome is a redirect to it; the workbench opened in a browser
+// gets it back on its own page in the same tab. /sso/<slug>/metadata is this
 // deployment's SAML metadata, for the identity provider to read.
 import crypto from 'node:crypto';
 import querystring from 'node:querystring';
 import {
   AddSsoProviderRequest,
   SsoConnection,
+  SSO_WEB_CODE,
+  SSO_WEB_ERROR,
   SsoExchangeRequest,
+  SsoSignIn,
   SsoStart,
   SsoStartRequest,
-  TokenPair,
   UpdateSsoProviderRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -91,14 +94,26 @@ p{margin:8px 0 0;color:var(--t2)}
 <h1>${title}</h1><p>${body}</p>${button}</main>${auto}</body></html>`;
 }
 
-function show(req: FastifyRequest, reply: FastifyReply, o: SsoOutcome) {
+/** the workbench page in a browser gets it back in the same tab, after `#` so no server logs it */
+function webLinkOf(o: SsoOutcome, publicUrl: string) {
+  const page = `${publicUrl.replace(/\/+$/, '')}/`;
+  return o.kind === 'login'
+    ? `${page}#${SSO_WEB_CODE}=${encodeURIComponent(o.code)}`
+    : o.kind === 'failed'
+      ? `${page}#${SSO_WEB_ERROR}=${encodeURIComponent(o.error)}`
+      : null;
+}
+
+function show(req: FastifyRequest, reply: FastifyReply, ss: SsoSettings, o: SsoOutcome) {
   reply.header('cache-control', 'no-store');
   reply.header('referrer-policy', 'no-referrer');
-  // the phone's sign-in session ends at the client's scheme, the code (or error) with it
   const client = o.kind === 'login' ? o.client : o.kind === 'failed' ? o.client : null;
+  const ownTest = o.kind === 'failed' && o.test;
+  // the phone's sign-in session ends at the client's scheme, the code (or error) with it
   const link = linkOf(o);
-  if (client === 'mobile' && link && !(o.kind === 'failed' && o.test))
-    return reply.redirect(link, 302);
+  if (client === 'mobile' && link && !ownTest) return reply.redirect(link, 302);
+  const web = webLinkOf(o, ss.accounts.publicUrl);
+  if (client === 'web' && web && !ownTest) return reply.redirect(web, 302);
   const nonce = crypto.randomBytes(16).toString('base64');
   reply.header(
     'content-security-policy',
@@ -117,7 +132,7 @@ export function ssoRoutes(app: FastifyInstance, db: Db, ss: SsoSettings) {
   );
   app.post(
     '/v1/auth/sso/exchange',
-    { schema: { body: SsoExchangeRequest, response: { 200: TokenPair } } },
+    { schema: { body: SsoExchangeRequest, response: { 200: SsoSignIn } } },
     async (req) => sso.exchangeSso(db, ss, req.body as SsoExchangeRequest, req.ip),
   );
 
@@ -127,7 +142,7 @@ export function ssoRoutes(app: FastifyInstance, db: Db, ss: SsoSettings) {
     async (req, reply) => {
       const { slug } = req.params as { slug: string };
       const q = req.url.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
-      return show(req, reply, await sso.finishOidc(db, ss, slug, q));
+      return show(req, reply, ss, await sso.finishOidc(db, ss, slug, q));
     },
   );
 
@@ -145,6 +160,7 @@ export function ssoRoutes(app: FastifyInstance, db: Db, ss: SsoSettings) {
       return show(
         req,
         reply,
+        ss,
         await sso.finishSaml(db, ss, slug, {
           SAMLResponse: str(b.SAMLResponse),
           RelayState: str(b.RelayState),

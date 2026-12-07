@@ -18,6 +18,7 @@ import {
   SSO_ATTEMPT_MINUTES,
   type AddSsoProviderRequest,
   type SsoClient,
+  type SsoSignIn,
   type SsoConnection,
   type SsoProvider,
   type SsoProviderList,
@@ -25,7 +26,6 @@ import {
   type SsoStartRequest,
   type SsoTestResult,
   type SsoTestStart,
-  type TokenPair,
   type UpdateSsoProviderRequest,
 } from '@cloudcraft/core-protocol';
 import { SAML, ValidateInResponseTo, generateServiceProviderMetadata } from '@node-saml/node-saml';
@@ -694,7 +694,7 @@ export async function exchangeSso(
   ss: SsoSettings,
   req: { code: string; code_verifier: string; device_id?: string },
   ip: string,
-): Promise<TokenPair> {
+): Promise<SsoSignIn> {
   await limit(db, ss.accounts, 'sso_exchange', [`ip:${ip}`]);
   const [a] = await db.orm
     .update(ssoLoginAttempts)
@@ -717,7 +717,10 @@ export async function exchangeSso(
   if (!a || !same || !a.userId) throw new ApiFailure(401, 'sso.code_invalid');
   const [u] = await db.orm.select().from(users).where(eq(users.id, a.userId));
   if (!u || u.status !== 'active') throw new ApiFailure(401, 'sso.code_invalid');
-  return issueTokens(db, ss.accounts, a.userId, req.device_id);
+  return {
+    tokens: await issueTokens(db, ss.accounts, a.userId, req.device_id),
+    workspace_id: a.workspaceId,
+  };
 }
 
 // ── /admin ──

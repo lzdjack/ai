@@ -180,14 +180,17 @@ async function backHere(res: Response): Promise<Res> {
 
 const codeOf = (page: Res) => {
   const link = page.status === 302 ? String(page.headers.location) : page.text;
-  return /cloudcraft:\/\/sso\?code=([A-Za-z0-9_-]+)/.exec(link)?.[1] ?? null;
+  return /(?:cloudcraft:\/\/sso\?code=|#sso_code=)([A-Za-z0-9_-]+)/.exec(link)?.[1] ?? null;
 };
 const errorOf = (page: Res) =>
   /cloudcraft:\/\/sso\?error=([a-z_.]+)/.exec(String(page.headers.location ?? page.text))?.[1] ??
   null;
 
 /** the whole sign-in from the client: start, the provider's page, back here, the trade */
-async function signIn(email: string, o: { client?: 'desktop' | 'mobile'; deny?: boolean } = {}) {
+async function signIn(
+  email: string,
+  o: { client?: 'desktop' | 'mobile' | 'web'; deny?: boolean } = {},
+) {
   const p = pkce();
   const start = await call('POST', '/v1/auth/sso/start', {
     email,
@@ -358,6 +361,12 @@ describe('单点登录（M3p，06 §10.1）', () => {
     expect((await su.query(`select 1 from users where email = 'newbie@acme.test'`)).rowCount).toBe(
       1,
     );
+    // the workbench in a browser: back to its own page in the same tab, the code after `#`
+    const web = await signIn('newbie@acme.test', { client: 'web' });
+    expect(String(web.page!.headers.location)).toBe(
+      `${settings.publicUrl.replace(/\/+$/, '')}/#sso_code=${web.code}`,
+    );
+    expect(web.tokens!.body.workspace_id).toBe(A.workspaceId);
 
     // refused at the provider: the client is told why
     const denied = await signIn('newbie@acme.test', { deny: true });

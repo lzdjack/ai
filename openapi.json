@@ -503,7 +503,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TokenPair"
+                  "$ref": "#/components/schemas/SsoSignIn"
                 }
               }
             }
@@ -20555,7 +20555,8 @@
         "type": "string",
         "enum": [
           "desktop",
-          "mobile"
+          "mobile",
+          "web"
         ]
       },
       "SsoExchangeRequest": {
@@ -20582,6 +20583,21 @@
           }
         },
         "additionalProperties": false
+      },
+      "SsoSignIn": {
+        "type": "object",
+        "required": [
+          "tokens",
+          "workspace_id"
+        ],
+        "properties": {
+          "tokens": {
+            "$ref": "#/components/schemas/TokenPair"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        }
       },
       "SsoStart": {
         "type": "object",

@@ -120,7 +120,7 @@ export const ssoLoginAttempts = pgTable(
     uniqueIndex('sso_login_attempts_state_key').on(t.stateHash),
     uniqueIndex('sso_login_attempts_code_key').on(t.codeHash),
     enumCheck('sso_login_attempts_kind_check', 'kind', ['login', 'test']),
-    enumCheck('sso_login_attempts_client_check', 'client', ['desktop', 'mobile']),
+    enumCheck('sso_login_attempts_client_check', 'client', ['desktop', 'mobile', 'web']),
     enumCheck('sso_login_attempts_status_check', 'status', ['pending', 'passed', 'failed']),
   ],
 );

@@ -4884,7 +4884,7 @@
         },
         "sso_login_attempts_client_check": {
           "name": "sso_login_attempts_client_check",
-          "value": "client in ('desktop', 'mobile')"
+          "value": "client in ('desktop', 'mobile', 'web')"
         },
         "sso_login_attempts_status_check": {
           "name": "sso_login_attempts_status_check",

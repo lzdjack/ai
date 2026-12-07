@@ -53,7 +53,7 @@ CREATE TABLE "sso_login_attempts" (
 	"finished_at" timestamp with time zone,
 	"used_at" timestamp with time zone,
 	CONSTRAINT "sso_login_attempts_kind_check" CHECK (kind in ('login', 'test')),
-	CONSTRAINT "sso_login_attempts_client_check" CHECK (client in ('desktop', 'mobile')),
+	CONSTRAINT "sso_login_attempts_client_check" CHECK (client in ('desktop', 'mobile', 'web')),
 	CONSTRAINT "sso_login_attempts_status_check" CHECK (status in ('pending', 'passed', 'failed'))
 );
 --> statement-breakpoint

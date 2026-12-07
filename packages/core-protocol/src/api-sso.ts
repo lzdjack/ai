@@ -4,6 +4,7 @@
 // `cloudcraft://sso?code=…`; the client trades it with the PKCE verifier it kept. Wire fields are
 // snake_case.
 import { Type, type Static } from 'typebox';
+import { TokenPair } from './api-accounts.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 const Url = Type.String({ maxLength: 2000, pattern: '^https?://' });
@@ -122,7 +123,12 @@ export type SsoTestResult = Static<typeof SsoTestResult>;
 
 // ── the client ──
 
-export const SsoClient = Type.Union([Type.Literal('desktop'), Type.Literal('mobile')]);
+/** web: the workbench opened in a browser; the sign-in comes back to its page in the same tab */
+export const SsoClient = Type.Union([
+  Type.Literal('desktop'),
+  Type.Literal('mobile'),
+  Type.Literal('web'),
+]);
 export type SsoClient = Static<typeof SsoClient>;
 
 export const SsoStartRequest = Type.Object(
@@ -153,6 +159,17 @@ export const SsoExchangeRequest = Type.Object(
   { additionalProperties: false },
 );
 export type SsoExchangeRequest = Static<typeof SsoExchangeRequest>;
+
+export const SsoSignIn = Type.Object({
+  tokens: TokenPair,
+  /** the workspace whose sign-in this was: the client opens it */
+  workspace_id: Type.String(),
+});
+export type SsoSignIn = Static<typeof SsoSignIn>;
+
+/** where the web client's page gets the sign-in back: `<page>/#sso_code=…` or `#sso_error=…` */
+export const SSO_WEB_CODE = 'sso_code';
+export const SSO_WEB_ERROR = 'sso_error';
 
 /** `cloudcraft://sso?code=…` back from the browser, or `?error=…` when the company's sign-in did not finish */
 export const SSO_LINK_HOST = 'sso';
