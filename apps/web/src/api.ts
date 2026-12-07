@@ -31,6 +31,13 @@ import {
   type GroupMembership,
   type GroupPeriod,
   type GroupSummary,
+  type AddSsoProviderRequest,
+  type SsoConnection,
+  type SsoProvider,
+  type SsoProviderList,
+  type SsoTestResult,
+  type SsoTestStart,
+  type UpdateSsoProviderRequest,
 } from '@cloudcraft/core-protocol';
 
 export class AdminApiError extends Error {
@@ -124,6 +131,15 @@ export const adminApi = {
   updateConfig: (key: string, r: ScopedConfigRequest) =>
     call<ScopedConfig>('PUT', `/admin/api/configs/${encodeURIComponent(key)}`, r),
   // 域名验证
+  ssoProviders: () => call<SsoProviderList>('GET', '/admin/api/sso'),
+  addSso: (r: AddSsoProviderRequest) => call<SsoProvider>('POST', '/admin/api/sso', r),
+  updateSso: (id: string, r: UpdateSsoProviderRequest) =>
+    call<SsoProvider>('PATCH', `/admin/api/sso/${id}`, r),
+  removeSso: (id: string, rev: number) =>
+    call<unknown>('DELETE', `/admin/api/sso/${id}?rev=${rev}`),
+  testSso: (id: string, draft: SsoConnection) =>
+    call<SsoTestStart>('POST', `/admin/api/sso/${id}/test`, draft),
+  ssoTestResult: (testId: string) => call<SsoTestResult>('GET', `/admin/api/sso/tests/${testId}`),
   domains: () => call<DomainList>('GET', '/admin/api/domains'),
   addDomain: (r: AddDomainRequest) => call<WorkspaceDomain>('POST', '/admin/api/domains', r),
   verifyDomain: (id: string) => call<WorkspaceDomain>('POST', `/admin/api/domains/${id}/verify`),

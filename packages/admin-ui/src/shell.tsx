@@ -6,6 +6,7 @@ import type { AdminSession } from '@cloudcraft/core-protocol';
 import {
   Avatar,
   GlobeIcon,
+  KeyIcon,
   LayersIcon,
   LinkIcon,
   LockIcon,
@@ -16,13 +17,22 @@ import {
 import type { ReactNode } from 'react';
 
 export type AdminSection =
-  'org' | 'policies' | 'scoped' | 'domains' | 'audit' | 'membership' | 'group_sum' | 'group_admins';
+  | 'org'
+  | 'policies'
+  | 'scoped'
+  | 'domains'
+  | 'sso'
+  | 'audit'
+  | 'membership'
+  | 'group_sum'
+  | 'group_admins';
 
 const NAV: { key: AdminSection; icon: ReactNode }[] = [
   { key: 'org', icon: <UsersIcon width={15} height={15} /> },
   { key: 'policies', icon: <LockIcon width={15} height={15} /> },
   { key: 'scoped', icon: <LayersIcon width={15} height={15} /> },
   { key: 'domains', icon: <GlobeIcon width={15} height={15} /> },
+  { key: 'sso', icon: <KeyIcon width={15} height={15} /> },
   { key: 'audit', icon: <ShieldIcon width={15} height={15} /> },
   { key: 'membership', icon: <LinkIcon width={15} height={15} /> },
 ];
@@ -52,7 +62,8 @@ export function AdminShell(p: {
     : NAV.filter(
         (n) =>
           (n.key !== 'audit' || p.session.can_audit) &&
-          (n.key !== 'membership' || p.session.enterprise),
+          (n.key !== 'membership' || p.session.enterprise) &&
+          (n.key !== 'sso' || p.session.enterprise),
       );
   return (
     <div className="adm-root">
