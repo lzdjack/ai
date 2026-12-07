@@ -71,6 +71,35 @@ export const PluginPermission = Type.Object({
 });
 export type PluginPermission = Static<typeof PluginPermission>;
 
+/** One thing a plugin can do (06 §12.2 `capabilities`): a tool, a command or an event it listens to. */
+export const PluginCapability = Type.Object({
+  /** an event's name is its topic (HOST_EVENTS); tools and commands are named like ids */
+  name: Type.String({ pattern: '^[a-z][a-z0-9._-]{1,62}$' }),
+  kind: Type.Union([Type.Literal('tool'), Type.Literal('command'), Type.Literal('event')]),
+  /** writing tools and commands must name one of this manifest's `permissions` */
+  required_permission: Type.Optional(Action),
+  read_only: Type.Optional(Type.Boolean()),
+  /**
+   * running it twice does no more than running it once: a call cut off when the core went
+   * down is run again by itself; otherwise it stops there for people (06 §12.7 第 4 条)
+   */
+  idempotent: Type.Optional(Type.Boolean()),
+  /** as MCP describes a tool: what people and models read, and what it takes */
+  title: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+  description: Type.Optional(Type.String({ maxLength: 500 })),
+  input_schema: Type.Optional(
+    Type.Object({ type: Type.Literal('object') }, { additionalProperties: true }),
+  ),
+  /** craft slots it can fill (06 §7.1) */
+  craft: Type.Optional(Type.Array(CraftSlotSchema, { uniqueItems: true })),
+  /**
+   * only the plugin's own interface calls it (MCP Apps `visibility: ["app"]`): no button, flow
+   * step or assistant tool is made of it
+   */
+  app_only: Type.Optional(Type.Boolean()),
+});
+export type PluginCapability = Static<typeof PluginCapability>;
+
 /** The five contribution points (06 §12.2). Each part is optional; an empty manifest adds nothing. */
 export const PluginContributes = Type.Object({
   /**
@@ -128,36 +157,7 @@ export const PluginContributes = Type.Object({
       }),
     ),
   ),
-  capabilities: Type.Optional(
-    Type.Array(
-      Type.Object({
-        /** an event's name is its topic (HOST_EVENTS); tools and commands are named like ids */
-        name: Type.String({ pattern: '^[a-z][a-z0-9._-]{1,62}$' }),
-        kind: Type.Union([Type.Literal('tool'), Type.Literal('command'), Type.Literal('event')]),
-        /** writing tools and commands must name one of this manifest's `permissions` */
-        required_permission: Type.Optional(Action),
-        read_only: Type.Optional(Type.Boolean()),
-        /**
-         * running it twice does no more than running it once: a call cut off when the core went
-         * down is run again by itself; otherwise it stops there for people (06 §12.7 第 4 条)
-         */
-        idempotent: Type.Optional(Type.Boolean()),
-        /** as MCP describes a tool: what people and models read, and what it takes */
-        title: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
-        description: Type.Optional(Type.String({ maxLength: 500 })),
-        input_schema: Type.Optional(
-          Type.Object({ type: Type.Literal('object') }, { additionalProperties: true }),
-        ),
-        /** craft slots it can fill (06 §7.1) */
-        craft: Type.Optional(Type.Array(CraftSlotSchema, { uniqueItems: true })),
-        /**
-         * only the plugin's own interface calls it (MCP Apps `visibility: ["app"]`): no button, flow
-         * step or assistant tool is made of it
-         */
-        app_only: Type.Optional(Type.Boolean()),
-      }),
-    ),
-  ),
+  capabilities: Type.Optional(Type.Array(PluginCapability)),
   /** JSON Schema of the plugin's settings (the 「插件设置」 drawer, module_configs) */
   configuration: Type.Optional(Type.Object({}, { additionalProperties: true })),
 });
@@ -463,6 +463,17 @@ export const CALL_LIMIT_DEFAULTS: CallLimits = {
   per_minute: 120,
 };
 
+/** run_by executor (M3t): the executor that runs a plugin's service and how the service is doing there */
+export const ModuleServiceExecutor = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  state: Type.Enum(['running', 'starting', 'failed', 'offline']),
+  error: Type.Union([Type.String(), Type.Null()]),
+  /** its last heartbeat; null: it never sent one */
+  last_seen_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
+});
+export type ModuleServiceExecutor = Static<typeof ModuleServiceExecutor>;
+
 /**
  * A plugin whose tools are a remote MCP service somebody made (06 §12.6 第 4 条): which ways of running
  * it there are, and which this workspace chose once installed.
@@ -481,17 +492,7 @@ export const ModuleService = Type.Object({
    * starting; failed (error says why, as the executor reported it); offline: the executor is not
    * connected, so the plugin cannot be used. null otherwise
    */
-  executor: Type.Union([
-    Type.Object({
-      id: Type.String(),
-      name: Type.String(),
-      state: Type.Enum(['running', 'starting', 'failed', 'offline']),
-      error: Type.Union([Type.String(), Type.Null()]),
-      /** its last heartbeat; null: it never sent one */
-      last_seen_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
-    }),
-    Type.Null(),
-  ]),
+  executor: Type.Union([ModuleServiceExecutor, Type.Null()]),
 });
 export type ModuleService = Static<typeof ModuleService>;
 

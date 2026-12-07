@@ -14794,40 +14794,47 @@
             "nullable": true
           },
           "executor": {
-            "type": "object",
-            "required": [
-              "id",
-              "name",
-              "state",
-              "error",
-              "last_seen_at"
-            ],
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "state": {
-                "enum": [
-                  "running",
-                  "starting",
-                  "failed",
-                  "offline"
-                ],
-                "type": "string"
-              },
-              "error": {
-                "type": "string",
-                "nullable": true
-              },
-              "last_seen_at": {
-                "type": "string",
-                "format": "date-time",
-                "nullable": true
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModuleServiceExecutor"
               }
-            },
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "ModuleServiceExecutor": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "state",
+          "error",
+          "last_seen_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "starting",
+              "failed",
+              "offline"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
             "nullable": true
           }
         }
@@ -15452,6 +15459,71 @@
           }
         }
       },
+      "PluginCapability": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{1,62}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tool",
+              "command",
+              "event"
+            ]
+          },
+          "required_permission": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "input_schema": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "object"
+                ]
+              }
+            }
+          },
+          "craft": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/CraftSlotSchema"
+            }
+          },
+          "app_only": {
+            "type": "boolean"
+          }
+        }
+      },
       "PluginCard": {
         "type": "object",
         "required": [
@@ -15705,69 +15777,7 @@
           "capabilities": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "name",
-                "kind"
-              ],
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9._-]{1,62}$"
-                },
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "tool",
-                    "command",
-                    "event"
-                  ]
-                },
-                "required_permission": {
-                  "type": "string",
-                  "maxLength": 80,
-                  "pattern": "^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$"
-                },
-                "read_only": {
-                  "type": "boolean"
-                },
-                "idempotent": {
-                  "type": "boolean"
-                },
-                "title": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 40
-                },
-                "description": {
-                  "type": "string",
-                  "maxLength": 500
-                },
-                "input_schema": {
-                  "type": "object",
-                  "required": [
-                    "type"
-                  ],
-                  "properties": {
-                    "type": {
-                      "type": "string",
-                      "enum": [
-                        "object"
-                      ]
-                    }
-                  }
-                },
-                "craft": {
-                  "type": "array",
-                  "uniqueItems": true,
-                  "items": {
-                    "$ref": "#/components/schemas/CraftSlotSchema"
-                  }
-                },
-                "app_only": {
-                  "type": "boolean"
-                }
-              }
+              "$ref": "#/components/schemas/PluginCapability"
             }
           },
           "configuration": {
