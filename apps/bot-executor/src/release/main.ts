@@ -74,6 +74,8 @@ const loop = startRunnerLoop({
   rotateKeys: () => rotateIdentity({ dir, transport, creds, keyRole: 'release_exec' }),
   log,
 });
+// the desktop client that started this executor (M3j) learns it is taking work
+process.send?.({ cc_runner: 'up', runner_id: creds.runnerId, workspace_id: creds.workspaceId });
 log(`up, ${env.CC_RUNNER_SLOTS} slot(s)`);
 for (const sig of ['SIGINT', 'SIGTERM'] as const)
   process.once(sig, () => {

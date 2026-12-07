@@ -1,10 +1,29 @@
 // Preload (sandboxed, context-isolated): exposes the host calls to the page as `window.ccHost` and
 // nothing else (docs/06 §1.3). Bundled to CommonJS by build-electron.mjs.
 import { contextBridge, ipcRenderer } from 'electron';
-import { CHANNEL, titleBarOf, type HostBridge } from '../bridge.ts';
+import { CHANNEL, RUNNER_ARG, titleBarOf, type HostBridge, type RunnerBridge } from '../bridge.ts';
 
 const platform =
   process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux';
+
+/** the main process says whether this build runs executors, and this computer's name */
+const runnerArg = process.argv.find((a) => a.startsWith(RUNNER_ARG));
+const runner: RunnerBridge | undefined = runnerArg
+  ? {
+      computerName: decodeURIComponent(runnerArg.slice(RUNNER_ARG.length)),
+      status: (ws) => ipcRenderer.invoke(CHANNEL.runnerStatus, ws),
+      check: (ws) => ipcRenderer.invoke(CHANNEL.runnerCheck, ws),
+      start: (ws, tokens) => ipcRenderer.invoke(CHANNEL.runnerStart, ws, tokens),
+      fail: (ws, detail) => ipcRenderer.invoke(CHANNEL.runnerFail, ws, detail),
+      resume: (ws) => ipcRenderer.invoke(CHANNEL.runnerResume, ws),
+      install: (tool) => ipcRenderer.invoke(CHANNEL.runnerInstall, tool),
+      onChanged(fn) {
+        const on = (_: unknown, ws: string, s: Parameters<typeof fn>[1]) => fn(ws, s);
+        ipcRenderer.on(CHANNEL.runnerChanged, on);
+        return () => void ipcRenderer.off(CHANNEL.runnerChanged, on);
+      },
+    }
+  : undefined;
 
 const bridge: HostBridge = {
   platform,
@@ -22,6 +41,7 @@ const bridge: HostBridge = {
     return () => void ipcRenderer.off(CHANNEL.openLink, on);
   },
   saveFile: (name, data) => ipcRenderer.invoke(CHANNEL.saveFile, name, data),
+  ...(runner ? { runner } : {}),
 };
 
 contextBridge.exposeInMainWorld('ccHost', bridge);
