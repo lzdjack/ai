@@ -4798,6 +4798,7 @@
   "error.custom.tool_mismatch": "These capabilities on the service differ from the manifest (input or whether they only read): {names}",
   "error.custom.no_event_tool": "The manifest subscribes to events, but the service has no tool to receive them",
   "error.custom.no_view_tool": "The manifest has cards, but the service has no tool that draws them",
+  "error.custom.slot_missing": "A connector type in the manifest is missing tools on the service: {names}",
   "error.custom.same_version": "The manifest changed but its version is still {version}. Ask the developer to raise the version",
   "error.custom.draft_no_scopes": "A service without a manifest cannot read Cloudcraft data",
   "error.module.review_required": "The new version has changes that need your approval. Review the new version before upgrading",
