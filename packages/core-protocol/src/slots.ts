@@ -23,6 +23,7 @@ export {
   ConnectorType,
   PluginRecommend,
   MERGE_REFUSAL_FIELD,
+  MERGE_REFUSALS,
   REQUIRED_SLOTS,
   ROLLBACK_SLOTS,
   SLOTS,
@@ -37,7 +38,9 @@ export {
 /** The core's own implementations, as connector plugin ids: no vendor in them, never a plugin. */
 export const KERNEL_GIT = 'kernel.git';
 export const KERNEL_COMMAND = 'kernel.command';
-export const KERNEL_CONNECTORS = [KERNEL_GIT, KERNEL_COMMAND] as const;
+/** 本机代码目录 (M3k): folders on the computer a personal space's desktop client runs on */
+export const KERNEL_LOCAL = 'kernel.local';
+export const KERNEL_CONNECTORS = [KERNEL_GIT, KERNEL_COMMAND, KERNEL_LOCAL] as const;
 export const isKernelConnector = (id: string) =>
   (KERNEL_CONNECTORS as readonly string[]).includes(id);
 
@@ -81,6 +84,37 @@ export const KernelGitAuth = Type.Object({
   /** the user name sent with the token over HTTP; most Git servers take any */
   username: Type.Optional(Type.String({ maxLength: 100 })),
 });
+
+/**
+ * kernel.local (M3k): Git repositories in folders of one computer, read and merged there by its Bot
+ * executor (the server calls it through the executor's tunnel). Only a personal space has one, with its
+ * owner's own executor; the executor works only in folders picked on that computer.
+ */
+export const KernelLocalConfig = Type.Object({
+  /** the Bot executor of the computer the folders are on */
+  runner_id: Type.String({ minLength: 1, maxLength: 64 }),
+  /** that computer's name, to say where the folders are */
+  computer: Type.String({ minLength: 1, maxLength: 100 }),
+  /** absolute paths on that computer: repositories, or folders with repositories in them */
+  roots: Type.Array(Type.String({ minLength: 1, maxLength: 1000 }), { minItems: 1, maxItems: 50 }),
+});
+export type KernelLocalConfig = Static<typeof KernelLocalConfig>;
+
+/** A Git repository found in a picked folder. */
+export interface LocalRepo {
+  /** absolute path on that computer */
+  path: string;
+  name: string;
+  /** the branch checked out there; null when detached */
+  branch: string | null;
+  /** when its last commit was made (ISO); null for a repository without commits */
+  last_commit_at: string | null;
+}
+/** A picked folder and the repositories in it: itself when it is one, else those inside it. */
+export interface LocalFolder {
+  root: string;
+  repos: LocalRepo[];
+}
 
 /**
  * kernel.command: where one repository is released by its own commands. The build is the repository's
