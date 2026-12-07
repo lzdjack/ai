@@ -4917,5 +4917,18 @@
   "m.mk.review_title": "652fbf47aaa3",
   "m.mk.review_sub": "e5db690fd39b",
   "m.mk.secrets_pc_title": "678bc3a5e02a",
-  "m.mk.secrets_pc_sub": "1e46543f1a99"
+  "m.mk.secrets_pc_sub": "1e46543f1a99",
+  "m.mk.on_pc_exec": "71d0ba788524",
+  "m.mk.exec_sub": "44e45f7d3c02",
+  "m.mk.exec_on": "b9086662b1df",
+  "m.mk.exec_off": "be1b4f3c6c1c",
+  "m.mk.env_sealed": "799a9b8c67aa",
+  "m.mk.exec_offline": "36bfe1a0785d",
+  "m.mk.exec_offline_sub": "57b09015d885",
+  "m.mk.exec_failed_sub": "289e178a8ba4",
+  "m.mk.src_executor": "7f688924a07b",
+  "m.mk.src_seen": "e2b38c85a2a6",
+  "m.mk.seen_today": "16e6399266e8",
+  "m.mk.seen_yesterday": "9657b2aab9a1",
+  "m.mk.seen_date": "3f0766a2c512"
 }

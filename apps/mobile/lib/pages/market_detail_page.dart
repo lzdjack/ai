@@ -4,6 +4,8 @@
 // (screen 3 of `移动端-插件推荐发布与安装策略`); what is filled after installing, what it can do, and its source.
 // Installing is the sheet of screen 3: whose service, what the workspace fills, 谁能用上 — as the computer's install
 // drawer (packages/workbench-ui/src/plugin-install.tsx). The deploy notes are screen 3 of `移动端-插件状态与部署说明`.
+// A service the workspace's executor runs (M3t, 定稿图 `移动端-插件跑在执行器上`): picked with its start-up values when
+// installing, and how it is doing on the detail page; changing those values or the executor is done on the computer.
 
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -87,7 +89,8 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
       );
     }
     final s = m.service;
-    final warn = s != null && s.hosted && s.runBy != ModuleServiceRunBy.self;
+    // data goes through the author's servers only when their service is used
+    final warn = s != null && s.hosted && s.runBy != ModuleServiceRunBy.self && s.runBy != ModuleServiceRunBy.executor;
     final canInstall = !isInstalled(m) && m.manage.allowed;
     final policy = m.installPolicy;
     final self = policy?.mode == InstallPolicyMode.self;
@@ -101,7 +104,8 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
       Visibility.public => l.pubLevelPublic,
       _ => null,
     };
-    final runsOn = s == null
+    final exec = executorOf(m);
+    final runsOn = s == null || exec != null
         ? null
         : isInstalled(m)
         ? (s.runBy == ModuleServiceRunBy.self ? l.mkSrcRunSelf : l.mkSrcRunAuthor)
@@ -186,6 +190,46 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                         sub: s.deploy != null ? l.mkSvcWarnSub : l.mkSvcWarnSubOnly,
                         link: s.deploy != null ? (l.mkSvcNotes, () => showDeploy(context, m.name, s.deploy!)) : null,
                       ),
+                    // what to do about it is the computer's (定稿图 `移动端-插件跑在执行器上` screen 3)
+                    if (exec != null)
+                      switch (exec.state) {
+                        ModuleServiceExecutorState.offline => CcNotice(
+                          icon: CupertinoIcons.desktopcomputer,
+                          title: l.mMkExecOffline(exec.name),
+                          sub: l.mMkExecOfflineSub,
+                        ),
+                        ModuleServiceExecutorState.failed => CcNotice(
+                          red: true,
+                          icon: CupertinoIcons.exclamationmark_triangle,
+                          title: l.mkExecFailed,
+                          sub: l.mMkExecFailedSub(exec.name),
+                        ),
+                        ModuleServiceExecutorState.starting => CcNotice(
+                          blue: true,
+                          icon: CupertinoIcons.clock,
+                          title: l.mkExecStarting,
+                          sub: l.mkExecStartingSub(exec.name),
+                        ),
+                        _ => const SizedBox.shrink(),
+                      },
+                    if (exec != null) ...[
+                      CcSection(l.mkSrcRun),
+                      CcCard(
+                        children: [
+                          _Pair(name: l.mMkSrcExecutor, value: exec.name),
+                          _Pair(
+                            name: l.mkSrcState,
+                            value: switch (exec.state) {
+                              ModuleServiceExecutorState.failed => l.mkSrcStateFailed,
+                              ModuleServiceExecutorState.offline => l.mkSrcStateOffline,
+                              ModuleServiceExecutorState.starting => l.mkSrcStateStarting,
+                              _ => l.mkSrcStateRunning,
+                            },
+                          ),
+                          if (exec.lastSeenAt != null) _Pair(name: l.mMkSrcSeen, value: seenAt(exec.lastSeenAt!, l)),
+                        ],
+                      ),
+                    ],
                     if (isInstalled(m) && policy != null) ...[
                       CcSection(l.mkPolicyTitle),
                       CcCard(
@@ -441,17 +485,25 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
   final _flags = <String, bool>{};
   late var _policy = widget.m.installPolicy ?? everybody;
   late var _runBy = widget.m.service != null && !widget.m.service!.hosted ? 'self' : 'author';
+
+  /// what the service is started with on an executor: every name the deploy notes list
+  late final _env = {for (final e in widget.m.service?.deploy?.env ?? const <Env>[]) e.name: TextEditingController()};
+  String? _runner;
   var _busy = false;
   String? _error;
 
   @override
   void dispose() {
-    for (final t in _text.values) {
+    for (final t in [..._text.values, ..._env.values]) {
       t.dispose();
     }
     _url.dispose();
     super.dispose();
   }
+
+  /// the executor picked, else a connected one, as the computer's drawer starts
+  String? _picked(List<ModuleExecutor>? list) =>
+      _runner ?? (list?.where((r) => r.online).firstOrNull ?? list?.firstOrNull)?.id;
 
   Object? _value(SettingField f) {
     if (f.type == 'boolean') return _flags[f.key] ?? false;
@@ -469,6 +521,16 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
     if (missing.isNotEmpty) return setState(() => _error = l.mkInstMissing(missing.join(l.obListSep)));
     if (m.service != null && _runBy == 'self' && _url.text.trim().isEmpty) {
       return setState(() => _error = l.mkSvcUrlMissing);
+    }
+    final exec = m.service != null && _runBy == 'executor';
+    final runner = exec ? _picked(ref.read(moduleExecutorsProvider).value) : null;
+    if (exec) {
+      if (runner == null) return setState(() => _error = l.mkSvcExecMissing);
+      final blank = [
+        for (final e in _env.entries)
+          if (e.value.text.trim().isEmpty) e.key,
+      ];
+      if (blank.isNotEmpty) return setState(() => _error = l.mkSvcEnvMissing(blank.join(l.obListSep)));
     }
     final filled = {
       for (final f in _ours)
@@ -489,6 +551,8 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
               settings: filled.isEmpty ? null : filled,
               runBy: m.service == null ? null : InstallModuleRequestRunBy.fromJson(_runBy),
               serviceUrl: m.service != null && _runBy == 'self' ? _url.text.trim() : null,
+              runnerId: runner,
+              deployEnv: exec ? {for (final e in _env.entries) e.key: e.value.text} : null,
             ),
           );
       if (mounted) Navigator.of(context).pop();
@@ -507,6 +571,9 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
     final s = m.service;
     final audience = ref.watch(audienceProvider).value;
     final perms = [for (final p in m.permissions) p.name];
+    final onExec = s != null && executorDeployable(s.deploy);
+    final executors = onExec ? ref.watch(moduleExecutorsProvider) : null;
+    final env = s?.deploy?.env ?? const <Env>[];
     return CcSheet(
       children: [
         Row(
@@ -553,6 +620,33 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
                     )
                   : null,
             ),
+          if (onExec) ...[
+            const SizedBox(height: 8),
+            CcOption(
+              on: _runBy == 'executor',
+              title: l.mkSvcExecutor,
+              sub: l.mMkExecSub,
+              onTap: () => setState(() => _runBy = 'executor'),
+              child: _runBy == 'executor'
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: _ExecutorPicker(
+                        list: executors?.value,
+                        failed: executors?.hasError ?? false,
+                        picked: _picked(executors?.value),
+                        onPick: (id) => setState(() => _runner = id),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        ],
+        if (_runBy == 'executor' && env.isNotEmpty) ...[
+          for (final e in env) ...[
+            _EnvLabel(e),
+            _Field(controller: _env[e.name]!, secret: e.secret ?? false, mono: true),
+          ],
+          _Note(icon: CupertinoIcons.lock, text: l.mMkEnvSealed),
         ],
         for (final f in _ours) ...[
           _Label(f.title, required: f.required, note: l.mMkOursSub),
@@ -575,30 +669,9 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
             ),
         ],
         if (_theirs.isNotEmpty)
-          Container(
-            margin: const EdgeInsets.only(top: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: tint(c.blue, .09),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: tint(c.blue, .22)),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Icon(CupertinoIcons.lock, size: 14, color: c.inkBlue),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l.mkInstTheirs(_theirs.map((f) => f.title).join(l.obListSep)) + l.mkInstTheirsSub,
-                    style: TextStyle(fontSize: 12, color: c.text2, height: 1.55),
-                  ),
-                ),
-              ],
-            ),
+          _Note(
+            icon: CupertinoIcons.lock,
+            text: l.mkInstTheirs(_theirs.map((f) => f.title).join(l.obListSep)) + l.mkInstTheirsSub,
           ),
         _Label(l.mkPolicyTitle),
         GestureDetector(
@@ -751,6 +824,174 @@ class _DeploySheet extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// A blue line with a lock under a form: who gets what is filled in.
+class _Note extends StatelessWidget {
+  const _Note({required this.icon, required this.text});
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: tint(c.blue, .09),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tint(c.blue, .22)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(icon, size: 14, color: c.inkBlue),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(text, style: TextStyle(fontSize: 12, color: c.text2, height: 1.55)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One value the service starts with: what it is, a red * (every one is filled), the name to set, 密文.
+class _EnvLabel extends StatelessWidget {
+  const _EnvLabel(this.e);
+  final Env e;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 12, 2, 6),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text.rich(
+              TextSpan(
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text2),
+                children: [
+                  TextSpan(text: e.description.isNotEmpty ? e.description : e.name),
+                  TextSpan(
+                    text: ' * ',
+                    style: TextStyle(color: c.inkRed),
+                  ),
+                  if (e.description.isNotEmpty)
+                    TextSpan(
+                      text: e.name,
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w400, fontFamily: 'Menlo', color: c.text3),
+                    ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (e.secret ?? false) ...[const SizedBox(width: 6), CcTag(l.mkCfgSecret, icon: CupertinoIcons.lock)],
+        ],
+      ),
+    );
+  }
+}
+
+/// Which executor runs it: a green dot when connected, its name, 在线 or 离线; tapping lists the others.
+class _ExecutorPicker extends StatelessWidget {
+  const _ExecutorPicker({required this.list, required this.failed, required this.picked, required this.onPick});
+  final List<ModuleExecutor>? list;
+  final bool failed;
+  final String? picked;
+  final ValueChanged<String> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final r = list?.where((x) => x.id == picked).firstOrNull;
+    Widget dot(bool on) => Container(
+      width: 7,
+      height: 7,
+      decoration: BoxDecoration(color: on ? c.green : c.text3, shape: BoxShape.circle),
+    );
+    final note = list == null && !failed
+        ? l.mkSvcExecLoading
+        : (list?.isEmpty ?? true)
+        ? l.mkSvcExecNone
+        : null;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: list == null || list!.isEmpty
+          ? null
+          : () => showCupertinoModalPopup<void>(
+              context: context,
+              builder: (sheet) => CupertinoActionSheet(
+                title: Text(l.mkSvcExecPick),
+                actions: [
+                  for (final x in list!)
+                    CupertinoActionSheetAction(
+                      onPressed: () {
+                        onPick(x.id);
+                        Navigator.of(sheet).pop();
+                      },
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          dot(x.online),
+                          const SizedBox(width: 8),
+                          Flexible(child: Text(x.name, overflow: TextOverflow.ellipsis)),
+                          const SizedBox(width: 6),
+                          Text(x.online ? l.mMkExecOn : l.mMkExecOff, style: TextStyle(fontSize: 14, color: c.text3)),
+                        ],
+                      ),
+                    ),
+                ],
+                cancelButton: CupertinoActionSheetAction(
+                  onPressed: () => Navigator.of(sheet).pop(),
+                  child: Text(l.mkCancel),
+                ),
+              ),
+            ),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: CcSize.mInputH),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        decoration: BoxDecoration(
+          color: c.glass2,
+          borderRadius: BorderRadius.circular(CcSize.rLg),
+          border: Border.all(color: c.borderCtl),
+        ),
+        child: Row(
+          children: [
+            if (note != null)
+              Expanded(
+                child: Text(note, style: TextStyle(fontSize: 13, color: c.text3, height: 1.45)),
+              )
+            else ...[
+              dot(r?.online ?? false),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  r?.name ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text((r?.online ?? false) ? l.mMkExecOn : l.mMkExecOff, style: TextStyle(fontSize: 13, color: c.text3)),
+              const Spacer(),
+              Icon(CupertinoIcons.chevron_down, size: 14, color: c.text3),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
