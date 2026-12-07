@@ -108,7 +108,7 @@ export function buildApp(o: {
   app.addHook('onClose', () => notes.close());
   // calls to plugin services on executors whose tunnel this process holds (M3t)
   void relayAcross(o.db, notes, { serve: true });
-  runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir, notes);
+  runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir, notes, o.modelProxy);
   accountRoutes(app, o.db, o.accounts, notes);
   adminRoutes(app, o.db, o.accounts);
   if (o.adminWebDir && !adminWebRoutes(app, o.adminWebDir))

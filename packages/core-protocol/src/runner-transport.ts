@@ -19,7 +19,16 @@ export const RUNNER_PATHS = {
   uploadEvidence: '/v1/runner/evidence',
   uploadArtifact: '/v1/runner/artifact',
   fetchArtifact: '/v1/runner/artifact/fetch',
+  /**
+   * Model traffic of an executor on another machine (M3j): its sandbox's requests, forwarded by the
+   * server to its model proxy, so the model credential never leaves the server. Streams, so it is
+   * not a control frame; signed in with RUNNER_MODEL_AUTH, the round token stays the request's own.
+   */
+  model: '/v1/runner/llm',
 } as const;
+
+/** The header an executor signs its model traffic with: `<runner_id>:<secret>` (M3j). */
+export const RUNNER_MODEL_AUTH = 'x-cc-runner';
 
 /** The control tunnel: the executor dials out, says hello with its secret, then sends calls. */
 export const RUNNER_TUNNEL_PATH = '/v1/runner/tunnel';
@@ -34,6 +43,8 @@ export const RUNNER_RPCS = [
   'mergeOnServer',
   'providerCall',
   'rotateKeys',
+  'openModelRound',
+  'closeModelRound',
 ] as const;
 export type RunnerRpc = (typeof RUNNER_RPCS)[number];
 
@@ -554,3 +565,41 @@ export const MergeOnServerResult = Type.Object({
   error: Type.Union([Type.String(), Type.Null()]),
 });
 export type MergeOnServerResult = Static<typeof MergeOnServerResult>;
+
+/**
+ * A model round of an executor on another machine (M3j): registered with the server's model proxy
+ * while the executor holds the AI step's lease. The round token is the executor's own (64 hex), the
+ * one its sandbox then sends with every model request.
+ */
+export const OpenModelRoundRequest = Type.Object({
+  ...HeldLease.properties,
+  token: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+  max_requests: Type.Optional(Type.Integer({ minimum: 1 })),
+  max_tokens: Type.Optional(Type.Union([Type.Integer({ minimum: 1 }), Type.Null()])),
+  /** the workspace's own model, sealed to the server's model proxy (the step carried it) */
+  gateway: Type.Optional(Type.Object({ envelope: CredentialEnvelope, model: Type.String() })),
+  /** another model of the server's own upstream */
+  model: Type.Optional(Type.String()),
+});
+export type OpenModelRoundRequest = Static<typeof OpenModelRoundRequest>;
+export const OpenModelRoundResponse = Type.Object({ api: Type.String(), model: Type.String() });
+export type OpenModelRoundResponse = Static<typeof OpenModelRoundResponse>;
+
+export const CloseModelRoundRequest = Type.Object({
+  token: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+});
+export type CloseModelRoundRequest = Static<typeof CloseModelRoundRequest>;
+/** What the proxy counted for the round; null when it was not open. */
+export const ModelRoundUsage = Type.Union([
+  Type.Object({
+    requests: Type.Integer(),
+    failed: Type.Integer(),
+    last_failed: Type.Optional(Type.Boolean()),
+    ms: Type.Number(),
+    input: Type.Integer(),
+    output: Type.Integer(),
+    cacheRead: Type.Integer(),
+  }),
+  Type.Null(),
+]);
+export type ModelRoundUsage = Static<typeof ModelRoundUsage>;

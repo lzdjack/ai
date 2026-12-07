@@ -72,6 +72,7 @@ import {
   claimForRunner,
   getNodeRunWithFlow,
   getRunner,
+  inPersonalSpace,
   lockFlowOfWork,
   lockHeldLease,
   pluginRevision,
@@ -116,12 +117,13 @@ export const ENROLL_TOKEN_MINUTES = 15;
 export async function issueEnrollToken(
   tx: Tx,
   ctx: ActorCtx,
-  o: { name: string; roles?: string[] },
+  o: { name: string; roles?: string[]; personalOf?: string },
 ): Promise<{ runnerId: string; token: string }> {
   const token = ENROLL_TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
   const r = await insertRow(tx, ctx, runners, {
     name: o.name,
     runnerRoles: o.roles ?? ['bot'],
+    ...(o.personalOf ? { scope: 'personal', ownerUserId: o.personalOf } : {}),
     enrollTokenHash: sha256hex(token),
     enrollExpiresAt: sql`now() + make_interval(mins => ${ENROLL_TOKEN_MINUTES})`,
   });
@@ -360,6 +362,9 @@ async function claimSteps(
   flowId?: string,
 ): Promise<StepAssignment[]> {
   const out: StepAssignment[] = [];
+  // a personal executor works for its owner's personal space only (M3j); local folders in a team
+  // space come with M3k
+  if (runner.scope === 'personal' && !(await inPersonalSpace(tx))) return out;
   for (const role of runner.runnerRoles) {
     const kind = KIND_FOR_ROLE[role];
     if (!kind) continue;

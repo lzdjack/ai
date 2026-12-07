@@ -20,6 +20,16 @@ export const CreateRunnerRequest = Type.Object(
 );
 export type CreateRunnerRequest = Static<typeof CreateRunnerRequest>;
 
+/**
+ * 「使用这台电脑」(M3j): the caller's own executor, built into the desktop client. Only in a personal
+ * space; the token goes to the desktop client, which enrolls with it at once.
+ */
+export const CreateThisComputerRequest = Type.Object(
+  { name: Type.String({ minLength: 1, maxLength: 60 }) },
+  closed,
+);
+export type CreateThisComputerRequest = Static<typeof CreateThisComputerRequest>;
+
 /** The token is shown once; the server keeps only its hash. */
 export const RunnerEnrollment = Type.Object({
   runner: RunnerSummary,
