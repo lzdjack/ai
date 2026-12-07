@@ -37,6 +37,7 @@ import {
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { rpc, runnerKeys } from './runner-rpc.ts';
 
 let t: TestDb;
 let db: Db;
@@ -107,44 +108,31 @@ async function call(
 
 async function enroll(name: string): Promise<Runner> {
   const { token } = await asUser((tx, ctx) => issueEnrollToken(tx, ctx, { name }));
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
+  const keys = runnerKeys();
   const r = await call('POST', RUNNER_PATHS.registerRunner, {
-    body: {
-      enroll_token: token,
-      bot_exec_public_key: crypto
-        .generateKeyPairSync('x25519')
-        .publicKey.export({ type: 'spki', format: 'der' })
-        .toString('base64'),
-      secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
-    },
+    body: { enroll_token: token, ...keys.fields },
   });
   expect(r.status).toBe(200);
-  return { id: r.body.runner_id as string, secret };
+  return { id: r.body.runner_id as string, secret: keys.secret };
 }
 
 const heartbeat = async (r: Runner, freeSlots: number, held: StepAssignment[] = []) => {
-  const res = await call('POST', RUNNER_PATHS.heartbeatAndPoll, {
-    runner: r,
-    body: {
-      free_slots: freeSlots,
-      leases: held.map((s) => ({ work_item_id: s.work_item_id, lease_token: s.lease_token })),
-    },
+  const res = await rpc(server, r, 'heartbeatAndPoll', {
+    free_slots: freeSlots,
+    leases: held.map((s) => ({ work_item_id: s.work_item_id, lease_token: s.lease_token })),
   });
   expect(res.status).toBe(200);
   return res.body as unknown as HeartbeatResponse;
 };
 
 const complete = (r: Runner, s: StepAssignment, output: object = {}) =>
-  call('POST', RUNNER_PATHS.completeRoundStep, {
-    runner: r,
-    body: {
-      work_item_id: s.work_item_id,
-      lease_token: s.lease_token,
-      fence: s.fence,
-      outcome: 'done',
-      output,
-      take_next: true,
-    },
+  rpc(server, r, 'completeRoundStep', {
+    work_item_id: s.work_item_id,
+    lease_token: s.lease_token,
+    fence: s.fence,
+    outcome: 'done',
+    output,
+    take_next: true,
   });
 
 const drain = (r: Runner, on: boolean, token = admin) =>

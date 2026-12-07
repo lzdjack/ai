@@ -47,6 +47,7 @@
     "eval:compare": "tsx tools/eval/compare.ts",
     "runner:browser": "tsx tools/runner/browser.ts",
     "runner:drain": "tsx tools/runner/drain.ts",
+    "runner:remote": "tsx tools/runner/remote.ts",
     "accounts:try": "tsx tools/accounts/try.ts",
     "repos:try": "tsx tools/runner/repos.ts",
     "tickets:try": "tsx tools/runner/tickets.ts",

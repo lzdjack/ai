@@ -1,6 +1,5 @@
 // /v1 routes of accounts, workspaces, invitations, notifications and the WebSocket (docs/06 §2.3,
 // §3.7, §10.1). Clients authenticate with `Authorization: Bearer <access token>`.
-import websocket from '@fastify/websocket';
 import {
   AcceptInvitationRequest,
   ChangePasswordRequest,
@@ -46,6 +45,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
 import { startHub, type Hub } from '../realtime/hub.ts';
+import type { Notifications } from '../realtime/notifications.ts';
 import * as accounts from '../service/account-service.ts';
 import * as admin from '../service/admin-service.ts';
 import * as devices from '../service/device-service.ts';
@@ -75,7 +75,12 @@ const WsQuery = Type.Object({
   since: Type.Optional(Type.Integer({ minimum: 0 })),
 });
 
-export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
+export function accountRoutes(
+  app: FastifyInstance,
+  db: Db,
+  s: AccountSettings,
+  notes: Notifications,
+) {
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(s, m[1]!) : null;
@@ -499,10 +504,9 @@ export function accountRoutes(app: FastifyInstance, db: Db, s: AccountSettings) 
 
   // the WebSocket and its tickets share the hub, started with the server
   app.register(async (f) => {
-    const h = await startHub(db);
+    const h = await startHub(db, notes);
     hub = h;
     f.addHook('onClose', async () => h.close());
-    await f.register(websocket);
     f.post(
       '/v1/ws-ticket',
       { schema: { body: WsTicketRequest, response: { 200: WsTicket } } },

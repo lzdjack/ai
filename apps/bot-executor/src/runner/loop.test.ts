@@ -67,7 +67,7 @@ describe('执行器主循环', () => {
     const fake = fakeTransport([{ assigned: [step('a'), step('b')] }, {}, { lost: ['a'] }]);
     const loop = startRunnerLoop({
       transport: fake.transport,
-      creds: { runnerId: 'r', secret: 's' },
+      creds: { runnerId: 'r', secret: 's', attestKey: '' },
       slots: 2,
       handlerFor: () => handler,
     });
@@ -91,7 +91,7 @@ describe('执行器主循环', () => {
     const logs: string[] = [];
     const loop = startRunnerLoop({
       transport: fake.transport,
-      creds: { runnerId: 'r', secret: 's' },
+      creds: { runnerId: 'r', secret: 's', attestKey: '' },
       slots: 1,
       handlerFor: () => async () => ({ outcome: 'done', output: {} }),
       log: (m) => logs.push(m),
@@ -115,7 +115,7 @@ describe('执行器主循环', () => {
     const ended: string[] = [];
     const loop = startRunnerLoop({
       transport: fake.transport,
-      creds: { runnerId: 'r', secret: 's' },
+      creds: { runnerId: 'r', secret: 's', attestKey: '' },
       slots: 1,
       handlerFor: () => async (s) => {
         ran.push(s.work_item_id);
@@ -141,7 +141,7 @@ describe('执行器主循环', () => {
     ]);
     const loop = startRunnerLoop({
       transport: fake.transport,
-      creds: { runnerId: 'r', secret: 's' },
+      creds: { runnerId: 'r', secret: 's', attestKey: '' },
       slots: 4,
       handlerFor: (s) =>
         s.work_item_id === 'unknown'
@@ -165,5 +165,35 @@ describe('执行器主循环', () => {
       verdict: ['replay failed: tests', undefined],
       unknown: ['no handler for deterministic_verify', undefined],
     });
+  });
+
+  it('服务端要求换密钥：有步骤在跑时不换，空闲了才换，换完接着心跳', async () => {
+    let release!: () => void;
+    const fake = fakeTransport([
+      { assigned: [step('a')] },
+      { rotate_keys: true },
+      {},
+      { rotate_keys: true },
+      {},
+    ]);
+    const rotations: number[] = [];
+    const loop = startRunnerLoop({
+      transport: fake.transport,
+      creds: { runnerId: 'r', secret: 's', attestKey: '' },
+      slots: 1,
+      handlerFor: () => () =>
+        new Promise((resolve) => (release = () => resolve({ outcome: 'done', output: {} }))),
+      rotateKeys: async () => {
+        rotations.push(fake.heartbeats.length);
+      },
+    });
+    await until(() => fake.heartbeats.length >= 2);
+    expect(rotations).toEqual([]);
+    release();
+    await until(() => rotations.length === 1);
+    await until(() => fake.heartbeats.length >= 5);
+    await loop.stop();
+    // only the heartbeat after the step was written back saw an idle runner
+    expect(rotations).toEqual([4]);
   });
 });

@@ -1,12 +1,14 @@
-// Executors: enrollment and the RunnerTransport calls implemented in E1 (docs/06 §2.12, §5.3a).
+// Executors: enrollment and the RunnerTransport calls (docs/06 §2.12, §5.3a).
 // A runner leases one node run at a time per free slot, renews while it works, and writes back
-// with the lease token and fence it was handed; the write-back commits together with advance().
+// with the lease token and fence it was handed, signed with its attest key; the write-back commits
+// together with advance(). Its keys are replaced when they are older than the workspace allows.
 import crypto from 'node:crypto';
 import {
   KERNEL_GIT,
   ENROLL_TOKEN_PREFIX,
   STEP_OUTPUT_LIMIT,
   WORKSPACE_LOST,
+  attestedBytes,
   type CompleteStepRequest,
   type CredentialEnvelope,
   type FetchCredentialRequest,
@@ -14,6 +16,8 @@ import {
   type HeartbeatResponse,
   type RegisterRunnerRequest,
   type RegisterRunnerResponse,
+  type RotateKeysRequest,
+  type RotateKeysResponse,
   type RunnerHost,
   type SkillsSnapshot,
   type StepAssignment,
@@ -72,6 +76,19 @@ const ENGINE_WAIT_SECONDS = 15;
 export interface RunnerSettings {
   leaseSeconds: number;
   pollMs: number;
+  /** a runner's keys are replaced once they are this many days old (CC_RUNNER_KEY_DAYS, default 90) */
+  keyDays?: number;
+}
+
+export const KEY_DAYS = 90;
+
+/** Ed25519 signature of a runner's write-back, kept with the replay verdict it carried (06 §5.7). */
+export interface Attestation {
+  runner_id: string;
+  key_fingerprint: string;
+  /** sha256 (hex) of attestedBytes(request): what was signed */
+  digest: string;
+  signature: string;
 }
 
 export class OutputTooLargeError extends Error {
@@ -117,11 +134,9 @@ export async function registerRunner(
       authTokenHash: req.secret_sha256,
       lastHeartbeatAt: sql`now()`,
     });
-    await insertRow(tx, ctx, runnerKeys, {
-      runnerId,
-      keyRole: releaseRole ? 'release_exec' : 'bot_exec',
-      publicKey,
-      keyFingerprint: sha256hex(Buffer.from(publicKey, 'base64')),
+    await insertKeys(tx, ctx, runnerId, 1, {
+      [releaseRole ? 'release_exec' : 'bot_exec']: publicKey,
+      attest: req.attest_public_key,
     });
     return {
       runner_id: runnerId,
@@ -130,6 +145,79 @@ export async function registerRunner(
       poll_ms: s.pollMs,
     };
   });
+}
+
+async function insertKeys(
+  tx: Tx,
+  ctx: ActorCtx,
+  runnerId: string,
+  epoch: number,
+  keys: Record<string, string>,
+) {
+  for (const [keyRole, publicKey] of Object.entries(keys)) {
+    const der = Buffer.from(publicKey, 'base64');
+    // a key that does not parse, or of the wrong kind, is refused now rather than at its first use
+    let kind: string | undefined;
+    try {
+      kind = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' }).asymmetricKeyType;
+    } catch {
+      kind = undefined;
+    }
+    if (kind !== (keyRole === 'attest' ? 'ed25519' : 'x25519'))
+      throw new ApiFailure(400, 'runner.bad_key');
+    await insertRow(tx, ctx, runnerKeys, {
+      runnerId,
+      keyRole,
+      publicKey,
+      keyFingerprint: sha256hex(der),
+      epoch,
+    });
+  }
+}
+
+/** The runner's keys in use (its key domain and attest). */
+const activeKeys = (tx: Tx, runnerId: string) =>
+  tx
+    .select()
+    .from(runnerKeys)
+    .where(and(eq(runnerKeys.runnerId, runnerId), eq(runnerKeys.status, 'active')));
+
+/**
+ * Rotation (06 §2.10): the runner's new keys and secret replace the old ones in this transaction, so
+ * a copy of the old secret or keys taken from the host stops working. The runner sends it only while
+ * it holds no lease: nothing in flight was sealed to the old key.
+ */
+export async function rotateKeys(
+  db: Db,
+  auth: { runnerId: string; secret: string },
+  req: RotateKeysRequest,
+): Promise<RotateKeysResponse> {
+  return withRunnerTx(db, auth, async (tx, ctx) => {
+    const old = await activeKeys(tx, auth.runnerId);
+    const domain = old.find((k) => k.keyRole !== 'attest');
+    if (!domain) throw new ApiFailure(409, 'runner.no_key');
+    const epoch = Math.max(...old.map((k) => k.epoch)) + 1;
+    for (const k of old)
+      await updateRow(tx, ctx, runnerKeys, k.id, {
+        status: 'revoked',
+        revokedAt: new Date(),
+        revokedReason: 'rotated',
+      });
+    await insertKeys(tx, ctx, auth.runnerId, epoch, {
+      [domain.keyRole]: req.exec_public_key,
+      attest: req.attest_public_key,
+    });
+    await updateRow(tx, ctx, runners, auth.runnerId, { authTokenHash: req.secret_sha256 });
+    return { epoch };
+  });
+}
+
+/** Whether the runner's keys are past their age (the oldest active one decides). */
+async function keysDue(tx: Tx, runnerId: string, days: number) {
+  const r = await tx.execute<{ due: boolean }>(sql`
+    select coalesce(min(created_at) < now() - make_interval(days => ${days}), false) as due
+    from runner_keys where runner_id = ${runnerId} and status = 'active'`);
+  return r.rows[0]?.due === true;
 }
 
 /** Work kinds a runner role takes: sandbox steps (incl. craft build) for bots, release steps for releasers. */
@@ -152,14 +240,18 @@ export async function heartbeatAndPoll(
     const lost = req.leases.map((l) => l.work_item_id).filter((id) => !renewed.has(id));
 
     const runner = await getRunner(tx, auth.runnerId);
+    // keys past their age: nothing new, so the runner gets idle and can replace them
+    const due = await keysDue(tx, auth.runnerId, s.keyDays ?? KEY_DAYS);
     const assigned: StepAssignment[] = [];
-    if (!runner.drainMode) assigned.push(...(await claimSteps(tx, ctx, s, runner, req.free_slots)));
+    if (!runner.drainMode && !due)
+      assigned.push(...(await claimSteps(tx, ctx, s, runner, req.free_slots)));
     const supplements = await unreadSupplements(tx, [...renewed]);
     return {
       lost,
       assigned,
       poll_ms: s.pollMs,
       ...(runner.drainMode ? { drain_mode: true } : {}),
+      ...(due && renewed.size === 0 ? { rotate_keys: true } : {}),
       ...(supplements.length ? { supplements } : {}),
     };
   });
@@ -332,6 +424,7 @@ export async function completeRoundStep(
   if (JSON.stringify(req.output).length > STEP_OUTPUT_LIMIT)
     throw new OutputTooLargeError('step output too large');
   return withRunnerTx(db, auth, async (tx, ctx) => {
+    const attestation = await checkAttestation(tx, auth.runnerId, req);
     // the flow before the work item, like everything else that stops a step (flow.ts)
     await lockFlowOfWork(tx, req.work_item_id);
     const item = await lockHeldLease(tx, auth.runnerId, req);
@@ -388,6 +481,7 @@ export async function completeRoundStep(
     // a round's ticket follows its flow (06 §3.1, §3.2); a delivery step records what it did
     await roundStepFinished(tx, ctx, p.flow_instance_id, p.node_run_id, req.outcome, {
       retried: req.outcome === 'failed' && commands.some((c) => c.type === 'open_node'),
+      attestation,
     });
     await deliveryStepFinished(
       tx,
@@ -415,6 +509,32 @@ export async function completeRoundStep(
     const [next] = await claimSteps(tx, ctx, s, runner, 1, p.flow_instance_id);
     return next ?? null;
   });
+}
+
+/** Refuses a write-back the runner's active attest key did not sign (06 §5.7). */
+async function checkAttestation(
+  tx: Tx,
+  runnerId: string,
+  req: CompleteStepRequest,
+): Promise<Attestation> {
+  const key = (await activeKeys(tx, runnerId)).find((k) => k.keyRole === 'attest');
+  const digest = crypto.createHash('sha256').update(attestedBytes(req)).digest();
+  const signature = Buffer.from(req.attestation.signature, 'base64');
+  const ok =
+    !!key &&
+    crypto.verify(
+      null,
+      digest,
+      { key: Buffer.from(key.publicKey, 'base64'), format: 'der', type: 'spki' },
+      signature,
+    );
+  if (!ok) throw new ApiFailure(400, 'runner.bad_signature');
+  return {
+    runner_id: runnerId,
+    key_fingerprint: key.keyFingerprint,
+    digest: digest.toString('hex'),
+    signature: req.attestation.signature,
+  };
 }
 
 /**

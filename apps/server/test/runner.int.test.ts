@@ -2,22 +2,33 @@
 // with leases, write-back guarded by lease token + fence, and cc-sys reclaiming expired leases.
 import crypto from 'node:crypto';
 import {
+  RUNNER_CLOSE,
+  RUNNER_FRAME_LIMIT,
   RUNNER_PATHS,
   type HeartbeatResponse,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
 import { asc, eq } from 'drizzle-orm';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
-import { flowInstances, nodeRuns, runners, workItems } from '../src/db/schema/index.ts';
+import {
+  flowInstances,
+  nodeRuns,
+  runnerKeys as runnerKeys_,
+  runners,
+  workItems,
+} from '../src/db/schema/index.ts';
 import { updateRow } from '../src/db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
+import { revokeRunner } from '../src/service/runner-admin-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { startSysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { attest, openTunnel, rememberAttestKey, rpc, runnerKeys } from './runner-rpc.ts';
 
 let t: TestDb;
 let db: Db;
@@ -65,6 +76,7 @@ const PLAN: Plan = {
 interface Runner {
   id: string;
   secret: string;
+  attestKey: crypto.KeyObject;
 }
 
 const asUser = <T>(s: Space, fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
@@ -82,28 +94,17 @@ async function post(path: string, body: unknown, r?: Runner) {
 
 async function enroll(s: Space, name: string): Promise<Runner> {
   const { token } = await asUser(s, (tx, ctx) => issueEnrollToken(tx, ctx, { name }));
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
-  const r = await post(RUNNER_PATHS.registerRunner, {
-    enroll_token: token,
-    bot_exec_public_key: crypto
-      .generateKeyPairSync('x25519')
-      .publicKey.export({ type: 'spki', format: 'der' })
-      .toString('base64'),
-    secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
-  });
+  const keys = runnerKeys();
+  const r = await post(RUNNER_PATHS.registerRunner, { enroll_token: token, ...keys.fields });
   expect(r.status).toBe(200);
-  return { id: r.body.runner_id as string, secret };
+  return { id: r.body.runner_id as string, secret: keys.secret, attestKey: keys.attestKey };
 }
 
 const heartbeat = async (r: Runner, freeSlots: number, held: StepAssignment[] = []) => {
-  const res = await post(
-    RUNNER_PATHS.heartbeatAndPoll,
-    {
-      free_slots: freeSlots,
-      leases: held.map((s) => ({ work_item_id: s.work_item_id, lease_token: s.lease_token })),
-    },
-    r,
-  );
+  const res = await rpc(server, r, 'heartbeatAndPoll', {
+    free_slots: freeSlots,
+    leases: held.map((s) => ({ work_item_id: s.work_item_id, lease_token: s.lease_token })),
+  });
   expect(res.status).toBe(200);
   return res.body as unknown as HeartbeatResponse;
 };
@@ -113,17 +114,13 @@ const complete = (
   s: StepAssignment,
   o: Partial<{ fence: number; output: object }> = {},
 ) =>
-  post(
-    RUNNER_PATHS.completeRoundStep,
-    {
-      work_item_id: s.work_item_id,
-      lease_token: s.lease_token,
-      fence: o.fence ?? s.fence,
-      outcome: 'done',
-      output: o.output ?? { builds: [{ repo: 'demo-web', ok: true }] },
-    },
-    r,
-  );
+  rpc(server, r, 'completeRoundStep', {
+    work_item_id: s.work_item_id,
+    lease_token: s.lease_token,
+    fence: o.fence ?? s.fence,
+    outcome: 'done',
+    output: o.output ?? { builds: [{ repo: 'demo-web', ok: true }] },
+  });
 
 const startFlow = (s: Space, plan: Plan = PLAN) =>
   asUser(s, (tx, ctx) =>
@@ -171,25 +168,26 @@ afterAll(async () => {
 describe('执行器协议（RunnerTransport）', () => {
   it('一次性令牌注册：只能用一次，换来的长期密钥才能领活', async () => {
     const { token } = await asUser(A, (tx, ctx) => issueEnrollToken(tx, ctx, { name: 'once' }));
-    const body = {
-      enroll_token: token,
-      bot_exec_public_key: crypto
-        .generateKeyPairSync('x25519')
-        .publicKey.export({ type: 'spki', format: 'der' })
-        .toString('base64'),
-      secret_sha256: crypto.createHash('sha256').update('cc_run_key_x').digest('hex'),
-    };
+    const keys = runnerKeys();
+    const body = { enroll_token: token, ...keys.fields };
+    // no attest key, or not an Ed25519 one: refused before the token is used
+    const noAttest = { ...body, attest_public_key: undefined };
+    expect((await post(RUNNER_PATHS.registerRunner, noAttest)).status).toBe(400);
+    const wrongKind = { ...body, attest_public_key: keys.execPublic };
+    expect(await post(RUNNER_PATHS.registerRunner, wrongKind)).toMatchObject({
+      status: 400,
+      body: { code: 'runner.bad_key' },
+    });
     expect((await post(RUNNER_PATHS.registerRunner, body)).status).toBe(200);
     const again = await post(RUNNER_PATHS.registerRunner, body);
     expect(again).toMatchObject({ status: 401, body: { code: 'runner.unauthorized' } });
     const r = await enroll(A, 'r');
     expect(
       (
-        await post(
-          RUNNER_PATHS.heartbeatAndPoll,
-          { free_slots: 0, leases: [] },
-          { ...r, secret: 'wrong' },
-        )
+        await rpc(server, { ...r, secret: 'wrong' }, 'heartbeatAndPoll', {
+          free_slots: 0,
+          leases: [],
+        })
       ).status,
     ).toBe(401);
     expect((await heartbeat(r, 1)).assigned).toEqual([]); // fixture work is not sandbox work
@@ -346,18 +344,14 @@ describe('执行器协议（RunnerTransport）', () => {
     const [prep] = (await heartbeat(r, 1)).assigned;
     expect(prep).toMatchObject({ node_key: 'prepare', flow_instance_id: flowId });
 
-    const done1 = await post(
-      RUNNER_PATHS.completeRoundStep,
-      {
-        work_item_id: prep!.work_item_id,
-        lease_token: prep!.lease_token,
-        fence: prep!.fence,
-        outcome: 'done',
-        output: {},
-        take_next: true,
-      },
-      r,
-    );
+    const done1 = await rpc(server, r, 'completeRoundStep', {
+      work_item_id: prep!.work_item_id,
+      lease_token: prep!.lease_token,
+      fence: prep!.fence,
+      outcome: 'done',
+      output: {},
+      take_next: true,
+    });
     const fix = (done1.body as { next?: StepAssignment }).next;
     expect(fix).toMatchObject({ node_key: 'fix', node_kind: 'ai_agent', flow_instance_id: flowId });
     // already leased to r: nobody else gets it, and r can renew it
@@ -366,20 +360,126 @@ describe('执行器协议（RunnerTransport）', () => {
 
     // a draining runner finishes its step but is handed nothing more
     await asUser(C, (tx, ctx) => updateRow(tx, ctx, runners, r.id, { drainMode: true }));
-    const done2 = await post(
-      RUNNER_PATHS.completeRoundStep,
-      {
-        work_item_id: fix!.work_item_id,
-        lease_token: fix!.lease_token,
-        fence: fix!.fence,
-        outcome: 'done',
-        output: {},
-        take_next: true,
-      },
-      r,
-    );
+    const done2 = await rpc(server, r, 'completeRoundStep', {
+      work_item_id: fix!.work_item_id,
+      lease_token: fix!.lease_token,
+      fence: fix!.fence,
+      outcome: 'done',
+      output: {},
+      take_next: true,
+    });
     expect(done2).toMatchObject({ status: 200, body: { accepted: true } });
     expect((done2.body as { next?: unknown }).next).toBeUndefined();
     expect((await heartbeat(other, 4)).assigned.map((x) => x.node_key)).toEqual(['verify']);
+  });
+});
+
+describe('远程执行器：隧道、吊销、轮换、签名（M3l）', () => {
+  it('隧道：不说 hello 或密钥不对的连接被关；超过 64KB 的帧被断开', async () => {
+    const r = await enroll(A, 'tunnel');
+    expect(await openTunnel(server, { ...r, secret: 'cc_run_key_wrong_secret_x' })).toEqual({
+      refused: RUNNER_CLOSE.unauthorized,
+    });
+    const t = await openTunnel(server, r);
+    if ('refused' in t) throw new Error('refused');
+    t.ws.send(
+      JSON.stringify({ id: 1, method: 'heartbeatAndPoll', body: 'x'.repeat(RUNNER_FRAME_LIMIT) }),
+    );
+    expect(await t.closed).toBe(1009);
+    // the same call that fits is answered
+    expect((await rpc(server, r, 'heartbeatAndPoll', { free_slots: 0, leases: [] })).status).toBe(
+      200,
+    );
+  });
+
+  it('解绑：连着的隧道当场断开（4403），旧密钥再也连不上', async () => {
+    const r = await enroll(A, 'unbound');
+    const t = await openTunnel(server, r);
+    if ('refused' in t) throw new Error('refused');
+    const [row] = await asUser(A, (tx) => tx.select().from(runners).where(eq(runners.id, r.id)));
+    const at = Date.now();
+    await revokeRunner(db, A.userId, A.workspaceId, r.id, { rev: row!.rev });
+    expect(await t.closed).toBe(RUNNER_CLOSE.revoked);
+    expect(Date.now() - at).toBeLessThan(2000);
+    expect(await openTunnel(server, r)).toEqual({ refused: RUNNER_CLOSE.unauthorized });
+  });
+
+  it('签名对不上的结果被拒、不生效；签名对的才写回', async () => {
+    const r = await enroll(A, 'signer');
+    const flowId = await startFlow(A);
+    // steps other tests left queued may come too
+    const step = (await heartbeat(r, 8)).assigned.find((x) => x.flow_instance_id === flowId);
+    const result = {
+      work_item_id: step!.work_item_id,
+      lease_token: step!.lease_token,
+      fence: step!.fence,
+      outcome: 'done' as const,
+      output: { builds: [{ repo: 'demo-web', ok: true }] },
+    };
+    // someone else's key; a result changed after it was signed
+    const other = crypto.generateKeyPairSync('ed25519').privateKey;
+    const forged = await rpc(server, r, 'completeRoundStep', attest(other, result));
+    expect(forged).toMatchObject({ status: 400, body: { code: 'runner.bad_signature' } });
+    const tampered = { ...attest(r.attestKey, result), output: { builds: [] } };
+    expect((await rpc(server, r, 'completeRoundStep', tampered)).body).toMatchObject({
+      code: 'runner.bad_signature',
+    });
+    expect((await runsOf(A, flowId))[0]!.status).toBe('running');
+    expect((await rpc(server, r, 'completeRoundStep', attest(r.attestKey, result))).status).toBe(
+      200,
+    );
+    expect((await runsOf(A, flowId))[0]!.status).toBe('done');
+  });
+
+  it('密钥到期：不再派新活，空闲时要求轮换；换完旧密钥和旧签名都失效，新的接着领活', async () => {
+    const r = await enroll(A, 'rotator');
+    const flowId = await startFlow(A);
+    const su = new pg.Client({ connectionString: t.superUrl });
+    await su.connect();
+    await su.query(
+      `update runner_keys set created_at = now() - interval '91 days' where runner_id = $1`,
+      [r.id],
+    );
+    await su.end();
+    const due = await heartbeat(r, 1);
+    expect(due).toMatchObject({ assigned: [], rotate_keys: true });
+
+    const next = runnerKeys();
+    const rotated = await rpc(server, r, 'rotateKeys', {
+      exec_public_key: next.execPublic,
+      attest_public_key: next.fields.attest_public_key,
+      secret_sha256: next.fields.secret_sha256,
+    });
+    expect(rotated).toMatchObject({ status: 200, body: { epoch: 2 } });
+    const keys = await asUser(A, (tx) =>
+      tx.select().from(runnerKeys_).where(eq(runnerKeys_.runnerId, r.id)),
+    );
+    expect(keys.map((k) => [k.keyRole, k.epoch, k.status, k.revokedReason]).sort()).toEqual([
+      ['attest', 1, 'revoked', 'rotated'],
+      ['attest', 2, 'active', null],
+      ['bot_exec', 1, 'revoked', 'rotated'],
+      ['bot_exec', 2, 'active', null],
+    ]);
+
+    expect((await rpc(server, r, 'heartbeatAndPoll', { free_slots: 0, leases: [] })).status).toBe(
+      401,
+    );
+    const r2: Runner = { id: r.id, secret: next.secret, attestKey: next.attestKey };
+    rememberAttestKey(next.secret, next.attestKey);
+    const step = (await heartbeat(r2, 8)).assigned.find((x) => x.flow_instance_id === flowId);
+    expect(step).toBeDefined();
+    const result = {
+      work_item_id: step!.work_item_id,
+      lease_token: step!.lease_token,
+      fence: step!.fence,
+      outcome: 'done' as const,
+      output: {},
+    };
+    expect((await rpc(server, r2, 'completeRoundStep', attest(r.attestKey, result))).status).toBe(
+      400,
+    );
+    expect(
+      (await rpc(server, r2, 'completeRoundStep', attest(next.attestKey, result))).status,
+    ).toBe(200);
   });
 });

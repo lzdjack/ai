@@ -54,6 +54,7 @@ import { cancelTicket, roundStepFinished } from '../src/service/ticket-service.t
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { rpc, runnerKeys } from './runner-rpc.ts';
 
 const TOKEN = 'glpat-ticket-test-0001';
 /** branch heads the platform reports: remote id + branch → sha */
@@ -258,21 +259,14 @@ beforeAll(async () => {
     { userId: A.userId, workspaceId: A.workspaceId },
     (tx, ctx) => issueEnrollToken(tx, ctx, { name: 'r' }),
   );
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
+  const keys = runnerKeys();
   const reg = await call(
     'POST',
     RUNNER_PATHS.registerRunner,
-    {
-      enroll_token: token,
-      bot_exec_public_key: crypto
-        .generateKeyPairSync('x25519')
-        .publicKey.export({ type: 'spki', format: 'der' })
-        .toString('base64'),
-      secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
-    },
+    { enroll_token: token, ...keys.fields },
     '',
   );
-  runnerAuth = `Runner ${reg.body.runner_id}:${secret}`;
+  runnerAuth = `Runner ${reg.body.runner_id}:${keys.secret}`;
 });
 afterAll(async () => {
   await sys?.stop();
@@ -297,9 +291,8 @@ async function playRound(
     prepare?: Record<string, unknown>;
   },
 ) {
-  const hb = (
-    await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 8, leases: [] }, runnerAuth)
-  ).body as unknown as HeartbeatResponse;
+  const hb = (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 8, leases: [] }))
+    .body as unknown as HeartbeatResponse;
   let step: StepAssignment | undefined = hb.assigned.find((s) => s.flow_instance_id === flowId);
   const seen: StepAssignment[] = [];
   while (step) {
@@ -317,22 +310,17 @@ async function playRound(
           : step.node_key === 'prepare'
             ? (outputs.prepare ?? {})
             : {};
-    const r = await call(
-      'POST',
-      RUNNER_PATHS.completeRoundStep,
-      {
-        work_item_id: step.work_item_id,
-        lease_token: step.lease_token,
-        fence: step.fence,
-        outcome: failed ? 'failed' : asked ? 'asked' : 'done',
-        output,
-        ...(failed
-          ? { error: 'stopped: tool_errors (failed 3 times in a row: submit_delivery)' }
-          : {}),
-        take_next: true,
-      },
-      runnerAuth,
-    );
+    const r = await rpc(server, runnerAuth, 'completeRoundStep', {
+      work_item_id: step.work_item_id,
+      lease_token: step.lease_token,
+      fence: step.fence,
+      outcome: failed ? 'failed' : asked ? 'asked' : 'done',
+      output,
+      ...(failed
+        ? { error: 'stopped: tool_errors (failed 3 times in a row: submit_delivery)' }
+        : {}),
+      take_next: true,
+    });
     expect(r.status).toBe(200);
     step = r.body.next as StepAssignment | undefined;
   }
@@ -427,6 +415,16 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     expect(card.delivery_digest).toMatch(/^[0-9a-f]{64}$/);
     const slices = await su.query('select head_sha, branch from round_repo_slices');
     expect(slices.rows).toEqual([{ head_sha: head, branch: 'fix/main/M-1' }]);
+    // the replay verdict keeps the executor's signature of the result it came with (06 §5.7)
+    const verified = await su.query<{ attestation: Record<string, string> }>(
+      'select attestation from verify_runs',
+    );
+    expect(verified.rows[0]!.attestation).toMatchObject({
+      runner_id: runnerAuth.split(/[ :]/)[1],
+      key_fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+      digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+      signature: expect.any(String),
+    });
     const notes = await call('GET', `${ws()}/notifications`);
     expect(
       (notes.body.items as { event_type: string; title: string }[]).find(
@@ -1618,34 +1616,23 @@ describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2
     );
     const otherAuth = `Bearer ${signAccessToken(settings, reporter)}`;
     const heartbeat = async (body: Record<string, unknown>) =>
-      (
-        await call(
-          'POST',
-          RUNNER_PATHS.heartbeatAndPoll,
-          { free_slots: 0, leases: [], ...body },
-          runnerAuth,
-        )
-      ).body as unknown as HeartbeatResponse;
+      (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 0, leases: [], ...body }))
+        .body as unknown as HeartbeatResponse;
     const complete = async (
       s: StepAssignment,
       outcome: string,
       output: Record<string, unknown>,
       extra: Record<string, unknown> = {},
     ) => {
-      const r = await call(
-        'POST',
-        RUNNER_PATHS.completeRoundStep,
-        {
-          work_item_id: s.work_item_id,
-          lease_token: s.lease_token,
-          fence: s.fence,
-          outcome,
-          output,
-          take_next: true,
-          ...extra,
-        },
-        runnerAuth,
-      );
+      const r = await rpc(server, runnerAuth, 'completeRoundStep', {
+        work_item_id: s.work_item_id,
+        lease_token: s.lease_token,
+        fence: s.fence,
+        outcome,
+        output,
+        take_next: true,
+        ...extra,
+      });
       expect(r.status).toBe(200);
       return r.body.next as StepAssignment;
     };
@@ -2138,12 +2125,10 @@ describe('我来接手（M1b）', () => {
     (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as Detail;
   const beat = async (leases: { work_item_id: string; lease_token: string }[] = [], free = 8) =>
     (
-      await call(
-        'POST',
-        RUNNER_PATHS.heartbeatAndPoll,
-        { free_slots: free, leases: leases.map((l) => ({ ...l })) },
-        runnerAuth,
-      )
+      await rpc(server, runnerAuth, 'heartbeatAndPoll', {
+        free_slots: free,
+        leases: leases.map((l) => ({ ...l })),
+      })
     ).body as unknown as HeartbeatResponse;
   const take = async (flowId: string) =>
     (await beat()).assigned.find((s) => s.flow_instance_id === flowId);
@@ -2152,20 +2137,15 @@ describe('我来接手（M1b）', () => {
     output: Record<string, unknown> = {},
     o: { error?: string; next?: boolean } = {},
   ) =>
-    call(
-      'POST',
-      RUNNER_PATHS.completeRoundStep,
-      {
-        work_item_id: s.work_item_id,
-        lease_token: s.lease_token,
-        fence: s.fence,
-        outcome: o.error ? 'failed' : 'done',
-        output,
-        ...(o.error ? { error: o.error } : {}),
-        take_next: o.next !== false,
-      },
-      runnerAuth,
-    );
+    rpc(server, runnerAuth, 'completeRoundStep', {
+      work_item_id: s.work_item_id,
+      lease_token: s.lease_token,
+      fence: s.fence,
+      outcome: o.error ? 'failed' : 'done',
+      output,
+      ...(o.error ? { error: o.error } : {}),
+      take_next: o.next !== false,
+    });
   const nextOf = (r: { body: Record<string, unknown> }) => r.body.next as StepAssignment;
 
   let strangerAuth = '';
@@ -2464,28 +2444,23 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
     (await call('GET', `${ws()}/tickets/${id}`)).body as unknown as Detail;
   const take = async (flowId: string) =>
     (
-      (await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 8, leases: [] }, runnerAuth))
+      (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 8, leases: [] }))
         .body as unknown as HeartbeatResponse
     ).assigned.find((s) => s.flow_instance_id === flowId);
   const write = async (
     s: StepAssignment,
     o: { error?: string; retryable?: boolean; output?: Record<string, unknown>; asked?: true } = {},
   ) => {
-    const r = await call(
-      'POST',
-      RUNNER_PATHS.completeRoundStep,
-      {
-        work_item_id: s.work_item_id,
-        lease_token: s.lease_token,
-        fence: s.fence,
-        outcome: o.error ? 'failed' : o.asked ? 'asked' : 'done',
-        output: o.output ?? {},
-        ...(o.error ? { error: o.error } : {}),
-        ...(o.retryable ? { retryable: true } : {}),
-        take_next: true,
-      },
-      runnerAuth,
-    );
+    const r = await rpc(server, runnerAuth, 'completeRoundStep', {
+      work_item_id: s.work_item_id,
+      lease_token: s.lease_token,
+      fence: s.fence,
+      outcome: o.error ? 'failed' : o.asked ? 'asked' : 'done',
+      output: o.output ?? {},
+      ...(o.error ? { error: o.error } : {}),
+      ...(o.retryable ? { retryable: true } : {}),
+      take_next: true,
+    });
     return { status: r.status, next: r.body.next as StepAssignment | undefined };
   };
   const toFix = async (tk: { flow_id: string }) => (await write((await take(tk.flow_id))!)).next!;
@@ -2992,26 +2967,20 @@ describe('验证棘轮（M2i-4，06 §5.7）', () => {
 
   it('弱化测试当场停下并升到最高风险，重试后再交付仍要细审', async () => {
     const tk = await setup('删断言');
-    const hb = (
-      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 8, leases: [] }, runnerAuth)
-    ).body as unknown as HeartbeatResponse;
+    const hb = (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 8, leases: [] }))
+      .body as unknown as HeartbeatResponse;
     let s = hb.assigned.find((x) => x.flow_instance_id === tk.flow);
     while (s) {
       const bad = s.node_key === 'verify';
-      const r = await call(
-        'POST',
-        RUNNER_PATHS.completeRoundStep,
-        {
-          work_item_id: s.work_item_id,
-          lease_token: s.lease_token,
-          fence: s.fence,
-          outcome: bad ? 'failed' : 'done',
-          output: s.node_key === 'fix' ? { changes: [], touched_tests: [] } : {},
-          ...(bad ? { error: 'gate.weakened_tests: deleted demo-web/src/old.test.ts' } : {}),
-          take_next: true,
-        },
-        runnerAuth,
-      );
+      const r = await rpc(server, runnerAuth, 'completeRoundStep', {
+        work_item_id: s.work_item_id,
+        lease_token: s.lease_token,
+        fence: s.fence,
+        outcome: bad ? 'failed' : 'done',
+        output: s.node_key === 'fix' ? { changes: [], touched_tests: [] } : {},
+        ...(bad ? { error: 'gate.weakened_tests: deleted demo-web/src/old.test.ts' } : {}),
+        take_next: true,
+      });
       expect(r.status).toBe(200);
       s = r.body.next as StepAssignment | undefined;
     }
@@ -3778,26 +3747,21 @@ describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {
   /** the executor's heartbeat, saying which engine it loaded */
   const beat = async (engine: string) =>
     (
-      await call(
-        'POST',
-        RUNNER_PATHS.heartbeatAndPoll,
-        {
-          free_slots: 8,
-          leases: [],
-          host: {
-            os: 'darwin',
-            arch: 'arm64',
-            cpus: 8,
-            memory_gb: 16,
-            cpu_used: 0.1,
-            memory_used: null,
-            slots: 8,
-            version: '0.1.0',
-            engine: { id: engine, name: engine, version: '1.0.0' },
-          },
+      await rpc(server, runnerAuth, 'heartbeatAndPoll', {
+        free_slots: 8,
+        leases: [],
+        host: {
+          os: 'darwin',
+          arch: 'arm64',
+          cpus: 8,
+          memory_gb: 16,
+          cpu_used: 0.1,
+          memory_used: null,
+          slots: 8,
+          version: '0.1.0',
+          engine: { id: engine, name: engine, version: '1.0.0' },
         },
-        runnerAuth,
-      )
+      })
     ).body as unknown as HeartbeatResponse;
   const scoreRun = async (model: string) => {
     const c = (await inA((tx) => readEvalCases(tx))).find((x) => x.project_id === A.projectId);

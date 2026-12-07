@@ -1,7 +1,8 @@
 // The executor's main loop (docs/06 §2.12, §5.3a, §5.8): heartbeat → renew held leases, take new
 // steps for free slots → run each step → write back with lease token and fence. A write-back may hand
 // over the flow's next sandbox step, which runs in the same slot (a segment stays on one runner and
-// its workspace); when the segment ends, onSegmentEnd lets the executor drop the workspace. A lease
+// its workspace); when the segment ends, onSegmentEnd lets the executor drop the workspace. When the
+// server says its keys are past their age it replaces them between steps (rotateKeys). A lease
 // reported lost aborts its step (its containers are killed); a refused write-back is dropped —
 // another runner owns that step now.
 import type {
@@ -86,6 +87,8 @@ export function startRunnerLoop(o: {
   onSegmentEnd?: (step: StepAssignment) => void;
   /** how the machine is doing, sent with each heartbeat (设置 → 执行器) */
   host?: () => RunnerHost;
+  /** replaces the runner's secret and keys; called when the server asks and nothing is running */
+  rotateKeys?: () => Promise<void>;
   log?: (msg: string) => void;
 }): RunnerLoop {
   const log = o.log ?? (() => {});
@@ -209,6 +212,12 @@ export function startRunnerLoop(o: {
     if (nowDraining !== draining)
       log(
         nowDraining ? 'drain mode on: taking no new steps' : 'drain mode off: taking steps again',
+      );
+    // keys past their age: the server hands out nothing until they are replaced (06 §2.10)
+    if (r.rotate_keys && segments.size === 0 && !stopped && o.rotateKeys)
+      await o.rotateKeys().then(
+        () => log('keys replaced'),
+        (e: Error) => log(`keys not replaced: ${e.message}`),
       );
     const idle = nowDraining && segments.size === 0;
     if (idle && !idleLogged) log('drained: nothing running, safe to restart');

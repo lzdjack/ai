@@ -21,6 +21,7 @@ import { users, workspaceMembers, roleBindings, roles } from '../src/db/schema/i
 import { insertRow } from '../src/db/write.ts';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
+import { rpc, runnerKeys } from './runner-rpc.ts';
 
 const TOKEN = 'glpat-super-secret-91d0';
 const FILES: Record<string, Record<string, string>> = {
@@ -160,22 +161,20 @@ const ws = () => `/v1/workspaces/${A.workspaceId}`;
 
 /** Enrolls an executor with a real X25519 key pair: its auth header and private key. */
 async function enrollRunner(name: string) {
-  const keys = crypto.generateKeyPairSync('x25519');
+  const keys = runnerKeys();
   const { token } = await withWorkspaceTx(
     db,
     { userId: A.userId, workspaceId: A.workspaceId },
     (tx, ctx) => issueEnrollToken(tx, ctx, { name }),
   );
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
   const reg = await call('POST', RUNNER_PATHS.registerRunner, undefined, {
     enroll_token: token,
-    bot_exec_public_key: keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
-    secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
+    ...keys.fields,
   });
   return {
     id: reg.body.runner_id as string,
-    auth: `Runner ${reg.body.runner_id}:${secret}`,
-    pem: keys.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string,
+    auth: `Runner ${reg.body.runner_id}:${keys.secret}`,
+    pem: keys.execKey,
   };
 }
 
@@ -380,24 +379,19 @@ describe('连接器、仓库与凭据信封（P3）', () => {
   });
 
   it('信封：持有租约的执行器拿到只有自己私钥能开的凭据；不在本步的、租约丢了的都拿不到；每次下发都记账', async () => {
-    const keys = crypto.generateKeyPairSync('x25519');
+    const keys = runnerKeys();
     const { token } = await withWorkspaceTx(
       db,
       { userId: A.userId, workspaceId: A.workspaceId },
       (tx, ctx) => issueEnrollToken(tx, ctx, { name: 'r1' }),
     );
-    const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
     const reg = await call('POST', RUNNER_PATHS.registerRunner, undefined, {
       enroll_token: token,
-      bot_exec_public_key: keys.publicKey
-        .export({ type: 'spki', format: 'der' })
-        .toString('base64'),
-      secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
+      ...keys.fields,
     });
-    const auth = `Runner ${reg.body.runner_id}:${secret}`;
-    const hb = (
-      await call('POST', RUNNER_PATHS.heartbeatAndPoll, auth, { free_slots: 1, leases: [] })
-    ).body as unknown as HeartbeatResponse;
+    const auth = `Runner ${reg.body.runner_id}:${keys.secret}`;
+    const hb = (await rpc(server, auth, 'heartbeatAndPoll', { free_slots: 1, leases: [] }))
+      .body as unknown as HeartbeatResponse;
     const step = hb.assigned.find((s) => s.flow_instance_id === flow) as StepAssignment;
     const ref = step.repos[1]!.credential_ref!;
     const req = {
@@ -407,9 +401,9 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       secret_id: ref,
     };
 
-    const got = await call('POST', RUNNER_PATHS.fetchCredential, auth, req);
+    const got = await rpc(server, auth, 'fetchCredential', req);
     expect(got.status).toBe(200);
-    const pem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+    const pem = keys.execKey;
     expect(openFromServer(pem, got.body as unknown as CredentialEnvelope)).toEqual({
       git_http_header: `Authorization: Bearer ${TOKEN}`,
     });
@@ -420,12 +414,12 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     expect(() => openFromServer(other, got.body as unknown as CredentialEnvelope)).toThrow();
     expect(JSON.stringify(got.body)).not.toContain(TOKEN);
 
-    const notInStep = await call('POST', RUNNER_PATHS.fetchCredential, auth, {
+    const notInStep = await rpc(server, auth, 'fetchCredential', {
       ...req,
       secret_id: crypto.randomUUID(),
     });
     expect([notInStep.status, notInStep.body.code]).toEqual([403, 'runner.credential_not_in_step']);
-    const wrongLease = await call('POST', RUNNER_PATHS.fetchCredential, auth, {
+    const wrongLease = await rpc(server, auth, 'fetchCredential', {
       ...req,
       lease_token: crypto.randomUUID(),
     });
@@ -441,7 +435,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     /** the env_login step of a flow, leased to the test executor */
     const stepOf = async (flowId: string) => {
       const hb = (
-        await call('POST', RUNNER_PATHS.heartbeatAndPoll, runner.auth, {
+        await rpc(server, runner.auth, 'heartbeatAndPoll', {
           free_slots: 8,
           leases: [],
         })
@@ -449,7 +443,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       return hb.assigned.find((x) => x.flow_instance_id === flowId) as StepAssignment;
     };
     const secretOf = async (step: StepAssignment, ref: string) => {
-      const got = await call('POST', RUNNER_PATHS.fetchCredential, runner.auth, {
+      const got = await rpc(server, runner.auth, 'fetchCredential', {
         work_item_id: step.work_item_id,
         lease_token: step.lease_token,
         fence: step.fence,
@@ -459,7 +453,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       return openFromServer(runner.pem, got.body as unknown as CredentialEnvelope).secret;
     };
     const finish = (step: StepAssignment, output: Record<string, unknown>) =>
-      call('POST', RUNNER_PATHS.completeRoundStep, runner.auth, {
+      rpc(server, runner.auth, 'completeRoundStep', {
         work_item_id: step.work_item_id,
         lease_token: step.lease_token,
         fence: step.fence,

@@ -18,8 +18,8 @@ import { loadRuntime } from './agent/registry.ts';
 import { startRunnerLoop, type StepHandler } from './runner/loop.ts';
 import { gitAuthSource } from './runner/credentials.ts';
 import { hostInfo } from './runner/host.ts';
-import { loadOrEnroll } from './runner/identity.ts';
-import { httpTransport } from './runner/transport.ts';
+import { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
+import { runnerTransport } from './runner/transport.ts';
 import { openSandbox } from './sandbox/open.ts';
 import { playwrightBrowsers } from './sandbox/process.ts';
 import type { Sandbox } from './sandbox/sandbox.ts';
@@ -103,7 +103,14 @@ if (!Value.Check(Env, env)) {
 const dir = env.CC_RUNNER_DIR ?? path.join(env.CC_DATA_DIR, 'runner');
 const log = (m: string) => console.log(`[runner] ${m}`);
 
-const transport = httpTransport(env.CC_RUNNER_SERVER);
+// unbound (解绑) or no longer recognised: nothing it does would be accepted
+let shutdown = (code: number) => process.exit(code);
+const transport = runnerTransport(env.CC_RUNNER_SERVER, {
+  onRefused: (e) => {
+    log(`${e.message}: stopping`);
+    shutdown(3);
+  },
+});
 const creds = await loadOrEnroll({
   dir,
   server: env.CC_RUNNER_SERVER,
@@ -144,6 +151,11 @@ if (sandbox.isolation === 'process')
   log('steps run as processes on this machine without sandbox-exec: their network is not fenced');
 log(`isolation: ${sandbox.isolation}`);
 const leftovers = sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
+shutdown = (code) => {
+  sandbox.killLabeled(RUNNER_LABEL, creds.runnerId);
+  fs.rmSync(workRoot, { recursive: true, force: true });
+  process.exit(code);
+};
 fs.rmSync(workRoot, { recursive: true, force: true });
 if (leftovers) log(`ended ${leftovers} run(s) left from a previous life of this executor`);
 // so may others on this machine, that never came back as themselves
@@ -287,6 +299,7 @@ const loop = startRunnerLoop({
     uploadEvidence(step, STEP_LOG_NAME, EVIDENCE_TYPES.log, packLog(sections)),
   host: hostInfo({ slots: env.CC_RUNNER_SLOTS, runtime }),
   onSegmentEnd: (step) => workspaces.release(step.flow_instance_id),
+  rotateKeys: () => rotateIdentity({ dir, transport, creds }),
   log,
 });
 log(

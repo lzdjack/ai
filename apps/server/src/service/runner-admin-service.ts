@@ -13,7 +13,7 @@ import {
   type RunnerStep,
   type RunnerSummary,
 } from '@cloudcraft/core-protocol';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
 import { connectors, runnerKeys, runners, secretDeliveries } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
@@ -123,6 +123,9 @@ export function setRunnerDrain(
   });
 }
 
+/** NOTIFY channel of an unbound runner's id: its control tunnels are closed at once. */
+export const RUNNER_REVOKED = 'cc_runner_revoked';
+
 /** 解绑: its sign-in and its keys stop working with this transaction (06 §2.10). */
 export function revokeRunner(
   db: Db,
@@ -152,6 +155,8 @@ export function revokeRunner(
         revokedAt: new Date(),
         revokedReason: 'unbound',
       });
+    // its open control tunnels are closed when this commits (runner-tunnel.ts)
+    await tx.execute(sql`select pg_notify(${RUNNER_REVOKED}, ${id})`);
     const exposed = await tx
       .selectDistinct({ name: connectors.name })
       .from(secretDeliveries)

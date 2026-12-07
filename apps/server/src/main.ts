@@ -45,7 +45,11 @@ if (role === 'app' || role === 'all') {
   const app = buildApp({
     db,
     logger: true,
-    runner: { leaseSeconds: c.CC_RUNNER_LEASE_SECONDS, pollMs: c.CC_RUNNER_POLL_MS },
+    runner: {
+      leaseSeconds: c.CC_RUNNER_LEASE_SECONDS,
+      pollMs: c.CC_RUNNER_POLL_MS,
+      keyDays: c.CC_RUNNER_KEY_DAYS,
+    },
     accounts: accountSettings(c),
     sources,
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
