@@ -61,6 +61,7 @@ import { applySupplementAcks, supplementsFor, unreadSupplements } from './supple
 import { answersFor, evidenceFor, retryNotesFor } from './bot-question-service.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import { defer, deliveryStepFinished, prepareDeliveryStep } from './release-step-service.ts';
+import { localRunnersOf } from './local-folders.ts';
 import { isExecutorDeliveryStep } from './release-pause.ts';
 import { commandFinished, isPluginRun, prepareCommand } from './plugin-run-service.ts';
 import { isRollbackStep, prepareRollbackStep, rollbackStepFinished } from './rollback-service.ts';
@@ -86,6 +87,8 @@ import { installedRows, mcpOf } from './custom-plugins.ts';
  * runs apart less strongly than the round's risk asks for.
  */
 const ENGINE_WAIT_SECONDS = 15;
+/** how soon a step on a computer's local folders is offered again when another executor took it */
+const LOCAL_WAIT_SECONDS = 10;
 
 export interface RunnerSettings {
   leaseSeconds: number;
@@ -362,8 +365,8 @@ async function claimSteps(
   flowId?: string,
 ): Promise<StepAssignment[]> {
   const out: StepAssignment[] = [];
-  // a personal executor works for its owner's personal space only (M3j); local folders in a team
-  // space come with M3k
+  // a personal executor works for its owner's personal space only (M3j), and so do the local folders
+  // of its computer (M3k)
   if (runner.scope === 'personal' && !(await inPersonalSpace(tx))) return out;
   for (const role of runner.runnerRoles) {
     const kind = KIND_FOR_ROLE[role];
@@ -518,6 +521,18 @@ async function assignment(
   }
   let repos = plan.repos ?? [];
   if (isPluginRun(flow)) ({ config, repos } = await prepareCommand(tx, ctx, run, flow, node));
+  // 本机代码目录 (M3k): a Bot step on a repository in a computer's folders runs on that computer's
+  // Bot executor only; anywhere else it waits for it
+  if (item.kind === BOT_STEP) {
+    const on = await localRunnersOf(tx, [
+      ...repos.map((r) => r.id),
+      ...(run.repoId ? [run.repoId] : []),
+    ]);
+    if (on.size && !(on.size === 1 && on.has(runnerId))) {
+      await defer(tx, item.id, LOCAL_WAIT_SECONDS);
+      return null;
+    }
+  }
   const taken = await updateRow(tx, ctx, nodeRuns, run.id, {
     executorId: runnerId,
     isolationTier: host?.isolation ?? null,

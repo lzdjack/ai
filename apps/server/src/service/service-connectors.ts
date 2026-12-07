@@ -30,13 +30,25 @@ import Value from 'typebox/value';
 import { mcpCall, McpError, type McpTarget, type RemoteTool } from './mcp-client.ts';
 
 type Obj = Record<string, unknown>;
-const REFUSALS: MergeRefusal[] = ['conflict', 'head_changed', 'forbidden', 'not_open', 'other'];
+const REFUSALS: MergeRefusal[] = [
+  'conflict',
+  'head_changed',
+  'forbidden',
+  'not_open',
+  'dirty_checkout',
+  'other',
+];
 /** a page of reports with their descriptions is larger than a tool's answer to a person */
 const SLOT_ANSWER_LIMIT = 1_500_000;
 
 /** Connectors the release executor can't call itself: its steps on them are done by the server. */
 const served = new WeakSet<ConnectorPlugin>();
 export const isServed = (p: ConnectorPlugin) => served.has(p);
+/** a connector of the core's own whose steps the server does too (本机代码目录, local-folders.ts) */
+export function serveOnServer<T extends ConnectorPlugin>(p: T): T {
+  served.add(p);
+  return p;
+}
 
 /** A release connector of a service publishes by links to the built files, not by their bytes. */
 export interface ServedRelease extends ReleaseProviderConnector {

@@ -5268,5 +5268,11 @@
   "rs.runner.release": "b403c2de4dfc",
   "error.runner.personal_space_only": "2312108dba58",
   "error.model.not_available": "d9af583432ed",
-  "error.model.proxy_unreachable": "9cb8597e028a"
+  "error.model.proxy_unreachable": "9cb8597e028a",
+  "error.local_folder.offline": "fe690259ce23",
+  "error.local_folder.not_picked": "45e0869c2146",
+  "error.local_folder.personal_only": "dcc3b7656ea7",
+  "error.local_folder.not_your_computer": "76eebad2b6b4",
+  "error.local_folder.bad_config": "63afab8c93dc",
+  "local_folder.dirty_checkout": "ebf50e15718c"
 }

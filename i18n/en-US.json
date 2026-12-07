@@ -5268,5 +5268,11 @@
   "rs.runner.release": "{computer} · release",
   "error.runner.personal_space_only": "Only a personal space can fix bugs on this computer",
   "error.model.not_available": "This model isn't available right now",
-  "error.model.proxy_unreachable": "The model service can't be reached right now"
+  "error.model.proxy_unreachable": "The model service can't be reached right now",
+  "error.local_folder.offline": "{computer} is offline. Open CloudCraft on that computer and try again",
+  "error.local_folder.not_picked": "This folder was not picked on {computer}. Add it again in Local code folders",
+  "error.local_folder.personal_only": "Local code folders can only be added to a personal space",
+  "error.local_folder.not_your_computer": "You can only add folders on your own computer. Open CloudCraft on it first",
+  "error.local_folder.bad_config": "The folder settings are incomplete. Pick the folders again",
+  "local_folder.dirty_checkout": "In the folder on {computer}, the branch to merge into has uncommitted changes. Commit or stash them, then retry the merge"
 }
