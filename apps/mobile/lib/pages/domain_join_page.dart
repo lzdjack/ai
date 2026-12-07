@@ -299,7 +299,9 @@ class _DomainJoinPageState extends ConsumerState<DomainJoinPage> {
       backgroundColor: const Color(0x00000000),
       child: CcWallpaper(
         child: CcPhoneWidth(
+          // the whole screen: the scroll view alone is as tall as its content, and the dock sits at the bottom
           child: Stack(
+            fit: StackFit.expand,
             children: [
               SafeArea(
                 bottom: false,
