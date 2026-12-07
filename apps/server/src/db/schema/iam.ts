@@ -24,20 +24,29 @@ import { enumCheck, organizations, users, workspaces, workspaceTable } from './t
 const ts = () => timestamp({ withTimezone: true });
 
 /**
- * Reserved for SSO / SCIM (06 §2.3, §13.6 item 8; M3): an outside identity of an account. provider is
- * an open name (email / oidc / saml / scim:<plugin>), never a fixed list of vendors. Empty until M3.
+ * An outside identity of an account (06 §2.3, §13.6 item 8). provider is an open name (oidc / saml /
+ * scim:<plugin>), never a fixed list of vendors. 单点登录 (M3p): tenant_key is the identity provider
+ * (workspace_sso_providers.id), subject its stable id for the person (OIDC sub, SAML NameID); once
+ * linked, the person is known by it, not by the address.
  */
-export const userAuthMethods = pgTable('user_auth_methods', {
-  id: uuid().primaryKey().defaultRandom(),
-  userId: uuid()
-    .notNull()
-    .references(() => users.id),
-  provider: varchar({ length: 64 }).notNull(),
-  subject: text().notNull(),
-  tenantKey: text(),
-  createdAt: ts().notNull().defaultNow(),
-  updatedAt: ts().notNull().defaultNow(),
-});
+export const userAuthMethods = pgTable(
+  'user_auth_methods',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    provider: varchar({ length: 64 }).notNull(),
+    subject: text().notNull(),
+    tenantKey: text(),
+    createdAt: ts().notNull().defaultNow(),
+    updatedAt: ts().notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('user_auth_methods_subject_key').on(t.provider, t.tenantKey, t.subject),
+    index('user_auth_methods_user_idx').on(t.userId),
+  ],
+);
 
 /**
  * Reserved for phone push (06 §2.8, §13.6 item 4; M3): one device of a person and how it is pushed
@@ -66,6 +75,53 @@ export const devices = pgTable(
       'vendor_push_proxy',
       'webhook',
     ]),
+  ],
+);
+
+/**
+ * 单点登录 (M3p): one sign-in or admin test started in the browser, until it is traded or lapses
+ * (SSO_ATTEMPT_MINUTES). The state given to the identity provider and the one-time code given to
+ * the client are stored hashed. A test keeps the settings tried, sealed, and creates nobody.
+ */
+export const ssoLoginAttempts = pgTable(
+  'sso_login_attempts',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id),
+    providerId: uuid().notNull(),
+    kind: text().notNull(),
+    client: text(),
+    stateHash: text().notNull(),
+    /** OIDC, between us and the identity provider */
+    nonce: text(),
+    codeVerifier: text(),
+    /** SAML: the request id; cleared when the answer comes, so an answer is taken once */
+    samlRequestId: text(),
+    /** the client's PKCE challenge (S256) */
+    clientChallenge: text(),
+    /** a test: the settings tried, sealed, their hash, who tests */
+    draftCiphertext: text(),
+    draftWrappedDek: text(),
+    draftHash: text(),
+    testerId: uuid().references(() => users.id),
+    status: text().notNull().default('pending'),
+    userId: uuid().references(() => users.id),
+    email: text(),
+    error: text(),
+    codeHash: text(),
+    createdAt: ts().notNull().defaultNow(),
+    expiresAt: ts().notNull(),
+    finishedAt: ts(),
+    usedAt: ts(),
+  },
+  (t) => [
+    uniqueIndex('sso_login_attempts_state_key').on(t.stateHash),
+    uniqueIndex('sso_login_attempts_code_key').on(t.codeHash),
+    enumCheck('sso_login_attempts_kind_check', 'kind', ['login', 'test']),
+    enumCheck('sso_login_attempts_client_check', 'client', ['desktop', 'mobile']),
+    enumCheck('sso_login_attempts_status_check', 'status', ['pending', 'passed', 'failed']),
   ],
 );
 

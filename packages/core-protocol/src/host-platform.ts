@@ -139,7 +139,10 @@ export type DeepLink =
   /** tab: open on the change (「发到 PC」 from the phone) instead of the conversation */
   | { kind: 'ticket'; workspace_id: string; ticket_id: string; tab?: 'code' }
   /** `cloudcraft://join?token=…`: an invitation link opened in the client (06 §10.1) */
-  | { kind: 'join'; invitation: string };
+  | { kind: 'join'; invitation: string }
+  /** `cloudcraft://sso?code=…` / `?error=…`: the company's sign-in finished in the browser (M3p) */
+  | { kind: 'sso'; code: string }
+  | { kind: 'sso'; error: string };
 
 /** `cloudcraft://workspaces/<ws>/tickets/<id>[?tab=code]` */
 export const ticketLink = (workspaceId: string, ticketId: string, tab?: 'code') =>
@@ -159,6 +162,12 @@ export function parseDeepLink(link: string): DeepLink | null {
   if (u.host === 'join') {
     const found = findInvitation(u.searchParams.get('token') ?? '');
     return found ? { kind: 'join', invitation: found } : null;
+  }
+  if (u.host === 'sso') {
+    const code = u.searchParams.get('code') ?? '';
+    if (/^[A-Za-z0-9_-]{20,200}$/.test(code)) return { kind: 'sso', code };
+    const error = u.searchParams.get('error') ?? '';
+    return /^[a-z_.]{1,80}$/.test(error) ? { kind: 'sso', error } : null;
   }
   const parts = [u.host, ...u.pathname.split('/')].filter(Boolean).map(decodeURIComponent);
   const [a, ws, b, id] = parts;

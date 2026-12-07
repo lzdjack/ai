@@ -845,6 +845,18 @@ drop trigger if exists cc_visible_to_creator on workspace_modules;
 drop trigger if exists cc_audit_probe on workspace_modules;
 create trigger cc_audit_probe after insert or update or delete on workspace_modules for each row execute function cc_audit_probe('workspace_id');
 
+-- workspace_sso_providers (workspace, audit, definer)
+alter table workspace_sso_providers enable row level security;
+alter table workspace_sso_providers force row level security;
+drop policy if exists cc_tenant on workspace_sso_providers;
+create policy cc_tenant on workspace_sso_providers using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on workspace_sso_providers;
+create policy cc_definer on workspace_sso_providers to cc_migrator using (true) with check (true);
+drop trigger if exists cc_append_only on workspace_sso_providers;
+drop trigger if exists cc_visible_to_creator on workspace_sso_providers;
+drop trigger if exists cc_audit_probe on workspace_sso_providers;
+create trigger cc_audit_probe after insert or update or delete on workspace_sso_providers for each row execute function cc_audit_probe('workspace_id');
+
 -- workspaces (workspace, audit, definer)
 alter table workspaces enable row level security;
 alter table workspaces force row level security;

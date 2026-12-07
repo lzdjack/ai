@@ -398,3 +398,62 @@ export const workspaceDomainJoins = workspaceTable(
   ],
   { definerAccess: true },
 );
+
+/**
+ * 单点登录 (M3p): the identity provider for one verified domain of the workspace (OIDC or SAML). Off
+ * until a test sign-in passed with its connection settings; changing those while on needs another.
+ * Its addresses are /sso/<slug>/… (random, never reused). Sign-in finds it by the mail domain across
+ * workspaces, through the definer functions.
+ */
+export const workspaceSsoProviders = workspaceTable(
+  'workspace_sso_providers',
+  {
+    name: text().notNull(),
+    protocol: text().notNull(),
+    domainId: uuid().notNull(),
+    slug: text().notNull(),
+    enabled: boolean().notNull().default(false),
+    /** 必须用单点登录: addresses at the domain cannot sign in with a password; owners still can */
+    enforced: boolean().notNull().default(false),
+    autoJoin: boolean().notNull().default(true),
+    /** null: the built-in member role */
+    joinRoleId: uuid(),
+    /** null: no department yet */
+    joinOrgUnitId: uuid(),
+    oidcIssuer: text(),
+    oidcClientId: text(),
+    /** the client secret, sealed (service/secrets.ts) */
+    oidcSecretCiphertext: text(),
+    oidcSecretWrappedDek: text(),
+    samlMetadataUrl: text(),
+    samlMetadataXml: text(),
+    /** the connection settings a test sign-in passed with (their hash), when and as whom */
+    testedHash: text(),
+    testedAt: ts(),
+    testedEmail: text(),
+    lastLoginAt: ts(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'workspace_sso_providers_domain_fk',
+      columns: [t.workspaceId, t.domainId],
+      foreignColumns: [workspaceDomains.workspaceId, workspaceDomains.id],
+    }),
+    foreignKey({
+      name: 'workspace_sso_providers_join_role_fk',
+      columns: [t.workspaceId, t.joinRoleId],
+      foreignColumns: [roles.workspaceId, roles.id],
+    }),
+    foreignKey({
+      name: 'workspace_sso_providers_join_org_unit_fk',
+      columns: [t.workspaceId, t.joinOrgUnitId],
+      foreignColumns: [orgUnits.workspaceId, orgUnits.id],
+    }),
+    uniqueIndex('workspace_sso_providers_slug_key').on(t.slug),
+    uniqueIndex('workspace_sso_providers_domain_key')
+      .on(t.workspaceId, t.domainId)
+      .where(sql`deleted_at is null`),
+    enumCheck('workspace_sso_providers_protocol_check', 'protocol', ['oidc', 'saml']),
+  ],
+  { definerAccess: true },
+);

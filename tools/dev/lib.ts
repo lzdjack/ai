@@ -80,6 +80,11 @@ export function ensureEnvFile(dir: string): { created: boolean; added: string[] 
     lines.push('', '# 域名验证查模拟服务的 DNS', `CC_DNS_SERVERS=127.0.0.1:${port}`);
     if (!created) added.push('CC_DNS_SERVERS');
   }
+  // 本机单点登录连模拟服务的身份提供方，那里是 http（06 §10.1，M3p）
+  if (!existing.CC_SSO_ALLOW_HTTP) {
+    lines.push('', '# 单点登录连本机模拟的身份提供方（http）', 'CC_SSO_ALLOW_HTTP=true');
+    if (!created) added.push('CC_SSO_ALLOW_HTTP');
+  }
   if (lines.length > 0) {
     const prefix = !created && !fs.readFileSync(file, 'utf8').endsWith('\n') ? '\n' : '';
     fs.appendFileSync(file, `${prefix}${lines.join('\n')}\n`, { mode: 0o600 });

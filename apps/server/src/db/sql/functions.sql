@@ -853,6 +853,72 @@ end $$;
 
 -- ---------- privileges ----------
 
+-- 单点登录 (M3p): the identity provider of a mail domain or of a /sso/<slug>/ address, across
+-- workspaces (nobody is signed in yet), with its domain; only while the domain is verified. As JSON,
+-- the columns as they are named in the table.
+create or replace function app_sso_lookup(p_domain text, p_slug text)
+returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select to_jsonb(p) || jsonb_build_object('domain', d.domain)
+  from workspace_sso_providers p
+  join workspace_domains d on d.workspace_id = p.workspace_id and d.id = p.domain_id
+  where p.deleted_at is null and d.deleted_at is null and d.status = 'verified'
+    and (p_domain is null or (d.domain = lower(p_domain) and p.enabled))
+    and (p_slug is null or p.slug = p_slug)
+  limit 1
+$$;
+
+-- 单点登录 (M3p): after a sign-in at the provider, puts the person in its workspace when they are not
+-- in it and it lets newcomers in (its role and department), and notes the sign-in. Sets the workspace
+-- context for the caller's bookkeeping. 'member' (was in already), 'joined', or 'outside' (not in
+-- it and the provider does not let them in).
+create or replace function app_sso_admit(p_provider uuid, p_user uuid)
+returns text language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  p record;
+  st text;
+begin
+  select * into p from workspace_sso_providers x
+  where x.id = p_provider and x.deleted_at is null and x.enabled;
+  if p.id is null then raise exception 'sso provider off' using errcode = 'P0002'; end if;
+  perform set_config('app.current_workspace_id', p.workspace_id::text, true);
+  perform set_config('app.current_user_id', p_user::text, true);
+  if exists (
+    select 1 from workspace_members m where m.workspace_id = p.workspace_id and m.user_id = p_user
+      and m.status = 'active' and m.deleted_at is null
+      and (m.expires_at is null or m.expires_at > now())
+  ) then
+    st := 'member';
+  elsif p.auto_join then
+    perform pg_advisory_xact_lock(hashtext('cc:sso_admit'), hashtext(p.workspace_id::text || p_user::text));
+    perform app_admit_member(p.workspace_id, p_user, p.join_role_id, p.join_org_unit_id);
+    st := 'joined';
+  else
+    return 'outside';
+  end if;
+  perform set_config('app.visible_project_ids', app_resolve_visibility(p_user, p.workspace_id)::text, true);
+  update workspace_sso_providers set last_login_at = now() where id = p.id;
+  return st;
+end $$;
+
+-- 单点登录 (M3p) 「必须用单点登录」: the identity provider that keeps this person from signing in with
+-- a password — the one switched on and enforced for the domain of their address — unless they own
+-- its workspace (the way back in when the company's sign-in breaks). Null when none.
+create or replace function app_sso_enforced(p_user uuid)
+returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select d.domain
+  from users u
+  join workspace_domains d on d.domain = lower(split_part(u.email, '@', 2))
+    and d.status = 'verified' and d.deleted_at is null
+  join workspace_sso_providers p on p.workspace_id = d.workspace_id and p.domain_id = d.id
+    and p.enabled and p.enforced and p.deleted_at is null
+  where u.id = p_user and not exists (
+    select 1 from role_bindings b join roles r on r.workspace_id = b.workspace_id and r.id = b.role_id
+    where b.workspace_id = p.workspace_id and b.user_id = p_user and r.is_owner
+      and b.deleted_at is null and r.deleted_at is null
+  )
+  limit 1
+$$;
+
 revoke all on function app_resolve_visibility(uuid, uuid) from public;
 revoke all on function app_visible_to(uuid) from public;
 revoke all on function app_enter(uuid, uuid) from public;
@@ -869,6 +935,12 @@ revoke all on function app_preview_invitation(text) from public;
 revoke all on function app_assistant_usage(timestamptz, text) from public;
 revoke all on function app_accept_invitation(uuid, text) from public;
 revoke all on function app_admit_member(uuid, uuid, uuid, uuid) from public;
+revoke all on function app_sso_lookup(text, text) from public;
+revoke all on function app_sso_admit(uuid, uuid) from public;
+revoke all on function app_sso_enforced(uuid) from public;
+grant execute on function app_sso_lookup(text, text) to cc_app;
+grant execute on function app_sso_admit(uuid, uuid) to cc_app;
+grant execute on function app_sso_enforced(uuid) to cc_app;
 revoke all on function app_domain_join(uuid, int, int) from public;
 revoke all on function app_decide_domain_join(uuid, uuid, boolean, int) from public;
 revoke all on function app_withdraw_domain_join(uuid) from public;

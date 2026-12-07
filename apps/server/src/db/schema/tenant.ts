@@ -73,6 +73,7 @@ export const GLOBAL_TABLES = [
   'organization_admins',
   'organization_invites',
   'user_auth_methods',
+  'sso_login_attempts',
   'devices',
   'plugin_packages',
   'plugin_versions',

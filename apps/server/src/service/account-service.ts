@@ -54,6 +54,7 @@ import {
   verifyPassword,
   type AuthSecrets,
 } from './auth-crypto.ts';
+import { ssoEnforcedDomain } from '../repo/sso-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import type { Mailer } from './mailer.ts';
@@ -78,6 +79,8 @@ export interface AccountSettings extends AuthSecrets {
   domainJoin?: { requestDays: number; retryDays: number };
   /** 集团邀请空间加入 (M3q): days an invitation waits (CC_GROUP_INVITE_DAYS, default 7) */
   groupInviteDays?: number;
+  /** 单点登录 (M3p): identity providers may be plain http (CC_SSO_ALLOW_HTTP; only the local sim) */
+  ssoAllowHttp?: boolean;
 }
 
 const RESET_LINK_MINUTES = 30;
@@ -398,6 +401,9 @@ export async function login(
       change_token: signPasswordChangeToken(s, user.id, user.passwordHash!),
       email: user.email,
     });
+  // 「必须用单点登录」(M3p): the address's domain signs in at the company only; its owners still can
+  const ssoDomain = await ssoEnforcedDomain(db.orm, user.id);
+  if (ssoDomain) throw new ApiFailure(403, 'auth.sso_required', { domain: ssoDomain });
   return issueTokens(db, s, user.id, req.device_id);
 }
 
