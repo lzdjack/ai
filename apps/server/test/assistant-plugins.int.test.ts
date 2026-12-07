@@ -103,7 +103,7 @@ const proxy: ModelProxy = {
 let stopPlugins: (() => Promise<void>) | undefined;
 const offer = async (file: 'index.ts' | 'next.ts') => {
   await stopPlugins?.();
-  stopPlugins = await servePlugins(sources, [path.join(DIR, file), PERSON_ONLY]);
+  stopPlugins = await servePlugins(db, sources, [path.join(DIR, file), PERSON_ONLY]);
 };
 
 beforeAll(async () => {

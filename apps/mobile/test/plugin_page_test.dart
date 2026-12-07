@@ -49,7 +49,6 @@ Map<String, Object?> _module(String id, String name, {bool official = false, boo
   'version': '1.0.0',
   'installed_version': '1.0.0',
   'state': 'enabled',
-  'projected': false,
   'official': official,
   'origin': custom ? 'here' : 'official',
   'market': null,

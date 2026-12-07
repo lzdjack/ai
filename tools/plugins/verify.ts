@@ -1,7 +1,7 @@
 // pnpm plugins:verify [插件编号…] [--off] —— 给插件打「官方认证」标记（docs/06 §12.6 第 2 条）：平台运营方看过
 // 作者的申请后运行，打上的插件在市场里归到「官方认证」、排在前面；没有标记的公共插件标「社区」，照样能装。
 // 不带编号时列出公共目录里的插件和标记；带 --off 是撤掉标记。只改平台级的插件包，不碰任何空间的数据；
-// 官方集成服务的插件本来就是官方认证，不用打。外部市场导入的插件只在导入它的空间里，不能打标记。
+// 预置市场（CC_PLUGIN_MARKET）的插件本来就是官方认证，不用打。外部市场导入的插件只在导入它的空间里，不能打标记。
 import { databaseUrls } from '@cloudcraft/config';
 import pg from 'pg';
 import { loadConfigOrExit } from '../dev/lib.ts';

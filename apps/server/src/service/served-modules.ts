@@ -8,7 +8,6 @@ import {
   CALL_META,
   EVENT_META,
   VIEW_META,
-  parseManifest,
   type HostAccess,
   type HostEvent,
   type PluginCall,
@@ -16,13 +15,7 @@ import {
   type PluginViewRequest,
 } from '@cloudcraft/core-protocol';
 import { tr } from './i18n.ts';
-import {
-  mcpCall,
-  McpError,
-  type McpTarget,
-  type RemoteTool,
-  type ToolExpect,
-} from './mcp-client.ts';
+import { mcpCall, McpError, type McpTarget, type ToolExpect } from './mcp-client.ts';
 
 /** a page's data (a release's history, a week of costs) is more than a tool's answer to a person */
 const ANSWER_LIMIT = 1_000_000;
@@ -48,35 +41,6 @@ export interface Served {
   target: McpTarget;
   timeoutMs: number;
   module: ServedModule;
-}
-
-/**
- * The catalog's plugins, each checked as any plugin's manifest is; every capability needs its tool, a
- * card view the view tool and a subscribed event the event tool.
- */
-export function servedModules(raw: unknown[], tools: RemoteTool[]): ServedModule[] {
-  return raw.map((x) => {
-    const parsed = parseManifest(x);
-    if (!parsed.ok)
-      throw new Error(
-        `the integrations service has an invalid plugin: ${JSON.stringify(parsed.issues)}`,
-      );
-    const m = parsed.manifest;
-    const own = tools.filter((t) => t.module === m.id);
-    const byCap = new Map(
-      own.flatMap((t) => (t.capability ? [[t.capability, t.name] as const] : [])),
-    );
-    const caps = m.contributes?.capabilities ?? [];
-    const event = own.find((t) => t.event)?.name ?? null;
-    if (!event && caps.some((c) => c.kind === 'event'))
-      throw new Error(`${m.id}: it subscribes to events but has no event tool`);
-    const missing = caps.filter((c) => c.kind !== 'event' && !byCap.has(c.name)).map((c) => c.name);
-    if (missing.length) throw new Error(`${m.id}: no tool for ${missing.join(', ')}`);
-    const view = own.find((t) => t.view)?.name ?? null;
-    if (!view && (m.contributes?.views ?? []).some((v) => !v.ui))
-      throw new Error(`${m.id}: its cards have no view tool`);
-    return { manifest: m, tools: byCap, view, event, expects: new Map() };
-  });
 }
 
 /**

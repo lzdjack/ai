@@ -154,7 +154,7 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                         ),
                       ],
                     ),
-                    if (isInstalled(m) && m.upgradable && !m.projected && (m.review?.isEmpty ?? true))
+                    if (isInstalled(m) && m.upgradable && (m.review?.isEmpty ?? true))
                       CcNotice(
                         blue: true,
                         icon: CupertinoIcons.arrow_down_to_line,
@@ -186,7 +186,7 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                         sub: s.deploy != null ? l.mkSvcWarnSub : l.mkSvcWarnSubOnly,
                         link: s.deploy != null ? (l.mkSvcNotes, () => showDeploy(context, m.name, s.deploy!)) : null,
                       ),
-                    if (isInstalled(m) && policy != null && !m.projected) ...[
+                    if (isInstalled(m) && policy != null) ...[
                       CcSection(l.mkPolicyTitle),
                       CcCard(
                         children: [

@@ -400,6 +400,13 @@
       "when": 1796578756300,
       "tag": "0056_plugin_secret_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1796611227909,
+      "tag": "0057_preset_market",
+      "breakpoints": true
     }
   ]
 }

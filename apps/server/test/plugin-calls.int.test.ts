@@ -66,7 +66,7 @@ beforeAll(async () => {
   db = createDb(t.appUrl, { max: 6 });
   A = await seedSpace(db, 'cap-a');
   sources = testSources();
-  stopPlugins = await servePlugins(sources, [PLUGIN]);
+  stopPlugins = await servePlugins(db, sources, [PLUGIN]);
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },

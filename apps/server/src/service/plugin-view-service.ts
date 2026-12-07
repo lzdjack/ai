@@ -32,7 +32,7 @@ import { keyGate, manifestOf, moduleRows, scopesOf } from './module-keys.ts';
 import { confirmCards, type ConfirmData } from './module-records.ts';
 import { readNoticesAbout } from './notify-service.ts';
 import { customView } from './custom-view.ts';
-import { isRemote, reachFor, remoteUiOf, targetsOf } from './custom-plugins.ts';
+import { installedRows, isRemote, reachFor, remoteUiOf, targetsOf } from './custom-plugins.ts';
 import { McpError, mcpResource } from './mcp-client.ts';
 import { PLUGIN_VIEW, callCapability, leasedItem, needPlugins } from './plugin-call-service.ts';
 import { answerAsked, lockAsked } from './plugin-run-service.ts';
@@ -65,15 +65,11 @@ export function listViews(
       );
     for (const g of given) if (g.id) perms.push(await permissionsOf(tx, userId, g.id));
     const items: PluginViewList['items'] = [];
-    const target = await targetsOf(tx, s);
-    // on for this person by the install policy (06 §12.6 第 3 条)
+    // on for this person by the install policy (06 §12.6 第 3 条); a theme has no code, only its manifest
     const on = await onFor(tx, userId);
-    // a theme plugin has no code to reach, only its manifest on offer
+    const installed = new Set((await installedRows(tx)).map((r) => r.moduleId));
     const mods = (await moduleRows(tx))
-      .filter(
-        (m) =>
-          m.status === 'enabled' && on(m) && (target(m.moduleId) || s.modules?.has(m.moduleId)),
-      )
+      .filter((m) => m.status === 'enabled' && on(m) && installed.has(m.moduleId))
       .sort((a, b) => a.moduleId.localeCompare(b.moduleId));
     for (const m of mods) {
       const man = manifestOf(m);
@@ -214,7 +210,7 @@ async function viewFor(
 ) {
   const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
   if (!m || m.status === 'uninstalled') throw new ApiFailure(403, 'module.not_installed');
-  const target = (await targetsOf(tx, s))(moduleId);
+  const target = (await targetsOf(tx))(moduleId);
   if (m.status !== 'enabled' || !target) throw new ApiFailure(403, 'module.disabled');
   await assertOn(tx, userId, m);
   const v = manifestOf(m).contributes?.views?.find((x) => x.id === viewId);

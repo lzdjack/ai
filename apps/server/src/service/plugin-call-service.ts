@@ -55,7 +55,6 @@ import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import {
   fillText,
   isRemote,
-  installedRows,
   notForFlows,
   reachFor,
   targetsOf,
@@ -119,7 +118,7 @@ const isCallable = (c: Cap) => c.kind === 'tool' || c.kind === 'command';
  * 3 条), with the tools and commands they offer.
  */
 async function offered(tx: Tx, s: SourceSettings, userId: string | null) {
-  const target = await targetsOf(tx, s);
+  const target = await targetsOf(tx);
   // null: for the workspace as a whole (a craft slot's mapping)
   const on = userId ? await onFor(tx, userId) : () => true;
   const out: { m: ModuleEntity; caps: Cap[] }[] = [];
@@ -135,9 +134,6 @@ async function offered(tx: Tx, s: SourceSettings, userId: string | null) {
 export async function pluginSteps(tx: Tx): Promise<WorkflowPluginStep[]> {
   const out: WorkflowPluginStep[] = [];
   const elsewhere = await notForFlows(tx);
-  // a package of the workspace's own is filled in by its input schema; the official integrations
-  // draw their own forms
-  const own = new Set((await installedRows(tx)).map((r) => r.moduleId));
   for (const m of await moduleRows(tx)) {
     if (m.status !== 'enabled' || elsewhere.has(m.moduleId)) continue;
     const man = manifestOf(m);
@@ -150,7 +146,7 @@ export async function pluginSteps(tx: Tx): Promise<WorkflowPluginStep[]> {
         plugin_name: man.name,
         title: c.title ?? c.name,
         description: c.description ?? '',
-        fields: own.has(m.moduleId) ? fieldsOfSchema(c.input_schema) : [],
+        fields: fieldsOfSchema(c.input_schema),
       });
   }
   return out;
@@ -397,7 +393,7 @@ async function prepare(
   },
 ): Promise<Prepared> {
   const { projectId, ticket } = await callScope(tx, r);
-  const at = (await targetsOf(tx, s))(target.moduleId);
+  const at = (await targetsOf(tx))(target.moduleId);
   const tool = r.from_app ? appTool(at, target.tool) : target.tool;
   const { m } = await usable(
     tx,
@@ -853,7 +849,7 @@ async function stepJob(
   const ticket = t ? { id: t.id, no: ticketNo(t.seqNo) } : null;
   let args = (c.arguments as Record<string, unknown> | undefined) ?? {};
   try {
-    const at = (await targetsOf(tx, s))(moduleId);
+    const at = (await targetsOf(tx))(moduleId);
     if (!at) throw new ApiFailure(403, 'module.disabled');
     const { m, c: cap } = await stepAllowed(tx, moduleId, tool, actor, flow.projectId);
     if (at.kind === 'yaml') {
@@ -940,7 +936,7 @@ async function cutOffCall(
   item: typeof workItems.$inferSelect,
 ): Promise<StepJob | null> {
   const p = item.payload as CallPayload;
-  const at = (await targetsOf(tx, s))(p.module_id);
+  const at = (await targetsOf(tx))(p.module_id);
   const m = (await moduleRows(tx)).find((x) => x.moduleId === p.module_id);
   const cap = m && manifestOf(m).contributes?.capabilities?.find((c) => c.name === p.tool);
   if (!isRemote(at) || !m || item.attempts > o.stepAttempts || !rerunnable(cap)) {

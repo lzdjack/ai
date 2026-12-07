@@ -2,7 +2,6 @@
 // process with short leases, the demo team dev:up seeded, and real executor processes that talk to
 // cc-app only.
 import { spawn, type ChildProcess } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -17,10 +16,14 @@ import {
   issueEnrollToken,
   pgOrchestrator,
   pluginSettings,
+  presetKey,
   schema,
   startSysLoop,
+  syncPresetMarket,
   withWorkspaceTx,
+  type Db,
   type Plan,
+  type SourceSettings,
 } from '@cloudcraft/server';
 import type { RepoSpec } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
@@ -156,11 +159,12 @@ export async function waitFor<T>(what: string, fn: () => Promise<T | null | fals
 
 /**
  * The official integrations service (06 §12.5): GitLab, Jira, Tita, Apollo and the official plugins are
- * no part of the core, so a drill that needs them runs the service from its checkout next to this one
- * (CC_INTEGRATIONS_DIR, default ../cloudcraft-integrations) unless CC_INTEGRATIONS_MCP_URL names one.
+ * no part of the core but the plugins of its preset market, so a drill that needs them runs the service
+ * from its checkout next to this one (CC_INTEGRATIONS_DIR, default ../cloudcraft-integrations), given
+ * the key of this core's preset market, unless CC_PLUGIN_MARKET names a market already running.
  */
 async function integrationsFor(c: Config): Promise<{ c: Config; proc: ChildProcess | null }> {
-  if (c.CC_INTEGRATIONS_MCP_URL) return { c, proc: null };
+  if (process.env.CC_PLUGIN_MARKET) return { c, proc: null };
   const dir = path.resolve(
     process.env.CC_INTEGRATIONS_DIR ?? path.join(ROOT, '../cloudcraft-integrations'),
   );
@@ -174,22 +178,37 @@ async function integrationsFor(c: Config): Promise<{ c: Config; proc: ChildProce
       probe.close(() => resolve(a.port));
     });
   });
-  const token = crypto.randomBytes(24).toString('hex');
+  const url = `http://127.0.0.1:${port}`;
   const proc = spawn(process.execPath, ['src/main.ts'], {
     cwd: dir,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, CI_TOKEN: token, CI_PORT: String(port) },
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      CI_SIGNING_KEY: presetKey(sourceSettings(c).masterKey),
+      CI_PORT: String(port),
+      CI_PUBLIC_URL: url,
+    },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
   // a drill that fails exits at once (fail() above): the service goes with it
   process.on('exit', () => proc.kill('SIGTERM'));
-  return {
-    c: {
-      ...c,
-      CC_INTEGRATIONS_MCP_URL: `http://127.0.0.1:${port}/mcp`,
-      CC_INTEGRATIONS_MCP_TOKEN: token,
+  return { c: { ...c, CC_PLUGIN_MARKET: `${url}/cloudcraft-market.json` }, proc };
+}
+
+/**
+ * The preset market taken before the drill goes on: what each drill needs of it, it installs
+ * itself through the market, as an admin does (demo-project.ts ensurePlugin).
+ */
+async function awaitPreset(db: Db, sources: SourceSettings) {
+  await waitFor(
+    '预置市场同步（官方集成服务启动）',
+    async () => {
+      const r = await syncPresetMarket(db, sources);
+      if (r.read && r.problems.length) fail(`预置市场有插件没收下：${JSON.stringify(r.problems)}`);
+      return r.read;
     },
-    proc,
-  };
+    30_000,
+  );
 }
 
 /**
@@ -230,11 +249,14 @@ export async function startHarness(
     integrations?: boolean;
   },
 ) {
-  const svc = o.integrations ? await integrationsFor(config) : { c: config, proc: null };
+  const svc = o.integrations
+    ? await integrationsFor(config)
+    : { c: { ...config, CC_PLUGIN_MARKET: '' }, proc: null };
   const c = svc.c;
   const team = await demoTeam(c);
   const db = createDb(databaseUrls(c).app, { max: 6 });
-  const sources = await sourceSettings(c);
+  const sources = sourceSettings(c);
+  if (o.integrations) await awaitPreset(db, sources);
   const plugins = pluginSettings(c);
   const app = buildApp({
     db,

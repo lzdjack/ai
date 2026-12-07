@@ -9,7 +9,7 @@ import { modelProxy } from './model-proxy.ts';
 import type { PushSettings } from './push-channels.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import type { AppSandboxSettings } from './plugin-view-service.ts';
-import { loadConnectors, loadModules, loadService } from './plugins.ts';
+import { kernelConnectors } from './plugins.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
 import type { SourceSettings } from './source-service.ts';
 
@@ -37,28 +37,16 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
 }
 
 /**
- * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5), the connectors and
- * plugins of the integrations service (CC_INTEGRATIONS_MCP_URL) and the theme plugins in
- * CC_THEME_PLUGINS.
+ * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5), the core's own
+ * connectors, and the deployment's market (CC_PLUGIN_MARKET, 06 §12.7 第 5 条): every other plugin comes
+ * from a market and is installed like any.
  */
-export async function sourceSettings(c: Config): Promise<SourceSettings> {
-  const loaded = c.CC_INTEGRATIONS_MCP_URL
-    ? await loadService(
-        { url: c.CC_INTEGRATIONS_MCP_URL, token: c.CC_INTEGRATIONS_MCP_TOKEN ?? null },
-        c.CC_INTEGRATIONS_TIMEOUT_MS,
-      )
-    : null;
+export function sourceSettings(c: Config): SourceSettings {
   const keyFile = path.join(c.CC_DATA_DIR, 'keys', 'dev-master.key');
   return {
     masterKey: Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'base64'),
-    connectors: loadConnectors(loaded?.connectors),
-    modules: await loadModules(
-      c.CC_THEME_PLUGINS.split(',')
-        .map((x) => x.trim())
-        .filter(Boolean),
-      loaded?.service,
-    ),
-    ...(loaded ? { integrations: loaded.service } : {}),
+    connectors: kernelConnectors(),
+    presetMarket: c.CC_PLUGIN_MARKET.trim() || null,
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
     marketSyncHours: c.CC_MARKET_SYNC_HOURS,
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,

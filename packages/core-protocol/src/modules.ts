@@ -500,10 +500,8 @@ export const ModuleRow = Type.Object({
     Type.Literal('disabled'),
     Type.Literal('uninstalled'),
   ]),
-  /** counted as installed because the workspace already connected one of its connectors */
-  projected: Type.Boolean(),
   /**
-   * 「官方认证」: from the official integrations service (06 §12.5), or a package the platform's operators
+   * 「官方认证」: from the deployment's preset market (06 §12.5), or a package the platform's operators
    * marked (06 §12.6 第 2 条); installed only when someone installs it
    */
   official: Type.Boolean(),

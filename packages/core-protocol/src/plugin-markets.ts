@@ -1,7 +1,9 @@
-// External markets (docs/06 §12.6 第 2 条): a git repository whose market file lists plugins. An admin
-// gives its address; its plugins show in that workspace's market and follow the repository once a day.
-// Like Claude Code's marketplace and Codex's import: the file only describes plugins, whose tools are a
-// YAML file in the same repository or a remote MCP service somebody runs.
+// Markets (docs/06 §12.6 第 2 条, §12.7 第 5 条): a file listing plugins. An admin gives the address of a
+// git repository holding one; its plugins show in that workspace's market and follow the repository
+// once a day. The deployment's own market (CC_PLUGIN_MARKET, the official one unless replaced) is the
+// same file at an address that serves it, for every workspace, its plugins certified. Like Claude
+// Code's marketplace and Codex's import: the file only describes plugins, whose tools are a YAML file
+// in the same repository or a remote MCP service somebody runs.
 import { Type, type Static } from 'typebox';
 import { HostScopeSchema } from './host-api.ts';
 import { ActionGate } from './permissions.ts';
@@ -54,7 +56,40 @@ export const MarketMcpEntry = Type.Object({
 });
 export type MarketMcpEntry = Static<typeof MarketMcpEntry>;
 
-export const MarketEntry = Type.Union([MarketYamlEntry, MarketMcpEntry]);
+/**
+ * A remote MCP service with the manifest its author wrote (06 §12.7 第 1、2 条): the plugin is what the
+ * manifest says — its id, name, version, settings, connector types, cards and events — and the tools,
+ * as `tools/list` gives them, are only checked against it. Calls carry a credential signed with the key
+ * `kid` names. Only the deployment's market takes these for now: the author of a workspace's market
+ * would need the key (to come with its design).
+ */
+export const MarketDeclaredEntry = Type.Object({
+  id: EntryId,
+  kind: Type.Literal('mcp'),
+  url: ServiceUrl,
+  manifest: Type.Record(Type.String(), Type.Unknown()),
+  tools: Type.Array(Type.Record(Type.String(), Type.Unknown()), { maxItems: 200 }),
+  /** which of the author's keys the service checks the credential with */
+  kid: Type.String({ minLength: 1, maxLength: 40, pattern: '^[A-Za-z0-9._-]+$' }),
+  hosted: Type.Optional(Type.Boolean()),
+  deploy: Type.Optional(McpDeploy),
+});
+export type MarketDeclaredEntry = Static<typeof MarketDeclaredEntry>;
+
+/** A manifest with nothing to run (06 §12.7 第 1 条: a theme). Only the deployment's market. */
+export const MarketDeclarativeEntry = Type.Object({
+  id: EntryId,
+  kind: Type.Literal('declarative'),
+  manifest: Type.Record(Type.String(), Type.Unknown()),
+});
+export type MarketDeclarativeEntry = Static<typeof MarketDeclarativeEntry>;
+
+export const MarketEntry = Type.Union([
+  MarketYamlEntry,
+  MarketMcpEntry,
+  MarketDeclaredEntry,
+  MarketDeclarativeEntry,
+]);
 export type MarketEntry = Static<typeof MarketEntry>;
 
 /** `cloudcraft-market.json` */

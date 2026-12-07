@@ -23,6 +23,7 @@ import { runNotifyDigests } from './service/notify-service.ts';
 import { runPhonePushes } from './service/device-service.ts';
 import { pushChannels, type PushSettings } from './service/push-channels.ts';
 import { runMarketSyncs } from './service/plugin-market-service.ts';
+import { syncPresetMarket } from './service/preset-market-service.ts';
 import { ensureDigests, runDigests } from './service/platform-digest-service.ts';
 import { deliveryStepInterrupted } from './service/release-step-service.ts';
 import { runSecondReviews, type SecondReviewSettings } from './service/second-review-service.ts';
@@ -160,6 +161,26 @@ export function startSysLoop(
         );
       }, o.marketIntervalMs ?? 60_000)
     : null;
+  // the deployment's market (06 §12.5): after start, then every CC_MARKET_SYNC_HOURS; unreachable,
+  // again a minute later — the core runs meanwhile, only its plugins are missing
+  let presetting: Promise<unknown> = Promise.resolve();
+  let preset: NodeJS.Timeout | null = null;
+  let stopped = false;
+  const readPreset = () => {
+    presetting = (async () => {
+      let wait = 60_000;
+      try {
+        const r = await syncPresetMarket(db, o.sources!);
+        if (r.problems.length)
+          o.onError?.(new Error(`preset market: ${JSON.stringify(r.problems)}`));
+        if (r.read) wait = (o.sources!.marketSyncHours ?? 24) * 3_600_000;
+      } catch (e) {
+        o.onError?.(e);
+      }
+      if (!stopped) preset = setTimeout(readPreset, wait);
+    })();
+  };
+  if (o.sources?.presetMarket) readPreset();
   // plugin events: several at a time, none waited for by the loops above
   const handling = new Set<Promise<void>>();
   let handing: Promise<unknown> = Promise.resolve();
@@ -214,6 +235,9 @@ export function startSysLoop(
       if (hand) clearInterval(hand);
       if (purge) clearInterval(purge);
       if (sync) clearInterval(sync);
+      stopped = true;
+      if (preset) clearTimeout(preset);
+      await presetting;
       await purging;
       await syncing;
       await handing;

@@ -14,14 +14,16 @@ import {
   MARKET_FILE_LIMIT,
   MarketFile,
   type AddMarketRequest,
-  type CustomKind,
   type CustomPlace,
+  type MarketDeclarativeEntry,
+  type MarketDeclaredEntry,
   type MarketEntry,
   type MarketMcpEntry,
   type MarketProblem,
   type PluginManifest,
   type PluginMarket,
   type PluginMarketList,
+  type PackageKind,
   parseManifest,
 } from '@cloudcraft/core-protocol';
 import { gitUrlAllowed, headerOf, lsRemote, runGit } from '@cloudcraft/kernel-git';
@@ -37,8 +39,14 @@ import {
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, RevConflictError, updateRow } from '../db/write.ts';
 import { cancelWork, claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
-import { logged, rolesByName } from './custom-plugin-service.ts';
-import { mcpManifest, toolNames, yamlManifest, type McpSpec } from './custom-plugins.ts';
+import { declaredSpecOf, logged, rolesByName } from './custom-plugin-service.ts';
+import {
+  mcpManifest,
+  packageTaken,
+  toolNames,
+  yamlManifest,
+  type McpSpec,
+} from './custom-plugins.ts';
 import { readYaml } from './custom-yaml.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -57,14 +65,14 @@ const LEASE_SECONDS = 300;
 type MarketRow = typeof pluginMarkets.$inferSelect;
 type PackageRow = typeof pluginPackages.$inferSelect;
 /** what is kept of a problem: its text is rendered in the reader's language */
-interface Problem {
+export interface Problem {
   id: string | null;
   code: string;
   params?: Record<string, string>;
 }
 
 const hoursOf = (s: SourceSettings) => s.marketSyncHours ?? DEFAULT_HOURS;
-const errText = (e: unknown) =>
+export const errText = (e: unknown) =>
   String((e as { stderr?: string }).stderr || (e as Error).message || e)
     .trim()
     .slice(0, 300);
@@ -95,6 +103,23 @@ function fileIn(root: string, rel: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** The market file read: what it lists, or why it cannot be taken. */
+export function fileOf(raw: string): MarketFile | Problem {
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (e) {
+    return { id: null, code: 'market.invalid', params: { error: errText(e) } };
+  }
+  if (Value.Check(MarketFile, json)) return json;
+  const first = [...Value.Errors(MarketFile, json)][0];
+  return {
+    id: null,
+    code: 'market.invalid',
+    params: { error: `${first?.instancePath || '/'} ${first?.message ?? ''}`.trim() },
+  };
 }
 
 async function readRepo(r: Reach, seen: string | null): Promise<Read> {
@@ -133,27 +158,8 @@ async function readRepo(r: Reach, seen: string | null): Promise<Read> {
     sha = (await runGit(root, ['rev-parse', 'HEAD'])).trim();
     const raw = fileIn(root, MARKET_FILE);
     if (raw === null) return { sha, problem: { id: null, code: 'market.no_file' } };
-    let json: unknown;
-    try {
-      json = JSON.parse(raw);
-    } catch (e) {
-      return {
-        sha,
-        problem: { id: null, code: 'market.invalid', params: { error: errText(e) } },
-      };
-    }
-    if (!Value.Check(MarketFile, json)) {
-      const first = [...Value.Errors(MarketFile, json)][0];
-      return {
-        sha,
-        problem: {
-          id: null,
-          code: 'market.invalid',
-          params: { error: `${first?.instancePath || '/'} ${first?.message ?? ''}`.trim() },
-        },
-      };
-    }
-    const file = json;
+    const file = fileOf(raw);
+    if ('code' in file) return { sha, problem: file };
     const sources = new Map<string, string>();
     const problems: Problem[] = [];
     for (const e of file.plugins) {
@@ -181,7 +187,7 @@ export const marketModuleId = (marketId: string, entryId: string) =>
   `own-${crypto.createHash('sha256').update(`${marketId}:${entryId}`).digest('hex').slice(0, 8)}`;
 
 interface Made {
-  kind: CustomKind;
+  kind: PackageKind;
   source: string | null;
   spec: object;
   place: CustomPlace;
@@ -191,12 +197,18 @@ interface Made {
 /** What one plugin of the file is as a package; a problem when it cannot be taken. */
 async function makeOf(
   tx: Tx,
+  shelf: Shelf,
   moduleId: string,
   e: MarketEntry,
   sources: Map<string, string>,
   was: { pkg: PackageRow; source: string | null; spec: unknown } | null,
 ): Promise<Made | Problem> {
   if (was && was.pkg.kind !== e.kind) return { id: e.id, code: 'market.kind_changed' };
+  if ('manifest' in e) {
+    // signed calls and themes: the deployment's market only, for now (06 §12.7 第 5 条)
+    if (shelf.m) return { id: e.id, code: 'market.preset_only' };
+    return e.kind === 'declarative' ? declarativeOf(e) : declaredOf(e);
+  }
   if (e.kind === 'yaml') {
     const text = sources.get(e.source)!;
     const { spec, issues } = readYaml(text, {
@@ -259,24 +271,95 @@ function mcpOf(moduleId: string, e: MarketMcpEntry, was: McpSpec | null): Made |
   };
 }
 
+/** A problem in the words of a refusal: its code, its parameters as text. */
+function problemOf(id: string, e: unknown): Problem {
+  if (!(e instanceof ApiFailure)) throw e;
+  const data = (e.data ?? {}) as Record<string, unknown>;
+  const params = Object.fromEntries(
+    Object.entries(data).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v)]),
+  );
+  return { id, code: e.code, params };
+}
+
+/** The plugin is its author's manifest, under the id the market lists it with. */
+function declaredOf(e: MarketDeclaredEntry): Made | Problem {
+  if (!mcpUrlAllowed(e.url)) return { id: e.id, code: 'custom.url_refused' };
+  if (e.hosted === false && !e.deploy) return { id: e.id, code: 'custom.deploy_required' };
+  let d: ReturnType<typeof declaredSpecOf>;
+  try {
+    d = declaredSpecOf(e.manifest, toolsOf(e.tools));
+  } catch (x) {
+    return problemOf(e.id, x);
+  }
+  if (d.manifest.id !== e.id)
+    return { id: e.id, code: 'market.id_mismatch', params: { id: d.manifest.id } };
+  const spec: McpSpec = {
+    url: e.url,
+    who: 'none',
+    how: 'signed',
+    look: 'service',
+    tools: d.tools,
+    kid: e.kid,
+    apps: [],
+    hostScopes: d.manifest.host_scopes ?? [],
+    hosted: e.hosted ?? true,
+    deploy: e.deploy ?? null,
+    declared: true,
+  };
+  return { kind: 'mcp', source: null, spec, place: 'both', manifest: d.manifest };
+}
+
+/** A manifest with nothing to run: what it contributes is only looks (06 §12.7 第 1 条). */
+function declarativeOf(e: MarketDeclarativeEntry): Made | Problem {
+  const parsed = parseManifest(e.manifest);
+  if (!parsed.ok) return { id: e.id, code: 'custom.manifest_invalid' };
+  const m = parsed.manifest;
+  if (m.id !== e.id) return { id: e.id, code: 'market.id_mismatch', params: { id: m.id } };
+  const c = m.contributes ?? {};
+  if (c.capabilities?.length || c.connectors?.length || c.views?.length || c.runtimes?.length)
+    return { id: e.id, code: 'market.runs_nothing' };
+  return { kind: 'declarative', source: null, spec: {}, place: 'both', manifest: m };
+}
+
 const isProblem = (x: Made | Problem): x is Problem => 'code' in x;
-/** the same JSON, whatever order the keys came back in (jsonb sorts them) */
+/** the same JSON, whatever order its keys are in */
 const plain = (x: unknown): unknown => JSON.parse(JSON.stringify(x ?? null));
 const same = (a: unknown, b: unknown) => isDeepStrictEqual(plain(a), plain(b));
+/**
+ * The same plugin, wherever its service is now and whichever key it checks: a service moved or its
+ * key changed is no new version (a secret given for the old address is not sent to the new one).
+ */
+const sameRun = (a: unknown, b: unknown) => {
+  const rest = (x: unknown) => {
+    const r = { ...((plain(x) ?? {}) as Record<string, unknown>) };
+    delete r.url;
+    delete r.kid;
+    return r;
+  };
+  return isDeepStrictEqual(rest(a), rest(b));
+};
+
+/**
+ * Where a market's plugins are kept. A workspace's market (`m`): packages of the workspace, shown to
+ * all of it, under ids of their own, written by its sync (`ctx`). The deployment's (null): packages of
+ * nobody, public and certified, under the ids the file gives; its changes go to the server's log.
+ */
+export type Shelf = { m: MarketRow; ctx: ActorCtx } | { m: null; ctx: null };
+export type FileRead = Exclude<Read, { same: true } | { problem: Problem }>;
 
 /**
  * Writes what was read: new plugins, new versions, plugins no longer in the file taken off the market
  * (installed workspaces keep their version). A plugin that cannot be taken keeps what it had.
  */
-async function apply(
-  tx: Tx,
-  ctx: ActorCtx,
-  m: MarketRow,
-  read: Exclude<Read, { same: true } | { problem: Problem }>,
-): Promise<Problem[]> {
+export async function apply(tx: Tx, shelf: Shelf, read: FileRead): Promise<Problem[]> {
+  const { m, ctx } = shelf;
+  const note = (ev: Parameters<typeof recordEvent>[2]) => (ctx ? recordEvent(tx, ctx, ev) : null);
   const problems = [...read.problems];
-  const mine = await tx.select().from(pluginPackages).where(eq(pluginPackages.marketId, m.id));
-  const byEntry = new Map(mine.map((p) => [p.marketEntry!, p]));
+  const mine = await tx
+    .select()
+    .from(pluginPackages)
+    .where(m ? eq(pluginPackages.marketId, m.id) : isNull(pluginPackages.ownerWorkspaceId));
+  const byEntry = new Map(mine.map((p) => [p.marketEntry ?? p.moduleId, p]));
   const listed = new Set<string>();
   for (const e of read.file.plugins) {
     if (listed.has(e.id)) {
@@ -292,9 +375,10 @@ async function apply(
           .from(pluginVersions)
           .where(and(eq(pluginVersions.packageId, pkg.id), eq(pluginVersions.version, pkg.version)))
       : [];
-    const moduleId = pkg?.moduleId ?? marketModuleId(m.id, e.id);
+    const moduleId = pkg?.moduleId ?? (m ? marketModuleId(m.id, e.id) : e.id);
     const made = await makeOf(
       tx,
+      shelf,
       moduleId,
       e,
       read.sources,
@@ -317,10 +401,15 @@ async function apply(
       manifestJson: made.manifest,
     };
     if (pkg && cur && pkg.version === version) {
-      if (!same(cur.manifestJson, made.manifest) || !same(cur.spec, made.spec)) {
+      if (!same(cur.manifestJson, made.manifest) || !sameRun(cur.spec, made.spec)) {
         problems.push({ id: e.id, code: 'market.same_version', params: { version } });
         continue;
       }
+      if (!same(cur.spec, made.spec))
+        await tx
+          .update(pluginVersions)
+          .set({ spec: made.spec })
+          .where(eq(pluginVersions.id, cur.id));
       if (!pkg.deletedAt) continue;
     }
     if (pkg) {
@@ -334,6 +423,11 @@ async function apply(
         continue;
       }
       if (!old) await tx.insert(pluginVersions).values({ packageId: pkg.id, version, ...content });
+      else if (!same(old.spec, made.spec))
+        await tx
+          .update(pluginVersions)
+          .set({ spec: made.spec })
+          .where(eq(pluginVersions.id, old.id));
       const [after] = await tx
         .update(pluginPackages)
         .set({
@@ -344,7 +438,7 @@ async function apply(
         })
         .where(eq(pluginPackages.id, pkg.id))
         .returning();
-      await recordEvent(tx, ctx, {
+      await note({
         action: 'update',
         entityType: 'plugin_packages',
         entityId: pkg.id,
@@ -354,21 +448,30 @@ async function apply(
       });
       continue;
     }
+    // the deployment's ids are the file's: one somebody took first is not overwritten
+    if (!m && (await packageTaken(tx, moduleId))) {
+      problems.push({ id: e.id, code: 'market.id_taken' });
+      continue;
+    }
     const [made_] = await tx
       .insert(pluginPackages)
-      .values({
-        moduleId,
-        kind: made.kind,
-        ownerWorkspaceId: ctx.workspaceId,
-        ownerUserId: m.createdBy,
-        visibility: 'workspace',
-        version,
-        marketId: m.id,
-        marketEntry: e.id,
-      })
+      .values(
+        m
+          ? {
+              moduleId,
+              kind: made.kind,
+              ownerWorkspaceId: ctx.workspaceId,
+              ownerUserId: m.createdBy,
+              visibility: 'workspace',
+              version,
+              marketId: m.id,
+              marketEntry: e.id,
+            }
+          : { moduleId, kind: made.kind, visibility: 'public', version, verifiedAt: sql`now()` },
+      )
       .returning();
     await tx.insert(pluginVersions).values({ packageId: made_!.id, version, ...content });
-    await recordEvent(tx, ctx, {
+    await note({
       action: 'create',
       entityType: 'plugin_packages',
       entityId: made_!.id,
@@ -377,12 +480,12 @@ async function apply(
     });
   }
   for (const p of mine)
-    if (!p.deletedAt && !listed.has(p.marketEntry!)) await offMarket(tx, ctx, p);
+    if (!p.deletedAt && !listed.has(p.marketEntry ?? p.moduleId)) await offMarket(tx, ctx, p);
   return problems;
 }
 
 /** Off the market: installed workspaces keep the version they installed (like an author removing it). */
-async function offMarket(tx: Tx, ctx: ActorCtx, p: PackageRow) {
+async function offMarket(tx: Tx, ctx: ActorCtx | null, p: PackageRow) {
   const [v] = await tx
     .select({ manifest: pluginVersions.manifestJson })
     .from(pluginVersions)
@@ -393,14 +496,15 @@ async function offMarket(tx: Tx, ctx: ActorCtx, p: PackageRow) {
     .set({ deletedAt: sql`now()`, rev: sql`${pluginPackages.rev} + 1`, updatedAt: sql`now()` })
     .where(eq(pluginPackages.id, p.id))
     .returning();
-  await recordEvent(tx, ctx, {
-    action: 'soft_delete',
-    entityType: 'plugin_packages',
-    entityId: p.id,
-    display: name,
-    before: logged(p, name),
-    after: logged(after!, name),
-  });
+  if (ctx)
+    await recordEvent(tx, ctx, {
+      action: 'soft_delete',
+      entityType: 'plugin_packages',
+      entityId: p.id,
+      display: name,
+      before: logged(p, name),
+      after: logged(after!, name),
+    });
 }
 
 /** Records one read: what it took and what went wrong; the commit only once its file was taken. */
@@ -420,7 +524,7 @@ async function settle(tx: Tx, ctx: ActorCtx, m: MarketRow, read: Read) {
       .where(eq(pluginMarkets.id, m.id));
     return;
   }
-  const problems = await apply(tx, ctx, m, read);
+  const problems = await apply(tx, { m, ctx }, read);
   // a file read whole whose plugins were not all taken is read again next time
   await tx
     .update(pluginMarkets)

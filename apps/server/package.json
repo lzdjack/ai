@@ -16,7 +16,6 @@
     "@cloudcraft/core-protocol": "workspace:*",
     "@cloudcraft/kernel-git": "workspace:*",
     "@cloudcraft/llm-gateway": "workspace:*",
-    "@cloudcraft/theme-high-contrast": "workspace:*",
     "@fastify/static": "11.0.0",
     "@fastify/websocket": "11.3.7",
     "drizzle-orm": "0.45.4",

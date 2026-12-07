@@ -47,6 +47,7 @@ import { installIn, manifestHash, moduleState, reviewOn, upgradeIn } from './mod
 import {
   customRow,
   mcpManifest,
+  packageTaken,
   mcpOf,
   placeOf,
   reachOf,
@@ -73,7 +74,6 @@ import {
   type RemoteTool,
 } from './mcp-client.ts';
 import { hostedUrlAllowed } from './outbound.ts';
-import { catalogOf } from './plugins.ts';
 import { missingSlots } from './service-connectors.ts';
 import { saveSettingsIn, settingsFor } from './plugin-settings-service.ts';
 import { actorPerms } from './role-service.ts';
@@ -114,7 +114,7 @@ const wire = (
   const m = r.kind === 'mcp' ? mcpOf(r) : null;
   return {
     id: r.moduleId,
-    kind: r.kind,
+    kind: r.kind as CustomKind, // made here: never a market's declarative package
     name: (r.manifestJson as PluginManifest).name,
     version: r.latest,
     place: placeOf(r),
@@ -390,28 +390,39 @@ const toolFor = (tools: RemoteTool[], name: string) =>
   tools.find((t) => t.capability === name) ?? tools.find((t) => t.name === name && !t.capability);
 
 /**
- * The manifest a service declares, as the plugin it is (06 §12.7 第 1、2、5、8 条): valid, under an id
- * of its own that is no certified plugin's and no other plugin's, each secret saying what it is for,
- * every capability at the service as the manifest describes it. `was`: the plugin being refreshed,
- * which keeps its id — an address is one plugin.
+ * The manifest a service declares, as the plugin it is (06 §12.7 第 1、2、5、8 条): under an id of its
+ * own that is no certified plugin's and no other package's. `was`: the plugin being refreshed, which
+ * keeps its id — an address is one plugin.
  */
 async function declaredOf(
   tx: Tx,
-  s: SourceSettings,
   raw: unknown,
   tools: RemoteTool[],
   was: CustomEntity | null,
 ): Promise<{ manifest: PluginManifest; tools: McpTool[] }> {
+  const d = declaredSpecOf(raw, tools);
+  const id = d.manifest.id;
+  if (was && was.moduleId !== id)
+    throw new ApiFailure(409, 'custom.id_changed', { id, was: was.moduleId });
+  if (!was) {
+    if (isCertifiedId(id)) throw new ApiFailure(400, 'custom.id_reserved', { id });
+    if (await packageTaken(tx, id)) throw new ApiFailure(409, 'custom.id_taken', { id });
+  }
+  return d;
+}
+
+/**
+ * A declared manifest against the service's tools, wherever it comes from (a workspace's address or
+ * the deployment's market): valid, each secret saying what it is for, every capability at the service
+ * as the manifest describes it, every slot of its connector types filled.
+ */
+export function declaredSpecOf(
+  raw: unknown,
+  tools: RemoteTool[],
+): { manifest: PluginManifest; tools: McpTool[] } {
   const parsed = parseManifest(raw);
   if (!parsed.ok) throw new ApiFailure(400, 'custom.manifest_invalid', { issues: parsed.issues });
   const m = parsed.manifest;
-  if (was && was.moduleId !== m.id)
-    throw new ApiFailure(409, 'custom.id_changed', { id: m.id, was: was.moduleId });
-  if (!was) {
-    if (isCertifiedId(m.id)) throw new ApiFailure(400, 'custom.id_reserved', { id: m.id });
-    const taken = catalogOf(s.connectors, s.modules).has(m.id) || !!(await customRow(tx, m.id));
-    if (taken) throw new ApiFailure(409, 'custom.id_taken', { id: m.id });
-  }
   const vague = secretFieldsOf(m).filter((f) => !f.purpose.trim());
   if (vague.length)
     throw new ApiFailure(400, 'custom.secret_purpose', {
@@ -534,7 +545,7 @@ export async function probeMcp(
   const offer = { tools: found.tools.map(offerOf), apps: appsOf(found.tools) };
   if (found.manifest !== null) {
     const { manifest } = await inWorkspace(db, userId, ws, (tx) =>
-      declaredOf(tx, s, found.manifest, found.tools, was),
+      declaredOf(tx, found.manifest, found.tools, was),
     );
     return { ...offer, declared: true, manifest };
   }
@@ -581,7 +592,7 @@ export async function saveMcp(
     const was = id ? await existing(tx, userId, id, 'mcp') : null;
     let made: { id: string; spec: McpSpec; manifest: PluginManifest };
     if (found.manifest !== null) {
-      const d = await declaredOf(tx, s, found.manifest, found.tools, was);
+      const d = await declaredOf(tx, found.manifest, found.tools, was);
       // a version is never changed once written (06 §12.7 第 1 条); the stored copy (jsonb) has its
       // keys in another order, which says nothing new
       const before = was && (was.manifestJson as PluginManifest);

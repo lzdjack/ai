@@ -1,4 +1,4 @@
-// Plugins in a workspace (docs/06 §12.2): the built-in provider projected over workspace_modules, the
+// Plugins in a workspace (docs/06 §12.2): the market's packages seen through workspace_modules, the
 // four-state lifecycle, upgrades held for review, and a plugin's own records (module_records). New
 // keys are granted to no role; uninstalling takes the grants away and keeps a snapshot, from which a
 // reinstall puts back the deny rules only. Every change of authorisation is recorded as
@@ -83,8 +83,6 @@ import {
   type CustomEntity,
   type Viewer,
 } from './custom-plugins.ts';
-import { catalogOf } from './plugins.ts';
-import { isServed } from './service-connectors.ts';
 import { actorPerms, lockRoles } from './role-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import { typeOwners } from './workspace-connectors.ts';
@@ -110,12 +108,11 @@ interface GrantsSnapshot {
 /** One plugin as this workspace sees it. */
 interface Module {
   id: string;
-  /** on offer (loaded from config); null when a once installed plugin is no longer loaded */
+  /** on offer (its package's newest version); null when a once installed plugin was taken off its market */
   offer: PluginManifest | null;
   row: ModuleEntity | null;
   state: ModuleState;
-  projected: boolean;
-  /** a package somebody made (06 §12.6), at its newest version; null: it came with the deployment */
+  /** its package (06 §12.6), at its newest version; null once the package is gone */
   pkg: CustomEntity | null;
 }
 
@@ -155,44 +152,30 @@ async function connectedPlugins(tx: Tx): Promise<Set<string>> {
   return new Set(rows.map((r) => owners.get(r.id) ?? r.id));
 }
 
-/** Served by the official integrations service: a plugin of it, or one of its connector types. */
-function isOfficial(s: SourceSettings, id: string) {
-  const c = s.connectors.get(id);
-  return !!s.integrations?.modules.has(id) || (!!c && isServed(c));
-}
-
-function stateOf(
-  s: SourceSettings,
-  row: ModuleEntity | null,
-  connected: boolean,
-  offered: boolean,
-) {
-  // a plugin that is no longer loaded cannot act; its history stays readable
+function stateOf(s: SourceSettings, row: ModuleEntity | null, offered: boolean) {
+  // a plugin taken off its market cannot act; its history stays readable
   if (row?.status === 'enabled') return offered ? 'enabled' : 'disabled';
   if (row?.status === 'disabled') return 'disabled';
-  if (connected) return 'enabled';
   return row && snapshotExpiry(s, row)!.getTime() > Date.now() ? 'uninstalled' : 'not_installed';
 }
 
 /**
- * StaticBuiltinPluginProvider: what is loaded, seen through workspace_modules. `only`: just that plugin,
+ * What the market offers this workspace, seen through workspace_modules. `only`: just that plugin,
  * without reading the whole public catalog.
  */
 async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<string, Module>> {
   const own = await customOffers(tx, only);
-  const offers = catalogOf(s.connectors, s.modules, s.integrations?.types);
-  for (const [id, x] of own) offers.set(id, x.manifest);
+  const offers = new Map([...own].map(([id, x]) => [id, x.manifest]));
   const rows = new Map((await moduleRows(tx)).map((m) => [m.moduleId, m]));
   if (only) {
     for (const id of [...offers.keys()]) if (id !== only) offers.delete(id);
     for (const id of [...rows.keys()]) if (id !== only) rows.delete(id);
   }
-  const connected = await connectedPlugins(tx);
   const out = new Map<string, Module>();
   for (const id of [...new Set([...offers.keys(), ...rows.keys()])].sort()) {
     const offer = offers.get(id) ?? null;
     const row = rows.get(id) ?? null;
-    const state = stateOf(s, row, connected.has(id), !!offer);
+    const state = stateOf(s, row, !!offer);
     const pkg = own.get(id)?.row ?? null;
     // one its makers removed: nothing left to install
     if (!offer && row?.status === 'uninstalled') continue;
@@ -201,7 +184,6 @@ async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<
       offer,
       row,
       state,
-      projected: state === 'enabled' && row?.status !== 'enabled',
       pkg,
     });
   }
@@ -275,7 +257,7 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who, markets }: Seen):
   const pending = m.row && installed ? pendingKeys(m.row) : new Set<string>();
   const expires =
     m.state === 'uninstalled' && m.row ? snapshotExpiry(s, m.row)!.toISOString() : null;
-  const official = isOfficial(s, m.id) || !!p?.verified;
+  const official = !!p?.verified;
   return {
     id: m.id,
     name: shown.name,
@@ -283,7 +265,6 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who, markets }: Seen):
     version: (m.offer ?? shown).version,
     installed_version: installed ? shown.version : null,
     state: m.state,
-    projected: m.projected,
     official,
     origin: originOf(official, p, v),
     market: p?.marketId ? { id: p.marketId, name: markets.get(p.marketId) ?? '' } : null,
@@ -314,10 +295,12 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who, markets }: Seen):
     approved_secrets: installed && m.row ? m.row.approvedSecrets : null,
     manage: gate(perms, MANAGE),
     install_policy: installed && m.row ? policyOf(m.row) : null,
-    for_me: installed && m.row ? (m.projected ? 'on' : forMe(m.row, who)) : null,
+    for_me: installed && m.row ? forMe(m.row, who) : null,
     // its makers edit it in the workspace it was made in, if they see it
     custom:
-      p && fromHere && !p.marketId && visibleTo(p, v) ? { kind: p.kind, place: placeOf(p) } : null,
+      p && p.kind !== 'declarative' && fromHere && !p.marketId && visibleTo(p, v)
+        ? { kind: p.kind, place: placeOf(p) }
+        : null,
     package: p && {
       visibility: p.visibility,
       from_here: fromHere,
@@ -441,7 +424,7 @@ export function recommendModules(
     const items: RecommendedModule[] = [];
     for (const m of (await modulesOf(tx, s)).values()) {
       const r = m.offer?.recommend;
-      if (!r || !isOfficial(s, m.id)) continue;
+      if (!r || !m.pkg?.verified) continue;
       const words = r.when?.code_hosts;
       const matched = !!words?.some((w) => hosts.some((h) => h.includes(w)));
       if (words && !matched) continue;
@@ -731,8 +714,7 @@ export function setInstallPolicy(
   req: SetInstallPolicyRequest,
 ): Promise<ModuleRow> {
   return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
-    if (!m.row || !installedHere(m) || m.projected)
-      throw new ApiFailure(409, 'module.not_installed');
+    if (!m.row || !installedHere(m)) throw new ApiFailure(409, 'module.not_installed');
     await assertPolicy(tx, req.policy);
     const before = policyOf(m.row);
     const row = await updateRow(
@@ -766,8 +748,7 @@ export function setModuleRuntime(
   req: SetModuleRuntimeRequest,
 ): Promise<ModuleRow> {
   return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
-    if (!m.row || !installedHere(m) || m.projected)
-      throw new ApiFailure(409, 'module.not_installed');
+    if (!m.row || !installedHere(m)) throw new ApiFailure(409, 'module.not_installed');
     const runBy = req.run_by ?? (m.row.runBy as RunBy);
     const url = runBy === 'self' ? (req.service_url ?? m.row.serviceUrl) : req.service_url;
     const service = serviceChoice(m, ctx.workspaceId, runBy, url);
@@ -805,8 +786,7 @@ export function installForMe(
 ): Promise<ModuleRow> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const m = await moduleOf(tx, s, id);
-    if (!m.row || m.state !== 'enabled' || m.projected)
-      throw new ApiFailure(409, 'module.not_installed');
+    if (!m.row || m.state !== 'enabled') throw new ApiFailure(409, 'module.not_installed');
     const p = policyOf(m.row);
     if (p.mode !== 'self' || !named(p, await personOf(tx, userId)))
       throw new ApiFailure(403, 'module.not_for_me');
@@ -841,7 +821,6 @@ export function setModuleState(
   req: SetModuleStateRequest,
 ): Promise<ModuleRow> {
   return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
-    if (m.projected) await assertNotConnected(tx, id);
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     if (req.state === 'enabled') offered(m);
     else await assertNotConnected(tx, id);
@@ -871,7 +850,6 @@ export function uninstallModule(
   rev?: number,
 ): Promise<ModuleRow> {
   return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
-    if (m.projected) await assertNotConnected(tx, id);
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     await assertNotConnected(tx, id);
     const { snapshot, holders } = await takeGrants(tx, ctx, id, m.row.manifestSha256);

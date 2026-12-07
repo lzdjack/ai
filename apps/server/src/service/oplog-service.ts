@@ -60,7 +60,7 @@ import {
 } from '../db/schema/index.ts';
 import { restore, updateRow, type TenantTable } from '../db/write.ts';
 import { ApiFailure, pgCode } from './errors.ts';
-import { assertConnectable } from './module-keys.ts';
+import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { ticketNo } from './ticket-service.ts';
 import { assertLockedKept } from './scoped-config-service.ts';
@@ -667,7 +667,7 @@ export function restoreOperation(
     const { ev, a } = p;
     if (TABLES[ev.entityType]) await need(tx, userId, manageOf(ev.entityType));
     if (ev.entityType === 'connectors' && a.current)
-      await assertConnectable(tx, ctx, a.current.pluginId as string);
+      await assertConnectable(tx, a.current.pluginId as string, ctx);
     // a person's own connection is theirs alone
     if (a.current?.scope === 'user' && a.current.ownerUserId !== userId)
       throw new ApiFailure(403, 'auth.forbidden', { permission: 'personal_exec' });

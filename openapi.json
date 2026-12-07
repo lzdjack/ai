@@ -14441,7 +14441,6 @@
           "version",
           "installed_version",
           "state",
-          "projected",
           "official",
           "origin",
           "market",
@@ -14489,9 +14488,6 @@
               "disabled",
               "uninstalled"
             ]
-          },
-          "projected": {
-            "type": "boolean"
           },
           "official": {
             "type": "boolean"

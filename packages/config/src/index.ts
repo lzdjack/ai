@@ -131,11 +131,6 @@ export const ConfigSchema = Type.Object({
   CC_OPS_STREAM_LAG_MAX_SECONDS: Type.Integer({ minimum: 1, default: 30 }),
   CC_OPS_DISK_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.1 }),
   CC_OPS_MEMORY_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.02 }),
-  // 官方集成服务（06 §12.5）：GitLab、Jira、Tita、Apollo 连接器和紧急回滚、Token 费用等插件都在独立的
-  // MCP 服务里，地址和口令填这里（连接器的设置和凭据仍只存在这边，每次调用时带过去）。不填时只有内核
-  // 自带的通用 Git 和命令发布。口令只放 .env
-  CC_INTEGRATIONS_MCP_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
-  CC_INTEGRATIONS_MCP_TOKEN: Type.Optional(Type.String({ minLength: 16 })),
   // 手机锁屏推送（06 §3.7、§13.6 第 4 项）：APNs / FCM 的地址，不填就不推。本机都指向 sim 的模拟推送服务
   // （http://127.0.0.1:<CC_SIM_PORT>，FCM 再加 /v1/projects/<项目>）。正式环境的令牌只放 .env
   CC_PUSH_APNS_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
@@ -145,16 +140,15 @@ export const ConfigSchema = Type.Object({
   CC_PUSH_FCM_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   CC_PUSH_FCM_AUTH: Type.Optional(Type.String({ minLength: 16 })),
   CC_PUSH_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 10_000 }),
-  // 调一次官方集成服务最多等多久（收单一页、上传构建产物都在这一次里）
-  CC_INTEGRATIONS_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 120_000 }),
   // 调插件服务的地址检查（06 §12.7 第 9 条）：按域名解析出的地址判断，连接只去检查过的地址。云上部署
   // （CC_DEPLOY_MODE=saas）不许调本机和内网地址，平台自己放在内网的服务（如官方集成服务）列在这里放行：
   // 主机名或网段，逗号分隔，如 integrations.internal,10.8.0.0/16。私有部署本来就能调内网，不用填。
   // 云厂商的元数据地址两种部署都不许调
   CC_PLUGIN_PRIVATE_ALLOW: Type.String({ default: '' }),
-  // 主题插件（06 §12.2 themes）：按模块名加载，逗号分隔，默认导出只带清单、只贡献主题。
-  // 列在这里只是进插件市场，装不装由团队决定；带代码的插件都由官方集成服务提供
-  CC_THEME_PLUGINS: Type.String({ default: '@cloudcraft/theme-high-contrast' }),
+  // 部署自带的插件市场（06 §12.7 第 5 条）：一个能直接取到市场文件（cloudcraft-market.json 的格式）的
+  // 地址。默认是本机的官方集成服务；私有部署换成自己的市场。里面的插件每个空间都能在市场里看到、装上，
+  // 标「官方认证」。启动后在后台读，之后按 CC_MARKET_SYNC_HOURS 再读；读不到不挡启动。留空就没有
+  CC_PLUGIN_MARKET: Type.String({ default: 'http://127.0.0.1:4400/cloudcraft-market.json' }),
   // 卸载插件后保留授权快照的天数，期内重装恢复拒绝规则（06 §12.2）
   CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),
   // 外部插件市场（06 §12.6 第 2 条）隔多少小时从 git 仓库同步一次

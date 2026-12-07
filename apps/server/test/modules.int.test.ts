@@ -2,7 +2,12 @@
 // disable → enable → upgrade → uninstall → reinstall, and after every step the gates say what the
 // server then does. New keys are in no role; disabled refuses writes and keeps history readable; a
 // reinstall brings back deny rules and nothing else; connectors already in use count as installed.
-import type { ActionGate, CodeSourceConnector, ModuleRow } from '@cloudcraft/core-protocol';
+import {
+  REQUIRED_SLOTS,
+  type ActionGate,
+  type CodeSourceConnector,
+  type ModuleRow,
+} from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import path from 'node:path';
 import pg from 'pg';
@@ -21,7 +26,15 @@ import { findUnmatchedProbes, insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { SourceSettings } from '../src/service/source-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import { seedSpace, testAccounts, testSources, type Space, offerManifests } from './fixtures.ts';
+import type { TestPlugin } from '../../../fixtures/plugin-service/index.ts';
+import {
+  seedSpace,
+  servePlugins,
+  serveTestPlugins,
+  testAccounts,
+  testSources,
+  type Space,
+} from './fixtures.ts';
 
 const PLUGIN_DIR = path.resolve(import.meta.dirname, '../../../fixtures/plugins/test-plugin');
 const ID = 'test-plugin';
@@ -56,9 +69,11 @@ const userId = {} as Record<Who, string>;
 let customRole = '';
 let ticketId = '';
 
-// only the lifecycle is tried here: the manifest on offer is enough, none of its code runs
-const offer = (file: 'index.ts' | 'next.ts') =>
-  offerManifests(sources, [path.join(PLUGIN_DIR, file)]);
+// only the lifecycle is tried here: the plugin on offer in the preset market, none of its code runs
+let stopPlugins: (() => Promise<void>) | undefined;
+const offer = async (file: 'index.ts' | 'next.ts') => {
+  stopPlugins = await servePlugins(db, sources, [path.join(PLUGIN_DIR, file)]);
+};
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -118,6 +133,7 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => {
+  await stopPlugins?.();
   await su?.end();
   await server?.close();
   await db?.close();
@@ -194,7 +210,7 @@ describe('the plugin lifecycle (06 §12.2)', () => {
 
   it('not installed: nothing shows, nothing is grantable, only plugin managers install', async () => {
     const m = await module('owner');
-    expect(m).toMatchObject({ state: 'not_installed', installed_version: null, projected: false });
+    expect(m).toMatchObject({ state: 'not_installed', installed_version: null });
     expect(m.permissions.every((p) => !p.gate.visible)).toBe(true);
     expect(Object.values(await gates('owner'))).toEqual(all('PLUGIN_NOT_INSTALLED'));
     const refused = await write('owner');
@@ -416,10 +432,15 @@ describe('the plugin lifecycle (06 §12.2)', () => {
     expect((await gates('denied'))[WRITE]).toBe('ok');
   });
 
-  it('a plugin no longer loaded acts as disabled; changes are in events(security_audit)', async () => {
-    sources.modules = new Map();
-    expect((await module('member')).state).toBe('disabled');
-    expect((await write('member')).body.code).toBe('module.disabled');
+  it('taken off the market, it stays where installed and is offered nowhere else; changes are in events(security_audit)', async () => {
+    await serveTestPlugins(db, sources, []);
+    expect((await module('member')).state).toBe('enabled');
+    const elsewhere = await server.inject({
+      method: 'GET',
+      url: `/v1/workspaces/${B.workspaceId}/modules`,
+      headers: { authorization: `Bearer ${signAccessToken(settings, B.userId)}` },
+    });
+    expect(elsewhere.json<{ items: ModuleRow[] }>().items.some((m) => m.id === ID)).toBe(false);
     await offer('index.ts');
     expect((await gates('member'))[WRITE]).toBe('ok');
 
@@ -456,34 +477,59 @@ describe('the plugin lifecycle (06 §12.2)', () => {
   });
 });
 
-describe('connector plugins (06 §12.2 projection)', () => {
-  it('connected ones count as installed without a row; switched off, none can be connected', async () => {
-    const id = 'connector-demo';
+describe('connector types come with their plugin (06 §12.7 第 6 条)', () => {
+  it('usable only while it is installed and enabled; one in use is not switched off', async () => {
+    const id = 'connector-mod';
+    const json = { type: 'object', properties: {} };
+    const plugin: TestPlugin = {
+      manifest: {
+        id,
+        name: 'Mod',
+        version: '1.0.0',
+        contributes: {
+          connectors: [
+            { id, name: 'Mod', category: 'code_source', configSchema: json, authSchema: json },
+          ],
+        },
+      },
+      slots: REQUIRED_SLOTS.code_source,
+      onSlot: () => ({
+        ok: true,
+        latency_ms: 1,
+        identity: 'bot',
+        scopes: [],
+        has_merge_perm: false,
+        visible_repo_count: 0,
+      }),
+    };
+    const own = ((await import(path.join(PLUGIN_DIR, 'index.ts'))) as { default: TestPlugin })
+      .default;
+    await serveTestPlugins(db, sources, [own, plugin]);
     const connect = () =>
       call('owner', 'POST', '/connectors', {
         plugin_id: id,
-        name: 'Demo',
+        name: 'Mod',
         config: {},
         credential: { token: 'x' },
       });
+    const refusal = async () => {
+      const r = await connect();
+      return [r.status, r.body.code];
+    };
     expect((await module('owner', id)).state).toBe('not_installed');
+    expect(await refusal()).toEqual([400, 'connector.plugin_not_installed']);
+    await ok('owner', 'POST', `/modules/${id}/install`);
     const c = await connect();
-    expect(c.status).toBe(201);
-    expect(await module('owner', id)).toMatchObject({ state: 'enabled', projected: true });
-    const stored = await su.query(`select 1 from workspace_modules where module_id = $1`, [id]);
-    expect(stored.rowCount).toBe(0);
+    expect(c.status, JSON.stringify(c.body)).toBe(201);
     for (const r of [
       await call('owner', 'PUT', `/modules/${id}/state`, { state: 'disabled' }),
       await call('owner', 'DELETE', `/modules/${id}`),
     ])
       expect([r.status, r.body.code]).toEqual([409, 'module.in_use']);
-    const del = await ok('owner', 'DELETE', `/connectors/${String(c.body.id)}`);
-    expect((await module('owner', id)).state).toBe('not_installed');
 
-    await ok('owner', 'POST', `/modules/${id}/install`);
+    const del = await ok('owner', 'DELETE', `/connectors/${String(c.body.id)}`);
     await ok('owner', 'PUT', `/modules/${id}/state`, { state: 'disabled' });
-    const refused = await connect();
-    expect([refused.status, refused.body.code]).toEqual([403, 'module.disabled']);
+    expect(await refusal()).toEqual([403, 'module.disabled']);
     // nor brought back from the recycle list
     const entry = `/operation-logs/${String(del.event_id)}`;
     const preview = await ok('owner', 'GET', `${entry}/restore-preview`);

@@ -318,9 +318,6 @@ importers:
       '@cloudcraft/llm-gateway':
         specifier: workspace:*
         version: link:../../packages/llm-gateway
-      '@cloudcraft/theme-high-contrast':
-        specifier: workspace:*
-        version: link:../../plugins/theme-high-contrast
       '@fastify/static':
         specifier: 11.0.0
         version: 11.0.0
@@ -560,8 +557,6 @@ importers:
       '@earendil-works/pi-coding-agent':
         specifier: 1.5.2
         version: 1.5.2(@aws-sdk/credential-provider-node@3.972.99)(@smithy/signature-v4@5.7.5)(supports-color@7.2.0)(ws@8.23.0)(zod@4.6.7)
-
-  plugins/theme-high-contrast: {}
 
   sim:
     dependencies:
