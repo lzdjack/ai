@@ -100,6 +100,8 @@ export const MERGE_REFUSALS = [
   'head_changed',
   'forbidden',
   'not_open',
+  /** the target branch is checked out with changes not committed (a local folder, M3k) */
+  'dirty_checkout',
   'other',
 ] as const;
 /** Why a merge was refused: the step fails with this reason and a person decides. */

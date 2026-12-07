@@ -27,6 +27,7 @@
     "desktop": "pnpm --filter @cloudcraft/desktop electron",
     "desktop:try": "tsx tools/desktop/try.ts",
     "desktop:local": "tsx tools/desktop/try-local-runner.ts",
+    "desktop:folders": "tsx tools/desktop/try-local-folders.ts",
     "desktop:pack": "pnpm --filter @cloudcraft/desktop run package",
     "dev:release": "tsx tools/dev/release.ts",
     "ops:backup": "tsx tools/ops/backup.ts",

@@ -23,6 +23,7 @@ import type {
   LocalRunnerStatus,
   LocalRunnerTool,
 } from '@cloudcraft/core-protocol';
+import { allowFolders, allowedFolders } from '@cloudcraft/kernel-git/local';
 
 const TOOLS: LocalRunnerTool[] = ['git', 'node', 'pnpm', 'rg'];
 const ROLES: LocalRunnerRole[] = ['bot', 'release'];
@@ -380,8 +381,37 @@ export function localRunners(o: LocalRunnerOptions) {
     return (searchPath ??= loginPath());
   }
 
+  /** 本机代码目录 (M3k): the space's Bot executor here, once registered (its id, not its secret) */
+  function botExecutor(ws: string): string | null {
+    space(ws);
+    try {
+      const c = JSON.parse(
+        fs.readFileSync(path.join(dirOf(ws, 'bot'), 'credentials.json'), 'utf8'),
+      ) as { runnerId?: unknown };
+      return typeof c.runnerId === 'string' ? c.runnerId : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The folders the space's Bot executor may work in: read at each of its calls, so no restart. */
+  function allow(ws: string, roots: string[], picked: ReadonlySet<string>) {
+    space(ws);
+    const dir = dirOf(ws, 'bot');
+    if (!registered(ws, 'bot')) throw new Error('this computer has no Bot executor for the space');
+    // only folders picked in the system window, or allowed before
+    const before = new Set(allowedFolders(dir));
+    for (const r of roots)
+      if (!path.isAbsolute(r) || !fs.statSync(r, { throwIfNoEntry: false })?.isDirectory())
+        throw new Error('not a folder');
+      else if (!picked.has(r) && !before.has(fs.realpathSync(r))) throw new Error('not picked');
+    allowFolders(dir, roots);
+  }
+
   return {
     status: (ws: string) => space(ws).status,
+    botExecutor,
+    allow,
     check,
     start,
     fail,

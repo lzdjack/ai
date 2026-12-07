@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import {
   KERNEL_GIT,
+  KERNEL_LOCAL,
   type ConnectorUsage,
   type DeleteConfigQuery,
   type DeleteResult,
@@ -39,6 +40,7 @@ import { probeRepo } from './probe.ts';
 import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
 import { openSecret, sealSecret } from './secrets.ts';
+import { assertOwnComputer } from './local-folders.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export interface SourceSettings extends ConnectorSources {
@@ -76,7 +78,8 @@ export function listPlugins(
   return inWorkspace(db, userId, ws, async (tx) =>
     [...(await connectorsIn(tx, s)).values()]
       .map((p) => p.manifest)
-      .filter((m) => !category || m.category === category)
+      // local folders are picked on the computer they are on, never filled in a form (M3k)
+      .filter((m) => m.id !== KERNEL_LOCAL && (!category || m.category === category))
       .map((m) => ({
         id: m.id,
         name: m.name,
@@ -101,6 +104,7 @@ export function verifyConnector(
   return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:connectors:manage');
     await assertConnectable(tx, req.plugin_id);
+    if (req.plugin_id === KERNEL_LOCAL) await assertOwnComputer(tx, userId, req.config);
     const plugin = await pluginFor(tx, s, ws, req.plugin_id, req.config);
     return plugin.verify(req.config, req.credential);
   });
@@ -228,6 +232,7 @@ export async function updateConnector(
           Object.entries(req.credential ?? {}).filter(([, v]) => v !== '' && v != null),
         );
         const config = { ...o.config, ...(req.config ?? {}) };
+        if (o.connector.pluginId === KERNEL_LOCAL) await assertOwnComputer(tx, userId, config);
         return {
           plugin: await pluginFor(tx, s, ws, o.connector.pluginId, config),
           config,
@@ -442,7 +447,10 @@ export function attachRepos(
         continue;
       }
       const r = await o.plugin.getRepo(o.config, o.credential, id);
+      const local = o.connector.pluginId === KERNEL_LOCAL;
       const row = await insertRow(tx, ctx, repos, {
+        // a folder on a computer is known by its path there too (M3k)
+        ...(local ? { sourceType: 'local', localPath: r.remote_id } : {}),
         connectorId: req.connector_id,
         remoteRepoId: r.remote_id,
         path: r.path,

@@ -1,16 +1,17 @@
 // First-run wizard (01 §11; approved designs PC-步骤器-1/2/4 and PC-首次使用步骤器). It fills the same
 // data as "Settings → Connectors / Projects" (06 §10.3), so leaving it half-way loses nothing. A pure
 // view: the app passes the API calls.
-import type {
-  ConnectorRow,
-  EnvAccountRow,
-  FlowStatus,
-  HealthCheckResponse,
-  ModuleRow,
-  PluginInfo,
-  ProjectRow,
-  RecommendedModule,
-  RepoRow,
+import {
+  KERNEL_LOCAL,
+  type ConnectorRow,
+  type EnvAccountRow,
+  type FlowStatus,
+  type HealthCheckResponse,
+  type ModuleRow,
+  type PluginInfo,
+  type ProjectRow,
+  type RecommendedModule,
+  type RepoRow,
 } from '@cloudcraft/core-protocol';
 import {
   AlertIcon,
@@ -35,6 +36,7 @@ import logo from '@cloudcraft/ui-kit/assets/app-logo.svg';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectorDrawer, RepoPickerDrawer, RepoTuneDrawer } from './onboarding-drawers.tsx';
 import { StepEnvironments } from './onboarding-env.tsx';
+import { LocalFoldersCard, LocalFoldersDrawer, type LocalFoldersAccess } from './local-folders.tsx';
 import {
   BackButton,
   Footer,
@@ -58,6 +60,8 @@ export function OnboardingScreen(p: {
   /** 「去插件市场看全部」: leaves the wizard for the market */
   onMarket?: () => void;
   initialStep?: number;
+  /** 本机代码目录 (M3k): a personal space in a desktop client that runs this computer's executors */
+  local?: LocalFoldersAccess;
 }) {
   const t = useT();
   const { calls } = p;
@@ -89,6 +93,7 @@ export function OnboardingScreen(p: {
   } | null>(null);
   const editing = connectors.find((c) => c.id === connectorDrawer?.connectorId);
   const [picker, setPicker] = useState<string | null>(null);
+  const [folders, setFolders] = useState(false);
   const [tune, setTune] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -252,6 +257,8 @@ export function OnboardingScreen(p: {
               code={codeConnectors}
               repos={repos}
               recs={recs}
+              local={p.local}
+              onFolders={() => setFolders(true)}
               installed={
                 modules.filter((m) => m.state !== 'not_installed' && m.state !== 'uninstalled')
                   .length
@@ -320,6 +327,20 @@ export function OnboardingScreen(p: {
           }}
         />
       ) : null}
+      {folders && p.local ? (
+        <LocalFoldersDrawer
+          local={p.local}
+          calls={calls}
+          connector={codeConnectors.find((c) => c.plugin_id === KERNEL_LOCAL)}
+          onClose={() => setFolders(false)}
+          onSaved={(c) => {
+            setFolders(false);
+            setConnectors((xs) =>
+              xs.some((x) => x.id === c.id) ? xs.map((x) => (x.id === c.id ? c : x)) : [...xs, c],
+            );
+          }}
+        />
+      ) : null}
       {picker !== null ? (
         <RepoPickerDrawer
           calls={calls}
@@ -361,6 +382,8 @@ function StepConnectors(p: {
   /** plugins installed in the workspace */
   installed: number;
   calls: OnboardingCalls;
+  local?: LocalFoldersAccess;
+  onFolders: () => void;
   onModules: () => Promise<void>;
   onMarket?: () => void;
   onAdd: (category: string, pluginId?: string) => void;
@@ -371,6 +394,12 @@ function StepConnectors(p: {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const codePlugins = p.plugins.filter((x) => x.category === 'code_source');
+  // the local folders have their own card, shown only where they can be picked
+  const localConn = p.code.find((c) => c.plugin_id === KERNEL_LOCAL);
+  const remote = p.code.filter((c) => c !== localConn);
+  const showLocal = !!p.local;
+  // the add card fills the grid's row
+  const showAdd = showLocal ? (remote.length + 1) % 2 === 1 : remote.length % 2 === 0;
   const toggle = async (m: ModuleRow) => {
     setBusy(m.id);
     setError(null);
@@ -489,16 +518,19 @@ function StepConnectors(p: {
           <span className="ob-sub">{t('ob.s1.code.sub')}</span>
         </div>
         <div className="ob-cgrid">
-          {p.code.map((c) => card(c))}
-          {p.code.length % 2 === 0 ? (
+          {remote.map((c) => card(c))}
+          {showAdd ? (
             <AddCard
               title={t('ob.s1.code.add')}
               body={t('ob.s1.code.add_body')}
               onClick={() => p.onAdd('code_source')}
             />
           ) : null}
+          {p.local ? (
+            <LocalFoldersCard local={p.local} connector={localConn} onOpen={p.onFolders} />
+          ) : null}
         </div>
-        {p.code.length && codePlugins.length ? (
+        {remote.length && codePlugins.length ? (
           <div className="ob-qadd">
             <span className="f12 t3" style={{ whiteSpace: 'nowrap' }}>
               {t('ob.s1.more')}

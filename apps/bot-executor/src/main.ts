@@ -7,10 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   EVIDENCE_TYPES,
+  KERNEL_LOCAL,
   STEP_LOG_NAME,
   type StepAssignment,
   type UploadEvidenceRequest,
 } from '@cloudcraft/core-protocol';
+import { allowedFolders, answerLocalCall, localFolders } from '@cloudcraft/kernel-git/local';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
 import { proxyClient, serverModel } from './agent/proxy-client.ts';
@@ -44,6 +46,7 @@ import { releaseBuild } from './steps/release-build.ts';
 import { replayStep } from './steps/replay.ts';
 import { packLog } from './steps/step-log.ts';
 import { depUpgrade, npmRegistry, packagePublish } from './steps/npm-package.ts';
+import { allowLocalClones } from './steps/git.ts';
 import { trialBuild } from './steps/trial-build.ts';
 import { Workspaces } from './steps/workspace.ts';
 
@@ -125,6 +128,10 @@ if (!Value.Check(Env, env)) {
 }
 const dir = env.CC_RUNNER_DIR ?? path.join(env.CC_DATA_DIR, 'runner');
 const log = (m: string) => console.log(`[runner] ${m}`);
+// the folders picked for this executor on this computer (the desktop client writes them, 本机代码目录)
+const localAllowed = () => allowedFolders(dir);
+const localRepos = localFolders({ allowed: localAllowed });
+allowLocalClones(localAllowed);
 
 // unbound (解绑) or no longer recognised: nothing it does would be accepted
 let shutdown: (code: number) => void = (code) => process.exit(code);
@@ -135,14 +142,24 @@ const transport = runnerTransport(env.CC_RUNNER_SERVER, {
     log(`${e.message}: stopping`);
     shutdown(3);
   },
-  onPluginCall: (c) =>
-    plugins
+  onPluginCall: async (c) => {
+    // 本机代码目录 (M3k): the server reads and merges the picked folders' repositories here
+    if (c.moduleId === KERNEL_LOCAL) {
+      const a = await answerLocalCall(localRepos, c.path, c.body);
+      return {
+        status: a.status,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify(a.body)),
+      };
+    }
+    return plugins
       ? plugins.call(c)
-      : Promise.resolve({
+      : {
           status: 503,
           headers: { 'content-type': 'text/plain' },
           body: Buffer.from('this executor is still starting'),
-        }),
+        };
+  },
 });
 const creds = await loadOrEnroll({
   dir,

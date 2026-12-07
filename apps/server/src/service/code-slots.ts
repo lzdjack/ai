@@ -31,7 +31,14 @@ import { settingsFor } from './plugin-settings-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 
 const SLOT_TIMEOUT_MS = 30_000;
-const REFUSALS: MergeRefusal[] = ['conflict', 'head_changed', 'forbidden', 'not_open', 'other'];
+const REFUSALS: MergeRefusal[] = [
+  'conflict',
+  'head_changed',
+  'forbidden',
+  'not_open',
+  'dirty_checkout',
+  'other',
+];
 
 /** A service a repository is bound to, ready to be called (outside any write transaction). */
 export interface SlotService {

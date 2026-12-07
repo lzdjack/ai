@@ -738,8 +738,9 @@ export async function mergeOnServer(
     const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
     const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
     const o = await opened(tx, s, repo!.connectorId!);
-    // a connector of a connector service merges with the merger's own account, as the executor would
-    if (isServed(o.plugin)) {
+    // a connector of a connector service merges with the merger's own account, as the executor would;
+    // the core's own local folders with nobody's (M3k)
+    if (isServed(o.plugin) && !isKernelConnector(o.connector.pluginId)) {
       const own = mr.mergedBy ? await openPersonal(tx, s, repo!.connectorId!, mr.mergedBy) : null;
       if (!own)
         throw new ApiFailure(409, 'delivery.account_missing', {

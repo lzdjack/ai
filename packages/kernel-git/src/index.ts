@@ -86,7 +86,7 @@ export async function runGit(
   return r.stdout;
 }
 
-const errText = (e: unknown) =>
+export const errText = (e: unknown) =>
   String((e as { stderr?: string }).stderr || (e as Error).message || e)
     .trim()
     .slice(0, 500);
@@ -200,7 +200,7 @@ async function mirror(cacheDir: string, r: GitReach): Promise<string> {
   });
 }
 
-async function revOf(dir: string, ref: string): Promise<string | null> {
+export async function revOf(dir: string, ref: string): Promise<string | null> {
   try {
     return (await runGit(dir, ['rev-parse', '--verify', '-q', `${ref}^{commit}`])).trim() || null;
   } catch {
@@ -213,7 +213,7 @@ async function revOf(dir: string, ref: string): Promise<string | null> {
 /** The pair of branches a "change request" is: its number is the pair, written so it reads back. */
 export const mrIid = (source: string, target: string) =>
   Buffer.from(JSON.stringify([source, target])).toString('base64url');
-function pairOf(iid: string): [string, string] {
+export function pairOf(iid: string): [string, string] {
   try {
     const p = JSON.parse(Buffer.from(iid, 'base64url').toString()) as unknown;
     if (Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === 'string'))
@@ -224,7 +224,7 @@ function pairOf(iid: string): [string, string] {
   throw new Error('not a change request of this repository');
 }
 
-async function isAncestorIn(dir: string, a: string, d: string) {
+export async function isAncestorIn(dir: string, a: string, d: string) {
   try {
     await runGit(dir, ['merge-base', '--is-ancestor', a, d]);
     return true;
@@ -250,13 +250,16 @@ async function mrState(cacheDir: string, r: GitReach, iid: string): Promise<Merg
  * expected_sha and target did not move meanwhile (the push is refused then and it is tried once more).
  */
 export async function mergeBranches(
-  r: GitReach,
+  r: GitReach & {
+    /** a repository on this computer by its path (本机代码目录, M3k): no address to check */
+    local?: boolean;
+  },
   o: { source: string; target: string; expected_sha: string; message: string },
   workRoot = os.tmpdir(),
 ): Promise<{ merge_sha: string }> {
-  let pin: string[];
+  let pin: string[] = [];
   try {
-    pin = await pinOf(r.url);
+    if (!r.local) pin = await pinOf(r.url);
   } catch {
     throw new MergeRefused('other', 'address refused');
   }
@@ -304,11 +307,20 @@ export async function mergeBranches(
         throw new MergeRefused('conflict', errText(e));
       }
       const sha = (await runGit(dir, ['rev-parse', 'HEAD'])).trim();
+      // a folder with the target checked out is updated with it, only if nothing there is uncommitted
+      if (r.local) await cleanCheckout(r.url, o.target);
+      const into = r.local ? [`--receive-pack=${UPDATE_CHECKOUT}`] : [];
       try {
-        await runGit(dir, [...pin, 'push', '-q', r.url, `HEAD:refs/heads/${o.target}`], r.header);
+        await runGit(
+          dir,
+          [...pin, 'push', '-q', ...into, r.url, `HEAD:refs/heads/${o.target}`],
+          r.header,
+        );
         return { merge_sha: sha };
       } catch (e) {
         const t = errText(e);
+        if (r.local && /working directory|would be overwritten|not clean/i.test(t))
+          throw new MergeRefused('dirty_checkout', t);
         if (/403|401|denied|protected|Authentication/i.test(t))
           throw new MergeRefused('forbidden', t);
         if (attempt === 0 && /rejected|non-fast-forward|fetch first/i.test(t)) continue;
@@ -318,6 +330,38 @@ export async function mergeBranches(
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+}
+
+/**
+ * How a push reaches a repository on this computer: its own hooks never run (the push is ours, not a
+ * person's). For the remote of a clone of such a repository too (`remote.<name>.receivepack`).
+ */
+export const LOCAL_RECEIVE_PACK = 'git -c core.hooksPath=/dev/null receive-pack';
+/** a pushed branch that is checked out there takes its files along, refused if any is changed */
+const UPDATE_CHECKOUT =
+  'git -c core.hooksPath=/dev/null -c receive.denyCurrentBranch=updateInstead receive-pack';
+
+/** Refuses when `branch` is checked out in the repository at `dir` with changes not committed. */
+async function cleanCheckout(dir: string, branch: string) {
+  let changed: string;
+  try {
+    if ((await runGit(dir, ['rev-parse', '--is-bare-repository'])).trim() === 'true') return;
+    const head = (await runGit(dir, ['symbolic-ref', '-q', 'HEAD'])).trim();
+    if (head !== `refs/heads/${branch}`) return;
+    changed = await runGit(dir, [
+      '--no-optional-locks',
+      'status',
+      '--porcelain',
+      '--untracked-files=no',
+    ]);
+  } catch {
+    return; // detached or unreadable: the push says what it finds
+  }
+  if (changed.trim())
+    throw new MergeRefused(
+      'dirty_checkout',
+      `${branch} is checked out there with changes not committed`,
+    );
 }
 
 // ---------- the connector ----------

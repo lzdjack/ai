@@ -13,14 +13,18 @@ import {
   type TicketSourceConnector,
 } from '@cloudcraft/core-protocol';
 import { ApiFailure } from './errors.ts';
+import { kernelLocal } from './local-folders.ts';
 
-/** The deployment's own connectors, the same for every workspace: the core's Git and command release. */
+/**
+ * The deployment's own connectors, the same for every workspace: the core's Git, command release and
+ * local folders (M3k).
+ */
 export type ConnectorRegistry = Map<string, ConnectorPlugin>;
 /** The connectors one workspace can use, by connector type id. */
 export type Connectors = ReadonlyMap<string, ConnectorPlugin>;
 
 export function kernelConnectors(): ConnectorRegistry {
-  return new Map([kernelGit(), kernelCommand()].map((k) => [k.manifest.id, k]));
+  return new Map([kernelGit(), kernelCommand(), kernelLocal()].map((k) => [k.manifest.id, k]));
 }
 
 export function connectorOf(reg: Connectors, pluginId: string): ConnectorPlugin {

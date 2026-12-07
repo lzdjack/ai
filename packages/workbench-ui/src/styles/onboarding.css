@@ -1370,3 +1370,94 @@ button.ob-env:not(.is-add) {
 [data-titlebar='windows'] .ob-top {
   right: calc(32px + var(--cc-wco));
 }
+
+/* —— 第 1 步：本机代码目录（PC-步骤器-1-本机代码目录-未选 / -增减目录，M3k） —— */
+.ob-ccard.is-add.is-local {
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 8px;
+}
+.ob-droot {
+  border-radius: 15px;
+  background: var(--glass-2);
+  border: 1px solid var(--hair);
+  overflow: hidden;
+}
+.ob-droot-h {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 13px;
+  min-width: 0;
+}
+.ob-droot-h .p {
+  font-size: 13px;
+  font-weight: 600;
+}
+.ob-droot-h .n {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.ob-droot-h .n.warn {
+  color: var(--ink-orange);
+}
+.ob-drm {
+  height: var(--ctl-xs);
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+.ob-drepo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 13px 8px 40px;
+  border-top: 1px solid var(--hair);
+  font-size: 12.5px;
+  min-width: 0;
+}
+.ob-drepo .b {
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ob-dhow {
+  border-radius: 15px;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--blue) 7%, var(--fill));
+  border: 1px solid color-mix(in srgb, var(--blue) 22%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ob-dhow-r {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.ob-dhow-r > svg {
+  color: var(--ink-blue);
+  margin-top: 2px;
+  flex: none;
+}
+.ob-dhow-r b {
+  color: var(--text);
+  font-weight: 600;
+}

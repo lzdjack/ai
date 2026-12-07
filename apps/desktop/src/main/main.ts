@@ -27,7 +27,8 @@ import {
 } from 'electron';
 import type { LocalRunnerRole, LocalRunnerTool } from '@cloudcraft/core-protocol';
 import messages from '../../../../i18n/zh-CN.json';
-import { CHANNEL, RUNNER_ARG, titleBarOf } from '../bridge.ts';
+import { CHANNEL, HOME_ARG, RUNNER_ARG, titleBarOf } from '../bridge.ts';
+import { scanFolders } from '@cloudcraft/kernel-git/local';
 import { localRunners } from './local-runner.ts';
 import { startUpdater, type Updater } from './updater.ts';
 
@@ -285,6 +286,27 @@ handle(CHANNEL.runnerInstall, (tool: string) =>
   runnerOf().install(text(tool, 10) as LocalRunnerTool),
 );
 
+// 本机代码目录 (M3k): folders are picked in the system window; only those (and ones allowed before)
+// can be handed to the Bot executor
+const picked = new Set<string>();
+const rootsArg = (v: unknown) => {
+  if (!Array.isArray(v) || v.length > 50) throw new Error('bad argument');
+  return v.map((r) => text(r, 1000));
+};
+handle(CHANNEL.runnerBot, (ws: string) => runnerOf().botExecutor(wsArg(ws)));
+handle(CHANNEL.folderPick, async () => {
+  const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
+  const p = r.canceled ? null : (r.filePaths[0] ?? null);
+  if (p) picked.add(p);
+  return p;
+});
+handle(CHANNEL.folderScan, (roots: unknown) =>
+  scanFolders(rootsArg(roots).filter((r) => path.isAbsolute(r))),
+);
+handle(CHANNEL.folderAllow, (ws: string, roots: unknown) =>
+  runnerOf().allow(wsArg(ws), rootsArg(roots), picked),
+);
+
 // ---------- the window ----------
 
 /** the top bar's height in the page (shell.css .cc-topbar) */
@@ -310,7 +332,14 @@ function createWindow() {
     ...chrome(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      ...(runners ? { additionalArguments: [RUNNER_ARG + encodeURIComponent(COMPUTER)] } : {}),
+      ...(runners
+        ? {
+            additionalArguments: [
+              RUNNER_ARG + encodeURIComponent(COMPUTER),
+              HOME_ARG + encodeURIComponent(os.homedir()),
+            ],
+          }
+        : {}),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,

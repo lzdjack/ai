@@ -26,6 +26,7 @@ import {
   InviteDeadCard,
   InviteFlow,
   OnboardingScreen,
+  type LocalFoldersAccess,
   ResetLinkScreen,
   storedSeenInvitations,
   type ResetLinkState,
@@ -140,6 +141,19 @@ export function Root() {
   }, [ws, calls]);
 
   const wsKind = user?.workspaces.find((w) => w.id === ws)?.kind;
+  // 本机代码目录 (M3k): folders on this computer, for a personal space whose executors run here
+  const localFolders = useMemo<LocalFoldersAccess | undefined>(() => {
+    const lr = host.localRunner;
+    if (!ws || wsKind !== 'personal' || !lr.available) return undefined;
+    return {
+      computer: lr.computerName,
+      home: lr.home,
+      botExecutor: () => lr.botExecutor(ws),
+      pickFolder: lr.pickFolder,
+      scanFolders: lr.scanFolders,
+      allowFolders: (roots) => lr.allowFolders(ws, roots),
+    };
+  }, [ws, wsKind]);
   // 首次选择执行环境 (M3j; 01 §14): a personal space with no executor, in a client that runs them;
   // background: preparing goes on behind the workbench, and its failure brings the screen back
   const [runnerStage, setRunnerStage] = useState<
@@ -501,6 +515,7 @@ export function Root() {
         <OnboardingScreen
           calls={calls}
           initialStep={reopen?.step}
+          local={localFolders}
           onDone={() => leaveWizard(reopen?.back)}
           onMarket={() => leaveWizard({ dock: 'market' })}
         />
