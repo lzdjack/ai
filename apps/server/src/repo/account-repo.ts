@@ -142,25 +142,33 @@ export async function myDomainJoin(
   return r.rows[0] ?? null;
 }
 
-export type TicketChannel = 'client' | 'admin' | 'admin_handoff';
+export type TicketChannel = 'client' | 'admin' | 'admin_handoff' | 'group_handoff';
 
 /**
  * One-time ticket of one channel: valid once, until it expires. A ticket of another channel is
  * never accepted (a handoff code does not open a WebSocket, a workbench ticket does not enter /admin).
  */
 export async function consumeWsTicket(db: Exec, tokenHash: string, channel: TicketChannel) {
-  const r = await db.execute<{ user_id: string; workspace_id: string }>(sql`
+  const r = await db.execute<{
+    user_id: string;
+    workspace_id: string;
+    organization_id: string | null;
+  }>(sql`
     update ws_tickets set used_at = now()
     where token_hash = ${tokenHash} and channel = ${channel}
       and used_at is null and expires_at > now()
-    returning user_id, workspace_id`);
+    returning user_id, workspace_id, organization_id`);
   return r.rows[0] ?? null;
 }
 
 /** A handoff code still usable, without using it (the confirmation page names the workspace). */
 export async function peekWsTicket(db: Exec, tokenHash: string, channel: TicketChannel) {
-  const r = await db.execute<{ user_id: string; workspace_id: string }>(sql`
-    select user_id, workspace_id from ws_tickets
+  const r = await db.execute<{
+    user_id: string;
+    workspace_id: string;
+    organization_id: string | null;
+  }>(sql`
+    select user_id, workspace_id, organization_id from ws_tickets
     where token_hash = ${tokenHash} and channel = ${channel}
       and used_at is null and expires_at > now()`);
   return r.rows[0] ?? null;
@@ -172,9 +180,10 @@ export async function liveAdminSession(db: Exec, tokenHash: string) {
     id: string;
     user_id: string;
     workspace_id: string;
+    organization_id: string | null;
     expires_at: string;
   }>(sql`
-    select s.id, s.user_id, s.workspace_id, s.expires_at::text as expires_at
+    select s.id, s.user_id, s.workspace_id, s.organization_id, s.expires_at::text as expires_at
     from admin_sessions s join users u on u.id = s.user_id and u.status = 'active'
     where s.token_hash = ${tokenHash} and s.revoked_at is null and s.expires_at > now()`);
   return r.rows[0] ?? null;

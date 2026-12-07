@@ -70,6 +70,8 @@ export const GLOBAL_TABLES = [
   'admin_sessions',
   'auth_rate_limits',
   'organizations',
+  'organization_admins',
+  'organization_invites',
   'user_auth_methods',
   'devices',
   'plugin_packages',
@@ -158,6 +160,8 @@ export const users = pgTable(
 export const organizations = pgTable('organizations', {
   id: uuid().primaryKey().defaultRandom(),
   name: text().notNull(),
+  /** who made it (M3q): a workspace admin, from that workspace's 所属集团 */
+  createdBy: uuid().references(() => users.id),
   ...audited(),
 });
 

@@ -76,6 +76,8 @@ export interface AccountSettings extends AuthSecrets {
   auditExportMax?: number;
   /** 同域同事自动加入 (M3o): days a request waits, days a refusal holds (CC_DOMAIN_JOIN_*, default 7) */
   domainJoin?: { requestDays: number; retryDays: number };
+  /** 集团邀请空间加入 (M3q): days an invitation waits (CC_GROUP_INVITE_DAYS, default 7) */
+  groupInviteDays?: number;
 }
 
 const RESET_LINK_MINUTES = 30;

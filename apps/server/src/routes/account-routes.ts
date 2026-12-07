@@ -42,6 +42,7 @@ import {
   WsTicket,
   DomainJoin,
   MyDomainJoin,
+  MyGroupList,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -52,6 +53,7 @@ import * as accounts from '../service/account-service.ts';
 import * as admin from '../service/admin-service.ts';
 import * as devices from '../service/device-service.ts';
 import * as domainJoins from '../service/domain-join-service.ts';
+import * as groups from '../service/group-service.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { readAccessToken, verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -62,6 +64,7 @@ import * as rbac from '../service/role-service.ts';
 import { adminAuth } from './admin-routes.ts';
 
 const WsParams = Type.Object({ ws: Type.String({ format: 'uuid' }) });
+const OrgParams = Type.Object({ org: Type.String({ format: 'uuid' }) });
 const ItemParams = Type.Object({
   ws: Type.String({ format: 'uuid' }),
   id: Type.String({ format: 'uuid' }),
@@ -260,6 +263,17 @@ export function accountRoutes(
       reply
         .code(201)
         .send(await admin.issueHandoff(db, user(req), (req.params as Static<typeof WsParams>).ws)),
+  );
+  // 集团管理后台 ↗ (M3q): the groups the person looks after or is asked to, and a handoff code for one
+  app.get('/v1/me/groups', { schema: { response: { 200: MyGroupList } } }, async (req) => ({
+    items: await groups.myGroups(db, user(req)),
+  }));
+  app.post('/v1/groups/:org/admin-handoff', { schema: { params: OrgParams } }, async (req, reply) =>
+    reply
+      .code(201)
+      .send(
+        await admin.issueGroupHandoff(db, user(req), (req.params as Static<typeof OrgParams>).org),
+      ),
   );
   app.get(
     '/v1/workspaces/:ws',

@@ -19,7 +19,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
-import { enumCheck, users, workspaceTable } from './tenant.ts';
+import { enumCheck, organizations, users, workspaces, workspaceTable } from './tenant.ts';
 
 const ts = () => timestamp({ withTimezone: true });
 
@@ -126,11 +126,20 @@ export const wsTickets = pgTable(
       .references(() => users.id),
     workspaceId: uuid().notNull(),
     channel: text().notNull().default('client'),
+    /** group_handoff: the group whose 集团管理后台 it opens (workspace_id: the admin's own workspace in it) */
+    organizationId: uuid().references(() => organizations.id),
     tokenHash: text().notNull().unique(),
     expiresAt: ts().notNull(),
     usedAt: ts(),
   },
-  () => [enumCheck('ws_tickets_channel_check', 'channel', ['client', 'admin', 'admin_handoff'])],
+  () => [
+    enumCheck('ws_tickets_channel_check', 'channel', [
+      'client',
+      'admin',
+      'admin_handoff',
+      'group_handoff',
+    ]),
+  ],
 );
 
 /**
@@ -146,12 +155,99 @@ export const adminSessions = pgTable(
       .notNull()
       .references(() => users.id),
     workspaceId: uuid().notNull(),
+    /**
+     * set: a 集团管理后台 session of this group (M3q), which opens only the group's pages; workspace_id
+     * is then the admin's own workspace in the group. Null: the workspace's own /admin.
+     */
+    organizationId: uuid().references(() => organizations.id),
     tokenHash: text().notNull().unique(),
     expiresAt: ts().notNull(),
     revokedAt: ts(),
     createdAt: ts().notNull().defaultNow(),
   },
   (t) => [index('admin_sessions_user_idx').on(t.userId)],
+);
+
+/**
+ * 集团管理员 (M3q, 06 §10.1): people who look after a group — its summary, invitations and admins.
+ * Chosen from members of the group's workspaces (from_workspace_id: where they came from); a new one
+ * counts once they accept. Being one gives nothing inside any workspace. Global, authorised in the
+ * service by the group the /admin session is for.
+ */
+export const organizationAdmins = pgTable(
+  'organization_admins',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    fromWorkspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id),
+    /** pending: asked, not accepted yet · active · declined · removed */
+    status: text().notNull(),
+    invitedBy: uuid().references(() => users.id),
+    acceptedAt: ts(),
+    endedAt: ts(),
+    rev: integer().notNull().default(0),
+    createdAt: ts().notNull().defaultNow(),
+    updatedAt: ts().notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('organization_admins_live_key')
+      .on(t.organizationId, t.userId)
+      .where(sql`status in ('pending', 'active')`),
+    index('organization_admins_user_idx').on(t.userId),
+    enumCheck('organization_admins_status_check', 'status', [
+      'pending',
+      'active',
+      'declined',
+      'removed',
+    ]),
+  ],
+);
+
+/**
+ * 邀请空间加入集团 (M3q): the workspace's own admin agrees or refuses in its /admin 所属集团; it lapses
+ * after CC_GROUP_INVITE_DAYS. One waiting invitation per group and workspace.
+ */
+export const organizationInvites = pgTable(
+  'organization_invites',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id),
+    /** pending · accepted · rejected · withdrawn (by the group) · expired is read from expires_at */
+    status: text().notNull(),
+    invitedBy: uuid()
+      .notNull()
+      .references(() => users.id),
+    expiresAt: ts().notNull(),
+    decidedBy: uuid().references(() => users.id),
+    decidedAt: ts(),
+    rev: integer().notNull().default(0),
+    createdAt: ts().notNull().defaultNow(),
+    updatedAt: ts().notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('organization_invites_pending_key')
+      .on(t.organizationId, t.workspaceId)
+      .where(sql`status = 'pending'`),
+    index('organization_invites_ws_idx').on(t.workspaceId),
+    enumCheck('organization_invites_status_check', 'status', [
+      'pending',
+      'accepted',
+      'rejected',
+      'withdrawn',
+    ]),
+  ],
 );
 
 /** Per hour and per key (IP, e-mail, account): login, codes, invitation codes (06 §2.9). */

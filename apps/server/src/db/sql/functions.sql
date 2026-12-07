@@ -627,6 +627,230 @@ language sql stable security definer set search_path = public, pg_temp as $$
   group by 1, 2
 $$;
 
+-- ---------- 集团 (M3q, 06 §10.1): what a group admin may read across the group's workspaces ----------
+-- A group admin is no member of most of these workspaces, so the crossing is here: each function
+-- checks the caller first and returns numbers and names only, never rows of a workspace.
+
+-- The admins of a workspace: active members bound workspace-wide to a role that may manage it.
+create or replace function app_workspace_admins(p_ws uuid) returns setof uuid
+language sql stable security definer set search_path = public, pg_temp as $$
+  select distinct b.user_id
+  from role_bindings b
+  join roles r on r.workspace_id = b.workspace_id and r.id = b.role_id and r.deleted_at is null
+  join workspace_members m on m.workspace_id = b.workspace_id and m.user_id = b.user_id
+    and m.status = 'active' and m.deleted_at is null and (m.expires_at is null or m.expires_at > now())
+  where b.workspace_id = p_ws and b.scope_type = 'workspace' and b.effect = 'allow'
+    and b.deleted_at is null
+    and app_role_permissions(r.is_builtin, r.key, r.permissions)
+      && array['core:*', 'core:workspace:manage']::text[]
+$$;
+
+-- The person's oldest workspace in the group they are an active member of; null: none.
+create or replace function app_org_member_ws(p_org uuid, p_user uuid) returns uuid
+language sql stable security definer set search_path = public, pg_temp as $$
+  select w.id from workspaces w
+  join workspace_members m on m.workspace_id = w.id and m.user_id = p_user and m.status = 'active'
+    and m.deleted_at is null and (m.expires_at is null or m.expires_at > now())
+  where w.organization_id = p_org
+  order by w.created_at limit 1
+$$;
+
+-- A group admin now: accepted, and still a member of one of the group's workspaces.
+create or replace function app_org_is_admin(p_org uuid, p_user uuid) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from organization_admins a
+    where a.organization_id = p_org and a.user_id = p_user and a.status = 'active'
+  ) and app_org_member_ws(p_org, p_user) is not null
+$$;
+
+create or replace function app_org_check_admin(p_org uuid, p_user uuid) returns void
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if not app_org_is_admin(p_org, p_user) then
+    raise exception 'not an admin of this group' using errcode = '42501';
+  end if;
+end $$;
+
+-- 各空间汇总: per workspace in the group, numbers only. Fixed = first approved review in
+-- [p_since, p_until), its time from the ticket's creation; open = not approved or done yet; an
+-- executor is online with a heartbeat in the last minute.
+create or replace function app_org_summary(p_org uuid, p_user uuid, p_since timestamptz, p_until timestamptz)
+returns table (
+  workspace_id uuid, name text, admin_name text, admin_count int, member_count int, open_count int,
+  fixed_count int, fix_seconds double precision, runners_online int, runners_total int,
+  last_active_at timestamptz
+)
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+#variable_conflict use_column
+begin
+  perform app_org_check_admin(p_org, p_user);
+  return query
+  select w.id, w.name,
+    (select u.display_name from app_workspace_admins(w.id) a(uid) join users u on u.id = a.uid
+       order by u.display_name limit 1),
+    (select count(*)::int from app_workspace_admins(w.id)),
+    (select count(*)::int from workspace_members m where m.workspace_id = w.id
+       and m.status = 'active' and m.deleted_at is null and m.account_type = 'human'),
+    (select count(*)::int from tickets t where t.workspace_id = w.id and t.deleted_at is null
+       and t.status in ('pending', 'fixing', 'needs_help', 'in_review', 'rework')),
+    f.n, f.secs,
+    (select count(*)::int from runners r where r.workspace_id = w.id and r.deleted_at is null
+       and r.status = 'online' and r.last_heartbeat_at > now() - interval '1 minute'),
+    (select count(*)::int from runners r where r.workspace_id = w.id and r.deleted_at is null
+       and r.status = 'online'),
+    (select max(t.updated_at) from tickets t where t.workspace_id = w.id and t.deleted_at is null)
+  from workspaces w
+  cross join lateral (
+    select count(*)::int as n, avg(extract(epoch from (a.at - t.created_at)))::double precision as secs
+    from (
+      select ro.ticket_id, min(rv.created_at) as at
+      from reviews rv
+      join rounds ro on ro.workspace_id = rv.workspace_id and ro.id = rv.round_id
+      where rv.workspace_id = w.id and rv.result = 'approved' and rv.deleted_at is null
+      group by ro.ticket_id
+    ) a
+    join tickets t on t.workspace_id = w.id and t.id = a.ticket_id and t.deleted_at is null
+    where a.at >= p_since and a.at < p_until
+  ) f
+  where w.organization_id = p_org
+  order by w.created_at;
+end $$;
+
+-- People across the group's workspaces, each counted once.
+create or replace function app_org_member_total(p_org uuid, p_user uuid) returns int
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  perform app_org_check_admin(p_org, p_user);
+  return (
+    select count(distinct m.user_id)::int from workspace_members m
+    join workspaces w on w.id = m.workspace_id and w.organization_id = p_org
+    where m.status = 'active' and m.deleted_at is null and m.account_type = 'human'
+  );
+end $$;
+
+-- The group's admins (pending ones too) as the group admins see them; one whose workspaces all left
+-- the group no longer shows.
+create or replace function app_org_admins(p_org uuid, p_user uuid)
+returns table (
+  id uuid, user_id uuid, display_name text, email text, workspace_name text, status text,
+  invited_by_name text, created_at timestamptz, accepted_at timestamptz
+)
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+#variable_conflict use_column
+begin
+  perform app_org_check_admin(p_org, p_user);
+  return query
+  select a.id, a.user_id, u.display_name, u.email,
+    (select w.name from workspaces w where w.id = coalesce(app_org_member_ws(p_org, a.user_id), a.from_workspace_id)),
+    a.status, ib.display_name, a.created_at, a.accepted_at
+  from organization_admins a
+  join users u on u.id = a.user_id
+  left join users ib on ib.id = a.invited_by
+  where a.organization_id = p_org and a.status in ('pending', 'active')
+    and app_org_member_ws(p_org, a.user_id) is not null
+  order by a.created_at;
+end $$;
+
+-- 添加集团管理员: the account of p_email if it is an active member of one of the group's workspaces.
+create or replace function app_org_admin_candidate(p_org uuid, p_user uuid, p_email text)
+returns table (user_id uuid, workspace_id uuid)
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+#variable_conflict use_column
+begin
+  perform app_org_check_admin(p_org, p_user);
+  return query
+  select u.id, app_org_member_ws(p_org, u.id) from users u
+  where lower(u.email) = lower(p_email) and u.status = 'active'
+    and app_org_member_ws(p_org, u.id) is not null;
+end $$;
+
+-- 邀请空间加入: the enterprise workspace named p_name that p_email administers, not in a group;
+-- inserts the invitation (or answers the one already waiting) and takes that workspace as the
+-- context, for telling its admins. Null when nothing matches both.
+create or replace function app_org_invite(p_org uuid, p_user uuid, p_name text, p_email text, p_days int)
+returns table (invite_id uuid, workspace_id uuid, fresh boolean)
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  ws uuid;
+  inv uuid;
+begin
+  perform app_org_check_admin(p_org, p_user);
+  select w.id into ws from workspaces w
+  join users u on lower(u.email) = lower(p_email) and u.status = 'active'
+  where w.kind = 'organization' and w.name = p_name and w.organization_id is null
+    and u.id in (select app_workspace_admins(w.id))
+  order by w.created_at limit 1;
+  if ws is null then return; end if;
+  perform set_config('app.current_workspace_id', ws::text, true);
+  perform set_config('app.current_user_id', p_user::text, true);
+  update organization_invites i set status = 'withdrawn', rev = rev + 1, updated_at = now()
+  where i.organization_id = p_org and i.workspace_id = ws and i.status = 'pending' and i.expires_at <= now();
+  select i.id into inv from organization_invites i
+  where i.organization_id = p_org and i.workspace_id = ws and i.status = 'pending';
+  if inv is not null then
+    return query select inv, ws, false;
+    return;
+  end if;
+  insert into organization_invites (organization_id, workspace_id, status, invited_by, expires_at)
+  values (p_org, ws, 'pending', p_user, now() + make_interval(days => p_days)) returning id into inv;
+  return query select inv, ws, true;
+end $$;
+
+-- The invitations the group is waiting on, with the workspace names the inviter typed in.
+create or replace function app_org_pending_invites(p_org uuid, p_user uuid)
+returns table (id uuid, workspace_name text, created_at timestamptz, expires_at timestamptz)
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+#variable_conflict use_column
+begin
+  perform app_org_check_admin(p_org, p_user);
+  return query
+  select i.id, w.name, i.created_at, i.expires_at from organization_invites i
+  join workspaces w on w.id = i.workspace_id
+  where i.organization_id = p_org and i.status = 'pending' and i.expires_at > now()
+  order by i.created_at;
+end $$;
+
+-- 所属集团, for a workspace invited to or in the group: the names of the group's workspaces.
+create or replace function app_org_workspace_names(p_org uuid, p_ws uuid) returns setof text
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if not exists (select 1 from workspaces w where w.id = p_ws and w.organization_id = p_org)
+     and not exists (select 1 from organization_invites i where i.organization_id = p_org
+       and i.workspace_id = p_ws and i.status = 'pending') then
+    raise exception 'not invited to this group' using errcode = '42501';
+  end if;
+  return query select w.name from workspaces w where w.organization_id = p_org order by w.created_at;
+end $$;
+
+-- Takes a workspace of the group (or one it invited) as the context, for telling the people there:
+-- only for a group admin, or an admin of a workspace in or invited to the group.
+create or replace function app_org_enter(p_org uuid, p_actor uuid, p_ws uuid) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  linked boolean;
+begin
+  linked := exists (select 1 from workspaces w where w.id = p_ws and w.organization_id = p_org)
+    or exists (select 1 from organization_invites i where i.organization_id = p_org
+      and i.workspace_id = p_ws and i.status in ('pending', 'accepted', 'rejected'));
+  if not linked or not (
+    app_org_is_admin(p_org, p_actor)
+    or exists (
+      select 1 from organization_admins a where a.organization_id = p_org and a.user_id = p_actor
+        and a.status = 'pending'
+    )
+    or exists (
+      select 1 from workspaces w where (w.organization_id = p_org or exists (
+          select 1 from organization_invites i where i.organization_id = p_org and i.workspace_id = w.id))
+        and p_actor in (select app_workspace_admins(w.id))
+    )
+  ) then
+    raise exception 'not linked to this group' using errcode = '42501';
+  end if;
+  perform set_config('app.current_workspace_id', p_ws::text, true);
+  perform set_config('app.current_user_id', p_actor::text, true);
+end $$;
+
 -- ---------- privileges ----------
 
 revoke all on function app_resolve_visibility(uuid, uuid) from public;
@@ -673,3 +897,27 @@ grant execute on function sys_claim_expired(int, text, int) to cc_app;
 grant execute on function sys_purge_evidence(text, int, int) to cc_app;
 grant execute on function app_enter_lease(uuid, uuid) to cc_app;
 grant execute on function cc_events_ensure_partitions(int) to cc_app;
+
+revoke all on function app_workspace_admins(uuid) from public;
+revoke all on function app_org_member_ws(uuid, uuid) from public;
+revoke all on function app_org_is_admin(uuid, uuid) from public;
+revoke all on function app_org_check_admin(uuid, uuid) from public;
+revoke all on function app_org_summary(uuid, uuid, timestamptz, timestamptz) from public;
+revoke all on function app_org_member_total(uuid, uuid) from public;
+revoke all on function app_org_admins(uuid, uuid) from public;
+revoke all on function app_org_admin_candidate(uuid, uuid, text) from public;
+revoke all on function app_org_invite(uuid, uuid, text, text, int) from public;
+revoke all on function app_org_pending_invites(uuid, uuid) from public;
+revoke all on function app_org_workspace_names(uuid, uuid) from public;
+revoke all on function app_org_enter(uuid, uuid, uuid) from public;
+grant execute on function app_workspace_admins(uuid) to cc_app;
+grant execute on function app_org_member_ws(uuid, uuid) to cc_app;
+grant execute on function app_org_is_admin(uuid, uuid) to cc_app;
+grant execute on function app_org_summary(uuid, uuid, timestamptz, timestamptz) to cc_app;
+grant execute on function app_org_member_total(uuid, uuid) to cc_app;
+grant execute on function app_org_admins(uuid, uuid) to cc_app;
+grant execute on function app_org_admin_candidate(uuid, uuid, text) to cc_app;
+grant execute on function app_org_invite(uuid, uuid, text, text, int) to cc_app;
+grant execute on function app_org_pending_invites(uuid, uuid) to cc_app;
+grant execute on function app_org_workspace_names(uuid, uuid) to cc_app;
+grant execute on function app_org_enter(uuid, uuid, uuid) to cc_app;

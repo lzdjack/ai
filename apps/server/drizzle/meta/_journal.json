@@ -428,6 +428,13 @@
       "when": 1796633644201,
       "tag": "0060_domain_auto_join",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796637002301,
+      "tag": "0061_group_view",
+      "breakpoints": true
     }
   ]
 }

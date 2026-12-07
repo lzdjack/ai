@@ -13,6 +13,10 @@ import {
   AuditQuery,
   AuditTypesQuery,
   AdminHandoffRequest,
+  AddGroupAdminRequest,
+  GroupInviteRequest,
+  GroupNameRequest,
+  GroupSummaryQuery,
   PolicyRuleRequest,
   ScopedConfigRequest,
   UpdatePolicyRuleRequest,
@@ -27,6 +31,7 @@ import * as admin from '../service/admin-service.ts';
 import * as audit from '../service/audit-service.ts';
 import * as domainJoins from '../service/domain-join-service.ts';
 import * as domains from '../service/domain-service.ts';
+import * as groups from '../service/group-service.ts';
 import type { AdminCtx } from '../service/admin-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { localeOf } from '../service/i18n.ts';
@@ -59,19 +64,28 @@ function setCookie(reply: FastifyReply, s: AccountSettings, value: string, maxAg
 
 /**
  * The /admin session of a request: cookie only (a Bearer token is refused, never mixed), and for
- * writes the CSRF token. Shared with the /admin WebSocket ticket in account-routes.
+ * writes the CSRF token. Shared with the /admin WebSocket ticket in account-routes. A 集团管理后台
+ * session (M3q) reaches the group's pages only, a workspace one never them.
  */
-export function adminAuth(db: Db, s: AccountSettings) {
+export function adminAuth(
+  db: Db,
+  s: AccountSettings,
+  kind: 'workspace' | 'group' | 'any' = 'workspace',
+) {
   return async (req: FastifyRequest): Promise<AdminCtx> => {
     if (req.headers.authorization) throw new ApiFailure(400, 'admin.bearer_refused');
     const a = await admin.resolveSession(db, cookieOf(req));
     if (!SAFE.has(req.method)) admin.checkCsrf(s, a, req.headers[ADMIN_CSRF_HEADER] as string);
+    if (kind === 'workspace' && a.organizationId) throw new ApiFailure(403, 'admin.forbidden');
+    if (kind === 'group' && !a.organizationId) throw new ApiFailure(403, 'group.forbidden');
     return a;
   };
 }
 
 export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
   const auth = adminAuth(db, s);
+  const anyAuth = adminAuth(db, s, 'any');
+  const groupAuth = adminAuth(db, s, 'group');
 
   app.post(
     '/v1/auth/admin-handoff/preview',
@@ -83,15 +97,26 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
     '/v1/auth/admin-handoff/exchange',
     { schema: { body: AdminHandoffRequest } },
     async (req, reply): Promise<AdminSession> => {
-      const r = await admin.exchangeHandoff(db, s, (req.body as AdminHandoffRequest).token);
+      const b = req.body as AdminHandoffRequest;
+      const r = await admin.exchangeHandoff(db, s, b.token, b.accept === true);
       setCookie(reply, s, r.cookie, r.maxAge);
       return r.session;
     },
   );
 
-  app.get('/admin/api/session', async (req) => admin.sessionView(db, s, await auth(req)));
+  // 暂不接受 a 集团管理员 invitation from its confirmation page (M3q)
+  app.post(
+    '/v1/auth/admin-handoff/decline',
+    { schema: { body: AdminHandoffRequest } },
+    async (req, reply) => {
+      await admin.declineGroupHandoff(db, (req.body as AdminHandoffRequest).token);
+      return reply.code(204).send();
+    },
+  );
+
+  app.get('/admin/api/session', async (req) => admin.sessionView(db, s, await anyAuth(req)));
   app.post('/admin/api/logout', async (req, reply) => {
-    await admin.endSession(db, await auth(req));
+    await admin.endSession(db, await anyAuth(req));
     setCookie(reply, s, '', 0);
     return reply.code(204).send();
   });
@@ -313,5 +338,75 @@ export function adminRoutes(app: FastifyInstance, db: Db, s: AccountSettings) {
         .header('x-audit-count', String(f.count))
         .send(f.body);
     },
+  );
+
+  // 集团管理后台 (M3q, 06 §10.1): the group's numbers, invitations and admins
+  app.get('/admin/api/group/summary', { schema: { querystring: GroupSummaryQuery } }, async (req) =>
+    groups.summary(db, await groupAuth(req), (req.query as GroupSummaryQuery).period ?? '30d'),
+  );
+  app.patch('/admin/api/group', { schema: { body: GroupNameRequest } }, async (req, reply) => {
+    await groups.rename(db, await groupAuth(req), (req.body as GroupNameRequest).name);
+    return reply.code(204).send();
+  });
+  app.post(
+    '/admin/api/group/invites',
+    { schema: { body: GroupInviteRequest } },
+    async (req, reply) =>
+      reply
+        .code(201)
+        .send(await groups.invite(db, s, await groupAuth(req), req.body as GroupInviteRequest)),
+  );
+  app.post(
+    '/admin/api/group/invites/:id/resend',
+    { schema: { params: IdParams } },
+    async (req, reply) => {
+      await groups.resendInvite(db, s, await groupAuth(req), (req.params as { id: string }).id);
+      return reply.code(204).send();
+    },
+  );
+  app.delete(
+    '/admin/api/group/invites/:id',
+    { schema: { params: IdParams } },
+    async (req, reply) => {
+      await groups.withdrawInvite(db, await groupAuth(req), (req.params as { id: string }).id);
+      return reply.code(204).send();
+    },
+  );
+  app.get('/admin/api/group/admins', async (req) => ({
+    items: await groups.listAdmins(db, await groupAuth(req)),
+  }));
+  app.post('/admin/api/group/admins', { schema: { body: AddGroupAdminRequest } }, async (req) => ({
+    items: await groups.addAdmin(
+      db,
+      await groupAuth(req),
+      (req.body as AddGroupAdminRequest).email,
+    ),
+  }));
+  app.delete('/admin/api/group/admins/:id', { schema: { params: IdParams } }, async (req) => ({
+    items: await groups.removeAdmin(db, await groupAuth(req), (req.params as { id: string }).id),
+  }));
+
+  // 所属集团: the workspace's own admin creates, joins or leaves a group
+  app.get('/admin/api/group-membership', async (req) => groups.membership(db, await auth(req)));
+  app.post(
+    '/admin/api/group-membership',
+    { schema: { body: GroupNameRequest } },
+    async (req, reply) =>
+      reply
+        .code(201)
+        .send(await groups.createGroup(db, await auth(req), (req.body as GroupNameRequest).name)),
+  );
+  for (const [verb, accept] of [
+    ['accept', true],
+    ['reject', false],
+  ] as const)
+    app.post(
+      `/admin/api/group-membership/invites/:id/${verb}`,
+      { schema: { params: IdParams } },
+      async (req) =>
+        groups.decideInvite(db, await auth(req), (req.params as { id: string }).id, accept),
+    );
+  app.post('/admin/api/group-membership/leave', async (req) =>
+    groups.leaveGroup(db, await auth(req)),
   );
 }

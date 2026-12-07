@@ -16,6 +16,40 @@
     }
   ],
   "paths": {
+    "/v1/auth/admin-handoff/decline": {
+      "post": {
+        "operationId": "postAuthAdminHandoffDecline",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminHandoffRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/admin-handoff/exchange": {
       "post": {
         "operationId": "postAuthAdminHandoffExchange",
@@ -477,6 +511,40 @@
         }
       }
     },
+    "/v1/groups/{org}/admin-handoff": {
+      "post": {
+        "operationId": "postGroupsByOrgAdminHandoff",
+        "tags": [
+          "groups"
+        ],
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/invitations/accept": {
       "post": {
         "operationId": "postInvitationsAccept",
@@ -745,6 +813,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DomainJoin"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/groups": {
+      "get": {
+        "operationId": "getMeGroups",
+        "tags": [
+          "me"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyGroupList"
                 }
               }
             }
@@ -10550,6 +10648,9 @@
             "type": "string",
             "minLength": 20,
             "maxLength": 200
+          },
+          "accept": {
+            "type": "boolean"
           }
         }
       },
@@ -15113,6 +15214,44 @@
               }
             ],
             "nullable": true
+          }
+        }
+      },
+      "MyGroup": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active"
+            ]
+          }
+        }
+      },
+      "MyGroupList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MyGroup"
+            }
           }
         }
       },

@@ -21,6 +21,8 @@ export type AdminHandoff = Static<typeof AdminHandoff>;
 
 export const AdminHandoffRequest = Type.Object({
   token: Type.String({ minLength: 20, maxLength: 200 }),
+  /** 集团管理后台 asked of someone not yet a group admin (M3q): entering accepts it */
+  accept: Type.Optional(Type.Boolean()),
 });
 export type AdminHandoffRequest = Static<typeof AdminHandoffRequest>;
 
@@ -28,6 +30,17 @@ export type AdminHandoffRequest = Static<typeof AdminHandoffRequest>;
 export const AdminHandoffPreview = Type.Object({
   workspace_id: Uuid,
   workspace_name: Type.String(),
+  /** set: the code opens this group's 集团管理后台 (M3q), not the workspace's */
+  organization: Type.Union([
+    Type.Object({
+      id: Uuid,
+      name: Type.String(),
+      /** who asked this person to be a group admin, when not accepted yet */
+      invited_by: Type.Union([Type.String(), Type.Null()]),
+      pending: Type.Boolean(),
+    }),
+    Type.Null(),
+  ]),
 });
 export type AdminHandoffPreview = Static<typeof AdminHandoffPreview>;
 
@@ -39,6 +52,10 @@ export const AdminSession = Type.Object({
   expires_at: Type.String(),
   /** may see and export the security audit: the 安全审计 section shows only then */
   can_audit: Type.Boolean(),
+  /** set: a 集团管理后台 session (M3q), which opens only the group's pages */
+  organization: Type.Union([Type.Object({ id: Uuid, name: Type.String() }), Type.Null()]),
+  /** an enterprise workspace (not a personal one): 所属集团 shows, to make, join or leave a group */
+  enterprise: Type.Boolean(),
 });
 export type AdminSession = Static<typeof AdminSession>;
 
@@ -430,3 +447,128 @@ export const AuditExportRequest = Type.Object({
   format: Type.Union([Type.Literal('csv'), Type.Literal('json')]),
 });
 export type AuditExportRequest = Static<typeof AuditExportRequest>;
+
+// ── 集团 (M3q, 06 §10.1; 01 PC-企业管理后台-集团汇总 / 集团管理员 / 所属集团) ──
+// A group sees numbers of its workspaces only. Workspaces join and leave by their own admins.
+
+export const GROUP_PERIODS = ['7d', '30d', 'quarter'] as const;
+export const GroupPeriod = Type.Union([
+  Type.Literal('7d'),
+  Type.Literal('30d'),
+  Type.Literal('quarter'),
+]);
+export type GroupPeriod = Static<typeof GroupPeriod>;
+
+export const GroupSummaryQuery = Type.Object({ period: Type.Optional(GroupPeriod) });
+export type GroupSummaryQuery = Static<typeof GroupSummaryQuery>;
+
+/** One workspace of the group, in numbers. */
+export const GroupWorkspace = Type.Object({
+  id: Uuid,
+  name: Type.String(),
+  admin_name: Nullable(Type.String()),
+  admin_count: Type.Integer(),
+  member_count: Type.Integer(),
+  /** tickets not approved or done yet */
+  open_count: Type.Integer(),
+  /** tickets first approved in the period */
+  fixed_count: Type.Integer(),
+  /** their average time from the ticket to the approval */
+  fix_seconds: Nullable(Type.Number()),
+  runners_online: Type.Integer(),
+  runners_total: Type.Integer(),
+  last_active_at: Nullable(Type.String()),
+});
+export type GroupWorkspace = Static<typeof GroupWorkspace>;
+
+/** An invitation the group waits on. */
+export const GroupInvite = Type.Object({
+  id: Uuid,
+  workspace_name: Type.String(),
+  created_at: Type.String(),
+  expires_at: Type.String(),
+});
+export type GroupInvite = Static<typeof GroupInvite>;
+
+export const GroupSummary = Type.Object({
+  period: GroupPeriod,
+  workspaces: Type.Array(GroupWorkspace),
+  invites: Type.Array(GroupInvite),
+  /** people across the workspaces, each once */
+  member_total: Type.Integer(),
+  fixed_total: Type.Integer(),
+  /** fixed in the period before, for 比上个… */
+  fixed_before: Type.Integer(),
+  fix_seconds: Nullable(Type.Number()),
+});
+export type GroupSummary = Static<typeof GroupSummary>;
+
+/** 邀请空间加入: the workspace's name and one of its admins' address, both as the inviter knows them. */
+export const GroupInviteRequest = Type.Object({
+  workspace_name: Type.String({ minLength: 1, maxLength: 80 }),
+  admin_email: Type.String({ format: 'email', maxLength: 254 }),
+});
+export type GroupInviteRequest = Static<typeof GroupInviteRequest>;
+
+export const GroupAdmin = Type.Object({
+  id: Uuid,
+  user_id: Uuid,
+  display_name: Type.String(),
+  email: Type.String(),
+  /** the workspace of the group they are a member of */
+  workspace_name: Type.String(),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('active')]),
+  /** null: made the group */
+  invited_by_name: Nullable(Type.String()),
+  created_at: Type.String(),
+  accepted_at: Nullable(Type.String()),
+});
+export type GroupAdmin = Static<typeof GroupAdmin>;
+
+export const GroupAdminList = Type.Object({ items: Type.Array(GroupAdmin) });
+export type GroupAdminList = Static<typeof GroupAdminList>;
+
+export const AddGroupAdminRequest = Type.Object({
+  email: Type.String({ format: 'email', maxLength: 254 }),
+});
+export type AddGroupAdminRequest = Static<typeof AddGroupAdminRequest>;
+
+export const GroupNameRequest = Type.Object({ name: Type.String({ minLength: 1, maxLength: 60 }) });
+export type GroupNameRequest = Static<typeof GroupNameRequest>;
+
+/** 所属集团, as the workspace's admin sees it: the group it is in, or the invitations waiting. */
+export const GroupMembershipInvite = Type.Object({
+  id: Uuid,
+  organization_name: Type.String(),
+  invited_by_name: Type.String(),
+  created_at: Type.String(),
+  expires_at: Type.String(),
+  /** the workspaces already in that group */
+  workspace_names: Type.Array(Type.String()),
+});
+export type GroupMembershipInvite = Static<typeof GroupMembershipInvite>;
+
+export const GroupMembership = Type.Object({
+  group: Nullable(
+    Type.Object({
+      id: Uuid,
+      name: Type.String(),
+      /** when this workspace joined (or made it) */
+      joined_at: Type.String(),
+      workspace_names: Type.Array(Type.String()),
+      admin_names: Type.Array(Type.String()),
+    }),
+  ),
+  invites: Type.Array(GroupMembershipInvite),
+});
+export type GroupMembership = Static<typeof GroupMembership>;
+
+/** The groups the signed-in person looks after or is asked to (desktop: 集团管理后台 ↗). */
+export const MyGroup = Type.Object({
+  id: Uuid,
+  name: Type.String(),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('active')]),
+});
+export type MyGroup = Static<typeof MyGroup>;
+export const MyGroupList = Type.Object({ items: Type.Array(MyGroup) });
+export type MyGroupList = Static<typeof MyGroupList>;
