@@ -39,9 +39,12 @@ import { App, type AppEntry } from './app.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
 import { RunnerSetup, runnerLeftForLater } from './runner-setup.tsx';
+import { listenForSso, ssoCalls, ssoCameBack } from './sso.ts';
 
 const laterKey = (ws: string) => `cc.onboarding.later.${ws}`;
 const currentKey = (user: string) => `cc.ws.current.${user}`;
+/** how long 「欢迎回来」 stays up after a single sign-on before the workbench opens (design 单点登录 4) */
+const SSO_WELCOME_MS = 1200;
 
 function leftForLater(ws: string) {
   try {
@@ -313,6 +316,17 @@ export function Root() {
       // storage blocked: back to the first workspace next time
     }
   };
+  // 用单点登录: the card says who signed in, then the workspace of that sign-in opens
+  const ssoDone = useRef<(m: Me, id: string) => void>(() => {});
+  ssoDone.current = (m, id) =>
+    setTimeout(() => {
+      setSignInAs(null);
+      setForgot(false);
+      setMe(m);
+      choose(id, m);
+    }, SSO_WELCOME_MS);
+  const sso = useMemo(ssoCalls, []);
+  useEffect(() => listenForSso((m, id) => ssoDone.current(m, id)), []);
   const logout = () => api.logout();
   const myEmail = user?.email;
   const password = useMemo<PasswordCalls>(
@@ -357,14 +371,17 @@ export function Root() {
       <>
         <AuthScreen
           key={`${signInAs ?? ''} ${authInvite?.invitation ?? ''}`}
+          sso={sso}
           initialMode={
-            forgot
-              ? 'reset'
-              : signInAs
-                ? 'login'
-                : new URLSearchParams(location.search).get('auth') === 'register'
-                  ? 'register'
-                  : undefined
+            ssoCameBack
+              ? 'sso'
+              : forgot
+                ? 'reset'
+                : signInAs
+                  ? 'login'
+                  : new URLSearchParams(location.search).get('auth') === 'register'
+                    ? 'register'
+                    : undefined
           }
           defaultEmail={signInAs ?? undefined}
           invite={authInvite}

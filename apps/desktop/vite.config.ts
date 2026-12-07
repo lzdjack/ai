@@ -29,6 +29,8 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/v1': app,
+      // 单点登录回来的地址（M3p）：身份提供方把浏览器带回 /sso/<编号>/…
+      '/sso/': app,
       '^/admin/api/': app,
       '/admin': { target: `http://127.0.0.1:${adminPort}`, ws: true },
     },
