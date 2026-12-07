@@ -15,7 +15,7 @@ import {
   type WorkspaceDomain,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import { dbNow, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import {
   orgUnitMembers,
   orgUnits,
@@ -132,7 +132,7 @@ export async function joinByDomain(
       .select()
       .from(workspaceDomainJoins)
       .where(eq(workspaceDomainJoins.id, j.id));
-    const fresh = row!.updatedAt.getTime() === (await now(tx)).getTime();
+    const fresh = row!.updatedAt.getTime() === (await dbNow(tx)).getTime();
     if (fresh) {
       await recordJoinWrites(tx, ctx, userId, j.status === 'joined');
       // /admin follows it: the waiting count and list
@@ -173,11 +173,6 @@ export async function joinByDomain(
     const mine = await myDomainJoin(tx, userId, d.requestDays, j.id);
     return mine ? toWire(s, mine) : null;
   });
-}
-
-async function now(tx: Tx): Promise<Date> {
-  const r = await tx.execute<{ t: Date | string }>(sql`select now() as t`);
-  return new Date(r.rows[0]!.t);
 }
 
 /** 「我的」: the latest same-domain join of the person (or the one named, from a notice) */
