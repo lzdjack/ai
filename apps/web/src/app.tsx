@@ -15,6 +15,8 @@ import {
   AdminDomainsPage,
   AdminScopedPage,
   AdminSsoPage,
+  AdminEncryptionPage,
+  type EncryptionCalls,
   AdminShell,
   type PolicyCalls,
   type AuditCalls,
@@ -43,6 +45,7 @@ import {
   type ScopedConfig,
   type DomainList,
   type SsoProvider,
+  type EncryptionStatus,
   type GroupAdmin,
   type GroupMembership,
   type GroupPeriod,
@@ -196,7 +199,8 @@ const aboutAdmin = (c: ChangeData) =>
   c.entity === 'role' ||
   c.entity === 'org_unit' ||
   c.entity === 'module' ||
-  c.entity === 'domain_join';
+  c.entity === 'domain_join' ||
+  c.entity === 'encryption';
 
 const policyCalls: PolicyCalls = {
   create: adminApi.createPolicy,
@@ -226,6 +230,22 @@ const ssoCalls: SsoCalls = {
   remove: adminApi.removeSso,
   test: adminApi.testSso,
   testResult: adminApi.ssoTestResult,
+};
+
+const encryptionCalls: EncryptionCalls = {
+  enable: adminApi.enableEncryption,
+  disable: adminApi.disableEncryption,
+  secrets: adminApi.sealedSecrets,
+  rotate: adminApi.rotateWorkspaceKey,
+  invite: adminApi.inviteHolder,
+  remove: adminApi.removeHolder,
+  remind: adminApi.remindHolder,
+  confirm: adminApi.confirmHolder,
+  me: adminApi.myHolderKey,
+  setMe: adminApi.setHolderKey,
+  markDevice: adminApi.markMyDevice,
+  grant: adminApi.grantRunner,
+  reject: adminApi.rejectRunner,
 };
 
 const auditCalls: AuditCalls = {
@@ -264,23 +284,49 @@ interface AdminData {
   sso: SsoProvider[];
   /** 所属集团; null for a personal workspace */
   membership: GroupMembership | null;
+  /** 数据加密 */
+  encryption: EncryptionStatus;
 }
 
 async function loadAll(enterprise: boolean): Promise<AdminData> {
-  const [units, members, roles, rules, permissions, projects, configs, domains, membership, sso] =
-    await Promise.all([
-      adminApi.orgUnits(),
-      adminApi.members(),
-      adminApi.roles(),
-      adminApi.policies(),
-      adminApi.policyPermissions(),
-      adminApi.projects(),
-      adminApi.configs(),
-      adminApi.domains(),
-      enterprise ? adminApi.membership() : null,
-      enterprise ? adminApi.ssoProviders().then((r) => r.items) : [],
-    ]);
-  return { units, members, roles, rules, permissions, projects, configs, domains, membership, sso };
+  const [
+    units,
+    members,
+    roles,
+    rules,
+    permissions,
+    projects,
+    configs,
+    domains,
+    membership,
+    sso,
+    encryption,
+  ] = await Promise.all([
+    adminApi.orgUnits(),
+    adminApi.members(),
+    adminApi.roles(),
+    adminApi.policies(),
+    adminApi.policyPermissions(),
+    adminApi.projects(),
+    adminApi.configs(),
+    adminApi.domains(),
+    enterprise ? adminApi.membership() : null,
+    enterprise ? adminApi.ssoProviders().then((r) => r.items) : [],
+    adminApi.encryption(),
+  ]);
+  return {
+    units,
+    members,
+    roles,
+    rules,
+    permissions,
+    projects,
+    configs,
+    domains,
+    membership,
+    sso,
+    encryption,
+  };
 }
 
 const waiting = (d: AdminData) => d.domains.items.reduce((n, x) => n + x.pending_count, 0);
@@ -370,6 +416,19 @@ function Signed(p: {
           units={data.units}
           calls={ssoCalls}
           onChanged={() => void reload().catch(() => {})}
+        />
+      ) : null}
+      {data && section === 'encryption' ? (
+        <AdminEncryptionPage
+          session={p.session}
+          status={data.encryption}
+          members={data.members}
+          roles={data.roles}
+          units={data.units}
+          calls={encryptionCalls}
+          onChanged={() => void reload().catch(() => {})}
+          onAudit={() => setSection('audit')}
+          onOpenPlugins={openDesktop}
         />
       ) : null}
       {data?.membership && section === 'membership' ? (

@@ -4,6 +4,15 @@ import {
   ADMIN_CSRF_HEADER,
   type AdminHandoffPreview,
   type AdminSession,
+  type ConfirmHolderRequest,
+  type DisableEncryptionRequest,
+  type EnableEncryptionRequest,
+  type EncryptionStatus,
+  type GrantRunnerRequest,
+  type HolderKeyRequest,
+  type MyHolderKey,
+  type RotateWorkspaceKeyRequest,
+  type SealedSecretList,
   type Member,
   type OrgUnitRow,
   type PolicyCheck,
@@ -130,6 +139,32 @@ export const adminApi = {
     ),
   updateConfig: (key: string, r: ScopedConfigRequest) =>
     call<ScopedConfig>('PUT', `/admin/api/configs/${encodeURIComponent(key)}`, r),
+  // 数据加密
+  encryption: () => call<EncryptionStatus>('GET', '/admin/api/encryption'),
+  enableEncryption: (r: EnableEncryptionRequest) =>
+    call<EncryptionStatus>('POST', '/admin/api/encryption/enable', r),
+  disableEncryption: (r: DisableEncryptionRequest) =>
+    call<EncryptionStatus>('POST', '/admin/api/encryption/disable', r),
+  sealedSecrets: () => call<SealedSecretList>('GET', '/admin/api/encryption/secrets'),
+  rotateWorkspaceKey: (r: RotateWorkspaceKeyRequest) =>
+    call<EncryptionStatus>('POST', '/admin/api/encryption/rotate', r),
+  inviteHolder: (userId: string) =>
+    call<EncryptionStatus>('POST', '/admin/api/encryption/holders', { user_id: userId }),
+  removeHolder: (userId: string) =>
+    call<EncryptionStatus>('DELETE', `/admin/api/encryption/holders/${userId}`),
+  remindHolder: (userId: string) =>
+    call<EncryptionStatus>('POST', `/admin/api/encryption/holders/${userId}/remind`),
+  confirmHolder: (userId: string, r: ConfirmHolderRequest) =>
+    call<EncryptionStatus>('POST', `/admin/api/encryption/holders/${userId}/confirm`, r),
+  myHolderKey: () => call<MyHolderKey>('GET', '/admin/api/encryption/me'),
+  setHolderKey: (r: HolderKeyRequest) =>
+    call<EncryptionStatus>('PUT', '/admin/api/encryption/me', r),
+  markMyDevice: (lost: boolean) =>
+    call<EncryptionStatus>('POST', '/admin/api/encryption/me/device', { lost }),
+  grantRunner: (runnerId: string, r: GrantRunnerRequest) =>
+    call<EncryptionStatus>('POST', `/admin/api/encryption/runners/${runnerId}/grant`, r),
+  rejectRunner: (runnerId: string) =>
+    call<EncryptionStatus>('POST', `/admin/api/encryption/runners/${runnerId}/reject`),
   // 域名验证
   ssoProviders: () => call<SsoProviderList>('GET', '/admin/api/sso'),
   addSso: (r: AddSsoProviderRequest) => call<SsoProvider>('POST', '/admin/api/sso', r),
