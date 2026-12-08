@@ -5467,6 +5467,7 @@
   "adm.e2e.key": "空间密钥",
   "adm.e2e.key.fp": "指纹",
   "adm.e2e.key.made": "{when} {name}打开端到端加密时生成",
+  "adm.e2e.key.replaced": "{when} {name}更换空间密钥时生成",
   "adm.e2e.key.half": "平台只存公开的一半",
   "adm.e2e.paused": "插件 {names} 由作者托管，端到端加密下拿不到它的密钥，已暂停使用。改成跑在我们的执行器上就能恢复。",
   "adm.e2e.paused.off": "插件 {names} 由作者托管，打开端到端加密后拿不到它的密钥，会暂停使用。先改成跑在我们的执行器上。",

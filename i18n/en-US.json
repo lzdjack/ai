@@ -5467,6 +5467,7 @@
   "adm.e2e.key": "Workspace key",
   "adm.e2e.key.fp": "Fingerprint",
   "adm.e2e.key.made": "made {when} when {name} turned end-to-end encryption on",
+  "adm.e2e.key.replaced": "made {when} when {name} replaced the workspace key",
   "adm.e2e.key.half": "The platform keeps only the public half",
   "adm.e2e.paused": "The plugin {names} is hosted by its author and can't get its secrets under end-to-end encryption, so it is paused. Run it on our executors to bring it back.",
   "adm.e2e.paused.off": "The plugin {names} is hosted by its author; with end-to-end encryption on it can't get its secrets and will pause. Move it to our executors first.",

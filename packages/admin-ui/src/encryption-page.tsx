@@ -304,7 +304,7 @@ export function AdminEncryptionPage(p: {
             <span className="f12 w6">{t('adm.e2e.key')}</span>
             <span className="f11 t3" style={{ marginTop: 2 }}>
               {t('adm.e2e.key.fp')} <span className="mono">{short(hash(key.public_key))}</span> ·{' '}
-              {t('adm.e2e.key.made', {
+              {t(key.replaced ? 'adm.e2e.key.replaced' : 'adm.e2e.key.made', {
                 when: ago(t, key.created_at),
                 name: key.created_by,
               })}

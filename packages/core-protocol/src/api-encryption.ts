@@ -59,6 +59,8 @@ export const WorkspaceKeyInfo = Type.Object({
   public_key: Type.String(),
   created_at: Type.String({ format: 'date-time' }),
   created_by: Type.String(),
+  /** made when the key was replaced, not when 数据加密 was turned on */
+  replaced: Type.Boolean(),
 });
 export type WorkspaceKeyInfo = Static<typeof WorkspaceKeyInfo>;
 

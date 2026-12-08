@@ -297,6 +297,51 @@ describe('数据加密（M3r，06 §2.10）', () => {
     );
     expect(onRunner.private_key).toBe(wsPriv);
 
+    // replacing the key: every secret sealed again, the holders stay as they were (same date, same
+    // person who asked them), the checked executor gets the new key, the key says it was replaced
+    const was = (await owner('GET', '')).body as unknown as EncryptionStatus;
+    const newKey = await newKeyPair();
+    const myNew = await newKeyPair();
+    const rotated = await owner('POST', '/rotate', {
+      public_key: newKey.publicKey,
+      my_key: {
+        public_key: myNew.publicKey,
+        private_key: await wrapWithCode(newRecoveryCode(), myNew.privateKey),
+      },
+      escrows: [
+        {
+          user_id: A.userId,
+          escrow: await sealTo(myNew.publicKey, sealedId(ws, 'workspace_key'), {
+            private_key: newKey.privateKey,
+          }),
+        },
+      ],
+      runners: [
+        {
+          key_id: row.key_id!,
+          envelope: await sealTo(row.public_key!, sealedId(ws, 'workspace_key'), {
+            private_key: newKey.privateKey,
+          }),
+          vouch: await vouch(newKey.privateKey, await keyHash(row.public_key!)),
+        },
+      ],
+      secrets: await Promise.all(
+        list.items.map(async (s, i) => ({
+          id: s.id,
+          ciphertext: await sealTo(newKey.publicKey, sealedId(ws, 'env_account'), plain[i]!),
+        })),
+      ),
+    });
+    expect(rotated.status).toBe(200);
+    const now = rotated.body as unknown as EncryptionStatus;
+    expect(now.workspace_key).toMatchObject({ public_key: newKey.publicKey, replaced: true });
+    expect(was.workspace_key).toMatchObject({ replaced: false });
+    expect(now.workspace_key!.created_by).toBe(was.workspace_key!.created_by);
+    expect(now.holders.map((h) => [h.user_id, h.since, h.invited_by])).toEqual(
+      was.holders.map((h) => [h.user_id, h.since, h.invited_by]),
+    );
+    expect(now.runners.find((r) => r.runner_id === runner.id)).toMatchObject({ state: 'granted' });
+
     // turning it off: the owner hands every secret back opened, the key and its copies go
     const off = await owner('POST', '/disable', {
       secrets: list.items.map((s, i) => ({ id: s.id, value: plain[i]! })),

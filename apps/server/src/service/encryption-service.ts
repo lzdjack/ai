@@ -28,6 +28,7 @@ import {
 import { and, eq, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db, Tx } from '../db/client.ts';
+import { events } from '../db/events.ts';
 import { withRunnerTx, type ActorCtx } from '../db/client.ts';
 import {
   aiSettings,
@@ -293,18 +294,21 @@ async function inScopeRows(tx: Tx) {
 
 async function statusIn(tx: Tx, userId: string): Promise<EncryptionStatus> {
   const key = await liveWorkspaceKey(tx);
-  // who made the key: who gave its first copies (turned it on, or replaced it)
-  const [full] = key
+  // who made the key and how: the record written when it was turned on or replaced
+  const [made] = key
     ? await tx
-        .select({ createdAt: recoveryKeys.createdAt, by: users.displayName })
-        .from(recoveryKeys)
-        .leftJoin(
-          workspaceRecoveryEscrows,
-          eq(workspaceRecoveryEscrows.recoveryKeyId, recoveryKeys.id),
+        .select({ change: sql<string>`${events.afterSnapshot}->>'change'`, by: users.displayName })
+        .from(events)
+        .leftJoin(users, eq(users.id, events.actorUserId))
+        .where(
+          and(
+            eq(events.eventCategory, 'security_audit'),
+            eq(events.entityType, ENTITY),
+            eq(events.entityId, key.id),
+            sql`${events.afterSnapshot}->>'change' in ('enable', 'rotate')`,
+          ),
         )
-        .leftJoin(users, eq(users.id, workspaceRecoveryEscrows.invitedBy))
-        .where(eq(recoveryKeys.id, key.id))
-        .orderBy(workspaceRecoveryEscrows.createdAt)
+        .orderBy(events.createdAt)
         .limit(1)
     : [];
   const holders = key ? await holdersOf(tx, key.id) : [];
@@ -314,15 +318,15 @@ async function statusIn(tx: Tx, userId: string): Promise<EncryptionStatus> {
     am_holder: holders.some(
       (h) => h.user_id === userId && h.state !== 'invited' && h.state !== 'awaiting_confirm',
     ),
-    workspace_key:
-      key && full
-        ? {
-            id: key.id,
-            public_key: key.publicKey,
-            created_at: iso(full.createdAt),
-            created_by: full.by ?? '',
-          }
-        : null,
+    workspace_key: key
+      ? {
+          id: key.id,
+          public_key: key.publicKey,
+          created_at: iso(key.createdAt),
+          created_by: made?.by ?? '',
+          replaced: made?.change === 'rotate',
+        }
+      : null,
     holders,
     runners: (await runnerRows(tx)).map((r) => runnerOf(r, key?.id ?? null)),
     paused_plugins: await pausedPlugins(tx),
@@ -853,7 +857,8 @@ export function rotateWorkspaceKey(
       )
     )
       throw new ApiFailure(409, 'encryption.secrets_changed');
-    const holders = await holdersOf(tx, old.id);
+    // the holders stay as they were: same order, same person who asked them, same date
+    const holders = await escrowsOf(tx, old.id);
     await retire(tx, ctx, old.id);
     const key = await insertRow(tx, ctx, recoveryKeys, {
       scope: 'workspace_recovery',
@@ -874,17 +879,18 @@ export function rotateWorkspaceKey(
     const given = new Map(req.escrows.map((e) => [e.user_id, e.escrow]));
     const keys = await userKeys(
       tx,
-      holders.map((h) => h.user_id),
+      holders.map((h) => h.e.holderUserId),
     );
-    for (const h of holders) {
-      const escrow = given.get(h.user_id) ?? null;
-      const own = keys.get(h.user_id);
+    for (const { e: h } of holders) {
+      const escrow = given.get(h.holderUserId) ?? null;
+      const own = keys.get(h.holderUserId);
       if (escrow && own) fingerprintOf(escrow, own.publicKey, 'escrow');
       await insertRow(tx, ctx, workspaceRecoveryEscrows, {
         recoveryKeyId: key.id,
-        holderUserId: h.user_id,
+        holderUserId: h.holderUserId,
         encryptedPrivateKey: escrow && own ? escrow : null,
-        invitedBy: userId,
+        invitedBy: h.invitedBy,
+        createdAt: h.createdAt,
       });
     }
     for (const g of req.runners) {

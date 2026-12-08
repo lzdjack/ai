@@ -48,7 +48,11 @@ export const keyHashOf = (spki: string) =>
 /** The workspace's live workspace key: set when the end-to-end tier is on. */
 export async function liveWorkspaceKey(tx: Tx) {
   const [k] = await tx
-    .select({ id: recoveryKeys.id, publicKey: recoveryKeys.publicKey })
+    .select({
+      id: recoveryKeys.id,
+      publicKey: recoveryKeys.publicKey,
+      createdAt: recoveryKeys.createdAt,
+    })
     .from(recoveryKeys)
     .where(
       and(

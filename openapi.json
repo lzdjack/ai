@@ -22656,7 +22656,8 @@
           "id",
           "public_key",
           "created_at",
-          "created_by"
+          "created_by",
+          "replaced"
         ],
         "properties": {
           "id": {
@@ -22672,6 +22673,9 @@
           },
           "created_by": {
             "type": "string"
+          },
+          "replaced": {
+            "type": "boolean"
           }
         }
       },
