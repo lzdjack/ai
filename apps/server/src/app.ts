@@ -13,6 +13,7 @@ import { relayAcross } from './service/runner-relay.ts';
 import { apiErrorOf } from './routes/api-error.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { adminRoutes } from './routes/admin-routes.ts';
+import { encryptionRoutes } from './routes/encryption-routes.ts';
 import { ssoRoutes } from './routes/sso-routes.ts';
 import { adminWebRoutes } from './routes/admin-web.ts';
 import { desktopUpdateRoutes, desktopWebRoutes, mobileHostRoutes } from './routes/desktop-web.ts';
@@ -113,6 +114,7 @@ export function buildApp(o: {
   accountRoutes(app, o.db, o.accounts, notes);
   adminRoutes(app, o.db, o.accounts);
   ssoRoutes(app, o.db, { accounts: o.accounts, masterKey: o.sources.masterKey });
+  encryptionRoutes(app, o.db, o.accounts, o.sources.masterKey);
   if (o.adminWebDir && !adminWebRoutes(app, o.adminWebDir))
     app.log.warn(
       { dir: o.adminWebDir },

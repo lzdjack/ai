@@ -8,6 +8,8 @@
 // and opened (HostAccess.settings).
 import {
   configFields,
+  isSealed,
+  SEALED_PICK,
   settingFilled,
   type PluginSettingField,
   type PluginSettingLevel,
@@ -25,7 +27,7 @@ import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import { installedRow, mcpOf } from './custom-plugins.ts';
 import { manifestOf, moduleRows, type ModuleEntity } from './module-keys.ts';
 import { purgeSecret } from './oplog-service.ts';
-import { openSecret, sealSecret } from './secrets.ts';
+import { credentialOf, secretColumns } from './secrets.ts';
 
 type Scalar = string | number | boolean;
 /** `url`: the service's address when the secret was stored; missing: stored before secrets were bound */
@@ -242,22 +244,21 @@ export async function saveSettingsIn(
       delete next[k];
       continue;
     }
-    const value = valueOf(f, v);
+    // 数据加密 on: a secret field comes sealed on the client (`{ value }` to the workspace key)
+    const value = f.secret && isSealed(v) ? v : valueOf(f, v);
     if (!f.secret) {
-      next[k] = value;
+      next[k] = value as Scalar;
       continue;
     }
     if (value === '') continue; // keeps the stored secret
-    const sealed = sealSecret(masterKey, { value });
+    const sealed = await secretColumns(tx, masterKey, isSealed(value) ? value : { value });
     // given for the service where it is now
     const url = (await address()) ?? undefined;
     if (isRef(old)) {
       const [cur] = await tx.select().from(secretItems).where(eq(secretItems.id, old.$secret));
       if (cur?.ciphertext) {
         await updateRow(tx, ctx, secretItems, cur.id, {
-          ciphertext: sealed.ciphertext,
-          wrappedDek: sealed.wrappedDek,
-          hint: sealed.hint,
+          ...sealed,
           keyEpoch: cur.keyEpoch + 1,
         } as never);
         next[k] = { $secret: cur.id, ...(url ? { url } : {}) };
@@ -267,9 +268,7 @@ export async function saveSettingsIn(
     const secret = await insertRow(tx, ctx, secretItems, {
       credentialClass: req.scope === 'user' ? 'personal_exec' : 'workspace_secret',
       ownerUserId: req.scope === 'user' ? userId : null,
-      ciphertext: sealed.ciphertext,
-      wrappedDek: sealed.wrappedDek,
-      hint: sealed.hint,
+      ...sealed,
     });
     next[k] = { $secret: secret.id, ...(url ? { url } : {}) };
   }
@@ -328,11 +327,9 @@ export async function settingsFor(
       // given for an address the service is no longer at: never sent there (06 §12.7 第 8 条)
       if (await staleAt(v, address)) continue;
       const [s] = await tx.select().from(secretItems).where(eq(secretItems.id, v.$secret));
-      if (s?.ciphertext && s.wrappedDek)
-        out[f.key] = openSecret(masterKey, {
-          ciphertext: s.ciphertext,
-          wrappedDek: s.wrappedDek,
-        }).value;
+      const c = s ? credentialOf(masterKey, s) : null;
+      // sealed (数据加密): opened by the executor the plugin runs on, as the field's value
+      if (c) out[f.key] = isSealed(c) ? { ...c, [SEALED_PICK]: 'value' } : c.value;
     }
   }
   return out;

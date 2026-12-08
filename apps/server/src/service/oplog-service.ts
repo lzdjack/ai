@@ -49,6 +49,7 @@ import {
   releaseConfigs,
   repoTargets,
   repos,
+  credentialEnvelopes,
   secretItems,
   skillVersions,
   skills,
@@ -737,6 +738,8 @@ export async function purgeSecret(tx: Tx, ctx: ActorCtx, secretId: string | null
     { ciphertext: null, wrappedDek: null, rotationState: 'revoked_purged' } as never,
     { revertMode: 'non_revertible' },
   );
+  // a personal account sealed to release executors (数据加密): its copies go too
+  await tx.delete(credentialEnvelopes).where(eq(credentialEnvelopes.secretId, secretId));
 }
 
 /** Live work on a configuration row: deleting it now would pull the rug from under it. */

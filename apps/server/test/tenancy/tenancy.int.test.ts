@@ -107,7 +107,11 @@ function valueFor(table: CatalogTable, col: Column, space: Space): string | null
 }
 
 /** nullable columns a table's checks still ask for on an ordinary row (an evidence not uploaded by a person has its step) */
-const PAIRED: Record<string, string[]> = { evidences: ['node_run_id'] };
+const PAIRED: Record<string, string[]> = {
+  evidences: ['node_run_id'],
+  // the first allowed scope is a holder's own key, which has its owner and wrapped private half
+  recovery_keys: ['owner_user_id', 'encrypted_private_key'],
+};
 
 /** Makes sure every tenant table has at least one row in `space`, inserting a synthetic one if needed. */
 async function ensureRow(table: CatalogTable, space: Space): Promise<void> {

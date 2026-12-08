@@ -5,7 +5,9 @@
 import crypto from 'node:crypto';
 import {
   DEFAULT_RISK_RULES,
+  isSealed,
   KERNEL_GIT,
+  SEALED_PICK,
   ENROLL_TOKEN_PREFIX,
   STEP_OUTPUT_LIMIT,
   WORKSPACE_LOST,
@@ -54,7 +56,8 @@ import { ENV_LOGIN, envLoginRefs, loginFinished } from './env-account-service.ts
 import { codeSourceOf } from './plugins.ts';
 import { accessOf, bindingOf, slotServiceOf } from './code-slots.ts';
 import { headerOf } from '@cloudcraft/kernel-git';
-import { openSecret, sealToRunner } from './secrets.ts';
+import { carryOver } from './encryption-service.ts';
+import { credentialOf, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 import { usedSkills } from './skill-service.ts';
 import { applySupplementAcks, supplementsFor, unreadSupplements } from './supplement-service.ts';
@@ -172,6 +175,7 @@ async function insertKeys(
   epoch: number,
   keys: Record<string, string>,
 ) {
+  const out: (typeof runnerKeys.$inferSelect)[] = [];
   for (const [keyRole, publicKey] of Object.entries(keys)) {
     const der = Buffer.from(publicKey, 'base64');
     // a key that does not parse, or of the wrong kind, is refused now rather than at its first use
@@ -183,14 +187,17 @@ async function insertKeys(
     }
     if (kind !== (keyRole === 'attest' ? 'ed25519' : 'x25519'))
       throw new ApiFailure(400, 'runner.bad_key');
-    await insertRow(tx, ctx, runnerKeys, {
-      runnerId,
-      keyRole,
-      publicKey,
-      keyFingerprint: sha256hex(der),
-      epoch,
-    });
+    out.push(
+      await insertRow(tx, ctx, runnerKeys, {
+        runnerId,
+        keyRole,
+        publicKey,
+        keyFingerprint: sha256hex(der),
+        epoch,
+      }),
+    );
   }
+  return out;
 }
 
 /** The runner's keys in use (its key domain and attest). */
@@ -221,10 +228,12 @@ export async function rotateKeys(
         revokedAt: new Date(),
         revokedReason: 'rotated',
       });
-    await insertKeys(tx, ctx, auth.runnerId, epoch, {
+    const made = await insertKeys(tx, ctx, auth.runnerId, epoch, {
       [domain.keyRole]: req.exec_public_key,
       attest: req.attest_public_key,
     });
+    const next = made.find((k) => k.keyRole === domain.keyRole);
+    if (next) await carryOver(tx, ctx, domain, next.id, req);
     await updateRow(tx, ctx, runners, auth.runnerId, { authTokenHash: req.secret_sha256 });
     return { epoch };
   });
@@ -324,14 +333,12 @@ async function pluginsToRun(
       continue;
     }
     let env: CredentialEnvelope | null = null;
-    if (secret?.ciphertext && secret.wrappedDek) {
-      const value = openSecret(masterKey, {
-        ciphertext: secret.ciphertext,
-        wrappedDek: secret.wrappedDek,
-      });
+    const value = secret ? credentialOf(masterKey, secret) : null;
+    if (secret && value) {
       const key = await botKeyOf(tx, runnerId);
+      // sealed (数据加密): the executor opens it with its copy of the workspace key
       env = sealToRunner(key.publicKey, key.keyFingerprint, secret.id, {
-        env: value.env ?? {},
+        env: isSealed(value) ? { ...value, [SEALED_PICK]: 'env' } : (value.env ?? {}),
       });
       await tx
         .insert(secretDeliveries)
@@ -726,16 +733,14 @@ export async function fetchCredential(
     if (envRef) {
       // an environment account (06 §2.4): the secret as it was typed, for the browser sign-in
       const [secret] = await tx.select().from(secretItems).where(eq(secretItems.id, req.secret_id));
-      if (!secret?.ciphertext || !secret.wrappedDek)
-        throw new ApiFailure(404, 'runner.credential_gone');
+      const value = secret ? credentialOf(sources.masterKey, secret) : null;
+      if (!secret || !value) throw new ApiFailure(404, 'runner.credential_gone');
       if (secret.credentialClass !== 'workspace_secret')
         throw new ApiFailure(403, 'runner.credential_not_for_bot');
-      const value = openSecret(sources.masterKey, {
-        ciphertext: secret.ciphertext,
-        wrappedDek: secret.wrappedDek,
-      });
       const env = sealToRunner(key.publicKey, key.keyFingerprint, req.secret_id, {
-        secret: String(value.secret ?? ''),
+        secret: isSealed(value)
+          ? { ...value, [SEALED_PICK]: 'secret' }
+          : String(value.secret ?? ''),
       });
       await record(secret.keyEpoch);
       return env;
@@ -745,8 +750,8 @@ export async function fetchCredential(
       .from(secretItems)
       .innerJoin(connectors, eq(connectors.secretId, secretItems.id))
       .where(eq(secretItems.id, req.secret_id));
-    if (!row?.secret.ciphertext || !row.secret.wrappedDek)
-      throw new ApiFailure(404, 'runner.credential_gone');
+    const credential = row ? credentialOf(sources.masterKey, row.secret) : null;
+    if (!row || !credential) throw new ApiFailure(404, 'runner.credential_gone');
     if (row.secret.credentialClass === 'personal_exec')
       throw new ApiFailure(403, 'runner.credential_not_for_bot');
     const bound =
@@ -758,18 +763,20 @@ export async function fetchCredential(
       return { svc, key };
     }
     const plugin = codeSourceOf(await connectorsIn(tx, sources), row.connector.pluginId);
-    const credential = openSecret(sources.masterKey, {
-      ciphertext: row.secret.ciphertext,
-      wrappedDek: row.secret.wrappedDek,
-    });
     await record(row.secret.keyEpoch);
+    // the core's Git with a sealed token (数据加密): the executor opens it and makes the header itself
+    if (isSealed(credential) && row.connector.pluginId === KERNEL_GIT)
+      return sealToRunner(key.publicKey, key.keyFingerprint, req.secret_id, {
+        git_credential: credential,
+      });
     // asked between the transactions: a connector of a service answers over the network (06 §12.5)
     return { plugin, credential, key };
   });
   if ('plugin' in out && out.plugin && out.credential) {
     const h = await out.plugin.gitAuth(out.credential);
+    // a connector service's answer for a sealed token comes sealed to the workspace key
     return sealToRunner(out.key.publicKey, out.key.keyFingerprint, req.secret_id, {
-      git_http_header: `${h.header}: ${h.value}`,
+      ...(isSealed(h) ? { git_auth: h } : { git_http_header: `${h.header}: ${h.value}` }),
     });
   }
   if (!('svc' in out)) return out;

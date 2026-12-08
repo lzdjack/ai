@@ -32,11 +32,13 @@ import {
   RUNNER_MODEL_AUTH,
   UploadEvidenceRequest,
   type RunnerRpc,
+  RunnerSealedKeys,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import type { Static, TSchema } from 'typebox';
+import { Type, type Static, type TSchema } from 'typebox';
 import { RunnerAuthError, withRunnerTx, type Db } from '../db/client.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
+import { runnerSealedKeys } from '../service/encryption-service.ts';
 import { closeModelRound, openModelRound } from '../service/runner-model-service.ts';
 import {
   completeRoundStep,
@@ -199,6 +201,8 @@ export function runnerRoutes(
       ProviderCallResult,
     ),
     rotateKeys: rpc(RotateKeysRequest, (a, b) => rotateKeys(db, a, b), RotateKeysResponse),
+    // 数据加密 (M3r): its copy of the workspace key and the personal accounts sealed to it
+    sealedKeys: rpc(Type.Object({}), (a) => runnerSealedKeys(db, a), RunnerSealedKeys),
     // model rounds of an executor on another machine (M3j)
     openModelRound: rpc(
       OpenModelRoundRequest,

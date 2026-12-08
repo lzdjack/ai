@@ -123,6 +123,9 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/skills',
   'GET /v1/workspaces/{ws}/skills/{sid}',
   'GET /v1/workspaces/{ws}/projects/{id}/skills',
+  // 组织 · 数据加密（M3r）：只能看；装插件时填的密钥在手机上加密
+  'GET /v1/workspaces/{ws}/encryption',
+  'GET /v1/workspaces/{ws}/encryption/key',
 ];
 
 describe('openapi.json', () => {

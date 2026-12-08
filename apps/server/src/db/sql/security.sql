@@ -449,7 +449,7 @@ create trigger cc_audit_probe after insert or update or delete on projects for e
 alter table recovery_keys enable row level security;
 alter table recovery_keys force row level security;
 drop policy if exists cc_tenant on recovery_keys;
-create policy cc_tenant on recovery_keys using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (owner_user_id is null or owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+create policy cc_tenant on recovery_keys using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on recovery_keys;
 drop trigger if exists cc_append_only on recovery_keys;
 drop trigger if exists cc_visible_to_creator on recovery_keys;
@@ -844,6 +844,17 @@ drop trigger if exists cc_append_only on workspace_modules;
 drop trigger if exists cc_visible_to_creator on workspace_modules;
 drop trigger if exists cc_audit_probe on workspace_modules;
 create trigger cc_audit_probe after insert or update or delete on workspace_modules for each row execute function cc_audit_probe('workspace_id');
+
+-- workspace_recovery_escrows (workspace, audit)
+alter table workspace_recovery_escrows enable row level security;
+alter table workspace_recovery_escrows force row level security;
+drop policy if exists cc_tenant on workspace_recovery_escrows;
+create policy cc_tenant on workspace_recovery_escrows using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on workspace_recovery_escrows;
+drop trigger if exists cc_append_only on workspace_recovery_escrows;
+drop trigger if exists cc_visible_to_creator on workspace_recovery_escrows;
+drop trigger if exists cc_audit_probe on workspace_recovery_escrows;
+create trigger cc_audit_probe after insert or update or delete on workspace_recovery_escrows for each row execute function cc_audit_probe('workspace_id');
 
 -- workspace_sso_providers (workspace, audit, definer)
 alter table workspace_sso_providers enable row level security;

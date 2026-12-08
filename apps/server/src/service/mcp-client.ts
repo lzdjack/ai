@@ -10,9 +10,11 @@ import {
   SLOT_META,
   VIEW_META,
   EVENT_META,
+  hasSealed,
   type McpToolResult,
 } from '@cloudcraft/core-protocol';
 import { fetch, Response } from 'undici';
+import { ApiFailure } from './errors.ts';
 import { isRefused, outboundDispatcher, urlAllowed } from './outbound.ts';
 import { relayCall } from './runner-relay.ts';
 
@@ -427,6 +429,10 @@ export function mcpCall(
   structuredLimit = 60_000,
   expect?: ToolExpect,
 ): Promise<McpToolResult> {
+  // 数据加密 (M3r): a sealed secret is opened only by an executor holding the workspace key; a service
+  // anywhere else would get nothing it can use, so the plugin is paused rather than called
+  if (!target.runner && (hasSealed(args) || hasSealed(meta)))
+    return Promise.reject(new ApiFailure(409, 'encryption.plugin_paused'));
   return exchange(target, timeoutMs, async (ask) => {
     // tools/list only to check the tool against the manifest, in the same exchange (06 §12.7 第 2 条)
     if (expect) check(await listTools(ask), name, expect);
