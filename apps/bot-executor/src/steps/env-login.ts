@@ -2,10 +2,9 @@
 // step, fetch its secret as an envelope sealed to this executor's bot_exec key, open it here and sign
 // in from the browser container (no network; the host answers the page's requests). A refused password
 // or an expired cookie is a result, not a failed step: only "could not try at all" fails the step.
-import fs from 'node:fs';
 import { runBrowserLogin } from '@cloudcraft/browser-sandbox';
 import type { EnvLoginResult, EnvLoginTarget, StepAssignment } from '@cloudcraft/core-protocol';
-import { openFromServer } from '@cloudcraft/core-protocol/envelope';
+import type { SealedOpener } from '../runner/sealed.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import type { SlotPool } from '../runner/slots.ts';
 import type { RunnerCredentials, RunnerTransport } from '../runner/transport.ts';
@@ -15,7 +14,7 @@ export interface EnvLoginOptions {
   transport: RunnerTransport;
   creds: RunnerCredentials;
   /** this executor's bot_exec private key */
-  keyFile: string;
+  sealed: SealedOpener;
   sandbox: Sandbox;
   labels?: Record<string, string>;
   /** the sign-ins wait for a browser slot (06 §5.3a) */
@@ -59,7 +58,7 @@ export function envLogin(o: EnvLoginOptions): StepHandler {
             fence: step.fence,
             secret_id: t.credential_ref,
           });
-          secret = String(openFromServer(fs.readFileSync(o.keyFile, 'utf8'), env).secret ?? '');
+          secret = String((await o.sealed.opened(env)).secret ?? '');
         } catch (e) {
           results.push({
             ...ids,

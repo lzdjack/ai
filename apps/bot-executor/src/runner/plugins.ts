@@ -3,6 +3,8 @@
 // values for its environment, sealed to this executor's bot_exec key. The executor starts it on its own
 // loopback — an npm package with npx, an executable it downloads, or a container image — keeps it up,
 // reports how it is doing with the next heartbeat, and passes the server's calls to it (tunnel.ts).
+// Under 数据加密 the values and a call's credentials come sealed to the workspace key: opened here
+// (sealed.ts), and an answer that carries a credential goes back sealed to it.
 // Nothing listens anywhere but 127.0.0.1: the platform reaches the service only through the tunnel.
 //
 // A service runs as a process of the executor's user with a clean environment: PATH, its own HOME and
@@ -17,11 +19,13 @@ import { pipeline } from 'node:stream/promises';
 import {
   PLUGIN_BODY_LIMIT,
   PLUGIN_HEADERS,
+  SEAL_ANSWER,
   deployRunOf,
+  hasSealed,
   type RunnerPluginSpec,
   type RunnerPluginState,
 } from '@cloudcraft/core-protocol';
-import { openFromServer } from '@cloudcraft/core-protocol/envelope';
+import type { SealedOpener } from './sealed.ts';
 import type { PluginCall, PluginReply } from './tunnel.ts';
 
 /** how long a service may take to answer on its port (npx may download it first) */
@@ -58,8 +62,8 @@ interface Running {
 export interface PluginHostOptions {
   /** where services keep their homes and downloads */
   dir: string;
-  /** the executor's bot_exec private key (PEM): opens the environment */
-  keyFile: string;
+  /** opens the environment and sealed credentials in calls, with this executor's keys */
+  sealed: SealedOpener;
   runnerId: string;
   /** npm registry for npx; default npm's own */
   registry?: string;
@@ -68,6 +72,10 @@ export interface PluginHostOptions {
 
 export function pluginHost(o: PluginHostOptions) {
   const running = new Map<string, Running>();
+  /** environments being opened, by module and revision */
+  const opening = new Set<string>();
+  /** the revision of each service the server listed last */
+  const listed = new Map<string, string>();
   const tagOf = (moduleId: string) =>
     `cc-plugin-${o.runnerId.slice(0, 8)}-${moduleId.replace(/[^a-zA-Z0-9_.-]/g, '-')}`.slice(0, 63);
 
@@ -208,21 +216,30 @@ export function pluginHost(o: PluginHostOptions) {
     /** The services the server listed with a heartbeat: new ones start, gone ones stop. */
     apply(specs: RunnerPluginSpec[]) {
       const wanted = new Map(specs.map((s) => [s.module_id, s]));
+      listed.clear();
+      for (const s of specs) listed.set(s.module_id, s.revision);
       for (const r of [...running.values()]) if (!wanted.has(r.moduleId)) void stop(r);
       for (const s of specs) {
         const r = running.get(s.module_id);
         if (s.deploy && (!r || r.revision !== s.revision)) {
-          let values: Running['values'];
-          try {
-            values = s.deploy.env
-              ? ((openFromServer(fs.readFileSync(o.keyFile, 'utf8'), s.deploy.env).env ??
-                  {}) as Running['values'])
-              : {};
-          } catch {
-            o.log(`plugin ${s.module_id}: its environment could not be opened`);
-            continue;
-          }
-          launch(s.module_id, s.revision, s.deploy, values, r);
+          const tag = `${s.module_id}@${s.revision}`;
+          if (opening.has(tag)) continue;
+          opening.add(tag);
+          const deploy = s.deploy;
+          void (deploy.env ? o.sealed.opened(deploy.env) : Promise.resolve({ env: {} }))
+            .then((p) => {
+              // listed again with another revision, or no longer, while it was being opened
+              if (listed.get(s.module_id) === s.revision)
+                launch(
+                  s.module_id,
+                  s.revision,
+                  deploy,
+                  (p.env ?? {}) as Running['values'],
+                  running.get(s.module_id),
+                );
+            })
+            .catch(() => o.log(`plugin ${s.module_id}: its environment could not be opened`))
+            .finally(() => opening.delete(tag));
         } else if (r?.state === 'failed' && Date.now() >= r.retryAt)
           launch(r.moduleId, r.revision, r.deploy, r.values, r);
       }
@@ -238,36 +255,114 @@ export function pluginHost(o: PluginHostOptions) {
     },
     /** A call from the server, passed to the service on loopback. */
     async call(c: PluginCall): Promise<PluginReply> {
-      const r = running.get(c.moduleId);
-      if (r?.state !== 'running')
-        return {
-          status: 503,
-          headers: { 'content-type': 'text/plain' },
-          body: Buffer.from('this plugin service is not running here'),
-        };
-      const headers = Object.fromEntries(
-        Object.entries(c.headers).filter(([k]) =>
-          (PLUGIN_HEADERS as readonly string[]).includes(k.toLowerCase()),
-        ),
-      );
-      const res = await fetch(`http://127.0.0.1:${r.deploy.port}${c.path}`, {
-        method: c.method,
-        headers,
-        ...(c.method === 'POST' ? { body: new Uint8Array(c.body) } : {}),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(CALL_MS),
-      });
-      const back: Record<string, string> = {};
-      for (const k of ['content-type', 'mcp-session-id']) {
-        const v = res.headers.get(k);
-        if (v) back[k] = v;
+      const rpc = c.method === 'POST' ? rpcOf(c.body) : null;
+      const sealAnswer = rpc?.params?._meta?.[SEAL_ANSWER] === true;
+      if (rpc && hasSealed(rpc.params)) {
+        try {
+          rpc.params = (await o.sealed.unseal(rpc.params)) as typeof rpc.params;
+        } catch (e) {
+          return refused(rpc.id, (e as Error).message);
+        }
+        c = { ...c, body: Buffer.from(JSON.stringify(rpc)) };
       }
-      return { status: res.status, headers: back, body: await bodyOf(res) };
+      const reply = await passOn(c);
+      return sealAnswer && rpc ? sealed(reply, rpc.id) : reply;
     },
     async stop() {
       await Promise.all([...[...running.values()].map(stop), ...halting]);
     },
   };
+
+  async function passOn(c: PluginCall): Promise<PluginReply> {
+    const r = running.get(c.moduleId);
+    if (r?.state !== 'running')
+      return {
+        status: 503,
+        headers: { 'content-type': 'text/plain' },
+        body: Buffer.from('this plugin service is not running here'),
+      };
+    const headers = Object.fromEntries(
+      Object.entries(c.headers).filter(([k]) =>
+        (PLUGIN_HEADERS as readonly string[]).includes(k.toLowerCase()),
+      ),
+    );
+    const res = await fetch(`http://127.0.0.1:${r.deploy.port}${c.path}`, {
+      method: c.method,
+      headers,
+      ...(c.method === 'POST' ? { body: new Uint8Array(c.body) } : {}),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(CALL_MS),
+    });
+    const back: Record<string, string> = {};
+    for (const k of ['content-type', 'mcp-session-id']) {
+      const v = res.headers.get(k);
+      if (v) back[k] = v;
+    }
+    return { status: res.status, headers: back, body: await bodyOf(res) };
+  }
+
+  /**
+   * The answer with its structured content sealed to the workspace key and its text dropped: it
+   * carries a credential (a connector service's code.git_auth), which the platform must not read.
+   */
+  async function sealed(reply: PluginReply, id: unknown): Promise<PluginReply> {
+    const v = rpcAnswer(reply.body.toString('utf8'), id) as {
+      result?: { structuredContent?: unknown; isError?: unknown };
+    } | null;
+    const data = v?.result?.structuredContent;
+    if (!v?.result || v.result.isError === true || !data || typeof data !== 'object') return reply;
+    let answer;
+    try {
+      answer = await o.sealed.sealToWorkspace(data as Record<string, unknown>);
+    } catch (e) {
+      return refused(id, (e as Error).message);
+    }
+    return json({ ...v, result: { content: [], structuredContent: answer } });
+  }
+}
+
+type Rpc = { id?: unknown; params?: { _meta?: Record<string, unknown> } };
+function rpcOf(body: Buffer): Rpc | null {
+  try {
+    const v = JSON.parse(body.toString('utf8')) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Rpc) : null;
+  } catch {
+    return null; // not JSON: passed on as it is
+  }
+}
+
+const json = (v: unknown): PluginReply => ({
+  status: 200,
+  headers: { 'content-type': 'application/json' },
+  body: Buffer.from(JSON.stringify(v)),
+});
+
+/** A tool error the core reads as the service's own words. */
+const refused = (id: unknown, why: string) =>
+  json({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: why }] } });
+
+/** The JSON-RPC answer to `id` in a JSON body or in an event of a stream. */
+function rpcAnswer(text: string, id: unknown): Record<string, unknown> | null {
+  const mine = (s: string) => {
+    try {
+      const v = JSON.parse(s) as Record<string, unknown> | Record<string, unknown>[];
+      return (Array.isArray(v) ? v : [v]).find((x) => x?.id === id) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const whole = mine(text);
+  if (whole) return whole;
+  for (const e of text.split(/\r?\n\r?\n/)) {
+    const data = e
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trimStart())
+      .join('\n');
+    const hit = data && mine(data);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /**
