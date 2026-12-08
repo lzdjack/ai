@@ -11,7 +11,9 @@ import {
   reviewOf,
   secretFieldsOf,
   settingFilled,
+  SEALED,
   type AddModuleRecordRequest,
+  type CredentialEnvelope,
   type ApproveModulePermissionsRequest,
   type HostScope,
   type InstallModuleRequest,
@@ -78,7 +80,7 @@ import { recordPage, wireRecord } from './module-records.ts';
 import { saveSettingsIn, settingFields, settingsFor } from './plugin-settings-service.ts';
 import { bumpEpoch } from './org-service.ts';
 import { mcpUrlAllowed } from './mcp-client.ts';
-import { sealSecret } from './secrets.ts';
+import { secretColumns } from './secrets.ts';
 import { executorsSeen, pluginExecutors } from '../repo/runner-repo.ts';
 import {
   customOffers,
@@ -429,6 +431,8 @@ async function deployEnvOf(
   m: Module,
   choice: ServiceChoice,
   values: Record<string, string> | undefined,
+  /** 数据加密 on: `{ env }` sealed on the client; its names are checked there */
+  sealedEnv?: CredentialEnvelope,
 ): Promise<string | null> {
   const was = m.row?.deploySecretId ?? null;
   const drop = async () => {
@@ -439,6 +443,13 @@ async function deployEnvOf(
     return null;
   }
   const names = (mcpOf(m.pkg!).deploy?.env ?? []).map((e) => e.name);
+  if (sealedEnv) {
+    if (values !== undefined) throw new ApiFailure(400, 'module.deploy_env_twice');
+    const cols = await secretColumns(tx, s.masterKey, { [SEALED]: sealedEnv });
+    await drop();
+    return (await insertRow(tx, ctx, secretItems, { credentialClass: 'workspace_secret', ...cols }))
+      .id;
+  }
   if (values === undefined && m.row?.runBy === 'executor' && (was || !names.length)) return was;
   const given = values ?? {};
   const strays = Object.keys(given).filter((k) => !names.includes(k));
@@ -449,12 +460,10 @@ async function deployEnvOf(
     throw new ApiFailure(400, 'module.deploy_env_required', { names: missing.join(', ') });
   await drop();
   if (!names.length) return null;
-  const sealed = sealSecret(s.masterKey, { env: given });
+  const sealed = await secretColumns(tx, s.masterKey, { env: given });
   const secret = await insertRow(tx, ctx, secretItems, {
     credentialClass: 'workspace_secret',
-    ciphertext: sealed.ciphertext,
-    wrappedDek: sealed.wrappedDek,
-    hint: sealed.hint,
+    ...sealed,
   });
   return secret.id;
 }
@@ -748,7 +757,15 @@ const installing =
       req.service_url,
       req.runner_id,
     );
-    const deploySecretId = await deployEnvOf(tx, ctx, s, m, service, req.deploy_env);
+    const deploySecretId = await deployEnvOf(
+      tx,
+      ctx,
+      s,
+      m,
+      service,
+      req.deploy_env,
+      req.sealed_deploy_env,
+    );
     // the secrets agreed to, each named by the manifest (06 §12.7 第 8 条)
     const secrets = req.secrets ?? (filled ? [] : secretFieldsOf(manifest).map((f) => f.key));
     const strays = secrets.filter((k) => !secretFieldsOf(manifest).some((f) => f.key === k));
@@ -867,7 +884,15 @@ export function setModuleRuntime(
     const url = runBy === 'self' ? (req.service_url ?? m.row.serviceUrl) : req.service_url;
     const runner = runBy === 'executor' ? (req.runner_id ?? m.row.runnerId) : req.runner_id;
     const service = await serviceChoice(tx, m, ctx.workspaceId, runBy, url, runner);
-    const deploySecretId = await deployEnvOf(tx, ctx, s, m, service, req.deploy_env);
+    const deploySecretId = await deployEnvOf(
+      tx,
+      ctx,
+      s,
+      m,
+      service,
+      req.deploy_env,
+      req.sealed_deploy_env,
+    );
     const callLimits = req.call_limits === undefined ? m.row.callLimits : req.call_limits;
     const row = await updateRow(
       tx,

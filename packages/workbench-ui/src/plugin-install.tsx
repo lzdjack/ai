@@ -24,6 +24,7 @@ import {
   DownloadIcon,
   KeyIcon,
   LockIcon,
+  VaultIcon,
   MonitorIcon,
   ServerIcon,
   ShieldIcon,
@@ -35,6 +36,7 @@ import { Drawer } from './onboarding-drawers.tsx';
 import { ago } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
 import { roleName } from './org-parts.tsx';
+import { SealedNote, useSealed } from './sealed.tsx';
 import { PluginMark } from './plugin-slots.tsx';
 import { Dialog } from './review-dialogs.tsx';
 import { Pick as PickMenu, SmallDialog } from './settings-parts.tsx';
@@ -241,17 +243,20 @@ function FieldInput(p: {
       />
     );
   return (
-    <label className="ob-dinp">
-      {f.secret ? <LockIcon width={15} height={15} /> : null}
-      <input
-        className={f.secret || f.type === 'number' ? 'mono' : undefined}
-        type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
-        autoComplete="off"
-        aria-label={f.title}
-        value={typeof v === 'string' ? v : ''}
-        onChange={(e) => p.onChange(e.target.value)}
-      />
-    </label>
+    <>
+      <label className="ob-dinp">
+        {f.secret ? <LockIcon width={15} height={15} /> : null}
+        <input
+          className={f.secret || f.type === 'number' ? 'mono' : undefined}
+          type={f.secret ? 'password' : f.type === 'number' ? 'number' : 'text'}
+          autoComplete="off"
+          aria-label={f.title}
+          value={typeof v === 'string' ? v : ''}
+          onChange={(e) => p.onChange(e.target.value)}
+        />
+      </label>
+      {f.secret ? <SealedNote /> : null}
+    </>
   );
 }
 
@@ -267,6 +272,19 @@ export const waysOf = (s: Service): RunBy[] => [
   ...(executorDeployable(s.deploy) ? (['executor'] as const) : []),
 ];
 
+/**
+ * 数据加密 on and the plugin is handed secrets (secret settings, or connections of a type it serves):
+ * only the workspace's executors can open them, so it runs there or not at all (encryption.plugin_paused).
+ */
+export function useExecutorOnly(m: ModuleRow) {
+  const sealed = useSealed();
+  return (
+    sealed &&
+    (fieldsOf(m).some((f) => f.secret) ||
+      (m.contributes.connectors ?? []).some((c) => c.id !== undefined))
+  );
+}
+
 /** 用谁的服务 as a drawer has it so far. */
 export interface ServiceChoice {
   runBy: RunBy;
@@ -276,10 +294,13 @@ export interface ServiceChoice {
 }
 
 /** What a drawer starts from: what is in use once installed, else the author's when on offer. */
-export function firstChoice(s: Service): ServiceChoice {
+export function firstChoice(s: Service, executorOnly = false): ServiceChoice {
   const ways = waysOf(s);
   return {
-    runBy: s.run_by ?? (ways.includes('author') ? 'author' : (ways[0] ?? 'self')),
+    runBy:
+      executorOnly && ways.includes('executor')
+        ? 'executor'
+        : (s.run_by ?? (ways.includes('author') ? 'author' : (ways[0] ?? 'self'))),
     url: s.service_url ?? '',
     runner: s.executor?.id ?? '',
     env: {},
@@ -291,7 +312,13 @@ const keepsEnv = (s: Service, c: ServiceChoice) =>
   s.run_by === 'executor' && s.executor?.id === c.runner;
 
 /** Why the choice cannot be sent yet, or null. */
-export function choiceProblem(s: Service, c: ServiceChoice, t: ReturnType<typeof useT>) {
+export function choiceProblem(
+  s: Service,
+  c: ServiceChoice,
+  t: ReturnType<typeof useT>,
+  executorOnly = false,
+) {
+  if (executorOnly && c.runBy !== 'executor') return t('e2e.svc_note');
   if (c.runBy === 'self' && !c.url.trim()) return t('mk.svc.url_missing');
   if (c.runBy !== 'executor') return null;
   if (!c.runner) return t('mk.svc.exec_missing');
@@ -498,7 +525,10 @@ export function RuntimeDrawer(p: {
 }) {
   const t = useT();
   const s = p.m.service;
-  const [choice, setChoice] = useState<ServiceChoice | null>(() => (s ? firstChoice(s) : null));
+  const executorOnly = useExecutorOnly(p.m);
+  const [choice, setChoice] = useState<ServiceChoice | null>(() =>
+    s ? firstChoice(s, executorOnly) : null,
+  );
   const executors = useExecutors(s, p.loadExecutors);
   // 换一台执行器: another one, connected first, once the list is in
   useEffect(() => {
@@ -508,7 +538,7 @@ export function RuntimeDrawer(p: {
     if (next) setChoice({ ...choice, runBy: 'executor', runner: next.id });
   }, [executors]);
   if (!s || !choice) return null;
-  const problem = choiceProblem(s, choice, t);
+  const problem = choiceProblem(s, choice, t, executorOnly);
   return (
     <Drawer
       icon={<PluginMark item={markOf(p.m)} size={40} />}
@@ -541,7 +571,13 @@ export function RuntimeDrawer(p: {
         </>
       }
     >
-      <ServiceSection s={s} value={choice} executors={executors} onChange={setChoice} />
+      <ServiceSection
+        s={s}
+        value={choice}
+        executors={executors}
+        executorOnly={executorOnly}
+        onChange={setChoice}
+      />
       {p.error ? <div className="ob-err">{p.error}</div> : null}
     </Drawer>
   );
@@ -552,13 +588,15 @@ function ServicePicker(p: {
   s: Service;
   value: ServiceChoice;
   executors: ModuleExecutor[] | null;
+  executorOnly?: boolean;
   onChange: (v: ServiceChoice) => void;
 }) {
   const t = useT();
   const icons = { author: ServerIcon, self: ShieldIcon, executor: MonitorIcon } as const;
   const c = p.value;
+  const off = (x: RunBy) => !!p.executorOnly && x !== 'executor';
   const pick = (runBy: RunBy) => {
-    if (runBy === c.runBy) return;
+    if (runBy === c.runBy || off(runBy)) return;
     const first = p.executors?.find((r) => r.online) ?? p.executors?.[0];
     p.onChange({ ...c, runBy, runner: c.runner || (first?.id ?? '') });
   };
@@ -566,14 +604,16 @@ function ServicePicker(p: {
     <div className="col g8" role="radiogroup" aria-label={t('mk.svc.title')}>
       {waysOf(p.s).map((x) => {
         const Icon = icons[x];
-        const on = c.runBy === x;
+        // one that can't be picked never shows as picked, even when it is the only way
+        const on = c.runBy === x && !off(x);
         return (
           <div
             key={x}
             role="radio"
-            tabIndex={0}
+            tabIndex={off(x) ? -1 : 0}
             aria-checked={on}
-            className={`row g10 mk-opt mk-svc${on ? ' is-on' : ''}`}
+            aria-disabled={off(x) || undefined}
+            className={`row g10 mk-opt mk-svc${on ? ' is-on' : ''}${off(x) ? ' is-off' : ''}`}
             onClick={() => pick(x)}
             onKeyDown={(e) => {
               if (e.target === e.currentTarget && (e.key === ' ' || e.key === 'Enter')) pick(x);
@@ -585,8 +625,14 @@ function ServicePicker(p: {
             </span>
             <span className="col grow" style={{ gap: 3, minWidth: 0 }}>
               <span className="f13 w7">{t(`mk.svc.${x}`)}</span>
-              <span className="f12 t2">{t(`mk.svc.${x}_sub`)}</span>
-              {x === 'self' ? (
+              <span className="f12 t2">
+                {off(x)
+                  ? t('e2e.svc_off')
+                  : p.executorOnly
+                    ? t('e2e.svc_exec_sub')
+                    : t(`mk.svc.${x}_sub`)}
+              </span>
+              {x === 'self' && !off(x) ? (
                 <label className="ob-dinp mk-svc-url">
                   <input
                     value={c.url}
@@ -621,6 +667,12 @@ function ServicePicker(p: {
           </div>
         );
       })}
+      {p.executorOnly ? (
+        <div className="row g8 wb-sealed-note is-warn">
+          <VaultIcon width={14} height={14} />
+          <span>{t('e2e.svc_note')}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -688,6 +740,7 @@ export function ServiceSection(p: {
   s: Service;
   value: ServiceChoice;
   executors: ModuleExecutor[] | null;
+  executorOnly?: boolean;
   onChange: (v: ServiceChoice) => void;
 }) {
   const t = useT();
@@ -733,11 +786,14 @@ export function InstallDrawer(p: {
     () => new Set(m.host_scopes.map((x) => x.scope)),
   );
   const service = m.service;
+  const executorOnly = useExecutorOnly(m);
   const [choice, setChoice] = useState<ServiceChoice>(() =>
-    service ? firstChoice(service) : { runBy: 'author', url: '', runner: '', env: {} },
+    service
+      ? firstChoice(service, executorOnly)
+      : { runBy: 'author', url: '', runner: '', env: {} },
   );
   const executors = useExecutors(service, p.loadExecutors);
-  const noService = service ? choiceProblem(service, choice, t) : null;
+  const noService = service ? choiceProblem(service, choice, t, executorOnly) : null;
   const missing = [
     ...ours,
     ...secrets.filter((f) => f.scope === 'workspace' && agreed.has(f.key)),
@@ -814,7 +870,13 @@ export function InstallDrawer(p: {
       }
     >
       {service ? (
-        <ServiceSection s={service} value={choice} executors={executors} onChange={setChoice} />
+        <ServiceSection
+          s={service}
+          value={choice}
+          executors={executors}
+          executorOnly={executorOnly}
+          onChange={setChoice}
+        />
       ) : null}
       {secrets.length ? (
         <div className="col">

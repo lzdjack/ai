@@ -3,6 +3,7 @@
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
+  ReleaseRunnerKeyList,
   DomainJoin,
   RegisterResult,
   PluginMarket,
@@ -132,6 +133,13 @@ import type {
   SkillCalls,
 } from '@cloudcraft/workbench-ui';
 import { host } from './host.ts';
+import {
+  sealedCredential,
+  sealedDeployEnv,
+  sealedEnvSecret,
+  sealedPersonal,
+  sealedSettings,
+} from './sealing.ts';
 
 const KEY = 'cc.session';
 
@@ -402,9 +410,21 @@ export function onboardingCalls(ws: string): OnboardingCalls {
   return {
     plugins: () => call<Page<PluginInfo>>('GET', `${w}/plugins`).then((r) => r.items),
     connectors: () => call<Page<ConnectorRow>>('GET', `${w}/connectors`).then((r) => r.items),
-    verify: (v) => call<VerifyResult>('POST', `${w}/connectors/verify`, v),
-    createConnector: (v) => call<ConnectorRow>('POST', `${w}/connectors`, v),
-    updateConnector: (id, body) => call<ConnectorRow>('PATCH', `${w}/connectors/${id}`, body),
+    verify: async (v) =>
+      call<VerifyResult>('POST', `${w}/connectors/verify`, {
+        ...v,
+        credential: await sealedCredential(ws, 'connector', v.credential),
+      }),
+    createConnector: async (v) =>
+      call<ConnectorRow>('POST', `${w}/connectors`, {
+        ...v,
+        credential: await sealedCredential(ws, 'connector', v.credential),
+      }),
+    updateConnector: async (id, body) =>
+      call<ConnectorRow>('PATCH', `${w}/connectors/${id}`, {
+        ...body,
+        credential: await sealedCredential(ws, 'connector', body.credential),
+      }),
     deleteConnector: (id) => call<DeleteResult>('DELETE', `${w}/connectors/${id}`),
     remoteRepos: (id, q) =>
       call<Page<RemoteRepo>>(
@@ -429,12 +449,20 @@ export function onboardingCalls(ws: string): OnboardingCalls {
       call<EnvironmentRow>('POST', `${w}/projects/${id}/environments`, v),
     envAccounts: (id) =>
       call<Page<EnvAccountRow>>('GET', `${w}/projects/${id}/env-accounts`).then((r) => r.items),
-    createEnvAccount: (id, env, body) =>
-      call('POST', `${w}/projects/${id}/environments/${env}/accounts`, body),
-    tryEnvAccount: (id, env, body) =>
-      call('POST', `${w}/projects/${id}/environments/${env}/accounts/try`, body),
-    updateEnvAccount: (id, account, body) =>
-      call('PATCH', `${w}/projects/${id}/env-accounts/${account}`, body),
+    createEnvAccount: async (id, env, body) =>
+      call(
+        'POST',
+        `${w}/projects/${id}/environments/${env}/accounts`,
+        await sealedEnvSecret(ws, body),
+      ),
+    tryEnvAccount: async (id, env, body) =>
+      call(
+        'POST',
+        `${w}/projects/${id}/environments/${env}/accounts/try`,
+        await sealedEnvSecret(ws, body),
+      ),
+    updateEnvAccount: async (id, account, body) =>
+      call('PATCH', `${w}/projects/${id}/env-accounts/${account}`, await sealedEnvSecret(ws, body)),
     deleteEnvAccount: (id, account) =>
       call<unknown>('DELETE', `${w}/projects/${id}/env-accounts/${account}`),
     healthCheck: () => call<HealthCheckResponse>('POST', `${w}/onboarding/health-check`),
@@ -559,7 +587,14 @@ export function platformCalls(ws: string): PlatformCalls {
       call<{ items: RunnerStep[] }>('GET', `${w}/runners/${id}/steps`).then((r) => r.items),
     opsMetrics: () => call<OpsMetrics>('GET', `${w}/ops/metrics`),
     accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
-    saveAccount: (id, credential) => call<unknown>('PUT', `${w}/me/accounts/${id}`, { credential }),
+    saveAccount: async (id, credential, keyIds) =>
+      call<unknown>('PUT', `${w}/me/accounts/${id}`, {
+        credential: await sealedPersonal(ws, id, credential, keyIds),
+      }),
+    accountRunners: (id) =>
+      call<ReleaseRunnerKeyList>('GET', `${w}/encryption/release-runners?connector_id=${id}`).then(
+        (r) => r.items,
+      ),
     verifyAccount: (id) => call<PersonalAccountCheck>('POST', `${w}/me/accounts/${id}/verify`),
     removeAccount: (id) => call<unknown>('DELETE', `${w}/me/accounts/${id}`),
     capabilities: () => call<MyCapabilities>('GET', `${w}/me/capabilities`),
@@ -611,8 +646,16 @@ export function pluginCalls(ws: string): PluginCalls {
         'GET',
         `${w}/modules/${encodeURIComponent(id)}/settings${projectId ? `?project_id=${projectId}` : ''}`,
       ),
-    saveSettings: (id, body) =>
-      call<PluginSettingsView>('PUT', `${w}/modules/${encodeURIComponent(id)}/settings`, body),
+    saveSettings: async (id, body) =>
+      call<PluginSettingsView>(
+        'PUT',
+        `${w}/modules/${encodeURIComponent(id)}/settings`,
+        await sealedSettings(ws, id, body, () =>
+          call<PluginSettingsView>('GET', `${w}/modules/${encodeURIComponent(id)}/settings`).then(
+            (v) => v.fields.filter((f) => f.secret).map((f) => f.key),
+          ),
+        ),
+      ),
   };
 }
 
@@ -657,11 +700,13 @@ export function marketCalls(ws: string): MarketCalls {
       people: () => intakeCalls(ws).people(),
     },
     modules: () => call<ModuleList>('GET', w),
-    install: (id, body) => call<ModuleRow>('POST', `${of(id)}/install`, body),
+    install: async (id, body) =>
+      call<ModuleRow>('POST', `${of(id)}/install`, await sealedDeployEnv(ws, id, body)),
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),
     executors: () =>
       call<ModuleExecutorList>('GET', `/v1/workspaces/${ws}/module-executors`).then((l) => l.items),
-    setRuntime: (id, body) => call<ModuleRow>('PUT', `${of(id)}/runtime`, body),
+    setRuntime: async (id, body) =>
+      call<ModuleRow>('PUT', `${of(id)}/runtime`, await sealedDeployEnv(ws, id, body)),
     upgrade: (id, rev, approve) => {
       const q = new URLSearchParams({
         ...(rev === null ? {} : { rev: String(rev) }),
@@ -818,8 +863,10 @@ export function deliveryCalls(ws: string) {
     releaseProd: (id: string) => call<unknown>('POST', `${d(id)}/production`),
     retry: (id: string, node_key: string) => call<unknown>('POST', `${d(id)}/retry`, { node_key }),
     accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
-    saveAccount: (connectorId: string, credential: Record<string, string>) =>
-      call<unknown>('PUT', `${w}/me/accounts/${connectorId}`, { credential }),
+    saveAccount: async (connectorId: string, credential: Record<string, string>) =>
+      call<unknown>('PUT', `${w}/me/accounts/${connectorId}`, {
+        credential: await sealedPersonal(ws, connectorId, credential),
+      }),
     /** people who can retest; empty when the caller may not list members */
     members: () =>
       call<Page<{ user_id: string; display_name: string; status: string }>>(

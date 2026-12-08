@@ -527,7 +527,8 @@ export async function fetchStepSecrets(
     const shared = await openConnector(tx, s, connectorId);
     // the core's own Git has no personal accounts: it merges with the repository's token (06 §12.5)
     const own = isKernelConnector(shared.connector.pluginId);
-    const personal = !own && userId ? await openPersonal(tx, s, connectorId, userId) : null;
+    const personal =
+      !own && userId ? await openPersonal(tx, s, connectorId, userId, auth.runnerId) : null;
     if (!own && !personal)
       throw new ApiFailure(409, 'delivery.account_missing', { connector_ids: [connectorId] });
     const [key] = await tx

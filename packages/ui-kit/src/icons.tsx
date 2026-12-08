@@ -732,3 +732,14 @@ export const ImageIcon = line(
     <path d="M21 15l-5-5L5 21" />
   </>,
 );
+
+/** a safe: 数据加密, the workspace key (M3r) */
+export const VaultIcon = line(
+  16,
+  2,
+  <>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <circle cx="12" cy="12" r="3" />
+    <path d="M12 9V7.5M12 16.5V15M15 12h1.5M7.5 12H9M7 21v1M17 21v1" />
+  </>,
+);

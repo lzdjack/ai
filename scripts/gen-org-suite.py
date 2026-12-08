@@ -437,6 +437,7 @@ WEB_ADMIN_NAV_M2 = [
     ("layers", "配置下发与锁定", "", "scoped"),
     ("globe", "域名验证", "", "domains"),
     ("key", "单点登录", "", "sso"),
+    ("vault", "数据加密", "", "encryption"),
     ("shield", "安全审计", "", "audit"),
 ]
 WEB_ADMIN_SIDE_BLUEPRINT = '''<div class="card" style="padding:10px 11px;gap:4px">
@@ -2242,6 +2243,111 @@ def build_web_admin_sso(saml=False):
     return web_admin_wrap("企业管理后台 · 单点登录", "/admin/sso", "sso", body,
                           nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
 
+
+
+def build_web_admin_encryption():
+    """M3r 数据加密（端到端加密已打开）：加密范围、托管人、执行器拿到空间密钥的情况。"""
+    tag = lambda cls, t: f'<span class="tag {cls}" style="height:22px;font-size:11px;width:max-content;flex:none">{t}</span>'
+    btn = lambda t, cls="cc-btn-sec": f'<span class="cc-btn cc-btn-sm {cls}">{t}</span>'
+
+    def scope_row(on, title, sub):
+        ic = (I("check", 13, 2.6, "color:var(--ink-green)") if on
+              else I("x", 13, 2.6, "color:var(--text-3)"))
+        return f'''<div class="row g10" style="align-items:flex-start;padding:7px 0">
+  <span style="width:20px;height:20px;border-radius:6px;display:flex;align-items:center;justify-content:center;flex:none;background:{"color-mix(in srgb,var(--green) 14%,transparent)" if on else "var(--fill)"}">{ic}</span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6">{title}</span><span class="f11 t3" style="margin-top:2px;line-height:1.5">{sub}</span></div>
+</div>'''
+
+    def person(name, grad, sub, st, ops=""):
+        return f'''<div class="row g10" style="height:52px;border-bottom:1px solid var(--hair)">
+  <span class="av" style="width:30px;height:30px;border-radius:50%;background:linear-gradient(155deg,{grad});color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none">{name[0]}</span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6 ell">{name}</span><span class="f11 t3 ell" style="margin-top:2px">{sub}</span></div>
+  {st}{ops}
+</div>'''
+
+    def runner(name, sub, st, ops=""):
+        return f'''<div class="row g10" style="height:52px;border-bottom:1px solid var(--hair)">
+  <span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:var(--fill);color:var(--text-2);flex:none">{I("server",15,2)}</span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6 ell">{name}</span><span class="f11 t3 ell" style="margin-top:2px">{sub}</span></div>
+  {st}{ops}
+</div>'''
+
+    left = f'''      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="row g10">
+          <div class="col grow"><span class="f16 w7">保存方式</span><span class="f11 t3" style="margin-top:3px">空间里的账号和令牌怎么保存</span></div>
+          {tag("tg-g", "端到端加密 · 已打开")}
+        </div>
+        <div class="cc-seg cc-seg-sm" style="width:max-content"><span>平台托管</span><span class="on">端到端加密</span></div>
+        <div class="f12 t2" style="line-height:1.6">账号和令牌在填写的那台电脑或手机上就加密好，只有本空间的执行器解得开。平台和运维人员都看不到原文，数据库被拖走也没用。</div>
+        <div class="col" style="gap:0;padding:4px 12px;border-radius:12px;background:var(--fill)">
+          {scope_row(True, "代码源、发布、收单这些连接器的账号和令牌", "调用改由执行器来做：平台把加密的令牌交给执行器，执行器解开后调用")}
+          {scope_row(True, "测试环境账号", "只在执行器复现问题时解开")}
+          {scope_row(True, "插件设置里的密钥", "插件要跑在我们的执行器上；由作者托管的插件拿不到密钥")}
+          {scope_row(True, "个人执行账号", "只加密给本人核对过的发布执行器，托管人也解不开")}
+          {scope_row(False, "模型令牌、单点登录的客户端密钥、插件市场的读取令牌", "调用模型、登录和读市场都在平台上做，仍由平台托管")}
+        </div>
+        <div class="row g10" style="padding:10px 12px;border-radius:12px;border:1px solid var(--hair)">
+          <span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--ink-green);flex:none">{I("vault",15,2)}</span>
+          <div class="col grow" style="min-width:0"><span class="f12 w6">空间密钥</span><span class="f11 t3" style="margin-top:2px">指纹 <span class="mono">5D19 · 8A2C · F0B7</span> · 12-03 林某打开端到端加密时生成</span></div>
+          <span class="f11 t3" style="flex:none">平台只存公开的一半</span>
+        </div>
+        <span class="grow"></span>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--orange) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 26%,transparent)">
+          {I("alert",14,2.2,"color:var(--ink-orange);flex:none")}
+          <div class="f11 t2 grow" style="line-height:1.55">插件<b>「需求看板」</b>由作者托管，端到端加密下拿不到它的密钥，已暂停使用。改成跑在我们的执行器上就能恢复。</div>
+          <span class="f11 lnk w6" style="flex:none">去改 ›</span>
+        </div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+          {I("lock",14,2.2,"color:var(--text-3);flex:none")}
+          <div class="f11 t2 grow" style="line-height:1.55">改回平台托管时，由托管人在自己电脑上把账号和令牌解开，交回平台重新保存。</div>
+        </div>
+      </div>
+'''
+    holders = "".join([
+        person("林某（你）", "#3478F6,#5B21B6", "恢复码已保存 · 这台电脑有密钥", tag("tg-g", "可用")),
+        person("周某", "#F59E0B,#EF4444", "恢复码已保存 · 12-06 换了新电脑，还没找回", tag("tg-o", "待找回"), btn("提醒他", "cc-btn-ghost")),
+    ])
+    runners = "".join([
+        runner("团队执行器 · 上海机房 1", "指纹 <span class='mono'>7F3A · 9C21 · 44E0</span> · 在线", tag("tg-g", "已拿到密钥")),
+        runner("发布执行器", "指纹 <span class='mono'>B812 · 0D5C · E7A9</span> · 在线", tag("tg-g", "已拿到密钥")),
+        runner("团队执行器 · 测试机", "指纹 <span class='mono'>E05B · 72D1 · 9F3C</span> · 3 天前在线", tag("tg-n", "已拿到密钥 · 离线")),
+        runner("团队执行器 · 上海机房 2", "指纹 <span class='mono'>31C8 · A0F4 · 6B2D</span> · 今天 10:12 登记", tag("tg-o", "等核对指纹"), btn("核对", "cc-btn-pri")),
+    ])
+    right = f'''      <div class="col" style="gap:14px;min-height:0">
+        <div class="wcard" style="padding:14px 16px;gap:8px">
+          <div class="row g8">
+            <div class="col grow"><span class="f14 w7">托管人</span><span class="f11 t3" style="margin-top:2px">丢了设备时，凭自己的恢复码找回空间密钥的人</span></div>
+            <span class="cc-btn cc-btn-sm cc-btn-sec">{I("plus",12,2.4)}添加托管人</span>
+          </div>
+          <div class="col">{holders}</div>
+          <div class="f11 t3" style="line-height:1.55">至少两位：只有一位托管人时，他的设备和恢复码都丢了，空间里的账号和令牌就只能重新填。</div>
+        </div>
+        <div class="wcard" style="padding:14px 16px;gap:8px;flex:1">
+          <div class="row g8">
+            <div class="col grow"><span class="f14 w7">执行器</span><span class="f11 t3" style="margin-top:2px">新登记的执行器要托管人核对指纹后才拿得到空间密钥</span></div>
+          </div>
+          <div class="col">{runners}</div>
+          <span class="grow"></span>
+          <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+            {I("monitor",14,2.2,"color:var(--text-3);flex:none")}
+            <div class="f11 t2 grow" style="line-height:1.55">指纹在执行器那台机器上看：运行 <span class="mono">cloudcraft-runner fingerprint</span>，或者桌面客户端「设置 → 执行器」。两边一致再点确认。</div>
+          </div>
+        </div>
+      </div>
+'''
+    body = f'''<div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">数据加密</span>
+        <div class="f12 t3" style="margin-top:2px">决定平台能不能看到空间里的账号和令牌。只有空间拥有者能改；改动记进安全审计。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)">
+{left}{right}
+    </div>'''
+    return web_admin_wrap("企业管理后台 · 数据加密", "/admin/encryption", "encryption", body,
+                          nav_items=WEB_ADMIN_NAV_M2, side_bottom=admin_user_card(), pill=None, back_link=False)
+
+
 FILES = {
     "pc-org-defaults.html": build_org_defaults(),
     "pc-member-edit.html": build_member_edit(),
@@ -2261,6 +2367,7 @@ FILES = {
     "web-admin-domain-join.html": build_web_admin_domain_join(),
     "web-admin-sso.html": build_web_admin_sso(),
     "web-admin-sso-saml.html": build_web_admin_sso(saml=True),
+    "web-admin-encryption.html": build_web_admin_encryption(),
     "web-admin-group.html": build_web_admin_group(),
     "web-admin-domain-join-approve.html": build_web_admin_domain_join(approve=True),
     "web-admin-group-admins.html": build_web_admin_group_admins(),

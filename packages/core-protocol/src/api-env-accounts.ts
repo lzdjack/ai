@@ -3,6 +3,7 @@
 // the data permission people granted it. The secret itself is sealed (06 §2.10, bot_exec domain) and
 // only reaches an executor as an envelope; the Bot's sign-in result is written back to the account.
 import { Type, type Static } from 'typebox';
+import { CredentialEnvelope } from './connectors.ts';
 
 export const ENV_CREDENTIAL_TYPES = ['password', 'cookie'] as const;
 export const DATA_PERMISSIONS = ['read_only', 'read_write'] as const;
@@ -23,7 +24,9 @@ export const CreateEnvAccountRequest = Type.Object(
     /** required for a password; a cookie's account is recognised by the Bot */
     account_name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
     /** the password, or the cookie as a Cookie header string or a JSON export */
-    secret: Type.String({ minLength: 1, maxLength: 16000 }),
+    secret: Type.Optional(Type.String({ minLength: 1, maxLength: 16000 })),
+    /** 数据加密 on: the same sealed on the client to the workspace key (`{ secret }`), in its place */
+    sealed_secret: Type.Optional(CredentialEnvelope),
     data_permission: DataPermission,
   },
   { additionalProperties: false },
@@ -37,6 +40,7 @@ export const UpdateEnvAccountRequest = Type.Object(
     /** a new secret replaces the old one (the old ciphertext is destroyed); left out keeps it */
     credential_type: Type.Optional(CredentialType),
     secret: Type.Optional(Type.String({ minLength: 1, maxLength: 16000 })),
+    sealed_secret: Type.Optional(CredentialEnvelope),
     data_permission: Type.Optional(DataPermission),
   },
   { additionalProperties: false },

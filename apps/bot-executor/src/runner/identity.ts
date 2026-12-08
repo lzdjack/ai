@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { RUNNER_SECRET_PREFIX } from '@cloudcraft/core-protocol';
+import { RUNNER_SECRET_PREFIX, type RotateKeysRequest } from '@cloudcraft/core-protocol';
 import type { RunnerCredentials, RunnerTransport } from './transport.ts';
 
 type KeyRole = 'bot_exec' | 'release_exec';
@@ -141,11 +141,15 @@ export async function rotateIdentity(o: {
   transport: RunnerTransport;
   creds: RunnerCredentials;
   keyRole?: KeyRole;
+  /** 数据加密: what is sealed to the old key, sealed again to the new one (sealed.ts carry) */
+  carry?: (newPublicKey: string) => Promise<Pick<RotateKeysRequest, 'workspace_key' | 'personal'>>;
 }): Promise<void> {
   const role = o.keyRole ?? 'bot_exec';
   const p = files(o.dir, role);
   const stored = JSON.parse(fs.readFileSync(p.cred, 'utf8')) as Stored;
   const f = fresh();
+  // read with the old key, before anything changes
+  const carried = o.carry ? await o.carry(f.execPublic) : {};
   put(p.next, JSON.stringify(f), 0o600);
   const next = { runnerId: o.creds.runnerId, secret: f.secret, attestKey: f.attestKey };
   try {
@@ -153,6 +157,7 @@ export async function rotateIdentity(o: {
       exec_public_key: f.execPublic,
       attest_public_key: f.attestPublic,
       secret_sha256: sha256(f.secret),
+      ...carried,
     });
   } catch (e) {
     // the answer may be lost after the server took the new keys: ask with them

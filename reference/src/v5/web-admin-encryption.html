@@ -1,0 +1,144 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>企业管理后台 · 数据加密</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{background:var(--wall);padding:18px;display:flex;flex-direction:column;gap:12px}
+.bwin{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--stroke)}
+.bbar{height:48px;padding:0 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--hair);background:color-mix(in srgb,var(--glass-2) 78%,transparent)}
+.dots{display:flex;gap:7px}.dots i{width:11px;height:11px;border-radius:50%;display:block}
+.urlbox{height:30px;padding:0 12px;border-radius:9px;background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:8px;min-width:340px;font-size:12px;color:var(--text-2)}
+.wbody{flex:1;min-height:0;display:flex}
+.wside{width:254px;flex:none;border-right:1px solid var(--hair);padding:16px 12px;display:flex;flex-direction:column;gap:4px;background:color-mix(in srgb,var(--text) 2%,transparent)}
+.wnav{height:38px;padding:0 10px;border-radius:10px;display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text-2);font-weight:500}
+.wnav.on{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue);font-weight:700}
+.wmain{flex:1;min-width:0;padding:18px 22px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.wgrid{flex:1;min-height:0;display:grid;grid-template-columns:1.02fr 1.18fr;gap:14px}
+.wcard{border-radius:16px;padding:14px 16px;background:var(--glass-2);border:1px solid var(--stroke);display:flex;flex-direction:column;gap:10px;min-height:0}
+.tnode{display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;border-radius:8px;font-size:12.5px}
+.tnode.on{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue);font-weight:700}
+</style></head><body><div class="root">
+  <div class="bwin glass">
+    <div class="bbar">
+      <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+      <div class="urlbox"><span class="dot" style="width:7px;height:7px;background:var(--green)"></span><span class="mono">https://craft.company.com/admin/encryption</span><span class="tag tg-g" style="height:18px;font-size:10px;margin-left:auto">已登录</span></div>
+      
+      <span class="grow"></span>
+      
+    </div>
+    <div class="wbody">
+      <aside class="wside">
+        <div class="row g10" style="padding:4px 6px 12px;border-bottom:1px solid var(--hair);margin-bottom:6px">
+          <span class="ic-box" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(155deg,#3478F6,#5B21B6)"><i data-i="shield" data-s="16" data-w="2"></i></span>
+          <div class="col"><span class="f13 w7">星辰研发中心</span><span class="f11 t3">网页管理后台</span></div>
+        </div>
+        <div class="wnav"><i data-i="users" data-s="15"></i><span class="grow ell">组织架构</span><span class="f11 t3 mono">24</span></div><div class="wnav"><i data-i="lock" data-s="15"></i><span class="grow ell">角色策略</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="layers" data-s="15"></i><span class="grow ell">配置下发与锁定</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="globe" data-s="15"></i><span class="grow ell">域名验证</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="key" data-s="15"></i><span class="grow ell">单点登录</span><span class="f11 t3 mono"></span></div><div class="wnav on"><i data-i="vault" data-s="15"></i><span class="grow ell">数据加密</span><span class="f11 t3 mono"></span></div><div class="wnav"><i data-i="shield" data-s="15"></i><span class="grow ell">安全审计</span><span class="f11 t3 mono"></span></div>
+        <span class="grow"></span>
+        <div class="card row g8" style="padding:9px 10px">
+          <span class="av" style="width:30px;height:30px;font-size:12px;background:linear-gradient(150deg,#FFB27A,#F0584A)">林</span>
+          <div class="col grow" style="min-width:0"><span class="f12 w7">林某</span><span class="f11 t3 mono ell">lin@company.com</span></div>
+          <button class="cc-btn cc-btn-xs cc-btn-sec">退出</button>
+        </div>
+      </aside>
+      <main class="wmain"><div class="row g10">
+      <div class="col grow">
+        <span class="f20 w7">数据加密</span>
+        <div class="f12 t3" style="margin-top:2px">决定平台能不能看到空间里的账号和令牌。只有空间拥有者能改；改动记进安全审计。</div>
+      </div>
+    </div>
+    <div class="wgrid" style="grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)">
+      <div class="wcard" style="padding:16px 18px;gap:12px">
+        <div class="row g10">
+          <div class="col grow"><span class="f16 w7">保存方式</span><span class="f11 t3" style="margin-top:3px">空间里的账号和令牌怎么保存</span></div>
+          <span class="tag tg-g" style="height:22px;font-size:11px;width:max-content;flex:none">端到端加密 · 已打开</span>
+        </div>
+        <div class="cc-seg cc-seg-sm" style="width:max-content"><span>平台托管</span><span class="on">端到端加密</span></div>
+        <div class="f12 t2" style="line-height:1.6">账号和令牌在填写的那台电脑或手机上就加密好，只有本空间的执行器解得开。平台和运维人员都看不到原文，数据库被拖走也没用。</div>
+        <div class="col" style="gap:0;padding:4px 12px;border-radius:12px;background:var(--fill)">
+          <div class="row g10" style="align-items:flex-start;padding:7px 0">
+  <span style="width:20px;height:20px;border-radius:6px;display:flex;align-items:center;justify-content:center;flex:none;background:color-mix(in srgb,var(--green) 14%,transparent)"><i data-i="check" data-s="13" data-w="2.6" style="color:var(--ink-green)"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6">代码源、发布、收单这些连接器的账号和令牌</span><span class="f11 t3" style="margin-top:2px;line-height:1.5">调用改由执行器来做：平台把加密的令牌交给执行器，执行器解开后调用</span></div>
+</div>
+          <div class="row g10" style="align-items:flex-start;padding:7px 0">
+  <span style="width:20px;height:20px;border-radius:6px;display:flex;align-items:center;justify-content:center;flex:none;background:color-mix(in srgb,var(--green) 14%,transparent)"><i data-i="check" data-s="13" data-w="2.6" style="color:var(--ink-green)"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6">测试环境账号</span><span class="f11 t3" style="margin-top:2px;line-height:1.5">只在执行器复现问题时解开</span></div>
+</div>
+          <div class="row g10" style="align-items:flex-start;padding:7px 0">
+  <span style="width:20px;height:20px;border-radius:6px;display:flex;align-items:center;justify-content:center;flex:none;background:color-mix(in srgb,var(--green) 14%,transparent)"><i data-i="check" data-s="13" data-w="2.6" style="color:var(--ink-green)"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6">插件设置里的密钥</span><span class="f11 t3" style="margin-top:2px;line-height:1.5">插件要跑在我们的执行器上；由作者托管的插件拿不到密钥</span></div>
+</div>
+          <div class="row g10" style="align-items:flex-start;padding:7px 0">
+  <span style="width:20px;height:20px;border-radius:6px;display:flex;align-items:center;justify-content:center;flex:none;background:color-mix(in srgb,var(--green) 14%,transparent)"><i data-i="check" data-s="13" data-w="2.6" style="color:var(--ink-green)"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6">个人执行账号</span><span class="f11 t3" style="margin-top:2px;line-height:1.5">只加密给本人核对过的发布执行器，托管人也解不开</span></div>
+</div>
+          <div class="row g10" style="align-items:flex-start;padding:7px 0">
+  <span style="width:20px;height:20px;border-radius:6px;display:flex;align-items:center;justify-content:center;flex:none;background:var(--fill)"><i data-i="x" data-s="13" data-w="2.6" style="color:var(--text-3)"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6">模型令牌、单点登录的客户端密钥、插件市场的读取令牌</span><span class="f11 t3" style="margin-top:2px;line-height:1.5">调用模型、登录和读市场都在平台上做，仍由平台托管</span></div>
+</div>
+        </div>
+        <div class="row g10" style="padding:10px 12px;border-radius:12px;border:1px solid var(--hair)">
+          <span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--ink-green);flex:none"><i data-i="vault" data-s="15" data-w="2"></i></span>
+          <div class="col grow" style="min-width:0"><span class="f12 w6">空间密钥</span><span class="f11 t3" style="margin-top:2px">指纹 <span class="mono">5D19 · 8A2C · F0B7</span> · 12-03 林某打开端到端加密时生成</span></div>
+          <span class="f11 t3" style="flex:none">平台只存公开的一半</span>
+        </div>
+        <span class="grow"></span>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--orange) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 26%,transparent)">
+          <i data-i="alert" data-s="14" data-w="2.2" style="color:var(--ink-orange);flex:none"></i>
+          <div class="f11 t2 grow" style="line-height:1.55">插件<b>「需求看板」</b>由作者托管，端到端加密下拿不到它的密钥，已暂停使用。改成跑在我们的执行器上就能恢复。</div>
+          <span class="f11 lnk w6" style="flex:none">去改 ›</span>
+        </div>
+        <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+          <i data-i="lock" data-s="14" data-w="2.2" style="color:var(--text-3);flex:none"></i>
+          <div class="f11 t2 grow" style="line-height:1.55">改回平台托管时，由托管人在自己电脑上把账号和令牌解开，交回平台重新保存。</div>
+        </div>
+      </div>
+      <div class="col" style="gap:14px;min-height:0">
+        <div class="wcard" style="padding:14px 16px;gap:8px">
+          <div class="row g8">
+            <div class="col grow"><span class="f14 w7">托管人</span><span class="f11 t3" style="margin-top:2px">丢了设备时，凭自己的恢复码找回空间密钥的人</span></div>
+            <span class="cc-btn cc-btn-sm cc-btn-sec"><i data-i="plus" data-s="12" data-w="2.4"></i>添加托管人</span>
+          </div>
+          <div class="col"><div class="row g10" style="height:52px;border-bottom:1px solid var(--hair)">
+  <span class="av" style="width:30px;height:30px;border-radius:50%;background:linear-gradient(155deg,#3478F6,#5B21B6);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none">林</span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6 ell">林某（你）</span><span class="f11 t3 ell" style="margin-top:2px">恢复码已保存 · 这台电脑有密钥</span></div>
+  <span class="tag tg-g" style="height:22px;font-size:11px;width:max-content;flex:none">可用</span>
+</div><div class="row g10" style="height:52px;border-bottom:1px solid var(--hair)">
+  <span class="av" style="width:30px;height:30px;border-radius:50%;background:linear-gradient(155deg,#F59E0B,#EF4444);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none">周</span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6 ell">周某</span><span class="f11 t3 ell" style="margin-top:2px">恢复码已保存 · 12-06 换了新电脑，还没找回</span></div>
+  <span class="tag tg-o" style="height:22px;font-size:11px;width:max-content;flex:none">待找回</span><span class="cc-btn cc-btn-sm cc-btn-ghost">提醒他</span>
+</div></div>
+          <div class="f11 t3" style="line-height:1.55">至少两位：只有一位托管人时，他的设备和恢复码都丢了，空间里的账号和令牌就只能重新填。</div>
+        </div>
+        <div class="wcard" style="padding:14px 16px;gap:8px;flex:1">
+          <div class="row g8">
+            <div class="col grow"><span class="f14 w7">执行器</span><span class="f11 t3" style="margin-top:2px">新登记的执行器要托管人核对指纹后才拿得到空间密钥</span></div>
+          </div>
+          <div class="col"><div class="row g10" style="height:52px;border-bottom:1px solid var(--hair)">
+  <span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:var(--fill);color:var(--text-2);flex:none"><i data-i="server" data-s="15" data-w="2"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6 ell">团队执行器 · 上海机房 1</span><span class="f11 t3 ell" style="margin-top:2px">指纹 <span class='mono'>7F3A · 9C21 · 44E0</span> · 在线</span></div>
+  <span class="tag tg-g" style="height:22px;font-size:11px;width:max-content;flex:none">已拿到密钥</span>
+</div><div class="row g10" style="height:52px;border-bottom:1px solid var(--hair)">
+  <span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:var(--fill);color:var(--text-2);flex:none"><i data-i="server" data-s="15" data-w="2"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6 ell">发布执行器</span><span class="f11 t3 ell" style="margin-top:2px">指纹 <span class='mono'>B812 · 0D5C · E7A9</span> · 在线</span></div>
+  <span class="tag tg-g" style="height:22px;font-size:11px;width:max-content;flex:none">已拿到密钥</span>
+</div><div class="row g10" style="height:52px;border-bottom:1px solid var(--hair)">
+  <span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:var(--fill);color:var(--text-2);flex:none"><i data-i="server" data-s="15" data-w="2"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6 ell">团队执行器 · 测试机</span><span class="f11 t3 ell" style="margin-top:2px">指纹 <span class='mono'>E05B · 72D1 · 9F3C</span> · 3 天前在线</span></div>
+  <span class="tag tg-n" style="height:22px;font-size:11px;width:max-content;flex:none">已拿到密钥 · 离线</span>
+</div><div class="row g10" style="height:52px;border-bottom:1px solid var(--hair)">
+  <span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:var(--fill);color:var(--text-2);flex:none"><i data-i="server" data-s="15" data-w="2"></i></span>
+  <div class="col grow" style="min-width:0"><span class="f13 w6 ell">团队执行器 · 上海机房 2</span><span class="f11 t3 ell" style="margin-top:2px">指纹 <span class='mono'>31C8 · A0F4 · 6B2D</span> · 今天 10:12 登记</span></div>
+  <span class="tag tg-o" style="height:22px;font-size:11px;width:max-content;flex:none">等核对指纹</span><span class="cc-btn cc-btn-sm cc-btn-pri">核对</span>
+</div></div>
+          <span class="grow"></span>
+          <div class="row g8" style="padding:9px 12px;border-radius:11px;background:var(--fill)">
+            <i data-i="monitor" data-s="14" data-w="2.2" style="color:var(--text-3);flex:none"></i>
+            <div class="f11 t2 grow" style="line-height:1.55">指纹在执行器那台机器上看：运行 <span class="mono">cloudcraft-runner fingerprint</span>，或者桌面客户端「设置 → 执行器」。两边一致再点确认。</div>
+          </div>
+        </div>
+      </div>
+
+    </div></main>
+    </div>
+  </div>
+</div>
+<script src="icons.js"></script></body></html>

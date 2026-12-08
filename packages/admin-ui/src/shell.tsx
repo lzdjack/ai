@@ -12,6 +12,7 @@ import {
   LockIcon,
   ShieldIcon,
   UsersIcon,
+  VaultIcon,
   useT,
 } from '@cloudcraft/ui-kit';
 import type { ReactNode } from 'react';
@@ -22,6 +23,7 @@ export type AdminSection =
   | 'scoped'
   | 'domains'
   | 'sso'
+  | 'encryption'
   | 'audit'
   | 'membership'
   | 'group_sum'
@@ -33,6 +35,7 @@ const NAV: { key: AdminSection; icon: ReactNode }[] = [
   { key: 'scoped', icon: <LayersIcon width={15} height={15} /> },
   { key: 'domains', icon: <GlobeIcon width={15} height={15} /> },
   { key: 'sso', icon: <KeyIcon width={15} height={15} /> },
+  { key: 'encryption', icon: <VaultIcon width={15} height={15} /> },
   { key: 'audit', icon: <ShieldIcon width={15} height={15} /> },
   { key: 'membership', icon: <LinkIcon width={15} height={15} /> },
 ];

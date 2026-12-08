@@ -5,6 +5,9 @@
 // calls it; the release executor has its steps on such a connector done here (provider-call).
 import {
   CONNECTION_META,
+  hasSealed,
+  isSealed,
+  SEAL_ANSWER,
   MERGE_REFUSAL_FIELD,
   MergeRefused,
   REQUIRED_SLOTS,
@@ -83,6 +86,8 @@ function caller(reach: Reach, timeoutMs: number, tools: Map<ServiceSlot, string>
   ): Promise<SlotResult<S>> => {
     const name = tools.get(slot);
     if (!name) throw new Error(`the connector service does not fill ${slot}`);
+    // 数据加密 (M3r): the way to the code made with a sealed token comes back sealed by the executor
+    const sealAnswer = slot === 'code.git_auth@1' && hasSealed(c);
     let r;
     try {
       r = await mcpCall(
@@ -90,7 +95,7 @@ function caller(reach: Reach, timeoutMs: number, tools: Map<ServiceSlot, string>
         timeoutMs,
         name,
         args as Obj,
-        { [CONNECTION_META]: c },
+        { [CONNECTION_META]: c, ...(sealAnswer ? { [SEAL_ANSWER]: true } : {}) },
         SLOT_ANSWER_LIMIT,
       );
     } catch (e) {
@@ -105,6 +110,7 @@ function caller(reach: Reach, timeoutMs: number, tools: Map<ServiceSlot, string>
         throw new MergeRefused(why, text);
       throw new Error(text);
     }
+    if (sealAnswer && isSealed(r.structuredContent)) return r.structuredContent as never;
     if (!Value.Check(SLOT_SCHEMAS[slot][1], r.structuredContent))
       throw new Error(`the connector service answered ${slot} with something else`);
     return r.structuredContent as SlotResult<S>;

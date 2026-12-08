@@ -7,11 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   EVIDENCE_TYPES,
+  KERNEL_GIT,
   KERNEL_LOCAL,
   STEP_LOG_NAME,
   type StepAssignment,
   type UploadEvidenceRequest,
 } from '@cloudcraft/core-protocol';
+import { kernelGit } from '@cloudcraft/kernel-git';
 import { allowedFolders, answerLocalCall, localFolders } from '@cloudcraft/kernel-git/local';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
@@ -24,6 +26,7 @@ import { loadOrEnroll, rotateIdentity } from './runner/identity.ts';
 import { defaultSlots, SlotPool } from './runner/slots.ts';
 import { runnerTransport } from './runner/transport.ts';
 import { pluginHost } from './runner/plugins.ts';
+import { sealedOpener, type SealedOpener } from './runner/sealed.ts';
 import { cachesDir, workspaceCaches } from './sandbox/caches.ts';
 import { openSandbox } from './sandbox/open.ts';
 import { playwrightBrowsers } from './sandbox/process.ts';
@@ -137,6 +140,13 @@ allowLocalClones(localAllowed);
 let shutdown: (code: number) => void = (code) => process.exit(code);
 /** plugin services this executor runs for its workspace (M3t); set once it knows who it is */
 let plugins: ReturnType<typeof pluginHost> | null = null;
+/** opens what is sealed to this executor or to the workspace key (数据加密); set once it knows who it is */
+let sealed: SealedOpener | null = null;
+const starting = {
+  status: 503,
+  headers: { 'content-type': 'text/plain' },
+  body: Buffer.from('this executor is still starting'),
+};
 const transport = runnerTransport(env.CC_RUNNER_SERVER, {
   onRefused: (e) => {
     log(`${e.message}: stopping`);
@@ -144,21 +154,26 @@ const transport = runnerTransport(env.CC_RUNNER_SERVER, {
   },
   onPluginCall: async (c) => {
     // 本机代码目录 (M3k): the server reads and merges the picked folders' repositories here
-    if (c.moduleId === KERNEL_LOCAL) {
-      const a = await answerLocalCall(localRepos, c.path, c.body);
+    // 数据加密 (M3r): the core's Git with a sealed token is called here, the token opened here
+    if (c.moduleId === KERNEL_LOCAL || c.moduleId === KERNEL_GIT) {
+      const opener = sealed;
+      if (c.moduleId === KERNEL_GIT && !opener) return starting;
+      const a =
+        c.moduleId === KERNEL_LOCAL
+          ? await answerLocalCall(localRepos, c.path, c.body)
+          : await answerLocalCall(
+              kernelGit(),
+              c.path,
+              c.body,
+              async (b) => (await opener!.unseal(b.credential ?? {})) as Record<string, unknown>,
+            );
       return {
         status: a.status,
         headers: { 'content-type': 'application/json' },
         body: Buffer.from(JSON.stringify(a.body)),
       };
     }
-    return plugins
-      ? plugins.call(c)
-      : {
-          status: 503,
-          headers: { 'content-type': 'text/plain' },
-          body: Buffer.from('this executor is still starting'),
-        };
+    return plugins ? plugins.call(c) : starting;
   },
 });
 const creds = await loadOrEnroll({
@@ -168,9 +183,11 @@ const creds = await loadOrEnroll({
   enrollToken: env.CC_RUNNER_ENROLL_TOKEN,
 });
 log(`${creds.enrolled ? 'enrolled as' : 'signed in as'} ${creds.runnerId}`);
+const opener = sealedOpener({ transport, creds, keyFile: path.join(dir, 'bot_exec.key') });
+sealed = opener;
 const pluginsAt = pluginHost({
   dir: path.join(env.CC_DATA_DIR, 'plugins', creds.runnerId),
-  keyFile: path.join(dir, 'bot_exec.key'),
+  sealed: opener,
   runnerId: creds.runnerId,
   ...(env.CC_NPM_REGISTRY ? { registry: env.CC_NPM_REGISTRY } : {}),
   log,
@@ -249,7 +266,7 @@ const runtime = await loadRuntime(env.CC_AGENT_RUNTIME);
 const gitAuth = gitAuthSource({
   transport,
   creds,
-  keyFile: path.join(dir, 'bot_exec.key'),
+  sealed: opener,
   fallbackToken: env.CC_RUNNER_GIT_TOKEN,
 });
 const workspaces = new Workspaces({
@@ -322,7 +339,7 @@ const handlers: Record<string, StepHandler> = {
   env_login: envLogin({
     transport,
     creds,
-    keyFile: path.join(dir, 'bot_exec.key'),
+    sealed: opener,
     sandbox,
     labels,
     slots,
@@ -389,7 +406,7 @@ const loop = startRunnerLoop({
   // memory above the line: no new round until it is back under (systems that do not tell: never)
   paused: () => (memoryUsed() ?? 0) > env.CC_RUNNER_MEMORY_PAUSE,
   onSegmentEnd: (step) => workspaces.release(step.flow_instance_id),
-  rotateKeys: () => rotateIdentity({ dir, transport, creds }),
+  rotateKeys: () => rotateIdentity({ dir, transport, creds, carry: opener.carry }),
   log,
 });
 // the desktop client that started this executor (M3j) learns it is taking work

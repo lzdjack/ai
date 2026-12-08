@@ -18,14 +18,20 @@ import { enumCheck, projectTable, users, workspaceTable, deletion } from './tena
 const ts = () => timestamp({ withTimezone: true });
 
 /**
- * One secret, encrypted with its own data key; the data key is wrapped by the deployment's master key
- * (standard managed tier, 06 §2.10). `ciphertext` is cleared when the secret is revoked and purged.
+ * One secret (06 §2.10). `platform`: encrypted with its own data key, the data key wrapped by the
+ * deployment's master key (standard managed tier). `workspace` (end-to-end tier): `ciphertext` is an
+ * envelope sealed on the client to the workspace key `recovery_key_id`; the platform can't open it.
+ * `runner`: a personal account sealed on the client to release executors its owner checked, one
+ * envelope each in credential_envelopes; nothing here. `ciphertext` is cleared when the secret is
+ * revoked and purged.
  */
 export const secretItems = workspaceTable(
   'secret_items',
   {
     credentialClass: text().notNull(),
     ownerUserId: uuid().references(() => users.id),
+    protection: text().notNull().default('platform'),
+    recoveryKeyId: uuid(),
     ciphertext: text(),
     wrappedDek: text(),
     keyEpoch: integer().notNull().default(1),
@@ -46,6 +52,11 @@ export const secretItems = workspaceTable(
       'exposed_needs_reissue',
       'revoked_purged',
     ]),
+    enumCheck('secret_items_protection_check', 'protection', ['platform', 'workspace', 'runner']),
+    check(
+      'secret_items_workspace_key_check',
+      sql`(protection = 'workspace') = (recovery_key_id is not null)`,
+    ),
   ],
 );
 
@@ -100,11 +111,10 @@ export const secretDeliveries = workspaceTable(
 );
 
 /**
- * Reserved for zero-knowledge recovery (06 §2.3, §2.10 high-sensitivity tier, §13.6 item 2; M3): a
- * recovery public key and its private half wrapped by a key only the client can derive. A user's own
- * key (user_recovery) is seen only by its owner; the workspace's (workspace_recovery, no owner) by the
- * workspace. The multi-copy escrow of the workspace key is not built yet: its columns are not settled
- * (docs/02 「M2a 预留对账」). Empty until M3.
+ * Zero-knowledge recovery keys (06 §2.10 end-to-end tier, §13.6 item 2; M3r). `workspace_recovery`: the
+ * workspace key's public half; its private half exists only sealed, in escrows and on executor keys.
+ * `user_recovery`: a holder's own key, its private half wrapped by a key derived from their recovery
+ * code (the platform can't unwrap it). A replaced key is `retired_at`; at most one live of each.
  */
 export const recoveryKeys = workspaceTable(
   'recovery_keys',
@@ -113,9 +123,51 @@ export const recoveryKeys = workspaceTable(
     ownerUserId: uuid().references(() => users.id),
     publicKey: text().notNull(),
     encryptedPrivateKey: text(),
+    retiredAt: ts(),
   },
-  () => [enumCheck('recovery_keys_scope_check', 'scope', ['user_recovery', 'workspace_recovery'])],
-  { ownerColumn: 'owner_user_id', ownerNullable: true },
+  (t) => [
+    enumCheck('recovery_keys_scope_check', 'scope', ['user_recovery', 'workspace_recovery']),
+    check(
+      'recovery_keys_owner_check',
+      sql`(scope = 'user_recovery') = (owner_user_id is not null and encrypted_private_key is not null)`,
+    ),
+    uniqueIndex('recovery_keys_live_workspace')
+      .on(t.workspaceId)
+      .where(sql`scope = 'workspace_recovery' and retired_at is null`),
+    uniqueIndex('recovery_keys_live_user')
+      .on(t.workspaceId, t.ownerUserId)
+      .where(sql`scope = 'user_recovery' and retired_at is null`),
+  ],
+);
+
+/**
+ * One copy of the workspace private key for one holder (M3r, user 12-07): sealed on a holder's client
+ * to `holder_user_id`'s live user_recovery key. Without `encrypted_private_key` the holder is invited
+ * and waits for a holder to confirm them; `lost_at`: their client found no key on the device it runs on.
+ */
+export const workspaceRecoveryEscrows = workspaceTable(
+  'workspace_recovery_escrows',
+  {
+    recoveryKeyId: uuid().notNull(),
+    holderUserId: uuid()
+      .notNull()
+      .references(() => users.id),
+    encryptedPrivateKey: jsonb(),
+    invitedBy: uuid().references(() => users.id),
+    lostAt: ts(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'workspace_recovery_escrows_key_fk',
+      columns: [t.workspaceId, t.recoveryKeyId],
+      foreignColumns: [recoveryKeys.workspaceId, recoveryKeys.id],
+    }),
+    unique('workspace_recovery_escrows_holder_key').on(
+      t.workspaceId,
+      t.recoveryKeyId,
+      t.holderUserId,
+    ),
+  ],
 );
 
 export const connectors = workspaceTable(

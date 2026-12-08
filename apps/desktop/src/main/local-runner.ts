@@ -15,14 +15,16 @@
 // the checkout's in development; a package carries them with their dependencies, and the tools the
 // steps call, which then come first on the PATH (pack-local-runner.mjs).
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import type {
-  LocalRunnerRole,
-  LocalRunnerStatus,
-  LocalRunnerTool,
+import {
+  fingerprintGroups,
+  type LocalRunnerRole,
+  type LocalRunnerStatus,
+  type LocalRunnerTool,
 } from '@cloudcraft/core-protocol';
 import { allowFolders, allowedFolders } from '@cloudcraft/kernel-git/local';
 
@@ -399,6 +401,37 @@ export function localRunners(o: LocalRunnerOptions) {
     }
   }
 
+  /**
+   * 数据加密 (M3r): each executor of the space here and its fingerprint, computed from the public half
+   * of the key it made on this computer, for a holder to compare with what the platform received.
+   */
+  function fingerprints(ws: string): Record<string, string[]> {
+    space(ws);
+    const out: Record<string, string[]> = {};
+    for (const role of ROLES) {
+      const dir = dirOf(ws, role);
+      try {
+        const c = JSON.parse(fs.readFileSync(path.join(dir, 'credentials.json'), 'utf8')) as {
+          runnerId?: unknown;
+        };
+        const key = fs.readFileSync(
+          path.join(dir, role === 'bot' ? 'bot_exec.key' : 'release_exec.key'),
+          'utf8',
+        );
+        const spki = crypto
+          .createPublicKey(crypto.createPrivateKey(key))
+          .export({ type: 'spki', format: 'der' });
+        if (typeof c.runnerId === 'string')
+          out[c.runnerId] = fingerprintGroups(
+            crypto.createHash('sha256').update(spki).digest('hex'),
+          );
+      } catch {
+        // not registered here
+      }
+    }
+    return out;
+  }
+
   /** The folders the space's Bot executor may work in: read at each of its calls, so no restart. */
   function allow(ws: string, roots: string[], picked: ReadonlySet<string>) {
     space(ws);
@@ -416,6 +449,7 @@ export function localRunners(o: LocalRunnerOptions) {
   return {
     status: (ws: string) => space(ws).status,
     botExecutor,
+    fingerprints,
     allow,
     check,
     start,

@@ -3,12 +3,19 @@
 // enabled plugins declare in `contributes.connectors`. Read for each request, never built once at
 // start: what a workspace installs, disables or upgrades shows at its next call. A plugin's connector
 // calls go to its service like any call of it, with a credential signed for the plugin and workspace.
-import { connectorTypesOf, type PluginManifest } from '@cloudcraft/core-protocol';
+import {
+  connectorTypesOf,
+  isCodeSource,
+  KERNEL_GIT,
+  type PluginManifest,
+} from '@cloudcraft/core-protocol';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { currentWorkspace, installedRows, mcpOf, signedTarget } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
 import { lockModules, moduleRows } from './module-keys.ts';
 import type { ConnectorRegistry, Connectors } from './plugins.ts';
+import { keyHolders, sealedGit } from './sealed-git.ts';
+import { liveWorkspaceKey } from './secrets.ts';
 import { typeConnectors } from './service-connectors.ts';
 
 /** how long a plugin's service may take for one slot (a page of reports is large) */
@@ -28,6 +35,11 @@ export interface ConnectorSources {
  */
 export async function connectorsIn(tx: Tx, s: ConnectorSources): Promise<Connectors> {
   const out = new Map(s.connectors);
+  // 数据加密 on: the core's Git opens a sealed token on an executor holding the workspace key
+  const key = await liveWorkspaceKey(tx);
+  const git = out.get(KERNEL_GIT);
+  if (key && git && isCodeSource(git))
+    out.set(KERNEL_GIT, sealedGit(git, await keyHolders(tx, key.id)));
   const enabled = new Set(
     (await moduleRows(tx)).filter((m) => m.status === 'enabled').map((m) => m.moduleId),
   );

@@ -5,7 +5,9 @@
 // accounts here, and a secret that only existed for a try before saving is destroyed.
 import {
   parseCookieInput,
+  SEALED,
   type CreateEnvAccountRequest,
+  type CredentialEnvelope,
   type EnvAccountRow,
   type EnvLoginResult,
   type EnvLoginTarget,
@@ -31,7 +33,7 @@ import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { activeUseOf, deleteEventOf, purgeSecret } from './oplog-service.ts';
-import { sealSecret } from './secrets.ts';
+import { secretColumns } from './secrets.ts';
 import { need, projectRepoSpecs, repoRows, type SourceSettings } from './source-service.ts';
 
 const MANAGE = 'core:projects:manage';
@@ -91,11 +93,27 @@ function checkInput(type: string, accountName: string | null | undefined, secret
     throw new ApiFailure(400, 'env_account.cookie_unreadable');
 }
 
-/** Sealed for storage; no hint, a password's tail is not something to show. */
-const seal = (s: SourceSettings, secret: string) => ({
-  ...sealSecret(s.masterKey, { secret }),
-  hint: '',
-});
+/**
+ * Stored the workspace's way (sealed on the client while 数据加密 is on, else here); no hint, a
+ * password's tail is not something to show.
+ */
+async function seal(
+  tx: Tx,
+  s: SourceSettings,
+  req: { secret?: string; sealed_secret?: CredentialEnvelope },
+) {
+  const value = req.sealed_secret ? { [SEALED]: req.sealed_secret } : { secret: req.secret! };
+  return { ...(await secretColumns(tx, s.masterKey, value)), hint: '' };
+}
+
+/** One of the secret in clear or sealed, never both. */
+function given(req: { secret?: string; sealed_secret?: CredentialEnvelope }, required: boolean) {
+  if (req.secret !== undefined && req.sealed_secret)
+    throw new ApiFailure(400, 'env_account.secret_twice');
+  if (required && req.secret === undefined && !req.sealed_secret)
+    throw new ApiFailure(400, 'env_account.secret_required');
+  return req.secret !== undefined || !!req.sealed_secret;
+}
 
 const expiryOf = (type: string, secret: string) => {
   const at = type === 'cookie' ? parseCookieInput(secret).expires_at : null;
@@ -157,13 +175,11 @@ export function createEnvAccount(
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, MANAGE);
     await environmentOf(tx, projectId, envId);
+    given(req, true);
     checkInput(req.credential_type, req.account_name, req.secret);
-    const sealed = seal(s, req.secret);
     const secret = await insertRow(tx, ctx, secretItems, {
       credentialClass: 'workspace_secret',
-      ciphertext: sealed.ciphertext,
-      wrappedDek: sealed.wrappedDek,
-      hint: sealed.hint,
+      ...(await seal(tx, s, req)),
     });
     const [{ n }] = (await tx
       .select({ n: sql<number>`count(*)::int` })
@@ -177,11 +193,11 @@ export function createEnvAccount(
       credentialType: req.credential_type,
       secretId: secret.id,
       dataPermission: req.data_permission,
-      expiresAt: expiryOf(req.credential_type, req.secret),
+      expiresAt: req.secret === undefined ? null : expiryOf(req.credential_type, req.secret),
       sortOrder: n,
     } as never);
     const flowId = await startLogin(tx, ctx, projectId, await targetsOf(tx, [a.id]));
-    return { account: rowOf(a, sealed.hint), flow_id: flowId };
+    return { account: rowOf(a, ''), flow_id: flowId };
   });
 }
 
@@ -212,17 +228,14 @@ export function updateEnvAccount(
       );
     if (!old) throw new ApiFailure(404, 'env_account.not_found');
     const type = req.credential_type ?? old.credentialType;
-    if (type !== old.credentialType && !req.secret)
-      throw new ApiFailure(400, 'env_account.secret_required');
+    const fresh = given(req, type !== old.credentialType);
     const name = type === 'password' ? (req.account_name ?? old.accountName) : null;
     checkInput(type, name, req.secret);
-    if (req.secret) {
-      const sealed = seal(s, req.secret);
+    if (fresh) {
+      const sealed = await seal(tx, s, req);
       const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, old.secretId));
       await updateRow(tx, ctx, secretItems, old.secretId, {
-        ciphertext: sealed.ciphertext,
-        wrappedDek: sealed.wrappedDek,
-        hint: sealed.hint,
+        ...sealed,
         keyEpoch: (sec?.keyEpoch ?? 0) + 1,
       } as never);
     }
@@ -231,9 +244,9 @@ export function updateEnvAccount(
       ...(req.data_permission ? { dataPermission: req.data_permission } : {}),
       credentialType: type,
       accountName: name?.trim() ?? null,
-      ...(req.secret
+      ...(fresh
         ? {
-            expiresAt: expiryOf(type, req.secret),
+            expiresAt: req.secret === undefined ? null : expiryOf(type, req.secret),
             loginState: 'unchecked',
             loginAt: null,
             loginError: null,
@@ -241,7 +254,7 @@ export function updateEnvAccount(
           }
         : {}),
     } as never);
-    const retry = !!req.secret || (req.account_name !== undefined && type === 'password');
+    const retry = fresh || (req.account_name !== undefined && type === 'password');
     const flowId = retry ? await startLogin(tx, ctx, projectId, await targetsOf(tx, [id])) : null;
     const [{ hint }] = (await tx
       .select({ hint: secretItems.hint })
@@ -315,13 +328,11 @@ export function tryEnvAccount(
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, MANAGE);
     const e = await environmentOf(tx, projectId, envId);
+    given(req, true);
     checkInput(req.credential_type, req.account_name, req.secret);
-    const sealed = seal(s, req.secret);
     const secret = await insertRow(tx, ctx, secretItems, {
       credentialClass: 'workspace_secret',
-      ciphertext: sealed.ciphertext,
-      wrappedDek: sealed.wrappedDek,
-      hint: '',
+      ...(await seal(tx, s, req)),
     });
     const flowId = await startLogin(tx, ctx, projectId, [
       {

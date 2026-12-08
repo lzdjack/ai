@@ -7,11 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { KERNEL_GIT, type ConnectorPlugin } from '@cloudcraft/core-protocol';
 import { kernelGit } from '@cloudcraft/kernel-git';
+import { answerLocalCall } from '@cloudcraft/kernel-git/local';
 import { Type, type Static } from 'typebox';
 import Value from 'typebox/value';
 import { hostInfo } from '../runner/host.ts';
 import { loadOrEnroll, rotateIdentity } from '../runner/identity.ts';
 import { startRunnerLoop } from '../runner/loop.ts';
+import { sealedOpener } from '../runner/sealed.ts';
 import { runnerTransport } from '../runner/transport.ts';
 import { releaseHandlers } from './steps.ts';
 
@@ -44,10 +46,33 @@ const plugins = new Map<string, ConnectorPlugin>([[KERNEL_GIT, kernelGit()]]);
 
 // unbound (解绑) or no longer recognised: nothing it does would be accepted
 const shutdown = (code: number) => process.exit(code);
+// set once it knows who it is
+let sealed: ReturnType<typeof sealedOpener> | null = null;
 const transport = runnerTransport(env.CC_RUNNER_SERVER, {
   onRefused: (e) => {
     log(`${e.message}: stopping`);
     shutdown(3);
+  },
+  // 数据加密 (M3r): a person's own token for the core's Git, sealed to this executor, is checked here
+  onPluginCall: async (c) => {
+    const opener = sealed;
+    if (c.moduleId !== KERNEL_GIT || !opener)
+      return {
+        status: 503,
+        headers: { 'content-type': 'text/plain' },
+        body: Buffer.from('not here'),
+      };
+    const a = await answerLocalCall(
+      kernelGit(),
+      c.path,
+      c.body,
+      async (b) => (await opener.unseal(b.credential ?? {})) as Record<string, unknown>,
+    );
+    return {
+      status: a.status,
+      headers: { 'content-type': 'application/json' },
+      body: Buffer.from(JSON.stringify(a.body)),
+    };
   },
 });
 const creds = await loadOrEnroll({
@@ -59,10 +84,12 @@ const creds = await loadOrEnroll({
 });
 log(`${creds.enrolled ? 'enrolled as' : 'signed in as'} ${creds.runnerId}`);
 
+const opener = sealedOpener({ transport, creds, keyFile: path.join(dir, 'release_exec.key') });
+sealed = opener;
 const handlers = releaseHandlers({
   transport,
   creds,
-  keyFile: path.join(dir, 'release_exec.key'),
+  sealed: opener,
   plugins,
 });
 const loop = startRunnerLoop({
@@ -71,7 +98,8 @@ const loop = startRunnerLoop({
   slots: env.CC_RUNNER_SLOTS,
   host: hostInfo({ slots: env.CC_RUNNER_SLOTS, isolation: null }),
   handlerFor: (step) => handlers[String(step.config.action)] ?? null,
-  rotateKeys: () => rotateIdentity({ dir, transport, creds, keyRole: 'release_exec' }),
+  rotateKeys: () =>
+    rotateIdentity({ dir, transport, creds, keyRole: 'release_exec', carry: opener.carry }),
   log,
 });
 // the desktop client that started this executor (M3j) learns it is taking work

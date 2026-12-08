@@ -11,8 +11,9 @@ import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/e2e.dart';
 import '../core/market.dart';
-import '../core/session.dart' show ApiFailure;
+import '../core/session.dart' show ApiFailure, apiProvider, authProvider;
 import '../core/theme.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
@@ -105,6 +106,10 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
       _ => null,
     };
     final exec = executorOf(m);
+    // 数据加密 on and it needs a secret but doesn't run on an executor: not called (encryption.plugin_paused)
+    final paused =
+        ref.watch(sealedProvider) &&
+        (ref.watch(encryptionProvider).value?.pausedPlugins.any((x) => x.moduleId == m.id) ?? false);
     final runsOn = s == null || exec != null
         ? null
         : isInstalled(m)
@@ -183,7 +188,13 @@ class _MarketDetailPageState extends ConsumerState<MarketDetailPage> {
                           ].join(l.obListSep),
                         ),
                       ),
-                    if (warn)
+                    if (paused)
+                      CcNotice(
+                        icon: CupertinoIcons.exclamationmark_triangle,
+                        title: l.mE2ePaused,
+                        sub: l.mE2ePausedSub,
+                      ),
+                    if (warn && !paused)
                       CcNotice(
                         icon: CupertinoIcons.exclamationmark_triangle,
                         title: l.mkSvcWarn,
@@ -486,6 +497,9 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
   late var _policy = widget.m.installPolicy ?? everybody;
   late var _runBy = widget.m.service != null && !widget.m.service!.hosted ? 'self' : 'author';
 
+  /// 数据加密 on and it needs secrets: only 跑在我们的执行器上 can be picked
+  bool get _only => executorOnly(widget.m, ref.read(sealedProvider));
+
   /// what the service is started with on an executor: every name the deploy notes list
   late final _env = {for (final e in widget.m.service?.deploy?.env ?? const <Env>[]) e.name: TextEditingController()};
   String? _runner;
@@ -519,6 +533,7 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
         if (f.required && !settingFilled(_value(f))) f.title,
     ];
     if (missing.isNotEmpty) return setState(() => _error = l.mkInstMissing(missing.join(l.obListSep)));
+    if (m.service != null && _only && _runBy != 'executor') return setState(() => _error = l.e2eSvcNote);
     if (m.service != null && _runBy == 'self' && _url.text.trim().isEmpty) {
       return setState(() => _error = l.mkSvcUrlMissing);
     }
@@ -541,6 +556,16 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
       _error = null;
     });
     try {
+      final ws = ref.read(authProvider).workspaceId!;
+      final env = exec ? {for (final e in _env.entries) e.key: e.value.text} : null;
+      // 数据加密: the secrets are sealed on this phone, the deploy environment to the workspace key
+      final key = await sealingKey(ref.read(apiProvider), ws);
+      final settings = key == null
+          ? filled
+          : await sealedSettings(key, ws, m.id, filled, {
+              for (final f in _ours)
+                if (f.secret) f.key,
+            });
       await ref
           .read(marketProvider.notifier)
           .install(
@@ -548,11 +573,12 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
             InstallModuleRequest(
               hostScopes: [for (final x in m.hostScopes) x.scope],
               policy: _policy,
-              settings: filled.isEmpty ? null : filled,
+              settings: settings.isEmpty ? null : settings,
               runBy: m.service == null ? null : InstallModuleRequestRunBy.fromJson(_runBy),
               serviceUrl: m.service != null && _runBy == 'self' ? _url.text.trim() : null,
               runnerId: runner,
-              deployEnv: exec ? {for (final e in _env.entries) e.key: e.value.text} : null,
+              deployEnv: key == null ? env : null,
+              sealedDeployEnv: key != null && env != null ? await sealedDeployEnv(key, ws, m.id, env) : null,
             ),
           );
       if (mounted) Navigator.of(context).pop();
@@ -574,6 +600,13 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
     final onExec = s != null && executorDeployable(s.deploy);
     final executors = onExec ? ref.watch(moduleExecutorsProvider) : null;
     final env = s?.deploy?.env ?? const <Env>[];
+    final sealed = ref.watch(sealedProvider);
+    final only = executorOnly(m, sealed) && onExec;
+    // the executor is the only way while it needs secrets and 数据加密 is on
+    if (only && _runBy != 'executor') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _runBy = 'executor') : null);
+    }
+    Widget off(Widget w) => only ? Opacity(opacity: .55, child: IgnorePointer(child: w)) : w;
     return CcSheet(
       children: [
         Row(
@@ -600,32 +633,36 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
         if (s != null && (s.hosted || s.deploy != null)) ...[
           _Label(l.mkSvcTitle),
           if (s.hosted)
-            CcOption(
-              on: _runBy == 'author',
-              title: l.mkSvcAuthor,
-              sub: l.mkSvcAuthorSub,
-              onTap: () => setState(() => _runBy = 'author'),
+            off(
+              CcOption(
+                on: _runBy == 'author',
+                title: l.mkSvcAuthor,
+                sub: only ? l.e2eSvcOff : l.mkSvcAuthorSub,
+                onTap: () => setState(() => _runBy = 'author'),
+              ),
             ),
           if (s.hosted && s.deploy != null) const SizedBox(height: 8),
           if (s.deploy != null)
-            CcOption(
-              on: _runBy == 'self',
-              title: l.mkSvcSelf,
-              sub: l.mkSvcSelfSub,
-              onTap: () => setState(() => _runBy = 'self'),
-              child: _runBy == 'self'
-                  ? Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: _Field(controller: _url, placeholder: l.mkSvcUrl, mono: true),
-                    )
-                  : null,
+            off(
+              CcOption(
+                on: _runBy == 'self',
+                title: l.mkSvcSelf,
+                sub: only ? l.e2eSvcOff : l.mkSvcSelfSub,
+                onTap: () => setState(() => _runBy = 'self'),
+                child: _runBy == 'self' && !only
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _Field(controller: _url, placeholder: l.mkSvcUrl, mono: true),
+                      )
+                    : null,
+              ),
             ),
           if (onExec) ...[
             const SizedBox(height: 8),
             CcOption(
               on: _runBy == 'executor',
               title: l.mkSvcExecutor,
-              sub: l.mMkExecSub,
+              sub: only ? l.e2eSvcExecSub : l.mMkExecSub,
               onTap: () => setState(() => _runBy = 'executor'),
               child: _runBy == 'executor'
                   ? Padding(
@@ -640,6 +677,7 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
                   : null,
             ),
           ],
+          if (only) _Note(icon: CupertinoIcons.lock_shield, text: l.e2eSvcNote, orange: true),
         ],
         if (_runBy == 'executor' && env.isNotEmpty) ...[
           for (final e in env) ...[
@@ -667,6 +705,7 @@ class _InstallSheetState extends ConsumerState<InstallSheet> {
               choices: f.choices,
               mono: !f.secret,
             ),
+          if (f.secret && sealed) const _SealedLine(),
         ],
         if (_theirs.isNotEmpty)
           _Note(
@@ -830,27 +869,29 @@ class _DeploySheet extends StatelessWidget {
 
 /// A blue line with a lock under a form: who gets what is filled in.
 class _Note extends StatelessWidget {
-  const _Note({required this.icon, required this.text});
+  const _Note({required this.icon, required this.text, this.orange = false});
   final IconData icon;
   final String text;
+  final bool orange;
 
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
+    final tone = orange ? c.orange : c.blue;
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: tint(c.blue, .09),
+        color: tint(tone, .09),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tint(c.blue, .22)),
+        border: Border.all(color: tint(tone, orange ? .28 : .22)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: Icon(icon, size: 14, color: c.inkBlue),
+            child: Icon(icon, size: 14, color: orange ? c.inkOrange : c.inkBlue),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -1117,6 +1158,35 @@ class _FieldState extends State<_Field> {
             if (widget.choices != null) Icon(CupertinoIcons.chevron_down, size: 14, color: c.text3),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// under a secret while 数据加密 is on: 在这台手机上加密后才发出，平台看不到原文 (design e2e-m.html)
+class _SealedLine extends StatelessWidget {
+  const _SealedLine();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(CupertinoIcons.lock_fill, size: 13, color: c.inkGreen),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              L.of(context).mE2eSealedHere,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.inkGreen, height: 1.5),
+            ),
+          ),
+        ],
       ),
     );
   }

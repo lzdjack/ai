@@ -74,6 +74,16 @@ export const runnerKeys = workspaceTable(
     status: text().notNull().default('active'),
     revokedAt: ts(),
     revokedReason: text(),
+    /**
+     * End-to-end tier (06 §2.10, M3r): the workspace private key sealed to this key by a holder who
+     * checked its fingerprint, or by the executor itself when it rotated from a key that had it
+     */
+    workspaceKeyId: uuid(),
+    workspaceKeyEnvelope: jsonb(),
+    /** the workspace key's mark on this key (core-protocol e2e `vouch`) */
+    workspaceKeyVouch: text(),
+    workspaceKeyGrantedBy: uuid().references(() => users.id),
+    workspaceKeyGrantedAt: ts(),
   },
   (t) => [
     foreignKey({

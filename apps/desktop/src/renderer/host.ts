@@ -53,6 +53,7 @@ function localRunner(r: RunnerBridge): HostCapability<HostLocalRunner> {
     installTool: r.install,
     home: r.home,
     botExecutor: r.botExecutor,
+    fingerprints: r.fingerprints,
     pickFolder: r.pickFolder,
     scanFolders: r.scanFolders,
     allowFolders: r.allowFolders,

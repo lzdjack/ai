@@ -22,6 +22,7 @@ import {
   type ProviderCallRequest,
   type ProviderCallResult,
   type RotateKeysRequest,
+  type RunnerSealedKeys,
   type RotateKeysResponse,
   type CloseModelRoundRequest,
   type ModelRoundUsage,
@@ -113,6 +114,9 @@ export function runnerTransport(
       tunnel.call<MergeOnServerResult>(creds, 'mergeOnServer', req),
     providerCall: (creds: RunnerCredentials, req: ProviderCallRequest) =>
       tunnel.call<ProviderCallResult>(creds, 'providerCall', req),
+    /** its copy of the workspace key and the personal accounts sealed to it (数据加密, M3r) */
+    sealedKeys: (creds: RunnerCredentials) =>
+      tunnel.call<RunnerSealedKeys>(creds, 'sealedKeys', {}),
     rotateKeys: (creds: RunnerCredentials, req: RotateKeysRequest) =>
       tunnel.call<RotateKeysResponse>(creds, 'rotateKeys', req),
     // model rounds when no model proxy is beside this executor (M3j)

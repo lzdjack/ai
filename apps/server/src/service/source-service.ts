@@ -4,6 +4,7 @@
 // project (1:1 by default) and probes them.
 import crypto from 'node:crypto';
 import {
+  isSealed,
   KERNEL_GIT,
   KERNEL_LOCAL,
   type ConnectorUsage,
@@ -39,7 +40,7 @@ import { codeSourceOf, connectorOf, type ConnectorRegistry } from './plugins.ts'
 import { probeRepo } from './probe.ts';
 import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
-import { openSecret, sealSecret } from './secrets.ts';
+import { credentialOf, secretColumns } from './secrets.ts';
 import { assertOwnComputer } from './local-folders.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
@@ -136,14 +137,12 @@ export async function createConnector(
     const plugin = connectorOf(await connectorsIn(tx, s), req.plugin_id);
     // a plugin's connector type: the plugin it came with must be on
     await assertConnectable(tx, plugin.manifest.id, ctx);
-    const sealed = sealSecret(s.masterKey, req.credential);
+    const sealed = await secretColumns(tx, s.masterKey, req.credential);
     const secret = await insertRow(tx, ctx, secretItems, {
       // a release provider's credential (upload key) is a workspace secret, never a bot's
       credentialClass:
         plugin.manifest.category === 'release' ? 'workspace_secret' : 'shared_readonly',
-      ciphertext: sealed.ciphertext,
-      wrappedDek: sealed.wrappedDek,
-      hint: sealed.hint,
+      ...sealed,
     });
     const c = await insertRow(tx, ctx, connectors, {
       name: req.name,
@@ -233,10 +232,13 @@ export async function updateConnector(
         );
         const config = { ...o.config, ...(req.config ?? {}) };
         if (o.connector.pluginId === KERNEL_LOCAL) await assertOwnComputer(tx, userId, config);
+        // 数据加密 on: a new credential comes sealed whole, and replaces the stored one
+        if (isSealed(o.credential) && Object.keys(fresh).length && !isSealed(fresh))
+          throw new ApiFailure(400, 'encryption.plaintext_refused');
         return {
           plugin: await pluginFor(tx, s, ws, o.connector.pluginId, config),
           config,
-          credential: { ...o.credential, ...fresh },
+          credential: isSealed(fresh) ? fresh : { ...o.credential, ...fresh },
           rotated: Object.keys(fresh).length > 0,
         };
       })
@@ -252,12 +254,10 @@ export async function updateConnector(
       if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
     }
     if (merged?.rotated && c.secretId) {
-      const sealed = sealSecret(s.masterKey, merged.credential);
+      const sealed = await secretColumns(tx, s.masterKey, merged.credential);
       const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, c.secretId));
       await updateRow(tx, ctx, secretItems, c.secretId, {
-        ciphertext: sealed.ciphertext,
-        wrappedDek: sealed.wrappedDek,
-        hint: sealed.hint,
+        ...sealed,
         keyEpoch: (sec?.keyEpoch ?? 0) + 1,
       } as never);
     }
@@ -325,16 +325,10 @@ export async function openConnector(tx: Tx, s: SourceSettings, connectorId: stri
     .from(connectors)
     .innerJoin(secretItems, eq(secretItems.id, connectors.secretId))
     .where(and(eq(connectors.id, connectorId), isNull(connectors.deletedAt)));
-  if (!row || !row.secret.ciphertext || !row.secret.wrappedDek)
-    throw new ApiFailure(404, 'connector.not_found');
-  return {
-    connector: row.c,
-    config: row.c.config as Record<string, unknown>,
-    credential: openSecret(s.masterKey, {
-      ciphertext: row.secret.ciphertext,
-      wrappedDek: row.secret.wrappedDek,
-    }),
-  };
+  const credential = row ? credentialOf(s.masterKey, row.secret) : null;
+  if (!row || !credential) throw new ApiFailure(404, 'connector.not_found');
+  // sealed (数据加密): passed on as it is, to whoever can open it
+  return { connector: row.c, config: row.c.config as Record<string, unknown>, credential };
 }
 
 /**
