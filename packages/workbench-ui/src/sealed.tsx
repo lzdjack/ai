@@ -20,13 +20,20 @@ export function SealedNote(p: { runner?: boolean }) {
         <LockIcon width={13} height={13} strokeWidth={2.4} />
         <span>{t('e2e.sealed_here')}</span>
       </div>
-      {p.runner ? (
-        <div className="row g8 wb-sealed-note">
-          <ServerIcon width={14} height={14} />
-          <span>{t('e2e.on_runner')}</span>
-        </div>
-      ) : null}
+      {p.runner ? <RunnerNote /> : null}
     </>
+  );
+}
+
+/** Once under a form whose calls an executor makes (试连接、列仓库、开合并请求). */
+export function RunnerNote() {
+  const t = useT();
+  if (!useSealed()) return null;
+  return (
+    <div className="row g8 wb-sealed-note">
+      <ServerIcon width={14} height={14} />
+      <span>{t('e2e.on_runner')}</span>
+    </div>
   );
 }
 

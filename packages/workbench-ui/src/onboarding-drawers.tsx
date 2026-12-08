@@ -37,7 +37,7 @@ import {
   type BuildState,
   type OnboardingCalls,
 } from './onboarding-parts.tsx';
-import { SealedNote, useSealed } from './sealed.tsx';
+import { RunnerNote, SealedNote, useSealed } from './sealed.tsx';
 import { useTriggerRules } from './trigger-rules.tsx';
 
 export interface FieldSchema {
@@ -298,7 +298,7 @@ export function ConnectorDrawer(p: {
           </button>
         ) : null}
       </div>
-      {secret ? <SealedNote runner /> : null}
+      {secret ? <SealedNote /> : null}
     </div>
   );
   if (ticketEdit && plugin) {
@@ -577,6 +577,7 @@ export function ConnectorDrawer(p: {
           </div>
           {fieldsOf(plugin.config_schema).map(([k, f]) => input(k, f, false, config, setConfig))}
           {fieldsOf(plugin.auth_schema).map(([k, f]) => input(k, f, true, cred, setCred))}
+          {fieldsOf(plugin.auth_schema).length ? <RunnerNote /> : null}
         </>
       ) : null}
       {edit?.status === 'disabled' ? (

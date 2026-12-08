@@ -16,6 +16,7 @@ import {
   type InvitationPreview,
   type Me,
   type MyGroup,
+  type WorkspaceKey,
 } from '@cloudcraft/core-protocol';
 import { useLocalePref, type LocalePref } from '@cloudcraft/ui-kit';
 import {
@@ -28,13 +29,22 @@ import {
   OnboardingScreen,
   type LocalFoldersAccess,
   ResetLinkScreen,
+  SealedContext,
   storedSeenInvitations,
   type ResetLinkState,
   type InviteSource,
   type PasswordCalls,
 } from '@cloudcraft/workbench-ui';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, inviteCalls, onboardingCalls, onSignedOut, orgCalls, platformCalls } from './api.ts';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  api,
+  call,
+  inviteCalls,
+  onboardingCalls,
+  onSignedOut,
+  orgCalls,
+  platformCalls,
+} from './api.ts';
 import { App, type AppEntry } from './app.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
@@ -529,13 +539,15 @@ export function Root() {
   if (ws && calls && wizard)
     return (
       <>
-        <OnboardingScreen
-          calls={calls}
-          initialStep={reopen?.step}
-          local={localFolders}
-          onDone={() => leaveWizard(reopen?.back)}
-          onMarket={() => leaveWizard({ dock: 'market' })}
-        />
+        <Sealed ws={ws}>
+          <OnboardingScreen
+            calls={calls}
+            initialStep={reopen?.step}
+            local={localFolders}
+            onDone={() => leaveWizard(reopen?.back)}
+            onMarket={() => leaveWizard({ dock: 'market' })}
+          />
+        </Sealed>
         {card}
       </>
     );
@@ -575,4 +587,16 @@ export function Root() {
       {card}
     </>
   );
+}
+
+/** 数据加密 for the first-run guide, which is shown outside the workbench: its forms say what they seal */
+function Sealed(p: { ws: string; children: ReactNode }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    call<WorkspaceKey>('GET', `/v1/workspaces/${p.ws}/encryption/key`).then(
+      (k) => setOn(k.mode === 'e2e'),
+      () => setOn(false),
+    );
+  }, [p.ws]);
+  return <SealedContext.Provider value={on}>{p.children}</SealedContext.Provider>;
 }
