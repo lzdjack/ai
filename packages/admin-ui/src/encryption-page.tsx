@@ -886,13 +886,12 @@ function CodeActions(p: { code: string[]; workspaceName: string }) {
 function SavedBox(p: { checked: boolean; onChange: (v: boolean) => void }) {
   const t = useT();
   return (
-    <label className="row g8 adm-e2e-saved">
+    <label className="row g8 adm-e2e-saved" onClick={() => p.onChange(!p.checked)}>
       <span
         role="checkbox"
         aria-checked={p.checked}
         tabIndex={0}
         className={`cc-checkbox${p.checked ? ' is-checked' : ''}`}
-        onClick={() => p.onChange(!p.checked)}
         onKeyDown={(e) => {
           if (e.key === ' ' || e.key === 'Enter') {
             e.preventDefault();
@@ -1245,7 +1244,12 @@ function VerifyDialog(p: {
         <CheckIcon width={16} height={16} strokeWidth={2.4} />
         {t('adm.e2e.v.yes')}
       </button>
-      <button type="button" className="adm-e2e-alt" disabled={busy} onClick={() => go(p.onReject)}>
+      <button
+        type="button"
+        className="adm-e2e-alt is-danger"
+        disabled={busy}
+        onClick={() => go(p.onReject)}
+      >
         {t('adm.e2e.v.no')}
       </button>
     </Card>

@@ -940,6 +940,9 @@
   color: var(--text-2);
   cursor: pointer;
 }
+.adm-e2e-alt.is-danger {
+  color: var(--ink-red);
+}
 .adm-e2e-alt:disabled {
   opacity: 0.5;
   cursor: default;
