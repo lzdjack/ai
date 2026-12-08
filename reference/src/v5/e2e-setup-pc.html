@@ -1,0 +1,108 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>打开端到端加密 · PC</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);var h=document.documentElement;if(q.get('mode')==='dark')h.classList.add('dark');h.classList.add('s-'+(q.get('s')||'def'))})()</script>
+<style>
+.aura{position:absolute;border-radius:50%;background:conic-gradient(from 210deg,#4F8BFF,#9B5CFF,#FF5FA8,#FFB14A,#4FD1FF,#4F8BFF);filter:blur(70px);opacity:.36}
+html.dark .aura{opacity:.46}
+.ring{position:absolute;border-radius:50%;border:1px solid color-mix(in srgb,var(--text) 7%,transparent)}
+.nm{font-family:"Hiragino Sans GB","PingFang SC",sans-serif;font-weight:600;letter-spacing:2.8px;color:var(--text)}
+.sub{font-family:"Optima","Avenir Next",sans-serif;letter-spacing:3.2px;text-transform:uppercase;font-weight:700;background:linear-gradient(90deg,#3B6FE8,#7C4DDB);-webkit-background-clip:text;-webkit-text-fill-color:transparent;opacity:.88}
+html.dark .sub{background:var(--brand-grad);-webkit-background-clip:text;-webkit-text-fill-color:transparent;opacity:.92}
+.pri{background:var(--btn-pri-bg);color:#fff;box-shadow:0 12px 26px -10px color-mix(in srgb,var(--btn-pri-bg) 85%,transparent)}
+.sec{background:var(--fill);color:var(--text)}
+.ib{border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+.ib-b{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue)}
+.hr{height:1px;background:var(--hair)}
+.lnk{color:var(--ink-blue);font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 12px;border-radius:var(--r-full);font-size:12px;font-weight:600;color:var(--text-2);box-shadow:none!important}
+.lab{font-size:12px;font-weight:600;color:var(--text-2);margin:0 0 6px 2px}
+.inp{height:var(--ctl-lg);border-radius:var(--r-lg);background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:10px;padding:0 14px;font-size:14px;color:var(--text)}
+.inp>i,.inp>svg{color:var(--text-3);flex:none}
+.inp.focus{background:var(--glass-2);border-color:var(--focus-ring);box-shadow:0 0 0 3px var(--focus-halo)}
+.inp.ro{background:transparent;border-color:var(--hair)}
+.dots{letter-spacing:3px;font-size:15px}
+.bd{width:18px;height:18px;border-radius:5px;color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.bd-in{background:linear-gradient(155deg,#3B8BFF,#1D6FE0)}
+.bd-up{background:linear-gradient(155deg,#A86BFF,#6D3DF0)}
+.inp.err{background:color-mix(in srgb,var(--red) 7%,var(--glass-2));border-color:var(--red);box-shadow:0 0 0 3px var(--error-halo)}
+.errt{display:flex;align-items:center;gap:6px;color:var(--ink-red);font-size:12.5px;font-weight:600;margin:8px 0 0 2px}
+.ck{width:18px;height:18px;border-radius:5px;background:var(--btn-pri-bg);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none;position:relative}
+.cbtn{height:28px;padding:0 10px;border-radius:var(--r-sm);background:var(--glass-2);border:1px solid var(--border-ctl);font-size:12px;font-weight:600;color:var(--ink-blue);display:inline-flex;align-items:center;white-space:nowrap;position:relative}
+.cbtn.sent{color:var(--text-3)}
+
+.root{display:block;background:var(--wall)}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:var(--r-panel);display:flex;flex-direction:column;z-index:2}
+.btnL{height:44px;border-radius:var(--r-lg);border:0;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:9px;width:100%}
+.ft{position:absolute;left:0;right:0;bottom:34px;display:flex;justify-content:center}
+.ver{position:absolute;right:30px;top:26px;font-size:12px;color:var(--text-3)}
+
+.sboard{display:flex;align-items:center;justify-content:center;gap:28px;height:100%;position:relative;z-index:2}
+.scol{display:flex;flex-direction:column;align-items:center;gap:16px}
+.scard{border-radius:var(--r-panel);display:flex;flex-direction:column;width:400px;height:560px;padding:30px 32px 26px}
+.slbl{font-size:14px;font-weight:600;color:var(--text-2)}.slbl em{font-style:normal;font-weight:400;color:var(--text-3);margin-left:8px;font-size:12.5px}
+.hero{display:flex;flex-direction:column;align-items:center;text-align:center}
+.ib-o{background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--ink-orange)}
+.ib-g{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--ink-green)}
+.ib-r{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--ink-red)}
+.note{display:flex;gap:8px;padding:10px 12px;border-radius:12px;font-size:12.5px;line-height:1.55;color:var(--text-2)}
+.note-o{background:color-mix(in srgb,var(--orange) 9%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 28%,transparent)}
+.note-f{background:var(--fill)}
+.bwin{border-radius:14px;overflow:hidden;border:1px solid var(--stroke);background:var(--glass-2);display:flex;flex-direction:column;flex:1}
+.bbar{height:34px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--hair);font-size:11.5px;color:var(--text-2)}
+.bbar i.d{width:9px;height:9px;border-radius:50%;display:block}
+
+.code{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:14px;border-radius:14px;background:var(--well);border:1px solid var(--hair)}
+.code span{font-family:var(--mono,ui-monospace,monospace);font-size:17px;font-weight:700;letter-spacing:2px;text-align:center;padding:6px 0;border-radius:8px;background:var(--glass-2)}
+.code span em{font-style:normal;font-size:10px;font-weight:600;color:var(--text-3);letter-spacing:0;margin-right:5px}
+.fp{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.fp span{font-family:var(--mono,ui-monospace,monospace);font-size:20px;font-weight:700;letter-spacing:2px;text-align:center;padding:9px 0;border-radius:10px;background:var(--well);border:1px solid var(--hair)}
+.chk{display:flex;gap:10px;align-items:flex-start;padding:8px 0;font-size:13px;line-height:1.5}
+.chk i{flex:none;margin-top:2px}
+.row2{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid var(--hair)}
+.row2.on{border-color:color-mix(in srgb,var(--blue) 45%,transparent);background:color-mix(in srgb,var(--blue) 7%,transparent)}
+.av2{width:30px;height:30px;border-radius:50%;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none}
+.ic2{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center;flex:none;background:var(--fill);color:var(--text-2)}
+.stp{font-size:11.5px;font-weight:700;color:var(--ink-blue);letter-spacing:.5px}
+.radio{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border-ctl);flex:none}
+.radio.on{border:5px solid var(--btn-pri-bg)}
+.lockn{display:flex;gap:7px;align-items:flex-start;font-size:12px;color:var(--ink-green);line-height:1.5;font-weight:600}
+</style></head><body><div class="root" style="width:1920px">
+  <div class="aura" style="width:520px;height:520px;left:700px;top:200px;opacity:.22"></div>
+  <div class="sboard"><div class="scol"><div class="scard glass"><div class="stp">打开端到端加密 · 1 / 4</div><div style="font-size:19px;font-weight:700;margin-top:6px">先看看会有什么变化</div>
+<div class="f13 t2" style="margin-top:6px;line-height:1.6">打开后，平台不再保存空间里账号和令牌的原文，只有本空间的执行器解得开。</div>
+<div style="margin-top:16px">
+  <div class="chk"><i data-i="check" data-s="15" data-w="2.6" style="color:var(--ink-green)"></i><span>团队执行器 2 台在线，可以接收空间密钥</span></div>
+  <div class="chk"><i data-i="check" data-s="15" data-w="2.6" style="color:var(--ink-green)"></i><span>发布执行器在线</span></div>
+  <div class="chk"><i data-i="check" data-s="15" data-w="2.6" style="color:var(--ink-green)"></i><span>现有 14 个账号和令牌当场加密，平台删掉原文</span></div>
+  <div class="chk"><i data-i="alert" data-s="15" data-w="2.2" style="color:var(--ink-orange)"></i><span>插件「需求看板」由作者托管，打开后拿不到密钥，会暂停使用</span></div>
+</div>
+<span class="grow"></span>
+<div class="note note-f" style="margin-bottom:14px"><i data-i="lock" data-s="14" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>模型令牌和单点登录的客户端密钥仍由平台托管。</span></div>
+<button class="btnL pri">下一步</button>
+<div class="f13 t2" style="text-align:center;margin-top:14px">取消</div></div><div class="slbl">1 先看会有什么变化<em>后台「数据加密」点「端到端加密」</em></div></div><div class="scol"><div class="scard glass"><div class="stp">2 / 4</div><div style="font-size:19px;font-weight:700;margin-top:6px">保存你的恢复码</div>
+<div class="f13 t2" style="margin-top:6px;line-height:1.6">你是第一位托管人。换了电脑或这台电脑丢了，要凭这串码找回空间密钥。</div>
+<div style="margin-top:16px"><div class="code"><span><em>1</em>K7QM</span><span><em>2</em>2XRA</span><span><em>3</em>9PDF</span><span><em>4</em>W4HN</span><span><em>5</em>B3TC</span><span><em>6</em>E8YV</span></div></div>
+<div class="row g8" style="margin-top:10px"><span class="cc-btn cc-btn-sm cc-btn-sec grow" style="justify-content:center"><i data-i="copy" data-s="13" data-w="2.2"></i>复制</span><span class="cc-btn cc-btn-sm cc-btn-sec grow" style="justify-content:center"><i data-i="download" data-s="13" data-w="2.2"></i>存成文件</span></div>
+<div class="note note-o" style="margin-top:14px"><i data-i="alert" data-s="14" style="color:var(--ink-orange);flex:none;margin-top:2px"></i><span>只显示这一次。平台没有这串码，丢了谁都找不回。存进密码管理器，或打印出来锁好。</span></div>
+<span class="grow"></span>
+<div class="row g8" style="margin-bottom:14px;font-size:13px"><span class="ck"><i data-i="check" data-s="14" data-w="3"></i></span><span>我已经把恢复码存好了</span></div>
+<button class="btnL pri">下一步</button></div><div class="slbl">2 保存恢复码<em>在这台电脑上生成，只显示一次</em></div></div><div class="scol"><div class="scard glass"><div class="stp">3 / 4</div><div style="font-size:19px;font-weight:700;margin-top:6px">核对一下恢复码</div>
+<div class="f13 t2" style="margin-top:6px;line-height:1.6">按你存好的那份，填第 2 组和第 5 组。</div>
+<div style="margin-top:16px"><div class="code"><span><em>1</em>K7QM</span><span><em>2</em>••••</span><span><em>3</em>9PDF</span><span><em>4</em>W4HN</span><span><em>5</em>••••</span><span><em>6</em>E8YV</span></div></div>
+<div class="row g10" style="margin-top:14px">
+  <div class="grow"><div class="lab">第 2 组</div><div class="inp"><span class="mono grow" style="letter-spacing:2px;font-weight:700">2XRA</span></div></div>
+  <div class="grow"><div class="lab">第 5 组</div><div class="inp focus"><span class="mono grow" style="letter-spacing:2px;font-weight:700">B3T</span></div></div>
+</div>
+<span class="grow"></span>
+<button class="btnL pri" style="opacity:.5">下一步</button>
+<div class="f13 t2" style="text-align:center;margin-top:14px">返回再看一眼</div></div><div class="slbl">3 核对恢复码<em>确认真的存好了</em></div></div><div class="scol"><div class="scard glass"><div class="stp">4 / 4</div><div style="font-size:19px;font-weight:700;margin-top:6px">再请一位托管人</div>
+<div class="f13 t2" style="margin-top:6px;line-height:1.6">只有一位托管人时，他的设备和恢复码都丢了，账号和令牌就只能重新填。</div>
+<div class="col" style="gap:8px;margin-top:16px">
+  <div class="row2 on"><span class="radio on"></span><span class="av2" style="background:linear-gradient(155deg,#F59E0B,#EF4444)">周</span><div class="col grow"><span class="f13 w6">周某</span><span class="f11 t3">管理员 · 技术部</span></div></div>
+  <div class="row2"><span class="radio"></span><span class="av2" style="background:linear-gradient(155deg,#34D399,#059669)">王</span><div class="col grow"><span class="f13 w6">王芳</span><span class="f11 t3">管理员 · 测试组</span></div></div>
+  <div class="row2"><span class="radio"></span><span class="ic2"><i data-i="x" data-s="14" data-w="2.2"></i></span><div class="col grow"><span class="f13 w6">以后再请</span><span class="f11 t3">后台会一直提醒</span></div></div>
+</div>
+<div class="f12 t3" style="margin-top:12px;line-height:1.6">周某会收到通知，在他自己的电脑上设恢复码；设好后由你在这台电脑上确认，空间密钥才交给他。</div>
+<span class="grow"></span>
+<button class="btnL pri"><i data-i="vault" data-s="16" data-w="2"></i>打开端到端加密</button></div><div class="slbl">4 第二位托管人<em>可以以后再请</em></div></div></div>
+</div><script src="icons.js"></script></body></html>
