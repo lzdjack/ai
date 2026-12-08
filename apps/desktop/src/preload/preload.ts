@@ -27,6 +27,7 @@ const runner: RunnerBridge | undefined = runnerArg
       install: (tool) => ipcRenderer.invoke(CHANNEL.runnerInstall, tool),
       home: decodeURIComponent(homeArg.slice(HOME_ARG.length)),
       botExecutor: (ws) => ipcRenderer.invoke(CHANNEL.runnerBot, ws),
+      fingerprints: (ws) => ipcRenderer.invoke(CHANNEL.runnerFingerprints, ws),
       pickFolder: () => ipcRenderer.invoke(CHANNEL.folderPick),
       scanFolders: (roots) => ipcRenderer.invoke(CHANNEL.folderScan, roots),
       allowFolders: (ws, roots) => ipcRenderer.invoke(CHANNEL.folderAllow, ws, roots),

@@ -320,6 +320,7 @@ const rootsArg = (v: unknown) => {
   return v.map((r) => text(r, 1000));
 };
 handle(CHANNEL.runnerBot, (ws: string) => runnerOf().botExecutor(wsArg(ws)));
+handle(CHANNEL.runnerFingerprints, (ws: string) => runnerOf().fingerprints(wsArg(ws)));
 handle(CHANNEL.folderPick, async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
   const p = r.canceled ? null : (r.filePaths[0] ?? null);

@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { errText } from './onboarding-parts.tsx';
 import type { PluginSettingsCalls } from './plugin-settings.tsx';
 import { PluginMark } from './plugin-slots.tsx';
+import { SealedNote } from './sealed.tsx';
 import { SmallDialog } from './settings-parts.tsx';
 
 export interface PluginAccount {
@@ -117,6 +118,7 @@ export function PluginAccountCard(p: {
           </label>
         ))}
       </div>
+      <SealedNote />
       <div className="f12 t3 ell">{t(ready ? 'ac.plugin.sub' : 'ac.unset.sub')}</div>
       {error ? (
         <div className="f12 cn-bad">{error}</div>

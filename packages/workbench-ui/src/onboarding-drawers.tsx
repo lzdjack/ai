@@ -37,6 +37,7 @@ import {
   type BuildState,
   type OnboardingCalls,
 } from './onboarding-parts.tsx';
+import { SealedNote, useSealed } from './sealed.tsx';
 import { useTriggerRules } from './trigger-rules.tsx';
 
 export interface FieldSchema {
@@ -138,6 +139,8 @@ export function ConnectorDrawer(p: {
   const [config, setConfig] = useState<Record<string, string>>(() => stringsOf(edit?.config));
   const [cred, setCred] = useState<Record<string, string>>({});
   const [check, setCheck] = useState<VerifyResult | null>(null);
+  // 数据加密: the test connection is made by an executor, which can open what is typed
+  const sealed = useSealed();
   const [busy, setBusy] = useState<'verify' | 'save' | 'status' | 'delete' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const kind =
@@ -291,10 +294,11 @@ export function ConnectorDrawer(p: {
             onClick={verify}
           >
             <BoltIcon />
-            {check ? t('ob.cd.reverify') : t('ob.cd.verify')}
+            {sealed ? t('e2e.try_on_runner') : check ? t('ob.cd.reverify') : t('ob.cd.verify')}
           </button>
         ) : null}
       </div>
+      {secret ? <SealedNote runner /> : null}
     </div>
   );
   if (ticketEdit && plugin) {
@@ -448,10 +452,11 @@ export function ConnectorDrawer(p: {
                 onClick={verify}
               >
                 <BoltIcon width={13} height={13} style={{ color: 'var(--ink-blue)' }} />
-                {t('ik.cd.test')}
+                {sealed ? t('e2e.try_on_runner') : t('ik.cd.test')}
               </button>
             </div>
           </div>
+          {auth.length ? <SealedNote runner /> : null}
           {check && !check.ok ? (
             <div className="f12 t2 mono" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
               {check.error_raw}

@@ -9,6 +9,7 @@ import {
   type PersonalAccountRow,
   type PluginInfo,
   type PluginTheme,
+  type ReleaseRunnerKey,
 } from '@cloudcraft/core-protocol';
 import {
   Avatar,
@@ -31,6 +32,7 @@ import { Mark, errText } from './onboarding-parts.tsx';
 import { PasswordDialog, type PasswordCalls } from './password-dialog.tsx';
 import { PluginAccountCard, readPluginAccounts, type PluginAccount } from './plugin-account.tsx';
 import type { MarketCalls } from './plugin-market.tsx';
+import { RunnerCheck, SealedNote, useSealed } from './sealed.tsx';
 import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
@@ -365,7 +367,18 @@ function AccountCard(p: {
   const [removing, setRemoving] = useState(false);
   const release = a.category !== 'code_source';
   const typed = Object.values(v).some((x) => x.trim());
-  const filled = fields.every(([k]) => v[k]?.trim());
+  // 数据加密 on: sealed only to the release executors compared here
+  const sealed = useSealed() && !!platform.accountRunners;
+  const [runners, setRunners] = useState<ReleaseRunnerKey[] | null>(null);
+  const [checked, setChecked] = useState<string[]>([]);
+  useEffect(() => {
+    if (!sealed || !typed || runners) return;
+    void platform.accountRunners!(a.connector_id).then(setRunners, (e: unknown) =>
+      setError(errText(e)),
+    );
+  }, [sealed, typed]);
+  const compared = checked.filter((k) => runners?.some((r) => r.key_id === k));
+  const filled = fields.every(([k]) => v[k]?.trim()) && (!sealed || compared.length > 0);
   const label = (key: string, f: FieldSchema) => {
     for (const k of [`plugin.${a.plugin_id}.personal.${key}`, `rel.acct.field.${key}`]) {
       const s = t(k);
@@ -390,6 +403,7 @@ function AccountCard(p: {
       await platform.saveAccount(
         a.connector_id,
         Object.fromEntries(fields.map(([k]) => [k, v[k]!.trim()])),
+        sealed ? compared : undefined,
       );
       setV({});
       setNote({ ok: true, text: t('ac.saved') });
@@ -457,6 +471,10 @@ function AccountCard(p: {
           </label>
         ))}
       </div>
+      {sealed && typed && runners ? (
+        <RunnerCheck runners={runners} value={checked} onChange={setChecked} />
+      ) : null}
+      <SealedNote />
       <div className="f12 t3 ell">
         {a.account
           ? t('ac.known', {

@@ -18,6 +18,7 @@ import type {
   TicketAiThread,
   TicketDetail,
   TicketSummary,
+  WorkspaceKey,
 } from '@cloudcraft/core-protocol';
 import { SEND_TO_PC, ticketLink } from '@cloudcraft/core-protocol';
 import {
@@ -71,12 +72,14 @@ import {
   type SourceNames,
   type TicketTab,
   type WizardStep,
+  SealedContext,
   SmallDialog,
   type TakeoverCalls,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   api,
+  call,
   deliveryCalls,
   intakeCalls,
   notifyCalls,
@@ -93,6 +96,7 @@ import { AssistantPage } from './assistant-page.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
 import {
+  aboutEncryption,
   aboutModules,
   aboutNotices,
   aboutOrg,
@@ -149,41 +153,45 @@ function Shell(p: {
   bell?: ReactNode;
   /** the avatar's account menu (not in the demo) */
   account?: ReactNode;
+  /** 数据加密 is on: the forms seal what is typed (not in the demo) */
+  sealed?: boolean;
   children: ReactNode;
 }) {
   const t = useT();
   return (
-    <AppShell
-      topBar={
-        <TopBar
-          status={p.status}
-          user={{ name: p.me.display_name, initial: p.me.display_name.slice(0, 1) }}
-          bell={p.bell}
-          account={p.account}
-          widgets={p.widgets}
-        />
-      }
-      dock={
-        <Dock
-          active={p.active}
-          onSelect={p.onDock}
-          plugins={p.plugins}
-          pluginPages={p.pluginPages}
-          top={[{ kind: 'ai', label: t('shell.dock.ai') }]}
-          modules={[
-            { kind: 'chat', label: t('shell.dock.chat'), badge: p.chatBadge },
-            { kind: 'release', label: t('shell.dock.release'), badge: p.releaseBadge },
-            { kind: 'skills', label: t('shell.dock.skills') },
-          ]}
-          bottom={[
-            { kind: 'market', label: t('shell.dock.market') },
-            { kind: 'settings', label: t('shell.dock.settings') },
-          ]}
-        />
-      }
-    >
-      {p.children}
-    </AppShell>
+    <SealedContext.Provider value={!!p.sealed}>
+      <AppShell
+        topBar={
+          <TopBar
+            status={p.status}
+            user={{ name: p.me.display_name, initial: p.me.display_name.slice(0, 1) }}
+            bell={p.bell}
+            account={p.account}
+            widgets={p.widgets}
+          />
+        }
+        dock={
+          <Dock
+            active={p.active}
+            onSelect={p.onDock}
+            plugins={p.plugins}
+            pluginPages={p.pluginPages}
+            top={[{ kind: 'ai', label: t('shell.dock.ai') }]}
+            modules={[
+              { kind: 'chat', label: t('shell.dock.chat'), badge: p.chatBadge },
+              { kind: 'release', label: t('shell.dock.release'), badge: p.releaseBadge },
+              { kind: 'skills', label: t('shell.dock.skills') },
+            ]}
+            bottom={[
+              { kind: 'market', label: t('shell.dock.market') },
+              { kind: 'settings', label: t('shell.dock.settings') },
+            ]}
+          />
+        }
+      >
+        {p.children}
+      </AppShell>
+    </SealedContext.Provider>
   );
 }
 
@@ -306,6 +314,11 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const [releases, setReleases] = useState<ReleaseList | null>(null);
   const delivery = useMemo(() => deliveryCalls(ws), [ws]);
   const settings = useMemo(() => settingsCalls(ws), [ws]);
+  // 数据加密 (M3r): this computer's executors' fingerprints, shown in 设置 → 执行器
+  const fingerprints = useMemo(() => {
+    const lr = host.localRunner;
+    return lr.available ? () => lr.fingerprints(ws) : undefined;
+  }, [ws]);
   const intake = useMemo(() => intakeCalls(ws), [ws]);
   const org = useMemo(() => orgCalls(ws), [ws]);
   const notices = useMemo(() => notifyCalls(ws), [ws]);
@@ -358,6 +371,19 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     [live],
   );
   const look = useLook(me, ws, followModules);
+  // 数据加密: whether the forms seal accounts and tokens before sending them
+  const [sealed, setSealed] = useState(false);
+  useEffect(
+    () =>
+      live.follow(
+        () =>
+          call<WorkspaceKey>('GET', `/v1/workspaces/${ws}/encryption/key`)
+            .then((k) => setSealed(k.mode === 'e2e'))
+            .catch(() => setSealed(false)),
+        aboutEncryption,
+      ),
+    [live, ws],
+  );
   const followNotices = useCallback(
     (read: () => Promise<unknown>) => live.follow(read, aboutNotices),
     [live],
@@ -828,6 +854,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   };
   const shell = {
     me,
+    sealed,
     bell: (
       <NotifyBell
         calls={notices}
@@ -902,6 +929,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             platform={platform}
             nav={nav}
             serverUrl={window.location.origin}
+            fingerprints={fingerprints}
             onOpenTicket={(id) => {
               if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
               setWanted(id);

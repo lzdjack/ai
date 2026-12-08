@@ -327,3 +327,63 @@
   color: var(--ink-green);
   font-weight: 600;
 }
+
+/* 数据加密 (design PC-端到端加密-填账号, M3r): under a secret, what an executor does, who gets an account */
+.wb-sealed {
+  align-items: flex-start;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink-green);
+}
+.wb-sealed > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.wb-sealed-note {
+  align-items: flex-start;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.wb-sealed-note > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.wb-sealed-note.is-warn {
+  background: color-mix(in srgb, var(--orange) 9%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--orange) 28%, transparent);
+}
+.wb-sealed-note.is-warn > svg {
+  color: var(--ink-orange);
+}
+.wb-runcheck {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hair);
+}
+.wb-runcheck.is-on {
+  border-color: color-mix(in srgb, var(--blue) 45%, transparent);
+  background: color-mix(in srgb, var(--blue) 7%, transparent);
+}
+.wb-runcheck-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: var(--fill);
+  color: var(--text-2);
+}
+.mk-svc.is-off {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

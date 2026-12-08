@@ -33,6 +33,8 @@ export const CHANNEL = {
   runnerChanged: 'host:runner:changed',
   /** 本机代码目录 (M3k) */
   runnerBot: 'host:runner:bot',
+  /** 数据加密 (M3r): this computer's executors' fingerprints */
+  runnerFingerprints: 'host:runner:fingerprints',
   folderPick: 'host:folder:pick',
   folderScan: 'host:folder:scan',
   folderAllow: 'host:folder:allow',
@@ -77,6 +79,7 @@ export interface RunnerBridge {
   onChanged(fn: (ws: string, s: LocalRunnerStatus) => void): () => void;
   home: string;
   botExecutor(ws: string): Promise<string | null>;
+  fingerprints(ws: string): Promise<Record<string, string[]>>;
   pickFolder(): Promise<string | null>;
   scanFolders(roots: string[]): Promise<LocalFolder[]>;
   allowFolders(ws: string, roots: string[]): Promise<void>;
