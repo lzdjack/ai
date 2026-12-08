@@ -604,7 +604,8 @@ function ServicePicker(p: {
     <div className="col g8" role="radiogroup" aria-label={t('mk.svc.title')}>
       {waysOf(p.s).map((x) => {
         const Icon = icons[x];
-        const on = c.runBy === x;
+        // one that can't be picked never shows as picked, even when it is the only way
+        const on = c.runBy === x && !off(x);
         return (
           <div
             key={x}
