@@ -112,6 +112,8 @@ export interface HostLocalRunner {
   home: string;
   /** 本机代码目录 (M3k): this computer's Bot executor for the space, once it is registered */
   botExecutor(workspaceId: string): Promise<string | null>;
+  /** 数据加密 (M3r): this computer's executors for the space and their fingerprints, by executor id */
+  fingerprints(workspaceId: string): Promise<Record<string, string[]>>;
   /** the system's choose-folder window; null when it was cancelled */
   pickFolder(): Promise<string | null>;
   /** the Git repositories in each folder */

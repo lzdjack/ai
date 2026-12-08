@@ -2318,6 +2318,138 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/encryption": {
+      "get": {
+        "operationId": "getWorkspacesEncryption",
+        "tags": [
+          "encryption"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EncryptionStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/encryption/key": {
+      "get": {
+        "operationId": "getWorkspacesEncryptionKey",
+        "tags": [
+          "encryption"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceKey"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/encryption/release-runners": {
+      "get": {
+        "operationId": "getWorkspacesEncryptionReleaseRunners",
+        "tags": [
+          "encryption"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "connector_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseRunnerKeyList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/engine-routes": {
       "get": {
         "operationId": "getWorkspacesEngineRoutes",
@@ -12183,7 +12315,6 @@
         "required": [
           "role_name",
           "credential_type",
-          "secret",
           "data_permission"
         ],
         "properties": {
@@ -12208,6 +12339,9 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 16000
+          },
+          "sealed_secret": {
+            "$ref": "#/components/schemas/CredentialEnvelope"
           },
           "data_permission": {
             "type": "string",
@@ -12542,6 +12676,33 @@
         ],
         "properties": {
           "id": {
+            "type": "string"
+          }
+        }
+      },
+      "CredentialEnvelope": {
+        "type": "object",
+        "required": [
+          "secret_id",
+          "key_fingerprint",
+          "ephemeral_public_key",
+          "wrapped_key",
+          "ciphertext"
+        ],
+        "properties": {
+          "secret_id": {
+            "type": "string"
+          },
+          "key_fingerprint": {
+            "type": "string"
+          },
+          "ephemeral_public_key": {
+            "type": "string"
+          },
+          "wrapped_key": {
+            "type": "string"
+          },
+          "ciphertext": {
             "type": "string"
           }
         }
@@ -13358,6 +13519,178 @@
           }
         }
       },
+      "EncryptionHolder": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "email",
+          "state",
+          "public_key",
+          "since",
+          "lost_at",
+          "invited_by"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "lost",
+              "awaiting_confirm",
+              "invited"
+            ]
+          },
+          "public_key": {
+            "type": "string",
+            "nullable": true
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lost_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "invited_by": {
+            "type": "string"
+          }
+        }
+      },
+      "EncryptionMode": {
+        "type": "string",
+        "enum": [
+          "platform",
+          "e2e"
+        ]
+      },
+      "EncryptionRunner": {
+        "type": "object",
+        "required": [
+          "runner_id",
+          "name",
+          "roles",
+          "online",
+          "last_seen_at",
+          "registered_at",
+          "key_id",
+          "public_key",
+          "state",
+          "vouch"
+        ],
+        "properties": {
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "registered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "key_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "public_key": {
+            "type": "string",
+            "nullable": true
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "granted",
+              "waiting"
+            ]
+          },
+          "vouch": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "EncryptionStatus": {
+        "type": "object",
+        "required": [
+          "mode",
+          "can_manage",
+          "am_holder",
+          "workspace_key",
+          "holders",
+          "runners",
+          "paused_plugins",
+          "secret_count"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/EncryptionMode"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "am_holder": {
+            "type": "boolean"
+          },
+          "workspace_key": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceKeyInfo"
+              }
+            ],
+            "nullable": true
+          },
+          "holders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EncryptionHolder"
+            }
+          },
+          "runners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EncryptionRunner"
+            }
+          },
+          "paused_plugins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PausedPlugin"
+            }
+          },
+          "secret_count": {
+            "type": "integer"
+          }
+        }
+      },
       "EnvFieldMapping": {
         "type": "object",
         "required": [
@@ -13778,6 +14111,9 @@
           },
           "deploy_env": {
             "$ref": "#/components/schemas/DeployEnvValues"
+          },
+          "sealed_deploy_env": {
+            "$ref": "#/components/schemas/CredentialEnvelope"
           },
           "secrets": {
             "type": "array",
@@ -15826,6 +16162,21 @@
           }
         }
       },
+      "PausedPlugin": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "name"
+        ],
+        "properties": {
+          "module_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "PlatformConfirmView": {
         "type": "object",
         "required": [
@@ -17302,6 +17653,49 @@
               }
             },
             "nullable": true
+          }
+        }
+      },
+      "ReleaseRunnerKey": {
+        "type": "object",
+        "required": [
+          "runner_id",
+          "name",
+          "key_id",
+          "public_key",
+          "online"
+        ],
+        "properties": {
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "key_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ReleaseRunnerKeyList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseRunnerKey"
+            }
           }
         }
       },
@@ -19341,6 +19735,22 @@
         },
         "additionalProperties": false
       },
+      "SealingKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "public_key"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key": {
+            "type": "string"
+          }
+        }
+      },
       "SecondReview": {
         "type": "object",
         "required": [
@@ -19746,6 +20156,9 @@
           },
           "deploy_env": {
             "$ref": "#/components/schemas/DeployEnvValues"
+          },
+          "sealed_deploy_env": {
+            "$ref": "#/components/schemas/CredentialEnvelope"
           },
           "call_limits": {
             "allOf": [
@@ -21597,6 +22010,9 @@
             "minLength": 1,
             "maxLength": 16000
           },
+          "sealed_secret": {
+            "$ref": "#/components/schemas/CredentialEnvelope"
+          },
           "data_permission": {
             "type": "string",
             "enum": [
@@ -22211,6 +22627,51 @@
                 "$ref": "#/components/schemas/ActionGate"
               }
             }
+          }
+        }
+      },
+      "WorkspaceKey": {
+        "type": "object",
+        "required": [
+          "mode",
+          "key"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/EncryptionMode"
+          },
+          "key": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SealingKey"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "WorkspaceKeyInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "public_key",
+          "created_at",
+          "created_by"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": "string"
           }
         }
       },

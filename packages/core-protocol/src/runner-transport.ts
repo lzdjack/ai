@@ -43,6 +43,7 @@ export const RUNNER_RPCS = [
   'mergeOnServer',
   'providerCall',
   'rotateKeys',
+  'sealedKeys',
   'openModelRound',
   'closeModelRound',
 ] as const;
@@ -440,6 +441,23 @@ export const RotateKeysRequest = Type.Object({
   exec_public_key: Type.String({ minLength: 40, maxLength: 200 }),
   attest_public_key: Type.String({ minLength: 40, maxLength: 200 }),
   secret_sha256: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+  /**
+   * End-to-end tier (06 §2.10): the runner moves what is sealed to its old key to the new one itself —
+   * its copy of the workspace key (with the workspace key's mark on the new key) and the personal
+   * accounts sealed to it. Nobody else could: the old private key never left the runner.
+   */
+  workspace_key: Type.Optional(
+    Type.Object({
+      id: Type.String({ format: 'uuid' }),
+      envelope: CredentialEnvelope,
+      vouch: Type.String(),
+    }),
+  ),
+  personal: Type.Optional(
+    Type.Array(
+      Type.Object({ secret_id: Type.String({ format: 'uuid' }), envelope: CredentialEnvelope }),
+    ),
+  ),
 });
 export type RotateKeysRequest = Static<typeof RotateKeysRequest>;
 export const RotateKeysResponse = Type.Object({ epoch: Type.Integer() });

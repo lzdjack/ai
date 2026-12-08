@@ -269,9 +269,13 @@ export const LOCAL_CALLS = [
   'isAncestor',
 ] as const;
 export type LocalCall = (typeof LOCAL_CALLS)[number];
-/** a call's body: the connector's settings and the arguments after its credential */
+/**
+ * a call's body: the connector's settings and the arguments after its credential; the credential for
+ * the core's Git called on an executor because only it can open the token (数据加密, M3r)
+ */
 export interface LocalCallBody {
   config: Record<string, unknown>;
+  credential?: Record<string, unknown>;
   args: unknown[];
 }
 
@@ -283,6 +287,8 @@ export async function answerLocalCall(
   c: CodeSourceConnector,
   callPath: string,
   body: Buffer,
+  /** what the call's credential is here (kernel Git: the sealed token opened); none for local folders */
+  credentialOf: (b: LocalCallBody) => Promise<Record<string, unknown>> = async () => ({}),
 ): Promise<{ status: number; body: unknown }> {
   const method = callPath.replace(/^\/+/, '') as LocalCall;
   if (!(LOCAL_CALLS as readonly string[]).includes(method))
@@ -296,7 +302,8 @@ export async function answerLocalCall(
   }
   try {
     const f = c[method] as (...a: unknown[]) => Promise<unknown>;
-    return { status: 200, body: { result: await f.call(c, b.config, {}, ...b.args) } };
+    const credential = await credentialOf(b);
+    return { status: 200, body: { result: await f.call(c, b.config, credential, ...b.args) } };
   } catch (e) {
     if (e instanceof MergeRefused)
       return { status: 409, body: { refusal: e.reason, message: e.message } };

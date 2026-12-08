@@ -42,6 +42,7 @@
     "llm:check": "tsx tools/llm/check.ts",
     "runner": "node --import tsx apps/bot-executor/src/main.ts",
     "release-runner": "node --import tsx apps/bot-executor/src/release/main.ts",
+    "runner:fingerprint": "node --import tsx apps/bot-executor/src/fingerprint.ts",
     "runner:try": "tsx tools/runner/try.ts",
     "runner:fix": "tsx tools/runner/fix.ts",
     "eval": "tsx tools/eval/run.ts",

@@ -6,6 +6,7 @@ import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { ConnectorType, PluginRecommend } from '@cloudcraft/slot-contract';
 import { CraftSlotSchema } from './capabilities.ts';
+import { CredentialEnvelope } from './connectors.ts';
 import {
   CUSTOM_KINDS,
   CUSTOM_PLACES,
@@ -659,6 +660,8 @@ export const InstallModuleRequest = Type.Object({
   runner_id: Type.Optional(Type.String({ format: 'uuid' })),
   /** run_by executor: the deployment's environment, every variable it lists */
   deploy_env: Type.Optional(DeployEnvValues),
+  /** 数据加密 on: the same sealed on the client to the workspace key (`{ env }`), in its place */
+  sealed_deploy_env: Type.Optional(CredentialEnvelope),
   /**
    * the secret fields agreed to be sent to the author's service (06 §12.7 第 8 条), each by its key;
    * left out: none. One not agreed to is not sent, and what needs it does not work
@@ -677,6 +680,7 @@ export const SetModuleRuntimeRequest = Type.Object(
     runner_id: Type.Optional(Type.String({ format: 'uuid' })),
     /** left out when the executor stays the same: the values kept */
     deploy_env: Type.Optional(DeployEnvValues),
+    sealed_deploy_env: Type.Optional(CredentialEnvelope),
     call_limits: Type.Optional(Type.Union([CallLimits, Type.Null()])),
     rev: Type.Optional(Type.Integer()),
   },
