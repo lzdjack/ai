@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/e2e.dart';
 import '../core/market.dart';
 import '../core/org.dart';
 import '../core/session.dart';
@@ -12,6 +13,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'encryption_page.dart';
 
 String _accessName(L l, OrgUnitProjectGrantAccess a) => switch (a) {
   OrgUnitProjectGrantAccess.write => l.orgAccessWrite,
@@ -138,6 +140,25 @@ class _OrgPageState extends ConsumerState<OrgPage> {
                               ),
                           ],
                         ),
+                      const SizedBox(height: 12),
+                      // 数据加密: how the workspace keeps accounts and tokens, read only here
+                      CcGroup(
+                        rows: [
+                          CcIconRow(
+                            icon: CupertinoIcons.lock_shield_fill,
+                            color: c.green,
+                            label: l.mE2eTitle,
+                            value: switch (ref.watch(encryptionProvider).value?.mode) {
+                              EncryptionMode.e2e => l.mE2eOn,
+                              null => null,
+                              _ => l.mE2eOff,
+                            },
+                            onTap: () =>
+                                Navigator.of(context)
+                                    .push(CupertinoPageRoute<void>(builder: (_) => const EncryptionPage())),
+                          ),
+                        ],
+                      ),
                       const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),

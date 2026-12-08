@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import 'e2e.dart';
 import 'local_store.dart';
 import 'session.dart';
 import 'ticket.dart';
@@ -143,6 +144,9 @@ class _Link {
         if (c['entity'] == 'ticket' && c['op'] == 'tombstone') await _kept.remove(ws, 'ticket/$id');
         ref.invalidate(ticketsProvider);
         ref.invalidate(ticketProvider(id));
+      case 'encryption':
+        // 数据加密 turned on or off, a holder or an executor changed: forms and 组织 · 数据加密 read again
+        ref.invalidate(encryptionProvider);
       case 'member' when row['user_id'] == me:
         // what the caller may see changed: nothing kept from before is trusted
         await _kept.clear(ws);

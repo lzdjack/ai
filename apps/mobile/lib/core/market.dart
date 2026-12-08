@@ -206,6 +206,13 @@ String roleLabel(String key, String? name, L l) =>
       _ => l.ikRoleMember,
     };
 
+/// 数据加密 on and the plugin is handed secrets (secret settings, or connections of a type it serves): only
+/// the workspace's executors can open them, so it runs there or not at all (packages/workbench-ui
+/// plugin-install.tsx useExecutorOnly).
+bool executorOnly(ModuleRow m, bool sealed) =>
+    sealed &&
+    (fieldsOf(m).any((f) => f.secret) || (m.contributes.connectors ?? const <Connectors2>[]).any((c) => c.id != null));
+
 final audienceProvider = FutureProvider.autoDispose<Audience>((ref) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId))!;
   final api = ref.read(apiProvider);
