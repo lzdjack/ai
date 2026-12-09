@@ -4,12 +4,18 @@
 //   2. 起客户端（独立的用户目录）登录：个人空间还没有执行器，出「选择执行环境」
 //   3. 点「使用这台电脑并继续」，看「正在准备这台电脑」，计时到两台个人执行器在线、进入工作台
 //   4. 建一张单，本机执行器把它修到待我审核（演练引擎，不调模型；模型轮次经服务器开）
-//   5. 关掉客户端执行器跟着停；再开客户端，执行器自动接上，不再出选择页
+//   5. 再建一张单，执行器在步骤里时关掉客户端：执行器不等步骤做完、跟着退出；再开客户端，执行器自动
+//      接上、不再出选择页，没做完的步骤重新领到并交付
 //   6. 在「设置 → 执行器」解绑 Bot 执行器：本机两台执行器停下，这台电脑上的身份被删掉
 // 客户端窗口截图放在 ~/.cloudcraft-dev/qa/。
 //
 // --packaged（M3j-2）：起 pnpm desktop:pack 打好的安装包（macOS），执行器和 Git、Node、pnpm、rg 都用包里
 // 带的；页面仍从本机 pnpm dev 来。第 3 步之后多核对执行器的 PATH 开头是包里的工具。
+// 不签名的包（--unsigned 打的）每次重打 macOS 都当成新应用，首次启动会弹钥匙串授权窗把客户端卡住，
+// 所以用替身钥匙串（--use-mock-keychain）起；带证书签名的包用真实钥匙串。
+//
+// --real-model（M3 收口）：第 4、5 步不用演练引擎，用 Pi 和 ~/.cloudcraft-dev/.env 里的真实模型修，会花钱；
+// 要先 pnpm llm-proxy。
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -31,6 +37,7 @@ const mailpit = `http://127.0.0.1:${c.CC_MAILPIT_UI_PORT}`;
 const DESKTOP = path.join(ROOT, 'apps', 'desktop');
 const PASSWORD = 'demo-password-123';
 const PACKAGED = process.argv.includes('--packaged');
+const REAL_MODEL = process.argv.includes('--real-model');
 const SHOT = PACKAGED ? 'M3j-2' : 'M3j';
 const fail = (m: string): never => {
   throw new Error(m);
@@ -130,6 +137,7 @@ interface Runner {
   status: string;
   rev: number;
   last_heartbeat_at: string | null;
+  running_steps: number;
 }
 const runners = async () =>
   ((await call('GET', `${ws}/runners`)) as unknown as { items: Runner[] }).items.filter(
@@ -205,12 +213,27 @@ const proxyUp = () =>
     req.end();
   });
 
+/**
+ * an ad hoc signed package (--unsigned) is another app to macOS after every pack, so on its first launch
+ * the keychain asks whether it may read 「云匠 Safe Storage」, and the client waits for that answer
+ * where it keeps the session; such a package is run with a stand-in keychain. A package signed with a
+ * certificate stays the same app across packs and is run with the real one.
+ */
+const ADHOC =
+  PACKAGED &&
+  /Signature=adhoc/.test(
+    spawnSync('codesign', ['-dv', path.dirname(path.dirname(path.dirname(electronBin)))], {
+      encoding: 'utf8',
+    }).stderr,
+  );
+
 async function launch(engineFile: string): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await _electron.launch({
     executablePath: electronBin,
     args: [
       ...(PACKAGED ? [] : [path.join(DESKTOP, 'dist-electron', 'main.cjs')]),
       `--user-data-dir=${userData}`,
+      ...(ADHOC ? ['--use-mock-keychain'] : []),
     ],
     cwd: DESKTOP,
     env: {
@@ -218,8 +241,12 @@ async function launch(engineFile: string): Promise<{ app: ElectronApplication; p
       // the package opens its server's page; here the one pnpm dev serves
       ...(PACKAGED ? { CC_DESKTOP_URL: `http://127.0.0.1:${c.CC_WEB_PORT}/` } : {}),
       // the drill engine: the round is real, no model is called
-      CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-      CC_PATCH_ENGINE_FILE: engineFile,
+      ...(REAL_MODEL
+        ? {}
+        : {
+            CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
+            CC_PATCH_ENGINE_FILE: engineFile,
+          }),
     },
   });
   const page = await app.firstWindow();
@@ -244,6 +271,7 @@ const executorPath = (pid: string) =>
   )?.[1] ?? fail(`读不到执行器 ${pid} 的 PATH`);
 
 await withSim(c, async (simBase) => {
+  if (REAL_MODEL && !(await proxyUp())) fail('--real-model 要先起 pnpm llm-proxy');
   const proxy = (await proxyUp())
     ? null
     : await startLlmProxy({
@@ -322,6 +350,14 @@ await withSim(c, async (simBase) => {
       priority: 'P1',
     });
     const t1 = Date.now();
+    // 06 §13.2: the fixing starts on this computer within 20 seconds. The round and its steps open
+    // as soon as the ticket is made; what tells is this computer's Bot executor taking a step.
+    await waitFor(
+      '本机 Bot 执行器领到这张单的步骤',
+      async () => (await runners()).some((r) => r.roles.includes('bot') && r.running_steps > 0),
+      20_000,
+    );
+    ok.push(`✓ 建单 ${sec(Date.now() - t1)} 后本机 Bot 执行器领到步骤开始修（20 秒内）`);
     const done = await waitFor(
       '进入待我审核或需要协助',
       async () => {
@@ -332,19 +368,47 @@ await withSim(c, async (simBase) => {
     );
     if (done.status !== 'in_review')
       fail(`单子需要协助：${JSON.stringify((done.rounds as Json[])[0]?.reason)}`);
-    ok.push(`✓ 建单 ${sec(Date.now() - t1)} 后本机执行器交付到待我审核（模型轮次经服务器开）`);
+    ok.push(
+      `✓ 建单 ${sec(Date.now() - t1)} 后本机执行器交付到待我审核（${REAL_MODEL ? '真实模型，' : ''}模型轮次经服务器开）`,
+    );
 
-    // ---------- 5. closing the client stops them; opening it starts them again ----------
+    // ---------- 5. closing the client mid-step stops them; opening it starts them again ----------
+    // a second ticket, so the client closes while the Bot executor is in a step: the executors do not
+    // wait for it, and after reopening the step is taken again and the ticket still gets fixed
+    const second = await call('POST', `${ws}/projects/${project}/tickets`, {
+      title: `${bug.title}（关客户端重来）`,
+      body: bug.report.trim(),
+      repro_steps: bug.repro,
+      priority: 'P1',
+    });
+    await waitFor(
+      '本机 Bot 执行器领到第二张单的步骤',
+      async () => (await runners()).some((r) => r.roles.includes('bot') && r.running_steps > 0),
+      20_000,
+    );
     await app.close();
     electronApp = null;
-    await waitFor('客户端关掉后执行器停下', async () => executorPids().length === 0, 15_000);
+    const tClose = Date.now();
+    await waitFor('客户端关掉后执行器停下', async () => executorPids().length === 0, 10_000);
+    ok.push(`✓ 执行器在步骤里时关掉客户端，${sec(Date.now() - tClose)} 后执行器进程都退出`);
     const t2 = Date.now();
     ({ app, page } = await launch(engineFile));
     electronApp = app;
     await page.getByText('工单', { exact: true }).first().waitFor({ timeout: 20_000 });
     if (await page.getByText('选择云匠在哪里为你干活').count()) fail('重开后又出了选择页');
     await waitFor('重开后两台执行器重新在线', () => bothOnline(t2), 60_000);
-    ok.push(`✓ 关掉客户端执行器跟着停；重开 ${sec(Date.now() - t2)} 后自动接上，不再问`);
+    ok.push(`✓ 重开 ${sec(Date.now() - t2)} 后执行器自动接上，不再问`);
+    const again = await waitFor(
+      '第二张单重新领到后进入待我审核或需要协助',
+      async () => {
+        const d = await call('GET', `${ws}/tickets/${second.id}`);
+        return d.status === 'in_review' || d.status === 'needs_help' ? d : null;
+      },
+      15 * 60_000,
+    );
+    if (again.status !== 'in_review')
+      fail(`第二张单需要协助：${JSON.stringify((again.rounds as Json[])[0]?.reason)}`);
+    ok.push(`✓ 关客户端时没做完的步骤，重开 ${sec(Date.now() - t2)} 后重新领到并交付到待我审核`);
 
     // ---------- 6. removed in 设置 → 执行器: this computer forgets it ----------
     const bot = (await runners()).find((r) => r.roles.includes('bot')) ?? fail('没有 Bot 执行器');
