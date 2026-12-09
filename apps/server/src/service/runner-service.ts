@@ -56,7 +56,7 @@ import { ENV_LOGIN, envLoginRefs, loginFinished } from './env-account-service.ts
 import { codeSourceOf } from './plugins.ts';
 import { accessOf, bindingOf, slotServiceOf } from './code-slots.ts';
 import { headerOf } from '@cloudcraft/kernel-git';
-import { carryOver } from './encryption-service.ts';
+import { carryOver, changed as encryptionChanged } from './encryption-service.ts';
 import { credentialOf, sealToRunner } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 import { usedSkills } from './skill-service.ts';
@@ -159,6 +159,8 @@ export async function registerRunner(
       [releaseRole ? 'release_exec' : 'bot_exec']: publicKey,
       attest: req.attest_public_key,
     });
+    // 数据加密's executor list gains it without a refresh
+    await encryptionChanged(tx, ctx, runnerId);
     return {
       runner_id: runnerId,
       workspace_id: ctx.workspaceId,

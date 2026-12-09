@@ -19,6 +19,7 @@ import type { Db, Tx } from '../db/client.ts';
 import { connectors, runnerKeys, runners, secretDeliveries } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { inPersonalSpace, listRunnerRows, listRunnerSteps } from '../repo/runner-repo.ts';
+import { changed as encryptionChanged } from './encryption-service.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { issueEnrollToken } from './runner-service.ts';
@@ -184,6 +185,7 @@ export function revokeRunner(
       });
     // its open control tunnels are closed when this commits (runner-tunnel.ts)
     await tx.execute(sql`select pg_notify(${RUNNER_REVOKED}, ${id})`);
+    await encryptionChanged(tx, ctx, id);
     const exposed = await tx
       .selectDistinct({ name: connectors.name })
       .from(secretDeliveries)

@@ -9,12 +9,13 @@ import {
   type IsolationTier,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import {
+  changeStream,
   flowInstances,
   nodeRuns,
   projects,
@@ -171,9 +172,20 @@ afterAll(async () => {
   await t?.drop();
 });
 
+// the admin page's 数据加密 executor list reads again on these
+const encryptionChanges = (s: Space, runnerId: string) =>
+  asUser(s, (tx) =>
+    tx
+      .select({ id: changeStream.entityId })
+      .from(changeStream)
+      .where(and(eq(changeStream.entity, 'encryption'), eq(changeStream.entityId, runnerId))),
+  ).then((xs) => xs.length);
+
 describe('执行器协议（RunnerTransport）', () => {
-  it('一次性令牌注册：只能用一次，换来的长期密钥才能领活', async () => {
-    const { token } = await asUser(A, (tx, ctx) => issueEnrollToken(tx, ctx, { name: 'once' }));
+  it('一次性令牌注册：只能用一次，换来的长期密钥才能领活；注册成功后台不刷新就看得到', async () => {
+    const { runnerId, token } = await asUser(A, (tx, ctx) =>
+      issueEnrollToken(tx, ctx, { name: 'once' }),
+    );
     const keys = runnerKeys();
     const body = { enroll_token: token, ...keys.fields };
     // no attest key, or not an Ed25519 one: refused before the token is used
@@ -184,7 +196,9 @@ describe('执行器协议（RunnerTransport）', () => {
       status: 400,
       body: { code: 'runner.bad_key' },
     });
+    expect(await encryptionChanges(A, runnerId)).toBe(0);
     expect((await post(RUNNER_PATHS.registerRunner, body)).status).toBe(200);
+    expect(await encryptionChanges(A, runnerId)).toBe(1);
     const again = await post(RUNNER_PATHS.registerRunner, body);
     expect(again).toMatchObject({ status: 401, body: { code: 'runner.unauthorized' } });
     const r = await enroll(A, 'r');
@@ -488,6 +502,7 @@ describe('远程执行器：隧道、吊销、轮换、签名（M3l）', () => {
     const [row] = await asUser(A, (tx) => tx.select().from(runners).where(eq(runners.id, r.id)));
     const at = Date.now();
     await revokeRunner(db, A.userId, A.workspaceId, r.id, { rev: row!.rev });
+    expect(await encryptionChanges(A, r.id)).toBe(2); // registered, then revoked
     expect(await t.closed).toBe(RUNNER_CLOSE.revoked);
     expect(Date.now() - at).toBeLessThan(2000);
     expect(await openTunnel(server, r)).toEqual({ refused: RUNNER_CLOSE.unauthorized });
