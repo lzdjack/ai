@@ -845,21 +845,19 @@ def build_mobile_runtime():
   <button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff;width:100%;margin-top:22px">回到我的工单</button>
 </div>''')
 
-    # 屏 3：L2 高危改动 · 手机上默认不能快速通过
-    def fl(name, add, dele, seen):
-        mark = (f'<span class="ck" style="background:var(--btn-ok-bg);width:16px;height:16px">{I("check",10,3)}</span>' if seen
-                else '<span class="ck" style="background:var(--fill);width:16px;height:16px"></span>')
-        return (f'<div class="row g8" style="padding:7px 0;border-top:1px solid var(--hair)">{mark}<span class="mono f12 grow ell">{name}</span>'
+    # 屏 3：L2 高危改动 · 项目允许在手机上审过时，通过前再勾一次确认（看没看过文件不计数，02）
+    def fl(name, add, dele):
+        return (f'<div class="row g8" style="padding:7px 0;border-top:1px solid var(--hair)"><span class="mono f12 grow ell">{name}</span>'
                 f'<span class="mono f11" style="color:var(--ink-green)">+{add}</span><span class="mono f11" style="color:var(--ink-red)">−{dele}</span></div>')
     p3 = phone_wrap(f'''{nav("工单", "TK-20871", more)}{thead("发起审批时点击分组，界面卡住", tg("P1", "red") + tg("待我审核 · 第 2 轮", "blue"), TABS, 0)}
 <div class="pad">
   <div class="cc-m-l2-lock" style="margin-top:12px;flex-direction:column;align-items:stretch;gap:6px">
     <div class="row g8">{I("shield",16,2.2)}<span class="f14 w7">改到了权限相关代码</span></div>
-    <div class="f12 t2" style="line-height:1.5">这一轮改了 <span class="mono">auth/</span> 下 7 个文件，手机上不能一键通过。看完全部改动后才能通过，或者发到电脑上逐行审。</div>
+    <div class="f12 t2" style="line-height:1.5">这一轮改了 <span class="mono">auth/</span> 下 7 个文件。项目允许在手机上审过：先看一遍改动，通过时再勾一次确认；也可以发到电脑上逐行审。</div>
   </div>
   <div class="card2" style="margin-top:10px;padding:10px 14px 4px">
-    <div class="row g8" style="padding-bottom:6px"><span class="f13 w7 grow">改动文件</span><span class="f12 t3">已看 3 / 7</span></div>
-    {fl("auth/guard.ts", 18, 6, True)}{fl("auth/roles.ts", 9, 2, True)}{fl("auth/session.ts", 4, 1, True)}{fl("approval/GroupPicker.tsx", 38, 12, False)}
+    <div class="row g8" style="padding-bottom:6px"><span class="f13 w7 grow">改动文件</span><span class="f12 t3">7 个</span></div>
+    {fl("auth/guard.ts", 18, 6)}{fl("auth/roles.ts", 9, 2)}{fl("auth/session.ts", 4, 1)}{fl("approval/GroupPicker.tsx", 38, 12)}
     <div class="row g6 f12 lnk w6" style="padding:8px 0;border-top:1px solid var(--hair);justify-content:center">还有 3 个文件 {I("chevd",12,2.4)}</div>
   </div>
   <div class="row g8" style="margin-top:10px;padding:11px 14px;border-radius:14px;background:var(--well);border:1px solid var(--hair)">{I("monitor",15,2.2,"color:var(--ink-blue)")}<span class="f13 w6 grow">发到电脑上逐行审</span><span class="lnk f13 w6">发送 ›</span></div>
@@ -867,14 +865,14 @@ def build_mobile_runtime():
 <div class="dock2 glass">
   <div class="row g12">
     <button class="abtn a-red" style="flex:1;height:44px;justify-content:center;border-radius:14px">{I("undo",15)}打回</button>
-    <button class="cc-m-btn-locked bigbtn" style="flex:1.6;height:44px;font-size:13.5px;white-space:nowrap">{I("lock",14)}看完 7 个文件后可通过</button>
+    <button class="abtn a-pri" style="flex:1.6;height:44px;justify-content:center;border-radius:14px">{I("check",15,2.6)}审核通过 a3f9c21</button>
   </div>
 </div>''')
 
     cols = (
         f'<div class="col3">{p1}<div class="lbl">第一次发布时补填账号<em>只填一次，只有本人能用</em></div></div>'
         f'<div class="col3">{p2}<div class="lbl">无权查看<em>不显示工单内容，可切换账号</em></div></div>'
-        f'<div class="col3">{p3}<div class="lbl">改到权限代码时<em>看完全部改动才能通过</em></div></div>'
+        f'<div class="col3">{p3}<div class="lbl">改到权限代码时<em>通过时再勾一次确认</em></div></div>'
     )
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>移动端 · 运行态与异常补齐</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">

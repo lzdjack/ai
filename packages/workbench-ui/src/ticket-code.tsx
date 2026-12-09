@@ -12,6 +12,7 @@ import {
   Avatar,
   BranchIcon,
   Button,
+  CheckIcon,
   ChevronDownIcon,
   CopyIcon,
   FolderIcon,
@@ -38,7 +39,6 @@ import { errText } from './onboarding-parts.tsx';
 import { aiMessageVM, shortTime } from './ticket-map.ts';
 import type { DoubtVM } from './types.ts';
 import {
-  Checkbox,
   CodeText,
   FileMark,
   Missing,
@@ -167,6 +167,15 @@ export function TicketCode(p: {
   const repo = tree.find((x) => x.repo === file?.repo) ?? tree[0];
   const seen = new Set(r.seen);
   const seenCount = files.filter((f) => seen.has(`file:${f.key}`)).length;
+  // opening a file counts as having looked at it, and that stays (no unticking: 02)
+  const seenNow = useRef(seen);
+  seenNow.current = seen;
+  const onMark = useRef(p.onMark);
+  onMark.current = p.onMark;
+  const openKey = file?.key;
+  useEffect(() => {
+    if (openKey && !seenNow.current.has(`file:${openKey}`)) onMark.current(openKey, true);
+  }, [openKey, vs, r.round_no]);
   if (!r.repos.length)
     return (
       <Nothing
@@ -228,7 +237,7 @@ export function TicketCode(p: {
                   <button
                     key={f.key}
                     type="button"
-                    className={`rv-frow${f.key === file?.key ? ' is-on' : ''}`}
+                    className={`rv-frow${f.key === file?.key ? ' is-on' : seen.has(`file:${f.key}`) ? ' is-seen' : ''}`}
                     title={f.path}
                     onClick={() => setPicked(f.key)}
                   >
@@ -274,13 +283,33 @@ export function TicketCode(p: {
           </ScrollArea>
           {files.length ? (
             <div className="col g6 rv-tree-ft">
-              <div className="row">
+              <div className="row rv-tree-ft-row">
                 <span className="f12 t2 grow">{t('rv.code.seen')}</span>
-                <span className="f12 w6 num">
-                  {seenCount} / {files.length}
-                </span>
+                {seenCount === files.length ? (
+                  <span className="row g4 f12 w6 rv-seen-all">
+                    <CheckIcon width={12} height={12} />
+                    {t('rv.code.seen_all', { n: files.length })}
+                  </span>
+                ) : (
+                  <>
+                    <span className="f12 w6 num">
+                      {seenCount} / {files.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="row g4 rv-read-all"
+                      onClick={() => {
+                        for (const f of files)
+                          if (!seen.has(`file:${f.key}`)) p.onMark(f.key, true);
+                      }}
+                    >
+                      <CheckIcon width={12} height={12} />
+                      {t('rv.code.read_all')}
+                    </button>
+                  </>
+                )}
               </div>
-              <span className="rv-progress">
+              <span className={`rv-progress${seenCount === files.length ? ' is-done' : ''}`}>
                 <i style={{ width: `${(seenCount / files.length) * 100}%` }} />
               </span>
             </div>
@@ -291,8 +320,6 @@ export function TicketCode(p: {
             key={`${vs}:${r.round_no}:${file.key}`}
             file={file}
             view={view}
-            seen={seen.has(`file:${file.key}`)}
-            onSeen={(v) => p.onMark(file.key, v)}
             attached={p.attached}
             onAttach={p.onAttach}
             ai={p.ai}
@@ -334,8 +361,6 @@ function FileDiff(p: {
   tags: Map<number, number[]>;
   file: TreeFile;
   view: 'split' | 'unified';
-  seen: boolean;
-  onSeen: (v: boolean) => void;
   attached: CodeLocation | null;
   onAttach?: ((l: CodeLocation | null) => void) | undefined;
   ai?: LineAi | undefined;
@@ -489,7 +514,6 @@ function FileDiff(p: {
             {t(f.status === 'D' ? 'rv.code.full_deleted' : 'rv.code.full')}
           </button>
         ) : null}
-        <Checkbox on={p.seen} onChange={p.onSeen} label={t('rv.code.mark')} />
       </div>
       {!f.diff || f.diff.patch === null ? (
         <div className="rv-file-missing">
