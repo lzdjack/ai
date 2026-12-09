@@ -41,6 +41,16 @@ const BugSchema = Type.Object({
   expect_files: Type.Array(Type.String()),
 });
 
+/** 演练引擎交付时写的根因、改法：照题目的注入说明和涉及文件写，标明是演练，不冒充模型的分析 */
+export function drillTexts(bug: Bug) {
+  const files = bug.expect_files.join('、');
+  return {
+    root_cause: `演练：${files} 里有一处「${bug.inject_message}」的改动，引起「${bug.title}」`,
+    summary: `演练：打上题库 ${bug.id} 的参考修复，改的是 ${files}`,
+    verification: '演练：由平台回放判定',
+  };
+}
+
 /** 题目的参考浏览器复现物（没有时 null） */
 export function browserReproOf(bug: Bug): BrowserRepro | null {
   return bug.verify.browser

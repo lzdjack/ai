@@ -20,6 +20,7 @@ import {
   browserReproOf,
   loadBugs,
   withSim,
+  drillTexts,
 } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { demoRepoSpec, fail, printBrowserVerdict, sec, startHarness, waitFor } from './harness.ts';
@@ -72,11 +73,9 @@ await withSim(c, async (simBase) => {
             engine: {
               patches,
               delivery: {
-                root_cause: `reference fix of ${bug.id}`,
-                summary: `applied ${bug.patches('fix').size} reference patch(es)`,
+                ...drillTexts(bug),
                 repro_tests: [],
                 browser_repro: repro,
-                verification: 'drill: replayed by the host',
               },
             },
           },
