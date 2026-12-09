@@ -11,6 +11,8 @@
 //
 // --packaged（M3j-2）：起 pnpm desktop:pack 打好的安装包（macOS），执行器和 Git、Node、pnpm、rg 都用包里
 // 带的；页面仍从本机 pnpm dev 来。第 3 步之后多核对执行器的 PATH 开头是包里的工具。
+// 不签名的包（--unsigned 打的）每次重打 macOS 都当成新应用，首次启动会弹钥匙串授权窗把客户端卡住，
+// 所以用替身钥匙串（--use-mock-keychain）起；带证书签名的包用真实钥匙串。
 //
 // --real-model（M3 收口）：第 4、5 步不用演练引擎，用 Pi 和 ~/.cloudcraft-dev/.env 里的真实模型修，会花钱；
 // 要先 pnpm llm-proxy。
@@ -211,12 +213,27 @@ const proxyUp = () =>
     req.end();
   });
 
+/**
+ * an ad hoc signed package (--unsigned) is another app to macOS after every pack, so on its first launch
+ * the keychain asks whether it may read 「云匠 Safe Storage」, and the client waits for that answer
+ * where it keeps the session; such a package is run with a stand-in keychain. A package signed with a
+ * certificate stays the same app across packs and is run with the real one.
+ */
+const ADHOC =
+  PACKAGED &&
+  /Signature=adhoc/.test(
+    spawnSync('codesign', ['-dv', path.dirname(path.dirname(path.dirname(electronBin)))], {
+      encoding: 'utf8',
+    }).stderr,
+  );
+
 async function launch(engineFile: string): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await _electron.launch({
     executablePath: electronBin,
     args: [
       ...(PACKAGED ? [] : [path.join(DESKTOP, 'dist-electron', 'main.cjs')]),
       `--user-data-dir=${userData}`,
+      ...(ADHOC ? ['--use-mock-keychain'] : []),
     ],
     cwd: DESKTOP,
     env: {
