@@ -174,9 +174,9 @@ export function ReviewBar(p: {
   );
 }
 
-/** "GroupPicker.tsx:49" */
-export const positionOf = (l: Pick<CodeLocation, 'path' | 'line'>) =>
-  `${l.path.split('/').at(-1)}${l.line ? `:${l.line}` : ''}`;
+/** "GroupPicker.tsx:49", "GroupPicker.tsx:45–49" */
+export const positionOf = (l: Pick<CodeLocation, 'path' | 'line' | 'end_line'>) =>
+  `${l.path.split('/').at(-1)}${l.line ? `:${l.line}` : ''}${l.line && l.end_line ? `–${l.end_line}` : ''}`;
 
 export const locationOf = (
   repo: string,
@@ -191,6 +191,30 @@ export const locationOf = (
   ...(l.new !== null ? { line: l.new } : {}),
   text: (l.new === null ? `- ${l.text.trim()}` : l.text.trim()).slice(0, 500),
 });
+
+/** Several lines picked together: from the first line of the fixed file to the last, and their text. */
+export const rangeOf = (
+  repo: string,
+  path: string,
+  status: 'A' | 'M' | 'D',
+  lines: DiffLine[],
+): CodeLocation => {
+  if (lines.length === 1) return locationOf(repo, path, status, lines[0]!);
+  const nos = lines.flatMap((l) => (l.new !== null ? [l.new] : []));
+  const first = nos[0];
+  const last = nos.at(-1);
+  return {
+    repo,
+    path,
+    status,
+    ...(first !== undefined ? { line: first } : {}),
+    ...(first !== undefined && last !== undefined && last > first ? { end_line: last } : {}),
+    text: lines
+      .map((l) => `${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '} ${l.text}`)
+      .join('\n')
+      .slice(0, 500),
+  };
+};
 
 export function CodeText({ path, text }: { path: string; text: string }) {
   return (

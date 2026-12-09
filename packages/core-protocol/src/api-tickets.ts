@@ -112,6 +112,8 @@ export const ReviewLocation = Type.Object({
   repo: Type.String({ maxLength: 200 }),
   path: Type.String({ maxLength: 500 }),
   line: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** the last line when several were picked; left out for one line */
+  end_line: Type.Optional(Type.Integer({ minimum: 1 })),
   text: Type.Optional(Type.String({ maxLength: 500 })),
 });
 export type ReviewLocation = Static<typeof ReviewLocation>;

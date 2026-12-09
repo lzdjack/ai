@@ -868,3 +868,73 @@
   color: var(--text);
   cursor: pointer;
 }
+.rv-qa {
+  margin-top: 12px;
+}
+.rv-qa-a {
+  margin-top: 9px;
+  align-items: flex-start;
+}
+.rv-aiav {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+}
+.rv-qa-text {
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.rv-qa-err {
+  color: var(--ink-red);
+}
+.rv-qa-card {
+  margin-top: 10px;
+}
+.rv-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin-top: 10px;
+  padding: 0 4px 0 12px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+.rv-ask.is-in {
+  margin-left: 30px;
+}
+.rv-ask input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+}
+.rv-ask input::placeholder {
+  color: var(--text-3);
+}
+.rv-ask-send {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: var(--btn-pri-bg);
+  color: #fff;
+  cursor: pointer;
+}
+.rv-ask-send:disabled {
+  background: var(--hair);
+  color: var(--text-3);
+  cursor: default;
+}
+.cc-btn.rv-ask-btn {
+  background: color-mix(in srgb, var(--purple) 14%, transparent);
+  color: var(--ink-purple);
+}
