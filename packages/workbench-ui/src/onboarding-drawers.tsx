@@ -42,17 +42,24 @@ import { useTriggerRules } from './trigger-rules.tsx';
 
 export interface FieldSchema {
   type?: string;
+  /** the field's name in the form, written by the plugin (docs/09 §4) */
   title?: string;
+  /** a line under the name: what to fill in */
+  description?: string;
   pattern?: string;
   minLength?: number;
 }
+/** the fields a person types: what the core sets itself (kernel.git's service binding) is not shown */
 export const fieldsOf = (schema: unknown) =>
   Object.entries(
-    ((schema as { properties?: Record<string, FieldSchema> }).properties ?? {}) as Record<
+    ((schema as { properties?: Record<string, FieldSchema> } | null)?.properties ?? {}) as Record<
       string,
       FieldSchema
     >,
-  );
+  ).filter(([, f]) => f.type === 'string');
+/** a credential field the plugin lists as required (a public repository needs no token) */
+const requiredOf = (schema: unknown) =>
+  new Set((schema as { required?: string[] } | null)?.required ?? []);
 
 const stringsOf = (o: unknown): Record<string, string> =>
   Object.fromEntries(
@@ -163,14 +170,17 @@ export function ConnectorDrawer(p: {
     const v = t(k);
     return v === k ? (f.title ?? key) : v;
   };
-  const hint = (key: string) => {
+  const hint = (key: string, f: FieldSchema) => {
     const k = `plugin.${pluginId}.${key}.hint`;
     const v = t(k);
-    return v === k ? '' : v;
+    return v === k ? (f.description ?? '') : v;
   };
-  const filled = (schema: unknown, vals: Record<string, string>) =>
-    fieldsOf(schema).every(([k, f]) => (vals[k] ?? '').trim().length >= (f.minLength ?? 1));
-  const credFilled = !!plugin && filled(plugin.auth_schema, cred);
+  // every setting of the connection, and the credential fields the plugin requires
+  const filled = (schema: unknown, vals: Record<string, string>, only?: Set<string>) =>
+    fieldsOf(schema).every(
+      ([k, f]) => (only && !only.has(k)) || (vals[k] ?? '').trim().length >= (f.minLength ?? 1),
+    );
+  const credFilled = !!plugin && filled(plugin.auth_schema, cred, requiredOf(plugin.auth_schema));
   const credTouched = Object.values(cred).some((v) => v.trim());
   // editing: a credential left empty keeps the stored one, so only a typed one can be verified here
   const ready =
@@ -249,6 +259,8 @@ export function ConnectorDrawer(p: {
       setBusy(null);
     }
   };
+  // one 验证 for the whole credential, beside its last field
+  const lastSecret = plugin ? fieldsOf(plugin.auth_schema).at(-1)?.[0] : undefined;
   const input = (
     key: string,
     f: FieldSchema,
@@ -259,7 +271,7 @@ export function ConnectorDrawer(p: {
     <div key={key}>
       <div className="ob-flab">
         {label(key, f)}
-        {hint(key) ? <span>{hint(key)}</span> : null}
+        {hint(key, f) ? <span>{hint(key, f)}</span> : null}
       </div>
       <div className="row g10">
         <label className="ob-dinp grow">
@@ -286,7 +298,7 @@ export function ConnectorDrawer(p: {
             }
           />
         </label>
-        {secret ? (
+        {secret && key === lastSecret ? (
           <button
             type="button"
             className="cc-btn cc-btn-lg cc-btn-glass"

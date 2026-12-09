@@ -27,6 +27,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
 import { BundleGraph } from './bundle-view.tsx';
+import { fieldsOf } from './onboarding-drawers.tsx';
 import type { ReleaseVM, StepTone, TagTone } from './release-map.ts';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
@@ -558,12 +559,6 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   );
 }
 
-/** One field of a personal account form, from the plugin's personal_auth_schema (TypeBox / JSON Schema). */
-function fieldsOf(schema: unknown): string[] {
-  const props = (schema as { properties?: Record<string, unknown> } | null)?.properties ?? {};
-  return Object.keys(props);
-}
-
 /**
  * PC-第一次发布-配账号: the caller's own account on a shared connector, asked for right where the
  * action needs it; saved (after a test login on the server) and the action continues.
@@ -579,7 +574,9 @@ export function AccountDialog(p: {
   onSave: (credential: Record<string, string>) => Promise<void>;
 }) {
   const t = useT();
-  const fields = fieldsOf(p.account.personal_auth_schema);
+  const schema = fieldsOf(p.account.personal_auth_schema);
+  const fields = schema.map(([k]) => k);
+  const titles = Object.fromEntries(schema.map(([k, f]) => [k, f.title]));
   const [v, setV] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -587,7 +584,7 @@ export function AccountDialog(p: {
   const label = (f: string) => {
     const key = `rel.acct.field.${f}`;
     const s = t(key);
-    return s === key ? f : s;
+    return s === key ? (titles[f] ?? f) : s;
   };
   const secret = (f: string) => /pass|token|secret|key/i.test(f);
   const submit = async () => {
