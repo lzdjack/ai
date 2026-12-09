@@ -424,3 +424,10 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const)
       .then(() => pluginsAt.stop())
       .then(() => process.exit(0));
   });
+// started by the desktop client (M3j): when it quits, the channel closes and nothing manages this
+// executor any more, so it does not wait for its steps (one stuck would keep it alive for good): it
+// ends its runs and stops now, and the server hands those steps out again
+process.once('disconnect', () => {
+  log('the desktop client is gone: ending running steps and stopping');
+  shutdown(0);
+});

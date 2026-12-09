@@ -110,3 +110,9 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const)
     log('draining: finishing running steps, taking no new ones');
     void loop.stop().then(() => process.exit(0));
   });
+// started by the desktop client (M3j): once it quits nothing manages this executor, so it stops now
+// instead of waiting for its steps; the server hands them out again
+process.once('disconnect', () => {
+  log('the desktop client is gone: stopping');
+  shutdown(0);
+});
