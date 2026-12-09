@@ -186,6 +186,10 @@
 .rv-frow.is-on {
   background: color-mix(in srgb, var(--blue) 13%, transparent);
 }
+.rv-frow.is-seen .rv-frow-name,
+.rv-frow.is-seen .num {
+  opacity: 0.5;
+}
 .rv-frow:focus-visible,
 .rv-nav:focus-visible,
 .rv-ez:focus-visible {
@@ -232,6 +236,35 @@
   height: 100%;
   border-radius: 2px;
   background: var(--blue);
+}
+.rv-progress.is-done i {
+  background: var(--btn-ok-bg);
+}
+.rv-tree-ft-row {
+  min-height: 24px;
+}
+.rv-seen-all {
+  color: var(--ink-green);
+}
+.rv-read-all {
+  margin-left: 10px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-blue);
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  cursor: pointer;
+}
+.rv-read-all:hover {
+  background: color-mix(in srgb, var(--blue) 20%, transparent);
+}
+.rv-read-all:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .rv-file-hd {
   height: 42px;
