@@ -13,6 +13,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { helpReasonText, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
+import { clock } from './round-map.ts';
 import type {
   CitationVM,
   DeliveryVM,
@@ -228,9 +229,17 @@ function deliveryVM(
     (x?.evidence_id && images[x.evidence_id]) || '';
   // without the caller's marks (an earlier round) nothing asks to be looked at
   const human = c.executor === 'human';
-  const untested = human && !c.screenshots.length;
   const looked = (xs: typeof before) =>
     !marks || !xs.length || xs.every((x) => marks.includes(`evidence:${x.name}`));
+  // a side has a frame when the browser replay left a picture or a recording of it
+  const frame = (xs: typeof before, side: 'before' | 'after') => {
+    const v = c.videos.find((x) => x.side === side);
+    return xs.length || v
+      ? { image: img(xs[xs.length - 1]), duration: v ? clock(v.duration_ms) : '', seen: looked(xs) }
+      : undefined;
+  };
+  const shots = { before: frame(before, 'before'), after: frame(after, 'after') };
+  const answers = previous?.review?.result === 'rejected' && !human;
   const files = c.repos.reduce(
     (s, r) => ({ count: s.count + r.files.length, add: s.add + r.added, del: s.del + r.deleted }),
     { count: 0, add: 0, del: 0 },
@@ -244,19 +253,18 @@ function deliveryVM(
         : 'Bot',
     at: shortTime(c.delivered_at, t),
     rootCause: c.root_cause,
-    ...(previous?.review?.result === 'rejected' && !human
+    // answering a send-back, its account of the change is the answer
+    ...(human || answers || !c.summary ? {} : { change: c.summary }),
+    ...(answers
       ? {
           response: c.summary,
           responseHandled: true,
           diffFromLast: !previous.delivery?.diagnosis,
         }
       : {}),
-    ...(untested
-      ? {}
-      : {
-          before: { image: img(before[before.length - 1]), duration: '', seen: looked(before) },
-          after: { image: img(after[after.length - 1]), duration: '', seen: looked(after) },
-        }),
+    ...(shots.before ? { before: shots.before } : {}),
+    ...(shots.after ? { after: shots.after } : {}),
+    ...(!shots.before && !shots.after && c.repro.tests.length ? { reproTests: c.repro.tests } : {}),
     ...(human
       ? {
           notes: [
@@ -523,6 +531,7 @@ export function ticketVM(
     const second = secondReviewVM(r, reviewable, t);
     flow.push({
       kind: 'bot',
+      round: r.round_no,
       // the round's own steps as its workflow version names them (rounds before templates: none)
       steps: r.steps.length
         ? r.steps.map((s) => s.title ?? t(`wb.step.${s.key}`))

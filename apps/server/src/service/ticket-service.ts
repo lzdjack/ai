@@ -17,6 +17,7 @@ import {
   DEFAULT_RISK_RULES,
   SEND_TO_PC,
   evidenceName,
+  RECORDING_NAMES,
   type CreateTicketRequest,
   type DeliveryCard,
   type DiagnosisFacts,
@@ -2036,12 +2037,23 @@ async function deliverOne(
         evidence_id: files.find((f) => f.name === name)?.id ?? null,
       };
     };
-    const browser = vo.browser as
-      | {
-          base?: { screenshots?: { name: string; sha256: string }[] };
-          head?: { screenshots?: { name: string; sha256: string }[] };
-        }
-      | undefined;
+    type Side = {
+      screenshots?: { name: string; sha256: string }[];
+      recording?: { duration_ms: number };
+    };
+    const browser = vo.browser as { base?: Side; head?: Side } | undefined;
+    // a recording counts once its video arrived
+    const video = (side: 'base' | 'head') => {
+      const rec = browser?.[side]?.recording;
+      return rec && files.some((f) => f.name === evidenceName(side, RECORDING_NAMES.video))
+        ? [
+            {
+              side: side === 'base' ? ('before' as const) : ('after' as const),
+              duration_ms: rec.duration_ms,
+            },
+          ]
+        : [];
+    };
     return {
       round,
       verifyNodeRunId: verify.id,
@@ -2064,6 +2076,7 @@ async function deliverOne(
           ...(browser?.base?.screenshots ?? []).map(shot('base')),
           ...(browser?.head?.screenshots ?? []).map(shot('head')),
         ],
+        videos: [...video('base'), ...video('head')],
         touched_tests: diag ? [] : ((fo.touched_tests as string[]) ?? []),
         executor: executorOf(round),
         by: taker?.name ?? null,

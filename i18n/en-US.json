@@ -31,7 +31,7 @@
   "wb.tab.evidence": "Evidence {n}",
   "wb.tab.log": "Execution log",
   "wb.open_source": "Open {source} source issue ↗",
-  "wb.flow.took": "Took {min} min · Show steps ›",
+  "wb.flow.took": "Took {min} min",
   "wb.delivery.title": "Round {round}: Fixed, ready for review",
   "wb.delivery.root_cause": "Root cause",
   "wb.delivery.response": "Response to last round",
@@ -1362,7 +1362,7 @@
   "wb.delivery.before_still": "Before the fix",
   "wb.delivery.after_still": "After the fix",
   "wb.delivery.verified_browser": "Test environment · Browser retest with swapped build artifacts",
-  "wb.delivery.verified_tests": "Offline sandbox · Repro and existing tests",
+  "wb.delivery.verified_tests": "Offline sandbox · tests run on the code before and after the fix",
   "wb.delivery.risk": "Impact: {level}",
   "wb.delivery.skill": "{name} v{no}",
   "wb.check.repro_fails_before": "Repro test fails before the fix",
@@ -5684,5 +5684,10 @@
   "ex.fp.key": "Workspace key",
   "ex.fp.key.offline": "Can't reach the platform",
   "ex.fp.key.given": "Given to it",
-  "ex.fp.key.waiting": "Waiting for a holder to check"
+  "ex.fp.key.waiting": "Waiting for a holder to check",
+  "wb.flow.open_log": "Show steps ›",
+  "wb.delivery.change": "Change",
+  "wb.delivery.verify": "Checked",
+  "wb.delivery.repro_test": "Repro test",
+  "wb.delivery.open_test": "View test code ›"
 }

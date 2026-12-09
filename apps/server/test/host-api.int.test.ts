@@ -163,6 +163,7 @@ async function inReview(space = A, projectId = space.projectId) {
           checks: [],
           repro: { tests: [], browser: false },
           screenshots: [],
+          videos: [],
           touched_tests: [],
           risk_level: 'L1',
           risk_reasons: [],

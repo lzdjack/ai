@@ -12767,6 +12767,7 @@
           "checks",
           "repro",
           "screenshots",
+          "videos",
           "touched_tests",
           "risk_level",
           "risk_reasons",
@@ -12849,6 +12850,28 @@
                 "evidence_id": {
                   "type": "string",
                   "nullable": true
+                }
+              }
+            }
+          },
+          "videos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "side",
+                "duration_ms"
+              ],
+              "properties": {
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "before",
+                    "after"
+                  ]
+                },
+                "duration_ms": {
+                  "type": "number"
                 }
               }
             }
