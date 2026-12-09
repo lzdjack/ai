@@ -2286,7 +2286,7 @@ describe('我来接手（M1b）', () => {
       ref_id: string;
     }[];
     expect(notes.find((n) => n.event_type === 'send_to_pc')?.ref_id).toBe(tk.id);
-    // the project lets the phone approve L2 once every file is marked seen
+    // the project lets the phone approve L2: files marked seen are not counted (the phone asks for a tick)
     await su.query(
       `update projects set risk_rules = risk_rules || '{"mobile_l2_approve": true}' where id = $1`,
       [A.projectId],
@@ -2296,17 +2296,6 @@ describe('我来接手（M1b）', () => {
       call('POST', `${ws()}/tickets/${tk.id}/review`, approve, undefined, {
         [CLIENT_HEADER]: 'mobile',
       });
-    const mark = (key: string) =>
-      call('PUT', `${ws()}/tickets/${tk.id}/rounds/${full.round_no}/marks`, {
-        kind: 'file',
-        key,
-        seen: true,
-      });
-    await mark('demo-web/src/sort.ts');
-    const unseen = await viaPhone();
-    expect([unseen.status, unseen.body.code]).toEqual([409, 'review.l2_unseen']);
-    expect(unseen.body.message).toContain('1');
-    await mark('demo-web/src/sort.test.ts');
     expect((await viaPhone()).status).toBe(200);
     await su.query(
       `update projects set risk_rules = risk_rules - 'mobile_l2_approve' where id = $1`,

@@ -94,6 +94,7 @@ Map<String, Object?> _delivery(String risk, List<(String, bool)> checks) => {
   ],
   'repro': {'tests': <Object>[], 'browser': false},
   'screenshots': <Object>[],
+  'videos': <Object>[],
   'touched_tests': <Object>[],
   'risk_level': risk,
   'risk_reasons': <Object>[],
@@ -967,13 +968,13 @@ void main() {
     expect(server.clients, {'mobile'});
   });
 
-  testWidgets('the change on the phone: a line with the send-back, files seen before L2, 发到 PC', (tester) async {
+  testWidgets('the change on the phone: a line with the send-back, files marked seen, L2 approved with a tick, 发到 PC', (tester) async {
     final server = TicketServer();
     final l = await _start(tester, server);
 
-    // the project lets the phone approve L2 once every file is seen: locked until then
+    // the project lets the phone approve L2: files marked seen are not counted, 审核通过 is there
     await _open(tester, '切换分组时取消旧请求');
-    expect(find.text(l.mTkL2SeenLocked(2, 0)), findsOneWidget);
+    expect(find.text(l.wbReviewApprove('a3f9c21')), findsOneWidget);
     await tester.tap(find.text(l.mTkTabCode(2)));
     await _settle(tester);
     expect(find.text(l.mCodeTitle), findsOneWidget);
@@ -1003,7 +1004,7 @@ void main() {
     await _settle(tester);
     expect(find.text(l.mCodeSeenCount(2, 2)), findsOneWidget);
 
-    // all seen: 审核通过 opens, and the L2 change is confirmed once more
+    // 审核通过 asks to confirm the L2 change once more
     await tester.tap(find.text(l.wbReviewApprove('a3f9c21')));
     await _settle(tester);
     expect(find.text(l.mTkL2Ack(2)), findsOneWidget);

@@ -64,7 +64,6 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
     final r = d == null ? null : reviewable(d);
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final unlock = l2 && d!.mobileL2Approve;
-    final seen = unlock ? ref.watch(roundProvider((id: widget.id, no: r!.roundNo))).value : null;
     // without network a review would land on a ticket that may have moved on: both wait (定稿图 `移动端-离线` screen 2)
     final online = ref.watch(onlineProvider);
     // without a round waiting for review only 本单 AI is left
@@ -81,8 +80,6 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
           )
         : !unlock
         ? _LockedButton(l.mTkL2Locked)
-        : seen == null || seen.seenCount < seen.files.length
-        ? _LockedButton(l.mTkL2SeenLocked(seen?.files.length ?? 0, seen?.seenCount ?? 0))
         : CcPrimaryButton(
             icon: CupertinoIcons.checkmark_alt,
             label: l.wbReviewApprove(changeOf(r.delivery!).sha).trim(),
