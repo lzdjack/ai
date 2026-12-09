@@ -200,6 +200,8 @@ Map<String, Object?> _record(Map<String, Object?> d, Set<String> seen, {bool evi
           ? [_shot('img1', 'base-group-list', 'before'), _shot('img2', 'head-group-list', 'after')]
           : <Object>[],
       'videos': <Object>[],
+      'browser_repos': ['demo-web'],
+      'retest': null,
       'browser': evidence
           ? {
               'repo': 'demo-web',

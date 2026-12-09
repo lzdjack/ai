@@ -16,13 +16,17 @@ import {
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
 import {
+  environments,
   evidences,
   flowInstances,
   nodeRuns,
+  releaseTasks,
   reviewMarks,
   roundRepoSlices,
   rounds,
+  testRecords,
   tickets,
+  users,
 } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
@@ -242,6 +246,25 @@ export function roundRecord(
           ),
         );
 
+      // the project may have turned the browser repro off for the round (aiStepConfig)
+      const reproOff = plan?.nodes.some((n) => n.config?.browser_repro === false);
+      const browserRepos = reproOff
+        ? []
+        : (plan?.repos ?? []).filter((r) => r.verify_strategy === 'browser_dist_replace');
+
+      const tested = await tx
+        .select({ rec: testRecords, url: environments.entryUrl, tester: users.displayName })
+        .from(testRecords)
+        .innerJoin(releaseTasks, eq(releaseTasks.id, testRecords.releaseTaskId))
+        .innerJoin(environments, eq(environments.id, releaseTasks.environmentId))
+        .innerJoin(users, eq(users.id, testRecords.testerId))
+        .where(and(eq(releaseTasks.roundId, round.id), isNull(testRecords.deletedAt)))
+        .orderBy(desc(testRecords.createdAt));
+      // the last time it went to test: the records written with it (one transaction, one time)
+      const latest = tested.filter((x) => x.rec.createdAt >= tested[0]!.rec.createdAt);
+      const last = latest[0];
+      const decided = latest.map((x) => x.rec.decidedAt).filter((d): d is Date => !!d);
+
       return {
         round_no: round.roundNo,
         prev_round_no: prev?.no ?? null,
@@ -269,6 +292,25 @@ export function roundRecord(
                 before: stepOf(out.browser!.base, i),
                 after: stepOf(out.browser!.head, i),
               })),
+            }
+          : null,
+        browser_repos: browserRepos.map((r) => r.name),
+        retest: last
+          ? {
+              outcome: latest.some((x) => x.rec.result === 'pending')
+                ? 'pending'
+                : latest.some((x) => x.rec.result === 'rejected')
+                  ? 'rejected'
+                  : 'passed',
+              version: last.rec.version,
+              entry_url: last.url,
+              tester: last.tester,
+              mine: last.rec.testerId === userId,
+              sent_at: last.rec.createdAt.toISOString(),
+              decided_at: decided.length
+                ? new Date(Math.max(...decided.map((d) => d.getTime()))).toISOString()
+                : null,
+              comment: latest.find((x) => x.rec.comment)?.rec.comment ?? null,
             }
           : null,
         tests: (card?.repro.tests ?? []).map((path) => ({

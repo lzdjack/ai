@@ -18843,6 +18843,8 @@
           "images",
           "videos",
           "browser",
+          "browser_repos",
+          "retest",
           "tests",
           "checks",
           "steps",
@@ -18897,6 +18899,60 @@
                 "items": {
                   "$ref": "#/components/schemas/RoundBrowserStep"
                 }
+              }
+            },
+            "nullable": true
+          },
+          "browser_repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "retest": {
+            "type": "object",
+            "required": [
+              "outcome",
+              "version",
+              "entry_url",
+              "tester",
+              "mine",
+              "sent_at",
+              "decided_at",
+              "comment"
+            ],
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "pending",
+                  "passed",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "type": "string",
+                "nullable": true
+              },
+              "entry_url": {
+                "type": "string"
+              },
+              "tester": {
+                "type": "string"
+              },
+              "mine": {
+                "type": "boolean"
+              },
+              "sent_at": {
+                "type": "string"
+              },
+              "decided_at": {
+                "type": "string",
+                "nullable": true
+              },
+              "comment": {
+                "type": "string",
+                "nullable": true
               }
             },
             "nullable": true

@@ -441,7 +441,7 @@
   flex: 1;
   min-height: 0;
 }
-.rv-untested,
+.rv-state,
 .rv-gone {
   display: flex;
   flex-direction: column;
@@ -452,10 +452,45 @@
   text-align: center;
   border-radius: 14px;
 }
-.rv-untested {
-  border: 1.5px dashed color-mix(in srgb, var(--orange) 55%, transparent);
-  background: color-mix(in srgb, var(--orange) 6%, transparent);
-  color: var(--ink-orange);
+/* 证据 · 没在页面上验过 (PC-证据-没在页面上验过): tested only, sent to test, retested */
+.rv-state.is-info {
+  border: 1px solid var(--hair);
+  background: var(--well);
+  color: var(--text);
+}
+.rv-state.is-info > svg {
+  color: var(--ink-green);
+}
+.rv-state.is-next {
+  border: 1.5px dashed color-mix(in srgb, var(--blue) 50%, transparent);
+  background: color-mix(in srgb, var(--blue) 6%, transparent);
+  color: var(--ink-blue);
+}
+.rv-state.is-ok {
+  border: 1.5px solid color-mix(in srgb, var(--green) 55%, transparent);
+  background: color-mix(in srgb, var(--green) 7%, transparent);
+  color: var(--ink-green);
+}
+.rv-state .f12 {
+  line-height: 1.5;
+}
+.rv-state-go {
+  margin-top: 6px;
+  height: var(--ctl-xs);
+  padding: 0 12px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--btn-pri-bg);
+  text-decoration: none;
+  cursor: pointer;
+}
+.rv-state-go:hover {
+  background: var(--btn-pri-hover);
 }
 .rv-gone {
   border: 1.5px dashed var(--hair);
@@ -504,6 +539,10 @@
 }
 .rv-ck.is-untested {
   background: var(--btn-warn-bg);
+}
+.rv-ck.is-later,
+.rv-ck.is-waiting {
+  background: var(--btn-pri-bg);
 }
 
 /* —— 执行日志 —— */

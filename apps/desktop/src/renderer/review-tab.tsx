@@ -167,6 +167,8 @@ export function useReviewTabs(o: {
             setPreview({ mode: 'image', image, ...(at !== undefined ? { at } : {}) })
           }
           onLog={() => o.onTab('log')}
+          onRelease={() => o.onTab('release')}
+          onReject={reviewing ? (draft) => o.onReject(draft) : undefined}
         />
       ) : (
         <TicketLog
