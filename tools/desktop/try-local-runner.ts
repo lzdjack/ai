@@ -10,6 +10,9 @@
 //
 // --packaged（M3j-2）：起 pnpm desktop:pack 打好的安装包（macOS），执行器和 Git、Node、pnpm、rg 都用包里
 // 带的；页面仍从本机 pnpm dev 来。第 3 步之后多核对执行器的 PATH 开头是包里的工具。
+//
+// --real-model（M3 收口）：第 4 步不用演练引擎，用 Pi 和 ~/.cloudcraft-dev/.env 里的真实模型修，会花钱；
+// 要先 pnpm llm-proxy。
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -31,6 +34,7 @@ const mailpit = `http://127.0.0.1:${c.CC_MAILPIT_UI_PORT}`;
 const DESKTOP = path.join(ROOT, 'apps', 'desktop');
 const PASSWORD = 'demo-password-123';
 const PACKAGED = process.argv.includes('--packaged');
+const REAL_MODEL = process.argv.includes('--real-model');
 const SHOT = PACKAGED ? 'M3j-2' : 'M3j';
 const fail = (m: string): never => {
   throw new Error(m);
@@ -130,6 +134,7 @@ interface Runner {
   status: string;
   rev: number;
   last_heartbeat_at: string | null;
+  running_steps: number;
 }
 const runners = async () =>
   ((await call('GET', `${ws}/runners`)) as unknown as { items: Runner[] }).items.filter(
@@ -218,8 +223,12 @@ async function launch(engineFile: string): Promise<{ app: ElectronApplication; p
       // the package opens its server's page; here the one pnpm dev serves
       ...(PACKAGED ? { CC_DESKTOP_URL: `http://127.0.0.1:${c.CC_WEB_PORT}/` } : {}),
       // the drill engine: the round is real, no model is called
-      CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
-      CC_PATCH_ENGINE_FILE: engineFile,
+      ...(REAL_MODEL
+        ? {}
+        : {
+            CC_AGENT_RUNTIME: path.join(ROOT, 'tools', 'runner', 'patch-engine.ts'),
+            CC_PATCH_ENGINE_FILE: engineFile,
+          }),
     },
   });
   const page = await app.firstWindow();
@@ -244,6 +253,7 @@ const executorPath = (pid: string) =>
   )?.[1] ?? fail(`读不到执行器 ${pid} 的 PATH`);
 
 await withSim(c, async (simBase) => {
+  if (REAL_MODEL && !(await proxyUp())) fail('--real-model 要先起 pnpm llm-proxy');
   const proxy = (await proxyUp())
     ? null
     : await startLlmProxy({
@@ -322,6 +332,14 @@ await withSim(c, async (simBase) => {
       priority: 'P1',
     });
     const t1 = Date.now();
+    // 06 §13.2: the fixing starts on this computer within 20 seconds. The round and its steps open
+    // as soon as the ticket is made; what tells is this computer's Bot executor taking a step.
+    await waitFor(
+      '本机 Bot 执行器领到这张单的步骤',
+      async () => (await runners()).some((r) => r.roles.includes('bot') && r.running_steps > 0),
+      20_000,
+    );
+    ok.push(`✓ 建单 ${sec(Date.now() - t1)} 后本机 Bot 执行器领到步骤开始修（20 秒内）`);
     const done = await waitFor(
       '进入待我审核或需要协助',
       async () => {
@@ -332,7 +350,9 @@ await withSim(c, async (simBase) => {
     );
     if (done.status !== 'in_review')
       fail(`单子需要协助：${JSON.stringify((done.rounds as Json[])[0]?.reason)}`);
-    ok.push(`✓ 建单 ${sec(Date.now() - t1)} 后本机执行器交付到待我审核（模型轮次经服务器开）`);
+    ok.push(
+      `✓ 建单 ${sec(Date.now() - t1)} 后本机执行器交付到待我审核（${REAL_MODEL ? '真实模型，' : ''}模型轮次经服务器开）`,
+    );
 
     // ---------- 5. closing the client stops them; opening it starts them again ----------
     await app.close();
