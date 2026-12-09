@@ -39,6 +39,25 @@ import type {
   TicketDetailVM,
 } from './types.ts';
 
+/** A labelled line of the delivery card: 根因, 改法, 验证 (PC-交付卡-根因改法与验证). */
+function DeliveryRow(p: { label: string; children: ReactNode }) {
+  return (
+    <div className="wb-delivery-row">
+      <b>{p.label}</b>
+      <div className="wb-delivery-text">{p.children}</div>
+    </div>
+  );
+}
+
+function Check({ c }: { c: DeliveryVM['checks'][number] }) {
+  return (
+    <div className={`wb-step ${c.untested ? 'is-untested' : 'is-strong'}`}>
+      <span className="ck">{c.untested ? '!' : <CheckIcon />}</span>
+      {c.label}
+    </div>
+  );
+}
+
 function Shot(p: { shot: EvidenceShotVM; after: boolean; onOpen?: () => void }) {
   const t = useT();
   return (
@@ -156,18 +175,15 @@ function Delivery({
         </span>
       </div>
       <div className="f13 t2 wb-delivery-body">
-        <b>{t('wb.delivery.root_cause')}</b>
-        {d.rootCause}
+        <DeliveryRow label={t('wb.delivery.root_cause')}>{d.rootCause}</DeliveryRow>
+        {d.change ? <DeliveryRow label={t('wb.delivery.change')}>{d.change}</DeliveryRow> : null}
         {d.notes?.map((n) => (
-          <div key={n.label} className="wb-delivery-note">
-            <b>{n.label}</b>
+          <DeliveryRow key={n.label} label={n.label}>
             {n.text}
-          </div>
+          </DeliveryRow>
         ))}
         {d.response ? (
-          <>
-            <br />
-            <b>{t('wb.delivery.response')}</b>
+          <DeliveryRow label={t('wb.delivery.response')}>
             {d.response}{' '}
             {d.responseHandled ? <span className="wb-ok">{t('wb.delivery.handled')}</span> : null}
             {d.diffFromLast ? (
@@ -175,22 +191,42 @@ function Delivery({
                 {t('wb.delivery.diff_from_last')}
               </button>
             ) : null}
-          </>
+          </DeliveryRow>
         ) : null}
-      </div>
-      <div className="row g14" style={{ marginTop: 12, alignItems: 'stretch' }}>
-        {d.before ? <Shot shot={d.before} after={false} onOpen={open('evidence')} /> : null}
-        {d.after ? <Shot shot={d.after} after onOpen={open('evidence')} /> : null}
-        <div className="col g6 grow" style={{ minWidth: 0 }}>
-          <span className="f11 t3 ell">{d.verifiedOn}</span>
-          {d.checks.map((c) => (
-            <div key={c.label} className={`wb-step ${c.untested ? 'is-untested' : 'is-strong'}`}>
-              <span className="ck">{c.untested ? '!' : <CheckIcon />}</span>
-              {c.label}
+        {d.before || d.after ? null : (
+          <DeliveryRow label={t('wb.delivery.verify')}>
+            <span className="f12 t3">{d.verifiedOn}</span>
+            <div className="wb-delivery-checks">
+              {d.checks.map((c) => (
+                <Check key={c.label} c={c} />
+              ))}
             </div>
-          ))}
-        </div>
+            {d.reproTests?.map((f) => (
+              <div key={f} className="row g8 f12 wb-delivery-test">
+                <span className="t3">{t('wb.delivery.repro_test')}</span>
+                <span className="mono grow ell">{f}</span>
+                {onOpen ? (
+                  <button type="button" className="wb-link rv-plain" onClick={open('code')}>
+                    {t('wb.delivery.open_test')}
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </DeliveryRow>
+        )}
       </div>
+      {d.before || d.after ? (
+        <div className="row g14" style={{ marginTop: 12, alignItems: 'stretch' }}>
+          {d.before ? <Shot shot={d.before} after={false} onOpen={open('evidence')} /> : null}
+          {d.after ? <Shot shot={d.after} after onOpen={open('evidence')} /> : null}
+          <div className="col g6 grow" style={{ minWidth: 0 }}>
+            <span className="f11 t3 ell">{d.verifiedOn}</span>
+            {d.checks.map((c) => (
+              <Check key={c.label} c={c} />
+            ))}
+          </div>
+        </div>
+      ) : null}
       {d.second ? <DoubtBox s={d.second} calls={second} /> : null}
       <div className="row g10 wb-delivery-foot">
         <BranchIcon style={{ color: 'var(--text-3)' }} />
@@ -663,7 +699,25 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
           })}
           {item.second ? <SecondStep s={item.second} /> : null}
           <span className="grow" />
-          <span className="f12 t3">{item.note ?? t('wb.flow.took', { min: item.minutes })}</span>
+          {item.note ? (
+            <span className="f12 t3">{item.note}</span>
+          ) : (
+            <span className="f12 t3">
+              {t('wb.flow.took', { min: item.minutes })}
+              {actions.onOpenRound ? (
+                <>
+                  {' · '}
+                  <button
+                    type="button"
+                    className="rv-plain wb-flow-log"
+                    onClick={() => actions.onOpenRound?.(item.round, 'log')}
+                  >
+                    {t('wb.flow.open_log')}
+                  </button>
+                </>
+              ) : null}
+            </span>
+          )}
         </div>
         {item.delivery ? (
           <Delivery d={item.delivery} onOpen={actions.onOpenRound} second={actions.second} />

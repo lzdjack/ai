@@ -86,14 +86,18 @@ export interface DeliveryVM {
   by: string;
   at: string;
   rootCause: string;
+  /** the Bot's account of what it changed; a person's hand-over says it in notes */
+  change?: string;
   /** answer to last round's rejection */
   response?: string;
   responseHandled?: boolean;
   /** the last round has a change to compare with */
   diffFromLast?: boolean;
-  /** a person's hand-over without screenshots has none */
+  /** only a round replayed in the browser has them */
   before?: EvidenceShotVM;
   after?: EvidenceShotVM;
+  /** verified by tests alone: the repro test files, run before and after the fix */
+  reproTests?: string[];
   /** a person's hand-over: what they changed and how they tried it */
   notes?: { label: string; text: string }[];
   /** where the Bot verified, e.g. test environment · version · role */
@@ -142,6 +146,7 @@ export type FlowItemVM =
     }
   | {
       kind: 'bot';
+      round: number;
       steps: string[];
       /** e.g. 42 */
       minutes: number;

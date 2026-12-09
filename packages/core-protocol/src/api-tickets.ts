@@ -265,6 +265,13 @@ export const DeliveryCard = Type.Object({
       evidence_id: Type.Optional(Nullable(Type.String())),
     }),
   ),
+  /** the replay's recordings that arrived (06 §5.2), their length for the card's frames */
+  videos: Type.Array(
+    Type.Object({
+      side: Type.Union([Type.Literal('before'), Type.Literal('after')]),
+      duration_ms: Type.Number(),
+    }),
+  ),
   touched_tests: Type.Array(Type.String()),
   risk_level: RiskLevel,
   risk_reasons: Type.Array(Type.String()),

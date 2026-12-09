@@ -15,7 +15,14 @@ import { loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { DEMO_NAMESPACE, ROOT, browserReproOf, loadBugs, withSim } from '../fixtures/lib.ts';
+import {
+  DEMO_NAMESPACE,
+  ROOT,
+  browserReproOf,
+  loadBugs,
+  withSim,
+  drillTexts,
+} from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
@@ -88,11 +95,9 @@ await withSim(c, async (simBase) => {
           [...bug.patches('fix')].map(([repo, f]) => [repo, fs.readFileSync(f, 'utf8')]),
         ),
         delivery: {
-          root_cause: `reference fix of ${bug.id}`,
-          summary: `applied the reference patch of ${bug.id}`,
+          ...drillTexts(bug),
           repro_tests: [],
           ...(browserReproOf(bug) ? { browser_repro: browserReproOf(bug) } : {}),
-          verification: 'drill: replayed by the host',
         },
       }),
     );

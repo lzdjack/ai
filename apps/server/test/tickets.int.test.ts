@@ -677,6 +677,8 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     };
     const card1 = (d.rounds as Round[])[0]!.delivery;
     expect(d.is_assignee).toBe(true);
+    // only the run after the fix was recorded: the card shows that one's length
+    expect(card1.videos).toEqual([{ side: 'after', duration_ms: 6400 }]);
 
     // the evidence: readable in the workspace, invisible elsewhere
     const shot = card1.screenshots.find((x) => x.name === 'head-after');

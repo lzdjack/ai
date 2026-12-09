@@ -3,7 +3,14 @@
 // a test environment on the simulator's environment site.
 import fs from 'node:fs';
 import path from 'node:path';
-import { BUGS_DIR, DEMO_NAMESPACE, DEMO_REPOS, browserReproOf, type Bug } from '../fixtures/lib.ts';
+import {
+  BUGS_DIR,
+  DEMO_NAMESPACE,
+  DEMO_REPOS,
+  browserReproOf,
+  type Bug,
+  drillTexts,
+} from '../fixtures/lib.ts';
 
 type Json = Record<string, unknown>;
 export type Call = (method: string, p: string, body?: unknown) => Promise<Json>;
@@ -98,11 +105,9 @@ export function drillEngineFile(bug: Bug, dir: string): string {
     JSON.stringify({
       patches: Object.fromEntries(patches),
       delivery: {
-        root_cause: `reference fix of ${bug.id}`,
-        summary: `applied the reference patch of ${bug.id}`,
+        ...drillTexts(bug),
         repro_tests: browser ? [] : [`${bug.runIn}/${reproFile}`],
         ...(browser ? { browser_repro: browser } : {}),
-        verification: 'drill: replayed by the host',
       },
     }),
   );

@@ -13,7 +13,7 @@ import { startLlmProxy } from '@cloudcraft/llm-proxy';
 import { accountSettings, schema, signAccessToken } from '@cloudcraft/server';
 import { and, eq, inArray } from 'drizzle-orm';
 import { deployDemoEnv } from '../fixtures/env.ts';
-import { BUGS_DIR, ROOT, browserReproOf, loadBugs, withSim } from '../fixtures/lib.ts';
+import { BUGS_DIR, ROOT, browserReproOf, loadBugs, withSim, drillTexts } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { setupDemoProject } from './demo-project.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
@@ -89,11 +89,9 @@ await withSim(c, async (simBase) => {
       JSON.stringify({
         patches: Object.fromEntries(patches),
         delivery: {
-          root_cause: `reference fix of ${bug.id}`,
-          summary: `applied the reference patch of ${bug.id}`,
+          ...drillTexts(bug),
           repro_tests: browser ? [] : [`${bug.runIn}/${reproFile}`],
           ...(browser ? { browser_repro: browser } : {}),
-          verification: 'drill: replayed by the host',
         },
       }),
     );
