@@ -2,7 +2,6 @@
 // screens 1–3): 打回 and 审核通过 over 本单 AI, with their sheets. Shared by the conversation and the change page.
 // An L2 change is approved on a computer, or on the phone once every file is marked seen when the project allows it
 // (01 §16.4 item 2); the server holds to both.
-import 'dart:ui' show PathMetric;
 
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -250,7 +249,7 @@ class _LockedButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.cc;
     return CustomPaint(
-      foregroundPainter: _DashedEdge(c.borderCtlHover, 16),
+      foregroundPainter: DashedEdge(c.borderCtlHover, 16),
       child: Container(
         height: CcSize.mBtnH,
         decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(16)),
@@ -272,30 +271,6 @@ class _LockedButton extends StatelessWidget {
       ),
     );
   }
-}
-
-/// A 1-px dashed edge around a rounded box (`border: 1px dashed`).
-class _DashedEdge extends CustomPainter {
-  const _DashedEdge(this.color, this.radius);
-  final Color color;
-  final double radius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    final edge = Path()..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(.5), Radius.circular(radius)));
-    for (final PathMetric m in edge.computeMetrics()) {
-      for (var d = 0.0; d < m.length; d += 7) {
-        canvas.drawPath(m.extractPath(d, d + 4), paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DashedEdge old) => old.color != color || old.radius != radius;
 }
 
 /// `.cbar`: 本单 AI at the bottom. It answers the Bot's open question when the caller fixes the ticket, and asks

@@ -244,6 +244,28 @@ export const RoundRecord = Type.Object({
       steps: Type.Array(RoundBrowserStep),
     }),
   ),
+  /**
+   * the round's repos whose fix can be checked on a page (verify_strategy browser_dist_replace, frozen
+   * when the round started); empty when the project turned the browser repro off
+   */
+  browser_repos: Type.Array(Type.String()),
+  /**
+   * the retest of this round after it went to a test environment (06 §2.6 test_records); null until
+   * it was sent there. Several repos released together count as one: pending while any waits.
+   */
+  retest: Nullable(
+    Type.Object({
+      outcome: Type.Enum(['pending', 'passed', 'rejected']),
+      version: Nullable(Type.String()),
+      entry_url: Type.String(),
+      tester: Type.String(),
+      /** the caller is the one to retest */
+      mine: Type.Boolean(),
+      sent_at: Type.String(),
+      decided_at: Nullable(Type.String()),
+      comment: Nullable(Type.String()),
+    }),
+  ),
   tests: Type.Array(RoundTestRun),
   /** the host's verdict of the delivery */
   checks: Type.Array(Type.Object({ key: Type.String(), ok: Type.Boolean() })),

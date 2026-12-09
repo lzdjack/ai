@@ -22,6 +22,8 @@ const record = (over: Partial<RoundRecord>): RoundRecord => ({
   images: [],
   videos: [],
   browser: null,
+  browser_repos: [],
+  retest: null,
   tests: [],
   checks: [],
   steps: [],

@@ -1,7 +1,7 @@
 // Mobile primitives, one per `.cc-m-*` class in tokens/components.css §11 (01 §16.4 item 3): sizes, radii and
 // colors only from lib/gen/tokens.dart. Real blur only on floating layers (≤ 3 per screen); cards in a
 // scrolling list use the translucent color and the 1px stroke instead.
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ImageFilter, PathMetric;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -629,4 +629,30 @@ class CcKeyIcon extends StatelessWidget {
       colorFilter: ColorFilter.mode(color ?? t.color ?? context.cc.text, BlendMode.srcIn),
     );
   }
+}
+
+/// A dashed edge around a rounded box (`border: 1px dashed`), drawn over it as a foreground painter.
+class DashedEdge extends CustomPainter {
+  const DashedEdge(this.color, this.radius, {this.width = 1});
+  final Color color;
+  final double radius;
+  final double width;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width;
+    final edge = Path()
+      ..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(width / 2), Radius.circular(radius)));
+    for (final PathMetric m in edge.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 7) {
+        canvas.drawPath(m.extractPath(d, d + 4), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(DashedEdge old) => old.color != color || old.radius != radius || old.width != width;
 }

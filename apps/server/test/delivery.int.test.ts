@@ -753,6 +753,9 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(listed2.find((x) => x.id === id)?.waiting_on_me).toBe('retest');
     expect(await releaseRows(id)).toEqual([['test', 'pending_retest', 'waiting', true]]);
     expect(await releaseRows(id, other)).toEqual([['test', 'pending_retest', 'running', false]]);
+    expect(
+      ((await call('GET', `${ws()}/tickets/${id}/rounds/1`)).body as { retest: unknown }).retest,
+    ).toMatchObject({ outcome: 'pending', version: p.version, decided_at: null });
     expect(v.prod_gates).toEqual({ code_review: true, retest: false, main_merged: false });
     expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).body.code).toBe(
       'delivery.prod_gates_open',
@@ -765,6 +768,15 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
         })
       ).status,
     ).toBe(200);
+    // the round's 证据 tab: the repo can be checked on a page, and it was sent to test and retested
+    const retestOf = async () =>
+      (await call('GET', `${ws()}/tickets/${id}/rounds/1`)).body as {
+        browser_repos: string[];
+        retest: { outcome: string; version: string | null; decided_at: string | null } | null;
+      };
+    expect(await retestOf()).toMatchObject({ browser_repos: ['demo-web'] });
+    expect((await retestOf()).retest).toMatchObject({ outcome: 'passed', version: p.version });
+    expect((await retestOf()).retest?.decided_at).toBeTruthy();
 
     // 10 the assignee asks to merge back; MR → main, reviewed, merged by the release executor
     await waitNode(id, 'main_request', 'waiting_human');
