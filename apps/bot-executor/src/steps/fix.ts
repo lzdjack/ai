@@ -68,7 +68,13 @@ interface FixConfig {
       round_no: number;
       comment: string;
       category: string | null;
-      location: { repo: string; path: string; line?: number; text?: string } | null;
+      location: {
+        repo: string;
+        path: string;
+        line?: number;
+        end_line?: number;
+        text?: string;
+      } | null;
     };
     /** what this step asked people in this round and what they answered (06 §5.6), oldest first */
     answers?: { question: string; answer: string }[];
@@ -294,8 +300,12 @@ what you changed before asking is not kept.\n${answers}`
   const r = m.review;
   if (!r) return `${report}${asked}${extra}\n\nFix this bug.`;
   const where = r.location
-    ? `\nCode position: ${strip(`${r.location.repo}/${r.location.path}${r.location.line ? `:${r.location.line}` : ''}`)}${
-        r.location.text ? ` (${strip(r.location.text)})` : ''
+    ? `\nCode position: ${strip(`${r.location.repo}/${r.location.path}${r.location.line ? `:${r.location.line}` : ''}${r.location.end_line ? `-${r.location.end_line}` : ''}`)}${
+        r.location.text
+          ? r.location.text.includes('\n')
+            ? `\n${strip(r.location.text)}`
+            : ` (${strip(r.location.text)})`
+          : ''
       }`
     : '';
   return `${report}

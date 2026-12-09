@@ -18481,6 +18481,10 @@
             "type": "integer",
             "minimum": 1
           },
+          "end_line": {
+            "type": "integer",
+            "minimum": 1
+          },
           "text": {
             "type": "string",
             "maxLength": 500

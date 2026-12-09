@@ -1,7 +1,6 @@
 // From the ticket API (core-protocol DTOs) to the workbench view models (types.ts). Pure functions:
 // the app passes the translator and what it fetched (evidence images as object URLs).
 import type {
-  AssistantActionView,
   Citation,
   DeliveryCard,
   EnvironmentRow,
@@ -310,36 +309,37 @@ const CITE_TAB: Partial<Record<Citation['kind'], CitationVM['to']>> = {
 };
 const AI_ERRORS = ['no_model', 'proxy_offline', 'model_failed', 'lost'];
 
+/** One message of the caller's conversation with the ticket AI. */
+export function aiMessageVM(m: TicketAiThread['items'][number], t: Translate): FlowItemVM {
+  const text = m.blocks.flatMap((b) => (b.block_type === 'text' ? [b.text] : [])).join('\n');
+  const at = shortTime(m.created_at, t);
+  if (m.role === 'user') return { kind: 'user', text, note: t('wb.ai.asked_note', { at }) };
+  const card = m.blocks.flatMap((b) =>
+    b.block_type === 'confirm_card' && b.action ? [b.action] : [],
+  )[0];
+  const code = m.error?.replace(/^ticket_ai\./, '') ?? '';
+  return {
+    kind: 'ai',
+    state: m.status,
+    text:
+      m.status === 'failed' ? t(`wb.ai.error.${AI_ERRORS.includes(code) ? code : 'failed'}`) : text,
+    sources: m.blocks.flatMap((b) =>
+      b.block_type === 'citations'
+        ? b.items.map((c) => ({
+            label: c.label,
+            to: CITE_TAB[c.kind] ?? null,
+            round: c.round_no,
+          }))
+        : [],
+    ),
+    at,
+    ...(card ? { card } : {}),
+  };
+}
+
 /** The caller's conversation with the ticket AI, as the bottom of the conversation. */
 function aiFlow(thread: TicketAiThread, t: Translate): FlowItemVM[] {
-  const cardOf = (m: TicketAiThread['items'][number]): AssistantActionView | undefined =>
-    m.blocks.flatMap((b) => (b.block_type === 'confirm_card' && b.action ? [b.action] : []))[0];
-  return thread.items.map((m): FlowItemVM => {
-    const text = m.blocks.flatMap((b) => (b.block_type === 'text' ? [b.text] : [])).join('\n');
-    const at = shortTime(m.created_at, t);
-    if (m.role === 'user') return { kind: 'user', text, note: t('wb.ai.asked_note', { at }) };
-    const card = cardOf(m);
-    const code = m.error?.replace(/^ticket_ai\./, '') ?? '';
-    return {
-      kind: 'ai',
-      state: m.status,
-      text:
-        m.status === 'failed'
-          ? t(`wb.ai.error.${AI_ERRORS.includes(code) ? code : 'failed'}`)
-          : text,
-      sources: m.blocks.flatMap((b) =>
-        b.block_type === 'citations'
-          ? b.items.map((c) => ({
-              label: c.label,
-              to: CITE_TAB[c.kind] ?? null,
-              round: c.round_no,
-            }))
-          : [],
-      ),
-      at,
-      ...(card ? { card } : {}),
-    };
-  });
+  return thread.items.map((m) => aiMessageVM(m, t));
 }
 
 const SUPPLEMENT_TONE = { adopted: 'g', declined: 'o', read: 'b', sent: 'n', late: 'o' } as const;

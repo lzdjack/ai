@@ -14,6 +14,8 @@ import {
   TicketLog,
   type CodeLocation,
   type DiffBase,
+  type LineAi,
+  type LineQuestion,
   type PreviewStart,
   type ReviewCalls,
   type SecondReviewCalls,
@@ -39,6 +41,8 @@ export function useReviewTabs(o: {
   onTakeover?: (() => void) | undefined;
   /** 独立复核: mark a doubt, run it again */
   second?: SecondReviewCalls | undefined;
+  /** the ticket's AI, asked from picked lines; which place asked what is kept here */
+  ai?: Omit<LineAi, 'asked' | 'onAsked'> | undefined;
 }) {
   const t = useT();
   const { calls, detail } = o;
@@ -53,6 +57,13 @@ export function useReviewTabs(o: {
   const [vs, setVs] = useState<DiffBase>('base');
   const [attached, setAttached] = useState<CodeLocation | null>(null);
   const [preview, setPreview] = useState<PreviewStart | null>(null);
+  // what each picked place asked the ticket's AI, while this ticket is open (02 M3c-3)
+  const [asked, setAsked] = useState<Record<string, LineQuestion[]>>({});
+  useEffect(() => setAsked({}), [id]);
+  const onAsked = useCallback(
+    (place: string, qs: LineQuestion[]) => setAsked((m) => ({ ...m, [place]: qs })),
+    [],
+  );
   const rounds = detail?.rounds ?? [];
   const delivered = rounds.filter((r) => r.delivery).map((r) => r.round_no);
   const pickable = o.tab === 'log' ? rounds.map((r) => r.round_no) : delivered;
@@ -140,6 +151,7 @@ export function useReviewTabs(o: {
           roundPick={pick}
           attached={attached}
           onAttach={reviewing ? setAttached : undefined}
+          ai={o.ai ? { ...o.ai, asked, onAsked } : undefined}
           onMark={onMarkFile}
           onFullFile={(file, line) => setPreview({ mode: 'code', file, line })}
         />

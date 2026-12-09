@@ -1,28 +1,50 @@
 // The ticket's 代码改动 tab (design PC-代码改动): the round's change per repository, against where the
 // fix started or the round before, from the snapshots the executor uploaded with the delivery.
-import type { DiffFile, DiffSnapshot, RoundRecord } from '@cloudcraft/core-protocol';
+import type {
+  AssistantActionView,
+  DiffFile,
+  DiffSnapshot,
+  RoundRecord,
+  TicketAiThread,
+} from '@cloudcraft/core-protocol';
 import {
+  ArrowUpIcon,
+  Avatar,
   BranchIcon,
   Button,
   ChevronDownIcon,
   CopyIcon,
   FolderIcon,
   LockIcon,
+  RefreshIcon,
   ScrollArea,
   Seg,
+  SparkleOutlineIcon,
   UndoIcon,
   useT,
+  type Translate,
 } from '@cloudcraft/ui-kit';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
+import { ConfirmCard } from './assistant-card.tsx';
 import { diffBlocks, splitRows, type DiffLine } from './diff-map.ts';
+import { errText } from './onboarding-parts.tsx';
+import { aiMessageVM, shortTime } from './ticket-map.ts';
 import type { DoubtVM } from './types.ts';
 import {
   Checkbox,
   CodeText,
   FileMark,
-  locationOf,
   Missing,
   Nothing,
+  positionOf,
+  rangeOf,
   useFiles,
   type CodeLocation,
   type ReviewCalls,
@@ -90,6 +112,26 @@ export function useTree(r: RoundRecord, vs: DiffBase, calls: ReviewCalls): TreeR
 }
 
 const lineKey = (l: DiffLine) => `${l.old ?? ''}:${l.new ?? ''}`;
+
+/** A question asked from picked lines: the thread's message and what the caller typed. */
+export interface LineQuestion {
+  id: string;
+  text: string;
+}
+
+/** The ticket's AI, asked from picked lines (02「PC 改动页选中几行问本单 AI」). */
+export interface LineAi {
+  thread: TicketAiThread | null;
+  /** the caller's name, on their questions */
+  me: string;
+  /** asks the ticket's AI; the conversation right after */
+  ask: (text: string) => Promise<TicketAiThread | void>;
+  onResolve: (a: AssistantActionView, decision: 'confirm' | 'cancel') => Promise<void>;
+  onExpire: () => void;
+  /** what each place asked, while the ticket is open: "<round>:<file>:<first>~<last>" → questions */
+  asked: Record<string, LineQuestion[]>;
+  onAsked: (place: string, questions: LineQuestion[]) => void;
+}
 const sign = (l: DiffLine | null) => (l?.kind === 'add' ? '+' : l?.kind === 'del' ? '−' : '');
 const cls = (l: DiffLine | null) => (!l ? ' is-emp' : l.kind === 'ctx' ? '' : ` is-${l.kind}`);
 
@@ -109,6 +151,8 @@ export function TicketCode(p: {
   /** the caller reviews this round: a line can go with the send-back */
   attached: CodeLocation | null;
   onAttach?: (l: CodeLocation | null) => void;
+  /** asking the ticket's AI about picked lines */
+  ai?: LineAi | undefined;
   onMark: (key: string, seen: boolean) => void;
   onFullFile: (key: string, line: number | null) => void;
 }) {
@@ -164,7 +208,9 @@ export function TicketCode(p: {
           ]}
         />
         <span className="grow" />
-        {p.onAttach ? <span className="f12 t3 ell">{t('rv.code.hint')}</span> : null}
+        {p.onAttach || p.ai ? (
+          <span className="f12 t3 ell">{t(p.onAttach ? 'rv.code.hint' : 'rv.code.hint_ask')}</span>
+        ) : null}
       </div>
       <div className="row grow rv-code">
         <div className="col rv-tree">
@@ -249,6 +295,8 @@ export function TicketCode(p: {
             onSeen={(v) => p.onMark(file.key, v)}
             attached={p.attached}
             onAttach={p.onAttach}
+            ai={p.ai}
+            round={r.round_no}
             onFullFile={(line) => p.onFullFile(file.key, line)}
             focus={file.key === p.file ? (p.line ?? null) : null}
             tags={tagsOf(p.doubts, file.key)}
@@ -289,28 +337,73 @@ function FileDiff(p: {
   seen: boolean;
   onSeen: (v: boolean) => void;
   attached: CodeLocation | null;
-  onAttach?: (l: CodeLocation | null) => void;
+  onAttach?: ((l: CodeLocation | null) => void) | undefined;
+  ai?: LineAi | undefined;
+  round: number;
   onFullFile: (line: number | null) => void;
 }) {
   const t = useT();
   const f = p.file;
   const blocks = useMemo(() => (f.diff ? diffBlocks(f.diff) : []), [f.diff]);
+  // the file's lines in order with the block each sits in: a pick is a stretch of them
+  const flat = useMemo(
+    () => blocks.flatMap((b) => b.lines.map((l) => ({ l, block: b }))),
+    [blocks],
+  );
+  const indexOf = useMemo(() => new Map(flat.map((x, i) => [x.l, i])), [flat]);
   const [open, setOpen] = useState<Set<number>>(new Set());
-  const [sel, setSel] = useState<DiffLine | null>(null);
-  const selKey = sel ? lineKey(sel) : null;
+  /** where the pick started and where it ends, as places in `flat` */
+  const [sel, setSel] = useState<{ a: number; b: number } | null>(null);
   useEffect(() => setSel(null), [p.view]);
   // a doubt opened this file: unfold its line, pick it, bring it into view
   const lines = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (p.focus === null) return;
-    const b = blocks.find((x) => x.lines.some((l) => l.new === p.focus));
-    if (!b) return;
+    const i = flat.findIndex((x) => x.l.new === p.focus);
+    if (i < 0) return;
+    const b = flat[i]!.block;
     if (b.kind !== 'lines') setOpen((o) => new Set(o).add(b.id));
-    setSel(b.lines.find((l) => l.new === p.focus)!);
+    setSel({ a: i, b: i });
     requestAnimationFrame(() =>
       lines.current?.querySelector('.rv-cl.is-sel')?.scrollIntoView({ block: 'center' }),
     );
-  }, [blocks, p.focus]);
+  }, [flat, p.focus]);
+  const lo = sel ? Math.min(sel.a, sel.b) : -1;
+  const hi = sel ? Math.max(sel.a, sel.b) : -1;
+  // a folded block in the middle of a pick is not part of it
+  const picked = flat
+    .slice(Math.max(lo, 0), hi + 1)
+    .filter((x) => x.block.kind === 'lines' || open.has(x.block.id));
+  const last = picked.length ? indexOf.get(picked.at(-1)!.l)! : -1;
+  const isSel = (l: DiffLine | null) => {
+    const i = l ? indexOf.get(l) : undefined;
+    return i !== undefined && i >= lo && i <= hi;
+  };
+  // like an editor: drag over lines, or click one and shift-click another; a click alone picks one.
+  // The browser's own selection stays, so the code can still be copied.
+  const rowOf = (n: Node | null) =>
+    (n instanceof Element ? n : (n?.parentElement ?? null))?.closest<HTMLElement>('[data-i]') ??
+    null;
+  const onUp = (e: ReactMouseEvent) => {
+    if (e.button !== 0) return;
+    const row = rowOf(e.target as Node);
+    const s = window.getSelection();
+    if (e.shiftKey && sel && row) {
+      s?.removeAllRanges();
+      setSel({ a: sel.a, b: Number(row.dataset.i) });
+      return;
+    }
+    if (s && !s.isCollapsed) {
+      const x = rowOf(s.anchorNode);
+      const y = rowOf(s.focusNode);
+      if (x && y && lines.current?.contains(x) && lines.current.contains(y))
+        setSel({ a: Number(x.dataset.i), b: Number(y.dataset.i) });
+      return;
+    }
+    if (!row) return;
+    const i = Number(row.dataset.i);
+    setSel(sel && sel.a === i && sel.b === i ? null : { a: i, b: i });
+  };
   const tag = (l: DiffLine | null) =>
     l?.new != null
       ? p.tags.get(l.new)?.map((n) => (
@@ -319,54 +412,64 @@ function FileDiff(p: {
           </span>
         ))
       : null;
-  const card = sel ? (
+  const card = picked.length ? (
     <LineCard
+      key={`${lo}~${hi}`}
       file={f}
-      line={sel}
+      lines={picked.map((x) => x.l)}
+      round={p.round}
       attached={p.attached}
       onAttach={p.onAttach}
+      ai={p.ai}
       onClose={() => setSel(null)}
     />
   ) : null;
-  const pick = (l: DiffLine | null) => l && setSel(lineKey(l) === selKey ? null : l);
-  const rows = (lines: DiffLine[]) =>
-    p.view === 'unified'
-      ? lines.map((l, i) => (
+  const rows = (ls: DiffLine[]) => {
+    if (p.view === 'unified')
+      return ls.map((l) => {
+        const i = indexOf.get(l)!;
+        return (
           <div key={i}>
-            <div
-              className={`rv-cl${cls(l)}${lineKey(l) === selKey ? ' is-sel' : ''}`}
-              onClick={() => pick(l)}
-            >
+            <div data-i={i} className={`rv-cl${cls(l)}${isSel(l) ? ' is-sel' : ''}`}>
               <span className="n">{l.old}</span>
               <span className="n is-new">{l.new}</span>
               <span className="s">{sign(l)}</span>
               <CodeText path={f.path} text={l.text} />
               {tag(l)}
             </div>
-            {lineKey(l) === selKey ? card : null}
+            {i === last ? card : null}
           </div>
-        ))
-      : splitRows(lines).map(([a, b], i) => (
-          <div key={i}>
-            <div className="rv-split">
-              {([a, b] as const).map((l, side) => (
-                <div
-                  key={side}
-                  className={`rv-cl${cls(l)}${l && l.kind !== 'ctx' && lineKey(l) === selKey ? ' is-sel' : ''}${
-                    l?.kind === 'ctx' && side === 1 && lineKey(l) === selKey ? ' is-sel' : ''
-                  }`}
-                  onClick={() => pick(l)}
-                >
-                  <span className="n">{l ? (side ? l.new : l.old) : ''}</span>
-                  <span className="s">{sign(l)}</span>
-                  {l ? <CodeText path={f.path} text={l.text} /> : <span className="c" />}
-                  {side === 1 ? tag(l) : null}
-                </div>
-              ))}
+        );
+      });
+    const pairs = splitRows(ls);
+    // the card goes under the last row with a picked line, in the block the pick ends in
+    let end = -1;
+    if (ls.some((l) => indexOf.get(l) === last))
+      pairs.forEach(([a, b], k) => {
+        if (isSel(a) || isSel(b)) end = k;
+      });
+    return pairs.map(([a, b], k) => (
+      <div key={k}>
+        <div className="rv-split">
+          {([a, b] as const).map((l, side) => (
+            <div
+              key={side}
+              {...(l ? { 'data-i': indexOf.get(l) } : {})}
+              className={`rv-cl${cls(l)}${
+                l && isSel(l) && (l.kind !== 'ctx' || side === 1) ? ' is-sel' : ''
+              }`}
+            >
+              <span className="n">{l ? (side ? l.new : l.old) : ''}</span>
+              <span className="s">{sign(l)}</span>
+              {l ? <CodeText path={f.path} text={l.text} /> : <span className="c" />}
+              {side === 1 ? tag(l) : null}
             </div>
-            {[a, b].some((l) => l && lineKey(l) === selKey) ? card : null}
-          </div>
-        ));
+          ))}
+        </div>
+        {k === end ? card : null}
+      </div>
+    ));
+  };
   return (
     <div className="grow col" style={{ minWidth: 0 }}>
       <div className="row g8 rv-file-hd">
@@ -381,7 +484,7 @@ function FileDiff(p: {
           <button
             type="button"
             className="f12 wb-link rv-plain"
-            onClick={() => p.onFullFile(sel?.new ?? null)}
+            onClick={() => p.onFullFile(picked.find((x) => x.l.new !== null)?.l.new ?? null)}
           >
             {t(f.status === 'D' ? 'rv.code.full_deleted' : 'rv.code.full')}
           </button>
@@ -396,7 +499,7 @@ function FileDiff(p: {
         </div>
       ) : (
         <ScrollArea className="grow" style={{ minHeight: 0 }}>
-          <div className="rv-lines" ref={lines}>
+          <div className="rv-lines" ref={lines} onMouseUp={onUp}>
             {blocks.map((b, i) =>
               b.kind === 'lines' || open.has(b.id) ? (
                 <div key={b.id}>{rows(b.lines)}</div>
@@ -430,41 +533,237 @@ function FileDiff(p: {
   );
 }
 
-/** Under a picked line: take it along when the round is sent back. */
+const fileName = (path: string) => path.split('/').at(-1) ?? path;
+
+/** 「选中第 48 行」「选中第 45–49 行」「选中删掉的 2 行」 */
+function titleOf(lines: DiffLine[], loc: CodeLocation, t: Translate) {
+  if (lines.length === 1)
+    return lines[0]!.new !== null
+      ? t('rv.code.line', { n: lines[0]!.new })
+      : t('rv.code.line_removed', { n: lines[0]!.old! });
+  if (!loc.line) return t('rv.code.lines_removed', { n: lines.length });
+  return loc.end_line
+    ? t('rv.code.lines', { from: loc.line, to: loc.end_line })
+    : t('rv.code.line', { n: loc.line });
+}
+
+/** What goes before the caller's words: the round, the place and the code (02 M3c-3). */
+function prefixOf(round: number, loc: CodeLocation, lines: DiffLine[], t: Translate) {
+  const file = fileName(loc.path);
+  if (lines.length === 1) {
+    const l = lines[0]!;
+    const code = l.text.trim().slice(0, 200);
+    return l.new === null
+      ? t('rv.code.ask_removed', { round, file, code })
+      : t('rv.code.ask_line', { round, at: positionOf(loc), code });
+  }
+  let code = lines
+    .map((l) => `${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '} ${l.text}`)
+    .join('\n');
+  if (code.length > 1200) code = `${code.slice(0, 1200)}\n…`;
+  return loc.line
+    ? t('rv.code.ask_lines', { round, at: positionOf(loc), n: lines.length, code })
+    : t('rv.code.ask_lines_removed', { round, file, n: lines.length, code });
+}
+
+/** Under the picked lines: ask the ticket's AI about them, take them along when the round is sent back. */
 function LineCard(p: {
   file: TreeFile;
-  line: DiffLine;
+  lines: DiffLine[];
+  round: number;
   attached: CodeLocation | null;
-  onAttach?: (l: CodeLocation | null) => void;
+  onAttach?: ((l: CodeLocation | null) => void) | undefined;
+  ai?: LineAi | undefined;
   onClose: () => void;
 }) {
   const t = useT();
-  const loc = locationOf(p.file.repo, p.file.path, p.file.status, p.line);
+  const loc = rangeOf(p.file.repo, p.file.path, p.file.status, p.lines);
+  const one = p.lines.length === 1;
+  const gone = p.lines.every((l) => l.new === null);
   const on =
     !!p.attached &&
     p.attached.repo === loc.repo &&
     p.attached.path === loc.path &&
     p.attached.line === loc.line &&
+    p.attached.end_line === loc.end_line &&
     p.attached.text === loc.text;
+  const ai = p.ai;
+  const place = `${p.round}:${p.file.key}:${lineKey(p.lines[0]!)}~${lineKey(p.lines.at(-1)!)}`;
+  const asked = ai?.asked[place] ?? [];
+  const busy = !!ai?.thread?.busy;
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async (q: string, instead?: string) => {
+    const words = q.trim();
+    if (!ai || !words || busy || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      const thread = await ai.ask(`${prefixOf(p.round, loc, p.lines, t)}${words}`);
+      const id = thread ? thread.items.filter((m) => m.role === 'user').at(-1)?.id : undefined;
+      if (id) ai.onAsked(place, [...asked.filter((x) => x.id !== instead), { id, text: words }]);
+      setText('');
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setSending(false);
+    }
+  };
+  const items = ai?.thread?.items ?? [];
+  const talk = asked.flatMap((q) => {
+    const i = items.findIndex((m) => m.id === q.id);
+    if (i < 0) return [];
+    const next = items[i + 1];
+    const a = next?.role === 'assistant' ? aiMessageVM(next, t) : null;
+    return [{ q, at: shortTime(items[i]!.created_at, t), a: a?.kind === 'ai' ? a : null }];
+  });
+  const why = t(
+    one
+      ? gone
+        ? 'rv.code.why_removed'
+        : 'rv.code.why_line'
+      : gone
+        ? 'rv.code.why_removed_lines'
+        : 'rv.code.why_lines',
+  );
   return (
     <div className="rv-thread">
       <div className="row g8">
-        <span className="f13 w6">
-          {p.line.new !== null
-            ? t('rv.code.line', { n: p.line.new })
-            : t('rv.code.line_removed', { n: p.line.old! })}
+        <span className="f13 w6" style={{ flex: 'none' }}>
+          {titleOf(p.lines, loc, t)}
         </span>
-        <span className="mono f12 t2 grow ell">{loc.text}</span>
+        {one ? (
+          <span className="mono f12 t2 grow ell">{loc.text}</span>
+        ) : (
+          <span className="f12 t3 grow ell">
+            {t('rv.code.lines_note', { n: p.lines.length, file: fileName(p.file.path) })}
+          </span>
+        )}
         <button type="button" className="f12 t3 rv-plain" onClick={p.onClose}>
           {t('rv.code.unpick')}
         </button>
       </div>
+      {ai
+        ? talk.map(({ q, at, a }, k) => (
+            <div key={q.id} className="rv-qa">
+              <div className="row g8">
+                <Avatar name={ai.me} label={ai.me.slice(0, 1)} size={22} fontSize={10} />
+                <span className="f13 grow" style={{ minWidth: 0 }}>
+                  {q.text}
+                </span>
+                <span className="f11 t3" style={{ flex: 'none' }}>
+                  {at}
+                </span>
+              </div>
+              <div className="row g8 rv-qa-a">
+                <span className="wb-aiav rv-aiav">
+                  <SparkleOutlineIcon width={12} height={12} />
+                </span>
+                <div className="col grow" style={{ minWidth: 0 }}>
+                  {!a || a.state === 'pending' ? (
+                    <span className="row g8 f13 t3">
+                      <span className="cc-spinner cc-spinner-sm" />
+                      {t(one ? 'rv.code.ai_thinking' : 'rv.code.ai_thinking_lines')}
+                    </span>
+                  ) : a.state === 'failed' ? (
+                    <>
+                      <span className="f13 rv-qa-err">{a.text}</span>
+                      {k === talk.length - 1 && !busy ? (
+                        <div className="row" style={{ marginTop: 8 }}>
+                          <Button
+                            size="sm"
+                            className="rv-ask-btn"
+                            disabled={sending}
+                            onClick={() => void send(q.text, q.id)}
+                          >
+                            <RefreshIcon width={13} height={13} />
+                            {t('rv.code.ask_again')}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <div className="f13 t2 rv-qa-text">{a.text}</div>
+                      {a.sources.length ? (
+                        <div className="f12 t3" style={{ marginTop: 2 }}>
+                          {t('wb.ai.sources')}
+                          {a.sources.map((c) => c.label).join(' · ')}
+                        </div>
+                      ) : null}
+                      {a.card ? (
+                        <div className="rv-qa-card">
+                          <ConfirmCard
+                            key={a.card.id}
+                            action={a.card}
+                            onResolve={(d) => ai.onResolve(a.card!, d)}
+                            onExpire={ai.onExpire}
+                          />
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))
+        : null}
+      {ai ? (
+        <div className={`rv-ask${talk.length ? ' is-in' : ''}`}>
+          <input
+            value={text}
+            maxLength={600}
+            disabled={busy || sending}
+            placeholder={t(
+              busy
+                ? 'wb.ai.placeholder_busy'
+                : talk.length
+                  ? 'rv.code.ask_ph_more'
+                  : one
+                    ? 'rv.code.ask_ph'
+                    : 'rv.code.ask_ph_lines',
+            )}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) void send(text);
+            }}
+          />
+          <button
+            type="button"
+            className="rv-ask-send"
+            aria-label={t('wb.ai.send')}
+            disabled={busy || sending || !text.trim()}
+            onClick={() => void send(text)}
+          >
+            <ArrowUpIcon width={13} height={13} />
+          </button>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="f12 rv-qa-err" style={{ marginTop: 6 }}>
+          {error}
+        </div>
+      ) : null}
       <div className="row g8" style={{ marginTop: 10 }}>
+        {ai && !talk.length ? (
+          <Button
+            size="sm"
+            className="rv-ask-btn"
+            disabled={busy || sending}
+            onClick={() => void send(why)}
+          >
+            <SparkleOutlineIcon width={13} height={13} />
+            {why}
+          </Button>
+        ) : null}
         <Button
           size="sm"
           onClick={() =>
             void navigator.clipboard?.writeText(
-              `${p.file.path}${loc.line ? `:${loc.line}` : ''}\n${p.line.text}`,
+              `${p.file.path}${loc.line ? `:${loc.line}` : ''}${loc.end_line ? `-${loc.end_line}` : ''}\n${p.lines
+                .map((l) => l.text)
+                .join('\n')}`,
             )
           }
         >
@@ -472,13 +771,7 @@ function LineCard(p: {
           {t('rv.code.copy_ref')}
         </Button>
         {p.onAttach ? (
-          <Button
-            size="sm"
-            variant="red"
-            onClick={() => {
-              p.onAttach!(on ? null : loc);
-            }}
-          >
+          <Button size="sm" variant="red" onClick={() => p.onAttach!(on ? null : loc)}>
             <UndoIcon width={13} height={13} />
             {t(on ? 'rv.code.detach' : 'rv.code.attach')}
           </Button>

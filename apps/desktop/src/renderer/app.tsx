@@ -457,7 +457,9 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const ask = async (text: string) => {
     if (!selected) return;
     try {
-      setThread(await calls.ask(selected, text));
+      const next = await calls.ask(selected, text);
+      setThread(next);
+      return next;
     } catch (e) {
       // the answer before it is still on its way: show where it stands
       void loadThread(selected);
@@ -731,6 +733,13 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         ? retry
         : undefined,
     onTakeover: askTakeover,
+    ai: {
+      thread,
+      me: me.display_name,
+      ask,
+      onResolve: resolve,
+      onExpire: () => selected && void loadThread(selected),
+    },
   });
 
   // a place in a round asked for from another page, opened once its ticket is here
@@ -1093,7 +1102,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             onOpenRound={reviewTabs.openRound}
             onAnswer={answer}
-            onAsk={ask}
+            onAsk={(text) => ask(text).then(() => {})}
             onResolve={resolve}
             onExpire={() => selected && void loadThread(selected)}
             onPlatformConfirm={platformConfirm}
