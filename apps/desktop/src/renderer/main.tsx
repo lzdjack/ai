@@ -14,6 +14,7 @@ import { createRoot } from 'react-dom/client';
 import en from '../../../../i18n/en-US.json';
 import zh from '../../../../i18n/zh-CN.json';
 import { sessionReady, setRequestLocale } from './api.ts';
+import { ErrorBoundary } from './error-boundary.tsx';
 import { host } from './host.ts';
 import { Root } from './root.tsx';
 
@@ -65,7 +66,9 @@ void sessionReady.then(() =>
     <StrictMode>
       <Localized>
         {forcedTheme ? null : <ThemeFollower />}
-        <Root />
+        <ErrorBoundary>
+          <Root />
+        </ErrorBoundary>
       </Localized>
     </StrictMode>,
   ),
