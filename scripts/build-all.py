@@ -40,6 +40,7 @@ GENERATORS = [
     ("gen-market.py",),
     ("gen-m2-gaps.py",),            # 依赖 gen-market 的市场页
     ("gen-delivery-states.py",),
+    ("gen-code-ask-states.py",),
     ("gen-plugin-dist.py",),        # 依赖 gen-market、gen-onboard、gen-onboard-m
     ("gen-plugin-manifest.py",),    # 依赖 gen-plugin-dist
     ("gen-local-dir.py",),          # 依赖 gen-plugin-dist 的第 1 步
@@ -130,6 +131,7 @@ RENDERS = [
     ("v5/pc-doubt-code.html", "", "pages/PC-代码改动-独立复核疑点"),
     ("v5/pc-doubt-states.html", "", "pages/PC-独立复核-四种状态"),
     ("v5/pc-delivery-states.html", "", "pages/PC-交付卡-根因改法与验证"),
+    ("v5/pc-code-ask-states.html", "", "pages/PC-代码改动-选中一行问AI", 1440, 1640),
     ("v5/pc-recalled.html", "", "pages/PC-工单-原单已撤回"),
     ("v5/pc-myacct-pwd.html", "", "pages/PC-设置-我的账号-改密码"),
     ("v5/pc-oplog-people.html", "", "pages/PC-设置-操作记录-只看人做的"),
