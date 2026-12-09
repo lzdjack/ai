@@ -176,6 +176,8 @@ body{font-family:var(--font);color:var(--text);background:#000}
 .tab2{display:flex;height:var(--ctl-md);align-items:center;padding:3px;border-radius:var(--r-md);background:var(--well);border:1px solid var(--hair);gap:2px}
 .tab2 span{height:100%;padding:0 12px;border-radius:7px;display:flex;align-items:center;gap:5px;font-size:13px;font-weight:500;color:var(--text-2);white-space:nowrap}
 .tab2 span.on{background:var(--seg-thumb);color:var(--text);font-weight:600;box-shadow:var(--shadow-seg)}
+.tab2 span[role=tab]{cursor:pointer;user-select:none}
+.tab2 span[role=tab].on{cursor:default}
 .shot{border-radius:14px;border:1px solid var(--hair)}
 .mono{font-family:var(--font-mono)}
 
