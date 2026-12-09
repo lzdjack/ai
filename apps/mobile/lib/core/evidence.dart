@@ -79,7 +79,8 @@ String stepText(BrowserStepSealed s, L l) => switch (s) {
   }(s.inValue != null ? _locator(s.inValue!, l) : l.rvStepPage, s.expectText),
 };
 
-enum Verdict { pass, fail, untested }
+/// later: done after the review, in the test environment; waiting: sent there, not retested yet
+enum Verdict { pass, fail, untested, later, waiting }
 
 sealed class RowEvidence {
   const RowEvidence();
@@ -100,6 +101,11 @@ class VideoEvidence extends RowEvidence {
 
 class LogEvidence extends RowEvidence {
   const LogEvidence();
+}
+
+/// the round's release, where the retest in the test environment is recorded
+class ReleaseEvidence extends RowEvidence {
+  const ReleaseEvidence();
 }
 
 class VerifyRow {
@@ -125,8 +131,10 @@ String clock(num ms) {
 /// The checks that the test and browser rows already tell one by one.
 final _covered = RegExp(r'^(?:repro|browser)_');
 
-/// The verification table: each step of the browser repro, each repro test, then the other checks.
-List<VerifyRow> verifyRows(RoundRecord r, L l) {
+/// The verification table: each step of the browser repro, each repro test, the other checks, then the retest in
+/// the test environment. [latest]: the round is the ticket's last one, so a round checked by tests alone still has
+/// that retest ahead of it.
+List<VerifyRow> verifyRows(RoundRecord r, L l, {bool latest = false}) {
   final rows = <VerifyRow>[];
   String side(RoundStepRun? x, bool assert_) {
     if (x == null) return l.rvEvNotRun;
@@ -200,6 +208,30 @@ List<VerifyRow> verifyRows(RoundRecord r, L l) {
         evidence: const LogEvidence(),
       ),
     );
+  }
+  final x = r.retest;
+  if (x != null) {
+    rows.add(
+      VerifyRow(
+        key: 'retest',
+        plan: l.rvEvRetestPlan,
+        actual: switch (x.outcome) {
+          Outcome.pending when x.version != null =>
+            x.mine ? l.rvEvRetestSentMine(x.version!) : l.rvEvRetestSent(x.version!, x.tester),
+          Outcome.pending => x.mine ? l.rvEvRetestWaitMine : l.rvEvRetestWait(x.tester),
+          Outcome.passed => x.comment ?? l.rvEvRetestPassedBy(x.tester),
+          _ => l.rvEvRetestRejected(x.comment ?? ''),
+        },
+        verdict: switch (x.outcome) {
+          Outcome.pending => Verdict.waiting,
+          Outcome.passed => Verdict.pass,
+          _ => Verdict.fail,
+        },
+        evidence: const ReleaseEvidence(),
+      ),
+    );
+  } else if (latest && r.browser == null && r.repos.isNotEmpty) {
+    rows.add(VerifyRow(key: 'retest', plan: l.rvEvRetestPlan, actual: l.rvEvRetestLater, verdict: Verdict.later));
   }
   return rows;
 }

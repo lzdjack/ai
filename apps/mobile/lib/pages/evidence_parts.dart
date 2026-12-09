@@ -13,6 +13,7 @@ import '../core/evidence.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
+import '../core/tickets.dart' show shortTime;
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
@@ -87,7 +88,7 @@ class _Evidence extends ConsumerWidget {
     final r = v.record;
     if (r.deliveredAt == null) return Nothing(title: l.rvEvNone, hint: l.rvEvNoneHint);
     final key = (id: id, no: r.roundNo);
-    final rows = verifyRows(r, l);
+    final rows = verifyRows(r, l, latest: d.rounds.lastOrNull?.roundNo == r.roundNo);
     Future<void> mark(String name, bool seen) async {
       try {
         await ref.read(roundProvider(key).notifier).markEvidence(name, seen);
@@ -134,9 +135,27 @@ class _Evidence extends ConsumerWidget {
           onMark: (s) => mark(x.name, s),
           onZoom: () => zoom(x.name),
         ),
-      if (r.browser == null && r.repos.isNotEmpty) const _UntestedCard(),
+      if (_VerifyCard.shows(r)) _VerifyCard(r: r),
     ];
-    final host = r.browser == null ? null : Uri.tryParse(r.browser!.envUrl)?.host;
+    final x = r.retest;
+    final review = reviewable(d);
+    // a repository checked on a page that this round checked with tests alone: the reviewer can ask for the page
+    final pageable = r.browserRepos.any((n) => r.repos.any((x) => x.repo == n));
+    final act = x?.outcome == Outcome.pending
+        ? _Act.retest(url: x!.entryUrl)
+        : x == null && r.browser == null && pageable && review?.roundNo == r.roundNo
+        ? _Act.ask(onTap: () => showRejectSheet(context, id, review!, words: l.rvEvTestedAskDraft))
+        : null;
+    int count(Verdict v) => rows.where((x) => x.verdict == v).length;
+    final summary = [
+      l.mEvSummary(rows.length, count(Verdict.pass)),
+      for (final (n, say) in [
+        (count(Verdict.fail) + count(Verdict.untested), l.rvEvSummaryBad),
+        (count(Verdict.later), l.rvEvSummaryLater),
+        (count(Verdict.waiting), l.rvEvSummaryWaiting),
+      ])
+        if (n > 0) say(n),
+    ].join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -152,7 +171,8 @@ class _Evidence extends ConsumerWidget {
             ],
           ),
         ],
-        CcSection(l.rvEvRecord, note: host == null || host.isEmpty ? null : '${l.rvEvEnv} · $host'),
+        ?act,
+        CcSection(l.rvEvRecord, note: rows.isEmpty ? null : summary),
         if (rows.isNotEmpty)
           CcGlass(
             padding: const EdgeInsets.all(4),
@@ -168,6 +188,7 @@ class _Evidence extends ConsumerWidget {
                     row: x,
                     onEvidence: switch (x.evidence) {
                       LogEvidence() => () => DefaultTabSwitch.of(context)?.call(3),
+                      ReleaseEvidence() => () => DefaultTabSwitch.of(context)?.call(4),
                       VideoEvidence(:final side, :final from, :final to) => play(side, from, to),
                       ImageEvidence(:final name) when r.images.any((i) => i.name == name) => () => zoom(name),
                       _ => null,
@@ -447,36 +468,209 @@ class _VideoCard extends StatelessWidget {
   }
 }
 
-/// No browser run: the reviewer opens the page themself (定稿图: the dashed orange card).
-class _UntestedCard extends StatelessWidget {
-  const _UntestedCard();
+/// What stands in for page screenshots when the round has none (定稿图 `移动端-证据-没在页面上验过`): checked by tests,
+/// waiting for the retest in the test environment, or retested there.
+class _VerifyCard extends StatelessWidget {
+  const _VerifyCard({required this.r});
+  final RoundRecord r;
+
+  static bool shows(RoundRecord r) =>
+      r.retest?.outcome == Outcome.pending ||
+      r.retest?.outcome == Outcome.passed ||
+      (r.browser == null && r.repos.isNotEmpty);
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    return _Card(
-      thumb: Container(
+    final x = r.retest;
+    final version = x?.version == null ? null : l.rvEvRetestVersion(x!.version!);
+    Widget box({
+      required Color bg,
+      required Color edge,
+      bool dashed = false,
+      required IconData icon,
+      required Color ink,
+      required String title,
+      required String sub,
+    }) {
+      final body = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: tint(c.orange, .06),
+          color: bg,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: tint(c.orange, .55), width: 1.5),
+          border: dashed ? null : Border.all(color: edge, width: edge == c.hair ? 1 : 1.5),
         ),
         alignment: Alignment.center,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(CupertinoIcons.exclamationmark_triangle, size: 18, color: c.inkOrange),
-            const SizedBox(height: 4),
+            Icon(icon, size: 18, color: ink),
+            const SizedBox(height: 3),
             Text(
-              l.rvEvNoBrowser,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.inkOrange),
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: ink == c.inkGreen && edge == c.hair ? c.text : ink,
+              ),
             ),
+            if (sub.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text(
+                sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: c.text2),
+              ),
+            ],
           ],
         ),
+      );
+      return dashed ? CustomPaint(foregroundPainter: DashedEdge(edge, 10, width: 1.5), child: body) : body;
+    }
+
+    if (x?.outcome == Outcome.pending) {
+      return _Card(
+        thumb: box(
+          bg: tint(c.blue, .06),
+          edge: tint(c.blue, .5),
+          dashed: true,
+          icon: CupertinoIcons.desktopcomputer,
+          ink: c.inkBlue,
+          title: l.mEvSent,
+          sub: version ?? '',
+        ),
+        tag: CcTag(x!.mine ? l.rvEvRetestTagMine : l.rvEvRetestTag, tone: CcTagTone.blue),
+        label: x.mine
+            ? l.rvEvRetestNotifiedMine(shortTime(x.sentAt, l, DateTime.now()))
+            : l.rvEvRetestNotified(shortTime(x.sentAt, l, DateTime.now()), x.tester),
+      );
+    }
+    if (x?.outcome == Outcome.passed) {
+      return _Card(
+        thumb: box(
+          bg: tint(c.green, .07),
+          edge: tint(c.green, .55),
+          icon: CupertinoIcons.checkmark_alt,
+          ink: c.inkGreen,
+          title: l.rvEvRetestPassed,
+          sub: '${x!.tester} · ${_dayTime(x.decidedAt ?? x.sentAt)}',
+        ),
+        tag: CcTag(l.rvEvRetestTagPassed, tone: CcTagTone.green),
+        label: version ?? l.rvEvRetestByHand,
+      );
+    }
+    final pageable = r.browserRepos.any((n) => r.repos.any((x) => x.repo == n));
+    final rejected = x?.outcome == Outcome.rejected;
+    return _Card(
+      thumb: box(
+        bg: c.well,
+        edge: c.hair,
+        icon: CupertinoIcons.checkmark_alt,
+        ink: c.inkGreen,
+        title: l.rvEvTestedTitle,
+        sub: pageable ? l.mEvTestedRound : l.rvEvTestedNoPage,
       ),
-      tag: CcTag(l.rvEvTagConfirm, tone: CcTagTone.orange),
-      label: l.rvEvConfirmSelf,
+      tag: rejected ? CcTag(l.rvEvRetestTagRejected, tone: CcTagTone.red) : CcTag(l.rvEvTagLater, tone: CcTagTone.blue),
+      label: rejected ? (x!.comment ?? '') : l.mEvLaterLabel,
+    );
+  }
+}
+
+/// 12-09 15:42
+String _dayTime(String iso) {
+  final d = DateTime.parse(iso).toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+}
+
+/// The line under the evidence cards: open the test environment to retest, or send the round back for a page check.
+class _Act extends StatelessWidget {
+  const _Act.retest({required String this.url}) : onTap = null;
+  const _Act.ask({required VoidCallback this.onTap}) : url = null;
+  final String? url;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: CcGlass(
+        radius: 14,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: CcSize.mRowH),
+          padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
+          child: Row(
+            children: url == null
+                ? [
+                    Expanded(
+                      child: Text(l.mEvAskPage, style: TextStyle(fontSize: 13, color: c.text2)),
+                    ),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onTap,
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          l.mEvAskGo,
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
+                        ),
+                      ),
+                    ),
+                  ]
+                : [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l.rvEvRetestSteps,
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text),
+                          ),
+                          Text(l.mEvRetestWhere, style: TextStyle(fontSize: 11, color: c.text3, height: 1.4)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => launchUrl(Uri.parse(url!), mode: LaunchMode.externalApplication),
+                      child: Container(
+                        height: 44,
+                        alignment: Alignment.center,
+                        child: Container(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(color: c.btnPriBg, borderRadius: BorderRadius.circular(11)),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                l.rvEvRetestOpen,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFFFFFFF),
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              const Icon(CupertinoIcons.arrow_up_right_square, size: 13, color: Color(0xFFFFFFFF)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -497,9 +691,15 @@ class _VerifyLine extends StatelessWidget {
       Verdict.pass => (c.btnOkBg, const Color(0xFFFFFFFF), '✓'),
       Verdict.fail => (c.btnDangerBg, const Color(0xFFFFFFFF), '!'),
       Verdict.untested => (tint(c.orange, .18), c.inkOrange, '!'),
+      Verdict.later || Verdict.waiting => (c.btnPriBg, const Color(0xFFFFFFFF), ''),
     };
+    // the retest row always says what happened there (who passed it, or with what)
+    final retest = x.key == 'retest';
+    final timed = x.verdict == Verdict.later || x.verdict == Verdict.waiting;
     final link = switch (x.evidence) {
       LogEvidence() => l.rvEvSeeLog,
+      ReleaseEvidence() => l.rvEvSeeRelease,
+      null when x.verdict == Verdict.later => l.rvEvVerdictLater,
       VideoEvidence(:final from, :final to) => l.rvEvSeeVideo(clock(from), clock(to < from + 1000 ? from + 1000 : to)),
       ImageEvidence(:final label) => shotLost ? l.rvEvShotLost : l.rvEvSeeShot(label),
       null => null,
@@ -514,10 +714,12 @@ class _VerifyLine extends StatelessWidget {
             height: 18,
             alignment: Alignment.center,
             decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-            child: Text(
-              mark,
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: fg, height: 1),
-            ),
+            child: timed
+                ? Icon(CupertinoIcons.clock, size: 12, color: fg)
+                : Text(
+                    mark,
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: fg, height: 1),
+                  ),
           ),
           const SizedBox(width: 11),
           Expanded(
@@ -528,11 +730,15 @@ class _VerifyLine extends StatelessWidget {
                   x.plan,
                   style: TextStyle(
                     fontSize: 13.5,
-                    color: x.verdict == Verdict.pass ? c.text : (x.verdict == Verdict.fail ? c.inkRed : c.inkOrange),
-                    fontWeight: x.verdict == Verdict.pass ? FontWeight.w400 : FontWeight.w600,
+                    color: x.verdict == Verdict.fail
+                        ? c.inkRed
+                        : x.verdict == Verdict.untested
+                        ? c.inkOrange
+                        : c.text,
+                    fontWeight: x.verdict == Verdict.pass && !retest ? FontWeight.w400 : FontWeight.w600,
                   ),
                 ),
-                if (x.verdict != Verdict.pass) ...[
+                if (x.verdict != Verdict.pass || retest) ...[
                   const SizedBox(height: 2),
                   Text(x.actual, style: TextStyle(fontSize: 12, color: c.text3, height: 1.4)),
                 ],
