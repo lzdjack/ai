@@ -3702,7 +3702,6 @@
   "rv.code.seen": "Reviewed files",
   "rv.code.seen_all": "All seen · {n} / {n}",
   "rv.code.read_all": "Mark all seen",
-  "rv.code.mark": "Reviewed",
   "rv.code.full": "View full fixed file",
   "rv.code.full_deleted": "View full file before deletion",
   "rv.code.unfold_up": "Show {n} lines above",

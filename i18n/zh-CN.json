@@ -3742,7 +3742,6 @@
   "rv.code.seen": "已看文件",
   "rv.code.seen_all": "全部看完 · {n} / {n}",
   "rv.code.read_all": "全部已读",
-  "rv.code.mark": "已看",
   "rv.code.full": "查看修复后的完整文件",
   "rv.code.full_deleted": "查看删除前的完整文件",
   "rv.code.unfold_up": "展开上方 {n} 行",

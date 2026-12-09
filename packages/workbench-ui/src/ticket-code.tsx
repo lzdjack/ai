@@ -39,7 +39,6 @@ import { errText } from './onboarding-parts.tsx';
 import { aiMessageVM, shortTime } from './ticket-map.ts';
 import type { DoubtVM } from './types.ts';
 import {
-  Checkbox,
   CodeText,
   FileMark,
   Missing,
@@ -168,7 +167,7 @@ export function TicketCode(p: {
   const repo = tree.find((x) => x.repo === file?.repo) ?? tree[0];
   const seen = new Set(r.seen);
   const seenCount = files.filter((f) => seen.has(`file:${f.key}`)).length;
-  // opening a file counts as having looked at it; unticking 「已看」 on it holds until it is opened again
+  // opening a file counts as having looked at it, and that stays (no unticking: 02)
   const seenNow = useRef(seen);
   seenNow.current = seen;
   const onMark = useRef(p.onMark);
@@ -321,8 +320,6 @@ export function TicketCode(p: {
             key={`${vs}:${r.round_no}:${file.key}`}
             file={file}
             view={view}
-            seen={seen.has(`file:${file.key}`)}
-            onSeen={(v) => p.onMark(file.key, v)}
             attached={p.attached}
             onAttach={p.onAttach}
             ai={p.ai}
@@ -364,8 +361,6 @@ function FileDiff(p: {
   tags: Map<number, number[]>;
   file: TreeFile;
   view: 'split' | 'unified';
-  seen: boolean;
-  onSeen: (v: boolean) => void;
   attached: CodeLocation | null;
   onAttach?: ((l: CodeLocation | null) => void) | undefined;
   ai?: LineAi | undefined;
@@ -519,7 +514,6 @@ function FileDiff(p: {
             {t(f.status === 'D' ? 'rv.code.full_deleted' : 'rv.code.full')}
           </button>
         ) : null}
-        <Checkbox on={p.seen} onChange={p.onSeen} label={t('rv.code.mark')} />
       </div>
       {!f.diff || f.diff.patch === null ? (
         <div className="rv-file-missing">
