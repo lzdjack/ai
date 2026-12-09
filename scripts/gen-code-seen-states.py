@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """代码改动 · 已看文件补图（2026-12-09）：定稿 `PC-代码改动` 左栏底部「已看文件 1 / 3」只是进度，
-标已看只能在代码右上角勾。这里画用户提的做法：点开文件就算已看（右上角「已看」同时勾上，离开后这一行变淡），
-底部加「全部已读」一次标完；想待会儿再看就在右上角取消。外壳复用 shell_pc.py、pc.css 的 .ftree / .frow / .cl。
+标已看只能在代码右上角勾。这里画用户提的做法：点开文件就算已看（离开后这一行变淡），底部加「全部已读」一次标完；
+看过的不能再取消，右上角的「已看」勾选去掉（12-09 用户定）。外壳复用 shell_pc.py、pc.css 的 .ftree / .frow / .cl。
 用法：python3 scripts/gen-code-seen-states.py
 """
 import pathlib
@@ -14,6 +14,7 @@ from shell_pc import I, board_page  # noqa: E402
 
 CSS = '''.root{height:1060px;padding:22px 28px;box-sizing:border-box}
 .eb{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:16px 18px;width:100%;height:100%}
+.eb>.et:nth-child(3){grid-column:1/3}
 .et{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
 .el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
 .el b{font-size:15px;flex:none}.el em{font-style:normal;font-size:12.5px;color:var(--text-3)}
@@ -71,11 +72,9 @@ def pane(cur, seen_set):
     ft.append(foot(len(seen_set), len(FILES)))
     ft.append('</div>')
     st, _, dirn, a, d = next(f for f in FILES if f[1] == cur)
-    on = cur in seen_set
-    cbx = f'<span class="cbx{" on" if on else ""}">{I("check",12,3) if on else ""}</span>'
     code = "".join(f'<div class="cl add"><span class="n"></span><span class="n" style="width:36px">{n}</span><span class="s">+</span><span class="c">{c}</span></div>' for n, c in CODE[cur])
     diff = f'''<div class="grow col" style="min-width:0">
-  <div class="row g8" style="height:42px;padding:0 14px;border-bottom:1px solid var(--hair)"><span class="st st-{st}" style="width:16px;height:16px;border-radius:4px;font-size:10px;font-weight:800;color:#fff;display:flex;align-items:center;justify-content:center">{st.upper()}</span><span class="mono f12 w6 ell">{dirn}{cur}</span><span class="f12 num" style="color:var(--ink-green)">{a}</span><span class="grow"></span>{cbx}<span class="f12 t2">已看</span></div>
+  <div class="row g8" style="height:42px;padding:0 14px;border-bottom:1px solid var(--hair)"><span class="st st-{st}" style="width:16px;height:16px;border-radius:4px;font-size:10px;font-weight:800;color:#fff;display:flex;align-items:center;justify-content:center">{st.upper()}</span><span class="mono f12 w6 ell">{dirn}{cur}</span><span class="f12 num" style="color:var(--ink-green)">{a}</span><span class="grow"></span></div>
   <div class="code" style="padding-top:4px">{code}</div>
 </div>'''
     return "".join(ft) + diff
@@ -86,15 +85,13 @@ def tile(no, name, when, body):
 
 
 def p_states():
-    t1 = tile(1, "点开就算已看", "点哪个文件，那个文件就算已看，右上角「已看」同时勾上",
+    t1 = tile(1, "点开就算已看", "点哪个文件，那个文件就算已看；看过的不能再取消",
               pane("GroupPicker.tsx", {"GroupPicker.tsx"}))
     t2 = tile(2, "看过的变淡", "离开看过的文件，那一行的名字和数字变淡；没看的照常",
               pane("useMembers.ts", {"GroupPicker.tsx", "useMembers.ts"}))
     t3 = tile(3, "全部已读 · 全部看完", "底部「全部已读」一次标完；全部看过后进度条变绿，按钮不再显示",
               pane("abortable.ts", {"GroupPicker.tsx", "useMembers.ts", "abortable.ts"}))
-    t4 = tile(4, "留着待会儿再看", "还没细看就在右上角取消「已看」：数字退回，「全部已读」回来",
-              pane("abortable.ts", {"GroupPicker.tsx", "useMembers.ts"}))
-    return board_page("代码改动 · 已看文件", f'<div class="eb">{t1}{t2}{t3}{t4}</div>', CSS)
+    return board_page("代码改动 · 已看文件", f'<div class="eb">{t1}{t2}{t3}</div>', CSS)
 
 
 (OUT / "pc-code-seen-states.html").write_text(p_states(), encoding="utf-8")
