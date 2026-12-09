@@ -983,7 +983,6 @@ function StepHealth(p: {
       ),
     0,
   );
-  const state = failure ? 'bad' : running ? 'run' : 'ok';
   const rwCount =
     facts?.repos.read_write ?? p.repos.filter((r) => r.access_mode === 'read_write').length;
   const roCount =
@@ -991,7 +990,17 @@ function StepHealth(p: {
   const conns =
     facts?.connectors ??
     p.connectors.map((c) => ({ name: c.name, enabled: c.status === 'enabled' }));
-  const connOk = conns.every((c) => c.enabled);
+  const connOk = conns.length > 0 && conns.every((c) => c.enabled);
+  // nothing to run is not a pass: say what step 1 or 2 still needs
+  const missing = running
+    ? null
+    : !conns.length
+      ? t('ob.s4.missing.connectors')
+      : !rwCount
+        ? t('ob.s4.missing.rw')
+        : null;
+  const problem = failure ?? missing;
+  const state = problem ? 'bad' : running ? 'run' : 'ok';
   const notProbed = facts?.repos.not_probed ?? [];
   const envs = facts?.environments ?? [];
   const accountTotal = envs.reduce((s, e) => s + e.accounts, 0);
@@ -1010,7 +1019,11 @@ function StepHealth(p: {
     {
       mark: connOk ? 'ok' : 'warn',
       text: t('ob.s4.c.connectors', { names: conns.map((c) => c.name).join(t('ob.list_sep')) }),
-      side: connOk ? t('ob.s4.c.connectors.ok') : t('ob.s4.c.connectors.bad'),
+      side: connOk
+        ? t('ob.s4.c.connectors.ok')
+        : conns.length
+          ? t('ob.s4.c.connectors.bad')
+          : t('ob.s4.c.connectors.none'),
     },
     {
       mark: !rwCount ? 'off' : buildFailed ? 'warn' : running ? 'run' : 'ok',
@@ -1102,7 +1115,7 @@ function StepHealth(p: {
               className="f13 t2"
               style={{ marginTop: 3, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
             >
-              {failure ??
+              {problem ??
                 (state === 'ok'
                   ? t('ob.s4.big.ok.sub', secs(elapsed))
                   : t('ob.s4.big.run.sub', { n: targets.length || p.projects.length }))}
