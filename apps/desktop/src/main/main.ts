@@ -30,6 +30,7 @@ import messages from '../../../../i18n/zh-CN.json';
 import { CHANNEL, HOME_ARG, RUNNER_ARG, titleBarOf } from '../bridge.ts';
 import { scanFolders } from '@cloudcraft/kernel-git/local';
 import { localRunners } from './local-runner.ts';
+import { guardPage } from './page-guard.ts';
 import { startUpdater, type Updater } from './updater.ts';
 
 const SCHEME = 'cloudcraft';
@@ -339,6 +340,9 @@ handle(CHANNEL.folderAllow, (ws: string, roots: unknown) =>
 /** the top bar's height in the page (shell.css .cc-topbar) */
 const TOP_BAR = 64;
 
+/** a duration in seconds from the environment, else the default */
+const seconds = (name: string, fallback: number) => Number(process.env[name]) || fallback;
+
 /** macOS: the traffic lights inside the top bar; Windows: its buttons drawn over its right end */
 function chrome(): Electron.BrowserWindowConstructorOptions {
   if (titleBarOf(process.platform) === 'system') return {};
@@ -390,6 +394,21 @@ function createWindow() {
   win.on('closed', () => {
     win = null;
     pageListens = false;
+  });
+  // never a blank window: the error page when the workbench is not on screen (01「桌面客户端出错页」)
+  guardPage(win, {
+    page: PAGE,
+    t: (key, values) =>
+      Object.entries(values ?? {}).reduce(
+        (s, [k, v]) => s.replaceAll(`{${k}}`, String(v)),
+        (messages as Record<string, string>)[key] ?? key,
+      ),
+    // unpackaged, getVersion() is Electron's
+    version: app.isPackaged ? app.getVersion() : undefined,
+    loadSeconds: seconds('CC_DESKTOP_LOAD_SECONDS', 20),
+    retrySeconds: seconds('CC_DESKTOP_RETRY_SECONDS', 10),
+    blankSeconds: seconds('CC_DESKTOP_BLANK_SECONDS', 15),
+    hungSeconds: seconds('CC_DESKTOP_HUNG_SECONDS', 30),
   });
   void win.loadURL(PAGE.href);
 }
