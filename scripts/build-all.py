@@ -33,6 +33,7 @@ GENERATORS = [
     ("gen-mobile-pages.py",),
     ("gen-login.py",),
     ("gen-splash.py",),
+    ("gen-desktop-error.py",),
     ("gen-runner-select.py",),
     ("gen-runner-init.py",),
     ("gen-runner-server.py",),
@@ -255,6 +256,9 @@ RENDERS = [
     ("v5/phase2-qa.html", "", "phase2/二期-4-QA联调验收与AI归因"),
     ("v5/splash-pc.html", "", "splash/PC-闪屏"),
     ("v5/splash-m.html", "", "splash/移动端-闪屏", 1440, 1000),
+    ("v5/desktop-error-net.html", "", "splash/PC-桌面端出错-连不上服务器"),
+    ("v5/desktop-error-server.html", "", "splash/PC-桌面端出错-服务器出错"),
+    ("v5/desktop-error-page.html", "", "splash/PC-桌面端出错-页面没能打开"),
     ("v5/logo.html", "", "logo/Logo-展示"),
 ]
 

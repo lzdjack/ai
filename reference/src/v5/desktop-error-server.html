@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>桌面客户端 · 出错页 · 服务器出错了</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{display:block;background:var(--wall)}
+.aura{position:absolute;border-radius:50%;background:conic-gradient(from 210deg,#4F8BFF,#9B5CFF,#FF5FA8,#FFB14A,#4FD1FF,#4F8BFF);filter:blur(70px);opacity:.26}
+html.dark .aura{opacity:.32}
+.ring{position:absolute;border-radius:50%;border:1px solid color-mix(in srgb,var(--text) 6%,transparent)}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ic{width:112px;height:112px;position:relative;filter:grayscale(.35);opacity:.92}
+.badge{position:absolute;right:-6px;bottom:-4px;width:34px;height:34px;border-radius:50%;background:var(--btn-danger-bg);color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;border:3px solid var(--bg, #fff)}
+html.dark .badge{border-color:#1B1D2A}
+.h{font-size:26px;font-weight:700;color:var(--text);margin-top:26px;letter-spacing:.5px}
+.p{font-size:14.5px;line-height:1.7;color:var(--text-2);margin-top:10px;text-align:center;max-width:520px}
+.card{width:520px;margin-top:26px;padding:6px 18px}
+.kv{display:flex;align-items:baseline;gap:16px;padding:11px 0;font-size:13.5px}
+.kv+.kv{border-top:1px solid var(--hair)}
+.kv b{width:64px;flex:none;color:var(--text-3);font-weight:500}
+.kv span{color:var(--text);min-width:0}
+.mono{font-family:var(--mono, "SF Mono", Menlo, monospace);font-size:13px}
+.acts{display:flex;gap:12px;margin-top:26px;align-items:center}
+.auto{display:inline-flex;align-items:center;gap:8px;margin-top:16px;font-size:12.5px;color:var(--text-3)}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid color-mix(in srgb,var(--text) 15%,transparent);border-top-color:var(--blue);flex:none}
+.ver{position:absolute;right:30px;top:26px;font-size:12px;color:var(--text-3)}
+</style></head><body><div class="root">
+  <div class="ring" style="width:620px;height:620px;left:410px;top:-10px"></div>
+  <div class="ring" style="width:900px;height:900px;left:270px;top:-150px"></div>
+  <div class="aura" style="width:300px;height:300px;left:570px;top:90px"></div>
+  <span class="ver">v1.0</span>
+  <div class="stage">
+    <div style="position:relative"><img class="ic" src="logo.svg" alt=""><span class="badge">!</span></div>
+    <div class="h">服务器出错了</div>
+    <div class="p">服务器返回了错误，可能正在重启或更新，稍后会自动重试；<br>一直这样，把出错信息发给管理员。</div>
+    <div class="card glass cc-card"><div class="kv"><b>地址</b><span class="mono">https://cloudcraft.example.com/</span></div><div class="kv"><b>原因</b><span>服务器返回 502：网关出错</span></div><div class="kv"><b>时间</b><span>11:42:08 · 已试 2 次</span></div></div>
+    <div class="acts">
+      <button class="cc-btn cc-btn-lg cc-btn-pri" style="min-width:120px">重试</button>
+      <button class="cc-btn cc-btn-lg cc-btn-glass">复制出错信息</button>
+    </div>
+    <div class="auto"><span class="spin"></span>8 秒后自动重试</div>
+  </div>
+</div></body></html>
