@@ -629,6 +629,46 @@
   border-color: color-mix(in srgb, var(--blue) 38%, transparent);
   box-shadow: 0 6px 18px -12px color-mix(in srgb, var(--blue) 45%, transparent);
 }
+/* 还有没结束的工单在改它，移出不了 */
+.ob-prow.is-busy {
+  border-color: color-mix(in srgb, var(--red) 46%, transparent);
+  box-shadow: 0 6px 18px -12px color-mix(in srgb, var(--red) 50%, transparent);
+}
+.ob-prow.is-busy .ob-rmb {
+  background: var(--fill);
+  color: var(--text-2);
+}
+.ob-pwarn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-red);
+}
+.ob-rmb {
+  width: var(--ctl-xs);
+  height: var(--ctl-xs);
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.ob-rmb:hover {
+  background: var(--fill);
+  color: var(--text-2);
+}
+.ob-rmb:disabled {
+  cursor: wait;
+  opacity: 0.5;
+}
 .ob-pic {
   width: 34px;
   height: 34px;
@@ -1460,4 +1500,8 @@ button.ob-env:not(.is-add) {
 .ob-dhow-r b {
   color: var(--text);
   font-weight: 600;
+}
+/* 第 2 步移出仓库后的撤销条，和列表、说明对齐 */
+.ob-fb .ol-undo {
+  margin: 0 0 10px;
 }

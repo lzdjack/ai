@@ -567,8 +567,8 @@ class TicketServer implements HttpClientAdapter {
     'fallback_text': text,
   };
 
-  /// what the AI says when the answer comes: a card for the Bot when it was told something, else why with a source
-  static List<Object> _answer(String question) => question.startsWith('针对')
+  /// what the AI says when the answer comes: why with a source for a question, else a card for the Bot
+  static List<Object> _answer(String question) => !question.endsWith('？')
       ? [
           _text('会把这段话交给 Bot，等你确认。'),
           {
@@ -970,7 +970,9 @@ void main() {
     expect(server.clients, {'mobile'});
   });
 
-  testWidgets('the change on the phone: a line with the send-back, files marked seen, L2 approved with a tick, 发到 PC', (tester) async {
+  testWidgets('the change on the phone: a line with the send-back, files marked seen, L2 approved with a tick, 发到 PC', (
+    tester,
+  ) async {
     final server = TicketServer();
     final l = await _start(tester, server);
 
@@ -983,10 +985,14 @@ void main() {
     expect(find.text('GroupPicker.tsx'), findsOneWidget);
     expect(find.text('1 / 2'), findsOneWidget);
 
-    // a line picked and taken along
+    // a line picked, stretched over three with a long press, and taken along
     await tester.tap(find.textContaining('reqRef.current?.abort()', findRichText: true));
     await _settle(tester);
     expect(find.text(l.rvCodeLine(45)), findsOneWidget);
+    await tester.longPress(find.textContaining('req.promise.then', findRichText: true));
+    await _settle(tester);
+    expect(find.text(l.mCodeLines(45, 3, 47)), findsOneWidget);
+    expect(find.text(l.rvCodeAskPhLines), findsOneWidget);
     await tester.tap(find.text(l.mCodeAttach));
     await _settle(tester);
     expect(find.text(l.mTkAttachedNote), findsOneWidget);
@@ -1030,7 +1036,7 @@ void main() {
     // 打回 takes the line along
     await tester.tap(find.text(l.mTkReject));
     await _settle(tester);
-    expect(find.text('GroupPicker.tsx:45'), findsOneWidget);
+    expect(find.text('GroupPicker.tsx:45–47'), findsOneWidget);
     await tester.enterText(find.byType(CupertinoTextField).last, '第 45 行之后加载态没收起来');
     await tester.pump();
     await tester.tap(find.text(l.wbRejectSubmit));
@@ -1040,66 +1046,63 @@ void main() {
       'repo': 'demo-web',
       'path': 'src/GroupPicker.tsx',
       'line': 45,
-      'text': 'reqRef.current?.abort();',
+      'end_line': 47,
+      'text': '+   reqRef.current?.abort();\n+   const req = abortable(fetchMembers(id));\n+   req.promise.then(l => {',
     });
     expect(server.clients, {'mobile'});
   });
 
-  testWidgets('本单 AI on the phone: a line asked about, a line sent to the Bot, a typed answer', (tester) async {
+  testWidgets('本单 AI on the phone: picked lines asked about and the Bot told how to change them, a typed answer', (
+    tester,
+  ) async {
     final server = TicketServer();
     final l = await _start(tester, server);
     String typed() => tester.widget<CupertinoTextField>(find.byType(CupertinoTextField).last).controller!.text;
 
-    // a picked line asked about: the answer shows under it once it comes, with the line it relied on
+    // a picked line asked why: the answer shows under it once it comes, with the line it relied on
     await _open(tester, '切换分组时取消旧请求');
     await tester.tap(find.text(l.mTkTabCode(2)));
     await _settle(tester);
     await tester.tap(find.textContaining('reqRef.current?.abort()', findRichText: true));
     await _settle(tester);
-    await tester.tap(find.text(l.mCodeAskAi));
+    expect(find.text(l.rvCodeAskPh), findsOneWidget);
+    await tester.tap(find.text(l.rvCodeWhyLine));
     await _settle(tester);
+    final prefix = l.rvCodeAskLine('GroupPicker.tsx:45', 'reqRef.current?.abort();', 1);
     expect(server.posts.last.$1, '/ai');
-    expect(
-      server.posts.last.$2['text'],
-      l.mCodeAskLine('reqRef.current?.abort();', 'demo-web/src/GroupPicker.tsx', 45, 1),
-    );
-    expect(find.text(l.mCodeAiThinking), findsOneWidget);
+    expect(server.posts.last.$2, {'text': '$prefix${l.rvCodeWhyLine}'});
+    expect(find.text(l.rvCodeAiThinking), findsOneWidget);
+    // one question at a time: the input under the lines and the one at the bottom both wait
+    expect(find.text(l.wbAiPlaceholderBusy), findsNWidgets(2));
     await tester.pump(const Duration(milliseconds: 1600));
     await _settle(tester);
     expect(find.text('改成可取消的请求，旧的晚返回时直接丢掉。'), findsOneWidget);
     expect(find.text('GroupPicker.tsx:45-47'), findsOneWidget);
-    expect(find.text(l.mCodeAskAi), findsNothing);
+    expect(find.text(l.rvCodeWhyLine), findsOneWidget);
+    expect(find.text(l.rvCodeAskPhMore), findsOneWidget);
 
-    // 发给 Bot: the line goes into 本单 AI; sent, the conversation shows the card to confirm
-    await tester.tap(find.text(l.mCodeToBot));
-    await _settle(tester);
-    final prefix = l.mCodeToBotPrefix('GroupPicker.tsx:45', 'reqRef.current?.abort();');
-    expect(typed(), prefix);
-    await tester.enterText(find.byType(CupertinoTextField).last, '$prefix加载态没收起来');
-    await tester.pump();
-    await tester.tap(find.byIcon(CupertinoIcons.arrow_up));
+    // the same input says how the Bot should change it: the card to confirm comes under the line
+    await tester.enterText(find.widgetWithText(CupertinoTextField, l.rvCodeAskPhMore), '加载失败时也要收起加载态');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
     await _settle(tester);
     expect(server.posts.last.$1, '/ai');
-    expect(server.posts.last.$2, {'text': '$prefix加载态没收起来'});
-    expect(find.text(l.mCodeTitle), findsNothing);
+    expect(server.posts.last.$2, {'text': '$prefix加载失败时也要收起加载态'});
     await tester.pump(const Duration(milliseconds: 1600));
     await _settle(tester);
+    expect(find.text('加载失败时也要收起加载态'), findsOneWidget);
     expect(find.text(l.astCardBotTitle), findsOneWidget);
     expect(find.text(l.astCardBotWayReject), findsOneWidget);
-    // the question asked from the line is in the conversation too
-    expect(find.text('改成可取消的请求，旧的晚返回时直接丢掉。'), findsOneWidget);
     await tester.ensureVisible(find.text(l.astCardBotConfirmReject));
     await tester.pump();
     await tester.tap(find.text(l.astCardBotConfirmReject));
     await _settle(tester);
     expect(server.posts.last.$1, '/assistant/actions/a1/resolve');
     expect(server.posts.last.$2, {'decision': 'confirm', 'token': 't1'});
-    await tester.scrollUntilVisible(
-      find.text(l.astCardBotExecutedReject),
-      200,
-      scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
-    );
     expect(find.text(l.astCardBotExecutedReject), findsOneWidget);
+    await _back(tester);
+
+    // both questions are in the conversation too
+    expect(find.text('改成可取消的请求，旧的晚返回时直接丢掉。'), findsOneWidget);
     expect(find.text(l.wbStatusRework(1)), findsOneWidget);
     await _back(tester);
 

@@ -926,7 +926,8 @@ SET_NAV = [("spark", "linear-gradient(160deg,#C58BFF,#6A3DF0)", "全局 AI", "")
            ("key", "linear-gradient(160deg,#FFC15A,#F08A00)", "我的账号", ""), ("bell", "linear-gradient(160deg,#FF8A7A,#E0281E)", "通知", "")]
 
 
-def p_settings():
+def p_settings(removed=False):
+    """removed：在代码来源抽屉里点「移出这个仓库」后回到项目页，底部 5 秒撤销条。"""
     nav = SET_NAV
     nv = "".join(f'<div class="sn{" on" if n=="项目" else ""}"><span class="si" style="background:{bg}">{I(ic,14,2)}</span>{n}<em{" style=\"color:var(--ink-orange)\"" if e=="!" else ""}>{e}</em></div>' for ic, bg, n, e in nav)
     def pj(name, st, c, on=False):
@@ -953,8 +954,9 @@ def p_settings():
         sty = "" if pri else ' style="background:var(--fill)"'
         return f'<button class="btn2 sm {cls}"{sty}>{t}</button>'
 
+    ro_api = '' if removed else '、<span class="mono">tita-okr-api</span>（宿主机禁写）'
     g1 = "".join([
-        item("ok", "代码来源与读写权限", "项目管理员", '可修改：<span class="mono">tita-okr-web</span>（GitLab · AI 推测 master/dev-okr）· 仅查看：<span class="mono">tita-ui-kit</span>（GitHub）、<span class="mono">tita-okr-api</span>（宿主机禁写）', done("10:20 实测通过")),
+        item("ok", "代码来源与读写权限", "项目管理员", f'可修改：<span class="mono">tita-okr-web</span>（GitLab · AI 推测 master/dev-okr）· 仅查看：<span class="mono">tita-ui-kit</span>（GitHub）{ro_api}', done("10:20 实测通过")),
         item("ok", "安装依赖与构建", "AI 推测 · Bot 实测", '<span class="mono">pnpm i &amp;&amp; pnpm build-prod</span>（AI 扫仓自动推测，构建通过 3 分 12 秒 · 可微调）', done("10:24 实测通过")),
         item("ok", "MR 审核人", "默认规则", '合入测试分支：工单的修复人（默认）· 合回主分支：林某（项目负责人）', done("已设置")),
     ])
@@ -970,6 +972,11 @@ def p_settings():
     def grp(t, sub, body):
         return f'<div class="card" style="padding:2px 16px 0"><div class="row g8" style="padding:6px 0 2px"><span class="sec" style="font-size:14px">{t}</span><span class="f12 t3">{sub}</span></div>{body}</div>'
 
+    undo = f'''<div class="row g10" style="margin:0 22px 16px;padding:9px 14px;border-radius:12px;background:var(--glass-elev);border:1px solid var(--stroke)">
+  <span class="dt" style="width:7px;height:7px;border-radius:50%;background:var(--orange)"></span>
+  <span class="f12 t2 grow">刚才移出了仓库 <span class="w6 mono">okr/tita-okr-api</span>，30 天内可以恢复</span>
+  <span class="lnk f12 w7">撤销 ›</span>
+</div>''' if removed else ''
     main = f'''<main class="glass pn grow" style="min-width:0">
 <header class="thead"><div class="row g10"><div class="col grow"><h1>项目 · OKR</h1><div class="f12 t3" style="margin-top:2px">人才发展 · 你是项目管理员 · 和第一次使用的步骤器是同一份数据</div></div>
   <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「OKR 还差什么才能开工？」</span></div>
@@ -985,7 +992,7 @@ def p_settings():
   {grp("验证", "Bot 能在浏览器里复现和复测 · 测试数据由每张工单提供", g2)}
   {grp("收单与交付", "", g3)}
 </div>
-</main>'''
+{undo}</main>'''
 
     steps = [("ok","拉取 3 个仓库","8 秒"),("ok","安装依赖","1 分 40 秒"),("ok","构建","3 分 12 秒"),("ok","打开测试环境","2 秒"),
              ("ok","用「普通员工」登录","4 秒"),("no","用「OKR 管理员」登录","没有账号")]
@@ -1118,10 +1125,11 @@ def p_relconfig(locked=False, cmd=False):
 
 
 
-def p_codesrc(svc=False):
+def p_codesrc(svc=False, in_use=False):
     """设置 · 项目 · 点「代码来源与读写权限 → 改」打开的抽屉（M2u-1、M2u-2）。每个仓库选代码从哪来：
     内置的通用 Git（填地址和凭据，审核通过后由云匠自己合并推回），或者接入的服务（官方集成或企业自己的
-    MCP 服务）。选了服务就列出它能做的几件事，服务没做的由云匠用内置的办法补上。"""
+    MCP 服务）。选了服务就列出它能做的几件事，服务没做的由云匠用内置的办法补上。
+    底栏左边「移出这个仓库」和开工第 2 步的 × 是同一件事；in_use：还有没结束的工单在改它，不移出。"""
     base = p_settings()
     sel, inp, fld = _dsel, _dinp, _dfld
     ok = lambda t: f'<div class="row g6 f12" style="flex:none;color:var(--ink-green);font-weight:600"><span class="dot" style="width:7px;height:7px;color:var(--green)"></span>{t}</div>'
@@ -1180,6 +1188,9 @@ def p_codesrc(svc=False):
       <div class="row g6 f12 t3">{I("alert",13,style="flex:none")}<span>目标分支在审核期间被别人改过、合不进去时，工单会停下来找人</span></div>
     </div>"""
         foot = "令牌加密保存，只用来拉代码、推修复分支和合并"
+    busy = (f'<div class="row g6 f12" style="flex:none;padding:9px 12px;border-radius:12px;font-weight:600;color:var(--ink-red);'
+            f'background:color-mix(in srgb,var(--red) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--red) 32%,transparent)">'
+            f'{I("alert",13,style="flex:none")}<span>还有 2 张没结束的工单在改这个仓库（#128、#131），等它们结束再移出</span></div>') if in_use else ''
     drw = f"""{_DRW_CSS}
 <div class="cc-scrim"></div>
 <div class="cc-drawer" style="width:640px">
@@ -1198,8 +1209,10 @@ def p_codesrc(svc=False):
     </div>
     {choose}
     {body}
+    {busy}
   </div>
   <div class="cc-drawer-ft">
+    <button class="cc-btn cc-btn-lg cc-btn-sec" style="color:var(--ink-red)">移出这个仓库</button>
     <span class="row g6 f12 t3 grow" style="min-width:0">{I("lock",13,style="flex:none")}<span class="ell">{foot}</span></span>
     <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button>
     <button class="cc-btn cc-btn-lg cc-btn-pri">{I("check",14,2.6)}保存</button>
@@ -3030,6 +3043,8 @@ PAGES = {
     "relconfig-cmd": ("设置 · 项目 · 发布配置", "set", p_relconfig(cmd=True)),
     "codesrc-git": ("设置 · 项目 · 代码来源", "set", p_codesrc()),
     "codesrc-svc": ("设置 · 项目 · 代码来源", "set", p_codesrc(svc=True)),
+    "codesrc-in-use": ("设置 · 项目 · 代码来源", "set", p_codesrc(in_use=True)),
+    "settings-repo-removed": ("设置 · 项目", "set", p_settings(removed=True)),
     "aiset": ("设置 · 全局 AI", "set", p_aiset()),
     "aiset-routes": ("设置 · 全局 AI · 按单选模型", "set", p_aiset_routes()),
     "aiset-route-new": ("设置 · 全局 AI · 加一条按单选模型", "set", p_aiset_route_dlg()),

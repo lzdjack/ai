@@ -200,9 +200,9 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _show(_lineKey));
     }
     // what 本单 AI said of the picked line, asked on the change page
-    final ask = picked == null ? null : '${r.roundNo}|${DiffBase.base.name}|${file.key}@${_keyOf(picked)}';
+    final place = picked == null ? null : '${r.roundNo}:${file.key}:${_keyOf(picked)}~${_keyOf(picked)}';
     final thread = ref.watch(ticketAiProvider(widget.id)).value;
-    final asked = ask == null ? null : ref.watch(lineAskedProvider(widget.id))[ask];
+    final asked = place == null ? null : ref.watch(lineAskedProvider(widget.id))[place]?.lastOrNull?.id;
     final answer = thread == null || asked == null ? null : answerTo(thread, asked);
     return [
       if (symbols.length > 1)

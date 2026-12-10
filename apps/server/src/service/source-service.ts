@@ -10,6 +10,7 @@ import {
   type ConnectorUsage,
   type DeleteConfigQuery,
   type DeleteResult,
+  type RepoUsage,
   type CreateConnectorRequest,
   type UpdateConnectorRequest,
   type RepoRow,
@@ -194,9 +195,14 @@ async function usageOf(tx: Tx, id: string): Promise<ConnectorUsage | null> {
     .from(repos)
     .where(and(eq(repos.connectorId, id), isNull(repos.deletedAt)))
     .orderBy(asc(repos.path));
+  // a release setting counts only while its repository is still in the project
   const [{ n }] = (await tx
     .select({ n: sql<number>`count(*)::int` })
     .from(releaseConfigs)
+    .innerJoin(
+      repoTargets,
+      and(eq(repoTargets.id, releaseConfigs.repoTargetId), isNull(repoTargets.deletedAt)),
+    )
     .where(and(eq(releaseConfigs.providerConnectorId, id), isNull(releaseConfigs.deletedAt)))) as [
     { n: number },
   ];
@@ -441,6 +447,28 @@ export function attachRepos(
         continue;
       }
       const r = await o.plugin.getRepo(o.config, o.credential, id);
+      // the same repository under a new remote id (recreated or moved on the platform): known by
+      // its path, so it keeps its project and settings instead of becoming a second row
+      const [samePath] = await tx
+        .select()
+        .from(repos)
+        .where(
+          and(
+            eq(repos.connectorId, req.connector_id),
+            eq(repos.path, r.path),
+            isNull(repos.deletedAt),
+          ),
+        );
+      if (samePath) {
+        await updateRow(tx, ctx, repos, samePath.id, {
+          ...(o.connector.pluginId === KERNEL_LOCAL ? { localPath: r.remote_id } : {}),
+          remoteRepoId: r.remote_id,
+          cloneUrl: r.clone_url,
+          defaultBranch: r.default_branch,
+        } as never);
+        out.push(samePath.id);
+        continue;
+      }
       const local = o.connector.pluginId === KERNEL_LOCAL;
       const row = await insertRow(tx, ctx, repos, {
         // a folder on a computer is known by its path there too (M3k)
@@ -735,6 +763,38 @@ export function updateRepo(
   });
 }
 
+/**
+ * 移出仓库 (01 §11 step 2 ×): the repository leaves the workspace with its places in projects, in one
+ * batch, so 撤销 / 操作记录 bring them back together; its release settings stay and come back with it.
+ * Refused with repo.in_use while a ticket not done yet still changes it.
+ */
+export function deleteRepo(db: Db, userId: string, ws: string, id: string): Promise<DeleteResult> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await need(tx, userId, 'core:projects:manage');
+    const [repo] = await tx
+      .select()
+      .from(repos)
+      .where(and(eq(repos.id, id), isNull(repos.deletedAt)));
+    if (!repo) throw new ApiFailure(404, 'repo.not_found');
+    const tickets = await ticketsChangingRepo(tx, id);
+    if (tickets.length)
+      throw new ApiFailure(409, 'repo.in_use', {
+        tickets,
+        n: tickets.length,
+        list: tickets.map((x) => `#${x}`).join(', '),
+      } satisfies RepoUsage);
+    const batchId = crypto.randomUUID();
+    for (const t of await tx
+      .select({ id: repoTargets.id })
+      .from(repoTargets)
+      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt))))
+      await softDelete(tx, ctx, repoTargets, t.id, { batchId });
+    await softDelete(tx, ctx, repos, id, { batchId });
+    if (repo.connectorId) forgetRemote(ws, repo.connectorId);
+    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
+  });
+}
+
 export function probe(db: Db, s: SourceSettings, userId: string, ws: string, id: string) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, 'core:projects:manage');
@@ -896,4 +956,4 @@ export function flowStatus(db: Db, userId: string, ws: string, flowId: string) {
     };
   });
 }
-import { connectorUsage, refusedCollectors } from '../repo/connector-repo.ts';
+import { connectorUsage, refusedCollectors, ticketsChangingRepo } from '../repo/connector-repo.ts';

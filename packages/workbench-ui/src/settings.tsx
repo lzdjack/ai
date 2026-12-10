@@ -36,7 +36,7 @@ import {
 } from './release-config.tsx';
 import { CodeSourceDrawer } from './code-source.tsx';
 import type { IntakeCalls } from './intake-parts.tsx';
-import { useOpLog } from './oplog.tsx';
+import { UndoBar, useOpLog } from './oplog.tsx';
 
 /** Wizard steps the rows reopen: 0 connectors, 1 repositories and build, 2 environments and accounts,
  * 3 the Bot's check. */
@@ -97,6 +97,8 @@ export function SettingsProjects(p: {
   const [error, setError] = useState<string | null>(null);
   /** bumped after a restore from 操作记录 */
   const [reloads, setReloads] = useState(0);
+  /** a repository just removed from 代码来源: 5 seconds to undo */
+  const [undo, setUndo] = useState<{ eventId: string; path: string } | null>(null);
 
   useEffect(() => {
     void Promise.all([
@@ -510,6 +512,19 @@ export function SettingsProjects(p: {
             </Group>
           </div>
         </ScrollArea>
+        {undo ? (
+          <UndoBar
+            key={undo.eventId}
+            calls={calls}
+            eventId={undo.eventId}
+            pre={t('ol.undo.pre_repo')}
+            what={<span className="mono">{undo.path}</span>}
+            onDone={(undone) => {
+              setUndo(null);
+              if (undone) setReloads((n) => n + 1);
+            }}
+          />
+        ) : null}
       </main>
       {opLog.drawer}
       {codeDrawer && facts.repos.length ? (
@@ -521,6 +536,11 @@ export function SettingsProjects(p: {
           onClose={() => setCodeDrawer(false)}
           onSaved={() => {
             setCodeDrawer(false);
+            setReloads((n) => n + 1);
+          }}
+          onRemoved={(r, eventId) => {
+            setCodeDrawer(false);
+            setUndo({ eventId, path: r.path });
             setReloads((n) => n + 1);
           }}
           onMarket={p.onMarket}

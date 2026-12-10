@@ -59,11 +59,14 @@ class TicketAiNotifier extends AsyncNotifier<TicketAiThread> {
   /// question's id.
   Future<String?> ask(String text, {List<String> attachmentIds = const []}) async {
     try {
-      final t = await ref.read(apiProvider).tickets.postWorkspacesTicketsByIdAi(
-        ws: _ws,
-        id: id,
-        body: AskTicketAiRequest(text: text, attachmentIds: attachmentIds.isEmpty ? null : attachmentIds),
-      );
+      final t = await ref
+          .read(apiProvider)
+          .tickets
+          .postWorkspacesTicketsByIdAi(
+            ws: _ws,
+            id: id,
+            body: AskTicketAiRequest(text: text, attachmentIds: attachmentIds.isEmpty ? null : attachmentIds),
+          );
       state = AsyncData(_wait(t));
       return t.items.lastWhere((m) => m.role == AssistantMessageRole.user).id;
     } on Object catch (e) {
@@ -76,11 +79,14 @@ class TicketAiNotifier extends AsyncNotifier<TicketAiThread> {
   /// Confirms or cancels a card that would tell the Bot something; what it changed shows in the ticket.
   Future<void> resolve(AssistantActionView a, ResolveAssistantActionRequestDecision decision) async {
     try {
-      await ref.read(apiProvider).assistant.postWorkspacesAssistantActionsByIdResolve(
-        ws: _ws,
-        id: a.id,
-        body: ResolveAssistantActionRequest(decision: decision, token: a.token!),
-      );
+      await ref
+          .read(apiProvider)
+          .assistant
+          .postWorkspacesAssistantActionsByIdResolve(
+            ws: _ws,
+            id: a.id,
+            body: ResolveAssistantActionRequest(decision: decision, token: a.token!),
+          );
     } on Object catch (e) {
       throw ApiFailure.from(e);
     } finally {
@@ -123,19 +129,22 @@ class SaveRuleNotifier extends Notifier<bool> {
   void set(bool v) => state = v;
 }
 
-/// The question each picked line asked (line key → the question's id), while the ticket is open.
-final lineAskedProvider = NotifierProvider.autoDispose.family<LineAskedNotifier, Map<String, String>, String>(
-  LineAskedNotifier.new,
-);
+/// A question asked from picked lines: the thread's message and what the caller typed.
+typedef LineQuestion = ({String id, String text});
 
-class LineAskedNotifier extends Notifier<Map<String, String>> {
+/// What each place of the change asked, while the ticket is open (ticket-code.tsx LineAi.asked):
+/// `<round>:<file key>:<first line>~<last line>` → its questions, oldest first.
+final lineAskedProvider = NotifierProvider.autoDispose
+    .family<LineAskedNotifier, Map<String, List<LineQuestion>>, String>(LineAskedNotifier.new);
+
+class LineAskedNotifier extends Notifier<Map<String, List<LineQuestion>>> {
   LineAskedNotifier(this.id);
   final String id;
 
   @override
-  Map<String, String> build() => const {};
+  Map<String, List<LineQuestion>> build() => const {};
 
-  void put(String line, String question) => state = {...state, line: question};
+  void put(String place, List<LineQuestion> questions) => state = {...state, place: questions};
 }
 
 /// The answer to a question of the thread: the message after it.

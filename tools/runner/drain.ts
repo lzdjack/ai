@@ -39,7 +39,7 @@ await withSim(c, async (simBase) => {
     port: 0,
     controlSocket: path.join(scratch, 'llm-proxy.sock'),
   });
-  const h = await startHarness(c, { leaseSeconds: 30 });
+  const h = await startHarness(c, { leaseSeconds: 30, integrations: true });
   const token = signAccessToken(accountSettings(c), h.team.user);
   const call = async (method: string, p: string, body?: unknown) => {
     const res = await fetch(`${h.server}${p}`, {
@@ -147,7 +147,9 @@ await withSim(c, async (simBase) => {
     const afterStop = await runsOfTicket();
     const stepped = afterStop.find((r) => r.id === taken.id)!;
     if (stepped.status !== 'done')
-      fail(`排空时在跑的「${taken.nodeKey}」写回后是 ${stepped.status}`);
+      fail(
+        `排空时在跑的「${taken.nodeKey}」写回后是 ${stepped.status}${stepped.errorRaw ? `：${String(stepped.errorRaw).slice(0, 600)}` : ''}`,
+      );
     const next = afterStop.find((r) => r.status === 'running' && r.id !== taken.id);
     const waiting = next
       ? await h.asOwner((tx) =>

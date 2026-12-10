@@ -437,6 +437,22 @@ export function onboardingCalls(ws: string): OnboardingCalls {
       ),
     repos: () => call<Page<RepoRow>>('GET', `${w}/repos`).then((r) => r.items),
     updateRepo: (id, body) => call<RepoRow>('PATCH', `${w}/repos/${id}`, body),
+    deleteRepo: (id) => call<DeleteResult>('DELETE', `${w}/repos/${id}`),
+    operationLogs: (q) => {
+      const qs = new URLSearchParams(
+        Object.entries(q).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])),
+      ).toString();
+      return call<OpLogList>('GET', `${w}/operation-logs${qs ? `?${qs}` : ''}`);
+    },
+    restorePreview: (id) =>
+      call<RestorePreview>('GET', `${w}/operation-logs/${id}/restore-preview`),
+    restoreOperation: (id, state_digest, key) =>
+      call<RestoreResult>(
+        'POST',
+        `${w}/operation-logs/${id}/restore`,
+        { state_digest },
+        { 'idempotency-key': key },
+      ),
     branches: (id, q) =>
       call<Page<RemoteBranch>>(
         'GET',
@@ -908,20 +924,5 @@ export function settingsCalls(ws: string): SettingsCalls {
     activateWorkflowVersion: (id, vid, rev) =>
       call<WorkflowTemplateView>('POST', `${wf(id)}/versions/${vid}/activate`, { rev }),
     projectSkills: (id) => call<ProjectSkillList>('GET', `${w}/projects/${id}/skills`),
-    operationLogs: (q) => {
-      const qs = new URLSearchParams(
-        Object.entries(q).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])),
-      ).toString();
-      return call<OpLogList>('GET', `${w}/operation-logs${qs ? `?${qs}` : ''}`);
-    },
-    restorePreview: (id) =>
-      call<RestorePreview>('GET', `${w}/operation-logs/${id}/restore-preview`),
-    restoreOperation: (id, state_digest, key) =>
-      call<RestoreResult>(
-        'POST',
-        `${w}/operation-logs/${id}/restore`,
-        { state_digest },
-        { 'idempotency-key': key },
-      ),
   };
 }

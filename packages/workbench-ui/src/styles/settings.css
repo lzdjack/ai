@@ -387,3 +387,17 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+/* 代码来源：还有没结束的工单在改这个仓库，移出不了 */
+.set-busy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-red);
+  background: color-mix(in srgb, var(--red) 8%, var(--glass-2));
+  border: 1px solid color-mix(in srgb, var(--red) 32%, transparent);
+}

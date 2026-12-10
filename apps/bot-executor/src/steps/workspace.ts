@@ -115,6 +115,8 @@ export class Workspaces {
     for (const r of step.repos) {
       const auth = { ...(await this.o.gitAuth(step, r)), signal };
       auths.set(r.name, auth);
+      // a retried step finds what the failed try already cloned
+      fs.rmSync(path.join(workDir, r.name), { recursive: true, force: true });
       await clone(r.clone_url, r.ref, path.join(workDir, r.name), auth);
     }
     const onRemote = async (name: string) => {

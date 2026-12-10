@@ -45,6 +45,7 @@ GENERATORS = [
     ("gen-code-seen-states.py",),
     ("gen-evidence-verify-states.py",),
     ("gen-mobile-evidence-verify-states.py",),
+    ("gen-repo-remove-states.py",),  # 依赖 gen-onboard 的 onboard-pc-2
     ("gen-plugin-dist.py",),        # 依赖 gen-market、gen-onboard、gen-onboard-m
     ("gen-plugin-manifest.py",),    # 依赖 gen-plugin-dist
     ("gen-local-dir.py",),          # 依赖 gen-plugin-dist 的第 1 步
@@ -172,6 +173,8 @@ RENDERS = [
     ("v5/onboard-pc-2-tune.html", "", "pages/PC-步骤器-2-微调配置"),
     ("v5/onboard-pc-2-pick.html", "", "pages/PC-步骤器-2-挑选仓库"),
     ("v5/onboard-pc-2.html", "", "pages/PC-步骤器-2-授权项目与代码"),
+    ("v5/onboard-pc-2-removed.html", "", "pages/PC-步骤器-2-移出仓库后可撤销"),
+    ("v5/onboard-pc-2-in-use.html", "", "pages/PC-步骤器-2-仓库还在用不能移出"),
     ("v5/onboard-pc-3-acct.html", "", "pages/PC-步骤器-3-添加账号"),
     ("v5/onboard-pc-4-log.html", "", "pages/PC-步骤器-4-体检完整日志"),
     ("v5/onboard-pc-4.html", "", "pages/PC-步骤器-4-体检并开工"),
@@ -193,6 +196,8 @@ RENDERS = [
     ("v5/pc-relconfig-cmd.html", "", "pages/PC-设置-项目-发布配置-命令发布"),
     ("v5/pc-codesrc-git.html", "", "pages/PC-设置-项目-代码来源-通用Git"),
     ("v5/pc-codesrc-svc.html", "", "pages/PC-设置-项目-代码来源-接入服务"),
+    ("v5/pc-codesrc-in-use.html", "", "pages/PC-设置-项目-代码来源-仓库还在用不能移出"),
+    ("v5/pc-settings-repo-removed.html", "", "pages/PC-设置-项目-移出仓库后可撤销"),
     ("v5/pc-aiset.html", "", "pages/PC-设置-全局AI"),
     ("v5/pc-aiset-routes.html", "", "pages/PC-设置-全局AI-按单选模型"),
     ("v5/pc-aiset-route-new.html", "", "pages/PC-设置-全局AI-加一条按单选模型"),
@@ -219,6 +224,8 @@ RENDERS = [
     ("v5/onboard-pc-prod.html", "", "pages/PC-首次使用步骤器-正式环境"),
     ("v5/m-skills.html", "", "pages/移动端-Skills与设置", 1440, 1000),
     ("v5/m-code.html", "", "pages/移动端-代码与审核", 1440, 1000),
+    ("v5/m-code-ask.html", "", "pages/移动端-代码改动-选中几行问AI", 1440, 1000),
+    ("v5/m-code-ask2.html", "", "pages/移动端-代码改动-问AI的其他状态", 1440, 1000),
     ("v5/m-clipboard-invite.html", "", "pages/移动端-剪贴板识别邀请", 1440, 1000),
     ("v5/m-release.html", "", "pages/移动端-发布", 1440, 1000),
     ("v5/m-rollback.html", "", "pages/移动端-大包与紧急回滚", 1440, 1000),

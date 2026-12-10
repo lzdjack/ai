@@ -397,7 +397,7 @@ export function releaseRunnerKeys(
 }
 
 /** the admin page and the clients read the state again (数据加密 on or off, holders, executors) */
-const changed = (tx: Tx, ctx: ActorCtx, id: string) =>
+export const changed = (tx: Tx, ctx: ActorCtx, id: string) =>
   publish(tx, ctx, { entity: 'encryption', entityId: id, op: 'upsert', rev: 0, row: {} });
 
 async function audit(tx: Tx, ctx: ActorCtx, id: string, change: string, after: object = {}) {

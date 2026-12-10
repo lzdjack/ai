@@ -321,6 +321,15 @@ export interface ConnectorUsage {
   release_configs: number;
 }
 
+/** 409 repo.in_use: tickets not done yet that still change the repository (data of the error). */
+export interface RepoUsage {
+  /** their numbers (#128) */
+  tickets: number[];
+  n: number;
+  /** #128, #131 */
+  list: string;
+}
+
 export const ConnectorRow = Type.Object({
   id: Type.String(),
   plugin_id: Type.String(),

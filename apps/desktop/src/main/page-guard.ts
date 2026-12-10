@@ -38,6 +38,9 @@ export function guardPage(win: BrowserWindow, o: GuardOptions) {
   let blankTimer: NodeJS.Timeout | undefined;
   let beat: NodeJS.Timeout | undefined;
   let hung = false;
+  /** this load of the page already failed: the finish that follows is Chromium's error page or the
+   * server's, not the workbench, and its own error page is on the way */
+  let failed = false;
   const onPage = (url: string) => {
     try {
       return new URL(url).origin === o.page.origin;
@@ -48,6 +51,7 @@ export function guardPage(win: BrowserWindow, o: GuardOptions) {
   const clear = () => {
     clearTimeout(loadTimer);
     clearInterval(blankTimer);
+    blankTimer = undefined;
     clearInterval(beat);
   };
 
@@ -75,6 +79,7 @@ export function guardPage(win: BrowserWindow, o: GuardOptions) {
   function fail(failure: Failure) {
     if (win.isDestroyed()) return;
     clear();
+    failed = true;
     if (failure.kind !== 'page') tries += 1;
     const auto = failure.kind === 'page' ? null : o.retrySeconds;
     const { body, copy } = errorPage(
@@ -103,6 +108,7 @@ export function guardPage(win: BrowserWindow, o: GuardOptions) {
   wc.on('did-start-navigation', (d) => {
     if (!d.isMainFrame || d.isSameDocument || !onPage(d.url)) return;
     clear();
+    failed = false;
     loadTimer = setTimeout(() => {
       wc.stop();
       fail({ kind: 'net', code: -7, name: 'ERR_TIMED_OUT', seconds: o.loadSeconds });
@@ -119,23 +125,29 @@ export function guardPage(win: BrowserWindow, o: GuardOptions) {
     if (status >= 400) fail({ kind: 'server', status, text });
   });
   wc.on('did-finish-load', () => {
-    if (!onPage(wc.getURL())) return;
+    if (!onPage(wc.getURL()) || failed) return;
     clearTimeout(loadTimer);
     const started = Date.now();
     clearInterval(blankTimer);
-    blankTimer = setInterval(() => {
+    const timer = setInterval(() => {
+      // timed here, not on the answer: a page stuck from the start never answers
+      if (Date.now() - started >= o.blankSeconds * 1000) {
+        fail({ kind: 'page', why: 'blank', seconds: o.blankSeconds });
+        return;
+      }
       wc.executeJavaScript(DRAWN, true).then(
         (drawn: boolean) => {
-          if (drawn) {
-            clearInterval(blankTimer);
-            tries = 0;
-            heartbeat();
-          } else if (Date.now() - started >= o.blankSeconds * 1000)
-            fail({ kind: 'page', why: 'blank', seconds: o.blankSeconds });
+          // an answer that comes after this check was stopped is not about the page on screen
+          if (!drawn || blankTimer !== timer) return;
+          clearInterval(timer);
+          blankTimer = undefined;
+          tries = 0;
+          heartbeat();
         },
         () => undefined,
       );
     }, 1000);
+    blankTimer = timer;
   });
   wc.on('render-process-gone', (_e, d) => {
     if (d.reason === 'clean-exit') return;

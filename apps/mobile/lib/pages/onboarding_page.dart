@@ -254,8 +254,19 @@ class HealthCheckPage extends ConsumerWidget {
     final buildFailed = builds.where((n) => n.status == 'failed').firstOrNull;
     final loginFailed = h.nodes('env_login').where((n) => n.status == 'failed').firstOrNull;
     final flowFailed = h.flows.values.where((f) => f.status == 'failed').firstOrNull;
+    final conns = facts?.connectors ?? const <Connectors>[];
+    final rw = facts?.repos.readWrite ?? 0;
+    // nothing to run is not a pass (PC `onboarding.tsx` `missing`)
+    final missing = running || facts == null
+        ? null
+        : conns.isEmpty
+        ? l.obS4MissingConnectors
+        : rw == 0
+        ? l.obS4MissingRw
+        : null;
     final failure = h.error == null
-        ? (buildFailed?.error ??
+        ? (missing ??
+              buildFailed?.error ??
               loginFailed?.error ??
               (flowFailed == null
                   ? null
@@ -271,9 +282,7 @@ class HealthCheckPage extends ConsumerWidget {
       return s + (b is List ? b.fold<int>(0, (x, y) => x + ((y is Map ? y['ms'] : 0) as num? ?? 0).toInt()) : 0);
     });
     String secs(int ms) => l.obTime(ms ~/ 60000, (ms ~/ 1000) % 60);
-    final conns = facts?.connectors ?? const <Connectors>[];
-    final connOk = conns.every((x) => x.enabled);
-    final rw = facts?.repos.readWrite ?? 0;
+    final connOk = conns.isNotEmpty && conns.every((x) => x.enabled);
     final ro = facts?.repos.readOnly ?? 0;
     final notProbed = facts?.repos.notProbed ?? const <String>[];
     final envs = facts?.environments ?? const <Environments2>[];
@@ -282,7 +291,11 @@ class HealthCheckPage extends ConsumerWidget {
       (
         connOk ? _Mark.ok : _Mark.warn,
         l.obS4CConnectors(conns.map((x) => x.name).join(l.obListSep)),
-        connOk ? l.obS4CConnectorsOk : l.obS4CConnectorsBad,
+        connOk
+            ? l.obS4CConnectorsOk
+            : conns.isEmpty
+            ? l.obS4CConnectorsNone
+            : l.obS4CConnectorsBad,
       ),
       (
         rw == 0

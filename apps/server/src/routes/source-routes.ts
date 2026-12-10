@@ -251,6 +251,10 @@ export function sourceRoutes(
       return src.updateRepo(db, s, user(req), ws, id, req.body as Static<typeof UpdateRepoRequest>);
     },
   );
+  app.delete('/v1/workspaces/:ws/repos/:id', { schema: { params: Item } }, async (req) => {
+    const { ws, id } = p<Static<typeof Item>>(req);
+    return src.deleteRepo(db, user(req), ws, id);
+  });
   app.get(
     '/v1/workspaces/:ws/repos/:id/branches',
     { schema: { params: Item, querystring: BranchQuery } },

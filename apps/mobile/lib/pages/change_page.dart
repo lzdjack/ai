@@ -1,9 +1,11 @@
-// 代码改动 (定稿图 `移动端-代码与审核` screen 1): one file of the round's change at a time, against where the fix
-// started or the round before; a picked line can be asked about (问 AI), handed to the Bot through 本单 AI (发给 Bot)
-// or go with the send-back; a file is marked seen when gone through (what lets the phone approve L2 when the project
-// allows it). The rules follow the computer's code tab
+// 代码改动 (定稿图 `移动端-代码与审核` screen 1, `移动端-代码改动-选中几行问AI`, `移动端-代码改动-问AI的其他状态`): one
+// file of the round's change at a time, against where the fix started or the round before. A tap picks a line, a
+// long press on another stretches the pick over the lines between; the picked lines can be asked about or the Bot told
+// how to change them, in one input that goes to 本单 AI, and go with the send-back. A file is marked seen when gone
+// through (what lets the phone approve L2 when the project allows it). The rules follow the computer's code tab
 // (packages/workbench-ui/src/ticket-code.tsx).
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
@@ -36,8 +38,15 @@ class _ChangePageState extends ConsumerState<ChangePage> {
   var _vs = DiffBase.base;
   late String? _file = widget.file;
 
-  /// the picked line: `<file key>@<old>:<new>`
-  String? _line;
+  /// the picked lines, like an editor: where the pick started and where it ends (`<file key>@<old>:<new>`)
+  String? _from;
+  String? _to;
+
+  void _unpick() {
+    _from = null;
+    _to = null;
+  }
+
   final _open = <int>{};
 
   void _pickFile(List<ChangeFile> files, int at) async {
@@ -209,7 +218,7 @@ class _ChangePageState extends ConsumerState<ChangePage> {
                     ? null
                     : setState(() {
                         _vs = v;
-                        _line = null;
+                        _unpick();
                       }),
               ),
             ),
@@ -298,9 +307,16 @@ class _ChangePageState extends ConsumerState<ChangePage> {
       });
     }
     String keyOf(DiffLine x) => '${file.key}@${x.oldNo ?? ''}:${x.newNo ?? ''}';
+    final blocks = diffBlocks(diff);
+    final all = [for (final b in blocks) ...b.lines];
+    final a = all.indexWhere((x) => keyOf(x) == _from);
+    final b = all.indexWhere((x) => keyOf(x) == _to);
+    final lo = a < 0 || b < 0 ? -1 : (a < b ? a : b);
+    final hi = a < 0 || b < 0 ? -1 : (a < b ? b : a);
     final rows = <Widget>[];
-    DiffLine? picked;
-    for (final b in diffBlocks(diff)) {
+    final picked = <DiffLine>[];
+    var i = 0;
+    for (final b in blocks) {
       final open = !b.fold || _open.contains(b.id);
       if (b.fold && b.header.isNotEmpty) rows.add(DiffHunkRow(b.header));
       if (b.fold && !open && b.lines.isNotEmpty) {
@@ -312,15 +328,44 @@ class _ChangePageState extends ConsumerState<ChangePage> {
           ),
         );
       }
-      if (!open) continue;
+      // a folded block in the middle of a pick is not part of it
+      if (!open) {
+        i += b.lines.length;
+        continue;
+      }
       for (final x in b.lines) {
-        final on = _line == keyOf(x);
-        if (on) picked = x;
+        final on = i >= lo && i <= hi;
+        i++;
+        if (on) picked.add(x);
+        final k = keyOf(x);
         rows.add(
-          DiffLineRow(path: file.path, line: x, on: on, onTap: () => setState(() => _line = on ? null : keyOf(x))),
+          DiffLineRow(
+            path: file.path,
+            line: x,
+            on: on,
+            // a tap picks this line alone (again: none)
+            onTap: () => setState(() {
+              if (_from == k && _to == k) {
+                _unpick();
+              } else {
+                _from = k;
+                _to = k;
+              }
+            }),
+            // a long press stretches the pick to here
+            onLongPress: () {
+              HapticFeedback.selectionClick();
+              setState(() {
+                if (lo < 0) _from = k;
+                _to = k;
+              });
+            },
+          ),
         );
       }
     }
+    String lineKey(DiffLine x) => '${x.oldNo ?? ''}:${x.newNo ?? ''}';
+    final at = picked.map((x) => x.newNo).nonNulls.firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -333,21 +378,22 @@ class _ChangePageState extends ConsumerState<ChangePage> {
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
         ),
-        if (picked != null) ...[
+        if (picked.isNotEmpty) ...[
           const SizedBox(height: 10),
           _LineCard(
+            key: ValueKey('${file.key}@$lo~$hi'),
             id: widget.id,
             round: r.roundNo,
-            ask: '${r.roundNo}|${vs.name}|$_line',
-            loc: locationOf(file.repo, file.path, file.status, picked),
-            line: picked,
+            place: '${r.roundNo}:${file.key}:${lineKey(picked.first)}~${lineKey(picked.last)}',
+            file: file,
+            lines: picked,
             reviewing: reviewing,
-            onClose: () => setState(() => _line = null),
-            // the snapshot holds the whole file: it opens on the picked line (定稿图 `移动端-完整文件与证据预览`)
+            onClose: () => setState(_unpick),
+            // the snapshot holds the whole file: it opens on the first picked line (定稿图 `移动端-完整文件与证据预览`)
             onFullFile: diff.full
                 ? () => Navigator.of(context).push(
                     CupertinoPageRoute<void>(
-                      builder: (_) => PreviewPage(id: widget.id, file: file.key, line: picked!.newNo, fromCode: true),
+                      builder: (_) => PreviewPage(id: widget.id, file: file.key, line: at, fromCode: true),
                     ),
                   )
                 : null,
@@ -355,7 +401,7 @@ class _ChangePageState extends ConsumerState<ChangePage> {
               s,
               onChange: (f) => setState(() {
                 if (f != null) _file = f;
-                _line = null;
+                _unpick();
               }),
               onUnbuilt: widget.onUnbuilt,
             ),
@@ -395,11 +441,19 @@ class DiffHunkRow extends StatelessWidget {
 
 /// `.cd .l`: one line of the change with its number and sign; picked: blue with a bar at its left.
 class DiffLineRow extends StatelessWidget {
-  const DiffLineRow({super.key, required this.path, required this.line, required this.on, required this.onTap});
+  const DiffLineRow({
+    super.key,
+    required this.path,
+    required this.line,
+    required this.on,
+    required this.onTap,
+    this.onLongPress,
+  });
   final String path;
   final DiffLine line;
   final bool on;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -416,6 +470,7 @@ class DiffLineRow extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Container(
         decoration: BoxDecoration(
           color: bg,
@@ -481,15 +536,17 @@ class DiffLineRow extends StatelessWidget {
   }
 }
 
-/// Under the picked line: what it is, what 本单 AI says of it once asked (问 AI), 发给 Bot (into 本单 AI, which makes
-/// a card to confirm), and 附到打回 while the caller reviews the round.
+/// Under the picked lines (ticket-code.tsx LineCard): what was asked of them and what 本单 AI said, one input to ask
+/// it more or say how the Bot should change them (it decides: an answer, or a card to confirm), and 附到打回 while
+/// the caller reviews the round.
 class _LineCard extends ConsumerStatefulWidget {
   const _LineCard({
+    super.key,
     required this.id,
     required this.round,
-    required this.ask,
-    required this.loc,
-    required this.line,
+    required this.place,
+    required this.file,
+    required this.lines,
     required this.reviewing,
     required this.onClose,
     this.onFullFile,
@@ -498,10 +555,10 @@ class _LineCard extends ConsumerStatefulWidget {
   final String id;
   final int round;
 
-  /// what the line's question is remembered by: the round, the comparison and the line
-  final String ask;
-  final CodeLocation loc;
-  final DiffLine line;
+  /// what its questions are remembered by: `<round>:<file key>:<first line>~<last line>`
+  final String place;
+  final ChangeFile file;
+  final List<DiffLine> lines;
   final bool reviewing;
   final VoidCallback onClose;
   final VoidCallback? onFullFile;
@@ -512,28 +569,79 @@ class _LineCard extends ConsumerStatefulWidget {
 }
 
 class _LineCardState extends ConsumerState<_LineCard> {
-  var _asking = false;
+  final _text = TextEditingController();
+  var _sending = false;
+  String? _error;
 
-  String get _code {
-    final t = widget.loc.text;
-    return t.length > 160 ? '${t.substring(0, 160)}…' : t;
+  @override
+  void initState() {
+    super.initState();
+    _text.addListener(() => setState(() {}));
   }
 
-  Future<void> _ask() async {
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  CodeLocation get _loc => rangeOf(widget.file.repo, widget.file.path, widget.file.status, widget.lines);
+  bool get _one => widget.lines.length == 1;
+
+  /// 「选中第 48 行」「选中第 45–49 行 · 5 行」「选中删掉的 2 行」
+  String _title(L l, CodeLocation loc) {
+    final lines = widget.lines;
+    if (_one) {
+      final x = lines.first;
+      return x.newNo != null ? l.rvCodeLine(x.newNo!) : l.rvCodeLineRemoved(x.oldNo!);
+    }
+    if (loc.line == null) return l.rvCodeLinesRemoved(lines.length);
+    return loc.endLine != null ? l.mCodeLines(loc.line!, lines.length, loc.endLine!) : l.rvCodeLine(loc.line!);
+  }
+
+  /// what goes before the caller's words: the round, the place and the code (ticket-code.tsx prefixOf)
+  String _prefix(L l, CodeLocation loc) {
+    final lines = widget.lines;
+    final file = loc.path.split('/').last;
+    if (_one) {
+      final x = lines.first;
+      var code = x.text.trim();
+      if (code.length > 200) code = code.substring(0, 200);
+      return x.newNo == null
+          ? l.rvCodeAskRemoved(code, file, widget.round)
+          : l.rvCodeAskLine(loc.short, code, widget.round);
+    }
+    var code = lines.map((x) => '${signOf(x)} ${x.text}').join('\n');
+    if (code.length > 1200) code = '${code.substring(0, 1200)}\n…';
+    return loc.line != null
+        ? l.rvCodeAskLines(loc.short, code, lines.length, widget.round)
+        : l.rvCodeAskLinesRemoved(code, file, lines.length, widget.round);
+  }
+
+  /// [instead]: the question it asks again, which leaves the list
+  Future<void> _send(String q, {String? instead}) async {
+    final words = q.trim();
+    final busy = ref.read(ticketAiProvider(widget.id)).value?.busy ?? false;
+    if (words.isEmpty || busy || _sending) return;
     final l = L.of(context);
-    final loc = widget.loc;
-    final file = '${loc.repo}/${loc.path}';
-    final text = loc.line != null
-        ? l.mCodeAskLine(_code, file, loc.line!, widget.round)
-        : l.mCodeAskRemoved(_code, file, widget.round);
-    setState(() => _asking = true);
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
     try {
-      final q = await ref.read(ticketAiProvider(widget.id).notifier).ask(text);
-      if (q != null) ref.read(lineAskedProvider(widget.id).notifier).put(widget.ask, q);
+      final id = await ref.read(ticketAiProvider(widget.id).notifier).ask('${_prefix(l, _loc)}$words');
+      if (id != null) {
+        final asked = ref.read(lineAskedProvider(widget.id))[widget.place] ?? const [];
+        ref.read(lineAskedProvider(widget.id).notifier).put(widget.place, [
+          ...asked.where((x) => x.id != instead),
+          (id: id, text: words),
+        ]);
+      }
+      _text.clear();
     } on ApiFailure catch (f) {
-      if (mounted) await showFailure(context, f);
+      if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
     } finally {
-      if (mounted) setState(() => _asking = false);
+      if (mounted) setState(() => _sending = false);
     }
   }
 
@@ -542,15 +650,60 @@ class _LineCardState extends ConsumerState<_LineCard> {
     final l = L.of(context);
     final c = context.cc;
     final id = widget.id;
-    final loc = widget.loc;
-    final line = widget.line;
+    final loc = _loc;
+    final gone = widget.lines.every((x) => x.newNo == null);
     final on = ref.watch(attachedProvider(id)) == loc;
+    final me = ref.watch(authProvider).me?.displayName ?? '';
     final thread = ref.watch(ticketAiProvider(id)).value;
-    final asked = ref.watch(lineAskedProvider(id))[widget.ask];
-    final answer = thread == null || asked == null ? null : answerTo(thread, asked);
+    final items = thread?.items ?? const <AssistantMessage>[];
+    final talk = [
+      for (final q in ref.watch(lineAskedProvider(id))[widget.place] ?? const <LineQuestion>[])
+        if (items.indexWhere((m) => m.id == q.id) case final i when i >= 0)
+          (
+            q: q,
+            at: items[i].createdAt,
+            a: i + 1 < items.length && items[i + 1].role == AssistantMessageRole.assistant ? items[i + 1] : null,
+          ),
+    ];
     // one question at a time: the AI is still answering another one
-    final busy = _asking || (thread?.busy ?? false);
-    final again = answer?.status == AssistantMessageStatus.failed;
+    final busy = _sending || (thread?.busy ?? false);
+    final can = !busy && _text.text.trim().isNotEmpty;
+    final why = _one
+        ? (gone ? l.rvCodeWhyRemoved : l.rvCodeWhyLine)
+        : (gone ? l.rvCodeWhyRemovedLines : l.rvCodeWhyLines);
+
+    Widget answer(AssistantMessage? a, LineQuestion q, bool last) {
+      if (a == null || a.status == AssistantMessageStatus.pending) {
+        return Row(
+          children: [
+            const CupertinoActivityIndicator(radius: 7),
+            const SizedBox(width: 8),
+            Text(_one ? l.rvCodeAiThinking : l.rvCodeAiThinkingLines, style: TextStyle(fontSize: 13, color: c.text3)),
+          ],
+        );
+      }
+      final card = cardOf(a);
+      final sources = citationsOf(a);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AiAnswerText(a),
+          if (a.status == AssistantMessageStatus.failed && last && !busy) ...[
+            const SizedBox(height: 8),
+            _Pill(
+              icon: CupertinoIcons.arrow_clockwise,
+              label: l.rvCodeAskAgain,
+              fg: c.inkPurple,
+              bg: tint(c.purple, .12),
+              onTap: () => _send(q.text, instead: q.id),
+            ),
+          ],
+          if (sources.isNotEmpty) ...[const SizedBox(height: 4), AiSources(sources, onTap: widget.onSource)],
+          if (card != null) ...[const SizedBox(height: 10), BotCard(id: id, a: card)],
+        ],
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
       decoration: BoxDecoration(
@@ -563,11 +716,14 @@ class _LineCardState extends ConsumerState<_LineCard> {
         children: [
           Row(
             children: [
-              Text(
-                line.newNo != null ? l.rvCodeLine(line.newNo!) : l.rvCodeLineRemoved(line.oldNo!),
-                style: TextStyle(fontSize: 12, color: c.text3),
+              Expanded(
+                child: Text(
+                  _title(l, loc),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: c.text3),
+                ),
               ),
-              const Spacer(),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onFullFile ?? widget.onClose,
@@ -578,73 +734,107 @@ class _LineCardState extends ConsumerState<_LineCard> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          if (answer == null && !_asking)
-            Text(
-              loc.text,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontFamily: 'Menlo', fontSize: 12, color: c.text2, height: 1.5),
-            )
-          else
+          for (final (k, (:q, :at, :a)) in talk.indexed) ...[
+            const SizedBox(height: 9),
+            Row(
+              children: [
+                CcAvatar(name: me, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(q.text, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
+                ),
+                const SizedBox(width: 6),
+                Text(shortTimeOf(at, l), style: TextStyle(fontSize: 11, color: c.text3)),
+              ],
+            ),
+            const SizedBox(height: 8),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const AiMark(size: 22),
+                const AiMark(size: 20),
                 const SizedBox(width: 8),
+                Expanded(child: answer(a, q, k == talk.length - 1)),
+              ],
+            ),
+          ],
+          const SizedBox(height: 10),
+          Container(
+            height: 40,
+            padding: const EdgeInsets.only(left: 6, right: 5),
+            decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (answer == null)
-                        Row(
-                          children: [
-                            const CupertinoActivityIndicator(radius: 7),
-                            const SizedBox(width: 8),
-                            Text(l.mCodeAiThinking, style: TextStyle(fontSize: 14, color: c.text3)),
-                          ],
-                        )
-                      else
-                        AiAnswerText(answer, thinking: l.mCodeAiThinking),
-                      if (answer != null && citationsOf(answer).isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        AiSources(citationsOf(answer), onTap: widget.onSource),
-                      ],
-                    ],
+                  child: CupertinoTextField.borderless(
+                    controller: _text,
+                    enabled: !busy,
+                    decoration: const BoxDecoration(),
+                    placeholder: busy
+                        ? l.wbAiPlaceholderBusy
+                        : talk.isNotEmpty
+                        ? l.rvCodeAskPhMore
+                        : _one
+                        ? l.rvCodeAskPh
+                        : l.rvCodeAskPhLines,
+                    placeholderStyle: TextStyle(fontSize: 13.5, color: c.text3, overflow: TextOverflow.ellipsis),
+                    style: TextStyle(fontSize: 13.5, color: c.text),
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                    maxLength: 600,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (v) => _send(v),
+                  ),
+                ),
+                Semantics(
+                  button: true,
+                  label: l.wbAiSend,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: can ? () => _send(_text.text) : null,
+                    child: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: can ? c.btnPriBg : tint(c.btnPriBg, .45),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: _sending
+                          ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF), radius: 7)
+                          : const Icon(CupertinoIcons.arrow_up, size: 15, color: Color(0xFFFFFFFF)),
+                    ),
                   ),
                 ),
               ],
             ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (answer == null || again)
-                _Pill(
-                  icon: CupertinoIcons.sparkles,
-                  label: l.mCodeAskAi,
-                  fg: c.inkPurple,
-                  bg: tint(c.purple, .12),
-                  onTap: busy ? null : _ask,
-                ),
-              _Pill(
-                icon: CupertinoIcons.paperplane,
-                label: l.mCodeToBot,
-                fg: c.text2,
-                bg: c.fill,
-                onTap: () => ref.read(composerDraftProvider(id).notifier).put(l.mCodeToBotPrefix(loc.short, _code)),
-              ),
-              if (widget.reviewing)
-                _Pill(
-                  icon: on ? CupertinoIcons.xmark : CupertinoIcons.arrow_uturn_left,
-                  label: on ? l.rvCodeDetach : l.mCodeAttach,
-                  fg: on ? c.text2 : c.inkRed,
-                  bg: on ? c.fill : tint(c.red, .12),
-                  onTap: () => ref.read(attachedProvider(id).notifier).set(on ? null : loc),
-                ),
-            ],
           ),
+          if (_error != null) ...[
+            const SizedBox(height: 6),
+            Text(_error!, style: TextStyle(fontSize: 12, color: c.inkRed)),
+          ],
+          if (talk.isEmpty || widget.reviewing) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (talk.isEmpty)
+                  _Pill(
+                    icon: CupertinoIcons.sparkles,
+                    label: why,
+                    fg: c.inkPurple,
+                    bg: tint(c.purple, .12),
+                    onTap: busy ? null : () => _send(why),
+                  ),
+                if (widget.reviewing)
+                  _Pill(
+                    icon: on ? CupertinoIcons.xmark : CupertinoIcons.arrow_uturn_left,
+                    label: on ? l.rvCodeDetach : l.mCodeAttach,
+                    fg: on ? c.text2 : c.inkRed,
+                    bg: on ? c.fill : tint(c.red, .12),
+                    onTap: () => ref.read(attachedProvider(id).notifier).set(on ? null : loc),
+                  ),
+              ],
+            ),
+          ],
           if (widget.reviewing && on) ...[
             const SizedBox(height: 8),
             Text(l.mTkAttachedNote, style: TextStyle(fontSize: 12, color: c.text3)),
