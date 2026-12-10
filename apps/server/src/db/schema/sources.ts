@@ -239,6 +239,11 @@ export const repos = workspaceTable(
     uniqueIndex('repos_remote_key')
       .on(t.workspaceId, t.connectorId, t.remoteRepoId)
       .where(sql`connector_id is not null and deleted_at is null`),
+    // a repository is in the list once: attaching the same path again reuses the row, and
+    // restoring a removed one while it was added back is refused as a key conflict
+    uniqueIndex('repos_path_key')
+      .on(t.workspaceId, t.connectorId, t.path)
+      .where(sql`connector_id is not null and deleted_at is null`),
     // a local code folder is added once per workspace (06 §2.9; local folders come with M3)
     uniqueIndex('repos_local_path_key')
       .on(t.workspaceId, t.localPath)

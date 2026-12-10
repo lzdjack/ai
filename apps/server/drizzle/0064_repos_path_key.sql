@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "repos_path_key" ON "repos" USING btree ("workspace_id","connector_id","path") WHERE connector_id is not null and deleted_at is null;

@@ -846,5 +846,88 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
       expect((await read(`&day_start=${tomorrow}`)).system_count).toMatchObject({ today: 0 });
     });
+
+    it('移出仓库：还有没结束的工单在改它时不移出；移出后连同项目里的位置一起走、连接器不再算它在用，撤销一起回来；远端编号变了按路径认回原来那一行', async () => {
+      type Repo = { id: string; path: string; project_id: string | null; remote_repo_id: string };
+      const repoList = async () => (await call('GET', `${ws()}/repos`, owner)).body.items as Repo[];
+      const before = (await repoList()).find((r) => r.id === web)!;
+      expect(before.project_id).toBe(project);
+
+      // the ticket opened above now has a round working on demo-web
+      const tk = (
+        await su.query<{ id: string; seq_no: number; round: string }>(
+          `select t.id, t.seq_no, r.id as round from tickets t join rounds r on r.ticket_id = t.id
+            where t.title = '列表页白屏' order by r.round_no desc limit 1`,
+        )
+      ).rows[0]!;
+      await su.query(
+        `insert into round_repo_slices (workspace_id, project_id, round_id, repo_id, branch, start_sha, head_sha)
+         values ($1, $2, $3, $4, 'fix/1', 'a', 'b')`,
+        [A.workspaceId, project, tk.round, web],
+      );
+      expect((await call('DELETE', `${ws()}/repos/${web}`, member)).status).toBe(403);
+      const busy = await call('DELETE', `${ws()}/repos/${web}`, owner);
+      expect([busy.status, busy.body.code]).toEqual([409, 'repo.in_use']);
+      expect(busy.body.data).toMatchObject({ tickets: [tk.seq_no], n: 1 });
+      expect(busy.body.message).toContain(`#${tk.seq_no}`);
+
+      await su.query(`update tickets set status = 'done' where id = $1`, [tk.id]);
+      const gone = await call('DELETE', `${ws()}/repos/${web}`, owner);
+      expect(gone.status).toBe(200);
+      expect((await repoList()).map((r) => r.path)).toEqual(['demo/demo-lib']);
+      const targets = await su.query(
+        'select deleted_at is not null as gone, delete_batch_id from repo_targets where repo_id = $1',
+        [web],
+      );
+      const repoRow = await su.query('select delete_batch_id from repos where id = $1', [web]);
+      expect(targets.rows.every((x) => x.gone)).toBe(true);
+      expect(targets.rows[0].delete_batch_id).toBe(repoRow.rows[0].delete_batch_id);
+      // the connector is no longer held by the removed repository
+      const off = await call('PATCH', `${ws()}/connectors/${connectorId}`, owner, {
+        status: 'disabled',
+      });
+      expect((off.body.data as { repos: string[] }).repos).toEqual(['demo/demo-lib']);
+      expect((await call('DELETE', `${ws()}/repos/${web}`, owner)).status).toBe(404);
+
+      // 撤销 brings the repository back in its project with its settings
+      const id = gone.body.event_id as string;
+      const back = await restore(id, (await preview(id)).state_digest, 'k-repo-undo');
+      expect(back.status).toBe(200);
+      expect((await repoList()).find((r) => r.id === web)).toMatchObject({
+        project_id: project,
+        settings: { build_command: 'pnpm run again' },
+      });
+
+      // demo-lib recreated on the platform under a new id: picking it again finds the same row
+      REPOS['21'] = 'demo/demo-lib';
+      try {
+        const again = await call('POST', `${ws()}/repos/batch-attach`, owner, {
+          connector_id: connectorId,
+          remote_ids: ['21'],
+        });
+        expect((again.body.items as Repo[]).map((r) => [r.id, r.remote_repo_id])).toEqual([
+          [lib, '21'],
+        ]);
+        expect((await repoList()).filter((r) => r.path === 'demo/demo-lib')).toHaveLength(1);
+      } finally {
+        delete REPOS['21'];
+      }
+
+      // removed, then picked again before anyone undid it: restoring the old row would make a
+      // second demo-web, so the preview warns and the restore is refused
+      const second = await call('DELETE', `${ws()}/repos/${web}`, owner);
+      expect(second.status).toBe(200);
+      const readded = await call('POST', `${ws()}/repos/batch-attach`, owner, {
+        connector_id: connectorId,
+        remote_ids: [before.remote_repo_id],
+      });
+      expect((readded.body.items as Repo[])[0]!.id).not.toBe(web);
+      const sid = second.body.event_id as string;
+      const pv = await preview(sid);
+      expect(pv.warnings).toContain('key_conflict');
+      const clash = await restore(sid, pv.state_digest, 'k-repo-clash');
+      expect([clash.status, clash.body.code]).toEqual([409, 'oplog.key_conflict']);
+      expect((await repoList()).filter((r) => r.path === before.path)).toHaveLength(1);
+    });
   });
 });
