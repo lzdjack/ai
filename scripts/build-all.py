@@ -45,6 +45,7 @@ GENERATORS = [
     ("gen-code-seen-states.py",),
     ("gen-evidence-verify-states.py",),
     ("gen-mobile-evidence-verify-states.py",),
+    ("gen-repo-remove-states.py",),  # 依赖 gen-onboard 的 onboard-pc-2
     ("gen-plugin-dist.py",),        # 依赖 gen-market、gen-onboard、gen-onboard-m
     ("gen-plugin-manifest.py",),    # 依赖 gen-plugin-dist
     ("gen-local-dir.py",),          # 依赖 gen-plugin-dist 的第 1 步
@@ -172,6 +173,8 @@ RENDERS = [
     ("v5/onboard-pc-2-tune.html", "", "pages/PC-步骤器-2-微调配置"),
     ("v5/onboard-pc-2-pick.html", "", "pages/PC-步骤器-2-挑选仓库"),
     ("v5/onboard-pc-2.html", "", "pages/PC-步骤器-2-授权项目与代码"),
+    ("v5/onboard-pc-2-removed.html", "", "pages/PC-步骤器-2-移出仓库后可撤销"),
+    ("v5/onboard-pc-2-in-use.html", "", "pages/PC-步骤器-2-仓库还在用不能移出"),
     ("v5/onboard-pc-3-acct.html", "", "pages/PC-步骤器-3-添加账号"),
     ("v5/onboard-pc-4-log.html", "", "pages/PC-步骤器-4-体检完整日志"),
     ("v5/onboard-pc-4.html", "", "pages/PC-步骤器-4-体检并开工"),
