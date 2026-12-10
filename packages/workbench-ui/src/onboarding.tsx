@@ -12,12 +12,14 @@ import {
   type ProjectRow,
   type RecommendedModule,
   type RepoRow,
+  type RepoUsage,
 } from '@cloudcraft/core-protocol';
 import {
   AlertIcon,
   BoxIcon,
   CheckIcon,
   ChevronRightIcon,
+  CloseIcon,
   DownloadIcon,
   EyeIcon,
   ForkIcon,
@@ -36,6 +38,7 @@ import logo from '@cloudcraft/ui-kit/assets/app-logo.svg';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectorDrawer, RepoPickerDrawer, RepoTuneDrawer } from './onboarding-drawers.tsx';
 import { StepEnvironments } from './onboarding-env.tsx';
+import { UndoBar } from './oplog.tsx';
 import { LocalFoldersCard, LocalFoldersDrawer, type LocalFoldersAccess } from './local-folders.tsx';
 import {
   BackButton,
@@ -281,6 +284,8 @@ export function OnboardingScreen(p: {
                 replaceRepo(r);
                 void calls.projects().then(setProjects);
               }}
+              onRemoved={(id) => setRepos((xs) => xs.filter((x) => x.id !== id))}
+              onRestored={() => void reload()}
               onPick={(id) => setPicker(id)}
               onTune={(id) => setTune(id)}
               onBack={() => setStep(0)}
@@ -659,6 +664,9 @@ function StepRepos(p: {
   projects: ProjectRow[];
   calls: OnboardingCalls;
   onChanged: (r: RepoRow) => void;
+  onRemoved: (repoId: string) => void;
+  /** 撤销 brought a removed repository back */
+  onRestored: () => void;
   onPick: (connectorId: string) => void;
   onTune: (repoId: string) => void;
   onBack: () => void;
@@ -669,6 +677,9 @@ function StepRepos(p: {
   const [filter, setFilter] = useState<'all' | 'read_write' | 'read_only'>('all');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; text: string } | null>(null);
+  /** 409 repo.in_use: the tickets still changing it, shown in its row */
+  const [inUse, setInUse] = useState<{ id: string; tickets: number[] } | null>(null);
+  const [undo, setUndo] = useState<{ eventId: string; path: string } | null>(null);
   const rw = p.repos.filter((r) => r.access_mode === 'read_write').length;
   const ro = p.repos.length - rw;
   const kw = q.trim().toLowerCase();
@@ -686,6 +697,23 @@ function StepRepos(p: {
       p.onChanged(await p.calls.updateRepo(r.id, { access_mode: mode, rev: r.rev }));
     } catch (e) {
       setError({ id: r.id, text: errText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async (r: RepoRow) => {
+    setBusy(r.id);
+    setError(null);
+    setInUse(null);
+    try {
+      const res = await p.calls.deleteRepo(r.id);
+      p.onRemoved(r.id);
+      setUndo({ eventId: res.event_id, path: r.path });
+    } catch (e) {
+      const tickets = (e as { code?: string; data?: RepoUsage }).data?.tickets;
+      if ((e as { code?: string }).code === 'repo.in_use' && tickets)
+        setInUse({ id: r.id, tickets });
+      else setError({ id: r.id, text: errText(e) });
     } finally {
       setBusy(null);
     }
@@ -754,8 +782,10 @@ function StepRepos(p: {
                       repo={r}
                       busy={busy === r.id}
                       error={error?.id === r.id ? error.text : null}
+                      inUse={inUse?.id === r.id ? inUse.tickets : null}
                       onMode={(m) => setMode(r, m)}
                       onTune={() => p.onTune(r.id)}
+                      onRemove={() => remove(r)}
                     />
                   ))}
                 </div>
@@ -763,6 +793,19 @@ function StepRepos(p: {
             })}
           </div>
         </ScrollArea>
+        {undo ? (
+          <UndoBar
+            key={undo.eventId}
+            calls={p.calls}
+            eventId={undo.eventId}
+            pre={t('ol.undo.pre_repo')}
+            what={<span className="mono">{undo.path}</span>}
+            onDone={(undone) => {
+              setUndo(null);
+              if (undone) p.onRestored();
+            }}
+          />
+        ) : null}
         <div className="ob-note" style={{ marginBottom: 10, padding: '8px 13px' }}>
           <ShieldIcon width={15} height={15} />
           <span>
@@ -800,8 +843,11 @@ function RepoLine(p: {
   repo: RepoRow;
   busy: boolean;
   error: string | null;
+  /** tickets not done yet still changing it: it cannot be removed now */
+  inUse: number[] | null;
   onMode: (m: RepoRow['access_mode']) => void;
   onTune: () => void;
+  onRemove: () => void;
 }) {
   const t = useT();
   const r = p.repo;
@@ -810,7 +856,7 @@ function RepoLine(p: {
   const s = r.settings;
   const incomplete = writable && r.probe.state === 'done' && !s?.build_command;
   return (
-    <div className={`ob-prow ${writable ? 'is-rw' : 'is-ro'}`}>
+    <div className={`ob-prow ${writable ? 'is-rw' : 'is-ro'}${p.inUse ? ' is-busy' : ''}`}>
       <span className={`ob-pic ${tile.tone}`}>{tile.label}</span>
       <div className="ob-pinfo">
         <div className="ob-ptop">
@@ -875,6 +921,15 @@ function RepoLine(p: {
           )}
         </div>
         {writable && p.error ? <div className="ob-err">{p.error}</div> : null}
+        {p.inUse ? (
+          <div className="ob-pwarn">
+            <AlertIcon width={13} height={13} />
+            {t('error.repo.in_use', {
+              n: p.inUse.length,
+              list: p.inUse.map((x) => `#${x}`).join(t('ob.list_sep')),
+            })}
+          </div>
+        ) : null}
       </div>
       <div className="ob-pseg" role="radiogroup">
         <button
@@ -900,6 +955,16 @@ function RepoLine(p: {
           {p.busy ? t('ob.s2.switching') : t('ob.s2.rw')}
         </button>
       </div>
+      <button
+        type="button"
+        className="ob-rmb"
+        title={t('ob.s2.remove')}
+        aria-label={t('ob.s2.remove')}
+        disabled={p.busy}
+        onClick={p.onRemove}
+      >
+        <CloseIcon width={14} height={14} />
+      </button>
     </div>
   );
 }

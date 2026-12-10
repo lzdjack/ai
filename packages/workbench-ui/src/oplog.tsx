@@ -632,6 +632,8 @@ export function UndoBar(p: {
   eventId: string;
   /** 连接器 GitLab 审批仓 */
   what: ReactNode;
+  /** in place of 刚才删除了 (刚才移出了仓库) */
+  pre?: string;
   onDone: (undone: boolean) => void;
 }) {
   const t = useT();
@@ -672,7 +674,7 @@ export function UndoBar(p: {
       <span className="f12 t2 grow">
         {error ?? (
           <>
-            {t('ol.undo.pre')}
+            {p.pre ?? t('ol.undo.pre')}
             <span className="w6">{p.what}</span>
             {keep === null ? null : t('ol.undo.post', { n: keep })}
           </>
