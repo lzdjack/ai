@@ -196,6 +196,8 @@ RENDERS = [
     ("v5/pc-relconfig-cmd.html", "", "pages/PC-设置-项目-发布配置-命令发布"),
     ("v5/pc-codesrc-git.html", "", "pages/PC-设置-项目-代码来源-通用Git"),
     ("v5/pc-codesrc-svc.html", "", "pages/PC-设置-项目-代码来源-接入服务"),
+    ("v5/pc-codesrc-in-use.html", "", "pages/PC-设置-项目-代码来源-仓库还在用不能移出"),
+    ("v5/pc-settings-repo-removed.html", "", "pages/PC-设置-项目-移出仓库后可撤销"),
     ("v5/pc-aiset.html", "", "pages/PC-设置-全局AI"),
     ("v5/pc-aiset-routes.html", "", "pages/PC-设置-全局AI-按单选模型"),
     ("v5/pc-aiset-route-new.html", "", "pages/PC-设置-全局AI-加一条按单选模型"),
