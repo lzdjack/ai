@@ -105,26 +105,42 @@ class AttachedNotifier extends Notifier<CodeLocation?> {
 
 /// Where a reject comment is about, with the file's status for its badge.
 class CodeLocation {
-  const CodeLocation({required this.repo, required this.path, required this.status, this.line, required this.text});
+  const CodeLocation({
+    required this.repo,
+    required this.path,
+    required this.status,
+    this.line,
+    this.endLine,
+    required this.text,
+  });
   final String repo;
   final String path;
   final DiffFileStatus status;
 
   /// in the fixed file; null for a removed line, whose text says which one
   final int? line;
+
+  /// the last line of the fixed file when several were picked together
+  final int? endLine;
   final String text;
 
-  ReviewLocation get wire => ReviewLocation(repo: repo, path: path, line: line, text: text);
+  ReviewLocation get wire => ReviewLocation(repo: repo, path: path, line: line, endLine: endLine, text: text);
 
-  /// 「GroupPicker.tsx:49」
-  String get short => '${path.split('/').last}${line == null ? '' : ':$line'}';
+  /// 「GroupPicker.tsx:49」「GroupPicker.tsx:45–49」 (review-parts.tsx positionOf)
+  String get short =>
+      '${path.split('/').last}${line == null ? '' : ':$line'}${line != null && endLine != null ? '–$endLine' : ''}';
 
   @override
   bool operator ==(Object other) =>
-      other is CodeLocation && other.repo == repo && other.path == path && other.line == line && other.text == text;
+      other is CodeLocation &&
+      other.repo == repo &&
+      other.path == path &&
+      other.line == line &&
+      other.endLine == endLine &&
+      other.text == text;
 
   @override
-  int get hashCode => Object.hash(repo, path, line, text);
+  int get hashCode => Object.hash(repo, path, line, endLine, text);
 }
 
 CodeLocation locationOf(String repo, String path, DiffFileStatus status, DiffLine l) {
@@ -137,6 +153,31 @@ CodeLocation locationOf(String repo, String path, DiffFileStatus status, DiffLin
     text: t.length > 500 ? t.substring(0, 500) : t,
   );
 }
+
+/// Several lines picked together: from the first line of the fixed file to the last, and their text (review-parts.tsx
+/// rangeOf).
+CodeLocation rangeOf(String repo, String path, DiffFileStatus status, List<DiffLine> lines) {
+  if (lines.length == 1) return locationOf(repo, path, status, lines.first);
+  final nos = [for (final l in lines) ?l.newNo];
+  final first = nos.firstOrNull;
+  final last = nos.lastOrNull;
+  final t = lines.map((l) => '${signOf(l)} ${l.text}').join('\n');
+  return CodeLocation(
+    repo: repo,
+    path: path,
+    status: status,
+    line: first,
+    endLine: first != null && last != null && last > first ? last : null,
+    text: t.length > 500 ? t.substring(0, 500) : t,
+  );
+}
+
+/// how a line is written when several are quoted together
+String signOf(DiffLine l) => switch (l.kind) {
+  LineKind.add => '+',
+  LineKind.del => '-',
+  LineKind.ctx => ' ',
+};
 
 enum DiffBase { base, prev }
 

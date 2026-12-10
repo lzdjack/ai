@@ -139,19 +139,13 @@ class AiAnswer extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       AiAnswerText(m),
-                      if (sources.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        AiSources(sources, onTap: onSource),
-                      ],
+                      if (sources.isNotEmpty) ...[const SizedBox(height: 8), AiSources(sources, onTap: onSource)],
                     ],
                   ),
                 ),
                 if (card != null) ...[const SizedBox(height: 8), BotCard(id: id, a: card)],
                 const SizedBox(height: 4),
-                Text(
-                  l.wbAiAnsweredNote(shortTimeOf(m.createdAt, l)),
-                  style: TextStyle(fontSize: 11.5, color: c.text3),
-                ),
+                Text(l.wbAiAnsweredNote(shortTimeOf(m.createdAt, l)), style: TextStyle(fontSize: 11.5, color: c.text3)),
               ],
             ),
           ),
@@ -214,7 +208,7 @@ class _BotCardState extends ConsumerState<BotCard> {
     try {
       await ref.read(ticketAiProvider(widget.id).notifier).resolve(widget.a, d);
     } on ApiFailure catch (f) {
-      if (mounted) setState(() => _error = f.message);
+      if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -325,14 +319,11 @@ class _BotCardState extends ConsumerState<BotCard> {
           ],
           if (live && how != null) ...[
             const SizedBox(height: 10),
-            Text(
-              switch (how) {
-                BotInstructWay.reject => l.astCardBotWayReject,
-                BotInstructWay.retry => l.astCardBotWayRetry,
-                _ => l.astCardBotWaySupplement,
-              },
-              style: TextStyle(fontSize: 13, color: c.text2, height: 1.5),
-            ),
+            Text(switch (how) {
+              BotInstructWay.reject => l.astCardBotWayReject,
+              BotInstructWay.retry => l.astCardBotWayRetry,
+              _ => l.astCardBotWaySupplement,
+            }, style: TextStyle(fontSize: 13, color: c.text2, height: 1.5)),
           ],
           if (live && failed != null) banner(cardItemError(l, failed.error), c.inkRed),
           if (live && a.drifted) banner(l.astCardBotDrifted, c.inkOrange),
@@ -360,10 +351,7 @@ class _BotCardState extends ConsumerState<BotCard> {
                   onTap: _busy != null ? null : () => _run(ResolveAssistantActionRequestDecision.cancel),
                 ),
                 const Spacer(),
-                Text(
-                  l.astCardValid(shortTimeOf(a.expiresAt, l)),
-                  style: TextStyle(fontSize: 11.5, color: c.text3),
-                ),
+                Text(l.astCardValid(shortTimeOf(a.expiresAt, l)), style: TextStyle(fontSize: 11.5, color: c.text3)),
               ],
             ),
           ] else if (foot != null) ...[
@@ -396,10 +384,7 @@ class _CardButton extends StatelessWidget {
           height: 36,
           padding: const EdgeInsets.symmetric(horizontal: 14),
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: color ?? c.fill,
-            borderRadius: BorderRadius.circular(10),
-          ),
+          decoration: BoxDecoration(color: color ?? c.fill, borderRadius: BorderRadius.circular(10)),
           child: Text(
             label,
             style: TextStyle(
