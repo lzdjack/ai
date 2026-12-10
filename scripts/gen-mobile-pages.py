@@ -58,32 +58,122 @@ def cl(n, t, c):
 
 
 # ============ 板 1：代码与审核 ============
-def m_code():
-    code = "".join([
-        '<div class="hk">@@ −42,6 +43,10 @@ GroupPicker</div>',
-        cl(43, "", f" {K('const')} {F('onSelectGroup')} = (id) =&gt; {{"),
-        cl(44, "", f"   {F('setActive')}(id);"),
-        cl(44, "del", f"   {F('fetchMembers')}(id).{F('then')}(l =&gt; {{"),
-        cl(45, "add", f"   reqRef.current?.{F('abort')}();"),
-        cl(46, "add", f"   {K('const')} req = {F('abortable')}(…);"),
-        cl(47, "add", "   reqRef.current = req;"),
-        cl(48, "add sel", f"   req.promise.{F('then')}(l =&gt; {{"),
-        cl(49, "add", f"     {K('if')} (req.aborted) {K('return')};"),
-        cl(50, "", f"     {F('setMembers')}(l);"),
-        cl(51, "", "   });"),
-    ])
+def _diff(sel, short=False, trim=False):
+    """GroupPicker 的单列差异；sel 是选中的新行号，short 只留 47–50 行、trim 去掉开头两行不变的，给下面的卡片腾地方"""
+    rows = [
+        (43, "", f" {K('const')} {F('onSelectGroup')} = (id) =&gt; {{"),
+        (44, "", f"   {F('setActive')}(id);"),
+        ("44d", "del", f"   {F('fetchMembers')}(id).{F('then')}(l =&gt; {{"),
+        (45, "add", f"   reqRef.current?.{F('abort')}();"),
+        (46, "add", f"   {K('const')} req = {F('abortable')}(…);"),
+        (47, "add", "   reqRef.current = req;"),
+        (48, "add", f"   req.promise.{F('then')}(l =&gt; {{"),
+        (49, "add", f"     {K('if')} (req.aborted) {K('return')};"),
+        (50, "", f"     {F('setMembers')}(l);"),
+        (51, "", "   });"),
+    ]
+    if short:
+        rows = [r for r in rows if r[0] in (47, 48, 49, 50)]
+    elif trim:
+        rows = rows[2:]
+    out = [] if short else ['<div class="hk">@@ −42,6 +43,10 @@ GroupPicker</div>']
+    for n, t, c in rows:
+        num = 44 if n == "44d" else n
+        out.append(cl(num, t + (" sel" if n in sel else ""), c))
+    return "".join(out)
+
+
+ME = '<span style="width:20px;height:20px;border-radius:50%;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none">林</span>'
+AID = f'<span class="aid" style="width:20px;height:20px;border-radius:6px;flex:none">{I("spark",11)}</span>'
+CHIP = "height:30px;font-size:12px"
+PURPLE = f"background:color-mix(in srgb,var(--purple) 12%,transparent);color:var(--ink-purple);{CHIP}"
+RED = f"background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red);{CHIP}"
+
+
+def _q(text, at):
+    return f'<div class="row g8" style="margin-top:9px">{ME}<span class="f13 grow" style="line-height:1.5">{text}</span><span class="f11 t3">{at}</span></div>'
+
+
+def _a(body):
+    return f'<div class="row g8" style="margin-top:8px;align-items:flex-start">{AID}<div class="grow f13 t2" style="line-height:1.55">{body}</div></div>'
+
+
+def _ask_in(text, busy=False):
+    dim = "opacity:.4" if busy else ""
+    snd = f'<span class="snd" style="width:30px;height:30px;border-radius:9px;{dim}">{I("arrowup",14,2.4)}</span>'
+    return f'<div class="cmp" style="margin-top:10px;height:40px;border-radius:12px"><span class="grow t3 ell" style="padding-left:6px;font-size:13px">{text}</span>{snd}</div>'
+
+
+ATTACH = f'<span class="chip" style="{RED}">{I("undo",12)}附到打回</span>'
+
+
+def _line_card(head, body, chips=ATTACH):
+    return (f'<div class="card2" style="margin-top:10px;padding:11px 12px">'
+            f'<div class="row g6">{head}<span class="grow"></span><span class="f12 lnk">查看完整文件</span></div>'
+            f'{body}<div class="row g8" style="margin-top:10px">{chips}</div></div>')
+
+
+H48 = '<span class="f12 t3">选中第 48 行</span>'
+ASKED = _q("这一行为什么这样改？", "15:02")
+EXPLAINED = _a('旧写法里，先点的分组请求晚返回会覆盖后点分组的成员，就是第 1 轮被打回的现象。这里改成可取消的请求，第 49 行丢掉过期结果。依据 <span class="mono lnk">:45–49</span>')
+
+
+def _confirm(tag, foot):
+    return (f'<div style="margin-top:10px;border-radius:14px;background:var(--fill);padding:10px 11px">'
+            f'<div class="row g8"><span style="width:22px;height:22px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--ink-red);flex:none">{I("undo",12)}</span><span class="f13 w7 grow">让 Bot 改做别的</span>{tag}</div>'
+            f'<div class="f11 t3" style="margin-top:8px">会原样交给 Bot</div>'
+            f'<div class="f12" style="margin-top:3px;line-height:1.55">针对 <span class="mono">GroupPicker.tsx:48</span>「req.promise.then(l =&gt; {{」：加载失败时也要收起加载态</div>'
+            f'{foot}</div>')
+
+
+def _code_page(sel, card, short=True, trim=False):
     inner = f'''{nav("工单", "代码改动")}
 <div class="pad" style="padding-top:2px">
   <div class="row g8"><div class="cc-m-select grow"><span class="tag tg-o">M</span><span class="cc-sel-val mono">GroupPicker.tsx</span><span class="cc-sel-sp"></span><span class="f13 t3">1 / 3</span><span class="cc-sel-caret">{I("chevd",14)}</span></div></div>
   <div class="row g8" style="margin-top:8px"><div class="cc-m-seg" style="flex:1"><span>相对基线</span><span class="on">相对上轮</span></div><span class="f12 t3 mono">a3f9c21</span></div>
-  <div class="cd" style="margin-top:10px">{code}</div>
-  <div class="card2" style="margin-top:10px;padding:11px 12px">
-    <div class="row g6"><span class="f12 t3">选中第 48 行</span><span class="grow"></span><span class="f12 lnk">查看完整文件</span></div>
-    <div class="row g8" style="margin-top:8px;align-items:flex-start"><span class="aid" style="width:20px;height:20px;border-radius:6px;flex:none">{I("spark",11)}</span><span class="f13 t2" style="line-height:1.55">改成可取消的请求，第 49 行丢掉晚返回的旧结果，避免覆盖新分组。依据 <span class="mono lnk">:45–49</span></span></div>
-    <div class="row g8" style="margin-top:10px"><span class="chip" style="background:var(--fill);height:30px;font-size:12px">{I("send",12)}发给 Bot</span><span class="chip" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red);height:30px;font-size:12px">{I("undo",12)}附到打回</span></div>
-  </div>
+  <div class="cd" style="margin-top:10px">{_diff(sel, short, trim)}</div>
+  {card}
 </div>{review_dock()}'''
     return phone(inner)
+
+
+def m_code():
+    brief = _a('改成可取消的请求，第 49 行丢掉晚返回的旧结果，避免覆盖新分组。依据 <span class="mono lnk">:45–49</span>')
+    return _code_page({48}, _line_card(H48, ASKED + brief + _ask_in("接着问，或者说要 Bot 怎么改…")), short=False, trim=True)
+
+
+# ============ 板：选中几行问 AI（和 PC 同一个输入框，本单 AI 判断是问题还是要改） ============
+def m_ask_pick():
+    head = '<span class="f12 t3">选中第 45–49 行 · 5 行</span>'
+    chips = f'<span class="chip" style="{PURPLE}">{I("spark",12)}这几行为什么这样改？</span>{ATTACH}'
+    return _code_page({45, 46, 47, 48, 49}, _line_card(head, _ask_in("问这几行，或者说要 Bot 怎么改…"), chips), short=False)
+
+
+def m_ask_explain():
+    return _code_page({48}, _line_card(H48, ASKED + EXPLAINED + _ask_in("接着问，或者说要 Bot 怎么改…")))
+
+
+def m_ask_confirm():
+    foot = f'<div class="row g8" style="margin-top:10px"><span class="f11 t3 grow">15:21 前有效</span><span class="chip" style="background:var(--glass-2);{CHIP}">取消</span><span class="chip" style="{RED}">确认打回</span></div>'
+    body = _q("加载失败时也要收起加载态", "15:06") + _a("这一轮已交付，确认后打回，Bot 带着这句话重新做一轮。") + _confirm('<span class="tg tg-b">等你确认</span>', foot)
+    return _code_page({48}, _line_card(H48, body))
+
+
+def m_ask_wait():
+    spin = '<span style="width:13px;height:13px;border-radius:50%;border:2px solid var(--hair);border-top-color:var(--text-3);flex:none"></span>'
+    body = ASKED + f'<div class="row g8" style="margin-top:8px">{AID}{spin}<span class="f13 t3">AI 正在看这一行…</span></div>' + _ask_in("本单 AI 正在回答上一个问题…", busy=True)
+    return _code_page({48}, _line_card(H48, body))
+
+
+def m_ask_done():
+    body = _q("加载失败时也要收起加载态", "15:06") + _confirm('<span class="tg tg-g">已执行</span>', '<div class="f12 t3" style="margin-top:9px">已打回，Bot 会按这段话重新修</div>') + _ask_in("接着问，或者说要 Bot 怎么改…")
+    return _code_page({48}, _line_card(H48, body))
+
+
+def m_ask_fail():
+    again = f'<div style="margin-top:8px;padding-left:28px"><span class="chip" style="{PURPLE}">{I("refresh",12)}再问一次</span></div>'
+    body = ASKED + _a('<span style="color:var(--ink-red)">模型没有给出回答，请稍后再问一次</span>') + again + _ask_in("接着问，或者说要 Bot 怎么改…")
+    return _code_page({48}, _line_card(H48, body))
 
 
 def m_reject():
@@ -950,7 +1040,9 @@ def m_off_review():
 
 
 BOARDS = {
-    "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中一行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
+    "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
+    "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
+    "code-ask2": ("移动端 · 代码改动 · 问 AI 的其他状态", [(m_ask_wait, "等回答", "一次问一个，回答前输入框不能发"), (m_ask_done, "确认之后", "卡片写执行结果，问答也记在本单 AI 对话里"), (m_ask_fail, "没回答成功", "写出原因，可以再问一次")]),
     "evidence": ("移动端 · 证据与发布", [(m_evidence, "证据", "用途、查阅状态、验证记录"), (m_error, "报错", "失败步骤 + 原文 + AI 解读"), (m_release, "发布到测试", "关掉 App 也能接着看进度")]),
     "release": ("移动端 · 发布", [(m_tkrelease, "工单 · 发布", "工单里的第 5 个标签，同一份发布详情"), (m_waittest, "等复测", "测试人本人看到通过 / 打回"), (m_prod, "发布到正式", "三项前置齐了才能点")]),
     "rollback": ("移动端 · 大包与紧急回滚", [(m_bundle, "大包明细", "部分完成，从失败处重试"), (m_rb_preview, "紧急回滚", "看差异，本人确认"), (m_rb_result, "回滚结果", "请求、回读、业务验证分开")]),

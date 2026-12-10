@@ -224,6 +224,8 @@ RENDERS = [
     ("v5/onboard-pc-prod.html", "", "pages/PC-首次使用步骤器-正式环境"),
     ("v5/m-skills.html", "", "pages/移动端-Skills与设置", 1440, 1000),
     ("v5/m-code.html", "", "pages/移动端-代码与审核", 1440, 1000),
+    ("v5/m-code-ask.html", "", "pages/移动端-代码改动-选中几行问AI", 1440, 1000),
+    ("v5/m-code-ask2.html", "", "pages/移动端-代码改动-问AI的其他状态", 1440, 1000),
     ("v5/m-clipboard-invite.html", "", "pages/移动端-剪贴板识别邀请", 1440, 1000),
     ("v5/m-release.html", "", "pages/移动端-发布", 1440, 1000),
     ("v5/m-rollback.html", "", "pages/移动端-大包与紧急回滚", 1440, 1000),
