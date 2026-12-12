@@ -382,6 +382,26 @@ export class GitlabSim {
       reply.code(201);
       return this.branchDto(p, branch, sha, base(req));
     });
+    // 依据：Branches API「Delete repository branch」——204；不存在 404；保护分支和默认分支 403。
+    // 删掉也是一次推送，发同样的 Push events（after 为全零）
+    api('DELETE', '/projects/:id/repository/branches/:branch', (req, reply) => {
+      const user = this.auth(req);
+      const p = this.project(req.params.id);
+      const name = decodeURIComponent(req.params.branch ?? '');
+      const repo = this.repo(p);
+      const sha = repo.branches().get(name);
+      if (!sha) throw notFound('Branch');
+      if (
+        name === p.default_branch ||
+        p.protected_branches.includes(name) ||
+        !branchAllowed(user, name)
+      )
+        throw forbidden();
+      repo.git(['update-ref', '-d', `refs/heads/${name}`]);
+      this.pushEvent(p, name, sha, null, user, base(req));
+      reply.code(204);
+      return null;
+    });
 
     // 依据：Commits API
     api('GET', '/projects/:id/repository/commits', (req, reply) => {
