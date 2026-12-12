@@ -23,8 +23,11 @@ import 'preview_page.dart';
 import 'review_dock.dart';
 
 class ChangePage extends ConsumerStatefulWidget {
-  const ChangePage({super.key, required this.id, this.file, required this.onUnbuilt, required this.onLog});
+  const ChangePage({super.key, required this.id, this.file, this.back, required this.onUnbuilt, required this.onLog});
   final String id;
+
+  /// the page under this one, by name; the ticket otherwise
+  final String? back;
 
   /// the file to open on (`<repo>/<path>`, as a source of 本单 AI names it); the first one otherwise
   final String? file;
@@ -124,7 +127,7 @@ class _ChangePageState extends ConsumerState<ChangePage> {
     final async = _key == null ? null : ref.watch(roundProvider(_key!));
     final view = async?.value;
     final nav = CcNavBar(
-      back: l.wbListTitle,
+      back: widget.back ?? l.wbListTitle,
       title: l.mCodeTitle,
       trailing: CcNavButton(icon: CupertinoIcons.ellipsis, onTap: () => showTicketMenu(context, ref, widget.id)),
     );

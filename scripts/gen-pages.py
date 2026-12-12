@@ -11,7 +11,7 @@ from pages_pc import PAGES  # noqa: E402
 from shell_pc import page, board_page  # noqa: E402
 
 ME = '#FFC9A8,#F08F7A);color:#5A2414">林<'
-AV = {"王某": '#7FB2FF,#4C7DF0);color:#fff">王<'}  # 换成别的登录人（如测试人视角）
+AV = {"王某": '#7FB2FF,#4C7DF0);color:#fff">王<', "张某": '#8FD8C9,#3FAE9A);color:#fff">张<'}  # 换成别的登录人（如测试人视角）
 for name, (title, sel, body, *me) in PAGES.items():
     html = board_page(title, *body) if sel is None else page(title, sel, body)
     if me:

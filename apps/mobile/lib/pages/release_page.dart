@@ -18,6 +18,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart';
 import '../ui/widgets.dart';
+import 'change_page.dart';
 import 'evidence_parts.dart' show StepDot, Nothing;
 import 'review_dock.dart' show TintButton, showFailure, showTicketMenu;
 import 'shell_page.dart' show shellTabProvider;
@@ -351,7 +352,23 @@ class ReleasePage extends ConsumerWidget {
                                 const SizedBox(height: 12),
                                 _TicketRow(t: t, onOpen: () => onTicket(ticketId)),
                                 const SizedBox(height: 12),
-                                ReleaseBody(id: ticketId, vm: vm, onUnbuilt: onUnbuilt),
+                                ReleaseBody(
+                                  id: ticketId,
+                                  vm: vm,
+                                  onUnbuilt: onUnbuilt,
+                                  onChange: () => Navigator.of(context).push(
+                                    CupertinoPageRoute<void>(
+                                      builder: (_) => ChangePage(
+                                        id: ticketId,
+                                        back: l.relListTitle,
+                                        onUnbuilt: onUnbuilt,
+                                        // the change page closes itself after this
+                                        onLog: () =>
+                                            WidgetsBinding.instance.addPostFrameCallback((_) => onTicket(ticketId)),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
@@ -421,9 +438,10 @@ class _TicketRow extends StatelessWidget {
 
 /// A ticket's 发布 tab: the round and environment with where it stands, then the release.
 class ReleaseTab extends ConsumerWidget {
-  const ReleaseTab({super.key, required this.id, required this.onUnbuilt});
+  const ReleaseTab({super.key, required this.id, required this.onUnbuilt, required this.onChange});
   final String id;
   final VoidCallback onUnbuilt;
+  final VoidCallback onChange;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -458,7 +476,7 @@ class ReleaseTab extends ConsumerWidget {
             ],
           ),
         ),
-        ReleaseBody(id: id, vm: vm, onUnbuilt: onUnbuilt),
+        ReleaseBody(id: id, vm: vm, onUnbuilt: onUnbuilt, onChange: onChange),
       ],
     );
   }
@@ -467,10 +485,13 @@ class ReleaseTab extends ConsumerWidget {
 /// What a release shows under its header: the rollback, the environments, the five steps, a bundle, the package,
 /// and who tests or reviews it.
 class ReleaseBody extends ConsumerWidget {
-  const ReleaseBody({super.key, required this.id, required this.vm, required this.onUnbuilt});
+  const ReleaseBody({super.key, required this.id, required this.vm, required this.onUnbuilt, required this.onChange});
   final String id;
   final ReleaseVM vm;
   final VoidCallback onUnbuilt;
+
+  /// 看改动: the ticket's change
+  final VoidCallback onChange;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -480,6 +501,103 @@ class ReleaseBody extends ConsumerWidget {
     final canSee = ref.watch(rollbackPageProvider) != null;
     final side = vm.side;
     final b = vm.bundle;
+    final ap = vm.approval;
+    // what an approver decides on is read line by line: the words go under their title
+    final stacked = ap != null;
+    final steps = CcGlass(
+      raised: true,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        children: [for (final (i, s) in vm.steps.indexed) _StepRow(s, n: i + 1, rail: i < vm.steps.length - 1)],
+      ),
+    );
+    final pkg = switch (vm.pkg) {
+      PkgRows(:final title, :final ref, :final rows) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CcSection(title, note: ref.isEmpty ? null : ref),
+          CcGlass(
+            raised: true,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            child: Column(
+              children: [
+                for (final (i, r) in rows.indexed) ...[
+                  if (stacked && i > 0) Container(height: 1, margin: const EdgeInsets.only(left: 32), color: c.hair),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Row(
+                      crossAxisAlignment: stacked ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+                      children: [
+                        StepDot(tone: r.ok ? LogTone.ok : LogTone.wait, mark: '·'),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: r.title,
+                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                                ),
+                                TextSpan(
+                                  text: '${stacked ? '\n' : '  '}${r.sub}',
+                                  style: TextStyle(fontSize: 13, color: stacked ? c.text2 : c.text3),
+                                ),
+                              ],
+                            ),
+                            style: stacked ? const TextStyle(height: 1.45) : null,
+                          ),
+                        ),
+                        if (r.change)
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: onChange,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+                              child: Center(
+                                widthFactor: 1,
+                                heightFactor: 1,
+                                child: Text(
+                                  l.relPkgOpenChange,
+                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: c.inkBlue),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+      PkgFailure(:final title, :final lines, :final copy) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 14, 0, 7),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.inkRed),
+                  ),
+                ),
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(44, 32),
+                  onPressed: () => Clipboard.setData(ClipboardData(text: copy)),
+                  child: Text(l.mRelCopy, style: TextStyle(fontSize: 13, color: c.inkBlue)),
+                ),
+              ],
+            ),
+          ),
+          _Terminal([for (final x in lines) (text: x.text, err: x.err)]),
+        ],
+      ),
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -495,14 +613,18 @@ class ReleaseBody extends ConsumerWidget {
           const SizedBox(height: 12),
         ],
         _EnvCard(vm: vm),
+        if (ap != null) ...[
+          // an approval waits: who decides and what it is about come before the steps it holds up
+          const SizedBox(height: 12),
+          _ApprovalCard(ap),
+          if (ap.records.isNotEmpty) ...[
+            CcSection(l.relRecApprovalTitle, note: '${ap.records.length}'),
+            _ApprovalRecords(ap.records),
+          ],
+          pkg,
+        ],
         const SizedBox(height: 12),
-        CcGlass(
-          raised: true,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          child: Column(
-            children: [for (final (i, s) in vm.steps.indexed) _StepRow(s, n: i + 1, rail: i < vm.steps.length - 1)],
-          ),
-        ),
+        steps,
         if (b != null) ...[
           const SizedBox(height: 12),
           GestureDetector(
@@ -533,90 +655,25 @@ class ReleaseBody extends ConsumerWidget {
             ),
           ),
         ],
-        switch (vm.pkg) {
-          PkgRows(:final title, :final ref, :final rows) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              CcSection(title, note: ref.isEmpty ? null : ref),
-              CcGlass(
-                raised: true,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                child: Column(
-                  children: [
-                    for (final r in rows)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            StepDot(tone: r.ok ? LogTone.ok : LogTone.wait, mark: '·'),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text.rich(
-                                TextSpan(
-                                  children: [
-                                    TextSpan(
-                                      text: r.title,
-                                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
-                                    ),
-                                    TextSpan(
-                                      text: '  ${r.sub}',
-                                      style: TextStyle(fontSize: 13, color: c.text3),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          PkgFailure(:final title, :final lines, :final copy) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 14, 0, 7),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.inkRed),
-                      ),
-                    ),
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: const Size(44, 32),
-                      onPressed: () => Clipboard.setData(ClipboardData(text: copy)),
-                      child: Text(l.mRelCopy, style: TextStyle(fontSize: 13, color: c.inkBlue)),
-                    ),
-                  ],
-                ),
-              ),
-              _Terminal([for (final x in lines) (text: x.text, err: x.err)]),
-            ],
-          ),
-        },
-        const SizedBox(height: 12),
-        switch (side) {
-          SideTester() => _PersonCard(
-            name: side.name,
-            title: l.mRelTester(side.name),
-            sub: side.sub,
-            entry: side.entry,
-            link: vm.history > 0 ? (l.relHistory(vm.history), onUnbuilt) : null,
-          ),
-          SideReview() => _PersonCard(
-            name: side.reviewer,
-            title: '${l.relReviewTitle} · ${side.waiting}',
-            sub: '${side.reviewer} · ${side.sub}',
-          ),
-          _ => const SizedBox.shrink(),
-        },
+        if (ap == null) ...[
+          pkg,
+          const SizedBox(height: 12),
+          switch (side) {
+            SideTester() => _PersonCard(
+              name: side.name,
+              title: l.mRelTester(side.name),
+              sub: side.sub,
+              entry: side.entry,
+              link: vm.history > 0 ? (l.relHistory(vm.history), onUnbuilt) : null,
+            ),
+            SideReview() => _PersonCard(
+              name: side.reviewer,
+              title: '${l.relReviewTitle} · ${side.waiting}',
+              sub: '${side.reviewer} · ${side.sub}',
+            ),
+            _ => const SizedBox.shrink(),
+          },
+        ],
       ],
     );
   }
@@ -832,6 +889,120 @@ class _Terminal extends StatelessWidget {
   }
 }
 
+/// The approval step waiting now (定稿图 `移动端-发布-负责人审批`), outlined in orange as on the computer.
+class _ApprovalCard extends StatelessWidget {
+  const _ApprovalCard(this.ap);
+  final ApprovalVM ap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(CcSize.mGroupR),
+        border: Border.all(color: c.orange.withValues(alpha: .6), width: 1.5),
+      ),
+      child: CcGlass(
+        raised: true,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    ap.title,
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                RelTag(Tagged(TagTone.orange, ap.waiting)),
+              ],
+            ),
+            if (ap.desc.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(ap.desc, style: TextStyle(fontSize: 13, color: c.text2, height: 1.45)),
+            ],
+            Container(height: 1, margin: const EdgeInsets.symmetric(vertical: 10), color: c.hair),
+            Row(
+              children: [
+                CcAvatar(name: ap.avatar, size: 36),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        ap.who,
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(ap.sub, style: TextStyle(fontSize: 12.5, color: c.text2)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 审批记录: what approvers said on this ticket before, with why they sent it back.
+class _ApprovalRecords extends StatelessWidget {
+  const _ApprovalRecords(this.records);
+  final List<({Tagged tag, String version, String who, String comment})> records;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return CcGlass(
+      raised: true,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, r) in records.indexed) ...[
+            if (i > 0) Container(height: 1, color: c.hair),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      RelTag(r.tag),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          r.version,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontFamily: _mono, fontSize: 14, fontWeight: FontWeight.w600, color: c.text),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(r.who, style: TextStyle(fontSize: 13, color: c.text3)),
+                    ],
+                  ),
+                  if (r.comment.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text('“${r.comment}”', style: TextStyle(fontSize: 14, color: c.text2, height: 1.5)),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// `.who`: the tester or the MR's reviewer.
 class _PersonCard extends StatelessWidget {
   const _PersonCard({required this.name, required this.title, required this.sub, this.entry, this.link});
@@ -885,7 +1056,7 @@ class _PersonCard extends StatelessWidget {
 
 // —— the dock ——
 
-/// What the caller may do with this release, at the bottom: 复测, the MR's review, a retry, 发布到测试, 合回主分支
+/// What the caller may do with this release, at the bottom: 复测, an approval step, the MR's review, a retry, 发布到测试, 合回主分支
 /// or 发布到正式环境 — one of them, in that order, as the computer's rail and side card offer them.
 class ReleaseDock extends ConsumerStatefulWidget {
   const ReleaseDock({super.key, required this.id, required this.vm});
@@ -895,6 +1066,7 @@ class ReleaseDock extends ConsumerStatefulWidget {
   /// false: nothing to do here (the ticket's tab keeps 本单 AI at the bottom)
   bool get has =>
       vm.retest != null ||
+      (vm.approval?.canAct ?? false) ||
       (vm.side is SideReview && (vm.side as SideReview).canAct && vm.reviewHead != null) ||
       vm.retryKey != null ||
       (vm.side is SideTester && (vm.side as SideTester).start != null) ||
@@ -977,6 +1149,24 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
               label: l.relPillRetestPassed,
               busy: _busy,
               onPressed: () => _run(() => _n.retest(r.taskId, pass: true)),
+            ),
+          ),
+        ],
+      );
+    } else if (vm.approval case final ap? when ap.canAct) {
+      body = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _note(ap.note),
+          _pair(
+            reject: l.relReviewReject,
+            onReject: () =>
+                _comment(l.relApprovalRejectTitle(ap.title), (text) => _n.approval(approve: false, comment: text)),
+            approve: CcPrimaryButton(
+              icon: CupertinoIcons.checkmark_alt,
+              label: l.relRecPass,
+              busy: _busy,
+              onPressed: () => _run(() => _n.approval(approve: true)),
             ),
           ),
         ],

@@ -34,6 +34,7 @@ import type {
   ReleaseList,
   MergeReviewRequest,
   PersonalAccountRow,
+  ApprovalRequest,
   RetestRequest,
   StartTestReleaseRequest,
   EnvironmentRow,
@@ -877,6 +878,8 @@ export function deliveryCalls(ws: string) {
     reviewMerge: (id: string, body: MergeReviewRequest) =>
       call<unknown>('POST', `${d(id)}/merge-review`, body),
     retest: (id: string, body: RetestRequest) => call<unknown>('POST', `${d(id)}/retest`, body),
+    approve: (id: string, body: ApprovalRequest) =>
+      call<unknown>('POST', `${d(id)}/approval`, body),
     requestMain: (id: string) => call<unknown>('POST', `${d(id)}/main`),
     releaseProd: (id: string) => call<unknown>('POST', `${d(id)}/production`),
     retry: (id: string, node_key: string) => call<unknown>('POST', `${d(id)}/retry`, { node_key }),

@@ -88,6 +88,11 @@ export interface ReleaseActions {
   onAccount: (which: 'provider' | 'code') => void;
   /** 看回滚详情 ›: the emergency rollback page on that rollback, when its plugin is on */
   onRollback?: (id: string) => void;
+  /** an approval step of the template (人工确认) */
+  onApprove: () => void;
+  onRejectApproval: () => void;
+  /** 看改动 ›: the ticket's change */
+  onOpenChange?: () => void;
   /** 进入工单看第 N 轮 ›: the ticket's conversation, where the next round runs */
   onOpenTicket?: () => void;
 }
@@ -141,6 +146,49 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             {s.note}
           </div>
         )}
+      </div>
+    );
+  if (s.kind === 'approval')
+    return (
+      <div className="card col wb-side-card is-you">
+        <div className="row g8">
+          <span className="wb-sec grow ell">{s.title}</span>
+          <Tag tone="orange">{s.waiting}</Tag>
+        </div>
+        <div className="row g10 wb-person">
+          <Avatar name={s.approver.who} label={initials(s.approver.who)} size={30} />
+          <div className="col grow" style={{ minWidth: 0 }}>
+            <span className="f13 w6 ell">{s.approver.name}</span>
+            <span className="f11 t3 ell">{s.approver.sub}</span>
+          </div>
+        </div>
+        {s.desc ? (
+          <div className="f12 t2" style={{ marginTop: 12, lineHeight: 1.6 }}>
+            {s.desc}
+          </div>
+        ) : null}
+        {s.canAct ? (
+          <div className="row g8" style={{ marginTop: 12 }}>
+            <Button variant="red" size="lg" onClick={a.onRejectApproval} disabled={a.busy}>
+              <UndoIcon />
+              {t('rel.review.reject')}
+            </Button>
+            <Button
+              variant="pri"
+              size="lg"
+              className="grow"
+              style={{ justifyContent: 'center' }}
+              onClick={a.onApprove}
+              disabled={a.busy}
+            >
+              <CheckBoldIcon />
+              {t('rel.rec.pass')}
+            </Button>
+          </div>
+        ) : null}
+        <div className="f12 t3" style={{ marginTop: 8, lineHeight: 1.6 }}>
+          {s.note}
+        </div>
       </div>
     );
   if (s.kind === 'retry')
@@ -319,7 +367,7 @@ function Resolution({ f, ours, theirs }: { f: ResolutionFile; ours: string; thei
   );
 }
 
-function PkgCard({ vm }: { vm: ReleaseVM }) {
+function PkgCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [all, setAll] = useState(false);
@@ -417,6 +465,11 @@ function PkgCard({ vm }: { vm: ReleaseVM }) {
             <span className="f13 w6">{r.title}</span>
             <span className="f12 t3 ell">{r.sub}</span>
           </div>
+          {r.change && a.onOpenChange ? (
+            <span className="f12 wb-link" role="button" onClick={a.onOpenChange}>
+              {t('rel.pkg.open_change')}
+            </span>
+          ) : null}
         </div>
       ))}
     </div>
@@ -537,7 +590,7 @@ export function ReleasePanel({
           ))}
         </Card>
         <div className="row g14" style={{ alignItems: 'stretch' }}>
-          <PkgCard vm={vm} />
+          <PkgCard vm={vm} a={a} />
           <SideCard vm={vm} a={a} />
         </div>
         <Card style={{ padding: '12px 16px 4px' }}>
@@ -586,7 +639,7 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         className={`wb-rail-card${r.highlightRecords ? ' is-you' : ''}`}
         style={{ padding: '12px 14px' }}
       >
-        <div className="wb-mini">{t('rel.rec.title')}</div>
+        <div className="wb-mini">{r.title}</div>
         {r.records.length ? (
           r.records.map((x, i) => (
             <div key={i} style={i ? { borderTop: '1px solid var(--hair)' } : undefined}>
@@ -631,24 +684,34 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         ) : (
           <div className="f13 t3">{t('rel.rec.none')}</div>
         )}
+        {r.hint ? (
+          <div className="f12 t3" style={{ marginTop: 2, lineHeight: 1.6 }}>
+            {r.hint}
+          </div>
+        ) : null}
       </Card>
       <Card
         className={`wb-rail-card${r.highlightProd ? ' is-you' : ''}`}
         style={{ padding: '12px 14px' }}
       >
         <div className="wb-mini">{t('rel.gate.title')}</div>
-        {r.gates.map((g, i) => (
+        {r.gates.map((g) => (
           <div key={g.label}>
             <div className="row g8 wb-gate">
-              <Ck tone={g.ok ? 'ok' : 'off'} />
-              <span className={`grow${g.ok ? '' : ' t2'}`}>{g.label}</span>
-              {i === 2 && r.mainRequest ? (
+              <Ck tone={g.ok ? 'ok' : g.you ? 'warn' : 'off'}>{g.you ? '!' : undefined}</Ck>
+              <span
+                className={`grow${g.ok || g.you ? '' : ' t2'}`}
+                style={g.you ? { color: 'var(--ink-orange)' } : undefined}
+              >
+                {g.label}
+              </span>
+              {g.main && r.mainRequest ? (
                 <Button variant="pri" size="sm" onClick={a.onRequestMain} disabled={a.busy}>
                   {r.mainRequest.label}
                 </Button>
               ) : null}
             </div>
-            {i === 2 && r.mainRequest ? (
+            {g.main && r.mainRequest ? (
               <div className="f12 t3 wb-gate-sub">{r.mainRequest.note}</div>
             ) : null}
           </div>

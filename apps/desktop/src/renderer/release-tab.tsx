@@ -44,6 +44,8 @@ export function useReleaseTab(o: {
   onRollback?: ((id: string) => void) | null;
   /** 进入工单看第 N 轮 ›: the ticket's conversation */
   onOpenTicket?: (() => void) | null;
+  /** 看改动 ›: the ticket's change */
+  onOpenChange?: (() => void) | null;
 }): { panel: ReactNode; rail: ReactNode; dialogs: ReactNode; vm: ReleaseVM | null } {
   const t = useT();
   const calls = useMemo(() => deliveryCalls(o.ws), [o.ws]);
@@ -56,9 +58,9 @@ export function useReleaseTab(o: {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending>(null);
   const [edit, setEdit] = useState<string | null>(null);
-  const [reject, setReject] = useState<{ kind: 'mr' } | { kind: 'test'; task: string } | null>(
-    null,
-  );
+  const [reject, setReject] = useState<
+    { kind: 'mr' } | { kind: 'approval'; step: string } | { kind: 'test'; task: string } | null
+  >(null);
 
   // an answer for a ticket (or round) that is no longer open is dropped
   const { roundNo } = o;
@@ -146,10 +148,14 @@ export function useReleaseTab(o: {
     onPass: (task) =>
       act(t('rel.rec.pass'), () => calls.retest(id, { decision: 'pass', release_task_id: task })),
     onRejectTest: (task) => setReject({ kind: 'test', task }),
+    onApprove: () => act(t('rel.rec.pass'), () => calls.approve(id, { decision: 'approve' })),
+    onRejectApproval: () =>
+      setReject({ kind: 'approval', step: vm.side.kind === 'approval' ? vm.side.title : '' }),
     onRequestMain: () => act(t('rel.main_request'), () => calls.requestMain(id)),
     onReleaseProd: () => act(t('rel.prod'), () => calls.releaseProd(id)),
     ...(o.onRollback ? { onRollback: o.onRollback } : {}),
     ...(o.onOpenTicket ? { onOpenTicket: o.onOpenTicket } : {}),
+    ...(o.onOpenChange ? { onOpenChange: o.onOpenChange } : {}),
     onAccount: (which) => {
       const c =
         which === 'provider' ? view.config?.provider_connector_id : view.config?.code_connector_id;
@@ -205,10 +211,13 @@ export function useReleaseTab(o: {
           title={
             reject.kind === 'mr'
               ? t('rel.review.reject_title')
-              : t('rel.rec.reject_title', {
-                  version:
-                    view.test_records.find((r) => r.release_task_id === reject.task)?.version ?? '',
-                })
+              : reject.kind === 'approval'
+                ? t('rel.approval.reject_title', { step: reject.step })
+                : t('rel.rec.reject_title', {
+                    version:
+                      view.test_records.find((r) => r.release_task_id === reject.task)?.version ??
+                      '',
+                  })
           }
           ticketNo={o.detail.no}
           round={round}
@@ -224,6 +233,8 @@ export function useReleaseTab(o: {
                 comment: v.comment,
                 ...from,
               });
+            else if (reject.kind === 'approval')
+              await calls.approve(id, { decision: 'reject', comment: v.comment, ...from });
             else
               await calls.retest(id, {
                 decision: 'reject',
