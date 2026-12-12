@@ -511,6 +511,20 @@ export function NodePanel(p: {
                 onChange={(on) => conf({ retest: on })}
               />
               {c.retest ? (
+                <SwitchRow
+                  title={t('wfe.p.retest_other')}
+                  sub={t('wfe.p.retest_other_sub')}
+                  on={c.retest_by === 'other_tester'}
+                  disabled={!editable}
+                  onChange={(on) => {
+                    // off leaves no key, the same as a template that never asked for it
+                    const config: Record<string, unknown> = { ...c, retest_by: 'other_tester' };
+                    if (!on) delete config.retest_by;
+                    patch({ config });
+                  }}
+                />
+              ) : null}
+              {c.retest ? (
                 <Field title={t('wfe.p.back_retest')} hint={t('wfe.p.back_hint')}>
                   <Pick
                     value={g.retry_routing.on_retest_fail}

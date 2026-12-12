@@ -2691,6 +2691,8 @@
   "wfe.p.back_hint": "You can choose a different step when sending it back.",
   "wfe.p.retest": "Retest after release to test",
   "wfe.p.retest_sub": "If the retest fails, return to the step below.",
+  "wfe.p.retest_other": "Retest by another tester",
+  "wfe.p.retest_other_sub": "The ticket author and the assignee can't retest.",
   "wfe.p.merge_main": "Merge to main on release to production",
   "wfe.p.merge_main_sub": "If off, add a “Merge to main” step before this one.",
   "wfe.p.plugin_none": "Install a plugin that provides steps before publishing this step.",

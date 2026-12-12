@@ -1600,6 +1600,50 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     // the tests below release with the reporter retesting
     await usePreset('standard_frontend');
   }, 60_000);
+
+  it('画布上打开、关掉「由另一位测试复测」：存进草稿并发布后，下一张单按它来；没开复测时不算', async () => {
+    /** Publishes the test release step's config changed, and returns it as the version in use has it. */
+    const setRetest = async (edit: (c: Record<string, unknown>) => void) => {
+      interface Graph {
+        nodes: { key: string; config: Record<string, unknown> }[];
+      }
+      const read = async () =>
+        (await call('GET', wfUrl())).body as unknown as { rev: number; graph: Graph };
+      const step = (g: Graph) => g.nodes.find((n) => n.key === 'test_release')!;
+      const w = await read();
+      const graph = structuredClone(w.graph);
+      edit(step(graph).config);
+      const d = await call('PUT', `${wfUrl()}/draft`, { graph, rev: w.rev });
+      expect(d.status).toBe(200);
+      expect((await call('POST', `${wfUrl()}/publish`, { rev: d.body.rev })).status).toBe(200);
+      return step((await read()).graph).config;
+    };
+    const release = (id: string) =>
+      call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+
+    expect(await setRetest((c) => (c.retest_by = 'other_tester'))).toMatchObject({
+      retest: true,
+      retest_by: 'other_tester',
+    });
+    const on = (await approvedTicket('导出按钮点两次')).id;
+    expect(await view(on)).toMatchObject({ tester_id: null, barred_testers: [A.userId] });
+    expect((await release(on)).body.code).toBe('delivery.other_tester');
+
+    // no retest at all: the choice stays in the template but bars nobody
+    await setRetest((c) => (c.retest = false));
+    const none = (await approvedTicket('列表页空白')).id;
+    expect((await view(none)).barred_testers).toBeNull();
+
+    expect(
+      await setRetest((c) => {
+        c.retest = true;
+        delete c.retest_by;
+      }),
+    ).not.toHaveProperty('retest_by');
+    const off = (await approvedTicket('筛选条件丢了')).id;
+    expect(await view(off)).toMatchObject({ tester_id: A.userId, barred_testers: null });
+    expect((await release(off)).status).toBe(200);
+  }, 60_000);
 });
 
 describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下游不放', () => {
