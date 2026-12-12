@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { AgentRuntimePlugin, AgentSandbox } from '@cloudcraft/core-protocol';
 import {
   BROWSER_ACTION,
+  BROWSER_LOGIN,
   BROWSER_OPEN,
   BROWSER_SNAPSHOT,
   BROWSER_TOOLS,
@@ -269,6 +270,10 @@ describe('宿主工具端', () => {
           ? { ok: false, text: 'READ_ONLY_MUTATION_BLOCKED: "删除" would change data' }
           : { ok: true, text: '<page/>' };
       },
+      login: async (role: string) => (
+        seen.push(['login', role]),
+        { ok: true, text: `Signed in as ${role}.` }
+      ),
     };
     const start = async (r: typeof round & { browser?: typeof browser }) => {
       const host = createToolHost({
@@ -301,13 +306,22 @@ describe('宿主工具端', () => {
     const blocked = await post(BROWSER_ACTION, { action: 'click', ref: 'e9' });
     expect(blocked[0]).toBe(400);
     expect(blocked[1]).toContain('READ_ONLY_MUTATION_BLOCKED');
+    // the model names a role only; anything else in the call is refused
+    expect(await post(BROWSER_LOGIN, { role: '测试账号' })).toEqual([
+      200,
+      'Signed in as 测试账号.',
+    ]);
+    expect((await post(BROWSER_LOGIN, { role: '' }))[0]).toBe(400);
     expect(seen).toEqual([
       ['open', '/orders'],
       ['snapshot'],
       ['act', 'click', 'e3'],
       ['act', 'click', 'e9'],
+      ['login', '测试账号'],
     ]);
-    expect(host.calls.map((c) => c.status)).toEqual([200, 200, 200, 400, 400, 400, 400, 400]);
+    expect(host.calls.map((c) => c.status)).toEqual([
+      200, 200, 200, 400, 400, 400, 400, 400, 200, 400,
+    ]);
     host.server.close();
 
     const none = await start(round);

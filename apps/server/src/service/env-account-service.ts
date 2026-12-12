@@ -10,6 +10,7 @@ import {
   type CredentialEnvelope,
   type EnvAccountRow,
   type EnvLoginResult,
+  type BotEnvAccount,
   type EnvLoginTarget,
   type HealthCheckResponse,
   type UpdateEnvAccountRequest,
@@ -347,11 +348,37 @@ export function tryEnvAccount(
   });
 }
 
-/** The secrets an env_login node of this plan may hand to its executor. */
-export function envLoginRefs(plan: Plan): string[] {
-  return plan.nodes
-    .filter((n) => n.config?.action === ENV_LOGIN)
-    .flatMap((n) => ((n.config?.targets ?? []) as EnvLoginTarget[]).map((t) => t.credential_ref));
+/**
+ * Who the Bot may sign in as on an environment (06 §5.2 browser_login), in the accounts' order. On
+ * production only accounts that may only look: the page runs the Bot's build there, which could get
+ * past the look-only guard of the buttons.
+ */
+export function botAccounts(envTier: string, rows: AccountRow[]): BotEnvAccount[] {
+  return rows
+    .filter((a) => !a.deletedAt && (envTier !== 'production' || a.dataPermission === 'read_only'))
+    .map((a) => {
+      const name = a.accountName ?? a.identity;
+      return {
+        role: a.roleName,
+        ...(name ? { account_name: name } : {}),
+        credential_type: a.credentialType as BotEnvAccount['credential_type'],
+        credential_ref: a.secretId,
+        read_only: a.dataPermission === 'read_only',
+      };
+    });
+}
+
+/**
+ * The environment account secrets this plan may hand to its executor: an env_login node's targets, and
+ * the accounts a fix or replay step may sign in as (06 §5.2 browser_login).
+ */
+export function envAccountRefs(plan: Plan): string[] {
+  return plan.nodes.flatMap((n) => [
+    ...(n.config?.action === ENV_LOGIN
+      ? ((n.config?.targets ?? []) as EnvLoginTarget[]).map((t) => t.credential_ref)
+      : []),
+    ...((n.config?.env_accounts ?? []) as BotEnvAccount[]).map((a) => a.credential_ref),
+  ]);
 }
 
 /**

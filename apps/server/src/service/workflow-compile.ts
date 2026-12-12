@@ -2,6 +2,7 @@
 // round's facts (branch, material, environment) come in, a Plan comes out. The code-review gate ends
 // a round; what follows it is the delivery of the approved round (delivery-service).
 import {
+  type BotEnvAccount,
   VERIFY_CHECKS,
   isCodeReview,
   isTestRelease,
@@ -28,6 +29,8 @@ export interface RoundFacts {
   envUrl: string | null;
   /** the environment is production: the Bot's browser may only look (06 §5.2) */
   envReadOnly?: boolean;
+  /** the environment's accounts the Bot and the browser replay may sign in as (06 §5.2 browser_login) */
+  envAccounts?: BotEnvAccount[];
   /** later rounds: what the last delivered round ended at, by repository name (06 §6.2) */
   prevHeads?: Record<string, string>;
   /** repro tests of sent-back rounds the machine check keeps running (06 §5.7 item 3) */
@@ -169,6 +172,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             ...(tools.includes('browser') && f.envUrl
               ? { browser: { env_url: f.envUrl, read_only: !!f.envReadOnly } }
               : {}),
+            ...(f.envUrl && f.envAccounts?.length ? { env_accounts: f.envAccounts } : {}),
             ...(instructions ? { instructions } : {}),
             ...f.ai,
             ...(f.ratchet?.length
@@ -189,6 +193,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             checks: n.config.checks ?? [...VERIFY_CHECKS],
             gate: n.config.gate ?? 'hard',
             ...(f.envUrl ? { env_url: f.envUrl } : {}),
+            ...(f.envUrl && f.envAccounts?.length ? { env_accounts: f.envAccounts } : {}),
             ...(f.prevHeads ? { prev_heads: f.prevHeads } : {}),
             ...(f.ratchet?.length ? { ratchet: f.ratchet } : {}),
             ...(kept ? { inherited: { delivery: kept.delivery, changes: kept.changes } } : {}),

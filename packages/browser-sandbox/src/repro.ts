@@ -18,6 +18,7 @@ import { locatorError } from '@cloudcraft/core-protocol';
 import { INTEGRITY_GUARD, rewriteEntry } from './entry.ts';
 import { DistAssetMatcher } from './matcher.ts';
 import { Recorder, redactTrace, sha256Of } from './record.ts';
+import { signIn, type SignInAccount } from './login.ts';
 import { fetchUpstream, openBrowser, type Msg } from './session.ts';
 
 export interface BrowserRunOptions {
@@ -44,6 +45,8 @@ export interface BrowserRunOptions {
   expectPass?: boolean;
   /** values to take out of the trace wherever they appear (accounts, cookies) */
   secrets?: string[];
+  /** the environment account the repro names: signed in on the entry page before the steps */
+  login?: SignInAccount;
 }
 
 export interface BrowserStepResult {
@@ -165,6 +168,15 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     const mock = mockFor(o.mockRules ?? [], o.envUrl, url, String(req.method));
     if (mock) return mockAnswer(mock, (req.headers as Record<string, string>).origin);
     const d = m.decide(url, req.nav === true);
+    // the sign-in may go through a single sign-on host of the company; the steps may not
+    if (d.kind === 'denied' && signingIn && /^https?:/.test(url)) {
+      try {
+        const up = await fetchUpstream(req);
+        return { status: up.status, headers: up.headers, body: up.body.toString('base64') };
+      } catch {
+        return { abort: true };
+      }
+    }
     if (d.kind === 'denied') {
       res.denied.push(redactUrl(url));
       return { abort: true };
@@ -206,6 +218,7 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     }
   };
 
+  let signingIn = false;
   const rec = o.record ? new Recorder(path.join(o.outDir, `${o.prefix}-frames`)) : null;
   const replay: ReplayFile['steps'] = [];
   const session = openBrowser({
@@ -238,6 +251,12 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
   o.signal?.addEventListener('abort', onAbort, { once: true });
   try {
     await session.ready;
+    if (o.login) {
+      signingIn = true;
+      const r = await signIn(cmd, o.envUrl, o.login).finally(() => (signingIn = false));
+      if (r.state !== 'ok' && r.state !== 'no_login')
+        throw new Error(`sign-in: ${r.state}${r.error ? ` (${r.error})` : ''}`);
+    }
     if (rec) await cmd({ op: 'record_start' });
     const steps: BrowserStep[] = o.repro.steps;
     for (let i = 0; i < steps.length; i++) {
@@ -331,7 +350,11 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     const keep = res.passed !== (o.expectPass ?? true) || !!res.error;
     const t = await cmd({ op: 'trace_stop', keep });
     if (keep && t.ok && typeof t.data === 'string') {
-      const zip = redactTrace(Buffer.from(t.data, 'base64'), o.secrets ?? [], redactText);
+      const zip = redactTrace(
+        Buffer.from(t.data, 'base64'),
+        [...(o.secrets ?? []), ...(o.login?.secret ? [o.login.secret] : [])],
+        redactText,
+      );
       fs.writeFileSync(`${base}-trace.zip`, zip);
       res.trace = { file: `${base}-trace.zip`, sha256: sha256Of(`${base}-trace.zip`) };
     }

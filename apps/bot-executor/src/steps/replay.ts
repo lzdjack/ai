@@ -13,8 +13,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runBrowserRepro, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
 import {
+  runBrowserRepro,
+  type BrowserRunResult,
+  type SignInAccount,
+} from '@cloudcraft/browser-sandbox';
+import {
+  type BotEnvAccount,
   EVIDENCE_TYPES,
   RECORDING_NAMES,
   WORKSPACE_LOST,
@@ -36,6 +41,7 @@ import { OUT, WORK, agentSandbox, sh, type Sandbox } from '../sandbox/sandbox.ts
 import type { GitAuth } from '../runner/credentials.ts';
 import type { SlotPool } from '../runner/slots.ts';
 import { diffSnapshot } from './diff-snapshot.ts';
+import type { EnvSecret } from './env-login.ts';
 import { git } from './git.ts';
 import { runRatchet } from './ratchet.ts';
 import { browserSection, SECTION_BYTES, textSection } from './step-log.ts';
@@ -66,6 +72,8 @@ export interface ReplayOptions {
   ffmpeg?: string;
   /** builds, browsers and video encodes wait for their slots (06 §5.3a) */
   slots: SlotPool;
+  /** the secret of the environment account a browser repro signs in as */
+  envSecret?: EnvSecret;
 }
 
 const TAIL = 1500;
@@ -172,6 +180,29 @@ export function replayStep(o: ReplayOptions): StepHandler {
       )
         return fail(`${browser.repo} is not set up for browser verification`);
       if (!envUrl) return fail('browser repro without a test environment (config.env_url)');
+    }
+    // the account the repro signs in as (06 §5.2 browser_login): its secret is fetched for the runs
+    const account = browser?.account
+      ? ((step.config as { env_accounts?: BotEnvAccount[] }).env_accounts ?? []).find(
+          (a) => a.role === browser.account,
+        )
+      : undefined;
+    if (browser?.account && !account)
+      return fail(
+        `the browser repro signs in as "${browser.account}", an account the environment does not have`,
+      );
+    let login: SignInAccount | undefined;
+    if (account) {
+      try {
+        login = {
+          credentialType: account.credential_type,
+          ...(account.account_name ? { accountName: account.account_name } : {}),
+          secret: (await o.envSecret?.(step, account.credential_ref)) ?? '',
+        };
+      } catch (e) {
+        return fail(`the account "${account.role}" could not be fetched: ${(e as Error).message}`);
+      }
+      if (!login.secret) return fail(`the account "${account.role}" could not be fetched`);
     }
 
     const frozen = human ? [] : ((step.config as { ratchet?: RatchetTest[] }).ratchet ?? []);
@@ -335,6 +366,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
             prefix: when,
             signal,
             mockRules: browser.mock_rules ?? [],
+            ...(login ? { login } : {}),
             record: {
               ffmpeg: o.ffmpeg ?? 'ffmpeg',
               gate: (encode) => o.slots.hold('transcode', undefined, encode),
