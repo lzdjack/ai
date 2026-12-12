@@ -59,14 +59,14 @@ export type ReleaseStage = Static<typeof ReleaseStage>;
  */
 export const DELIVERY_STEPS: Record<ReleaseStage, readonly (readonly string[])[]> = {
   test: [
-    ['test_mr_open', 'test_mr_review', 'test_mr_merge'],
+    ['test_mr_trial', 'test_mr_open', 'test_mr_review', 'test_mr_merge'],
     ['test_build', 'test_publish'],
     ['test_release'],
     ['test_verify'],
     ['test_notify'],
   ],
   production: [
-    ['main_mr_open', 'main_mr_review', 'main_mr_merge'],
+    ['main_mr_trial', 'main_mr_open', 'main_mr_review', 'main_mr_merge'],
     ['prod_build', 'prod_publish'],
     ['prod_release'],
     ['prod_verify'],

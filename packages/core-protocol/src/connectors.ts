@@ -166,6 +166,23 @@ export interface CodeSourceConnector {
     iid: string,
     o: { expected_sha: string; message: string },
   ): Promise<MergeRequestInfo>;
+  /**
+   * Closes an open change request without merging it (06 §6.5: superseded by a new round or a new
+   * port/ branch). One already merged or closed is left as it is.
+   */
+  closeMergeRequest(
+    config: Record<string, unknown>,
+    credential: Record<string, unknown>,
+    remoteId: string,
+    iid: string,
+  ): Promise<void>;
+  /** Deletes a branch the core made (06 §6.5 port/ branches); one that is gone already is fine. */
+  deleteBranch(
+    config: Record<string, unknown>,
+    credential: Record<string, unknown>,
+    remoteId: string,
+    branch: string,
+  ): Promise<void>;
   /** git merge-base --is-ancestor (06 §3.3 superseded check) */
   isAncestor(
     config: Record<string, unknown>,

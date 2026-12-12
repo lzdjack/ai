@@ -1486,6 +1486,7 @@
   "wb.rail.code_review_none": "No code changes",
   "wb.rail.release_none": "No release needed",
   "delivery.mr_description": "CloudCraft ticket {no}: {title}\n\nFix submitted by CloudCraft Bot and approved in the workbench.",
+  "delivery.main_conflict_comment": "Merging back into main, {repo} conflicts with the latest {branch} ({files}). Merge {branch} into the fix branch and resolve the conflicts, keeping the changes of both sides, then deliver as usual.",
   "notify.merge_review.title": "{no}: Review MR to merge into {branch}",
   "notify.retest_ready.title": "{no}: Ready to retest {version}",
   "notify.retest_ready.body": "{title} · Test environment {url}",

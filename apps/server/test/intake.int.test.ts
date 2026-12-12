@@ -59,6 +59,8 @@ const code: CodeSourceConnector = {
   openMergeRequest: () => Promise.reject(new Error('not used')),
   getMergeRequest: () => Promise.reject(new Error('not used')),
   mergeMergeRequest: () => Promise.reject(new Error('not used')),
+  closeMergeRequest: () => Promise.resolve(),
+  deleteBranch: () => Promise.resolve(),
   isAncestor: () => Promise.resolve(false),
 };
 

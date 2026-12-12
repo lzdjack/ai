@@ -101,6 +101,13 @@ export const failed = (error: string, output: Record<string, unknown> = {}): Ste
 /** 合入 (05 steps 6, 10): with the merger's own token, only if the source head is the reviewed one. */
 function merge(d: ReleaseStepDeps): StepHandler {
   return async (step) => {
+    // 06 §6.5 already_in_main: the trial merge found it merged already, there is no MR to merge
+    const pre = step.config as { already_merged?: boolean; merge_sha?: string | null };
+    if (pre.already_merged)
+      return {
+        outcome: 'done',
+        output: { merge_sha: pre.merge_sha ?? null, read_back: true, already_merged: true },
+      };
     const { s, plugin } = await secretsOf(d, step);
     if (!isCodeSource(plugin)) return failed(`${s.plugin_id} is not a code source`);
     // bound to a service, or a connector of one: only the server may call it, so it merges there

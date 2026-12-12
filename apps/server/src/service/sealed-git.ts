@@ -111,6 +111,8 @@ export function sealedGit(k: CodeSourceConnector, runnerIds: string[]): CodeSour
     openMergeRequest: on('openMergeRequest') as never,
     getMergeRequest: on('getMergeRequest') as never,
     mergeMergeRequest: on('mergeMergeRequest') as never,
+    closeMergeRequest: on('closeMergeRequest') as never,
+    deleteBranch: on('deleteBranch') as never,
     isAncestor: on('isAncestor') as never,
     // the header is made on the executor the step runs on (runner-service.ts fetchCredential)
     gitAuth: (credential) => {

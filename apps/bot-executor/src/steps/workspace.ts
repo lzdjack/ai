@@ -316,3 +316,83 @@ export const diagnosisChanges = (changes: RepoChange[], tests: string[]) =>
       .filter((f) => !(f.startsWith('A ') && tests.includes(`${c.repo}/${f.slice(2)}`)))
       .map((f) => `${c.repo}/${f.slice(2)}`),
   );
+
+const MERGING = (dir: string) => fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD'));
+const conflicted = async (dir: string) =>
+  (await git(dir, ['diff', '--name-only', '--diff-filter=U', '-z'])).split('\0').filter(Boolean);
+
+/**
+ * Merges another branch into the checkout without committing it (06 §6.5): main into fix/ after a
+ * main_conflict, or the test branch into a port/ branch. `from` maps a repo to the branch (as fetched
+ * with the clone, origin/<branch>). Returns the files left in conflict per repo; a repo the branch is
+ * already in is left out, one merged before this run (a step run again) keeps its merge.
+ */
+export async function startMerge(
+  ws: Workspace,
+  from: Record<string, string>,
+): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+  for (const r of ws.repos) {
+    const ref = from[r.name];
+    if (!ref) continue;
+    const dir = path.join(ws.workDir, r.name);
+    if (!MERGING(dir)) {
+      try {
+        await git(dir, ['merge-base', '--is-ancestor', `origin/${ref}`, 'HEAD']);
+        continue;
+      } catch {
+        /* not in yet */
+      }
+      try {
+        await git(dir, [...BOT_AUTHOR, 'merge', '-q', '--no-ff', '--no-commit', `origin/${ref}`]);
+      } catch {
+        /* conflicts stay in the work tree for the engine */
+      }
+    }
+    out[r.name] = await conflicted(dir);
+  }
+  return out;
+}
+
+const MARKER = /^(<{7}|>{7}) /m;
+
+/**
+ * Commits the merges startMerge left, once nothing is in conflict any more: the files the engine left
+ * with a conflict marker in them, as repo/path (nothing committed then).
+ */
+export async function finishMerge(ws: Workspace, message: string): Promise<string[]> {
+  const left: string[] = [];
+  for (const r of ws.repos) {
+    const dir = path.join(ws.workDir, r.name);
+    if (!MERGING(dir)) continue;
+    const files = (await git(dir, ['diff', '--name-only', '-z', 'HEAD'])).split('\0');
+    for (const f of [...new Set([...files, ...(await conflicted(dir))])].filter(Boolean)) {
+      const file = path.join(dir, f);
+      if (fs.existsSync(file) && MARKER.test(fs.readFileSync(file, 'utf8')))
+        left.push(`${r.name}/${f}`);
+    }
+  }
+  if (left.length) return left;
+  for (const r of ws.repos) {
+    const dir = path.join(ws.workDir, r.name);
+    if (!MERGING(dir)) continue;
+    await git(dir, ['add', '-A']);
+    await git(dir, [...BOT_AUTHOR, 'commit', '-qm', message]);
+  }
+  return [];
+}
+
+/** What resolving the conflicts changed against git's own merge (git show --remerge-diff), per repo. */
+export async function resolutionOf(ws: Workspace, limit = 60_000): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const r of ws.repos) {
+    const dir = path.join(ws.workDir, r.name);
+    const parents = (await git(dir, ['rev-list', '--parents', '-n', '1', 'HEAD']))
+      .trim()
+      .split(' ');
+    if (parents.length < 3) continue;
+    const d = await git(dir, ['show', '--remerge-diff', '--format=', 'HEAD']);
+    if (d.trim()) out[r.name] = d.length > limit ? `${d.slice(0, limit)}\n…` : d;
+  }
+  return out;
+}

@@ -332,6 +332,20 @@ export async function mergeBranches(
   }
 }
 
+/** Deletes a branch of the remote (06 §6.5 port/ cleanup); one that is gone already is fine. */
+export async function deleteRemoteBranch(r: GitReach, branch: string, workRoot = os.tmpdir()) {
+  const pin = await pinOf(r.url);
+  const dir = fs.mkdtempSync(path.join(workRoot, 'cc-delete-'));
+  try {
+    await runGit(dir, ['init', '-q']);
+    await runGit(dir, [...pin, 'push', '-q', r.url, `:refs/heads/${branch}`], r.header);
+  } catch (e) {
+    if (!/remote ref does not exist|unable to delete .*: remote ref/i.test(errText(e))) throw e;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * How a push reaches a repository on this computer: its own hooks never run (the push is ours, not a
  * person's). For the remote of a clone of such a repository too (`remote.<name>.receivepack`).
@@ -478,6 +492,11 @@ export function kernelGit(o: KernelGitOptions = {}): CodeSourceConnector {
         merge_sha: r.merge_sha,
         web_url: null,
       };
+    },
+    // a change request here is the pair of branches: there is nothing to close but the branch
+    async closeMergeRequest() {},
+    async deleteBranch(config, credential, _remoteId, branch) {
+      await deleteRemoteBranch(reachOf(config, credential), branch);
     },
     async isAncestor(config, credential, _remoteId, ancestor, descendant) {
       const dir = await mirror(cacheDir, reachOf(config, credential));

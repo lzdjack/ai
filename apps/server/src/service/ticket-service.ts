@@ -76,6 +76,7 @@ import { insertRow, redact, updateRow } from '../db/write.ts';
 import { ASKED, retryAt, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
+import { retireMergeRequests } from './merge-cleanup.ts';
 import { listRunnerRows } from '../repo/runner-repo.ts';
 import { nextTicketNo, roundsWaitingEngine, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
@@ -131,6 +132,8 @@ interface Material {
     category: string | null;
     location: ReviewRequest['location'] | null;
   };
+  /** main_conflict (06 §6.5): the branch each repo (by name) merges in first, resolving conflicts */
+  merge?: Record<string, string>;
 }
 
 export const ticketNo = (seq: number | null) => (seq === null ? '' : `M-${seq}`);
@@ -196,8 +199,15 @@ export async function startRound(
     project: typeof projects.$inferSelect;
     repoSpecs: Plan['repos'];
     roundNo: number;
-    cause: 'new' | 'code_rejected' | 'mr_rejected' | 'test_rejected' | 'manual_restart';
+    cause:
+      | 'new'
+      | 'code_rejected'
+      | 'mr_rejected'
+      | 'test_rejected'
+      | 'main_conflict'
+      | 'manual_restart';
     review?: Material['review'];
+    merge?: Material['merge'];
     /** later rounds: the branch the earlier one pushed (it may carry a -2 suffix) */
     branch?: string;
     /** nothing of this ticket is on a branch yet; left out: only of a new ticket */
@@ -274,6 +284,7 @@ export async function startRound(
       title: o.ticket.title,
       body: reportOf(o.ticket),
       ...(o.review ? { review: o.review } : {}),
+      ...(o.merge ? { merge: o.merge } : {}),
     },
     envUrl: env?.entryUrl ?? null,
     envReadOnly: env?.envTier === 'production',
@@ -748,7 +759,11 @@ export async function dropWaitingDelivery(tx: Tx, ctx: ActorCtx, ticketId: strin
         eq(flowInstances.status, 'running'),
       ),
     );
-  for (const f of waiting) await pgOrchestrator.signal(tx, ctx, f.id, { type: 'cancel' });
+  for (const f of waiting) {
+    await pgOrchestrator.signal(tx, ctx, f.id, { type: 'cancel' });
+    // its open MRs are superseded, port/ branches deleted (06 §6.5)
+    await retireMergeRequests(tx, ctx, f.id);
+  }
   const unstarted = await tx
     .select({ id: releaseTasks.id })
     .from(releaseTasks)
@@ -1475,9 +1490,11 @@ export async function restartRound(
   ctx: ActorCtx,
   t: typeof tickets.$inferSelect,
   o: {
-    cause: 'code_rejected' | 'mr_rejected' | 'test_rejected';
+    cause: 'code_rejected' | 'mr_rejected' | 'test_rejected' | 'main_conflict';
     comment: string;
     roundId: string;
+    /** main_conflict: what the next round merges in first (06 §6.5) */
+    merge?: Material['merge'];
     category?: string | null;
     location?: ReviewRequest['location'] | null;
     /** the execution step the next round starts from; null: from the start */
@@ -1485,8 +1502,9 @@ export async function restartRound(
   },
 ) {
   const [round] = await tx.select().from(rounds).where(eq(rounds.id, o.roundId));
-  // the round a person sent back is a negative sample of the eval set (06 §8 item 6)
-  if (!ctx.moduleId)
+  // the round a person sent back is a negative sample of the eval set (06 §8 item 6); a conflict
+  // with main is nobody's verdict on the fix
+  if (!ctx.moduleId && o.cause !== 'main_conflict')
     await freezeEvalCase(tx, ctx, o.roundId, {
       label: 'rejected',
       cause: o.cause,
@@ -1532,6 +1550,7 @@ export async function restartRound(
       location: o.location ?? null,
     },
     ...(o.restartFrom && round ? { restart: { from: o.restartFrom, round } } : {}),
+    ...(o.merge ? { merge: o.merge } : {}),
   });
   await publish(tx, ctx, {
     entity: 'ticket',

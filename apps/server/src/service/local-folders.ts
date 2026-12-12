@@ -94,6 +94,8 @@ export function kernelLocal(): CodeSourceConnector {
     openMergeRequest: (config, _c, id, mr) => call(config, 'openMergeRequest', [id, mr]),
     getMergeRequest: (config, _c, id, iid) => call(config, 'getMergeRequest', [id, iid]),
     mergeMergeRequest: (config, _c, id, iid, m) => call(config, 'mergeMergeRequest', [id, iid, m]),
+    closeMergeRequest: (config, _c, id, iid) => call(config, 'closeMergeRequest', [id, iid]),
+    deleteBranch: (config, _c, id, branch) => call(config, 'deleteBranch', [id, branch]),
     isAncestor: (config, _c, id, a, d) => call(config, 'isAncestor', [id, a, d]),
   };
   return serveOnServer(p);

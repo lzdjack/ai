@@ -91,6 +91,7 @@ import {
 import { RUN_NODE, pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
+import { queueMrCleanup, retireMergeRequests, runMrCleanups } from './merge-cleanup.ts';
 import { assertNotRecalled } from './source-recall-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -123,11 +124,12 @@ export type Stage = 'test' | 'retest' | 'main' | 'production' | 'approval' | 'pl
 export interface DeliveryNodeConfig {
   stage: Stage;
   /**
-   * cr_merge: open / review / merge; prod_request: request; approval: approve, or upgrade_review (a
+   * cr_merge: trial (merged in a scratch clone first, 06 §6.5) / open / review / merge; prod_request: request; approval: approve, or upgrade_review (a
    * Bot's dependency upgrade sent to code review, 04 §5 rule 3); a bundle unit's relay (it waits for
    * someone allowed to release it, rule 4); package_publish / dep_upgrade (rules 2, 3)
    */
   step?:
+    | 'trial'
     | 'open'
     | 'review'
     | 'merge'
@@ -321,6 +323,7 @@ export function compileDelivery(o: {
             ...(u && direction === 'to_env' ? { target_branch: u.test_branch } : {}),
           };
           return [
+            node(unitKey(`${prefix}_mr_trial`, u), 'auto', 'cr_merge', { ...c, step: 'trial' }, u),
             node(unitKey(`${prefix}_mr_open`, u), 'auto', 'cr_merge', { ...c, step: 'open' }, u),
             node(
               unitKey(`${prefix}_mr_review`, u),
@@ -1322,14 +1325,18 @@ async function sendBack(
   ctx: ActorCtx,
   t: typeof tickets.$inferSelect,
   flow: typeof flowInstances.$inferSelect,
-  cause: 'mr_rejected' | 'test_rejected',
+  cause: 'mr_rejected' | 'test_rejected' | 'main_conflict',
   comment: string,
   restartFrom: string | null,
+  /** main_conflict: what the next round merges in first */
+  merge?: Record<string, string>,
 ) {
   const plan = flow.plan as Plan;
   const test = firstOf(plan, 'test_build');
   if (test && restartFrom === cfgOf(test).template_key) return rerunTest(tx, ctx, t, flow, test);
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'cancel' });
+  // its MRs are done with: open ones superseded, port/ branches deleted (06 §6.5)
+  await retireMergeRequests(tx, ctx, flow.id);
   const tasks = await tx
     .select()
     .from(releaseTasks)
@@ -1347,7 +1354,73 @@ async function sendBack(
     );
   for (const rt of tasks)
     await updateRow(tx, ctx, releaseTasks, rt.id, { status: 'cancelled' } as never);
-  await restartRound(tx, ctx, t, { cause, comment, roundId: flow.roundId!, restartFrom });
+  await restartRound(tx, ctx, t, {
+    cause,
+    comment,
+    roundId: flow.roundId!,
+    restartFrom,
+    ...(merge ? { merge } : {}),
+  });
+}
+
+/**
+ * 合回主分支有冲突 (06 §6.5 main_conflict), found by the trial merge or by the merge itself: the
+ * delivery ends and a new round merges main into fix/ and resolves the conflicts there. That is a code
+ * change like any other: machine checks, code review, test release and retest run again.
+ */
+export async function mainConflict(
+  tx: Tx,
+  ctx: ActorCtx,
+  flow: typeof flowInstances.$inferSelect,
+  repoId: string,
+  files: string[],
+) {
+  const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
+  const [repo] = await tx.select().from(repos).where(eq(repos.id, repoId));
+  if (!t || !repo) return;
+  const name = repo.path.split('/').pop()!;
+  const comment = tr('delivery.main_conflict_comment', {
+    repo: name,
+    branch: repo.defaultBranch,
+    files: files.slice(0, 10).join(', ') || '—',
+  });
+  await sendBack(tx, ctx, t, flow, 'main_conflict', comment, null, {
+    [name]: repo.defaultBranch,
+  });
+}
+
+/**
+ * 和测试分支有冲突、合入时才发现 (06 §6.5): the MR is superseded and the trial merge runs again, on
+ * the test branch as it is now; the conflict is resolved on a new port/ branch.
+ */
+export async function retryTrial(
+  tx: Tx,
+  ctx: ActorCtx,
+  flow: typeof flowInstances.$inferSelect,
+  mergeKey: string,
+) {
+  const [mr] = await tx
+    .select()
+    .from(mergeRequests)
+    .where(
+      and(
+        eq(mergeRequests.flowInstanceId, flow.id),
+        eq(
+          mergeRequests.repoId,
+          cfgOf((flow.plan as Plan).nodes.find((n) => n.key === mergeKey)).repo_id,
+        ),
+        eq(mergeRequests.direction, 'to_env'),
+        eq(mergeRequests.state, 'open'),
+      ),
+    );
+  if (mr) {
+    const now = await updateRow(tx, ctx, mergeRequests, mr.id, { state: 'superseded' } as never);
+    await queueMrCleanup(tx, ctx, now as typeof mergeRequests.$inferSelect);
+  }
+  await pgOrchestrator.signal(tx, ctx, flow.id, {
+    type: 'rework',
+    toNodeKey: mergeKey.replace('_mr_merge', '_mr_trial'),
+  });
 }
 
 /**
@@ -1794,6 +1867,7 @@ export async function runDeliveryNodes(db: Db, sources: SourceSettings, owner: s
       }).catch(() => {});
     }
   }
+  await runMrCleanups(db, sources, owner);
 }
 
 async function payloadOf(tx: Tx, lease: Lease) {
@@ -1871,7 +1945,9 @@ async function openMr(
       .where(and(eq(repoTargets.repoId, c.repo_id), eq(repoTargets.projectId, flow.projectId)));
     const prod =
       c.direction === 'to_main' ? await stageTask(tx, flow.id, c.env_id, c.repo_id) : null;
-    return { t: t!, slice, repo: repo!, target: target!, prod };
+    // what the trial merge before found (06 §6.5): already in, or a port/ branch to merge instead
+    const trial = await doneOutput(tx, flow.id, node.key.replace('_mr_open', '_mr_trial'));
+    return { t: t!, slice, repo: repo!, target: target!, prod, trial };
   });
   const targetBranch =
     c.direction === 'to_main'
@@ -1883,9 +1959,31 @@ async function openMr(
   const head = await o.plugin.branchHead(o.config, o.credential, remote, info.slice.branch);
   if (head !== info.slice.headSha || (info.prod && info.prod.testedFixHeadSha !== head))
     throw new Error(`fix branch moved after review: ${head ?? 'gone'}`);
+  // already_in_main: merged before (by a person, or another MR); the other repos go on (06 §6.5)
+  if (c.direction === 'to_main' && info.trial?.already_in === true)
+    return withLeaseTx(db, lease, (tx, ctx) =>
+      alreadyMerged(tx, ctx, lease, p, flow, node, {
+        ticketId: info.t.id,
+        source: info.slice.branch,
+        target: targetBranch,
+        head,
+        mergeSha: String(info.trial!.target_head ?? ''),
+      }),
+    );
+  // a conflict with the test branch was resolved on a port/ branch: that is what merges, as the
+  // trial merge pushed it
+  const port =
+    c.direction === 'to_env' && typeof info.trial?.port_branch === 'string'
+      ? { branch: info.trial.port_branch, head: String(info.trial.port_head ?? '') }
+      : null;
+  if (port) {
+    const now = await o.plugin.branchHead(o.config, o.credential, remote, port.branch);
+    if (now !== port.head) throw new Error(`port branch moved: ${now ?? 'gone'}`);
+  }
+  const source = port?.branch ?? info.slice.branch;
   const no = ticketNo(info.t.seqNo);
   const mr = await o.plugin.openMergeRequest(o.config, o.credential, remote, {
-    source: info.slice.branch,
+    source,
     target: targetBranch,
     title: `${no} ${info.t.title}`,
     description: tr('delivery.mr_description', { no, title: info.t.title }),
@@ -1909,6 +2007,7 @@ async function openMr(
       externalIid: mr.iid,
       webUrl: mr.web_url,
       headSha: mr.head_sha,
+      sourceBranch: source,
     };
     if (existing) await updateRow(tx, ctx, mergeRequests, existing.id, values as never);
     else
@@ -1918,7 +2017,6 @@ async function openMr(
         repoId: c.repo_id,
         direction: c.direction!,
         environmentId: c.direction === 'to_env' ? c.env_id : null,
-        sourceBranch: info.slice.branch,
         targetBranch,
         ...values,
       });
@@ -1938,6 +2036,46 @@ async function openMr(
       title: tr('notify.merge_review.title', { no, branch: targetBranch }),
     });
   });
+}
+
+/**
+ * already_in_main (06 §6.5): the fix/ head is in main already. The MR is recorded as merged with no
+ * MR on the platform, and its review passes by itself: there is nothing to review or merge.
+ */
+async function alreadyMerged(
+  tx: Tx,
+  ctx: ActorCtx,
+  lease: Lease,
+  p: RunNodePayload,
+  flow: typeof flowInstances.$inferSelect,
+  node: PlanNode,
+  m: { ticketId: string; source: string; target: string; head: string | null; mergeSha: string },
+) {
+  const c = cfgOf(node);
+  await insertRow(tx, ctx, mergeRequests, {
+    projectId: flow.projectId,
+    ticketId: m.ticketId,
+    repoId: c.repo_id,
+    direction: 'to_main',
+    environmentId: null,
+    sourceBranch: m.source,
+    targetBranch: m.target,
+    flowInstanceId: flow.id,
+    nodeRunId: p.node_run_id,
+    roundId: flow.roundId!,
+    headSha: m.head,
+    state: 'merged',
+    mergeSha: m.mergeSha,
+  });
+  await finish(tx, ctx, lease, p, 'done');
+  const reviewKey = node.key.replace('_mr_open', '_mr_review');
+  const gate = await waitingNode(tx, flow.id, (k) => k === reviewKey);
+  if (gate)
+    await pgOrchestrator.signal(tx, ctx, flow.id, {
+      type: 'node_finished',
+      nodeRunId: gate.id,
+      outcome: 'done',
+    });
 }
 
 /** 8 / 12: 通知 — the test version is ready to retest, or production runs the fix. */

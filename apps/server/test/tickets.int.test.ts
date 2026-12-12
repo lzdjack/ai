@@ -103,6 +103,8 @@ const fake: CodeSourceConnector = {
   openMergeRequest: () => Promise.reject(new Error('not used here')),
   getMergeRequest: () => Promise.reject(new Error('not used here')),
   mergeMergeRequest: () => Promise.reject(new Error('not used here')),
+  closeMergeRequest: () => Promise.resolve(),
+  deleteBranch: () => Promise.resolve(),
   isAncestor: () => Promise.resolve(false),
   // links look like http://git.test/<path>
   readLink: async (_c, _k, url) => {

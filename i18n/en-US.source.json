@@ -1520,6 +1520,7 @@
   "wb.rail.code_review_none": "a406513f96e8",
   "wb.rail.release_none": "c58640e8f0bd",
   "delivery.mr_description": "5cb16e87f986",
+  "delivery.main_conflict_comment": "0d65971591c9",
   "notify.merge_review.title": "68631b59d702",
   "notify.retest_ready.title": "25658cace0ee",
   "notify.retest_ready.body": "1eee8ff6fde0",

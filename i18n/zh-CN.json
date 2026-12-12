@@ -1520,6 +1520,7 @@
   "wb.rail.code_review_none": "没有代码改动",
   "wb.rail.release_none": "不需要发布",
   "delivery.mr_description": "云匠工单 {no}：{title}\n\n修复由云匠 Bot 提交，已在工作台审核通过。",
+  "delivery.main_conflict_comment": "合回主分支时，{repo} 和最新的 {branch} 有冲突（{files}）。先把 {branch} 合进修复分支、解决冲突，两边的改动都保留，再照常交付。",
   "notify.merge_review.title": "{no} 等你审核 MR：合入 {branch}",
   "notify.retest_ready.title": "{no} 可以复测了：{version}",
   "notify.retest_ready.body": "{title} · 测试环境 {url}",

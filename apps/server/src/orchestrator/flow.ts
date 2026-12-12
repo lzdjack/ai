@@ -55,6 +55,8 @@ export function workKindFor(node: PlanNode | undefined) {
     return BOT_STEP;
   // a bundle's package publish and dependency upgrade build repository code (04 §5)
   if (kind === 'package_publish' || kind === 'dep_upgrade') return BOT_STEP;
+  // a trial merge, and a test branch's conflict resolved by the Bot on a port/ branch (06 §6.5)
+  if (kind === 'cr_merge' && c.step === 'trial') return BOT_STEP;
   if (kind === 'release_deploy' && RELEASE_SLOTS.has(String(c.slot))) return RELEASE_STEP;
   if (kind === 'cr_merge' && c.step === 'merge') return RELEASE_STEP;
   if (kind === 'plugin_step') return PLUGIN_STEP;
