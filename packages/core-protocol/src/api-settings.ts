@@ -258,3 +258,58 @@ export interface AiSettingsView {
   };
   changes: { id: string; actor: string | null; at: string; fields: string[] }[];
 }
+
+// ---------- 截图和录像保留 (06 §2.10) ----------
+
+export const EVIDENCE_KEEP_FROM = ['ticket_end', 'captured'] as const;
+export type EvidenceKeepFrom = (typeof EVIDENCE_KEEP_FROM)[number];
+
+/** What a project keeps: off by default, nothing is deleted until a project manager turns it on. */
+export const EvidenceRetention = Type.Object(
+  {
+    purge: Type.Boolean(),
+    keep_days: Type.Integer({ minimum: 1, maximum: 3650 }),
+    /** ticket_end: open tickets keep everything */
+    keep_from: Type.Enum(EVIDENCE_KEEP_FROM),
+    /** the hour of the day it runs, in the workspace's timezone */
+    purge_hour: Type.Integer({ minimum: 0, maximum: 23 }),
+  },
+  closed,
+);
+export type EvidenceRetention = Static<typeof EvidenceRetention>;
+
+export const SaveEvidenceRetentionRequest = Type.Object(
+  { rev: Type.Integer({ minimum: 0 }), ...EvidenceRetention.properties },
+  closed,
+);
+export type SaveEvidenceRetentionRequest = Static<typeof SaveEvidenceRetentionRequest>;
+
+/** GET …/evidence-retention/preview: what a cleanup would delete with these settings now. */
+export const EvidenceRetentionPreviewQuery = Type.Object(
+  {
+    keep_days: EvidenceRetention.properties.keep_days,
+    keep_from: EvidenceRetention.properties.keep_from,
+  },
+  closed,
+);
+export type EvidenceRetentionPreviewQuery = Static<typeof EvidenceRetentionPreviewQuery>;
+
+/** Screenshots, videos and replays still kept (counts and bytes; replays count only in bytes). */
+export interface EvidenceUsage {
+  screenshots: number;
+  videos: number;
+  bytes: number;
+  /** when the oldest still kept was captured; null when there is none */
+  oldest_at: string | null;
+}
+
+export interface EvidenceRetentionView extends EvidenceRetention {
+  rev: number;
+  usage: EvidenceUsage;
+  /** the caller may change it (core:projects:manage) */
+  can_manage: boolean;
+}
+
+export interface EvidenceRetentionPreview extends Omit<EvidenceUsage, 'oldest_at'> {
+  tickets: number;
+}

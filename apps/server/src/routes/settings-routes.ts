@@ -1,7 +1,10 @@
-// /v1 routes of the settings pages 执行器, 我的账号 and 全局 AI (docs/01 §10; 06 §2.3, §2.4, §5.4).
+// /v1 routes of the settings pages 执行器, 我的账号 and 全局 AI (docs/01 §10; 06 §2.3, §2.4, §5.4), and
+// 项目 → 截图和录像保留 (06 §2.10).
 import {
   CreateRunnerRequest,
   CreateThisComputerRequest,
+  EvidenceRetentionPreviewQuery,
+  SaveEvidenceRetentionRequest,
   EngineScoreQuery,
   SaveEngineRouteRequest,
   RenameRunnerRequest,
@@ -24,6 +27,7 @@ import * as routes from '../service/engine-route-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { myCapabilities } from '../service/capability-service.ts';
 import { ApiFailure } from '../service/errors.ts';
+import * as retention from '../service/evidence-retention-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import { checkPersonalAccount, removePersonalAccount } from '../service/personal-accounts.ts';
 import * as admin from '../service/runner-admin-service.ts';
@@ -165,6 +169,33 @@ export function settingsRoutes(
       p(req).ws,
       p(req).id,
       (req.query as Static<typeof RevQuery>).rev,
+    ),
+  );
+
+  // ---------- 项目 → 截图和录像保留 ----------
+  const ER = '/v1/workspaces/:ws/projects/:id/evidence-retention';
+  app.get(ER, { schema: { params: Item } }, async (req) =>
+    retention.evidenceRetention(db, user(req), p(req).ws, p(req).id),
+  );
+  app.get(
+    `${ER}/preview`,
+    { schema: { params: Item, querystring: EvidenceRetentionPreviewQuery } },
+    async (req) =>
+      retention.previewEvidenceRetention(
+        db,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.query as Static<typeof EvidenceRetentionPreviewQuery>,
+      ),
+  );
+  app.put(ER, { schema: { params: Item, body: SaveEvidenceRetentionRequest } }, async (req) =>
+    retention.saveEvidenceRetention(
+      db,
+      user(req),
+      p(req).ws,
+      p(req).id,
+      req.body as Static<typeof SaveEvidenceRetentionRequest>,
     ),
   );
 }

@@ -19,7 +19,13 @@ export const SOFT_DELETABLE = [
 
 /** Flat configuration: the fields a restore_before writes back (column names). */
 export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  projects: ['risk_rules'],
+  projects: [
+    'risk_rules',
+    'evidence_purge',
+    'evidence_keep_days',
+    'evidence_keep_from',
+    'evidence_purge_hour',
+  ],
   // a plugin's settings (「插件设置」); a secret comes back only while it was not cleared
   module_configs: ['config_json'],
   environments: ['name', 'env_tier', 'entry_url', 'sort_order'],

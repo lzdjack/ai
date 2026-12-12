@@ -629,6 +629,7 @@ export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inf
   const closed = await updateRow(tx, ctx, tickets, t.id, {
     status: 'done',
     closeReason: 'cancelled',
+    closedAt: new Date(),
   } as never);
   await publish(tx, ctx, {
     entity: 'ticket',
@@ -1389,6 +1390,7 @@ export async function reviewIn(
   const empty = graph && !hasDelivery(graph);
   const fresh = await updateRow(tx, ctx, tickets, t.id, {
     status: empty ? 'done' : 'approved',
+    ...(empty ? { closedAt: new Date() } : {}),
   } as never);
   if (empty) await freezeApprovedRound(tx, ctx, round.id);
   await openPlatformConfirm(tx, ctx, reg, t);
@@ -1468,6 +1470,7 @@ async function closeTicket(
   const closed = await updateRow(tx, ctx, tickets, t.id, {
     status: 'done',
     closeReason: reason,
+    closedAt: new Date(),
   } as never);
   await publish(tx, ctx, {
     entity: 'ticket',

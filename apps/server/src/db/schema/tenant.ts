@@ -233,8 +233,24 @@ export const projects = workspaceTable(
     status: text().notNull().default('active'),
     defaultLocale: varchar({ length: 16 }).notNull().default('zh-CN'),
     riskRules: jsonb().notNull().default({}),
+    /**
+     * Bot screenshots, videos and browser replays deleted after a while (06 §2.10, 设置 → 项目 →
+     * 截图和录像保留): off by default, nothing is deleted until turned on. keep_from: counted from the
+     * day the ticket ended (open tickets keep everything) or from the day it was captured; purge_hour
+     * is in the workspace's timezone.
+     */
+    evidencePurge: boolean().notNull().default(false),
+    evidenceKeepDays: integer().notNull().default(90),
+    evidenceKeepFrom: text().notNull().default('ticket_end'),
+    evidencePurgeHour: integer().notNull().default(3),
   },
   (t) => [
+    enumCheck('projects_evidence_keep_from_check', 'evidence_keep_from', [
+      'ticket_end',
+      'captured',
+    ]),
+    check('projects_evidence_keep_days_check', sql`evidence_keep_days between 1 and 3650`),
+    check('projects_evidence_purge_hour_check', sql`evidence_purge_hour between 0 and 23`),
     uniqueIndex('projects_slug_key')
       .on(t.workspaceId, t.slug)
       .where(sql`deleted_at is null`),

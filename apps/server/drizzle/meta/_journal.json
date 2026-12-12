@@ -470,6 +470,13 @@
       "when": 1797050148437,
       "tag": "0066_node_milestone",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797079791561,
+      "tag": "0067_evidence_retention",
+      "breakpoints": true
     }
   ]
 }
