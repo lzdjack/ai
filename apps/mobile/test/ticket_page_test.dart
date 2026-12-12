@@ -162,6 +162,7 @@ Map<String, Object?> _step(String key, String? title, String status, {String? er
     {
       'attempt_no': 1,
       'auto_retry': false,
+      'returned': false,
       'status': status,
       'started_at': _now,
       'finished_at': _now,

@@ -352,6 +352,29 @@ describe('停用成员与交接（06 §2.3，P10b-3）', () => {
         scopeId: A.projectId,
       });
     });
+    // a retest by another tester does not go to who reported the ticket
+    const rule = (on: boolean) =>
+      su.query(
+        `update flow_instances f set plan = jsonb_set(f.plan, '{nodes}', (
+             select jsonb_agg(case when n->>'key' = 'retest'
+               then jsonb_set(n, '{config,other_tester}', to_jsonb($2::boolean)) else n end)
+             from jsonb_array_elements(f.plan->'nodes') n)) where f.id = $1`,
+        [s.flow, on],
+      );
+    const reporter = await one<{ id: string; u: string }>(
+      `select t.id, t.created_by as u from tickets t join flow_instances f on f.ticket_id = t.id
+           where f.id = $1`,
+      [s.flow],
+    );
+    const setReporter = (u: string) =>
+      su.query('update tickets set created_by = $2 where id = $1', [reporter.id, u]);
+    await rule(true);
+    await setReporter(id.successor);
+    const refused = await deactivate('owner', id.leaver, id.successor);
+    expect([refused.status, refused.body.code]).toEqual([409, 'member.successor_own_retest']);
+    await rule(false);
+    await setReporter(reporter.u);
+
     const live = await connect(tok('leaver'));
     // signed in on a device before being deactivated
     await su.query(`update users set password_hash = $2 where id = $1`, [

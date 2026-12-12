@@ -12,6 +12,7 @@ import {
   STEP_OUTPUT_LIMIT,
   WORKSPACE_LOST,
   attestedBytes,
+  deliveryRejected,
   isolationAtLeast,
   type IsolationTier,
   type RiskRules,
@@ -30,7 +31,7 @@ import {
   type SkillsSnapshot,
   type StepAssignment,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, like, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
   withEnrollTx,
@@ -515,6 +516,7 @@ async function assignment(
         ...(await answersFor(tx, flow.id, run.nodeKey)),
         ...(await retryNotesFor(tx, flow.id, run.nodeKey)),
       ];
+      const check = await lastRejection(tx, flow.id);
       const supplements = await supplementsFor(tx, flow.id);
       const evidence = await evidenceFor(tx, flow.id);
       config = {
@@ -522,6 +524,7 @@ async function assignment(
         material: {
           ...((config.material ?? {}) as Record<string, unknown>),
           ...(answers.length ? { answers } : {}),
+          ...(check ? { check } : {}),
           ...(supplements.length ? { supplements } : {}),
           ...(evidence.length ? { evidence } : {}),
         },
@@ -562,6 +565,29 @@ async function assignment(
     config,
     repos,
   };
+}
+
+/**
+ * What the machine check last turned this round's delivery down for (06 §5.7): the checks and the end
+ * of what each printed, for the AI step that does the work again. Null when the last check stopped
+ * for another reason.
+ */
+async function lastRejection(tx: Tx, flowId: string) {
+  const [last] = await tx
+    .select({ error: nodeRuns.errorRaw, output: nodeRuns.structuredOutput })
+    .from(nodeRuns)
+    .where(
+      and(
+        eq(nodeRuns.flowInstanceId, flowId),
+        eq(nodeRuns.status, 'failed'),
+        like(nodeRuns.errorRaw, 'replay failed: %'),
+      ),
+    )
+    .orderBy(desc(nodeRuns.createdAt))
+    .limit(1);
+  if (!last?.error || !deliveryRejected(last.error)) return null;
+  const logs = (last.output as { logs?: Record<string, string> } | null)?.logs ?? {};
+  return { error: last.error.slice(0, 1000), logs };
 }
 
 /**

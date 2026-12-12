@@ -46,6 +46,7 @@ import {
   type RunWhenFacts,
   type StartTestReleaseRequest,
   type WorkflowGraph,
+  type WorkflowNode,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
@@ -147,6 +148,8 @@ export interface DeliveryNodeConfig {
   env_id: string | null;
   release_config_id: string;
   tester_id?: string;
+  /** retest: not by who reported the ticket or works on it (06 §5.1a retest_by) */
+  other_tester?: true;
   /** approval: who may let it go on (06 §2.4 actor policy); default anyone who may release */
   approvers?: ActorPolicy;
   /** plugin_step: which tool of which plugin (06 §12.2) */
@@ -374,6 +377,7 @@ export function compileDelivery(o: {
           node('retest', 'human', 'human_gate', {
             stage: 'retest',
             ...(o.testerId ? { tester_id: o.testerId } : {}),
+            ...(needsOtherTester(s) ? { other_tester: true as const } : {}),
           }),
         );
       tested ||= !skip;
@@ -500,13 +504,32 @@ export async function allowed(
   return !!a;
 }
 
-/** Who retests when nobody is picked (release_configs.retest_policy): one person, never "anyone". */
+/** 「另一位测试复测」: the test release asks for a retest by somebody else. */
+const needsOtherTester = (n: WorkflowNode) =>
+  isTestRelease(n) && !!n.config.retest && n.config.retest_by === 'other_tester';
+
+/** Who may not retest a ticket that asks for another tester: its reporter and who works on it. */
+export const ownPeople = async (tx: Tx, ticket: { id: string; createdBy: string | null }) => [
+  ...new Set([
+    ...(ticket.createdBy ? [ticket.createdBy] : []),
+    ...(await assigneesOf(tx, ticket.id)),
+  ]),
+];
+
+/**
+ * Who retests when nobody is picked (release_configs.retest_policy): one person, never "anyone".
+ * `barred`: who may not (another tester is asked for); then only the configured testers come up by
+ * themselves, anyone else is picked.
+ */
 async function defaultTester(
   tx: Tx,
   policy: ActorPolicy | undefined,
   ticket: typeof tickets.$inferSelect,
+  barred: string[] | null = null,
 ): Promise<string | null> {
-  if (policy?.type === 'users' && policy.users?.[0]) return policy.users[0];
+  const users = policy?.type === 'users' ? (policy.users ?? []) : [];
+  if (barred) return users.find((u) => !barred.includes(u)) ?? null;
+  if (users[0]) return users[0];
   if (policy?.type === 'assignee') {
     const [a] = await tx
       .select({ userId: ticketAssignees.userId })
@@ -953,7 +976,11 @@ export function startTestRelease(
       ? envs.find((e) => e.id === req.environment_id && e.envTier === 'test_gate')
       : envs.find((e) => e.envTier === 'test_gate');
     const prodEnv = envs.find((e) => e.envTier === 'production') ?? null;
-    const testerId = req.tester_id ?? (await defaultTester(tx, rc.retestPolicy, t)) ?? userId;
+    const barred = workflowChain(graph)?.some(needsOtherTester) ? await ownPeople(tx, t) : null;
+    const testerId =
+      req.tester_id ??
+      (await defaultTester(tx, rc.retestPolicy, t, barred)) ??
+      (barred ? null : userId);
     const plan = compileDelivery({
       graph,
       conditions: roundConditions(repoSpecs, t, round.cause),
@@ -973,6 +1000,8 @@ export function startTestRelease(
     // what this template's delivery needs (06 §5.1a: no test stage, no retest, a single trunk)
     const test = inPlan(plan, 'test_build');
     if (!plan.nodes.some((n) => !n.skip)) throw new ApiFailure(409, 'delivery.no_steps');
+    if (barred && inPlan(plan, 'retest') && (!testerId || barred.includes(testerId)))
+      throw new ApiFailure(409, 'delivery.other_tester');
     if (test && (!target.testBranch || units?.some((u) => !u.test_branch)))
       throw new ApiFailure(409, 'delivery.no_test_branch');
     const providers = await providersOf(tx, plan);
@@ -1462,6 +1491,10 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
     const rec = asked.rec;
     const comment = req.comment?.trim() ?? '';
     if (req.decision === 'pass') {
+      // who was put on the ticket since does not pass their own work
+      const own = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'retest')).other_tester;
+      if (own && (await ownPeople(tx, t)).includes(userId))
+        throw new ApiFailure(403, 'retest.other_tester');
       for (const x of pending) {
         await updateRow(tx, ctx, testRecords, x.rec.id, {
           result: 'passed',
@@ -2064,6 +2097,17 @@ const STEP_OF = (n: PlanNode) => {
   return c.slot ?? c.step ?? (n.node_kind === 'human_gate' ? 'retest' : '');
 };
 
+/** The current round's template asks for another tester: who may not retest; null without the rule. */
+async function barredTesters(tx: Tx, t: typeof tickets.$inferSelect) {
+  const [round] = await tx
+    .select({ version: rounds.workflowTemplateVersionId })
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  if (!round?.version) return null;
+  const chain = workflowChain(await graphOfVersion(tx, round.version)) ?? [];
+  return chain.some(needsOtherTester) ? ownPeople(tx, t) : null;
+}
+
 /** The template of the round has a test release (who may start the delivery depends on it). */
 async function roundTests(tx: Tx, t: typeof tickets.$inferSelect) {
   const [round] = await tx
@@ -2169,6 +2213,7 @@ export function deliveryView(
             : latestOne;
       const facts = await viewFacts(tx, t);
       const history = await releaseHistory(tx, t.id);
+      const barred = await barredTesters(tx, t);
       const empty: DeliveryView = {
         ticket_id: t.id,
         flow: null,
@@ -2190,7 +2235,8 @@ export function deliveryView(
         missing_accounts: [],
         environments: facts.environments,
         config: facts.config,
-        tester_id: await defaultTester(tx, facts.rc?.retestPolicy, t),
+        tester_id: await defaultTester(tx, facts.rc?.retestPolicy, t, barred),
+        barred_testers: barred,
         bundles: [],
         people: {},
       };
@@ -2372,6 +2418,7 @@ export function deliveryView(
         environments: facts.environments,
         config: facts.config,
         tester_id: testerId,
+        barred_testers: barred,
         bundles: await bundleViews(tx, flow, plan, runs),
         people: await peopleOf(tx, [
           ...facts.userIds,

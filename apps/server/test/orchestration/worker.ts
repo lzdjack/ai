@@ -13,6 +13,7 @@ import {
 } from '../../src/db/client.ts';
 import { nodeRuns, workItems } from '../../src/db/schema/index.ts';
 import { runEffect } from '../../src/orchestrator/effects.ts';
+import { updateRow } from '../../src/db/write.ts';
 import { RUN_NODE, pgOrchestrator } from '../../src/orchestrator/flow.ts';
 import { claimWork, completeWork } from '../../src/orchestrator/queue.ts';
 import { targetApi } from './fake-target.ts';
@@ -39,6 +40,9 @@ async function handle(db: Db, lease: Lease, cfg: WorkerConfig): Promise<void> {
   console.log(`claimed ${run.nodeKey}#${run.attemptNo}`);
   const finish = (outcome: 'done' | 'failed') => async (tx: Tx, ctx: ActorCtx) => {
     await completeWork(tx, lease);
+    // the checks turned the work down, as the executor's replay says it
+    if (outcome === 'failed')
+      await updateRow(tx, ctx, nodeRuns, run.id, { errorRaw: 'replay failed: head-build-demo' });
     await pgOrchestrator.signal(tx, ctx, flowId, {
       type: 'node_finished',
       nodeRunId: run.id,

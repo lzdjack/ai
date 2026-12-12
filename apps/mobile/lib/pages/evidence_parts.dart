@@ -1048,7 +1048,11 @@ class _StepDetailState extends ConsumerState<_StepDetail> {
     final dim = mono.copyWith(color: tint(c.terminalText, .55));
     String attemptName(RoundLogAttempt x) {
       final at = x.startedAt == null ? '' : shortTimeOf(x.startedAt!, l);
-      return x.autoRetry ? l.rvLogAttemptAuto(at, x.attemptNo) : l.rvLogAttempt(at, x.attemptNo);
+      return x.autoRetry
+          ? l.rvLogAttemptAuto(at, x.attemptNo)
+          : x.returned
+              ? l.rvLogAttemptReturned(at, x.attemptNo)
+              : l.rvLogAttempt(at, x.attemptNo);
     }
 
     void copy() {

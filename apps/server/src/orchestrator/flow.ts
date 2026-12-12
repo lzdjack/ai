@@ -1,5 +1,6 @@
 // Applies advance() to the database (docs/06 §3.6). Runs inside the caller's transaction — the same
 // one as the write that produced the signal — after locking the flow instance row.
+import { deliveryRejected } from '@cloudcraft/core-protocol';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { flowInstances, nodeRuns, rounds } from '../db/schema/index.ts';
@@ -137,7 +138,11 @@ async function signal(
     {
       status: flow.status as FlowStatus,
       plan: flow.plan as Plan,
-      nodeRuns: runs.map((r) => ({ ...r, error: r.errorRaw })),
+      nodeRuns: runs.map((r) => ({
+        ...r,
+        error: r.errorRaw,
+        rejected: r.errorRaw !== null && deliveryRejected(r.errorRaw),
+      })),
     },
     s,
   );
@@ -160,6 +165,7 @@ async function signal(
           nodeKind: c.nodeKind,
           attemptNo: c.attemptNo,
           autoRetryNo: c.autoRetryNo,
+          autoReturnNo: c.autoReturnNo,
           repoId: c.repoId,
           status: c.status,
           actorUserId: ctx.actorUserId,

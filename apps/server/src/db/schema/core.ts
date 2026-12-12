@@ -101,6 +101,8 @@ export const nodeRuns = projectTable(
     attemptNo: integer().notNull().default(1),
     /** above 0: run again by itself (06 §5.8), counted since a person last sent the flow on */
     autoRetryNo: integer().notNull().default(0),
+    /** above 0: after a check sent the work back to the AI by itself (06 §5.7), counted the same way */
+    autoReturnNo: integer().notNull().default(0),
     /** per_repo fan-out (06 §5.1a); the repos table and its FK come with P3 */
     repoId: uuid(),
     /** the person whose action opened this run, null when the flow went on by itself */

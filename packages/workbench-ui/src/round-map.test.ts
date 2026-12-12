@@ -2,7 +2,7 @@ import type { RoundImage, RoundRecord, StepLogSection } from '@cloudcraft/core-p
 import { createTranslate } from '@cloudcraft/ui-kit';
 import { describe, expect, it } from 'vitest';
 import zh from '../../../i18n/zh-CN.json';
-import { helpReasonText, reasonText } from '@cloudcraft/core-protocol';
+import { deliveryRejected, helpReasonText, reasonText } from '@cloudcraft/core-protocol';
 import { imagePairs, keyLines, openingStep, verifyRows } from './round-map.ts';
 
 const t = createTranslate(zh, 'zh-CN');
@@ -112,6 +112,20 @@ describe('证据与日志的内容', () => {
     expect(helpReasonText('after 2 auto retries: executor_lost', t)).toBe(
       '已自动重跑 2 次，仍失败：执行器掉线，这一步没跑完',
     );
+    expect(helpReasonText('after 2 auto returns: replay failed: head-tests-web', t)).toBe(
+      '已自动退回 AI 改了 2 次，仍没过：没通过的检查：既有测试 · web',
+    );
+    // what the Bot can do something about goes back to it (06 §5.7)
+    for (const [error, back] of [
+      ['replay failed: head-tests-web, browser_fails_before', true],
+      ['replay failed: base-repro-web', true],
+      ['replay failed: base-build-web, head-build-web', false],
+      ['replay failed: replacement_invariants', false],
+      ['replay failed: container error', false],
+      ['gate.weakened_tests: skip web/a.test.ts', false],
+      ['diagnosis contradicted: web/a.test.ts', false],
+    ] as const)
+      expect(deliveryRejected(error), error).toBe(back);
     expect(helpReasonText('after 1 auto retries: EACCES: x', t)).toBe(
       `已自动重跑 1 次，仍失败：${t('wb.reason.other')}`,
     );

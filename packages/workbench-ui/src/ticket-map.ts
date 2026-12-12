@@ -628,11 +628,11 @@ export function ticketVM(
         since: shortTime(wr.since, t),
       });
     if (running) flow.push(...supplementFlow(r, t));
-    // steps that could not be run and started over by themselves (06 §5.8)
+    // steps that could not be run and started over, checks that sent the work back (06 §5.7, §5.8)
     for (const a of r.auto_retries)
       flow.push({
         kind: 'divider',
-        text: t('wb.flow.auto_retried', {
+        text: t(a.returned ? 'wb.flow.auto_returned' : 'wb.flow.auto_retried', {
           at: shortTime(a.at, t),
           step: a.title ?? t(`wb.step.${a.key}`),
           reason: helpReasonText(a.error ?? '', t),

@@ -35,8 +35,12 @@ export interface PlanNode {
   per_repo?: boolean;
   /** how per-repo runs join; default all_must_succeed */
   join?: 'all_must_succeed' | 'allow_partial_continue';
-  /** on failure go back to `rework_to` automatically while this node has fewer than `max_attempts` */
-  on_fail?: { rework_to: string; max_attempts: number };
+  /**
+   * when the node ran and turned the work down (`rejected`), go back to `rework_to` by itself, at
+   * most `max_returns` times since a person last sent the flow on (06 §5.7). Any other failure does
+   * not go back: doing the work again would not change it.
+   */
+  on_fail?: { rework_to: string; max_returns: number };
   /**
    * on failure (once on_fail no longer applies) the flow stays open and waits for a person to retry
    * this node or send it back, instead of failing the flow: steps with outside effects (merge,
@@ -84,6 +88,10 @@ export interface NodeRunView {
   error?: string | null;
   /** automatic retries up to this run since a person last sent the flow on */
   autoRetryNo: number;
+  /** how often on_fail sent the flow back up to this run since then */
+  autoReturnNo: number;
+  /** it failed because it ran and turned down what it checked */
+  rejected?: boolean;
 }
 
 export interface FlowView {
@@ -123,6 +131,8 @@ export type Command =
       attemptNo: number;
       /** above 0: opened by an automatic retry, or after one that went back further */
       autoRetryNo: number;
+      /** above 0: opened after on_fail sent the flow back this many times */
+      autoReturnNo: number;
       repoId: string | null;
       status: 'running' | 'waiting_human' | 'skipped' | 'skipped_inherited';
       /** skipped rows: why, and the run whose result is inherited */
@@ -151,7 +161,7 @@ export const isActive = (r: { status: string }) => ACTIVE.has(r.status);
 function open(
   plan: Plan,
   node: PlanNode,
-  no: { attemptNo: number; autoRetryNo: number },
+  no: { attemptNo: number; autoRetryNo: number; autoReturnNo: number },
   skip?: PlanSkip,
 ): Command[] {
   const { attemptNo } = no;
@@ -195,12 +205,13 @@ const lastAttempt = (runs: NodeRunView[], key: string) =>
  * the first node run even if it is compiled to be skipped: a person or a route chose it. `retries` is
  * the auto_retry_no the flow goes on with: the chosen step and those that have run before take it over
  * (an automatic retry may have gone back past them), a step reached for the first time starts at 0.
+ * `returns` is the auto_return_no, the same for every step the flow goes on with.
  */
 function enter(
   flow: FlowView,
   index: number,
   cmds: Command[],
-  { run = false, retries = 0 } = {},
+  { run = false, retries = 0, returns = 0 } = {},
 ): Command[] {
   const { nodes } = flow.plan;
   const out = [...cmds];
@@ -209,7 +220,11 @@ function enter(
     if (!n) return [...out, { type: 'finish_flow', status: 'done' }];
     const last = lastAttempt(flow.nodeRuns, n.key);
     const chosen = run && i === index;
-    const no = { attemptNo: last + 1, autoRetryNo: chosen || last > 0 ? retries : 0 };
+    const no = {
+      attemptNo: last + 1,
+      autoRetryNo: chosen || last > 0 ? retries : 0,
+      autoReturnNo: returns,
+    };
     if (!n.skip || chosen) return [...out, ...open(flow.plan, n, no)];
     out.push(...open(flow.plan, n, no, n.skip));
   }
@@ -218,7 +233,10 @@ function enter(
 const indexOf = (flow: FlowView, key: string) => flow.plan.nodes.findIndex((n) => n.key === key);
 
 function openNext(flow: FlowView, after: PlanNode, run: NodeRunView, cmds: Command[]): Command[] {
-  return enter(flow, indexOf(flow, after.key) + 1, cmds, { retries: run.autoRetryNo });
+  return enter(flow, indexOf(flow, after.key) + 1, cmds, {
+    retries: run.autoRetryNo,
+    returns: run.autoReturnNo,
+  });
 }
 
 /** Closes every active run that `cmds` does not close already. */
@@ -229,10 +247,15 @@ function closeActive(flow: FlowView, cmds: Command[] = []): Command[] {
     .map((r): Command => ({ type: 'close_node', nodeRunId: r.id, status: 'cancelled' }));
 }
 
-function rework(flow: FlowView, to: PlanNode, cmds: Command[], retries = 0): Command[] {
+function rework(
+  flow: FlowView,
+  to: PlanNode,
+  cmds: Command[],
+  by: { retries?: number; returns?: number } = {},
+): Command[] {
   return enter(flow, indexOf(flow, to.key), [...cmds, ...closeActive(flow, cmds)], {
     run: true,
-    retries,
+    ...by,
   });
 }
 
@@ -287,11 +310,16 @@ function nodeFinished(flow: FlowView, s: Extract<Signal, { type: 'node_finished'
     const used = flow.nodeRuns
       .filter((r) => r.nodeKey === to.key)
       .reduce((a, r) => (r.attemptNo > a.attemptNo ? r : a), run).autoRetryNo;
-    return rework(flow, to, cmds, Math.max(run.autoRetryNo, used) + 1);
+    return rework(flow, to, cmds, {
+      retries: Math.max(run.autoRetryNo, used) + 1,
+      returns: run.autoReturnNo,
+    });
   }
 
   const back = node.on_fail && flow.plan.nodes.find((n) => n.key === node.on_fail!.rework_to);
-  if (back && run.attemptNo < node.on_fail!.max_attempts) return rework(flow, back, cmds);
+  const rejected = siblings.every((r) => r.status !== 'failed' || r.rejected);
+  if (back && rejected && run.autoReturnNo < node.on_fail!.max_returns)
+    return rework(flow, back, cmds, { returns: run.autoReturnNo + 1 });
   if (node.hold_on_fail) return cmds;
   return [...cmds, { type: 'finish_flow', status: 'failed' }];
 }

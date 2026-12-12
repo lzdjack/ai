@@ -674,7 +674,12 @@ export function releaseVM(
 
   // —— right card ——
   const testerId = d.flow ? d.tester_id : (o.tester ?? d.tester_id);
-  const testerName = plain(testerId) || t('rel.someone');
+  // 「另一位测试复测」: nobody comes up by themselves, or only a configured tester
+  const barred = d.flow ? null : d.barred_testers;
+  const testerName =
+    plain(testerId) ||
+    o.members.find((m) => m.id === testerId)?.name ||
+    t(barred ? 'rel.tester.pick' : 'rel.someone');
   let side: ReleaseVM['side'];
   if (failed) {
     const label = steps.find((s) => s.tone === 'err')?.name ?? '';
@@ -720,7 +725,7 @@ export function releaseVM(
         id: testerId,
         name: testerName,
         sub: before
-          ? t('rel.tester.default')
+          ? t(barred ? 'rel.tester.other' : 'rel.tester.default')
           : notified
             ? retest?.status === 'done'
               ? t('rel.tester.passed', { at: passedRec ? hm(passedRec.at) : '' })
@@ -731,10 +736,10 @@ export function releaseVM(
       },
       ...(before
         ? {
-            hint: t('rel.tester.hint'),
+            hint: t(barred ? 'rel.tester.hint_other' : 'rel.tester.hint'),
             pick: {
               options: o.members.length
-                ? o.members
+                ? o.members.filter((m) => !barred?.includes(m.id))
                 : testerId
                   ? [{ id: testerId, name: testerName }]
                   : [],
@@ -743,7 +748,7 @@ export function releaseVM(
               label: t('rel.start', { env: testEnv?.name ?? t('rel.env.test') }),
               account: account(cfg?.provider_connector_id),
               who: t('rel.start_who', { who: policyText(cfg?.test_deployers, people, t) }),
-              enabled: d.can.start_test,
+              enabled: d.can.start_test && (!barred || !!testerId),
             },
           }
         : notified && testEnv
