@@ -1,4 +1,4 @@
-// Releases on the phone (定稿图 `移动端-发布`, `移动端-大包与紧急回滚` screen 1, `移动端-证据报错发布` screen 3): one
+// Releases on the phone (定稿图 `移动端-发布`, `移动端-发布-负责人审批`, `移动端-大包与紧急回滚` screen 1, `移动端-证据报错发布` screen 3): one
 // ticket's delivery as the release tab and the Dock「发布」detail show it, a cross-repo bundle's units, and the rows of
 // the Dock list. Ported from the computer: releaseVM and bundleVM from packages/workbench-ui/src/release-map.ts,
 // releaseRowVM and groupReleases from release-list.tsx, the actions from apps/desktop/src/renderer/release-tab.tsx.
@@ -63,7 +63,9 @@ class PkgRows extends PkgVM {
   const PkgRows({required this.title, required this.ref, required this.rows});
   final String title;
   final String ref;
-  final List<({bool ok, String title, String sub})> rows;
+
+  /// change: the row links to the ticket's change
+  final List<({bool ok, String title, String sub, bool change})> rows;
 }
 
 class PkgFailure extends PkgVM {
@@ -118,6 +120,34 @@ class SideNotify extends SideVM {
   final String note;
 }
 
+/// A step of the template waits for a person in charge (人工确认); its name and words are the template's own.
+class ApprovalVM {
+  const ApprovalVM({
+    required this.title,
+    required this.desc,
+    required this.waiting,
+    required this.avatar,
+    required this.who,
+    required this.sub,
+    required this.canAct,
+    required this.note,
+    required this.records,
+  });
+  final String title;
+  final String desc;
+  final String waiting;
+  final String avatar;
+  final String who;
+  final String sub;
+  final bool canAct;
+
+  /// what happens after 通过
+  final String note;
+
+  /// what approvers said on this ticket before, newest first
+  final List<({Tagged tag, String version, String who, String comment})> records;
+}
+
 class ReleaseVM {
   const ReleaseVM({
     required this.stage,
@@ -131,6 +161,7 @@ class ReleaseVM {
     required this.rollback,
     required this.pkg,
     required this.side,
+    required this.approval,
     required this.retest,
     required this.passed,
     required this.gates,
@@ -153,6 +184,9 @@ class ReleaseVM {
   final ({String id, String title, String sub})? rollback;
   final PkgVM pkg;
   final SideVM side;
+
+  /// an approval step waiting now, when this stage is the one it holds up
+  final ApprovalVM? approval;
 
   /// the test release waiting on the caller's 复测 (the computer's rail record with `decide`)
   final ({String taskId, String version, String sha})? retest;
@@ -234,6 +268,14 @@ const deliverySteps = {
 };
 
 String deliveryStepKey(String key) => key.split('@').first;
+
+/// Which environment an approval step holds up: approvalStage in packages/core-protocol/src/api-delivery.ts
+ReleaseStage approvalStage(List<String> keys, String gate) {
+  final test = {...deliverySteps[ReleaseStage.test]!.expand((g) => g), 'retest'};
+  return keys.indexOf(gate) > keys.lastIndexWhere((k) => test.contains(deliveryStepKey(k)))
+      ? ReleaseStage.production
+      : ReleaseStage.test;
+}
 
 String _two(int n) => n.toString().padLeft(2, '0');
 String hm(String? iso) {
@@ -370,7 +412,18 @@ ReleaseVM releaseVM(
   bool inPlan(String k) => node(k) != null && node(k)!.status != DeliveryNodeViewStatus.skipped;
   final hasTest = d.flow == null || inPlan('test_build');
   final mainStarted = node('main_request')?.status == DeliveryNodeViewStatus.done;
-  final st = stage ?? (mainStarted || !hasTest ? ReleaseStage.production : ReleaseStage.test);
+  // an approval step (人工确认) waiting on its approvers, and the environment it holds up
+  final keys = [for (final n in d.nodes) n.key];
+  final waitingGate = d.flow?.status == 'running'
+      ? d.nodes
+            .where((n) => n.stage == DeliveryNodeViewStage.approval && n.status == DeliveryNodeViewStatus.waitingHuman)
+            .firstOrNull
+      : null;
+  final gateStage = waitingGate == null ? null : approvalStage(keys, waitingGate.key);
+  final st = stage ?? gateStage ?? (mainStarted || !hasTest ? ReleaseStage.production : ReleaseStage.test);
+  final gate = gateStage == st ? waitingGate : null;
+  String gateName(DeliveryNodeView n) =>
+      n.step == 'upgrade_review' ? l.relApprovalUpgrade : (n.title ?? l.relApprovalStep);
   final test = st == ReleaseStage.test;
   final groups = deliverySteps[st]!;
   // retest passed and the merge back not asked for yet: the production release waits on that
@@ -461,6 +514,7 @@ ReleaseVM releaseVM(
           : l.relSubNotify;
     }
     if (err == null && failed != null && tone == StepTone.wait && i != 4) sub = l.relSubNotRun;
+    if (gate != null && i == 0 && tone == StepTone.wait) sub = l.relSubAfterApproval;
     steps.add(StepVM(nm, tone, sub));
   }
 
@@ -482,6 +536,8 @@ ReleaseVM releaseVM(
     pill = mr?.state == MergeRequestViewState.rejected || (test && rejectedTest)
         ? Tagged(TagTone.red, l.relPillRejected)
         : Tagged(TagTone.gray, l.relPillCancelled);
+  } else if (gate != null) {
+    pill = Tagged(TagTone.orange, d.can.approve ? l.relPillApprovalYou : l.relPillApprovalWait);
   } else if (awaitingMain) {
     pill = Tagged(TagTone.orange, l.relPillMainRequest);
   } else if (failedStep != null) {
@@ -550,6 +606,16 @@ ReleaseVM releaseVM(
     final effective =
         tk != null &&
         (tk.status == ReleaseTaskViewStatus.effective || tk.status == ReleaseTaskViewStatus.effectivePendingRetest);
+    if (gate != null && !effective) {
+      return EnvCard(
+        name: nm,
+        on: true,
+        tag: Tagged(TagTone.gray, l.relEnvTagNotReleased),
+        from: liveOf(e),
+        to: (text: test ? l.relEnvAfterBuild : l.relEnvRebuild, mono: false, struck: false),
+        note: l.relEnvAfterApproval,
+      );
+    }
     if (d.flow == null || tk == null) {
       return EnvCard(
         name: nm,
@@ -653,6 +719,33 @@ ReleaseVM releaseVM(
       lines: lines,
       copy: lines.map((x) => x.text).join('\n'),
     );
+  } else if (!test && gate != null && prodTask?.status != ReleaseTaskViewStatus.effective) {
+    pkg = PkgRows(
+      title: l.relPkgToProd,
+      ref: passedRec?.version == null ? '' : l.relPkgTestedVersion(passedRec!.version!),
+      rows: [
+        if (passedRec != null)
+          (
+            ok: true,
+            title: l.relGateRetest,
+            sub: [
+              plain(passedRec.testerId),
+              hm(passedRec.at),
+              if ((passedRec.comment ?? '').isNotEmpty) l.relPkgQuote(passedRec.comment!),
+            ].where((x) => x.isNotEmpty).join(' · '),
+            change: false,
+          ),
+        (
+          ok: true,
+          title: l.relPkgChange,
+          sub: [
+            l.relPkgFiles(files),
+            if (rd?.review?.result == Result.approved) l.relPkgReviewed(plain(rd!.review!.reviewerId)),
+          ].join(' · '),
+          change: true,
+        ),
+      ],
+    );
   } else if (!test) {
     pkg = PkgRows(
       title: l.relPkgVsTest,
@@ -666,6 +759,7 @@ ReleaseVM releaseVM(
           ok: true,
           title: l.relPkgSameAsTest,
           sub: l.relPkgSameSub(toMainMr?.externalIid ?? '', files, sha7(fix?.headSha)),
+          change: false,
         ),
       ],
     );
@@ -678,11 +772,17 @@ ReleaseVM releaseVM(
           : (cfg?.testBranch ?? ''),
       rows: [
         merged
-            ? (ok: true, title: l.relPkgIn, sub: l.relPkgInSub(toEnvMr?.externalIid ?? '', files, sha7(fix?.headSha)))
+            ? (
+                ok: true,
+                title: l.relPkgIn,
+                sub: l.relPkgInSub(toEnvMr?.externalIid ?? '', files, sha7(fix?.headSha)),
+                change: false,
+              )
             : (
                 ok: false,
                 title: l.relPkgWillMr(cfg?.testBranch ?? ''),
                 sub: l.relPkgWillMrSub(files, sha7(fix?.headSha), policyText(cfg?.testReviewers, people, l)),
+                change: false,
               ),
       ],
     );
@@ -737,9 +837,71 @@ ReleaseVM releaseVM(
     );
   }
 
+  // —— the approval step: who may decide, what follows, what was said before ——
+  final ApprovalVM? approval;
+  if (gate == null) {
+    approval = null;
+  } else {
+    final upgrade = gate.step == 'upgrade_review';
+    final open = gate.approvers == null || gate.approvers!.type == ActorPolicyViewType.anyone;
+    final approvers = open
+        ? (upgrade ? l.relApprovalReviewers : l.relApprovalReleasers)
+        : policyText(gate.approvers, people, l);
+    final next = keys
+        .skip(keys.indexOf(gate.key) + 1)
+        .map(deliveryStepKey)
+        .where((k) => node(k)?.status != DeliveryNodeViewStatus.skipped)
+        .firstOrNull;
+    final assignees = ticket.assignees.map((a) => a.displayName).join(l.obListSep).ifEmpty(l.relPolicyAssignee);
+    String tested(String flowId) =>
+        d.releaseTasks.where((x) => x.flowId == flowId && x.environment.tier == 'test_gate').lastOrNull?.version ?? '';
+    approval = ApprovalVM(
+      title: gateName(gate),
+      desc: upgrade ? l.relApprovalUpgradeDesc : (gate.description ?? ''),
+      waiting: d.can.approve ? l.relReviewYou : l.relResApproval,
+      avatar: d.can.approve ? plain(me) : approvers,
+      who: d.can.approve ? '${l.relYou} · ${plain(me)}' : approvers,
+      sub: gate.approvers?.type == ActorPolicyViewType.users
+          ? l.relApprovalNamed
+          : open
+          ? l.relApprovalWho(approvers)
+          : l.relApprovalWait(approvers),
+      canAct: d.can.approve,
+      note: [
+        switch (next) {
+          'main_request' => l.relApprovalThenMain(assignees),
+          'prod_request' => l.relApprovalThenProd,
+          _ => l.relApprovalThen,
+        },
+        l.mRelApprovalReject,
+      ].join(),
+      records: [
+        for (final r in d.approvalRecords)
+          (
+            tag: r.result == ApprovalRecordViewResult.approved
+                ? Tagged(TagTone.green, l.relRecPassed)
+                : Tagged(TagTone.red, l.relRecRejected),
+            version: tested(r.flowId),
+            who: '${name(r.userId)} · ${shortTime(r.at, l, at)}',
+            comment: r.comment ?? '',
+          ),
+      ],
+    );
+  }
+
   // —— 复测, the production gates ——
   final pending = d.testRecords.where((r) => r.result == TestRecordViewResult.pending && d.can.retest).firstOrNull;
   final pendingTask = pending == null ? null : d.releaseTasks.where((x) => x.id == pending.releaseTaskId).firstOrNull;
+  // the template's own approval steps stand among the gates where the plan has them
+  final mainAt = keys.indexWhere((k) => k.startsWith('main_'));
+  List<({String label, bool ok})> approvalGates({required bool before}) => [
+    for (final n in d.nodes)
+      if (n.stage == DeliveryNodeViewStage.approval &&
+          n.step == 'approve' &&
+          n.status != DeliveryNodeViewStatus.skipped &&
+          (mainAt < 0 || keys.indexOf(n.key) < mainAt) == before)
+        (label: gateName(n), ok: !mainConflict && n.status == DeliveryNodeViewStatus.done),
+  ];
   final gates = [
     (
       label: l.relGateCodeReview,
@@ -751,6 +913,7 @@ ReleaseVM releaseVM(
               ticket.status == TicketDetailStatus.done),
     ),
     (label: l.relGateRetest, ok: !mainConflict && d.prodGates.retest),
+    ...approvalGates(before: true),
     (
       label: d.prodGates.mainMerged
           ? l.relGateMainMerged
@@ -759,6 +922,7 @@ ReleaseVM releaseVM(
           : (d.can.requestMain ? l.relGateMain : l.relGateMainMerged),
       ok: !mainConflict && d.prodGates.mainMerged,
     ),
+    ...approvalGates(before: false),
   ];
 
   final rollback = rolled != null && !test
@@ -785,6 +949,7 @@ ReleaseVM releaseVM(
     rollback: rollback,
     pkg: pkg,
     side: side,
+    approval: approval,
     retest: pending == null
         ? null
         : (taskId: pending.releaseTaskId, version: pending.version ?? '', sha: sha7(pendingTask?.buildCommit)),
@@ -1091,6 +1256,14 @@ ReleaseRowVM releaseRowVM(ReleaseRow x, Map<String, String> people, L l, DateTim
       TagTone.orange,
       mineNow ? l.relListRetestYou : l.relListRetestWait(who(x.testerId)),
     ),
+    ReleaseRowState.approval => () {
+      final note = mineNow ? l.relPillApprovalYou : l.relPillApprovalWait;
+      return out(
+        TagTone.orange,
+        x.stage == ReleaseStage.production && x.testerId != null ? l.relListRetested(note) : note,
+        time: shortTime(x.at, l, now),
+      );
+    }(),
     ReleaseRowState.stale => out(TagTone.orange, l.relListStale),
     ReleaseRowState.mainRequest => out(TagTone.orange, l.relListMainRequest),
     ReleaseRowState.releaseReady => out(TagTone.orange, mineNow ? l.relListReleaseYou : l.relListReleaseWait),
@@ -1218,6 +1391,18 @@ class DeliveryNotifier extends AsyncNotifier<DeliveryView> {
       body: MergeReviewRequest(
         decision: approve ? MergeReviewRequestDecision.approve : MergeReviewRequestDecision.reject,
         expectedHeadSha: head,
+        comment: comment,
+      ),
+    ),
+  );
+
+  /// 通过 / 打回 of the approval step that waits.
+  Future<void> approval({required bool approve, String? comment}) => _did(
+    (api) => api.tickets.postWorkspacesTicketsByIdDeliveryApproval(
+      ws: _ws,
+      id: id,
+      body: ApprovalRequest(
+        decision: approve ? ApprovalRequestDecision.approve : ApprovalRequestDecision.reject,
         comment: comment,
       ),
     ),
