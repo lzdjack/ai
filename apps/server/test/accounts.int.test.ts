@@ -86,8 +86,7 @@ async function connect(token: string, workspaceId: string, since?: number) {
     `${base.replace('http', 'ws')}/v1/ws?ticket=${tk.body.ticket}${since !== undefined ? `&since=${since}` : ''}`,
   );
   ws.onmessage = (m) => got.push(JSON.parse(String(m.data)) as Json);
-  await new Promise((ok) => (ws.onopen = ok));
-  const waitFor = async (pred: (e: Json) => boolean, ms = 4000) => {
+  const waitFor = async (pred: (e: Json) => boolean, ms = 10_000) => {
     const end = Date.now() + ms;
     for (;;) {
       const hit = got.find(pred);
@@ -96,6 +95,8 @@ async function connect(token: string, workspaceId: string, since?: number) {
       await new Promise((r) => setTimeout(r, 20));
     }
   };
+  // its hello, not its opening: a socket opens before its ticket is taken, and until then it gets no changes
+  await waitFor((e) => e.op === 'hello');
   return { ws, got, waitFor, close: () => ws.close() };
 }
 const change =
@@ -440,7 +441,8 @@ describe('账号与空间（P2）', () => {
     const tk = await call('POST', '/v1/ws-ticket', { workspace_id: org }, A.token);
     const url = `${base.replace('http', 'ws')}/v1/ws?ticket=${tk.body.ticket}`;
     const ok = new WebSocket(url);
-    await new Promise((r) => (ok.onopen = r));
+    // its hello, as in connect: on a busy machine the second one could take the ticket first
+    await new Promise((r) => (ok.onmessage = r));
     const reused = new WebSocket(url);
     const code = await new Promise<number>((r) => (reused.onclose = (e) => r(e.code)));
     expect(code).toBe(4001);
