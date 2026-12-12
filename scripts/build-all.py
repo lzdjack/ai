@@ -43,6 +43,7 @@ GENERATORS = [
     ("gen-delivery-states.py",),
     ("gen-code-ask-states.py",),
     ("gen-code-seen-states.py",),
+    ("gen-workflow-retest-states.py",),
     ("gen-evidence-verify-states.py",),
     ("gen-mobile-evidence-verify-states.py",),
     ("gen-repo-remove-states.py",),  # 依赖 gen-onboard 的 onboard-pc-2
@@ -210,6 +211,7 @@ RENDERS = [
     ("v5/pc-connectors.html", "", "pages/PC-设置-连接器"),
     ("v5/pc-notify.html", "", "pages/PC-设置-通知"),
     ("v5/pc-project-workflow.html", "", "pages/PC-设置-项目-流程模板"),
+    ("v5/pc-workflow-retest-states.html", "", "pages/PC-设置-项目-流程模板-复测由谁来做", 1440, 800),
     ("v5/pc-evidence.html", "", "pages/PC-证据"),
     ("v5/pc-evidence-zoom.html", "", "pages/PC-证据大图对照"),
     ("v5/pc-edge.html", "", "pages/PC-边界状态"),
