@@ -1039,12 +1039,88 @@ def m_off_review():
     return phone(inner)
 
 
+# ============ 板：负责人审批（PC-发布-负责人审批 的同一步） ============
+_AV_ZHANG = "linear-gradient(150deg,#8FD9C0,#3FAE8C)"
+
+
+def m_ap_list():
+    tm = lambda t: f'<span class="f12 t3" style="flex:none">{t}</span>'
+    inner = f'''<div class="pad">
+  <div class="lgt" style="margin-top:8px">发布</div>
+  <div class="gh">等你确认<span>1</span></div>
+  <div class="grp glass">{row("王某", "#7FB2FF,#4C7DF0", "orange", "TK-20790 → 正式环境", "t", "复测通过 · 等你审批", tm("11:20"), 'style="color:var(--ink-orange)"')}</div>
+  <div class="gh">进行中<span>1</span></div>
+  <div class="grp glass">{row("林某", "#FFC59B,#F08A6B", "teal", "TK-20871 → 测试环境", "t", "核对生效中 · 审批 2.18.0-fix.2", tm("2 分钟"), prog=72)}</div>
+  <div class="gh">已完成<span>2</span></div>
+  <div class="grp glass">{row("张某", "#8FD9C0,#3FAE8C", "green", "TK-20811 → 正式环境", "j", "已生效 3.8.1", tm("昨天"))}{row("林某", "#FFC59B,#F08A6B", "green", "TK-20790 → 测试环境", "t", "已生效 · 王某复测通过", tm("11:20"))}</div>
+</div>{tabbar("pub", 32)}'''
+    return phone(inner)
+
+
+def _ap_head(no, tag, rnd="第 1 轮 · 王某 11:20 复测通过"):
+    return f'''{nav("发布", "TK-20790")}
+<div class="pad">
+  <div class="row" style="margin-top:2px"><div class="grow"><div class="cap">{rnd}</div><div class="lgt" style="font-size:24px">发布到正式</div></div><span class="tag tg-o" style="height:24px;font-size:12px">{tag}</span></div>
+  {_mtk("审批单撤回后状态错乱")}
+  <div class="card2" style="margin-top:8px">
+    <div class="row g8"><span class="f12 w6 grow">正式环境 <span class="tag" style="margin-left:4px;background:var(--fill);color:var(--text-2)">未发布</span></span><span class="mono f15 w6">2.17.4</span><span class="t3">{I("arrowr",14)}</span><span class="f13 w6" style="color:var(--ink-blue)">合入后重新打包</span></div>
+    <div class="row g8" style="margin-top:6px;padding-top:6px;border-top:1px solid var(--hair)"><span class="f12 t2" style="flex:none">测试环境 {no}</span><span class="f12 grow ell" style="text-align:right;color:var(--ink-green)">✓ 复测通过</span></div>
+  </div>'''
+
+
+def _ap_card(av, bg, name, who, tag):
+    """负责人审批：标题和说明取流程模板里这一步的名字和说明，橙色描边和 PC 一致。"""
+    return f'''<div class="card2" style="margin-top:10px;border:1.5px solid color-mix(in srgb,var(--orange) 60%,transparent)">
+    <div class="row g8"><span class="f15 w7 grow">负责人审批</span><span class="tag tg-o">{tag}</span></div>
+    <div class="f12 t2" style="margin-top:2px">发正式前由负责人确认</div>
+    <div class="row g10" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--hair)"><span class="av2" style="width:30px;height:30px;font-size:11px;background:{bg}">{av}</span><div class="col grow" style="min-width:0"><span class="f13 w6">{name}</span><span class="f11 t3">{who}</span></div></div>
+  </div>'''
+
+
+def _ap_pkg(no, files, quote):
+    return f'''<div class="sec2" style="margin-top:10px">要发到正式的内容<em>测过的版本 {no}</em></div>
+  <div class="grp glass">
+    <div class="ir" style="font-size:13.5px">{_mck("green","✓")}<div class="col grow" style="min-width:0"><b class="w6">测试环境复测通过</b><span class="t3 f12 ell">{quote}</span></div></div>
+    <div class="ir" style="font-size:13.5px">{_mck("green","✓")}<div class="col grow" style="min-width:0"><b class="w6">本单改动</b><span class="t3 f12 ell">{files} 个文件 · 陈某代码审核通过</span></div><span class="lnk f13" style="flex:none">看改动 ›</span></div>
+  </div>'''
+
+
+_AP_STEPS = [("wait", "1", "合回主分支", "审批通过后提 MR"), ("wait", "2", "打包上传", "tita build"), ("wait", "3", "发布到正式", "tita release · PROD"),
+             ("wait", "4", "核对生效", "读 Apollo 提交号"), ("wait", "5", "通知", "对上后发送")]
+
+
+def m_ap_mine():
+    inner = f'''{_ap_head("2.18.0-fix.1", "等你审批")}
+  {_ap_card("张某", _AV_ZHANG, "你 · 张某", "有发布权限的人都能审批", "等你")}
+  {_ap_pkg("2.18.0-fix.1", 2, "王某 · 11:20 ·「撤回后状态正常」")}
+  {_msteps(_AP_STEPS)}
+</div>
+<div class="dock2 glass">
+  <div class="f12 t3" style="padding:0 4px;line-height:1.5">通过后林某可以合回主分支；打回要写原因</div>
+  <div class="row g12"><button class="abtn a-red" style="flex:1;height:44px;justify-content:center;border-radius:14px">{I("undo",15)}打回</button><button class="abtn a-pri" style="flex:1.6;height:44px;justify-content:center;border-radius:14px">{I("check",16,2.6)}通过</button></div>
+</div>'''
+    return phone(inner)
+
+
+def m_ap_other():
+    inner = f'''{_ap_head("2.18.0-fix.2", "等审批", "第 2 轮 · 王某 16:05 复测通过")}
+  {_ap_card("张某", _AV_ZHANG, "张某", "流程里点名的审批人", "等审批")}
+  <div class="sec2" style="margin-top:10px">审批记录<em>1</em></div>
+  <div class="card2"><div class="row g8"><span class="tag tg-r">打回</span><span class="mono f13 w6 grow">2.18.0-fix.1</span><span class="f12 t3">张某 · 11:42</span></div><div class="f13 t2" style="margin-top:6px;line-height:1.5">“撤回之后审批人还收到一条待办，先一起改掉”</div></div>
+  {_ap_pkg("2.18.0-fix.2", 3, "王某 · 16:05 ·「待办也撤回了」")}
+  {_msteps(_AP_STEPS)}
+</div>'''
+    inner = f'<div style="position:absolute;inset:0;padding-top:50px;-webkit-mask-image:linear-gradient(#000 88%,transparent 97%)">{inner}</div>'
+    return phone(inner)
+
+
 BOARDS = {
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
     "code-ask2": ("移动端 · 代码改动 · 问 AI 的其他状态", [(m_ask_wait, "等回答", "一次问一个，回答前输入框不能发"), (m_ask_done, "确认之后", "卡片写执行结果，问答也记在本单 AI 对话里"), (m_ask_fail, "没回答成功", "写出原因，可以再问一次")]),
     "evidence": ("移动端 · 证据与发布", [(m_evidence, "证据", "用途、查阅状态、验证记录"), (m_error, "报错", "失败步骤 + 原文 + AI 解读"), (m_release, "发布到测试", "关掉 App 也能接着看进度")]),
     "release": ("移动端 · 发布", [(m_tkrelease, "工单 · 发布", "工单里的第 5 个标签，同一份发布详情"), (m_waittest, "等复测", "测试人本人看到通过 / 打回"), (m_prod, "发布到正式", "三项前置齐了才能点")]),
+    "approval": ("移动端 · 发布 · 负责人审批", [(m_ap_list, "发布列表", "这张单在「等你确认」里，写着等你审批"), (m_ap_mine, "等你审批", "打回和通过在底栏，不用往下翻"), (m_ap_other, "等别人审批", "没有审批权限的人只能看，看得到之前打回的原因")]),
     "rollback": ("移动端 · 大包与紧急回滚", [(m_bundle, "大包明细", "部分完成，从失败处重试"), (m_rb_preview, "紧急回滚", "看差异，本人确认"), (m_rb_result, "回滚结果", "请求、回读、业务验证分开")]),
     "notify": ("移动端 · 通知", [(m_lock, "锁屏推送", "说清哪张单、什么事，点开直达"), (m_notify, "通知设置", "核心发布失败锁定，插件告警随装随锁"), (m_dnd, "免打扰与设备", "免打扰、设备、点开去哪")]),
     "empty": ("移动端 · 空状态", [(m_empty_tk, "工单 · 还没收到单", "Bot 在等单，收单条件和采集状态"), (m_empty_pub, "发布 · 还没有发布", "审核通过后才有；配置没填先提醒"), (m_empty_ai, "AI 助手 · 第一次打开", "点一句就能问")]),

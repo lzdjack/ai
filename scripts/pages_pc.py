@@ -1970,6 +1970,56 @@ def p_mrmain():
     return lst + main + right
 
 
+# ---------- 10a 发正式前 · 负责人审批（流程模板的人工确认步骤） ----------
+def p_approval():
+    lst = pub_list("pub3").replace("测试已通过 · 待合回主分支", "复测通过 · 等你审批")
+    pipe = _pipe([("合回主分支", "wait", "审批通过后提 MR"), ("打包上传", "wait", "tita build"), ("发布到正式", "wait", "tita release"), ("核对生效", "wait", "读 Apollo 提交号"), ("通知", "wait", "对上后发送")])
+    env = f'''<div class="card row g16" style="padding:12px 16px;align-items:stretch">{_env("正式环境","2.17.4","合入后重新打包","未发布","n","审批通过后才开始",PROD_G,nxt_mono=False)}<span style="width:1px;background:var(--hair)"></span>{_env("测试环境","2.18.0-fix.1","","复测通过","g","王某 · 今天 11:20",TEST_G,True)}</div>'''
+    left = (_crow(CK(), "测试环境复测通过", "王某 · 11:20 ·「撤回后状态正常，列表也刷新了」")
+            + _crow(CK(), "本单改动", "2 个文件 · 陈某代码审核通过", "看改动 ›")
+            + _crow(CK("orange", "!"), "合回主分支时会带上别人的 1 个提交", "TK-20802 列表排序 · 已在测试环境测过", "查看 ›"))
+    card = f'''<div class="card" style="width:300px;flex:none;padding:14px 16px;display:flex;flex-direction:column;box-shadow:0 0 0 2px color-mix(in srgb,var(--orange) 55%,transparent)">
+      <div class="row g8"><span class="sec grow">负责人审批</span><span class="tag tg-o">等你</span></div>
+      <div class="row g10" style="margin-top:10px;padding:8px 10px;border-radius:12px;background:var(--fill)"><span class="av" style="width:30px;height:30px;font-size:11px;background:linear-gradient(150deg,#8FD8C9,#3FAE9A)">张某</span><div class="col grow" style="min-width:0"><span class="f13 w6">你 · 张某</span><span class="f11 t3 ell">有发布权限的人都能审批 · 流程里可点名</span></div></div>
+      <div class="f12 t2" style="margin-top:10px;line-height:1.6">发正式前由负责人确认</div>
+      <span class="grow"></span>
+      <div class="row g8" style="margin-top:12px"><button class="abtn a-red" style="height:36px;flex:none;padding:0 14px">{I("undo",14)}打回</button><button class="abtn a-pri" style="height:36px;flex:1;justify-content:center;padding:0 10px">{I("check",15,2.6)}通过</button></div>
+      <div class="f12 t3" style="margin-top:8px;line-height:1.5">通过后林某可以合回主分支；打回要写原因，修复人和 Bot 按原因开下一轮</div>
+    </div>'''
+    rows = [("负责人审批", "发正式前由负责人确认 · 有发布权限的人都能审批", "11:20 起", '<span class="tag tg-o">等审批</span>', False),
+            ("合回主分支", 'MR <span class="mono">fix/TK-20790</span> → <span class="mono">master</span> · 林某点了才提', "—", '<span class="tag tg-n">等待</span>', True),
+            ("打包上传", '<span class="mono">tita build</span> · 合入后在 master 上重新打包', "—", '<span class="tag tg-n">等待</span>', True),
+            ]
+    main = f'''<main class="glass pn grow" style="min-width:0">
+{pub_head(PROD_G, "rocket", "TK-20790 第 1 轮 → 正式环境", "王某 11:20 复测通过 · 流程要求发正式前由负责人审批", pill_c("orange", "等你审批"), tk_bar("审批单撤回后状态错乱", "TK-20790 · 测试通过 · 修复人 林某"))}
+<div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
+  {env}
+  {pipe}
+  <div class="row g14" style="align-items:stretch">
+    <div class="card grow" style="padding:14px 16px 6px;min-width:0"><div class="row g8" style="margin-bottom:6px"><span class="sec grow">要发到正式的内容</span><span class="f12 t3">测过的版本 <span class="mono">2.18.0-fix.1</span></span></div>{left}</div>
+    {card}
+  </div>
+  {_table(rows)}
+</div>
+</main>'''
+    def r(ok, t, now=False):
+        mark = CK() if ok else (CK("orange", "!") if now else EMPTY_CK)
+        return f'<div class="row g8 f13" style="padding:5px 0">{mark}<span{"" if ok else (" style=\"color:var(--ink-orange)\"" if now else " class=\"t2\"")}>{t}</span></div>'
+    prod = f'''<div class="card" style="padding:12px 14px"><div class="mini">发布到正式环境</div>
+  {r(True, "代码审核已通过")}{r(True, "测试环境复测通过")}{r(False, "负责人审批 · 等你", True)}{r(False, "合回主分支 · MR 审核通过")}
+  <button class="abtn a-sec" style="width:100%;justify-content:center;height:36px;margin-top:8px;opacity:.46">{I("rocket",14)}发布到正式环境</button>
+  <div class="f12 t3" style="margin-top:8px">正式发布人：任何人 · 主分支重新打包</div></div>'''
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">审批记录</div>
+  <div class="row g8" style="padding:6px 0"><span class="tag tg-o">等审批</span><span class="mono f12">2.18.0-fix.1</span><span class="f12 t3 grow" style="text-align:right">你 · 现在</span></div>
+  <div class="f12 t3" style="margin-top:2px;line-height:1.6">这一轮还没人审批过；打回的原因会记在这里</div></div>''',
+        prod,
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
+  <div class="log t2"><div class="ln"><span class="ts">11:20:04</span>王某复测通过 ✓</div><div class="ln"><span class="ts">11:20:05</span>到「负责人审批」</div><div class="ln"><span class="ts">11:20:05</span>已通知张某审批</div></div>
+  <div class="f12 lnk" style="margin-top:6px">查看完整日志 ›</div></div>''')
+    return lst + main + right
+
+
 # ---------- 13 待原平台确认 ----------
 def p_confirm():
     head = ticket_head("对话", title="审批单撤回后状态错乱", tid="TK-20790",
@@ -3092,6 +3142,7 @@ PAGES = {
     "tkrelease": ("工单 · 发布", "chat", p_release()),
     "prod": ("发布 · 发正式", "pub", p_prod()),
     "waittest": ("发布 · 等复测", "pub", p_waittest(), "王某"),
+    "approval": ("发布 · 负责人审批", "pub", p_approval(), "张某"),
     "pubfail": ("发布 · 失败", "pub", p_pubfail()),
     "bundle": ("大包明细", "pub", p_bundle()),
     "rollback": ("紧急回滚", "rb", p_rollback()),
