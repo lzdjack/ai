@@ -183,7 +183,11 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         {s.hint ? <span className="f12 t3">{s.hint}</span> : null}
       </div>
       <div className={`row g10 wb-person${s.pick ? ' is-pick is-focus' : ''}`}>
-        <Avatar name={s.tester.name} label={initials(s.tester.name)} size={30} />
+        <Avatar
+          name={s.tester.name}
+          label={s.tester.id ? initials(s.tester.name) : '?'}
+          size={30}
+        />
         <div className="col grow" style={{ minWidth: 0 }}>
           <span className="f13 w6">{s.tester.name}</span>
           <span className="f11 t3 ell">{s.tester.sub}</span>
@@ -196,6 +200,11 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
               value={s.tester.id ?? ''}
               onChange={(e) => a.onTester(e.target.value)}
             >
+              {s.tester.id ? null : (
+                <option value="" disabled>
+                  {t('rel.tester.pick')}
+                </option>
+              )}
               {s.pick.options.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}

@@ -461,6 +461,11 @@ export const DeliveryView = Type.Object({
   ),
   /** who retests: the flow's tester, or before it starts the default (the reporter) */
   tester_id: Nullable(Type.String()),
+  /**
+   * the template asks for another tester: who may not be picked (the reporter and who works on the
+   * ticket). Null without that rule.
+   */
+  barred_testers: Nullable(Type.Array(Type.String())),
   /** a cross-repo delivery: its bundles (test, then production), each with its units in order */
   bundles: Type.Array(BundleView),
   /** display names of everyone the view refers to */

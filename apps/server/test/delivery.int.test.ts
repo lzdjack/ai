@@ -1194,8 +1194,11 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     return p.version;
   }
   /** Starts the release and merges the fix branch into the test branch. */
-  async function toTestBranch(id: string, head: string) {
-    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+  async function toTestBranch(id: string, head: string, tester?: string) {
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, {
+      round_no: 1,
+      ...(tester ? { tester_id: tester } : {}),
+    });
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
     await waitNode(id, 'test_mr_review', 'waiting_human');
@@ -1466,14 +1469,34 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
   it('高合规：复测通过后等人工确认，确认了才去合主干；打回要写原因', async () => {
     await usePreset('high_compliance');
     const { id, head } = await approvedTicket('审批人看不到附件');
-    const { flowId, testMerge } = await toTestBranch(id, head);
+    // another tester retests: the reporter (who works on it too) does not come up and is refused
+    const otherAuth = await invitedMember('other-tester', [A.projectId]);
+    const other = (await call('GET', '/v1/me', undefined, otherAuth)).body.id as string;
+    expect(await view(id)).toMatchObject({ tester_id: null, barred_testers: [A.userId] });
+    for (const extra of [{}, { tester_id: A.userId }])
+      expect(
+        (await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1, ...extra })).body
+          .code,
+      ).toBe('delivery.other_tester');
+    const { flowId, testMerge } = await toTestBranch(id, head, other);
     await shipTest(flowId, testMerge);
     let v = await waitNode(id, 'retest', 'waiting_human');
-    const pass = await call('POST', `${ws()}/tickets/${id}/delivery/retest`, {
-      decision: 'pass',
-      release_task_id: v.release_tasks.at(-1)!.id,
-    });
-    expect(pass.status).toBe(200);
+    const decision = { decision: 'pass', release_task_id: v.release_tasks.at(-1)!.id };
+    const retest = (auth?: string) =>
+      call('POST', `${ws()}/tickets/${id}/delivery/retest`, decision, auth);
+    expect((await retest()).body.code).toBe('retest.not_tester');
+    // put on the ticket since: no longer another tester
+    await su.query(
+      `insert into ticket_assignees (workspace_id, project_id, ticket_id, user_id, source)
+         select workspace_id, project_id, id, $2, 'manual' from tickets where id = $1`,
+      [id, other],
+    );
+    expect((await retest(otherAuth)).body.code).toBe('retest.other_tester');
+    await su.query('delete from ticket_assignees where ticket_id = $1 and user_id = $2', [
+      id,
+      other,
+    ]);
+    expect((await retest(otherAuth)).status).toBe(200);
     v = await waitNode(id, 'gate_approval', 'waiting_human');
     expect(v.nodes.find((n) => n.key === 'gate_approval')).toMatchObject({
       stage: 'approval',
@@ -1487,6 +1510,8 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect((await decide({ decision: 'approve' })).status).toBe(200);
     await waitNode(id, 'main_request', 'waiting_human');
     expect((await decide({ decision: 'approve' })).body.code).toBe('approval.not_waiting');
+    // the tests below release with the reporter retesting
+    await usePreset('standard_frontend');
   }, 60_000);
 });
 
