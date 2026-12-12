@@ -119,6 +119,13 @@ export function releaseRowVM(
       );
     case 'stale':
       return out('orange', t('rel.list.stale'));
+    case 'approval': {
+      const note = t(mineNow ? 'rel.pill.approval_you' : 'rel.pill.approval_wait');
+      return out(
+        'orange',
+        x.stage === 'production' && x.tester_id ? t('rel.list.retested', { note }) : note,
+      );
+    }
     case 'main_request':
       return out('orange', t('rel.list.main_request'));
     case 'release_ready':

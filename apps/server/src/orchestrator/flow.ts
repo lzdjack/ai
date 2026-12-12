@@ -6,6 +6,7 @@ import type { ActorCtx, Tx } from '../db/client.ts';
 import { flowInstances, nodeRuns, rounds } from '../db/schema/index.ts';
 import { NotFoundError, insertRow, updateRow } from '../db/write.ts';
 import { publish } from '../service/changes.ts';
+import { approvalOpened } from '../service/delivery-service.ts';
 import { freezeApprovedRound } from '../service/eval-case-service.ts';
 import { stopRunsOf } from '../service/plugin-run-service.ts';
 import {
@@ -187,6 +188,9 @@ async function signal(
         });
         opened.set(runKey(c), run.id);
         await publishNodeRun(tx, ctx, flow.ticketId, run);
+        const node = (flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey);
+        if (c.status === 'waiting_human' && node?.config?.stage === 'approval')
+          await approvalOpened(tx, ctx, flow, node, run.id);
         break;
       }
       case 'enqueue_work': {

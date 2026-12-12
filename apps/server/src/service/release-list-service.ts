@@ -3,6 +3,7 @@
 // computed on each read from the flow's node runs, MRs, release tasks and test records.
 import {
   DELIVERY_STEPS,
+  approvalStage,
   deliveryStepKey,
   type ReleaseList,
   type ReleaseRow,
@@ -70,6 +71,8 @@ function standing(o: {
   /** the stage's merge ran into its target branch */
   conflict: boolean;
   taskStatus: string | null;
+  /** an approval step of the template (人工确认) in this stage waits on its approvers */
+  approval: boolean;
 }): Facts {
   const groups = DELIVERY_STEPS[o.stage];
   const has = (k: string) => o.plan.nodes.some((n) => deliveryStepKey(n.key) === k && !n.skip);
@@ -87,6 +90,7 @@ function standing(o: {
     step,
     stepsDone: done.filter(Boolean).length,
   });
+  if (o.approval && o.flowStatus === 'running') return at('approval');
   // a stage that got as far as its goal stays that way, whatever happens to the flow later
   if (o.stage === 'test' && has('retest') && status('retest') === 'done')
     return at('retest_passed');
@@ -312,6 +316,21 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
         const taskIn = (envId: string | null) =>
           tasks.filter((x) => x.rt.flowInstanceId === f.id && x.rt.environmentId === envId).at(-1);
         const testTask = taskIn(configOf('test_build').env_id);
+        // an approval step (人工确认) waiting now, and the stage it holds up
+        const gate =
+          f.status === 'running'
+            ? plan.nodes.find(
+                (n) =>
+                  cfgOf(n).stage === 'approval' &&
+                  latest.get(deliveryStepKey(n.key))?.status === 'waiting_human',
+              )
+            : undefined;
+        const gateStage = gate
+          ? approvalStage(
+              plan.nodes.map((n) => n.key),
+              gate.key,
+            )
+          : null;
         const record = records.find((r) => r.releaseTaskId === testTask?.rt.id);
         for (const stage of ['test', 'production'] as const) {
           const node = configOf(stage === 'test' ? 'test_build' : 'prod_build');
@@ -321,9 +340,11 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             const r = latest.get(k);
             return !!r && !!conflictOf(k, r.status, r.structuredOutput);
           });
-          // production starts to exist when the merge back can be asked for, or ran into main
+          // production starts to exist when the merge back can be asked for, or ran into main, or an
+          // approval before it waits
           if (
             !task &&
+            gateStage !== 'production' &&
             (stage === 'test' ||
               (f.status === 'running'
                 ? latest.get('main_request')?.status !== 'waiting_human'
@@ -340,6 +361,7 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             ),
             conflict,
             taskStatus: task?.rt.status ?? null,
+            approval: gateStage === stage,
           });
           const rc = configs.find((c) => c.id === node.release_config_id);
           const reviewers =
@@ -356,6 +378,12 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
               (await allowed(tx, userId, reviewers, t, 'core:tickets:review'));
           else if (s.state === 'pending_retest') waiting = record?.testerId === userId;
           else if (s.state === 'main_request') waiting = assigned;
+          else if (s.state === 'approval' && gate)
+            waiting = await theirs(
+              cfgOf(gate).approvers ?? { type: 'anyone' },
+              t,
+              cfgOf(gate).step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run',
+            );
           else if (s.state === 'release_ready' && rc)
             waiting = await theirs(
               rc.envDeployerRules.production ?? { type: 'anyone' },
@@ -367,6 +395,7 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
           const moved = DELIVERY_STEPS[stage]
             .flat()
             .concat(stage === 'test' ? ['retest'] : ['main_request', 'prod_request'])
+            .concat(gate && gateStage === stage ? [deliveryStepKey(gate.key)] : [])
             .flatMap((k) => {
               const r = latest.get(k);
               return [r?.startedAt, r?.finishedAt];

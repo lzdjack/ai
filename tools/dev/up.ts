@@ -86,7 +86,7 @@ const { app } = databaseUrls(c);
 console.log(`
 数据库    ${app.replace(/:[^:@]+@/, ':***@')}
 收件箱    http://127.0.0.1:${c.CC_MAILPIT_UI_PORT}
-SMTP      127.0.0.1:${c.CC_SMTP_PORT}
+发信到    ${c.CC_SMTP_HOST}:${c.CC_SMTP_PORT}
 模拟服务  pnpm dev 后 http://127.0.0.1:${c.CC_SIM_PORT}/
 测试环境  pnpm dev 后 http://127.0.0.1:${c.CC_SIM_ENV_PORT}/（demo-web）
 正式环境  pnpm dev 后 http://127.0.0.1:${c.CC_SIM_PROD_PORT}/

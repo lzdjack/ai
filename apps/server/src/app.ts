@@ -92,6 +92,7 @@ export function buildApp(o: {
     const send = (status: number, body: ApiError) => reply.status(status).send(body);
     const known = apiErrorOf(err, localeOf(req.headers['accept-language']));
     if (known) {
+      if (known.status >= 500) req.log.error(err);
       if (known.retryAfter) reply.header('retry-after', String(known.retryAfter));
       return send(known.status, known.body);
     }

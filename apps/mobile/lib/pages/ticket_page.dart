@@ -218,7 +218,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                               ),
                             if (_tab == 2) EvidenceTab(id: widget.id, onUnbuilt: widget.onUnbuilt),
                             if (_tab == 3) LogTab(id: widget.id),
-                            if (_tab == 4) ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt),
+                            if (_tab == 4)
+                              ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt, onChange: _openChange),
                             if (_tab == 0) ...[
                               for (final x in flow)
                                 switch (x) {

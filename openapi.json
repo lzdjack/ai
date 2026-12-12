@@ -11235,6 +11235,46 @@
           "data": {}
         }
       },
+      "ApprovalRecordView": {
+        "type": "object",
+        "required": [
+          "id",
+          "flow_id",
+          "node_key",
+          "user_id",
+          "result",
+          "comment",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "flow_id": {
+            "type": "string"
+          },
+          "node_key": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "comment": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      },
       "ApprovalRequest": {
         "type": "object",
         "required": [
@@ -13161,7 +13201,9 @@
           "finished_at",
           "error",
           "repo",
-          "conflict"
+          "conflict",
+          "approvers",
+          "description"
         ],
         "properties": {
           "key": {
@@ -13230,6 +13272,18 @@
               }
             ],
             "nullable": true
+          },
+          "approvers": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorPolicyView"
+              }
+            ],
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -13280,6 +13334,7 @@
           "merge_requests",
           "release_tasks",
           "test_records",
+          "approval_records",
           "prod_gates",
           "can",
           "restart",
@@ -13337,6 +13392,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TestRecordView"
+            }
+          },
+          "approval_records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRecordView"
             }
           },
           "prod_gates": {
@@ -17888,6 +17949,7 @@
               "review_rejected",
               "retest_rejected",
               "main_conflict",
+              "approval",
               "cancelled"
             ],
             "type": "string"

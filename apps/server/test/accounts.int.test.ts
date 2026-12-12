@@ -111,6 +111,18 @@ describe('账号与空间（P2）', () => {
   let B: Awaited<ReturnType<typeof signUp>>;
   let org = '';
 
+  it('验证码邮件发不出去：说清楚没发出去，不把服务器的原话给外面', async () => {
+    const works = settings.mailer;
+    settings.mailer = { send: () => Promise.reject(new Error('535 bad login for bot')) };
+    try {
+      const r = await call('POST', '/v1/auth/otp', { email: 'z@test.local', purpose: 'register' });
+      expect([r.status, r.body.code]).toEqual([502, 'auth.mail_failed']);
+      expect(JSON.stringify(r.body)).not.toContain('535');
+    } finally {
+      settings.mailer = works;
+    }
+  });
+
   it('邮箱验证码注册得到个人空间；建团队空间后拥有者五个动作都放行；验证码只存哈希', async () => {
     A = await signUp('a@test.local', 'Alice');
     expect(mails.at(-1)!.text).toMatch(/\d{6}/);

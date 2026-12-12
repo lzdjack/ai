@@ -1690,12 +1690,60 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     });
     expect(v.can.approve).toBe(true);
     expect(selectable(v.restart)).toEqual(['prepare', 'fix', 'verify', 'test_release']);
+    // what the card shows: the step's own words, who may decide, nobody has yet
+    expect(v.nodes.find((n) => n.key === 'gate_approval')).toMatchObject({
+      title: expect.any(String),
+      description: expect.any(String),
+      approvers: expect.objectContaining({ type: expect.any(String) }),
+    });
+    expect(v.approval_records).toEqual([]);
+    // it holds production up in Dock「发布」, and whoever works on the ticket is told
+    expect(await releaseRows(id)).toEqual([
+      ['test', 'retest_passed', 'done', true],
+      ['production', 'approval', 'waiting', true],
+    ]);
+    const told = async (event: string) =>
+      (
+        await su.query<{ user_id: string; title: string }>(
+          'select user_id, title from notifications where ref_id = $1 and event_type = $2',
+          [id, event],
+        )
+      ).rows;
+    expect(await told('approval_waiting')).toMatchObject([{ user_id: A.userId }]);
     const decide = (body: Record<string, unknown>) =>
       call('POST', `${ws()}/tickets/${id}/delivery/approval`, body);
     expect((await decide({ decision: 'reject' })).body.code).toBe('review.comment_required');
-    expect((await decide({ decision: 'approve' })).status).toBe(200);
-    await waitNode(id, 'main_request', 'waiting_human');
-    expect((await decide({ decision: 'approve' })).body.code).toBe('approval.not_waiting');
+    // sent back: the reason stays on record, and the ticket starts over from the step picked
+    const no = await decide({ decision: 'reject', comment: '附件权限要再改', restart_from: 'fix' });
+    expect(no.status).toBe(200);
+    v = await view(id);
+    expect(v.can.approve).toBe(false);
+    expect(v.approval_records).toMatchObject([
+      {
+        node_key: 'gate_approval',
+        user_id: A.userId,
+        result: 'rejected',
+        comment: '附件权限要再改',
+      },
+    ]);
+    expect((await decide({ decision: 'approve' })).body.code).toBe('delivery.not_running');
+
+    // approved: the merge back can be asked for
+    const next = await approvedTicket('审批人看不到备注');
+    const again = await toTestBranch(next.id, next.head, other);
+    await shipTest(again.flowId, again.testMerge);
+    v = await waitNode(next.id, 'retest', 'waiting_human');
+    const pass = { decision: 'pass', release_task_id: v.release_tasks.at(-1)!.id };
+    expect(
+      (await call('POST', `${ws()}/tickets/${next.id}/delivery/retest`, pass, otherAuth)).status,
+    ).toBe(200);
+    await waitNode(next.id, 'gate_approval', 'waiting_human');
+    const yes = () =>
+      call('POST', `${ws()}/tickets/${next.id}/delivery/approval`, { decision: 'approve' });
+    expect((await yes()).status).toBe(200);
+    v = await waitNode(next.id, 'main_request', 'waiting_human');
+    expect(v.approval_records).toMatchObject([{ result: 'approved', user_id: A.userId }]);
+    expect((await yes()).body.code).toBe('approval.not_waiting');
     // the tests below release with the reporter retesting
     await usePreset('standard_frontend');
   }, 60_000);
