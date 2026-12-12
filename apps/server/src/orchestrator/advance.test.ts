@@ -162,6 +162,15 @@ describe('advance() 推进函数', () => {
           const next = commands.find((c) => c.type === 'open_node');
           const autoRetry =
             failing && next && next.autoRetryNo > failing.autoRetryNo ? failingNode! : undefined;
+          // …or the step goes on without the repo that failed, as its join allows
+          const order = (key?: string) => plan.nodes.findIndex((x) => x.key === key);
+          const wentOn =
+            !!failing &&
+            !!next &&
+            failingNode!.join === 'allow_partial_continue' &&
+            flow.nodeRuns.some((r) => group(r) === group(failing) && r.status === 'done') &&
+            order(next.nodeKey) > order(failing.nodeKey);
+          const sentBack = !!failing && !!next && !autoRetry && !wentOn;
           const terminalBefore = flow.status !== 'running';
           flow = apply(flow, commands, nextId);
 
@@ -207,10 +216,10 @@ describe('advance() 推进函数', () => {
             const used = (retries.get(autoRetry.key) ?? 0) + 1;
             retries.set(autoRetry.key, used);
             expect(used).toBeLessThanOrEqual(autoRetry.auto_retry ?? 0);
-          } else if (signal.type === 'rework' || (failing && next)) retries.clear();
+          } else if (signal.type === 'rework' || sentBack) retries.clear();
           // only a step that turned the work down sends it back by itself, at most max_returns times
           if (signal.type === 'rework' && commands.length) returns = 0;
-          else if (failing && next && !autoRetry) {
+          else if (sentBack) {
             const joined = flow.nodeRuns.filter((r) => group(r) === group(failing));
             expect(joined.every((r) => r.status !== 'failed' || r.rejected)).toBe(true);
             expect(++returns).toBeLessThanOrEqual(failingNode!.on_fail!.max_returns);
