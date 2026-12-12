@@ -25,5 +25,12 @@ export default defineConfig({
       'tools/**/*.test.ts',
     ],
     passWithNoTests: true,
+    // Vitest 默认开「核数 − 1」个进程，而每个集成测试文件还要占一份 PostgreSQL 的 CPU。8 核的开发机上
+    // 4 个比 7 个更快（约 115 秒对 140～175 秒），单条用例的耗时也短一截（docs/07 §7.1）。
+    maxWorkers: '50%',
+    // 集成用例是几百到几千次串行的库往返，耗时随机器负载成比例变长：两个工作目录同时跑全量、另有 8 个
+    // 线程占满 CPU 时，没单独写超时的最慢一条约 9.5 秒，这里取它的 3 倍。真要更久的用例自己写。
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });
