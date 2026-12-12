@@ -2701,6 +2701,8 @@
   "wfe.p.back_hint": "366cdb98363e",
   "wfe.p.retest": "f306088d0b87",
   "wfe.p.retest_sub": "8aa52954ad21",
+  "wfe.p.retest_other": "1115e95fba3c",
+  "wfe.p.retest_other_sub": "f0ad25ce511b",
   "wfe.p.merge_main": "56ded0740837",
   "wfe.p.merge_main_sub": "6d5d14ea880b",
   "wfe.p.plugin_none": "abfe7c2addce",

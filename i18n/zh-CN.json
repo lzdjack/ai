@@ -2701,6 +2701,8 @@
   "wfe.p.back_hint": "打回时还能临时改选",
   "wfe.p.retest": "发测试后要复测",
   "wfe.p.retest_sub": "复测没过会回到下面选的那一步",
+  "wfe.p.retest_other": "由另一位测试复测",
+  "wfe.p.retest_other_sub": "提单人和修复人不能复测",
   "wfe.p.merge_main": "发正式时合回主干",
   "wfe.p.merge_main_sub": "关掉就要在前面放一步「合并到主干」",
   "wfe.p.plugin_none": "还没装提供步骤的插件，这一步发布不了",
