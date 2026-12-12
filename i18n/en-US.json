@@ -151,6 +151,7 @@
   "error.auth.password_change_expired": "Password change timed out. Sign in again",
   "error.auth.password_same": "The new password must differ from the initial password",
   "error.auth.mail_off": "Email is disabled, so verification codes can't be sent",
+  "error.auth.mail_failed": "The verification email couldn't be sent. Try again later, or contact your admin if it keeps failing",
   "error.auth.invite_only": "Invite only. Ask an admin for an invite link",
   "error.auth.reset_link_forbidden": "Admins can't reset passwords here. Ask the member to reset theirs by email",
   "error.auth.reset_link_invalid": "This reset link is no longer valid",

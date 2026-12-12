@@ -156,6 +156,7 @@
   "error.auth.password_change_expired": "9398a8f33681",
   "error.auth.password_same": "4b612c2c831e",
   "error.auth.mail_off": "83fb3dbdf211",
+  "error.auth.mail_failed": "575d27e864dd",
   "error.auth.invite_only": "b837cec0857b",
   "error.auth.reset_link_forbidden": "d13d56b2cfda",
   "error.auth.reset_link_invalid": "ef7a1364c26b",

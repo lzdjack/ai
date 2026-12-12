@@ -142,11 +142,18 @@ export async function requestOtp(db: Db, s: AccountSettings, req: OtpRequest, ip
       : existing?.status === 'active'
         ? ['mail.reset.subject', 'mail.reset.body']
         : ['mail.reset.none_subject', 'mail.reset.none_body'];
-  await s.mailer.send({
-    to: email,
-    subject: tr(subject!),
-    text: tr(text!, { code, minutes: OTP_TTL_MINUTES }),
-  });
+  try {
+    await s.mailer.send({
+      to: email,
+      subject: tr(subject!),
+      text: tr(text!, { code, minutes: OTP_TTL_MINUTES }),
+    });
+  } catch (e) {
+    // the reason is for whoever runs the server (logged), not for the person waiting for a code
+    const failure = new ApiFailure(502, 'auth.mail_failed');
+    failure.cause = e;
+    throw failure;
+  }
 }
 
 async function checkOtp(db: Db, s: AccountSettings, email: string, purpose: string, code: string) {

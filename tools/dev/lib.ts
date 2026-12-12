@@ -39,8 +39,21 @@ const LLM_BLOCK = [
   'CC_LLM_API_KEY=',
 ];
 
+/** 真实发信配置块（06 §10.1）。留空时邮件只进本机的 mailpit；值由用户自己填，Claude 不经手 */
+const SMTP_BLOCK = [
+  '# 真实发信，由你自己填写，Claude 不经手。留空时邮件只进本机测试邮箱。填好后跑 pnpm mail:check <收件邮箱> 自检',
+  'CC_SMTP_HOST=',
+  '# 465（一连上就加密）或 587（先连上再加密）',
+  'CC_SMTP_PORT=',
+  'CC_SMTP_USER=',
+  '# 密码，有的服务叫授权码或 API 密钥',
+  'CC_SMTP_PASSWORD=',
+  '# 发件人，域名要先在发信服务里验证过，例如 "云匠 <no-reply@example.com>"（带引号）',
+  'CC_SMTP_FROM=',
+];
+
 /**
- * .env 不存在就生成模板；已存在则只补缺失的项（自动生成的密钥、模型接入块），不动用户写的值。
+ * .env 不存在就生成模板；已存在则只补缺失的项（自动生成的密钥、模型接入块、真实发信块），不动用户写的值。
  * 旧模板里留空的 OPENAI_API_KEY= 行换成模型接入块。
  */
 export function ensureEnvFile(dir: string): { created: boolean; added: string[] } {
@@ -53,6 +66,9 @@ export function ensureEnvFile(dir: string): { created: boolean; added: string[] 
     lines.push(
       '# 云匠本地配置（docs/07 §4.5）。这个文件不进仓库，只在本机。',
       ...LLM_BLOCK,
+      '',
+      ...SMTP_BLOCK,
+      '',
       '# 模型代理每日花费上限（美元），到上限后熔断',
       'CC_LLM_DAILY_BUDGET_USD=5',
       '',
@@ -70,6 +86,10 @@ export function ensureEnvFile(dir: string): { created: boolean; added: string[] 
             .replace(/^OPENAI_API_KEY=\s*$/m, LLM_BLOCK.join('\n')),
         );
       else lines.push('', ...LLM_BLOCK);
+    }
+    if (!/^CC_SMTP_HOST=/m.test(text)) {
+      added.push('真实发信（CC_SMTP_*，可以留空）');
+      lines.push('', ...SMTP_BLOCK);
     }
   }
   for (const k of GENERATED_SECRETS)
@@ -123,7 +143,7 @@ export function composeEnv(c: Config): NodeJS.ProcessEnv {
     'CC_PG_SUPERUSER_PASSWORD',
     'CC_PG_MIGRATOR_PASSWORD',
     'CC_PG_APP_PASSWORD',
-    'CC_SMTP_PORT',
+    'CC_MAILPIT_SMTP_PORT',
     'CC_MAILPIT_UI_PORT',
   ] as const;
   const picked = Object.fromEntries(keys.map((k) => [k, String(c[k])]));

@@ -156,6 +156,7 @@
   "error.auth.password_change_expired": "改密码的时间过了，请重新登录",
   "error.auth.password_same": "新密码不能和初始密码一样",
   "error.auth.mail_off": "这里没有开通邮件，收不到验证码",
+  "error.auth.mail_failed": "验证码邮件没发出去，请稍后再试；一直不行就联系管理员",
   "error.auth.invite_only": "这里只能凭邀请加入，请向管理员要邀请链接",
   "error.auth.reset_link_forbidden": "这里不能由管理员重置密码，请让成员自己用邮箱找回",
   "error.auth.reset_link_invalid": "这个重置链接已失效",

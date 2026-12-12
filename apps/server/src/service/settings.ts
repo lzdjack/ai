@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Config } from '@cloudcraft/config';
 import type { AccountSettings } from './account-service.ts';
 import type { OpsSettings } from './ops-service.ts';
-import { smtpMailer } from './mailer.ts';
+import { smtpMailer, smtpSecurity, type SmtpOptions } from './mailer.ts';
 import { modelProxy } from './model-proxy.ts';
 import type { PushSettings } from './push-channels.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
@@ -13,16 +13,24 @@ import { kernelConnectors } from './plugins.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
 import type { SourceSettings } from './source-service.ts';
 
+/** The mail server codes go out through (CC_SMTP_*). */
+export const smtpOptions = (c: Config): SmtpOptions => ({
+  host: c.CC_SMTP_HOST,
+  port: c.CC_SMTP_PORT,
+  from: c.CC_SMTP_FROM ?? 'CloudCraft <no-reply@cloudcraft.local>',
+  security: c.CC_SMTP_SECURITY ?? smtpSecurity(c.CC_SMTP_HOST, c.CC_SMTP_PORT),
+  timeoutMs: c.CC_SMTP_TIMEOUT_MS,
+  ...(c.CC_SMTP_USER && c.CC_SMTP_PASSWORD
+    ? { login: { user: c.CC_SMTP_USER, password: c.CC_SMTP_PASSWORD } }
+    : {}),
+});
+
 export function accountSettings(c: Config, over: Partial<AccountSettings> = {}): AccountSettings {
   return {
     authSecret: c.CC_AUTH_SECRET,
     otpPepper: c.CC_OTP_PEPPER,
     rateLimitPerHour: c.CC_AUTH_RATE_LIMIT_PER_HOUR,
-    mailer: smtpMailer({
-      host: c.CC_SMTP_HOST,
-      port: c.CC_SMTP_PORT,
-      from: 'CloudCraft <no-reply@cloudcraft.local>',
-    }),
+    mailer: smtpMailer(smtpOptions(c)),
     publicUrl: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
     deployMode: c.CC_DEPLOY_MODE,
     registerMode: c.CC_REGISTER_MODE,
