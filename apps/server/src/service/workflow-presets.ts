@@ -37,8 +37,8 @@ function node(s: NodeSpec, i: number): WorkflowNode {
 const chain = (nodes: WorkflowNode[]): WorkflowEdge[] =>
   nodes.slice(1).map((n, i) => ({ from: nodes[i]!.key, to: n.key, kind: 'next', condition: null }));
 
-const FRONTEND_TOOLS = ['read_code', 'browser', 'save_evidence', 'edit_code', 'submit_delivery'];
-const BACKEND_TOOLS = ['read_code', 'save_evidence', 'edit_code', 'submit_delivery'];
+const FRONTEND_TOOLS = ['browser', 'edit_code', 'submit_delivery'];
+const BACKEND_TOOLS = ['edit_code', 'submit_delivery'];
 
 const prepare: NodeSpec = { key: 'prepare', phase: 'execution', node_kind: 'host_prepare' };
 const fix = (tools: string[], milestones: string): NodeSpec => ({
@@ -85,7 +85,7 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   standard_frontend: [
     prepare,
     fix(FRONTEND_TOOLS, 'frontend'),
-    verify(['build', 'unit', 'replay']),
+    verify(['build', 'typecheck', 'unit', 'replay']),
     review,
     testRelease,
     prodRelease,
@@ -102,7 +102,7 @@ const SPECS: Record<WorkflowPreset, NodeSpec[]> = {
   single_trunk: [
     prepare,
     fix(FRONTEND_TOOLS, 'frontend'),
-    verify(['build', 'unit', 'replay']),
+    verify(['build', 'typecheck', 'unit', 'replay']),
     review,
     {
       key: 'main_merge',

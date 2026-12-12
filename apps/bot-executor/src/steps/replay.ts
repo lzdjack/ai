@@ -6,6 +6,8 @@
 // are fingerprinted (sha256) at this first replay so later rounds can tell when the bot touched them.
 // The Bot's tests may not have got weaker (test-guard), and the repro tests frozen in earlier rounds must
 // still pass (ratchet); a person's change is not held to either, it counts as high risk instead.
+// Which of the general checks run (build, typecheck, tests, the browser replay) is the template's choice
+// (config.checks); the repro tests and the frozen ones always run.
 // Only a passing replay pushes the fix/ branch (checks before push). A diagnosis (no code has to change)
 // pushes nothing: its tests, if any, must pass on the code as it is.
 import crypto from 'node:crypto';
@@ -27,6 +29,7 @@ import {
   type RepoSpec,
   type StepAssignment,
   type StepLogSection,
+  type VerifyCheck,
 } from '@cloudcraft/core-protocol';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { OUT, WORK, agentSandbox, sh, type Sandbox } from '../sandbox/sandbox.ts';
@@ -153,7 +156,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
     if (!ws || !delivery || !changes)
       return fail(`${WORKSPACE_LOST}: no delivery here`, {}, [], true);
     const spec = new Map<string, RepoSpec>(ws.repos.map((r) => [r.name, r]));
-    const browser = (delivery as { browser_repro?: BrowserRepro }).browser_repro;
+    // the checks the template picked; a plan that names none runs all of them
+    const picked = (step.config as { checks?: VerifyCheck[] }).checks;
+    const wants = (c: VerifyCheck) => !picked || picked.includes(c);
+    const browser = wants('replay')
+      ? (delivery as { browser_repro?: BrowserRepro }).browser_repro
+      : undefined;
     const target = browser ? spec.get(browser.repo) : undefined;
     const envUrl = (step.config as { env_url?: string }).env_url;
     if (browser) {
@@ -226,6 +234,9 @@ export function replayStep(o: ReplayOptions): StepHandler {
           `${spec.get(repo)!.test_command} ${files.map(sh).join(' ')}`,
         ),
       );
+    const typechecks = (r: RepoSpec) => wants('typecheck') && !!r.typecheck_command;
+    const tests = (r: RepoSpec) => wants('unit') && !!r.test_command;
+    const builds = (r: RepoSpec) => wants('build') && !!r.build_command;
     const script = [
       `git config --global --add safe.directory '*'`,
       // base: the code before the fix, with only the bot's repro tests taken from the fix
@@ -254,15 +265,18 @@ export function replayStep(o: ReplayOptions): StepHandler {
       ...changes.flatMap((c) => {
         const r = spec.get(c.repo)!;
         return [
-          ...(r.typecheck_command
-            ? [run(`head-typecheck-${c.repo}`, c.repo, r.typecheck_command)]
+          ...(typechecks(r) ? [run(`head-typecheck-${c.repo}`, c.repo, r.typecheck_command!)] : []),
+          ...(tests(r) ? [run(`head-tests-${c.repo}`, c.repo, r.test_command!)] : []),
+          // the repo of a browser repro is built already
+          ...(builds(r) && c.repo !== browser?.repo
+            ? [run(`head-build-${c.repo}`, c.repo, r.build_command)]
             : []),
-          ...(r.test_command ? [run(`head-tests-${c.repo}`, c.repo, r.test_command)] : []),
         ];
       }),
-      // leave the work tree on the branch again
+      // leave the work tree on the branch again, without what a build wrote
       ...changes.map(
-        (c) => `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q -f ${sh(ws.state.branch)}`,
+        (c) =>
+          `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q -f ${sh(ws.state.branch)} && git clean -fdq`,
       ),
     ].join('\n');
     // tests and builds at base and at the fix: one run, under a build slot (06 §5.3a)
@@ -360,7 +374,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
           })
         : null;
 
-    const verdict = {
+    // what was not run, not picked or without a command, is not claimed
+    const general = (kind: 'build' | 'typecheck' | 'tests', runs: (r: RepoSpec) => boolean) => {
+      const on = changes.filter((c) => runs(spec.get(c.repo)!));
+      return on.length ? { [kind]: on.every((c) => passes(`head-${kind}-${c.repo}`)) } : {};
+    };
+    const verdict: Record<string, boolean> = {
       ...(repos.length
         ? {
             repro_fails_before: repos.every((x) => fails(`base-repro-${x}`)),
@@ -377,12 +396,9 @@ export function replayStep(o: ReplayOptions): StepHandler {
               invariantsHold(runs.head.invariants),
           }
         : {}),
-      typecheck: changes.every(
-        (c) => !spec.get(c.repo)!.typecheck_command || passes(`head-typecheck-${c.repo}`),
-      ),
-      tests: changes.every(
-        (c) => !spec.get(c.repo)!.test_command || passes(`head-tests-${c.repo}`),
-      ),
+      ...general('build', builds),
+      ...general('typecheck', typechecks),
+      ...general('tests', tests),
       ...(ratchet && ratchet.ok !== null ? { ratchet: ratchet.ok } : {}),
     };
     const ok = r.exitCode !== null && Object.values(verdict).every(Boolean);

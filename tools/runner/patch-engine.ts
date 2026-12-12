@@ -1,6 +1,7 @@
 // An engine plugin for drills that must not call a model (pnpm runner:browser): in the real round
 // sandbox (round network, relay, the workspace mounted) it applies the patches it is configured with and
-// calls submit_delivery through the relay, the way an agent would. Loaded by the executor through
+// calls submit_delivery through the relay, the way an agent would; a step that wants the bug shown
+// first gets the repro tests alone through submit_repro before the rest goes in. Loaded by the executor through
 // CC_AGENT_RUNTIME like any engine (docs/06 §11.4); it only proves the host side, not an agent.
 // With `ask` it first asks people through ask_user (06 §5.6) and patches only once the task it is
 // given carries an answer. With `supplement` it waits for a person's note first and answers it. With `diagnosis` it changes nothing but its `patches` (new test files) and
@@ -43,21 +44,39 @@ fetch(process.env.CC_RELAY + "/tools/ack_supplement", {
 const SCRIPT = `exec 2>&1; node -e '
 const fs = require("fs"), cp = require("child_process"), os = require("os"), path = require("path");
 const patch = path.join(os.tmpdir(), "fix.patch");
-const patches = JSON.parse(Buffer.from(process.env.CC_PATCHES, "base64").toString());
-for (const [repo, p] of Object.entries(patches)) {
-  fs.writeFileSync(patch, p);
-  const git = (args, stdio) => cp.execFileSync("git", ["-c", "safe.directory=*", ...args], { cwd: path.join(process.env.CC_WORK, repo), stdio });
-  // a later round starts from the pushed fix branch: a patch that is already in is skipped
-  let applied = false;
-  try { git(["apply", "--reverse", "--check", patch], "ignore"); applied = true; } catch {}
-  if (applied) console.log("already applied: " + repo);
-  else git(["apply", patch], "inherit");
-}
-fetch(process.env.CC_RELAY + "/tools/" + process.env.CC_SUBMIT, {
-  method: "POST",
-  headers: { "content-type": "application/json", authorization: "Bearer " + process.env.CC_TOKEN },
-  body: Buffer.from(process.env.CC_DELIVERY, "base64").toString(),
-}).then(async (r) => { console.log("SUBMIT " + r.status + " " + (await r.text()).slice(0, 300)); process.exit(r.ok ? 0 : 1); });
+const env = (k) => Buffer.from(process.env[k], "base64").toString();
+const patches = JSON.parse(env("CC_PATCHES"));
+const repro = process.env.CC_REPRO ? JSON.parse(env("CC_REPRO")) : null;
+const post = (tool, body) =>
+  fetch(process.env.CC_RELAY + "/tools/" + tool, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + process.env.CC_TOKEN },
+    body,
+  }).then(async (r) => { console.log(tool + " " + r.status + " " + (await r.text()).slice(0, 300)); return r.ok; });
+// only: the repro tests alone; skip: all but them; neither: the whole patch
+const apply = (part) => {
+  for (const [repo, p] of Object.entries(patches)) {
+    fs.writeFileSync(patch, p);
+    const git = (args, stdio) => cp.execFileSync("git", ["-c", "safe.directory=*", ...args], { cwd: path.join(process.env.CC_WORK, repo), stdio });
+    const tests = (repro?.repro_tests ?? []).filter((f) => f.startsWith(repo + "/")).map((f) => f.slice(repo.length + 1));
+    const args = part === "only" ? tests.map((f) => "--include=" + f) : part === "skip" ? tests.map((f) => "--exclude=" + f) : [];
+    if (part === "only" && !tests.length) continue;
+    // a later round starts from the pushed fix branch: a patch that is already in is skipped
+    let applied = false;
+    try { git(["apply", "--reverse", "--check", ...args, patch], "ignore"); applied = true; } catch {}
+    if (applied) console.log("already applied: " + repo);
+    else git(["apply", ...args, patch], "inherit");
+  }
+};
+(async () => {
+  // the step asks for the bug to be shown first (06 §5.1): the repro tests go in and are handed in alone
+  if (repro) {
+    apply("only");
+    if (!(await post("submit_repro", JSON.stringify(repro)))) process.exit(1);
+    apply("skip");
+  } else apply();
+  process.exit((await post(process.env.CC_SUBMIT, env("CC_DELIVERY"))) ? 0 : 1);
+})();
 '`;
 
 const plugin: AgentRuntimePlugin = {
@@ -113,6 +132,15 @@ const plugin: AgentRuntimePlugin = {
         const ask = !!cfg.ask && !message.includes('<material source="answer">');
         const diagnosis = message.includes('<material source="review">') ? null : cfg.diagnosis;
         const tool = ask ? 'ask_user' : diagnosis ? 'submit_diagnosis' : 'submit_delivery';
+        // a gated step takes the repro first: what the delivery names as its repro
+        const d = cfg.delivery as { repro_tests?: string[]; browser_repro?: unknown };
+        const repro =
+          !ask && !diagnosis && ctx.tools.some((t) => t.name === 'submit_repro')
+            ? {
+                repro_tests: d.repro_tests ?? [],
+                ...(d.browser_repro ? { browser_repro: d.browser_repro } : {}),
+              }
+            : null;
         emit({
           type: 'tool_start',
           tool,
@@ -127,6 +155,7 @@ const plugin: AgentRuntimePlugin = {
                   CC_PATCHES: b64(diagnosis ? (diagnosis.patches ?? {}) : cfg.patches),
                   CC_DELIVERY: b64(diagnosis ? diagnosis.submit : cfg.delivery),
                   CC_SUBMIT: tool,
+                  ...(repro ? { CC_REPRO: b64(repro) } : {}),
                 }),
             CC_RELAY: ctx.relay.url,
             CC_TOKEN: ctx.relay.token,

@@ -9,6 +9,7 @@ export const AdapterCapabilities = Type.Object({
   supportsMidRunSteer: Type.Boolean(),
   supportsThinkingStream: Type.Boolean(),
   supportsExactTokenCost: Type.Boolean(),
+  /** goes on with an earlier step's session from a copy of that step's stateDir (06 §5.1 ai_phase) */
   supportsCrossNodeResume: Type.Boolean(),
   supportsContextHook: Type.Boolean(),
 });
@@ -79,8 +80,13 @@ export interface AgentStartContext {
   tools: HostToolDecl[];
   /** fixed instructions; the engine appends them to its own system prompt */
   systemPrompt: string;
-  /** host directory for the engine's files and session state, kept for the whole round */
+  /**
+   * host directory for the engine's files and session state, kept for the whole round; with
+   * capabilities.supportsCrossNodeResume the session in it may be the one of an earlier step, copied
+   */
   stateDir: string;
+  /** the step may not change files: the engine leaves its own editing tools out */
+  readOnly?: boolean;
   /** continue the session kept in stateDir instead of starting a new one */
   resume: boolean;
   /** engine settings, validated against manifest.configSchema */

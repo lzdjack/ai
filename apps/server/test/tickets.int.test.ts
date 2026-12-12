@@ -1150,7 +1150,7 @@ describe('流程模板（P8a）：改模板只影响下一轮', () => {
 
     // structure errors block publishing: no code review, an AI step that cannot submit
     const bad = structuredClone(w2.graph);
-    bad.nodes.find((n) => n.key === 'fix')!.config.allowed_tools = ['read_code'];
+    bad.nodes.find((n) => n.key === 'fix')!.config.allowed_tools = ['browser'];
     bad.nodes = bad.nodes.filter((n) => n.key !== 'review');
     bad.edges = bad.edges
       .filter((e) => e.to !== 'review' && e.from !== 'review')
@@ -2413,6 +2413,43 @@ describe('我来接手（M1b）', () => {
       repos: { remote_head: string; bot_files: string[] }[];
     };
     expect(info.repos[0]).toMatchObject({ remote_head: head, bot_files: ['M src/sort.ts'] });
+  });
+
+  it('进度条里程碑：心跳报到哪一步就记到哪一步，只认领着活的执行器；写回时带上最后一个', async () => {
+    const tk = await create('milestones while fixing');
+    const prepare = (await take(tk.flow_id))!;
+    const fix = nextOf(await done(prepare, {}));
+    expect(fix.node_key).toBe('fix');
+    type Step = { key: string; status: string; milestones?: string[]; milestone?: string | null };
+    const fixStep = async () =>
+      ((await detail(tk.id)).rounds[0]!.steps as Step[]).find((x) => x.key === 'fix')!;
+    const milestones = (await fixStep()).milestones!;
+    expect(milestones.length).toBeGreaterThan(2);
+    expect(await fixStep()).toMatchObject({ status: 'running', milestone: null });
+    const lease = { work_item_id: fix.work_item_id, lease_token: fix.lease_token };
+    const report = (work_item_id: string, milestone: string) =>
+      rpc(server, runnerAuth, 'heartbeatAndPoll', {
+        free_slots: 0,
+        leases: [lease],
+        progress: [{ work_item_id, milestone }],
+      });
+    // work this executor does not hold is not written
+    expect((await report(crypto.randomUUID(), milestones[2]!)).status).toBe(200);
+    expect((await fixStep()).milestone).toBeNull();
+    await report(fix.work_item_id, milestones[1]!);
+    expect((await fixStep()).milestone).toBe(milestones[1]);
+    const r = await rpc(server, runnerAuth, 'completeRoundStep', {
+      work_item_id: fix.work_item_id,
+      lease_token: fix.lease_token,
+      fence: fix.fence,
+      outcome: 'failed',
+      error: 'engine crashed',
+      output: {},
+      milestone: milestones[2],
+      take_next: false,
+    });
+    expect(r.status).toBe(200);
+    expect((await fixStep()).milestone).toBe(milestones[2]);
   });
 
   it('取消工单：已领走的步骤写回被拒', async () => {

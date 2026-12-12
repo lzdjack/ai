@@ -1077,7 +1077,13 @@ export function ticketDetail(
             const last = runs
               .filter((x) => x.flowInstanceId === flowId && x.nodeKey === n.key)
               .sort((a, b) => b.attemptNo - a.attemptNo)[0];
-            return { key: n.key, title: n.title ?? null, status: last?.status ?? 'pending' };
+            const milestones = (n.config?.milestones as string[] | undefined) ?? [];
+            return {
+              key: n.key,
+              title: n.title ?? null,
+              status: last?.status ?? 'pending',
+              ...(milestones.length ? { milestones, milestone: last?.milestone ?? null } : {}),
+            };
           });
       };
       const autoRetriesOf = (flowId: string | null) => {

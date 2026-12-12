@@ -218,6 +218,21 @@ export async function getNodeRunWithFlow(tx: Tx, nodeRunId: string) {
   return row!;
 }
 
+/** The step run behind a work item this runner holds the lease of, or null. */
+export async function heldRunOf(tx: Tx, runnerId: string, workItemId: string) {
+  const [w] = await tx
+    .select({ payload: workItems.payload })
+    .from(workItems)
+    .where(
+      and(
+        eq(workItems.id, workItemId),
+        eq(workItems.leaseOwner, leaseOwner(runnerId)),
+        eq(workItems.status, 'leased'),
+      ),
+    );
+  return (w?.payload as { node_run_id?: string } | undefined)?.node_run_id ?? null;
+}
+
 /** Locks the flow a work item belongs to. */
 export async function lockFlowOfWork(tx: Tx, workItemId: string) {
   await tx.execute(sql`
