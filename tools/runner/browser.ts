@@ -13,18 +13,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
-import {
-  accountSettings,
-  PLAN_SCHEMA_VERSION,
-  schema,
-  signAccessToken,
-  type Plan,
-} from '@cloudcraft/server';
-import { SIM_ENV_ACCOUNTS, SIM_ENV_PASSWORD } from '@cloudcraft/sim';
-import { eq } from 'drizzle-orm';
+import { PLAN_SCHEMA_VERSION, type Plan } from '@cloudcraft/server';
+import { SIM_ENV_PASSWORD } from '@cloudcraft/sim';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import {
-  DEMO_NAMESPACE,
   DEMO_REPOS,
   ROOT,
   browserReproOf,
@@ -34,6 +26,7 @@ import {
 } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { demoRepoSpec, fail, printBrowserVerdict, sec, startHarness, waitFor } from './harness.ts';
+import { envLogin } from './login.ts';
 
 const bugId = process.argv.slice(2).find((a) => /^B\d+$/.test(a)) ?? 'B001';
 const withLogin = process.argv.includes('--login');
@@ -42,9 +35,12 @@ const c = loadConfig();
 const bug = loadBugs().find((b) => b.id === bugId) ?? fail(`题库里没有 ${bugId}`);
 const repro = browserReproOf(bug) ?? fail(`${bugId} 没有参考浏览器复现物（verify.browser）`);
 
-await seedDemoRepos(c);
-const env = await deployDemoEnv(c);
+// its own namespace, rebuilt each run: a release drill may have merged the fix into demo/ already
+const NAMESPACE = 'browser-drill';
+await seedDemoRepos(c, { namespace: NAMESPACE, reset: true });
 await withSim(c, async (simBase) => {
+  // inside the same simulator: one started just for deploying would be gone, its address with it
+  const env = await deployDemoEnv(c);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-runner-browser-'));
   // the AI node always registers its round with the model proxy; this drill never calls a model
   const proxy = await startLlmProxy({
@@ -59,72 +55,13 @@ await withSim(c, async (simBase) => {
   });
   const h = await startHarness(c, { leaseSeconds: 30 });
   // what the executor prints, to check that no password got into it
-  const setLogin = (on: boolean) =>
-    fetch(`${simBase}/__sim/envs/test/auth`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ require_login: on }),
-    });
-  /** the test environment asks to sign in; an account of it is registered the way people do */
-  const loginAccount = async () => {
-    const token = signAccessToken(accountSettings(c), h.team.user);
-    const call = async (method: string, p: string, body?: unknown) => {
-      const res = await fetch(`${h.server}${p}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(body ? { 'content-type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      if (!res.ok) throw new Error(`${method} ${p} → ${res.status} ${JSON.stringify(json)}`);
-      return json;
-    };
-    await setLogin(true);
-    const base = `/v1/workspaces/${h.team.ws}/projects/${h.team.project}`;
-    const envs = (await call('GET', `${base}/environments`)).items as {
-      id: string;
-      env_code: string;
-    }[];
-    const envId =
-      envs.find((e) => e.env_code === 'test')?.id ??
-      ((
-        await call('POST', `${base}/environments`, {
-          env_code: 'test',
-          name: '测试环境',
-          env_tier: 'test_gate',
-          entry_url: env.url,
-        })
-      ).id as string);
-    const user = SIM_ENV_ACCOUNTS[0].username;
-    const made = await call('POST', `${base}/environments/${envId}/accounts`, {
-      role_name: ROLE,
-      credential_type: 'password',
-      account_name: user,
-      secret: SIM_ENV_PASSWORD,
-      data_permission: 'read_write',
-    });
-    const a = made.account as { id: string };
-    const [row] = await h.asOwner((tx) =>
-      tx.select().from(schema.envAccounts).where(eq(schema.envAccounts.id, a.id)),
-    );
-    const ref = row!.secretId;
-    return [
-      {
-        role: ROLE,
-        account_name: user,
-        credential_type: 'password' as const,
-        credential_ref: ref,
-        read_only: false,
-      },
-    ];
-  };
+  let login: Awaited<ReturnType<typeof envLogin>> | null = null;
   const printed: string[] = [];
   const log = console.log;
   console.log = (...a: unknown[]) => (printed.push(a.map(String).join(' ')), log(...a));
   try {
-    const accounts = withLogin ? await loginAccount() : [];
+    login = withLogin ? await envLogin(c, h, simBase, env.url, ROLE) : null;
+    const accounts = login?.accounts ?? [];
     console.log(`· ${bug.id} [${bug.level}] ${bug.title}`);
     console.log(`· 测试环境 ${env.url}（${env.deployed === 'now' ? '刚部署' : '已部署'}）`);
     h.startExecutor({
@@ -139,7 +76,7 @@ await withSim(c, async (simBase) => {
     );
     const plan: Plan = {
       plan_schema_version: PLAN_SCHEMA_VERSION,
-      repos: DEMO_REPOS.map((name) => demoRepoSpec(simBase, name)),
+      repos: DEMO_REPOS.map((name) => demoRepoSpec(simBase, name, NAMESPACE)),
       nodes: [
         { key: 'prepare', kind: 'auto', node_kind: 'host_prepare' },
         {
@@ -150,7 +87,7 @@ await withSim(c, async (simBase) => {
             material: { title: bug.title, body: bug.report },
             ...(withLogin
               ? {
-                  allowed_tools: ['submit_delivery', 'browser'],
+                  allowed_tools: ['browser', 'edit_code', 'submit_delivery'],
                   browser: { env_url: env.url, read_only: false },
                   env_accounts: accounts,
                 }
@@ -211,19 +148,25 @@ await withSim(c, async (simBase) => {
     );
     if (shots) console.log(`✓ 修前修后截图：${shots}`);
     if (withLogin) {
-      const said = printed.join('\n');
-      if (!/browser_login 200 .*Signed in as/.test(said))
-        throw new Error('Bot 没有用环境账号登录成功');
-      if (said.includes(SIM_ENV_PASSWORD)) throw new Error('执行器输出里出现了密码');
-      console.log(`✓ Bot 按角色「${ROLE}」登录，回放修前修后都先登录；执行器输出里没有密码`);
+      const used = (fix?.structuredOutput as { browser?: { signed_in_as?: string[] } } | null)
+        ?.browser?.signed_in_as;
+      if (!used?.includes(ROLE)) throw new Error('Bot 没有用环境账号登录成功');
+      // the replay passing at all says it signed in: the environment shows the sign-in page otherwise
+      const said = [...printed, JSON.stringify(fix?.structuredOutput), JSON.stringify(out)].join(
+        '\n',
+      );
+      if (said.includes(SIM_ENV_PASSWORD)) throw new Error('执行器输出或步骤结果里出现了密码');
+      console.log(
+        `✓ 测试环境要登录：Bot 按角色「${ROLE}」登录，回放修前修后都先登录；执行器输出和步骤结果里没有密码`,
+      );
     }
-    console.log(`  （fix/ 分支已推到模拟 GitLab ${DEMO_NAMESPACE}/${bug.runIn}）`);
+    console.log(`  （fix/ 分支已推到模拟 GitLab ${NAMESPACE}/${bug.runIn}）`);
   } catch (e) {
     console.error(`\n✗ ${(e as Error).message}`);
     process.exitCode = 1;
   } finally {
     console.log = log;
-    if (withLogin) await setLogin(false).catch(() => {});
+    await login?.restore();
     await h.close();
     await proxy.close();
     fs.rmSync(scratch, { recursive: true, force: true });
