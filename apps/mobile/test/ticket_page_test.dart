@@ -316,6 +316,7 @@ Map<String, Object?> _node(String key, String stage, String status) => {
   'finished_at': status == 'done' ? _now : null,
   'error': null,
   'repo': null,
+  'conflict': null,
 };
 
 Map<String, Object?> _env(String id, String name, String tier, String live, {Map<String, Object?>? rolledBack}) => {
@@ -478,6 +479,7 @@ Map<String, Object?> _releaseRow(String ticket, String title, String state, Stri
   'step': null,
   'steps_done': 5,
   'mine': true,
+  'conflict': false,
   'person_id': 'u1',
   'assignee_id': 'u1',
   'reviewers': null,

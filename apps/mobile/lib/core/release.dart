@@ -78,14 +78,7 @@ sealed class SideVM {
 }
 
 class SideTester extends SideVM {
-  const SideTester({
-    required this.name,
-    required this.sub,
-    this.hint,
-    this.start,
-    this.entry,
-    this.note,
-  });
+  const SideTester({required this.name, required this.sub, this.hint, this.start, this.entry, this.note});
   final String name;
   final String sub;
   final String? hint;
@@ -225,14 +218,14 @@ class BundleVM {
 /// DELIVERY_STEPS in packages/core-protocol/src/api-delivery.ts
 const deliverySteps = {
   ReleaseStage.test: [
-    ['test_mr_open', 'test_mr_review', 'test_mr_merge'],
+    ['test_mr_trial', 'test_mr_open', 'test_mr_review', 'test_mr_merge'],
     ['test_build', 'test_publish'],
     ['test_release'],
     ['test_verify'],
     ['test_notify'],
   ],
   ReleaseStage.production: [
-    ['main_mr_open', 'main_mr_review', 'main_mr_merge'],
+    ['main_mr_trial', 'main_mr_open', 'main_mr_review', 'main_mr_merge'],
     ['prod_build', 'prod_publish'],
     ['prod_release'],
     ['prod_verify'],
@@ -271,8 +264,12 @@ const _nodeOrder = [
   DeliveryNodeViewStatus.skipped,
 ];
 
+/// A merge refused for a conflict is no failure to retry (06 §6.5): the trial merge runs again, or
+/// the next round resolves it. Same as release-map.ts.
+bool _failed(DeliveryNodeView n) => n.status == DeliveryNodeViewStatus.failed && n.conflict == null;
+
 StepTone _groupTone(List<DeliveryNodeView> nodes) {
-  if (nodes.any((n) => n.status == DeliveryNodeViewStatus.failed)) return StepTone.err;
+  if (nodes.any(_failed)) return StepTone.err;
   if (nodes.any((n) => n.status == DeliveryNodeViewStatus.waitingHuman)) return StepTone.you;
   if (nodes.isNotEmpty && nodes.every((n) => n.status == DeliveryNodeViewStatus.done)) return StepTone.ok;
   if (nodes.any((n) => n.status == DeliveryNodeViewStatus.running || n.status == DeliveryNodeViewStatus.done)) {
@@ -379,6 +376,11 @@ ReleaseVM releaseVM(
   // retest passed and the merge back not asked for yet: the production release waits on that
   final awaitingMain = !test && d.flow?.status == 'running' && inPlan('main_request') && !mainStarted;
   final cancelled = d.flow?.status == 'cancelled';
+  // the merge ran into its target branch (06 §6.5): into main this release ended, the next round resolves it
+  final conflictNode = nodesOf(test ? ['test_mr_trial', 'test_mr_merge'] : ['main_mr_trial', 'main_mr_merge'])
+      .where((n) => n.conflict != null)
+      .firstOrNull;
+  final mainConflict = !test && cancelled && conflictNode != null;
   final task = test ? testTask : prodTask;
   final mr = test ? toEnvMr : toMainMr;
   final env = test ? testEnv : prodEnv;
@@ -386,10 +388,7 @@ ReleaseVM releaseVM(
   // only this stage's failure: the other environment's card is not where it is retried
   final failed = d.nodes
       .where(
-        (n) =>
-            n.status == DeliveryNodeViewStatus.failed &&
-            d.flow?.status == 'running' &&
-            groups.expand((g) => g).contains(deliveryStepKey(n.key)),
+        (n) => _failed(n) && d.flow?.status == 'running' && groups.expand((g) => g).contains(deliveryStepKey(n.key)),
       )
       .firstOrNull;
   ReleaseStepView? stepOf(ReleaseStepViewSlot slot) => task?.steps.where((s) => s.slot == slot).lastOrNull;
@@ -405,7 +404,12 @@ ReleaseVM releaseVM(
     final ns = nodesOf(g);
     final nm = _stepName(l, st, i);
     final tone = d.flow != null ? _groupTone(ns) : StepTone.wait;
-    final err = ns.where((n) => n.status == DeliveryNodeViewStatus.failed).firstOrNull;
+    final err = ns.where(_failed).firstOrNull;
+    if (mainConflict && tone != StepTone.ok && i == 0) {
+      // the merge back ran into main: the next round resolves it
+      steps.add(StepVM(nm, StepTone.err, l.relSubMainConflict(round + 1)));
+      continue;
+    }
     if (cancelled && tone != StepTone.ok) {
       // a flow sent back: the MR step shows who sent it back, the rest never ran
       steps.add(
@@ -472,6 +476,8 @@ ReleaseVM releaseVM(
     pill = Tagged(TagTone.gray, l.relPillBefore);
   } else if (test && retest?.status == DeliveryNodeViewStatus.done) {
     pill = Tagged(TagTone.green, l.relPillRetestPassed);
+  } else if (mainConflict) {
+    pill = Tagged(TagTone.red, l.relPillMainConflict);
   } else if (cancelled) {
     pill = mr?.state == MergeRequestViewState.rejected || (test && rejectedTest)
         ? Tagged(TagTone.red, l.relPillRejected)
@@ -655,7 +661,13 @@ ReleaseVM releaseVM(
           : toMainMr != null
           ? '!${toMainMr.externalIid ?? ''} → ${toMainMr.targetBranch}'
           : '',
-      rows: [(ok: true, title: l.relPkgSameAsTest, sub: l.relPkgSameSub(toMainMr?.externalIid ?? '', files, sha7(fix?.headSha)))],
+      rows: [
+        (
+          ok: true,
+          title: l.relPkgSameAsTest,
+          sub: l.relPkgSameSub(toMainMr?.externalIid ?? '', files, sha7(fix?.headSha)),
+        ),
+      ],
     );
   } else {
     final merged = toEnvMr?.state == MergeRequestViewState.merged || steps[0].tone == StepTone.ok;
@@ -726,26 +738,26 @@ ReleaseVM releaseVM(
   }
 
   // —— 复测, the production gates ——
-  final pending = d.testRecords
-      .where((r) => r.result == TestRecordViewResult.pending && d.can.retest)
-      .firstOrNull;
+  final pending = d.testRecords.where((r) => r.result == TestRecordViewResult.pending && d.can.retest).firstOrNull;
   final pendingTask = pending == null ? null : d.releaseTasks.where((x) => x.id == pending.releaseTaskId).firstOrNull;
   final gates = [
     (
       label: l.relGateCodeReview,
+      // into main ran into a conflict: the next round passes review and retest again (06 §6.5)
       ok:
-          d.prodGates.codeReview ||
-          ticket.status == TicketDetailStatus.approved ||
-          ticket.status == TicketDetailStatus.done,
+          !mainConflict &&
+          (d.prodGates.codeReview ||
+              ticket.status == TicketDetailStatus.approved ||
+              ticket.status == TicketDetailStatus.done),
     ),
-    (label: l.relGateRetest, ok: d.prodGates.retest),
+    (label: l.relGateRetest, ok: !mainConflict && d.prodGates.retest),
     (
       label: d.prodGates.mainMerged
           ? l.relGateMainMerged
           : node('main_mr_review')?.status == DeliveryNodeViewStatus.waitingHuman
           ? l.relGateMainWaiting
           : (d.can.requestMain ? l.relGateMain : l.relGateMainMerged),
-      ok: d.prodGates.mainMerged,
+      ok: !mainConflict && d.prodGates.mainMerged,
     ),
   ];
 
@@ -985,10 +997,7 @@ BundleVM? _bundleVM(
   final first = tasks.where((x) => b.units.any((u) => u.releaseTaskId == x.id)).firstOrNull;
   return BundleVM(
     no: b.no,
-    meta: [
-      envName,
-      if (first != null) hm(first.createdAt),
-    ].join(' · '),
+    meta: [envName, if (first != null) hm(first.createdAt)].join(' · '),
     pill: pill,
     units: units,
     failed: bad == null
@@ -1062,7 +1071,11 @@ ReleaseRowVM releaseRowVM(ReleaseRow x, Map<String, String> people, L l, DateTim
     ReleaseRowState.before => out(TagTone.orange, l.relListBefore),
     ReleaseRowState.mergeReview => out(
       TagTone.orange,
-      mineNow ? l.relListReviewYou(step(0)) : l.relListReviewWait(policyText(x.reviewers, people, l)),
+      x.conflict
+          ? (mineNow ? l.relListConflictYou : l.relListConflictWait(policyText(x.reviewers, people, l)))
+          : mineNow
+          ? l.relListReviewYou(step(0))
+          : l.relListReviewWait(policyText(x.reviewers, people, l)),
     ),
     ReleaseRowState.releasing => out(
       TagTone.teal,
@@ -1095,6 +1108,7 @@ ReleaseRowVM releaseRowVM(ReleaseRow x, Map<String, String> people, L l, DateTim
     ReleaseRowState.effective => out(TagTone.green, l.relListEffective(shortTime(x.at, l, now), x.version ?? '')),
     ReleaseRowState.retestRejected => out(TagTone.red, l.relListRetestRejected(who(x.testerId))),
     ReleaseRowState.reviewRejected => out(TagTone.red, l.relListReviewRejected),
+    ReleaseRowState.mainConflict => out(TagTone.red, l.relListMainConflict(x.roundNo + 1)),
     _ => out(TagTone.gray, l.relPillCancelled),
   };
 }
@@ -1213,8 +1227,7 @@ class DeliveryNotifier extends AsyncNotifier<DeliveryView> {
   Future<void> requestMain() => _did((api) => api.tickets.postWorkspacesTicketsByIdDeliveryMain(ws: _ws, id: id));
 
   /// 发布到正式环境
-  Future<void> releaseProd() =>
-      _did((api) => api.tickets.postWorkspacesTicketsByIdDeliveryProduction(ws: _ws, id: id));
+  Future<void> releaseProd() => _did((api) => api.tickets.postWorkspacesTicketsByIdDeliveryProduction(ws: _ws, id: id));
 
   /// 从…重试: the failed node, or a bundle unit's.
   Future<void> retry(String nodeKey) => _did(
