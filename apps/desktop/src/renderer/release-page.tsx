@@ -26,7 +26,7 @@ export function ReleasePage(p: {
   /** something changed by an action here: read the list again */
   onChanged: () => void;
   /** 「进入工单 ›」: the ticket's own release tab; its conversation for the next round */
-  onOpenTicket: (ticketId: string, at?: 'chat') => void;
+  onOpenTicket: (ticketId: string, at?: 'chat' | 'code') => void;
   /** a project's release parameters are not filled: 「去配置」 opens its settings */
   onConfigure?: () => void;
   /** 「看回滚详情 ›」: the emergency rollback page on that rollback; null while no plugin offers it */
@@ -71,6 +71,7 @@ export function ReleasePage(p: {
     bare: true,
     onRollback: p.onRollback ?? null,
     onOpenTicket: ticketId ? () => p.onOpenTicket(ticketId, 'chat') : null,
+    onOpenChange: ticketId ? () => p.onOpenTicket(ticketId, 'code') : null,
     onChanged: () => {
       p.onChanged();
       if (ticketId) void loadDetail(ticketId);

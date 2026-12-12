@@ -2,6 +2,7 @@
 // §12.3, §12.5). Pure: what is shown is computed from the flow's node runs, MRs, release tasks and test
 // records on every read; nothing here decides what the caller may do — `can` does.
 import {
+  approvalStage,
   DELIVERY_STEPS,
   deliveryStepKey,
   type ActorPolicyView,
@@ -45,7 +46,8 @@ export interface ReleaseVM {
         kind: 'rows';
         title: string;
         ref: string;
-        rows: { tone: 'ok' | 'blue'; title: string; sub: string }[];
+        /** change: the row links to the ticket's change */
+        rows: { tone: 'ok' | 'blue'; title: string; sub: string; change?: boolean }[];
       }
     | { kind: 'failure'; title: string; lines: { text: string; err?: boolean }[]; copy: string }
     | {
@@ -79,6 +81,17 @@ export interface ReleaseVM {
         noteFirst: boolean;
         head: string;
       }
+    | {
+        /** a step of the template waits for a person in charge (人工确认, PC-发布-负责人审批) */
+        kind: 'approval';
+        /** the template's own name of the step */
+        title: string;
+        waiting: string;
+        approver: { name: string; who: string; sub: string };
+        desc: string;
+        canAct: boolean;
+        note: string;
+      }
     | { kind: 'retry'; tester: { name: string; sub: string }; label: string; note: string }
     | { kind: 'notify'; names: string; who: string; note: string }
     | {
@@ -103,6 +116,10 @@ export interface ReleaseVM {
     }[];
   };
   rail: {
+    /** 测试记录, or while an approval step waits 审批记录 */
+    title: string;
+    /** shown under the records */
+    hint?: string;
     records: {
       tone: TagTone;
       tag: string;
@@ -113,7 +130,8 @@ export interface ReleaseVM {
       decide?: string;
     }[];
     highlightRecords: boolean;
-    gates: { label: string; ok: boolean }[];
+    /** you: waits on a person now; main: the merge back, with its button */
+    gates: { label: string; ok: boolean; you?: boolean; main?: boolean }[];
     mainRequest?: { label: string; note: string };
     prod: { enabled: boolean; account?: string; who: string };
     highlightProd: boolean;
@@ -374,7 +392,18 @@ export function releaseVM(
   const inPlan = (k: string) => node(k) !== undefined && node(k)!.status !== 'skipped';
   const hasTest = !d.flow || inPlan('test_build');
   const mainStarted = node('main_request')?.status === 'done';
-  const stage: ReleaseVM['stage'] = o.stage ?? (mainStarted || !hasTest ? 'production' : 'test');
+  // an approval step (人工确认) waiting on its approvers, and the environment it holds up
+  const keys = d.nodes.map((n) => n.key);
+  const waitingGate =
+    d.flow?.status === 'running'
+      ? d.nodes.find((n) => n.stage === 'approval' && n.status === 'waiting_human')
+      : undefined;
+  const gateStage = waitingGate ? approvalStage(keys, waitingGate.key) : null;
+  const stage: ReleaseVM['stage'] =
+    o.stage ?? gateStage ?? (mainStarted || !hasTest ? 'production' : 'test');
+  const gate = gateStage === stage ? waitingGate : undefined;
+  const gateName = (n: DeliveryNodeView) =>
+    n.step === 'upgrade_review' ? t('rel.approval.upgrade') : (n.title ?? t('rel.approval.step'));
   const groups = DELIVERY_STEPS[stage].map((g) => [...g]);
   // retest passed and the merge back not asked for yet: the production release waits on that
   const awaitingMain =
@@ -491,6 +520,7 @@ export function releaseVM(
             ? t('rel.sub.not_sent')
             : t('rel.sub.notify');
     if (!err && failed && tone === 'wait' && i !== 4) sub = t('rel.sub.not_run');
+    if (gate && i === 0 && tone === 'wait') sub = t('rel.sub.after_approval');
     if (mainConflict && tone !== 'ok') {
       // the merge back ran into main: the steps after it wait for the next round
       if (i === 0)
@@ -535,6 +565,11 @@ export function releaseVM(
       mr?.state === 'rejected' || (stage === 'test' && rejectedTest)
         ? { tone: 'red', text: t('rel.pill.rejected') }
         : { tone: 'gray', text: t('rel.pill.cancelled') };
+  else if (gate)
+    pill = {
+      tone: 'orange',
+      text: d.can.approve ? t('rel.pill.approval_you') : t('rel.pill.approval_wait'),
+    };
   else if (awaitingMain) pill = { tone: 'orange', text: t('rel.pill.main_request') };
   else if (failedStep)
     pill = { tone: 'red', text: t('rel.pill.failed', { step: failedStep.name }) };
@@ -557,24 +592,35 @@ export function releaseVM(
 
   const approved = rd?.review;
   const title = t('rel.title', { round, env: envName });
-  const meta = awaitingMain
-    ? t('rel.meta.main_request', {
-        who: plain(passedRec?.tester_id) || t('rel.someone'),
-        at: passedRec ? hm(passedRec.at) : '',
-      })
-    : task
-      ? t('rel.meta.task', {
-          no: task.no,
-          who: name(task.triggered_by),
-          at: hm(task.created_at),
+  const meta = gate
+    ? [
+        passedRec
+          ? t('rel.meta.retested', { who: plain(passedRec.tester_id), at: hm(passedRec.at) })
+          : '',
+        t(stage === 'production' ? 'rel.meta.approval_prod' : 'rel.meta.approval', {
+          step: gateName(gate),
+        }),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : awaitingMain
+      ? t('rel.meta.main_request', {
+          who: plain(passedRec?.tester_id) || t('rel.someone'),
+          at: passedRec ? hm(passedRec.at) : '',
         })
-      : approved?.result === 'approved'
-        ? t('rel.meta.before', {
-            who: name(approved.reviewer_id),
-            at: hm(approved.at),
-            sha: sha7(fix?.head_sha),
+      : task
+        ? t('rel.meta.task', {
+            no: task.no,
+            who: name(task.triggered_by),
+            at: hm(task.created_at),
           })
-        : t('rel.meta.not_approved');
+        : approved?.result === 'approved'
+          ? t('rel.meta.before', {
+              who: name(approved.reviewer_id),
+              at: hm(approved.at),
+              sha: sha7(fix?.head_sha),
+            })
+          : t('rel.meta.not_approved');
 
   // —— environment cards ——
   const liveOf = (e: typeof env) => e?.live_version ?? t('rel.env.none');
@@ -617,6 +663,18 @@ export function releaseVM(
         tag: { tone: 'gray', text: t('rel.env.tag.not_released') },
         from: liveOf(e),
         note: t(hasTest ? 'rel.env.after_round_test' : 'rel.env.after_round', { n: nextNo }),
+      };
+    if (gate && !effective)
+      return {
+        name: nm,
+        on: true,
+        tag: { tone: 'gray', text: t('rel.env.tag.not_released') },
+        from: liveOf(e),
+        to: {
+          text: t(stage === 'production' ? 'rel.env.rebuild' : 'rel.env.after_build'),
+          mono: false,
+        },
+        note: t('rel.env.after_approval'),
       };
     if (!d.flow || !tk)
       return {
@@ -783,6 +841,42 @@ export function releaseVM(
       lines,
       copy: lines.map((l) => l.text).join('\n'),
     };
+  } else if (stage === 'production' && gate && prodTask?.status !== 'effective') {
+    pkg = {
+      kind: 'rows',
+      title: t('rel.pkg.to_prod'),
+      ref: passedRec?.version ? t('rel.pkg.tested_version', { version: passedRec.version }) : '',
+      rows: [
+        ...(passedRec
+          ? [
+              {
+                tone: 'ok' as const,
+                title: t('rel.gate.retest'),
+                sub: [
+                  plain(passedRec.tester_id),
+                  hm(passedRec.at),
+                  passedRec.comment ? t('rel.pkg.quote', { text: passedRec.comment }) : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              },
+            ]
+          : []),
+        {
+          tone: 'ok',
+          title: t('rel.pkg.change'),
+          sub: [
+            t('rel.pkg.files', { n: files }),
+            rd?.review?.result === 'approved'
+              ? t('rel.pkg.reviewed', { who: plain(rd.review.reviewer_id) })
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          change: true,
+        },
+      ],
+    };
   } else if (stage === 'production') {
     pkg = {
       kind: 'rows',
@@ -844,6 +938,18 @@ export function releaseVM(
     plain(testerId) ||
     o.members.find((m) => m.id === testerId)?.name ||
     t(barred ? 'rel.tester.pick' : 'rel.someone');
+  /** who may decide an approval step: the people it names, or everyone with the permission */
+  const approversText = (n: DeliveryNodeView) =>
+    n.approvers?.type === 'anyone' || !n.approvers
+      ? t(n.step === 'upgrade_review' ? 'rel.approval.reviewers' : 'rel.approval.releasers')
+      : policyText(n.approvers, people, t);
+  const approvalRule = (n: DeliveryNodeView) =>
+    t(n.approvers && n.approvers.type !== 'anyone' ? 'rel.approval.wait' : 'rel.approval.who', {
+      who: approversText(n),
+    });
+  const assigneeName =
+    o.ticket.assignees.map((a) => a.display_name).join(t('ob.list_sep')) ||
+    t('rel.policy.assignee');
   let side: ReleaseVM['side'];
   if (mainConflict) {
     side = {
@@ -866,6 +972,34 @@ export function releaseVM(
           ? 'rel.retry.note_mr'
           : 'rel.retry.note',
       ),
+    };
+  } else if (gate) {
+    const upgrade = gate.step === 'upgrade_review';
+    const named = gate.approvers?.type === 'users';
+    const next = keys.slice(keys.indexOf(gate.key) + 1);
+    const nextStep = deliveryStepKey(
+      next.find((k) => node(deliveryStepKey(k))?.status !== 'skipped') ?? '',
+    );
+    const people_ = approversText(gate);
+    side = {
+      kind: 'approval',
+      title: gateName(gate),
+      waiting: d.can.approve ? t('rel.review.you') : t('rel.res.approval'),
+      approver: {
+        name: d.can.approve ? `${t('rel.you')} · ${plain(o.me)}` : people_,
+        who: d.can.approve ? plain(o.me) : people_,
+        sub: named ? t('rel.approval.named') : approvalRule(gate),
+      },
+      desc: upgrade ? t('rel.approval.upgrade_desc') : (gate.description ?? ''),
+      canAct: d.can.approve,
+      note: [
+        nextStep === 'main_request'
+          ? t('rel.approval.then_main', { who: assigneeName })
+          : nextStep === 'prod_request'
+            ? t('rel.approval.then_prod')
+            : t('rel.approval.then'),
+        t('rel.approval.reject_note'),
+      ].join(''),
     };
   } else if (steps[0]!.tone === 'you' && mr) {
     side = {
@@ -1051,6 +1185,32 @@ export function releaseVM(
       rowOf(`${p}_verify`, t('rel.step.verify'), verifyWhat, 'verify'),
     ],
   };
+  // approval steps of this stage (人工确认), above the steps they hold up
+  const approvals = d.nodes.filter((n) => n.stage === 'approval' && n.status !== 'skipped');
+  const decided = (n: DeliveryNodeView) =>
+    d.approval_records.find((r) => r.flow_id === d.flow?.id && r.node_key === n.key);
+  table.rows.unshift(
+    ...approvals
+      .filter((n) => approvalStage(keys, n.key) === stage)
+      .map((n) => {
+        const rec = n.status === 'done' ? decided(n) : undefined;
+        const row = rowOf(
+          n.key,
+          n.repo ? `${gateName(n)} · ${n.repo.split('/').pop()}` : gateName(n),
+          rec
+            ? t('rel.what.approved', { who: plain(rec.user_id) })
+            : [
+                n.step === 'upgrade_review' ? t('rel.approval.upgrade_desc') : n.description,
+                approvalRule(n),
+              ]
+                .filter(Boolean)
+                .join(' · '),
+        );
+        if (n.status === 'waiting_human')
+          row.result = { tone: 'orange', text: t('rel.res.approval') };
+        return row;
+      }),
+  );
   if (mainConflict)
     for (const r of table.rows.slice(1))
       r.result = { tone: 'gray', text: t('rel.res.next_round', { n: nextNo }) };
@@ -1090,7 +1250,28 @@ export function releaseVM(
       : null;
 
   // —— rail ——
-  const records: ReleaseVM['rail']['records'] = d.test_records.map((r) => ({
+  // an approval step waiting: what was tested waits on it, and what earlier rounds' approvers said
+  const testedVersion = (flowId: string) =>
+    d.release_tasks.filter((x) => x.flow_id === flowId && x.environment.tier === 'test_gate').at(-1)
+      ?.version ?? '';
+  const approvalRecords: ReleaseVM['rail']['records'] = gate
+    ? [
+        {
+          tone: 'orange',
+          tag: t('rel.res.approval'),
+          version: testedVersion(d.flow!.id),
+          who: `${d.can.approve ? t('rel.you') : approversText(gate)} · ${t('rel.rec.now')}`,
+        },
+        ...d.approval_records.map((r): ReleaseVM['rail']['records'][number] => ({
+          tone: r.result === 'approved' ? 'green' : 'red',
+          tag: t(r.result === 'approved' ? 'rel.rec.passed' : 'rel.rec.rejected'),
+          version: testedVersion(r.flow_id),
+          who: `${name(r.user_id)} · ${shortTime(r.at, t)}`,
+          ...(r.comment ? { comment: `“${r.comment}”` } : {}),
+        })),
+      ]
+    : [];
+  const testRecords: ReleaseVM['rail']['records'] = d.test_records.map((r) => ({
     tone: r.result === 'passed' ? 'green' : r.result === 'rejected' ? 'red' : 'blue',
     tag: t(`rel.rec.${r.result}`),
     version: r.version ?? '',
@@ -1105,15 +1286,31 @@ export function releaseVM(
         : {}),
     ...(r.result === 'pending' && d.can.retest ? { decide: r.release_task_id } : {}),
   }));
-  if (d.flow && testTask && !records.length && stage === 'test' && steps[4]!.tone !== 'ok')
-    records.unshift({
+  if (d.flow && testTask && !testRecords.length && stage === 'test' && steps[4]!.tone !== 'ok')
+    testRecords.unshift({
       tone: 'gray',
       tag: t('rel.rec.todo'),
       version: testTask.version ?? '',
       who: t('rel.rec.until_live'),
     });
+  const records = gate ? approvalRecords : testRecords;
+  // the template's own approval steps stand among the gates where the plan has them
+  const mainAt = keys.findIndex((k) => /^main_/.test(k));
+  const approvalGates = (before: boolean): ReleaseVM['rail']['gates'] =>
+    approvals
+      .filter(
+        (n) => n.step === 'approve' && (mainAt < 0 || keys.indexOf(n.key) < mainAt) === before,
+      )
+      .map((n) => ({
+        label:
+          n.status === 'waiting_human' && n === gate
+            ? `${gateName(n)} · ${t(d.can.approve ? 'rel.review.you' : 'rel.res.approval')}`
+            : gateName(n),
+        ok: !mainConflict && n.status === 'done',
+        ...(n.status === 'waiting_human' ? { you: true } : {}),
+      }));
   // into main ran into a conflict: the next round passes review and retest again (06 §6.5)
-  const gates = [
+  const gates: ReleaseVM['rail']['gates'] = [
     {
       label: t('rel.gate.code_review'),
       ok:
@@ -1121,6 +1318,7 @@ export function releaseVM(
         (d.prod_gates.code_review || o.ticket.status === 'approved' || o.ticket.status === 'done'),
     },
     { label: t('rel.gate.retest'), ok: !mainConflict && d.prod_gates.retest },
+    ...approvalGates(true),
     {
       label: d.prod_gates.main_merged
         ? t('rel.gate.main_merged')
@@ -1128,7 +1326,9 @@ export function releaseVM(
           ? t('rel.gate.main_waiting')
           : t(d.can.request_main ? 'rel.gate.main' : 'rel.gate.main_merged'),
       ok: !mainConflict && d.prod_gates.main_merged,
+      main: true,
     },
+    ...approvalGates(false),
   ];
   const logSteps = [...(testTask?.steps ?? []), ...(prodTask?.steps ?? [])].sort((a, b) =>
     a.started_at.localeCompare(b.started_at),
@@ -1162,6 +1362,17 @@ export function releaseVM(
             : []),
       ]
     : [];
+  // an approval step waiting: what led to it
+  const approvalLog = gate
+    ? [
+        ...(passedRec
+          ? [{ at: passedRec.at, text: t('rel.log.retested', { who: plain(passedRec.tester_id) }) }]
+          : []),
+        ...(gate.started_at
+          ? [{ at: gate.started_at, text: t('rel.log.approval', { step: gateName(gate) }) }]
+          : []),
+      ]
+    : [];
   const log = logSteps
     .flatMap((s) => {
       const lines = (s.log_tail ?? '').split('\n').filter(Boolean);
@@ -1173,11 +1384,14 @@ export function releaseVM(
       ];
     })
     .concat(trialLog)
+    .concat(approvalLog)
     .sort((a, b) => a.at.localeCompare(b.at))
     .map((x) => ({ ts: hms(x.at), text: x.text }))
     .concat(rolled ? rollbackLog(rolled) : [])
     .slice(-3);
   const rail: ReleaseVM['rail'] = {
+    title: t(gate ? 'rel.rec.approval_title' : 'rel.rec.title'),
+    ...(gate && !d.approval_records.length ? { hint: t('rel.rec.approval_none') } : {}),
     records,
     highlightRecords: records.some((r) => r.decide),
     gates,
