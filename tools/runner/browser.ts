@@ -5,13 +5,23 @@
 //   3. 回放判定：断网容器里分别构建修前、修后的 demo-web；浏览器容器（完全断网）打开测试环境，
 //      把 demo-web 的资源换成本地构建，按复现物操作和断言：修前必须停在断言上、修后必须通过，
 //      两次都要满足替换四项不变量，并留修前修后截图
+//   --login（06 §5.2 browser_login）：测试环境改成要登录，登记一个环境账号；修题前 Bot 先打开页面、
+//      按角色名登录（执行器填密码），回放修前修后也先用这个账号登录；最后核对执行器输出里没有密码
 // 需要 Docker 和 pnpm dev:up；第一次会拉 Playwright 镜像。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '@cloudcraft/config';
 import { startLlmProxy } from '@cloudcraft/llm-proxy';
-import { PLAN_SCHEMA_VERSION, type Plan } from '@cloudcraft/server';
+import {
+  accountSettings,
+  PLAN_SCHEMA_VERSION,
+  schema,
+  signAccessToken,
+  type Plan,
+} from '@cloudcraft/server';
+import { SIM_ENV_ACCOUNTS, SIM_ENV_PASSWORD } from '@cloudcraft/sim';
+import { eq } from 'drizzle-orm';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import {
   DEMO_NAMESPACE,
@@ -26,6 +36,8 @@ import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
 import { demoRepoSpec, fail, printBrowserVerdict, sec, startHarness, waitFor } from './harness.ts';
 
 const bugId = process.argv.slice(2).find((a) => /^B\d+$/.test(a)) ?? 'B001';
+const withLogin = process.argv.includes('--login');
+const ROLE = '普通员工';
 const c = loadConfig();
 const bug = loadBugs().find((b) => b.id === bugId) ?? fail(`题库里没有 ${bugId}`);
 const repro = browserReproOf(bug) ?? fail(`${bugId} 没有参考浏览器复现物（verify.browser）`);
@@ -46,7 +58,73 @@ await withSim(c, async (simBase) => {
     controlSocket: path.join(scratch, 'llm-proxy.sock'),
   });
   const h = await startHarness(c, { leaseSeconds: 30 });
+  // what the executor prints, to check that no password got into it
+  const setLogin = (on: boolean) =>
+    fetch(`${simBase}/__sim/envs/test/auth`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ require_login: on }),
+    });
+  /** the test environment asks to sign in; an account of it is registered the way people do */
+  const loginAccount = async () => {
+    const token = signAccessToken(accountSettings(c), h.team.user);
+    const call = async (method: string, p: string, body?: unknown) => {
+      const res = await fetch(`${h.server}${p}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body ? { 'content-type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok) throw new Error(`${method} ${p} → ${res.status} ${JSON.stringify(json)}`);
+      return json;
+    };
+    await setLogin(true);
+    const base = `/v1/workspaces/${h.team.ws}/projects/${h.team.project}`;
+    const envs = (await call('GET', `${base}/environments`)).items as {
+      id: string;
+      env_code: string;
+    }[];
+    const envId =
+      envs.find((e) => e.env_code === 'test')?.id ??
+      ((
+        await call('POST', `${base}/environments`, {
+          env_code: 'test',
+          name: '测试环境',
+          env_tier: 'test_gate',
+          entry_url: env.url,
+        })
+      ).id as string);
+    const user = SIM_ENV_ACCOUNTS[0].username;
+    const made = await call('POST', `${base}/environments/${envId}/accounts`, {
+      role_name: ROLE,
+      credential_type: 'password',
+      account_name: user,
+      secret: SIM_ENV_PASSWORD,
+      data_permission: 'read_write',
+    });
+    const a = made.account as { id: string };
+    const [row] = await h.asOwner((tx) =>
+      tx.select().from(schema.envAccounts).where(eq(schema.envAccounts.id, a.id)),
+    );
+    const ref = row!.secretId;
+    return [
+      {
+        role: ROLE,
+        account_name: user,
+        credential_type: 'password' as const,
+        credential_ref: ref,
+        read_only: false,
+      },
+    ];
+  };
+  const printed: string[] = [];
+  const log = console.log;
+  console.log = (...a: unknown[]) => (printed.push(a.map(String).join(' ')), log(...a));
   try {
+    const accounts = withLogin ? await loginAccount() : [];
     console.log(`· ${bug.id} [${bug.level}] ${bug.title}`);
     console.log(`· 测试环境 ${env.url}（${env.deployed === 'now' ? '刚部署' : '已部署'}）`);
     h.startExecutor({
@@ -70,12 +148,20 @@ await withSim(c, async (simBase) => {
           node_kind: 'ai_agent',
           config: {
             material: { title: bug.title, body: bug.report },
+            ...(withLogin
+              ? {
+                  allowed_tools: ['submit_delivery', 'browser'],
+                  browser: { env_url: env.url, read_only: false },
+                  env_accounts: accounts,
+                }
+              : {}),
             engine: {
+              ...(withLogin ? { login: ROLE } : {}),
               patches,
               delivery: {
                 ...drillTexts(bug),
                 repro_tests: [],
-                browser_repro: repro,
+                browser_repro: withLogin ? { ...repro, account: ROLE } : repro,
               },
             },
           },
@@ -84,7 +170,11 @@ await withSim(c, async (simBase) => {
           key: 'verify',
           kind: 'auto',
           node_kind: 'deterministic_verify',
-          config: { action: 'replay', env_url: env.url },
+          config: {
+            action: 'replay',
+            env_url: env.url,
+            ...(withLogin ? { env_accounts: accounts } : {}),
+          },
         },
         { key: 'review', kind: 'human' },
       ],
@@ -120,11 +210,20 @@ await withSim(c, async (simBase) => {
       `\n✓ 三节点流程走完 ${sec(Date.now() - t0)}：浏览器复现物修前停在断言上、修后通过，替换四项不变量两次都满足`,
     );
     if (shots) console.log(`✓ 修前修后截图：${shots}`);
+    if (withLogin) {
+      const said = printed.join('\n');
+      if (!/browser_login 200 .*Signed in as/.test(said))
+        throw new Error('Bot 没有用环境账号登录成功');
+      if (said.includes(SIM_ENV_PASSWORD)) throw new Error('执行器输出里出现了密码');
+      console.log(`✓ Bot 按角色「${ROLE}」登录，回放修前修后都先登录；执行器输出里没有密码`);
+    }
     console.log(`  （fix/ 分支已推到模拟 GitLab ${DEMO_NAMESPACE}/${bug.runIn}）`);
   } catch (e) {
     console.error(`\n✗ ${(e as Error).message}`);
     process.exitCode = 1;
   } finally {
+    console.log = log;
+    if (withLogin) await setLogin(false).catch(() => {});
     await h.close();
     await proxy.close();
     fs.rmSync(scratch, { recursive: true, force: true });

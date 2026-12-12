@@ -20,6 +20,8 @@ interface PatchEngineConfig {
   ask?: unknown;
   /** waits for a person's note while it runs (06 §5.5) and answers it with this, then goes on */
   supplement?: { adopted: boolean; note: string };
+  /** opens the test environment and signs in as this account's role first (06 §5.2 browser_login) */
+  login?: string;
 }
 
 const b64 = (v: unknown) =>
@@ -69,6 +71,11 @@ const apply = (part) => {
   }
 };
 (async () => {
+  // the environment asks to sign in: the host signs in as the role, the engine never sees the password
+  if (process.env.CC_LOGIN) {
+    await post("browser_open", JSON.stringify({ path: "/" }));
+    if (!(await post("browser_login", JSON.stringify({ role: env("CC_LOGIN") })))) process.exit(1);
+  }
   // the step asks for the bug to be shown first (06 §5.1): the repro tests go in and are handed in alone
   if (repro) {
     apply("only");
@@ -156,6 +163,7 @@ const plugin: AgentRuntimePlugin = {
                   CC_DELIVERY: b64(diagnosis ? diagnosis.submit : cfg.delivery),
                   CC_SUBMIT: tool,
                   ...(repro ? { CC_REPRO: b64(repro) } : {}),
+                  ...(cfg.login && !diagnosis ? { CC_LOGIN: b64(cfg.login) } : {}),
                 }),
             CC_RELAY: ctx.relay.url,
             CC_TOKEN: ctx.relay.token,
