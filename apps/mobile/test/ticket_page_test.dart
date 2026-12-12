@@ -19,6 +19,7 @@ import 'package:cloudcraft/core/plugins.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/pages/attachment_parts.dart';
+import 'package:cloudcraft/pages/change_page.dart' show ChangePage;
 import 'package:cloudcraft/pages/review_dock.dart' show TintButton;
 import 'package:cloudcraft/pages/shell_page.dart' show shellTabProvider;
 import 'package:cloudcraft/main.dart' show noRetry;
@@ -397,11 +398,55 @@ Map<String, Object?> _retestDelivery() => {
   },
   'restart': null,
   'missing_accounts': <Object>[],
+  'approval_records': <Object>[],
   'environments': [_env('test', '测试环境', 'test_gate', 'v1.4.3-rc.2'), _env('prod', '正式环境', 'production', 'v1.4.2')],
   'config': null,
   'tester_id': 'u1',
   'bundles': <Object>[],
   'people': {'u1': '小刘'},
+};
+
+/// Ticket 1 retested, held before production by the template's own approval step (人工确认).
+Map<String, Object?> _approvalDelivery() => {
+  ..._retestDelivery(),
+  'nodes': [
+    for (final k in _testKeys) _node(k, 'test', 'done'),
+    _node('retest', 'retest', 'done'),
+    {
+      ..._node('gate_owner', 'approval', 'waiting_human'),
+      'step': 'approve',
+      'title': '负责人审批',
+      'approvers': {'type': 'anyone'},
+      'description': '发正式前由负责人确认',
+    },
+    _node('main_request', 'production', 'pending'),
+    for (final k in _prodKeys) _node(k, 'production', 'pending'),
+  ],
+  'release_tasks': [_task('rt1', 'test', '测试环境', 'test_gate', 'effective', 'v1.4.3-rc.2')],
+  'test_records': [
+    {
+      'id': 'tr1',
+      'release_task_id': 'rt1',
+      'version': 'v1.4.3-rc.2',
+      'tester_id': 'u1',
+      'result': 'passed',
+      'comment': '四个浏览器都试过',
+      'at': _now,
+    },
+  ],
+  'prod_gates': {'code_review': true, 'retest': true, 'main_merged': false},
+  'can': {..._retestDelivery()['can']! as Map<String, Object?>, 'retest': false, 'approve': true},
+  'approval_records': [
+    {
+      'id': 'ap0',
+      'flow_id': 'f1',
+      'node_key': 'gate_owner',
+      'user_id': 'u1',
+      'result': 'rejected',
+      'comment': '回归没跑全',
+      'at': _now,
+    },
+  ],
 };
 
 /// Ticket 3 released to production, then taken off it by an emergency rollback.
@@ -663,9 +708,21 @@ class TicketServer implements HttpClientAdapter {
     }
     if (route == 'GET /v1/workspaces/ws1/releases') {
       final waiting = (deliveries['1']!['can']! as Map)['retest'] == true;
+      final gate = (deliveries['1']!['nodes']! as List).cast<Map<String, Object?>>().any(
+        (n) => n['stage'] == 'approval' && n['status'] == 'waiting_human',
+      );
+      final mine = (deliveries['1']!['can']! as Map)['approve'] == true;
       return _json(200, {
         'items': [
-          _releaseRow('1', '分组切换后列表卡住', waiting ? 'pending_retest' : 'retest_passed', waiting ? 'waiting' : 'done'),
+          if (gate)
+            {
+              ..._releaseRow('1', '分组切换后列表卡住', 'approval', mine ? 'waiting' : 'running'),
+              'key': '1:1:production',
+              'stage': 'production',
+              'environment_name': '正式环境',
+            }
+          else
+            _releaseRow('1', '分组切换后列表卡住', waiting ? 'pending_retest' : 'retest_passed', waiting ? 'waiting' : 'done'),
         ],
         'next_cursor': null,
         'has_more': false,
@@ -804,6 +861,16 @@ class TicketServer implements HttpClientAdapter {
         (x['can']! as Map)['retest'] = false;
         (x['prod_gates']! as Map)['retest'] = pass;
         if (pass) ((x['release_tasks']! as List).first as Map)['status'] = 'effective';
+        return _json(200, {'ok': true});
+      }
+      if (o.method == 'POST' && rest == '/delivery/approval') {
+        posts.add((rest, body));
+        final x = deliveries[d['id']]!;
+        final approve = body['decision'] == 'approve';
+        (x['nodes']! as List).cast<Map<String, Object?>>().firstWhere((n) => n['stage'] == 'approval')['status'] =
+            approve ? 'done' : 'failed';
+        (x['can']! as Map)['approve'] = false;
+        if (!approve) (x['flow']! as Map)['status'] = 'cancelled';
         return _json(200, {'ok': true});
       }
       if (o.method == 'POST') {
@@ -1260,6 +1327,73 @@ void main() {
     expect(find.text(l.relEnvTagRetestPassed), findsWidgets);
     expect(find.text(l.wbReviewApprove('a3f9c21')), findsOneWidget);
     expect(server.clients, {'mobile'});
+  });
+
+  testWidgets('an approval step before production: who decides, what it is about, 打回 with a reason, 通过', (
+    tester,
+  ) async {
+    final server = TicketServer()..deliveries['1'] = _approvalDelivery();
+    final l = await _start(tester, server);
+    final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
+    app.read(shellTabProvider.notifier).select(CcTab.release);
+    await _settle(tester);
+    expect(find.text(l.relGroupWaiting), findsOneWidget);
+    expect(find.text(l.relListRetested(l.relPillApprovalYou)), findsOneWidget);
+    await _open(tester, l.relListRow('正式环境', 'M-1'));
+
+    // the step in the template's own words, above the steps it holds up; what approvers said before
+    expect(find.text('负责人审批'), findsOneWidget);
+    expect(find.text('发正式前由负责人确认'), findsOneWidget);
+    expect(find.text(l.relApprovalWho(l.relApprovalReleasers)), findsOneWidget);
+    expect(find.text('“回归没跑全”'), findsOneWidget);
+    expect(find.text(l.relPkgTestedVersion('v1.4.3-rc.2')), findsOneWidget);
+    expect(find.text(l.relEnvRebuild), findsOneWidget);
+
+    // 看改动 › opens the ticket's change
+    await tester.ensureVisible(find.text(l.relPkgOpenChange));
+    await tester.tap(find.text(l.relPkgOpenChange));
+    await _settle(tester);
+    expect(find.byType(ChangePage), findsOneWidget);
+    await _back(tester);
+
+    // 打回 cannot go without a reason
+    await tester.tap(find.byType(TintButton));
+    await _settle(tester);
+    expect(find.text(l.relApprovalRejectTitle('负责人审批')), findsOneWidget);
+    await tester.tap(find.text(l.wbRejectSubmit));
+    await _settle(tester);
+    expect(server.posts.where((p) => p.$1 == '/delivery/approval'), isEmpty);
+    await tester.tap(find.text(l.mkCancel));
+    await _settle(tester);
+
+    await tester.tap(find.text(l.relRecPass));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/delivery/approval');
+    expect(server.posts.last.$2, containsPair('decision', 'approve'));
+    expect(find.byType(TintButton), findsNothing);
+  });
+
+  testWidgets('an approval step of someone else: where it stands, and no buttons', (tester) async {
+    final d = _approvalDelivery();
+    (d['can']! as Map)['approve'] = false;
+    ((d['nodes']! as List).cast<Map<String, Object?>>().firstWhere((n) => n['stage'] == 'approval'))['approvers'] = {
+      'type': 'users',
+      'users': ['u2'],
+    };
+    d['people'] = {'u1': '小刘', 'u2': '张悦'};
+    d['approval_records'] = <Object>[];
+    final l = await _start(tester, TicketServer()..deliveries['1'] = d);
+    final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
+    app.read(shellTabProvider.notifier).select(CcTab.release);
+    await _settle(tester);
+    expect(find.text(l.relGroupRunning), findsOneWidget);
+    expect(find.text(l.relListRetested(l.relPillApprovalWait)), findsOneWidget);
+    await _open(tester, l.relListRow('正式环境', 'M-1'));
+    expect(find.text('张悦'), findsWidgets);
+    expect(find.text(l.relApprovalNamed), findsOneWidget);
+    expect(find.text(l.relRecApprovalTitle), findsNothing);
+    expect(find.byType(TintButton), findsNothing);
+    expect(find.text(l.relRecPass), findsNothing);
   });
 
   testWidgets('a ticket waiting for an executor: the guide when none is online, the queue card when one is', (

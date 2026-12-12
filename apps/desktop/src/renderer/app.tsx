@@ -815,6 +815,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     active: tab === 'release' && dock === 'chat',
     onRollback: slots.openRollback,
     onOpenTicket: () => setTab('chat'),
+    onOpenChange: () => setTab('code'),
     onChanged: () => {
       void loadList();
       void loadReleases();

@@ -27,6 +27,7 @@ export interface NotifyCalls {
 const RELEASE_EVENTS = new Set([
   'release_relay',
   'merge_review',
+  'approval_waiting',
   'retest_ready',
   'retest_passed',
   'released',

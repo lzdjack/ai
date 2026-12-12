@@ -168,7 +168,8 @@ async function backHere(res: Response): Promise<Res> {
   // SAML: the provider's page posts the answer to the ACS
   const html = await res.text();
   const field = (n: string) => new RegExp(`name="${n}" value="([^"]*)"`).exec(html)?.[1] ?? '';
-  const acs = /action="([^"]+)"/.exec(html)![1]!;
+  const acs = /action="([^"]+)"/.exec(html)?.[1];
+  if (!acs) throw new Error(`the provider gave no page to come back with: ${res.status} ${html}`);
   const form = new URLSearchParams({
     SAMLResponse: field('SAMLResponse'),
     RelayState: field('RelayState'),

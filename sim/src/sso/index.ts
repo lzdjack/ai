@@ -61,6 +61,16 @@ function der(tag: number, body: Buffer): Buffer {
   return Buffer.concat([Buffer.from([tag]), len, body]);
 }
 const seq = (...xs: Buffer[]) => der(0x30, Buffer.concat(xs));
+/**
+ * DER 的非负整数：最高位是 1 要补一个 0（不然是负数），多余的前导 0 要去掉。X.690 §8.3.2 只认最短的
+ * 写法，多一个 0 整张证书就读不出来。
+ */
+const uint = (b: Buffer) => {
+  let i = 0;
+  while (i < b.length - 1 && b[i] === 0) i++;
+  const min = b.subarray(i);
+  return der(0x02, min[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), min]) : min);
+};
 const oid = (s: string) => {
   const [a, b, ...rest] = s.split('.').map(Number);
   const out = [a! * 40 + b!];
@@ -75,14 +85,16 @@ const utc = (d: Date) =>
   der(0x17, Buffer.from(d.toISOString().replace(/[-:T]/g, '').slice(2, 14) + 'Z'));
 const name = (cn: string) => seq(der(0x31, seq(oid('2.5.4.3'), der(0x0c, Buffer.from(cn)))));
 
-function selfSigned(key: crypto.KeyObject, pub: crypto.KeyObject): Buffer {
+export function selfSigned(
+  key: crypto.KeyObject,
+  pub: crypto.KeyObject,
+  serial: Buffer = crypto.randomBytes(8),
+): Buffer {
   const alg = seq(oid('1.2.840.113549.1.1.11'), Buffer.from([0x05, 0x00]));
-  const serial = crypto.randomBytes(8);
-  serial[0]! &= 0x7f;
   const now = new Date();
   const tbs = seq(
     der(0xa0, der(0x02, Buffer.from([2]))),
-    der(0x02, serial),
+    uint(serial),
     alg,
     name('模拟身份提供方'),
     seq(
