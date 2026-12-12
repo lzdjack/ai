@@ -52,13 +52,22 @@ async function superClient(db = 'postgres'): Promise<pg.Client> {
   return client;
 }
 
+/** templates this old are of migrations nobody runs any more */
+const STALE_TEMPLATE_DAYS = 7;
+
 async function ensureTemplate(admin: pg.Client, tpl: string): Promise<void> {
+  const exists = async () =>
+    (await admin.query('select 1 from pg_database where datname = $1', [tpl])).rowCount !== 0;
+  // no lock when it is there: every test file comes through here
+  if (await exists()) return;
   await admin.query('select pg_advisory_lock(73420001)');
   try {
-    const exists = await admin.query('select 1 from pg_database where datname = $1', [tpl]);
-    if (exists.rowCount) return;
-    await admin.query(`create database ${tpl} owner cc_migrator`);
-    const t = await superClient(tpl);
+    if (await exists()) return;
+    // built under another name: under its own it is always a whole one, also after a killed run
+    const building = `${tpl}_new`;
+    await admin.query(`drop database if exists ${building}`);
+    await admin.query(`create database ${building} owner cc_migrator`);
+    const t = await superClient(building);
     try {
       // what infra/postgres/init/01-roles.sh does for the main database
       await t.query(`create extension if not exists pg_bigm;
@@ -68,11 +77,16 @@ async function ensureTemplate(admin: pg.Client, tpl: string): Promise<void> {
     } finally {
       await t.end();
     }
-    await migrateDatabase(url('cc_migrator', c.CC_PG_MIGRATOR_PASSWORD, tpl));
-    // templates from older migration content are no longer needed
+    await migrateDatabase(url('cc_migrator', c.CC_PG_MIGRATOR_PASSWORD, building));
+    await admin.query(`alter database ${building} rename to ${tpl}`);
+    // Only old ones go: another worktree with other migrations may be running its tests right now, and
+    // dropping each other's template makes both build theirs again for every few test files.
     const stale = await admin.query<{ datname: string }>(
-      `select datname from pg_database where datname like 'cc\\_tpl\\_%' and datname <> $1`,
-      [tpl],
+      `select datname from pg_database
+        where datname like 'cc\\_tpl\\_%' and datname <> $1
+          and (pg_stat_file('base/' || oid || '/PG_VERSION')).modification
+              < now() - make_interval(days => $2)`,
+      [tpl, STALE_TEMPLATE_DAYS],
     );
     for (const { datname } of stale.rows)
       await admin.query(`drop database if exists ${datname}`).catch(() => {});

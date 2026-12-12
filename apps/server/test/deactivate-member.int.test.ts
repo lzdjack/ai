@@ -273,7 +273,8 @@ async function connect(token: string) {
   expect(tk.status).toBe(200);
   const sock = new WebSocket(`${base.replace('http', 'ws')}/v1/ws?ticket=${tk.body.ticket}`);
   const closed = new Promise<number>((ok) => (sock.onclose = (e) => ok(e.code)));
-  await new Promise((ok) => (sock.onopen = ok));
+  // its hello, not its opening: a socket opens before its ticket is taken
+  await new Promise((ok) => (sock.onmessage = ok));
   return { closed, close: () => sock.close() };
 }
 
