@@ -1762,7 +1762,7 @@
   "rel.pkg.in_sub": "MR !{iid} · {n} 个文件 · {sha}",
   "rel.pkg.vs_test": "和测试时比",
   "rel.pkg.same_as_test": "本单改动和测试时一样",
-  "rel.pkg.same_sub": "MR !{iid} · 同样 {n} 个文件 · {sha}",
+  "rel.pkg.same_sub": "同样 {n} 个文件 · {sha}",
   "rel.pkg.to_prod": "要发到正式的内容",
   "rel.pkg.tested_version": "测过的版本 {version}",
   "rel.pkg.change": "本单改动",

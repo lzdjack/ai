@@ -1722,7 +1722,7 @@
   "rel.pkg.in_sub": "MR !{iid} · {n} files · {sha}",
   "rel.pkg.vs_test": "Compare with test",
   "rel.pkg.same_as_test": "Ticket changes match what was tested",
-  "rel.pkg.same_sub": "MR !{iid} · Same {n} files · {sha}",
+  "rel.pkg.same_sub": "Same {n} files · {sha}",
   "rel.pkg.to_prod": "What goes to production",
   "rel.pkg.tested_version": "Tested version {version}",
   "rel.pkg.change": "This ticket’s change",

@@ -758,7 +758,11 @@ ReleaseVM releaseVM(
         (
           ok: true,
           title: l.relPkgSameAsTest,
-          sub: l.relPkgSameSub(toMainMr?.externalIid ?? '', files, sha7(fix?.headSha)),
+          // no number until the MR to main is opened
+          sub: [
+            if (toMainMr?.externalIid != null) 'MR !${toMainMr!.externalIid}',
+            l.relPkgSameSub(files, sha7(fix?.headSha)),
+          ].join(' · '),
           change: false,
         ),
       ],

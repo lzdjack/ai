@@ -890,11 +890,13 @@ export function releaseVM(
         {
           tone: 'ok',
           title: t('rel.pkg.same_as_test'),
-          sub: t('rel.pkg.same_sub', {
-            iid: toMainMr?.external_iid ?? '',
-            n: files,
-            sha: sha7(fix?.head_sha),
-          }),
+          // no number until the MR to main is opened
+          sub: [
+            toMainMr?.external_iid && `MR !${toMainMr.external_iid}`,
+            t('rel.pkg.same_sub', { n: files, sha: sha7(fix?.head_sha) }),
+          ]
+            .filter(Boolean)
+            .join(' · '),
         },
       ],
     };
