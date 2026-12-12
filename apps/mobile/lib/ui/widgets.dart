@@ -428,10 +428,13 @@ class CcPrimaryButton extends StatelessWidget {
 
 /// `.cc-m-checkbox` with its label; the whole row is the hit area.
 class CcCheckbox extends StatelessWidget {
-  const CcCheckbox({super.key, required this.value, required this.onChanged, required this.label});
+  const CcCheckbox({super.key, required this.value, required this.onChanged, required this.label, this.strong = false});
   final bool value;
   final ValueChanged<bool> onChanged;
   final String label;
+
+  /// a confirmation that unlocks the button under it
+  final bool strong;
 
   @override
   Widget build(BuildContext context) {
@@ -458,7 +461,12 @@ class CcCheckbox extends StatelessWidget {
             ),
             const SizedBox(width: 9),
             Flexible(
-              child: Text(label, style: TextStyle(fontSize: 15, color: c.text2)),
+              child: Text(
+                label,
+                style: strong
+                    ? TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text)
+                    : TextStyle(fontSize: 15, color: c.text2),
+              ),
             ),
           ],
         ),

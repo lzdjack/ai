@@ -23,12 +23,15 @@ import 'preview_page.dart';
 import 'review_dock.dart';
 
 class ChangePage extends ConsumerStatefulWidget {
-  const ChangePage({super.key, required this.id, this.file, required this.onUnbuilt});
+  const ChangePage({super.key, required this.id, this.file, required this.onUnbuilt, required this.onLog});
   final String id;
 
   /// the file to open on (`<repo>/<path>`, as a source of 本单 AI names it); the first one otherwise
   final String? file;
   final VoidCallback onUnbuilt;
+
+  /// the ticket under this page turned to 日志
+  final VoidCallback onLog;
 
   @override
   ConsumerState<ChangePage> createState() => _ChangePageState();
@@ -271,7 +274,14 @@ class _ChangePageState extends ConsumerState<ChangePage> {
             left: 0,
             right: 0,
             bottom: 0,
-            child: ReviewDock(id: widget.id, onSent: () => Navigator.of(context).maybePop()),
+            child: ReviewDock(
+              id: widget.id,
+              onSent: () => Navigator.of(context).maybePop(),
+              onLog: () {
+                widget.onLog();
+                Navigator.of(context).maybePop();
+              },
+            ),
           ),
         ],
       ),

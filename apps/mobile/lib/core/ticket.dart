@@ -217,6 +217,26 @@ String checkLabel(L l, String key) => switch (key) {
   _ => key,
 };
 
+/// What did not hold, in words: 「类型检查没过」.
+String failedCheckLabel(L l, String key) => switch (key) {
+  'repro_fails_before' => l.wbCheckFailedReproFailsBefore,
+  'repro_passes_after' => l.wbCheckFailedReproPassesAfter,
+  'browser_fails_before' => l.wbCheckFailedBrowserFailsBefore,
+  'browser_passes_after' => l.wbCheckFailedBrowserPassesAfter,
+  'build' => l.wbCheckFailedBuild,
+  'typecheck' => l.wbCheckFailedTypecheck,
+  'tests' => l.wbCheckFailedTests,
+  'ratchet' => l.wbCheckFailedRatchet,
+  _ => key,
+};
+
+/// The start of a 打回 over checks that did not hold: which, where and what their log says.
+String failedChecksDraft(L l, List<FailedCheck> failed) => [
+  l.wbApproveSendBackNote,
+  for (final x in failed)
+    '- ${[failedCheckLabel(l, x.key), if (x.repo != null) l.wbCheckFailedRepo(x.repo!), if (x.line != null) x.line!].join(' · ')}',
+].join('\n');
+
 /// One line of the conversation.
 sealed class FlowItem {
   const FlowItem();

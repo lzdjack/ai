@@ -1,5 +1,5 @@
 // A ticket on the phone, against a stand-in server: an L1 round whose checks all passed is approved with one tap;
-// one with a check the Bot could not run asks for 「我知道有 N 项没测」 first; an L2 round has no approve button and
+// one with a check that did not hold asks for 「我知道有 N 项检查没过，仍然通过」 first; an L2 round has no approve button and
 // is sent back with a reason; the Bot's question is answered with one tap. Every request says it comes from the phone.
 // The change page: a file's diff, a line taken along with the send-back, files marked seen until an L2 round may be
 // approved on the phone (when the project allows it), and 发到 PC. 本单 AI: a picked line asked about shows the answer
@@ -92,6 +92,11 @@ Map<String, Object?> _delivery(String risk, List<(String, bool)> checks) => {
   'checks': [
     for (final (k, ok) in checks) {'key': k, 'ok': ok},
   ],
+  if (checks.any((x) => !x.$2))
+    'failed_checks': [
+      for (final (k, ok) in checks)
+        if (!ok) {'key': k, 'repo': 'demo-web', 'line': 'src/money.ts(18,9): error TS2322'},
+    ],
   'repro': {'tests': <Object>[], 'browser': false},
   'screenshots': <Object>[],
   'videos': <Object>[],
@@ -490,7 +495,7 @@ class TicketServer implements HttpClientAdapter {
         '2',
         '管理员切到销售部会卡',
         'in_review',
-        _round(status: 'delivered', delivery: _delivery('L1', [...ok, ('browser_passes_after', false)])),
+        _round(status: 'delivered', delivery: _delivery('L1', [...ok, ('typecheck', false)])),
       ),
     );
     put(_detail('3', '改了登录鉴权', 'in_review', _round(status: 'delivered', delivery: _delivery('L2', ok))));
@@ -922,21 +927,36 @@ void main() {
     expect(find.text(l.mTkReject), findsNothing);
     await _back(tester);
 
-    // L1 with a check the Bot could not run: the box first
+    // L1 with a check that did not hold: the card says so and leads to the log, the send-back takes it along, and the
+    // box comes before the approval
     await _open(tester, '管理员切到销售部会卡');
+    expect(find.text(l.mTkDeliveryUnchecked(1, 1)), findsOneWidget);
+    expect(find.text(l.wbCheckFailedTypecheck), findsOneWidget);
+    expect(find.text(l.wbCheckFailedWhy), findsOneWidget);
     await tester.tap(find.text(l.wbReviewApprove('a3f9c21')));
     await _settle(tester);
-    expect(find.text(l.mTkUntestedTitle(1)), findsOneWidget);
+    await tester.tap(find.text(l.wbApproveSendBack));
+    await _settle(tester);
+    expect(
+      tester.widget<CupertinoTextField>(find.byType(CupertinoTextField).last).controller!.text,
+      contains('${l.wbCheckFailedTypecheck} · ${l.wbCheckFailedRepo('demo-web')} · src/money.ts(18,9): error TS2322'),
+    );
+    await tester.tap(find.text(l.obCancel));
+    await _settle(tester);
+    await tester.tap(find.text(l.wbReviewApprove('a3f9c21')));
+    await _settle(tester);
+    expect(find.text(l.wbApproveFailed(1)), findsOneWidget);
     expect(find.text(l.mTkAckLocked), findsOneWidget);
     final sent = server.posts.length;
     await tester.tap(find.text(l.mTkAckLocked));
     await _settle(tester);
     expect(server.posts.length, sent);
-    await tester.tap(find.text(l.mTkAck(1)));
+    await tester.tap(find.text(l.wbApproveAck(1)));
     await _settle(tester);
     await tester.tap(find.text(l.wbReviewApprove('a3f9c21')).last);
     await _settle(tester);
     expect(server.posts.length, sent + 1);
+    expect(server.posts.last.$2, containsPair('accept_failed_checks', true));
     expect(find.text(l.wbStatusApproved(1)), findsOneWidget);
     await _back(tester);
 
