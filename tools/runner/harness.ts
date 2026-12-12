@@ -140,8 +140,11 @@ export function printBrowserVerdict(out: Out, evidenceDir: string): string | nul
     if (r.denied.length)
       console.log(`    拒绝的请求（不在放行范围）：${r.denied.slice(0, 3).join(' ')}`);
     if (r.error) console.log(`    ${r.error}`);
+    // the executor may have cleaned the round's workspace by now (runner:fix prints after the hidden test)
+    const gone = r.screenshots.filter((s) => !fs.existsSync(s.file));
     for (const s of r.screenshots)
-      fs.copyFileSync(s.file, path.join(evidenceDir, path.basename(s.file)));
+      if (!gone.includes(s)) fs.copyFileSync(s.file, path.join(evidenceDir, path.basename(s.file)));
+    if (gone.length) console.log(`    截图 ${gone.length} 张已随本轮工作区清掉，没有留下`);
   }
   if (out.logs) console.log(JSON.stringify(out.logs, null, 2));
   return evidenceDir;

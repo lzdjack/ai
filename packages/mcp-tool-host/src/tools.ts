@@ -88,6 +88,8 @@ export interface ToolRound {
   supplements?: Set<string>;
   /** the Bot's browser on the test environment (06 §5.2), when the step may use one */
   browser?: RoundBrowser;
+  /** roles of the environment accounts a browser_repro may name to be signed in as */
+  accountRoles?: string[];
   /** the step may change code only once the bug was shown (06 §5.1 「交了复现证据才能改代码」) */
   repro?: ReproGate;
   /** what the step's progress bar shows, in order */
@@ -112,6 +114,8 @@ export interface RoundBrowser {
   open(path: string): Promise<ToolResult>;
   snapshot(): Promise<ToolResult>;
   act(a: BrowserAction): Promise<ToolResult>;
+  /** the host signs in as the environment account of this role; the model never sees its secret */
+  login(role: string): Promise<ToolResult>;
 }
 
 export interface HostTool {
@@ -153,6 +157,8 @@ function reproOf(
   if (!tests.length && !b) return 'give repro_tests, browser_repro, or both';
   if (b && !round.browserRepos?.includes(b.repo))
     return `${b.repo} is not browser-verified; browser_repro works for: ${round.browserRepos?.join(', ') || 'none'}`;
+  if (b?.account && !round.accountRoles?.includes(b.account))
+    return `browser_repro.account: no account "${b.account}" on the test environment; there are: ${round.accountRoles?.join(', ') || 'none'}`;
   const bad = b ? browserReproErrors(b) : [];
   if (bad.length) return `browser_repro: ${bad.join('; ')}`;
   const files = tests.map((p) => [p, workFile(round, p)] as const);
@@ -476,8 +482,9 @@ const ackSupplement: HostTool = {
 export const BROWSER_OPEN = 'browser_open';
 export const BROWSER_SNAPSHOT = 'browser_snapshot';
 export const BROWSER_ACTION = 'browser_action';
-/** What a node's `browser` tool brings: the three below, registered only with a test environment. */
-export const BROWSER_TOOLS = [BROWSER_OPEN, BROWSER_SNAPSHOT, BROWSER_ACTION];
+export const BROWSER_LOGIN = 'browser_login';
+/** What a node's `browser` tool brings: the four below, registered only with a test environment. */
+export const BROWSER_TOOLS = [BROWSER_OPEN, BROWSER_SNAPSHOT, BROWSER_ACTION, BROWSER_LOGIN];
 
 const noBrowser = { ok: false, text: 'no test environment for a browser in this step' } as const;
 
@@ -542,6 +549,27 @@ const browserAction: HostTool = {
   },
 };
 
+export const BrowserLoginParams = Type.Object({
+  role: Type.String({
+    minLength: 1,
+    maxLength: 40,
+    description: 'Role of an environment account, as listed in the task',
+  }),
+});
+const browserLogin: HostTool = {
+  decl: {
+    name: BROWSER_LOGIN,
+    label: 'Sign in',
+    description:
+      'Sign in on the test environment as one of its accounts, by role. The host fills in the ' +
+      'credential; you never see it and must not ask for it. Returns the page after the sign-in.',
+    parameters: BrowserLoginParams,
+  },
+  once: false,
+  handle: (p: Static<typeof BrowserLoginParams>, round) =>
+    round.browser ? round.browser.login(p.role) : noBrowser,
+};
+
 /** Every host tool by name; a node's allowed_tools picks from these. */
 export const HOST_TOOLS: Record<string, HostTool> = {
   [SUBMIT_DELIVERY]: submitDelivery as HostTool,
@@ -555,6 +583,7 @@ export const HOST_TOOLS: Record<string, HostTool> = {
   [BROWSER_OPEN]: browserOpen as HostTool,
   [BROWSER_SNAPSHOT]: browserSnapshot,
   [BROWSER_ACTION]: browserAction as HostTool,
+  [BROWSER_LOGIN]: browserLogin as HostTool,
 };
 
 /**

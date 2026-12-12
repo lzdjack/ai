@@ -296,6 +296,10 @@ async function run(c) {
       return login(c);
     case 'probe':
       return probe();
+    case 'set_read_only':
+      // the account signed in as decides whether controls that change data are refused (06 §5.2)
+      init.readOnly = !!c.value;
+      return null;
     case 'click':
       return acting(locate(c.loc), (x) => x.click());
     case 'fill':

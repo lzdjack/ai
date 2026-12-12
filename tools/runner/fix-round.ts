@@ -13,6 +13,7 @@ import {
   type Sandbox,
 } from '@cloudcraft/bot-executor';
 import type { Config } from '@cloudcraft/config';
+import type { BotEnvAccount } from '@cloudcraft/core-protocol';
 import { PLAN_SCHEMA_VERSION, type Plan } from '@cloudcraft/server';
 import { BUGS_DIR, DEMO_REPOS, git, type Bug } from '../fixtures/lib.ts';
 import { demoRepoSpec, printBrowserVerdict, sec, waitFor, type startHarness } from './harness.ts';
@@ -96,6 +97,8 @@ export interface RoundSetup {
   scratch: string;
   /** failed rounds keep the engine's session under <evidence>/<bug id>/engine */
   evidenceDir: string;
+  /** the test environment asks to sign in: the Bot may open it and sign in as these (06 §5.2) */
+  accounts?: BotEnvAccount[];
 }
 
 /** fixes one bug with the executor already running (h.startExecutor) */
@@ -116,13 +119,24 @@ export async function fixRound(s: RoundSetup, bug: Bug): Promise<RoundResult> {
             body: `${bug.report.trim()}${repro ? `\n\n复现步骤：\n${repro}` : ''}`,
           },
           engine: { thinking: s.thinking },
+          ...(s.accounts?.length
+            ? {
+                allowed_tools: ['browser', 'edit_code', 'submit_delivery'],
+                browser: { env_url: s.envUrl, read_only: false },
+                env_accounts: s.accounts,
+              }
+            : {}),
         },
       },
       {
         key: 'verify',
         kind: 'auto',
         node_kind: 'deterministic_verify',
-        config: { action: 'replay', env_url: s.envUrl },
+        config: {
+          action: 'replay',
+          env_url: s.envUrl,
+          ...(s.accounts?.length ? { env_accounts: s.accounts } : {}),
+        },
       },
       { key: 'review', kind: 'human' },
     ],
@@ -284,6 +298,12 @@ export function printRound(r: RoundResult, evidenceDir: string) {
       );
     if ((f.touched_tests as string[])?.length)
       console.log(`  ✗ 动了已有测试：${(f.touched_tests as string[]).join('、')}`);
+    const br = f.browser as
+      { calls: number; signed_in_as?: string[]; auth_required: number } | undefined;
+    if (br)
+      console.log(
+        `  浏览器：${br.calls} 次调用，碰到要登录 ${br.auth_required} 次${br.signed_in_as?.length ? `，用「${br.signed_in_as.join('」「')}」登录` : ''}`,
+      );
     if (u)
       console.log(
         `  模型代理计量：${u.requests} 次请求，输入 ${u.input}（缓存命中 ${u.cacheRead}），输出 ${u.output}`,

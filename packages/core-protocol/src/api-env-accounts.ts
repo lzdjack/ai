@@ -79,6 +79,20 @@ export const EnvLoginTarget = Type.Object({
 });
 export type EnvLoginTarget = Static<typeof EnvLoginTarget>;
 
+/**
+ * An account of the step's environment the Bot may sign in as while it works (06 §5.2 browser_login):
+ * the model only sees the role and the account name; the host fetches the secret by credential_ref.
+ */
+export const BotEnvAccount = Type.Object({
+  role: Type.String(),
+  account_name: Type.Optional(Type.String()),
+  credential_type: CredentialType,
+  credential_ref: Type.String({ format: 'uuid' }),
+  /** 只能查看: controls that change data are refused while signed in as it */
+  read_only: Type.Boolean(),
+});
+export type BotEnvAccount = Static<typeof BotEnvAccount>;
+
 export const EnvLoginResult = Type.Object({
   credential_ref: Type.String({ format: 'uuid' }),
   account_id: Type.Optional(Type.String({ format: 'uuid' })),

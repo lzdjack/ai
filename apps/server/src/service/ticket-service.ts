@@ -55,6 +55,7 @@ import {
 import {
   botQuestions,
   connectors,
+  envAccounts,
   environments,
   evidences,
   flowInstances,
@@ -76,6 +77,7 @@ import { insertRow, redact, updateRow } from '../db/write.ts';
 import { ASKED, retryAt, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
+import { botAccounts } from './env-account-service.ts';
 import { retireMergeRequests } from './merge-cleanup.ts';
 import { listRunnerRows } from '../repo/runner-repo.ts';
 import { nextTicketNo, roundsWaitingEngine, ticketsRolledBack } from '../repo/ticket-repo.ts';
@@ -227,6 +229,17 @@ export async function startRound(
   const env =
     envs.find((e) => o.ticket.reproEnvCode && e.envCode === o.ticket.reproEnvCode) ??
     envs.find((e) => e.envTier === 'test_gate');
+  // who the Bot may sign in as there (06 §5.2 browser_login); production only with look-only accounts
+  const accounts = env
+    ? botAccounts(
+        env.envTier,
+        await tx
+          .select()
+          .from(envAccounts)
+          .where(and(eq(envAccounts.environmentId, env.id), isNull(envAccounts.deletedAt)))
+          .orderBy(asc(envAccounts.sortOrder)),
+      )
+    : [];
   const workflow = await currentWorkflow(tx, ctx, o.project.id);
   // the Skill versions of this moment, frozen for the round: edits reach the next one (06 §5.9)
   const skills = await roundSkills(tx, ctx, o.project.id, workflow.graph);
@@ -288,6 +301,7 @@ export async function startRound(
     },
     envUrl: env?.entryUrl ?? null,
     envReadOnly: env?.envTier === 'production',
+    ...(accounts.length ? { envAccounts: accounts } : {}),
     ...(Object.keys(prevHeads).length ? { prevHeads } : {}),
     ...(ratchet.length ? { ratchet } : {}),
   });

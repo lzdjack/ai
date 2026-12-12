@@ -10,11 +10,28 @@ import type { SlotPool } from '../runner/slots.ts';
 import type { RunnerCredentials, RunnerTransport } from '../runner/transport.ts';
 import { agentSandbox, type Sandbox } from '../sandbox/sandbox.ts';
 
-export interface EnvLoginOptions {
+/** The secret of an environment account the step names, opened here (sealed to bot_exec). */
+export type EnvSecret = (step: StepAssignment, credentialRef: string) => Promise<string>;
+
+export function envSecretOf(o: {
   transport: RunnerTransport;
   creds: RunnerCredentials;
   /** this executor's bot_exec private key */
   sealed: SealedOpener;
+}): EnvSecret {
+  return async (step, ref) => {
+    const env = await o.transport.fetchCredential(o.creds, {
+      work_item_id: step.work_item_id,
+      lease_token: step.lease_token,
+      fence: step.fence,
+      secret_id: ref,
+    });
+    return String((await o.sealed.opened(env)).secret ?? '');
+  };
+}
+
+export interface EnvLoginOptions {
+  secret: EnvSecret;
   sandbox: Sandbox;
   labels?: Record<string, string>;
   /** the sign-ins wait for a browser slot (06 §5.3a) */
@@ -52,13 +69,7 @@ export function envLogin(o: EnvLoginOptions): StepHandler {
         };
         let secret: string;
         try {
-          const env = await o.transport.fetchCredential(o.creds, {
-            work_item_id: step.work_item_id,
-            lease_token: step.lease_token,
-            fence: step.fence,
-            secret_id: t.credential_ref,
-          });
-          secret = String((await o.sealed.opened(env)).secret ?? '');
+          secret = await o.secret(step, t.credential_ref);
         } catch (e) {
           results.push({
             ...ids,

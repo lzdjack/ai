@@ -98,6 +98,13 @@ export const BrowserRepro = Type.Object(
   {
     /** the repository whose build is swapped into the page */
     repo: Type.String({ minLength: 1, maxLength: 100 }),
+    account: Type.Optional(
+      Type.String({
+        maxLength: 40,
+        description:
+          'role of the environment account the host signs in as before the steps (as for browser_login); leave out when the pages need no sign-in',
+      }),
+    ),
     steps: Type.Array(BrowserStep, { minItems: 2, maxItems: 40 }),
     mock_rules: Type.Optional(
       Type.Array(MockRule, {
@@ -118,8 +125,10 @@ export type BrowserRepro = Static<typeof BrowserRepro>;
 export function normalizeBrowserRepro(r: BrowserRepro): BrowserRepro {
   const clean = (l: BrowserLocator) =>
     Object.fromEntries(Object.entries(l).filter(([, v]) => v !== '')) as BrowserLocator;
+  const { account, ...rest } = r;
   return {
-    ...r,
+    ...rest,
+    ...(account ? { account } : {}),
     steps: r.steps.map((s) => {
       const x = { ...(s as Record<string, unknown>) };
       for (const k of ['click', 'fill', 'select', 'in'])

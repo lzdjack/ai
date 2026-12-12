@@ -9,6 +9,7 @@ import path from 'node:path';
 import { openBotBrowser, type BotBrowser } from '@cloudcraft/browser-sandbox';
 import type {
   AgentRuntimePlugin,
+  BotEnvAccount,
   NodeSkills,
   RoundRoute,
   StepAssignment,
@@ -40,6 +41,7 @@ import type { StepHandler, StepResult } from '../runner/loop.ts';
 import type { SlotPool } from '../runner/slots.ts';
 import { WORK, agentSandbox, type Sandbox } from '../sandbox/sandbox.ts';
 import { atlasPrompt, type Atlas } from './atlas.ts';
+import type { EnvSecret } from './env-login.ts';
 import { prepareLog } from './prepare.ts';
 import { checkRepro } from './repro-gate.ts';
 import { agentSection, textSection } from './step-log.ts';
@@ -63,6 +65,8 @@ export interface FixOptions {
   labels?: Record<string, string>;
   /** the Bot's own browser waits for a browser slot (06 §5.3a) */
   slots: SlotPool;
+  /** the secret of an environment account the step names (browser_login) */
+  envSecret: EnvSecret;
 }
 
 /** What the plan's ai_agent node carries (E2; P4 takes the ticket from the round instead). */
@@ -126,6 +130,8 @@ interface FixConfig {
   browser_repro?: boolean;
   /** the Bot's own browser on the test environment (06 §5.2); production may only be looked at */
   browser?: { env_url: string; read_only: boolean };
+  /** accounts of the test environment: the Bot signs in as one by role, the host fills it in */
+  env_accounts?: BotEnvAccount[];
   /** the language people read the Bot's text in: the project's default locale (06 §9.3) */
   lang?: string;
   /** what the workspace adds to every AI step (全局 AI 「共用修复提示词」) */
@@ -306,7 +312,7 @@ function systemPrompt(
   browser_action (the deployed build, without your changes), and take the steps' paths, roles,
   names and texts from what you saw.`
       : 'You cannot open the browser yourself; take paths, texts and locators from the source code.'
-  } The environment is shared and never reset: it may hold more records than the seed
+  }${accountsPrompt(cfg, own)} The environment is shared and never reset: it may hold more records than the seed
   data, and records your steps create in the before run are still there in the after run. Make
   each expect_text hold whatever other records exist: do not expect exact totals or page counts,
   and before checking which record comes first, narrow the list (search or filter) to records
@@ -456,12 +462,30 @@ const modelUnreachable = (
   usage: Pick<RoundUsage, 'last_failed'> | null,
 ) => stop === 'no_delivery' && (usage === null || usage.last_failed === true);
 
+/** The environment's accounts as the model may name them: role, account and whether it may only look. */
+function accountsPrompt(cfg: FixConfig, own: boolean): string {
+  const list = cfg.env_accounts ?? [];
+  if (!list.length) return '';
+  const rows = list
+    .map(
+      (a) =>
+        `    - ${a.role}${a.account_name ? ` (${a.account_name})` : ''}${a.read_only ? ', may only look' : ''}`,
+    )
+    .join('\n');
+  return `
+  Accounts of the test environment, by role:
+${rows}
+  ${own ? 'When a page asks to sign in, call browser_login with the role whose view the bug is in; the host fills in the credential. ' : ''}If the steps need a sign-in, name that role in browser_repro.account: the host signs in before the steps.`;
+}
+
 /**
  * The Bot's own browser (06 §5.2): started on its first call, in the browser image with no network;
  * the host answers its requests from the environment only. What it hit is counted for the step log.
  */
 function openOwnBrowser(
   b: NonNullable<FixConfig['browser']>,
+  accounts: BotEnvAccount[],
+  secretOf: (ref: string) => Promise<string>,
   sb: Sandbox,
   slots: SlotPool,
   signal: AbortSignal,
@@ -471,7 +495,7 @@ function openOwnBrowser(
   // the browser slot is taken on the first call and given back when the step ends (06 §5.3a)
   let slot: Promise<() => void> | null = null;
   const ready = () => (slot ??= slots.take('browser', signal));
-  const stats = { calls: 0, auth_required: 0, read_only_blocked: 0 };
+  const stats = { calls: 0, auth_required: 0, read_only_blocked: 0, signed_in_as: [] as string[] };
   const use = () => {
     if (bot) return bot;
     const sandbox = agentSandbox(sb, {
@@ -483,7 +507,12 @@ function openOwnBrowser(
       signal,
       limits: { memory: '2g', timeoutMs: 2 * 60 * 60_000 },
     });
-    return (bot = openBotBrowser({ sandbox, envUrl: b.env_url, readOnly: b.read_only }));
+    return (bot = openBotBrowser({
+      sandbox,
+      envUrl: b.env_url,
+      readOnly: b.read_only,
+      roles: accounts.map((a) => a.role),
+    }));
   };
   const done = async (p: ReturnType<BotBrowser['snapshot']>) => {
     const r = await p;
@@ -496,6 +525,34 @@ function openOwnBrowser(
     open: async (p) => (await ready(), done(use().open(p))),
     snapshot: async () => (await ready(), done(use().snapshot())),
     act: async (a) => (await ready(), done(use().act(a))),
+    login: async (role) => {
+      const a = accounts.find((x) => x.role === role);
+      if (!a)
+        return {
+          ok: false as const,
+          text: `no account "${role}"; there are: ${accounts.map((x) => x.role).join(', ') || 'none'}`,
+        };
+      let secret: string;
+      try {
+        secret = await secretOf(a.credential_ref);
+      } catch {
+        return {
+          ok: false as const,
+          text: `the account "${role}" could not be fetched; call ask_user`,
+        };
+      }
+      await ready();
+      const r = await done(
+        use().login(role, {
+          credentialType: a.credential_type,
+          ...(a.account_name ? { accountName: a.account_name } : {}),
+          secret,
+          readOnly: a.read_only,
+        }),
+      );
+      if (r.ok) stats.signed_in_as.push(role);
+      return r;
+    },
   };
   const close = async () => {
     await bot?.close();
@@ -566,7 +623,15 @@ export function fixStep(o: FixOptions): StepHandler {
     // where the workspace is as the engine sees it: in the prompt, and for paths the model hands back
     const work = o.sandbox.at(ws.state.mounts, WORK.container);
     const own = hasBrowser(cfg)
-      ? openOwnBrowser(cfg.browser!, o.sandbox, o.slots, signal, o.labels)
+      ? openOwnBrowser(
+          cfg.browser!,
+          cfg.env_accounts ?? [],
+          (ref) => o.envSecret(step, ref),
+          o.sandbox,
+          o.slots,
+          signal,
+          o.labels,
+        )
       : null;
     // the bug is shown first in the round's first change; a branch that has earlier work on it (a round
     // sent back, a person's commits) and a step after one that delivered go on from there
@@ -588,6 +653,7 @@ export function fixStep(o: FixOptions): StepHandler {
         workPath: work,
         repos: ws.repos.map((r) => r.name),
         browserRepos: browserRepos(step, cfg).map((r) => r.name),
+        accountRoles: (cfg.env_accounts ?? []).map((a) => a.role),
         skills: cfg.skills?.catalog ?? [],
         evidence: cfg.material?.evidence ?? [],
         supplements: inbox.given,

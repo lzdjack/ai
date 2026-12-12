@@ -29,6 +29,8 @@ import {
 } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
+import { openFromServer } from '@cloudcraft/core-protocol/envelope';
+import { botAccounts } from '../src/service/env-account-service.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
@@ -130,6 +132,12 @@ let sys: SysLoop;
 let server: ReturnType<typeof buildApp>;
 let owner = '';
 let runnerAuth = '';
+/** this runner's bot_exec private key: opens the envelopes it is handed */
+let runnerExecKey = '';
+/** the test environment's accounts, as the Bot may sign in as them (06 §5.2 browser_login) */
+const ENV_PASSWORD = 'env-pass-3f9b21';
+const envAccountRefs: string[] = [];
+const envAccountFlows: string[] = [];
 // the model behind the model proxy, for the ticket's AI: answers what `reply` says (P11c)
 const modelCalls: {
   auth: string;
@@ -249,12 +257,30 @@ beforeAll(async () => {
     access_mode: 'read_write',
     project_id: A.projectId,
   });
-  await call('POST', `${ws()}/projects/${A.projectId}/environments`, {
+  const testEnv = await call('POST', `${ws()}/projects/${A.projectId}/environments`, {
     env_code: 'test',
     name: 'Test',
     env_tier: 'test_gate',
     entry_url: 'http://env.test/',
   });
+  for (const [role, perm] of [
+    ['普通员工', 'read_only'],
+    ['部门主管', 'read_write'],
+  ] as const) {
+    const a = await call(
+      'POST',
+      `${ws()}/projects/${A.projectId}/environments/${testEnv.body.id as string}/accounts`,
+      {
+        role_name: role,
+        credential_type: 'password',
+        account_name: role === '普通员工' ? 'emp_test01' : 'dept_lead02',
+        secret: ENV_PASSWORD,
+        data_permission: perm,
+      },
+    );
+    expect(a.status).toBe(201);
+    envAccountFlows.push(a.body.flow_id as string);
+  }
 
   const { token } = await withWorkspaceTx(
     db,
@@ -269,6 +295,31 @@ beforeAll(async () => {
     '',
   );
   runnerAuth = `Runner ${reg.body.runner_id}:${keys.secret}`;
+  runnerExecKey = keys.execKey;
+  // the try-logins of the accounts above: done, so they are not left in the queue
+  const tries: StepAssignment[] = [];
+  for (let i = 0; tries.length < envAccountFlows.length && i < 50; i++) {
+    const hb = (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 8, leases: [] }))
+      .body as unknown as HeartbeatResponse;
+    tries.push(...hb.assigned.filter((x) => envAccountFlows.includes(x.flow_instance_id)));
+    if (tries.length < envAccountFlows.length) await new Promise((r) => setTimeout(r, 100));
+  }
+  tries.sort(
+    (x, y) =>
+      envAccountFlows.indexOf(x.flow_instance_id) - envAccountFlows.indexOf(y.flow_instance_id),
+  );
+  for (const s of tries) {
+    const targets = (s.config.targets ?? []) as { credential_ref: string; account_id: string }[];
+    envAccountRefs.push(...targets.map((x) => x.credential_ref));
+    await rpc(server, runnerAuth, 'completeRoundStep', {
+      work_item_id: s.work_item_id,
+      lease_token: s.lease_token,
+      fence: s.fence,
+      outcome: 'done',
+      output: { results: targets.map((x) => ({ ...x, state: 'ok', opened: true, ms: 10 })) },
+    });
+  }
+  expect(envAccountRefs).toHaveLength(2);
 });
 afterAll(async () => {
   await sys?.stop();
@@ -353,6 +404,27 @@ async function waitStatus(ticketId: string, want: string) {
 }
 
 describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
+  it('生产环境只给「只能查看」的账号：页面里跑的是 Bot 的构建，能绕过按钮上的只读拦截（06 §5.2）', () => {
+    const row = (roleName: string, dataPermission: string) =>
+      ({
+        roleName,
+        accountName: null,
+        identity: '王敏',
+        credentialType: 'cookie',
+        secretId: crypto.randomUUID(),
+        dataPermission,
+        deletedAt: null,
+      }) as never;
+    const rows = [row('只读', 'read_only'), row('可改', 'read_write')];
+    expect(botAccounts('production', rows).map((a) => a.role)).toEqual(['只读']);
+    expect(
+      botAccounts('test_gate', rows).map((a) => [a.role, a.read_only, a.account_name]),
+    ).toEqual([
+      ['只读', true, '王敏'],
+      ['可改', false, '王敏'],
+    ]);
+  });
+
   it('建单 → 执行器跑完三个节点 → 宿主机核对分支提交 → 待我审核，交付卡上的提交号就是代码平台上 fix/ 分支的头', async () => {
     const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
       title: '审批列表按提交时间排序反了',
@@ -385,7 +457,17 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         ],
         touched_tests: [],
       },
-      verify: () => {
+      verify: async (s) => {
+        // the replay signs in as the account a browser repro names: only the executor holding the
+        // step opens its password
+        const got = await rpc(server, runnerAuth, 'fetchCredential', {
+          work_item_id: s.work_item_id,
+          lease_token: s.lease_token,
+          fence: s.fence,
+          secret_id: envAccountRefs[0]!,
+        });
+        expect(got.status).toBe(200);
+        expect(openFromServer(runnerExecKey, got.body as never).secret).toBe(ENV_PASSWORD);
         heads.set(`21:${branch}`, head);
         return {
           verdict: {
@@ -400,6 +482,29 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       },
     });
     expect(seen.map((s) => s.node_key)).toEqual(['prepare', 'fix', 'verify']);
+    // who the Bot may sign in as, by role; the plan carries references, never the password
+    const accounts = [
+      {
+        role: '普通员工',
+        account_name: 'emp_test01',
+        credential_type: 'password',
+        credential_ref: envAccountRefs[0],
+        read_only: true,
+      },
+      {
+        role: '部门主管',
+        account_name: 'dept_lead02',
+        credential_type: 'password',
+        credential_ref: envAccountRefs[1],
+        read_only: false,
+      },
+    ];
+    expect(seen[1]!.config.env_accounts).toEqual(accounts);
+    expect(seen[2]!.config.env_accounts).toEqual(accounts);
+    const plan = (
+      await su.query('select plan from flow_instances where id = $1', [created.body.flow_id])
+    ).rows[0].plan;
+    expect(JSON.stringify(plan)).not.toContain(ENV_PASSWORD);
     expect(seen[0]!.config.branch).toBe('fix/main/M-1');
     // a first round starts a new branch, never continues one already on the platform
     expect(seen[0]!.config.fresh).toBe(true);

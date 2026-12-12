@@ -53,7 +53,7 @@ import {
 } from '../db/schema/index.ts';
 import { gatewayOf } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
-import { ENV_LOGIN, envLoginRefs, loginFinished } from './env-account-service.ts';
+import { ENV_LOGIN, envAccountRefs, loginFinished } from './env-account-service.ts';
 import { codeSourceOf } from './plugins.ts';
 import { accessOf, bindingOf, slotServiceOf } from './code-slots.ts';
 import { headerOf } from '@cloudcraft/kernel-git';
@@ -760,7 +760,7 @@ export async function fetchCredential(
       (item.payload as { node_run_id: string }).node_run_id,
     );
     const plan = flow.plan as Plan;
-    const envRef = envLoginRefs(plan).includes(req.secret_id);
+    const envRef = envAccountRefs(plan).includes(req.secret_id);
     const refs = (plan.repos ?? []).map((r) => r.credential_ref);
     if (!envRef && !refs.includes(req.secret_id))
       throw new ApiFailure(403, 'runner.credential_not_in_step');

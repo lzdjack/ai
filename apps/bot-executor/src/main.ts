@@ -40,7 +40,7 @@ import {
   sweepOrphans,
 } from './sandbox/orphans.ts';
 import { ATLAS_DEFAULTS } from './steps/atlas.ts';
-import { envLogin } from './steps/env-login.ts';
+import { envLogin, envSecretOf } from './steps/env-login.ts';
 import { fixStep } from './steps/fix.ts';
 import { commandRelease } from './steps/command-release.ts';
 import { pluginCommand } from './steps/plugin-command.ts';
@@ -324,6 +324,8 @@ const model =
     ? proxyClient(proxySocket)
     : serverModel({ server: env.CC_RUNNER_SERVER, transport, creds });
 log(`model rounds via ${modelVia === 'proxy' ? proxySocket : env.CC_RUNNER_SERVER}`);
+// secrets of environment accounts a step names, opened here (sign-in, the Bot's browser, replays)
+const envSecret = envSecretOf({ transport, creds, sealed: opener });
 const handlers: Record<string, StepHandler> = {
   // a bundle's component package and the units upgraded to it (04 §5 rules ②③)
   package_publish: packagePublish(npm),
@@ -338,9 +340,7 @@ const handlers: Record<string, StepHandler> = {
   }),
   // the Bot signs in to an environment with an account people registered (01 §11 step 3)
   env_login: envLogin({
-    transport,
-    creds,
-    sealed: opener,
+    secret: envSecret,
     sandbox,
     labels,
     slots,
@@ -369,12 +369,13 @@ const handlers: Record<string, StepHandler> = {
     runtime,
     labels,
     slots,
+    envSecret,
   }),
   // 06 §6.5: a trial merge before an MR; a test branch's conflict is resolved on a port/ branch
   trial_merge: trialMerge({
     sandbox,
     workspaces,
-    fix: fixStep({ sandbox, workspaces, proxy: model, runtime, labels, slots }),
+    fix: fixStep({ sandbox, workspaces, proxy: model, runtime, labels, slots, envSecret }),
     workRoot,
     gitAuth,
     labels,
@@ -390,6 +391,7 @@ const handlers: Record<string, StepHandler> = {
     uploadEvidence,
     ffmpeg: env.CC_FFMPEG,
     slots,
+    envSecret,
   }),
 };
 /** By node kind; a deterministic_verify node names its check in config.action. */
