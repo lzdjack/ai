@@ -32,6 +32,7 @@ import {
   isTestRelease,
   runWhenMatches,
   workflowChain,
+  type ApprovalRecordView,
   type ApprovalRequest,
   type BundleUnitRole,
   type BundleView,
@@ -155,6 +156,8 @@ export interface DeliveryNodeConfig {
   other_tester?: true;
   /** approval: who may let it go on (06 §2.4 actor policy); default anyone who may release */
   approvers?: ActorPolicy;
+  /** approval: the template step's description, shown on the approval card */
+  description?: string;
   /** plugin_step: which tool of which plugin (06 §12.2) */
   plugin_id?: string;
   step_id?: string;
@@ -395,6 +398,7 @@ export function compileDelivery(o: {
           stage: 'approval',
           step: 'approve',
           approvers: (s.config.approvers as ActorPolicy | undefined) ?? { type: 'anyone' },
+          ...(s.description ? { description: s.description } : {}),
         }),
       );
     } else {
@@ -416,6 +420,10 @@ export function compileDelivery(o: {
 /** The plan runs this step, for some unit (it is there and not skipped). */
 const inPlan = (plan: Plan, step: string) =>
   plan.nodes.some((n) => deliveryStepKey(n.key) === step && !n.skip);
+
+/** The step that runs after this one (skipped steps passed over). */
+const afterNode = (plan: Plan, key: string) =>
+  plan.nodes.slice(plan.nodes.findIndex((n) => n.key === key) + 1).find((n) => !n.skip);
 
 /** The first node of this step (a bundle's first unit). */
 const firstOf = (plan: Plan, step: string) =>
@@ -1586,10 +1594,16 @@ export function retest(db: Db, userId: string, ws: string, ticketId: string, req
         event: 'retest_passed',
         key: `retest_passed:${rec.id}`,
         ticket: t,
-        title: tr('notify.retest_passed.title', {
-          no: ticketNo(t.seqNo),
-          version: rt.version ?? '',
-        }),
+        // an approval right after the retest is what it waits on, not the merge back
+        title: tr(
+          isApprovalKey(afterNode(flow.plan as Plan, 'retest')?.key ?? '')
+            ? 'notify.retest_passed.title_approval'
+            : 'notify.retest_passed.title',
+          {
+            no: ticketNo(t.seqNo),
+            version: rt.version ?? '',
+          },
+        ),
       });
       const tested = await tx
         .select({ path: repos.path, head: releaseTasks.testedFixHeadSha })
@@ -1653,7 +1667,14 @@ export function approveDelivery(
     const permission = c.step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run';
     if (!(await allowed(tx, userId, c.approvers ?? { type: 'anyone' }, t, permission)))
       throw new ApiFailure(403, 'approval.not_allowed');
+    const comment = req.comment?.trim() ?? '';
+    // who let it go on or sent it back stays with the step (DeliveryView.approval_records)
+    const record = (result: ApprovalRecordView['result']) =>
+      updateRow(tx, ctx, nodeRuns, gate.id, {
+        structuredOutput: { approval: { result, user_id: userId, comment: comment || null } },
+      });
     if (req.decision === 'approve') {
+      await record('approved');
       await pgOrchestrator.signal(tx, ctx, flow.id, {
         type: 'node_finished',
         nodeRunId: gate.id,
@@ -1662,15 +1683,52 @@ export function approveDelivery(
       await touchTicket(tx, ctx, t);
       return { ok: true };
     }
-    const comment = req.comment?.trim() ?? '';
     if (!comment) throw new ApiFailure(400, 'review.comment_required');
     const restartFrom = pickRestart(await choicesOf(tx, flow, 'approval'), req.restart_from);
+    await record('rejected');
     await sendBack(tx, ctx, t, flow, 'test_rejected', comment, restartFrom);
     return { ok: true };
   });
 }
 
 const isApprovalKey = (k: string) => k.startsWith('gate_');
+
+/**
+ * An approval step opened: the people it names hear that it waits on them; a step anyone with the
+ * permission may decide tells the ticket's assignees, as an MR review does.
+ */
+export async function approvalOpened(
+  tx: Tx,
+  ctx: ActorCtx,
+  flow: typeof flowInstances.$inferSelect,
+  node: PlanNode,
+  nodeRunId: string,
+) {
+  const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
+  if (!t) return;
+  const c = cfgOf(node);
+  const upgrade = c.step === 'upgrade_review';
+  const policy = c.approvers ?? { type: 'anyone' };
+  const who = await notDenied(
+    tx,
+    policy.type === 'users'
+      ? (policy.users ?? [])
+      : policy.type === 'reporter' && t.createdBy
+        ? [t.createdBy]
+        : await assigneesOf(tx, t.id),
+    upgrade ? 'core:tickets:review' : 'core:releases:run',
+    t.projectId,
+  );
+  await notifyAll(tx, ctx, who, {
+    event: 'approval_waiting',
+    key: `approval_waiting:${nodeRunId}`,
+    ticket: t,
+    title: tr('notify.approval_waiting.title', {
+      no: ticketNo(t.seqNo),
+      step: upgrade ? tr('rel.approval.upgrade') : (node.title ?? tr('rel.approval.step')),
+    }),
+  });
+}
 
 // ---------- 10 合回主分支（修复人点） ----------
 
@@ -2290,8 +2348,39 @@ async function releaseHistory(tx: Tx, ticketId: string) {
         .where(and(inArray(testRecords.releaseTaskId, taskIds), isNull(testRecords.deletedAt)))
         .orderBy(desc(testRecords.createdAt))
     : [];
+  const gates = await tx
+    .select({ r: nodeRuns })
+    .from(nodeRuns)
+    .innerJoin(flowInstances, eq(flowInstances.id, nodeRuns.flowInstanceId))
+    .where(
+      and(
+        eq(flowInstances.ticketId, ticketId),
+        eq(flowInstances.kind, 'delivery'),
+        sql`${nodeRuns.structuredOutput} ? 'approval'`,
+      ),
+    )
+    .orderBy(desc(nodeRuns.finishedAt));
+  const approvals = gates.map(({ r }): ApprovalRecordView => {
+    const a = (
+      r.structuredOutput as { approval: Pick<ApprovalRecordView, 'result' | 'user_id' | 'comment'> }
+    ).approval;
+    return {
+      id: r.id,
+      flow_id: r.flowInstanceId,
+      node_key: r.nodeKey,
+      user_id: a.user_id,
+      result: a.result,
+      comment: a.comment,
+      at: (r.finishedAt ?? r.createdAt).toISOString(),
+    };
+  });
   return {
-    userIds: [...tasks.map(({ rt }) => rt.triggeredBy), ...recs.map((r) => r.testerId)],
+    userIds: [
+      ...tasks.map(({ rt }) => rt.triggeredBy),
+      ...recs.map((r) => r.testerId),
+      ...approvals.map((a) => a.user_id),
+    ],
+    approvals,
     tasks: tasks.map(({ rt, env, path }): DeliveryView['release_tasks'][number] => ({
       id: rt.id,
       no: releaseNo(rt.seqNo),
@@ -2368,6 +2457,7 @@ export function deliveryView(
         merge_requests: [],
         release_tasks: history.tasks,
         test_records: history.records,
+        approval_records: history.approvals,
         prod_gates: { code_review: false, retest: false, main_merged: false },
         can: {
           start_test: false,
@@ -2450,6 +2540,9 @@ export function deliveryView(
           finished_at: r?.finishedAt?.toISOString() ?? null,
           error: r?.status === 'failed' ? (r.errorRaw ?? null) : null,
           conflict: r ? conflictOf(n.key, r.status, r.structuredOutput) : null,
+          approvers:
+            cfgOf(n).stage === 'approval' ? (cfgOf(n).approvers ?? { type: 'anyone' }) : null,
+          description: cfgOf(n).stage === 'approval' ? (cfgOf(n).description ?? null) : null,
         };
       });
       const mrs = await tx
@@ -2560,6 +2653,7 @@ export function deliveryView(
         })),
         release_tasks: history.tasks,
         test_records: history.records,
+        approval_records: history.approvals,
         prod_gates: gates,
         can: { ...can, start_test: empty.can.start_test },
         restart,
@@ -2575,6 +2669,7 @@ export function deliveryView(
           t.createdBy,
           ...mrs.flatMap(({ m }) => [m.reviewerId, m.mergedBy]),
           ...history.userIds,
+          ...nodes.flatMap((n) => n.approvers?.users ?? []),
         ]),
       };
     },

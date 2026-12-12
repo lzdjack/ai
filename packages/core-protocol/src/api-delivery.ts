@@ -82,6 +82,17 @@ export const DELIVERY_STEPS: Record<ReleaseStage, readonly (readonly string[])[]
 export const deliveryStepKey = (key: string) => key.split('@')[0]!;
 
 /**
+ * Which environment an approval step (人工确认) holds up, from the plan's node keys in order: after
+ * every test step it stands before production (06 §5.1a).
+ */
+export function approvalStage(keys: readonly string[], gate: string): ReleaseStage {
+  const test = new Set([...DELIVERY_STEPS.test.flat(), 'retest']);
+  return keys.indexOf(gate) > keys.findLastIndex((k) => test.has(deliveryStepKey(k)))
+    ? 'production'
+    : 'test';
+}
+
+/**
  * What a release unit of a bundle does (00 §5.2, 04 §5): changed business code and is released;
  * changed a library the others link to (`link:` / `file:`), which is merged and built into them;
  * changed nothing but links to a changed library, so it is built and released again; changed a
@@ -331,6 +342,10 @@ export const DeliveryNodeView = Type.Object({
   repo: Nullable(Type.String()),
   /** an MR's trial merge or merge that ran into the target branch */
   conflict: Nullable(DeliveryConflict),
+  /** approval steps (stage approval): who may decide; names of `users` are in DeliveryView.people */
+  approvers: Nullable(ActorPolicyView),
+  /** approval steps: the template step's description */
+  description: Nullable(Type.String()),
 });
 export type DeliveryNodeView = Static<typeof DeliveryNodeView>;
 
@@ -400,6 +415,19 @@ export const TestRecordView = Type.Object({
 });
 export type TestRecordView = Static<typeof TestRecordView>;
 
+/** What an approver decided at an approval step (人工确认), in any round of the ticket. */
+export const ApprovalRecordView = Type.Object({
+  /** the node run decided */
+  id: Type.String(),
+  flow_id: Type.String(),
+  node_key: Type.String(),
+  user_id: Type.String(),
+  result: Type.Enum(['approved', 'rejected']),
+  comment: Nullable(Type.String()),
+  at: Type.String(),
+});
+export type ApprovalRecordView = Static<typeof ApprovalRecordView>;
+
 /** GET /v1/workspaces/:ws/tickets/:id/delivery?round_no= */
 export const DeliveryQuery = Type.Object({
   /** the release of this round; default the latest one */
@@ -417,6 +445,8 @@ export const DeliveryView = Type.Object({
   merge_requests: Type.Array(MergeRequestView),
   release_tasks: Type.Array(ReleaseTaskView),
   test_records: Type.Array(TestRecordView),
+  /** newest first */
+  approval_records: Type.Array(ApprovalRecordView),
   /** 发正式的三项前置, computed on every read (06 §2.6) */
   prod_gates: Type.Object({
     code_review: Type.Boolean(),
@@ -495,7 +525,8 @@ export type DeliveryView = Static<typeof DeliveryView>;
  * on, this version must be upgraded before its retest; main_request: retest passed, waiting for
  * someone to ask for the merge back to main; release_ready: merged back to main, waiting for the
  * production click; review_rejected / retest_rejected: sent back by the merge reviewer or the tester,
- * the next round started; main_conflict: the merge back ran into main, the next round resolves it.
+ * the next round started; main_conflict: the merge back ran into main, the next round resolves it;
+ * approval: a person-in-charge step of the template (人工确认) waits on its approvers.
  */
 export const RELEASE_ROW_STATES = [
   'before',
@@ -511,6 +542,7 @@ export const RELEASE_ROW_STATES = [
   'review_rejected',
   'retest_rejected',
   'main_conflict',
+  'approval',
   'cancelled',
 ] as const;
 export type ReleaseRowState = (typeof RELEASE_ROW_STATES)[number];
