@@ -44,7 +44,9 @@ import {
   NotifySettings,
   noticeSource,
   type NotifyDevice,
+  ApproveDialog,
   RejectDialog,
+  checksOf,
   SettingsAccounts,
   SettingsAi,
   SettingsConnectors,
@@ -303,7 +305,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const [projects, setProjects] = useState<NewTicketProject[]>([]);
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow | null>>({});
   const [tab, setTab] = useState<TicketTab>('chat');
-  const [dialog, setDialog] = useState<'reject' | 'new' | null>(null);
+  const [dialog, setDialog] = useState<'approve' | 'reject' | 'new' | null>(null);
   // what the send-back dialog opens with
   const [draft, setDraft] = useState<RejectDraft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -686,6 +688,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const current = detail?.rounds[detail.rounds.length - 1];
   const review = async (body: {
     decision: 'approve' | 'reject';
+    accept_failed_checks?: boolean;
     comment?: string;
     reject_category?: string;
     restart_from?: string;
@@ -702,6 +705,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     void loadList();
   };
   const approve = async () => {
+    // a check did not hold and the template only reminds: the reviewer ticks that they know (06 §5.7)
+    if (current?.delivery?.failed_checks?.length) return setDialog('approve');
     setBusy(true);
     try {
       await review({ decision: 'approve' });
@@ -709,6 +714,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       setBusy(false);
     }
   };
+  const unheld = current?.delivery ? checksOf(current.delivery, t) : null;
   const reviewTabs = useReviewTabs({
     calls,
     detail,
@@ -1155,6 +1161,35 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           error={taking.error}
           onClose={() => setTaking(null)}
           onSubmit={() => void takeOver()}
+        />
+      ) : null}
+      {dialog === 'approve' && detail && current?.delivery && unheld?.failed ? (
+        <ApproveDialog
+          ticketNo={detail.no}
+          round={current.round_no}
+          sha={current.delivery.repos[0]?.head_sha.slice(0, 7) ?? ''}
+          files={current.delivery.repos.reduce((n, r) => n + r.files.length, 0)}
+          passed={unheld.checks.map((c) => c.label)}
+          failed={unheld.failed}
+          onLog={() => {
+            setDialog(null);
+            reviewTabs.openRound(current.round_no, 'log');
+          }}
+          onSendBack={() =>
+            openReject(
+              [
+                t('wb.approve.send_back_note'),
+                ...unheld.failed!.map(
+                  (c) => `- ${[c.label, c.repo, c.line].filter(Boolean).join(' · ')}`,
+                ),
+              ].join('\n'),
+            )
+          }
+          onClose={() => setDialog(null)}
+          onSubmit={async () => {
+            await review({ decision: 'approve', accept_failed_checks: true });
+            setDialog(null);
+          }}
         />
       ) : null}
       {dialog === 'reject' && detail && current?.delivery ? (

@@ -2,7 +2,9 @@
 // back with the reason the bot will read, and create a manual ticket that goes to the bot at once.
 import type { RestartChoices, RestartOption } from '@cloudcraft/core-protocol';
 import {
+  BellIcon,
   BotIcon,
+  CheckBoldIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -11,7 +13,14 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
-import { FileMark, positionOf, type CodeLocation } from './review-parts.tsx';
+import {
+  Checkbox,
+  FailedChecks,
+  FileMark,
+  positionOf,
+  type CodeLocation,
+} from './review-parts.tsx';
+import type { FailedCheckVM } from './types.ts';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 
@@ -240,6 +249,117 @@ export function RejectDialog(p: {
           onChange={setFrom}
         />
       ) : null}
+      {error ? <div className="wb-err">{error}</div> : null}
+    </Dialog>
+  );
+}
+
+/**
+ * 审核通过 with checks that did not hold (06 §5.7, design PC-审核通过-检查没过): the template lets the
+ * change through, the reviewer ticks that they know. A delivery whose checks all held never asks.
+ */
+export function ApproveDialog(p: {
+  ticketNo: string;
+  round: number;
+  sha: string;
+  files: number;
+  passed: string[];
+  failed: FailedCheckVM[];
+  onLog: () => void;
+  onSendBack: () => void;
+  onClose: () => void;
+  onSubmit: () => Promise<void>;
+}) {
+  const t = useT();
+  const [ack, setAck] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await p.onSubmit();
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
+  const n = p.failed.length;
+  return (
+    <Dialog
+      width={580}
+      icon={<CheckBoldIcon width={16} height={16} />}
+      iconClass="is-blue"
+      title={t('wb.approve.title', { round: p.round })}
+      sub={
+        <>
+          {p.ticketNo} · {t('wb.review.target')} <span className="mono">{p.sha}</span> ·{' '}
+          {t('wb.approve.files', { n: p.files })}
+        </>
+      }
+      onClose={p.onClose}
+      footer={
+        <>
+          <span className="f12 t3 grow">{t('wb.approve.next')}</span>
+          <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
+            {t('ob.cancel')}
+          </button>
+          <button
+            type="button"
+            className={`cc-btn cc-btn-md ${ack ? 'cc-btn-pri' : 'wb-btn-wait'}`}
+            disabled={!ack || busy}
+            onClick={submit}
+          >
+            <CheckBoldIcon width={15} height={15} />
+            {t('wb.review.approve', { sha: p.sha })}
+          </button>
+        </>
+      }
+    >
+      {p.passed.length ? (
+        <>
+          <div className="wb-flabel" style={{ marginTop: 18 }}>
+            {t('wb.approve.verified', { n: p.passed.length })}
+          </div>
+          <div className="col g6 wb-held">
+            {p.passed.map((x) => (
+              <div key={x} className="row g8 f13">
+                <span className="ck">
+                  <CheckIcon />
+                </span>
+                <span className="t2">{x}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : null}
+      <div className="wb-flabel" style={{ marginTop: 16, color: 'var(--ink-orange)' }}>
+        {t('wb.approve.failed', { n })}
+      </div>
+      <FailedChecks failed={p.failed} onLog={p.onLog} onSendBack={p.onSendBack} />
+      <div className="wb-flabel" style={{ marginTop: 16 }}>
+        {t('wb.approve.to_tester')}
+      </div>
+      <div className="row g10 wb-to-tester">
+        <BellIcon width={15} height={15} style={{ color: 'var(--text-3)', flex: 'none' }} />
+        <div className="col grow" style={{ minWidth: 0, gap: 3 }}>
+          <span className="f12 t3">{t('wb.approve.notice')}</span>
+          <span className="f13">
+            <span className="wb-tag is-orange" style={{ marginRight: 6 }}>
+              {t('wb.approve.focus')}
+            </span>
+            {t('wb.approve.known', {
+              items: [...new Set(p.failed.map((x) => x.label))].join(t('ob.list_sep')),
+            })}
+          </span>
+        </div>
+      </div>
+      <div className="row g8" style={{ marginTop: 16 }}>
+        <div className="grow wb-accept">
+          <Checkbox on={ack} onChange={setAck} label={t('wb.approve.ack', { n })} />
+        </div>
+        <span className="f12 t3">{t('wb.approve.ack_required')}</span>
+      </div>
       {error ? <div className="wb-err">{error}</div> : null}
     </Dialog>
   );

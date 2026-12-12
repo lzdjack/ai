@@ -471,7 +471,7 @@ export function NodePanel(p: {
                 onChange={(k) => editable && conf({ gate: k })}
               />
             </Field>
-            {isGate ? (
+            {isGate && c.gate !== 'soft' ? (
               <Field title={t('wfe.p.back_gate')}>
                 <Pick
                   value={g.retry_routing.on_gate_fail}

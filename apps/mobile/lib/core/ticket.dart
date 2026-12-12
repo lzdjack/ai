@@ -74,9 +74,10 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   }
 
   /// 审核通过 or 打回 the round in review, as it was delivered when the page read it; a send-back may say which
-  /// code line it is about.
+  /// code line it is about. [acceptFailedChecks]: the reviewer ticked that checks did not hold (06 §5.7).
   Future<void> review({
     required bool approve,
+    bool acceptFailedChecks = false,
     String? comment,
     ReviewRequestRejectCategory? category,
     ReviewLocation? location,
@@ -93,6 +94,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
           roundNo: r.roundNo,
           deliveryDigest: r.delivery!.deliveryDigest,
           reviewRev: r.reviewRev,
+          acceptFailedChecks: acceptFailedChecks ? true : null,
           comment: comment,
           rejectCategory: category,
           location: location,
@@ -214,6 +216,26 @@ String checkLabel(L l, String key) => switch (key) {
   'diagnosis_tests' => l.wbCheckDiagnosisTests,
   _ => key,
 };
+
+/// What did not hold, in words: 「类型检查没过」.
+String failedCheckLabel(L l, String key) => switch (key) {
+  'repro_fails_before' => l.wbCheckFailedReproFailsBefore,
+  'repro_passes_after' => l.wbCheckFailedReproPassesAfter,
+  'browser_fails_before' => l.wbCheckFailedBrowserFailsBefore,
+  'browser_passes_after' => l.wbCheckFailedBrowserPassesAfter,
+  'build' => l.wbCheckFailedBuild,
+  'typecheck' => l.wbCheckFailedTypecheck,
+  'tests' => l.wbCheckFailedTests,
+  'ratchet' => l.wbCheckFailedRatchet,
+  _ => key,
+};
+
+/// The start of a 打回 over checks that did not hold: which, where and what their log says.
+String failedChecksDraft(L l, List<FailedCheck> failed) => [
+  l.wbApproveSendBackNote,
+  for (final x in failed)
+    '- ${[failedCheckLabel(l, x.key), if (x.repo != null) l.wbCheckFailedRepo(x.repo!), if (x.line != null) x.line!].join(' · ')}',
+].join('\n');
 
 /// One line of the conversation.
 sealed class FlowItem {

@@ -71,7 +71,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
 
   void _openChange([String? file]) => Navigator.of(context).push(
     CupertinoPageRoute<void>(
-      builder: (_) => ChangePage(id: widget.id, file: file, onUnbuilt: widget.onUnbuilt),
+      builder: (_) =>
+          ChangePage(id: widget.id, file: file, onUnbuilt: widget.onUnbuilt, onLog: () => setState(() => _tab = 3)),
     ),
   );
 
@@ -223,7 +224,13 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                 switch (x) {
                                   FlowDivider() => _Divider(x.text),
                                   FlowUser() => _UserBubble(x),
-                                  FlowBot() => _BotRound(x),
+                                  FlowBot() => _BotRound(
+                                    x,
+                                    // 日志 shows the latest round only
+                                    onLog: x.round == d.rounds.lastOrNull?.roundNo
+                                        ? () => setState(() => _tab = 3)
+                                        : null,
+                                  ),
                                   FlowQueued() => noRunner ? RunnerGuide(d.waitingRunner!) : _QueuedCard(x),
                                   FlowQuestion() => _QuestionCard(
                                     x,
@@ -304,7 +311,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                   ? RetryDock(id: widget.id, onTakeover: widget.onUnbuilt)
                   : releasing
                   ? release
-                  : ReviewDock(id: widget.id),
+                  : ReviewDock(id: widget.id, onLog: () => setState(() => _tab = 3)),
             ),
           ],
         ),
@@ -518,8 +525,9 @@ class _Card extends StatelessWidget {
 
 /// The Bot's steps of a round in one line, then its delivery.
 class _BotRound extends StatelessWidget {
-  const _BotRound(this.x);
+  const _BotRound(this.x, {this.onLog});
   final FlowBot x;
+  final VoidCallback? onLog;
 
   @override
   Widget build(BuildContext context) {
@@ -568,7 +576,7 @@ class _BotRound extends StatelessWidget {
             ],
           ),
         ),
-        if (x.delivery != null) _DeliveryCard(card: x.delivery!, response: x.response),
+        if (x.delivery != null) _DeliveryCard(card: x.delivery!, response: x.response, onLog: onLog),
       ],
     );
   }
@@ -576,15 +584,17 @@ class _BotRound extends StatelessWidget {
 
 /// `.dcard`: what the round found and changed, and what was and was not checked.
 class _DeliveryCard extends StatelessWidget {
-  const _DeliveryCard({required this.card, this.response});
+  const _DeliveryCard({required this.card, this.response, this.onLog});
   final DeliveryCard card;
   final String? response;
+  final VoidCallback? onLog;
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
     final ch = changeOf(card);
+    final failed = card.failedChecks ?? const <FailedCheck>[];
     final body = TextStyle(fontSize: 15, color: c.text2, height: 1.5);
     final bold = TextStyle(fontWeight: FontWeight.w700, color: c.text);
     return _Card(
@@ -595,7 +605,11 @@ class _DeliveryCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  card.diagnosis != null ? l.mTkDeliveryNoCode(card.roundNo) : l.mTkDeliveryTitle(card.roundNo),
+                  card.diagnosis != null
+                      ? l.mTkDeliveryNoCode(card.roundNo)
+                      : failed.isNotEmpty
+                      ? l.mTkDeliveryUnchecked(card.roundNo, failed.length)
+                      : l.mTkDeliveryTitle(card.roundNo),
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text),
                 ),
               ),
@@ -629,8 +643,12 @@ class _DeliveryCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 10),
-          for (final x in card.checks) CheckLine(x),
-          const SizedBox(height: 8),
+          for (final x in card.checks.where((x) => x.ok)) CheckLine(x),
+          if (failed.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            FailedChecks(failed, note: l.wbCheckFailedWhy, onLog: onLog),
+          ],
+          SizedBox(height: failed.isEmpty ? 8 : 12),
           Wrap(
             spacing: 6,
             runSpacing: 6,

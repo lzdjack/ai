@@ -214,6 +214,22 @@ export function secondReviewVM(
   };
 }
 
+/** The checks of a delivery: the ones that held, and the ones the template let through (06 §5.7). */
+export function checksOf(c: DeliveryCard, t: Translate): Pick<DeliveryVM, 'checks' | 'failed'> {
+  return {
+    checks: c.checks.filter((k) => k.ok).map((k) => ({ label: t(`wb.check.${k.key}`) })),
+    ...(c.failed_checks?.length
+      ? {
+          failed: c.failed_checks.map((k) => ({
+            label: t(`wb.check_failed.${k.key}`),
+            repo: k.repo && t('wb.check_failed.repo', { repo: k.repo }),
+            line: k.line,
+          })),
+        }
+      : {}),
+  };
+}
+
 function deliveryVM(
   c: DeliveryCard,
   previous: TicketDetail['rounds'][number] | undefined,
@@ -279,7 +295,7 @@ function deliveryVM(
           ? 'wb.delivery.verified_human'
           : 'wb.delivery.verified_tests',
     ),
-    checks: c.checks.map((k) => ({ label: t(`wb.check.${k.key}`), untested: !k.ok })),
+    ...checksOf(c, t),
     files,
     mr: c.repos.map((r) => `${r.branch} · ${r.head_sha.slice(0, 7)}`).join(t('ob.list_sep')),
     // the Skills the round's AI steps used (cards delivered before P8d have none), then the risk

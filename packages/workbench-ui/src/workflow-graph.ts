@@ -182,8 +182,10 @@ export function setGateFail(g: WorkflowGraph, to: string | null): WorkflowGraph 
 export function backEdges(g: WorkflowGraph): { from: string; to: string }[] {
   const keys = new Set(g.nodes.map((n) => n.key));
   const r = g.retry_routing;
+  // a check that only reminds goes on to the review (06 §5.7): nothing goes back from it
+  const soft = new Set(g.nodes.filter((n) => n.config.gate === 'soft').map((n) => n.key));
   const out: { from: string; to: string }[] = g.edges
-    .filter((e) => e.kind !== 'next')
+    .filter((e) => e.kind !== 'next' && !(e.kind === 'on_fail' && soft.has(e.from)))
     .map((e) => ({ from: e.from, to: e.to }));
   const review = g.nodes.find(isCodeReview);
   if (review && r.on_review_reject) out.push({ from: review.key, to: r.on_review_reject });

@@ -21,6 +21,7 @@ import {
   type CreateTicketRequest,
   type DeliveryCard,
   type DiagnosisFacts,
+  type FailedCheck,
   type DeliveryRepoFacts,
   type IntakeItem,
   type IntakeSnapshot,
@@ -330,7 +331,7 @@ async function ratchetTests(
     .from(rounds)
     .innerJoin(verifyRuns, eq(verifyRuns.roundId, rounds.id))
     .leftJoin(reviews, eq(reviews.roundId, rounds.id))
-    .where(and(eq(rounds.ticketId, ticketId), eq(verifyRuns.passed, true)))
+    .where(eq(rounds.ticketId, ticketId))
     .orderBy(asc(rounds.roundNo), asc(verifyRuns.createdAt));
   const out: RatchetTest[] = [];
   for (const { round, verify, category } of rows) {
@@ -1302,6 +1303,10 @@ export async function reviewIn(
     !(await mobileL2Approve(tx, t.projectId))
   )
     throw new ApiFailure(409, 'review.l2_on_pc');
+  // the template let the change through with checks that did not hold (06 §5.7): the reviewer says so
+  const failed = (round.deliveryPayload as DeliveryCard).checks.some((c) => !c.ok);
+  if (approve && failed && !req.accept_failed_checks)
+    throw new ApiFailure(409, 'review.failed_checks');
   const graph = round.workflowTemplateVersionId
     ? await graphOfVersion(tx, round.workflowTemplateVersionId)
     : null;
@@ -2054,6 +2059,7 @@ async function deliverOne(
         verification: String(d.verification ?? ''),
         repos: repoFacts,
         checks: Object.entries(verdict).map(([key, ok]) => ({ key, ok: !!ok })),
+        ...(vo.failed_checks ? { failed_checks: vo.failed_checks as FailedCheck[] } : {}),
         repro: { tests: (d.repro_tests as string[]) ?? [], browser: !!d.browser_repro },
         screenshots: [
           ...(browser?.base?.screenshots ?? []).map(shot('base')),
@@ -2147,6 +2153,12 @@ async function recordDelivery(
     risk.level = 'L2';
     risk.reasons.push(STOPPED_FOR_TESTS);
   }
+  // a check did not hold and the template lets it through: not a quick review either
+  const failed = p.card.failed_checks ?? [];
+  if (failed.length && risk.level === 'L0') {
+    risk.level = 'L1';
+    risk.reasons.push('checks_failed');
+  }
   const digest = crypto
     .createHash('sha256')
     .update(
@@ -2183,7 +2195,7 @@ async function recordDelivery(
     isolationTier: p.verifyIsolation,
     verdict: p.verdict,
     digests: p.digests,
-    passed: true,
+    passed: !failed.length,
     attestation: p.attestation,
   });
   await updateRow(tx, ctx, rounds, round.id, {
@@ -2209,10 +2221,14 @@ async function recordDelivery(
       dedupeKey: `round_delivered:${round.id}`,
       refType: 'ticket',
       refId: t.id,
-      title: tr(noCode ? 'notify.round_diagnosed.title' : 'notify.round_delivered.title', {
-        no: ticketNo(t.seqNo),
-        round: round.roundNo,
-      }),
+      title: tr(
+        noCode
+          ? 'notify.round_diagnosed.title'
+          : failed.length
+            ? 'notify.round_delivered_unchecked.title'
+            : 'notify.round_delivered.title',
+        { no: ticketNo(t.seqNo), round: round.roundNo, n: failed.length },
+      ),
       body: t.title,
     });
 }

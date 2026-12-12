@@ -12855,6 +12855,12 @@
               }
             }
           },
+          "failed_checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailedCheck"
+            }
+          },
           "repro": {
             "type": "object",
             "required": [
@@ -13839,6 +13845,27 @@
           },
           "covers_ticket": {
             "type": "boolean"
+          }
+        }
+      },
+      "FailedCheck": {
+        "type": "object",
+        "required": [
+          "key",
+          "repo",
+          "line"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string",
+            "nullable": true
+          },
+          "line": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -18568,6 +18595,9 @@
           "review_rev": {
             "type": "integer",
             "minimum": 0
+          },
+          "accept_failed_checks": {
+            "type": "boolean"
           },
           "comment": {
             "type": "string",

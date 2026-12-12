@@ -2,6 +2,8 @@
 // form, shared by the workbench and the server's notices. Each side passes its own lookup of
 // i18n/zh-CN.json; anything not known points to the 执行日志 tab instead of showing the raw text.
 
+import type { FailedCheck } from './api-tickets.ts';
+
 /** Looks up a text of i18n/zh-CN.json. */
 export type ReasonTranslate = (key: string, values?: Record<string, string | number>) => string;
 
@@ -25,6 +27,16 @@ export function deliveryRejected(error: string): boolean {
     names.some((k) => k !== 'container error' && k !== 'replacement_invariants') &&
     !names.some((k) => k.startsWith('base-build-'))
   );
+}
+
+/** The checks a delivery was let through with, in words: 类型检查没过（web）、既有测试没过（web）. */
+export function failedCheckText(failed: FailedCheck[], t: ReasonTranslate): string {
+  return failed
+    .map(
+      (c) =>
+        `${t(`wb.check_failed.${c.key}`)}${c.repo ? t('wb.check_failed.in', { repo: c.repo }) : ''}`,
+    )
+    .join(t('ob.list_sep'));
 }
 
 const STOPS = new Set([

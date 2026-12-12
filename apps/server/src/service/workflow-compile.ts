@@ -101,12 +101,17 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
   const kept =
     lastAi?.skip?.status === 'skipped_inherited' ? f.inherit!.runs[lastAi.n.key]!.output : null;
   // the last check before the review goes back to the AI step the template names (06 §5.1a
-  // on_gate_fail); one the conditions leave out this round is not gone back to
+  // on_gate_fail); one the conditions leave out this round is not gone back to. A check set to only
+  // remind goes on to the review instead (06 §5.7)
   const gate = exec.findLastIndex((n) => n.node_kind === 'deterministic_verify');
   const to = exec.findIndex((n) => n.key === g.retry_routing.on_gate_fail);
   const returns = (exec[gate]?.retry_policy.max_attempts ?? 1) - 1;
   const onFail =
-    to >= 0 && to < gate && skips[to]?.status !== 'skipped' && returns > 0
+    to >= 0 &&
+    to < gate &&
+    exec[gate]!.config.gate !== 'soft' &&
+    skips[to]?.status !== 'skipped' &&
+    returns > 0
       ? { on_fail: { rework_to: exec[to]!.key, max_returns: returns } }
       : {};
   const nodes = chain.slice(0, review + 1).map((n, i): PlanNode => {

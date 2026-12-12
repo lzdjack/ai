@@ -22,8 +22,11 @@ import 'attachment_parts.dart';
 
 /// 打回 / 审核通过 for the round in review, and 本单 AI under them.
 class ReviewDock extends ConsumerStatefulWidget {
-  const ReviewDock({super.key, required this.id, this.onSent});
+  const ReviewDock({super.key, required this.id, required this.onLog, this.onSent});
   final String id;
+
+  /// 日志 of the round in review
+  final VoidCallback onLog;
 
   /// 本单 AI took a question or an answer: a page without the conversation goes back to it, where the answer shows
   final VoidCallback? onSent;
@@ -50,7 +53,20 @@ class _ReviewDockState extends ConsumerState<ReviewDock> {
     }
     await showCupertinoModalPopup<void>(
       context: context,
-      builder: (_) => _ApproveSheet(id: widget.id, round: r, l2: l2),
+      builder: (sheet) => _ApproveSheet(
+        id: widget.id,
+        round: r,
+        l2: l2,
+        onLog: () {
+          Navigator.of(sheet).pop();
+          widget.onLog();
+        },
+        onSendBack: () {
+          Navigator.of(sheet).pop();
+          final l = L.of(context);
+          showRejectSheet(context, widget.id, r, words: failedChecksDraft(l, r.delivery!.failedChecks ?? const []));
+        },
+      ),
     );
   }
 
@@ -174,31 +190,136 @@ Future<void> showNote(BuildContext context, String text) {
 Future<void> showFailure(BuildContext context, ApiFailure f) =>
     showNote(context, f.offline ? L.of(context).mLoginServerDown : f.message);
 
-/// A check the Bot ran (green) or could not run (orange: someone has to test it).
+/// A check that held.
 class CheckLine extends StatelessWidget {
   const CheckLine(this.x, {super.key});
   final Checks x;
 
   @override
   Widget build(BuildContext context) {
-    final l = L.of(context);
     final c = context.cc;
-    final label = checkLabel(l, x.key);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            x.ok ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.exclamationmark_circle_fill,
-            size: 19,
-            color: x.ok ? c.inkGreen : c.orange,
-          ),
+          Icon(CupertinoIcons.checkmark_circle_fill, size: 19, color: c.inkGreen),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              x.ok ? label : l.mTkUntestedItem(label),
-              style: TextStyle(fontSize: 15, color: x.ok ? c.text : c.inkOrange),
+            child: Text(checkLabel(L.of(context), x.key), style: TextStyle(fontSize: 15, color: c.text)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The checks that did not hold, let through by a template that only reminds (定稿图 `移动端-审核通过-检查没过`): which,
+/// in which repo and what the log says; under them [note] and the ways on.
+class FailedChecks extends StatelessWidget {
+  const FailedChecks(this.failed, {super.key, this.note, this.onLog, this.onSendBack});
+  final List<FailedCheck> failed;
+  final String? note;
+
+  /// null: 日志 shows another round
+  final VoidCallback? onLog;
+  final VoidCallback? onSendBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final links = [
+      if (onLog != null) (l.wbCheckFailedLog, onLog!),
+      if (onSendBack != null) (l.wbApproveSendBack, onSendBack!),
+    ];
+    return Container(
+      padding: EdgeInsets.fromLTRB(12, 10, 12, links.isEmpty ? 10 : 2),
+      decoration: BoxDecoration(
+        color: tint(c.orange, .11),
+        borderRadius: BorderRadius.circular(CcSize.rXl),
+        border: Border.all(color: tint(c.orange, .35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (i, x) in failed.indexed) ...[
+            if (i > 0) const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 18,
+                  height: 18,
+                  margin: const EdgeInsets.only(top: 1, right: 1),
+                  decoration: BoxDecoration(color: c.btnWarnBg, shape: BoxShape.circle),
+                  alignment: Alignment.center,
+                  child: const Text(
+                    '!',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFFFFFFFF), height: 1),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        failedCheckLabel(l, x.key),
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                      ),
+                      if (x.repo != null) ...[
+                        const SizedBox(height: 3),
+                        Text(l.wbCheckFailedRepo(x.repo!), style: TextStyle(fontSize: 13, color: c.text2)),
+                      ],
+                      if (x.line != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          x.line!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontFamily: 'Menlo', fontSize: 12, color: c.text2, height: 1.5),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+          Padding(
+            padding: const EdgeInsets.only(left: 27),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (note != null) ...[
+                  const SizedBox(height: 6),
+                  Text(note!, style: TextStyle(fontSize: 13, color: c.text3, height: 1.5)),
+                ],
+                if (links.isNotEmpty)
+                  Wrap(
+                    spacing: 16,
+                    children: [
+                      for (final (text, go) in links)
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: go,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  text,
+                                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.inkBlue),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
             ),
           ),
         ],
@@ -510,14 +631,22 @@ class _SheetHead extends StatelessWidget {
   }
 }
 
-/// 审核通过 with checks the Bot could not run: the box 「我知道有 N 项没测」 has to be ticked first.
+/// 审核通过 with checks that did not hold: the box 「我知道有 N 项检查没过，仍然通过」 has to be ticked first.
 class _ApproveSheet extends ConsumerStatefulWidget {
-  const _ApproveSheet({required this.id, required this.round, this.l2 = false});
+  const _ApproveSheet({
+    required this.id,
+    required this.round,
+    required this.onLog,
+    required this.onSendBack,
+    this.l2 = false,
+  });
   final String id;
   final TicketRound round;
 
   /// an L2 change approved on the phone: every file is marked seen, and that is confirmed once more
   final bool l2;
+  final VoidCallback onLog;
+  final VoidCallback onSendBack;
 
   @override
   ConsumerState<_ApproveSheet> createState() => _ApproveSheetState();
@@ -535,7 +664,7 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
       _error = null;
     });
     try {
-      await ref.read(ticketProvider(widget.id).notifier).review(approve: true);
+      await ref.read(ticketProvider(widget.id).notifier).review(approve: true, acceptFailedChecks: _ack);
       if (mounted) Navigator.of(context).pop();
     } on ApiFailure catch (f) {
       if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
@@ -551,7 +680,7 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
     final card = widget.round.delivery!;
     final ch = changeOf(card);
     final ok = card.checks.where((x) => x.ok).toList();
-    final untested = card.checks.where((x) => !x.ok).toList();
+    final failed = card.failedChecks ?? const <FailedCheck>[];
     final label = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text2);
     return CcSheet(
       children: [
@@ -569,35 +698,30 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
             ),
             child: Column(children: [for (final x in ok) CheckLine(x)]),
           ),
-        if (untested.isNotEmpty) ...[
+        if (failed.isNotEmpty) ...[
           const SizedBox(height: 14),
           Text(
-            l.mTkUntestedTitle(untested.length),
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.inkOrange),
+            l.wbApproveFailed(failed.length),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkOrange),
           ),
-          for (final x in untested)
-            CcNotice(
-              icon: CupertinoIcons.exclamationmark_circle_fill,
-              title: checkLabel(l, x.key),
-              sub: l.mTkFocusText,
-            ),
+          const SizedBox(height: 8),
+          FailedChecks(failed, onLog: widget.onLog, onSendBack: widget.onSendBack),
           const SizedBox(height: 12),
           Row(
             children: [
               CcTag(l.mTkFocusTag, tone: CcTagTone.orange),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(l.mTkFocusText, style: TextStyle(fontSize: 13, color: c.text2)),
+                child: Text(l.mTkFocusText(failed.length), style: TextStyle(fontSize: 13, color: c.text2)),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              CcCheckbox(value: _ack, onChanged: (v) => setState(() => _ack = v), label: l.mTkAck(untested.length)),
-              const Spacer(),
-              Text(l.mTkAckRequired, style: TextStyle(fontSize: 12, color: c.text3)),
-            ],
+          CcCheckbox(
+            value: _ack,
+            onChanged: (v) => setState(() => _ack = v),
+            label: l.wbApproveAck(failed.length),
+            strong: true,
           ),
         ],
         if (widget.l2) ...[
@@ -611,7 +735,7 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
           CcCheckbox(value: _ackL2, onChanged: (v) => setState(() => _ackL2 = v), label: l.mTkL2Ack(ch.files)),
         ],
         const SizedBox(height: 10),
-        if ((_ack || untested.isEmpty) && (_ackL2 || !widget.l2))
+        if ((_ack || failed.isEmpty) && (_ackL2 || !widget.l2))
           CcPrimaryButton(
             icon: CupertinoIcons.checkmark_alt,
             label: l.wbReviewApprove(ch.sha).trim(),
