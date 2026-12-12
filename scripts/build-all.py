@@ -41,6 +41,7 @@ GENERATORS = [
     ("gen-market.py",),
     ("gen-m2-gaps.py",),            # 依赖 gen-market 的市场页
     ("gen-delivery-states.py",),
+    ("gen-merge-conflict.py",),
     ("gen-code-ask-states.py",),
     ("gen-code-seen-states.py",),
     ("gen-workflow-retest-states.py",),
@@ -114,6 +115,8 @@ RENDERS = [
     ("v5/pc-prod.html", "", "pages/PC-发正式"),
     ("v5/pc-pubbefore.html", "", "pages/PC-发测试-发布前"),
     ("v5/pc-mrmain.html", "", "pages/PC-合回主分支-MR审核"),
+    ("v5/pc-release-port.html", "", "pages/PC-发布-测试分支冲突"),
+    ("v5/pc-mrmain-conflict.html", "", "pages/PC-合回主分支-主分支冲突"),
     ("v5/pc-bundle.html", "", "pages/PC-大包明细"),
     ("v5/pc-fullpreview.html", "", "pages/PC-完整文件与证据预览"),
     ("v5/pc-approve.html", "", "pages/PC-审核通过-有未测项"),

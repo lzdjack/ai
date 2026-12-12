@@ -29,10 +29,13 @@ import {
   effects,
   environments,
   mergeRequests,
+  projects,
   releaseConfigs,
   releaseSteps,
   releaseTasks,
+  repoTargets,
   repos,
+  rounds,
   runnerKeys,
   secretDeliveries,
   tickets,
@@ -46,14 +49,18 @@ import { registerEffect } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import {
   cfgOf,
+  mainConflict,
   markStale,
   publishedOf,
+  retryTrial,
   stageTask,
   stepFailed,
   unitBranch,
   unitHead,
 } from './delivery-service.ts';
+import { aiStepConfig } from './ai-settings-service.ts';
 import { artifactLinks } from './artifact-links.ts';
+import { PORT_PREFIX, queueMrCleanup } from './merge-cleanup.ts';
 import { ApiFailure } from './errors.ts';
 import { openPersonal } from './personal-accounts.ts';
 import {
@@ -73,7 +80,7 @@ import { commandInterrupted, isPluginRun } from './plugin-run-service.ts';
 import { sealToRunner } from './secrets.ts';
 import { isServed, isServedRelease, type ServedRelease } from './service-connectors.ts';
 import { openConnector, opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
-import { ticketNo } from './ticket-service.ts';
+import { reportOf, ticketNo } from './ticket-service.ts';
 import { connectorsIn } from './workspace-connectors.ts';
 
 type Run = typeof nodeRuns.$inferSelect;
@@ -207,6 +214,41 @@ export async function prepareDeliveryStep(
         message: `chore(deps): ${bumps.map((b) => `${b.package}@${b.version}`).join(', ')}\n\n${ticketNo(t!.seqNo)} ${t!.title}`,
       };
     }
+  } else if (node.node_kind === 'cr_merge' && c.step === 'trial') {
+    // 06 §6.5: the reviewed fix/ head, merged into its target in a scratch clone before an MR opens
+    const branch = await unitBranch(tx, flow.roundId!, c.repo_id);
+    const head = await unitHead(tx, flow, c.repo_id);
+    if (!branch || !head) throw new ApiFailure(409, 'delivery.no_fix_branch');
+    const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
+    let target = repo!.defaultBranch;
+    let port: Record<string, unknown> = {};
+    if (c.direction === 'to_env') {
+      const [rt] = await tx
+        .select()
+        .from(repoTargets)
+        .where(and(eq(repoTargets.repoId, c.repo_id), eq(repoTargets.projectId, flow.projectId)));
+      target = c.target_branch ?? rt?.testBranch ?? '';
+      const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId!));
+      const [project] = await tx.select().from(projects).where(eq(projects.id, flow.projectId));
+      // one per try: the branch a try before left is deleted after the transaction, never reused
+      port = {
+        port_branch: `${PORT_PREFIX}${ticketNo(t!.seqNo)}-r${round!.roundNo}-${run.attemptNo}-${target}`,
+        fix: {
+          ...(await aiStepConfig(tx)),
+          // the Bot writes what people read in the project's language (06 §9.3)
+          lang: project!.defaultLocale,
+          material: { title: t!.title, body: reportOf(t!) },
+        },
+      };
+    }
+    extra = {
+      action: 'trial_merge',
+      target_repo: name,
+      fix_branch: branch,
+      expect_head: head,
+      target_branch: target,
+      ...port,
+    };
   } else if (node.node_kind === 'cr_merge') {
     const [mr] = await tx
       .select()
@@ -221,6 +263,14 @@ export async function prepareDeliveryStep(
       );
     if (!mr) throw new ApiFailure(409, 'merge.not_found');
     const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
+    // already_in_main (06 §6.5): merged before, by a person or another MR; nothing to merge
+    if (mr.state === 'merged' && !mr.externalIid)
+      return {
+        action: 'merge',
+        already_merged: true,
+        merge_sha: mr.mergeSha,
+        read_back_first: false,
+      };
     extra = {
       action: 'merge',
       remote_id: repo!.remoteRepoId,
@@ -389,7 +439,20 @@ export async function deliveryStepFinished(
       logTail: typeof output.log_tail === 'string' ? output.log_tail.slice(-4000) : null,
       finishedAt: sql`now()`,
     } as never);
-  if (outcome === 'failed') return stepFailed(tx, ctx, flowId, nodeRunId, error ?? 'failed');
+  if (outcome === 'failed') {
+    // 06 §6.5: the platform refused the merge for a conflict that came in after the trial merge
+    if (node!.node_kind === 'cr_merge' && c.step === 'merge' && output.refusal === 'conflict')
+      return c.direction === 'to_main'
+        ? mainConflict(tx, ctx, flow, c.repo_id, [])
+        : retryTrial(tx, ctx, flow, node!.key);
+    return stepFailed(tx, ctx, flowId, nodeRunId, error ?? 'failed');
+  }
+  // 06 §6.5: a conflict with main is resolved in a new round, on fix/
+  if (node!.node_kind === 'cr_merge' && c.step === 'trial') {
+    if (c.direction === 'to_main' && output.conflict === true && output.already_in !== true)
+      return mainConflict(tx, ctx, flow, c.repo_id, (output.files as string[] | undefined) ?? []);
+    return;
+  }
 
   // a new version of an upstream unit: what was built against the old one is stale (04 §5 rule 2)
   if (node!.node_kind === 'package_publish')
@@ -416,11 +479,15 @@ export async function deliveryStepFinished(
           eq(mergeRequests.state, 'open'),
         ),
       );
-    if (mr)
-      await updateRow(tx, ctx, mergeRequests, mr.id, {
+    if (mr) {
+      const merged = await updateRow(tx, ctx, mergeRequests, mr.id, {
         state: 'merged',
         mergeSha: String(output.merge_sha ?? ''),
       } as never);
+      // the port/ branch is done with once merged: the record and the resolution stay (06 §6.5)
+      if (mr.sourceBranch.startsWith(PORT_PREFIX))
+        await queueMrCleanup(tx, ctx, merged as typeof mergeRequests.$inferSelect);
+    }
     // a unit's change reached the test branch the units linking to it build from
     if (c.unit && c.direction === 'to_env')
       await markStale(tx, ctx, flow, c.repo_id, c.env_id, 'link');

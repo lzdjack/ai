@@ -14,6 +14,7 @@ import {
   type TicketDetail,
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
+import { parsePatch } from './diff-map.ts';
 import { shortTime } from './ticket-map.ts';
 
 export type StepTone = 'ok' | 'run' | 'err' | 'wait' | 'you';
@@ -46,7 +47,16 @@ export interface ReleaseVM {
         ref: string;
         rows: { tone: 'ok' | 'blue'; title: string; sub: string }[];
       }
-    | { kind: 'failure'; title: string; lines: { text: string; err?: boolean }[]; copy: string };
+    | { kind: 'failure'; title: string; lines: { text: string; err?: boolean }[]; copy: string }
+    | {
+        /** the merge ran into its target branch (06 §6.5, PC-发布-测试分支冲突, PC-合回主分支-主分支冲突) */
+        kind: 'conflict';
+        title: string;
+        ref: string;
+        rows: { tone: 'red' | 'warn' | 'ok' | 'blue'; mark?: string; title: string; sub: string }[];
+        /** into a test branch: the port/ branch it was resolved on and what resolving changed */
+        port?: { branch: string; files: ResolutionFile[] };
+      };
   side:
     | {
         kind: 'tester';
@@ -65,10 +75,22 @@ export interface ReleaseVM {
         reviewer: { name: string; who: string; sub: string };
         actions?: { account?: string };
         note: string;
+        /** the note goes above the buttons: a conflict resolved on a port branch is read before deciding */
+        noteFirst: boolean;
         head: string;
       }
     | { kind: 'retry'; tester: { name: string; sub: string }; label: string; note: string }
-    | { kind: 'notify'; names: string; who: string; note: string };
+    | { kind: 'notify'; names: string; who: string; note: string }
+    | {
+        /** the merge back ran into main: the next round resolves it */
+        kind: 'next_round';
+        title: string;
+        tag: { tone: TagTone; text: string } | null;
+        what: string;
+        sub: string;
+        note: string;
+        open: string;
+      };
   table: {
     note: string;
     rows: {
@@ -103,6 +125,55 @@ export interface ReleaseVM {
   retryKey: string | null;
   /** the MR the caller reviews (its head is what they approve) */
   reviewHead: string | null;
+  /** whose side a removed line of a resolution was on, when it was not this ticket's */
+  conflictTheirs: string;
+}
+
+/** One file of a conflict's resolution: what resolving changed against git's own merge. */
+export interface ResolutionFile {
+  path: string;
+  add: number;
+  del: number;
+  /** side: whose line a removed one was in the conflict (this ticket's, or the target branch's) */
+  lines: { kind: 'add' | 'del' | 'ctx'; text: string; side?: 'ours' | 'theirs' }[];
+}
+
+/**
+ * A remerge diff (`git show --remerge-diff`) as the release tab draws it: the conflict markers are
+ * left out, the lines between them say which side they came from.
+ */
+export function resolutionFiles(diff: string): ResolutionFile[] {
+  return diff
+    .split(/^diff --git /m)
+    .slice(1)
+    .map((chunk) => {
+      const path = /^\+\+\+ b\/(.+)$/m.exec(chunk)?.[1] ?? /^a\/(\S+)/.exec(chunk)?.[1] ?? '';
+      const at = chunk.search(/^@@ /m);
+      const lines: ResolutionFile['lines'] = [];
+      let side: 'ours' | 'theirs' | 'base' | undefined;
+      for (const h of at < 0 ? [] : parsePatch(chunk.slice(at)))
+        for (const l of h.lines) {
+          const mark = /^(<{7}|\|{7}|={7}|>{7})( |$)/.exec(l.text)?.[1]?.[0];
+          if (l.kind === 'del' && mark) {
+            side =
+              mark === '<' ? 'ours' : mark === '|' ? 'base' : mark === '=' ? 'theirs' : undefined;
+            continue;
+          }
+          if (l.kind === 'del' && side === 'base') continue;
+          lines.push({
+            kind: l.kind,
+            text: l.text,
+            ...(l.kind === 'del' && (side === 'ours' || side === 'theirs') ? { side } : {}),
+          });
+        }
+      return {
+        path,
+        add: lines.filter((l) => l.kind === 'add').length,
+        del: lines.filter((l) => l.kind === 'del').length,
+        lines,
+      };
+    })
+    .filter((f) => f.path);
 }
 
 export interface BundleUnitVM {
@@ -199,7 +270,7 @@ const errLine = (s: string | null) => {
 };
 
 export function releaseVM(
-  d: DeliveryView,
+  view: DeliveryView,
   o: {
     ticket: TicketDetail;
     me: string;
@@ -212,6 +283,14 @@ export function releaseVM(
   },
 ): ReleaseVM {
   const { t } = o;
+  // a merge refused for a conflict is no failure to retry (06 §6.5): into a test branch the trial
+  // merge runs again, into main the next round resolves it
+  const d: DeliveryView = {
+    ...view,
+    nodes: view.nodes.map((n) =>
+      n.status === 'failed' && n.conflict ? { ...n, status: 'cancelled', error: null } : n,
+    ),
+  };
   const name = (id: string | null | undefined) =>
     id ? (id === o.me ? t('rel.you') : (d.people[id] ?? t('rel.someone'))) : t('rel.someone');
   const plain = (id: string | null | undefined) => (id ? (d.people[id] ?? '') : '');
@@ -304,6 +383,17 @@ export function releaseVM(
     inPlan('main_request') &&
     !mainStarted;
   const cancelled = d.flow?.status === 'cancelled';
+  const mrPrefix = stage === 'test' ? 'test' : 'main';
+  const conflictNode = nodesOf([`${mrPrefix}_mr_trial`, `${mrPrefix}_mr_merge`]).find(
+    (n) => n.conflict,
+  );
+  const conflict = conflictNode?.conflict ?? null;
+  // into a test branch: resolved on a port/ branch, the MR goes from there
+  const port = stage === 'test' && conflict?.port_branch ? conflict : null;
+  // into main: this release ended, the next round merges main into fix/ and resolves it
+  const mainConflict = stage === 'production' && cancelled && !!conflict;
+  const nextNo = round + 1;
+  const nextRound = mainConflict ? o.ticket.rounds.find((r) => r.round_no === nextNo) : undefined;
   const task = stage === 'test' ? testTask : prodTask;
   const mr = stage === 'test' ? toEnvMr : toMainMr;
   const env = stage === 'test' ? testEnv : prodEnv;
@@ -351,11 +441,15 @@ export function releaseVM(
         tone === 'ok'
           ? t('rel.sub.reviewed', { who: plain(mr?.reviewer_id) })
           : tone === 'you'
-            ? t('rel.sub.waiting_review', {
+            ? t(port ? 'rel.sub.port_review' : 'rel.sub.waiting_review', {
                 who: d.can.review_mr ? t('rel.you') : policyText(reviewers, people, t),
                 iid: mr?.external_iid ?? '',
               })
-            : t('rel.sub.mr_by', { who: policyText(reviewers, people, t) });
+            : ns.some((n) => n.key.includes('_mr_trial') && n.status === 'running')
+              ? t('rel.sub.trial', {
+                  branch: stage === 'test' ? (cfg?.test_branch ?? '') : (cfg?.main_branch ?? ''),
+                })
+              : t('rel.sub.mr_by', { who: policyText(reviewers, people, t) });
     else if (i === 1) {
       const b = stepOf('build');
       sub =
@@ -397,6 +491,16 @@ export function releaseVM(
             ? t('rel.sub.not_sent')
             : t('rel.sub.notify');
     if (!err && failed && tone === 'wait' && i !== 4) sub = t('rel.sub.not_run');
+    if (mainConflict && tone !== 'ok') {
+      // the merge back ran into main: the steps after it wait for the next round
+      if (i === 0)
+        return {
+          name: t(stepNames[i]!),
+          tone: 'err' as StepTone,
+          sub: t('rel.sub.main_conflict', { n: nextNo }),
+        };
+      return { name: t(stepNames[i]!), tone: 'wait' as StepTone, sub };
+    }
     if (cancelled && tone !== 'ok') {
       // a flow sent back: the MR step shows who sent it back, the rest never ran
       if (i === 0 && mr?.state === 'rejected')
@@ -425,6 +529,7 @@ export function releaseVM(
   if (!d.flow) pill = { tone: 'gray', text: t('rel.pill.before') };
   else if (stage === 'test' && retest?.status === 'done')
     pill = { tone: 'green', text: t('rel.pill.retest_passed') };
+  else if (mainConflict) pill = { tone: 'red', text: t('rel.pill.main_conflict') };
   else if (cancelled)
     pill =
       mr?.state === 'rejected' || (stage === 'test' && rejectedTest)
@@ -505,6 +610,14 @@ export function releaseVM(
       };
     }
     const effective = tk && (tk.status === 'effective' || tk.status === 'effective_pending_retest');
+    if (mainConflict && !tk)
+      return {
+        name: nm,
+        on: true,
+        tag: { tone: 'gray', text: t('rel.env.tag.not_released') },
+        from: liveOf(e),
+        note: t(hasTest ? 'rel.env.after_round_test' : 'rel.env.after_round', { n: nextNo }),
+      };
     if (!d.flow || !tk)
       return {
         name: nm,
@@ -514,7 +627,7 @@ export function releaseVM(
           text: t(
             cancelled
               ? 'rel.env.tag.unchanged'
-              : awaitingMain
+              : awaitingMain || (d.flow && stage === 'test')
                 ? 'rel.env.tag.wait_merge'
                 : stage === 'production'
                   ? 'rel.env.tag.wait_release'
@@ -598,7 +711,58 @@ export function releaseVM(
     : null;
   const failedRunStep =
     failed && failedTask ? failedTask.steps.find((s) => s.status === 'failed') : null;
-  if (failed) {
+  const testBranch = cfg?.test_branch ?? '';
+  const mainBranch = cfg?.main_branch ?? '';
+  const sides = (files: string[]) => files.join(' · ');
+  if (mainConflict) {
+    const closed = toMainMr?.external_iid ?? null;
+    pkg = {
+      kind: 'conflict',
+      title: t('rel.conflict.main_title'),
+      ref: [
+        `${toMainMr?.source_branch ?? fix?.branch ?? ''} → ${mainBranch}`,
+        conflict!.files.length ? t('rel.conflict.files', { n: conflict!.files.length }) : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      rows: [
+        {
+          tone: 'red',
+          mark: '!',
+          title: t('rel.conflict.same_place', { branch: mainBranch }),
+          sub: conflict!.files.length ? sides(conflict!.files) : t('rel.conflict.at_merge'),
+        },
+        {
+          tone: 'ok',
+          title: closed
+            ? t('rel.conflict.closed_mr', { iid: closed, n: nextNo })
+            : t('rel.conflict.no_mr', { n: nextNo }),
+          sub: t('rel.conflict.next_sub', { branch: mainBranch }),
+        },
+        {
+          tone: 'blue',
+          mark: '3',
+          title: t('rel.conflict.again'),
+          sub: t(hasTest ? 'rel.conflict.again_sub_test' : 'rel.conflict.again_sub'),
+        },
+      ],
+    };
+  } else if (port && toEnvMr?.state !== 'merged' && !failed) {
+    pkg = {
+      kind: 'conflict',
+      title: t('rel.conflict.test_title'),
+      ref: toEnvMr?.external_iid ? `!${toEnvMr.external_iid} → ${testBranch}` : `→ ${testBranch}`,
+      rows: [
+        {
+          tone: 'warn',
+          mark: '!',
+          title: t('rel.conflict.same_place', { branch: testBranch }),
+          sub: sides(port.files),
+        },
+      ],
+      port: { branch: port.port_branch!, files: resolutionFiles(port.resolution ?? '') },
+    };
+  } else if (failed) {
     const lines = [
       ...(failedRunStep?.command ? [{ text: `$ ${failedRunStep.command}` }] : []),
       ...(failedRunStep?.log_tail ?? '')
@@ -681,7 +845,17 @@ export function releaseVM(
     o.members.find((m) => m.id === testerId)?.name ||
     t(barred ? 'rel.tester.pick' : 'rel.someone');
   let side: ReleaseVM['side'];
-  if (failed) {
+  if (mainConflict) {
+    side = {
+      kind: 'next_round',
+      title: t('rel.next.title', { n: nextNo }),
+      tag: o.ticket.status === 'fixing' ? { tone: 'teal', text: t('rel.next.fixing') } : null,
+      what: t('rel.next.what'),
+      sub: nextRound ? t('rel.next.since', { at: hm(nextRound.started_at) }) : '',
+      note: t(hasTest ? 'rel.next.note_test' : 'rel.next.note', { round, n: nextNo }),
+      open: t('rel.next.open', { n: nextNo }),
+    };
+  } else if (failed) {
     const label = steps.find((s) => s.tone === 'err')?.name ?? '';
     side = {
       kind: 'retry',
@@ -705,7 +879,8 @@ export function releaseVM(
         sub: t(stage === 'test' ? 'rel.review.sub_test' : 'rel.review.sub_main'),
       },
       ...(d.can.review_mr ? { actions: { account: account(cfg?.code_connector_id) } } : {}),
-      note: t('rel.review.note'),
+      note: t(port ? 'rel.review.port_note' : 'rel.review.note'),
+      noteFirst: !!port,
       head: mr.head_sha ?? '',
     };
   } else if (stage === 'production') {
@@ -786,7 +961,7 @@ export function releaseVM(
     return { stage: label, what, time, result };
   };
   const mrNode = (prefix: string) =>
-    ['merge', 'review', 'open']
+    ['merge', 'review', 'open', 'trial']
       .map((x) => node(`${prefix}_mr_${x}`))
       .find((n) => n && n.status !== 'pending');
   const mrRow = (prefix: 'test' | 'main') => {
@@ -816,7 +991,19 @@ export function releaseVM(
           branch,
           who: policyText(prefix === 'test' ? cfg?.test_reviewers : cfg?.main_reviewers, people, t),
         });
-    const base = rowOf(n?.key ?? `${prefix}_mr_open`, label, what);
+    if (mainConflict) {
+      const row = rowOf(conflictNode!.key, label, '');
+      row.what = toMainMr?.external_iid
+        ? t('rel.what.main_conflict_mr', { branch, iid: toMainMr.external_iid, n: nextNo })
+        : t('rel.what.main_conflict', { branch, n: nextNo });
+      row.result = { tone: 'red', text: t('rel.res.conflict') };
+      return row;
+    }
+    const base = rowOf(
+      n?.key ?? `${prefix}_mr_open`,
+      label,
+      port && m && m.state === 'open' ? t('rel.what.port_mr', { iid: m.external_iid ?? '' }) : what,
+    );
     if (n?.status === 'waiting_human') base.result = { tone: 'orange', text: t('rel.res.review') };
     return base;
   };
@@ -864,6 +1051,9 @@ export function releaseVM(
       rowOf(`${p}_verify`, t('rel.step.verify'), verifyWhat, 'verify'),
     ],
   };
+  if (mainConflict)
+    for (const r of table.rows.slice(1))
+      r.result = { tone: 'gray', text: t('rel.res.next_round', { n: nextNo }) };
   if (rolled && stage === 'production') {
     table.note = t('rel.table.note_rollback');
     table.rows.push({
@@ -908,7 +1098,11 @@ export function releaseVM(
       r.result === 'pending'
         ? `${name(r.tester_id)} · ${t('rel.rec.now')}`
         : `${name(r.tester_id)} · ${shortTime(r.at, t)}`,
-    ...(r.comment ? { comment: `“${r.comment}”` } : {}),
+    ...(r.comment
+      ? { comment: `“${r.comment}”` }
+      : mainConflict && r.result === 'passed'
+        ? { comment: t('rel.rec.again', { round, n: nextNo }) }
+        : {}),
     ...(r.result === 'pending' && d.can.retest ? { decide: r.release_task_id } : {}),
   }));
   if (d.flow && testTask && !records.length && stage === 'test' && steps[4]!.tone !== 'ok')
@@ -918,34 +1112,69 @@ export function releaseVM(
       version: testTask.version ?? '',
       who: t('rel.rec.until_live'),
     });
+  // into main ran into a conflict: the next round passes review and retest again (06 §6.5)
   const gates = [
     {
       label: t('rel.gate.code_review'),
-      ok: d.prod_gates.code_review || o.ticket.status === 'approved' || o.ticket.status === 'done',
+      ok:
+        !mainConflict &&
+        (d.prod_gates.code_review || o.ticket.status === 'approved' || o.ticket.status === 'done'),
     },
-    { label: t('rel.gate.retest'), ok: d.prod_gates.retest },
+    { label: t('rel.gate.retest'), ok: !mainConflict && d.prod_gates.retest },
     {
       label: d.prod_gates.main_merged
         ? t('rel.gate.main_merged')
         : node('main_mr_review')?.status === 'waiting_human'
           ? t('rel.gate.main_waiting')
           : t(d.can.request_main ? 'rel.gate.main' : 'rel.gate.main_merged'),
-      ok: d.prod_gates.main_merged,
+      ok: !mainConflict && d.prod_gates.main_merged,
     },
   ];
   const logSteps = [...(testTask?.steps ?? []), ...(prodTask?.steps ?? [])].sort((a, b) =>
     a.started_at.localeCompare(b.started_at),
   );
+  // the trial merge's own lines: what it found, and how it went on (06 §6.5)
+  const trialLog = conflictNode?.started_at
+    ? [
+        {
+          at: conflictNode.started_at,
+          text: conflict!.files.length
+            ? t('rel.log.trial', {
+                branch: stage === 'test' ? testBranch : mainBranch,
+                n: conflict!.files.length,
+              })
+            : t('rel.log.merge_conflict', { branch: stage === 'test' ? testBranch : mainBranch }),
+        },
+        ...(port
+          ? [
+              {
+                at: conflictNode.finished_at ?? conflictNode.started_at,
+                text: t('rel.log.port', { branch: port.port_branch! }),
+              },
+            ]
+          : mainConflict
+            ? [
+                {
+                  at: conflictNode.finished_at ?? conflictNode.started_at,
+                  text: t('rel.log.next_round', { n: nextNo }),
+                },
+              ]
+            : []),
+      ]
+    : [];
   const log = logSteps
     .flatMap((s) => {
       const lines = (s.log_tail ?? '').split('\n').filter(Boolean);
       const at = s.finished_at ?? s.started_at;
       return [
-        ...(s.command ? [{ ts: hms(s.started_at), text: s.command }] : []),
-        ...lines.slice(-2).map((text) => ({ ts: hms(at), text })),
-        ...(s.status === 'failed' && s.error ? [{ ts: hms(at), text: errLine(s.error) }] : []),
+        ...(s.command ? [{ at: s.started_at, text: s.command }] : []),
+        ...lines.slice(-2).map((text) => ({ at, text })),
+        ...(s.status === 'failed' && s.error ? [{ at, text: errLine(s.error) }] : []),
       ];
     })
+    .concat(trialLog)
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map((x) => ({ ts: hms(x.at), text: x.text }))
     .concat(rolled ? rollbackLog(rolled) : [])
     .slice(-3);
   const rail: ReleaseVM['rail'] = {
@@ -998,6 +1227,7 @@ export function releaseVM(
     bundle,
     retryKey: failed ? d.can.retry : null,
     reviewHead: d.can.review_mr ? (mr?.head_sha ?? null) : null,
+    conflictTheirs: stage === 'test' ? testBranch : mainBranch,
   };
 }
 

@@ -46,7 +46,9 @@ import { agentSection, textSection } from './step-log.ts';
 import {
   commitChanges,
   diagnosisChanges,
+  finishMerge,
   headsOf,
+  startMerge,
   touchedTests,
   undoChanges,
   WorkspaceError,
@@ -89,6 +91,11 @@ interface FixConfig {
     supplements?: Supplement[];
     /** this ticket's screenshots the step may put under a question (06 §11.3) */
     evidence?: { ref: string; id: string; label: string }[];
+    /**
+     * merge this branch in first and resolve what conflicts (06 §6.5), per repo name: main after a
+     * main_conflict, the test branch on a port/ branch
+     */
+    merge?: Record<string, string>;
   };
   /** extra instructions of this node (node_instructions) */
   instructions?: string;
@@ -132,6 +139,25 @@ interface FixConfig {
   /** 按单选模型 (M2f-2): the model a route chose for this round, and which route it was */
   model?: string;
   route?: RoundRoute;
+}
+
+function mergePrompt(from: Record<string, string>, conflicts: Record<string, string[]>): string {
+  const list = Object.entries(conflicts)
+    .flatMap(([repo, files]) => files.map((f) => `  - ${repo}/${f}`))
+    .join('\n');
+  const branches = Object.entries(from)
+    .map(([repo, b]) => `${repo}: ${b}`)
+    .join(', ');
+  return list
+    ? `The host merged ${branches} into the checkout and did not commit the merge. These files are
+in conflict:
+${list}
+Resolve every conflict: keep what this fix changes and what the other branch changes, remove every
+conflict marker, and change nothing that is not needed for that. Do not run git merge, commit or
+abort; the host commits the merge. Verify as usual, then deliver and say in the summary how you
+resolved each conflict.`
+    : `The host merged ${branches} into the checkout without conflicts and did not commit it. Verify
+that this fix still works on top of it, change only what that needs, then deliver.`;
 }
 
 /** Which model the step talked to and why: a route of 按单选模型, or the main model (step log). */
@@ -360,7 +386,12 @@ Go on from where you are. At the end call submit_delivery again: it replaces the
 describe the whole change, its repro included.`;
 }
 
-function task(cfg: FixConfig, kept = false, earlier?: SubmitDelivery): string {
+function task(
+  cfg: FixConfig,
+  kept = false,
+  earlier?: SubmitDelivery,
+  conflicts?: Record<string, string[]>,
+): string {
   const m = cfg.material ?? {};
   const strip = (s: string) => s.replace(/<\/?material[^>]*>/gi, '');
   const report = `<material source="ticket">
@@ -380,6 +411,7 @@ what you changed before asking is not kept.\n${answers}`
     : '';
   const before = earlier ? earlierPrompt(earlier) : '';
   const extra = [
+    m.merge && conflicts ? mergePrompt(m.merge, conflicts) : '',
     m.check ? checkPrompt(m.check, kept) : '',
     m.supplements?.length ? m.supplements.map(supplementText).join('\n\n') : '',
     m.evidence?.length
@@ -393,7 +425,7 @@ what you changed before asking is not kept.\n${answers}`
     .join('');
   const r = m.review;
   if (!r)
-    return `${report}${before}${asked}${extra}\n\n${cfg.read_only ? 'Check the fix of this bug.' : 'Fix this bug.'}`;
+    return `${report}${before}${asked}${extra}\n\n${cfg.read_only ? 'Check the fix of this bug.' : conflicts ? 'Resolve the merge.' : 'Fix this bug.'}`;
   const where = r.location
     ? `\nCode position: ${strip(`${r.location.repo}/${r.location.path}${r.location.line ? `:${r.location.line}` : ''}${r.location.end_line ? `-${r.location.end_line}` : ''}`)}${
         r.location.text
@@ -527,6 +559,9 @@ export function fixStep(o: FixOptions): StepHandler {
       throw e;
     }
     const { ws } = prepared;
+    // 06 §6.5: the other branch is merged in before the engine starts; it resolves what conflicts
+    const conflicts =
+      cfg.material?.merge && !cfg.read_only ? await startMerge(ws, cfg.material.merge) : undefined;
     const token = crypto.randomBytes(32).toString('hex');
     // where the workspace is as the engine sees it: in the prompt, and for paths the model hands back
     const work = o.sandbox.at(ws.state.mounts, WORK.container);
@@ -662,7 +697,7 @@ export function fixStep(o: FixOptions): StepHandler {
           config: cfg.engine ?? {},
         },
         // what the attempt before committed here is still in the workspace
-        task: continued ? nextTask(cfg) : task(cfg, !!ws.state.changes?.length, earlier),
+        task: continued ? nextTask(cfg) : task(cfg, !!ws.state.changes?.length, earlier, conflicts),
         finished: () =>
           [...FINISHING_TOOLS, STOP_FOR_PEOPLE, ASK_USER].some((t) => host.results.has(t)),
         limits,
@@ -685,7 +720,14 @@ export function fixStep(o: FixOptions): StepHandler {
     const question = host.results.get(ASK_USER) as AskUser | undefined;
     const title = cfg.material?.title?.slice(0, 72) ?? step.node_key;
     const undone = heads ? await undoChanges(ws, heads) : [];
-    const changes = await commitChanges(ws, `fix: ${title}`);
+    // a merge is committed as one, and only with no conflict marker left in it
+    const unresolved = conflicts
+      ? await finishMerge(
+          ws,
+          `Merge ${Object.values(cfg.material!.merge!).join(', ')} into ${ws.state.branch}`,
+        )
+      : [];
+    const changes = unresolved.length ? [] : await commitChanges(ws, `fix: ${title}`);
     ws.state.delivery = delivery;
     ws.state.diagnosis = diagnosis;
     ws.state.changes = changes;
@@ -700,17 +742,19 @@ export function fixStep(o: FixOptions): StepHandler {
     const unreachable = modelUnreachable(drive.stop_reason, usage);
     const why = asking
       ? null
-      : asked
-        ? `stopped for people: ${asked.reason}`
-        : tooMany
-          ? `stopped for people: ${files} files changed, at most ${cfg.stop!.max_files}`
-          : changed.length
-            ? `diagnosis with code changes: ${changed.slice(0, 5).join(', ')}`
-            : !diagnosis && changes.length === 0 && drive.stop_reason === 'delivered'
-              ? 'delivered without changing any file'
-              : drive.stop_reason !== 'delivered'
-                ? `stopped: ${unreachable ? 'model_unreachable' : drive.stop_reason}${drive.error ? ` (${drive.error})` : ''}`
-                : null;
+      : unresolved.length
+        ? `stopped: conflicts left unresolved in ${unresolved.slice(0, 5).join(', ')}`
+        : asked
+          ? `stopped for people: ${asked.reason}`
+          : tooMany
+            ? `stopped for people: ${files} files changed, at most ${cfg.stop!.max_files}`
+            : changed.length
+              ? `diagnosis with code changes: ${changed.slice(0, 5).join(', ')}`
+              : !diagnosis && changes.length === 0 && drive.stop_reason === 'delivered'
+                ? 'delivered without changing any file'
+                : drive.stop_reason !== 'delivered'
+                  ? `stopped: ${unreachable ? 'model_unreachable' : drive.stop_reason}${drive.error ? ` (${drive.error})` : ''}`
+                  : null;
     const ok = why === null;
     const retryable =
       !asking && !asked && !tooMany && (unreachable || drive.stop_reason === 'engine_crashed');

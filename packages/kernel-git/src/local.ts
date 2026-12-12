@@ -249,6 +249,11 @@ export function localFolders(o: { allowed: () => string[] }): CodeSourceConnecto
         web_url: null,
       };
     },
+    async closeMergeRequest() {},
+    async deleteBranch(_config, _credential, remoteId, branch) {
+      const dir = repo(remoteId);
+      if (await revOf(dir, `refs/heads/${branch}`)) await runGit(dir, ['branch', '-D', branch]);
+    },
     async isAncestor(_config, _credential, remoteId, ancestor, descendant) {
       return isAncestorIn(repo(remoteId), ancestor, descendant);
     },
@@ -266,6 +271,8 @@ export const LOCAL_CALLS = [
   'openMergeRequest',
   'getMergeRequest',
   'mergeMergeRequest',
+  'closeMergeRequest',
+  'deleteBranch',
   'isAncestor',
 ] as const;
 export type LocalCall = (typeof LOCAL_CALLS)[number];

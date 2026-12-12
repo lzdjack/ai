@@ -51,6 +51,7 @@ import { packLog } from './steps/step-log.ts';
 import { depUpgrade, npmRegistry, packagePublish } from './steps/npm-package.ts';
 import { allowLocalClones } from './steps/git.ts';
 import { trialBuild } from './steps/trial-build.ts';
+import { trialMerge } from './steps/trial-merge.ts';
 import { Workspaces } from './steps/workspace.ts';
 
 const Env = Type.Object({
@@ -366,6 +367,16 @@ const handlers: Record<string, StepHandler> = {
     workspaces,
     proxy: model,
     runtime,
+    labels,
+    slots,
+  }),
+  // 06 §6.5: a trial merge before an MR; a test branch's conflict is resolved on a port/ branch
+  trial_merge: trialMerge({
+    sandbox,
+    workspaces,
+    fix: fixStep({ sandbox, workspaces, proxy: model, runtime, labels, slots }),
+    workRoot,
+    gitAuth,
     labels,
     slots,
   }),

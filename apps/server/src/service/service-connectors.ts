@@ -173,6 +173,15 @@ function codeSource(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boole
       call('code.get_mr@1', { config, credential }, { repo, iid }),
     mergeMergeRequest: (config, credential, repo, iid, o) =>
       call('code.merge@1', { config, credential }, { repo, iid, ...o }),
+    // optional: without them the core's record is what counts and the platform keeps the request
+    closeMergeRequest: async (config, credential, repo, iid) => {
+      if (has('code.close_mr@1'))
+        await call('code.close_mr@1', { config, credential }, { repo, iid });
+    },
+    deleteBranch: async (config, credential, repo, branch) => {
+      if (has('code.delete_branch@1'))
+        await call('code.delete_branch@1', { config, credential }, { repo, branch });
+    },
     isAncestor: async (config, credential, repo, ancestor, descendant) =>
       (await call('code.is_ancestor@1', { config, credential }, { repo, ancestor, descendant }))
         .is_ancestor,

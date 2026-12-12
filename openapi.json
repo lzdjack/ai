@@ -12963,6 +12963,30 @@
           }
         }
       },
+      "DeliveryConflict": {
+        "type": "object",
+        "required": [
+          "files",
+          "port_branch",
+          "resolution"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "port_branch": {
+            "type": "string",
+            "nullable": true
+          },
+          "resolution": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "DeliveryNodeView": {
         "type": "object",
         "required": [
@@ -12977,7 +13001,8 @@
           "started_at",
           "finished_at",
           "error",
-          "repo"
+          "repo",
+          "conflict"
         ],
         "properties": {
           "key": {
@@ -13037,6 +13062,14 @@
           },
           "repo": {
             "type": "string",
+            "nullable": true
+          },
+          "conflict": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryConflict"
+              }
+            ],
             "nullable": true
           }
         }
@@ -17630,6 +17663,7 @@
           "step",
           "steps_done",
           "mine",
+          "conflict",
           "person_id",
           "assignee_id",
           "reviewers",
@@ -17694,6 +17728,7 @@
               "effective",
               "review_rejected",
               "retest_rejected",
+              "main_conflict",
               "cancelled"
             ],
             "type": "string"
@@ -17706,6 +17741,9 @@
             "type": "integer"
           },
           "mine": {
+            "type": "boolean"
+          },
+          "conflict": {
             "type": "boolean"
           },
           "person_id": {

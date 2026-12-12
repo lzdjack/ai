@@ -86,9 +86,13 @@ export function releaseRowVM(
     case 'merge_review':
       return out(
         'orange',
-        mineNow
-          ? t('rel.list.review_you', { step: merge })
-          : t('rel.list.review_wait', { who: policyText(x.reviewers ?? undefined, people, t) }),
+        x.conflict
+          ? t(mineNow ? 'rel.list.conflict_you' : 'rel.list.conflict_wait', {
+              who: policyText(x.reviewers ?? undefined, people, t),
+            })
+          : mineNow
+            ? t('rel.list.review_you', { step: merge })
+            : t('rel.list.review_wait', { who: policyText(x.reviewers ?? undefined, people, t) }),
       );
     case 'releasing': {
       const repo = x.repo?.split('/').pop() ?? '';
@@ -141,6 +145,8 @@ export function releaseRowVM(
       return out('red', t('rel.list.retest_rejected', { who: who(x.tester_id) }));
     case 'review_rejected':
       return out('red', t('rel.list.review_rejected'));
+    case 'main_conflict':
+      return out('red', t('rel.list.main_conflict', { n: x.round_no + 1 }));
     default:
       return out('gray', t('rel.pill.cancelled'));
   }

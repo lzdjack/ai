@@ -814,6 +814,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     detail,
     active: tab === 'release' && dock === 'chat',
     onRollback: slots.openRollback,
+    onOpenTicket: () => setTab('chat'),
     onChanged: () => {
       void loadList();
       void loadReleases();
@@ -1073,10 +1074,10 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             void loadReleases();
             void loadList();
           }}
-          onOpenTicket={(id) => {
+          onOpenTicket={(id, at) => {
             if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
             setSelected(id);
-            setTab('release');
+            setTab(at ?? 'release');
             setDock('chat');
           }}
         />

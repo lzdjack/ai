@@ -85,6 +85,8 @@ const remoteRepos: Record<string, { name: string; pkg: Record<string, unknown> }
 /** commits known to contain another (descendant → ancestors) */
 const ancestry = new Map<string, Set<string>>();
 const merged: { iid: string; token: string; expected: string }[] = [];
+/** what the clean-up after a delivery did on the platform (06 §6.5): close:<iid>, delete:<branch> */
+const cleaned: string[] = [];
 const code: CodeSourceConnector = {
   manifest: {
     id: 'connector-code',
@@ -154,6 +156,14 @@ const code: CodeSourceConnector = {
   getMergeRequest: async (_c, _k, _id, iid) => mrs.get(iid)!,
   mergeMergeRequest: async () => {
     throw new Error('merges run in the release executor, not here');
+  },
+  closeMergeRequest: async (_c, _k, _id, iid) => {
+    cleaned.push(`close:${iid}`);
+    Object.assign(mrs.get(iid)!, { state: 'closed' });
+  },
+  deleteBranch: async (_c, _k, id, branch) => {
+    cleaned.push(`delete:${branch}`);
+    heads.delete(`${id}:${branch}`);
   },
   isAncestor: async (_c, _k, _id, a, d) => a === d || !!ancestry.get(d)?.has(a),
 };
@@ -396,6 +406,24 @@ async function waitNode(ticketId: string, key: string, status: string) {
     await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error(`${key} never ${status}: ${JSON.stringify((await view(ticketId)).nodes)}`);
+}
+
+/**
+ * Plays the Bot executor's trial merge before an MR (06 §6.5) — by default it merges cleanly — and
+ * waits for the MR's review.
+ */
+async function atReview(
+  ticketId: string,
+  key: string,
+  out: Record<string, unknown> = { conflict: false },
+) {
+  const s = await take(botAuth, (await view(ticketId)).flow!.id);
+  expect([s.node_key, s.config.action]).toEqual([
+    key.replace('_mr_review', '_mr_trial'),
+    'trial_merge',
+  ]);
+  await complete(botAuth, s, out);
+  return waitNode(ticketId, key, 'waiting_human');
 }
 
 /**
@@ -662,7 +690,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect((await start()).body.flow_id).toBe(flowId);
 
     // 6 MR → test branch: cc-sys opens it with the workspace connector; the reviewer needs their token
-    let v = await waitNode(id, 'test_mr_review', 'waiting_human');
+    let v = await atReview(id, 'test_mr_review');
     const mr = v.merge_requests[0]!;
     expect(mr).toMatchObject({
       direction: 'to_env',
@@ -795,7 +823,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       ['production', 'main_request', 'waiting', true],
     ]);
     expect((await call('POST', `${ws()}/tickets/${id}/delivery/main`)).status).toBe(200);
-    v = await waitNode(id, 'main_mr_review', 'waiting_human');
+    v = await atReview(id, 'main_mr_review');
     expect(v.merge_requests[1]).toMatchObject({
       direction: 'to_main',
       target_branch: 'main',
@@ -989,7 +1017,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(
       (await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 })).status,
     ).toBe(200);
-    await waitNode(id, 'test_mr_review', 'waiting_human');
+    await atReview(id, 'test_mr_review');
     const back = await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
       decision: 'reject',
       expected_head_sha: head,
@@ -1210,7 +1238,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     });
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
-    await waitNode(id, 'test_mr_review', 'waiting_human');
+    await atReview(id, 'test_mr_review');
     const ok = await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
       decision: 'approve',
       expected_head_sha: head,
@@ -1373,7 +1401,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect(ta.event.repos).toMatchObject([{ branch: a.branch, commit_sha: a.head }]);
     expect((await rework(a.id, ta.token, 'mr_rejected')).body.code).toBe('host.rework_not_here');
     await call('POST', `${ws()}/tickets/${a.id}/delivery/test`, { round_no: 1 });
-    await waitNode(a.id, 'test_mr_review', 'waiting_human');
+    await atReview(a.id, 'test_mr_review');
     expect((await rework(a.id, ta.token, 'mr_rejected')).status).toBe(200);
     expect(await detail(a.id)).toMatchObject({ status: 'fixing', current_round: 2 });
     const va = (await call('GET', `${ws()}/tickets/${a.id}/delivery?round_no=1`))
@@ -1429,8 +1457,9 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
-    let v = await waitNode(id, 'main_mr_review', 'waiting_human');
+    let v = await atReview(id, 'main_mr_review');
     expect(v.nodes.map((n) => n.key)).toEqual([
+      'main_mr_trial',
       'main_mr_open',
       'main_mr_review',
       'main_mr_merge',
@@ -1714,6 +1743,196 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect(await view(off)).toMatchObject({ tester_id: A.userId, barred_testers: null });
     expect((await release(off)).status).toBe(200);
   }, 60_000);
+
+  /** The release executor's merge, refused by the platform for a conflict that came in meanwhile. */
+  async function refuseMerge(flowId: string) {
+    const m = await take(relAuth, flowId);
+    expect(m.config.action).toBe('merge');
+    await complete(relAuth, m, { refusal: 'conflict' }, 'merge refused (conflict): conflicts');
+    return m;
+  }
+  const until = async (ok: () => Promise<boolean> | boolean, what: string) => {
+    for (let i = 0; i < 200; i++) {
+      if (await ok()) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`never: ${what}`);
+  };
+
+  it('合并冲突（06 §6.5）：和测试分支冲突时在 port/ 分支上解，修复分支不动；合入时才冲突就作废 MR、换新的 port/ 分支再试；合入后清掉 port/ 分支', async () => {
+    await usePreset('standard_frontend');
+    const { id, branch, head } = await approvedTicket('审批分组排序乱了');
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    const flowId = r.body.flow_id as string;
+    cleaned.length = 0;
+
+    // the trial merge gets the reviewed head, the test branch, a port/ branch and the AI settings
+    let s = await take(botAuth, flowId);
+    expect(s.config).toMatchObject({
+      action: 'trial_merge',
+      target_repo: 'demo-web',
+      fix_branch: branch,
+      expect_head: head,
+      target_branch: 'test',
+      fix: { material: { title: '审批分组排序乱了' } },
+    });
+    const port1 = String(s.config.port_branch);
+    expect(port1).toBe(`port/${(await detail(id)).no as string}-r1-1-test`);
+    const head1 = sha();
+    heads.set(`31:${port1}`, head1);
+    const trialOut = (port: string, portHead: string) => ({
+      conflict: true,
+      head_sha: head,
+      files: ['src/approval/useApprovalGroups.ts'],
+      port_branch: port,
+      port_head: portHead,
+      resolution: '- return list.sort(byName)\n+ return list.filter(visible).sort(byName)\n',
+    });
+    await complete(botAuth, s, trialOut(port1, head1));
+
+    // the MR merges the port/ branch at the head the Bot pushed; fix/ is where the review left it
+    let v = await waitNode(id, 'test_mr_review', 'waiting_human');
+    expect(v.merge_requests).toMatchObject([
+      { source_branch: port1, target_branch: 'test', head_sha: head1, state: 'open' },
+    ]);
+    expect(heads.get(`31:${branch}`)).toBe(head);
+    // the release tab shows what resolving changed; the Dock row says it is a conflict
+    expect(v.nodes.find((n) => n.key === 'test_mr_trial')!.conflict).toEqual({
+      files: ['src/approval/useApprovalGroups.ts'],
+      port_branch: port1,
+      resolution: trialOut(port1, head1).resolution,
+    });
+    expect(await releaseList(id)).toMatchObject([
+      { stage: 'test', state: 'merge_review', conflict: true },
+    ]);
+    const approve = (at: string) =>
+      call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
+        decision: 'approve',
+        expected_head_sha: at,
+      });
+    expect((await approve(head1)).status).toBe(200);
+
+    // someone merged a conflicting change into the test branch meanwhile: the platform refuses
+    expect((await refuseMerge(flowId)).config.expected_sha).toBe(head1);
+    s = await take(botAuth, flowId);
+    expect(s.node_key).toBe('test_mr_trial');
+    const port2 = String(s.config.port_branch);
+    expect(port2).toBe(port1.replace('-r1-1-', '-r1-2-'));
+    const head2 = sha();
+    heads.set(`31:${port2}`, head2);
+    await complete(botAuth, s, trialOut(port2, head2));
+    v = await waitNode(id, 'test_mr_review', 'waiting_human');
+    expect(v.merge_requests.map((m) => [m.source_branch, m.state]).sort()).toEqual([
+      [port1, 'superseded'],
+      [port2, 'open'],
+    ]);
+    expect((await approve(head2)).status).toBe(200);
+    await playMerge(flowId, () => {});
+    expect(merged.at(-1)?.expected).toBe(head2);
+
+    // the superseded MR is closed on the platform, both port/ branches deleted; fix/ stays
+    const first = v.merge_requests.find((m) => m.source_branch === port1)!;
+    await until(() => cleaned.length === 3, 'cleaned up');
+    expect(cleaned.sort()).toEqual(
+      [`close:${first.external_iid}`, `delete:${port1}`, `delete:${port2}`].sort(),
+    );
+    expect(heads.get(`31:${branch}`)).toBe(head);
+  }, 60_000);
+
+  it('合回主分支有冲突（main_conflict）：试合并发现就关掉这次发布、开第 2 轮在修复分支上合入主分支再修；合入时才冲突一样；已在主分支的不再开 MR', async () => {
+    await usePreset('single_trunk');
+    cleaned.length = 0;
+
+    // found by the trial merge: no MR opens, round 2 merges main into fix/ and resolves it
+    const a = await approvedTicket('首页标题和主分支冲突');
+    let r = await call('POST', `${ws()}/tickets/${a.id}/delivery/test`, { round_no: 1 });
+    let flowId = r.body.flow_id as string;
+    let s = await take(botAuth, flowId);
+    expect(s.config).toMatchObject({ action: 'trial_merge', target_branch: 'main' });
+    expect(s.config).not.toHaveProperty('port_branch');
+    await complete(botAuth, s, { conflict: true, head_sha: a.head, files: ['src/title.ts'] });
+    await until(async () => (await view(a.id)).flow?.status === 'cancelled', 'flow cancelled');
+    expect((await view(a.id)).merge_requests).toEqual([]);
+    const d = await detail(a.id);
+    expect(d).toMatchObject({ status: 'fixing', current_round: 2 });
+    const r2 = (d.rounds as { cause: string; flow_id: string }[])[1]!;
+    expect(r2.cause).toBe('main_conflict');
+    // the Dock keeps the ended release as 主分支有冲突
+    expect(await releaseList(a.id)).toMatchObject([
+      { stage: 'production', state: 'main_conflict', group: 'done', conflict: true },
+    ]);
+    const prep = await take(botAuth, r2.flow_id);
+    expect(prep.config.branch).toBe(a.branch);
+    const fix = (
+      await rpc(server, botAuth, 'completeRoundStep', {
+        ...lease(prep),
+        outcome: 'done',
+        output: {},
+        take_next: true,
+      })
+    ).body.next as StepAssignment;
+    const material = fix.config.material as {
+      merge: Record<string, string>;
+      review: { category: string; comment: string };
+    };
+    expect(material.merge).toEqual({ 'demo-web': 'main' });
+    expect(material.review.category).toBe('main_conflict');
+    expect(material.review.comment).toContain('src/title.ts');
+    // nobody judged the fix: no rejected sample for the eval set
+    expect((await su.query(`select 1 from eval_cases where ticket_id = $1`, [a.id])).rows).toEqual(
+      [],
+    );
+
+    // found only when merging: the MR is superseded and closed on the platform, round 2 the same
+    const b = await approvedTicket('页脚链接和主分支冲突');
+    r = await call('POST', `${ws()}/tickets/${b.id}/delivery/test`, { round_no: 1 });
+    flowId = r.body.flow_id as string;
+    await atReview(b.id, 'main_mr_review');
+    const iid = (await view(b.id)).merge_requests[0]!.external_iid;
+    expect(
+      (
+        await call('POST', `${ws()}/tickets/${b.id}/delivery/merge-review`, {
+          decision: 'approve',
+          expected_head_sha: b.head,
+        })
+      ).status,
+    ).toBe(200);
+    await refuseMerge(flowId);
+    await until(async () => (await view(b.id)).flow?.status === 'cancelled', 'flow cancelled');
+    // a refused merge is no failure to retry
+    expect((await view(b.id)).can.retry).toBeNull();
+    expect((await view(b.id)).nodes.find((n) => n.key === 'main_mr_merge')!.conflict).toMatchObject(
+      { files: [] },
+    );
+    expect((await view(b.id)).merge_requests.map((m) => m.state)).toEqual(['superseded']);
+    expect((await detail(b.id)).rounds as { cause: string }[]).toMatchObject([
+      {},
+      { cause: 'main_conflict' },
+    ]);
+    await until(() => cleaned.includes(`close:${iid}`), 'MR closed');
+
+    // already in main (merged by hand before): no MR, no review, the merge step only reads back
+    const c = await approvedTicket('图标已在主分支修好');
+    r = await call('POST', `${ws()}/tickets/${c.id}/delivery/test`, { round_no: 1 });
+    flowId = r.body.flow_id as string;
+    s = await take(botAuth, flowId);
+    const mainHead = sha();
+    await complete(botAuth, s, {
+      conflict: false,
+      already_in: true,
+      head_sha: c.head,
+      target_head: mainHead,
+    });
+    const m = await take(relAuth, flowId);
+    expect(m.config).toMatchObject({ action: 'merge', already_merged: true, merge_sha: mainHead });
+    await complete(relAuth, m, { merge_sha: mainHead, read_back: true, already_merged: true });
+    const v = await waitNode(c.id, 'prod_request', 'waiting_human');
+    expect(v.merge_requests).toMatchObject([
+      { direction: 'to_main', state: 'merged', external_iid: null, head_sha: c.head },
+    ]);
+    expect(v.prod_gates.main_merged).toBe(true);
+    await usePreset('standard_frontend');
+  }, 90_000);
 });
 
 describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下游不放', () => {
@@ -1827,7 +2046,7 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     const flowId = r.body.flow_id as string;
 
     // the bundle: the library first, the app after it; only the app has a release task
-    let v = await waitNode(id, `test_mr_review@${libId}`, 'waiting_human');
+    let v = await atReview(id, `test_mr_review@${libId}`);
     expect(v.bundles).toHaveLength(1);
     expect(v.bundles[0]!.no).toMatch(/^B-\d+$/);
     expect(v.bundles[0]!.units.map((u) => [u.repo, u.role, u.after])).toEqual([
@@ -1871,7 +2090,7 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
       ).status,
     ).toBe(200);
     await playMerge(flowId, () => {});
-    v = await waitNode(id, `test_mr_review@${appId}`, 'waiting_human');
+    v = await atReview(id, `test_mr_review@${appId}`);
     expect(v.merge_requests.map((m) => [m.repo, m.state])).toEqual([
       ['demo/demo-lib', 'merged'],
       ['demo/demo-app', 'open'],
@@ -1904,14 +2123,14 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     // merging back: each changed repo has its MR to main, the library first
     await waitNode(id, 'main_request', 'waiting_human');
     expect((await call('POST', `${ws()}/tickets/${id}/delivery/main`)).status).toBe(200);
-    v = await waitNode(id, `main_mr_review@${libId}`, 'waiting_human');
+    v = await atReview(id, `main_mr_review@${libId}`);
     expect(v.bundles.map((b) => b.units.map((u) => u.role))).toEqual([
       ['library', 'changed'],
       ['library', 'changed'],
     ]);
     expect((await review(id, head['demo-lib']!)).status).toBe(200);
     await playMerge(flowId, () => {});
-    v = await waitNode(id, `main_mr_review@${appId}`, 'waiting_human');
+    v = await atReview(id, `main_mr_review@${appId}`);
     // one repo merged back is not enough to release production
     expect(v.prod_gates.main_merged).toBe(false);
     expect((await review(id, head['demo-app']!)).status).toBe(200);
@@ -1942,7 +2161,7 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
-    let v = await waitNode(id, `test_mr_review@${libId}`, 'waiting_human');
+    let v = await atReview(id, `test_mr_review@${libId}`);
     expect(v.bundles[0]!.units.map((u) => [u.repo, u.role])).toEqual([
       ['demo/demo-lib', 'library'],
       ['demo/demo-app', 'rebuild'],
@@ -2142,7 +2361,7 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
     expect(order).toEqual(['demo-site', 'demo-admin']);
 
     // the upgrades go straight to MR review: no code-review gate, the package itself has no MR
-    let v = await waitNode(id, `test_mr_review@${idOf[order[0]!]}`, 'waiting_human');
+    let v = await atReview(id, `test_mr_review@${idOf[order[0]!]}`);
     expect(v.nodes.some((n) => n.key.startsWith('gate_test_upgrade'))).toBe(false);
     expect(v.nodes.some((n) => n.key === `test_mr_open@${kitId}`)).toBe(false);
     const units = (x: typeof v) => Object.fromEntries(x.bundles[0]!.units.map((u) => [u.repo, u]));
@@ -2167,7 +2386,9 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
     // each upgrade commit is reviewed and merged to the test branch like any MR
     const mergeOf: Record<string, string> = {};
     for (const app of order) {
-      await waitNode(id, `test_mr_review@${idOf[app]}`, 'waiting_human');
+      // the first one is there already
+      if (app === order[0]) await waitNode(id, `test_mr_review@${idOf[app]}`, 'waiting_human');
+      else await atReview(id, `test_mr_review@${idOf[app]}`);
       expect((await review(id, up[app]!)).status).toBe(200);
       mergeOf[app] = await playMerge(flowId, () => {});
     }
@@ -2391,7 +2612,7 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     expect(
       (await call('POST', `${ws()}/tickets/${c.id}/delivery/test`, { round_no: 1 })).status,
     ).toBe(200);
-    await waitNode(c.id, 'test_mr_review', 'waiting_human');
+    await atReview(c.id, 'test_mr_review');
     const back = await call('POST', `${ws()}/tickets/${c.id}/delivery/merge-review`, {
       decision: 'reject',
       expected_head_sha: head,
@@ -2601,7 +2822,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
-    await waitNode(id, 'main_mr_review', 'waiting_human');
+    await atReview(id, 'main_mr_review');
     await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
       decision: 'approve',
       expected_head_sha: head,

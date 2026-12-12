@@ -286,6 +286,10 @@ export const SLOT_SCHEMAS = {
     }),
     MergeRequestInfo,
   ],
+  /** closes an open change request unmerged (06 §6.5 superseded); merged or closed ones stay */
+  'code.close_mr@1': [Type.Object({ ...Repo, iid: Type.String() }), Empty],
+  /** deletes a branch the core made (06 §6.5 port/ cleanup); a missing one is not an error */
+  'code.delete_branch@1': [Type.Object({ ...Repo, branch: Type.String() }), Empty],
 
   // tickets: one call covers every project's condition on the connector
   'tickets.verify@1': [Empty, VerifyResult],

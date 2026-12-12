@@ -53,6 +53,8 @@ export const CODE_SLOTS = [
   'code.open_mr@1',
   'code.get_mr@1',
   'code.merge@1',
+  'code.close_mr@1',
+  'code.delete_branch@1',
 ] as const;
 export type CodeSlot = (typeof CODE_SLOTS)[number];
 

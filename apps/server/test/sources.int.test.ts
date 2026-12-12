@@ -89,6 +89,8 @@ const fake: CodeSourceConnector = {
   openMergeRequest: () => Promise.reject(new Error('not used here')),
   getMergeRequest: () => Promise.reject(new Error('not used here')),
   mergeMergeRequest: () => Promise.reject(new Error('not used here')),
+  closeMergeRequest: () => Promise.resolve(),
+  deleteBranch: () => Promise.resolve(),
   isAncestor: () => Promise.resolve(false),
   toRepo(id: string) {
     return {
