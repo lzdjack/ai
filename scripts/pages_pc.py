@@ -926,8 +926,8 @@ SET_NAV = [("spark", "linear-gradient(160deg,#C58BFF,#6A3DF0)", "全局 AI", "")
            ("key", "linear-gradient(160deg,#FFC15A,#F08A00)", "我的账号", ""), ("bell", "linear-gradient(160deg,#FF8A7A,#E0281E)", "通知", "")]
 
 
-def p_settings(removed=False):
-    """removed：在代码来源抽屉里点「移出这个仓库」后回到项目页，底部 5 秒撤销条。"""
+def p_settings(removed=False, keep_on=False):
+    """keep_on：截图和录像保留那一项显示「已开启自动删除」。removed：在代码来源抽屉里点「移出这个仓库」后回到项目页，底部 5 秒撤销条。"""
     nav = SET_NAV
     nv = "".join(f'<div class="sn{" on" if n=="项目" else ""}"><span class="si" style="background:{bg}">{I(ic,14,2)}</span>{n}<em{" style=\"color:var(--ink-orange)\"" if e=="!" else ""}>{e}</em></div>' for ic, bg, n, e in nav)
     def pj(name, st, c, on=False):
@@ -942,9 +942,9 @@ def p_settings(removed=False):
     OK = '<span class="ck" style="background:var(--btn-ok-bg)">' + I("check",12,3.2) + '</span>'
     NO = '<span class="ck" style="background:var(--btn-danger-bg)">' + I("x",12,3.2) + '</span>'
     WN = '<span class="ck" style="background:var(--btn-warn-bg);font-size:12px;font-weight:800">!</span>'
-    def item(st, title, who, detail, right, req=True):
+    def item(st, title, who, detail, right, req=True, tag="只影响发布"):
         ic = {"ok": OK, "no": NO, "wn": WN}[st]
-        rq = '' if req else '<span class="tag tg-n" style="margin-left:6px">只影响发布</span>'
+        rq = '' if req else f'<span class="tag tg-n" style="margin-left:6px">{tag}</span>'
         return f'''<div class="pq"><span style="margin-top:1px">{ic}</span>
   <div class="grow" style="min-width:0"><div class="row g6"><span class="f14 w6">{title}</span>{rq}<span class="f12 t3" style="margin-left:4px">{who}</span></div>
   <div class="f12 t2 ell" style="margin-top:3px">{detail}</div></div><div class="pqr">{right}</div></div>'''
@@ -968,6 +968,7 @@ def p_settings(removed=False):
         item("ok", "工单来源", "管理员", 'Jira OKR「AI修复」→ 测试环境；Tita「AI干活」→ 正式环境（连接器可配）', done("2 分钟前收单")),
         item("ok", "工作流与 Skills", "项目管理员", '标准前端 6 节点（可定制 · 节级挂载 Skills 3 个）', done("3 个已启用")),
         item("wn", "发布配置", "项目管理员", '还没填 craft build / release 发布命令。不影响 Bot 修代码，但修完不能一键发测试', todo("去配置", False), req=False),
+        item("ok", "截图和录像保留", "项目管理员", ('工单结束 90 天后自动删除截图、录像和浏览器回放' if keep_on else 'Bot 留下的截图、录像和浏览器回放一直保留，不自动删除'), done("保留 90 天" if keep_on else "不自动删除"), req=False, tag="可选"),
     ])
     def grp(t, sub, body):
         return f'<div class="card" style="padding:2px 16px 0"><div class="row g8" style="padding:6px 0 2px"><span class="sec" style="font-size:14px">{t}</span><span class="f12 t3">{sub}</span></div>{body}</div>'
@@ -1123,6 +1124,67 @@ def p_relconfig(locked=False, cmd=False):
     return base + '<!--OVERLAY-->' + drw
 
 
+
+
+def p_retention(on=False):
+    """设置 · 项目 · 点「截图和录像保留 → 改」打开的抽屉。默认不自动删除；打开开关、选好保留多久，
+    系统才按天自动删 Bot 留下的截图、录像和浏览器回放。从工单结束那天算，没结束的单一律不删。"""
+    base = p_settings(keep_on=on)
+    sel, fld = _dsel, _dfld
+    sw = f'<span class="cc-switch{" on" if on else ""}" style="flex:none"></span>'
+    def kind(ic, t, sub, keep):
+        c = "var(--text-3)" if keep else ("var(--ink-orange)" if on else "var(--text-3)")
+        tail = "保留" if keep else ("到期删除" if on else "保留")
+        return f'''<div class="row g10" style="height:38px;padding:0 12px;border-radius:12px;background:var(--glass-2)">
+      {I(ic,14,style="color:var(--text-2);flex:none")}<span class="f13 w6" style="width:88px;flex:none">{t}</span>
+      <span class="f12 t3 grow ell">{sub}</span><span class="f12" style="color:{c};font-weight:600">{tail}</span></div>'''
+    when = f'''<div class="tsec">
+      <div class="tsec-h"><span>什么时候删</span><em>天数、起算点和时间点都可以改</em></div>
+      {fld("保留", f'''<div class="dinp mono" style="width:96px;flex:none"><span class="grow">90</span><span class="f12 t3" style="font-family:inherit">天</span></div>
+        <div class="cc-seg" style="flex:none">{"".join(f'<span class="{"on" if d=="90" else ""}">{d} 天</span>' for d in ("30","90","180","365"))}</div>''')}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
+        {fld("从哪天算", sel("工单结束那天"))}
+        {fld("每天几点删", sel('<span class="mono">03:00</span>'))}
+      </div>
+      <div class="row g6 f12 t3">{I("clock",13,style="flex:none")}<span class="grow">从工单结束那天算时，没结束的单不会删；也可以改成从拍下那天算</span></div>
+      <div class="row g6 f12 t3">{I("history",13,style="flex:none")}<span class="grow">按现在的设置，下次清理会删掉 6 张单的 214 张截图、9 段录像，约 1.3 GB</span></div>
+    </div>''' if on else f'''<div class="tsec">
+      <div class="tsec-h"><span>现在占用</span><em>这个项目 Bot 留下的截图和录像</em></div>
+      <div class="row g6 f13"><span class="w6">3.8 GB</span><span class="f12 t3 grow">· 1 862 张截图 · 47 段录像 · 最早的是 5 个月前</span></div>
+    </div>'''
+    drw = f'''{_DRW_CSS}
+<div class="cc-scrim"></div>
+<div class="cc-drawer" style="width:560px">
+  <div class="cc-drawer-hd">
+    <span class="ic-box" style="width:38px;height:38px;background:linear-gradient(155deg,#9AA6B8,#5E6B80)">{I("image",17)}</span>
+    <div class="grow" style="min-width:0">
+      <div class="row g8"><span style="font-size:17px;font-weight:800">截图和录像保留</span><span class="tag tg-n">可选</span></div>
+      <div class="f12 t3 ell" style="margin-top:2px">项目 OKR · 默认一直保留，开了才会自动删除</div>
+    </div>
+    <span class="cc-close">{I("x",16,2.2)}</span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:10px">
+    <div class="row g10" style="padding:12px 14px;border-radius:15px;background:var(--fill)">
+      <div class="grow" style="min-width:0"><div class="f14 w6">到期自动删除</div>
+      <div class="f12 t3" style="margin-top:2px">{"已开启 · 到期的截图和录像每天删一次" if on else "没开启 · 全部一直保留，不会自动删"}</div></div>{sw}
+    </div>
+    {when}
+    <div class="tsec">
+      <div class="tsec-h"><span>删哪些</span><em>只删体积大的过程留档，结论都留着</em></div>
+      {kind("image","截图","修前、修后和复现时拍的",False)}
+      {kind("video","录像","Bot 操作浏览器的录屏",False)}
+      {kind("play","浏览器回放","能逐步回看的操作记录",False)}
+      {kind("code","改动和日志","代码改动、执行日志摘要、工单对话",True)}
+      {kind("paperclip","上传的附件","提单人和成员自己传的文件",True)}
+    </div>
+  </div>
+  <div class="cc-drawer-ft">
+    <span class="row g6 f12 t3 grow" style="min-width:0">{I("alert",13,style="flex:none")}<span class="ell">{"删掉的不能恢复，工单里会显示「已过保留期」" if on else "开启后，删掉的不能恢复"}</span></span>
+    <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button>
+    <button class="cc-btn cc-btn-lg cc-btn-pri">{I("check",14,2.6)}保存</button>
+  </div>
+</div>'''
+    return base + '<!--OVERLAY-->' + drw
 
 
 def p_codesrc(svc=False, in_use=False):
@@ -3038,6 +3100,8 @@ PAGES = {
     "skhistory": ("Skills · 版本历史", "sk", p_skhistory()),
     "skimport": ("Skills · 导入", "sk", p_skimport()),
     "settings": ("设置 · 项目", "set", p_settings()),
+    "retention": ("设置 · 项目 · 截图和录像保留", "set", p_retention()),
+    "retention-on": ("设置 · 项目 · 截图和录像保留", "set", p_retention(on=True)),
     "relconfig": ("设置 · 项目 · 发布配置", "set", p_relconfig()),
     "relconfig-locked": ("设置 · 项目 · 发布配置", "set", p_relconfig(locked=True)),
     "relconfig-cmd": ("设置 · 项目 · 发布配置", "set", p_relconfig(cmd=True)),

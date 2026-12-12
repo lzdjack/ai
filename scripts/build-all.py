@@ -199,6 +199,8 @@ RENDERS = [
     ("v5/pc-member-edit.html", "", "pages/PC-组织-添加编辑成员"),
     ("v5/pc-org-defaults.html", "", "pages/PC-组织-部门默认设置"),
     ("v5/pc-settings.html", "", "pages/PC-设置"),
+    ("v5/pc-retention.html", "", "pages/PC-设置-项目-截图和录像保留"),
+    ("v5/pc-retention-on.html", "", "pages/PC-设置-项目-截图和录像保留-已开启"),
     ("v5/pc-relconfig.html", "", "pages/PC-设置-项目-发布配置"),
     ("v5/pc-relconfig-locked.html", "", "pages/PC-设置-项目-发布配置-企业锁定"),
     ("v5/pc-relconfig-cmd.html", "", "pages/PC-设置-项目-发布配置-命令发布"),
