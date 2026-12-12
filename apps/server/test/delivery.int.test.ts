@@ -32,9 +32,10 @@ import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { projects, roleBindings, roles } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
-import { PLAN_SCHEMA_VERSION } from '../src/orchestrator/advance.ts';
+import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { readEvalCases, replayPlanOf } from '../src/service/eval-replay-service.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
 import { deliveryStepInterrupted } from '../src/service/release-step-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
@@ -1474,22 +1475,35 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect(await releaseRows(id)).toEqual([['production', 'effective', 'done', true]]);
   }, 60_000);
 
-  it('机审设成只提醒：没过照样进审核，没勾选确认的通过被拒，没过的项写进复测通知', async () => {
+  /** Publishes the standard preset with a machine check that only reminds; cut: the review ends it. */
+  async function useSoftGate(cut = false) {
     await usePreset('standard_frontend');
-    const w = (await call('GET', wfUrl())).body as unknown as { rev: number; graph: WorkflowGraph };
+    const { rev, graph } = (await call('GET', wfUrl())).body as unknown as {
+      rev: number;
+      graph: WorkflowGraph;
+    };
+    const kept = cut
+      ? graph.nodes.slice(0, graph.nodes.findIndex((n) => n.key === 'review') + 1)
+      : graph.nodes;
+    const keys = new Set(kept.map((n) => n.key));
     const d = await call('PUT', `${wfUrl()}/draft`, {
-      rev: w.rev,
+      rev,
       graph: {
-        ...w.graph,
-        nodes: w.graph.nodes.map((n) =>
+        ...graph,
+        nodes: kept.map((n) =>
           n.node_kind === 'deterministic_verify'
             ? { ...n, config: { ...n.config, gate: 'soft' } }
             : n,
         ),
+        edges: graph.edges.filter((e) => keys.has(e.from) && keys.has(e.to)),
       },
     });
     expect(d.body.draft_issues).toEqual([]);
     expect((await call('POST', `${wfUrl()}/publish`, { rev: d.body.rev })).status).toBe(200);
+  }
+
+  it('机审设成只提醒：没过照样进审核，没勾选确认的通过被拒，没过的项写进复测通知', async () => {
+    await useSoftGate();
 
     const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
       title: '金额千分位不对',
@@ -1551,6 +1565,62 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect((await noted('retest_ready'))!.body).toContain(
       '重点测：类型检查没过（demo-web），审核人已知道',
     );
+  }, 60_000);
+
+  it('机审只提醒时的评测用例：没过、勾选通过的轮次不收，打回的照收；检查全过的照旧收成通过，回放时没过就停', async () => {
+    await useSoftGate(true);
+    /** Plays round 1 with what the checks found, reviews it and returns the ticket's eval cases. */
+    const reviewed = async (title: string, checked: object, decision: object) => {
+      const { body } = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+        title,
+        body: 'x',
+      });
+      const id = body.id as string;
+      const first = await take(botAuth, body.flow_id as string);
+      await finishRound(first, `fix/main/${body.no as string}`, sha(), checked);
+      const t = (await detail(id, 'in_review')) as unknown as {
+        rounds: { delivery: DeliveryCard }[];
+      };
+      const done = await call('POST', `${ws()}/tickets/${id}/review`, {
+        round_no: 1,
+        delivery_digest: t.rounds[0]!.delivery.delivery_digest,
+        review_rev: 0,
+        ...decision,
+      });
+      expect(done.status).toBe(200);
+      const cases = await withWorkspaceTx(
+        db,
+        { userId: A.userId, workspaceId: A.workspaceId },
+        (tx) => readEvalCases(tx),
+      );
+      return { status: done.body.status, cases: cases.filter((c) => c.ticket_id === id) };
+    };
+    const notHeld = {
+      verdict: { repro_fails_before: true, repro_passes_after: false },
+      failed_checks: [{ key: 'repro_passes_after', repo: 'demo-web', line: null }],
+    };
+
+    const accepted = { decision: 'approve', accept_failed_checks: true };
+    expect(await reviewed('合计少一行', notHeld, accepted)).toEqual({ status: 'done', cases: [] });
+    expect(
+      await reviewed('筛选没生效', notHeld, { decision: 'reject', comment: '还是没生效' }),
+    ).toMatchObject({
+      status: 'fixing',
+      cases: [{ label: 'rejected', reject_cause: 'code_rejected' }],
+    });
+
+    const held = await reviewed('日期差一天', {}, { decision: 'approve' });
+    expect(held).toMatchObject({ status: 'done', cases: [{ label: 'approved', round_no: 1 }] });
+    const gateOf = (p: Plan) =>
+      p.nodes.find((n) => n.node_kind === 'deterministic_verify')!.config!.gate;
+    const frozen = held.cases[0]!;
+    expect(gateOf(frozen.plan!)).toBe('soft');
+    const replay = replayPlanOf(frozen, {
+      repo: (s) => ({ clone_url: `http://sim.test/eval/${s.name}.git`, ref: 'main' }),
+      branch: 'fix/eval/case-soft',
+      envUrl: null,
+    });
+    expect(gateOf(replay)).toBeUndefined();
   }, 60_000);
 
   it('高合规：复测通过后等人工确认，确认了才去合主干；打回要写原因', async () => {
