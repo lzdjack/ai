@@ -50,6 +50,8 @@ import type {
   OtpRequest,
   ReleaseConfigRequest,
   ReleaseSettingsView,
+  EvidenceRetentionPreview,
+  EvidenceRetentionView,
   RemoteRepo,
   RepoRow,
   MySessions,
@@ -907,6 +909,15 @@ export function settingsCalls(ws: string): SettingsCalls {
     releaseSettings: (id) => call<ReleaseSettingsView>('GET', `${w}/projects/${id}/release-config`),
     saveReleaseConfig: (id, body: ReleaseConfigRequest) =>
       call<unknown>('PUT', `${w}/projects/${id}/release-config`, body),
+    evidenceRetention: (id) =>
+      call<EvidenceRetentionView>('GET', `${w}/projects/${id}/evidence-retention`),
+    previewEvidenceRetention: (id, q) =>
+      call<EvidenceRetentionPreview>(
+        'GET',
+        `${w}/projects/${id}/evidence-retention/preview?${new URLSearchParams({ keep_days: String(q.keep_days), keep_from: q.keep_from })}`,
+      ),
+    saveEvidenceRetention: (id, body) =>
+      call<EvidenceRetentionView>('PUT', `${w}/projects/${id}/evidence-retention`, body),
     members: deliveryCalls(ws).members,
     codeServices: () => call<Page<CodeService>>('GET', `${w}/code-services`).then((r) => r.items),
     setCodeSource: (id, body: SetCodeSourceRequest) =>

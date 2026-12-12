@@ -12,11 +12,15 @@ import type {
   ActorPolicyView,
   ConnectorRow,
   EnvironmentRow,
+  EvidenceRetentionPreview,
+  EvidenceRetentionPreviewQuery,
+  EvidenceRetentionView,
   PluginInfo,
   ProjectSkillList,
   ReleaseConfigRequest,
   ReleaseSettingsView,
   RemoteBranch,
+  SaveEvidenceRetentionRequest,
   WorkflowGraph,
   WorkflowPreset,
   WorkflowTemplateView,
@@ -39,6 +43,16 @@ import { errText, waitFlow, type OnboardingCalls } from './onboarding-parts.tsx'
 export interface SettingsCalls extends OnboardingCalls {
   releaseSettings(projectId: string): Promise<ReleaseSettingsView>;
   saveReleaseConfig(projectId: string, body: ReleaseConfigRequest): Promise<unknown>;
+  /** 截图和录像保留 (06 §2.10) */
+  evidenceRetention(projectId: string): Promise<EvidenceRetentionView>;
+  previewEvidenceRetention(
+    projectId: string,
+    q: EvidenceRetentionPreviewQuery,
+  ): Promise<EvidenceRetentionPreview>;
+  saveEvidenceRetention(
+    projectId: string,
+    body: SaveEvidenceRetentionRequest,
+  ): Promise<EvidenceRetentionView>;
   /** people of the workspace, for "指定的人"; empty when the caller may not list members */
   members(): Promise<{ id: string; name: string }[]>;
   /** 设置 → 项目 → 流程模板 (P8c, 06 §5.1a) */
