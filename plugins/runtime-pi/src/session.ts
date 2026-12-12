@@ -36,8 +36,9 @@ export const PI_CLI = (() => {
 })();
 
 const PROVIDER = 'cc';
-/** Pi's own tools */
-const BUILTIN_TOOLS = ['read', 'bash', 'edit', 'write'];
+/** Pi's own tools; a step that may not change files goes without the last two */
+const READ_TOOLS = ['read', 'bash'];
+const EDIT_TOOLS = ['edit', 'write'];
 
 /** Writes the round's Pi config into `stateDir`. */
 export function writePiRoundFiles(o: {
@@ -76,6 +77,7 @@ export function piCommand(o: {
   model: string;
   thinking: ThinkingLevel;
   tools: string[];
+  readOnly?: boolean;
   continueSession: boolean;
 }): string {
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -91,7 +93,7 @@ export function piCommand(o: {
     `--session-dir "$${PI_MOUNTS.round.env}/session"`,
     ...(o.continueSession ? ['--continue'] : []),
     `-e "$${PI_MOUNTS.extension.env}/extension.ts"`,
-    `--tools ${[...BUILTIN_TOOLS, ...o.tools].join(',')}`,
+    `--tools ${[...READ_TOOLS, ...(o.readOnly ? [] : EDIT_TOOLS), ...o.tools].join(',')}`,
     '--no-extensions --no-skills --no-prompt-templates --no-themes --no-mcp',
     '--no-context-files --no-approve --offline',
     `--append-system-prompt "$${PI_MOUNTS.round.env}/system.md"`,

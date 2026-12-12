@@ -91,6 +91,7 @@ async function start(ctx: AgentStartContext): Promise<AgentSession> {
       model: ctx.model.id,
       thinking: cfg.thinking,
       tools: ctx.tools.map((t) => t.name),
+      readOnly: ctx.readOnly,
       continueSession: ctx.resume,
     }),
     env: PI_ENV,

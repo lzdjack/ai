@@ -20,6 +20,7 @@ import type {
   FlowItemVM,
   SecondReviewVM,
   StatusTone,
+  StepState,
   TicketDetailVM,
   TicketGroupKey,
   TicketGroupVM,
@@ -162,6 +163,10 @@ const SECOND_TONE: Record<SecondReviewVM['state'], StatusTone> = {
 
 const minutesBetween = (a: string, b: string) =>
   Math.max(1, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60_000));
+
+/** how long a round has been at it, e.g. 已用 1 小时 30 分 */
+const elapsed = (min: number, t: Translate) =>
+  t('wb.flow.elapsed', { h: Math.floor(min / 60), m: min % 60 });
 
 /** 独立复核 of a round's delivery (M2g); none for a conclusion without a change or when not queued. */
 export function secondReviewVM(
@@ -545,17 +550,39 @@ export function ticketVM(
     const reviewable =
       r === last && d.status === 'in_review' && d.is_assignee && r.status === 'delivered';
     const second = secondReviewVM(r, reviewable, t);
+    // the round's own steps as its workflow version names them; an AI step with milestones shows them
+    // in its place (06 §5.1 里程碑). Rounds before templates have none
+    const bar = r.steps.flatMap((s) =>
+      s.milestones?.length
+        ? s.milestones.map((m, k) => ({ label: m, step: s, at: k }))
+        : [{ label: s.title ?? t(`wb.step.${s.key}`), step: s, at: -1 }],
+    );
+    const per = (f: (s: (typeof r.steps)[number]) => StepState) => bar.map((x) => f(x.step));
+    const working = running && r.executor === 'bot' && !paused && !waiting && bar.length > 0;
     flow.push({
       kind: 'bot',
       round: r.round_no,
-      // the round's own steps as its workflow version names them (rounds before templates: none)
-      steps: r.steps.length
-        ? r.steps.map((s) => s.title ?? t(`wb.step.${s.key}`))
+      steps: bar.length
+        ? bar.map((x) => x.label)
         : [t('wb.step.prepare'), t('wb.step.fix'), t('wb.step.verify')],
       minutes: r.delivery ? minutesBetween(r.started_at, r.delivery.delivered_at) : 0,
+      ...(working
+        ? {
+            stepStates: bar.map(({ step: s, at }): StepState => {
+              if (s.status === 'done' || s.status.startsWith('skipped')) return 'done';
+              if (s.status === 'failed') return 'warn';
+              if (s.status !== 'running') return 'todo';
+              if (at < 0) return 'now';
+              // nothing reported yet: the step is at its first milestone
+              const now = Math.max(0, s.milestones!.indexOf(s.milestone ?? ''));
+              return at < now ? 'done' : at === now ? 'now' : 'todo';
+            }),
+            note: elapsed(minutesBetween(r.started_at, new Date().toISOString()), t),
+          }
+        : {}),
       ...(r.executor === 'human'
         ? {
-            stepStates: r.steps.map((s) =>
+            stepStates: per((s) =>
               s.status === 'done' || s.status === 'skipped_inherited'
                 ? ('done' as const)
                 : s.status === 'failed'
@@ -577,13 +604,13 @@ export function ticketVM(
         : {}),
       ...(waiting
         ? {
-            stepStates: r.steps.map((_, k) => (k === 0 ? ('wait' as const) : ('todo' as const))),
+            stepStates: bar.map((_, k) => (k === 0 ? ('wait' as const) : ('todo' as const))),
             note: t('wb.flow.waited', { min: waited }),
           }
         : {}),
       ...(halted && r.steps.length
         ? {
-            stepStates: r.steps.map((s) =>
+            stepStates: per((s) =>
               s.status === 'done' || s.status.startsWith('skipped')
                 ? ('done' as const)
                 : s.status === 'failed'
@@ -595,7 +622,7 @@ export function ticketVM(
         : {}),
       ...(paused && r.steps.length
         ? {
-            stepStates: r.steps.map((s) =>
+            stepStates: per((s) =>
               s.status === 'failed'
                 ? ('warn' as const)
                 : s.status === 'done' || s.status.startsWith('skipped')

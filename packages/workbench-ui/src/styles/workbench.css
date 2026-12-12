@@ -299,6 +299,19 @@
   color: var(--ink-orange);
   font-weight: 600;
 }
+/* the step the Bot is at now (PC-工单-修复中) */
+.wb-step.is-now {
+  color: var(--ink-teal);
+  font-weight: 600;
+}
+.wb-step.is-now svg {
+  animation: cc-spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-step.is-now svg {
+    animation: none;
+  }
+}
 .wb-step.is-untested .ck {
   background: color-mix(in srgb, var(--orange) 18%, transparent);
   color: var(--ink-orange);

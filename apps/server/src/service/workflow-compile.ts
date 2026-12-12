@@ -2,6 +2,7 @@
 // round's facts (branch, material, environment) come in, a Plan comes out. The code-review gate ends
 // a round; what follows it is the delivery of the approved round (delivery-service).
 import {
+  VERIFY_CHECKS,
   isCodeReview,
   isTestRelease,
   runWhenMatches,
@@ -114,6 +115,13 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
     returns > 0
       ? { on_fail: { rework_to: exec[to]!.key, max_returns: returns } }
       : {};
+  // browser steps nobody replays prove nothing: the AI is not asked for any (06 §5.7)
+  const replays = exec.some(
+    (n, i) =>
+      n.node_kind === 'deterministic_verify' &&
+      !skips[i] &&
+      ((n.config.checks as string[] | undefined) ?? VERIFY_CHECKS).includes('replay'),
+  );
   const nodes = chain.slice(0, review + 1).map((n, i): PlanNode => {
     const base = {
       key: n.key,
@@ -140,16 +148,23 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
         const tools = (n.config.allowed_tools as string[] | undefined) ?? [];
         const instructions = n.skill_bindings.node_instructions.trim();
         const skills = f.skills[n.key];
+        // 「接着上一步继续」: the AI step before it that runs in this round (06 §5.1 ai_phase)
+        const before =
+          n.stage_mode === 'ai_phase'
+            ? exec.findLast((x, k) => k < i && x.node_kind === 'ai_agent' && !skips[k])
+            : undefined;
         return {
           ...base,
           kind: 'auto',
           config: {
             branch: f.branch,
             material: f.material,
-            stage_mode: n.stage_mode,
+            ...(before ? { continue_from: before.key } : {}),
             milestones: n.config.milestones ?? [],
             require_repro: n.config.require_repro !== false,
             allowed_tools: tools.filter((t) => HOST_TOOLS.has(t)),
+            ...(tools.includes('edit_code') ? {} : { read_only: true }),
+            ...(replays ? {} : { browser_replay: false }),
             // the Bot's own browser (06 §5.2): only with an environment to open
             ...(tools.includes('browser') && f.envUrl
               ? { browser: { env_url: f.envUrl, read_only: !!f.envReadOnly } }
@@ -171,7 +186,7 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
           kind: 'auto',
           config: {
             action: 'replay',
-            checks: n.config.checks ?? [],
+            checks: n.config.checks ?? [...VERIFY_CHECKS],
             gate: n.config.gate ?? 'hard',
             ...(f.envUrl ? { env_url: f.envUrl } : {}),
             ...(f.prevHeads ? { prev_heads: f.prevHeads } : {}),

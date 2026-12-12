@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
-import type { SubmitDelivery, SubmitDiagnosis } from '@cloudcraft/mcp-tool-host';
+import type { Repro, SubmitDelivery, SubmitDiagnosis } from '@cloudcraft/mcp-tool-host';
 import type { GitAuth } from '../runner/credentials.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
 import type { Mount, Sandbox } from '../sandbox/sandbox.ts';
@@ -28,8 +28,14 @@ export interface RepoChange {
 export interface WorkspaceState {
   branch: string;
   mounts: Mount[];
+  /** the fix branch had no commit of its own when the workspace was prepared */
+  clean?: boolean;
+  /** the bug was shown before any code changed (repro-gate.ts) */
+  repro?: Repro;
   /** set by the AI node: what the model delivered and what the host committed */
   delivery?: SubmitDelivery;
+  /** the AI step the delivery or diagnosis is of */
+  by?: string;
   /** instead of a delivery: no code has to change */
   diagnosis?: SubmitDiagnosis;
   changes?: RepoChange[];
@@ -188,7 +194,12 @@ export class Workspaces {
       fs.appendFileSync(path.join(workDir, r.name, '.git', 'info', 'exclude'), '\nnode_modules/\n');
     fs.writeFileSync(
       path.join(dir, 'state.json'),
-      JSON.stringify({ branch, mounts: deps.mounts, atlas }),
+      JSON.stringify({
+        branch,
+        mounts: deps.mounts,
+        atlas,
+        clean: !pushed.length,
+      } satisfies WorkspaceState),
     );
     return { ws: this.open(dir, step.repos)!, timings };
   }
@@ -214,6 +225,35 @@ export async function commitChanges(ws: Workspace, message: string): Promise<Rep
     }
   }
   return changesOf(ws);
+}
+
+/** The commit each repo is at. */
+export async function headsOf(ws: Workspace): Promise<Record<string, string>> {
+  const heads: Record<string, string> = {};
+  for (const r of ws.repos)
+    heads[r.name] = (await git(path.join(ws.workDir, r.name), ['rev-parse', 'HEAD'])).trim();
+  return heads;
+}
+
+/**
+ * Puts the repos back to `heads`: a step that may not change code leaves none behind, whatever its
+ * engine wrote or committed. Returns the files that were changed.
+ */
+export async function undoChanges(ws: Workspace, heads: Record<string, string>): Promise<string[]> {
+  const undone: string[] = [];
+  for (const r of ws.repos) {
+    const dir = path.join(ws.workDir, r.name);
+    const head = heads[r.name]!;
+    const listed = [
+      await git(dir, ['diff', '--name-only', '--no-renames', '-z', head]),
+      await git(dir, ['ls-files', '--others', '--exclude-standard', '-z']),
+    ];
+    const files = [...new Set(listed.flatMap((x) => x.split('\0').filter(Boolean)))];
+    await git(dir, ['checkout', '-q', '-f', '-B', ws.state.branch, head]);
+    await git(dir, ['clean', '-fdq']);
+    undone.push(...files.map((f) => `${r.name}/${f}`));
+  }
+  return undone;
 }
 
 /** What the fix branch changes against the base ref, per repo; repos without a change are left out. */

@@ -461,7 +461,15 @@ export const TicketRound = Type.Object({
   flow_id: Nullable(Type.String()),
   /** the round's automatic steps as its workflow version names them, with the latest attempt */
   steps: Type.Array(
-    Type.Object({ key: Type.String(), title: Nullable(Type.String()), status: Type.String() }),
+    Type.Object({
+      key: Type.String(),
+      title: Nullable(Type.String()),
+      status: Type.String(),
+      /** an AI step: what the progress bar shows of it, in order (06 §5.1 里程碑) */
+      milestones: Type.Optional(Type.Array(Type.String())),
+      /** the milestone its latest attempt reported last */
+      milestone: Type.Optional(Nullable(Type.String())),
+    }),
   ),
   /**
    * steps the round went on from by itself, oldest first: run again because they could not be run

@@ -204,7 +204,7 @@ function Milestones(p: { items: string[]; editable: boolean; onChange: (xs: stri
 /** Toggle tags (tools, checks). */
 function Toggles(p: {
   all: readonly string[];
-  on: string[];
+  on: readonly string[];
   label: (k: string) => string;
   tone: (k: string) => string;
   editable: boolean;
@@ -432,7 +432,7 @@ export function NodePanel(p: {
                 onChange={(xs) => conf({ allowed_tools: xs })}
               />
             </Field>
-            <Field title={t('wfe.p.stage')}>
+            <Field title={t('wfe.p.stage')} hint={t('wfe.p.stage_hint')}>
               <Seg
                 size="xs"
                 items={(['ai_phase', 'isolated_checkpoint'] as const).map((k) => ({
@@ -450,10 +450,10 @@ export function NodePanel(p: {
         const isGate = gateNode(g)?.key === n.key;
         return (
           <>
-            <Field title={t('wfe.p.checks')}>
+            <Field title={t('wfe.p.checks')} hint={t('wfe.p.checks_hint')}>
               <Toggles
                 all={VERIFY_CHECKS}
-                on={(c.checks as string[] | undefined) ?? []}
+                on={(c.checks as string[] | undefined) ?? VERIFY_CHECKS}
                 label={(k) => t(`wfe.check.${k}`)}
                 tone={() => 'cc-tag-b'}
                 editable={editable}

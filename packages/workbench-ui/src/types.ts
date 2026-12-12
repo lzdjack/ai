@@ -139,6 +139,9 @@ export interface CitationVM {
   round: number | null;
 }
 
+/** a step on a round's bar: done, at it now, stopped here (the Bot asked), waiting to start, not reached */
+export type StepState = 'done' | 'now' | 'warn' | 'wait' | 'todo';
+
 export type FlowItemVM =
   | { kind: 'divider'; text: string; tone?: 'orange' }
   | {
@@ -165,8 +168,8 @@ export type FlowItemVM =
       delivery?: DeliveryVM;
       /** sha null: no code change to approve, the ticket is closed (确认结单) */
       review?: { sha: string | null };
-      /** per step: done, stopped here (the Bot asked), waiting to start, not reached; all done when left out */
-      stepStates?: ('done' | 'warn' | 'wait' | 'todo')[];
+      /** per step: see StepState; all done when left out */
+      stepStates?: StepState[];
       /** in place of the time taken, e.g. 已暂停 · 等你回复 */
       note?: string;
       /** 独立复核 as the last step: its state, and how many doubts */

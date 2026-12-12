@@ -11,6 +11,7 @@ import {
   CheckIcon,
   ClockIcon,
   LinkIcon,
+  LoaderIcon,
   MessageQuestionIcon,
   PaperclipIcon,
   Pill,
@@ -696,11 +697,13 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
             const st = item.stepStates?.[i] ?? 'done';
             return (
               <span
-                key={s}
-                className={`wb-step${st === 'warn' ? ' is-untested' : st === 'wait' ? ' is-wait' : st === 'todo' ? ' is-todo' : ''}`}
+                key={i}
+                className={`wb-step${st === 'warn' ? ' is-untested' : st === 'wait' ? ' is-wait' : st === 'todo' ? ' is-todo' : st === 'now' ? ' is-now' : ''}`}
               >
                 {st === 'wait' ? (
                   <ClockIcon width={14} height={14} />
+                ) : st === 'now' ? (
+                  <LoaderIcon width={14} height={14} />
                 ) : (
                   <span className="ck">
                     {st === 'done' ? <CheckIcon /> : st === 'warn' ? '!' : null}

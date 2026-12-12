@@ -16,8 +16,10 @@ import {
   FINISHING_TOOLS,
   STOP_FOR_PEOPLE,
   HOST_TOOLS,
+  REPORT_PROGRESS,
   SUBMIT_DELIVERY,
   SUBMIT_DIAGNOSIS,
+  SUBMIT_REPRO,
   createToolHost,
   type ToolResult,
 } from '@cloudcraft/mcp-tool-host';
@@ -334,6 +336,52 @@ describe('宿主工具端', () => {
     expect(await post({ reason: '缺测试账号' })).toBe(200);
     expect(host.results.get(STOP_FOR_PEOPLE)).toEqual({ reason: '缺测试账号' });
     expect(await post({ reason: '再来一次' })).not.toBe(200);
+    host.server.close();
+  });
+
+  it('先交复现才能交付（06 §5.1）：复现被收下前交付被拒；里程碑只认模板写的那几个', async () => {
+    let accepted = false;
+    const checked: unknown[] = [];
+    const reached: unknown[] = [];
+    const host = createToolHost({
+      round: {
+        ...round,
+        repro: {
+          done: () => accepted,
+          check: async (r) => {
+            checked.push(r);
+            accepted = true;
+            return { ok: true, text: 'Repro accepted.' };
+          },
+        },
+        milestones: ['读单', '改代码'],
+      },
+      allowed: [...FINISHING_TOOLS, SUBMIT_REPRO, REPORT_PROGRESS],
+      token: 'a'.repeat(64),
+      onCall: (tool, record) => {
+        if (tool === REPORT_PROGRESS) reached.push(record);
+      },
+    });
+    await new Promise<void>((r) => host.server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(host.server.address() as AddressInfo).port}`;
+    const post = (tool: string, body: object) =>
+      fetch(`${url}/tools/${tool}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${'a'.repeat(64)}` },
+        body: JSON.stringify(body),
+      }).then((r) => r.status);
+    expect(await post(SUBMIT_DELIVERY, DELIVERY)).not.toBe(200);
+    expect(host.results.has(SUBMIT_DELIVERY)).toBe(false);
+    // the test has to be in the checkout before the host runs it
+    expect(await post(SUBMIT_REPRO, { repro_tests: ['demo-web/src/none.test.ts'] })).not.toBe(200);
+    expect(checked).toEqual([]);
+    expect(await post(SUBMIT_REPRO, { repro_tests: ['demo-web/src/sort.test.ts'] })).toBe(200);
+    expect(checked).toEqual([{ repro_tests: ['demo-web/src/sort.test.ts'] }]);
+
+    expect(await post(REPORT_PROGRESS, { milestone: '随便写的' })).not.toBe(200);
+    expect(await post(REPORT_PROGRESS, { milestone: '改代码' })).toBe(200);
+    expect(reached).toEqual(['改代码']);
+    expect(await post(SUBMIT_DELIVERY, DELIVERY)).toBe(200);
     host.server.close();
   });
 

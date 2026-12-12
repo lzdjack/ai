@@ -120,6 +120,8 @@ export const nodeRuns = projectTable(
     role: text(),
     candidateGroupId: uuid(),
     isolationTier: text(),
+    /** ai_agent: the milestone of its template's progress bar the AI reported last (06 §5.1) */
+    milestone: text(),
     structuredOutput: jsonb(),
     /** the Skill versions this run loaded or read (06 §5.9), shown on the delivery card */
     usedSkillVersions: jsonb().notNull().default([]),

@@ -179,7 +179,7 @@ def build_project_workflow():
     NODES = [
         (1, "sys", "修复", "准备环境", "拉代码 · 装依赖 · 打开测试环境", [("tg-n", "逐仓库")], 70, 96),
         (2, "ai", "修复", "AI 修复", "读单 → 复现 → 定位 → 改码", [("tg-p", "3 个 Skills"), ("tg-n", "交了复现才能改码")], 350, 96),
-        (3, "ver", "修复", "修后检查", "构建 · 单测 · 回放工单步骤", [("tg-n", "后端仓库跳过回放"), ("tg-p", "1 个 Skill")], 630, 96),
+        (3, "ver", "修复", "修后检查", "构建 · 类型检查 · 单测 · 回放", [("tg-n", "后端仓库跳过回放"), ("tg-p", "1 个 Skill")], 630, 96),
         (4, "rev", "交付", "代码审查", "按改动风险分 L0–L2", [("tg-o", "审核人逐文件看")], 630, 452),
         (5, "test", "交付", "发测试与复测", "合入测试分支 → 发测试 → 复测", [("tg-n", "逐仓库"), ("tg-o", "提单人复测")], 350, 452),
         (6, "rel", "交付", "合主干与发正式", "修复人合主干 · 有权限的人发正式", [("tg-r", "必须真人")], 70, 452),
@@ -331,11 +331,11 @@ def build_project_workflow():
     <div class="cc-input" style="height:auto;min-height:54px;align-items:flex-start;padding:8px 10px;font-size:12px;line-height:1.55;color:var(--text-2)">切换分组后要确认控制台没有新增报错；导出文件名要合法。</div>
   </div>
   <div class="cc-field">
-    <div class="cc-field-hd"><span>能用的工具</span><span class="cc-field-hint">改代码要先过上面的关卡</span></div>
-    <div class="row g6" style="flex-wrap:wrap">{tg("tg-b","读代码")}{tg("tg-b","浏览器操作")}{tg("tg-b","保存证据")}{tg("tg-b","改代码")}{tg("tg-g","提交交付")}</div>
+    <div class="cc-field-hd"><span>能用的工具</span><span class="cc-field-hint">读代码、跑测试总能用；不勾改代码，这一步的改动会撤掉</span></div>
+    <div class="row g6" style="flex-wrap:wrap">{tg("tg-b","浏览器操作")}{tg("tg-b","改代码")}{tg("tg-g","提交交付")}</div>
   </div>
   <div class="cc-field">
-    <div class="cc-field-hd"><span>和上一步的关系</span></div>
+    <div class="cc-field-hd"><span>和上一步的关系</span><span class="cc-field-hint">接着上一步：沿用前一个 AI 步骤的对话；单独开始：重新读单</span></div>
     <div class="cc-seg cc-seg-xs" style="width:100%;display:flex"><span class="on" style="flex:1">接着上一步继续</span><span style="flex:1">单独开始</span></div>
   </div>
   <span class="grow"></span>

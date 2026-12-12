@@ -268,6 +268,9 @@ export const SupplementAck = Type.Object({
 });
 export type SupplementAck = Static<typeof SupplementAck>;
 
+/** The milestone of its step the AI is at (06 §5.1), as the template names it. */
+const Milestone = Type.String({ minLength: 1, maxLength: 80 });
+
 export const HeartbeatRequest = Type.Object({
   /** steps the runner can take on now; 0 just renews */
   free_slots: Type.Integer({ minimum: 0, maximum: 32 }),
@@ -279,6 +282,13 @@ export const HeartbeatRequest = Type.Object({
     Type.Array(
       Type.Object({ work_item_id: Type.String({ format: 'uuid' }), ...SupplementAck.properties }),
       { maxItems: 100 },
+    ),
+  ),
+  /** where the AI steps it holds got to since the last heartbeat */
+  progress: Type.Optional(
+    Type.Array(
+      Type.Object({ work_item_id: Type.String({ format: 'uuid' }), milestone: Milestone }),
+      { maxItems: 64 },
     ),
   ),
 });
@@ -386,6 +396,8 @@ export const CompleteStepRequest = Type.Object({
   take_next: Type.Optional(Type.Boolean()),
   /** what became of people's notes the step got, not yet told with a heartbeat (06 §5.5) */
   supplements: Type.Optional(Type.Array(SupplementAck, { maxItems: 100 })),
+  /** the last milestone the step reported */
+  milestone: Type.Optional(Milestone),
   /**
    * Ed25519 signature (base64) with the runner's attest key over sha256 of attestedBytes(request):
    * a result whose signature does not match is refused (06 §5.7).

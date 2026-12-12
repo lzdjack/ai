@@ -46,7 +46,7 @@ function defaults(kind: InsertKind): Pick<WorkflowNode, 'config' | 'stage_mode' 
       };
     case 'deterministic_verify':
       return {
-        config: { checks: ['build', 'unit'], gate: 'hard' },
+        config: { checks: ['build', 'typecheck', 'unit'], gate: 'hard' },
         stage_mode: null,
         retry_policy: { max_attempts: 3 },
       };

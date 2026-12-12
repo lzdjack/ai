@@ -280,8 +280,19 @@ function LinkEdge(p: EdgeProps<Edge<LinkData, 'link'>>) {
   );
 }
 
+/** Top to top (steps on one row): a bezier between equal heights is flat, so arch it over the cards. */
+function archPath(p: EdgeProps) {
+  const lift = Math.min(120, Math.max(48, Math.abs(p.targetX - p.sourceX) * 0.35));
+  const top = Math.min(p.sourceY, p.targetY) - lift;
+  const path = `M${p.sourceX},${p.sourceY} C${p.sourceX},${top} ${p.targetX},${top} ${p.targetX},${p.targetY}`;
+  return [path, (p.sourceX + p.targetX) / 2, (p.sourceY + p.targetY) / 8 + (top * 3) / 4] as const;
+}
+
 function BackEdge(p: EdgeProps<Edge<BackData, 'back'>>) {
-  const [path, lx, ly] = getBezierPath({ ...p, curvature: 0.5 });
+  const [path, lx, ly] =
+    p.sourcePosition === Position.Top && p.targetPosition === Position.Top
+      ? archPath(p)
+      : getBezierPath({ ...p, curvature: 0.5 });
   return (
     <>
       <BaseEdge path={path} markerEnd={p.markerEnd} />

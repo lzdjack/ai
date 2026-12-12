@@ -21766,6 +21766,16 @@
                 },
                 "status": {
                   "type": "string"
+                },
+                "milestones": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "milestone": {
+                  "type": "string",
+                  "nullable": true
                 }
               }
             }

@@ -4,7 +4,8 @@
 // commit SHAs are never taken from the model; the executor reads them from git afterwards.
 // ask_user (P11c): the step stops and the flow waits for a person's answer (06 §5.6).
 // submit_diagnosis (M1d): no code has to change. ack_supplement: what the
-// model does with a person's note that came while it ran (06 §5.5). report_progress comes with its own.
+// model does with a person's note that came while it ran (06 §5.5). submit_repro: the bug is shown
+// before any code changes (06 §5.1). report_progress: which milestone of the step the model is at.
 // browser_open / browser_snapshot / browser_action (M2i-2): the Bot's own browser on the test
 // environment, run by the executor; here only the parameters are checked and the call handed on.
 import fs from 'node:fs';
@@ -25,6 +26,25 @@ export const READ_SKILL = 'read_skill';
 export const STOP_FOR_PEOPLE = 'stop_for_people';
 export const ASK_USER = 'ask_user';
 export const ACK_SUPPLEMENT = 'ack_supplement';
+export const SUBMIT_REPRO = 'submit_repro';
+export const REPORT_PROGRESS = 'report_progress';
+
+/** Test files of the workspace the model names. */
+const testFiles = (description: string) =>
+  Type.Optional(
+    Type.Array(Type.String({ minLength: 1, maxLength: 300 }), { maxItems: 10, description }),
+  );
+const BrowserReproParam = Type.Optional(
+  Type.Object(BrowserRepro.properties, {
+    additionalProperties: false,
+    description:
+      'Only for a repository marked browser-verified. Steps the host runs in a real browser on the ' +
+      'deployed test environment with your build of that repository swapped in. It must stop on an ' +
+      'expect_text step before your fix and pass after it. Each locator uses exactly one of role ' +
+      '(with optional name), text, label or css, plus an optional 0-based nth. goto takes a path ' +
+      'on the environment, e.g. /#/approvals. Base texts and locators on the source code.',
+  }),
+);
 
 export const SubmitDeliveryParams = Type.Object({
   root_cause: Type.String({
@@ -37,25 +57,11 @@ export const SubmitDeliveryParams = Type.Object({
     maxLength: 3000,
     description: 'What you changed and why it fixes the bug.',
   }),
-  repro_tests: Type.Optional(
-    Type.Array(Type.String({ minLength: 1, maxLength: 300 }), {
-      maxItems: 10,
-      description:
-        'Test files you wrote that reproduce the bug: they fail before your fix and pass after it. ' +
-        'Paths relative to the workspace, starting with the repository directory, e.g. demo-web/src/x/y.test.ts.',
-    }),
+  repro_tests: testFiles(
+    'Test files you wrote that reproduce the bug: they fail before your fix and pass after it. ' +
+      'Paths relative to the workspace, starting with the repository directory, e.g. demo-web/src/x/y.test.ts.',
   ),
-  browser_repro: Type.Optional(
-    Type.Object(BrowserRepro.properties, {
-      additionalProperties: false,
-      description:
-        'Only for a repository marked browser-verified. Steps the host runs in a real browser on the ' +
-        'deployed test environment with your build of that repository swapped in. It must stop on an ' +
-        'expect_text step before your fix and pass after it. Each locator uses exactly one of role ' +
-        '(with optional name), text, label or css, plus an optional 0-based nth. goto takes a path ' +
-        'on the environment, e.g. /#/approvals. Base texts and locators on the source code.',
-    }),
-  ),
+  browser_repro: BrowserReproParam,
   verification: Type.String({
     minLength: 1,
     maxLength: 3000,
@@ -82,6 +88,22 @@ export interface ToolRound {
   supplements?: Set<string>;
   /** the Bot's browser on the test environment (06 §5.2), when the step may use one */
   browser?: RoundBrowser;
+  /** the step may change code only once the bug was shown (06 §5.1 「交了复现证据才能改代码」) */
+  repro?: ReproGate;
+  /** what the step's progress bar shows, in order */
+  milestones?: string[];
+}
+
+/** The bug as the model shows it: test files relative to the workspace, steps in a browser. */
+export interface Repro {
+  repro_tests: string[];
+  browser_repro?: BrowserRepro;
+}
+
+export interface ReproGate {
+  done(): boolean;
+  /** the executor looks at the checkout and runs the tests; accepted once it answers ok */
+  check(r: Repro): Promise<ToolResult>;
 }
 
 export type ToolResult = { ok: true; text: string; record?: unknown } | { ok: false; text: string };
@@ -121,6 +143,25 @@ export function workFile(round: ToolRound, p: string): string | null {
   }
 }
 
+/** The repro a call brings, its files found and its browser steps checked; or what is wrong with it. */
+function reproOf(
+  params: { repro_tests?: string[]; browser_repro?: BrowserRepro },
+  round: ToolRound,
+): Repro | string {
+  const b = params.browser_repro && normalizeBrowserRepro(params.browser_repro);
+  const tests = params.repro_tests ?? [];
+  if (!tests.length && !b) return 'give repro_tests, browser_repro, or both';
+  if (b && !round.browserRepos?.includes(b.repo))
+    return `${b.repo} is not browser-verified; browser_repro works for: ${round.browserRepos?.join(', ') || 'none'}`;
+  const bad = b ? browserReproErrors(b) : [];
+  if (bad.length) return `browser_repro: ${bad.join('; ')}`;
+  const files = tests.map((p) => [p, workFile(round, p)] as const);
+  const absent = files.filter(([, f]) => !f).map(([p]) => p);
+  if (absent.length)
+    return `repro test files not found in the repositories of the workspace: ${absent.join(', ')}`;
+  return { repro_tests: files.map(([, f]) => f!), ...(b ? { browser_repro: b } : {}) };
+}
+
 const submitDelivery: HostTool = {
   decl: {
     name: SUBMIT_DELIVERY,
@@ -132,32 +173,78 @@ const submitDelivery: HostTool = {
   },
   once: true,
   handle(params: SubmitDelivery, round) {
-    const b = params.browser_repro && normalizeBrowserRepro(params.browser_repro);
-    const tests = params.repro_tests ?? [];
-    if (!tests.length && !b) return { ok: false, text: 'give repro_tests, browser_repro, or both' };
-    if (b && !round.browserRepos?.includes(b.repo))
+    if (round.repro && !round.repro.done())
       return {
         ok: false,
-        text: `${b.repo} is not browser-verified; browser_repro works for: ${round.browserRepos?.join(', ') || 'none'}`,
+        text:
+          `show the bug first: undo your code changes, call ${SUBMIT_REPRO} and fix the bug after it ` +
+          `is accepted. When you cannot make the bug happen, call ${ASK_USER} or ${SUBMIT_DIAGNOSIS}`,
       };
-    const bad = b ? browserReproErrors(b) : [];
-    if (bad.length) return { ok: false, text: `browser_repro: ${bad.join('; ')}` };
-    const files = tests.map((p) => [p, workFile(round, p)] as const);
-    const absent = files.filter(([, f]) => !f).map(([p]) => p);
-    if (absent.length)
-      return {
-        ok: false,
-        text: `repro test files not found in the repositories of the workspace: ${absent.join(', ')}`,
-      };
+    const repro = reproOf(params, round);
+    if (typeof repro === 'string') return { ok: false, text: repro };
     return {
       ok: true,
       text: 'Delivery received. The host will commit your changes and replay the repro tests. You are done; stop here.',
-      record: {
-        ...params,
-        repro_tests: files.map(([, f]) => f!),
-        ...(b ? { browser_repro: b } : {}),
-      },
+      record: { ...params, ...repro },
     };
+  },
+};
+
+export const SubmitReproParams = Type.Object({
+  repro_tests: testFiles(
+    'The test files you wrote that show the bug. The host runs them now, on the code without a ' +
+      'fix: they must fail. Paths relative to the workspace, starting with the repository directory.',
+  ),
+  browser_repro: BrowserReproParam,
+});
+
+// 「交了复现证据才能改代码」 (06 §5.1): nothing but the repro may have changed when it is handed in, and
+// its tests fail on the code as it is. The engine's own tools can always write, so the host looks at the
+// checkout instead of trusting the order the model says it worked in.
+const submitRepro: HostTool = {
+  decl: {
+    name: SUBMIT_REPRO,
+    label: 'Submit repro',
+    description:
+      'Call before you change any code, with what shows the bug: test files that fail on the code as ' +
+      'it is, browser steps for a page of a browser-verified repository, or both. The host checks ' +
+      'that nothing else changed and runs the tests. Change code only after it was accepted.',
+    parameters: SubmitReproParams,
+  },
+  once: false,
+  async handle(params: Static<typeof SubmitReproParams>, round) {
+    if (!round.repro || round.repro.done())
+      return { ok: true, text: 'The repro was accepted already. Go on with the fix.' };
+    const repro = reproOf(params, round);
+    return typeof repro === 'string' ? { ok: false, text: repro } : round.repro.check(repro);
+  },
+};
+
+export const ReportProgressParams = Type.Object({
+  milestone: Type.String({
+    minLength: 1,
+    maxLength: 80,
+    description: 'The milestone you start on now, exactly as your instructions list it.',
+  }),
+});
+
+const reportProgress: HostTool = {
+  decl: {
+    name: REPORT_PROGRESS,
+    label: 'Report progress',
+    description:
+      'Call when you start on the next milestone of your instructions, so people see where the work is.',
+    parameters: ReportProgressParams,
+  },
+  once: false,
+  handle(params: Static<typeof ReportProgressParams>, round) {
+    const milestone = params.milestone.trim();
+    if (!round.milestones?.includes(milestone))
+      return {
+        ok: false,
+        text: `no such milestone; use one of: ${round.milestones?.join(', ') || 'none'}`,
+      };
+    return { ok: true, text: 'Noted. Go on.', record: milestone };
   },
 };
 
@@ -188,13 +275,9 @@ export const SubmitDiagnosisParams = Type.Object({
     maxItems: 20,
     description: 'Each step of the report you followed and what you saw.',
   }),
-  repro_tests: Type.Optional(
-    Type.Array(Type.String({ minLength: 1, maxLength: 300 }), {
-      maxItems: 10,
-      description:
-        'Test files that assert the expected behavior of the report. The host runs them on the code ' +
-        'as it is: they must pass. Paths relative to the workspace, starting with the repository directory.',
-    }),
+  repro_tests: testFiles(
+    'Test files that assert the expected behavior of the report. The host runs them on the code ' +
+      'as it is: they must pass. Paths relative to the workspace, starting with the repository directory.',
   ),
   next_step: Type.Optional(
     Type.String({
@@ -467,6 +550,8 @@ export const HOST_TOOLS: Record<string, HostTool> = {
   [STOP_FOR_PEOPLE]: stopForPeople as HostTool,
   [ASK_USER]: askUser as HostTool,
   [ACK_SUPPLEMENT]: ackSupplement as HostTool,
+  [SUBMIT_REPRO]: submitRepro as HostTool,
+  [REPORT_PROGRESS]: reportProgress as HostTool,
   [BROWSER_OPEN]: browserOpen as HostTool,
   [BROWSER_SNAPSHOT]: browserSnapshot,
   [BROWSER_ACTION]: browserAction as HostTool,

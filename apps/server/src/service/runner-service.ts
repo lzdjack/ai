@@ -77,6 +77,7 @@ import {
   claimForRunner,
   getNodeRunWithFlow,
   getRunner,
+  heldRunOf,
   inPersonalSpace,
   lockFlowOfWork,
   lockHeldLease,
@@ -265,6 +266,11 @@ export async function heartbeatAndPoll(
     await withRunnerTx(db, auth, (tx, ctx) =>
       applySupplementAcks(tx, ctx, auth.runnerId, req.supplements!),
     );
+  // on its own too: it locks only the step runs
+  if (req.progress?.length)
+    await withRunnerTx(db, auth, (tx, ctx) =>
+      reachMilestones(tx, ctx, auth.runnerId, req.progress!),
+    );
   return withRunnerTx(db, auth, async (tx, ctx) => {
     await touchRunner(tx, auth.runnerId, req.host);
     const renewed = await renewLeases(tx, auth.runnerId, req.leases, s.leaseSeconds);
@@ -290,6 +296,23 @@ export async function heartbeatAndPoll(
       ...(plugins ? { plugins } : {}),
     };
   });
+}
+
+/** Where the AI steps the runner holds got to (06 §5.1 里程碑): the ticket's progress bar follows. */
+async function reachMilestones(
+  tx: Tx,
+  ctx: ActorCtx,
+  runnerId: string,
+  progress: NonNullable<HeartbeatRequest['progress']>,
+): Promise<void> {
+  for (const p of progress) {
+    const runId = await heldRunOf(tx, runnerId, p.work_item_id);
+    if (!runId) continue;
+    const { run, flow } = await getNodeRunWithFlow(tx, runId);
+    if (run.status !== 'running' || run.milestone === p.milestone) continue;
+    const next = await updateRow(tx, ctx, nodeRuns, run.id, { milestone: p.milestone });
+    await publishNodeRun(tx, ctx, flow.ticketId, next);
+  }
 }
 
 /**
@@ -638,6 +661,7 @@ export async function completeRoundStep(
     const used = step ? usedSkills(snapshot?.[step.key], req.output.skills_read) : [];
     await updateRow(tx, ctx, nodeRuns, p.node_run_id, {
       structuredOutput: req.output,
+      ...(req.milestone ? { milestone: req.milestone } : {}),
       ...(used.length ? { usedSkillVersions: used } : {}),
       ...(req.error ? { errorRaw: req.error } : {}),
     });

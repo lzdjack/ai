@@ -137,3 +137,53 @@ it('交付卡：只靠测试验证的一轮不画截图框，写改法和复现�
   expect(browser.kind === 'bot' && browser.delivery?.before).toBeUndefined();
   expect(browser.kind === 'bot' && browser.delivery?.reproTests).toBeUndefined();
 });
+
+it('修复中：做完的打勾、正在做的转圈、没到的灰着；AI 步骤按里程碑平铺，右边写已用多久', () => {
+  const steps = [
+    { key: 'prepare', title: null, status: 'done' },
+    {
+      key: 'fix',
+      title: 'AI 修复',
+      status: 'running',
+      milestones: ['读单', '复现', '改代码'],
+      milestone: '复现',
+    },
+    { key: 'verify', title: null, status: 'pending' },
+  ];
+  const fixing = (s: unknown[]) =>
+    vm(
+      detail({
+        status: 'fixing',
+        rounds: [
+          {
+            round_no: 1,
+            status: 'fixing',
+            executor: 'bot',
+            started_at: new Date(Date.now() - 90 * 60_000).toISOString(),
+            steps: s,
+            auto_retries: [],
+            supplements: [],
+            skills: [],
+            takeover: null,
+            review: null,
+            delivery: null,
+          },
+        ],
+      }),
+    ).flow.find((f) => f.kind === 'bot')!;
+  expect(fixing(steps)).toMatchObject({
+    steps: ['wb.step.prepare', '读单', '复现', '改代码', 'wb.step.verify'],
+    stepStates: ['done', 'done', 'now', 'todo', 'todo'],
+    note: 'wb.flow.elapsed',
+  });
+  // nothing reported yet: at the first milestone; a step without milestones is one chip
+  expect(fixing([steps[0], { ...steps[1], milestone: null }, steps[2]])).toMatchObject({
+    stepStates: ['done', 'now', 'todo', 'todo', 'todo'],
+  });
+  expect(
+    fixing([steps[0], { key: 'fix', title: 'AI 修复', status: 'running' }, steps[2]]),
+  ).toMatchObject({
+    steps: ['wb.step.prepare', 'AI 修复', 'wb.step.verify'],
+    stepStates: ['done', 'now', 'todo'],
+  });
+});

@@ -30,6 +30,8 @@ export interface StepIo {
   /** told of each note to the step, again and again until it is reported read */
   onSupplement(fn: (s: { id: string; text: string }) => void): void;
   ackSupplement(a: SupplementAck): void;
+  /** the milestone the AI is at now, for the ticket's progress bar (06 §5.1) */
+  reachMilestone(milestone: string): void;
 }
 
 export type StepHandler = (
@@ -46,6 +48,8 @@ class Running {
   readonly acks = new Map<string, SupplementAck>();
   /** not yet told with a heartbeat */
   readonly fresh = new Set<string>();
+  milestone: string | null = null;
+  milestoneTold: string | null = null;
   #listener: ((s: { id: string; text: string }) => void) | null = null;
   readonly io: StepIo = {
     onSupplement: (fn) => {
@@ -57,6 +61,9 @@ class Running {
       if (a.status === 'read' && had && had !== 'read') return;
       this.acks.set(a.id, a);
       this.fresh.add(a.id);
+    },
+    reachMilestone: (m) => {
+      this.milestone = m;
     },
   };
 
@@ -139,6 +146,7 @@ export function startRunnerLoop(o: {
         ...written,
         take_next: !stopped,
         ...(running.acks.size ? { supplements: [...running.acks.values()] } : {}),
+        ...(running.milestone ? { milestone: running.milestone } : {}),
       });
       log(`step ${step.node_key}#${step.attempt_no} ${result.outcome}`);
       return r.next ?? null;
@@ -179,6 +187,11 @@ export function startRunnerLoop(o: {
     const told = [...active.values()].flatMap((a) =>
       [...a.fresh].map((id) => ({ running: a, ack: a.acks.get(id)! })),
     );
+    const reached = [...active.values()].flatMap((a) =>
+      a.milestone && a.milestone !== a.milestoneTold
+        ? [{ running: a, milestone: a.milestone }]
+        : [],
+    );
     const r = await o.transport.heartbeatAndPoll(o.creds, {
       free_slots: stopped || paused ? 0 : Math.max(0, o.slots - active.size),
       leases: [...active.values()].map((a) => ({
@@ -194,7 +207,16 @@ export function startRunnerLoop(o: {
             })),
           }
         : {}),
+      ...(reached.length
+        ? {
+            progress: reached.map((x) => ({
+              work_item_id: x.running.step.work_item_id,
+              milestone: x.milestone,
+            })),
+          }
+        : {}),
     });
+    for (const x of reached) x.running.milestoneTold = x.milestone;
     if (r.plugins) o.onPlugins?.(r.plugins);
     for (const t of told)
       if (t.running.acks.get(t.ack.id) === t.ack) t.running.fresh.delete(t.ack.id);
