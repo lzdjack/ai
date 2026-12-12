@@ -15,7 +15,15 @@ import {
   startSysLoop,
 } from '@cloudcraft/server';
 
-const c = loadConfig();
+// 收信人都是编出来的地址，配了真实的发信服务也只发到本机的 mailpit
+const env = loadConfig();
+const c = {
+  ...env,
+  CC_SMTP_HOST: '127.0.0.1',
+  CC_SMTP_PORT: env.CC_MAILPIT_SMTP_PORT,
+  CC_SMTP_SECURITY: 'none' as const,
+  CC_SMTP_USER: undefined,
+};
 const run = crypto.randomBytes(3).toString('hex');
 const mailpit = `http://127.0.0.1:${c.CC_MAILPIT_UI_PORT}`;
 const db = createDb(databaseUrls(c).app, { max: 6 });

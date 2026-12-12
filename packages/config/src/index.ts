@@ -18,8 +18,26 @@ export const ConfigSchema = Type.Object({
   CC_PG_SUPERUSER_PASSWORD: Secret,
   CC_PG_MIGRATOR_PASSWORD: Secret,
   CC_PG_APP_PASSWORD: Secret,
-  CC_SMTP_HOST: Type.String({ default: '127.0.0.1' }),
+  // 发信（06 §10.1）：默认发到本机的测试邮箱 mailpit，不会真的寄出去。接真实的发信服务时填服务器地址、
+  // 端口、账号、密码（有的叫授权码、API 密钥）和发件人；发件人的域名要先在那家服务里验证过
+  CC_SMTP_HOST: Type.String({ minLength: 1, default: '127.0.0.1' }),
   CC_SMTP_PORT: Port(1025),
+  CC_SMTP_USER: Type.Optional(Type.String({ minLength: 1 })),
+  CC_SMTP_PASSWORD: Type.Optional(Type.String({ minLength: 1 })),
+  /** 如 云匠 <no-reply@example.com>，只写地址也行 */
+  CC_SMTP_FROM: Type.Optional(
+    Type.String({ pattern: '^([^<>\\r\\n]*<[^<>@\\s]+@[^<>@\\s]+>|[^<>@\\s]+@[^<>@\\s]+)$' }),
+  ),
+  /**
+   * 加密方式：tls 一连上就加密（多为 465 端口），starttls 先连上再切到加密、切不了就不发（多为 587），
+   * none 不加密（只给本机或内网的转发服务用）。不填按地址和端口选：465 用 tls，本机用 none，其余 starttls
+   */
+  CC_SMTP_SECURITY: Type.Optional(
+    Type.Union([Type.Literal('tls'), Type.Literal('starttls'), Type.Literal('none')]),
+  ),
+  CC_SMTP_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 15_000 }),
+  /** 本机测试邮箱 mailpit 收信和网页的端口 */
+  CC_MAILPIT_SMTP_PORT: Port(1025),
   CC_MAILPIT_UI_PORT: Port(8025),
   CC_APP_PORT: Port(4100),
   CC_SIM_PORT: Port(4200),
@@ -226,12 +244,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   );
   const raw = { ...readEnvFile(envFilePath(dataDir)), ...fromProcess, CC_DATA_DIR: dataDir };
   const value = Value.Default(ConfigSchema, Value.Convert(ConfigSchema, raw));
-  if (Value.Check(ConfigSchema, value)) return value;
+  if (Value.Check(ConfigSchema, value)) {
+    const mail = mailIssues(value);
+    if (mail.length) throw new ConfigError(mail);
+    return value;
+  }
   const issues = Value.Errors(ConfigSchema, value).map((e) => ({
     key: e.instancePath.replace(/^\//, '') || keyFromRequired(e) || '(root)',
     reason: e.message,
   }));
   throw new ConfigError(issues);
+}
+
+/** 账号、密码、发件人要一起填：只填一部分时，到发信那一刻才会被对方拒收 */
+function mailIssues(c: Config): ConfigIssue[] {
+  if (!c.CC_SMTP_USER && !c.CC_SMTP_PASSWORD) return [];
+  return (['CC_SMTP_USER', 'CC_SMTP_PASSWORD', 'CC_SMTP_FROM'] as const)
+    .filter((k) => !c[k])
+    .map((key) => ({ key, reason: 'required when logging in to the mail server' }));
 }
 
 function keyFromRequired(e: { params?: unknown }): string | undefined {
