@@ -35,6 +35,7 @@ function apply(flow: FlowView, commands: Command[], nextId: () => string): FlowV
         repoId: c.repoId,
         status: c.status,
         autoRetryNo: c.autoRetryNo,
+        autoReturnNo: c.autoReturnNo,
       });
     if (c.type === 'close_node') {
       const r = runs.find((x) => x.id === c.nodeRunId)!;
@@ -77,7 +78,7 @@ const planArb = fc
       ...(n.skip ? { skip: { status: n.skip, reason: 'run_when' } } : {}),
       // on_fail may only point back (or to itself): only rework edges form cycles
       ...(n.onFail
-        ? { on_fail: { rework_to: `n${n.onFail.back % (i + 1)}`, max_attempts: n.onFail.max } }
+        ? { on_fail: { rework_to: `n${n.onFail.back % (i + 1)}`, max_returns: n.onFail.max } }
         : {}),
     })),
   }));
@@ -106,6 +107,7 @@ const stepArb = fc.oneof(
       ),
       retryable: fc.boolean(),
       workspaceLost: fc.boolean(),
+      rejected: fc.boolean(),
     }),
   },
 );
@@ -126,6 +128,12 @@ function toSignal(step: Step, flow: FlowView): Signal {
   };
 }
 
+/** What a write-back puts on its run before it signals: that it turned the work down. */
+const written = (flow: FlowView, nodeRunId: string, rejected: boolean): FlowView => ({
+  ...flow,
+  nodeRuns: flow.nodeRuns.map((r) => (r.id === nodeRunId && isActive(r) ? { ...r, rejected } : r)),
+});
+
 const group = (r: NodeRunView) => `${r.nodeKey}#${r.attemptNo}`;
 
 describe('advance() 推进函数', () => {
@@ -138,8 +146,12 @@ describe('advance() 推进函数', () => {
         let onHold = false;
         /** automatic retries per node since a person or on_fail last sent the flow on */
         const retries = new Map<string, number>();
+        /** times on_fail sent the flow back since a person last sent it on */
+        let returns = 0;
         for (const step of steps) {
           const signal = toSignal(step, flow);
+          if (signal.type === 'node_finished' && step.type === 'finish')
+            flow = written(flow, signal.nodeRunId, step.rejected && step.outcome === 'failed');
           const commands = advance(flow, signal);
           // an automatic retry: a failed run opens a step again with one more on its count
           const failing =
@@ -196,6 +208,13 @@ describe('advance() 推进函数', () => {
             retries.set(autoRetry.key, used);
             expect(used).toBeLessThanOrEqual(autoRetry.auto_retry ?? 0);
           } else if (signal.type === 'rework' || (failing && next)) retries.clear();
+          // only a step that turned the work down sends it back by itself, at most max_returns times
+          if (signal.type === 'rework' && commands.length) returns = 0;
+          else if (failing && next && !autoRetry) {
+            const joined = flow.nodeRuns.filter((r) => group(r) === group(failing));
+            expect(joined.every((r) => r.status !== 'failed' || r.rejected)).toBe(true);
+            expect(++returns).toBeLessThanOrEqual(failingNode!.on_fail!.max_returns);
+          }
           // a skipped node is passed over unless the flow is sent back to it, by a person or by
           // the failing node's on_fail (an inherited AI step runs again when the check fails)
           const routedTo =
@@ -216,17 +235,6 @@ describe('advance() 推进函数', () => {
             (signal.outcome === 'interrupted' || signal.outcome === 'asked')
           )
             expect(commands.filter((c) => c.type !== 'close_node')).toEqual([]);
-          // automatic rework stops at max_attempts of the failing node
-          if (signal.type === 'node_finished') {
-            const run = flow.nodeRuns.find((r) => r.id === signal.nodeRunId);
-            const onFail = plan.nodes.find((x) => x.key === run?.nodeKey)?.on_fail;
-            if (
-              onFail &&
-              !autoRetry &&
-              commands.some((c) => c.type === 'open_node' && c.nodeKey === onFail.rework_to)
-            )
-              expect(run!.attemptNo).toBeLessThan(onFail.max_attempts);
-          }
           // never stuck: a running, started flow has an active run, or waits for a person after a
           // takeover, an interruption or a failed hold_on_fail node
           const held = (r: NodeRunView) =>
@@ -300,7 +308,7 @@ describe('advance() 推进函数', () => {
           key: 'build',
           kind: 'auto',
           per_repo: true,
-          on_fail: { rework_to: 'fix', max_attempts: 2 },
+          on_fail: { rework_to: 'fix', max_returns: 1 },
         },
         { key: 'review', kind: 'human' },
       ],
@@ -317,6 +325,7 @@ describe('advance() 推进函数', () => {
       const r = flow.nodeRuns.find(
         (x) => x.nodeKey === key && x.attemptNo === attempt && x.repoId === repo,
       )!;
+      flow = written(flow, r.id, outcome === 'failed');
       step({ type: 'node_finished', nodeRunId: r.id, outcome });
       return r.id;
     };
@@ -352,7 +361,7 @@ describe('advance() 推进函数', () => {
           skip: { status: 'skipped_inherited', reason: 'round:1', from_node_run_id: 'old' },
         },
         { key: 'lint', kind: 'auto', skip: { status: 'skipped', reason: 'run_when' } },
-        { key: 'verify', kind: 'auto', on_fail: { rework_to: 'fix', max_attempts: 2 } },
+        { key: 'verify', kind: 'auto', on_fail: { rework_to: 'fix', max_returns: 1 } },
         { key: 'review', kind: 'human' },
       ],
     };
@@ -365,12 +374,11 @@ describe('advance() 推进函数', () => {
     };
     const latest = () => flow.nodeRuns.map((r) => [r.nodeKey, r.attemptNo, r.status]);
     step({ type: 'start' });
-    const finish = (key: string, outcome: 'done' | 'failed') =>
-      step({
-        type: 'node_finished',
-        nodeRunId: flow.nodeRuns.filter((r) => r.nodeKey === key && isActive(r)).at(-1)!.id,
-        outcome,
-      });
+    const finish = (key: string, outcome: 'done' | 'failed') => {
+      const nodeRunId = flow.nodeRuns.filter((r) => r.nodeKey === key && isActive(r)).at(-1)!.id;
+      flow = written(flow, nodeRunId, outcome === 'failed');
+      return step({ type: 'node_finished', nodeRunId, outcome });
+    };
     const c = finish('prepare', 'done');
     // both skipped rows open closed, with the run they inherit from; only verify gets work
     expect(c.filter((x) => x.type === 'open_node').map((x) => x.skip?.from_node_run_id)).toEqual([
@@ -403,7 +411,7 @@ describe('advance() 推进函数', () => {
       plan_schema_version: PLAN_SCHEMA_VERSION,
       nodes: [
         { key: 'prepare', kind: 'auto' },
-        { key: 'fix', kind: 'auto', on_fail: { rework_to: 'prepare', max_attempts: 3 } },
+        { key: 'fix', kind: 'auto', on_fail: { rework_to: 'prepare', max_returns: 2 } },
         { key: 'replay', kind: 'auto' },
       ],
     };
@@ -461,8 +469,12 @@ describe('advance() 推进函数', () => {
       };
       const finish = (
         outcome: 'done' | 'failed' | 'asked' | 'interrupted',
-        o: { retryable?: boolean; workspaceLost?: boolean } = {},
+        {
+          rejected = false,
+          ...o
+        }: { retryable?: boolean; workspaceLost?: boolean; rejected?: boolean } = {},
       ) => {
+        flow = written(flow, active()!.id, rejected);
         send({ type: 'node_finished', nodeRunId: active()!.id, outcome, ...o });
         return at();
       };
@@ -518,6 +530,30 @@ describe('advance() 推进函数', () => {
         2,
         1,
       ]);
+    });
+
+    it('机审没过退回 AI 最多 2 次，没跑成的重跑不占次数；别的失败不退；人点重试后重新算', () => {
+      const plan = roundPlan(1);
+      plan.nodes[2]!.on_fail = { rework_to: 'ai1', max_returns: 2 };
+      const w = walk(plan);
+      w.finish('done');
+      w.finish('done');
+      const no = { rejected: true };
+      expect(w.finish('failed', no)).toEqual(['ai1', 2, 0]);
+      expect(w.finish('done')).toEqual(['verify2', 2, 0]);
+      // it could not be run: again where it is, still after one return
+      expect(w.finish('failed', { retryable: true })).toEqual(['verify2', 3, 1]);
+      expect(w.finish('failed', no)).toEqual(['ai1', 3, 0]);
+      w.finish('done');
+      expect(w.finish('failed', no)).toBeNull();
+      expect(w.flow().nodeRuns.at(-1)).toMatchObject({ nodeKey: 'verify2', autoReturnNo: 2 });
+      expect(w.flow().status).toBe('running');
+      w.send({ type: 'rework', toNodeKey: 'ai1' });
+      w.finish('done');
+      expect(w.finish('failed', no)).toEqual(['ai1', 5, 0]);
+      w.finish('done');
+      // not a verdict on the work: a person decides
+      expect(w.finish('failed')).toBeNull();
     });
 
     it('交付段的步骤不编这一项：标了可重跑也照旧停下', () => {

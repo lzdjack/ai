@@ -331,6 +331,7 @@ export function roundRecord(
               attempts: mine.map((r) => ({
                 attempt_no: r.attemptNo,
                 auto_retry: r.autoRetryNo > 0,
+                returned: r.autoReturnNo > 0,
                 status: r.status,
                 started_at: r.startedAt?.toISOString() ?? null,
                 finished_at: r.finishedAt?.toISOString() ?? null,

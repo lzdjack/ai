@@ -195,6 +195,8 @@ export const RoundLogAttempt = Type.Object({
   attempt_no: Type.Integer(),
   /** the executor could not run the attempt before it: this one started by itself (06 §5.8) */
   auto_retry: Type.Boolean(),
+  /** the machine check sent the work back to the AI by itself before this attempt (06 §5.7) */
+  returned: Type.Boolean(),
   status: Type.String(),
   started_at: Nullable(Type.String()),
   finished_at: Nullable(Type.String()),

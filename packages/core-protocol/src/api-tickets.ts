@@ -449,7 +449,10 @@ export const TicketRound = Type.Object({
   steps: Type.Array(
     Type.Object({ key: Type.String(), title: Nullable(Type.String()), status: Type.String() }),
   ),
-  /** steps that could not be run and were run again by themselves, oldest first (06 §5.8) */
+  /**
+   * steps the round went on from by itself, oldest first: run again because they could not be run
+   * (06 §5.8), or a check that turned the work down and sent it back to the AI (`returned`, 06 §5.7)
+   */
   auto_retries: Type.Array(
     Type.Object({
       key: Type.String(),
@@ -457,6 +460,7 @@ export const TicketRound = Type.Object({
       /** the attempt that failed, and what it said */
       attempt_no: Type.Integer(),
       error: Nullable(Type.String()),
+      returned: Type.Boolean(),
       at: Type.String(),
     }),
   ),

@@ -78,6 +78,8 @@ interface FixConfig {
     };
     /** what this step asked people in this round and what they answered (06 §5.6), oldest first */
     answers?: { question: string; answer: string }[];
+    /** the host turned down what this round delivered last: which checks, and what they printed */
+    check?: { error: string; logs: Record<string, string> };
     /** notes people sent while the round ran, the Bot's earlier steps included (06 §5.5) */
     supplements?: Supplement[];
     /** this ticket's screenshots the step may put under a question (06 §11.3) */
@@ -268,7 +270,26 @@ const CATEGORY: Record<string, string> = {
   approach_rejected: 'the reviewer does not accept the approach',
 };
 
-function task(cfg: FixConfig): string {
+/** `kept`: the checkout still has what was turned down */
+function checkPrompt(check: { error: string; logs: Record<string, string> }, kept: boolean) {
+  const strip = (s: string) => s.replace(/<\/?material[^>]*>/gi, '');
+  const logs = Object.entries(check.logs)
+    .filter(([, text]) => text.trim())
+    .map(
+      ([name, text]) => `\n<material source="check" name="${name}">\n${strip(text)}\n</material>`,
+    );
+  return `The host checked what you delivered earlier in this round and turned it down:
+${strip(check.error)}
+Checks named base-* ran before your change (the repro test has to fail there), head-* after it.${logs.join('')}
+${
+  kept
+    ? 'Your changes are still in the checkout, already committed: correct them there.'
+    : 'The checkout is a clean one, without those changes: do the fix again.'
+}
+Find out why the checks failed, fix the cause and deliver again. Never make a test easier to pass.`;
+}
+
+function task(cfg: FixConfig, kept = false): string {
   const m = cfg.material ?? {};
   const strip = (s: string) => s.replace(/<\/?material[^>]*>/gi, '');
   const report = `<material source="ticket">
@@ -287,6 +308,7 @@ ${strip(m.body ?? '')}
 what you changed before asking is not kept.\n${answers}`
     : '';
   const extra = [
+    m.check ? checkPrompt(m.check, kept) : '',
     m.supplements?.length ? m.supplements.map(supplementText).join('\n\n') : '',
     m.evidence?.length
       ? `Screenshots of this ticket you may refer to in ${ASK_USER} (evidence):\n${m.evidence
@@ -490,7 +512,8 @@ export function fixStep(o: FixOptions): StepHandler {
           resume,
           config: cfg.engine ?? {},
         },
-        task: task(cfg),
+        // what the attempt before committed here is still in the workspace
+        task: task(cfg, !!ws.state.changes?.length),
         finished: () =>
           [...FINISHING_TOOLS, STOP_FOR_PEOPLE, ASK_USER].some((t) => host.results.has(t)),
         limits,

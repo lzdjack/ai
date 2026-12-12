@@ -2434,7 +2434,12 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
       status: string;
       reason: string | null;
       steps: { key: string; status: string }[];
-      auto_retries: { key: string; attempt_no: number; error: string | null }[];
+      auto_retries: {
+        key: string;
+        attempt_no: number;
+        error: string | null;
+        returned: boolean;
+      }[];
     }[];
   };
   const create = async (title: string) => {
@@ -2523,6 +2528,100 @@ describe('修单失败自动重跑（M1c，06 §5.8）', () => {
       await write(verify, { error: 'replay failed: container error', retryable: true })
     ).next!;
     expect([again.node_key, again.attempt_no]).toEqual(['verify', 2]);
+  });
+
+  it('机审没过自动退回 AI，带上没过的检查和输出；退 2 次仍没过才需要协助；人点重试后又能退', async () => {
+    const tk = await create('checks turn it down');
+    const no = {
+      error: 'replay failed: head-tests-web',
+      output: { logs: { 'head-tests-web': 'expected 1, got 2' } },
+    };
+    const key = (s: StepAssignment | undefined) => [s?.node_key, s?.attempt_no];
+    const check = (s: StepAssignment) => (s.config.material as { check?: unknown }).check;
+    const fixed = async (s: StepAssignment) => (await write(s, { output: { changes: [] } })).next!;
+    const fix1 = await toFix(tk);
+    expect(check(fix1)).toBeUndefined();
+    const fix2 = (await write(await fixed(fix1), no)).next!;
+    // the same executor goes on in the same workspace: what was turned down is still there
+    expect([...key(fix2), fix2.config.fresh_workspace]).toEqual(['fix', 2, undefined]);
+    expect(check(fix2)).toEqual({ error: no.error, logs: no.output.logs });
+    let d = await detail(tk.id);
+    expect([d.status, d.rounds[0]!.reason]).toEqual(['fixing', null]);
+    expect(await notices(tk.id)).toEqual([]);
+
+    const fix3 = (await write(await fixed(fix2), no)).next!;
+    expect(key(fix3)).toEqual(['fix', 3]);
+    expect((await write(await fixed(fix3), no)).next).toBeUndefined();
+    d = await detail(tk.id);
+    expect([d.status, d.rounds[0]!.reason]).toEqual([
+      'needs_help',
+      `after 2 auto returns: ${no.error}`,
+    ]);
+    expect(d.rounds[0]!.auto_retries).toMatchObject([
+      { key: 'verify', attempt_no: 1, returned: true },
+      { key: 'verify', attempt_no: 2, returned: true },
+    ]);
+    expect(await notices(tk.id)).toEqual([
+      '已自动退回 AI 改了 2 次，仍没过：没通过的检查：既有测试 · web',
+    ]);
+    const record = (await call('GET', `${ws()}/tickets/${tk.id}/rounds/1`)).body as {
+      steps: { key: string; attempts: { returned: boolean }[] }[];
+    };
+    expect(record.steps.find((s) => s.key === 'fix')!.attempts.map((a) => a.returned)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+
+    // a person sends it on: two more times, in a clean workspace, still told what was wrong
+    expect((await call('POST', `${ws()}/tickets/${tk.id}/retry`, {})).status).toBe(200);
+    const at = (await take(tk.flow_id))!;
+    const fix4 = at.node_key === 'fix' ? at : (await write(await fixed(at), no)).next!;
+    expect(fix4.node_key).toBe('fix');
+    expect(check(fix4)).toMatchObject({ error: no.error });
+    expect(key((await write(await fixed(fix4), no)).next)).toEqual(['fix', fix4.attempt_no + 1]);
+  });
+
+  it('改弱测试、诊断被推翻、修前就构建不过：不退回 AI，直接停下等人', async () => {
+    for (const error of [
+      'gate.weakened_tests: skip web/a.test.ts',
+      'diagnosis contradicted: web/a.test.ts',
+      'replay failed: base-build-web, head-build-web',
+    ]) {
+      const tk = await create(error);
+      const verify = (await write(await toFix(tk), { output: { changes: [] } })).next!;
+      expect((await write(verify, { error })).next, error).toBeUndefined();
+      const d = await detail(tk.id);
+      expect([d.status, d.rounds[0]!.reason]).toEqual(['needs_help', error]);
+    }
+  });
+
+  it('流程里「没过退回到」设成不退：机审没过直接停；改回来才退', async () => {
+    const wf = `${ws()}/projects/${A.projectId}/workflow`;
+    type Wf = { rev: number; graph: { retry_routing: Record<string, unknown>; edges: Edge[] } };
+    type Edge = { kind: string };
+    const publish = async (graph: Wf['graph']) => {
+      const { rev } = (await call('GET', wf)).body as unknown as Wf;
+      const draft = await call('PUT', `${wf}/draft`, { graph, rev });
+      expect(draft.body.draft_issues).toEqual([]);
+      const r = await call('POST', `${wf}/publish`, { rev: draft.body.rev });
+      expect(r.status).toBe(200);
+    };
+    const { graph } = (await call('GET', wf)).body as unknown as Wf;
+    const no = { error: 'replay failed: head-tests-web' };
+    await publish({
+      ...graph,
+      edges: graph.edges.filter((e) => e.kind !== 'on_fail'),
+      retry_routing: { ...graph.retry_routing, on_gate_fail: null },
+    });
+    try {
+      const tk = await create('no way back');
+      const verify = (await write(await toFix(tk), { output: { changes: [] } })).next!;
+      expect((await write(verify, no)).next).toBeUndefined();
+      expect((await detail(tk.id)).rounds[0]!.reason).toBe(no.error);
+    } finally {
+      await publish(graph);
+    }
   });
 
   it('结论不通过不重跑；次数 0 直接停；改次数只影响下一轮', async () => {

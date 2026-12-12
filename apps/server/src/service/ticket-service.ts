@@ -24,6 +24,7 @@ import {
   type DeliveryRepoFacts,
   type IntakeItem,
   type IntakeSnapshot,
+  deliveryRejected,
   helpReasonText,
   isCodeReview,
   type RestartChoices,
@@ -1091,13 +1092,15 @@ export function ticketDetail(
         return mine.flatMap((x, i) => {
           const failed = mine[i - 1];
           // the steps after it carry the count on; only the first one follows the failure
-          if (x.autoRetryNo === 0 || failed?.status !== 'failed') return [];
+          const returned = x.autoReturnNo > (failed?.autoReturnNo ?? 0);
+          if ((x.autoRetryNo === 0 && !returned) || failed?.status !== 'failed') return [];
           return {
             key: failed.nodeKey,
             title: plan?.nodes.find((n) => n.key === failed.nodeKey)?.title ?? null,
             attempt_no: failed.attemptNo,
             error:
               failed.errorRaw === null ? null : (redact(failed.errorRaw) as string).slice(0, 300),
+            returned,
             at: x.createdAt.toISOString(),
           };
         });
@@ -1565,13 +1568,15 @@ export async function roundStepFinished(
     const reason = (run?.errorRaw ?? 'step failed').slice(0, 300);
     if (reason.startsWith(WEAKENED_TESTS)) await raiseToHighRisk(tx, ctx, round.id);
     const retries = (run?.autoRetryNo ?? 0) + (o.retries ?? 0);
-    return needsHelp(
-      tx,
-      ctx,
-      round,
-      retries ? `after ${retries} auto retries: ${reason}` : reason,
-      { body: failedBody(reason, retries) },
-    );
+    const returns = run?.autoReturnNo ?? 0;
+    const help =
+      returns && deliveryRejected(reason)
+        ? `after ${returns} auto returns: ${reason}`
+        : retries
+          ? `after ${retries} auto retries: ${reason}`
+          : reason;
+    // the notice says it in the same words as the workbench (06 §5.7)
+    return needsHelp(tx, ctx, round, help, { body: helpReasonText(help, tr) });
   }
   const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
   const node = (flow!.plan as Plan).nodes.find((n) => n.key === run!.nodeKey);
@@ -1615,10 +1620,6 @@ const STOPPED_FOR_TESTS = 'stopped_for_tests';
 /** 强升 L2 (06 §5.7 item 3): stays with the round, whatever it delivers after it was stopped. */
 const raiseToHighRisk = (tx: Tx, ctx: ActorCtx, roundId: string) =>
   updateRow(tx, ctx, rounds, roundId, { riskLevel: 'L2' } as never);
-
-/** A stopped step in a notice: the reason in the same words as the workbench (06 §5.7). */
-const failedBody = (reason: string, retries: number) =>
-  helpReasonText(retries ? `after ${retries} auto retries: ${reason}` : reason, tr);
 
 async function needsHelp(
   tx: Tx,

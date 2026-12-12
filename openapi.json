@@ -18792,6 +18792,7 @@
         "required": [
           "attempt_no",
           "auto_retry",
+          "returned",
           "status",
           "started_at",
           "finished_at",
@@ -18806,6 +18807,9 @@
             "type": "integer"
           },
           "auto_retry": {
+            "type": "boolean"
+          },
+          "returned": {
             "type": "boolean"
           },
           "status": {
@@ -21737,6 +21741,7 @@
                 "title",
                 "attempt_no",
                 "error",
+                "returned",
                 "at"
               ],
               "properties": {
@@ -21753,6 +21758,9 @@
                 "error": {
                   "type": "string",
                   "nullable": true
+                },
+                "returned": {
+                  "type": "boolean"
                 },
                 "at": {
                   "type": "string"

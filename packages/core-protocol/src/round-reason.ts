@@ -11,6 +11,22 @@ export const ASKED_ERROR = 'asked';
 /** The help reason of a round a fixer stopped (「停止本轮」, 06 §3.1): the ticket says 「本轮已停止」. */
 export const ROUND_STOPPED = 'round.stopped';
 
+/** How the replay of a delivery says which of its checks did not hold. */
+const REPLAY_FAILED = /^replay failed: ([^\n]+)/;
+
+/**
+ * The machine check ran and turned the delivery down, so the Bot can do something about it (06 §5.7).
+ * Not when the run itself broke, when the code did not build before the change either, or when only
+ * swapping the build into the page failed: another attempt would meet the same.
+ */
+export function deliveryRejected(error: string): boolean {
+  const names = REPLAY_FAILED.exec(error)?.[1]!.split(', ') ?? [];
+  return (
+    names.some((k) => k !== 'container error' && k !== 'replacement_invariants') &&
+    !names.some((k) => k.startsWith('base-build-'))
+  );
+}
+
 const STOPS = new Set([
   'no_delivery',
   'model_unreachable',
@@ -68,6 +84,9 @@ export function helpReasonText(reason: string, t: ReasonTranslate): string {
   const again = /^after (\d+) auto retries: ([\s\S]*)/.exec(reason);
   if (again)
     return t('wb.reason.auto_retried', { n: again[1]!, reason: helpReasonText(again[2]!, t) });
+  const back = /^after (\d+) auto returns: ([\s\S]*)/.exec(reason);
+  if (back)
+    return t('wb.reason.auto_returned', { n: back[1]!, reason: helpReasonText(back[2]!, t) });
   const known = knownReason(reason, t);
   if (known) return known;
   const text = reasonText(reason, t);
@@ -83,7 +102,7 @@ export function reasonText(error: string, t: ReasonTranslate): string {
   if (files) return t('rv.log.too_many_files', { n: files[1]!, max: files[2]! });
   const people = /^stopped for people: ([\s\S]+)/.exec(error);
   if (people) return t('rv.log.asked_people', { reason: people[1]! });
-  const m = /^replay failed: ([^\n]+)/.exec(error);
+  const m = REPLAY_FAILED.exec(error);
   if (!m) return error;
   const names = m[1]!.split(', ').map((k) => {
     const phase = /^((?:base|head)-(?:build|repro|typecheck|tests|ratchet))-(.+)$/.exec(k);
