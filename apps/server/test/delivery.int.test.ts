@@ -9,6 +9,7 @@ import path from 'node:path';
 import {
   RUNNER_PATHS,
   type CodeSourceConnector,
+  type DeliveryCard,
   type DeliveryView,
   type HeartbeatResponse,
   type HostEvent,
@@ -20,6 +21,7 @@ import {
   type StepAssignment,
   type StepSecrets,
   type TicketSourceConnector,
+  type WorkflowGraph,
 } from '@cloudcraft/core-protocol';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import pg from 'pg';
@@ -399,7 +401,12 @@ async function waitNode(ticketId: string, key: string, status: string) {
  * Plays the Bot executor through a round from this step: the delivered commit lands on fix/. A round
  * that keeps the earlier round's AI step pushes the commit already on the branch (`head`).
  */
-async function finishRound(first: StepAssignment, branch: string, head = sha()) {
+async function finishRound(
+  first: StepAssignment,
+  branch: string,
+  head = sha(),
+  checked: object = {},
+) {
   let step: StepAssignment | undefined = first;
   while (step) {
     const output =
@@ -423,6 +430,7 @@ async function finishRound(first: StepAssignment, branch: string, head = sha()) 
             {
               verdict: { repro_fails_before: true, repro_passes_after: true },
               pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+              ...checked,
             })
           : {};
     const r = await rpc(server, botAuth, 'completeRoundStep', {
@@ -1464,6 +1472,85 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       ['production', 'effective'],
     ]);
     expect(await releaseRows(id)).toEqual([['production', 'effective', 'done', true]]);
+  }, 60_000);
+
+  it('机审设成只提醒：没过照样进审核，没勾选确认的通过被拒，没过的项写进复测通知', async () => {
+    await usePreset('standard_frontend');
+    const w = (await call('GET', wfUrl())).body as unknown as { rev: number; graph: WorkflowGraph };
+    const d = await call('PUT', `${wfUrl()}/draft`, {
+      rev: w.rev,
+      graph: {
+        ...w.graph,
+        nodes: w.graph.nodes.map((n) =>
+          n.node_kind === 'deterministic_verify'
+            ? { ...n, config: { ...n.config, gate: 'soft' } }
+            : n,
+        ),
+      },
+    });
+    expect(d.body.draft_issues).toEqual([]);
+    expect((await call('POST', `${wfUrl()}/publish`, { rev: d.body.rev })).status).toBe(200);
+
+    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '金额千分位不对',
+      body: 'x',
+    });
+    const id = created.body.id as string;
+    const flowId = created.body.flow_id as string;
+    const frozen = await su.query<{ plan: { nodes: { key: string; on_fail?: unknown }[] } }>(
+      'select plan from flow_instances where id = $1',
+      [flowId],
+    );
+    // going back to the AI by itself is for the check that stops the round
+    expect(frozen.rows[0]!.plan.nodes.filter((n) => n.on_fail)).toEqual([]);
+    const branch = `fix/main/${created.body.no as string}`;
+    const failed = [{ key: 'typecheck', repo: 'demo-web', line: 'a.ts(1,1): error TS2322' }];
+    const head = await finishRound(await take(botAuth, flowId), branch, sha(), {
+      verdict: { repro_fails_before: true, repro_passes_after: true, typecheck: false },
+      failed_checks: failed,
+    });
+    const t = (await detail(id, 'in_review')) as unknown as {
+      rounds: { delivery: DeliveryCard }[];
+    };
+    const card = t.rounds[0]!.delivery;
+    expect(card).toMatchObject({
+      failed_checks: failed,
+      risk_level: 'L1',
+      risk_reasons: ['checks_failed'],
+    });
+    const noted = async (event: string) =>
+      (
+        (await call('GET', `${ws()}/notifications`)).body.items as {
+          event_type: string;
+          ref_id: string;
+          title: string;
+          body: string;
+        }[]
+      ).find((n) => n.event_type === event && n.ref_id === id);
+    expect((await noted('round_delivered'))!.title).toContain('有 1 项检查没过');
+
+    const review = (more: object) =>
+      call('POST', `${ws()}/tickets/${id}/review`, {
+        decision: 'approve',
+        round_no: 1,
+        delivery_digest: card.delivery_digest,
+        review_rev: 0,
+        ...more,
+      });
+    for (const more of [{}, { accept_failed_checks: false }])
+      expect(await review(more)).toMatchObject({
+        status: 409,
+        body: { code: 'review.failed_checks' },
+      });
+    expect((await detail(id)).status).toBe('in_review');
+    expect((await review({ accept_failed_checks: true })).status).toBe(200);
+
+    const on = await toTestBranch(id, head);
+    await shipTest(on.flowId, on.testMerge);
+    await waitNode(id, 'retest', 'waiting_human');
+    expect((await noted('retest_ready'))!.body).toContain(
+      '重点测：类型检查没过（demo-web），审核人已知道',
+    );
   }, 60_000);
 
   it('高合规：复测通过后等人工确认，确认了才去合主干；打回要写原因', async () => {

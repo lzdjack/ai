@@ -123,6 +123,8 @@ export const ReviewRequest = Type.Object({
   round_no: Type.Integer({ minimum: 1 }),
   delivery_digest: Type.String({ minLength: 1, maxLength: 128 }),
   review_rev: Type.Integer({ minimum: 0 }),
+  /** approving: the reviewer ticked that they know of the checks that did not hold (06 §5.7) */
+  accept_failed_checks: Type.Optional(Type.Boolean()),
   /** required to send back: handed to the bot as is */
   comment: Type.Optional(Type.String({ maxLength: 5000 })),
   reject_category: Type.Optional(
@@ -247,6 +249,16 @@ export type DiagnosisFacts = Static<typeof DiagnosisFacts>;
 
 const Check = Type.Object({ key: Type.String(), ok: Type.Boolean() });
 
+/** A check that did not hold where the template only reminds (06 §5.7): what the reviewer is told. */
+export const FailedCheck = Type.Object({
+  /** as in `checks` */
+  key: Type.String(),
+  repo: Nullable(Type.String()),
+  /** the first error of its log */
+  line: Nullable(Type.String()),
+});
+export type FailedCheck = Static<typeof FailedCheck>;
+
 /** The delivery card (01 §3.4): what the model said, next to what the host established. */
 export const DeliveryCard = Type.Object({
   round_no: Type.Integer(),
@@ -258,6 +270,8 @@ export const DeliveryCard = Type.Object({
   /** host facts */
   repos: Type.Array(DeliveryRepoFacts),
   checks: Type.Array(Check),
+  /** the template lets a delivery through that a check turned down; absent: every check held */
+  failed_checks: Type.Optional(Type.Array(FailedCheck)),
   repro: Type.Object({ tests: Type.Array(Type.String()), browser: Type.Boolean() }),
   /** evidence_id: the file uploaded by the executor (GET …/evidence/:id), null when it is missing */
   screenshots: Type.Array(

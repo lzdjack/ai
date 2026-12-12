@@ -74,9 +74,10 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   }
 
   /// 审核通过 or 打回 the round in review, as it was delivered when the page read it; a send-back may say which
-  /// code line it is about.
+  /// code line it is about. [acceptFailedChecks]: the reviewer ticked that checks did not hold (06 §5.7).
   Future<void> review({
     required bool approve,
+    bool acceptFailedChecks = false,
     String? comment,
     ReviewRequestRejectCategory? category,
     ReviewLocation? location,
@@ -93,6 +94,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
           roundNo: r.roundNo,
           deliveryDigest: r.delivery!.deliveryDigest,
           reviewRev: r.reviewRev,
+          acceptFailedChecks: acceptFailedChecks ? true : null,
           comment: comment,
           rejectCategory: category,
           location: location,

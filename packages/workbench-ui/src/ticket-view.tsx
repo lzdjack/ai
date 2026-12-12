@@ -25,7 +25,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { ConfirmCard } from './assistant-card.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
-import { Checkbox } from './review-parts.tsx';
+import { Checkbox, FailedChecks } from './review-parts.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
 import type { AssistantActionView } from '@cloudcraft/core-protocol';
@@ -51,8 +51,10 @@ function DeliveryRow(p: { label: string; children: ReactNode }) {
 
 function Check({ c }: { c: DeliveryVM['checks'][number] }) {
   return (
-    <div className={`wb-step ${c.untested ? 'is-untested' : 'is-strong'}`}>
-      <span className="ck">{c.untested ? '!' : <CheckIcon />}</span>
+    <div className="wb-step is-strong">
+      <span className="ck">
+        <CheckIcon />
+      </span>
       {c.label}
     </div>
   );
@@ -169,7 +171,11 @@ function Delivery({
   return (
     <div className="card wb-delivery">
       <div className="row g8">
-        <span className="f15 w7 grow">{t('wb.delivery.title', { round: d.round })}</span>
+        <span className="f15 w7 grow">
+          {d.failed
+            ? t('wb.delivery.title_unchecked', { round: d.round, n: d.failed.length })
+            : t('wb.delivery.title', { round: d.round })}
+        </span>
         <span className="f12 t3">
           {d.by} · {d.at}
         </span>
@@ -226,6 +232,13 @@ function Delivery({
             ))}
           </div>
         </div>
+      ) : null}
+      {d.failed ? (
+        <FailedChecks failed={d.failed} onLog={onOpen ? () => onOpen(d.round, 'log') : undefined}>
+          <div className="f12 t3 wb-unheld-in" style={{ paddingTop: 6 }}>
+            {t('wb.check_failed.why')}
+          </div>
+        </FailedChecks>
       ) : null}
       {d.second ? <DoubtBox s={d.second} calls={second} /> : null}
       <div className="row g10 wb-delivery-foot">

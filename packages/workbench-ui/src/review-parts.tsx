@@ -11,6 +11,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
 import { codeTokens, type DiffLine } from './diff-map.ts';
+import type { FailedCheckVM } from './types.ts';
 
 export interface ReviewCalls {
   round: (ticketId: string, no: number) => Promise<RoundRecord>;
@@ -249,3 +250,42 @@ export const Nothing = (p: { title: string; hint: string }) => (
     <span className="f13 t3">{p.hint}</span>
   </div>
 );
+
+/** The checks a delivery was let through with: which one, where, and the first error of its log. */
+export function FailedChecks(p: {
+  failed: FailedCheckVM[];
+  onLog?: (() => void) | undefined;
+  onSendBack?: (() => void) | undefined;
+  children?: ReactNode;
+}) {
+  const t = useT();
+  return (
+    <div className="wb-unheld">
+      {p.failed.map((c, i) => (
+        <div key={`${c.label}-${c.repo}`} className="wb-unheld-row">
+          <div className="row g8">
+            <span className="ck">!</span>
+            <span className="f13 w6 grow">{c.label}</span>
+            {i === 0 && p.onLog ? (
+              <button type="button" className="f12 wb-link rv-plain" onClick={p.onLog}>
+                {t('wb.check_failed.log')}
+              </button>
+            ) : null}
+            {i === 0 && p.onSendBack ? (
+              <button type="button" className="f12 wb-link rv-plain" onClick={p.onSendBack}>
+                {t('wb.approve.send_back')}
+              </button>
+            ) : null}
+          </div>
+          {c.repo ? <div className="f12 t2 wb-unheld-in">{c.repo}</div> : null}
+          {c.line ? (
+            <div className="f11 t2 mono ell wb-unheld-in" title={c.line}>
+              {c.line}
+            </div>
+          ) : null}
+        </div>
+      ))}
+      {p.children}
+    </div>
+  );
+}

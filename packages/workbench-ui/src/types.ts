@@ -81,6 +81,15 @@ export interface SecondReviewVM {
   canAct: boolean;
 }
 
+/** A check that did not hold where the template only reminds (06 §5.7). */
+export interface FailedCheckVM {
+  label: string;
+  /** 仓库 expense-web */
+  repo: string | null;
+  /** the first error of its log */
+  line: string | null;
+}
+
 export interface DeliveryVM {
   round: number;
   by: string;
@@ -102,7 +111,10 @@ export interface DeliveryVM {
   notes?: { label: string; text: string }[];
   /** where the Bot verified, e.g. test environment · version · role */
   verifiedOn: string;
-  checks: { label: string; untested?: boolean }[];
+  /** the checks that held */
+  checks: { label: string }[];
+  /** the ones that did not, let through for the reviewer to decide */
+  failed?: FailedCheckVM[];
   files: { count: number; add: number; del: number };
   mr: string;
   skills: string[];

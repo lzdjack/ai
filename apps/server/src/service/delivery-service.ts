@@ -21,6 +21,7 @@
 // release rebuilds it in place, in the same round.
 import {
   deliveryStepKey,
+  failedCheckText,
   isKernelConnector,
   KERNEL_COMMAND,
   grants,
@@ -1984,6 +1985,9 @@ async function notifyStep(
       body: tr('notify.retest_ready.body', { title: t!.title, url: env?.entryUrl ?? '' }),
     });
   } else if (c.stage === 'test') {
+    // what the reviewer let through although a check turned it down (06 §5.7)
+    const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId!));
+    const failed = (round!.deliveryPayload as DeliveryCard | null)?.failed_checks ?? [];
     for (const x of tasks)
       await insertRow(tx, ctx, testRecords, {
         projectId: flow.projectId,
@@ -1997,7 +2001,12 @@ async function notifyStep(
       key: `retest_ready:${task.id}`,
       ticket: t!,
       title: tr('notify.retest_ready.title', { no, version }),
-      body: tr('notify.retest_ready.body', { title: t!.title, url: env?.entryUrl ?? '' }),
+      body: [
+        tr('notify.retest_ready.body', { title: t!.title, url: env?.entryUrl ?? '' }),
+        ...(failed.length
+          ? [tr('notify.retest_ready.focus', { items: failedCheckText(failed, tr) })]
+          : []),
+      ].join(' · '),
     });
   } else {
     await live('effective');

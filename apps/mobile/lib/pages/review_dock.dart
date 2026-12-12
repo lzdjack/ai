@@ -535,7 +535,7 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
       _error = null;
     });
     try {
-      await ref.read(ticketProvider(widget.id).notifier).review(approve: true);
+      await ref.read(ticketProvider(widget.id).notifier).review(approve: true, acceptFailedChecks: _ack);
       if (mounted) Navigator.of(context).pop();
     } on ApiFailure catch (f) {
       if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);

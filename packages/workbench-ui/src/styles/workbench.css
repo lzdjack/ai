@@ -467,6 +467,62 @@
 .wb-delivery-test > button {
   flex: none;
 }
+/* 检查没过、流程设为只提醒（PC-审核通过-检查没过）：交付卡和审核通过确认框共用 */
+.wb-unheld {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--orange) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orange) 35%, transparent);
+}
+.wb-dlg .wb-unheld {
+  margin-top: 0;
+}
+.wb-unheld-row + .wb-unheld-row {
+  margin-top: 8px;
+}
+.wb-unheld-row button {
+  flex: none;
+}
+.wb-unheld-row button + button {
+  margin-left: 10px;
+}
+.wb-unheld .ck,
+.wb-held .ck {
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+  flex: none;
+  background: var(--btn-ok-bg);
+}
+.wb-unheld .ck {
+  background: var(--btn-warn-bg);
+  font-weight: 800;
+}
+.wb-unheld-in {
+  padding: 3px 0 0 24px;
+}
+.wb-held {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+/* 还没勾选确认：灰的，不是淡蓝 */
+.cc-btn.wb-btn-wait:disabled {
+  opacity: 1;
+  background: var(--fill);
+  color: var(--text-3);
+}
+.wb-accept .rv-check > span:last-child {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.wb-to-tester {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hair);
+}
 .wb-flow-log {
   color: inherit;
 }

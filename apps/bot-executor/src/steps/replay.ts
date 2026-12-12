@@ -16,10 +16,12 @@ import {
   EVIDENCE_TYPES,
   RECORDING_NAMES,
   WORKSPACE_LOST,
+  deliveryRejected,
   diffName,
   evidenceName,
   invariantsHold,
   type BrowserRepro,
+  type FailedCheck,
   type HumanDelivery,
   type RatchetTest,
   type RepoSpec,
@@ -81,6 +83,44 @@ async function humanChanges(ws: Workspace, human: HumanDelivery): Promise<RepoCh
   }
   const changes = await changesOf(ws);
   return changes.length ? changes : 'human.no_changes';
+}
+
+/** The verdicts that take the page opened with the fix's build. */
+const PAGE_CHECKS = [
+  'browser_fails_before',
+  'browser_passes_after',
+  'replacement_invariants',
+] as const;
+
+/** The verdict a run of the replay decides. */
+const CHECK_OF: Record<string, string> = {
+  'base-repro': 'repro_fails_before',
+  'head-repro': 'repro_passes_after',
+  'head-build': 'build',
+  'head-typecheck': 'typecheck',
+  'head-tests': 'tests',
+  'head-ratchet': 'ratchet',
+};
+
+/** What did not hold, as the reviewer reads it: the check, its repo and what its log says first. */
+function failedChecks(bad: string[], log: StepLogSection[], page: string | null): FailedCheck[] {
+  return bad.map((name) => {
+    const [, kind, repo] = /^((?:base|head)-[a-z]+)-(.+)$/.exec(name) ?? [];
+    const section = log.find((s) =>
+      kind
+        ? s.kind === kind && s.repo === repo && s.ok === false
+        : s.kind === (name === 'browser_fails_before' ? 'browser-base' : 'browser-head'),
+    );
+    const lines = section?.lines ?? [];
+    const said = (
+      lines.find((l) => l.level === 'error') ?? lines.findLast((l) => l.text.trim())
+    )?.text.trim();
+    return {
+      key: kind ? CHECK_OF[kind]! : name,
+      repo: repo ?? page,
+      line: said ? said.slice(0, 300) : null,
+    };
+  });
 }
 
 export function replayStep(o: ReplayOptions): StepHandler {
@@ -346,6 +386,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
       ...(ratchet && ratchet.ok !== null ? { ratchet: ratchet.ok } : {}),
     };
     const ok = r.exitCode !== null && Object.values(verdict).every(Boolean);
+    let notHeld: FailedCheck[] = [];
     const output: Record<string, unknown> = {
       network: 'none',
       verdict,
@@ -407,15 +448,34 @@ export function replayStep(o: ReplayOptions): StepHandler {
         ...(ratchet?.failed ?? []).map((x) => `head-ratchet-${x}`),
         ...(browser && runs && !verdict.replacement_invariants ? ['replacement_invariants'] : []),
       ];
-      return fail(
-        `replay failed: ${bad.join(', ') || 'container error'}`,
-        {
-          ...output,
-          logs: Object.fromEntries(bad.map((k) => [k, logs[k]?.slice(-TAIL) ?? ''])),
-        },
+      const error = `replay failed: ${bad.join(', ') || 'container error'}`;
+      // a gate set to only remind (06 §5.7): the reviewer gets the change with what did not hold, as
+      // long as every check ran to its end and says something about the change
+      const told = r.ok && !ratchet?.broken && !bad.includes('replacement_invariants');
+      if (step.config.gate !== 'soft' || !told || !deliveryRejected(error))
+        return fail(
+          error,
+          {
+            ...output,
+            logs: Object.fromEntries(bad.map((k) => [k, logs[k]?.slice(-TAIL) ?? ''])),
+          },
+          log,
+          // the run broke before the checks could tell; one that ran out of time may be the fix's doing
+          !bad.length && !r.timedOut && !ratchet?.broken,
+        );
+      // the browser was never opened when the fix does not build: that is the check that did not hold
+      const built = !browser || !!runs;
+      if (!built)
+        output.verdict = {
+          ...Object.fromEntries(
+            Object.entries(verdict).filter(([k]) => !PAGE_CHECKS.includes(k as never)),
+          ),
+          build: false,
+        };
+      notHeld = failedChecks(
+        built ? bad : bad.filter((k) => !PAGE_CHECKS.includes(k as never)),
         log,
-        // the run broke before the checks could tell; one that ran out of time may be the fix's doing
-        !bad.length && !r.timedOut && !ratchet?.broken,
+        browser?.repo ?? null,
       );
     }
 
@@ -463,7 +523,16 @@ export function replayStep(o: ReplayOptions): StepHandler {
           touched_tests: touchedTests(changes, []),
         }
       : {};
-    return { outcome: 'done', output: { ...output, ...read, pushed }, log };
+    return {
+      outcome: 'done',
+      output: {
+        ...output,
+        ...read,
+        pushed,
+        ...(notHeld.length ? { failed_checks: notHeld } : {}),
+      },
+      log,
+    };
   };
 }
 
