@@ -91,7 +91,7 @@ import {
 import { RUN_NODE, pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
-import { queueMrCleanup, retireMergeRequests, runMrCleanups } from './merge-cleanup.ts';
+import { conflictOf, queueMrCleanup, retireMergeRequests, runMrCleanups } from './merge-cleanup.ts';
 import { assertNotRecalled } from './source-recall-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -2449,6 +2449,7 @@ export function deliveryView(
           started_at: r?.startedAt?.toISOString() ?? null,
           finished_at: r?.finishedAt?.toISOString() ?? null,
           error: r?.status === 'failed' ? (r.errorRaw ?? null) : null,
+          conflict: r ? conflictOf(n.key, r.status, r.structuredOutput) : null,
         };
       });
       const mrs = await tx
@@ -2463,7 +2464,8 @@ export function deliveryView(
       const c0 = cfgOf(plan.nodes[0]);
       const rc = c0.release_config_id ? await releaseConfig(tx, c0.release_config_id) : null;
       const gates = await prodGates(tx, flow);
-      const failed = running ? nodes.find((n) => n.status === 'failed') : undefined;
+      // a merge refused for a conflict is handled by itself (06 §6.5): nothing to retry
+      const failed = running ? nodes.find((n) => n.status === 'failed' && !n.conflict) : undefined;
       const reviewing = nodes.find(
         (n) => n.status === 'waiting_human' && deliveryStepKey(n.key).endsWith('_mr_review'),
       );

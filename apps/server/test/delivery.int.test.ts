@@ -1796,6 +1796,15 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       { source_branch: port1, target_branch: 'test', head_sha: head1, state: 'open' },
     ]);
     expect(heads.get(`31:${branch}`)).toBe(head);
+    // the release tab shows what resolving changed; the Dock row says it is a conflict
+    expect(v.nodes.find((n) => n.key === 'test_mr_trial')!.conflict).toEqual({
+      files: ['src/approval/useApprovalGroups.ts'],
+      port_branch: port1,
+      resolution: trialOut(port1, head1).resolution,
+    });
+    expect(await releaseList(id)).toMatchObject([
+      { stage: 'test', state: 'merge_review', conflict: true },
+    ]);
     const approve = (at: string) =>
       call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
         decision: 'approve',
@@ -1848,6 +1857,10 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect(d).toMatchObject({ status: 'fixing', current_round: 2 });
     const r2 = (d.rounds as { cause: string; flow_id: string }[])[1]!;
     expect(r2.cause).toBe('main_conflict');
+    // the Dock keeps the ended release as 主分支有冲突
+    expect(await releaseList(a.id)).toMatchObject([
+      { stage: 'production', state: 'main_conflict', group: 'done', conflict: true },
+    ]);
     const prep = await take(botAuth, r2.flow_id);
     expect(prep.config.branch).toBe(a.branch);
     const fix = (
@@ -1886,6 +1899,11 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     ).toBe(200);
     await refuseMerge(flowId);
     await until(async () => (await view(b.id)).flow?.status === 'cancelled', 'flow cancelled');
+    // a refused merge is no failure to retry
+    expect((await view(b.id)).can.retry).toBeNull();
+    expect((await view(b.id)).nodes.find((n) => n.key === 'main_mr_merge')!.conflict).toMatchObject(
+      { files: [] },
+    );
     expect((await view(b.id)).merge_requests.map((m) => m.state)).toEqual(['superseded']);
     expect((await detail(b.id)).rounds as { cause: string }[]).toMatchObject([
       {},

@@ -288,6 +288,18 @@ export interface PersonalAccountRow {
   account: { identity: string | null; hint: string; updated_at: string } | null;
 }
 
+/**
+ * A merge that ran into its target branch (06 §6.5): found by the trial merge before the MR, or the
+ * platform refused the merge (no files known then). Into a test branch it is resolved on port_branch
+ * and `resolution` is what resolving changed against git's own merge (a remerge diff).
+ */
+export const DeliveryConflict = Type.Object({
+  files: Type.Array(Type.String()),
+  port_branch: Nullable(Type.String()),
+  resolution: Nullable(Type.String()),
+});
+export type DeliveryConflict = Static<typeof DeliveryConflict>;
+
 export const DeliveryNodeView = Type.Object({
   key: Type.String(),
   /** cr_merge / release_deploy / human_gate */
@@ -317,6 +329,8 @@ export const DeliveryNodeView = Type.Object({
   error: Nullable(Type.String()),
   /** a bundle's per-unit node: the unit's repo path; null for steps of the whole delivery */
   repo: Nullable(Type.String()),
+  /** an MR's trial merge or merge that ran into the target branch */
+  conflict: Nullable(DeliveryConflict),
 });
 export type DeliveryNodeView = Static<typeof DeliveryNodeView>;
 
@@ -481,7 +495,7 @@ export type DeliveryView = Static<typeof DeliveryView>;
  * on, this version must be upgraded before its retest; main_request: retest passed, waiting for
  * someone to ask for the merge back to main; release_ready: merged back to main, waiting for the
  * production click; review_rejected / retest_rejected: sent back by the merge reviewer or the tester,
- * the next round started.
+ * the next round started; main_conflict: the merge back ran into main, the next round resolves it.
  */
 export const RELEASE_ROW_STATES = [
   'before',
@@ -496,6 +510,7 @@ export const RELEASE_ROW_STATES = [
   'effective',
   'review_rejected',
   'retest_rejected',
+  'main_conflict',
   'cancelled',
 ] as const;
 export type ReleaseRowState = (typeof RELEASE_ROW_STATES)[number];
@@ -523,6 +538,8 @@ export const ReleaseRow = Type.Object({
   steps_done: Type.Integer(),
   /** the caller's own releases: theirs to fix, started, retest or act on */
   mine: Type.Boolean(),
+  /** this stage's merge ran into its target branch (06 §6.5) */
+  conflict: Type.Boolean(),
   /** whose avatar the row shows */
   person_id: Nullable(Type.String()),
   /** the ticket's (first) assignee, shown as 修复人 in the release detail */

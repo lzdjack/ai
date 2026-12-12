@@ -20,6 +20,7 @@ import {
   RefreshIcon,
   RocketIcon,
   ScrollArea,
+  SparkFillIcon,
   ServerIcon,
   UndoIcon,
   Avatar,
@@ -28,13 +29,13 @@ import {
 import { useState, type ReactNode } from 'react';
 import { BundleGraph } from './bundle-view.tsx';
 import { fieldsOf } from './onboarding-drawers.tsx';
-import type { ReleaseVM, StepTone, TagTone } from './release-map.ts';
+import type { ReleaseVM, ResolutionFile, StepTone, TagTone } from './release-map.ts';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 const Tag = (p: { tone: TagTone; children: ReactNode }) => (
   <span className={`wb-tag is-${p.tone}`}>{p.children}</span>
 );
-const Ck = (p: { tone: 'ok' | 'blue' | 'warn' | 'off'; children?: ReactNode }) => (
+const Ck = (p: { tone: 'ok' | 'blue' | 'warn' | 'red' | 'off'; children?: ReactNode }) => (
   <span className={`wb-ck is-${p.tone}`}>
     {p.children ?? (p.tone === 'ok' ? <CheckIcon width={11} height={11} /> : null)}
   </span>
@@ -87,6 +88,8 @@ export interface ReleaseActions {
   onAccount: (which: 'provider' | 'code') => void;
   /** 看回滚详情 ›: the emergency rollback page on that rollback, when its plugin is on */
   onRollback?: (id: string) => void;
+  /** 进入工单看第 N 轮 ›: the ticket's conversation, where the next round runs */
+  onOpenTicket?: () => void;
 }
 
 export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
@@ -106,6 +109,11 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             <span className="f11 t3 ell">{s.reviewer.sub}</span>
           </div>
         </div>
+        {s.noteFirst ? (
+          <div className="f12 t2" style={{ marginTop: 12, lineHeight: 1.6 }}>
+            {s.note}
+          </div>
+        ) : null}
         {s.actions ? (
           <>
             <div className="row g8" style={{ marginTop: 12 }}>
@@ -128,9 +136,11 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             <AccountLine text={s.actions.account} onChange={() => a.onAccount('code')} />
           </>
         ) : null}
-        <div className="f12 t3" style={{ marginTop: 8, lineHeight: 1.6 }}>
-          {s.note}
-        </div>
+        {s.noteFirst ? null : (
+          <div className="f12 t3" style={{ marginTop: 8, lineHeight: 1.6 }}>
+            {s.note}
+          </div>
+        )}
       </div>
     );
   if (s.kind === 'retry')
@@ -158,6 +168,37 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         <div className="f12 t2" style={{ marginTop: 10, lineHeight: 1.6 }}>
           {s.note}
         </div>
+      </div>
+    );
+  if (s.kind === 'next_round')
+    return (
+      <div className="card col wb-side-card">
+        <div className="row g8">
+          <span className="wb-sec grow">{s.title}</span>
+          {s.tag ? <Tag tone={s.tag.tone}>{s.tag.text}</Tag> : null}
+        </div>
+        <div className="row g10 wb-person">
+          <span className="wb-next-ic">
+            <SparkFillIcon width={15} height={15} />
+          </span>
+          <div className="col grow" style={{ minWidth: 0 }}>
+            <span className="f13 w6 ell">{s.what}</span>
+            <span className="f11 t3 ell">{s.sub}</span>
+          </div>
+        </div>
+        <div className="f12 t2" style={{ marginTop: 10, lineHeight: 1.6 }}>
+          {s.note}
+        </div>
+        <span className="grow" />
+        {a.onOpenTicket ? (
+          <Button
+            size="lg"
+            style={{ justifyContent: 'center', marginTop: 12 }}
+            onClick={a.onOpenTicket}
+          >
+            {s.open}
+          </Button>
+        ) : null}
       </div>
     );
   if (s.kind === 'notify')
@@ -251,10 +292,92 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   );
 }
 
+/** What resolving a conflict changed, file by file (PC-发布-测试分支冲突). */
+function Resolution({ f, ours, theirs }: { f: ResolutionFile; ours: string; theirs: string }) {
+  return (
+    <div className="wb-res">
+      <div className="row g8 f12 wb-res-head">
+        <span className="mono w6 grow ell">{f.path}</span>
+        <span className="t3" style={{ flex: 'none' }}>
+          <span className="wb-res-add">+{f.add}</span> <span className="wb-res-del">−{f.del}</span>
+        </span>
+      </div>
+      <div className="mono f12 wb-res-body">
+        {f.lines.map((l, i) => (
+          <div key={i} className={`row g8 wb-res-ln is-${l.kind}`}>
+            <span className="wb-res-sign">
+              {l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ''}
+            </span>
+            <span className="grow ell">{l.text}</span>
+            {l.side ? (
+              <span className="f11 t3 wb-res-side">{l.side === 'ours' ? ours : theirs}</span>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function PkgCard({ vm }: { vm: ReleaseVM }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const [all, setAll] = useState(false);
   const p = vm.pkg;
+  if (p.kind === 'conflict') {
+    const files = p.port?.files ?? [];
+    const shown = all ? files : files.slice(0, 1);
+    return (
+      <div className="card grow" style={{ padding: '14px 16px 4px', minWidth: 0 }}>
+        <div className="row g8" style={{ marginBottom: 6 }}>
+          <span className="wb-sec" style={{ flex: 'none' }}>
+            {p.title}
+          </span>
+          <span className="f12 t3 mono grow ell" style={{ textAlign: 'right' }}>
+            {p.ref}
+          </span>
+        </div>
+        {p.rows.map((r) => (
+          <div key={r.title} className="row g10 wb-pkg-row">
+            <Ck tone={r.tone}>{r.mark}</Ck>
+            <div className="col grow" style={{ minWidth: 0 }}>
+              <span className="f13 w6">{r.title}</span>
+              <span className="f12 t3 ell">{r.sub}</span>
+            </div>
+          </div>
+        ))}
+        {p.port ? (
+          <>
+            <div className="row g8 wb-res-title">
+              <span className="f13 w6" style={{ flex: 'none' }}>
+                {t('rel.conflict.resolution')}
+              </span>
+              <span className="f12 t3 mono grow ell">{p.port.branch}</span>
+              {files.length > 1 ? (
+                <span className="f12 wb-link" role="button" onClick={() => setAll(!all)}>
+                  {t(all ? 'rel.conflict.fewer' : 'rel.conflict.all', { n: files.length })}
+                </span>
+              ) : null}
+            </div>
+            {shown.length ? (
+              shown.map((f) => (
+                <Resolution
+                  key={f.path}
+                  f={f}
+                  ours={t('rel.conflict.ours')}
+                  theirs={vm.conflictTheirs}
+                />
+              ))
+            ) : (
+              <div className="f12 t3" style={{ padding: '2px 0 10px' }}>
+                {t('rel.conflict.no_resolution')}
+              </div>
+            )}
+          </>
+        ) : null}
+      </div>
+    );
+  }
   if (p.kind === 'failure')
     return (
       <div className="card grow col" style={{ padding: '14px 16px', minWidth: 0 }}>

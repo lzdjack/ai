@@ -2,6 +2,7 @@
 // superseded or sent back is closed there, the port/ branch a test-branch conflict was resolved on is
 // deleted once merged or given up. The record and the resolution stay in the database; the platform
 // calls run after the transaction, best effort, as work items.
+import { deliveryStepKey, type DeliveryConflict } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
 import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
 import { mergeRequests, repos } from '../db/schema/index.ts';
@@ -15,6 +16,24 @@ export const MR_CLEANUP = 'mr_cleanup';
 export const PORT_PREFIX = 'port/';
 
 type Mr = typeof mergeRequests.$inferSelect;
+
+/**
+ * Whether an MR step's run ran into the target branch: a trial merge that found a conflict, or a merge
+ * the platform refused for one.
+ */
+export function conflictOf(key: string, status: string, output: unknown): DeliveryConflict | null {
+  const o = (output ?? {}) as Record<string, unknown>;
+  const step = deliveryStepKey(key);
+  if (step.endsWith('_mr_trial') && status === 'done' && o.conflict === true && !o.already_in)
+    return {
+      files: Array.isArray(o.files) ? (o.files as string[]) : [],
+      port_branch: typeof o.port_branch === 'string' ? o.port_branch : null,
+      resolution: typeof o.resolution === 'string' ? o.resolution : null,
+    };
+  if (step.endsWith('_mr_merge') && status === 'failed' && o.refusal === 'conflict')
+    return { files: [], port_branch: null, resolution: null };
+  return null;
+}
 
 /** Queues the platform side of an MR that is done with; one that leaves nothing there is skipped. */
 export async function queueMrCleanup(tx: Tx, ctx: ActorCtx, mr: Mr) {
