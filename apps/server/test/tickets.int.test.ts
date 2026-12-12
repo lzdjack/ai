@@ -1075,6 +1075,79 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
       (await su.query(`select label from eval_cases where ticket_id = $1`, [id])).rows,
     ).toEqual([{ label: 'rejected' }]);
     expect((await su.query('select count(*)::int as n from reviews')).rows[0].n).toBe(2);
+
+    // 截图和录像保留 (06 §2.10): off by default; on, files go only in the project's purge hour and,
+    // counted from the ticket's end, only once the ticket has ended
+    const dir = path.join(os.tmpdir(), 'cc-evidence');
+    const purge = () => purgeExpiredEvidence(db, dir, { traceDays: 7 });
+    const ER = `${ws()}/projects/${A.projectId}/evidence-retention`;
+    const keep = await call('GET', ER);
+    expect(keep.body).toMatchObject({
+      purge: false,
+      keep_days: 90,
+      keep_from: 'ticket_end',
+      purge_hour: 3,
+      can_manage: true,
+    });
+    expect((keep.body.usage as { videos: number }).videos).toBeGreaterThan(0);
+    await su.query(
+      `update evidences set created_at = now() - interval '10 days'
+        where round_id in (select id from rounds where ticket_id = $1)`,
+      [id],
+    );
+    const hour = (
+      await su.query<{ h: number }>(
+        `select extract(hour from now() at time zone timezone)::int as h from workspaces where id = $1`,
+        [A.workspaceId],
+      )
+    ).rows[0]!.h;
+    await purge();
+    expect((await evidence(v1!.video_id)).statusCode).toBe(200);
+    // a member without a role cannot turn it on
+    const bystander = (
+      await su.query<{ id: string }>(
+        `insert into users (email, display_name) values ('tk-bystander@test.local', 'b') returning id`,
+      )
+    ).rows[0]!.id;
+    await su.query(`insert into workspace_members (workspace_id, user_id) values ($1, $2)`, [
+      A.workspaceId,
+      bystander,
+    ]);
+    const on = { purge: true, keep_days: 5, keep_from: 'ticket_end', purge_hour: hour };
+    let rev = keep.body.rev as number;
+    expect(
+      (await call('PUT', ER, { rev, ...on }, `Bearer ${signAccessToken(settings, bystander)}`))
+        .status,
+    ).not.toBe(200);
+    const save = async (body: Record<string, unknown>) => {
+      const r = await call('PUT', ER, { rev, ...on, ...body });
+      expect(r.body).toMatchObject({ purge: true });
+      rev = r.body.rev as number;
+    };
+    // the ticket is approved, not ended: nothing goes
+    await save({});
+    const preview = (from: string) =>
+      call('GET', `${ER}/preview?keep_days=5&keep_from=${from}`).then((r) => r.body);
+    expect(await preview('ticket_end')).toMatchObject({ tickets: 0, screenshots: 0, videos: 0 });
+    await purge();
+    expect((await evidence(v1!.video_id)).statusCode).toBe(200);
+    // counted from capture both rounds would go, but not outside the purge hour
+    expect(await preview('captured')).toMatchObject({ tickets: 1, screenshots: 2, videos: 2 });
+    await save({ keep_from: 'captured', purge_hour: (hour + 1) % 24 });
+    await purge();
+    expect((await evidence(v1!.video_id)).statusCode).toBe(200);
+    // ended 10 days ago: in its hour it goes, the round says so and the diff stays
+    await su.query(`update tickets set closed_at = now() - interval '10 days' where id = $1`, [id]);
+    await save({});
+    await purge();
+    expect((await evidence(v1!.video_id)).statusCode).toBe(404);
+    expect((await evidence(v1!.replay_id)).statusCode).toBe(404);
+    expect((await record(1)).body).toMatchObject({
+      images: [{ purged: true }],
+      videos: [{ purged: true }],
+    });
+    expect((await evidence(r1.repos[0]!.base_diff)).statusCode).toBe(200);
+    expect((await call('GET', ER)).body).toMatchObject({ purge: true, keep_days: 5 });
   });
 });
 
@@ -2568,6 +2641,11 @@ describe('我来接手（M1b）', () => {
     });
     expect((await done(prepare, {})).status).toBe(409);
     expect((await detail(tk.id)).rounds[0]!.status).toBe('stopped');
+    // the keeping time of its screenshots counts from here (06 §2.10)
+    expect(
+      (await su.query(`select closed_at is not null as ended from tickets where id = $1`, [tk.id]))
+        .rows[0],
+    ).toEqual({ ended: true });
   });
 });
 

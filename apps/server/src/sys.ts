@@ -150,7 +150,8 @@ export function startSysLoop(
       runPhonePushes(db, owner, channels).catch((e: unknown) => o.onError?.(e)),
     );
   }, o.pushIntervalMs ?? 2_000);
-  // evidence past its keeping time (06 §2.10): hourly is soon enough for days
+  // evidence past its keeping time (06 §2.10): every 15 minutes, so each project's purge hour is
+  // seen a few times even when the clock of this loop drifts
   let purging: Promise<unknown> = Promise.resolve();
   const { evidence } = o;
   const purge = evidence
@@ -158,7 +159,7 @@ export function startSysLoop(
         purging = purging.then(() =>
           purgeExpiredEvidence(db, evidence.dir, evidence).catch((e: unknown) => o.onError?.(e)),
         );
-      }, 60 * 60_000)
+      }, 15 * 60_000)
     : null;
   // external plugin markets (06 §12.6 第 2 条): each market's read queues its next one a day later
   let syncing: Promise<unknown> = Promise.resolve();

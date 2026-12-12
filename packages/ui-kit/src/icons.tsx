@@ -732,6 +732,14 @@ export const ImageIcon = line(
     <path d="M21 15l-5-5L5 21" />
   </>,
 );
+export const VideoIcon = line(
+  13,
+  1.8,
+  <>
+    <rect x="2" y="5" width="15" height="14" rx="2" />
+    <path d="M17 10l5-3v10l-5-3z" />
+  </>,
+);
 
 /** a safe: 数据加密, the workspace key (M3r) */
 export const VaultIcon = line(

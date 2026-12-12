@@ -172,18 +172,24 @@ export async function attachmentsFor(
 
 /**
  * Evidence past its keeping time (06 §2.10): the rows become purged_by_ttl in every workspace and
- * files nothing active points at any more are deleted. Only failure traces have a fixed time so far.
+ * files nothing active points at any more are deleted: failure traces after a fixed time, screenshots,
+ * videos and replays after the time a project chose (off by default, evidence-retention-service.ts).
  */
 export async function purgeExpiredEvidence(db: Db, dir: string, o: { traceDays: number }) {
-  for (;;) {
-    const r = await db.pool.query<{ workspace_id: string; sha256: string; content_type: string }>(
-      'select * from sys_purge_evidence($1, $2, $3)',
-      ['trace', o.traceDays, 200],
-    );
-    for (const f of r.rows)
-      fs.rmSync(fileOf(dir, f.workspace_id, f.sha256, f.content_type), { force: true });
-    if (r.rowCount === 0 || r.rows.length < 200) return;
-  }
+  const batch = (q: string, args: unknown[]) =>
+    db.pool.query<{ workspace_id: string; sha256: string; content_type: string }>(q, args);
+  const drain = async (q: string, args: unknown[]) => {
+    for (;;) {
+      const r = await batch(q, [...args, 200]);
+      for (const f of r.rows)
+        fs.rmSync(fileOf(dir, f.workspace_id, f.sha256, f.content_type), { force: true });
+      // a batch returns only the files nothing else points at; what is left goes on the next run
+      if (r.rowCount === 0) return;
+    }
+  };
+  await drain('select * from sys_purge_evidence($1, $2, $3)', ['trace', o.traceDays]);
+  // screenshots, videos and replays of projects that turned on 截图和录像保留, in their purge hour
+  await drain('select * from sys_purge_project_evidence($1)', []);
 }
 
 /** A stored JSON evidence (a diff snapshot); null when its file is gone. */

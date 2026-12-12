@@ -6868,6 +6868,165 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/projects/{id}/evidence-retention": {
+      "get": {
+        "operationId": "getWorkspacesProjectsByIdEvidenceRetention",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putWorkspacesProjectsByIdEvidenceRetention",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveEvidenceRetentionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/projects/{id}/evidence-retention/preview": {
+      "get": {
+        "operationId": "getWorkspacesProjectsByIdEvidenceRetentionPreview",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "keep_days",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650
+            }
+          },
+          {
+            "name": "keep_from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "ticket_end",
+                "captured"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/projects/{id}/release-config": {
       "get": {
         "operationId": "getWorkspacesProjectsByIdReleaseConfig",
@@ -19679,6 +19838,43 @@
               "high"
             ],
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SaveEvidenceRetentionRequest": {
+        "type": "object",
+        "required": [
+          "rev",
+          "purge",
+          "keep_days",
+          "keep_from",
+          "purge_hour"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "purge": {
+            "type": "boolean"
+          },
+          "keep_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "keep_from": {
+            "enum": [
+              "ticket_end",
+              "captured"
+            ],
+            "type": "string"
+          },
+          "purge_hour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
           }
         },
         "additionalProperties": false

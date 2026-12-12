@@ -578,12 +578,13 @@ drop trigger if exists cc_visible_to_creator on round_repo_slices;
 drop trigger if exists cc_audit_probe on round_repo_slices;
 create trigger cc_audit_probe after insert or update or delete on round_repo_slices for each row execute function cc_audit_probe('workspace_id');
 
--- rounds (project, audit)
+-- rounds (project, audit, definer)
 alter table rounds enable row level security;
 alter table rounds force row level security;
 drop policy if exists cc_tenant on rounds;
 create policy cc_tenant on rounds using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on rounds;
+create policy cc_definer on rounds to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on rounds;
 drop trigger if exists cc_visible_to_creator on rounds;
 drop trigger if exists cc_audit_probe on rounds;
@@ -688,12 +689,13 @@ drop trigger if exists cc_visible_to_creator on ticket_assignees;
 drop trigger if exists cc_audit_probe on ticket_assignees;
 create trigger cc_audit_probe after insert or update or delete on ticket_assignees for each row execute function cc_audit_probe('workspace_id');
 
--- tickets (project, audit)
+-- tickets (project, audit, definer)
 alter table tickets enable row level security;
 alter table tickets force row level security;
 drop policy if exists cc_tenant on tickets;
 create policy cc_tenant on tickets using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on tickets;
+create policy cc_definer on tickets to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on tickets;
 drop trigger if exists cc_visible_to_creator on tickets;
 drop trigger if exists cc_audit_probe on tickets;

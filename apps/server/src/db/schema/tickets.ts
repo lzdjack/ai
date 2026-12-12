@@ -126,6 +126,8 @@ export const tickets = projectTable(
       .default(sql`'{}'::text[]`),
     status: text().notNull().default('pending'),
     closeReason: text(),
+    /** when status became done; the keeping time of its screenshots and videos counts from it */
+    closedAt: timestamp({ withTimezone: true }),
     currentRound: integer().notNull().default(0),
     createdBy: uuid().references(() => users.id),
     /**
@@ -151,6 +153,8 @@ export const tickets = projectTable(
     enumCheck('tickets_status_check', 'status', TICKET_STATUSES),
     enumCheck('tickets_recall_kind_check', 'source_recall_kind', ['recalled', 'closed']),
   ],
+  // definer: sys_purge_project_evidence reads closed_at to find screenshots past their keeping time
+  { definerAccess: true },
 );
 
 export const ticketAssignees = projectTable(
@@ -247,6 +251,8 @@ export const rounds = projectTable(
     enumCheck('rounds_origin_check', 'origin', ['auto', 'human_takeover']),
     enumCheck('rounds_risk_check', 'risk_level', ['L0', 'L1', 'L2']),
   ],
+  // definer: sys_purge_project_evidence goes from a screenshot's round to its ticket
+  { definerAccess: true },
 );
 
 export const roundRepoSlices = projectTable(

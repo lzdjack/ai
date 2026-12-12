@@ -274,6 +274,41 @@
   border-color: color-mix(in srgb, var(--red) 60%, transparent);
 }
 
+/* —— 截图和录像保留抽屉 —— */
+.set-dic.is-keep {
+  background: linear-gradient(155deg, #9aa6b8, #5e6b80);
+}
+.er-switch {
+  padding: 12px 14px;
+  border-radius: 15px;
+  background: var(--fill);
+}
+.er-days {
+  width: 96px;
+  flex: none;
+}
+.er-days input {
+  min-width: 0;
+}
+.er-kind {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--glass-2);
+}
+.er-kind-ic {
+  display: flex;
+  flex: none;
+  color: var(--text-2);
+}
+.er-kind-t {
+  width: 88px;
+  flex: none;
+}
+.er-del {
+  color: var(--ink-orange);
+}
+
 /* —— 代码来源抽屉 —— */
 .set-dic.is-git {
   background: linear-gradient(160deg, #ffc54d, #ff7a00);
