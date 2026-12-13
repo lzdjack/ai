@@ -1,0 +1,33 @@
+diff --git a/src/format/date.ts b/src/format/date.ts
+index f8eda22..0162bed 100644
+--- a/src/format/date.ts
++++ b/src/format/date.ts
+@@ -16,6 +16,17 @@ export function formatDateTime(iso: string, locale: Locale = 'zh-CN'): string {
+   return `${formatDate(iso, locale)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+ }
+ 
++/** 相对时间：1 分钟内「刚刚」，1 小时内「N 分钟前」，24 小时内「N 小时前」，再早显示日期 */
++export function formatRelative(iso: string, now: string, locale: Locale = 'zh-CN'): string {
++  const diff = new Date(now).getTime() - new Date(iso).getTime();
++  const min = Math.floor(diff / 60_000);
++  const zh = locale === 'zh-CN';
++  if (min < 1) return zh ? '刚刚' : 'just now';
++  if (min < 60) return zh ? `${min} 分钟前` : `${min} min ago`;
++  if (min < 24 * 60) return zh ? `${Math.floor(min / 60)} 小时前` : `${Math.floor(min / 60)} h ago`;
++  return formatDate(iso, locale);
++}
++
+ function beijing(iso: string): Date {
+   return new Date(new Date(iso).getTime() + 8 * 3600_000);
+ }
+diff --git a/src/index.ts b/src/index.ts
+index 4ad0dbc..7a796ba 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -1,5 +1,5 @@
+ export { formatAmount } from './format/amount';
+-export { formatDate, formatDateTime } from './format/date';
++export { formatDate, formatDateTime, formatRelative } from './format/date';
+ export { APPROVAL_STATUSES, statusMeta, type ApprovalStatus, type StatusTone } from './status/status';
+ export { StatusTag } from './status/StatusTag';
+ export type Locale = 'zh-CN' | 'en-US';
