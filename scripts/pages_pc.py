@@ -37,9 +37,10 @@ def p_ai():
             '<div class="g10h">话题</div>',
             lrow("下周发布节奏", "昨天 · 3 条", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>'),
             lrow("点击分组后界面卡住", "TK-20871 · 工作项话题", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>'),
-            f'<div class="g10h">任务<span>3</span></div>',
+            f'<div class="g10h">任务<span>4</span></div>',
             lrow("复测 TK-20855", "浏览器复测中 · 4 分钟", f'<span style="width:28px;display:flex;justify-content:center">{dot("teal")}</span>'),
-            lrow("R-112 审批单加导出", "改代码 · 第 3 / 6 步", f'<span style="width:28px;display:flex;justify-content:center">{dot("teal")}</span>'),
+            lrow("R-112 审批单加导出", "在问你 · 停在第 3 / 6 步", f'<span style="width:28px;display:flex;justify-content:center">{dot("orange")}</span>'),
+            lrow("修 TK-20833", "可能卡住 · 12 分钟没动静", f'<span style="width:28px;display:flex;justify-content:center">{dot("orange")}</span>'),
             lrow("TK-20871 第 2 轮", "交付了 · 等你审核", f'<span style="width:28px;display:flex;justify-content:center">{dot("blue")}</span>'),
             '<div class="g10h">定时</div>',
             lrow("每天 09:00 早报", "工作日 · 下次明天 09:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>'),
@@ -78,7 +79,7 @@ def p_ai():
       <div class="card" style="width:660px;padding:14px 16px">
         <div class="row g8"><span class="sc10 sc-j">Jira</span><span class="f14 w7 grow">复测 TK-20855 · 进度条切换周期不刷新</span><span class="tag tg-t" style="height:20px">进行中</span></div>
         <div class="row g8" style="margin-top:12px">{step("开好电脑","ok")}{bar("var(--green)")}{step("登录普通员工","ok")}{bar("var(--green)")}{step("浏览器复测","run")}{bar("var(--hair)")}{step("系统判定","todo")}</div>
-        <div class="row g8" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--hair)"><span class="f12 t3 grow">最后活动 14:31 · 已跑 4 分钟</span><button class="cc-btn cc-btn-sm cc-btn-sec">{I("eye",13)}看画面</button><button class="cc-btn cc-btn-sm cc-btn-sec">{I("msgq",13)}插话</button><button class="cc-btn cc-btn-sm cc-btn-red">停止</button></div>
+        <div class="row g8" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--hair)"><span class="f12 t3 grow"><span class="t2 w6">负责人 林某</span> · AI 同事代办 · 最后活动 14:31 · 已跑 4 分钟</span><button class="cc-btn cc-btn-sm cc-btn-sec">{I("eye",13)}看画面</button><button class="cc-btn cc-btn-sm cc-btn-sec">{I("msgq",13)}插话</button><button class="cc-btn cc-btn-sm cc-btn-red">停止</button></div>
       </div>
     </div>
     <div class="me">顺便把 TK-20790 打回，撤回场景没复测。</div>
@@ -100,8 +101,11 @@ def p_ai():
     def dec(icon, bg, title, sub, btn, sec=False):
         return f'<div class="row g10" style="padding:8px 0">{"" }<span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:{bg}">{I(icon,15)}</span><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{title}</span><span class="f12 t3 ell">{sub}</span></div><span class="go{" sec" if sec else ""}">{btn}</span></div>'
 
-    def run(title, sub, pct):
-        return f'<div style="padding:8px 0"><div class="row g8">{dot("teal")}<span class="f13 w6 grow ell">{title}</span><span class="f12 t3">{sub}</span></div><span class="pg10"><i style="width:{pct}%"></i></span></div>'
+    def run(title, sub, pct, warn=False):
+        """warn：在问你、可能卡住——橙点、橙字，进度条停在原处变橙。"""
+        c = ' w6" style="color:var(--ink-orange)' if warn else ' t3'
+        b = ";background:var(--orange)" if warn else ""
+        return f'<div style="padding:8px 0"><div class="row g8">{dot("orange" if warn else "teal")}<span class="f13 w6 grow ell">{title}</span><span class="f12{c}">{sub}</span></div><span class="pg10"><i style="width:{pct}%{b}"></i></span></div>'
 
     right = aside(
         f'''<div class="card" style="padding:12px 14px"><div class="mini row g6">等你决定<span class="tag tg-b" style="height:18px;font-size:10.5px">3</span></div>
@@ -112,7 +116,8 @@ def p_ai():
   {dec("help","var(--btn-warn-bg)","R-112 在问你","导出要不要带附件？","回答",True)}</div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">进行中的任务</span><span class="f12 lnk" style="font-weight:500">全部 ›</span></div>
   {run("复测 TK-20855","浏览器复测",62)}
-  {run("R-112 审批单加导出","第 3 / 6 步",45)}</div>''',
+  {run("R-112 审批单加导出","在问你",45,True)}
+  {run("修 TK-20833","可能卡住 · 12 分钟",30,True)}</div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">我的电脑</div>
   <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("monitor",16)}</span><div class="col grow" style="gap:1px"><span class="f13 w6">休眠中</span><span class="f12 t3">要开浏览器、跑命令时自动唤醒</span></div></div>
   <div class="kv2" style="margin-top:6px"><span class="t2">上次用</span><span class="f12 t3">昨天 18:20 · 打开测试环境</span></div>
