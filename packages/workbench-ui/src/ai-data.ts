@@ -104,6 +104,48 @@ function withDelta(s: AiStreaming | null, d: Delta): AiStreaming | null {
   };
 }
 
+/** 一个会话从哪接着收：最后一号，正在生成的那段收到了哪 */
+function position(d: AiSessionDetail, s: AiStreaming | null) {
+  return {
+    session_id: d.session.id,
+    last_seq: d.head_seq,
+    ...(s
+      ? { turn_id: s.turn, attempt: s.attempt, run_epoch: s.epoch, offset: s.text.length }
+      : {}),
+  };
+}
+
+interface Watcher {
+  /** 还没读到时为空 */
+  at(): ReturnType<typeof position> | null;
+}
+
+/** 一条连接上在看的会话：每次变动都把全部发一遍 */
+interface Watching {
+  send: ((m: unknown) => void) | null;
+  watchers: Set<Watcher>;
+  push(): void;
+}
+const byLive = new WeakMap<AiLive, Watching>();
+function watching(live: AiLive): Watching {
+  let w = byLive.get(live);
+  if (!w) {
+    const made: Watching = {
+      send: null,
+      watchers: new Set(),
+      push() {
+        made.send?.({
+          op: 'ai.watch',
+          sessions: [...made.watchers].map((x) => x.at()).filter((x) => x !== null),
+        });
+      },
+    };
+    w = made;
+    byLive.set(live, w);
+  }
+  return w;
+}
+
 export interface AiSessionModel {
   detail: AiSessionDetail | null;
   /** 读不到这个会话 */
@@ -165,36 +207,27 @@ export function useAiSession(
     setSent([]);
   }, [id]);
 
-  // 订阅：每次连上（含重连）先重读，再说从哪一号接着收
+  // 订阅：每次连上（含重连）先重读，再说从哪一号接着收。同一条连接上可能同时看着几个会话（AI 同事页和工单页的
+  // 工作项话题），服务端每次 ai.watch 都整个替换，所以每次都说全部在看的（watching）
   useEffect(() => {
-    let send: ((m: unknown) => void) | null = null;
+    const all = watching(live);
+    let seen: AiSessionDetail | null = null;
+    const me: Watcher = {
+      at() {
+        const d = now.current.detail?.session.id === id ? now.current.detail : seen;
+        return d ? position(d, now.current.streaming) : null;
+      },
+    };
+    all.watchers.add(me);
     const watch = (d: AiSessionDetail | null) => {
-      const s = now.current.streaming;
-      send?.({
-        op: 'ai.watch',
-        sessions: d
-          ? [
-              {
-                session_id: d.session.id,
-                last_seq: d.head_seq,
-                ...(s
-                  ? {
-                      turn_id: s.turn,
-                      attempt: s.attempt,
-                      run_epoch: s.epoch,
-                      offset: s.text.length,
-                    }
-                  : {}),
-              },
-            ]
-          : [],
-      });
+      if (d) seen = d;
+      all.push();
     };
     const ch = live.attach({
       hello(fn) {
-        send = fn;
+        all.send = fn;
         user.current?.();
-        void load().then((d) => watch(d ?? now.current.detail));
+        void load().then((d) => watch(d));
       },
       message(m) {
         const e = m as AiWsEvent;
@@ -226,8 +259,9 @@ export function useAiSession(
     });
     if (id) void load().then((d) => d && watch(d));
     return () => {
-      // 不再看这个会话
-      send?.({ op: 'ai.watch', sessions: [] });
+      // 不再看这个会话：其余在看的照旧
+      all.watchers.delete(me);
+      all.push();
       ch.detach();
     };
   }, [live, id, load]);
