@@ -41,6 +41,8 @@ export interface TenantTableMeta {
   definerAccess: boolean;
   /** append-only for the runtime account */
   appendOnly: boolean;
+  /** the runtime account only reads it; every write goes through a SECURITY DEFINER function */
+  readOnly: boolean;
   /**
    * rows belong to one user as well (e.g. notifications): visible only to that user. With
    * ownerNullable a null owner means "everyone allowed in the workspace / project".
@@ -57,6 +59,11 @@ export interface TenantTableMeta {
    * who sees the project, a person's for that person only, the workspace's for everyone in it
    */
   levelled?: boolean;
+  /**
+   * rows that belong to a row of another table (an AI session's messages, its records; 06 §16.3):
+   * readable and writable only while that row is readable, so whoever may read the parent decides
+   */
+  within?: { table: string; column: string };
 }
 
 export const TENANT_TABLES: TenantTableMeta[] = [];
@@ -83,10 +90,12 @@ export interface TenantOptions {
   audit?: boolean;
   definerAccess?: boolean;
   appendOnly?: boolean;
+  readOnly?: boolean;
   ownerColumn?: string;
   ownerNullable?: boolean;
   visibleColumn?: string;
   levelled?: boolean;
+  within?: { table: string; column: string };
 }
 
 const ts = () => timestamp({ withTimezone: true });
@@ -107,10 +116,12 @@ export function registerTenantTable(
     audit: o.audit ?? true,
     definerAccess: o.definerAccess ?? false,
     appendOnly: o.appendOnly ?? false,
+    readOnly: o.readOnly ?? false,
     ownerColumn: o.ownerColumn,
     ownerNullable: o.ownerNullable,
     visibleColumn: o.visibleColumn,
     levelled: o.levelled,
+    within: o.within,
   });
 }
 

@@ -39,3 +39,4 @@ export * from './plugin-markets.ts';
 export * from './slots.ts';
 export * from './round-reason.ts';
 export * from './token-cost.ts';
+export * from './ai-colleague.ts';

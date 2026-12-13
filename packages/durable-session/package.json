@@ -1,0 +1,17 @@
+{
+  "name": "@cloudcraft/durable-session",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AI 会话的持久化：pi-durable 和它的 PostgreSQL 存储。全仓只有这个包引用 pi-durable（06 §16.2 D3）",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0"
+  }
+}

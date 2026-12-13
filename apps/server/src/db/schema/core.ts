@@ -193,12 +193,16 @@ export const effects = workspaceTable(
   { audit: false },
 );
 
-/** Messages written in the same transaction and delivered after commit. */
+/**
+ * Messages written in the same transaction and delivered after commit. dedupe_key (06 §16.3): the
+ * same push, mail or webhook is written once however often the writer retries.
+ */
 export const outbox = workspaceTable(
   'outbox',
   {
     topic: text().notNull(),
     payload: jsonb().notNull(),
+    dedupeKey: text(),
     attempts: integer().notNull().default(0),
     deliveredAt: ts(),
   },
@@ -206,6 +210,9 @@ export const outbox = workspaceTable(
     index('outbox_pending_idx')
       .on(t.createdAt)
       .where(sql`delivered_at is null`),
+    uniqueIndex('outbox_dedupe_key')
+      .on(t.workspaceId, t.dedupeKey)
+      .where(sql`dedupe_key is not null`),
   ],
   { audit: false },
 );

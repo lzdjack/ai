@@ -111,6 +111,10 @@ const PAIRED: Record<string, string[]> = {
   evidences: ['node_run_id'],
   // the first allowed scope is a holder's own key, which has its owner and wrapped private half
   recovery_keys: ['owner_user_id', 'encrypted_private_key'],
+  // the first allowed kind or scope is a personal one, which names its person or its session
+  ai_agent_profiles: ['user_id'],
+  constraints: ['session_id'],
+  memory_items: ['owner_user_id'],
 };
 
 /** Makes sure every tenant table has at least one row in `space`, inserting a synthetic one if needed. */
@@ -226,11 +230,11 @@ describe('越权测试（从系统表自动列出租户表）', () => {
         `select row_to_json(t) as r from ${x.name} t where ${ws} = $1 limit 1`,
         [B.workspaceId],
       );
+      const idType = x.columns.find((c) => c.name === 'id')?.type;
       const row: Record<string, unknown> = {
         ...(src.rows[0].r as Record<string, unknown>),
-        ...(x.columns.some((c) => c.name === 'id') && ws !== 'id'
-          ? { id: crypto.randomUUID() }
-          : {}),
+        // session records are numbered within their session
+        ...(ws !== 'id' && idType ? { id: idType === 'uuid' ? crypto.randomUUID() : 99 } : {}),
       };
       if (ws === 'id') row.id = B.workspaceId;
       const ins = await attempt(() =>

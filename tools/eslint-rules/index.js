@@ -68,6 +68,9 @@ function loadPluginIds() {
 
 const PLUGIN_IDS = loadPluginIds();
 
+/** 只有这个包能引用 pi-durable（docs/06 §16.2 D3）：它还是实验性的，升级和替换都只动一处 */
+const DURABLE_PACKAGE = 'packages/durable-session';
+
 const NODE_BUILTINS = new Set(builtinModules.flatMap((m) => [m, `node:${m}`]));
 
 /** 允许的依赖方向（docs/07 §2.3） */
@@ -111,6 +114,8 @@ const boundaries = {
     messages: {
       forbidden: '{{from}} 不能依赖 {{to}}（docs/07 §2.3）',
       unknown: '未知的内部包 {{spec}}',
+      durable:
+        '只有 packages/durable-session 能引用 pi-durable，要用的从它那里拿（docs/06 §16.2 D3）',
       crossRelative: '跨包引用要用包名（@cloudcraft/...），不要用相对路径穿过包目录',
       nodeBuiltin:
         '纯浏览器包不能用 Node 内置模块或 Electron（{{spec}}）；宿主能力走 HostPlatformAdapter',
@@ -130,6 +135,14 @@ const boundaries = {
       const inBrowser = from.kind === 'browser' || from.kind === 'plugin-ui';
       if (inBrowser && (NODE_BUILTINS.has(spec) || spec === 'electron')) {
         context.report({ node, messageId: 'nodeBuiltin', data: { spec } });
+        return;
+      }
+      if (
+        /^@earendil-works\/pi-durable(\/|$)/.test(spec) &&
+        from.dir !== DURABLE_PACKAGE &&
+        from.kind !== 'tools'
+      ) {
+        context.report({ node, messageId: 'durable' });
         return;
       }
       if (spec.startsWith('@cloudcraft/')) {
