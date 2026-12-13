@@ -20,42 +20,61 @@ def review_row(obj="a3f9c21", note=""):
 # =====================================================================
 # 1. AI 同事 · 主对话（首屏）
 # =====================================================================
-def p_ai():
-    """AI 同事 · 主对话（首屏）：左栏主对话 / 话题 / 任务 / 定时，中间主对话，右栏等你决定、进行中的任务、我的电脑。"""
+def ai_dot(c):
+    return f'<span style="width:8px;height:8px;border-radius:50%;background:var(--{c});flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--{c}) 18%,transparent)"></span>'
+
+
+def ai_left(sel="主对话"):
+    """AI 同事页左栏：主对话 / 话题 / 任务 / 定时。sel = 选中那一行的标题。"""
     blue_on = 'background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent)'
-    dot = lambda c: f'<span style="width:8px;height:8px;border-radius:50%;background:var(--{c});flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--{c}) 18%,transparent)"></span>'
 
     def lrow(title, sub, lead, on=False):
         st = blue_on if on else ''
         sc = 'color:rgba(255,255,255,.82)' if on else ''
         return f'<div class="row g10" style="padding:9px 10px;border-radius:12px;{st}">{lead}<div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">{title}</span><span class="f11 t3 ell" style="{sc}">{sub}</span></div></div>'
 
-    left = ['<section class="glass pn" style="width:270px;flex:none;padding:16px 10px 10px">',
+    return "".join(['<section class="glass pn" style="width:270px;flex:none;padding:16px 10px 10px">',
             f'<div class="row" style="padding:0 8px 8px"><span class="f18 w7 grow">AI 同事</span><span class="btn2 sm a-sec" style="background:var(--fill)">{I("plus",14,2.2)}新话题</span></div>',
             f'<div class="row g8" style="margin:0 6px 6px;height:var(--ctl-sm);padding:0 10px;border-radius:var(--r-sm);background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("search",14)}<span class="f12">搜索话题和任务</span></div>',
-            lrow("主对话", "今天 14:32 · 等你确认 1 张卡", f'<span class="orb" style="width:28px;height:28px">{I("spark",13,style="color:#fff")}</span>', True),
+            lrow("主对话", "今天 14:32 · 等你确认 1 张卡", f'<span class="orb" style="width:28px;height:28px">{I("spark",13,style="color:#fff")}</span>', sel == "主对话"),
             '<div class="g10h">话题</div>',
-            lrow("下周发布节奏", "昨天 · 3 条", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>'),
-            lrow("点击分组后界面卡住", "TK-20871 · 工作项话题", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>'),
+            lrow("下周发布节奏", "昨天 · 3 条", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == "下周发布节奏"),
+            lrow("点击分组后界面卡住", "TK-20871 · 工作项话题", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == "点击分组后界面卡住"),
             f'<div class="g10h">任务<span>4</span></div>',
-            lrow("复测 TK-20855", "浏览器复测中 · 4 分钟", f'<span style="width:28px;display:flex;justify-content:center">{dot("teal")}</span>'),
-            lrow("R-112 审批单加导出", "在问你 · 停在第 3 / 6 步", f'<span style="width:28px;display:flex;justify-content:center">{dot("orange")}</span>'),
-            lrow("修 TK-20833", "可能卡住 · 12 分钟没动静", f'<span style="width:28px;display:flex;justify-content:center">{dot("orange")}</span>'),
-            lrow("TK-20871 第 2 轮", "交付了 · 等你审核", f'<span style="width:28px;display:flex;justify-content:center">{dot("blue")}</span>'),
+            lrow("复测 TK-20855", "浏览器复测中 · 4 分钟", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("teal")}</span>', sel == "复测 TK-20855"),
+            lrow("R-112 审批单加导出", "在问你 · 停在第 3 / 6 步", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("orange")}</span>', sel == "R-112 审批单加导出"),
+            lrow("修 TK-20833", "可能卡住 · 12 分钟没动静", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("orange")}</span>', sel == "修 TK-20833"),
+            lrow("TK-20871 第 2 轮", "交付了 · 等你审核", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("blue")}</span>', sel == "TK-20871 第 2 轮"),
             '<div class="g10h">定时</div>',
-            lrow("每天 09:00 早报", "工作日 · 下次明天 09:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>'),
-            lrow("每周五 发布回顾", "下次 12 月 19 日 17:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>'),
-            '</section>']
+            lrow("每天 09:00 早报", "工作日 · 下次明天 09:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>', sel == "每天 09:00 早报"),
+            lrow("每周五 发布回顾", "下次 12 月 19 日 17:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>', sel == "每周五 发布回顾"),
+            '</section>'])
+
+
+def ai_line(s):
+    return f'<div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px">{I("spark",12)}</span><span class="f12 t3">{s}</span></div>'
+
+
+def ai_step(txt, s):
+    """一步：ok 做完 / run 进行中 / ask 停在这里等人 / todo 没到。"""
+    if s == "ok":
+        return f'<span class="row g6 f12 w6" style="color:var(--ink-green)">{CK()}{txt}</span>'
+    if s == "run":
+        return f'<span class="row g6 f12 w6" style="color:var(--ink-teal)"><span class="ck" style="background:var(--btn-run-bg);box-shadow:0 0 0 4px color-mix(in srgb,var(--teal) 22%,transparent)">{I("loader",11,2.6)}</span>{txt}</span>'
+    if s == "ask":
+        return f'<span class="row g6 f12 w6" style="color:var(--ink-orange)"><span class="ck" style="background:var(--btn-warn-bg);box-shadow:0 0 0 4px color-mix(in srgb,var(--orange) 22%,transparent)">{I("help",12,2.4)}</span>{txt}</span>'
+    return f'<span class="row g6 f12 t3"><span class="ck" style="background:var(--fill)"></span>{txt}</span>'
+
+
+def p_ai():
+    """AI 同事 · 主对话（首屏）：左栏主对话 / 话题 / 任务 / 定时，中间主对话，右栏等你决定、进行中的任务、我的电脑。"""
 
     def tk(tid, state, stc, btn="去审核", sec=False):
         t = T[tid]
         return trow(t, right_override="").replace('<span class="d10 ell"', f'<span class="tag tg-{stc}" style="height:17px;font-size:10.5px">{state}</span><span class="d10 ell"', 1)[:-12] + f'</div><span class="go{" sec" if sec else ""}" style="align-self:center">{btn}</span></div>'
 
-    ai_line = lambda s: f'<div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px">{I("spark",12)}</span><span class="f12 t3">{s}</span></div>'
     stat = lambda n, l, c="var(--text)": f'<div class="col" style="flex:1;padding:10px 12px;border-radius:12px;background:var(--fill)"><span class="f20 w7 num" style="color:{c};font-size:20px">{n}</span><span class="f12 t3">{l}</span></div>'
-    step = lambda txt, s: (f'<span class="row g6 f12 w6" style="color:var(--ink-green)">{CK()}{txt}</span>' if s == "ok" else
-                           f'<span class="row g6 f12 w6" style="color:var(--ink-teal)"><span class="ck" style="background:var(--btn-run-bg);box-shadow:0 0 0 4px color-mix(in srgb,var(--teal) 22%,transparent)">{I("loader",11,2.6)}</span>{txt}</span>' if s == "run" else
-                           f'<span class="row g6 f12 t3"><span class="ck" style="background:var(--fill)"></span>{txt}</span>')
+    step = ai_step
     bar = lambda c: f'<span style="width:22px;height:2px;background:{c}"></span>'
 
     main = f'''<main class="glass pn grow" style="min-width:0">
@@ -105,7 +124,7 @@ def p_ai():
         """warn：在问你、可能卡住——橙点、橙字，进度条停在原处变橙。"""
         c = ' w6" style="color:var(--ink-orange)' if warn else ' t3'
         b = ";background:var(--orange)" if warn else ""
-        return f'<div style="padding:8px 0"><div class="row g8">{dot("orange" if warn else "teal")}<span class="f13 w6 grow ell">{title}</span><span class="f12{c}">{sub}</span></div><span class="pg10"><i style="width:{pct}%{b}"></i></span></div>'
+        return f'<div style="padding:8px 0"><div class="row g8">{ai_dot("orange" if warn else "teal")}<span class="f13 w6 grow ell">{title}</span><span class="f12{c}">{sub}</span></div><span class="pg10"><i style="width:{pct}%{b}"></i></span></div>'
 
     right = aside(
         f'''<div class="card" style="padding:12px 14px"><div class="mini row g6">等你决定<span class="tag tg-b" style="height:18px;font-size:10.5px">3</span></div>
@@ -122,7 +141,61 @@ def p_ai():
   <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("monitor",16)}</span><div class="col grow" style="gap:1px"><span class="f13 w6">休眠中</span><span class="f12 t3">要开浏览器、跑命令时自动唤醒</span></div></div>
   <div class="kv2" style="margin-top:6px"><span class="t2">上次用</span><span class="f12 t3">昨天 18:20 · 打开测试环境</span></div>
   <div class="kv2"><span class="t2">登录状态</span><span class="f12 t3">保留 Tita、Jira</span></div></div>''')
-    return "".join(left) + main + right
+    return ai_left() + main + right
+
+
+def p_aitask():
+    """AI 同事 · 任务详情：中间是这个任务自己的对话（步骤、做过的事、插话、提问），右栏是来源、改动、验收检查、电脑。"""
+    bar = lambda c: f'<span style="flex:1;height:2px;min-width:10px;background:{c}"></span>'
+    steps = [("看需求", "ok"), ("定改法", "ok"), ("改代码 · 等你回答", "ask"), ("自己测一遍", "todo"), ("系统检查", "todo"), ("交给你审核", "todo")]
+    rail = "".join(ai_step(t, st) + (bar("var(--green)" if st == "ok" else "var(--hair)") if i < len(steps) - 1 else "") for i, (t, st) in enumerate(steps))
+
+    def did(icon, txt, sub, when):
+        return f'<div class="row g8" style="height:32px;padding:0 12px"><span style="color:var(--text-3);display:flex">{I(icon,14)}</span><span class="f13 w6">{txt}</span><span class="f12 t3 grow ell">{sub}</span><span class="f12 t3">{when}</span><span style="color:var(--text-3);display:flex">{I("chevr",13)}</span></div>'
+    done = lambda *rows: '<div class="col" style="padding:4px 0;border-radius:14px;background:var(--fill)">' + "".join(rows) + '</div>'
+    say = lambda t: f'<div class="f14" style="line-height:1.7">{t}</div>'
+
+    main = f'''<main class="glass pn grow" style="min-width:0">
+  <div class="row g10" style="padding:14px 22px 12px">
+    <span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--btn-warn-bg)">{I("msgq",16)}</span>
+    <div class="col grow" style="gap:1px;min-width:0"><span class="row g8"><span class="f16 w7 ell">R-112 审批单加导出</span><span class="tag tg-o" style="height:20px">在问你</span></span><span class="f12 t3 ell"><span class="t2 w6">负责人 林某</span> · AI 同事代办 · 最后活动 14:26 · 已跑 18 分钟</span></div>
+    <button class="cc-btn cc-btn-sm cc-btn-sec">{I("eye",13)}看画面</button><button class="cc-btn cc-btn-sm cc-btn-red">停止</button>
+  </div>
+  <div class="row g10" style="padding:4px 22px 14px;border-bottom:1px solid var(--hair)">{rail}</div>
+  <div class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 28px);mask-image:linear-gradient(180deg,transparent 0,#000 28px)">
+    <div class="card flat" style="padding:12px 16px">
+      <div class="row g8"><span class="f13 w7 grow">任务单</span><span class="f12 t3">按需求 R-112 整理 · 14:08</span></div>
+      <div class="f13 t2" style="margin-top:6px;line-height:1.65">审批单列表加「导出全部」，按当前筛选条件导出成表格，方便财务归档。在「审批中心」前端和服务端两个仓库里改。</div>
+    </div>
+    {ai_line("AI 同事 · 14:11")}
+    {say("列表现在只能导出当前页。我在服务端加一个导出接口，列表页加按钮，沿用现有的查看权限。")}
+    {done(did("file", "看了 9 个文件", "审批单列表、导出当前页、权限判断", "2 分钟"), did("code", "改了 3 个文件", "+86 −4 · 还没提交", "7 分钟"))}
+    <div class="col g4" style="align-items:flex-end"><div class="me" style="max-width:100%">导出的列跟列表显示的一致就行。</div><span class="f12 t3" style="padding-right:4px">插话 · AI 已读，从下一步开始照做</span></div>
+    {done(did("code", "又改了 1 个文件", "+12 −3 · 列按列表当前显示的来", "3 分钟"), did("terminal", "跑了 2 条命令", "类型检查、构建都通过", "1 分钟"))}
+    <div class="card" style="padding:14px 16px;border-radius:20px;box-shadow:0 0 0 2px color-mix(in srgb,var(--orange) 55%,transparent),0 14px 30px -18px color-mix(in srgb,var(--orange) 60%,transparent)">
+      <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-warn-bg)">{I("help",15,2.2)}</span><span class="f15 w7 grow">导出要不要带附件？</span><span class="f12 t3">14:26</span></div>
+      <div class="f13 t2" style="margin-top:8px;line-height:1.65">需求里写的是「方便财务归档」，没提附件。带附件要打成压缩包，单子多时要等几分钟。</div>
+      <div class="row g8" style="margin-top:10px"><span class="qr">只导出表格</span><span class="qr">表格加附件</span><span class="qr" style="color:var(--text-2);border-color:var(--hair)">先问提需求的人</span><span class="grow"></span><span class="f12 t3">你回答后从这一步接着做</span></div>
+    </div>
+  </div>
+  <div style="padding:6px 40px 18px">
+    <div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">回答上面的问题，或补充要求…</span>{I("mic",17,style="color:var(--text-3)")}{I("paperclip",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div>
+  </div>
+</main>'''
+
+    chk = lambda t: f'<div class="row g8" style="padding:6px 0;align-items:flex-start"><span class="ck" style="width:16px;height:16px;background:var(--fill);margin-top:1px"></span><span class="f13 t2" style="line-height:1.45">{t}</span></div>'
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">来源</span><span class="f12 lnk" style="font-weight:500">看需求 ›</span></div>
+  <div class="row g10"><span class="ic-box" style="background:var(--btn-pri-bg)">{I("list",16)}</span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6 ell">R-112 审批单加导出</span><span class="f12 t3 ell">需求 · 陈晨 提 · 审批中心</span></div></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">代码改动</span><span class="f12 lnk" style="font-weight:500">看改动 ›</span></div>
+  <div class="kv2"><span class="t2">审批中心 · 前端</span><span class="f12 t3">2 个文件 · +41 −5</span></div>
+  <div class="kv2"><span class="t2">审批中心 · 服务端</span><span class="f12 t3">2 个文件 · +57 −2</span></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">验收检查</span><span class="f12 t3" style="font-weight:500">还没开始</span></div>
+  {chk("能导出当前筛选出的全部审批单")}{chk("导出的列和列表显示的一致")}{chk("没权限看的单不会出现在表格里")}
+  <div class="f12 t3" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">由系统来跑，不由 AI 自己说通过。</div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">这个任务的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("monitor",16)}</span><div class="col grow" style="gap:1px"><span class="f13 w6">开着 · 空闲 6 分钟</span><span class="f12 t3">满 10 分钟自动休眠，改动都在</span></div></div></div>''')
+    return ai_left("R-112 审批单加导出") + main + right
 
 
 # =====================================================================
@@ -3163,6 +3236,7 @@ def p_connectors():
 
 PAGES = {
     "ai": ("AI 同事", "ai", p_ai()),
+    "ai-task": ("AI 同事 · 任务详情", "ai", p_aitask()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
     "evidence": ("证据", "chat", p_evidence()),
