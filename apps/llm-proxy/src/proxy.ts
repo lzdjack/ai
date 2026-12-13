@@ -51,16 +51,36 @@ const FORWARD_HEADERS = ['content-type', 'accept', 'anthropic-version', 'anthrop
 const REFUSED_AS_ASKED = new Set([400, 413, 422]);
 const MAX_BODY = 32 * 1024 * 1024;
 
+/**
+ * An AI session and the lease token it is held under (docs/06 §16.5 第 4 条). Once a round of a higher
+ * epoch is open, rounds of lower ones are cut off and no more of them open; those of one epoch coexist.
+ */
+export interface RoundHolder {
+  id: string;
+  epoch: number;
+}
+
 interface Round {
   upstream: LlmUpstream;
   limits: RoundLimits;
   usage: Usage;
+  holder?: RoundHolder;
+  /** aborted when the round's holder was taken over */
+  cut: AbortController;
 }
+
+/** how many holders' epochs are kept once they have no open round */
+const IDLE_HOLDERS = 10_000;
 
 export interface LlmProxy {
   server: http.Server;
-  /** false: no upstream, neither given nor the server's own */
-  openRound(token: string, limits?: Partial<RoundLimits>, upstream?: LlmUpstream): boolean;
+  /** no_upstream: neither given nor the server's own; superseded: the holder was taken over */
+  openRound(
+    token: string,
+    limits?: Partial<RoundLimits>,
+    upstream?: LlmUpstream,
+    holder?: RoundHolder,
+  ): 'opened' | 'no_upstream' | 'superseded';
   closeRound(token: string): Usage | undefined;
   usage(token: string): Usage | undefined;
 }
@@ -74,6 +94,26 @@ const authOf = (u: LlmUpstream): Record<string, string> =>
 /** @param fallback the server's own upstream; null: only rounds that bring a gateway work */
 export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
   const rounds = new Map<string, Round>();
+  /** latest epoch and open rounds of each holder, least recently opened first */
+  const holders = new Map<string, { epoch: number; open: Set<string> }>();
+
+  function take(holder: RoundHolder, token: string): boolean {
+    const known = holders.get(holder.id);
+    if (known && known.epoch > holder.epoch) return false;
+    if (known && known.epoch < holder.epoch)
+      for (const old of known.open) {
+        rounds.get(old)?.cut.abort();
+        rounds.delete(old);
+      }
+    const open = known?.epoch === holder.epoch ? known.open : new Set<string>();
+    holders.delete(holder.id);
+    holders.set(holder.id, { epoch: holder.epoch, open: open.add(token) });
+    for (const [id, h] of holders) {
+      if (holders.size <= IDLE_HOLDERS) break;
+      if (!h.open.size) holders.delete(id);
+    }
+    return true;
+  }
 
   const server = http.createServer((req, res) => {
     void handle(req, res).catch(() => {
@@ -89,7 +129,8 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
     const round = token ? rounds.get(token) : undefined;
     if (!round) return void res.writeHead(401).end();
     const { upstream } = round;
-    if (req.method !== 'POST' || req.url !== `/llm${ENDPOINT[upstream.api]}`)
+    // an SDK may add a query of its own (`?beta=true`); the upstream is not sent one
+    if (req.method !== 'POST' || req.url?.split('?')[0] !== `/llm${ENDPOINT[upstream.api]}`)
       return void res.writeHead(404).end();
     if (round.usage.requests >= round.limits.maxRequests) {
       round.usage.last_failed = false;
@@ -124,6 +165,12 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
     }
     Object.assign(headers, authOf(upstream));
 
+    // nobody reads the answer any more (a stop, a takeover): the model need not write the rest of it
+    const gone = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) gone.abort();
+    });
+    const unread = () => gone.signal.aborted || round.cut.signal.aborted;
     const started = Date.now();
     let up: Response;
     try {
@@ -131,11 +178,13 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
         method: 'POST',
         headers,
         body: new Uint8Array(body),
-        signal: AbortSignal.timeout(10 * 60_000),
+        signal: AbortSignal.any([AbortSignal.timeout(10 * 60_000), gone.signal, round.cut.signal]),
       });
     } catch (e) {
-      round.usage.failed += 1;
-      round.usage.last_failed = true;
+      if (!unread()) {
+        round.usage.failed += 1;
+        round.usage.last_failed = true;
+      }
       round.usage.ms += Date.now() - started;
       throw e;
     }
@@ -153,12 +202,16 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
     const meter = usageMeter();
     const stream = Readable.fromWeb(up.body as import('node:stream/web').ReadableStream);
     stream.on('data', (chunk: Buffer) => meter.push(chunk));
-    stream.on('end', () => addUsage(round.usage, meter.finish()));
-    stream.on('close', () => (round.usage.ms += Date.now() - started));
+    stream.on('close', () => {
+      addUsage(round.usage, meter.finish());
+      round.usage.ms += Date.now() - started;
+    });
     // the answer broke off half way: the engine sees the connection close
     stream.on('error', () => {
-      round.usage.failed += 1;
-      round.usage.last_failed = true;
+      if (!unread()) {
+        round.usage.failed += 1;
+        round.usage.last_failed = true;
+      }
       res.destroy();
     });
     stream.pipe(res);
@@ -166,11 +219,14 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
 
   return {
     server,
-    openRound(token, limits, own) {
+    openRound(token, limits, own, holder) {
       const upstream = own ?? fallback;
-      if (!upstream) return false;
+      if (!upstream) return 'no_upstream';
+      if (holder && !take(holder, token)) return 'superseded';
       rounds.set(token, {
         upstream,
+        holder,
+        cut: new AbortController(),
         limits: { ...DEFAULT_ROUND_LIMITS, ...limits },
         usage: {
           requests: 0,
@@ -182,11 +238,12 @@ export function createLlmProxy(fallback: LlmUpstream | null): LlmProxy {
           cacheRead: 0,
         },
       });
-      return true;
+      return 'opened';
     },
     closeRound(token) {
       const r = rounds.get(token);
       rounds.delete(token);
+      if (r?.holder) holders.get(r.holder.id)?.open.delete(token);
       return r?.usage;
     },
     usage: (token) => rounds.get(token)?.usage,

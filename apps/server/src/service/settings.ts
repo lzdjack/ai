@@ -1,4 +1,5 @@
 // Account settings from the unified config (docs/07 §4.5).
+import { AI_WORKER_DEFAULTS, type AiWorkerSettings } from '../ai/settings.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Config } from '@cloudcraft/config';
@@ -127,4 +128,25 @@ export const pushSettings = (c: Config): PushSettings => ({
   ...(c.CC_PUSH_FCM_URL ? { fcmUrl: c.CC_PUSH_FCM_URL } : {}),
   ...(c.CC_PUSH_FCM_AUTH ? { fcmAuth: c.CC_PUSH_FCM_AUTH } : {}),
   timeoutMs: c.CC_PUSH_TIMEOUT_MS,
+});
+
+/** Limits of the AI session workers (06 §16.4). */
+export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
+  ...AI_WORKER_DEFAULTS,
+  slots: c.CC_AI_SLOTS,
+  leaseMs: c.CC_AI_LEASE_SECONDS * 1000,
+  stopAnswerMs: c.CC_AI_STOP_ANSWER_MS,
+  turnMs: c.CC_AI_TURN_MINUTES * 60_000,
+  taskTurnMs: c.CC_AI_TASK_TURN_MINUTES * 60_000,
+  maxTurns: c.CC_AI_TURN_STEPS,
+  sameCallFailures: c.CC_AI_SAME_CALL_FAILURES,
+  modelCallMs: c.CC_AI_MODEL_TIMEOUT_SECONDS * 1000,
+  toolCallMs: c.CC_AI_TOOL_TIMEOUT_SECONDS * 1000,
+  modelRetries: c.CC_AI_MODEL_RETRIES,
+  approvalMs: {
+    foreground: c.CC_AI_APPROVAL_MINUTES * 60_000,
+    background: c.CC_AI_APPROVAL_BACKGROUND_MINUTES * 60_000,
+  },
+  contextWindow: c.CC_AI_CONTEXT_WINDOW,
+  maxOutputTokens: c.CC_AI_MAX_OUTPUT,
 });

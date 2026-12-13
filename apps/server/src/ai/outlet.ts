@@ -17,6 +17,8 @@ export interface OutletCall {
   approvalId?: string;
   envId?: string;
   credentialOwnerId?: string;
+  /** 停止或超时。在这之后的报错说明不了做没做成，所以不记「失败」，认领留着，按结果不确定处理 */
+  signal?: AbortSignal;
 }
 
 /** 出口没放行；`answer` 说明原因 */
@@ -70,7 +72,7 @@ export async function throughOutlet<T>(
       sha256(JSON.stringify([lease.workspaceId, lease.durableSessionId, call.callKey])),
     );
   } catch (e) {
-    await finish('failed');
+    if (!call.signal?.aborted) await finish('failed');
     throw e;
   }
   faultPoint('outlet:executed');

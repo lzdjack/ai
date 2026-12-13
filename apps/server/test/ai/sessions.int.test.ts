@@ -5,7 +5,7 @@ import { registerStorageConformance } from '@cloudcraft/durable-session/testing'
 import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { consumeInbox, postAiInbox, queuedInbox } from '../../src/ai/inbox.ts';
+import { postAiInbox, queuedInbox, settleInbox } from '../../src/ai/inbox.ts';
 import { argsDigest, throughOutlet, type OutletCall } from '../../src/ai/outlet.ts';
 import {
   AiLeaseLostError,
@@ -99,7 +99,7 @@ describe('租约', () => {
       'update ai_durable_sessions set wake_at = now(), min_worker_version = 2 where id = $1',
       [s.durableSessionId],
     );
-    const o = { owner: 'w', leaseMs: 60_000 };
+    const o = { owner: 'w', leaseMs: 60_000, stopAnswerMs: 60_000 };
     expect(await claimAiSession(db, { ...o, workerVersion: 1 })).toBeUndefined();
     expect((await claimAiSession(db, { ...o, workerVersion: 2 }))?.durableSessionId).toBe(
       s.durableSessionId,
@@ -122,16 +122,14 @@ describe('收件箱', () => {
     const inbox = await withAiSessionTx(db, lease, (tx) => queuedInbox(tx, s.durableSessionId));
     expect(inbox.map((m) => m.id)[0]).toBe(first.id);
     expect(inbox).toHaveLength(2);
-    await withAiSessionTx(db, lease, (tx) => consumeInbox(tx, inbox[0]!.id));
+    await withAiSessionTx(db, lease, (tx) => settleInbox(tx, inbox[0]!.id));
     await releaseAiSession(db, lease, null); // 第二条还没处理
-    const again = await claimAiSession(db, { owner: 'w', workerVersion: 0, leaseMs: 60_000 });
+    const again = await claimAiSession(db, worker);
     expect(again?.durableSessionId).toBe(s.durableSessionId);
 
-    await withAiSessionTx(db, again!, (tx) => consumeInbox(tx, inbox[1]!.id));
+    await withAiSessionTx(db, again!, (tx) => settleInbox(tx, inbox[1]!.id));
     await releaseAiSession(db, again!, null);
-    expect(
-      await claimAiSession(db, { owner: 'w', workerVersion: 0, leaseMs: 60_000 }),
-    ).toBeUndefined();
+    expect(await claimAiSession(db, worker)).toBeUndefined();
   });
 });
 
@@ -185,6 +183,7 @@ describe('隔离', () => {
   });
 });
 
+const worker = { owner: 'w', workerVersion: 0, leaseMs: 60_000, stopAnswerMs: 60_000 };
 const ok = async () => ({ value: 'ok' });
 const outletCall = (
   sessionId: string,

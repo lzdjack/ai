@@ -15,7 +15,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { sealToRunner } from '@cloudcraft/core-protocol/envelope';
 import { and, desc, eq } from 'drizzle-orm';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Orm, Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
 import { aiSettings, secretItems, users } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
@@ -36,7 +36,7 @@ export async function need(tx: Tx, userId: string) {
     throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
 }
 
-async function rowOf(tx: Tx) {
+async function rowOf(tx: Tx | Orm) {
   const [r] = await tx
     .select({ s: aiSettings, secret: secretItems })
     .from(aiSettings)
@@ -57,7 +57,7 @@ const own = (r: Awaited<ReturnType<typeof rowOf>>): ModelGateway | null =>
     : null;
 
 /** The workspace's own model for one AI step, as the executor passes it on; null: the server's. */
-export const gatewayOf = async (tx: Tx): Promise<ModelGateway | null> => own(await rowOf(tx));
+export const gatewayOf = async (tx: Tx | Orm): Promise<ModelGateway | null> => own(await rowOf(tx));
 
 /**
  * The workspace's own gateway and the model it names for the second look at deliveries (06 §5.7 item 6;

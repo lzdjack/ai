@@ -1,0 +1,55 @@
+// AI 会话工作进程的各种上限（docs/06 §16.4「默认上限」）。正式环境从 CC_AI_* 来（service/settings.ts）。
+import { AI_LEASE_DEFAULTS, type AiLeaseSettings } from './sessions.ts';
+
+export interface AiWorkerSettings extends AiLeaseSettings {
+  /** 一个进程同时带几个会话 */
+  slots: number;
+  /** 没收到通知时，多久看一次有没有活；通知丢了最多晚这么久 */
+  pollMs: number;
+  /** 单回合时长，不算等人确认的时间；任务会话另有一个 */
+  turnMs: number;
+  taskTurnMs: number;
+  /** 单回合最多几步（一步 = 模型要求调用一批工具） */
+  maxTurns: number;
+  /** 同一个调用（工具和参数都一样）连续失败几次就停 */
+  sameCallFailures: number;
+  modelCallMs: number;
+  toolCallMs: number;
+  /** 确认卡多久过期：有人在看的会话、后台会话 */
+  approvalMs: { foreground: number; background: number };
+  /** 模型一次读得下多少、写得下多少（token）；决定什么时候整理旧对话 */
+  contextWindow: number;
+  maxOutputTokens: number;
+  /** 模型请求失败（断线、限流、服务端错误）重试几次，第一次隔多久，之后翻倍 */
+  modelRetries: number;
+  modelRetryMs: number;
+  /** 同一步连着几次被进程意外退出打断就不再试 */
+  restartLimit: number;
+  /** 会话因为意外错误停下后，隔多久再试 */
+  failureBackoffMs: number;
+  /** 背景资料里最多带几条记忆、几个任务 */
+  memoryItems: number;
+  activeTasks: number;
+}
+
+const MINUTE = 60_000;
+export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
+  ...AI_LEASE_DEFAULTS,
+  slots: 20,
+  pollMs: 1_000,
+  turnMs: 30 * MINUTE,
+  taskTurnMs: 360 * MINUTE,
+  maxTurns: 200,
+  sameCallFailures: 3,
+  modelCallMs: 5 * MINUTE,
+  toolCallMs: 10 * MINUTE,
+  approvalMs: { foreground: 1440 * MINUTE, background: 30 * MINUTE },
+  contextWindow: 128_000,
+  maxOutputTokens: 16_384,
+  modelRetries: 3,
+  modelRetryMs: 2_000,
+  restartLimit: 5,
+  failureBackoffMs: 5_000,
+  memoryItems: 30,
+  activeTasks: 20,
+};

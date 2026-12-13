@@ -1040,7 +1040,10 @@ grant execute on function app_org_enter(uuid, uuid, uuid) to cc_app;
 -- session is held, so a holder that vanishes leaves the session due again once its lease runs out; only
 -- giving it back changes wake_at. The new token makes every write and outlet claim of an earlier holder
 -- fail. What that holder was let through to do and never reported is in doubt from here on.
-create or replace function sys_claim_ai_session(p_owner text, p_worker_version int, p_lease_ms int)
+-- A stop its holder has not picked up for p_stop_ms is due at once, lease or not: the holder is frozen or
+-- gone. Once per stop, so a slow successor is not robbed in turn.
+drop function if exists sys_claim_ai_session(text, int, int);
+create or replace function sys_claim_ai_session(p_owner text, p_worker_version int, p_lease_ms int, p_stop_ms int)
 returns table (workspace_id uuid, durable_session_id uuid, lease_token bigint)
 language plpgsql security definer set search_path = public, pg_temp as $$
 #variable_conflict use_column
@@ -1049,11 +1052,13 @@ declare
 begin
   update ai_durable_sessions d
   set lease_token = d.lease_token + 1, lease_owner = p_owner,
-      lease_expires_at = clock_timestamp() + p_lease_ms * interval '1 ms', updated_at = now()
+      lease_expires_at = clock_timestamp() + p_lease_ms * interval '1 ms', stop_since = null,
+      updated_at = now()
   where d.id = (
     select c.id from ai_durable_sessions c
     where c.wake_at <= clock_timestamp() and c.deleted_at is null
-      and (c.lease_expires_at is null or c.lease_expires_at <= clock_timestamp())
+      and (c.lease_expires_at is null or c.lease_expires_at <= clock_timestamp()
+        or c.stop_since <= clock_timestamp() - p_stop_ms * interval '1 ms')
       and c.min_worker_version <= p_worker_version
     order by c.wake_at
     limit 1
@@ -1183,12 +1188,12 @@ begin
   return found;
 end $$;
 
-revoke all on function sys_claim_ai_session(text, int, int) from public;
+revoke all on function sys_claim_ai_session(text, int, int, int) from public;
 revoke all on function sys_renew_ai_session(uuid, bigint, int) from public;
 revoke all on function app_enter_ai_session(uuid, bigint, boolean, int) from public;
 revoke all on function sys_claim_ai_outlet(uuid, uuid, bigint, text, uuid, text, text, text, text, uuid, uuid, uuid) from public;
 revoke all on function sys_finish_ai_outlet(uuid, uuid, bigint, text, text, text) from public;
-grant execute on function sys_claim_ai_session(text, int, int) to cc_app;
+grant execute on function sys_claim_ai_session(text, int, int, int) to cc_app;
 grant execute on function sys_renew_ai_session(uuid, bigint, int) to cc_app;
 grant execute on function app_enter_ai_session(uuid, bigint, boolean, int) to cc_app;
 grant execute on function sys_claim_ai_outlet(uuid, uuid, bigint, text, uuid, text, text, text, text, uuid, uuid, uuid) to cc_app;

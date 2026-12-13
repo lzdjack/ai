@@ -1,0 +1,43 @@
+// AI 会话的模型请求经模型代理发出（docs/06 §16.2 D14、§16.5 第 4 条）：每次请求登记一张只用一次的令牌，带着会话
+// 和它的租约令牌。换手之后新 worker 一登记，代理就掐断旧 worker 还在跑的请求，旧的也登记不了新的。
+import crypto from 'node:crypto';
+import { proxiedStreams, type ProviderStreams } from '@cloudcraft/durable-session';
+import type { Db } from '../db/client.ts';
+import { gatewayOf } from '../service/ai-settings-service.ts';
+import { ModelProxyError, type ModelProxy } from '../service/model-proxy.ts';
+import { withAiSessionTx, type AiLeaseSettings, type AiSessionLease } from './sessions.ts';
+import { NO_MODEL } from './turn-end.ts';
+
+export function sessionStreams(
+  db: Db,
+  lease: AiSessionLease,
+  proxy: ModelProxy,
+  settings: AiLeaseSettings,
+): ProviderStreams {
+  return proxiedStreams(async () => {
+    const gateway = await withAiSessionTx(db, lease, (tx) => gatewayOf(tx), settings);
+    const token = crypto.randomBytes(32).toString('hex');
+    try {
+      const [{ port }, round] = await Promise.all([
+        proxy.info(),
+        proxy.openRound(token, {
+          ...(gateway ? { gateway } : {}),
+          holder: { id: lease.durableSessionId, epoch: lease.token },
+        }),
+      ]);
+      return {
+        api: round.api,
+        model: round.model,
+        // anthropic 的 SDK 自己加 /v1，代理的三个地址就是按各家 SDK 拼出来的样子定的
+        baseUrl: `http://127.0.0.1:${port}/llm`,
+        apiKey: token,
+        close: () => void proxy.closeRound(token).catch(() => {}),
+      };
+    } catch (e) {
+      if (e instanceof ModelProxyError && e.status === 409) throw new Error(NO_MODEL, { cause: e });
+      if (e instanceof ModelProxyError) throw e;
+      // 代理没起来或正在重启：这样写会按重试规则再来
+      throw new Error('model proxy service unavailable', { cause: e });
+    }
+  });
+}

@@ -1,0 +1,149 @@
+// 会话用的模型（docs/06 §16.2 D14）：协议细节用 pi-ai，地址和凭据每次请求时才向 route 要一份，所以会话记录里
+// 只有一个固定的模型名，换网关、换模型、代理重启都不用改会话。
+import {
+  createModels,
+  createProvider,
+  lazyStream,
+  type Api,
+  type AssistantMessageEvent,
+  type Model,
+  type Models,
+  type ProviderStreams,
+} from '@earendil-works/pi-ai';
+import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy';
+import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
+import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy';
+
+export type { ProviderStreams };
+
+const PROTOCOLS = {
+  'openai-completions': openAICompletionsApi,
+  'openai-responses': openAIResponsesApi,
+  'anthropic-messages': anthropicMessagesApi,
+};
+
+/** 一次模型请求发到哪、凭什么发 */
+export interface ModelRoute {
+  api: keyof typeof PROTOCOLS;
+  model: string;
+  baseUrl: string;
+  apiKey: string;
+  /** 这次请求结束（答完、出错、被停）时调用一次 */
+  close(): void;
+}
+
+type Call = 'stream' | 'streamSimple';
+const both = (make: (call: Call) => ProviderStreams['streamSimple']): ProviderStreams => ({
+  stream: make('stream'),
+  streamSimple: make('streamSimple'),
+});
+
+/** 每次请求先问 `route` 再按它说的协议发出去；问不到就当这次请求失败，由重试规则决定要不要再来 */
+export const proxiedStreams = (route: () => Promise<ModelRoute>): ProviderStreams =>
+  both(
+    (call) => (model, context, options) =>
+      lazyStream(
+        model,
+        async () => {
+          const r = await route();
+          const real: Model<Api> = { ...model, api: r.api, id: r.model, baseUrl: r.baseUrl };
+          return ending(
+            PROTOCOLS[r.api]()[call](real, context, { ...options, apiKey: r.apiKey }),
+            () => r.close(),
+          );
+        },
+        undefined,
+        options?.signal,
+      ),
+  );
+
+async function* ending(
+  source: AsyncIterable<AssistantMessageEvent>,
+  done: () => void,
+): AsyncGenerator<AssistantMessageEvent> {
+  try {
+    yield* source;
+  } finally {
+    done();
+  }
+}
+
+export interface SessionModels {
+  models: Models;
+  ref: { provider: string; modelId: string };
+}
+
+const PROVIDER = 'cloudcraft';
+const MODEL = 'default';
+
+/**
+ * 把模型请求接成会话认得的那一个模型，并加两道控制：`enter` 在每次请求前调用（发版排空时用它挡住新请求），
+ * 返回的函数在请求结束时调用；单次请求超过 `timeoutMs` 就断开，按可重试的错误算。
+ */
+export function sessionModels(
+  streams: ProviderStreams,
+  o: {
+    contextWindow: number;
+    maxTokens: number;
+    timeoutMs: number;
+    enter(signal: AbortSignal | undefined): Promise<() => void>;
+  },
+): SessionModels {
+  const models = createModels();
+  models.setProvider(
+    createProvider({
+      id: PROVIDER,
+      name: PROVIDER,
+      auth: { apiKey: { name: PROVIDER, resolve: () => Promise.resolve({ auth: {} }) } },
+      models: [
+        {
+          id: MODEL,
+          name: MODEL,
+          provider: PROVIDER,
+          api: 'openai-completions',
+          baseUrl: '',
+          reasoning: false,
+          input: ['text', 'image'],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: o.contextWindow,
+          maxTokens: o.maxTokens,
+        },
+      ],
+      api: both(
+        (call) => (model, context, options) =>
+          lazyStream(
+            model,
+            async () => {
+              const leave = await o.enter(options?.signal);
+              const late = AbortSignal.timeout(o.timeoutMs);
+              const signal = options?.signal ? AbortSignal.any([options.signal, late]) : late;
+              return ending(
+                inTime(streams[call](model, context, { ...options, signal }), () =>
+                  Boolean(late.aborted && !options?.signal?.aborted),
+                ),
+                leave,
+              );
+            },
+            undefined,
+            options?.signal,
+          ),
+      ),
+    }),
+  );
+  return { models, ref: { provider: PROVIDER, modelId: MODEL } };
+}
+
+/** 到时间断开的请求在协议层看来是「被取消」，这里改成可重试的超时错误 */
+async function* inTime(
+  source: AsyncIterable<AssistantMessageEvent>,
+  late: () => boolean,
+): AsyncGenerator<AssistantMessageEvent> {
+  for await (const e of source)
+    yield e.type === 'error' && late()
+      ? {
+          ...e,
+          reason: 'error',
+          error: { ...e.error, stopReason: 'error', errorMessage: 'model request timed out' },
+        }
+      : e;
+}

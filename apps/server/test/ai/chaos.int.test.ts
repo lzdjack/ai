@@ -11,7 +11,8 @@ import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, type Space } from '../fixtures.ts';
 import { newAiSession, outsideWorld, type AiSession } from './seed.ts';
-import type { Script, WorkerConfig } from './worker.ts';
+import { steps } from './model.ts';
+import type { WorkerConfig } from './worker.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../../../..');
 const WORKER = path.join(import.meta.dirname, 'worker.ts');
@@ -54,9 +55,16 @@ function startWorker(o: Partial<WorkerConfig> = {}): Worker {
   const cfg: WorkerConfig = {
     appUrl: t.appUrl,
     name,
-    slots: 4,
-    leaseMs: LEASE_MS,
-    idleInTxMs: 1000,
+    settings: {
+      slots: 4,
+      leaseMs: LEASE_MS,
+      idleInTxMs: 1000,
+      pollMs: 50,
+      // 演练里同一个会话会被连着打断很多次，上限放宽，免得先撞上熔断
+      modelRetries: 50,
+      modelRetryMs: 50,
+      restartLimit: 50,
+    },
     ...o,
   };
   const proc = spawn(process.execPath, ['--import', 'tsx', WORKER, JSON.stringify(cfg)], {
@@ -100,15 +108,14 @@ async function until(what: string, ok: () => boolean | Promise<boolean>, ms = 30
 }
 const rows = async <T>(q: string, ...params: unknown[]) => (await su.query(q, params)).rows as T[];
 
-async function ask(steps: number): Promise<AiSession> {
+async function ask(n: number): Promise<AiSession> {
   const s = await newAiSession(db, S);
-  const script: Script = { steps };
   await withWorkspaceTx(db, S, (tx) =>
     postAiInbox(tx, {
       sessionId: s.sessionId,
       clientMsgId: 'ask',
       kind: 'message',
-      payload: { text: JSON.stringify(script) },
+      payload: { text: JSON.stringify(steps(n)) },
     }),
   );
   return s;
@@ -123,8 +130,8 @@ const finished = async () =>
   ).map((r) => r.id);
 const effects = (s: AiSession) =>
   rows<{ worker: string }>(
-    `select worker from test_effects where durable_session_id = $1 and tool = 'charge'`,
-    s.durableSessionId,
+    `select worker from test_effects where session_id = $1 and tool = 'charge'`,
+    s.sessionId,
   );
 const claimStatus = async (s: AiSession) =>
   (
@@ -207,7 +214,7 @@ it(
     await Promise.all(thawing);
 
     const [charges] = await rows<{ calls: number; runs: number }>(
-      `select count(distinct (durable_session_id, call_key))::int calls, count(*)::int runs
+      `select count(distinct call_key)::int calls, count(*)::int runs
        from test_effects where tool = 'charge'`,
     );
     const [writes] = await rows<{ sessions: number; commits: number; takeovers: number }>(
