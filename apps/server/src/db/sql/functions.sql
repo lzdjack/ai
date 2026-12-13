@@ -1032,3 +1032,164 @@ grant execute on function app_org_invite(uuid, uuid, text, text, int) to cc_app;
 grant execute on function app_org_pending_invites(uuid, uuid) to cc_app;
 grant execute on function app_org_workspace_names(uuid, uuid) to cc_app;
 grant execute on function app_org_enter(uuid, uuid, uuid) to cc_app;
+
+-- ---------- AI 同事：会话认领、租约、防僵尸令牌、出口认领（06 §16.4～§16.6） ----------
+
+-- Claims one AI session with work due (§16.5 step 1), as a single autocommitted statement like
+-- sys_claim_work: the lease is committed before any work starts. wake_at stays as it is while the
+-- session is held, so a holder that vanishes leaves the session due again once its lease runs out; only
+-- giving it back changes wake_at. The new token makes every write and outlet claim of an earlier holder
+-- fail. What that holder was let through to do and never reported is in doubt from here on.
+create or replace function sys_claim_ai_session(p_owner text, p_worker_version int, p_lease_ms int)
+returns table (workspace_id uuid, durable_session_id uuid, lease_token bigint)
+language plpgsql security definer set search_path = public, pg_temp as $$
+#variable_conflict use_column
+declare
+  s record;
+begin
+  update ai_durable_sessions d
+  set lease_token = d.lease_token + 1, lease_owner = p_owner,
+      lease_expires_at = clock_timestamp() + p_lease_ms * interval '1 ms', updated_at = now()
+  where d.id = (
+    select c.id from ai_durable_sessions c
+    where c.wake_at <= clock_timestamp() and c.deleted_at is null
+      and (c.lease_expires_at is null or c.lease_expires_at <= clock_timestamp())
+      and c.min_worker_version <= p_worker_version
+    order by c.wake_at
+    limit 1
+    for update skip locked
+  )
+  returning d.workspace_id, d.id, d.lease_token into s;
+  if not found then
+    return;
+  end if;
+  update ai_outlet_claims o set status = 'in_doubt', updated_at = now()
+  where o.durable_session_id = s.id and o.status = 'claimed' and o.lease_token < s.lease_token;
+  return query select s.workspace_id, s.id, s.lease_token;
+end $$;
+
+-- false: somebody else holds the session (or took it away); the worker drops it. A late renewal is
+-- fine as long as the token still stands: then nobody took over.
+create or replace function sys_renew_ai_session(p_session uuid, p_token bigint, p_lease_ms int)
+returns boolean
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  update ai_durable_sessions
+  set lease_expires_at = clock_timestamp() + p_lease_ms * interval '1 ms', updated_at = now()
+  where id = p_session and lease_token = p_token and lease_owner is not null;
+  return found;
+end $$;
+
+-- First statement of every transaction of a session's holder (§16.5 steps 2 and 3): the token must still
+-- be the session's. For a write the row stays locked until commit, so a takeover waits for it and cannot
+-- interleave; a process frozen while it holds that lock is cut off by the server after p_idle_ms. Reads
+-- and writes as the session's owner (a team colleague's session has none: then the whole workspace, like
+-- a system task).
+create or replace function app_enter_ai_session(p_session uuid, p_token bigint, p_write boolean, p_idle_ms int)
+returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  s record;
+begin
+  perform set_config('idle_in_transaction_session_timeout', p_idle_ms::text, true);
+  if p_write then
+    select d.workspace_id, d.owner_user_id into s from ai_durable_sessions d
+    where d.id = p_session and d.lease_token = p_token and d.lease_owner is not null for update;
+  else
+    select d.workspace_id, d.owner_user_id into s from ai_durable_sessions d
+    where d.id = p_session and d.lease_token = p_token and d.lease_owner is not null;
+  end if;
+  if not found then
+    raise exception 'ai session lease lost' using errcode = 'CC002';
+  end if;
+  perform set_config('app.current_workspace_id', s.workspace_id::text, true);
+  perform set_config('app.current_user_id', coalesce(s.owner_user_id::text, ''), true);
+  perform set_config('app.visible_project_ids',
+    (case when s.owner_user_id is null
+       then (select coalesce(array_agg(p.id), '{}') from projects p where p.workspace_id = s.workspace_id)
+       else app_resolve_visibility(s.owner_user_id, s.workspace_id) end)::text, true);
+end $$;
+
+-- Outlet claim (§16.5 step 4): every outlet with a side effect (executor gateway, plugin host, Git
+-- proxy, formal flow service) calls this before it acts, with what the request carried. Only 'claimed'
+-- means go ahead. An irreversible call is let through at most once, ever; the others again after a
+-- crash, their idempotency key covering the repeat (§16.6). A call under a card needs that card
+-- approved, for exactly these arguments. p_workspace is the outlet's own (its caller authenticated to
+-- it), so a call of another workspace is never claimed. The session row is locked first, like by every
+-- writer: once a takeover or a stop has committed, nothing of the old holder is claimed any more.
+create or replace function sys_claim_ai_outlet(
+  p_workspace uuid, p_durable_session uuid, p_token bigint, p_call text, p_session uuid,
+  p_tool text, p_tool_version text, p_effect text, p_digest text,
+  p_approval uuid, p_env uuid, p_credential_owner uuid
+) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  c ai_outlet_claims%rowtype;
+begin
+  perform 1 from ai_durable_sessions d
+  where d.id = p_durable_session and d.workspace_id = p_workspace and d.lease_token = p_token
+    and d.lease_owner is not null
+  for share;
+  if not found then
+    return 'lease_lost';
+  end if;
+  if p_approval is not null then
+    perform 1 from ai_approvals a
+    where a.id = p_approval and a.workspace_id = p_workspace
+      and a.durable_session_id = p_durable_session and a.call_key = p_call
+      and a.status = 'approved' and a.action_digest = p_digest
+    for share;
+    if not found then
+      return 'approval_invalid';
+    end if;
+  end if;
+  insert into ai_outlet_claims (workspace_id, durable_session_id, call_key, session_id, tool_name,
+    tool_version, effect_class, args_digest, approval_id, env_id, credential_owner_id, lease_token)
+  values (p_workspace, p_durable_session, p_call, p_session, p_tool, p_tool_version, p_effect, p_digest,
+    p_approval, p_env, p_credential_owner, p_token)
+  on conflict (durable_session_id, call_key) do nothing;
+  if found then
+    return 'claimed';
+  end if;
+  select * into c from ai_outlet_claims o
+  where o.durable_session_id = p_durable_session and o.call_key = p_call for update;
+  if c.effect_class = 'irreversible' or p_effect = 'irreversible' then
+    return 'already_claimed';
+  end if;
+  if c.tool_name <> p_tool or c.effect_class <> p_effect or c.args_digest <> p_digest then
+    return 'call_changed';
+  end if;
+  update ai_outlet_claims o
+  set status = 'claimed', lease_token = p_token, claimed_at = now(), tool_version = p_tool_version,
+      result_ref = null, updated_at = now()
+  where o.id = c.id;
+  return 'claimed';
+end $$;
+
+-- What became of a claimed call. Told by the token it was claimed under, not the session's current one:
+-- an outlet that finished after a takeover still knows what happened, which settles the doubt.
+create or replace function sys_finish_ai_outlet(
+  p_workspace uuid, p_durable_session uuid, p_token bigint, p_call text, p_status text, p_result_ref text
+) returns boolean
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if p_status not in ('succeeded', 'failed') then
+    raise exception 'bad outlet status %', p_status;
+  end if;
+  update ai_outlet_claims
+  set status = p_status, result_ref = p_result_ref, updated_at = now()
+  where durable_session_id = p_durable_session and workspace_id = p_workspace and call_key = p_call
+    and lease_token = p_token and status in ('claimed', 'in_doubt');
+  return found;
+end $$;
+
+revoke all on function sys_claim_ai_session(text, int, int) from public;
+revoke all on function sys_renew_ai_session(uuid, bigint, int) from public;
+revoke all on function app_enter_ai_session(uuid, bigint, boolean, int) from public;
+revoke all on function sys_claim_ai_outlet(uuid, uuid, bigint, text, uuid, text, text, text, text, uuid, uuid, uuid) from public;
+revoke all on function sys_finish_ai_outlet(uuid, uuid, bigint, text, text, text) from public;
+grant execute on function sys_claim_ai_session(text, int, int) to cc_app;
+grant execute on function sys_renew_ai_session(uuid, bigint, int) to cc_app;
+grant execute on function app_enter_ai_session(uuid, bigint, boolean, int) to cc_app;
+grant execute on function sys_claim_ai_outlet(uuid, uuid, bigint, text, uuid, text, text, text, text, uuid, uuid, uuid) to cc_app;
+grant execute on function sys_finish_ai_outlet(uuid, uuid, bigint, text, text, text) to cc_app;

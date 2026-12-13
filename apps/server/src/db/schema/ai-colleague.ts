@@ -1,0 +1,753 @@
+// AI 同事底座的表（docs/06 §16.3）。对话和工具的记录由 pi-durable 定格式，存在 ai_record_* 一组表里，只有
+// 存储适配包（packages/durable-session）读写；其余业务变化写各自的表。二期才用的表和字段（团队同事身份、
+// ai_inbox 的 channel / hop_count / causation_id / on_behalf_of、tenant_shards、forked_from_entry、
+// snapshot_ref）一期一起建。
+//
+// 都不进操作记录（audit: false）：会话记录本身就是 AI 的记录，安全审计走 audit_log 的哈希链。
+// 认领会话、出口认领跨空间读写，由 cc_migrator 的 SECURITY DEFINER 函数做（functions.sql「AI 同事」一节），
+// 只有它们碰的表开 definerAccess。
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  json,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+  type PgColumn,
+  type PgTableExtraConfigValue,
+} from 'drizzle-orm/pg-core';
+import {
+  ACCEPTANCE_CHECK_AUTHORS,
+  ACCEPTANCE_CHECK_KINDS,
+  AI_AGENT_KINDS,
+  AI_AGENT_STATUSES,
+  AI_APPROVAL_ORIGINS,
+  AI_APPROVAL_STATUSES,
+  AI_APPROVAL_VIA,
+  AI_COMMITMENT_KINDS,
+  AI_CONSTRAINT_SCOPES,
+  AI_EFFECT_CLASSES,
+  AI_ENV_HOLDER_KINDS,
+  AI_ENV_KINDS,
+  AI_INBOX_CHANNELS,
+  AI_INBOX_KINDS,
+  AI_INBOX_STATUSES,
+  AI_MEMORY_SCOPES,
+  AI_MEMORY_STATUSES,
+  AI_OUTLET_CLAIM_STATUSES,
+  AI_SCHEDULE_STATUSES,
+  AI_SESSION_KINDS,
+  AI_SESSION_STATUSES,
+  AI_TASK_KINDS,
+  AI_TASK_STATUSES,
+  AI_TRUST,
+  AI_WORK_ITEM_KINDS,
+  GATE_LEVELS,
+  GATE_RESULTS,
+  USER_CHANGE_KINDS,
+} from '@cloudcraft/core-protocol';
+import { enumCheck, registerTenantTable, users, workspaceTable } from './tenant.ts';
+
+const ts = () => timestamp({ withTimezone: true });
+const big = () => bigint({ mode: 'number' });
+/** rows of one session: whoever may read the session may read them */
+const ofSession = { table: 'ai_sessions', column: 'session_id' };
+const ofDurable = { table: 'ai_durable_sessions', column: 'durable_session_id' };
+/** composite FK to another table of the same workspace (the helper's UNIQUE(workspace_id, id)) */
+const sameWs = (
+  name: string,
+  ws: PgColumn,
+  col: PgColumn,
+  target: { workspaceId: PgColumn; id: PgColumn },
+) => foreignKey({ name, columns: [ws, col], foreignColumns: [target.workspaceId, target.id] });
+
+// ---------- 同事身份与会话 ----------
+
+/** 同事身份（§16.18）：个人同事一人一个，团队同事每空间一个；二期团队同事完整版沿用这张表 */
+export const aiAgentProfiles = workspaceTable(
+  'ai_agent_profiles',
+  {
+    kind: text().notNull(),
+    /** personal 才有 */
+    userId: uuid().references(() => users.id),
+    displayName: text().notNull(),
+    avatar: text(),
+    /** 空间管理员授予的权限键，和成员角色一样走 ActionGate；插件权限默认不给 */
+    grantedActions: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    settings: jsonb().notNull().default({}),
+    status: text().notNull().default('active'),
+  },
+  (t) => [
+    enumCheck('ai_agent_profiles_kind_check', 'kind', AI_AGENT_KINDS),
+    enumCheck('ai_agent_profiles_status_check', 'status', AI_AGENT_STATUSES),
+    check('ai_agent_profiles_user_check', sql`(kind = 'personal') = (user_id is not null)`),
+    uniqueIndex('ai_agent_profiles_personal_key')
+      .on(t.workspaceId, t.userId)
+      .where(sql`kind = 'personal'`),
+    uniqueIndex('ai_agent_profiles_team_key')
+      .on(t.workspaceId)
+      .where(sql`kind = 'team'`),
+  ],
+  { audit: false },
+);
+
+/**
+ * 写入单位（§16.3、§16.5）：一行一个 pi-durable 会话，同一时间只有一个进程能写，认领、续租、交接都在这一行上。
+ * 每次换手令牌加一；写记录的事务先锁这一行并核对令牌，失去会话的进程因此写不进任何东西。
+ */
+export const aiDurableSessions = workspaceTable(
+  'ai_durable_sessions',
+  {
+    ownerUserId: uuid().references(() => users.id),
+    /** 下一个记录编号；1 留给根对话 */
+    nextId: big().notNull().default(2),
+    nextSeq: big().notNull().default(1),
+    leaseToken: big().notNull().default(0),
+    leaseOwner: text(),
+    leaseExpiresAt: ts(),
+    /** 有活要干的最早时间；空表示没有 */
+    wakeAt: ts(),
+    minWorkerVersion: integer().notNull().default(0),
+    tainted: boolean().notNull().default(false),
+    taintSources: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+  },
+  (t) => [
+    index('ai_durable_sessions_wake_idx')
+      .on(t.wakeAt)
+      .where(sql`wake_at is not null and deleted_at is null`),
+  ],
+  { audit: false, definerAccess: true, ownerColumn: 'owner_user_id', ownerNullable: true },
+);
+
+/**
+ * 会话：主对话、话题、任务、定时运行、草稿、分诊。指到 pi-durable 里的一条对话；分叉出来的话题和原话题共用
+ * 一个写入单位。个人会话只有本人读得到；团队同事的会话 owner_user_id 为空，空间里都读得到。
+ */
+export const aiSessions = workspaceTable(
+  'ai_sessions',
+  {
+    durableSessionId: uuid().notNull(),
+    /** 写入单位里的哪条对话；1 是根对话 */
+    conversationId: big().notNull().default(1),
+    ownerUserId: uuid().references(() => users.id),
+    agentProfileId: uuid().notNull(),
+    kind: text().notNull(),
+    parentSessionId: uuid(),
+    /** 分叉自父会话的哪一条 */
+    forkedFromEntry: big(),
+    /** 需求或 Bug（ai_tasks.work_item_kind 说是哪种）；没有工作项为空 */
+    workItemId: uuid(),
+    taskId: uuid(),
+    status: text().notNull().default('active'),
+  },
+  (t): PgTableExtraConfigValue[] => [
+    enumCheck('ai_sessions_kind_check', 'kind', AI_SESSION_KINDS),
+    enumCheck('ai_sessions_status_check', 'status', AI_SESSION_STATUSES),
+    sameWs('ai_sessions_durable_fk', t.workspaceId, t.durableSessionId, aiDurableSessions),
+    sameWs('ai_sessions_agent_fk', t.workspaceId, t.agentProfileId, aiAgentProfiles),
+    sameWs('ai_sessions_parent_fk', t.workspaceId, t.parentSessionId, aiSessions),
+    sameWs('ai_sessions_task_fk', t.workspaceId, t.taskId, aiTasks),
+    unique('ai_sessions_conversation_key').on(t.durableSessionId, t.conversationId),
+    uniqueIndex('ai_sessions_main_key')
+      .on(t.workspaceId, t.ownerUserId)
+      .where(sql`kind = 'main' and deleted_at is null`),
+    uniqueIndex('ai_sessions_triage_key')
+      .on(t.agentProfileId, t.workItemId)
+      .where(sql`kind = 'triage' and deleted_at is null`),
+    index('ai_sessions_owner_idx').on(t.workspaceId, t.ownerUserId, t.kind),
+  ],
+  { audit: false, ownerColumn: 'owner_user_id', ownerNullable: true },
+);
+
+// ---------- pi-durable 的记录 ----------
+// 编号是会话内的整数，不是 uuid，所以不走 workspaceTable；登记、隔离策略和复合外键照样有。记录只增改、由
+// 存储适配包写，没有 rev / deleted_at（删会话时整个写入单位一起删）。正文用 json 不用 jsonb：jsonb 不收 \u0000。
+
+const record = <T extends string>(name: T) => {
+  registerTenantTable(name, 'workspace', { audit: false, within: ofDurable });
+  return name;
+};
+const recordBase = () => ({ workspaceId: uuid().notNull(), durableSessionId: uuid().notNull() });
+const recordExtra = (
+  name: string,
+  t: { workspaceId: PgColumn; durableSessionId: PgColumn },
+  ...key: [PgColumn, ...PgColumn[]]
+) => [
+  primaryKey({ name: `${name}_pkey`, columns: [t.durableSessionId, ...key] }),
+  sameWs(`${name}_session_fk`, t.workspaceId, t.durableSessionId, aiDurableSessions),
+];
+
+/** 共用编号表：一个编号只属于一类记录 */
+export const aiRecordIds = pgTable(
+  record('ai_record_ids'),
+  { ...recordBase(), id: big().notNull(), recordType: text().notNull() },
+  (t) => recordExtra('ai_record_ids', t, t.id),
+);
+
+export const aiRecordConversations = pgTable(
+  record('ai_record_conversations'),
+  {
+    ...recordBase(),
+    id: big().notNull(),
+    ownerConversationId: big(),
+    ownerTaskId: big(),
+    record: json().notNull(),
+  },
+  (t) => recordExtra('ai_record_conversations', t, t.id),
+);
+
+/** 条目；commit_seq 同一写入单位内连续递增，客户端续传用它（§16.9） */
+export const aiRecordEntries = pgTable(
+  record('ai_record_entries'),
+  {
+    ...recordBase(),
+    id: big().notNull(),
+    conversationId: big().notNull(),
+    head: big(),
+    commitSeq: big().notNull(),
+    record: json().notNull(),
+  },
+  (t) => [
+    ...recordExtra('ai_record_entries', t, t.id),
+    index('ai_record_entries_conversation_idx').on(t.durableSessionId, t.conversationId, t.id),
+    index('ai_record_entries_head_idx')
+      .on(t.durableSessionId, t.conversationId, t.id)
+      .where(sql`head is not null`),
+    index('ai_record_entries_seq_idx').on(t.durableSessionId, t.commitSeq),
+  ],
+);
+
+export const aiRecordTasks = pgTable(
+  record('ai_record_tasks'),
+  {
+    ...recordBase(),
+    id: big().notNull(),
+    conversationId: big().notNull(),
+    kind: text().notNull(),
+    status: text().notNull(),
+    abortRequested: boolean().notNull(),
+    background: boolean().notNull(),
+    record: json().notNull(),
+  },
+  (t) => [
+    ...recordExtra('ai_record_tasks', t, t.id),
+    index('ai_record_tasks_status_idx').on(t.durableSessionId, t.status, t.id),
+    index('ai_record_tasks_conversation_idx').on(t.durableSessionId, t.conversationId, t.id),
+  ],
+);
+
+export const aiRecordSubmissions = pgTable(
+  record('ai_record_submissions'),
+  {
+    ...recordBase(),
+    id: big().notNull(),
+    conversationId: big().notNull(),
+    requestId: text(),
+    status: text().notNull(),
+    record: json().notNull(),
+  },
+  (t) => [
+    ...recordExtra('ai_record_submissions', t, t.id),
+    index('ai_record_submissions_request_idx').on(
+      t.durableSessionId,
+      t.conversationId,
+      t.requestId,
+    ),
+    index('ai_record_submissions_status_idx').on(t.durableSessionId, t.status, t.id),
+  ],
+);
+
+export const aiRecordDocuments = pgTable(
+  record('ai_record_documents'),
+  {
+    ...recordBase(),
+    id: big().notNull(),
+    address: text().notNull(),
+    scope: text().notNull(),
+    kind: text().notNull(),
+    /** 建立和退役时的提交序号，不是时间 */
+    createdSeq: big().notNull(),
+    retiredSeq: big(),
+    record: json().notNull(),
+  },
+  (t) => [
+    ...recordExtra('ai_record_documents', t, t.id),
+    index('ai_record_documents_address_idx').on(t.durableSessionId, t.address, t.createdSeq),
+    index('ai_record_documents_scope_idx').on(t.durableSessionId, t.scope, t.id),
+  ],
+);
+
+export const aiRecordDocumentRevisions = pgTable(
+  record('ai_record_document_revisions'),
+  {
+    ...recordBase(),
+    documentId: big().notNull(),
+    seq: big().notNull(),
+    kind: text().notNull(),
+    version: integer().notNull(),
+    content: json().notNull(),
+  },
+  (t) => recordExtra('ai_record_document_revisions', t, t.documentId, t.seq),
+);
+
+// ---------- 投影、用户级事件、收件箱 ----------
+
+/** 投影（§16.3）：和会话提交同一事务更新；resync 直接读它 */
+export const aiSessionViews = workspaceTable(
+  'ai_session_views',
+  {
+    sessionId: uuid().notNull(),
+    throughSeq: big().notNull().default(0),
+    view: jsonb().notNull().default({}),
+  },
+  (t) => [
+    unique('ai_session_views_session_key').on(t.sessionId),
+    sameWs('ai_session_views_session_fk', t.workspaceId, t.sessionId, aiSessions),
+  ],
+  { audit: false, within: ofSession },
+);
+
+/** 用户级事件流（§16.3）：序号由提交后的中继发（同 change_stream），只有本人读得到 */
+export const userChanges = workspaceTable(
+  'user_changes',
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    userSeq: big(),
+    kind: text().notNull(),
+    refId: uuid(),
+  },
+  (t) => [
+    enumCheck('user_changes_kind_check', 'kind', USER_CHANGE_KINDS),
+    unique('user_changes_seq_key').on(t.workspaceId, t.userId, t.userSeq),
+    index('user_changes_pending_idx')
+      .on(t.createdAt)
+      .where(sql`user_seq is null`),
+  ],
+  { audit: false, ownerColumn: 'user_id' },
+);
+
+/**
+ * 待处理输入（§16.3）：写入和把 wake_at 设成现在同一事务。持有会话的 worker 取走，用 id 作 requestId 提交给
+ * pi-durable，重复取到也只生效一次。
+ */
+export const aiInbox = workspaceTable(
+  'ai_inbox',
+  {
+    sessionId: uuid().notNull(),
+    clientMsgId: text().notNull(),
+    channel: text().notNull().default('app'),
+    kind: text().notNull(),
+    /** 客户端以为正在进行的回合（pi-durable 的提交编号） */
+    expectedTurnId: big(),
+    orderNo: big().notNull(),
+    payload: jsonb().notNull().default({}),
+    status: text().notNull().default('queued'),
+    rejectReason: text(),
+    /** 二期：由哪条输入引出、替谁说、同一因果链第几跳 */
+    causationId: uuid(),
+    onBehalfOf: uuid(),
+    hopCount: integer().notNull().default(0),
+  },
+  (t) => [
+    enumCheck('ai_inbox_channel_check', 'channel', AI_INBOX_CHANNELS),
+    enumCheck('ai_inbox_kind_check', 'kind', AI_INBOX_KINDS),
+    enumCheck('ai_inbox_status_check', 'status', AI_INBOX_STATUSES),
+    sameWs('ai_inbox_session_fk', t.workspaceId, t.sessionId, aiSessions),
+    unique('ai_inbox_client_msg_key').on(t.sessionId, t.clientMsgId),
+    unique('ai_inbox_order_key').on(t.sessionId, t.orderNo),
+    index('ai_inbox_queued_idx')
+      .on(t.sessionId, t.orderNo)
+      .where(sql`status = 'queued'`),
+  ],
+  { audit: false, within: ofSession },
+);
+
+// ---------- 出口认领与确认卡 ----------
+
+/**
+ * 出口认领（§16.5 第 4 步、§16.6）：出口真正放行过什么，一个调用一行。call_key 是 pi-durable 的任务编号，崩溃重跑
+ * 不变。只由 sys_claim_ai_outlet / sys_finish_ai_outlet 写；参数和结果正文在会话记录里。
+ */
+export const aiOutletClaims = workspaceTable(
+  'ai_outlet_claims',
+  {
+    durableSessionId: uuid().notNull(),
+    callKey: text().notNull(),
+    sessionId: uuid().notNull(),
+    toolName: text().notNull(),
+    toolVersion: text().notNull(),
+    effectClass: text().notNull(),
+    argsDigest: text().notNull(),
+    approvalId: uuid(),
+    envId: uuid(),
+    credentialOwnerId: uuid().references(() => users.id),
+    leaseToken: big().notNull(),
+    claimedAt: ts().notNull().defaultNow(),
+    status: text().notNull().default('claimed'),
+    resultRef: text(),
+  },
+  (t) => [
+    enumCheck('ai_outlet_claims_effect_class_check', 'effect_class', AI_EFFECT_CLASSES),
+    enumCheck('ai_outlet_claims_status_check', 'status', AI_OUTLET_CLAIM_STATUSES),
+    sameWs('ai_outlet_claims_durable_fk', t.workspaceId, t.durableSessionId, aiDurableSessions),
+    sameWs('ai_outlet_claims_session_fk', t.workspaceId, t.sessionId, aiSessions),
+    sameWs('ai_outlet_claims_approval_fk', t.workspaceId, t.approvalId, aiApprovals),
+    sameWs('ai_outlet_claims_env_fk', t.workspaceId, t.envId, aiEnvironments),
+    unique('ai_outlet_claims_call_key').on(t.durableSessionId, t.callKey),
+  ],
+  { audit: false, definerAccess: true, readOnly: true, within: ofDurable },
+);
+
+/** 确认卡（§16.10）：过期时间必填；同一调用同时最多一张待答卡 */
+export const aiApprovals = workspaceTable(
+  'ai_approvals',
+  {
+    durableSessionId: uuid().notNull(),
+    /** 停在这张卡上的工具调用（pi-durable 的任务编号） */
+    callKey: text().notNull(),
+    sessionId: uuid().notNull(),
+    actionDigest: text().notNull(),
+    systemDescription: text().notNull(),
+    aiRationale: text(),
+    riskLevel: text().notNull(),
+    policyVersion: text().notNull(),
+    /** 合格审批人（规则或名单，AC4 定内容） */
+    eligible: jsonb().notNull().default({}),
+    origin: text().notNull(),
+    mobileAllowed: boolean().notNull().default(false),
+    strongAuth: boolean().notNull().default(false),
+    status: text().notNull().default('pending'),
+    decidedBy: uuid().references(() => users.id),
+    decidedVia: text(),
+    decidedAt: ts(),
+    expiresAt: ts().notNull(),
+    voidReason: text(),
+  },
+  (t) => [
+    enumCheck('ai_approvals_origin_check', 'origin', AI_APPROVAL_ORIGINS),
+    enumCheck('ai_approvals_status_check', 'status', AI_APPROVAL_STATUSES),
+    enumCheck('ai_approvals_decided_via_check', 'decided_via', AI_APPROVAL_VIA),
+    sameWs('ai_approvals_durable_fk', t.workspaceId, t.durableSessionId, aiDurableSessions),
+    sameWs('ai_approvals_session_fk', t.workspaceId, t.sessionId, aiSessions),
+    uniqueIndex('ai_approvals_pending_key')
+      .on(t.durableSessionId, t.callKey)
+      .where(sql`status = 'pending'`),
+  ],
+  { audit: false, definerAccess: true, within: ofSession },
+);
+
+// ---------- 电脑 ----------
+
+/**
+ * 电脑（§16.3 的 environments、§16.8）：表名带 ai_ 前缀，和项目的测试 / 生产环境表 environments 分开。
+ * env_key 如 personal:{user}、task:{ticket}，生命周期调用天然幂等。
+ */
+export const aiEnvironments = workspaceTable(
+  'ai_environments',
+  {
+    envKey: text().notNull(),
+    ownerUserId: uuid().references(() => users.id),
+    kind: text().notNull(),
+    provider: text().notNull(),
+    providerRef: text(),
+    isolationLevel: text().notNull(),
+    state: text().notNull(),
+    imageDigest: text(),
+    executorVersion: text(),
+    deviceKeyFpr: text(),
+    /** 二期 firecracker 内存快照 */
+    snapshotRef: text(),
+    lastActiveAt: ts(),
+  },
+  (t) => [
+    enumCheck('ai_environments_kind_check', 'kind', AI_ENV_KINDS),
+    unique('ai_environments_key').on(t.workspaceId, t.envKey),
+  ],
+  { audit: false, ownerColumn: 'owner_user_id', ownerNullable: true },
+);
+
+/** 电脑租约：多行；有任一未过期的就不休眠（检查和人工接手也会占着电脑） */
+export const aiEnvLeases = workspaceTable(
+  'ai_env_leases',
+  {
+    envId: uuid().notNull(),
+    holderKind: text().notNull(),
+    holderId: uuid().notNull(),
+    browserContextId: text(),
+    expiresAt: ts().notNull(),
+  },
+  (t) => [
+    enumCheck('ai_env_leases_holder_kind_check', 'holder_kind', AI_ENV_HOLDER_KINDS),
+    sameWs('ai_env_leases_env_fk', t.workspaceId, t.envId, aiEnvironments),
+    index('ai_env_leases_env_idx').on(t.envId, t.expiresAt),
+  ],
+  { audit: false },
+);
+
+// ---------- 任务、检查与判定 ----------
+
+/** 任务（§16.3、§16.12）：同一工作项同时只有一个活跃的顶层改代码任务（单一写者） */
+export const aiTasks = workspaceTable(
+  'ai_tasks',
+  {
+    workItemKind: text().notNull(),
+    workItemId: uuid(),
+    parentTaskId: uuid(),
+    workflowInstanceId: uuid(),
+    nodeRunId: uuid(),
+    kind: text().notNull(),
+    roundNo: integer().notNull().default(1),
+    ownerUserId: uuid()
+      .notNull()
+      .references(() => users.id),
+    sessionId: uuid(),
+    envId: uuid(),
+    repos: uuid()
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    baseSha: text(),
+    headSha: text(),
+    branch: text(),
+    status: text().notNull().default('active'),
+    iterationCount: integer().notNull().default(0),
+    lastActivityAt: ts(),
+  },
+  (t): PgTableExtraConfigValue[] => [
+    enumCheck('ai_tasks_work_item_kind_check', 'work_item_kind', AI_WORK_ITEM_KINDS),
+    enumCheck('ai_tasks_kind_check', 'kind', AI_TASK_KINDS),
+    enumCheck('ai_tasks_status_check', 'status', AI_TASK_STATUSES),
+    sameWs('ai_tasks_parent_fk', t.workspaceId, t.parentTaskId, aiTasks),
+    sameWs('ai_tasks_session_fk', t.workspaceId, t.sessionId, aiSessions),
+    sameWs('ai_tasks_env_fk', t.workspaceId, t.envId, aiEnvironments),
+    uniqueIndex('ai_tasks_single_writer_key')
+      .on(t.workItemId)
+      .where(
+        sql`kind = 'code' and parent_task_id is null and status = 'active' and work_item_id is not null`,
+      ),
+  ],
+  { audit: false, ownerColumn: 'owner_user_id' },
+);
+
+/** 验收检查（§16.12）：Bug 的验收检查就是复现检查（kind=repro） */
+export const acceptanceChecks = workspaceTable(
+  'acceptance_checks',
+  {
+    taskId: uuid().notNull(),
+    kind: text().notNull(),
+    authorKind: text().notNull(),
+    stepsRef: text().notNull(),
+    expectedOutcome: text().notNull(),
+    confirmedBy: uuid().references(() => users.id),
+    version: integer().notNull().default(1),
+  },
+  (t) => [
+    enumCheck('acceptance_checks_kind_check', 'kind', ACCEPTANCE_CHECK_KINDS),
+    enumCheck('acceptance_checks_author_kind_check', 'author_kind', ACCEPTANCE_CHECK_AUTHORS),
+    sameWs('acceptance_checks_task_fk', t.workspaceId, t.taskId, aiTasks),
+  ],
+  { audit: false },
+);
+
+/** 证据（§16.12）：不可改；只由检查运行器写（独立数据库账号随 AC6） */
+export const evidenceItems = workspaceTable(
+  'evidence_items',
+  {
+    taskId: uuid().notNull(),
+    checkId: uuid(),
+    commitSha: text().notNull(),
+    envImageDigest: text(),
+    command: text().notNull(),
+    exitCode: integer(),
+    logRef: text(),
+    sha256: text(),
+    producer: text().notNull(),
+  },
+  (t) => [
+    sameWs('evidence_items_task_fk', t.workspaceId, t.taskId, aiTasks),
+    sameWs('evidence_items_check_fk', t.workspaceId, t.checkId, acceptanceChecks),
+  ],
+  { audit: false, appendOnly: true },
+);
+
+/** 判定（§16.12）：同一任务、提交、策略版本只判一次 */
+export const gateVerdicts = workspaceTable(
+  'gate_verdicts',
+  {
+    taskId: uuid().notNull(),
+    commitSha: text().notNull(),
+    policyVersion: text().notNull(),
+    result: text().notNull(),
+    level: text().notNull(),
+    evidenceIds: uuid()
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    reasons: jsonb().notNull().default([]),
+  },
+  (t) => [
+    enumCheck('gate_verdicts_result_check', 'result', GATE_RESULTS),
+    enumCheck('gate_verdicts_level_check', 'level', GATE_LEVELS),
+    sameWs('gate_verdicts_task_fk', t.workspaceId, t.taskId, aiTasks),
+    unique('gate_verdicts_key').on(t.taskId, t.commitSha, t.policyVersion),
+  ],
+  { audit: false, appendOnly: true },
+);
+
+/** 草稿导出：内置审核时比对内容哈希（导出时间 = created_at） */
+export const scratchExports = workspaceTable(
+  'scratch_exports',
+  {
+    sessionId: uuid().notNull(),
+    contentSha256: text().notNull(),
+    exportedBy: uuid()
+      .notNull()
+      .references(() => users.id),
+  },
+  (t) => [sameWs('scratch_exports_session_fk', t.workspaceId, t.sessionId, aiSessions)],
+  { audit: false, appendOnly: true, within: ofSession },
+);
+
+/** AI 动作的安全审计（§16.3）：每空间一条哈希链，只追加（时间 = created_at） */
+export const auditLog = workspaceTable(
+  'audit_log',
+  {
+    seq: big().notNull(),
+    actor: text().notNull(),
+    onBehalfOf: uuid(),
+    action: text().notNull(),
+    target: text().notNull(),
+    digest: text().notNull(),
+    device: text(),
+    prevHash: text(),
+    hash: text().notNull(),
+  },
+  (t) => [unique('audit_log_seq_key').on(t.workspaceId, t.seq)],
+  { audit: false, appendOnly: true },
+);
+
+// ---------- 定时、约束、记忆、承诺 ----------
+
+/** 定时与事件触发的规则（§16.2 D13）：工具范围在创建时冻结 */
+export const schedules = workspaceTable(
+  'schedules',
+  {
+    ownerUserId: uuid().references(() => users.id),
+    agentProfileId: uuid().notNull(),
+    /** cron、事件条件等 */
+    rule: jsonb().notNull(),
+    toolScope: jsonb().notNull(),
+    status: text().notNull().default('active'),
+  },
+  (t) => [
+    enumCheck('schedules_status_check', 'status', AI_SCHEDULE_STATUSES),
+    sameWs('schedules_agent_fk', t.workspaceId, t.agentProfileId, aiAgentProfiles),
+  ],
+  { audit: false, ownerColumn: 'owner_user_id', ownerNullable: true },
+);
+
+export const scheduleFires = workspaceTable(
+  'schedule_fires',
+  {
+    scheduleId: uuid().notNull(),
+    plannedAt: ts().notNull(),
+    /** 到点写进会话的那条输入 */
+    inboxId: uuid(),
+  },
+  (t) => [
+    sameWs('schedule_fires_schedule_fk', t.workspaceId, t.scheduleId, schedules),
+    sameWs('schedule_fires_inbox_fk', t.workspaceId, t.inboxId, aiInbox),
+    unique('schedule_fires_key').on(t.scheduleId, t.plannedAt),
+  ],
+  { audit: false },
+);
+
+/** 约束清单：只收用户的原话，记着出自哪个会话的哪一条 */
+export const constraints = workspaceTable(
+  'constraints',
+  {
+    ownerUserId: uuid()
+      .notNull()
+      .references(() => users.id),
+    scope: text().notNull(),
+    /** scope=session 时是哪个会话 */
+    sessionId: uuid(),
+    text: text().notNull(),
+    sourceSessionId: uuid().notNull(),
+    sourceEntryId: big().notNull(),
+    confirmedBy: uuid().references(() => users.id),
+    expiresAt: ts(),
+  },
+  (t) => [
+    enumCheck('constraints_scope_check', 'scope', AI_CONSTRAINT_SCOPES),
+    check('constraints_session_check', sql`(scope = 'session') = (session_id is not null)`),
+    sameWs('constraints_session_fk', t.workspaceId, t.sessionId, aiSessions),
+    sameWs('constraints_source_fk', t.workspaceId, t.sourceSessionId, aiSessions),
+  ],
+  { audit: false, ownerColumn: 'owner_user_id' },
+);
+
+/** 记忆：个人的只有本人读得到，空间的（owner 为空）空间里都读得到 */
+export const memoryItems = workspaceTable(
+  'memory_items',
+  {
+    scope: text().notNull(),
+    ownerUserId: uuid().references(() => users.id),
+    text: text().notNull(),
+    sourceSessionId: uuid(),
+    sourceEntryId: big(),
+    sourceTrust: text().notNull(),
+    status: text().notNull().default('active'),
+    version: integer().notNull().default(1),
+  },
+  (t) => [
+    enumCheck('memory_items_scope_check', 'scope', AI_MEMORY_SCOPES),
+    enumCheck('memory_items_source_trust_check', 'source_trust', AI_TRUST),
+    enumCheck('memory_items_status_check', 'status', AI_MEMORY_STATUSES),
+    sameWs('memory_items_source_fk', t.workspaceId, t.sourceSessionId, aiSessions),
+    check('memory_items_owner_check', sql`(scope = 'user') = (owner_user_id is not null)`),
+  ],
+  { audit: false, ownerColumn: 'owner_user_id', ownerNullable: true },
+);
+
+/** 承诺：盯着某件事、到点提醒；属于一个会话 */
+export const commitments = workspaceTable(
+  'commitments',
+  {
+    sessionId: uuid().notNull(),
+    kind: text().notNull(),
+    target: jsonb().notNull(),
+    dueAt: ts(),
+  },
+  (t) => [
+    enumCheck('commitments_kind_check', 'kind', AI_COMMITMENT_KINDS),
+    sameWs('commitments_session_fk', t.workspaceId, t.sessionId, aiSessions),
+  ],
+  { audit: false, within: ofSession },
+);
+
+/** 按租户分库的路由（二期启用）：一期全部指向同一个库，没有行就是默认库 */
+export const tenantShards = workspaceTable(
+  'tenant_shards',
+  { dbDsnRef: text().notNull() },
+  (t) => [unique('tenant_shards_workspace_key').on(t.workspaceId)],
+  { audit: false },
+);
