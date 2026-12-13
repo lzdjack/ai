@@ -316,8 +316,13 @@ export async function transcript(
   let lastUser: AiItem | undefined;
   for (const e of shown) {
     const at = all.indexOf(e);
-    const base = { id: Number(e.id), seq: seqs.get(Number(e.id)) ?? 0 };
     const m = e.model?.[0];
+    const ts = (m as { timestamp?: number } | undefined)?.timestamp;
+    const base = {
+      id: Number(e.id),
+      seq: seqs.get(Number(e.id)) ?? 0,
+      at: typeof ts === 'number' ? new Date(ts).toISOString() : null,
+    };
     if (e.kind === 'pi.user') {
       const own = o.forkedFrom === null || Number(e.id) > o.forkedFrom;
       const before = at > 0 ? all[at - 1] : undefined;

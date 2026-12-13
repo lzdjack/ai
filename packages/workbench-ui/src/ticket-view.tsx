@@ -24,12 +24,12 @@ import {
   UsersIcon,
   useT,
 } from '@cloudcraft/ui-kit';
-import { ConfirmCard } from './assistant-card.tsx';
+import { AiCard, decidedNote } from './ai-colleague.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
 import { Checkbox, FailedChecks } from './review-parts.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
-import type { AssistantActionView } from '@cloudcraft/core-protocol';
+import type { AiApprovalOutcome } from '@cloudcraft/core-protocol';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   CitationVM,
@@ -272,12 +272,13 @@ interface ReviewActions {
   onOpenRound?: (round: number, what: 'code' | 'prev' | 'evidence' | 'log') => void;
   /** answers the Bot's open question (a quick answer or what was typed) */
   onAnswer?: (questionId: string, text: string, saveRule: boolean) => Promise<void>;
-  /** asks this ticket's AI */
+  /** asks this ticket's AI (its work-item topic); while it answers, what is sent is read at its next step */
   onAsk?: (text: string) => Promise<void>;
-  /** confirms or cancels what the ticket's AI would tell the Bot, and reads the conversation again */
-  onResolve?:
-    ((a: AssistantActionView, decision: 'confirm' | 'cancel') => Promise<void>) | undefined;
-  onExpire?: (() => void) | undefined;
+  /** answers a confirm card of the ticket's AI */
+  onDecide?:
+    ((cardId: string, decision: 'approved' | 'denied') => Promise<AiApprovalOutcome>) | undefined;
+  /** takes back what the ticket's AI has not read yet */
+  onWithdraw?: ((clientMsgId: string) => Promise<void>) | undefined;
   /** 我已在原单确认 (05 step 13) */
   onPlatformConfirm?: (() => Promise<void>) | undefined;
   /** 我来接手 (asks first), and what its card does */
@@ -515,11 +516,9 @@ function Question({
 function AiAnswer({
   item,
   onCite,
-  actions,
 }: {
   item: Extract<FlowItemVM, { kind: 'ai' }>;
   onCite: (c: CitationVM) => void;
-  actions: FlowActions;
 }) {
   const t = useT();
   return (
@@ -529,7 +528,7 @@ function AiAnswer({
       </span>
       <div className="col g10 grow" style={{ minWidth: 0 }}>
         <div className="card wb-ai">
-          {item.state === 'pending' ? (
+          {item.state === 'pending' && !item.text ? (
             <span className="f13 t3">{t('wb.ai.thinking')}</span>
           ) : (
             <div className={`f13 wb-ai-text${item.state === 'failed' ? ' is-failed' : ''}`}>
@@ -555,18 +554,12 @@ function AiAnswer({
               )}
             </div>
           ) : null}
-          <div className="f11 t3" style={{ marginTop: 6 }}>
-            {t('wb.ai.answered_note', { at: item.at })}
-          </div>
+          {item.state === 'pending' ? null : (
+            <div className="f11 t3" style={{ marginTop: 6 }}>
+              {t('wb.ai.answered_note', { at: item.at })}
+            </div>
+          )}
         </div>
-        {item.card && actions.onResolve ? (
-          <ConfirmCard
-            key={item.card.id}
-            action={item.card}
-            onResolve={(d) => actions.onResolve!(item.card!, d)}
-            onExpire={actions.onExpire ?? (() => {})}
-          />
-        ) : null}
       </div>
     </div>
   );
@@ -588,9 +581,19 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
     return (
       <AiAnswer
         item={item}
-        actions={actions}
         onCite={(c) => c.to && c.round !== null && actions.onOpenRound?.(c.round, c.to)}
       />
+    );
+  if (item.kind === 'ai_card')
+    return (
+      <div style={{ marginLeft: 40 }}>
+        <AiCard
+          card={item.card}
+          onDecide={async (d) =>
+            actions.onDecide ? decidedNote(await actions.onDecide(item.card.id, d), t) : null
+          }
+        />
+      </div>
     );
   if (item.kind === 'takeover')
     return <TakeoverCard item={item} calls={actions.takeover} onFailedLog={actions.onOpenRound} />;
@@ -665,7 +668,18 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
             ))}
           </div>
         ) : null}
-        <span className="f11 t3">{item.note}</span>
+        <span className="row g6 f11 t3">
+          {item.note}
+          {item.withdraw && actions.onWithdraw ? (
+            <button
+              type="button"
+              className="f11 w6 wb-link rv-plain"
+              onClick={() => void actions.onWithdraw!(item.withdraw!).catch(() => {})}
+            >
+              {t('aic.withdraw')}
+            </button>
+          ) : null}
+        </span>
       </div>
     );
   if (item.kind === 'supplement')
@@ -911,7 +925,7 @@ export function TicketView(
   const rule = k.composer.rule;
   // each question asks again whether its answer is worth keeping
   useEffect(() => setSaveRule(false), [answering]);
-  const blocked = sending || (!answering && k.composer.busy);
+  const blocked = sending;
   const submit = () => {
     const v = text.trim();
     if (!v || blocked) return;
@@ -924,7 +938,7 @@ export function TicketView(
   // the newest round is at the bottom: open each ticket there; an answer grows when it comes in
   const end = useRef<HTMLDivElement>(null);
   const newest = k.flow.at(-1);
-  const tail = newest?.kind === 'ai' ? newest.state : '';
+  const tail = newest?.kind === 'ai' ? `${newest.state}:${newest.text.length}` : '';
   useEffect(() => {
     // braces: scrollIntoView returns a promise in newer browsers, never hand it to React
     void end.current?.scrollIntoView({ block: 'end' });
@@ -1003,8 +1017,8 @@ export function TicketView(
                     onFixer: p.onFixer,
                     onOpenRound: p.onOpenRound,
                     onAnswer: p.onAnswer,
-                    onResolve: p.onResolve,
-                    onExpire: p.onExpire,
+                    onDecide: p.onDecide,
+                    onWithdraw: p.onWithdraw,
                     saveRule: saveRule && !!rule,
                     onPlatformConfirm: p.onPlatformConfirm,
                     onTakeover: p.onTakeover,
@@ -1065,8 +1079,8 @@ export function TicketView(
                 placeholder={t(
                   answering
                     ? 'wb.ai.placeholder_answer'
-                    : k.composer.busy
-                      ? 'wb.ai.placeholder_busy'
+                    : k.composer.running
+                      ? 'wb.ai.placeholder_steer'
                       : 'wb.ai.placeholder',
                 )}
                 onChange={(e) => setText(e.target.value)}

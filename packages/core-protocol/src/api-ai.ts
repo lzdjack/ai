@@ -61,6 +61,8 @@ export const AiItem = Type.Object({
   seq: Type.Integer(),
   kind: AiItemKind,
   text: Type.String(),
+  /** 什么时候说的（用户、AI 的话和工具结果）；其余为空 */
+  at: Nullable(Type.String()),
   /** user：这一轮只用过只读工具，能重答；动过东西的只能分叉 */
   read_only: Type.Optional(Type.Boolean()),
   /** user：这句话之后的回答有几个版本 */
@@ -92,12 +94,22 @@ export const AiQueued = Type.Object({
   text: Type.String(),
 });
 
+/** 等人确认的卡（§16.10）：要做什么由系统按工具和参数写，不是 AI 的原话 */
+export const AiApprovalCard = Type.Object({
+  id: uuid,
+  description: Type.String(),
+  risk_level: Type.String(),
+  expires_at: Type.String(),
+});
+export type AiApprovalCard = Static<typeof AiApprovalCard>;
+
 export const AiSessionDetail = Type.Object({
   session: AiSessionSummary,
   /** 正在进行的回合：编号是它第一条输入的提交编号，插话和停止带上它 */
   turn: Nullable(Type.Object({ id: Type.Integer(), state: Type.Enum(['running', 'waiting']) })),
   last_end: Nullable(Type.Object({ reason: Type.Enum([...AI_TURN_END_REASONS]) })),
   queued: Type.Array(AiQueued),
+  approvals: Type.Array(AiApprovalCard),
   items: Type.Array(AiItem),
   /** 更早的还有没有；带 `before=<最早一条的 id>` 再取 */
   has_more: Type.Boolean(),
@@ -187,6 +199,17 @@ export const UpdateAiConstraintRequest = Type.Object({
 });
 export type UpdateAiConstraintRequest = Static<typeof UpdateAiConstraintRequest>;
 
+/** 答复一张确认卡：谁答、从哪个端答都取自登录会话，不取自请求体 */
+export const AiApprovalDecision = Type.Object({ decision: Type.Enum(['approved', 'denied']) });
+export type AiApprovalDecision = Static<typeof AiApprovalDecision>;
+/** done：这次答复算数；其余是没算数的原因（已有结论、过期、作废，或你不能批） */
+export const AiApprovalOutcome = Type.Object({
+  status: Type.Enum(['done', 'approved', 'denied', 'expired', 'voided', 'not_allowed']),
+  /** 已经有结论时是谁给的 */
+  decided_by_name: Nullable(Type.String()),
+});
+export type AiApprovalOutcome = Static<typeof AiApprovalOutcome>;
+
 export const AiReceiptQuery = Type.Object({ session_id: uuid });
 
 /** WebSocket 上行：打开或重连时告诉服务端在看哪些会话、各收到第几号、正在生成的段落收到哪里 */
@@ -216,6 +239,7 @@ export type AiWsEvent =
         turn: AiSessionDetail['turn'];
         last_end: AiSessionDetail['last_end'];
         queued: AiSessionDetail['queued'];
+        approvals: AiSessionDetail['approvals'];
       };
     }
   /** 逐字增量：offset 是这段文字在本次生成里的起点（UTF-16 码元） */

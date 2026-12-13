@@ -34,7 +34,8 @@ import {
   type StatusPillProps,
 } from '@cloudcraft/ui-kit';
 import {
-  type AssistantTarget,
+  AiColleaguePage,
+  useWorkItemTopic,
   type CodeLocation,
   FixerDialog,
   IntakeMembers,
@@ -80,6 +81,7 @@ import {
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  aiCalls,
   api,
   call,
   deliveryCalls,
@@ -94,7 +96,6 @@ import {
   settingsCalls,
   ticketCalls,
 } from './api.ts';
-import { AssistantPage } from './assistant-page.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
 import {
@@ -121,7 +122,7 @@ const IMAGES: Record<string, string> = {
 
 function demoTicket(): TicketDetailVM {
   const t = structuredClone(demo.ticket) as unknown as TicketDetailVM;
-  t.composer = { answering: null, busy: false };
+  t.composer = { answering: null, running: false };
   for (const f of t.flow)
     if (f.kind === 'bot' && f.delivery)
       for (const shot of [f.delivery.before, f.delivery.after])
@@ -295,6 +296,7 @@ export function App(p: AppProps) {
 function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(ws), [ws]);
+  const aiApi = useMemo(() => aiCalls(ws), [ws]);
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
   const [items, setItems] = useState<TicketSummary[]>([]);
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
@@ -309,7 +311,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   // what the send-back dialog opens with
   const [draft, setDraft] = useState<RejectDraft | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dock, setDock] = useState<DockKind>(entry?.dock ?? 'chat');
+  const [dock, setDock] = useState<DockKind>(entry?.dock ?? 'ai');
   const [settingsProject, setSettingsProject] = useState<string | null>(entry?.projectId ?? null);
   // 设置 → 项目 → 流程模板 open for this project
   const [workflowOf, setWorkflowOf] = useState<{ id: string; name: string } | null>(null);
@@ -362,6 +364,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const [releaseTodo, setReleaseTodo] = useState<string | null>(null);
 
   const live = useLive(ws);
+  // this ticket's AI: the caller's work-item topic about it (06 §16.9)
+  const topic = useWorkItemTopic(aiApi, live, selected);
   // 设置 → 成员与身份 reads again on a member, role or department change
   const followOrg = useCallback(
     (read: () => Promise<unknown>) => live.follow(read, aboutOrg),
@@ -748,15 +752,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     },
   });
 
-  // a place in a round asked for from another page, opened once its ticket is here
-  const [place, setPlace] = useState<Extract<AssistantTarget, { kind: 'round' }> | null>(null);
-  const { openRound } = reviewTabs;
-  useEffect(() => {
-    if (!place || detail?.id !== place.id) return;
-    openRound(place.round, place.what, place.file);
-    setPlace(null);
-  }, [place, detail]);
-
   const sourceConnector = detail?.source
     ? connectors.find((c) => c.id === detail.source!.connector_id)
     : undefined;
@@ -778,7 +773,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             }
           : {}),
         issue: fixerIssue,
-        ai: thread,
+        ai: topic.model,
         release: releases ? ticketReleaseNote(releases, detail.id, t) : null,
         rolledBack: !!items.find((x) => x.id === detail.id)?.prod_rolled_back,
       })
@@ -843,31 +838,10 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     }
   };
   const openTicket = (id: string, at: TicketTab) => {
-    setPlace(null);
     if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
     setWanted(id);
     setTab(at);
     setDock('chat');
-  };
-  // a link in an answer of the global assistant
-  const openFromAssistant = (to: AssistantTarget) => {
-    switch (to.kind) {
-      case 'ticket':
-        return openTicket(to.id, 'chat');
-      case 'release':
-        return openTicket(to.id, 'release');
-      case 'round':
-        openTicket(to.id, to.what);
-        return setPlace(to);
-      case 'list':
-        return setDock('chat');
-      case 'intake':
-        setSettingsSection('sources');
-        return setDock('settings');
-      case 'settings_ai':
-        setSettingsSection('ai');
-        return setDock('settings');
-    }
   };
   const shell = {
     me,
@@ -1014,16 +988,14 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   if (dock === 'ai')
     return (
       <Shell {...shell}>
-        <AssistantPage
+        <AiColleaguePage
           key={ws}
-          ws={ws}
-          me={me}
+          calls={aiApi}
           live={live}
-          items={items}
-          sources={sourceNames}
-          projects={projects.map((x) => x.name)}
-          platform={platform}
-          onOpen={openFromAssistant}
+          me={me.display_name}
+          tickets={items}
+          sources={Object.values(sourceNames).map((x) => x.name)}
+          onOpenTicket={(id) => openTicket(id, 'chat')}
           onChanged={() => {
             void loadList();
             void loadReleases();
@@ -1110,9 +1082,16 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             onOpenRound={reviewTabs.openRound}
             onAnswer={answer}
-            onAsk={(text) => ask(text).then(() => {})}
-            onResolve={resolve}
-            onExpire={() => selected && void loadThread(selected)}
+            onAsk={topic.ask}
+            onDecide={async (id, decision) => {
+              try {
+                return await topic.model.decide(id, decision);
+              } finally {
+                if (selected) void loadDetail(selected);
+                void loadList();
+              }
+            }}
+            onWithdraw={topic.model.withdraw}
             onPlatformConfirm={platformConfirm}
             onTakeover={askTakeover}
             onRunners={() => toSettings('executors')}

@@ -1,5 +1,7 @@
-// /v1 AI 同事（docs/06 §16.9）：会话列表、新建话题、读会话、上行命令和回执、记住的要求。实时的会话事件、逐字输出走 /v1/ws。
+// /v1 AI 同事（docs/06 §16.9）：会话列表、新建话题、读会话、上行命令和回执、答复确认卡、记住的要求。实时的会话事件、逐字输出走 /v1/ws。
 import {
+  AiApprovalDecision,
+  AiApprovalOutcome,
   AiCommand,
   AiConstraint,
   AiConstraintList,
@@ -22,6 +24,7 @@ import type { AccountSettings } from '../service/account-service.ts';
 import {
   aiCommand,
   aiReceipt,
+  decideAiCard,
   createAiConstraint,
   createAiTopic,
   deleteAiConstraint,
@@ -70,6 +73,18 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
         who(req),
         (req.params as Static<typeof One>).id,
         req.query as Static<typeof AiSessionQuery>,
+      ),
+  );
+  app.post(
+    `${B}/approvals/:id/decision`,
+    { schema: { params: One, body: AiApprovalDecision, response: { 200: AiApprovalOutcome } } },
+    async (req) =>
+      decideAiCard(
+        db,
+        who(req),
+        (req.params as Static<typeof One>).id,
+        (req.body as AiApprovalDecision).decision,
+        waker,
       ),
   );
   app.post(

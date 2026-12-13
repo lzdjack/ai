@@ -193,7 +193,7 @@ String aiError(L l, String? code) => switch (code?.replaceFirst('ticket_ai.', ''
   _ => l.wbAiErrorFailed,
 };
 
-/// Why an item of a card was not run (assistant-map.ts itemError).
+/// Why an item of a card was not run (assistant-card.tsx itemError).
 String cardItemError(L l, String? code) => switch (code) {
   null => '',
   'bot_instruct.not_assignee' => l.errorBotInstructNotAssignee,

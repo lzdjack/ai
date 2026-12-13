@@ -1314,6 +1314,66 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/approvals/{id}/decision": {
+      "post": {
+        "operationId": "postWorkspacesAiApprovalsByIdDecision",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiApprovalDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiApprovalOutcome"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/commands": {
       "post": {
         "operationId": "postWorkspacesAiCommands",
@@ -11596,6 +11656,69 @@
           }
         }
       },
+      "AiApprovalCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "risk_level",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": {
+            "type": "string"
+          },
+          "risk_level": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          }
+        }
+      },
+      "AiApprovalDecision": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "enum": [
+              "approved",
+              "denied"
+            ],
+            "type": "string"
+          }
+        }
+      },
+      "AiApprovalOutcome": {
+        "type": "object",
+        "required": [
+          "status",
+          "decided_by_name"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "done",
+              "approved",
+              "denied",
+              "expired",
+              "voided",
+              "not_allowed"
+            ],
+            "type": "string"
+          },
+          "decided_by_name": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "AiCommand": {
         "oneOf": [
           {
@@ -11972,7 +12095,8 @@
           "id",
           "seq",
           "kind",
-          "text"
+          "text",
+          "at"
         ],
         "properties": {
           "id": {
@@ -11986,6 +12110,10 @@
           },
           "text": {
             "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "nullable": true
           },
           "read_only": {
             "type": "boolean"
@@ -12136,6 +12264,7 @@
           "turn",
           "last_end",
           "queued",
+          "approvals",
           "items",
           "has_more",
           "head_seq"
@@ -12189,6 +12318,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AiQueued"
+            }
+          },
+          "approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiApprovalCard"
             }
           },
           "items": {

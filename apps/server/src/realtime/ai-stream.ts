@@ -113,6 +113,7 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
           turn: live.turn,
           last_end: live.last_end,
           queued: live.queued,
+          approvals: live.approvals,
         },
       });
     });

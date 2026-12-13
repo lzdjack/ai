@@ -1,6 +1,8 @@
 // AI 同事的会话和命令（docs/06 §16.2 D1、D7，§16.9）：每人每空间一个主对话，话题各占一个写入单位；上行命令都变成
 // 收件箱里的一条，由持有会话的 worker 去做，这里只核对、登记、给回执。读会话记录走 ai/read.ts，以本人身份只读。
 import {
+  type AiApprovalDecision,
+  type AiApprovalOutcome,
   type AiCommand,
   type AiConstraint,
   type AiConstraintList,
@@ -27,10 +29,12 @@ import {
   constraints,
   tickets,
   userChanges,
+  users,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { postAiInbox } from '../ai/inbox.ts';
+import { decideAiApproval } from '../ai/approvals.ts';
 import {
   asReader,
   conversations,
@@ -237,7 +241,11 @@ async function sessionRow(r: Reader, sessionId: string): Promise<SessionRow> {
 export async function liveState(
   r: Reader,
   sessionId: string,
-): Promise<Pick<AiSessionDetail, 'turn' | 'last_end' | 'queued'> & { view: AiSessionView | null }> {
+): Promise<
+  Pick<AiSessionDetail, 'turn' | 'last_end' | 'queued' | 'approvals'> & {
+    view: AiSessionView | null;
+  }
+> {
   const [v] = await r.orm
     .select({ view: aiSessionViews.view })
     .from(aiSessionViews)
@@ -278,6 +286,7 @@ export async function liveState(
     turn: view?.turn ? { id: view.turn.id, state: view.turn.state } : null,
     last_end: view?.last_end ? { reason: view.last_end.reason } : null,
     queued,
+    approvals: view?.approvals ?? [],
   };
 }
 
@@ -304,6 +313,7 @@ export async function readAiSession(
       turn: live.turn,
       last_end: live.last_end,
       queued: live.queued,
+      approvals: live.approvals,
       items: t.items,
       has_more: t.hasMore,
       head_seq: t.headSeq,
@@ -501,6 +511,32 @@ async function firstOwnEntry(
 }
 
 /** 全部停止（D7）：我的每个会话里正在跑的回合都停下；任务和定时随 AC6、AC7 加进来 */
+/**
+ * 在 PC 上答复一张确认卡（§16.10 第 3 条）：只有第一个合格的答复算数，算数就叫醒会话。没算数时说为什么、
+ * 已有结论是谁给的。手机端的答复和端的识别随手机界面一起做（访问令牌带上端类型），这里只有 PC。
+ */
+export async function decideAiCard(
+  db: Db,
+  who: Who,
+  approvalId: string,
+  decision: AiApprovalDecision['decision'],
+  waker: AiWaker,
+): Promise<AiApprovalOutcome> {
+  const out = await withWorkspaceTx(db, who, (tx) =>
+    decideAiApproval(tx, { approvalId, decision, userId: who.userId, via: 'pc' }),
+  );
+  if (out.ok) {
+    waker.wake(out.durableSessionId);
+    return { status: 'done', decided_by_name: null };
+  }
+  if (out.reason === 'not_allowed' || !out.decidedBy)
+    return { status: out.reason, decided_by_name: null };
+  const [by] = await withWorkspaceTx(db, who, (tx) =>
+    tx.select({ name: users.displayName }).from(users).where(eq(users.id, out.decidedBy!)),
+  );
+  return { status: out.reason, decided_by_name: by?.name ?? null };
+}
+
 async function stopAll(db: Db, who: Who, id: string, waker: AiWaker): Promise<AiReceipt> {
   const woken = await withWorkspaceTx(db, who, async (tx) => {
     const running = await tx
