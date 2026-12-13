@@ -754,7 +754,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
     <div class="gal" id="pc-gal">
       <!-- 工单与审核：严格按 建单 → 3 → 3a → 3 异常 → 4 查看/打回/通过 → 13 完结；首屏 AI 同事放最前 -->
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-亮色.png" alt="AI 同事 · 主对话 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-暗色.png" alt="AI 同事 · 主对话 暗色"><figcaption><b>[首屏 · 全局入口] AI 同事 · 主对话</b> · 打开应用默认落在这里（Dock 第一个图标）：左栏主对话 / 话题 / 任务 / 定时；中间早报、任务卡（在独立电脑上跑，可看画面、插话、停止）、确认卡（15 分钟内有效，只能本人确认）；右栏等你决定、进行中的任务、我的电脑。工作台退到第二层（AC 阶段，06 §16）</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-亮色.png" alt="AI 同事 · 主对话 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-暗色.png" alt="AI 同事 · 主对话 暗色"><figcaption><b>[首屏 · 全局入口] AI 同事 · 主对话</b> · 打开应用默认落在这里（Dock 第一个图标）：左栏主对话 / 话题 / 任务 / 定时；中间早报、任务卡（写明负责人是谁、AI 同事代办，在独立电脑上跑，可看画面、插话、停止）、任务状态由系统推算（在问你、可能卡住标橙色）、确认卡（15 分钟内有效，只能本人确认）；右栏等你决定、进行中的任务、我的电脑。工作台退到第二层（AC 阶段，06 §16）</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-手动新建工单-亮色.png" alt="手动新建工单 亮色"><img class="img-d" src="reference/images/pages/PC-手动新建工单-暗色.png" alt="手动新建工单 暗色"><figcaption><b>[链路第 1～2 步 · 独立建单] 手动新建工单</b> · 点列表顶部 <code>+</code> 直接建单（不依赖 Jira / Tita），自动生成 <code>M-105</code> 入队派给 Bot，不产生原平台确认待办</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-修复中-亮色.png" alt="工单 · Bot 修复中 亮色"><img class="img-d" src="reference/images/pages/PC-工单-修复中-暗色.png" alt="工单 · Bot 修复中 暗色"><figcaption><b>[链路第 3 步] 工单 · Bot 修复中</b> · 步骤条实时进度、正在做的事和实时画面、中途补充标「已采纳」、我来接手 / 停止本轮</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-修复中-等执行器-亮色.png" alt="工单 · 修复中等执行器 亮色"><img class="img-d" src="reference/images/pages/PC-工单-修复中-等执行器-暗色.png" alt="工单 · 修复中等执行器 暗色"><figcaption><b>[链路第 3 步 · 等执行器] 工单 · 修复中等执行器</b> · 写明这一轮要哪个引擎、由哪条选模型规则定的、在线的执行器跑的是别的；给「查看执行器」「改选模型规则」，右栏照旧「我来接手」「停止本轮」</figcaption></figure>
@@ -1261,9 +1261,9 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     [78.4,13,'右侧信息栏','经过（时间线）、环境版本、各项进度，最底部是「我已在原单确认」']
   ]);
   annotate('mshot','mlegend',[
-    [5.4,16.5,'首屏 · AI 同事','打开就是主对话：大标题「AI 同事」，下面是等你决定、任务进行中、电脑状态三个胶囊；右上进话题和任务列表'],
+    [5.4,16.5,'首屏 · AI 同事','打开就是主对话：大标题「AI 同事」，下面三个胶囊是等你决定、进行中、电脑状态，有任务可能卡住时第三个换成橙色的「可能卡住」；右上进话题和任务列表'],
     [32,31,'早报','定时发到主对话：新进几张（团队同事分诊了几张）、等你审核、昨晚修好'],
-    [5.4,46,'任务卡','让 AI 办事就开一个任务，在独立的电脑上跑：步骤进度、看画面、插话、停止'],
+    [5.4,46,'任务卡','让 AI 办事就开一个任务，在独立的电脑上跑：步骤进度、负责人是谁（AI 同事代办）、看画面、插话、停止；状态由系统推算'],
     [32,63,'确认卡','要动东西先出确认卡：写清要做什么、15 分钟内有效、只能你本人确认；AI 说明单独标紫色'],
     [5.4,76,'全局 AI 输入框','蓝紫粉渐变描边，和本单 AI 的紫色标签区分开'],
     [36.3,16.5,'工单 · 大标题加状态','Tab 第 2 个：日期、大标题「工单」、头像；下面是 Bot 在线和 Tita 采集状态'],
