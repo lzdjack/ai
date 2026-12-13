@@ -31,6 +31,10 @@ export function createDb(appUrl: string, opts: { max?: number } = {}): Db {
     max: opts.max ?? 10,
     options: '-c idle_in_transaction_session_timeout=60000 -c statement_timeout=30000',
   });
+  // A connection the server cuts (restart, idle in a transaction too long) fails the query it was running,
+  // and the pool replaces it; without a listener the same error would also end the process.
+  pool.on('error', () => {});
+  pool.on('connect', (c) => c.on('error', () => {}));
   return {
     pool,
     orm: drizzle({ client: pool, schema, casing: 'snake_case' }),
