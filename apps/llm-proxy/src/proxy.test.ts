@@ -68,6 +68,54 @@ describe('模型代理', () => {
     proxy.server.close();
   });
 
+  it('会话换手：新的一登记，旧的正在收的回答就断开、上游也停，旧的再也登记不上；客户端自己走了上游也停', async () => {
+    let hungUp = 0;
+    const endless = http.createServer((req, res) => {
+      req.resume();
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const timer = setInterval(() => res.write('data: {}\n\n'), 10);
+      res.on('close', () => {
+        clearInterval(timer);
+        hungUp++;
+      });
+    });
+    const proxy = createLlmProxy({
+      api: 'openai-completions',
+      baseUrl: await listen(endless),
+      apiKey: 'k',
+      model: 'm1',
+    });
+    const base = await listen(proxy.server);
+    const ask = (token: string, signal?: AbortSignal) =>
+      fetch(`${base}/llm/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ model: 'm1' }),
+        signal,
+      });
+    const open = (token: string, id: string, epoch: number) =>
+      proxy.openRound(token, {}, undefined, { id, epoch });
+    const stopped = (n: number) => expect.poll(() => hungUp).toBe(n);
+
+    expect(open('old', 's1', 1)).toBe('opened');
+    expect(open('bystander', 's2', 1)).toBe('opened');
+    const reading = (await ask('old')).text();
+    const other = new AbortController();
+    const stays = (await ask('bystander', other.signal)).text();
+    expect(open('new', 's1', 2)).toBe('opened');
+    await expect(reading).rejects.toThrow();
+    await stopped(1);
+    expect((await ask('old')).status).toBe(401);
+    expect(open('again', 's1', 1)).toBe('superseded');
+
+    other.abort();
+    await expect(stays).rejects.toThrow();
+    await stopped(2);
+    expect(proxy.usage('bystander')).toMatchObject({ requests: 1, failed: 0 });
+    proxy.server.close();
+    endless.close();
+  });
+
   it('最后一次请求模型有没有答上来：答了、被轮次上限拦下、请求本身被拒不算；报错、半路断、连不上算', async () => {
     let answer: (res: http.ServerResponse) => void = (res) => res.end('{}');
     const model = http.createServer((req, res) => {

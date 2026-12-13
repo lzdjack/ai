@@ -2,7 +2,7 @@
 // loopback port (behind the relay on Docker Desktop; a per-round Unix socket on Linux later), and
 // executors register round tokens over a control Unix socket that only this OS user can open.
 // Control API (JSON): GET /info → {api, model, port, key}; POST /rounds/open {token, max_requests?,
-// max_tokens?, gateway?} → {api, model}; POST /rounds/close {token} → usage; POST /try {gateway?}.
+// max_tokens?, gateway?, holder?} → {api, model}, 410 when the holder was taken over; POST /rounds/close {token} → usage; POST /try {gateway?}.
 //
 // A workspace's own gateway arrives as {envelope, model}: address, protocol and API key sealed to this
 // process's X25519 key (docs/06 §2.10 llm_gateway), so whoever stores or forwards it cannot read it,
@@ -102,6 +102,8 @@ export async function startLlmProxy(o: {
         gateway?: GatewayRef;
         /** another model of the server's own upstream (the second look at deliveries, 06 §5.7) */
         model?: unknown;
+        /** the AI session the request is for, and its lease token (06 §16.5 第 4 条) */
+        holder?: { id?: unknown; epoch?: unknown };
       };
       try {
         p = JSON.parse(body) as typeof p;
@@ -136,8 +138,12 @@ export async function startLlmProxy(o: {
             ...(typeof p.max_tokens === 'number' ? { maxTokens: p.max_tokens } : {}),
           },
           u ?? undefined,
+          typeof p.holder?.id === 'string' && typeof p.holder.epoch === 'number'
+            ? { id: p.holder.id, epoch: p.holder.epoch }
+            : undefined,
         );
-        if (!opened || !u) return json(409, { error: 'no model is set up' });
+        if (opened === 'superseded') return json(410, { error: 'the session was taken over' });
+        if (opened === 'no_upstream' || !u) return json(409, { error: 'no model is set up' });
         return json(200, { api: u.api, model: u.model });
       }
       if (req.method === 'POST' && req.url === '/rounds/close')
