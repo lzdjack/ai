@@ -1,0 +1,236 @@
+// AI 同事用插件的工具（docs/06 §16.16）：先搜到本人能用的工具和参数；管理员放行的读工具马上跑，
+// 别的要先出确认卡、批准后才调插件，读工具的入口调不了它。工作进程是正式代码，模型是假的，插件是测试插件。
+import os from 'node:os';
+import path from 'node:path';
+import type { AiCommand, AiSessionView } from '@cloudcraft/core-protocol';
+import type { AddressInfo } from 'node:net';
+import pg from 'pg';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { decideAiApproval } from '../../src/ai/approvals.ts';
+import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
+import { effectPolicy } from '../../src/ai/tools.ts';
+import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
+import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
+import { workTools } from '../../src/ai/work-tools.ts';
+import { buildApp } from '../../src/app.ts';
+import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
+import { roleBindings, roles, tickets, workItems } from '../../src/db/schema/index.ts';
+import { insertRow } from '../../src/db/write.ts';
+import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
+import {
+  aiCommand,
+  listAiSessions,
+  readAiSession,
+  type Who,
+} from '../../src/service/ai-colleague-service.ts';
+import { toolName } from '../../src/service/assistant-plugins.ts';
+import { signAccessToken } from '../../src/service/auth-crypto.ts';
+import type { PluginSettings } from '../../src/service/plugin-event-service.ts';
+import { createTestDb, type TestDb } from '../db.ts';
+import { seedSpace, servePlugins, testAccounts, testSources } from '../fixtures.ts';
+import { asked, scriptedModel, type Script } from './model.ts';
+
+const ID = 'test-plugin';
+const PLUGIN = path.resolve(
+  import.meta.dirname,
+  '../../../../fixtures/plugins/test-plugin/index.ts',
+);
+const STATUS = toolName(`${ID}.status`);
+const ASK = toolName(`${ID}.ask`);
+
+let t: TestDb;
+let db: Db;
+let su: pg.Pool;
+let waker: AiWaker;
+let A: Who;
+let worker: AiWorker;
+let workerDb: Db;
+let notes: Notifications;
+let server: ReturnType<typeof buildApp>;
+let stopPlugins: (() => Promise<void>) | undefined;
+let token = '';
+const errors: unknown[] = [];
+const sources = testSources();
+const { settings } = testAccounts();
+const plugins: PluginSettings = {
+  hostUrl: 'http://127.0.0.1:9/v1/host',
+  timeoutMs: 2000,
+  attempts: 2,
+  retrySeconds: 1,
+  concurrency: 4,
+  stepTimeoutMs: 4000,
+  stepAttempts: 2,
+};
+
+async function ok(method: string, url: string, payload?: unknown) {
+  const res = await server.inject({
+    method: method as 'GET',
+    url: `/v1/workspaces/${A.workspaceId}${url}`,
+    payload: payload as object,
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (res.statusCode >= 300) throw new Error(`${method} ${url}: ${res.statusCode} ${res.body}`);
+  return (res.body ? res.json() : {}) as Record<string, unknown>;
+}
+
+beforeAll(async () => {
+  t = await createTestDb();
+  db = createDb(t.appUrl);
+  waker = aiWaker(db);
+  su = new pg.Pool({ connectionString: t.superUrl, max: 2 });
+  const S = await seedSpace(db, 'work-plugins');
+  A = { userId: S.userId, workspaceId: S.workspaceId };
+  stopPlugins = await servePlugins(db, sources, [PLUGIN]);
+  server = buildApp({
+    db,
+    runner: { leaseSeconds: 30, pollMs: 100 },
+    accounts: settings,
+    sources,
+    plugins,
+  });
+  await server.listen({ host: '127.0.0.1', port: 0 });
+  plugins.hostUrl = `http://127.0.0.1:${(server.server.address() as AddressInfo).port}/v1/host`;
+  token = signAccessToken(settings, A.userId);
+  await withWorkspaceTx(db, A, async (tx, ctx) => {
+    await insertRow(tx, ctx, tickets, { projectId: S.projectId, title: 'Alarm', seqNo: 7 });
+    const asker = await insertRow(tx, ctx, roles, {
+      key: 'asker',
+      name: '发起人',
+      permissions: ['core:tickets:view'],
+    });
+    for (const at of [
+      { scopeType: 'workspace' },
+      { scopeType: 'project', scopeId: S.projectId },
+    ] as const)
+      await insertRow(tx, ctx, roleBindings, { userId: A.userId, roleId: asker.id, ...at });
+  });
+  await ok('POST', `/modules/${ID}/install`, {
+    host_scopes: ['tickets:read', 'storage.get', 'tickets.requestConfirm'],
+  });
+  // 插件自己的权限装上时谁都没有，给了角色才有
+  const asker = (
+    (await ok('GET', '/roles')).items as { id: string; key: string; rev: number }[]
+  ).find((r) => r.key === 'asker')!;
+  await ok('PATCH', `/roles/${asker.id}`, {
+    rev: asker.rev,
+    permissions: ['core:tickets:view', `ext:${ID}:records:write`],
+  });
+  await ok('PUT', `/modules/${ID}/assistant-reads`, { tools: ['status'] });
+
+  workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 20 });
+  notes = notifications(workerDb);
+  worker = await startAiWorker({
+    db: workerDb,
+    settings: { ...AI_WORKER_DEFAULTS, modelRetryMs: 100, failureBackoffMs: 200 },
+    name: 'worker',
+    notifications: notes,
+    tools: workTools({ db: workerDb, sources, plugins, evidenceDir: os.tmpdir() }),
+    policy: effectPolicy,
+    streams: () => scriptedModel,
+    onError: (e) => errors.push(e),
+  });
+}, 120_000);
+afterEach(() => {
+  expect(errors.splice(0).slice(0, 3)).toEqual([]);
+});
+afterAll(async () => {
+  await worker?.stop(1000);
+  await notes?.close();
+  await workerDb?.close();
+  await stopPlugins?.();
+  await server?.close();
+  await db?.close();
+  await su?.end();
+  await t?.drop();
+});
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until<T>(
+  what: string,
+  get: () => Promise<T | undefined | false | null>,
+  ms = 15_000,
+) {
+  for (const end = Date.now() + ms; ; await wait(20)) {
+    const x = await get();
+    if (x) return x;
+    if (Date.now() > end)
+      throw new Error(`${what}: timed out; errors: ${errors.map(String).join()}`);
+  }
+}
+let n = 0;
+const say = (sessionId: string, script: Script) =>
+  aiCommand(
+    db,
+    A,
+    {
+      type: 'send',
+      session_id: sessionId,
+      mode: 'auto',
+      text: JSON.stringify(script),
+      client_msg_id: `p${++n}`,
+    } as AiCommand,
+    waker,
+  );
+const ended = (id: string, k: number) =>
+  until(`${k} answers`, async () => {
+    const d = await readAiSession(db, A, id, {});
+    const answers = d.items.filter((x) => x.kind === 'assistant' && !x.aborted).length;
+    return !d.turn && !d.queued.length && answers >= k && d;
+  });
+const lastAsked = () => asked.at(-1)!.messages.join('\n');
+const callsMade = () =>
+  withWorkspaceTx(db, A, async (tx) =>
+    (await tx.select().from(workItems)).filter((w) => w.kind === 'plugin_call'),
+  );
+
+describe('AI 同事用插件的工具', () => {
+  it('搜到工具和参数，放行的读工具马上跑，写工具要先确认', async () => {
+    const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!;
+    await say(main.id, {
+      calls: [
+        [{ name: 'search_tools', args: { text: 'status confirm 状态 确认' } }],
+        [{ name: 'plugin_read', args: { tool: STATUS, ticket: 'M-7' } }],
+        [{ name: 'plugin_read', args: { tool: ASK, ticket: 'M-7' } }],
+      ],
+    });
+    await ended(main.id, 1);
+    const seen = lastAsked();
+    expect(seen).toContain(STATUS);
+    expect(seen).toContain('"runs_at_once":false');
+    expect(seen).toContain('确认编号');
+    expect(seen).toContain('状态正常 M-7');
+    expect(seen).toContain('Not done: capability.needs_confirmation');
+    const before = (await callsMade()).length;
+
+    await say(main.id, {
+      calls: [
+        [{ name: 'plugin_act', args: { tool: ASK, ticket: 'M-7', arguments: { key: 'k1' } } }],
+      ],
+    });
+    const card = await until('a card', async () => {
+      const { rows } = await su.query<{ view: AiSessionView }>(
+        'select view from ai_session_views where session_id = $1',
+        [main.id],
+      );
+      const v = rows[0]?.view;
+      return v?.turn?.state === 'waiting' && v.approvals[0];
+    });
+    expect(card.description).toContain('"key":"k1"');
+    expect(await callsMade()).toHaveLength(before);
+    await withWorkspaceTx(db, A, (tx) =>
+      decideAiApproval(tx, {
+        approvalId: card.id,
+        decision: 'approved',
+        userId: A.userId,
+        via: 'pc',
+      }),
+    );
+    waker.wake(
+      (await su.query('select durable_session_id from ai_sessions where id = $1', [main.id]))
+        .rows[0].durable_session_id,
+    );
+    await ended(main.id, 2);
+    expect(lastAsked()).toContain('已请人确认');
+    expect(await callsMade()).toHaveLength(before + 1);
+  });
+});

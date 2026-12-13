@@ -5958,5 +5958,9 @@
   "er.kind.kept": "670ec25af841",
   "er.foot.off": "272f5c654425",
   "er.foot.on": "3b69b4d3660a",
-  "er.view_only": "8c52a340ac98"
+  "er.view_only": "8c52a340ac98",
+  "ai.card.send_back": "5548bac619cb",
+  "ai.card.tell_bot": "bfbc93e7e02c",
+  "ai.card.plugin": "abcc60da03fb",
+  "ai.card.plugin_act": "a290f2a98d05"
 }

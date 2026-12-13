@@ -25,6 +25,7 @@ import {
   aiSessions,
   aiSessionViews,
   constraints,
+  tickets,
   userChanges,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
@@ -183,10 +184,43 @@ export async function createAiTopic(
   who: Who,
   req: CreateAiTopicRequest,
 ): Promise<AiSessionSummary> {
-  const row = await withWorkspaceTx(db, who, (tx) =>
-    newSession(tx, who, { kind: 'topic', title: req.title, workItemId: req.work_item_id }),
-  );
-  return summary(row, null);
+  const workItemId = req.work_item_id;
+  if (!workItemId) {
+    const row = await withWorkspaceTx(db, who, (tx) =>
+      newSession(tx, who, { kind: 'topic', title: req.title }),
+    );
+    return summary(row, null);
+  }
+  // 工作项话题（§16.1）：看得见这张单才能开；已经有了就回到原来那个
+  const row = await withWorkspaceTx(db, who, async (tx) => {
+    const [t] = await tx
+      .select({ title: tickets.title })
+      .from(tickets)
+      .where(and(eq(tickets.id, workItemId), isNull(tickets.deletedAt)));
+    if (!t) throw new NotFoundError();
+    const mine = () =>
+      tx
+        .select()
+        .from(aiSessions)
+        .where(
+          and(
+            eq(aiSessions.kind, 'topic'),
+            eq(aiSessions.ownerUserId, who.userId),
+            eq(aiSessions.workItemId, workItemId),
+            isNull(aiSessions.parentSessionId),
+            isNull(aiSessions.deletedAt),
+          ),
+        );
+    const [had] = await mine();
+    if (had) return had;
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('cc:ai_work_item'), hashtext(${who.userId + workItemId}))`,
+    );
+    const [raced] = await mine();
+    return raced ?? newSession(tx, who, { kind: 'topic', title: req.title ?? t.title, workItemId });
+  });
+  const live = await asReader(db, who, (r) => liveState(r, row.id));
+  return summary(row, live.view);
 }
 
 /** 以本人身份读会话行：别人的会话、已删的都当不存在 */

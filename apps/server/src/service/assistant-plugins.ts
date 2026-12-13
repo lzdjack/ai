@@ -161,6 +161,10 @@ export function searchTools(
         plugin: pluginOf(x),
         title: x.c.title ?? x.c.name,
         description: (x.c.description ?? '').slice(0, SAYS_CHARS),
+        // AI 同事没有按人变化的工具表（§16.16）：找到的工具连同参数、要不要确认一起交给模型
+        runs_at_once: x.direct,
+        projects: x.projects.map((p) => p.name),
+        arguments: objectSchema(x.c.input_schema),
       })),
       note: found.length
         ? 'these tools and the other tools of their plugins can be called now'
@@ -249,7 +253,7 @@ export async function planUse(
 export const useLabel = (u: PluginUse) =>
   tr('global_ai.step.plugin', { name: u.call.module_name, title: u.call.title });
 
-const resultOf = (r: McpToolResult) => {
+export const resultOf = (r: McpToolResult) => {
   const structured = r.structuredContent ? JSON.stringify(r.structuredContent) : '';
   return {
     text: textOf(r).slice(0, RESULT_CHARS),
