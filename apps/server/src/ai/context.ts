@@ -3,7 +3,8 @@
 import { GenerationTask, hook, LiveDoc, type ConversationId } from '@cloudcraft/durable-session';
 import { and, desc, eq, gt, isNotNull, isNull, or } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
-import { aiTasks, constraints, memoryItems } from '../db/schema/index.ts';
+import { aiTasks, constraints, memoryItems, tickets } from '../db/schema/index.ts';
+import { ticketName } from '../service/assistant-action-service.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { AiToolSession } from './tools.ts';
 
@@ -70,8 +71,18 @@ async function readBackground(
     .limit(s.activeTasks);
   const list = (title: string, lines: string[]) =>
     lines.length ? `${title}\n${lines.map((x) => `- ${x}`).join('\n')}` : '';
+  // 工作项话题（§16.1）：在哪张单上问的；单子的内容随时会变，要用时让模型自己查
+  const [about] = session.workItemId
+    ? await tx
+        .select({ seqNo: tickets.seqNo, externalKey: tickets.externalKey, title: tickets.title })
+        .from(tickets)
+        .where(eq(tickets.id, session.workItemId))
+    : [];
   return {
     standing: [
+      about
+        ? `This topic is about ticket ${ticketName(about)}: ${flat(about.title)}. Read it with read_ticket for its current state.`
+        : '',
       list(
         'Standing instructions from the person:',
         rules.map((x) =>

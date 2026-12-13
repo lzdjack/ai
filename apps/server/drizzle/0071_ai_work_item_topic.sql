@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "ai_sessions_work_item_key" ON "ai_sessions" USING btree ("workspace_id","owner_user_id","work_item_id") WHERE kind = 'topic' and work_item_id is not null and parent_session_id is null and deleted_at is null;

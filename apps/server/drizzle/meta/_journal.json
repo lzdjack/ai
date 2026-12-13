@@ -498,6 +498,13 @@
       "when": 1797181177925,
       "tag": "0070_ai_topics",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797185795727,
+      "tag": "0071_ai_work_item_topic",
+      "breakpoints": true
     }
   ]
 }

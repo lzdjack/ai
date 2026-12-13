@@ -5958,5 +5958,9 @@
   "ex.fp.key": "空间密钥",
   "ex.fp.key.offline": "没连上平台",
   "ex.fp.key.given": "已交给它",
-  "ex.fp.key.waiting": "等托管人核对"
+  "ex.fp.key.waiting": "等托管人核对",
+  "ai.card.send_back": "打回 {ticket} 第 {round} 轮，意见：{comment}",
+  "ai.card.tell_bot": "让 Bot 在 {ticket} 第 {round} 轮照这句做：{instruction}",
+  "ai.card.plugin": "用插件工具 {tool} 查 {about}",
+  "ai.card.plugin_act": "用插件工具 {tool} 处理 {about}，参数：{arguments}"
 }

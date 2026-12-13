@@ -171,6 +171,12 @@ export const aiSessions = workspaceTable(
     uniqueIndex('ai_sessions_main_key')
       .on(t.workspaceId, t.ownerUserId)
       .where(sql`kind = 'main' and deleted_at is null`),
+    // 工作项话题：同一个人、同一张单只有一个，从单子页再点进来回到它（分叉出来的不算）
+    uniqueIndex('ai_sessions_work_item_key')
+      .on(t.workspaceId, t.ownerUserId, t.workItemId)
+      .where(
+        sql`kind = 'topic' and work_item_id is not null and parent_session_id is null and deleted_at is null`,
+      ),
     uniqueIndex('ai_sessions_triage_key')
       .on(t.agentProfileId, t.workItemId)
       .where(sql`kind = 'triage' and deleted_at is null`),

@@ -5958,5 +5958,9 @@
   "er.kind.kept": "Kept",
   "er.foot.off": "Once turned on, deleted files cannot be recovered",
   "er.foot.on": "Deleted files cannot be recovered; the ticket shows \"Past retention\"",
-  "er.view_only": "Only project managers can change this"
+  "er.view_only": "Only project managers can change this",
+  "ai.card.send_back": "Send {ticket} back on round {round} with this comment: {comment}",
+  "ai.card.tell_bot": "Have the Bot on {ticket}, round {round}, do this: {instruction}",
+  "ai.card.plugin": "Use plugin tool {tool} on {about}",
+  "ai.card.plugin_act": "Use plugin tool {tool} on {about} with: {arguments}"
 }

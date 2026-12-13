@@ -22,6 +22,9 @@ import type { StepDoor } from './step-door.ts';
 
 export interface AiToolCall {
   sessionId: string;
+  /** 以谁的身份办：会话主人（团队同事的会话为空），在哪个空间 */
+  userId: string | null;
+  workspaceId: string;
   /** 同一个调用每次都一样，目标系统靠它认出重来 */
   idempotencyKey: string;
   /** 停止或超时；真正在干活的一方应当跟着停 */
@@ -53,6 +56,8 @@ export interface AiToolSession {
   ownerUserId: string | null;
   kind: AiSessionKind;
   taskId: string | null;
+  /** 工作项话题：关于哪张单 */
+  workItemId: string | null;
 }
 
 export type AiVerdict =
@@ -115,7 +120,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         output: [{ type: 'text' as const, text }],
         isError,
       });
-      const { id: sessionId } = await d.session(api.conversationId);
+      const { id: sessionId, ownerUserId } = await d.session(api.conversationId);
       const approvalId = await api.memo<string>(CARD, context);
       const late = AbortSignal.timeout(d.settings.toolCallMs);
       const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, late]) : late;
@@ -134,7 +139,13 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
             signal,
           },
           async (idempotencyKey) => {
-            const r = await t.run(args, { sessionId, idempotencyKey, signal });
+            const r = await t.run(args, {
+              sessionId,
+              userId: ownerUserId,
+              workspaceId: d.lease.workspaceId,
+              idempotencyKey,
+              signal,
+            });
             return { value: r.text, resultRef: r.resultRef };
           },
         );

@@ -366,7 +366,7 @@ export async function draftPluginCall(
 }
 
 /** Runs one item of a confirmed card with the service a person's click runs. */
-async function runItem(
+export async function runItem(
   tx: Tx,
   ctx: ActorCtx,
   connectors: ConnectorSources,

@@ -13,7 +13,7 @@ import type { Db } from '../../src/db/client.ts';
 
 type ToolName = 'charge' | 'lookup' | 'slow' | 'broken';
 /** 内置工具（core-tools.ts）要带自己的参数 */
-type Call = ToolName | { name: string; args: Record<string, string | number> };
+type Call = ToolName | { name: string; args: Parameters<typeof fauxToolCall>[1] };
 export interface Script {
   /** 一项是一批同时要求的调用 */
   calls: Call[][];

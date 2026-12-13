@@ -9,6 +9,7 @@ import { configureGitAddresses } from '@cloudcraft/kernel-git';
 import { runAiPool } from './ai/pool.ts';
 import { sessionStreams } from './ai/models.ts';
 import { effectPolicy } from './ai/tools.ts';
+import { workTools } from './ai/work-tools.ts';
 import { startAiWorker } from './ai/worker.ts';
 import { buildApp } from './app.ts';
 import { buildSandboxApp } from './app-sandbox.ts';
@@ -109,8 +110,12 @@ if (role === 'ai-worker' || role === 'all') {
     db,
     settings,
     notifications: notifications(db),
-    // the tools come with the features that need them (AC3 onwards)
-    tools: [],
+    tools: workTools({
+      db,
+      sources,
+      plugins: pluginSettings(c),
+      evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
+    }),
     policy: effectPolicy,
     streams: (lease) => sessionStreams(db, lease, proxy, settings),
     onError: (e, session) => console.error('cc-ai', session, e),
