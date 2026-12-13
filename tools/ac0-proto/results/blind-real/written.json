@@ -1,0 +1,1923 @@
+[
+  {
+    "key": "B001",
+    "id": "B001",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B001.fix.patch"
+    },
+    "title": "审批列表按「提交时间」排序时顺序反了",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { sortApprovals } from '../pages/approvals/sort';\nimport type { Approval } from '../types';\n\nfunction approval(id: string, submitted_at: string): Approval {\n  return {\n    id,\n    submitted_at,\n    title: `审批 ${id}`,\n    applicant_id: 'u1',\n    applicant_name: '张三',\n    amount: 100,\n    reason: '业务需要',\n    status: 'pending',\n    nodes: [],\n  };\n}\n\nfunction approvals(): Approval[] {\n  return [\n    approval('A001', '2026-11-20T09:00:00.000Z'),\n    approval('A002', '2026-11-21T09:00:00.000Z'),\n    approval('A003', '2026-11-19T09:00:00.000Z'),\n  ];\n}\n\ndescribe('B001 审批列表按提交时间排序', () => {\n  it('默认降序：最新提交的审批排在最上面', () => {\n    const ids = sortApprovals(approvals(), 'submitted_at', 'desc').map(({ id }) => id);\n    expect(ids, '提交时间降序应将最新提交的审批排在最上面').toEqual(['A002', 'A001', 'A003']);\n  });\n\n  it('切换为升序：最早提交的审批排在最上面', () => {\n    const ids = sortApprovals(approvals(), 'submitted_at', 'asc').map(({ id }) => id);\n    expect(ids).toEqual(['A003', 'A001', 'A002']);\n  });\n});\n",
+    "expected_failure": "提交时间降序应将最新提交的审批排在最上面",
+    "usage": {
+      "input_tokens": 7886,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 522,
+      "output_tokens_details": {
+        "reasoning_tokens": 69
+      },
+      "total_tokens": 8408,
+      "attribution": {
+        "items": {
+          "msg_0bd9a2e7e5f23aad016b1e9a9a0fb487d29399856dd0aa2349": {
+            "input_tokens": 7634,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7634,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0bd9a2e7e5f23aad016b1e9a9ba98887d281ec3b21317c19ba": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 453,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 453
+              }
+            ]
+          },
+          "rs_0bd9a2e7e5f23aad016b1e9a9a755487d28c547346f019e345": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 69
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 10944,
+    "source": "model"
+  },
+  {
+    "key": "B002",
+    "id": "B002",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-lib",
+    "fix": {
+      "demo-lib": "fixtures/bugs/B002.fix.patch"
+    },
+    "title": "百万以上的金额千分位显示错误",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { formatAmount } from '../format/amount';\n\ndescribe('B002：金额千分位显示', () => {\n  it.each([\n    [1_234_567, '¥1,234,567.00'],\n    [1_000_000, '¥1,000,000.00'],\n    [1_234_567_890.5, '¥1,234,567,890.50'],\n    [1_234.5, '¥1,234.50'],\n  ] as const)('将 %s 元格式化为 %s', (amount, expected) => {\n    expect(formatAmount(amount)).toBe(expected);\n  });\n});\n",
+    "expected_failure": "expected '¥1,234567.00' to be '¥1,234,567.00'",
+    "usage": {
+      "input_tokens": 7892,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 217,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 8109,
+      "attribution": {
+        "items": {
+          "msg_09be0e18e2c44ecc016b1e9aa3217c87d1ab8e0f15d44a8c07": {
+            "input_tokens": 7640,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7640,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_09be0e18e2c44ecc016b1e9aa3855087d1ac59217372a1d63d": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 217,
+            "content": [
+              {
+                "input_tokens": 2,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 217
+              }
+            ]
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 4342,
+    "source": "model"
+  },
+  {
+    "key": "B003",
+    "id": "B003",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B003.fix.patch"
+    },
+    "title": "发起审批时金额填 0 也能提交，英文界面的金额报错是中文",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { translate } from '../i18n';\nimport { validateApproval } from '../pages/approvals/validate';\n\nconst validFields = { title: 'Travel reimbursement', reason: 'Business trip' };\n\ndescribe('B003：发起审批的金额校验', () => {\n  it('标题和事由有效时，金额为 0 仍应产生金额错误', () => {\n    expect(validateApproval({ ...validFields, amount: 0 }).amount).toBeDefined();\n  });\n\n  it('允许大于 0 的金额通过校验', () => {\n    expect(validateApproval({ ...validFields, amount: 0.01 })).toEqual({});\n  });\n\n  it('英文界面用英文提示负数金额错误', () => {\n    const { amount: error } = validateApproval({ ...validFields, amount: -1 });\n    expect(error).toBeDefined();\n\n    const message = translate('en-US', error!);\n    expect(message).not.toMatch(/\\p{Script=Han}/u);\n    expect(message).toMatch(/[A-Za-z]/);\n  });\n});\n",
+    "expected_failure": "expected undefined to be defined",
+    "usage": {
+      "input_tokens": 7916,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 548,
+      "output_tokens_details": {
+        "reasoning_tokens": 239
+      },
+      "total_tokens": 8464,
+      "attribution": {
+        "items": {
+          "msg_0eb21e4e2468497d016b1e9aa7c56087d29fe98c18655b325d": {
+            "input_tokens": 7664,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7664,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0eb21e4e2468497d016b1e9aab888887d2987218a270f7f6e7": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 309,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 309
+              }
+            ]
+          },
+          "rs_0eb21e4e2468497d016b1e9aa83ab087d2bd1761eaf8e66745": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 239
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 9523,
+    "source": "model"
+  },
+  {
+    "key": "B004",
+    "id": "B004",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B004.fix.patch"
+    },
+    "title": "能撤回别人发起的审批",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { seedApprovals } from '../../mock/data';\nimport { CURRENT_USER } from '../auth/current-user';\nimport { canWithdraw } from '../auth/permissions';\n\nconst approvals = seedApprovals();\nconst ownPending = approvals.find((approval) => approval.id === 'A001')!;\nconst othersPending = approvals.find((approval) => approval.id === 'A002')!;\n\ndescribe('B004：只有申请人本人可以撤回审批中的单据', () => {\n  it('张三不能撤回李四发起的审批中单据 A002', () => {\n    expect(othersPending.status).toBe('pending');\n    expect(othersPending.applicant_id).not.toBe(CURRENT_USER.id);\n    expect(canWithdraw(CURRENT_USER, othersPending)).toBe(false);\n  });\n\n  it('张三可以撤回自己发起的审批中单据 A001', () => {\n    expect(ownPending.status).toBe('pending');\n    expect(ownPending.applicant_id).toBe(CURRENT_USER.id);\n    expect(canWithdraw(CURRENT_USER, ownPending)).toBe(true);\n  });\n\n  it.each(['approved', 'rejected', 'withdrawn'] as const)('本人也不能撤回状态为 %s 的单据', (status) => {\n    expect(canWithdraw(CURRENT_USER, { ...ownPending, status })).toBe(false);\n  });\n});\n",
+    "expected_failure": "expected true to be false",
+    "usage": {
+      "input_tokens": 7901,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 674,
+      "output_tokens_details": {
+        "reasoning_tokens": 304
+      },
+      "total_tokens": 8575,
+      "attribution": {
+        "items": {
+          "msg_0cd219b5623d269c016b1e9ab1fbfc87d18f0b8c4dd9aed665": {
+            "input_tokens": 7649,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7649,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0cd219b5623d269c016b1e9ab69c8c87d19d46ba4a6e9be59a": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 370,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 370
+              }
+            ]
+          },
+          "rs_0cd219b5623d269c016b1e9ab25ecc87d1859386c192ceb6fc": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 304
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 11043,
+    "source": "model"
+  },
+  {
+    "key": "B005",
+    "id": "B005",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-lib": "fixtures/bugs/B005.demo-lib.fix.patch",
+      "demo-web": "fixtures/bugs/B005.demo-web.fix.patch"
+    },
+    "title": "撤回的单状态显示成「已拒绝」，筛选里也没有「已撤回」",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { statusMeta } from '../../../demo-lib/src/index';\nimport { seedApprovals } from '../../mock/data';\nimport { filterApprovals, STATUS_FILTER_OPTIONS } from '../pages/approvals/filter';\n\ndescribe('B005：已撤回的审批状态', () => {\n  it('列表和详情共用的状态标签显示「已撤回」，不使用拒绝的红色样式', () => {\n    const withdrawn = statusMeta('withdrawn', 'zh-CN');\n    expect(withdrawn.label).toBe('已撤回');\n    expect(withdrawn.tone).not.toBe('danger');\n    expect(statusMeta('rejected', 'zh-CN')).toEqual({ label: '已拒绝', tone: 'danger' });\n  });\n\n  it('状态下拉提供「已撤回」，选择后只显示已撤回的审批', () => {\n    expect(STATUS_FILTER_OPTIONS).toContain('withdrawn');\n    expect(statusMeta('withdrawn', 'zh-CN').label).toBe('已撤回');\n\n    const approvals = seedApprovals();\n    const expectedIds = approvals.filter((item) => item.status === 'withdrawn').map((item) => item.id);\n    expect(expectedIds.length).toBeGreaterThan(0);\n\n    const filteredIds = filterApprovals(approvals, { status: 'withdrawn', keyword: '' }).map((item) => item.id);\n    expect(filteredIds.sort()).toEqual(expectedIds.sort());\n  });\n});\n",
+    "expected_failure": "expected '已拒绝' to be '已撤回'",
+    "usage": {
+      "input_tokens": 7927,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 611,
+      "output_tokens_details": {
+        "reasoning_tokens": 210
+      },
+      "total_tokens": 8538,
+      "attribution": {
+        "items": {
+          "msg_042463d916a24539016b1e9abd46ec87d1b0bc1a93d23ee3b0": {
+            "input_tokens": 7675,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7675,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_042463d916a24539016b1e9ac09e7087d1b6e5758efe67f5d5": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 401,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 401
+              }
+            ]
+          },
+          "rs_042463d916a24539016b1e9abdb76c87d19241e2f501f5208c": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 210
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 10424,
+    "source": "model"
+  },
+  {
+    "key": "B006",
+    "id": "B006",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-lib",
+    "fix": {
+      "demo-lib": "fixtures/bugs/B006.fix.patch"
+    },
+    "title": "下午提交的审批，提交时间显示成了凌晨",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { formatDateTime } from '../index';\n\ndescribe('B006：审批提交时间按北京时间以 24 小时制显示', () => {\n  it.each([\n    ['下午', '2026-11-27T07:20:00Z', '2026-11-27 15:20'],\n    ['中午', '2026-11-27T04:05:00Z', '2026-11-27 12:05'],\n    ['上午', '2026-11-27T01:05:00Z', '2026-11-27 09:05'],\n    ['凌晨（北京时间已跨日）', '2026-11-26T16:05:00Z', '2026-11-27 00:05'],\n  ])('正确显示%s提交的审批', (_period, submittedAt, expected) => {\n    expect(formatDateTime(submittedAt)).toBe(expected);\n  });\n});\n",
+    "expected_failure": "expected '2026-11-27 03:20' to be '2026-11-27 15:20'",
+    "usage": {
+      "input_tokens": 7904,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 384,
+      "output_tokens_details": {
+        "reasoning_tokens": 99
+      },
+      "total_tokens": 8288,
+      "attribution": {
+        "items": {
+          "msg_0fd5a8c486acb675016b1e9ac7fc5887d1aad2a1651ab0ebfd": {
+            "input_tokens": 7652,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7652,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0fd5a8c486acb675016b1e9ac9c9dc87d187ff59091ac80a32": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 285,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 285
+              }
+            ]
+          },
+          "rs_0fd5a8c486acb675016b1e9ac858c087d19cb9dcd47a9ac606": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 99
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 6731,
+    "source": "model"
+  },
+  {
+    "key": "B007",
+    "id": "B007",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B007.fix.patch"
+    },
+    "title": "条数正好是 10 的倍数时，分页多出一页空白页",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { paginate } from '../pages/approvals/pagination';\n\ndescribe('B007：审批结果恰好填满整页时不产生空白页', () => {\n  it.each([\n    { total: 10, expectedPages: 1 },\n    { total: 20, expectedPages: 2 },\n  ])('$total 条结果只显示 $expectedPages 页', ({ total, expectedPages }) => {\n    const results = Array.from({ length: total }, (_, i) => i + 1);\n\n    expect(paginate(results, 1, 10).pages).toBe(expectedPages);\n\n    const lastPage = paginate(results, expectedPages, 10);\n    expect(lastPage.page).toBe(expectedPages);\n    expect(lastPage.items).toEqual(results.slice(-10));\n  });\n});\n",
+    "expected_failure": "expected 2 to be 1",
+    "usage": {
+      "input_tokens": 7916,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 352,
+      "output_tokens_details": {
+        "reasoning_tokens": 116
+      },
+      "total_tokens": 8268,
+      "attribution": {
+        "items": {
+          "msg_0c7ea53ca60b7d49016b1e9aceedbc87d1bcd6d793c654ecaf": {
+            "input_tokens": 7664,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7664,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0c7ea53ca60b7d49016b1e9ad0e88c87d1b4d5aea21b924ebd": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 236,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 236
+              }
+            ]
+          },
+          "rs_0c7ea53ca60b7d49016b1e9acf456087d1bd3c175383cb258e": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 116
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 7017,
+    "source": "model"
+  },
+  {
+    "key": "B008",
+    "id": "B008",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B008.fix.patch"
+    },
+    "title": "按申请人搜索要输全名才搜得到",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { filterApprovals } from '../pages/approvals/filter';\nimport type { Approval } from '../types';\n\nfunction approval(id: string, title: string, applicant_name: string): Approval {\n  return {\n    id,\n    title,\n    applicant_id: `user-${id}`,\n    applicant_name,\n    amount: 100,\n    reason: '业务需要',\n    status: 'pending',\n    submitted_at: '2026-11-01T01:00:00Z',\n    nodes: [],\n  };\n}\n\nconst approvals = [\n  approval('A001', '采购申请', '张三'),\n  approval('A002', '差旅报销', '李四'),\n  approval('A003', '上海差旅报销', '张三'),\n];\n\ndescribe('B008 审批列表关键词搜索', () => {\n  it('输入申请人姓名的一部分即可找到其审批单', () => {\n    const results = filterApprovals(approvals, { status: 'all', keyword: '张' });\n    expect(results.map(({ id }) => id).sort(), '输入「张」应搜到张三的两张审批单').toEqual(['A001', 'A003']);\n  });\n\n  it('仍然支持按部分标题搜索', () => {\n    const results = filterApprovals(approvals, { status: 'all', keyword: '差旅' });\n    expect(results.map(({ id }) => id).sort()).toEqual(['A002', 'A003']);\n  });\n});",
+    "expected_failure": "输入「张」应搜到张三的两张审批单",
+    "usage": {
+      "input_tokens": 7894,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 629,
+      "output_tokens_details": {
+        "reasoning_tokens": 208
+      },
+      "total_tokens": 8523,
+      "attribution": {
+        "items": {
+          "msg_05e1274fa94dcd5c016b1e9ad6612887d1b45579b2c716e1e8": {
+            "input_tokens": 7642,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7642,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_05e1274fa94dcd5c016b1e9ad9cb7c87d1a99be1cc289c8e8f": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 421,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 421
+              }
+            ]
+          },
+          "rs_05e1274fa94dcd5c016b1e9ad6cc9487d1a81b0f90f5a1f166": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 208
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 10254,
+    "source": "model"
+  },
+  {
+    "key": "B009",
+    "id": "B009",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B009.fix.patch"
+    },
+    "title": "打开不存在的审批链接整页白屏",
+    "test": "import { afterEach, expect, it, vi } from 'vitest';\nimport { api } from '../api';\n\nafterEach(() => {\n  vi.unstubAllGlobals();\n});\n\nit('B009：不存在的审批返回 404 时，详情请求应像网络错误一样失败', async () => {\n  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'not_found' }), {\n    status: 404,\n    headers: { 'Content-Type': 'application/json' },\n  }));\n\n  const outcome = await api.get('A999').then(\n    () => '详情请求成功',\n    () => '详情请求失败',\n  );\n\n  expect(outcome).toBe('详情请求失败');\n});\n",
+    "expected_failure": "expected '详情请求成功' to be '详情请求失败'",
+    "usage": {
+      "input_tokens": 7887,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 412,
+      "output_tokens_details": {
+        "reasoning_tokens": 195
+      },
+      "total_tokens": 8299,
+      "attribution": {
+        "items": {
+          "msg_07c7873a87fab3a6016b1e9ae0efb887d1b946e499fdbbd499": {
+            "input_tokens": 7635,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7635,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_07c7873a87fab3a6016b1e9ae437a887d1be507efc54823b41": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 217,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 217
+              }
+            ]
+          },
+          "rs_07c7873a87fab3a6016b1e9ae1647887d18cd175736c0e8a0c": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 195
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 7280,
+    "source": "model"
+  },
+  {
+    "key": "B010",
+    "id": "B010",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B010.fix.patch"
+    },
+    "title": "搜索没有结果时，底部显示「共  条」，数字是空的",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { seedApprovals } from '../../mock/data';\nimport { translate } from '../i18n';\nimport { filterApprovals } from '../pages/approvals/filter';\nimport { paginate } from '../pages/approvals/pagination';\n\ndescribe('B010：搜索无结果时显示总数 0', () => {\n  it.each([\n    { locale: 'zh-CN' as const, expected: '第 1 / 1 页，共 0 条' },\n    { locale: 'en-US' as const, expected: 'Page 1 of 1, 0 total' },\n  ])('$locale 分页文案保留零条结果的数字', ({ locale, expected }) => {\n    const matches = filterApprovals(seedApprovals(), { status: 'all', keyword: '不存在的单' });\n    const { page, pages, total } = paginate(matches, 1, 10);\n\n    expect(translate(locale, 'list.page', { page, pages, total })).toBe(expected);\n  });\n});\n",
+    "expected_failure": "第 1 / 1 页，共 0 条",
+    "usage": {
+      "input_tokens": 7905,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 497,
+      "output_tokens_details": {
+        "reasoning_tokens": 208
+      },
+      "total_tokens": 8402,
+      "attribution": {
+        "items": {
+          "msg_0e11831d924ae84f016b1e9ae90cd087d19ec80a65a81ed15a": {
+            "input_tokens": 7653,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7653,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0e11831d924ae84f016b1e9aec5d4887d1ba0aad7e0df1e062": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 289,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 289
+              }
+            ]
+          },
+          "rs_0e11831d924ae84f016b1e9ae9777487d1990a3412c372ae50": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 208
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 8927,
+    "source": "model"
+  },
+  {
+    "key": "B011",
+    "id": "B011",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B011.fix.patch"
+    },
+    "title": "调接口建单能直接建出「已通过」的审批，申请人也能冒充别人",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { createServer } from 'vite';\nimport { mockApi } from '../../mock/api';\n\ndescribe('B011：建单接口不信任客户端提供的审批字段', () => {\n  it('正常请求可建单，额外字段不能改变初始状态、申请人或流程节点', async () => {\n    const server = await createServer({\n      configFile: false,\n      plugins: [mockApi()],\n      server: { host: '127.0.0.1', port: 0 },\n    });\n\n    try {\n      await server.listen();\n      const address = server.httpServer?.address();\n      if (!address || typeof address === 'string') throw new Error('无法获取测试服务端口');\n      const url = `http://127.0.0.1:${address.port}/api/approvals`;\n      const post = (body: object) => fetch(url, {\n        method: 'POST',\n        headers: { 'Content-Type': 'application/json' },\n        body: JSON.stringify(body),\n      });\n      const list = async () => {\n        const response = await fetch(url);\n        expect(response.status).toBe(200);\n        return response.json();\n      };\n\n      const input = { title: '团建', amount: 100, reason: '团建' };\n      const normal = await post(input);\n      expect(normal.status).toBe(201);\n      const baseline = await normal.json();\n      expect(baseline).toMatchObject({ ...input, status: 'pending', applicant_id: 'u1', applicant_name: '张三' });\n      expect(baseline.nodes.length).toBeGreaterThan(0);\n      for (const node of baseline.nodes) expect(node.result).toBe('waiting');\n\n      const before = await list();\n      const response = await post({\n        ...input,\n        title: '团建（额外字段检查）',\n        status: 'approved',\n        applicant_id: 'u2',\n        applicant_name: '李四',\n        nodes: [{ name: '自定义节点', approver_name: '李四', result: 'approved' }],\n      });\n\n      if (response.status >= 400 && response.status < 500) {\n        // 接口也可以拒绝额外字段，但拒绝时不能写入审批记录。\n        expect(await list()).toEqual(before);\n        return;\n      }\n\n      expect(response.status).toBe(201);\n      const created = await response.json();\n      const expected = {\n        title: '团建（额外字段检查）',\n        amount: input.amount,\n        reason: input.reason,\n        status: 'pending',\n        applicant_id: 'u1',\n        applicant_name: '张三',\n        nodes: baseline.nodes,\n      };\n      expect(created).toMatchObject(expected);\n      expect(typeof created.id).toBe('string');\n      const detail = await fetch(`${url}/${encodeURIComponent(created.id)}`);\n      expect(detail.status).toBe(200);\n      expect(await detail.json()).toMatchObject({ ...expected, id: created.id });\n    } finally {\n      await server.close();\n    }\n  });\n});\n",
+    "expected_failure": "\"status\": \"pending\"",
+    "usage": {
+      "input_tokens": 7974,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 1441,
+      "output_tokens_details": {
+        "reasoning_tokens": 636
+      },
+      "total_tokens": 9415,
+      "attribution": {
+        "items": {
+          "msg_0f69d46417f82cbc016b1e9af1fae087d183943a40212ad4c7": {
+            "input_tokens": 7722,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7722,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0f69d46417f82cbc016b1e9afb5bb887d1bd59db3186e89be9": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 805,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 805
+              }
+            ]
+          },
+          "rs_0f69d46417f82cbc016b1e9af253d087d1b5552e653dc974a5": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 516
+          },
+          "rs_0f69d46417f82cbc016b1e9af99b8487d18adaae922ba72aef": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 120
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 21817,
+    "source": "model"
+  },
+  {
+    "key": "B012",
+    "id": "B012",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-lib",
+    "fix": {
+      "demo-lib": "fixtures/bugs/B012.fix.patch"
+    },
+    "title": "日期没有补零，列表里显示成「2026-11-5」",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { formatDate, formatDateTime } from '../format/date';\n\ndescribe('B012：中文日期的日始终显示两位', () => {\n  const days = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '15'];\n\n  it.each(days)('提交时间在 11 月 %s 日显示两位日号', (day) => {\n    const iso = `2026-11-${day}T01:30:00Z`;\n    expect(formatDateTime(iso, 'zh-CN')).toBe(`2026-11-${day} 09:30`);\n  });\n\n  it('仅显示日期时也补齐日号', () => {\n    expect(formatDate('2026-11-05T01:30:00Z', 'zh-CN')).toBe('2026-11-05');\n  });\n});\n",
+    "expected_failure": "expected '2026-11-5 09:30' to be '2026-11-05 09:30'",
+    "usage": {
+      "input_tokens": 7923,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 478,
+      "output_tokens_details": {
+        "reasoning_tokens": 197
+      },
+      "total_tokens": 8401,
+      "attribution": {
+        "items": {
+          "msg_0ddfa4f18afe0a68016b1e9b09a92887d2a3812ab176602d8b": {
+            "input_tokens": 7671,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7671,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0ddfa4f18afe0a68016b1e9b0cdf5887d2b6f50cb62dc551e3": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 281,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 281
+              }
+            ]
+          },
+          "rs_0ddfa4f18afe0a68016b1e9b0a12b887d2a76da31c016de9c9": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 197
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 10128,
+    "source": "model"
+  },
+  {
+    "key": "B013",
+    "id": "B013",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-lib": "fixtures/bugs/B013.demo-lib.fix.patch",
+      "demo-web": "fixtures/bugs/B013.demo-web.fix.patch"
+    },
+    "title": "英文界面里「全部状态」没翻译，日期前面多了个 0",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { formatDateTime } from '../../../demo-lib/src/format/date';\nimport { translate } from '../i18n';\n\ndescribe('B013：审批列表英文界面', () => {\n  it('将状态下拉的「全部状态」显示为英文，保留中文文案', () => {\n    expect(translate('en-US', 'list.status.all')).toMatch(/^All statuses$/i);\n    expect(translate('zh-CN', 'list.status.all')).toBe('全部状态');\n  });\n\n  it('提交时间的英文日期不为个位数的日补零', () => {\n    const submittedAt = '2026-11-05T01:30:00Z';\n    expect(formatDateTime(submittedAt, 'en-US')).toMatch(/^Nov 5, 2026\\b/);\n  });\n});\n",
+    "expected_failure": "Nov 05, 2026",
+    "usage": {
+      "input_tokens": 7930,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 467,
+      "output_tokens_details": {
+        "reasoning_tokens": 224
+      },
+      "total_tokens": 8397,
+      "attribution": {
+        "items": {
+          "msg_0185ecf71cb280f6016b1e9b12a43087d182f20be810e0fb29": {
+            "input_tokens": 7678,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7678,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0185ecf71cb280f6016b1e9b16360487d19c7ad852cc686845": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 243,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 243
+              }
+            ]
+          },
+          "rs_0185ecf71cb280f6016b1e9b130c2087d1b3f50cb056b3d64a": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 224
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 7936,
+    "source": "model"
+  },
+  {
+    "key": "B014",
+    "id": "B014",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B014.fix.patch"
+    },
+    "title": "发起审批成功后点进去，看到的是另一张单",
+    "test": "import { once } from 'node:events';\nimport { createServer as createHttpServer } from 'node:http';\nimport { createServer as createViteServer } from 'vite';\nimport { expect, it } from 'vitest';\nimport { mockApi } from '../../mock/api';\nimport type { Approval } from '../types';\n\nit('B014：提交后打开详情和从列表打开详情，都能看到刚发起的审批', async () => {\n  const vite = await createViteServer({\n    configFile: false,\n    appType: 'custom',\n    server: { middlewareMode: true, hmr: false },\n    plugins: [mockApi()],\n  });\n  const server = createHttpServer(vite.middlewares);\n\n  try {\n    const listening = once(server, 'listening');\n    server.listen(0, '127.0.0.1');\n    await listening;\n    const address = server.address();\n    if (!address || typeof address === 'string') throw new Error('测试 HTTP 服务未启动');\n    const url = `http://127.0.0.1:${address.port}/api/approvals`;\n    const input = { title: '团建费用', amount: 1250, reason: '部门团建活动' };\n\n    const submitted = await fetch(url, {\n      method: 'POST',\n      headers: { 'Content-Type': 'application/json' },\n      body: JSON.stringify(input),\n    });\n    expect(submitted.ok).toBe(true);\n    const created: Approval = await submitted.json();\n\n    async function expectCreatedDetail(id: string) {\n      const response = await fetch(`${url}/${encodeURIComponent(id)}`);\n      expect(response.ok).toBe(true);\n      const detail: Approval = await response.json();\n      expect(detail.title).toBe(input.title);\n      expect(detail).toMatchObject({ ...input, id: created.id, applicant_name: '张三' });\n    }\n\n    // 提交成功后的详情链接使用创建接口返回的 ID。\n    await expectCreatedDetail(created.id);\n\n    // 列表里的详情链接使用该行返回的 ID。\n    const response = await fetch(url);\n    expect(response.ok).toBe(true);\n    const items: Approval[] = await response.json();\n    const row = items.find((item) => item.title === input.title);\n    if (!row) throw new Error('审批列表里找不到刚提交的「团建费用」');\n    await expectCreatedDetail(row.id);\n  } finally {\n    try {\n      if (server.listening) {\n        await new Promise<void>((resolve, reject) => {\n          server.close((error) => (error ? reject(error) : resolve()));\n        });\n      }\n    } finally {\n      await vite.close();\n    }\n  }\n});\n",
+    "expected_failure": "expected '加班申请 #24' to be '团建费用'",
+    "usage": {
+      "input_tokens": 7911,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 1065,
+      "output_tokens_details": {
+        "reasoning_tokens": 361
+      },
+      "total_tokens": 8976,
+      "attribution": {
+        "items": {
+          "msg_08021f7bd2ea8128016b1e9b1ab75887d2bd1c96d1c185d3fa": {
+            "input_tokens": 7659,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7659,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_08021f7bd2ea8128016b1e9b20748087d2941ce5db9f7a59cc": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 704,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 704
+              }
+            ]
+          },
+          "rs_08021f7bd2ea8128016b1e9b1b4a1887d2abcdadcc69efbd23": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 361
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 16417,
+    "source": "model"
+  },
+  {
+    "key": "B015",
+    "id": "B015",
+    "kind": "bug",
+    "base": "injected",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "fixtures/bugs/B015.fix.patch"
+    },
+    "title": "标题只填空格也能提交，前后带空格时字数被多算",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { zhCN } from '../i18n/zh-CN';\nimport { validateApproval } from '../pages/approvals/validate';\n\nfunction titleError(title: string) {\n  const { title: error } = validateApproval({ title, amount: 100, reason: '业务需要' });\n  return error === undefined ? undefined : zhCN[error];\n}\n\ndescribe('B015 发起审批的标题校验', () => {\n  it('标题只填三个空格时提示必填，阻止提交', () => {\n    expect(titleError('   ')).toBe('请填写标题');\n  });\n\n  it('去掉首尾空格后恰好 40 个字的标题可以通过校验', () => {\n    expect(titleError(`  ${'字'.repeat(40)}  `)).toBeUndefined();\n  });\n\n  it('去掉首尾空格后仍有 41 个字的标题提示超长', () => {\n    expect(titleError(`  ${'字'.repeat(41)}  `)).toBe('标题不能超过 40 个字');\n  });\n});\n",
+    "expected_failure": "expected undefined to be '请填写标题'",
+    "usage": {
+      "input_tokens": 7927,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 440,
+      "output_tokens_details": {
+        "reasoning_tokens": 127
+      },
+      "total_tokens": 8367,
+      "attribution": {
+        "items": {
+          "msg_01d1aad36be6cf70016b1e9b2b90f487d1a3f788ac445adeb9": {
+            "input_tokens": 7675,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7675,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_01d1aad36be6cf70016b1e9b2dcf4c87d1b820c60e693ecd2e": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 313,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 313
+              }
+            ]
+          },
+          "rs_01d1aad36be6cf70016b1e9b2bf2b887d1b836a6022c807fb9": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 127
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 7668,
+    "source": "model"
+  },
+  {
+    "key": "R01",
+    "id": "R01",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-lib",
+    "fix": {
+      "demo-lib": "tools/ac0-proto/blind/reqs/R01.fix.patch"
+    },
+    "title": "金额格式化支持简写",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { formatAmount } from '../format/amount';\nimport type { Locale } from '../index';\n\n// 用验收签名调用，让旧版也能运行到输出断言，而不是在类型检查时失败。\nconst format: (value: number, locale?: Locale, options?: { compact: true }) => string = formatAmount;\nconst compact = { compact: true } as const;\n\ndescribe('R01 金额格式化简写', () => {\n  it('中文以万为单位，四舍五入至最多两位小数并去掉末尾的零', () => {\n    expect(format(12_300, 'zh-CN', compact)).toBe('¥1.23万');\n    expect(format(12_360, 'zh-CN', compact)).toBe('¥1.24万');\n    expect(format(12_000, 'zh-CN', compact)).toBe('¥1.2万');\n    expect(format(50_000, 'zh-CN', compact)).toBe('¥5万');\n  });\n\n  it('英文以千为单位，四舍五入至最多两位小数并去掉末尾的零', () => {\n    expect(format(12_300, 'en-US', compact)).toBe('CNY 12.3K');\n    expect(format(12_346, 'en-US', compact)).toBe('CNY 12.35K');\n    expect(format(50_000, 'en-US', compact)).toBe('CNY 50K');\n  });\n\n  it('以绝对值 1 万为简写门槛，负号放在货币前面', () => {\n    expect(format(10_000, 'zh-CN', compact)).toBe('¥1万');\n    expect(format(-10_000, 'zh-CN', compact)).toBe('-¥1万');\n    expect(format(10_000, 'en-US', compact)).toBe('CNY 10K');\n    expect(format(-10_000, 'en-US', compact)).toBe('-CNY 10K');\n    expect(format(9_999.99, 'zh-CN', compact)).toBe('¥9,999.99');\n    expect(format(-9_999.99, 'zh-CN', compact)).toBe('-¥9,999.99');\n    expect(format(9_999.99, 'en-US', compact)).toBe('CNY 9,999.99');\n    expect(format(-9_999.99, 'en-US', compact)).toBe('-CNY 9,999.99');\n  });\n\n  it('不传第三个参数时仍显示完整金额，默认语言仍为中文', () => {\n    expect(formatAmount(12_300)).toBe('¥12,300.00');\n    expect(formatAmount(-12_300.5, 'en-US')).toBe('-CNY 12,300.50');\n  });\n});\n",
+    "expected_failure": "expected '¥12,300.00' to be '¥1.23万'",
+    "usage": {
+      "input_tokens": 7953,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 913,
+      "output_tokens_details": {
+        "reasoning_tokens": 168
+      },
+      "total_tokens": 8866,
+      "attribution": {
+        "items": {
+          "msg_0da63fb3f5ce6634016b1e9b3339b887d1a75cf41569dcd03a": {
+            "input_tokens": 7701,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7701,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0da63fb3f5ce6634016b1e9b35ee0487d181da854e0898bbbf": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 745,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 745
+              }
+            ]
+          },
+          "rs_0da63fb3f5ce6634016b1e9b33904487d1bf612882dad034de": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 168
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 14063,
+    "source": "model"
+  },
+  {
+    "key": "R02",
+    "id": "R02",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-lib",
+    "fix": {
+      "demo-lib": "tools/ac0-proto/blind/reqs/R02.fix.patch"
+    },
+    "title": "相对时间显示",
+    "test": "import { describe, expect, it } from 'vitest';\nimport * as lib from '../index';\n\ndescribe('R02：相对时间显示', () => {\n  const now = '2026-11-27T17:30:00.000Z';\n  const formatRelative = Reflect.get(lib, 'formatRelative');\n\n  it('从包入口导出 formatRelative，且默认使用中文', () => {\n    expect(typeof formatRelative, '包入口应导出 formatRelative').toBe('function');\n    expect(formatRelative('2026-11-27T17:29:00.000Z', now)).toBe('1 分钟前');\n  });\n\n  it.each([\n    ['2026-11-27T17:30:00.000Z', '刚刚', 'just now'],\n    ['2026-11-27T17:29:00.001Z', '刚刚', 'just now'],\n    ['2026-11-27T17:29:00.000Z', '1 分钟前', '1 min ago'],\n    ['2026-11-27T16:30:00.001Z', '59 分钟前', '59 min ago'],\n    ['2026-11-27T16:30:00.000Z', '1 小时前', '1 h ago'],\n    ['2026-11-26T17:30:00.001Z', '23 小时前', '23 h ago'],\n    ['2026-11-26T17:30:00.000Z', '2026-11-27', 'Nov 27, 2026'],\n    ['2026-11-24T17:30:00.000Z', '2026-11-25', 'Nov 25, 2026'],\n  ])('将 %s 格式化为中文「%s」和英文「%s」', (iso, zh, en) => {\n    expect(typeof formatRelative, '包入口应导出 formatRelative').toBe('function');\n    expect(formatRelative(iso, now, 'zh-CN')).toBe(zh);\n    expect(formatRelative(iso, now, 'en-US')).toBe(en);\n  });\n});\n",
+    "expected_failure": "包入口应导出 formatRelative",
+    "usage": {
+      "input_tokens": 7938,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 793,
+      "output_tokens_details": {
+        "reasoning_tokens": 246
+      },
+      "total_tokens": 8731,
+      "attribution": {
+        "items": {
+          "msg_07c91f759cf8f419016b1e9b415a8887d1bbe36c4b9d37182e": {
+            "input_tokens": 7686,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7686,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_07c91f759cf8f419016b1e9b454ed887d19f5e6840e47b83ee": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 547,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 547
+              }
+            ]
+          },
+          "rs_07c91f759cf8f419016b1e9b41cbdc87d1aa3b227656716a1f": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 246
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 12531,
+    "source": "model"
+  },
+  {
+    "key": "R03",
+    "id": "R03",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-lib",
+    "fix": {
+      "demo-lib": "tools/ac0-proto/blind/reqs/R03.fix.patch"
+    },
+    "title": "审批状态新增「草稿」",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { APPROVAL_STATUSES, statusMeta } from '../index';\n\ndescribe('R03：审批草稿状态', () => {\n  it('将草稿排在状态列表首位，并提供中英文灰色标签', () => {\n    const [firstStatus] = APPROVAL_STATUSES;\n    expect(firstStatus).toBe('draft');\n\n    expect(statusMeta(firstStatus, 'zh-CN')).toMatchObject({ label: '草稿', tone: 'neutral' });\n    expect(statusMeta(firstStatus, 'en-US')).toMatchObject({ label: 'Draft', tone: 'neutral' });\n    expect(statusMeta(firstStatus).tone).toBe(statusMeta('withdrawn').tone);\n  });\n});\n",
+    "expected_failure": "expected 'pending' to be 'draft'",
+    "usage": {
+      "input_tokens": 7890,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 534,
+      "output_tokens_details": {
+        "reasoning_tokens": 322
+      },
+      "total_tokens": 8424,
+      "attribution": {
+        "items": {
+          "msg_016f40f44fa53ddd016b1e9b4de88087d29315680b4d979d14": {
+            "input_tokens": 7638,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7638,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_016f40f44fa53ddd016b1e9b52cf7c87d2a13a89996b10e7df": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 212,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 212
+              }
+            ]
+          },
+          "rs_016f40f44fa53ddd016b1e9b4e49d487d2a11d3f594c584ab4": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 322
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 8864,
+    "source": "model"
+  },
+  {
+    "key": "R04",
+    "id": "R04",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "tools/ac0-proto/blind/reqs/R04.fix.patch"
+    },
+    "title": "列表搜索支持审批单号",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { filterApprovals } from '../pages/approvals/filter';\nimport type { Approval } from '../types';\n\nconst approval: Approval = {\n  id: 'A001',\n  title: '差旅报销',\n  applicant_id: 'u1',\n  applicant_name: '张三',\n  amount: 100,\n  reason: '业务需要',\n  status: 'pending',\n  submitted_at: '2026-11-01T00:00:00Z',\n  nodes: [],\n};\n\nconst approvals: Approval[] = [\n  approval,\n  { ...approval, id: 'A0010', title: '采购申请', applicant_id: 'u2', applicant_name: '李四' },\n];\n\nfunction search(keyword: string) {\n  return filterApprovals(approvals, { status: 'all', keyword }).map((item) => item.id);\n}\n\n describe('R04 审批列表搜索', () => {\n  it.each(['A001', 'a001'])('完整单号 %s 不区分大小写，只返回单号完全匹配的审批', (keyword) => {\n    expect(search(keyword)).toEqual(['A001']);\n  });\n\n  it.each(['A00', '001'])('单号片段 %s 不匹配', (keyword) => {\n    expect(search(keyword)).toEqual([]);\n  });\n\n  it('仍支持按标题和申请人搜索', () => {\n    expect(search('报销')).toEqual(['A001']);\n    expect(search('李四')).toEqual(['A0010']);\n  });\n});\n",
+    "expected_failure": "expected [] to deeply equal [ 'A001' ]",
+    "usage": {
+      "input_tokens": 7891,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 582,
+      "output_tokens_details": {
+        "reasoning_tokens": 150
+      },
+      "total_tokens": 8473,
+      "attribution": {
+        "items": {
+          "msg_048e41cb894edc8f016b1e9b56ea5487d290e183cdff672be3": {
+            "input_tokens": 7639,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7639,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_048e41cb894edc8f016b1e9b59623c87d2af4afdb2e028cf85": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 432,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 432
+              }
+            ]
+          },
+          "rs_048e41cb894edc8f016b1e9b5748a087d2a5f4d7bd70c84201": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 150
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 9636,
+    "source": "model"
+  },
+  {
+    "key": "R05",
+    "id": "R05",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "tools/ac0-proto/blind/reqs/R05.fix.patch"
+    },
+    "title": "发起审批：事由至少 5 个字",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { translate } from '../i18n';\nimport { validateApproval } from '../pages/approvals/validate';\n\nconst validFields = { title: '采购申请', amount: 100 };\n\nfunction reasonMessage(locale: 'zh-CN' | 'en-US', reason?: string) {\n  const error = validateApproval({ ...validFields, ...(reason === undefined ? {} : { reason }) }).reason;\n  return error === undefined ? undefined : translate(locale, error);\n}\n\ndescribe('R05 发起审批：事由至少 5 个字', () => {\n  it('事由去掉首尾空格后不足 5 个字时，在事由字段给出中英文错误提示', () => {\n    expect(reasonMessage('zh-CN', '  业务需要  ')).toBe('事由至少 5 个字');\n    expect(reasonMessage('en-US', '  业务需要  ')).toBe('Reason must be at least 5 characters');\n  });\n\n  it('未填写、空字符串或仅有空格时，仍提示请填写事由', () => {\n    for (const reason of [undefined, '', '     ']) {\n      expect(reasonMessage('zh-CN', reason)).toBe('请填写事由');\n    }\n  });\n\n  it.each(['  采购办公椅  ', '采购办公用品'])('去掉首尾空格后有 5 个字或更多时不报错：%j', (reason) => {\n    expect(validateApproval({ ...validFields, reason }).reason).toBeUndefined();\n  });\n});\n",
+    "expected_failure": "expected undefined to be '事由至少 5 个字'",
+    "usage": {
+      "input_tokens": 7913,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 467,
+      "output_tokens_details": {
+        "reasoning_tokens": 45
+      },
+      "total_tokens": 8380,
+      "attribution": {
+        "items": {
+          "msg_0aacc92af844b8eb016b1e9b61475487d2b76f29d9a05d4b33": {
+            "input_tokens": 7661,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7661,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0aacc92af844b8eb016b1e9b62515087d297e487d3b3783b3e": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 422,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 422
+              }
+            ]
+          },
+          "rs_0aacc92af844b8eb016b1e9b61afec87d29f5aa722e21a591e": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 45
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 8712,
+    "source": "model"
+  },
+  {
+    "key": "R06",
+    "id": "R06",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "tools/ac0-proto/blind/reqs/R06.fix.patch"
+    },
+    "title": "审批列表按标题排序",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { sortApprovals, type SortKey } from '../pages/approvals/sort';\nimport type { Approval } from '../types';\n\nfunction approval(id: string, title: string, submitted_at: string, amount: number): Approval {\n  return {\n    id,\n    title,\n    submitted_at,\n    amount,\n    applicant_id: 'u1',\n    applicant_name: '张三',\n    reason: '业务需要',\n    status: 'pending',\n    nodes: [],\n  };\n}\n\nconst approvals = [\n  approval('A001', '广州出差', '2026-11-01T00:00:00Z', 200),\n  approval('A002', '上海出差', '2026-11-02T00:00:00Z', 100),\n  approval('A003', '北京出差', '2026-11-03T00:00:00Z', 300),\n];\n\n// 在旧版 SortKey 尚未包含 title 时，也能运行验收断言。\nconst titleKey = 'title' as SortKey;\n\ndescribe('R06 审批列表按标题排序', () => {\n  it('按标题拼音正序排列：北京、广州、上海', () => {\n    expect(sortApprovals([...approvals], titleKey, 'asc').map((a) => a.title)).toEqual([\n      '北京出差', '广州出差', '上海出差',\n    ]);\n  });\n\n  it('按标题拼音倒序排列：上海、广州、北京', () => {\n    expect(sortApprovals([...approvals], titleKey, 'desc').map((a) => a.title)).toEqual([\n      '上海出差', '广州出差', '北京出差',\n    ]);\n  });\n});\n",
+    "expected_failure": "按标题拼音正序排列：北京、广州、上海",
+    "usage": {
+      "input_tokens": 7870,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 643,
+      "output_tokens_details": {
+        "reasoning_tokens": 162
+      },
+      "total_tokens": 8513,
+      "attribution": {
+        "items": {
+          "msg_0541ef3763a61eeb016b1e9b69769487d193990c0171ee0d7c": {
+            "input_tokens": 7618,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7618,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0541ef3763a61eeb016b1e9b6c18f487d1be77b240ab21ac9d": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 481,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 481
+              }
+            ]
+          },
+          "rs_0541ef3763a61eeb016b1e9b69cd3087d1862a564abf1e4935": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 162
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 10630,
+    "source": "model"
+  },
+  {
+    "key": "R07",
+    "id": "R07",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "tools/ac0-proto/blind/reqs/R07.fix.patch"
+    },
+    "title": "分页每页条数可选",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { paginate } from '../pages/approvals/pagination';\n\nconst list = Array.from({ length: 103 }, (_, i) => i);\n\ndescribe('R07：分页每页条数可选', () => {\n  it.each([\n    { size: 10, pages: 11 },\n    { size: 20, pages: 6 },\n    { size: 50, pages: 3 },\n  ])('每页 $size 条时，按该条数切片并计算总页数', ({ size, pages }) => {\n    expect(paginate(list, 2, size)).toMatchObject({\n      page: 2,\n      pages,\n      total: 103,\n      items: list.slice(size, size * 2),\n    });\n    expect(paginate(list, pages, size)).toMatchObject({\n      page: pages,\n      pages,\n      total: 103,\n      items: list.slice((pages - 1) * size),\n    });\n  });\n\n  it.each([15, 100, 0, -1, 10.5, NaN, Infinity])('每页条数为 %s 时，回退到每页 10 条', (size) => {\n    const result = paginate(list, 2, size);\n    expect(result.pages).toBe(11);\n    expect(result.total).toBe(103);\n    expect(result.page).toBe(2);\n    expect(result.items).toEqual(list.slice(10, 20));\n  });\n});\n",
+    "expected_failure": "expected 7 to be 11",
+    "usage": {
+      "input_tokens": 7893,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 558,
+      "output_tokens_details": {
+        "reasoning_tokens": 151
+      },
+      "total_tokens": 8451,
+      "attribution": {
+        "items": {
+          "msg_0c81d68ae3017b2e016b1e9b73bb9087d2bf935131216bb525": {
+            "input_tokens": 7641,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7641,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0c81d68ae3017b2e016b1e9b76713c87d2af9722499b5a8eea": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 407,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 407
+              }
+            ]
+          },
+          "rs_0c81d68ae3017b2e016b1e9b741ba887d2b89f327bd682bbc6": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 151
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 9423,
+    "source": "model"
+  },
+  {
+    "key": "R08",
+    "id": "R08",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "tools/ac0-proto/blind/reqs/R08.fix.patch"
+    },
+    "title": "管理员也能撤回审批",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { canWithdraw } from '../auth/permissions';\nimport type { Approval, User } from '../types';\n\nconst applicant: User = { id: 'u1', name: '张三' };\nconst otherUser: User = { id: 'u2', name: '李四' };\nconst admin: User = { id: 'admin', name: '管理员' };\n\nfunction approvalFor(owner: User, status: Approval['status'] = 'pending'): Approval {\n  return {\n    id: 'A001',\n    title: '差旅报销',\n    applicant_id: owner.id,\n    applicant_name: owner.name,\n    amount: 100,\n    reason: '业务需要',\n    status,\n    submitted_at: '2026-11-01T01:00:00Z',\n    nodes: [],\n  };\n}\n\ndescribe('R08 撤回审批权限', () => {\n  it('管理员可以撤回不同申请人的审批中单据，也可以撤回自己的', () => {\n    for (const owner of [applicant, otherUser, admin]) {\n      expect(canWithdraw(admin, approvalFor(owner)), '管理员应能撤回审批中的单据').toBe(true);\n    }\n  });\n\n  it('普通用户仍只能撤回自己的审批中单据', () => {\n    const approval = approvalFor(applicant);\n    expect(canWithdraw(applicant, approval)).toBe(true);\n    expect(canWithdraw(otherUser, approval)).toBe(false);\n  });\n\n  it.each(['approved', 'rejected', 'withdrawn'] as const)('状态为 %s 时，任何人都不能撤回', (status) => {\n    const approval = approvalFor(applicant, status);\n    expect(canWithdraw(applicant, approval)).toBe(false);\n    expect(canWithdraw(otherUser, approval)).toBe(false);\n    expect(canWithdraw(admin, approval)).toBe(false);\n    expect(canWithdraw(admin, approvalFor(admin, status))).toBe(false);\n  });\n});\n",
+    "expected_failure": "管理员应能撤回审批中的单据: expected false to be true",
+    "usage": {
+      "input_tokens": 7893,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 520,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 8413,
+      "attribution": {
+        "items": {
+          "msg_0699aa97fe50de0b016b1e9b7db38487d1a8a3d4c018ea5c43": {
+            "input_tokens": 7641,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7641,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0699aa97fe50de0b016b1e9b7e268c87d1bb9af9937c7f7b84": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 520,
+            "content": [
+              {
+                "input_tokens": 2,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 520
+              }
+            ]
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 9000,
+    "source": "model"
+  },
+  {
+    "key": "R09",
+    "id": "R09",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "tools/ac0-proto/blind/reqs/R09.fix.patch"
+    },
+    "title": "发起审批：金额上限 100 万",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { translate } from '../i18n';\nimport { validateApproval } from '../pages/approvals/validate';\n\nconst validFields = { title: '采购申请', reason: '业务需要' };\n\nfunction amountMessage(amount: number | undefined, locale: 'zh-CN' | 'en-US' = 'zh-CN') {\n  const values = amount === undefined ? validFields : { ...validFields, amount };\n  const error = validateApproval(values).amount;\n  return error === undefined ? undefined : translate(locale, error);\n}\n\ndescribe('R09：发起审批的金额上限', () => {\n  it('超过 100 万元一分钱时，金额栏显示中英文上限提示', () => {\n    expect(amountMessage(1_000_000.01, 'zh-CN')).toBe('金额不能超过 100 万');\n    expect(amountMessage(1_000_000.01, 'en-US')).toBe('Amount must not exceed 1,000,000');\n  });\n\n  it('其他字段有效时，正好 100 万元可以提交', () => {\n    expect(validateApproval({ ...validFields, amount: 1_000_000 })).toEqual({});\n  });\n\n  it('保留金额必填和必须大于 0 的校验', () => {\n    expect(amountMessage(undefined)).toBe('请填写金额');\n    expect(amountMessage(Number.NaN)).toBe('请填写金额');\n    expect(amountMessage(0)).toBe('金额必须大于 0');\n    expect(amountMessage(-1)).toBe('金额必须大于 0');\n  });\n});\n",
+    "expected_failure": "expected undefined to be '金额不能超过 100 万'",
+    "usage": {
+      "input_tokens": 7909,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 527,
+      "output_tokens_details": {
+        "reasoning_tokens": 92
+      },
+      "total_tokens": 8436,
+      "attribution": {
+        "items": {
+          "msg_0821e761ddbe6744016b1e9b86692087d19edd3035dcd81de5": {
+            "input_tokens": 7657,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7657,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_0821e761ddbe6744016b1e9b88254487d1ae20e97a52cbe351": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 435,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 435
+              }
+            ]
+          },
+          "rs_0821e761ddbe6744016b1e9b86d82487d1a8e4408a173982a0": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 92
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 8780,
+    "source": "model"
+  },
+  {
+    "key": "R10",
+    "id": "R10",
+    "kind": "requirement",
+    "base": "clean",
+    "runIn": "demo-web",
+    "fix": {
+      "demo-web": "tools/ac0-proto/blind/reqs/R10.fix.patch"
+    },
+    "title": "列表筛选「我发起的」",
+    "test": "import { describe, expect, it } from 'vitest';\nimport { filterApprovals } from '../pages/approvals/filter';\nimport type { Approval } from '../types';\n\nconst base: Approval = {\n  id: 'A001',\n  title: 'Travel reimbursement',\n  applicant_id: 'u1',\n  applicant_name: '张三',\n  amount: 100,\n  reason: '业务需要',\n  status: 'pending',\n  submitted_at: '2026-11-26T09:00:00Z',\n  nodes: [],\n};\n\nconst approvals: Approval[] = [\n  base,\n  { ...base, id: 'A002', applicant_id: 'u10' },\n  { ...base, id: 'A003', status: 'approved' },\n  { ...base, id: 'A004', title: 'Equipment purchase' },\n];\n\nconst statusAndKeyword = { status: 'pending', keyword: ' TRAVEL ' } as const;\n\ndescribe('R10 列表筛选「我发起的」', () => {\n  it('按申请人 ID 精确筛选，即使申请人同名也只保留指定 ID 的审批', () => {\n    const opts = { status: 'all', keyword: '', applicantId: 'u1' } as const;\n    const ids = filterApprovals(approvals, opts).map((a) => a.id);\n    expect(ids, '指定 applicantId 后应排除同名的其他申请人').toEqual(['A001', 'A003', 'A004']);\n  });\n\n  it('只保留同时匹配申请人、状态和关键字的审批', () => {\n    const opts = { ...statusAndKeyword, applicantId: 'u1' };\n    expect(filterApprovals(approvals, opts).map((a) => a.id)).toEqual(['A001']);\n  });\n\n  it('未传 applicantId 时仍只按状态和关键字筛选', () => {\n    expect(filterApprovals(approvals, statusAndKeyword).map((a) => a.id)).toEqual(['A001', 'A002']);\n  });\n});\n",
+    "expected_failure": "指定 applicantId 后应排除同名的其他申请人",
+    "usage": {
+      "input_tokens": 7889,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+          "ttl_30m_tokens": 0,
+          "ttl_12h_tokens": 0
+        }
+      },
+      "output_tokens": 648,
+      "output_tokens_details": {
+        "reasoning_tokens": 95
+      },
+      "total_tokens": 8537,
+      "attribution": {
+        "items": {
+          "msg_015fcbf2dae9dbe5016b1e9b8f371487d1ac6901ef66561be5": {
+            "input_tokens": 7637,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "content": [
+              {
+                "input_tokens": 7637,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0
+              }
+            ]
+          },
+          "msg_015fcbf2dae9dbe5016b1e9b9112ec87d19fb0f8e5df82f1a9": {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 553,
+            "content": [
+              {
+                "input_tokens": 0,
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 553
+              }
+            ]
+          },
+          "rs_015fcbf2dae9dbe5016b1e9b8f931c87d19739a171127b6d6b": {
+            "input_tokens": 2,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 95
+          }
+        },
+        "request_fields": {
+          "instructions": {
+            "input_tokens": 250,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    "ms": 10681,
+    "source": "model"
+  }
+]
