@@ -7,6 +7,8 @@ paths:
   - "scripts/pages_*.py"
   - "scripts/onboard_*.py"
   - "scripts/build-all.py"
+  - "scripts/build-index.py"
+  - "scripts/index.template.html"
   - "scripts/render.sh"
   - "docs/01-设计主题.md"
   - "docs/03-出图流程.md"
@@ -35,6 +37,7 @@ paths:
 - 交付前自己看渲染结果：有没有换行、重叠、遮挡、残留的旧元素。
 - 新页面复用 `reference/src/v5/pc.css`、`m.css` 和外壳脚本（`shell_pc.py`、`shell_m.py`），不另写顶栏、Dock 或手机外壳。
 - 改了导航图标、交互结构或技术边界，要同步重出受影响的亮暗 PNG，并更新 `docs/` 和 `index.html`。
+- **补图、改图都要在同一个改动里放进总览**：PC 图放「第 4 步 · PC 界面」，移动端图放「第 5 步 · 移动端」，放进对应分类。总览的图是在 `scripts/index.template.html` 里一张张手写的 `<figure>`（亮暗各一张），`build-index.py` 不会自动扫 `reference/images/pages/`。新图要加 figure 和图注（写清对应链路步号或任务号），并更新分类角标和标题里的张数；改图要同步改图注；删图要连 figure 一起删。同一个能力 PC 和移动端都有图的，两边都要放。最后跑 `python3 scripts/build-index.py`。没进总览的图算没交付。
 
 ## 生成与出图
 
