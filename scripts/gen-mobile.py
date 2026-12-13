@@ -95,9 +95,9 @@ sec='style="flex:1;height:40px;justify-content:center;border-radius:12px;backgro
 p3=f'''<div class="phone"><div class="scr">{status}
 <div class="pad">
   <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">主对话 · 电脑上也能接着聊</div><div class="lgt">AI 同事</div></div><span class="nb2 glass"><i data-i="msg" data-s="17"></i></span></div>
-  <div class="row g8" style="margin-top:10px"><span class="chip glass" style="color:var(--ink-blue)"><span class="dt" style="background:var(--blue)"></span>等你决定 3</span><span class="chip glass" style="color:var(--ink-teal)"><span class="dt" style="background:var(--teal)"></span>任务进行中 2</span><span class="chip glass">电脑休眠中</span></div>
+  <div class="row g8" style="margin-top:10px"><span class="chip glass" style="color:var(--ink-blue)"><span class="dt" style="background:var(--blue)"></span>等你决定 3</span><span class="chip glass" style="color:var(--ink-teal)"><span class="dt" style="background:var(--teal)"></span>进行中 1</span><span class="chip glass" style="color:var(--ink-orange)"><span class="dt" style="background:var(--orange)"></span>可能卡住 1</span></div>
 </div>
-<div class="pad" style="position:absolute;left:0;right:0;top:156px;bottom:166px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 40px);mask-image:linear-gradient(180deg,transparent 0,#000 40px)">
+<div class="pad" style="position:absolute;left:0;right:0;top:156px;bottom:166px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 12px,#000 22px);mask-image:linear-gradient(180deg,transparent 12px,#000 22px)">
   <div class="dv" style="margin:0"><span>今天 09:00 · 早报</span></div>
   {ailine("AI 同事 · 早上好，昨天下班到现在：")}
   <div class="dcard" style="margin:0;padding:8px"><div class="row g6">{mst("5","新进 · 已分诊 4")}{mst("2","等你审核","var(--ink-blue)")}{mst("1","昨晚修好","var(--ink-green)")}</div></div>
@@ -105,7 +105,8 @@ p3=f'''<div class="phone"><div class="scr">{status}
   <div class="dcard" style="margin:0;padding:12px 14px">
     <div class="row g6"><span class="sc sc-j">Jira</span><span class="grow ell" style="font-size:14.5px;font-weight:700">复测 TK-20855 · 独立电脑</span><span class="tg tg-t">进行中</span></div>
     <div class="row g8" style="margin-top:9px;font-size:12px;color:var(--text-2)"><span class="sp2">{ok}开电脑</span><span class="sp2">{ok}登录</span><span class="sp2" style="color:var(--ink-teal);font-weight:600">{run}复测</span><span class="sp2 t3">{todo}判定</span></div>
-    <div class="row g8" style="margin-top:10px"><span class="f12 t3 grow">最后活动 14:31</span><span class="chip" style="background:var(--fill)"><i data-i="eye" data-s="13"></i>看画面</span><span class="chip" style="background:var(--fill)">插话</span><span class="chip" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red)">停止</span></div>
+    <div class="f12 t3" style="margin-top:9px"><span class="t2" style="font-weight:600">负责人 林某</span> · AI 同事代办</div>
+    <div class="row g8" style="margin-top:8px"><span class="f12 t3 grow">最后活动 14:31</span><span class="chip" style="background:var(--fill)"><i data-i="eye" data-s="13"></i>看画面</span><span class="chip" style="background:var(--fill)">插话</span><span class="chip" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red)">停止</span></div>
   </div>
   <div class="row" style="justify-content:flex-end"><span class="ubub">把 TK-20790 打回，撤回没复测</span></div>
   <div class="dcard" style="margin:0;padding:12px 14px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 35%,transparent)">
