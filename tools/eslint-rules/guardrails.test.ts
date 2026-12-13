@@ -26,6 +26,12 @@ const violations: Array<[string, string, string, string]> = [
     "import '@cloudcraft/connector-gitlab';",
     'cc/boundaries',
   ],
+  [
+    '适配包以外引用 pi-durable',
+    'apps/server/src/a.ts',
+    "import '@earendil-works/pi-durable';",
+    'cc/boundaries',
+  ],
   ['模拟服务引用产品代码', 'sim/src/a.ts', "import '@cloudcraft/core-protocol';", 'cc/boundaries'],
   ['浏览器包用 Node 模块', 'packages/ui-kit/src/a.ts', "import 'node:fs';", 'cc/boundaries'],
   [
