@@ -5,6 +5,9 @@
 // with `since` replays the gap; a gap beyond the window asks the client to reload (resync_required).
 // A password reset or change NOTIFYs `cc_signed_out`: the user's connections are cut and access tokens issued
 // before it stop being accepted (06 §10.1), without asking the database on each request.
+// A NOTIFY may also arrive while a connection is being opened, between its two round trips to the
+// database: a sign-out is remembered for it until its ticket says whose it is, and it is registered
+// before its position is read, its changes waiting for the hello.
 import type { WsEnvelope } from '@cloudcraft/core-protocol';
 import { and, asc, eq, gt, max } from 'drizzle-orm';
 import { withWorkspaceTx, type Db } from '../db/client.ts';
@@ -59,6 +62,8 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
   const conns = new Map<string, Set<Conn>>();
   // when each user's sessions ended, kept as long as an access token issued before could still live
   const signedOutAt = new Map<string, number>();
+  // for each ticket being taken, the users signed out meanwhile
+  const taking = new Set<Set<string>>();
   const signOut = (userId: string, at: number) => {
     const oldest = Date.now() - ACCESS_TTL_SECONDS * 1000;
     for (const [u, a] of signedOutAt) if (a < oldest) signedOutAt.delete(u);
@@ -68,13 +73,22 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
   await notes.on('cc_signed_out', (payload) => {
     const { user_id, at } = JSON.parse(payload) as { user_id: string; at: number };
     signOut(user_id, at);
+    for (const ended of taking) ended.add(user_id);
     for (const set of conns.values())
       for (const c of set) if (c.userId === user_id) c.socket.close(4001, 'signed out');
   });
   for (const r of await recentSignOuts(db.orm, ACCESS_TTL_SECONDS)) signOut(r.user_id, r.at);
 
+  // no longer a member: cut the connection (06 §3.7 close 4003)
+  const cutIfLeft = (c: Conn, e: unknown) => {
+    const left = pgCode(e) === '42501';
+    if (left) c.socket.close(4003, 'membership ended');
+    return left;
+  };
+
   const pump = (c: Conn) => {
     c.pumping = c.pumping.then(async () => {
+      if (!conns.get(c.workspaceId)?.has(c)) return;
       try {
         const rows = await withWorkspaceTx(
           db,
@@ -102,8 +116,7 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
         }
         if (rows.length === 500) pump(c);
       } catch (e) {
-        // no longer a member: cut the connection (06 §3.7 close 4003)
-        if (pgCode(e) === '42501') c.socket.close(4003, 'membership ended');
+        cutIfLeft(c, e);
       }
     });
   };
@@ -128,33 +141,57 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
     },
 
     async attach(socket, ticket, since, channel = 'client') {
-      const t = await consumeWsTicket(db.orm, sha256(ticket), channel);
-      if (!t) return false;
-      const head = await withWorkspaceTx(
-        db,
-        { userId: t.user_id, workspaceId: t.workspace_id },
-        (tx) =>
+      let closed = false;
+      let c: Conn | null = null;
+      const forget = () => c && conns.get(c.workspaceId)?.delete(c);
+      socket.on('close', () => {
+        closed = true;
+        forget();
+      });
+
+      const ended = new Set<string>();
+      taking.add(ended);
+      let t: Awaited<ReturnType<typeof consumeWsTicket>>;
+      try {
+        t = await consumeWsTicket(db.orm, sha256(ticket), channel);
+      } finally {
+        taking.delete(ended);
+      }
+      if (!t || ended.has(t.user_id)) return false;
+      if (closed) return true;
+
+      // registered from here on: a sign-out closes it, a change waits in `pumping` for the hello
+      let opened!: () => void;
+      const conn: Conn = {
+        userId: t.user_id,
+        workspaceId: t.workspace_id,
+        last: 0,
+        socket,
+        pumping: new Promise((r) => (opened = r)),
+      };
+      c = conn;
+      const set = conns.get(conn.workspaceId) ?? new Set();
+      set.add(conn);
+      conns.set(conn.workspaceId, set);
+      try {
+        const head = await withWorkspaceTx(db, conn, (tx) =>
           tx
             .select({ seq: max(changeStream.streamSeq) })
             .from(changeStream)
-            .where(and(eq(changeStream.workspaceId, t.workspace_id))),
-      );
-      const top = head[0]?.seq ?? 0;
-      const c: Conn = {
-        userId: t.user_id,
-        workspaceId: t.workspace_id,
-        last: top,
-        socket,
-        pumping: Promise.resolve(),
-      };
-      if (since !== null && top - since <= RESYNC_WINDOW) c.last = since;
-      else if (since !== null) socket.send(env('resync_required', { from: since }));
-      socket.send(env('hello', { workspace_id: t.workspace_id, seq: c.last }));
-      const set = conns.get(c.workspaceId) ?? new Set();
-      set.add(c);
-      conns.set(c.workspaceId, set);
-      socket.on('close', () => set.delete(c));
-      if (c.last < top) pump(c);
+            .where(and(eq(changeStream.workspaceId, conn.workspaceId))),
+        );
+        const top = head[0]?.seq ?? 0;
+        conn.last = top;
+        if (since !== null && top - since <= RESYNC_WINDOW) conn.last = since;
+        else if (since !== null) socket.send(env('resync_required', { from: since }));
+        socket.send(env('hello', { workspace_id: conn.workspaceId, seq: conn.last }));
+        if (conn.last < top) pump(conn);
+      } catch (e) {
+        forget();
+        if (!cutIfLeft(conn, e)) throw e;
+      } finally {
+        opened();
+      }
       return true;
     },
 
