@@ -19,7 +19,9 @@ import { adminWebRoutes } from './routes/admin-web.ts';
 import { desktopUpdateRoutes, desktopWebRoutes, mobileHostRoutes } from './routes/desktop-web.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
+import { aiRoutes } from './routes/ai-routes.ts';
 import { assistantRoutes } from './routes/assistant-routes.ts';
+import { aiWaker } from './ai/wake.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
@@ -152,6 +154,8 @@ export function buildApp(o: {
     sources: o.sources,
     plugins: o.plugins,
   });
+
+  aiRoutes(app, o.db, o.accounts, aiWaker(o.db));
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

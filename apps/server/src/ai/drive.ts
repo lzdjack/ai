@@ -9,15 +9,26 @@ import {
   PgStorage,
   section,
   sessionModels,
+  ToolResultEntry,
   type Conversation,
   type ConversationId,
+  type EntryId,
   type LiveState,
   type ProviderStreams,
   type SubmissionId,
   type TaskId,
 } from '@cloudcraft/durable-session';
-import type { AiSessionKind, AiTurnEndReason } from '@cloudcraft/core-protocol';
+import {
+  AI_FORK_ENTRY,
+  AI_START_ENTRY,
+  type AiCallOutcome,
+  type AiFork,
+  type AiSessionKind,
+  type AiTurnEndReason,
+} from '@cloudcraft/core-protocol';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Db, Orm } from '../db/client.ts';
+import { aiOutletClaims, aiSessions, userChanges } from '../db/schema/index.ts';
 import { APPROVAL_KEY, ApprovalSettled, conversationsOf } from './approvals.ts';
 import { sameCallBreaker, turnClock } from './breaker.ts';
 import { backgroundHook, INSTRUCTIONS } from './context.ts';
@@ -45,8 +56,9 @@ import {
   type AiTool,
   type AiToolSession,
 } from './tools.ts';
-import { endReason, submissionOf, writeTurnEnd } from './turn-end.ts';
-import { SessionView } from './view.ts';
+import { endReason, entriesSince, submissionOf, writeTurnEnd } from './turn-end.ts';
+import { SessionView, type Generating } from './view.ts';
+import { AI_DELTA_CHANNEL, aiChanged } from './wake.ts';
 
 export interface DriveDeps {
   db: Db;
@@ -102,8 +114,12 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
     });
 
   const door = stepDoor(poke);
+  // 记录和业务表提交以后，看着这个会话的客户端去补新内容
+  const notify = aiChanged(d.db);
+  const changed = () => notify(id);
+  const text = textRelay(d.db, lease);
   const inTx = <T>(fn: (tx: Orm) => Promise<T>): Promise<T> =>
-    withAiSessionTx(d.db, lease, fn, s).catch((e: unknown) => {
+    withAiSessionTx(d.db, lease, fn, s, 'business', changed).catch((e: unknown) => {
       if (e instanceof AiLeaseLostError) lose();
       throw e;
     });
@@ -113,14 +129,18 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
   };
 
   const sessions = new Map<ConversationId, AiToolSession>();
+  const loadSessions = async () => {
+    for (const x of await inTx((tx) => conversationsOf(tx, id)))
+      sessions.set(x.conversationId as ConversationId, { ...x, kind: x.kind as AiSessionKind });
+  };
   async function sessionOf(conversationId: ConversationId): Promise<AiToolSession> {
-    if (!sessions.has(conversationId))
-      for (const x of await inTx((tx) => conversationsOf(tx, id)))
-        sessions.set(x.conversationId as ConversationId, { ...x, kind: x.kind as AiSessionKind });
+    if (!sessions.has(conversationId)) await loadSessions();
     const found = sessions.get(conversationId);
     if (!found) throw new Error(`no session for conversation ${conversationId}`);
     return found;
   }
+  /** 重答、换版本、分叉以后会话和对话的对应变了，重新读 */
+  const forget = () => sessions.clear();
 
   /** 熔断要停的回合；停止流程只在循环里走，钩子里只登记 */
   const trips = new Map<ConversationId, AiTurnEndReason>();
@@ -151,7 +171,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       enter: (signal) => door.enter(signal),
     });
     let failure: unknown;
-    const storage = await PgStorage.open(lease, sessionTransaction(d.db, lease, s));
+    const storage = await PgStorage.open(lease, sessionTransaction(d.db, lease, s, changed));
     const harness = await Harness.open(
       storage,
       {
@@ -182,7 +202,12 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
     }, s.leaseMs / 3);
     const opened = new Map<ConversationId, Open>();
     try {
-      const root = await harness.root(ctx, { agent: { model: ref } });
+      const root = await harness.root(ctx, {
+        agent: { model: ref },
+        init: async (tx, conversationId) => {
+          await tx.appendEntry(conversationId, { kind: AI_START_ENTRY });
+        },
+      });
       const open = async (conversationId: ConversationId): Promise<Open> => {
         const known = opened.get(conversationId);
         if (known) return known;
@@ -200,6 +225,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           conversationId,
           inTx,
           onChange: poke,
+          onText: (g) => text(session.id, g),
         });
         await view.start(ctx);
         const x = { conversation, session, view };
@@ -219,11 +245,35 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         await x.conversation.abort(ctx);
         await noteEnd(x, why);
       };
+      /** 这个话题改看另一条对话：旧的那条不再替它写投影 */
+      const rebind = async (sessionId: string, from: ConversationId, to: ConversationId) => {
+        await inTx((tx) =>
+          tx
+            .update(aiSessions)
+            .set({ conversationId: Number(to), updatedAt: sql`now()` })
+            .where(eq(aiSessions.id, sessionId)),
+        );
+        opened.get(from)?.view.stop();
+        opened.delete(from);
+        forget();
+        await open(to);
+      };
       const handle = (m: QueuedInput) =>
-        handleInput(m, { harness, inTx, open, liveOf, noteEnd, stopTurn });
+        handleInput(m, {
+          harness,
+          inTx,
+          open,
+          liveOf,
+          noteEnd,
+          stopTurn,
+          rebind,
+          forget,
+          durableSessionId: id,
+        });
 
-      await open(root.id);
-      for (const conversationId of sessions.keys()) await open(conversationId);
+      // 根对话不一定还有会话看着它（重答以后主对话改看分出来的那条），只打开各会话现在绑定的
+      await loadSessions();
+      for (const conversationId of [...sessions.keys()]) await open(conversationId);
       for (let quiet = 0; ;) {
         poked = false;
         if (lost) return;
@@ -307,6 +357,9 @@ function isLeaseLost(e: unknown): boolean {
 
 interface InputDeps {
   harness: Harness;
+  durableSessionId: string;
+  rebind(sessionId: string, from: ConversationId, to: ConversationId): Promise<void>;
+  forget(): void;
   inTx<T>(fn: (tx: Orm) => Promise<T>): Promise<T>;
   open(id: ConversationId): Promise<Open>;
   liveOf(id: ConversationId): Promise<LiveState | undefined>;
@@ -383,6 +436,16 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
       return CONSUMED;
     case 'withdraw':
       return withdraw(m, payload.client_msg_id ?? '', x, d);
+    case 'regenerate':
+      return run ? { status: 'rejected', reason: 'busy' } : regenerate(m, x, d);
+    case 'fork':
+      return fork(m, x, d);
+    case 'select': {
+      if (run) return { status: 'rejected', reason: 'busy' };
+      const to = (m.payload as { conversation_id: number }).conversation_id as ConversationId;
+      if (to !== conversation.id) await d.rebind(m.sessionId, conversation.id, to);
+      return CONSUMED;
+    }
     default:
       throw new Error(`unknown inbox kind ${m.kind}`);
   }
@@ -403,4 +466,208 @@ async function withdraw(
   if (!withdrawn) return { status: 'rejected', reason: 'already_read' };
   await d.inTx((tx) => markWithdrawn(tx, target.id));
   return CONSUMED;
+}
+
+/**
+ * 重答（§16.2 D7）：从那句话的前一条分出一个新版本，把这句话再问一遍，话题改看新版本，旧版本留着能换回去。
+ * 接口已经核对过这一轮只读过东西，并给了前一条的编号和这句话的原文。崩溃后再来：已经绑到新版本、还没问的就直接问。
+ */
+async function regenerate(m: QueuedInput, x: Open, d: InputDeps): Promise<Settled> {
+  const { prev, text } = m.payload as { prev: number; text: string };
+  const at = prev as EntryId;
+  let target = x.conversation;
+  if (!(await submissionOf(target, m.id, ctx))) {
+    const [record, latest] = await target.commit(
+      (tx) => Promise.all([tx.conversation(target.id), tx.latestEntryId(target.id)]),
+      ctx,
+    );
+    const fresh = record?.parent?.at === at && latest === at;
+    if (!fresh) {
+      target = await target.fork(at, { ownership: { kind: 'ownerless' } }, ctx);
+      await d.rebind(m.sessionId, x.conversation.id, target.id);
+    }
+    await target.submit(
+      { type: 'input', content: text, requestId: m.id, whenBusy: 'followUp', onAbort: 'keep' },
+      ctx,
+    );
+  }
+  return CONSUMED;
+}
+
+/**
+ * 从这里分叉（§16.2 D7）：到这一条为止的内容开成一个新话题，第一条写明它属于哪个话题、原话题里已经做过哪些会改东西
+ * 的事。新话题的编号是客户端起的，建好以后发 session_created；崩溃后再来，已经写过分叉条目的就接着建话题那一行。
+ */
+async function fork(m: QueuedInput, x: Open, d: InputDeps): Promise<Settled> {
+  const { entry_id, new_session_id } = m.payload as { entry_id: number; new_session_id: string };
+  const exists = await d.inTx((tx) =>
+    tx.select({ id: aiSessions.id }).from(aiSessions).where(eq(aiSessions.id, new_session_id)),
+  );
+  if (exists.length) return CONSUMED;
+  const started = await d.inTx((tx) =>
+    tx.execute<{ conversation_id: string }>(sql`
+      select conversation_id from ai_record_entries
+      where durable_session_id = ${d.durableSessionId}::uuid and record ->> 'kind' = ${AI_FORK_ENTRY}
+        and record -> 'data' ->> 'session_id' = ${new_session_id} limit 1`),
+  );
+  let conversationId =
+    started.rows[0] && (Number(started.rows[0].conversation_id) as ConversationId);
+  if (!conversationId) {
+    const done = await doneBefore(x.conversation, entry_id, d);
+    const branch = await x.conversation.fork(
+      entry_id as EntryId,
+      { ownership: { kind: 'ownerless' } },
+      ctx,
+    );
+    const data: AiFork = { session_id: new_session_id, from_session_id: m.sessionId, done };
+    const lines = [
+      'This topic was forked from an earlier conversation; nothing on the computer was copied.',
+      ...(done.length ? ['Already carried out there, do not repeat without checking:'] : []),
+      ...done.map((c) => `- ${c.tool}: ${c.outcome}`),
+    ];
+    await branch.submit(
+      {
+        type: 'write',
+        requestId: `${AI_FORK_ENTRY}:${new_session_id}`,
+        entry: {
+          kind: AI_FORK_ENTRY,
+          data: JSON.parse(JSON.stringify(data)) as never,
+          model: [
+            {
+              role: 'user',
+              content: `<system_note>\n${lines.join('\n')}\n</system_note>`,
+              timestamp: Date.now(),
+            },
+          ],
+        },
+      },
+      ctx,
+    );
+    conversationId = branch.id;
+  }
+  await d.inTx(async (tx) => {
+    const [from] = await tx.select().from(aiSessions).where(eq(aiSessions.id, m.sessionId));
+    if (!from) return;
+    await tx.insert(aiSessions).values({
+      id: new_session_id,
+      workspaceId: from.workspaceId,
+      durableSessionId: from.durableSessionId,
+      conversationId: Number(conversationId),
+      ownerUserId: from.ownerUserId,
+      agentProfileId: from.agentProfileId,
+      kind: 'topic',
+      title: from.title,
+      parentSessionId: from.id,
+      forkedFromEntry: entry_id,
+      workItemId: from.workItemId,
+    });
+    if (from.ownerUserId)
+      await tx.insert(userChanges).values({
+        workspaceId: from.workspaceId,
+        userId: from.ownerUserId,
+        kind: 'session_created',
+        refId: new_session_id,
+      });
+  });
+  d.forget();
+  return CONSUMED;
+}
+
+/** 到这一条为止做过的、会改东西的调用 */
+async function doneBefore(
+  conversation: Conversation,
+  upTo: number,
+  d: InputDeps,
+): Promise<{ tool: string; outcome: AiCallOutcome }[]> {
+  const found = await entriesSince(
+    (q, limit, cursor, c) =>
+      conversation.entries({ ...q, maxEntryId: upTo as EntryId }, limit, cursor, c),
+    undefined,
+    ctx,
+  );
+  const results = found
+    .filter((e) => ToolResultEntry.is(e) && e.byTaskId !== undefined)
+    .reverse()
+    .map((e) => ({
+      callKey: String(e.byTaskId),
+      tool: (e.model?.[0] as { toolName?: string }).toolName ?? '',
+    }));
+  if (!results.length) return [];
+  const claims = await d.inTx((tx) =>
+    tx
+      .select({
+        callKey: aiOutletClaims.callKey,
+        effect: aiOutletClaims.effectClass,
+        status: aiOutletClaims.status,
+      })
+      .from(aiOutletClaims)
+      .where(
+        and(
+          eq(aiOutletClaims.durableSessionId, d.durableSessionId),
+          inArray(
+            aiOutletClaims.callKey,
+            results.map((r) => r.callKey),
+          ),
+        ),
+      ),
+  );
+  return results.flatMap(({ callKey, tool }) => {
+    const c = claims.find((x) => x.callKey === callKey);
+    if (!c || c.effect === 'read') return [];
+    const outcome: AiCallOutcome =
+      c.status === 'succeeded' ? 'done' : c.status === 'failed' ? 'failed' : 'in_doubt';
+    return [{ tool, outcome }];
+  });
+}
+
+/** 一条通知最多 8000 字节；中文一个字 3 字节，再留出转义和别的字段 */
+const DELTA_CHARS = 1500;
+const DELTA_MS = 50;
+
+/**
+ * 逐字输出（§16.9）：不写库，攒 50 毫秒一批经 NOTIFY 交给各个接口进程，由它们转给看着这个会话的客户端。偏移按
+ * UTF-16 码元；同一次生成里文字只会变长，换了尝试或回合就从 0 开始。纪元是这次持有的租约令牌。
+ */
+function textRelay(
+  db: Db,
+  lease: AiSessionLease,
+): (sessionId: string, g: Generating | null) => void {
+  const latest = new Map<string, Generating | null>();
+  const sent = new Map<string, Generating>();
+  let timer: NodeJS.Timeout | undefined;
+  const flush = () => {
+    timer = undefined;
+    for (const [sessionId, g] of latest) {
+      latest.delete(sessionId);
+      if (!g) {
+        sent.delete(sessionId);
+        continue;
+      }
+      const before = sent.get(sessionId);
+      const same =
+        before &&
+        before.turn === g.turn &&
+        before.attempt === g.attempt &&
+        g.text.startsWith(before.text);
+      let offset = same ? before.text.length : 0;
+      sent.set(sessionId, g);
+      while (offset < g.text.length) {
+        const piece = g.text.slice(offset, offset + DELTA_CHARS);
+        const payload = JSON.stringify({
+          s: sessionId,
+          t: g.turn,
+          a: g.attempt,
+          e: lease.token,
+          o: offset,
+          x: piece,
+        });
+        db.pool.query('select pg_notify($1, $2)', [AI_DELTA_CHANNEL, payload]).catch(() => {});
+        offset += piece.length;
+      }
+    }
+  };
+  return (sessionId, g) => {
+    latest.set(sessionId, g);
+    timer ??= setTimeout(flush, DELTA_MS);
+  };
 }

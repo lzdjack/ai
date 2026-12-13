@@ -12,11 +12,28 @@ import {
 } from '@cloudcraft/durable-session';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
-import { aiApprovals, aiDurableSessions, aiSessionViews } from '../db/schema/index.ts';
+import { aiApprovals, aiDurableSessions, aiSessions, aiSessionViews } from '../db/schema/index.ts';
 import type { AiSessionLease } from './sessions.ts';
 import { endReason } from './turn-end.ts';
 
 /** 会话记录里和投影有关的部分；文字增量不在里面 */
+/** 正在生成的这段文字：第几次尝试、到目前为止的全文 */
+export interface Generating {
+  turn: number;
+  attempt: number;
+  text: string;
+}
+
+function generating({ docs }: ConversationView): Generating | null {
+  const live = docs[LiveDoc.definition.kind] as LiveState | undefined;
+  const g = live?.generation;
+  const turn = live?.run?.inputs[0];
+  if (!g?.message || turn === undefined) return null;
+  const content = (g.message as { content?: { type: string; text?: string }[] }).content ?? [];
+  const text = content.map((b) => (b.type === 'text' ? (b.text ?? '') : '')).join('');
+  return { turn: Number(turn), attempt: g.attempt, text };
+}
+
 function watched({ docs, entries }: ConversationView) {
   const live = docs[LiveDoc.definition.kind] as LiveState | undefined;
   const inbox = docs[InboxDoc.definition.kind] as
@@ -52,6 +69,8 @@ export class SessionView {
       inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>;
       /** 该写一次了 */
       onChange: () => void;
+      /** 正在生成的文字变了（逐字输出，不写库） */
+      onText?: (g: Generating | null) => void;
     },
   ) {}
 
@@ -76,6 +95,7 @@ export class SessionView {
   }
 
   #take(value: ConversationView): void {
+    this.o.onText?.(generating(value));
     this.#now = watched(value);
     const s = JSON.stringify(this.#now);
     if (s === this.#seen) return;
@@ -118,6 +138,17 @@ export class SessionView {
       };
       const text = JSON.stringify(view);
       if (text === this.#written) return;
+      // 重答、换版本以后这个话题看的是另一条对话了，这条不再替它写
+      const [bound] = await tx
+        .select({ id: aiSessions.id })
+        .from(aiSessions)
+        .where(
+          and(
+            eq(aiSessions.id, sessionId),
+            eq(aiSessions.conversationId, Number(this.o.conversationId)),
+          ),
+        );
+      if (!bound) return;
       const through = sql`(select next_seq - 1 from ${aiDurableSessions} where id = ${lease.durableSessionId}::uuid)`;
       await tx
         .insert(aiSessionViews)

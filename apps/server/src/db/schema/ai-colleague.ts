@@ -145,11 +145,13 @@ export const aiSessions = workspaceTable(
   'ai_sessions',
   {
     durableSessionId: uuid().notNull(),
-    /** 写入单位里的哪条对话；1 是根对话 */
+    /** 写入单位里的哪条对话；1 是根对话。重答出了新版本、换版本时改指那一版（§16.2 D7） */
     conversationId: big().notNull().default(1),
     ownerUserId: uuid().references(() => users.id),
     agentProfileId: uuid().notNull(),
     kind: text().notNull(),
+    /** 话题的名字：用户起的，或者第一句话；主对话、任务为空 */
+    title: text(),
     parentSessionId: uuid(),
     /** 分叉自父会话的哪一条 */
     forkedFromEntry: big(),

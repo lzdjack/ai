@@ -223,3 +223,14 @@ export async function assignStreamSeq(db: Exec, limit = 100): Promise<string[]> 
   const r = await db.execute<{ ws: string }>(sql`select sys_assign_stream_seq(${limit}) as ws`);
   return r.rows.map((x) => x.ws);
 }
+
+/** 用户级事件流编号（06 §16.3 user_changes）；返回拿到新号的人 */
+export async function assignUserSeq(
+  db: Exec,
+  limit = 100,
+): Promise<{ workspace_id: string; user_id: string }[]> {
+  const r = await db.execute<{ workspace_id: string; user_id: string }>(
+    sql`select workspace_id, user_id from sys_assign_user_seq(${limit})`,
+  );
+  return r.rows;
+}
