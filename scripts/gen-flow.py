@@ -199,7 +199,7 @@ html = f'''<!doctype html>
   <div class="fc"><span class="t">四份独立记录（不互相代替）</span>
     <div class="fr"><span class="chip"><b>工单状态</b>2–4</span><span class="chip"><b>发布任务</b>5–8 · 11–12</span><span class="chip"><b>测试记录</b>9</span><span class="chip"><b>原平台确认</b>13</span></div></div>
   <div class="fc grow"><span class="t">随时可进的支线</span>
-    <div class="fr"><span class="chip"><b>紧急回滚</b>可选插件 · 不阻断 Core 发布</span><span class="chip"><b>AI 助手</b>每一步都能对话办</span><span class="chip"><b>模板/Skills</b>统一从下一轮生效</span><span class="chip"><b>权限门禁</b>四重 AND · 无权不显</span></div></div>
+    <div class="fr"><span class="chip"><b>紧急回滚</b>可选插件 · 不阻断 Core 发布</span><span class="chip"><b>AI 同事</b>每一步都能对话办</span><span class="chip"><b>模板/Skills</b>统一从下一轮生效</span><span class="chip"><b>权限门禁</b>四重 AND · 无权不显</span></div></div>
 </div>
 </div></body></html>'''
 

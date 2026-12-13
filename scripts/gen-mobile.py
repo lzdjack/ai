@@ -84,36 +84,47 @@ p2=f'''<div class="phone"><div class="scr">{status}
 </div>
 <div class="home"></div></div></div>'''
 
-# ---------- Phone 3 AI 助手 ----------
+# ---------- Phone 3 AI 同事 · 主对话（首屏） ----------
+SP='<i data-i="spark" data-s="12"></i>'
+def ailine(t): return f'<div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px">{SP}</span><span class="f12 t3">{t}</span></div>'
+def mst(n,l,c='var(--text)'): return f'<div class="col" style="flex:1;padding:8px 10px;border-radius:12px;background:var(--fill)"><b style="font-size:20px;font-weight:800;color:{c};line-height:1.15">{n}</b><span class="f11 t3">{l}</span></div>'
+ok='<b class="ok">✓</b>'
+run='<b class="ok" style="background:var(--btn-run-bg)"><i data-i="loader" data-s="10" data-w="2.8"></i></b>'
+todo='<b class="ok" style="background:var(--fill)"></b>'
+sec='style="flex:1;height:40px;justify-content:center;border-radius:12px;background:var(--fill);color:var(--text)"'
 p3=f'''<div class="phone"><div class="scr">{status}
 <div class="pad">
-  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">全局 · 所有工单和发布</div><div class="lgt">AI 助手</div></div><span class="nb2 glass"><i data-i="clock" data-s="17"></i></span></div>
-  <div class="hero">
-    <span class="orb"><svg width="30" height="30" viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/><path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" opacity=".85"/></svg></span>
-    <div style="font-size:19px;font-weight:700;margin-top:12px">下午好，林某</div>
-    <div class="f13 t3" style="margin-top:4px">今天有 2 张单等你决定，1 张 Bot 在问你</div>
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">主对话 · 电脑上也能接着聊</div><div class="lgt">AI 同事</div></div><span class="nb2 glass"><i data-i="msg" data-s="17"></i></span></div>
+  <div class="row g8" style="margin-top:10px"><span class="chip glass" style="color:var(--ink-blue)"><span class="dt" style="background:var(--blue)"></span>等你决定 3</span><span class="chip glass" style="color:var(--ink-teal)"><span class="dt" style="background:var(--teal)"></span>任务进行中 2</span><span class="chip glass">电脑休眠中</span></div>
+</div>
+<div class="pad" style="position:absolute;left:0;right:0;top:156px;bottom:166px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 40px);mask-image:linear-gradient(180deg,transparent 0,#000 40px)">
+  <div class="dv" style="margin:0"><span>今天 09:00 · 早报</span></div>
+  {ailine("AI 同事 · 早上好，昨天下班到现在：")}
+  <div class="dcard" style="margin:0;padding:8px"><div class="row g6">{mst("5","新进 · 已分诊 4")}{mst("2","等你审核","var(--ink-blue)")}{mst("1","昨晚修好","var(--ink-green)")}</div></div>
+  <div class="row" style="justify-content:flex-end"><span class="ubub">TK-20855 用普通员工再测一次</span></div>
+  <div class="dcard" style="margin:0;padding:12px 14px">
+    <div class="row g6"><span class="sc sc-j">Jira</span><span class="grow ell" style="font-size:14.5px;font-weight:700">复测 TK-20855 · 独立电脑</span><span class="tg tg-t">进行中</span></div>
+    <div class="row g8" style="margin-top:9px;font-size:12px;color:var(--text-2)"><span class="sp2">{ok}开电脑</span><span class="sp2">{ok}登录</span><span class="sp2" style="color:var(--ink-teal);font-weight:600">{run}复测</span><span class="sp2 t3">{todo}判定</span></div>
+    <div class="row g8" style="margin-top:10px"><span class="f12 t3 grow">最后活动 14:31</span><span class="chip" style="background:var(--fill)"><i data-i="eye" data-s="13"></i>看画面</span><span class="chip" style="background:var(--fill)">插话</span><span class="chip" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red)">停止</span></div>
   </div>
-  <div class="sugs"><span class="sug glass">我还有哪几张没复测？</span><span class="sug glass">今天 Tita 收单正常吗</span><span class="sug glass">本周发了哪些包</span></div>
-  <div class="row" style="justify-content:flex-end;margin-top:14px"><span class="ubub">现在有哪些单在等我？</span></div>
-  <div class="aians">
-    <div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px"><i data-i="spark" data-s="12"></i></span><span class="f12 t3">AI 助手 · 查了 8 张工单</span></div>
-    <div class="f14" style="margin:8px 0 10px;line-height:1.55">有 <b>2 张</b>等你审核，其中 TK-20871 已经是第 2 轮，建议先看：</div>
-    <div class="grp glass" style="margin:0">
-      {row('王芳','#7FB2FF,#4C7DF0','blue','点击分组后界面卡住','t','第 2 轮 · 验证 3/4','<span class="go">去审核</span>')}
-      {row('陈晨','#FFC38A,#F08A5D','orange','进度条切换周期不刷新','j','验证受阻 · 需补账号','<span class="go">处理</span>')}
-    </div>
+  <div class="row" style="justify-content:flex-end"><span class="ubub">把 TK-20790 打回，撤回没复测</span></div>
+  <div class="dcard" style="margin:0;padding:12px 14px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 35%,transparent)">
+    <div class="row g6"><span class="grow" style="font-size:14.5px;font-weight:700">要打回 TK-20790 吗？</span><span class="f11 t3">15 分钟内有效</span></div>
+    <div class="f13 t2" style="margin-top:6px;line-height:1.5">意见：<b style="color:var(--text)">撤回场景没复测，请补一次检查</b></div>
+    <div class="row g6 f12" style="margin-top:6px;color:var(--ink-purple)">{SP}AI 说明：意见照你说的写</div>
+    <div class="row g8" style="margin-top:10px"><button class="abtn" {sec}>取消</button><button class="abtn a-pri" style="flex:1.4;height:40px;justify-content:center;border-radius:12px">确认打回</button></div>
   </div>
 </div>
-<div class="aicmp glass"><span class="grow t3">问所有工单、发布、收单情况…</span><i data-i="paperclip" data-s="17" style="color:var(--text-3)"></i><span class="snd ai"><i data-i="arrowup" data-s="15" data-w="2.4"></i></span></div>
+<div class="aicmp glass"><span class="grow t3">跟 AI 同事说：查单、改代码…</span><i data-i="paperclip" data-s="17" style="color:var(--text-3)"></i><span class="snd ai"><i data-i="arrowup" data-s="15" data-w="2.4"></i></span></div>
 {tabbar('ai',3)}<div class="home"></div></div></div>'''
 
 html=f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>移动端 · 苹果毛玻璃</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="apple.css"><link rel="stylesheet" href="../v5/m.css">
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
 </head><body><div class="board">
-<div class="col3">{p1}<div class="lbl">工单列表<em>首页 · 按「等你做什么」分组</em></div></div>
+<div class="col3">{p3}<div class="lbl">AI 同事 · 主对话<em>首屏 · 早报、任务卡、确认卡</em></div></div>
+<div class="col3">{p1}<div class="lbl">工单列表<em>Tab 第 2 个 · 按「等你做什么」分组</em></div></div>
 <div class="col3">{p2}<div class="lbl">工单对话<em>看交付、审核、问本单 AI</em></div></div>
-<div class="col3">{p3}<div class="lbl">AI 助手<em>跨工单、发布、收单提问</em></div></div>
 </div>
 <script src="../v3/shots.js"></script><script src="../v3/icons.js"></script>
 </body></html>'''

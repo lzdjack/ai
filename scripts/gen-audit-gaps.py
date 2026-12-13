@@ -434,7 +434,7 @@ def build_operation_log():
       <div class="col g8" style="width:302px;flex:none">
         <div class="f11 t3 w7" style="padding:0 4px">今天</div>
         {op_row("1842", "已删除", "tg-r", "连接器 · GitLab 审批仓", "陈某 · PC · 12 分钟前", "在回收站 · 可以完整恢复", "t2", on=True)}
-        {op_row("1840", "改版本", "tg-p", "流程模板 · 标准前端 v3 → v4", "林某 · 通过 AI 助手 · 38 分钟前", "可以切回 v3 · 下一轮修复生效")}
+        {op_row("1840", "改版本", "tg-p", "流程模板 · 标准前端 v3 → v4", "林某 · 通过 AI 同事 · 38 分钟前", "可以切回 v3 · 下一轮修复生效")}
         {op_row("1837", "已修改", "tg-b", "环境 · staging 超时 10 → 5 分钟", "林某 · PC · 2 小时前", "可以改回修改前的值")}
         <div class="f11 t3 w7" style="padding:6px 4px 0">昨天</div>
         {op_row("1831", "仅记录", "tg-n", "GitLab 换令牌 · MR !318 合入", "林某 · PC · 19:10", "已在外部生效 · 只能查看，不能撤回")}
@@ -471,7 +471,7 @@ def build_operation_log():
           <div class="row g6">{I("shield",14,2.2,"color:var(--ink-blue)")}<span class="f12 w7" style="color:var(--ink-blue)">恢复前请留意</span></div>
           <div class="f11 t2" style="line-height:1.58">
             • 需要同时有「恢复记录」和这个连接器的编辑权限；如果别人刚改过它，会提示你刷新后再确认。<br>
-            • 删除时选了「令牌已泄露，立即作废」的，恢复后要重新填写令牌。高风险配置只能由人确认恢复，AI 助手不能代为操作。
+            • 删除时选了「令牌已泄露，立即作废」的，恢复后要重新填写令牌。高风险配置只能由人确认恢复，AI 同事不能代为操作。
           </div>
         </div>
       </div>
@@ -841,7 +841,7 @@ def build_mobile_runtime():
     <div class="f12 t3">当前登录</div>
     <div class="row g10" style="margin-top:6px">{av("林","#FFC9A8,#F08F7A","green",30)}<span class="mono f13 w6 grow">lin@personal.com</span><span class="lnk f13 w6">切换账号</span></div>
   </div>
-  <div class="f12 t3" style="margin-top:12px;line-height:1.5">工单列表、搜索和 AI 助手里也查不到这张单。<br>需要权限请联系管理员或项目负责人。</div>
+  <div class="f12 t3" style="margin-top:12px;line-height:1.5">工单列表、搜索和 AI 同事里也查不到这张单。<br>需要权限请联系管理员或项目负责人。</div>
   <button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff;width:100%;margin-top:22px">回到我的工单</button>
 </div>''')
 

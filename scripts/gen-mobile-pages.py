@@ -651,18 +651,18 @@ def m_empty_ai():
     def ask(k, c, t):
         return f'<div class="ir" style="min-height:50px"><span class="tg" style="color:var(--ink-{c});background:color-mix(in srgb,var(--{c}) 13%,transparent);height:20px;padding:0 6px;font-size:11px">{k}</span><span class="grow f14">{t}</span>{I("chevr",14,st="color:var(--text-3)")}</div>'
     inner = f'''<div class="pad">
-  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">全局 · 所有工单和发布</div><div class="lgt">AI 助手</div></div><span class="nb2 glass">{I("clock",17)}</span></div>
-  {_ebox(_eic("", "", True), "有事直接说", "能做的和页面上一样，按你的权限来")}
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">主对话</div><div class="lgt">AI 同事</div></div><span class="nb2 glass">{I("msg",17)}</span></div>
+  {_ebox(_eic("", "", True), "我是你的 AI 同事", "查单、改代码、发测试都可以直接说<br>要动东西会先问你")}
   <div class="gh" style="margin-top:14px">可以这样问</div>
   <div class="grp glass">
-    {ask("查", "blue", "哪几张在等我审核？")}
-    {ask("办", "purple", "把 TK-20871 打回，写明还差什么")}
-    {ask("查", "blue", "今天 Tita 收单正常吗？")}
-    {ask("问", "teal", "TK-20855 为什么打包失败")}
+    {ask("查", "blue", "今天进了哪些单？")}
+    {ask("办", "purple", "用普通员工复测 TK-20871")}
+    {ask("定时", "teal", "每天 9 点给我发早报")}
+    {ask("问", "blue", "R-112 做到哪了？")}
   </div>
-  <div class="f12 t3" style="text-align:center;margin-top:10px">说的不清楚是哪张单时，会先问你</div>
+  <div class="f12 t3" style="text-align:center;margin-top:10px">按你的权限办事；说不清是哪张单时会先问你</div>
 </div>
-<div class="cmp" style="position:absolute;left:14px;right:14px;bottom:108px;height:var(--m-input-h);padding:0 6px 0 14px;border-radius:16px;z-index:var(--z-dock)"><span class="grow t3">问 AI 助手…</span><span class="chip" style="background:var(--fill);height:28px">关联：全局</span><span class="snd">{I("arrowup",15,2.4)}</span></div>
+<div class="cmp" style="position:absolute;left:14px;right:14px;bottom:108px;height:var(--m-input-h);padding:0 6px 0 14px;border-radius:16px;z-index:var(--z-dock)"><span class="grow t3">跟 AI 同事说…</span><span class="snd">{I("arrowup",15,2.4)}</span></div>
 {_tb0("ai", 33)}'''
     return phone(inner)
 
@@ -674,7 +674,7 @@ def m_empty_search():
   <div class="row g6" style="margin-top:10px"><span class="tg" style="color:var(--ink-teal);background:color-mix(in srgb,var(--teal) 14%,transparent)">我的 · 修复中</span><span class="f12 t3">筛选 1 项</span><span class="grow"></span><span class="f13 lnk">清除</span></div>
   {_ebox(_eic("linear-gradient(160deg,#B7BDC8,#8A92A0)","search"), "「我的 · 修复中」里<br>没有「导出」", "搜的是标题、工单号和原单内容")}
   <button class="bigbtn" style="margin-top:20px;height:48px;background:var(--btn-pri-bg);color:#fff">在全部里找 · 2 张</button>
-  <div class="grp glass" style="margin-top:14px"><div class="ir" style="min-height:50px"><span class="ii" style="background:linear-gradient(135deg,#4F8BFF,#9B5CFF 55%,#FF5FA8)">{I("spark",14,2)}</span><span class="grow f13 t2">问 AI 助手：「上周和导出有关的单」</span>{I("chevr",14,st="color:var(--text-3)")}</div></div>
+  <div class="grp glass" style="margin-top:14px"><div class="ir" style="min-height:50px"><span class="ii" style="background:linear-gradient(135deg,#4F8BFF,#9B5CFF 55%,#FF5FA8)">{I("spark",14,2)}</span><span class="grow f13 t2">问 AI 同事：「上周和导出有关的单」</span>{I("chevr",14,st="color:var(--text-3)")}</div></div>
   <div class="f12 t3" style="text-align:center;margin-top:10px">已完成的单也能搜到；没有权限的单不显示</div>
 </div>{tabbar("chat", 34)}'''
     return phone(inner)
@@ -1123,7 +1123,7 @@ BOARDS = {
     "approval": ("移动端 · 发布 · 负责人审批", [(m_ap_list, "发布列表", "这张单在「等你确认」里，写着等你审批"), (m_ap_mine, "等你审批", "打回和通过在底栏，不用往下翻"), (m_ap_other, "等别人审批", "没有审批权限的人只能看，看得到之前打回的原因")]),
     "rollback": ("移动端 · 大包与紧急回滚", [(m_bundle, "大包明细", "部分完成，从失败处重试"), (m_rb_preview, "紧急回滚", "看差异，本人确认"), (m_rb_result, "回滚结果", "请求、回读、业务验证分开")]),
     "notify": ("移动端 · 通知", [(m_lock, "锁屏推送", "说清哪张单、什么事，点开直达"), (m_notify, "通知设置", "核心发布失败锁定，插件告警随装随锁"), (m_dnd, "免打扰与设备", "免打扰、设备、点开去哪")]),
-    "empty": ("移动端 · 空状态", [(m_empty_tk, "工单 · 还没收到单", "Bot 在等单，收单条件和采集状态"), (m_empty_pub, "发布 · 还没有发布", "审核通过后才有；配置没填先提醒"), (m_empty_ai, "AI 助手 · 第一次打开", "点一句就能问")]),
+    "empty": ("移动端 · 空状态", [(m_empty_tk, "工单 · 还没收到单", "Bot 在等单，收单条件和采集状态"), (m_empty_pub, "发布 · 还没有发布", "审核通过后才有；配置没填先提醒"), (m_empty_ai, "AI 同事 · 第一次打开", "首屏 · 点一句就能开始")]),
     "empty2": ("移动端 · 空状态二", [(m_empty_search, "搜索没有结果", "说清在哪没找到，去全部里找"), (m_empty_sk, "Skills · 我的还没有", "新建、导入、复制内置"), (m_empty_rb, "紧急回滚 · 没有上一次", "只发布过一次，没得回")]),
     "rules": ("移动端 · 审核与排队", [(m_approve, "审核通过 · 有未测项", "勾「我知道有未测项」才能通过"), (m_queue, "工单 · 排队中", "前面是谁、预计几点开始"), (m_tester, "发测试 · 换测试人", "提单人找不到时必须选一个")]),
     "skills": ("移动端 · Skills 与设置", [(m_skills, "Skills", "我的 + 平台内置"), (m_skill_edit, "编辑 Skill", "接着 PC 的草稿写"), (m_settings, "设置", "从头像进入 · 含插件市场与连接器")]),

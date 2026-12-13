@@ -75,7 +75,7 @@ RENDERS = [
     ("v4/apple-chat.html", "v=10&sel=5&ic=3", "PC-主界面"),
     ("v4/apple-chat.html", "v=10&sel=5&ic=3&tb=mac", "pages/PC-主界面-隐藏标题栏"),
     ("v4/mobile.html", "", "移动端", 1440, 1000),
-    ("v5/pc-ai.html", "", "pages/PC-AI助手"),
+    ("v5/pc-ai.html", "", "pages/PC-AI同事"),
     ("v5/pc-ask.html", "", "pages/PC-Bot提问回复"),
     ("v5/pc-skills.html", "", "pages/PC-Skills"),
     ("v5/pc-skimport.html", "", "pages/PC-Skills-导入"),

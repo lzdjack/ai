@@ -517,7 +517,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <div class="tw" style="margin:0"><table>
         <thead><tr><th>入口</th><th>页面</th><th>主要内容</th><th>对应需求</th><th>设计进度</th></tr></thead>
         <tbody>
-          <tr><td><span class="ap ap-ai" style="width:30px;height:30px;border-radius:9px;display:inline-flex;transform:none"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/></svg></span></td><td><b>AI 助手</b>（全局）</td><td>跨工单、发布、收单情况提问和办事；回答里直接给可点的工单</td><td>1.3、1.4</td><td><span class="pill p-green">PC 和移动端已出</span></td></tr>
+          <tr><td><span class="ap ap-ai" style="width:30px;height:30px;border-radius:9px;display:inline-flex;transform:none"><svg width="16" height="16" viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/></svg></span></td><td><b>AI 同事</b>（全局 · 首屏）</td><td>打开应用就是主对话：跨工单、发布、收单情况提问和办事，早报和定时，开任务在独立电脑上跑；回答里直接给可点的工单</td><td>1.3、1.4</td><td><span class="pill p-green">PC 和移动端已出</span></td></tr>
           <tr><td><span class="ap ap-chat" style="width:30px;height:30px;border-radius:9px;display:inline-flex;transform:none"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M9.6 3.2c-4 0-7.2 2.6-7.2 5.8 0 1.7.9 3.2 2.3 4.2l-.6 3 3.5-1.7c.6.2 1.3.2 2 .2 4 0 7.2-2.6 7.2-5.8S13.6 3.2 9.6 3.2z" fill="#1673FF"/></svg></span></td><td><b>对话</b>（工单）</td><td>工单列表 + 工单对话 + 右侧信息栏；代码改动、证据、执行日志、发布 tab</td><td>2、3、3.1、4、5、6</td><td><span class="pill p-green">PC 和移动端已出</span></td></tr>
           <tr><td><span class="ap ap-pub" style="width:30px;height:30px;border-radius:9px;display:inline-flex;transform:none"></span></td><td><b>发布</b>（默认可选插件）</td><td>发测试 / 正式环境、可测通知、测试结果、跨项目大包明细、报错（插件市场可启停）</td><td>5.1、5.2、5.3</td><td><span class="pill p-green">PC 和移动端已出</span></td></tr>
           <tr><td><span class="ap ap-rb" style="width:30px;height:30px;border-radius:9px;display:inline-flex;transform:none"></span></td><td><b>紧急回滚</b>（默认可选插件）</td><td>Apollo 回滚：选环境 → 预览差异 → 确认 → 回读和业务验证（插件市场标杆插件）</td><td>5.4</td><td><span class="pill p-green">PC 和移动端已出</span></td></tr>
@@ -543,7 +543,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
           <tr><td>通过后保留回原平台确认的待办</td><td>列表分组「待原平台确认」；右栏「我已在原单确认」按钮</td><td>列表 / 右栏</td></tr>
           <tr><td>无法确定审核人时列入异常</td><td>列表分组「需要处理」（红色）：「无法确定真人修复人」</td><td>列表</td></tr>
           <tr><td>手机从通知进入就能审核</td><td>手机工单页底部固定「打回 / 审核通过」，不用滚到底</td><td>移动端</td></tr>
-          <tr><td>全局 AI 对话入口，PC 和手机都有</td><td>菜单 / Tab 第一个图标进入 AI 助手页；问候语里给出今日待办</td><td>AI 助手</td></tr>
+          <tr><td>全局 AI 对话入口，PC 和手机都有</td><td>打开应用就是 AI 同事主对话（菜单 / Tab 第一个图标）；早报里给出今日待办</td><td>AI 同事 · 主对话</td></tr>
         </tbody>
       </table></div>
     </div>
@@ -551,12 +551,12 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     <div class="card glass mt">
       <h3>两个 AI 怎么区分</h3>
       <div class="tw" style="margin:0"><table>
-        <thead><tr><th></th><th><span class="orb" style="width:22px;height:22px;vertical-align:-6px;margin-right:6px"></span>全局 AI（AI 助手）</th><th><span class="aid" style="vertical-align:-6px;margin-right:6px">✦</span>本单 AI</th></tr></thead>
+        <thead><tr><th></th><th><span class="orb" style="width:22px;height:22px;vertical-align:-6px;margin-right:6px"></span>全局 AI（AI 同事）</th><th><span class="aid" style="vertical-align:-6px;margin-right:6px">✦</span>本单 AI</th></tr></thead>
         <tbody>
-          <tr><td>入口</td><td>左侧菜单第一个图标；手机 Tab 第一个</td><td>每张工单对话的最底部</td></tr>
-          <tr><td>形态</td><td>独立页面</td><td>输入框</td></tr>
+          <tr><td>入口</td><td>打开应用的首屏；左侧菜单第一个图标；手机 Tab 第一个</td><td>每张工单对话的最底部</td></tr>
+          <tr><td>形态</td><td>独立页面：主对话，加话题、任务、定时</td><td>输入框</td></tr>
           <tr><td>标识</td><td>彩色光球 + 蓝紫粉渐变描边</td><td>紫色标签，永远带工单号</td></tr>
-          <tr><td>管什么</td><td>跨工单、发布、收单情况；搜索；办理</td><td>只管这张单：问原因、补资料、让 Bot 复测</td></tr>
+          <tr><td>管什么</td><td>跨工单、发布、收单情况；早报和定时；开任务在独立电脑上跑；按你的权限办事</td><td>只管这张单：问原因、补资料、让 Bot 复测</td></tr>
         </tbody>
       </table></div>
     </div>
@@ -638,7 +638,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
           <li>选中的放大到 1.16 倍、投影加深；其余缩到 0.94</li>
           <li>不加小圆点、托盘、描边环、光条或悬停提示</li>
           <li>红色数字角标在右上角</li>
-          <li>AI 助手放在最上面，和功能图标之间有分隔线</li>
+          <li>AI 同事放在最上面，和功能图标之间有分隔线</li>
           <li>插件市场固定在设置正上方；外挂插件图标最多直出 4 个，超出聚合进「更多插件」文件夹</li>
           <li>设置固定在最底部</li>
         </ul>
@@ -753,7 +753,8 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <button class="chip-btn" data-cat="state">排队与边界状态 <em>6</em></button>
     </div>
     <div class="gal" id="pc-gal">
-      <!-- 工单与审核：严格按 建单 → 3 → 3a → 3 异常 → 4 查看/打回/通过 → 13 完结 → 支线 AI 助手 -->
+      <!-- 工单与审核：严格按 建单 → 3 → 3a → 3 异常 → 4 查看/打回/通过 → 13 完结；首屏 AI 同事放最前 -->
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-亮色.png" alt="AI 同事 · 主对话 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-暗色.png" alt="AI 同事 · 主对话 暗色"><figcaption><b>[首屏 · 全局入口] AI 同事 · 主对话</b> · 打开应用默认落在这里（Dock 第一个图标）：左栏主对话 / 话题 / 任务 / 定时；中间早报、任务卡（在独立电脑上跑，可看画面、插话、停止）、确认卡（15 分钟内有效，只能本人确认）；右栏等你决定、进行中的任务、我的电脑。工作台退到第二层（AC 阶段，06 §16）</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-手动新建工单-亮色.png" alt="手动新建工单 亮色"><img class="img-d" src="reference/images/pages/PC-手动新建工单-暗色.png" alt="手动新建工单 暗色"><figcaption><b>[链路第 1～2 步 · 独立建单] 手动新建工单</b> · 点列表顶部 <code>+</code> 直接建单（不依赖 Jira / Tita），自动生成 <code>M-105</code> 入队派给 Bot，不产生原平台确认待办</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-修复中-亮色.png" alt="工单 · Bot 修复中 亮色"><img class="img-d" src="reference/images/pages/PC-工单-修复中-暗色.png" alt="工单 · Bot 修复中 暗色"><figcaption><b>[链路第 3 步] 工单 · Bot 修复中</b> · 步骤条实时进度、正在做的事和实时画面、中途补充标「已采纳」、我来接手 / 停止本轮</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-修复中-等执行器-亮色.png" alt="工单 · 修复中等执行器 亮色"><img class="img-d" src="reference/images/pages/PC-工单-修复中-等执行器-暗色.png" alt="工单 · 修复中等执行器 暗色"><figcaption><b>[链路第 3 步 · 等执行器] 工单 · 修复中等执行器</b> · 写明这一轮要哪个引擎、由哪条选模型规则定的、在线的执行器跑的是别的；给「查看执行器」「改选模型规则」，右栏照旧「我来接手」「停止本轮」</figcaption></figure>
@@ -773,7 +774,6 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-待原平台确认-亮色.png" alt="工单 · 待原平台确认 亮色"><img class="img-d" src="reference/images/pages/PC-工单-待原平台确认-暗色.png" alt="工单 · 待原平台确认 暗色"><figcaption><b>[链路第 13～14 步 · 完结] 工单 · 待原平台确认</b> · 去原单做什么、回来点「我已在原单确认」；右栏「修复完成」由工单负责人点</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-缺修复人-亮色.png" alt="工单 · 缺修复人 亮色"><img class="img-d" src="reference/images/pages/PC-工单-缺修复人-暗色.png" alt="工单 · 缺修复人 暗色"><figcaption><b>工单 · 缺修复人</b> · 收单时原单经办人没关联成员：照常建单、Bot 先修，三个出口补上修复人</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-补上修复人-亮色.png" alt="补上修复人 亮色"><img class="img-d" src="reference/images/pages/PC-补上修复人-暗色.png" alt="补上修复人 暗色"><figcaption><b>补上修复人</b> · 关联到成员（以后都认）/ 只这张单指定 / 退回</figcaption></figure>
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI助手-亮色.png" alt="AI 助手（全局） 亮色"><img class="img-d" src="reference/images/pages/PC-AI助手-暗色.png" alt="AI 助手（全局） 暗色"><figcaption><b>[支线 · 全局入口] AI 助手（全局）</b> · Dock 第一个图标，对话记录、回答里带工单和执行状态、按权限办事</figcaption></figure>
       <!-- 发布与回滚：严格按 5 → 6～7 → 8～9 → 9→10 → 10 → 11～12 → 失败 / 大包 / 回滚 -->
       <figure data-cat="release"><img class="img-l" src="reference/images/pages/PC-发测试-发布前-亮色.png" alt="发测试 · 发布前 亮色"><img class="img-d" src="reference/images/pages/PC-发测试-发布前-暗色.png" alt="发测试 · 发布前 暗色"><figcaption><b>[链路第 5 步] 发测试 · 发布前</b> · 5 步等待；Tita 单当场选测试人，预览一起打进包的提交，点「发布到测试环境」</figcaption></figure>
       <figure data-cat="release"><img class="img-l" src="reference/images/pages/PC-第一次发布-配账号-亮色.png" alt="第一次发布 · 配账号 亮色"><img class="img-d" src="reference/images/pages/PC-第一次发布-配账号-暗色.png" alt="第一次发布 · 配账号 暗色"><figcaption><b>[链路第 5 步 · 首次] 第一次发布 · 配账号</b> · 没配过的人第一次点发布，就地填 Apollo 账号，填好接着发</figcaption></figure>
@@ -880,7 +880,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <!-- 排队、空状态与边界状态 -->
       <figure data-cat="state"><img class="img-l" src="reference/images/pages/PC-排队-亮色.png" alt="排队 亮色"><img class="img-d" src="reference/images/pages/PC-排队-暗色.png" alt="排队 暗色"><figcaption><b>排队</b> · Bot 都在忙时：列表多一组「排队中」、排队的单写清前面是谁和预计开始、谁在修谁在排</figcaption></figure>
       <figure data-cat="state"><img class="img-l" src="reference/images/pages/PC-空状态-亮色.png" alt="空状态 亮色"><img class="img-d" src="reference/images/pages/PC-空状态-暗色.png" alt="空状态 暗色"><figcaption><b>空状态 · 一</b> · 还没收到单（Bot 在等单）、搜索没结果、还没有发布、还没有自己的 Skill</figcaption></figure>
-      <figure data-cat="state"><img class="img-l" src="reference/images/pages/PC-空状态-2-亮色.png" alt="空状态 · 二 亮色"><img class="img-d" src="reference/images/pages/PC-空状态-2-暗色.png" alt="空状态 · 二 暗色"><figcaption><b>空状态 · 二</b> · AI 助手第一次打开、回滚没有上一次、代码改动还没提交、工单发布还没开始</figcaption></figure>
+      <figure data-cat="state"><img class="img-l" src="reference/images/pages/PC-空状态-2-亮色.png" alt="空状态 · 二 亮色"><img class="img-d" src="reference/images/pages/PC-空状态-2-暗色.png" alt="空状态 · 二 暗色"><figcaption><b>空状态 · 二</b> · AI 同事第一次打开（首屏）、回滚没有上一次、代码改动还没提交、工单发布还没开始</figcaption></figure>
       <figure data-cat="state"><img class="img-l" src="reference/images/pages/PC-边界状态-亮色.png" alt="边界状态 亮色"><img class="img-d" src="reference/images/pages/PC-边界状态-暗色.png" alt="边界状态 暗色"><figcaption><b>边界状态</b> · 无权查看、独立邮箱登录过期回原处、状态已经变了不改写结果、审核中有新提交要看完最新才能通过</figcaption></figure>
       <figure data-cat="state"><img class="img-l" src="reference/images/pages/PC-工作台-边界补全-亮色.png" alt="工作台边界补全 亮色"><img class="img-d" src="reference/images/pages/PC-工作台-边界补全-暗色.png" alt="工作台边界补全 暗色"><figcaption><b>工作台边界补全 (<code>T-14</code>)</b> · Hard Gate 连续 2 次失败受控豁免、我来接手 <code>human_takeover</code>、<code>no_code_fix</code> 阻断发布、待答提问输入消歧与独立凭据弹窗</figcaption></figure>
       <figure data-cat="state"><img class="img-l" src="reference/images/pages/PC-主界面-隐藏标题栏-亮色.png" alt="主界面 · macOS 隐藏标题栏 亮色"><img class="img-d" src="reference/images/pages/PC-主界面-隐藏标题栏-暗色.png" alt="主界面 · macOS 隐藏标题栏 暗色"><figcaption><b>[M2 · 客户端] 主界面 · macOS 隐藏标题栏</b> · 真机隐藏系统标题栏后，红绿灯并进顶栏左侧、品牌往右让，整条顶栏可拖动窗口；Windows 的窗口按钮叠在顶栏右端，Linux 保留系统标题栏</figcaption></figure>
@@ -905,7 +905,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
 <!-- ========== 5 移动端 ========== -->
 <section class="pane" id="p-mobile" data-pane="mobile">
   <h2 class="ttl">第 5 步 · 移动端</h2>
-  <p class="sub">首页三屏：工单列表、工单对话（审核）、AI 助手；下面是组件库、闪屏、登录、步骤器以及其余 25 张（76 屏，含插件市场、无执行器轻引导与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
+  <p class="sub">首页三屏：AI 同事主对话（打开就是这一屏）、工单列表、工单对话（审核）；下面是组件库、闪屏、登录、步骤器以及其余 25 张（76 屏，含插件市场、无执行器轻引导与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
   <p class="toggle-note">把鼠标移到红色编号上，下面对应的说明会高亮。</p>
   <div class="shot" id="mshot">
     <img class="img-l" src="reference/images/移动端-亮色.png" alt="移动端 亮色">
@@ -949,7 +949,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure><img class="img-l" src="reference/images/pages/移动端-通知-亮色.png" alt="移动端 · 通知 亮色"><img class="img-d" src="reference/images/pages/移动端-通知-暗色.png" alt="移动端 · 通知 暗色"><figcaption><b>移动端 · 通知</b> · 锁屏推送（点开直达）· 通知设置（核心发布失败锁定 · 回滚随插件）· 免打扰与设备</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-审核与排队-亮色.png" alt="移动端 · 审核与排队 亮色"><img class="img-d" src="reference/images/pages/移动端-审核与排队-暗色.png" alt="移动端 · 审核与排队 暗色"><figcaption><b>移动端 · 审核与排队</b> · 审核通过有未测项（勾选才能通过）· 工单排队中 · 发测试前换测试人</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-审核通过-检查没过-亮色.png" alt="移动端 · 审核通过 · 检查没过 亮色"><img class="img-d" src="reference/images/pages/移动端-审核通过-检查没过-暗色.png" alt="移动端 · 审核通过 · 检查没过 暗色"><figcaption><b>移动端 · 审核通过 · 检查没过</b> · 流程设为只提醒时的交付卡和审核通过面板</figcaption></figure>
-      <figure><img class="img-l" src="reference/images/pages/移动端-空状态-亮色.png" alt="移动端 · 空状态 亮色"><img class="img-d" src="reference/images/pages/移动端-空状态-暗色.png" alt="移动端 · 空状态 暗色"><figcaption><b>移动端 · 空状态</b> · 工单还没收到单（Bot 在等单）· 还没有发布 · AI 助手第一次打开</figcaption></figure>
+      <figure><img class="img-l" src="reference/images/pages/移动端-空状态-亮色.png" alt="移动端 · 空状态 亮色"><img class="img-d" src="reference/images/pages/移动端-空状态-暗色.png" alt="移动端 · 空状态 暗色"><figcaption><b>移动端 · 空状态</b> · 工单还没收到单（Bot 在等单）· 还没有发布 · AI 同事第一次打开（首屏）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-空状态-2-亮色.png" alt="移动端 · 空状态二 亮色"><img class="img-d" src="reference/images/pages/移动端-空状态-2-暗色.png" alt="移动端 · 空状态二 暗色"><figcaption><b>移动端 · 空状态二</b> · 搜索没结果（去全部里找）· Skills 我的还没有 · 紧急回滚没有上一次</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-离线-亮色.png" alt="没联网（3 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-离线-暗色.png" alt="没联网（3 屏） 暗色"><figcaption><b>没联网（3 屏）</b> · 显示上次同步的工单 / 审核、打回要联网，写的话先存着 / 恢复联网后补发，没发出去的重发或删除</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-运行态与异常补齐-亮色.png" alt="移动端运行态与异常补齐 亮色"><img class="img-d" src="reference/images/pages/移动端-运行态与异常补齐-暗色.png" alt="移动端运行态与异常补齐 暗色"><figcaption><b>运行态与异常补齐（3 屏）</b> · 第一次发布时补填本人账号 · 无权查看 · 改到权限代码时看完全部改动才能通过</figcaption></figure>
@@ -1250,7 +1250,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
   annotate('pcshot','pclegend',[
     [1.7,3.6,'顶栏 · logo 和标题','44px 蓝紫渐变 logo，加两行标题「云匠 / CLOUDCRAFT」（冬青黑 + Optima 蓝紫渐变）；logo 和下方菜单竖直对齐'],
     [65.4,3.6,'顶栏 · 状态胶囊','Bot 在线数、Jira 最近采集时间、Tita 采集失败（橙色）。对应需求「采集失败要可见」'],
-    [1.5,26,'Dock 菜单','只放图标的彩色 Dock：AI 助手 / 对话 / 发布 / 回滚 / Skills，底部为插件市场（绿青）与设置。选中的放大加悬浮，红色数字角标'],
+    [1.5,26,'Dock 菜单','只放图标的彩色 Dock：AI 同事 / 对话 / 发布 / 回滚 / Skills，底部为插件市场（绿青）与设置。选中的放大加悬浮，红色数字角标'],
     [7.4,15.2,'工单列表 · 分组','按「等你做什么」分组：等你决定 → Bot 在问你 → Bot 修复中 → 待原平台确认 → 需要处理'],
     [28.2,19.6,'工单列表 · 行','提单人头像加状态点、来源标签、状态说明；选中行蓝底白字；修复中带进度条'],
     [29.2,10.5,'工单头部','来源、标题、编号、P1、修复人、执行 Bot；右上「待我审核 · 第 2 轮」；下面是「对话 / 代码改动 / 证据 / 执行日志 / 发布」'],
@@ -1261,16 +1261,18 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     [78.4,13,'右侧信息栏','经过（时间线）、环境版本、各项进度，最底部是「我已在原单确认」']
   ]);
   annotate('mshot','mlegend',[
-    [5.4,16.5,'首页 · 大标题加状态','日期、大标题「工单」、头像；下面是 Bot 在线和 Tita 采集状态'],
-    [5.4,32,'数字卡片','等你决定 / Bot 在问你 / 修复中，点一下筛选；当前项用 glass-2 托起'],
-    [5.4,43.5,'分组列表','iOS 分组卡片样式，头像加状态点，和 PC 一致'],
-    [5.4,83,'底部 Tab 栏','悬浮毛玻璃，5 个彩色图标不带文字；选中的放大加悬浮'],
-    [36.3,18.8,'工单头部','返回、工单号、标题、P1、待我审核；分段控件'],
-    [63.6,48,'交付卡','根因、回应上轮、修复前后截图并排、验证清单'],
-    [36.3,78.2,'固定操作区','「打回 / 审核通过」固定在底部，下面是本单 AI 输入框；手机不用滚到底就能审核'],
-    [94.6,24,'AI 助手','彩色光球加问候语，告诉你今天有几张单在等你'],
-    [67.2,64,'回答带操作','AI 的回答直接列出工单，每张带「去审核」按钮'],
-    [94.6,76,'全局 AI 输入框','蓝紫粉渐变描边，和本单 AI 的紫色标签区分开']
+    [5.4,16.5,'首屏 · AI 同事','打开就是主对话：大标题「AI 同事」，下面是等你决定、任务进行中、电脑状态三个胶囊；右上进话题和任务列表'],
+    [32,31,'早报','定时发到主对话：新进几张（团队同事分诊了几张）、等你审核、昨晚修好'],
+    [5.4,46,'任务卡','让 AI 办事就开一个任务，在独立的电脑上跑：步骤进度、看画面、插话、停止'],
+    [32,63,'确认卡','要动东西先出确认卡：写清要做什么、15 分钟内有效、只能你本人确认；AI 说明单独标紫色'],
+    [5.4,76,'全局 AI 输入框','蓝紫粉渐变描边，和本单 AI 的紫色标签区分开'],
+    [36.3,16.5,'工单 · 大标题加状态','Tab 第 2 个：日期、大标题「工单」、头像；下面是 Bot 在线和 Tita 采集状态'],
+    [36.3,32,'数字卡片','等你决定 / Bot 在问你 / 修复中，点一下筛选；当前项用 glass-2 托起'],
+    [36.3,43.5,'分组列表','iOS 分组卡片样式，头像加状态点，和 PC 一致'],
+    [36.3,83,'底部 Tab 栏','悬浮毛玻璃，5 个彩色图标不带文字；第一个是 AI 同事；选中的放大加悬浮'],
+    [67.2,18.8,'工单头部','返回、工单号、标题、P1、待我审核；分段控件'],
+    [94.6,48,'交付卡','根因、回应上轮、修复前后截图并排、验证清单'],
+    [67.2,78.2,'固定操作区','「打回 / 审核通过」固定在底部，下面是本单 AI 输入框；手机不用滚到底就能审核']
   ]);
 
   /* 图片放大（支持点击关闭和 Esc 关闭） */

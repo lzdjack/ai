@@ -110,7 +110,7 @@ PC_MODAL_HTML = f'''{PC_MODAL_CSS}
 '''
 
 pc_clipboard = pc_base.replace(
-    "<title>全局 AI 助手</title>",
+    "<title>AI 同事</title>",
     "<title>剪贴板识别团队邀请 · PC</title>",
     1,
 ).replace(
