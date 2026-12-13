@@ -1,0 +1,110 @@
+{
+  "outlet": false,
+  "seconds": 31,
+  "kills": 35,
+  "freezes": 24,
+  "submissions": [
+    {
+      "status": "done",
+      "n": 90
+    }
+  ],
+  "effects": [
+    {
+      "tool": "charge",
+      "n": 1059,
+      "calls": 1059
+    },
+    {
+      "tool": "lookup",
+      "n": 1166,
+      "calls": 1080
+    }
+  ],
+  "duplicated": [
+    {
+      "tool": "lookup",
+      "calls": 79
+    }
+  ],
+  "staleEffects": [
+    {
+      "tool": "lookup",
+      "n": 22
+    },
+    {
+      "tool": "charge",
+      "n": 7
+    }
+  ],
+  "ledger": [
+    {
+      "模型看到": "中断，结果不确定",
+      "外部执行过": false,
+      "n": 21
+    },
+    {
+      "模型看到": "中断，结果不确定",
+      "外部执行过": true,
+      "n": 54
+    },
+    {
+      "模型看到": "成功",
+      "外部执行过": true,
+      "n": 2085
+    }
+  ],
+  "toolResults": [
+    {
+      "kind": "pi.assistant",
+      "n": 2250
+    },
+    {
+      "kind": "pi.system",
+      "n": 90
+    },
+    {
+      "kind": "pi.tool-result",
+      "n": 2160
+    },
+    {
+      "kind": "pi.user",
+      "n": 90
+    }
+  ],
+  "takeovers": 638,
+  "reports": [
+    ["up ", 62],
+    ["lost ", 71],
+    ["drive failed Error: Client has encountered a connection error and is not queryable", 53],
+    ["drive failed Error: lease of ad-fadd-efb-baab-dbfa is gone", 2],
+    ["drive failed Error: lease of ecc-ffef-a--cbbefef is gone", 1],
+    ["drive failed Error: lease of debe--f-deb-effcdb is gone", 2],
+    ["drive failed Error: lease of aacc-d-b-bb-a is gone", 1],
+    ["drive failed Error: lease of ccd-fdb-cc-aa-dd is gone", 4],
+    ["drive failed Error: lease of dcc-c-e-fc-aaebc is gone", 1],
+    ["drive failed Error: lease of bbfde-cca-ee-d-bedccdc is gone", 1],
+    ["drive failed Error: lease of daa-ae-aca-af-febeceb is gone", 1],
+    ["drive failed Error: lease of eff-cdd-a-ac-ceac is gone", 1],
+    ["drive failed Error: lease of aeaea-d--ecc-aeabb is gone", 1],
+    ["drive failed Error: lease of ece--b-a-ddee is gone", 1],
+    ["drive failed Error: lease of afffb-bb-ec-ea-ccffc is gone", 1],
+    ["drive failed Error: lease of eaefa-dbc-f-adaa-fddf is gone", 1],
+    ["drive failed Error: lease of e-ea-d-b-ea is gone", 1],
+    ["drive failed Error: lease of fbffdb-d-cb-f-bc is gone", 1],
+    ["drive failed Error: lease of fce-cc-a-b-aa is gone", 1],
+    ["drive failed Error: Task  is already terminal", 1],
+    ["drive failed Error: lease of bf-bc-fa-ac-cdccf is gone", 1],
+    ["drive failed Error: lease of bfbd-b-d--cba is gone", 1],
+    ["drive failed Error: lease of babd-d-f-b-ccdc is gone", 1],
+    ["drive failed Error: lease of eff-fa-e-bf-edacfa is gone", 1],
+    ["drive failed Error: lease of fa-bcb-cc--deabe is gone", 1],
+    ["drive failed Error: lease of cea-b-ea-ac-cecfb is gone", 1],
+    ["drive failed Error: lease of aa-edff--a-fcf is gone", 1],
+    ["drive failed error: terminating connection due to idle-in-transaction timeout", 2],
+    ["drive failed Error: lease of cefda-dc--bca-fbceda is gone", 1],
+    ["drive failed Error: lease of adca--c-bc-fcc is gone", 1],
+    ["drive failed Error: lease of ae-e-da--dbebfe is gone", 1],
+    ["drive failed Error: lease of dbaa-d--a-ceced is gone", 1]
+  ]
+}
