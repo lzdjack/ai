@@ -11,7 +11,7 @@
 import os from 'node:os';
 import type { Db } from './db/client.ts';
 import { reapExpiredLeases } from './orchestrator/effects.ts';
-import { assignStreamSeq } from './repo/account-repo.ts';
+import { assignStreamSeq, assignUserSeq } from './repo/account-repo.ts';
 import type { SourceSettings } from './service/source-service.ts';
 import { runDeliveryNodes } from './service/delivery-service.ts';
 import { ensureDomainRechecks, runDomainRechecks } from './service/domain-service.ts';
@@ -241,6 +241,11 @@ export function startSysLoop(
       try {
         for (const ws of await assignStreamSeq(db.orm))
           await db.pool.query('select pg_notify($1, $2)', ['cc_change', ws]);
+        for (const u of await assignUserSeq(db.orm))
+          await db.pool.query('select pg_notify($1, $2)', [
+            'cc_user_change',
+            `${u.workspace_id}:${u.user_id}`,
+          ]);
       } catch (e) {
         o.onError?.(e);
       }

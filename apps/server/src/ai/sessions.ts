@@ -88,7 +88,7 @@ const BEGIN = {
 async function inSession<T>(
   db: Db,
   lease: AiSessionLease,
-  o: { mode: keyof typeof BEGIN; idleInTxMs: number; step: string },
+  o: { mode: keyof typeof BEGIN; idleInTxMs: number; step: string; committed?: () => void },
   fn: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
   const writing = o.mode === 'commit';
@@ -107,6 +107,7 @@ async function inSession<T>(
     if (writing) faultPoint(`${o.step}:commit`);
     await client.query('commit');
     if (writing) faultPoint(`${o.step}:after`);
+    if (writing) o.committed?.();
     return out;
   } catch (e) {
     await client.query('rollback').catch(() => (broken = true));
@@ -117,11 +118,16 @@ async function inSession<T>(
   }
 }
 
-/** 给 pi-durable 的存储用 */
+/** 给 pi-durable 的存储用；`committed` 在每次写入提交之后调用 */
 export const sessionTransaction =
-  (db: Db, lease: AiSessionLease, s: AiLeaseSettings = AI_LEASE_DEFAULTS): SessionTransaction =>
+  (
+    db: Db,
+    lease: AiSessionLease,
+    s: AiLeaseSettings = AI_LEASE_DEFAULTS,
+    committed?: () => void,
+  ): SessionTransaction =>
   (mode, fn) =>
-    inSession(db, lease, { mode, idleInTxMs: s.idleInTxMs, step: 'storage' }, fn);
+    inSession(db, lease, { mode, idleInTxMs: s.idleInTxMs, step: 'storage', committed }, fn);
 
 /** 持有者写业务表（收件箱、确认卡、投影…）用 */
 export const withAiSessionTx = <T>(
@@ -130,8 +136,9 @@ export const withAiSessionTx = <T>(
   fn: (tx: Orm) => Promise<T>,
   s: AiLeaseSettings = AI_LEASE_DEFAULTS,
   step = 'business',
+  committed?: () => void,
 ): Promise<T> =>
-  inSession(db, lease, { mode: 'commit', idleInTxMs: s.idleInTxMs, step }, (client) =>
+  inSession(db, lease, { mode: 'commit', idleInTxMs: s.idleInTxMs, step, committed }, (client) =>
     fn(drizzle({ client, schema, casing: 'snake_case' })),
   );
 

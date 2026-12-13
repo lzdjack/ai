@@ -1314,6 +1314,283 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/commands": {
+      "post": {
+        "operationId": "postWorkspacesAiCommands",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/inbox/{client_msg_id}": {
+      "get": {
+        "operationId": "getWorkspacesAiInboxByClientMsgId",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "client_msg_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/sessions": {
+      "get": {
+        "operationId": "getWorkspacesAiSessions",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSessionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postWorkspacesAiSessions",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAiTopicRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSessionSummary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/sessions/{id}": {
+      "get": {
+        "operationId": "getWorkspacesAiSessionsById",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSessionDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/assistant": {
       "get": {
         "operationId": "getWorkspacesAssistant",
@@ -11119,6 +11396,618 @@
           }
         }
       },
+      "AiCommand": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AiCommandSend"
+          },
+          {
+            "$ref": "#/components/schemas/AiCommandWithdraw"
+          },
+          {
+            "$ref": "#/components/schemas/AiCommandStop"
+          },
+          {
+            "$ref": "#/components/schemas/AiCommandStopAndSend"
+          },
+          {
+            "$ref": "#/components/schemas/AiCommandStopAll"
+          },
+          {
+            "$ref": "#/components/schemas/AiCommandRegenerate"
+          },
+          {
+            "$ref": "#/components/schemas/AiCommandSelectAttempt"
+          },
+          {
+            "$ref": "#/components/schemas/AiCommandFork"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "send": "#/components/schemas/AiCommandSend",
+            "withdraw": "#/components/schemas/AiCommandWithdraw",
+            "stop": "#/components/schemas/AiCommandStop",
+            "stop_and_send": "#/components/schemas/AiCommandStopAndSend",
+            "stop_all": "#/components/schemas/AiCommandStopAll",
+            "regenerate": "#/components/schemas/AiCommandRegenerate",
+            "select_attempt": "#/components/schemas/AiCommandSelectAttempt",
+            "fork": "#/components/schemas/AiCommandFork"
+          }
+        }
+      },
+      "AiCommandFork": {
+        "type": "object",
+        "required": [
+          "type",
+          "client_msg_id",
+          "session_id",
+          "entry_id",
+          "new_session_id"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "fork"
+            ]
+          },
+          "client_msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry_id": {
+            "type": "integer"
+          },
+          "new_session_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AiCommandRegenerate": {
+        "type": "object",
+        "required": [
+          "type",
+          "client_msg_id",
+          "session_id",
+          "entry_id"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "regenerate"
+            ]
+          },
+          "client_msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry_id": {
+            "type": "integer"
+          }
+        }
+      },
+      "AiCommandSelectAttempt": {
+        "type": "object",
+        "required": [
+          "type",
+          "client_msg_id",
+          "session_id",
+          "entry_id",
+          "attempt"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "select_attempt"
+            ]
+          },
+          "client_msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "entry_id": {
+            "type": "integer"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "AiCommandSend": {
+        "type": "object",
+        "required": [
+          "type",
+          "client_msg_id",
+          "session_id",
+          "mode",
+          "text"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "send"
+            ]
+          },
+          "client_msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "steer",
+              "new_turn"
+            ],
+            "type": "string"
+          },
+          "expected_turn_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100000
+          }
+        }
+      },
+      "AiCommandStop": {
+        "type": "object",
+        "required": [
+          "type",
+          "client_msg_id",
+          "session_id",
+          "turn_id"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "stop"
+            ]
+          },
+          "client_msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "turn_id": {
+            "type": "integer"
+          }
+        }
+      },
+      "AiCommandStopAll": {
+        "type": "object",
+        "required": [
+          "type",
+          "client_msg_id"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "stop_all"
+            ]
+          },
+          "client_msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "AiCommandStopAndSend": {
+        "type": "object",
+        "required": [
+          "type",
+          "client_msg_id",
+          "session_id",
+          "turn_id",
+          "text"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "stop_and_send"
+            ]
+          },
+          "client_msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "turn_id": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100000
+          }
+        }
+      },
+      "AiCommandWithdraw": {
+        "type": "object",
+        "required": [
+          "type",
+          "client_msg_id",
+          "session_id",
+          "target_client_msg_id"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "withdraw"
+            ]
+          },
+          "client_msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_client_msg_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        }
+      },
+      "AiItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "seq",
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AiItemKind"
+          },
+          "text": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "versions": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiVersions"
+              }
+            ],
+            "nullable": true
+          },
+          "tool": {
+            "type": "object",
+            "required": [
+              "name",
+              "failed"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "failed": {
+                "type": "boolean"
+              }
+            }
+          },
+          "end": {
+            "type": "object",
+            "required": [
+              "reason",
+              "calls"
+            ],
+            "properties": {
+              "reason": {
+                "enum": [
+                  "stopped",
+                  "time_limit",
+                  "step_limit",
+                  "same_call_failed",
+                  "model_error",
+                  "no_model",
+                  "interrupted"
+                ],
+                "type": "string"
+              },
+              "calls": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "tool",
+                    "outcome"
+                  ],
+                  "properties": {
+                    "tool": {
+                      "type": "string"
+                    },
+                    "outcome": {
+                      "enum": [
+                        "done",
+                        "failed",
+                        "not_run",
+                        "in_doubt"
+                      ],
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "aborted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AiItemKind": {
+        "enum": [
+          "user",
+          "assistant",
+          "tool",
+          "turn_end",
+          "compaction"
+        ],
+        "type": "string"
+      },
+      "AiQueued": {
+        "type": "object",
+        "required": [
+          "client_msg_id",
+          "text"
+        ],
+        "properties": {
+          "client_msg_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "AiReceipt": {
+        "type": "object",
+        "required": [
+          "client_msg_id",
+          "status",
+          "reason"
+        ],
+        "properties": {
+          "client_msg_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AiReceiptStatus"
+          },
+          "reason": {
+            "enum": [
+              "turn_changed",
+              "already_read",
+              "not_found",
+              "not_read_only",
+              "busy"
+            ],
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AiReceiptStatus": {
+        "enum": [
+          "accepted",
+          "duplicate",
+          "rejected",
+          "converted"
+        ],
+        "type": "string"
+      },
+      "AiSessionDetail": {
+        "type": "object",
+        "required": [
+          "session",
+          "turn",
+          "last_end",
+          "queued",
+          "items",
+          "has_more",
+          "head_seq"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/AiSessionSummary"
+          },
+          "turn": {
+            "type": "object",
+            "required": [
+              "id",
+              "state"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "state": {
+                "enum": [
+                  "running",
+                  "waiting"
+                ],
+                "type": "string"
+              }
+            },
+            "nullable": true
+          },
+          "last_end": {
+            "type": "object",
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "enum": [
+                  "stopped",
+                  "time_limit",
+                  "step_limit",
+                  "same_call_failed",
+                  "model_error",
+                  "no_model",
+                  "interrupted"
+                ],
+                "type": "string"
+              }
+            },
+            "nullable": true
+          },
+          "queued": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiQueued"
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiItem"
+            }
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "head_seq": {
+            "type": "integer"
+          }
+        }
+      },
+      "AiSessionList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiSessionSummary"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AiSessionSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "parent_session_id",
+          "work_item_id",
+          "turn_state",
+          "pending_cards",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "main",
+              "topic",
+              "task",
+              "routine_run",
+              "scratch",
+              "triage"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "parent_session_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "work_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "turn_state": {
+            "$ref": "#/components/schemas/AiTurnState"
+          },
+          "pending_cards": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
       "AiStopRule": {
         "oneOf": [
           {
@@ -11202,6 +12091,29 @@
           }
         },
         "additionalProperties": false
+      },
+      "AiTurnState": {
+        "enum": [
+          "idle",
+          "running",
+          "waiting"
+        ],
+        "type": "string"
+      },
+      "AiVersions": {
+        "type": "object",
+        "required": [
+          "at",
+          "of"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer"
+          },
+          "of": {
+            "type": "integer"
+          }
+        }
       },
       "AnswerQuestionRequest": {
         "type": "object",
@@ -12520,6 +13432,20 @@
           "rollback"
         ],
         "type": "string"
+      },
+      "CreateAiTopicRequest": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "work_item_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "CreateConnectorRequest": {
         "type": "object",

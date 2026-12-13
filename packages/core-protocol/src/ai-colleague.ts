@@ -19,7 +19,20 @@ export const AI_TRUST = ['trusted', 'untrusted'] as const;
 
 /** 二期加 IM、邮件（§16.15） */
 export const AI_INBOX_CHANNELS = ['app'] as const;
-export const AI_INBOX_KINDS = ['message', 'steer', 'stop', 'answer', 'withdraw'] as const;
+/**
+ * regenerate：从那句话之前分叉出新版本重答；select：换到另一个版本；fork：从某一条起开一个新话题（§16.2 D7）。
+ * 这三种改的是话题看哪条对话、或者要分叉记录，只有持有会话的 worker 能做，所以也走收件箱。
+ */
+export const AI_INBOX_KINDS = [
+  'message',
+  'steer',
+  'stop',
+  'answer',
+  'withdraw',
+  'regenerate',
+  'select',
+  'fork',
+] as const;
 export type AiInboxKind = (typeof AI_INBOX_KINDS)[number];
 export const AI_INBOX_STATUSES = [
   'queued',
@@ -29,8 +42,17 @@ export const AI_INBOX_STATUSES = [
   'converted',
 ] as const;
 export type AiInboxStatus = (typeof AI_INBOX_STATUSES)[number];
-/** ai_inbox.reject_reason：回合已经不是客户端看到的那个；要撤的那条已经读过了；没有这条 */
-export const AI_REJECT_REASONS = ['turn_changed', 'already_read', 'not_found'] as const;
+/**
+ * ai_inbox.reject_reason：回合已经不是客户端看到的那个；要撤的那条已经读过了；没有这条；这一轮动过东西，不能重答；
+ * 还有回合在跑，不能重答或换版本
+ */
+export const AI_REJECT_REASONS = [
+  'turn_changed',
+  'already_read',
+  'not_found',
+  'not_read_only',
+  'busy',
+] as const;
 export type AiRejectReason = (typeof AI_REJECT_REASONS)[number];
 
 /** §16.6 的四类；「正式动作」不在 AI 工具表里 */
@@ -91,6 +113,20 @@ export interface AiSessionView {
   last_end: { reason: AiTurnEndReason; detail: string | null } | null;
   queued: { turn_input: number; inbox_id: string | null }[];
   approvals: { id: string; description: string; risk_level: string; expires_at: string }[];
+}
+
+/**
+ * 「从这里分叉」开出的新话题，第一条就是它（§16.2 D7）：写明这条对话属于哪个话题、从哪个话题分出来，并把原话题
+ * 里已经做过的、会改东西的调用列给模型，免得它在新话题里再做一遍。
+ */
+export const AI_FORK_ENTRY = 'cc.fork';
+/** 根对话的第一条，模型看不到：有了它，第一句话也有「前一条」，重答能从它分叉 */
+export const AI_START_ENTRY = 'cc.start';
+export interface AiFork {
+  [k: string]: unknown;
+  session_id: string;
+  from_session_id: string;
+  done: { tool: string; outcome: AiCallOutcome }[];
 }
 
 export const AI_ENV_KINDS = ['personal', 'task', 'verify', 'scratch', 'device'] as const;

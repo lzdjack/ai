@@ -8,7 +8,7 @@
 // A NOTIFY may also arrive while a connection is being opened, between its two round trips to the
 // database: a sign-out is remembered for it until its ticket says whose it is, and it is registered
 // before its position is read, its changes waiting for the hello.
-import type { WsEnvelope } from '@cloudcraft/core-protocol';
+import type { AiWatch, WsEnvelope } from '@cloudcraft/core-protocol';
 import { and, asc, eq, gt, max } from 'drizzle-orm';
 import { withWorkspaceTx, type Db } from '../db/client.ts';
 import { changeStream, wsTickets } from '../db/schema/index.ts';
@@ -16,6 +16,7 @@ import { consumeWsTicket, recentSignOuts, type TicketChannel } from '../repo/acc
 import { ACCESS_TTL_SECONDS, randomToken, sha256 } from '../service/auth-crypto.ts';
 import { pgCode } from '../service/errors.ts';
 import type { Notifications } from './notifications.ts';
+import { startAiStream, type AiConn } from './ai-stream.ts';
 
 export const RESYNC_WINDOW = 1000;
 export const TICKET_SECONDS = 15;
@@ -26,9 +27,10 @@ interface Socket {
   send(data: string): void;
   close(code?: number, reason?: string): void;
   on(event: 'close', fn: () => void): unknown;
+  on(event: 'message', fn: (data: unknown) => void): unknown;
 }
 
-interface Conn {
+interface Conn extends AiConn {
   userId: string;
   workspaceId: string;
   last: number;
@@ -60,6 +62,9 @@ const env = (op: WsEnvelope['op'], data: unknown) =>
 
 export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
   const conns = new Map<string, Set<Conn>>();
+  const ai = await startAiStream(db, notes, function* () {
+    for (const set of conns.values()) yield* set;
+  });
   // when each user's sessions ended, kept as long as an access token issued before could still live
   const signedOutAt = new Map<string, number>();
   // for each ticket being taken, the users signed out meanwhile
@@ -186,6 +191,20 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
         else if (since !== null) socket.send(env('resync_required', { from: since }));
         socket.send(env('hello', { workspace_id: conn.workspaceId, seq: conn.last }));
         if (conn.last < top) pump(conn);
+        // 工作台的连接上行只有一种：在看哪些 AI 会话（06 §16.9）
+        if (channel === 'client')
+          socket.on('message', (raw) => {
+            let m: AiWatch;
+            try {
+              m = JSON.parse(String(raw)) as AiWatch;
+            } catch {
+              return;
+            }
+            if (m?.op !== 'ai.watch' || !Array.isArray(m.sessions)) return;
+            ai.watch(conn, m).catch((e: unknown) => {
+              if (!cutIfLeft(conn, e)) socket.close(1011, 'error');
+            });
+          });
       } catch (e) {
         forget();
         if (!cutIfLeft(conn, e)) throw e;

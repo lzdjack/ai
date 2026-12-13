@@ -55,7 +55,8 @@ export async function postAiInbox(tx: AnyTx, m: InboxInput) {
     .select()
     .from(aiInbox)
     .where(and(eq(aiInbox.sessionId, m.sessionId), eq(aiInbox.clientMsgId, m.clientMsgId)));
-  if (known) return known;
+  // fresh：这次才登记的；两端同时发同一个编号，后到的在上面那把行锁后面等着，这里读到先到的那条
+  if (known) return { ...known, fresh: false };
   const reason = VOIDS[m.kind];
   const voided = reason
     ? await tx
@@ -79,7 +80,7 @@ export async function postAiInbox(tx: AnyTx, m: InboxInput) {
       orderNo: sql`(select coalesce(max(order_no), 0) + 1 from ai_inbox where session_id = ${m.sessionId}::uuid)`,
     })
     .returning();
-  return row!;
+  return { ...row!, fresh: true };
 }
 
 /** 持有者取走还没处理的输入；取走就算看到了停止，别的进程不用再来接手 */

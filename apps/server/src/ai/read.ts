@@ -1,0 +1,349 @@
+// 以用户身份读 AI 会话的记录（docs/06 §16.9）：接口和实时推送用。走 pi-durable 的同一个存储适配包，只是事务是
+// 只读的、以这个用户的身份进空间，所以别人的会话在这里根本读不到（RLS 按写入单位的主人判断）。
+//
+// 一个话题看的是它当前绑定的那条对话（ai_sessions.conversation_id）。重答从那句话之前分叉出新对话、绑过去；
+// 「从这里分叉」开的新话题也是同一个写入单位里的一条分叉，它的第一条是 cc.fork，写明属于哪个话题。所以哪些对话
+// 是这个话题的（各个版本）、哪些是分出去的别的话题，只看会话记录就能算出来，不另存。
+import {
+  AI_FORK_ENTRY,
+  AI_TURN_END_ENTRY,
+  type AiItem,
+  type AiTurnEnd,
+} from '@cloudcraft/core-protocol';
+import {
+  PgStorage,
+  type ConversationId,
+  type EntryRecord,
+  type SessionTransaction,
+} from '@cloudcraft/durable-session';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import type { PoolClient } from 'pg';
+import type { Db, Orm } from '../db/client.ts';
+import * as schema from '../db/schema/index.ts';
+
+export interface Reader {
+  orm: Orm;
+  client: PoolClient;
+}
+
+/** 以这个用户的身份开一个只读快照，里面的几次查询看到同一个状态 */
+export async function asReader<T>(
+  db: Db,
+  who: { userId: string; workspaceId: string },
+  fn: (r: Reader) => Promise<T>,
+): Promise<T> {
+  const client = await db.pool.connect();
+  let broken = false;
+  try {
+    await client.query('begin isolation level repeatable read read only');
+    await client.query('select app_enter($1, $2)', [who.userId, who.workspaceId]);
+    const out = await fn({ client, orm: drizzle({ client, schema, casing: 'snake_case' }) });
+    await client.query('commit');
+    return out;
+  } catch (e) {
+    await client.query('rollback').catch(() => (broken = true));
+    throw e;
+  } finally {
+    client.release(broken);
+  }
+}
+
+/** 读会话记录用的存储：只读，写就报错 */
+export function readStorage(r: Reader, workspaceId: string, durableSessionId: string) {
+  const tx: SessionTransaction = (mode, fn) => {
+    if (mode === 'commit') throw new Error('read-only AI session storage');
+    return fn(r.client);
+  };
+  return PgStorage.open({ workspaceId, durableSessionId }, tx);
+}
+
+interface Conv {
+  id: number;
+  parent?: { conversationId: number; at: number };
+  /** 第一条自己的条目是 cc.fork 时，它开的是哪个话题 */
+  forkOf?: string;
+  /** 还没有自己的条目：分出来以后没来得及问就崩了，不算一个版本 */
+  empty: boolean;
+  /** 自己最后一条的编号 */
+  last: number;
+}
+
+/** 写入单位里所有对话，带分叉点和「是不是另一个话题的起点」 */
+export async function conversations(
+  r: Reader,
+  durableSessionId: string,
+): Promise<Map<number, Conv>> {
+  const { rows } = await r.client.query<{
+    record: Conv;
+    is_fork: boolean | null;
+    fork_of: string | null;
+    empty: boolean;
+    last: string | null;
+  }>(
+    `select c.record, f.kind = $2 and f.fork_of is not null as is_fork, f.fork_of, f.kind is null as empty,
+       (select max(e.id) from ai_record_entries e
+        where e.durable_session_id = c.durable_session_id and e.conversation_id = c.id) as last
+     from ai_record_conversations c
+     left join lateral (
+       select e.record ->> 'kind' as kind, e.record -> 'data' ->> 'session_id' as fork_of
+       from ai_record_entries e
+       where e.durable_session_id = c.durable_session_id and e.conversation_id = c.id
+       order by e.id limit 1) f on true
+     where c.durable_session_id = $1`,
+    [durableSessionId, AI_FORK_ENTRY],
+  );
+  return new Map(
+    rows.map((x) => [
+      Number(x.record.id),
+      {
+        id: Number(x.record.id),
+        parent: x.record.parent && {
+          conversationId: Number(x.record.parent.conversationId),
+          at: Number(x.record.parent.at),
+        },
+        forkOf: x.is_fork ? (x.fork_of ?? undefined) : undefined,
+        empty: x.empty,
+        last: Number(x.last ?? 0),
+      },
+    ]),
+  );
+}
+
+/**
+ * 一个话题的全部对话（各个版本）：从它的起点往下，碰到别的话题的起点就不再往下。起点是根对话，或者第一条是写着
+ * 这个话题的 cc.fork 的那条分叉。
+ */
+export function family(convs: Map<number, Conv>, sessionId: string, current: number): Set<number> {
+  // 分叉时崩了再来可能留下两条起点，以现在看的这条往上找到的为准
+  const lineage = new Set<number>();
+  for (let c = convs.get(current); c; c = c.parent && convs.get(c.parent.conversationId))
+    lineage.add(c.id);
+  const start =
+    [...convs.values()].find((c) => c.forkOf === sessionId && lineage.has(c.id))?.id ?? 1;
+  const out = new Set<number>([start]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const c of convs.values())
+      if (!out.has(c.id) && c.parent && out.has(c.parent.conversationId) && !c.forkOf) {
+        out.add(c.id);
+        grew = true;
+      }
+  }
+  return out;
+}
+
+/** 一句话之后的回答有哪些版本：在它前一条处分出来的、属于这个话题的对话，加上这句话本来所在的对话 */
+export function versionsOf(
+  convs: Map<number, Conv>,
+  mine: Set<number>,
+  user: { id: number; conversationId: number },
+  prev: { id: number; conversationId: number },
+): number[] {
+  const out = new Set<number>();
+  if (mine.has(user.conversationId)) out.add(user.conversationId);
+  // 最早那一版：前一条所在的对话自己在它后面还有条目
+  const owner = convs.get(prev.conversationId);
+  if (owner && mine.has(owner.id) && owner.last > prev.id) out.add(owner.id);
+  for (const c of convs.values())
+    if (mine.has(c.id) && !c.empty && c.parent?.at === prev.id) out.add(c.id);
+  return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * 换到某个版本时绑哪条对话：这个版本往下、还看得到这句话的对话里最新的一条（在那个版本里接着聊过就回到聊到的
+ * 地方）。`from` 是这句话在那个版本里的条目编号。
+ */
+export function latestWithin(
+  convs: Map<number, Conv>,
+  mine: Set<number>,
+  version: number,
+  from: number,
+): number {
+  const out = new Set([version]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const c of convs.values())
+      if (
+        !out.has(c.id) &&
+        mine.has(c.id) &&
+        !c.empty &&
+        c.parent &&
+        out.has(c.parent.conversationId) &&
+        c.parent.at >= from
+      ) {
+        out.add(c.id);
+        grew = true;
+      }
+  }
+  return Math.max(...out);
+}
+
+type Message = NonNullable<EntryRecord['model']>[number];
+const textOf = (m: Message | undefined): string => {
+  if (!m) return '';
+  const c = (m as { content?: unknown }).content;
+  if (typeof c === 'string') return c;
+  if (!Array.isArray(c)) return '';
+  return c
+    .map((b: { type?: string; text?: string }) => (b.type === 'text' ? (b.text ?? '') : ''))
+    .join('');
+};
+
+/** 一页会话记录整理成显示用的条目；最早的在前 */
+export async function transcript(
+  r: Reader,
+  o: {
+    workspaceId: string;
+    durableSessionId: string;
+    sessionId: string;
+    conversationId: number;
+    /** 分叉出来的话题从哪一条起是自己的；之前的是原话题的，不能重答、没有版本 */
+    forkedFrom: number | null;
+    before?: number;
+    /** 只要提交序号大于它的（实时推送补新内容）；和 before 二选一 */
+    afterSeq?: number;
+    limit: number;
+  },
+): Promise<{ items: AiItem[]; hasMore: boolean; headSeq: number }> {
+  const storage = await readStorage(r, o.workspaceId, o.durableSessionId);
+  const head = await r.client.query<{ seq: string }>(
+    'select next_seq - 1 as seq from ai_durable_sessions where id = $1',
+    [o.durableSessionId],
+  );
+  const headSeq = Number(head.rows[0]?.seq ?? 0);
+  const conversationId = o.conversationId as ConversationId;
+  // 刚建的会话，worker 还没打开过：根对话还不存在
+  const known = await r.client.query(
+    'select 1 from ai_record_conversations where durable_session_id = $1 and id = $2',
+    [o.durableSessionId, o.conversationId],
+  );
+  if (!known.rowCount) return { items: [], hasMore: false, headSeq };
+  let all: EntryRecord[];
+  let shown: EntryRecord[];
+  let hasMore: boolean;
+  if (o.afterSeq !== undefined) {
+    const { rows } = await r.client.query<{ id: string | null }>(
+      'select min(id) as id from ai_record_entries where durable_session_id = $1 and commit_seq > $2',
+      [o.durableSessionId, o.afterSeq],
+    );
+    const first = rows[0]?.id ? Number(rows[0].id) : undefined;
+    if (first === undefined) return { items: [], hasMore: false, headSeq };
+    const page = await storage.scanEntries(
+      { conversationId, minEntryId: first as never, order: 'ascending' },
+      o.limit,
+      undefined,
+    );
+    const before = await storage.scanEntries(
+      { conversationId, maxEntryId: (first - 1) as never },
+      1,
+      undefined,
+    );
+    all = [...before.items, ...page.items];
+    shown = [...page.items];
+    hasMore = page.next !== undefined;
+  } else {
+    // 多取一条：第一句话的前一条用来认版本
+    const page = await storage.scanEntries(
+      { conversationId, ...(o.before ? { maxEntryId: (o.before - 1) as never } : {}) },
+      o.limit + 1,
+      undefined,
+    );
+    hasMore = page.items.length > o.limit || page.next !== undefined;
+    all = [...page.items].reverse();
+    shown = all.slice(Math.max(0, all.length - o.limit));
+  }
+  const ids = all.map((e) => Number(e.id));
+
+  const seqs = new Map<number, number>();
+  if (ids.length) {
+    const { rows } = await r.client.query<{ id: string; commit_seq: string }>(
+      `select id, commit_seq from ai_record_entries where durable_session_id = $1 and id = any($2::bigint[])`,
+      [o.durableSessionId, ids],
+    );
+    for (const x of rows) seqs.set(Number(x.id), Number(x.commit_seq));
+  }
+  if (o.afterSeq !== undefined)
+    shown = shown.filter((e) => (seqs.get(Number(e.id)) ?? 0) > o.afterSeq!);
+
+  // 动过东西的调用：出口认领里不是只读的
+  const callKeys = all.filter((e) => e.byTaskId !== undefined).map((e) => String(e.byTaskId));
+  const writes = new Set<string>();
+  if (callKeys.length) {
+    const { rows } = await r.client.query<{ call_key: string }>(
+      `select call_key from ai_outlet_claims
+       where durable_session_id = $1 and effect_class <> 'read' and call_key = any($2::text[])`,
+      [o.durableSessionId, callKeys],
+    );
+    for (const x of rows) writes.add(x.call_key);
+  }
+
+  const convs = await conversations(r, o.durableSessionId);
+  const mine = family(convs, o.sessionId, o.conversationId);
+
+  const items: AiItem[] = [];
+  let lastUser: AiItem | undefined;
+  for (const e of shown) {
+    const at = all.indexOf(e);
+    const base = { id: Number(e.id), seq: seqs.get(Number(e.id)) ?? 0 };
+    const m = e.model?.[0];
+    if (e.kind === 'pi.user') {
+      const own = o.forkedFrom === null || Number(e.id) > o.forkedFrom;
+      const before = at > 0 ? all[at - 1] : undefined;
+      const prev = before && Number(before.id);
+      let versions: AiItem['versions'] = null;
+      if (own && prev !== undefined) {
+        const list = versionsOf(
+          convs,
+          mine,
+          { id: Number(e.id), conversationId: Number(e.conversationId) },
+          { id: prev, conversationId: Number(before!.conversationId) },
+        );
+        // 这句话就在其中一版自己的条目里；它不在任何一版自己的条目里时，就是最早那一版（前一条所在的对话）
+        if (list.length > 1)
+          versions = {
+            at: Math.max(1, list.indexOf(Number(e.conversationId)) + 1),
+            of: list.length,
+          };
+      }
+      lastUser = {
+        ...base,
+        kind: 'user',
+        text: textOf(m),
+        read_only: own && prev !== undefined,
+        versions,
+      };
+      items.push(lastUser);
+    } else if (e.kind === 'pi.assistant') {
+      const text = textOf(m);
+      const stop = (m as { stopReason?: string } | undefined)?.stopReason;
+      if (text || stop === 'aborted' || stop === 'error')
+        items.push({
+          ...base,
+          kind: 'assistant',
+          text,
+          aborted: stop === 'aborted' || stop === 'error',
+        });
+    } else if (e.kind === 'pi.tool-result') {
+      const tr = m as { toolName?: string; isError?: boolean };
+      if (lastUser && e.byTaskId !== undefined && writes.has(String(e.byTaskId)))
+        lastUser.read_only = false;
+      items.push({
+        ...base,
+        kind: 'tool',
+        text: '',
+        tool: { name: tr.toolName ?? '', failed: tr.isError === true },
+      });
+    } else if (e.kind === AI_TURN_END_ENTRY) {
+      const d = e.data as unknown as AiTurnEnd;
+      items.push({
+        ...base,
+        kind: 'turn_end',
+        text: '',
+        end: { reason: d.reason, calls: d.calls.map(({ tool, outcome }) => ({ tool, outcome })) },
+      });
+    } else if (e.kind === 'pi.compaction') {
+      items.push({ ...base, kind: 'compaction', text: '' });
+    }
+  }
+  return { items, hasMore, headSeq };
+}

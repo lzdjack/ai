@@ -463,6 +463,30 @@ begin
   end loop;
 end $$;
 
+-- 用户级事件流（06 §16.3 user_changes）：和上面一样提交后再编号，按人编；返回拿到新号的人，调用方逐个 NOTIFY。
+create or replace function sys_assign_user_seq(p_limit int) returns table (workspace_id uuid, user_id uuid)
+language plpgsql security definer set search_path = public, pg_temp as $$
+#variable_conflict use_column
+declare
+  r record;
+  base bigint;
+begin
+  for r in select distinct c.workspace_id, c.user_id from user_changes c where c.user_seq is null limit p_limit loop
+    perform pg_advisory_xact_lock(hashtext('cc:user_stream'), hashtext(r.workspace_id::text || r.user_id::text));
+    select coalesce(max(user_seq), 0) into base from user_changes c
+      where c.workspace_id = r.workspace_id and c.user_id = r.user_id;
+    with pending as (
+      select id, row_number() over (order by created_at, id) as n
+      from user_changes c where c.workspace_id = r.workspace_id and c.user_id = r.user_id and c.user_seq is null
+    )
+    update user_changes c set user_seq = base + pending.n
+    from pending where c.id = pending.id;
+    workspace_id := r.workspace_id;
+    user_id := r.user_id;
+    return next;
+  end loop;
+end $$;
+
 -- ---------- system tasks: claim with a committed lease, then work inside one workspace ----------
 
 -- Called as a single statement (autocommit), so the lease is committed before any work starts.
@@ -988,6 +1012,7 @@ grant execute on function app_decide_domain_join(uuid, uuid, boolean, int) to cc
 grant execute on function app_withdraw_domain_join(uuid) to cc_app;
 grant execute on function app_my_domain_join(uuid, int, uuid) to cc_app;
 revoke all on function sys_assign_stream_seq(int) from public;
+revoke all on function sys_assign_user_seq(int) from public;
 revoke all on function sys_ensure_workspace_item(text) from public;
 grant execute on function app_preview_invitation(text) to cc_app;
 grant execute on function app_assistant_usage(timestamptz, text) to cc_app;
@@ -995,6 +1020,7 @@ revoke all on function app_my_workspaces(uuid) from public;
 grant execute on function app_my_workspaces(uuid) to cc_app;
 grant execute on function app_accept_invitation(uuid, text) to cc_app;
 grant execute on function sys_assign_stream_seq(int) to cc_app;
+grant execute on function sys_assign_user_seq(int) to cc_app;
 grant execute on function sys_ensure_workspace_item(text) to cc_app;
 grant execute on function app_enter(uuid, uuid) to cc_app;
 grant execute on function app_visible_to(uuid) to cc_app;

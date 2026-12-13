@@ -1,0 +1,82 @@
+// /v1 AI 同事（docs/06 §16.9）：会话列表、新建话题、读会话、上行命令和回执。实时的会话事件、逐字输出走 /v1/ws。
+import {
+  AiCommand,
+  AiReceipt,
+  AiReceiptQuery,
+  AiSessionDetail,
+  AiSessionList,
+  AiSessionQuery,
+  AiSessionSummary,
+  CreateAiTopicRequest,
+} from '@cloudcraft/core-protocol';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { Type, type Static } from 'typebox';
+import type { Db } from '../db/client.ts';
+import type { AiWaker } from '../ai/wake.ts';
+import type { AccountSettings } from '../service/account-service.ts';
+import {
+  aiCommand,
+  aiReceipt,
+  createAiTopic,
+  listAiSessions,
+  readAiSession,
+} from '../service/ai-colleague-service.ts';
+import { verifyAccessToken } from '../service/auth-crypto.ts';
+import { ApiFailure } from '../service/errors.ts';
+
+const uuid = Type.String({ format: 'uuid' });
+const Ws = Type.Object({ ws: uuid });
+const One = Type.Object({ ws: uuid, id: uuid });
+const Receipt = Type.Object({ ws: uuid, client_msg_id: Type.String({ minLength: 1 }) });
+const Cursor = Type.Object({ cursor: Type.Optional(Type.String()) });
+
+export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker: AiWaker) {
+  const who = (req: FastifyRequest) => {
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+    const id = m ? verifyAccessToken(a, m[1]!) : null;
+    if (!id) throw new ApiFailure(401, 'auth.unauthenticated');
+    return { userId: id, workspaceId: (req.params as { ws: string }).ws };
+  };
+  const B = '/v1/workspaces/:ws/ai';
+
+  app.get(
+    `${B}/sessions`,
+    { schema: { params: Ws, querystring: Cursor, response: { 200: AiSessionList } } },
+    async (req) => listAiSessions(db, who(req), (req.query as Static<typeof Cursor>).cursor),
+  );
+  app.post(
+    `${B}/sessions`,
+    { schema: { params: Ws, body: CreateAiTopicRequest, response: { 201: AiSessionSummary } } },
+    async (req, reply) => {
+      reply.code(201);
+      return createAiTopic(db, who(req), req.body as CreateAiTopicRequest);
+    },
+  );
+  app.get(
+    `${B}/sessions/:id`,
+    { schema: { params: One, querystring: AiSessionQuery, response: { 200: AiSessionDetail } } },
+    async (req) =>
+      readAiSession(
+        db,
+        who(req),
+        (req.params as Static<typeof One>).id,
+        req.query as Static<typeof AiSessionQuery>,
+      ),
+  );
+  app.post(
+    `${B}/commands`,
+    { schema: { params: Ws, body: AiCommand, response: { 200: AiReceipt } } },
+    async (req) => aiCommand(db, who(req), req.body as AiCommand, waker),
+  );
+  app.get(
+    `${B}/inbox/:client_msg_id`,
+    { schema: { params: Receipt, querystring: AiReceiptQuery, response: { 200: AiReceipt } } },
+    async (req) =>
+      aiReceipt(
+        db,
+        who(req),
+        (req.query as Static<typeof AiReceiptQuery>).session_id,
+        (req.params as Static<typeof Receipt>).client_msg_id,
+      ),
+  );
+}

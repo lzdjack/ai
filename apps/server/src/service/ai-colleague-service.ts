@@ -1,0 +1,516 @@
+// AI 同事的会话和命令（docs/06 §16.2 D1、D7，§16.9）：每人每空间一个主对话，话题各占一个写入单位；上行命令都变成
+// 收件箱里的一条，由持有会话的 worker 去做，这里只核对、登记、给回执。读会话记录走 ai/read.ts，以本人身份只读。
+import {
+  type AiCommand,
+  type AiReceipt,
+  type AiSessionDetail,
+  type AiSessionKind,
+  type AiSessionList,
+  type AiSessionSummary,
+  type AiSessionView,
+  type AiTurnState,
+  type CreateAiTopicRequest,
+  type AiInboxKind,
+} from '@cloudcraft/core-protocol';
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { withWorkspaceTx, type Db, type Orm, type Tx } from '../db/client.ts';
+import {
+  aiAgentProfiles,
+  aiDurableSessions,
+  aiInbox,
+  aiSessions,
+  aiSessionViews,
+  userChanges,
+} from '../db/schema/index.ts';
+import { NotFoundError } from '../db/write.ts';
+import { postAiInbox } from '../ai/inbox.ts';
+import {
+  asReader,
+  conversations,
+  family,
+  latestWithin,
+  readStorage,
+  transcript,
+  versionsOf,
+  type Reader,
+} from '../ai/read.ts';
+import type { AiWaker } from '../ai/wake.ts';
+
+export interface Who {
+  userId: string;
+  workspaceId: string;
+}
+
+/** 列表里出现的会话种类；定时、草稿、分诊的会话不在这里 */
+const LISTED: AiSessionKind[] = ['main', 'topic', 'task'];
+
+type SessionRow = typeof aiSessions.$inferSelect;
+type AnyTx = Tx | Orm;
+
+/** 我的 AI 同事；没有就建一个（个人同事一人一个，§16.3 ai_agent_profiles） */
+async function profileOf(tx: AnyTx, who: Who): Promise<string> {
+  await tx
+    .insert(aiAgentProfiles)
+    .values({ workspaceId: who.workspaceId, kind: 'personal', userId: who.userId, displayName: '' })
+    .onConflictDoNothing();
+  const [p] = await tx
+    .select({ id: aiAgentProfiles.id })
+    .from(aiAgentProfiles)
+    .where(and(eq(aiAgentProfiles.kind, 'personal'), eq(aiAgentProfiles.userId, who.userId)));
+  return p!.id;
+}
+
+/** 新开一个写入单位和它的根对话对应的会话 */
+async function newSession(
+  tx: AnyTx,
+  who: Who,
+  o: { kind: AiSessionKind; title?: string | null; workItemId?: string | null },
+): Promise<SessionRow> {
+  const agentProfileId = await profileOf(tx, who);
+  const [durable] = await tx
+    .insert(aiDurableSessions)
+    .values({ workspaceId: who.workspaceId, ownerUserId: who.userId })
+    .returning({ id: aiDurableSessions.id });
+  const [row] = await tx
+    .insert(aiSessions)
+    .values({
+      workspaceId: who.workspaceId,
+      durableSessionId: durable!.id,
+      ownerUserId: who.userId,
+      agentProfileId,
+      kind: o.kind,
+      title: o.title ?? null,
+      workItemId: o.workItemId ?? null,
+    })
+    .returning();
+  await tx.insert(userChanges).values({
+    workspaceId: who.workspaceId,
+    userId: who.userId,
+    kind: 'session_created',
+    refId: row!.id,
+  });
+  return row!;
+}
+
+/** 主对话（D1）：第一次打开时建；两端同时打开也只有一个 */
+export async function ensureMain(db: Db, who: Who): Promise<void> {
+  await withWorkspaceTx(db, who, async (tx) => {
+    const mine = () =>
+      tx
+        .select({ id: aiSessions.id })
+        .from(aiSessions)
+        .where(
+          and(
+            eq(aiSessions.kind, 'main'),
+            eq(aiSessions.ownerUserId, who.userId),
+            isNull(aiSessions.deletedAt),
+          ),
+        );
+    if ((await mine()).length) return;
+    // 同一个人的主对话串行建：另一个请求等这里提交了再看
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('cc:ai_main'), hashtext(${who.workspaceId + who.userId}))`,
+    );
+    if ((await mine()).length) return;
+    await newSession(tx, who, { kind: 'main' });
+  });
+}
+
+const stateOf = (view: AiSessionView | null | undefined): AiTurnState =>
+  view?.turn ? view.turn.state : 'idle';
+
+function summary(row: SessionRow, view: AiSessionView | null | undefined): AiSessionSummary {
+  return {
+    id: row.id,
+    kind: row.kind as AiSessionKind,
+    title: row.title,
+    parent_session_id: row.parentSessionId,
+    work_item_id: row.workItemId,
+    turn_state: stateOf(view),
+    pending_cards: view?.approvals?.length ?? 0,
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+  };
+}
+
+const PAGE = 100;
+
+/** 主对话在最前，其余按最近活动；游标是上一页最后一条的「时间|编号」 */
+export async function listAiSessions(db: Db, who: Who, cursor?: string): Promise<AiSessionList> {
+  await ensureMain(db, who);
+  return withWorkspaceTx(db, who, async (tx) => {
+    const [at, id] = cursor ? cursor.split('|') : [];
+    const rows = await tx
+      .select({ s: aiSessions, view: aiSessionViews.view })
+      .from(aiSessions)
+      .leftJoin(aiSessionViews, eq(aiSessionViews.sessionId, aiSessions.id))
+      .where(
+        and(
+          eq(aiSessions.ownerUserId, who.userId),
+          inArray(aiSessions.kind, LISTED),
+          eq(aiSessions.status, 'active'),
+          isNull(aiSessions.deletedAt),
+          at
+            ? sql`(${aiSessions.kind} <> 'main' and (${aiSessions.updatedAt}, ${aiSessions.id}) < (${at}::timestamptz, ${id}::uuid))`
+            : undefined,
+        ),
+      )
+      .orderBy(
+        desc(sql`${aiSessions.kind} = 'main'`),
+        desc(aiSessions.updatedAt),
+        desc(aiSessions.id),
+      )
+      .limit(PAGE + 1);
+    const items = rows.slice(0, PAGE);
+    const last = items.at(-1)?.s;
+    return {
+      items: items.map((x) => summary(x.s, x.view as AiSessionView | null)),
+      has_more: rows.length > PAGE,
+      next_cursor: rows.length > PAGE && last ? `${last.updatedAt.toISOString()}|${last.id}` : null,
+    };
+  });
+}
+
+export async function createAiTopic(
+  db: Db,
+  who: Who,
+  req: CreateAiTopicRequest,
+): Promise<AiSessionSummary> {
+  const row = await withWorkspaceTx(db, who, (tx) =>
+    newSession(tx, who, { kind: 'topic', title: req.title, workItemId: req.work_item_id }),
+  );
+  return summary(row, null);
+}
+
+/** 以本人身份读会话行：别人的会话、已删的都当不存在 */
+async function sessionRow(r: Reader, sessionId: string): Promise<SessionRow> {
+  const [row] = await r.orm
+    .select()
+    .from(aiSessions)
+    .where(and(eq(aiSessions.id, sessionId), isNull(aiSessions.deletedAt)));
+  if (!row) throw new NotFoundError();
+  return row;
+}
+
+/** 回合现状和排队的消息：排队的有两种，还在收件箱里等 worker 取的，和已经交给 AI、它还没读到的 */
+export async function liveState(
+  r: Reader,
+  sessionId: string,
+): Promise<Pick<AiSessionDetail, 'turn' | 'last_end' | 'queued'> & { view: AiSessionView | null }> {
+  const [v] = await r.orm
+    .select({ view: aiSessionViews.view })
+    .from(aiSessionViews)
+    .where(eq(aiSessionViews.sessionId, sessionId));
+  const view = (v?.view ?? null) as AiSessionView | null;
+  const handed = (view?.queued ?? []).flatMap((x) => (x.inbox_id ? [x.inbox_id] : []));
+  const rows = await r.orm
+    .select({
+      id: aiInbox.id,
+      clientMsgId: aiInbox.clientMsgId,
+      payload: aiInbox.payload,
+      status: aiInbox.status,
+    })
+    .from(aiInbox)
+    .where(
+      and(
+        eq(aiInbox.sessionId, sessionId),
+        or(
+          and(eq(aiInbox.status, 'queued'), inArray(aiInbox.kind, ['message', 'steer'])),
+          handed.length ? inArray(aiInbox.id, handed) : undefined,
+        ),
+      ),
+    )
+    .orderBy(asc(aiInbox.createdAt), asc(aiInbox.orderNo));
+  const byId = new Map(rows.map((x) => [x.id, x]));
+  const queued = [
+    ...handed.flatMap((id) => {
+      const x = byId.get(id);
+      return x ? [x] : [];
+    }),
+    ...rows.filter((x) => x.status === 'queued'),
+  ].map((x) => ({
+    client_msg_id: x.clientMsgId,
+    text: String((x.payload as { text?: unknown }).text ?? ''),
+  }));
+  return {
+    view,
+    turn: view?.turn ? { id: view.turn.id, state: view.turn.state } : null,
+    last_end: view?.last_end ? { reason: view.last_end.reason } : null,
+    queued,
+  };
+}
+
+export async function readAiSession(
+  db: Db,
+  who: Who,
+  sessionId: string,
+  q: { before?: number; limit?: number },
+): Promise<AiSessionDetail> {
+  return asReader(db, who, async (r) => {
+    const row = await sessionRow(r, sessionId);
+    const t = await transcript(r, {
+      workspaceId: who.workspaceId,
+      durableSessionId: row.durableSessionId,
+      sessionId,
+      conversationId: row.conversationId,
+      forkedFrom: row.forkedFromEntry,
+      before: q.before,
+      limit: q.limit ?? 200,
+    });
+    const live = await liveState(r, sessionId);
+    return {
+      session: summary(row, live.view),
+      turn: live.turn,
+      last_end: live.last_end,
+      queued: live.queued,
+      items: t.items,
+      has_more: t.hasMore,
+      head_seq: t.headSeq,
+    };
+  });
+}
+
+/** 某一条用户的话：在不在这个话题当前看的对话里、它的前一条、原文 */
+async function userEntry(r: Reader, who: Who, row: SessionRow, entryId: number) {
+  const storage = await readStorage(r, who.workspaceId, row.durableSessionId);
+  const page = await storage.scanEntries(
+    { conversationId: row.conversationId as never, maxEntryId: entryId as never },
+    2,
+    undefined,
+  );
+  const [entry, prev] = page.items;
+  if (!entry || Number(entry.id) !== entryId || entry.kind !== 'pi.user') return undefined;
+  return {
+    entry,
+    prev: prev && Number(prev.id),
+    prevConversation: prev && Number(prev.conversationId),
+  };
+}
+
+const rejected = (clientMsgId: string, reason: AiReceipt['reason']): AiReceipt => ({
+  client_msg_id: clientMsgId,
+  status: 'rejected',
+  reason,
+});
+
+/**
+ * 上行命令：核对过就在收件箱登记一条，提交后叫醒 worker。同一个客户端编号再来一次得到 duplicate，不再登记。
+ * 重答、换版本、分叉要先读会话记录：这一轮是不是只读过、前一条是哪条、换到哪个版本，算好放进这一条里。
+ */
+export async function aiCommand(
+  db: Db,
+  who: Who,
+  cmd: AiCommand,
+  waker: AiWaker,
+): Promise<AiReceipt> {
+  const id = cmd.client_msg_id;
+  if (cmd.type === 'stop_all') return stopAll(db, who, cmd.client_msg_id, waker);
+
+  const prepared = await asReader(db, who, async (r) => {
+    const row = await sessionRow(r, cmd.session_id);
+    const [known] = await r.orm
+      .select({ id: aiInbox.id })
+      .from(aiInbox)
+      .where(and(eq(aiInbox.sessionId, row.id), eq(aiInbox.clientMsgId, id)));
+    if (known) return { row, duplicate: true as const };
+    const live = await liveState(r, row.id);
+    const posts: {
+      kind: AiInboxKind;
+      payload?: Record<string, unknown>;
+      expectedTurnId?: number;
+      clientMsgId: string;
+    }[] = [];
+    switch (cmd.type) {
+      case 'send': {
+        const steer = cmd.mode === 'steer' || (cmd.mode === 'auto' && live.turn !== null);
+        posts.push({
+          kind: steer ? 'steer' : 'message',
+          payload: { text: cmd.text },
+          expectedTurnId: steer
+            ? cmd.mode === 'auto'
+              ? live.turn?.id
+              : (cmd.expected_turn_id ?? undefined)
+            : undefined,
+          clientMsgId: id,
+        });
+        break;
+      }
+      case 'withdraw':
+        posts.push({
+          kind: 'withdraw',
+          payload: { client_msg_id: cmd.target_client_msg_id },
+          clientMsgId: id,
+        });
+        break;
+      case 'stop':
+        posts.push({ kind: 'stop', expectedTurnId: cmd.turn_id, clientMsgId: id });
+        break;
+      case 'stop_and_send':
+        // 一次请求：先停，再用这句话开新回合
+        posts.push({ kind: 'stop', expectedTurnId: cmd.turn_id, clientMsgId: `${id}#stop` });
+        posts.push({ kind: 'message', payload: { text: cmd.text }, clientMsgId: id });
+        break;
+      case 'regenerate': {
+        if (live.turn) return { row, reject: 'busy' as const };
+        const u = await userEntry(r, who, row, cmd.entry_id);
+        if (!u) return { row, reject: 'not_found' as const };
+        if (
+          u.prev === undefined ||
+          (row.forkedFromEntry !== null && cmd.entry_id <= row.forkedFromEntry)
+        )
+          return { row, reject: 'not_read_only' as const };
+        const t = await transcript(r, {
+          workspaceId: who.workspaceId,
+          durableSessionId: row.durableSessionId,
+          sessionId: row.id,
+          conversationId: row.conversationId,
+          forkedFrom: row.forkedFromEntry,
+          before: undefined,
+          limit: 500,
+        });
+        const item = t.items.find((x) => x.id === cmd.entry_id);
+        if (!item?.read_only) return { row, reject: 'not_read_only' as const };
+        posts.push({
+          kind: 'regenerate',
+          payload: { entry_id: cmd.entry_id, prev: u.prev, text: item.text },
+          clientMsgId: id,
+        });
+        break;
+      }
+      case 'select_attempt': {
+        if (live.turn) return { row, reject: 'busy' as const };
+        const u = await userEntry(r, who, row, cmd.entry_id);
+        if (!u || u.prev === undefined) return { row, reject: 'not_found' as const };
+        const convs = await conversations(r, row.durableSessionId);
+        const mine = family(convs, row.id, row.conversationId);
+        const list = versionsOf(
+          convs,
+          mine,
+          { id: cmd.entry_id, conversationId: Number(u.entry.conversationId) },
+          { id: u.prev, conversationId: u.prevConversation! },
+        );
+        const version = list[cmd.attempt - 1];
+        if (version === undefined) return { row, reject: 'not_found' as const };
+        // 这一版里那句话：版本对话自己在前一条之后的第一条
+        const from = await firstOwnEntry(r, row.durableSessionId, version, u.prev);
+        posts.push({
+          kind: 'select',
+          payload: { conversation_id: latestWithin(convs, mine, version, from) },
+          clientMsgId: id,
+        });
+        break;
+      }
+      case 'fork': {
+        const storage = await readStorage(r, who.workspaceId, row.durableSessionId);
+        const page = await storage.scanEntries(
+          { conversationId: row.conversationId as never, maxEntryId: cmd.entry_id as never },
+          1,
+          undefined,
+        );
+        if (Number(page.items[0]?.id) !== cmd.entry_id)
+          return { row, reject: 'not_found' as const };
+        posts.push({
+          kind: 'fork',
+          payload: { entry_id: cmd.entry_id, new_session_id: cmd.new_session_id },
+          clientMsgId: id,
+        });
+        break;
+      }
+    }
+    return { row, posts };
+  });
+
+  if ('duplicate' in prepared) return { client_msg_id: id, status: 'duplicate', reason: null };
+  if ('reject' in prepared) return rejected(id, prepared.reject ?? null);
+  const fresh = await withWorkspaceTx(db, who, async (tx) => {
+    let any = false;
+    for (const p of prepared.posts) {
+      const row = await postAiInbox(tx, {
+        sessionId: prepared.row.id,
+        clientMsgId: p.clientMsgId,
+        kind: p.kind,
+        payload: p.payload,
+        expectedTurnId: p.expectedTurnId,
+      });
+      any ||= row.fresh;
+    }
+    if (any)
+      await tx
+        .update(aiSessions)
+        .set({ updatedAt: sql`now()` })
+        .where(eq(aiSessions.id, prepared.row.id));
+    return any;
+  });
+  if (!fresh) return { client_msg_id: id, status: 'duplicate', reason: null };
+  waker.wake(prepared.row.durableSessionId);
+  return { client_msg_id: id, status: 'accepted', reason: null };
+}
+
+async function firstOwnEntry(
+  r: Reader,
+  durableSessionId: string,
+  conversationId: number,
+  after: number,
+) {
+  const { rows } = await r.client.query<{ id: string }>(
+    'select min(id) as id from ai_record_entries where durable_session_id = $1 and conversation_id = $2 and id > $3',
+    [durableSessionId, conversationId, after],
+  );
+  return Number(rows[0]?.id ?? 0);
+}
+
+/** 全部停止（D7）：我的每个会话里正在跑的回合都停下；任务和定时随 AC6、AC7 加进来 */
+async function stopAll(db: Db, who: Who, id: string, waker: AiWaker): Promise<AiReceipt> {
+  const woken = await withWorkspaceTx(db, who, async (tx) => {
+    const running = await tx
+      .select({ s: aiSessions, view: aiSessionViews.view })
+      .from(aiSessions)
+      .innerJoin(aiSessionViews, eq(aiSessionViews.sessionId, aiSessions.id))
+      .where(
+        and(
+          eq(aiSessions.ownerUserId, who.userId),
+          isNull(aiSessions.deletedAt),
+          sql`${aiSessionViews.view} -> 'turn' <> 'null'::jsonb`,
+        ),
+      );
+    const out: string[] = [];
+    for (const { s, view } of running) {
+      const turn = (view as AiSessionView).turn;
+      if (!turn) continue;
+      await postAiInbox(tx, {
+        sessionId: s.id,
+        clientMsgId: `${id}#${s.id}`,
+        kind: 'stop',
+        expectedTurnId: turn.id,
+      });
+      out.push(s.durableSessionId);
+    }
+    return out;
+  });
+  for (const d of woken) waker.wake(d);
+  return { client_msg_id: id, status: 'accepted', reason: null };
+}
+
+/** 回执（§16.9 GET /inbox/{client_msg_id}）：处理完以后能看到是转成了新消息还是被退回 */
+export async function aiReceipt(
+  db: Db,
+  who: Who,
+  sessionId: string,
+  clientMsgId: string,
+): Promise<AiReceipt> {
+  return asReader(db, who, async (r) => {
+    await sessionRow(r, sessionId);
+    const [x] = await r.orm
+      .select({ status: aiInbox.status, reason: aiInbox.rejectReason })
+      .from(aiInbox)
+      .where(and(eq(aiInbox.sessionId, sessionId), eq(aiInbox.clientMsgId, clientMsgId)));
+    if (!x) throw new NotFoundError();
+    const status =
+      x.status === 'rejected' ? 'rejected' : x.status === 'converted' ? 'converted' : 'accepted';
+    return {
+      client_msg_id: clientMsgId,
+      status,
+      reason: (x.reason as AiReceipt['reason']) ?? null,
+    };
+  });
+}
