@@ -1,0 +1,24 @@
+diff --git a/src/format/amount.ts b/src/format/amount.ts
+index 1fcad33..d4a5d17 100644
+--- a/src/format/amount.ts
++++ b/src/format/amount.ts
+@@ -2,8 +2,18 @@ import type { Locale } from '../index';
+ 
+ const SYMBOL: Record<Locale, string> = { 'zh-CN': '¥', 'en-US': 'CNY ' };
+ 
++const UNIT: Record<Locale, { size: number; suffix: string }> = {
++  'zh-CN': { size: 10_000, suffix: '万' },
++  'en-US': { size: 1_000, suffix: 'K' },
++};
++
+ /** 金额（元）→ 带货币符号、千分位、两位小数的文字，如 ¥1,234.50；负数为 -¥1,234.50 */
+-export function formatAmount(value: number, locale: Locale = 'zh-CN'): string {
++export function formatAmount(value: number, locale: Locale = 'zh-CN', opts: { compact?: boolean } = {}): string {
++  if (opts.compact && Math.abs(value) >= 10_000) {
++    const { size, suffix } = UNIT[locale];
++    const n = String(Number((Math.abs(value) / size).toFixed(2)));
++    return `${value < 0 ? '-' : ''}${SYMBOL[locale]}${n}${suffix}`;
++  }
+   const sign = value < 0 ? '-' : '';
+   const [int = '0', dec = '00'] = (Math.round(Math.abs(value) * 100) / 100).toFixed(2).split('.');
+   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',');

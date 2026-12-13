@@ -1,0 +1,21 @@
+diff --git a/src/pages/approvals/filter.ts b/src/pages/approvals/filter.ts
+index ffe9f08..7396b22 100644
+--- a/src/pages/approvals/filter.ts
++++ b/src/pages/approvals/filter.ts
+@@ -6,11 +6,15 @@ export type StatusFilter = 'all' | ApprovalStatus;
+ /** 列表筛选下拉的选项，顺序即显示顺序 */
+ export const STATUS_FILTER_OPTIONS: StatusFilter[] = ['all', 'pending', 'approved', 'rejected', 'withdrawn'];
+ 
+-export function filterApprovals(list: Approval[], opts: { status: StatusFilter; keyword: string }): Approval[] {
++export function filterApprovals(
++  list: Approval[],
++  opts: { status: StatusFilter; keyword: string; applicantId?: string },
++): Approval[] {
+   const kw = opts.keyword.trim().toLowerCase();
+   return list.filter(
+     (a) =>
+       (opts.status === 'all' || a.status === opts.status) &&
++      (!opts.applicantId || a.applicant_id === opts.applicantId) &&
+       (!kw || a.title.toLowerCase().includes(kw) || a.applicant_name.includes(kw)),
+   );
+ }

@@ -1,0 +1,36 @@
+diff --git a/src/i18n/en-US.ts b/src/i18n/en-US.ts
+index 89e7fda..8f83fed 100644
+--- a/src/i18n/en-US.ts
++++ b/src/i18n/en-US.ts
+@@ -30,6 +30,7 @@ export const enUS: Record<MessageKey, string> = {
+   'form.title.too_long': 'Title must be 40 characters or fewer',
+   'form.amount.required': 'Amount is required',
+   'form.amount.positive': 'Amount must be greater than 0',
++  'form.amount.too_large': 'Amount must not exceed 1,000,000',
+   'form.reason.required': 'Reason is required',
+   'common.loading': 'Loading…',
+   'common.error': 'Something went wrong, please try again',
+diff --git a/src/i18n/zh-CN.ts b/src/i18n/zh-CN.ts
+index 3896288..21b0cb5 100644
+--- a/src/i18n/zh-CN.ts
++++ b/src/i18n/zh-CN.ts
+@@ -28,6 +28,7 @@ export const zhCN = {
+   'form.title.too_long': '标题不能超过 40 个字',
+   'form.amount.required': '请填写金额',
+   'form.amount.positive': '金额必须大于 0',
++  'form.amount.too_large': '金额不能超过 100 万',
+   'form.reason.required': '请填写事由',
+   'common.loading': '加载中…',
+   'common.error': '出错了，请稍后重试',
+diff --git a/src/pages/approvals/validate.ts b/src/pages/approvals/validate.ts
+index ce9986e..258eb79 100644
+--- a/src/pages/approvals/validate.ts
++++ b/src/pages/approvals/validate.ts
+@@ -11,6 +11,7 @@ export function validateApproval(v: Partial<NewApproval>): FormErrors {
+   else if (title.length > 40) errors.title = 'form.title.too_long';
+   if (typeof v.amount !== 'number' || Number.isNaN(v.amount)) errors.amount = 'form.amount.required';
+   else if (v.amount <= 0) errors.amount = 'form.amount.positive';
++  else if (v.amount > 1_000_000) errors.amount = 'form.amount.too_large';
+   if (!v.reason?.trim()) errors.reason = 'form.reason.required';
+   return errors;
+ }
