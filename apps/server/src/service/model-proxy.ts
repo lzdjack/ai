@@ -26,7 +26,10 @@ export interface ModelProxy {
   info(): Promise<ModelProxyInfo>;
   /** the server default when no gateway is given */
   try(gateway?: ModelGateway): Promise<{ ok: boolean; ms: number; error: string | null }>;
-  /** registers a round token; rejects when no model is set up (409) or the seal cannot be opened */
+  /**
+   * registers a round token; rejects when no model is set up (409), the seal cannot be opened (409) or
+   * the holder was taken over (410)
+   */
   openRound(
     token: string,
     /** model: another one of the server's own gateway (not with gateway, which names its own) */
@@ -35,6 +38,8 @@ export interface ModelProxy {
       max_tokens?: number | null;
       gateway?: ModelGateway;
       model?: string;
+      /** the AI session and its lease token: opening under a newer one cuts off the older (06 §16.5) */
+      holder?: { id: string; epoch: number };
     },
   ): Promise<{ api: LlmApi; model: string }>;
   /** what the round used; null when the token was not open */

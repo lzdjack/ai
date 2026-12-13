@@ -28,6 +28,10 @@ export const AI_INBOX_STATUSES = [
   'rejected',
   'converted',
 ] as const;
+export type AiInboxStatus = (typeof AI_INBOX_STATUSES)[number];
+/** ai_inbox.reject_reason：回合已经不是客户端看到的那个；要撤的那条已经读过了；没有这条 */
+export const AI_REJECT_REASONS = ['turn_changed', 'already_read', 'not_found'] as const;
+export type AiRejectReason = (typeof AI_REJECT_REASONS)[number];
 
 /** §16.6 的四类；「正式动作」不在 AI 工具表里 */
 export const AI_EFFECT_CLASSES = ['read', 'idempotent', 'irreversible', 'formal_request'] as const;
@@ -48,7 +52,46 @@ export type AiOutletAnswer = (typeof AI_OUTLET_ANSWERS)[number];
 
 export const AI_APPROVAL_ORIGINS = ['foreground', 'background'] as const;
 export const AI_APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired', 'voided'] as const;
+export type AiApprovalStatus = (typeof AI_APPROVAL_STATUSES)[number];
 export const AI_APPROVAL_VIA = ['pc', 'mobile', 'auto_review', 'rule'] as const;
+/** ai_approvals.void_reason：用户插了话；回合停了 */
+export const AI_VOID_REASONS = ['interjected', 'stopped'] as const;
+export type AiVoidReason = (typeof AI_VOID_REASONS)[number];
+
+/** 回合没答完就结束的原因：前四个是人或熔断叫停的，后面是跑不下去了 */
+export const AI_TURN_END_REASONS = [
+  'stopped',
+  'time_limit',
+  'step_limit',
+  'same_call_failed',
+  'model_error',
+  'no_model',
+  'interrupted',
+] as const;
+export type AiTurnEndReason = (typeof AI_TURN_END_REASONS)[number];
+
+/** 回合停下时，一个有副作用的调用怎么样了 */
+export const AI_CALL_OUTCOMES = ['done', 'failed', 'not_run', 'in_doubt'] as const;
+export type AiCallOutcome = (typeof AI_CALL_OUTCOMES)[number];
+
+/** 会话记录里「回合停下了」这条的种类和内容 */
+export const AI_TURN_END_ENTRY = 'cc.turn_end';
+export interface AiTurnEnd {
+  [k: string]: unknown;
+  reason: AiTurnEndReason;
+  calls: { call_key: string; tool: string; outcome: AiCallOutcome }[];
+}
+
+/**
+ * ai_session_views.view：列表和重连先读它，不用翻会话记录（§16.3）。回合编号是它第一条输入的提交编号。
+ * 排队的消息按会话记录里的顺序；还没被 worker 取走的在 ai_inbox 里。
+ */
+export interface AiSessionView {
+  turn: { id: number; inputs: number[]; state: 'running' | 'waiting' } | null;
+  last_end: { reason: AiTurnEndReason; detail: string | null } | null;
+  queued: { turn_input: number; inbox_id: string | null }[];
+  approvals: { id: string; description: string; risk_level: string; expires_at: string }[];
+}
 
 export const AI_ENV_KINDS = ['personal', 'task', 'verify', 'scratch', 'device'] as const;
 export const AI_ENV_HOLDER_KINDS = ['session', 'check', 'human_takeover'] as const;

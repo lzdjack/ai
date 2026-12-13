@@ -1,0 +1,132 @@
+// 会话现在什么样（docs/06 §16.3 ai_session_views）：列表和重连先读它，不用翻会话记录。worker 看到记录变了就在内存里
+// 算一遍，和上次写的不一样才写库，所以逐字输出不产生写入；worker 没了由接手的重新算。
+import { AI_TURN_END_ENTRY, type AiSessionView, type AiTurnEnd } from '@cloudcraft/core-protocol';
+import {
+  InboxDoc,
+  LiveDoc,
+  type Context,
+  type ConversationId,
+  type ConversationView,
+  type Harness,
+  type LiveState,
+} from '@cloudcraft/durable-session';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import type { Orm } from '../db/client.ts';
+import { aiApprovals, aiDurableSessions, aiSessionViews } from '../db/schema/index.ts';
+import type { AiSessionLease } from './sessions.ts';
+import { endReason } from './turn-end.ts';
+
+/** 会话记录里和投影有关的部分；文字增量不在里面 */
+function watched({ docs, entries }: ConversationView) {
+  const live = docs[LiveDoc.definition.kind] as LiveState | undefined;
+  const inbox = docs[InboxDoc.definition.kind] as
+    { items: { id: number; mode: string }[] } | undefined;
+  const { run, runFailure } = live ?? {};
+  // 熔断也是靠停止收尾的，真正的原因在刚写下的那条说明里
+  const note = entries.at(-1);
+  const noted = note?.kind === AI_TURN_END_ENTRY ? (note.data as unknown as AiTurnEnd) : undefined;
+  return {
+    run: run?.inputs.length ? { id: run.inputs[0]!, inputs: [...run.inputs] } : null,
+    end: runFailure
+      ? { reason: noted?.reason ?? endReason(runFailure), detail: runFailure.detail ?? null }
+      : null,
+    queued: (inbox?.items ?? []).filter((x) => x.mode !== 'write').map((x) => x.id),
+    tools: (live?.tools ?? []).map((t) => `${t.callId}:${t.status}`),
+  };
+}
+
+export class SessionView {
+  #now: ReturnType<typeof watched> | undefined;
+  #seen = '';
+  #written = '';
+  /** 排队消息的提交编号 → ai_inbox 的编号 */
+  readonly #inboxIds = new Map<number, string | null>();
+  #detach: (() => void) | undefined;
+
+  constructor(
+    private readonly o: {
+      harness: Harness;
+      lease: AiSessionLease;
+      sessionId: string;
+      conversationId: ConversationId;
+      inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>;
+      /** 该写一次了 */
+      onChange: () => void;
+    },
+  ) {}
+
+  async start(context: Context): Promise<void> {
+    const seen = await this.o.harness.observeConversation(
+      this.o.conversationId,
+      {
+        advance: (call) => {
+          if (call.kind === 'value') this.#take(call.value);
+        },
+        end: () => {},
+      },
+      context,
+      { min: 1, max: 1 },
+    );
+    this.#detach = () => seen.detach();
+    this.#take(seen.value);
+  }
+
+  stop(): void {
+    this.#detach?.();
+  }
+
+  #take(value: ConversationView): void {
+    this.#now = watched(value);
+    const s = JSON.stringify(this.#now);
+    if (s === this.#seen) return;
+    this.#seen = s;
+    this.o.onChange();
+  }
+
+  /** 和上次写的不一样就写 */
+  async write(context: Context): Promise<void> {
+    const now = this.#now;
+    if (!now) return;
+    for (const id of now.queued)
+      if (!this.#inboxIds.has(id)) {
+        const s = await this.o.harness.submission(id as never, context);
+        this.#inboxIds.set(id, (await s?.status(context))?.requestId ?? null);
+      }
+    const { lease, sessionId } = this.o;
+    await this.o.inTx(async (tx) => {
+      const cards = await tx
+        .select({
+          id: aiApprovals.id,
+          description: aiApprovals.systemDescription,
+          risk_level: aiApprovals.riskLevel,
+          expiresAt: aiApprovals.expiresAt,
+        })
+        .from(aiApprovals)
+        .where(and(eq(aiApprovals.sessionId, sessionId), eq(aiApprovals.status, 'pending')))
+        .orderBy(asc(aiApprovals.createdAt));
+      const view: AiSessionView = {
+        turn: now.run && { ...now.run, state: cards.length ? 'waiting' : 'running' },
+        last_end: now.end,
+        queued: now.queued.map((id) => ({
+          turn_input: id,
+          inbox_id: this.#inboxIds.get(id) ?? null,
+        })),
+        approvals: cards.map(({ expiresAt, ...x }) => ({
+          ...x,
+          expires_at: expiresAt.toISOString(),
+        })),
+      };
+      const text = JSON.stringify(view);
+      if (text === this.#written) return;
+      const through = sql`(select next_seq - 1 from ${aiDurableSessions} where id = ${lease.durableSessionId}::uuid)`;
+      await tx
+        .insert(aiSessionViews)
+        .values({ workspaceId: lease.workspaceId, sessionId, throughSeq: through, view })
+        .onConflictDoUpdate({
+          target: aiSessionViews.sessionId,
+          set: { throughSeq: through, view, updatedAt: sql`now()` },
+        });
+      this.#written = text;
+    });
+  }
+}

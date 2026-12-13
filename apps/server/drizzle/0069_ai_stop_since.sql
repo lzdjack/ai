@@ -1,0 +1,1 @@
+ALTER TABLE "ai_durable_sessions" ADD COLUMN "stop_since" timestamp with time zone;

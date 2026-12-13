@@ -20,8 +20,14 @@ export interface AiLeaseSettings {
   leaseMs: number;
   /** 进程冻在事务中间、攥着会话行的锁时，数据库等多久断开它 */
   idleInTxMs: number;
+  /** 停止登记多久还没被持有的进程取走，就让别的进程直接接手 */
+  stopAnswerMs: number;
 }
-export const AI_LEASE_DEFAULTS: AiLeaseSettings = { leaseMs: 30_000, idleInTxMs: 5_000 };
+export const AI_LEASE_DEFAULTS: AiLeaseSettings = {
+  leaseMs: 30_000,
+  idleInTxMs: 5_000,
+  stopAnswerMs: 1_000,
+};
 
 export class AiLeaseLostError extends Error {
   constructor() {
@@ -30,16 +36,21 @@ export class AiLeaseLostError extends Error {
   }
 }
 
-/** 认领一个到点又没人持有的会话；没有就返回 undefined。提交之后才开始干活。 */
+/** 认领一个到点又没人持有的会话，或者停止登记了 `stopAnswerMs` 还没被取走的；没有就返回 undefined。 */
 export async function claimAiSession(
   db: Db,
-  o: { owner: string; workerVersion: number; leaseMs: number },
+  o: { owner: string; workerVersion: number; leaseMs: number; stopAnswerMs: number },
 ): Promise<AiSessionLease | undefined> {
   const r = await db.pool.query<{
     workspace_id: string;
     durable_session_id: string;
     lease_token: string;
-  }>('select * from sys_claim_ai_session($1, $2, $3)', [o.owner, o.workerVersion, o.leaseMs]);
+  }>('select * from sys_claim_ai_session($1, $2, $3, $4)', [
+    o.owner,
+    o.workerVersion,
+    o.leaseMs,
+    o.stopAnswerMs,
+  ]);
   const x = r.rows[0];
   return (
     x && {

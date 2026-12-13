@@ -41,7 +41,7 @@ export async function claimOnly(
   su: pg.Client,
   db: Db,
   s: AiSession,
-  o = { owner: 'test', workerVersion: 0, leaseMs: 60_000 },
+  o = { owner: 'test', workerVersion: 0, leaseMs: 60_000, stopAnswerMs: 60_000 },
 ): Promise<AiSessionLease> {
   await su.query(
     'update ai_durable_sessions set wake_at = now(), lease_expires_at = null where id = $1',
@@ -53,14 +53,23 @@ export async function claimOnly(
 }
 
 /**
- * 外部世界：出口真正执行过的副作用，故意不加唯一约束，重复执行会留下两行；以及每次记录提交是谁、凭哪个令牌写的。
+ * 外部世界：出口真正执行过的副作用，故意不加唯一约束，重复执行会留下两行；以及每次记录提交是哪个连接、凭哪个
+ * 令牌写的（触发器记，工作进程自己不知道）。
  */
-export async function outsideWorld(su: pg.Client) {
+export async function outsideWorld(su: pg.Client | pg.Pool) {
   await su.query(`
-    create table test_effects (id bigserial primary key, durable_session_id uuid not null,
+    create table test_effects (id bigserial primary key, session_id uuid not null,
       call_key text not null, tool text not null, worker text not null);
     create table test_commits (id bigserial primary key, durable_session_id uuid not null,
       token bigint not null, worker text not null);
-    grant select, insert on test_effects, test_commits to cc_app;
+    create function test_note_commit() returns trigger language plpgsql security definer as $$
+    begin
+      insert into test_commits (durable_session_id, token, worker)
+      values (new.id, new.lease_token, current_setting('application_name'));
+      return null;
+    end $$;
+    create trigger test_commits after update of next_seq on ai_durable_sessions
+      for each row execute function test_note_commit();
+    grant select, insert on test_effects to cc_app;
     grant usage on all sequences in schema public to cc_app;`);
 }

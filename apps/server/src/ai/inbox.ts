@@ -1,9 +1,14 @@
 // 给 AI 会话的输入（docs/06 §16.3 ai_inbox）：接口进程写、持有会话的 worker 取。写入和「有活了」在同一事务，
-// 并且先锁会话行，所以和 worker 还会话（releaseAiSession）不会错过对方。
-import type { AiInboxKind } from '@cloudcraft/core-protocol';
+// 并且先锁会话行，所以和 worker 还会话（releaseAiSession）、出确认卡（approvals.ts）不会错过对方。
+import type {
+  AiInboxKind,
+  AiInboxStatus,
+  AiRejectReason,
+  AiVoidReason,
+} from '@cloudcraft/core-protocol';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
-import { aiDurableSessions, aiInbox, aiSessions } from '../db/schema/index.ts';
+import { aiApprovals, aiDurableSessions, aiInbox, aiSessions } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 
 type AnyTx = Tx | Orm;
@@ -17,6 +22,17 @@ export interface InboxInput {
   expectedTurnId?: number;
 }
 
+/** 这几种输入一到，会话里还没结论的确认卡就作废（§16.10 第 5 条） */
+const VOIDS: Partial<Record<AiInboxKind, AiVoidReason>> = {
+  message: 'interjected',
+  steer: 'interjected',
+  stop: 'stopped',
+};
+
+/**
+ * 登记一条输入。待答的确认卡在同一事务里作废，`payload.voided` 记下停在这些卡上的调用，worker 据此叫醒它们；
+ * 这时来的新消息按插话算，否则它要等一个不会再有答复的回合结束。
+ */
 export async function postAiInbox(tx: AnyTx, m: InboxInput) {
   // 以调用者身份读：别人的会话在这里就找不到
   const [session] = await tx
@@ -29,26 +45,52 @@ export async function postAiInbox(tx: AnyTx, m: InboxInput) {
   if (!session) throw new NotFoundError();
   await tx
     .update(aiDurableSessions)
-    .set({ wakeAt: sql`least(wake_at, clock_timestamp())`, updatedAt: sql`now()` })
+    .set({
+      wakeAt: sql`least(wake_at, clock_timestamp())`,
+      ...(m.kind === 'stop' ? { stopSince: sql`coalesce(stop_since, clock_timestamp())` } : {}),
+      updatedAt: sql`now()`,
+    })
     .where(eq(aiDurableSessions.id, session.durableSessionId));
   const [known] = await tx
     .select()
     .from(aiInbox)
     .where(and(eq(aiInbox.sessionId, m.sessionId), eq(aiInbox.clientMsgId, m.clientMsgId)));
   if (known) return known;
+  const reason = VOIDS[m.kind];
+  const voided = reason
+    ? await tx
+        .update(aiApprovals)
+        .set({ status: 'voided', voidReason: reason, updatedAt: sql`now()` })
+        .where(and(eq(aiApprovals.sessionId, m.sessionId), eq(aiApprovals.status, 'pending')))
+        .returning({ callKey: aiApprovals.callKey })
+    : [];
   const [row] = await tx
     .insert(aiInbox)
     .values({
       workspaceId: session.workspaceId,
       sessionId: m.sessionId,
       clientMsgId: m.clientMsgId,
-      kind: m.kind,
-      payload: m.payload ?? {},
+      kind: voided.length && m.kind === 'message' ? 'steer' : m.kind,
+      payload: {
+        ...m.payload,
+        ...(voided.length ? { voided: voided.map((x) => x.callKey) } : {}),
+      },
       expectedTurnId: m.expectedTurnId,
       orderNo: sql`(select coalesce(max(order_no), 0) + 1 from ai_inbox where session_id = ${m.sessionId}::uuid)`,
     })
     .returning();
   return row!;
+}
+
+/** 持有者取走还没处理的输入；取走就算看到了停止，别的进程不用再来接手 */
+export async function takeInbox(tx: AnyTx, durableSessionId: string) {
+  const rows = await queuedInbox(tx, durableSessionId);
+  if (rows.some((x) => x.kind === 'stop'))
+    await tx
+      .update(aiDurableSessions)
+      .set({ stopSince: null })
+      .where(eq(aiDurableSessions.id, durableSessionId));
+  return rows;
 }
 
 const queued = (durableSessionId: string) =>
@@ -66,6 +108,7 @@ export const queuedInbox = (tx: AnyTx, durableSessionId: string) =>
       conversationId: aiSessions.conversationId,
       kind: aiInbox.kind,
       payload: aiInbox.payload,
+      expectedTurnId: aiInbox.expectedTurnId,
     })
     .from(aiInbox)
     .innerJoin(aiSessions, eq(aiSessions.id, aiInbox.sessionId))
@@ -82,9 +125,31 @@ export async function hasQueuedInbox(tx: AnyTx, durableSessionId: string): Promi
   return rows.length > 0;
 }
 
-export async function consumeInbox(tx: AnyTx, id: string): Promise<void> {
+export type QueuedInput = Awaited<ReturnType<typeof queuedInbox>>[number];
+
+export async function settleInbox(
+  tx: AnyTx,
+  id: string,
+  status: Exclude<AiInboxStatus, 'queued'> = 'consumed',
+  rejectReason?: AiRejectReason,
+): Promise<void> {
   await tx
     .update(aiInbox)
-    .set({ status: 'consumed', updatedAt: sql`now()` })
+    .set({ status, rejectReason, updatedAt: sql`now()` })
     .where(and(eq(aiInbox.id, id), eq(aiInbox.status, 'queued')));
 }
+
+/** 撤回要撤的那条：同一会话里客户端编号是它的 */
+export async function inboxByClientId(tx: AnyTx, sessionId: string, clientMsgId: string) {
+  const [x] = await tx
+    .select({ id: aiInbox.id })
+    .from(aiInbox)
+    .where(and(eq(aiInbox.sessionId, sessionId), eq(aiInbox.clientMsgId, clientMsgId)));
+  return x;
+}
+
+export const markWithdrawn = (tx: AnyTx, id: string) =>
+  tx
+    .update(aiInbox)
+    .set({ status: 'withdrawn', updatedAt: sql`now()` })
+    .where(eq(aiInbox.id, id));

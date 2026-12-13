@@ -1,18 +1,25 @@
 // cc-app (HTTP) and cc-sys (background tasks) are one program in two processes (docs/06 §1.2):
-// `main.ts app`, `main.ts sys`; without an argument (pnpm dev) both run in this process.
+// `main.ts app`, `main.ts sys`; `main.ts ai` is the pool of AI session workers (docs/06 §16.4), each a process
+// of its own (`ai-worker`, started by the pool). Without an argument (pnpm dev) all of it runs in this process.
 // The database is reached as cc_app, which cannot bypass RLS.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { configureGitAddresses } from '@cloudcraft/kernel-git';
+import { runAiPool } from './ai/pool.ts';
+import { sessionStreams } from './ai/models.ts';
+import { effectPolicy } from './ai/tools.ts';
+import { startAiWorker } from './ai/worker.ts';
 import { buildApp } from './app.ts';
 import { buildSandboxApp } from './app-sandbox.ts';
 import { createDb } from './db/client.ts';
+import { notifications } from './realtime/notifications.ts';
 import { initInstanceAdmin } from './service/account-service.ts';
 import { addressAllowed, configureOutbound } from './service/outbound.ts';
 import { modelProxy } from './service/model-proxy.ts';
 import {
   accountSettings,
+  aiWorkerSettings,
   appSandboxHosts,
   appSandboxSettings,
   opsSettings,
@@ -25,7 +32,9 @@ import { startSysLoop } from './sys.ts';
 
 const role = process.argv[2] ?? 'all';
 const c = loadConfig();
-const db = createDb(databaseUrls(c).app);
+// the pool only looks after its processes; they open what they need
+if (role === 'ai') await runAiPool(c.CC_AI_WORKERS);
+const db = createDb(databaseUrls(c).app, role === 'ai-worker' ? { max: c.CC_AI_SLOTS + 5 } : {});
 
 // before anything calls a plugin's service, the integrations service's catalog included
 configureOutbound({
@@ -93,3 +102,24 @@ if (role === 'sys' || role === 'all')
     },
     onError: (e) => console.error('cc-sys', e),
   });
+if (role === 'ai-worker' || role === 'all') {
+  const proxy = modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock'));
+  const settings = aiWorkerSettings(c);
+  const worker = await startAiWorker({
+    db,
+    settings,
+    notifications: notifications(db),
+    // the tools come with the features that need them (AC3 onwards)
+    tools: [],
+    policy: effectPolicy,
+    streams: (lease) => sessionStreams(db, lease, proxy, settings),
+    onError: (e, session) => console.error('cc-ai', session, e),
+  });
+  // a release drains: the step under way is finished, then the session goes back for another process. In
+  // development the whole server restarts on every save, so there it only hands the sessions back.
+  const stop = () =>
+    void worker.stop(role === 'all' ? 1_000 : undefined).finally(() => process.exit(0));
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, stop);
+  // the pool is gone without having said so
+  process.once('disconnect', stop);
+}

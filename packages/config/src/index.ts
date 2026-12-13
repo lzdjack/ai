@@ -89,6 +89,27 @@ export const ConfigSchema = Type.Object({
   // 执行器密钥用多少天就换（06 §2.10）：到期后不再派新活，空闲时执行器换一套新密钥，旧的当场作废
   CC_RUNNER_KEY_DAYS: Type.Integer({ minimum: 1, default: 90 }),
   CC_SYS_REAP_INTERVAL_MS: Type.Integer({ minimum: 200, default: 15000 }),
+  // AI 会话的工作进程（06 §16.4，`main.ts ai`）：开几个进程（0 = 按 CPU 核数）、每个进程同时带几个会话、会话
+  // 租约时长、停止登记多少毫秒没人处理就换一个进程接手
+  CC_AI_WORKERS: Type.Integer({ minimum: 0, default: 0 }),
+  CC_AI_SLOTS: Type.Integer({ minimum: 1, default: 20 }),
+  CC_AI_LEASE_SECONDS: Type.Integer({ minimum: 2, default: 30 }),
+  CC_AI_STOP_ANSWER_MS: Type.Integer({ minimum: 200, default: 1000 }),
+  // 一个回合最多多久（不算等人确认）、改代码这类任务会话最多多久、最多几步、同一个调用连续失败几次就停
+  CC_AI_TURN_MINUTES: Type.Integer({ minimum: 1, default: 30 }),
+  CC_AI_TASK_TURN_MINUTES: Type.Integer({ minimum: 1, default: 360 }),
+  CC_AI_TURN_STEPS: Type.Integer({ minimum: 1, default: 200 }),
+  CC_AI_SAME_CALL_FAILURES: Type.Integer({ minimum: 2, default: 3 }),
+  // 单次模型请求、单个工具调用的超时；模型请求失败重试几次
+  CC_AI_MODEL_TIMEOUT_SECONDS: Type.Integer({ minimum: 10, default: 300 }),
+  CC_AI_TOOL_TIMEOUT_SECONDS: Type.Integer({ minimum: 10, default: 600 }),
+  CC_AI_MODEL_RETRIES: Type.Integer({ minimum: 0, default: 3 }),
+  // 确认卡多久过期：有人在看的会话、没人看着的后台会话
+  CC_AI_APPROVAL_MINUTES: Type.Integer({ minimum: 1, default: 1440 }),
+  CC_AI_APPROVAL_BACKGROUND_MINUTES: Type.Integer({ minimum: 1, default: 30 }),
+  // 模型一次读得下、写得下多少 token：决定什么时候整理旧对话，换更小的模型时要跟着改小
+  CC_AI_CONTEXT_WINDOW: Type.Integer({ minimum: 32000, default: 128000 }),
+  CC_AI_MAX_OUTPUT: Type.Integer({ minimum: 1024, default: 16384 }),
   // 账号（06 §10.1、§2.9）：访问令牌签名密钥、验证码哈希的 pepper（dev:up 自动生成）；每个维度每小时
   // 最多几次登录 / 发验证码 / 试邀请口令；邀请链接里用的对外地址
   CC_AUTH_SECRET: Secret,

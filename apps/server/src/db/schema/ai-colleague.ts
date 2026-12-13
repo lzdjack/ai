@@ -120,6 +120,8 @@ export const aiDurableSessions = workspaceTable(
     leaseExpiresAt: ts(),
     /** 有活要干的最早时间；空表示没有 */
     wakeAt: ts(),
+    /** 用户什么时候按的停止，持有会话的进程取走就清空；太久没人取，别的进程可以直接接手 */
+    stopSince: ts(),
     minWorkerVersion: integer().notNull().default(0),
     tainted: boolean().notNull().default(false),
     taintSources: text()

@@ -1,0 +1,98 @@
+// AI 会话测试共用的假模型和工具。用户消息就是剧本：照着一批批调工具，最后说一句话；按对话里已有的批数决定下一步，
+// 所以崩溃后重问会得到同样的回答。
+import { num, obj, type ProviderStreams } from '@cloudcraft/durable-session';
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from '@cloudcraft/durable-session/testing';
+import type { AiEffectClass } from '@cloudcraft/core-protocol';
+import { defineAiTool, type AiTool } from '../../src/ai/tools.ts';
+import type { Db } from '../../src/db/client.ts';
+
+type ToolName = 'charge' | 'lookup' | 'slow' | 'broken';
+export interface Script {
+  /** 一项是一批同时要求的调用 */
+  calls: ToolName[][];
+  say?: string;
+}
+/** 交替来：单数步扣款（不可逆），双数步查询 */
+export const steps = (n: number): Script => ({
+  calls: Array.from({ length: n }, (_, i) => [i % 2 === 0 ? 'charge' : 'lookup']),
+});
+
+const faux = fauxProvider({ tokensPerSecond: 2000 });
+type Step = Extract<Parameters<typeof faux.setResponses>[0][number], (...a: never[]) => unknown>;
+type Messages = Parameters<Step>[0]['messages'];
+const textOf = (m: Messages[number]) =>
+  typeof m.content === 'string'
+    ? m.content
+    : m.content.map((b) => ('text' in b ? b.text : '')).join('');
+
+/** 每次请求收到的对话，测试看模型到底读到了什么 */
+export const asked: { text: string; messages: string[] }[] = [];
+const step: Step = (context) => {
+  faux.appendResponses([step]);
+  const at = context.messages.findLastIndex(
+    (m) => m.role === 'user' && textOf(m).startsWith('{"calls"'),
+  );
+  const script = JSON.parse(textOf(context.messages[at]!)) as Script;
+  asked.push({
+    text: textOf(context.messages[at]!),
+    messages: context.messages.map((m) => `${m.role}: ${textOf(m)}`),
+  });
+  const done = context.messages
+    .slice(at)
+    .filter((m) => m.role === 'assistant' && m.content.some((b) => b.type === 'toolCall')).length;
+  const next = script.calls[done];
+  if (!next) return fauxAssistantMessage([fauxText(script.say ?? 'ok')]);
+  return fauxAssistantMessage(
+    next.map((name) => fauxToolCall(name, { step: name === 'broken' ? 0 : done })),
+    { stopReason: 'toolUse' },
+  );
+};
+faux.setResponses([step]);
+export const scriptedModel: ProviderStreams = faux.provider;
+
+/** 扣款和查询都在「外部世界」记一笔；slow 要跑一阵，收到停止就停；broken 每次都失败 */
+export function testTools(db: Db, worker: string, o: { slowMs?: number } = {}): AiTool[] {
+  const tool = (
+    name: ToolName,
+    effect: AiEffectClass,
+    run: (signal: AbortSignal) => Promise<void> = async () => {},
+  ) =>
+    defineAiTool({
+      name,
+      version: '1',
+      description: name,
+      parameters: obj({ step: num() }),
+      effect,
+      describe: (a) => `${name} ${a.step}`,
+      async run(a, call) {
+        await run(call.signal);
+        await db.pool.query(
+          'insert into test_effects (session_id, call_key, tool, worker) values ($1, $2, $3, $4)',
+          [call.sessionId, call.idempotencyKey, name, worker],
+        );
+        return { text: `${name} ${a.step} done` };
+      },
+    });
+  return [
+    tool('charge', 'irreversible'),
+    tool('lookup', 'read'),
+    tool(
+      'slow',
+      'idempotent',
+      (signal) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(resolve, o.slowMs ?? 400);
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(signal.reason as Error);
+          });
+        }),
+    ),
+    tool('broken', 'idempotent', () => Promise.reject(new Error('nope'))),
+  ];
+}

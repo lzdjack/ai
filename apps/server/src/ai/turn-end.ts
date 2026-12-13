@@ -1,0 +1,151 @@
+// 回合没答完就结束时留一条说明（docs/06 §16.5 第 6 条、§16.10 第 5 条）：为什么停、有副作用的调用各怎么样了。
+// 界面按 data 显示，模型读到的是同一份事实，免得它把没做的当成做了、或者重做一遍。
+import {
+  AI_TURN_END_ENTRY,
+  type AiCallOutcome,
+  type AiTurnEnd,
+  type AiTurnEndReason,
+} from '@cloudcraft/core-protocol';
+import {
+  ToolResultEntry,
+  type Context,
+  type Conversation,
+  type EntryRecord,
+  type LiveState,
+} from '@cloudcraft/durable-session';
+import { and, eq, inArray } from 'drizzle-orm';
+import type { Orm } from '../db/client.ts';
+import { aiOutletClaims } from '../db/schema/index.ts';
+
+type RunFailure = NonNullable<LiveState['runFailure']>;
+
+const REASONS: Partial<Record<RunFailure['reason'], AiTurnEndReason>> = {
+  aborted: 'stopped',
+  turn_limit: 'step_limit',
+  model_error: 'model_error',
+  no_model: 'no_model',
+};
+export const endReason = (f: RunFailure): AiTurnEndReason =>
+  f.detail?.includes(NO_MODEL) ? 'no_model' : (REASONS[f.reason] ?? 'interrupted');
+
+/** models.ts 在没有可用模型时给出的错误 */
+export const NO_MODEL = 'cc.no_model';
+
+const WHY: Record<AiTurnEndReason, string> = {
+  stopped: 'The user stopped this turn.',
+  time_limit: 'This turn was stopped: it ran for too long.',
+  step_limit: 'This turn was stopped: it took too many steps.',
+  same_call_failed: 'This turn was stopped: the same call kept failing.',
+  model_error: 'This turn ended early: the model did not answer.',
+  no_model: 'This turn ended early: no model is set up.',
+  interrupted: 'This turn ended early: it was interrupted.',
+};
+const OUTCOME: Record<AiCallOutcome, string> = {
+  done: 'done',
+  failed: 'failed',
+  not_run: 'not executed',
+  in_doubt: 'may have been carried out, check before you do it again',
+};
+
+/** 会话记录里从某一条往后的全部条目，最新的在前；`enough` 说够了就不再往前翻 */
+export async function entriesSince(
+  entries: Conversation['entries'],
+  first: RunFailure['first'],
+  context: Context,
+  o: { page: number; enough(found: readonly EntryRecord[]): boolean } = {
+    page: 200,
+    enough: () => false,
+  },
+): Promise<EntryRecord[]> {
+  const out: EntryRecord[] = [];
+  let cursor: Parameters<Conversation['entries']>[2];
+  do {
+    const page = await entries(
+      first === undefined ? {} : { minEntryId: first },
+      o.page,
+      cursor,
+      context,
+    );
+    out.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined && !o.enough(out));
+  return out;
+}
+
+/** 这个请求编号已经交给 pi-durable 了没有 */
+export const submissionOf = (conversation: Conversation, requestId: string, context: Context) =>
+  conversation.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
+
+/** 写这条说明；同一次结束只写一条，崩溃后再来也一样 */
+export async function writeTurnEnd(
+  conversation: Conversation,
+  failure: RunFailure,
+  reason: AiTurnEndReason,
+  inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>,
+  durableSessionId: string,
+  context: Context,
+): Promise<void> {
+  const requestId = `${AI_TURN_END_ENTRY}:${failure.taskId}`;
+  const known = await submissionOf(conversation, requestId, context);
+  if (known) return;
+  const found =
+    failure.first === undefined
+      ? []
+      : await entriesSince((...a) => conversation.entries(...a), failure.first, context);
+  const results = found
+    .filter((e) => ToolResultEntry.is(e) && e.byTaskId !== undefined)
+    .reverse()
+    .map((e) => ({ callKey: String(e.byTaskId), message: e.model?.[0] }));
+  const claims = results.length
+    ? await inTx((tx) =>
+        tx
+          .select({
+            callKey: aiOutletClaims.callKey,
+            effect: aiOutletClaims.effectClass,
+            status: aiOutletClaims.status,
+          })
+          .from(aiOutletClaims)
+          .where(
+            and(
+              eq(aiOutletClaims.durableSessionId, durableSessionId),
+              inArray(
+                aiOutletClaims.callKey,
+                results.map((x) => x.callKey),
+              ),
+            ),
+          ),
+      )
+    : [];
+  const calls = results.flatMap(({ callKey, message }) => {
+    const c = claims.find((x) => x.callKey === callKey);
+    if (c?.effect === 'read' || message?.role !== 'toolResult') return [];
+    const outcome: AiCallOutcome = !c
+      ? 'not_run'
+      : c.status === 'succeeded'
+        ? 'done'
+        : c.status === 'failed'
+          ? 'failed'
+          : 'in_doubt';
+    return [{ call_key: callKey, tool: message.toolName, outcome }];
+  });
+  const data: AiTurnEnd = { reason, calls };
+  const lines = [WHY[reason], ...calls.map((c) => `- ${c.tool}: ${OUTCOME[c.outcome]}`)];
+  await conversation.submit(
+    {
+      type: 'write',
+      requestId,
+      entry: {
+        kind: AI_TURN_END_ENTRY,
+        data: JSON.parse(JSON.stringify(data)) as never,
+        model: [
+          {
+            role: 'user',
+            content: `<system_note>\n${lines.join('\n')}\n</system_note>`,
+            timestamp: Date.now(),
+          },
+        ],
+      },
+    },
+    context,
+  );
+}
