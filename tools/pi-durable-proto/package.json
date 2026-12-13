@@ -1,0 +1,21 @@
+{
+  "name": "pi-durable-proto",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run --config vitest.config.ts",
+    "chaos": "node chaos.ts",
+    "measure": "node measure.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "@types/pg": "8.15.5",
+    "vitest": "4.1.12"
+  }
+}
