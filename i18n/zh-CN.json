@@ -6001,5 +6001,14 @@
   "aic.rule.expiry.never": "一直有效",
   "aic.rule.expiry.today": "今天内有效",
   "aic.rule.expiry.week": "7 天内有效",
+  "m.aic.main_cap": "主对话 · 电脑上也能接着聊",
+  "m.aic.decide": "等你决定 {n}",
+  "m.aic.list_title": "话题和任务",
+  "m.aic.work_sub": "工作项话题 · {no} · 和主对话共用记忆",
+  "m.aic.card_pc": "这件事要到电脑上确认",
+  "m.aic.queued_lead": "排队中 · AI 读到前可以",
+  "m.aic.list_running": "正在回答",
+  "m.aic.can_ask": "可以这样问",
+  "m.aic.ph": "跟 AI 同事说：查单、改代码…",
   "wb.ai.placeholder_steer": "插话，AI 会在下一步读到…"
 }

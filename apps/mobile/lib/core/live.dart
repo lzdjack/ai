@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import 'ai_colleague.dart';
 import 'e2e.dart';
 import 'local_store.dart';
 import 'session.dart';
@@ -45,11 +46,12 @@ Future<LiveSocket> _webSocket(Uri url) async {
     },
     cancelOnError: false,
   );
-  return (messages: messages.stream, close: () => unawaited(s.close()));
+  return (messages: messages.stream, send: (Object? m) => s.add(jsonEncode(m)), close: () => unawaited(s.close()));
 }
 
 class _Link {
-  _Link(this.ref, this.ws, this.me);
+  _Link(this.ref, this.ws, this.me) : _wire = ref.read(aiWireProvider);
+  final AiWire _wire;
   final Ref ref;
   final String ws;
   final String me;
@@ -65,6 +67,7 @@ class _Link {
 
   void close() {
     _closed = true;
+    _wire.lost();
     _retry?.cancel();
     _socket?.close();
   }
@@ -95,6 +98,7 @@ class _Link {
         await _on(e['op'] as String?, (e['data'] as Map?)?.cast<String, Object?>() ?? const {});
       }
       _socket = null;
+      _wire.lost();
       // the membership ended, or the sessions did: who the caller is says which
       if (code == 4003 || code == 4001) {
         if (code == 4003) await _kept.clear(ws);
@@ -125,6 +129,9 @@ class _Link {
         }
         await _seq(d['seq']);
         _readAll();
+        // the AI colleague's sessions say on this socket where they go on from (core/ai_colleague.dart)
+        final s = _socket;
+        if (s != null) _wire.hello(s.send);
       case 'resync_required':
         // more was missed than the server keeps: what was kept may hold anything, removals included
         await _kept.clear(ws);
@@ -132,6 +139,8 @@ class _Link {
       case 'change':
         await _change(d);
         await _seq(d['seq']);
+      case final String o when o.startsWith('ai.'):
+        _wire.message(o, d);
     }
   }
 

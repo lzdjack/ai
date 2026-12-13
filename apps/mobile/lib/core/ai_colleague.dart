@@ -1,0 +1,601 @@
+// AI 同事 on the phone (06 §16.9, 定稿图 `移动端` screen 1 and `移动端-AI同事-话题与任务`): the same sessions as the
+// computer. Ported from packages/workbench-ui/src/ai-data.ts; where the two differ, the computer is right.
+//   - A session is read once, then watched on the change stream's socket (core/live.dart): its items, the turn as
+//     it stands and the cards waiting come as session events; the part being written comes as deltas.
+//   - The server replaces what a connection watches on every `ai.watch`, so `AiWire` always says every session open
+//     on the phone (the main conversation, a topic, a ticket's work-item topic) in one message.
+//   - Every command carries the phone's own id; a receipt that did not take it says why ([AiRefused]).
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../api/export.dart';
+import '../l10n/app_localizations.dart';
+import 'push.dart' show newUuid;
+import 'session.dart';
+import 'tickets.dart' show shortTime;
+
+/// A command the server did not take: the receipt's reason (`turn_changed`, `already_read`, …) or `rejected`.
+class AiRefused implements Exception {
+  AiRefused(this.reason);
+  final String reason;
+}
+
+/// One session open on the phone, as the wire sees it.
+abstract interface class AiWatcher {
+  String get sessionId;
+
+  /// where to go on from (null until it was read)
+  Map<String, Object?>? get position;
+
+  /// the socket is (again) open: read again, then say where to go on from
+  void reconnected();
+
+  /// an `ai.ev`, `ai.delta`, `ai.snapshot` or `ai.resync` of this session
+  void on(String op, Map<String, Object?> d);
+}
+
+/// The sessions watched on the change stream's socket (core/live.dart calls [hello], [message], [lost]).
+final aiWireProvider = Provider<AiWire>(AiWire.new);
+
+class AiWire {
+  AiWire(this._ref);
+  final Ref _ref;
+  void Function(Object? m)? _send;
+  final _watchers = <AiWatcher>{};
+
+  /// Told to the server once it has been read (it has no place to go on from before): see [AiSessionNotifier._load].
+  void add(AiWatcher w) => _watchers.add(w);
+
+  /// Called as a session closes: the others are told after that, outside its disposal (they are providers too).
+  void remove(AiWatcher w) {
+    if (_watchers.remove(w)) scheduleMicrotask(push);
+  }
+
+  /// Says every session open on the phone; dropped while offline, the next [hello] says it again.
+  void push() {
+    _send?.call({
+      'op': 'ai.watch',
+      'sessions': [for (final w in _watchers) ?w.position],
+    });
+  }
+
+  void hello(void Function(Object? m) send) {
+    _send = send;
+    // the list may have changed meanwhile
+    _ref.invalidate(aiSessionsProvider);
+    for (final w in [..._watchers]) {
+      w.reconnected();
+    }
+    push();
+  }
+
+  void lost() => _send = null;
+
+  void message(String op, Map<String, Object?> d) {
+    // the caller's sessions changed: made, removed, started or finished answering
+    if (op == 'ai.user') return _ref.invalidate(aiSessionsProvider);
+    final id = d['session_id'];
+    for (final w in [..._watchers]) {
+      if (w.sessionId == id) w.on(op, d);
+    }
+  }
+}
+
+/// The part being written; not [live] when it may have been cut off and is being tried again.
+@immutable
+class AiStreaming {
+  const AiStreaming({
+    required this.turn,
+    required this.attempt,
+    required this.epoch,
+    required this.text,
+    required this.live,
+  });
+  final int turn;
+  final int attempt;
+  final int epoch;
+  final String text;
+  final bool live;
+}
+
+/// Words just sent that are not in the session yet.
+@immutable
+class AiSent {
+  const AiSent(this.clientMsgId, this.text, this.users);
+  final String clientMsgId;
+  final String text;
+
+  /// how many of the user's words the session held when they were sent: one more means they arrived
+  final int users;
+}
+
+const _keep = Object();
+
+@immutable
+class AiSessionView {
+  const AiSessionView({this.detail, this.failed = false, this.streaming, this.sent = const []});
+  final AiSessionDetail? detail;
+
+  /// the session could not be read
+  final bool failed;
+  final AiStreaming? streaming;
+  final List<AiSent> sent;
+
+  AiSessionView copy({Object? detail = _keep, bool? failed, Object? streaming = _keep, List<AiSent>? sent}) =>
+      AiSessionView(
+        detail: identical(detail, _keep) ? this.detail : detail as AiSessionDetail?,
+        failed: failed ?? this.failed,
+        streaming: identical(streaming, _keep) ? this.streaming : streaming as AiStreaming?,
+        sent: sent ?? this.sent,
+      );
+
+  /// waiting only for a card to be answered: the input stays as it is, not counted as answering (PC-AI同事)
+  bool get waiting => turnWaiting && detail!.approvals.isNotEmpty;
+
+  /// the turn stopped for a card (06 §16.10)
+  bool get turnWaiting => detail?.turn?.state == AiOpenTurnState.waiting;
+  bool get running => detail?.turn != null && !waiting;
+}
+
+int _users(AiSessionDetail? d) => d?.items.where((x) => x.kind == AiItemKind.user).length ?? 0;
+
+/// New items: the same id replaces, the rest go after.
+List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
+  if (more.isEmpty) return items;
+  final at = {for (var i = 0; i < items.length; i++) items[i].id: i};
+  final out = [...items];
+  for (final x in more) {
+    final i = at[x.id];
+    if (i == null) {
+      out.add(x);
+    } else {
+      out[i] = x;
+    }
+  }
+  return out;
+}
+
+List<T> _list<T>(Object? v, T Function(Map<String, Object?>) of) => [
+  for (final x in (v as List?) ?? const []) of((x as Map).cast<String, Object?>()),
+];
+
+T? _one<T>(Object? v, T Function(Map<String, Object?>) of) => v is Map ? of(v.cast<String, Object?>()) : null;
+
+AiSessionDetail _withEvent(AiSessionDetail d, Map<String, Object?> e) {
+  final turn = _one(e['turn'], Turn.fromJson);
+  final approvals = _list(e['approvals'], AiApprovalCard.fromJson);
+  final s = d.session;
+  final head = (e['head_seq'] as num?)?.toInt() ?? d.headSeq;
+  return AiSessionDetail(
+    session: AiSessionSummary(
+      id: s.id,
+      kind: s.kind,
+      title: s.title,
+      parentSessionId: s.parentSessionId,
+      workItemId: s.workItemId,
+      turnState: turn == null ? AiTurnState.idle : AiTurnState.fromJson(turn.state.json!),
+      pendingCards: approvals.length,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+    ),
+    turn: turn,
+    lastEnd: _one(e['last_end'], LastEnd.fromJson),
+    queued: _list(e['queued'], AiQueued.fromJson),
+    approvals: approvals,
+    items: _merged(d.items, _list(e['items'], AiItem.fromJson)),
+    hasMore: d.hasMore,
+    headSeq: head > d.headSeq ? head : d.headSeq,
+  );
+}
+
+AiStreaming? _withDelta(AiStreaming? s, Map<String, Object?> d) {
+  final turn = (d['turn_id'] as num).toInt();
+  final attempt = (d['attempt'] as num).toInt();
+  final epoch = (d['run_epoch'] as num).toInt();
+  final offset = (d['offset'] as num).toInt();
+  final same = s != null && s.turn == turn && s.attempt == attempt && s.epoch == epoch;
+  final base = same ? s.text : '';
+  // a part is missing in between: the session event brings the whole text
+  if (offset > base.length) return s;
+  return AiStreaming(
+    turn: turn,
+    attempt: attempt,
+    epoch: epoch,
+    text: base.substring(0, offset) + (d['text'] as String? ?? ''),
+    live: true,
+  );
+}
+
+/// One session: read, watched, and spoken to.
+final aiSessionProvider = NotifierProvider.autoDispose.family<AiSessionNotifier, AiSessionView, String>(
+  AiSessionNotifier.new,
+);
+
+class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
+  AiSessionNotifier(this.sessionId);
+  @override
+  final String sessionId;
+
+  String get _ws => ref.read(authProvider).workspaceId!;
+  AiClient get _ai => ref.read(apiProvider).ai;
+
+  @override
+  AiSessionView build() {
+    ref.watch(authProvider.select((a) => a.workspaceId));
+    final wire = ref.read(aiWireProvider);
+    wire.add(this);
+    ref.onDispose(() => wire.remove(this));
+    unawaited(_load());
+    return const AiSessionView();
+  }
+
+  @override
+  Map<String, Object?>? get position {
+    if (!ref.mounted) return null;
+    final d = state.detail;
+    final s = state.streaming;
+    if (d == null) return null;
+    return {
+      'session_id': d.session.id,
+      'last_seq': d.headSeq,
+      if (s != null) ...{'turn_id': s.turn, 'attempt': s.attempt, 'run_epoch': s.epoch, 'offset': s.text.length},
+    };
+  }
+
+  Future<void> _load({bool watch = true}) async {
+    try {
+      final d = await _ai.getWorkspacesAiSessionsById(ws: _ws, id: sessionId);
+      if (!ref.mounted) return;
+      _set(state.copy(detail: d, failed: false, streaming: d.turn == null ? null : _keep));
+      if (watch) ref.read(aiWireProvider).push();
+    } on Object {
+      if (ref.mounted) state = state.copy(failed: true);
+    }
+  }
+
+  /// Words sent leave the list once they are in the queue or in the session.
+  void _set(AiSessionView v) {
+    final d = v.detail;
+    if (d != null && v.sent.isNotEmpty) {
+      final queued = {for (final q in d.queued) q.clientMsgId};
+      final left = [
+        for (final x in v.sent)
+          if (!queued.contains(x.clientMsgId) && _users(d) <= x.users) x,
+      ];
+      if (left.length != v.sent.length) v = v.copy(sent: left);
+    }
+    state = v;
+  }
+
+  @override
+  void reconnected() => unawaited(_load(watch: false));
+
+  @override
+  void on(String op, Map<String, Object?> d) {
+    if (!ref.mounted) return;
+    switch (op) {
+      case 'ai.ev':
+        final x = state.detail;
+        if (x == null) return;
+        // the part answered is in the items now
+        final done =
+            d['turn'] == null || ((d['items'] as List?) ?? const []).any((i) => (i as Map)['kind'] == 'assistant');
+        _set(state.copy(detail: _withEvent(x, d), streaming: done ? null : _keep));
+      case 'ai.delta':
+        state = state.copy(streaming: _withDelta(state.streaming, d));
+      case 'ai.snapshot':
+        state = state.copy(
+          streaming: AiStreaming(
+            turn: (d['turn_id'] as num).toInt(),
+            attempt: (d['attempt'] as num).toInt(),
+            epoch: (d['run_epoch'] as num).toInt(),
+            text: d['text'] as String? ?? '',
+            live: d['authoritative'] == true,
+          ),
+        );
+      case 'ai.resync':
+        state = state.copy(streaming: null);
+        unawaited(_load());
+    }
+  }
+
+  Future<AiReceipt> _command(Map<String, Object?> c) async {
+    final AiReceipt r;
+    try {
+      r = await _ai.postWorkspacesAiCommands(ws: _ws, body: AiCommand.fromJson({...c, 'session_id': sessionId}));
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+    if (r.status == AiReceiptStatus.rejected) throw AiRefused(r.reason?.json ?? 'rejected');
+    return r;
+  }
+
+  Future<void> _say(String text, Map<String, Object?> Function(String cid) how) async {
+    final cid = newUuid();
+    state = state.copy(sent: [...state.sent, AiSent(cid, text, _users(state.detail))]);
+    try {
+      await _command(how(cid));
+    } on Object {
+      if (ref.mounted) {
+        state = state.copy(
+          sent: [
+            for (final x in state.sent)
+              if (x.clientMsgId != cid) x,
+          ],
+        );
+      }
+      rethrow;
+    }
+  }
+
+  /// Reads one page further back.
+  Future<void> older() async {
+    final d = state.detail;
+    final first = d?.items.firstOrNull;
+    if (d == null || first == null || !d.hasMore) return;
+    final more = await _ai.getWorkspacesAiSessionsById(ws: _ws, id: sessionId, before: first.id);
+    final x = state.detail;
+    if (!ref.mounted || x == null) return;
+    final have = {for (final i in x.items) i.id};
+    state = state.copy(
+      detail: AiSessionDetail(
+        session: x.session,
+        turn: x.turn,
+        lastEnd: x.lastEnd,
+        queued: x.queued,
+        approvals: x.approvals,
+        items: [...more.items.where((i) => !have.contains(i.id)), ...x.items],
+        hasMore: more.hasMore,
+        headSeq: x.headSeq,
+      ),
+    );
+  }
+
+  Future<void> send(String text) =>
+      _say(text, (cid) => {'type': 'send', 'client_msg_id': cid, 'mode': 'auto', 'text': text});
+
+  Future<void> stop() async {
+    final turn = state.detail?.turn;
+    if (turn != null) await _command({'type': 'stop', 'client_msg_id': newUuid(), 'turn_id': turn.id});
+  }
+
+  Future<void> stopAndSend(String text) async {
+    final turn = state.detail?.turn;
+    if (turn == null) return send(text);
+    await _say(text, (cid) => {'type': 'stop_and_send', 'client_msg_id': cid, 'turn_id': turn.id, 'text': text});
+  }
+
+  Future<void> withdraw(String target) =>
+      _command({'type': 'withdraw', 'client_msg_id': newUuid(), 'target_client_msg_id': target});
+
+  Future<void> regenerate(int entryId) =>
+      _command({'type': 'regenerate', 'client_msg_id': newUuid(), 'entry_id': entryId});
+
+  Future<void> selectAttempt(int entryId, int attempt) =>
+      _command({'type': 'select_attempt', 'client_msg_id': newUuid(), 'entry_id': entryId, 'attempt': attempt});
+
+  /// The new topic's id.
+  Future<String> fork(int entryId) async {
+    final next = newUuid();
+    await _command({'type': 'fork', 'client_msg_id': newUuid(), 'entry_id': entryId, 'new_session_id': next});
+    ref.invalidate(aiSessionsProvider);
+    return next;
+  }
+
+  /// Only the first answer to a card counts, from the phone or the computer (06 §16.10).
+  Future<AiApprovalOutcome> decide(String cardId, bool approve) async {
+    final AiApprovalOutcome out;
+    try {
+      out = await _ai.postWorkspacesAiApprovalsByIdDecision(
+        ws: _ws,
+        id: cardId,
+        body: AiApprovalDecision(
+          decision: approve ? AiApprovalDecisionDecision.approved : AiApprovalDecisionDecision.denied,
+        ),
+      );
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+    // counted, or already settled: either way the card is not answered again
+    final d = state.detail;
+    if (ref.mounted && d != null && out.status != AiApprovalOutcomeStatus.notAllowed) {
+      state = state.copy(
+        detail: AiSessionDetail(
+          session: d.session,
+          turn: d.turn,
+          lastEnd: d.lastEnd,
+          queued: d.queued,
+          approvals: [
+            for (final c in d.approvals)
+              if (c.id != cardId) c,
+          ],
+          items: d.items,
+          hasMore: d.hasMore,
+          headSeq: d.headSeq,
+        ),
+      );
+    }
+    return out;
+  }
+}
+
+/// The caller's sessions, the main conversation first; all pages at once (at most 10): topics are few and the
+/// list is searched.
+final aiSessionsProvider = FutureProvider.autoDispose<List<AiSessionSummary>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  final ai = ref.read(apiProvider).ai;
+  final all = <AiSessionSummary>[];
+  String? cursor;
+  try {
+    for (var i = 0; i < 10; i++) {
+      final page = await ai.getWorkspacesAiSessions(ws: ws, cursor: cursor);
+      all.addAll(page.items);
+      if (!page.hasMore || page.nextCursor == null) break;
+      cursor = page.nextCursor;
+    }
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+  return all;
+});
+
+/// A ticket's AI (06 §16.9 工作项话题): one topic per person and ticket. Opening the ticket finds the one there is
+/// and makes none; the first question makes it and sends itself into it.
+final workItemTopicProvider = NotifierProvider.autoDispose.family<WorkItemTopicNotifier, String?, String>(
+  WorkItemTopicNotifier.new,
+);
+
+class WorkItemTopicNotifier extends Notifier<String?> {
+  WorkItemTopicNotifier(this.workItemId);
+  final String workItemId;
+
+  @override
+  String? build() {
+    final all = ref.watch(aiSessionsProvider).value;
+    return all?.where((s) => s.workItemId == workItemId).firstOrNull?.id ?? stateOrNull;
+  }
+
+  Future<void> ask(String text) async {
+    final id = state;
+    if (id != null) return ref.read(aiSessionProvider(id).notifier).send(text);
+    final made = await askWorkItemTopic(ref, workItemId, text);
+    if (ref.mounted) state = made;
+  }
+}
+
+/// Asks in the caller's topic of a ticket, making it first if there is none yet (the server hands back the one
+/// there is); also what was written without network, once there is some (core/outbox.dart). The topic's id.
+Future<String> askWorkItemTopic(Ref ref, String workItemId, String text) async {
+  final ws = ref.read(authProvider).workspaceId!;
+  final ai = ref.read(apiProvider).ai;
+  final AiReceipt r;
+  final String made;
+  try {
+    made = (await ai.postWorkspacesAiSessions(
+      ws: ws,
+      body: CreateAiTopicRequest(workItemId: workItemId),
+    )).id;
+    r = await ai.postWorkspacesAiCommands(
+      ws: ws,
+      body: AiCommand.fromJson({
+        'type': 'send',
+        'client_msg_id': newUuid(),
+        'session_id': made,
+        'mode': 'auto',
+        'text': text,
+      }),
+    );
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+  ref.invalidate(aiSessionsProvider);
+  if (r.status == AiReceiptStatus.rejected) throw AiRefused(r.reason?.json ?? 'rejected');
+  return made;
+}
+
+/// Words put into a session's input from elsewhere on the page (an example that needs finishing, 第一次打开).
+final aiDraftProvider = NotifierProvider.autoDispose.family<AiDraftNotifier, String?, String>(AiDraftNotifier.new);
+
+class AiDraftNotifier extends Notifier<String?> {
+  AiDraftNotifier(this.sessionId);
+  final String sessionId;
+
+  @override
+  String? build() => null;
+
+  void put(String text) => state = text;
+
+  /// the input took them
+  void taken() => state = null;
+}
+
+/// Why a turn ended before it answered, in the reader's words.
+String aicEndReason(L l, AiTurnEndReason r) => switch (r) {
+  AiTurnEndReason.stopped => l.aicEndStopped,
+  AiTurnEndReason.timeLimit => l.aicEndTimeLimit,
+  AiTurnEndReason.stepLimit => l.aicEndStepLimit,
+  AiTurnEndReason.sameCallFailed => l.aicEndSameCallFailed,
+  AiTurnEndReason.modelError => l.aicEndModelError,
+  AiTurnEndReason.noModel => l.aicEndNoModel,
+  _ => l.aicEndInterrupted,
+};
+
+/// One entry of the caller's work-item topic at the end of the ticket's conversation.
+sealed class TopicEntry {
+  const TopicEntry();
+}
+
+/// What the caller asked: [note] under it; [withdraw] while it waits unread; [dim] until it is in.
+final class TopicAsked extends TopicEntry {
+  const TopicAsked(this.text, this.note, {this.withdraw, this.dim = false});
+  final String text;
+  final String note;
+  final String? withdraw;
+  final bool dim;
+}
+
+enum TopicAnswerState { committed, failed, pending }
+
+final class TopicAnswer extends TopicEntry {
+  TopicAnswer(this.state, this.text, this.at);
+  final TopicAnswerState state;
+  String text;
+  String at;
+}
+
+final class TopicCard extends TopicEntry {
+  const TopicCard(this.card);
+  final AiApprovalCard card;
+}
+
+/// The caller's work-item topic as the end of the ticket's conversation (ticket-map.ts topicFlow): what was asked,
+/// one answer per question (its steps are the AI 同事 page's to show), the answer on its way, cards and what waits
+/// to be read.
+List<TopicEntry> topicFlow(AiSessionView v, L l) {
+  final d = v.detail;
+  if (d == null) return const [];
+  final now = DateTime.now();
+  final out = <TopicEntry>[];
+  TopicAnswer? answer;
+  void say(String text, String? at, TopicAnswerState state) {
+    final when = at == null ? '' : shortTime(at, l, now);
+    final a = answer;
+    if (a != null && a.state == state) {
+      a.text = '${a.text}\n\n$text';
+      if (when.isNotEmpty) a.at = when;
+      return;
+    }
+    out.add(answer = TopicAnswer(state, text, when));
+  }
+
+  for (final x in d.items) {
+    switch (x.kind) {
+      case AiItemKind.user:
+        answer = null;
+        out.add(TopicAsked(x.text, l.wbAiAskedNote(x.at == null ? '' : shortTime(x.at!, l, now))));
+      case AiItemKind.assistant when x.text.isNotEmpty:
+        say(x.text, x.at, TopicAnswerState.committed);
+      case AiItemKind.turnEnd when x.end != null:
+        say(aicEndReason(l, x.end!.reason), x.at, TopicAnswerState.failed);
+      case AiItemKind.segment || AiItemKind.compaction:
+        answer = null;
+      default:
+    }
+  }
+  if (d.turn != null) out.add(TopicAnswer(TopicAnswerState.pending, v.streaming?.text ?? '', ''));
+  for (final c in d.approvals) {
+    out.add(TopicCard(c));
+  }
+  for (final q in d.queued) {
+    out.add(
+      TopicAsked(q.text, q.clientMsgId != null ? l.aicQueued : l.aicQueuedRead, withdraw: q.clientMsgId, dim: true),
+    );
+  }
+  for (final s in v.sent) {
+    if (!d.queued.any((x) => x.clientMsgId == s.clientMsgId)) out.add(TopicAsked(s.text, l.aicSending, dim: true));
+  }
+  return out;
+}

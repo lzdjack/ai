@@ -18,7 +18,6 @@ import 'package:cloudcraft/core/attachments.dart';
 import 'package:cloudcraft/core/plugins.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
-import 'package:cloudcraft/pages/attachment_parts.dart';
 import 'package:cloudcraft/pages/change_page.dart' show ChangePage;
 import 'package:cloudcraft/pages/review_dock.dart' show TintButton;
 import 'package:cloudcraft/pages/shell_page.dart' show shellTabProvider;
@@ -965,6 +964,11 @@ Future<L> _start(WidgetTester tester, TicketServer server) async {
   await tester.pump();
   await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
   await _settle(tester);
+  // the first screen is the AI colleague (01 §5); the tickets are under 对话
+  await tester.tap(
+    find.byWidgetPredicate((w) => w is Semantics && w.properties.label == lookupL(const Locale('zh')).shellDockChat),
+  );
+  await _settle(tester);
   return lookupL(const Locale('zh'));
 }
 
@@ -1162,8 +1166,9 @@ void main() {
     expect(server.posts.last.$1, '/ai');
     expect(server.posts.last.$2, {'text': '$prefix${l.rvCodeWhyLine}'});
     expect(find.text(l.rvCodeAiThinking), findsOneWidget);
-    // one question at a time: the input under the lines and the one at the bottom both wait
-    expect(find.text(l.wbAiPlaceholderBusy), findsNWidgets(2));
+    // one question at a time under the lines; the input at the bottom asks the caller's topic, which takes words
+    // while it answers (06 §16.9)
+    expect(find.text(l.wbAiPlaceholderBusy), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 1600));
     await _settle(tester);
     expect(find.text('改成可取消的请求，旧的晚返回时直接丢掉。'), findsOneWidget);
@@ -1191,8 +1196,7 @@ void main() {
     expect(find.text(l.astCardBotExecutedReject), findsOneWidget);
     await _back(tester);
 
-    // both questions are in the conversation too
-    expect(find.text('改成可取消的请求，旧的晚返回时直接丢掉。'), findsOneWidget);
+    // the Bot was sent back
     expect(find.text(l.wbStatusRework(1)), findsOneWidget);
     await _back(tester);
 
@@ -1426,7 +1430,7 @@ void main() {
     expect(find.text(l.mRnTitle), findsNothing);
   });
 
-  testWidgets('pictures on the phone: a photo with the send-back, a picture asked about with 本单 AI', (tester) async {
+  testWidgets('pictures on the phone: a photo with the send-back', (tester) async {
     final server = TicketServer();
     final l = await _start(tester, server);
 
@@ -1450,21 +1454,6 @@ void main() {
     await _settle(tester);
     expect(server.posts.last.$1, '/review');
     expect(server.posts.last.$2, containsPair('attachment_ids', ['att1']));
-
-    // 本单 AI: a picture from the album asked about; the question shows it under the words
-    await tester.tap(find.byIcon(CupertinoIcons.paperclip));
-    await _settle(tester);
-    await tester.tap(find.text(l.mAttAlbum));
-    await _settle(tester);
-    expect(server.posts.last.$1, '/attachments');
-    expect(server.posts.last.$2, containsPair('name', 'shot.png'));
-    await tester.enterText(find.byType(CupertinoTextField).last, '这张图里的报错是什么');
-    await tester.pump();
-    await tester.tap(find.byIcon(CupertinoIcons.arrow_up));
-    await _settle(tester);
-    expect(server.posts.last.$1, '/ai');
-    expect(server.posts.last.$2, containsPair('attachment_ids', ['att2']));
-    expect(find.byType(AttachedPictures), findsOneWidget);
   });
 
   testWidgets('紧急回滚 on the phone: no entry without a rollback plugin, its page on the rollback with one', (

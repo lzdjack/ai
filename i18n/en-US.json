@@ -6001,5 +6001,14 @@
   "aic.rule.expiry.never": "No expiry",
   "aic.rule.expiry.today": "Today only",
   "aic.rule.expiry.week": "For 7 days",
+  "m.aic.main_cap": "Main chat · pick it up on your computer too",
+  "m.aic.decide": "Up to you {n}",
+  "m.aic.list_title": "Topics and tasks",
+  "m.aic.work_sub": "Work item topic · {no} · shares memory with the main chat",
+  "m.aic.card_pc": "Confirm this one on your computer",
+  "m.aic.queued_lead": "Queued · until the AI reads it you can",
+  "m.aic.list_running": "Answering",
+  "m.aic.can_ask": "Try asking",
+  "m.aic.ph": "Tell your AI colleague: look up tickets, change code…",
   "wb.ai.placeholder_steer": "Interject; AI reads it at its next step…"
 }

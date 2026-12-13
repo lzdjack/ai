@@ -231,6 +231,14 @@ Future<L> _start(
     await tester.pump();
     await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
     await _settle(tester);
+    // the first screen is the AI colleague (01 §5); the tickets, with the avatar to the settings, are under 对话
+    final chat = find.byWidgetPredicate(
+      (w) => w is Semantics && w.properties.label == lookupL(const Locale('zh')).shellDockChat,
+    );
+    if (chat.evaluate().isNotEmpty) {
+      await tester.tap(chat);
+      await _settle(tester);
+    }
   }
   return lookupL(const Locale('zh'));
 }

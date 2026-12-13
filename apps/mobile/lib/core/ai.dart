@@ -154,10 +154,9 @@ AssistantMessage? answerTo(TicketAiThread t, String question) {
 }
 
 /// What the input at the bottom does now: answer the Bot's open question (its assignee), or ask the AI.
-({String? answering, String placeholder}) composerOf(TicketDetail d, TicketAiThread? t, L l) {
+({String? answering, String placeholder}) composerOf(TicketDetail d, L l) {
   final q = openQuestion(d);
   if (q != null && d.isAssignee) return (answering: q.id, placeholder: l.wbAiPlaceholderAnswer);
-  if (t?.busy ?? false) return (answering: null, placeholder: l.wbAiPlaceholderBusy);
   final fixing = d.status == TicketDetailStatus.fixing || queued(d);
   return (answering: null, placeholder: fixing ? l.mTkAiPlaceholderMore : l.mTkAiPlaceholder);
 }

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai.dart';
+import '../core/ai_colleague.dart';
 import '../core/change.dart';
 import '../core/evidence.dart';
 import '../core/outbox.dart';
@@ -18,6 +19,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'ai_colleague_parts.dart';
 import 'ai_parts.dart';
 import 'attachment_parts.dart';
 import 'change_page.dart';
@@ -92,10 +94,16 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final c = context.cc;
     final async = ref.watch(ticketProvider(widget.id));
     final d = async.value;
-    final thread = ref.watch(ticketAiProvider(widget.id)).value;
-    ref.listen(ticketAiProvider(widget.id), (was, now) {
-      if ((now.value?.items.length ?? 0) > (was?.value?.items.length ?? 0) && was?.value != null) _toEnd();
-    });
+    // the caller's work-item topic at the end of the conversation (06 §16.9; ticket-map.ts topicFlow)
+    final topic = ref.watch(workItemTopicProvider(widget.id));
+    final topicView = topic == null ? null : ref.watch(aiSessionProvider(topic));
+    final asked = topicView == null ? const <TopicEntry>[] : topicFlow(topicView, l);
+    if (topic != null) {
+      ref.listen(aiSessionProvider(topic), (was, now) {
+        int said(AiSessionView? v) => (v?.detail?.items.length ?? 0) + (v?.sent.length ?? 0);
+        if (said(now) > said(was) && was?.detail != null) _toEnd();
+      });
+    }
     final saveRule = ref.watch(saveRuleProvider(widget.id));
     // 没联网 (定稿图 `移动端-离线` screens 2–3): what was written waits under the conversation
     final online = ref.watch(onlineProvider);
@@ -263,22 +271,36 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                       ? ('${l.mTkL2GoCode} ›', _openChange)
                                       : ('${l.mTkSendToPc} ›', () => sendToPc(context, ref, widget.id)),
                                 ),
-                              // 本单 AI's questions and answers: after the conversation, only the caller sees them
-                              for (final m in thread?.items ?? const <AssistantMessage>[])
-                                m.role == AssistantMessageRole.user
-                                    ? _UserBubble(
-                                        FlowUser(
-                                          messageText(m),
-                                          l.wbAiAskedNote(shortTimeOf(m.createdAt, l)),
-                                          pictures: messagePictures(m),
-                                        ),
-                                      )
-                                    : AiAnswer(
-                                        id: widget.id,
-                                        m: m,
-                                        onSource: (s) =>
-                                            openSource(s, onChange: _openChange, onUnbuilt: widget.onUnbuilt),
+                              // the caller's own topic about this ticket: after the conversation, only they see it
+                              for (final x in asked)
+                                switch (x) {
+                                  TopicAsked() => _UserBubble(
+                                    FlowUser(x.text, x.note),
+                                    dim: x.dim,
+                                    footer: x.withdraw == null
+                                        ? null
+                                        : _Withdraw(
+                                            note: x.note,
+                                            onTap: () async {
+                                              await ref.read(aiSessionProvider(topic!).notifier).withdraw(x.withdraw!);
+                                              // back in the input, so nothing typed is lost
+                                              ref.read(composerDraftProvider(widget.id).notifier).put(x.text);
+                                            },
+                                          ),
+                                  ),
+                                  TopicAnswer() => TopicAnswerBubble(x),
+                                  TopicCard(:final card) => Padding(
+                                    padding: const EdgeInsets.only(left: 30, bottom: 10),
+                                    child: AicCard(
+                                      key: ValueKey(card.id),
+                                      card: card,
+                                      onDecide: (approve) async => decidedNote(
+                                        await ref.read(aiSessionProvider(topic!).notifier).decide(card.id, approve),
+                                        l,
                                       ),
+                                    ),
+                                  ),
+                                },
                               for (final x in queued)
                                 _UserBubble(
                                   FlowUser(x.text, ''),
@@ -439,6 +461,52 @@ class _Divider extends StatelessWidget {
           Expanded(child: Container(height: 1, color: c.hair)),
         ],
       ),
+    );
+  }
+}
+
+/// Under a question still waiting to be read: 「排队中 · 撤回」.
+class _Withdraw extends StatefulWidget {
+  const _Withdraw({required this.note, required this.onTap});
+  final String note;
+  final Future<void> Function() onTap;
+
+  @override
+  State<_Withdraw> createState() => _WithdrawState();
+}
+
+class _WithdrawState extends State<_Withdraw> {
+  String? _error;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '${_error ?? widget.note} · ',
+          style: TextStyle(fontSize: 11.5, color: _error == null ? c.text3 : c.inkRed),
+        ),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () async {
+            try {
+              await widget.onTap();
+            } on Object catch (e) {
+              if (mounted) setState(() => _error = aicError(l, e));
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              l.aicWithdraw,
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.inkBlue),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

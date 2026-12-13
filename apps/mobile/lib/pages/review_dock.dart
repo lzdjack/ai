@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai.dart';
+import '../core/ai_colleague.dart';
 import '../core/attachments.dart';
 import '../core/change.dart';
 import '../core/outbox.dart';
@@ -408,7 +409,6 @@ class _AiComposer extends ConsumerStatefulWidget {
 class _AiComposerState extends ConsumerState<_AiComposer> {
   final _text = TextEditingController();
   final _focus = FocusNode();
-  late final _pics = (id: widget.id, use: 'ai');
   var _sending = false;
 
   @override
@@ -444,10 +444,8 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
             .read(ticketProvider(widget.id).notifier)
             .answer(answering, v, saveRule: ref.read(saveRuleProvider(widget.id)));
       } else {
-        await ref
-            .read(ticketAiProvider(widget.id).notifier)
-            .ask(v, attachmentIds: ref.read(attachmentsProvider(_pics)).ids);
-        ref.read(attachmentsProvider(_pics).notifier).clear();
+        // the caller's work-item topic (06 §16.9), the same conversation as on the AI 同事 page
+        await ref.read(workItemTopicProvider(widget.id).notifier).ask(v);
       }
       _text.clear();
       _focus.unfocus();
@@ -481,17 +479,11 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
       ref.read(composerDraftProvider(widget.id).notifier).taken();
     });
     final d = ref.watch(ticketProvider(widget.id)).value;
-    final t = ref.watch(ticketAiProvider(widget.id)).value;
-    final mode = d == null ? null : composerOf(d, t, l);
+    final mode = d == null ? null : composerOf(d, l);
     final answering = mode?.answering;
-    final pics = ref.watch(attachmentsProvider(_pics));
     final online = ref.watch(onlineProvider);
-    final blocked =
-        _sending || mode == null || (online && answering == null && (t?.busy ?? false)) || pics.uploading > 0;
+    final blocked = _sending || mode == null;
     final canSend = !blocked && _text.text.trim().isNotEmpty;
-    // an answer to the Bot's question takes words only; a question to the ticket's AI may take pictures, which need
-    // the network to go up
-    final withPictures = answering == null && online;
     return Container(
       constraints: const BoxConstraints(minHeight: CcSize.mTouch),
       padding: const EdgeInsets.only(left: 6, right: 4, top: 4, bottom: 4),
@@ -504,11 +496,6 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (withPictures && (pics.items.isNotEmpty || pics.uploading > 0 || pics.error != null))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(2, 2, 2, 6),
-              child: AttachmentStrip(of: _pics, compact: true),
-            ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -534,18 +521,7 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
                   ],
                 ),
               ),
-              if (withPictures && !pics.full)
-                CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  minimumSize: const Size(34, 36),
-                  onPressed: _sending ? null : () => pickAttachment(context, ref, _pics),
-                  child: Semantics(
-                    label: l.mAttAdd,
-                    child: Icon(CupertinoIcons.paperclip, size: 19, color: c.text2),
-                  ),
-                )
-              else
-                const SizedBox(width: 6),
+              const SizedBox(width: 6),
               Expanded(
                 child: CupertinoTextField(
                   controller: _text,

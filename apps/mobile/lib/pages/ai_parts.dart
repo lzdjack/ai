@@ -1,13 +1,15 @@
-// What 本单 AI says in the conversation (定稿图 `移动端-代码与审核`, the computer's 「Bot 提问与本单 AI」 notes in 01
-// §10): its answer beside a purple ✦ with the sources it relied on, and the card that would tell the Bot something.
-// The card follows the computer's assistant-card.tsx (bot_instruct only: the ticket's AI makes no other kind).
+// What 本单 AI says (定稿图 `移动端-代码与审核`, the computer's 「Bot 提问与本单 AI」 notes in 01 §10): beside a
+// purple ✦, with the sources it relied on. At the end of the ticket's conversation it is the caller's work-item topic
+// (06 §16.9); the change page's questions about some lines still go to the ticket's own AI until AC3e.
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai.dart';
+import '../core/ai_colleague.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -98,19 +100,17 @@ class AiSources extends StatelessWidget {
   }
 }
 
-/// One answer of 本单 AI in the conversation, with its card when it would tell the Bot something.
-class AiAnswer extends StatelessWidget {
-  const AiAnswer({super.key, required this.id, required this.m, required this.onSource});
-  final String id;
-  final AssistantMessage m;
-  final ValueChanged<Citation> onSource;
+/// One answer in the caller's work-item topic at the end of the ticket's conversation (06 §16.9; ticket-map.ts
+/// topicFlow): what it said, on its way, or why it stopped.
+class TopicAnswerBubble extends StatelessWidget {
+  const TopicAnswerBubble(this.a, {super.key});
+  final TopicAnswer a;
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    final sources = citationsOf(m);
-    final card = cardOf(m);
+    final pending = a.state == TopicAnswerState.pending;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
@@ -135,17 +135,29 @@ class AiAnswer extends StatelessWidget {
                     ),
                     border: Border.all(color: c.stroke),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      AiAnswerText(m),
-                      if (sources.isNotEmpty) ...[const SizedBox(height: 8), AiSources(sources, onTap: onSource)],
-                    ],
-                  ),
+                  child: pending && a.text.isEmpty
+                      ? Row(
+                          children: [
+                            const CupertinoActivityIndicator(radius: 7),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(l.wbAiThinking, style: TextStyle(fontSize: 14, color: c.text3)),
+                            ),
+                          ],
+                        )
+                      : Text(
+                          a.text,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            color: a.state == TopicAnswerState.failed ? c.inkRed : c.text,
+                            height: 1.55,
+                          ),
+                        ),
                 ),
-                if (card != null) ...[const SizedBox(height: 8), BotCard(id: id, a: card)],
-                const SizedBox(height: 4),
-                Text(l.wbAiAnsweredNote(shortTimeOf(m.createdAt, l)), style: TextStyle(fontSize: 11.5, color: c.text3)),
+                if (a.at.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(l.wbAiAnsweredNote(a.at), style: TextStyle(fontSize: 11.5, color: c.text3)),
+                ],
               ],
             ),
           ),

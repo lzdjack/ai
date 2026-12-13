@@ -9,7 +9,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
-import 'ai.dart';
+import 'ai_colleague.dart';
 import 'local_store.dart';
 import 'session.dart';
 import 'ticket.dart';
@@ -149,7 +149,7 @@ class OutboxNotifier extends Notifier<List<Queued>> {
           await _send(x);
           await remove(x.id);
           ref.invalidate(ticketProvider(x.ticket));
-          ref.invalidate(ticketAiProvider(x.ticket));
+          if (x.question == null) ref.invalidate(workItemTopicProvider(x.ticket));
         } on Object catch (e) {
           final f = ApiFailure.from(e);
           await _set([
@@ -164,20 +164,25 @@ class OutboxNotifier extends Notifier<List<Queued>> {
     }
   }
 
-  Future<void> _send(Queued x) {
-    final api = ref.read(apiProvider);
+  Future<void> _send(Queued x) async {
     final q = x.question;
-    return q != null
-        ? api.tickets.postWorkspacesTicketsByIdQuestionsByQidAnswer(
-            ws: _ws!,
-            id: x.ticket,
-            qid: q,
-            body: AnswerQuestionRequest(answer: x.text, saveRule: x.saveRule),
-          )
-        : api.tickets.postWorkspacesTicketsByIdAi(
-            ws: _ws!,
-            id: x.ticket,
-            body: AskTicketAiRequest(text: x.text),
-          );
+    if (q == null) {
+      // a question to the AI goes to the caller's work-item topic (06 §16.9); the AI refusing it is no network error
+      try {
+        await askWorkItemTopic(ref, x.ticket, x.text);
+      } on AiRefused {
+        throw ApiFailure('ai.refused', '');
+      }
+      return;
+    }
+    await ref
+        .read(apiProvider)
+        .tickets
+        .postWorkspacesTicketsByIdQuestionsByQidAnswer(
+          ws: _ws!,
+          id: x.ticket,
+          qid: q,
+          body: AnswerQuestionRequest(answer: x.text, saveRule: x.saveRule),
+        );
   }
 }
