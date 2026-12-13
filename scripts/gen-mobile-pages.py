@@ -379,7 +379,7 @@ def m_skills():
 
 def m_skill_edit():
     body = [("## 复现", "h"), ("1. 用工单指定角色登录；没写就先问。", ""), ("2. 按复现路径操作，录屏保留最后一次交互。", ""),
-            ("3. 每次切换分组、筛选后，等列表加载完再点。", "add"), ("## 复测", "h"), ("1. 在包含改动的版本上重走复现路径。", "")]
+            ("## 复测", "h"), ("1. 在包含改动的版本上重走复现路径。", "")]
     bl = "".join(f'<div class="l{" add" if t=="add" else ""}" style="line-height:24px;white-space:normal"><span class="c" style="padding:0 10px;{"color:var(--ink-purple);font-weight:600" if t=="h" else ""}">{c}</span></div>' for c, t in body)
     inner = f'''{nav("Skills", "编辑草稿", '<span class="lnk" style="font-size:15px;font-weight:600;justify-self:end;min-height:var(--m-touch);display:inline-flex;align-items:center">保存</span>')}
 <div class="pad" style="padding-top:2px">
@@ -388,7 +388,9 @@ def m_skill_edit():
   <div class="flb">用途</div><div class="fld" style="font-size:13px">表单页面的交互类 Bug，复现和复测都留页面操作证据。</div>
   <div class="flb" style="display:flex">规则正文<span style="margin-left:auto;font-weight:400" class="t3">Markdown</span></div>
   <div class="cd" style="font-size:12px;padding:6px 0">{bl}</div>
-  <div class="gbm" style="margin-top:10px;border-radius:14px;padding:10px 12px;background:var(--glass-2);display:flex;gap:8px;align-items:center"><span class="aid" style="width:22px;height:22px;border-radius:7px;flex:none">{I("spark",12)}</span><span class="f12 t2 grow">AI 已按你的描述加了第 3 条（绿色）</span><span class="chip" style="height:26px;font-size:12px;background:var(--btn-pri-bg);color:#fff">采用</span></div>
+  <div class="gbm" style="margin-top:10px;border-radius:14px;padding:10px 12px;background:var(--glass-2)"><div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px;flex:none">{I("spark",12)}</span><span class="f12 w7 grow">建议稿 · 加第 3 条</span><span class="f12 t3">点「用这一版」才写进正文</span></div>
+    <div class="f12 t2" style="margin-top:6px;padding:6px 10px;border-radius:10px;background:color-mix(in srgb,var(--green) 13%,transparent);line-height:1.5">+ 3. 每次切换分组、筛选后，等列表加载完再点。</div>
+    <div class="row g8" style="margin-top:8px"><span class="chip" style="flex:1;justify-content:center;height:32px;background:var(--fill)">不用</span><span class="chip" style="flex:1.4;justify-content:center;height:32px;background:var(--btn-pri-bg);color:#fff">用这一版</span></div></div>
 </div>
 <div class="dock2 glass"><button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff;height:48px">启用到项目…</button><div class="f11 t3" style="text-align:center">下一轮任务生效，进行中的任务沿用 v1</div></div>'''
     return phone(inner)
@@ -1114,7 +1116,102 @@ def m_ap_other():
     return phone(inner)
 
 
+# ============ 板：AI 同事 · 话题与任务（AC3） ============
+_OK = '<b class="ok">✓</b>'
+_RUN = f'<b class="ok" style="background:var(--btn-run-bg)">{I("loader",10,2.8)}</b>'
+_ASK = f'<b class="ok" style="background:var(--btn-warn-bg)">{I("help",10,2.6)}</b>'
+_TODO = '<b class="ok" style="background:var(--fill)"></b>'
+
+
+def _ailine(t):
+    return f'<div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px">{I("spark",12)}</span><span class="f12 t3">{t}</span></div>'
+
+
+def _feed(top, bottom, body):
+    return f'<div class="pad" style="position:absolute;left:0;right:0;top:{top}px;bottom:{bottom}px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 4px,#000 24px);mask-image:linear-gradient(180deg,transparent 4px,#000 24px)">{body}</div>'
+
+
+def _aicmp(hint, stop=False):
+    btn = ('<span class="snd" style="background:var(--btn-danger-bg)"><span style="width:11px;height:11px;border-radius:3px;background:#fff"></span></span>' if stop
+           else f'<span class="snd ai">{I("arrowup",15,2.4)}</span>')
+    return f'<div class="aicmp glass" style="bottom:34px"><span class="grow t3 ell">{hint}</span>{I("paperclip",17,st="color:var(--text-3)")}{btn}</div>'
+
+
+def m_ai_list():
+    dot = lambda c: f'<span style="width:28px;display:flex;justify-content:center"><span style="width:9px;height:9px;border-radius:50%;background:var(--{c});box-shadow:0 0 0 3px color-mix(in srgb,var(--{c}) 18%,transparent)"></span></span>'
+    box = lambda ic: f'<span style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2);display:flex;align-items:center;justify-content:center;flex:none">{I(ic,14)}</span>'
+
+    def lr(lead, t, s, tm="", sc=""):
+        return f'<div class="lr" style="min-height:56px">{lead}<div class="col grow" style="min-width:0;gap:2px"><span class="lt ell" style="font-size:14.5px">{t}</span><span class="ls ell"{sc}>{s}</span></div><span class="tm">{tm}</span></div>'
+    o = ' style="color:var(--ink-orange);font-weight:600"'
+    inner = f'''{nav("主对话", "话题和任务", f'<span class="nb2 glass">{I("plus",18)}</span>')}
+<div class="pad" style="height:740px;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 90%,transparent);mask-image:linear-gradient(180deg,#000 90%,transparent)">
+  <div class="row g8" style="height:40px;padding:0 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("search",15)}<span class="f14">搜索话题和任务</span></div>
+  <div class="gh">任务<span>4</span></div>
+  <div class="grp glass">
+    {lr(dot("orange"), "R-112 审批单加导出", "在问你 · 停在第 3 / 6 步", "14:26", o)}
+    {lr(dot("orange"), "修 TK-20833", "可能卡住 · 12 分钟没动静", "14:20", o)}
+    {lr(dot("teal"), "复测 TK-20855", "浏览器复测中 · 4 分钟", "14:31")}
+    {lr(dot("blue"), "TK-20871 第 2 轮", "交付了 · 等你审核", "昨天")}
+  </div>
+  <div class="gh">话题<span>2</span></div>
+  <div class="grp glass">
+    {lr(box("msg"), "点击分组后界面卡住", "TK-20871 · 工作项话题", "14:22")}
+    {lr(box("msg"), "下周发布节奏", "3 条", "昨天")}
+  </div>
+  <div class="gh">定时</div>
+  <div class="grp glass">
+    {lr(box("clock"), "每天 09:00 早报", "工作日 · 下次明天 09:00")}
+    {lr(box("clock"), "每周五 发布回顾", "下次 12 月 19 日 17:00")}
+  </div>
+</div>'''
+    return phone(inner)
+
+
+def m_ai_task():
+    inner = f'''{nav("话题和任务", "任务")}
+<div class="pad" style="padding-top:2px">
+  <div class="row g8"><span class="grow ell" style="font-size:18px;font-weight:700">R-112 审批单加导出</span><span class="tg tg-o">在问你</span></div>
+  <div class="f12 t3" style="margin-top:4px"><span class="t2" style="font-weight:600">负责人 林某</span> · AI 同事代办 · 已跑 18 分钟</div>
+  <div class="row g8" style="margin-top:10px;font-size:12px;color:var(--text-2)"><span class="sp2">{_OK}看需求</span><span class="sp2">{_OK}定改法</span><span class="sp2" style="color:var(--ink-orange);font-weight:600">{_ASK}改代码</span><span class="sp2 t3">{_TODO}测</span><span class="sp2 t3">{_TODO}交付</span></div>
+  <div class="row g8" style="margin-top:10px"><span class="chip glass">{I("eye",13)}看画面</span><span class="chip" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red)">停止</span></div>
+</div>
+{_feed(214, 104, f"""
+  {_ailine("AI 同事 · 14:11")}
+  <div style="font-size:14.5px;line-height:1.6">服务端加一个导出接口，列表页加按钮，沿用现有的查看权限。</div>
+  <div class="flat2" style="padding:6px 12px;font-size:13px"><div class="row g8" style="height:30px">{I("file",14,st="color:var(--text-3)")}<b style="font-weight:600">看了 9 个文件</b><span class="grow"></span>{I("chevr",13,st="color:var(--text-3)")}</div><div class="row g8" style="height:30px">{I("code",14,st="color:var(--text-3)")}<b style="font-weight:600">改了 4 个文件</b><span class="t3 f12">+98 −7</span><span class="grow"></span>{I("chevr",13,st="color:var(--text-3)")}</div></div>
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub">导出的列跟列表显示的一致就行</span><span class="f11 t3">插话 · AI 已读</span></div>
+  <div class="dcard" style="margin:0;padding:12px 14px;box-shadow:0 0 0 2px color-mix(in srgb,var(--orange) 55%,transparent)">
+    <div class="row g8"><b class="ok" style="width:20px;height:20px;background:var(--btn-warn-bg)">{I("help",12,2.4)}</b><span class="grow" style="font-size:15px;font-weight:700">导出要不要带附件？</span><span class="f11 t3">14:26</span></div>
+    <div class="f13 t2" style="margin-top:6px;line-height:1.5">需求没提附件。带附件要打成压缩包，单子多时要等几分钟。</div>
+    <div class="col g6" style="margin-top:10px"><span class="chip" style="height:40px;justify-content:center;background:var(--btn-pri-bg);color:#fff">只导出表格</span><span class="chip glass" style="height:40px;justify-content:center">表格加附件</span><span class="chip" style="height:40px;justify-content:center;background:var(--fill)">先问提需求的人</span></div>
+  </div>""")}
+{_aicmp("回答上面的问题，或补充要求…")}'''
+    return phone(inner)
+
+
+def m_ai_topic():
+    inner = f'''{nav("话题和任务", "话题")}
+<div class="pad" style="padding-top:2px"><div class="ell" style="font-size:18px;font-weight:700">点击分组后界面卡住</div><div class="row g6 f12 t3" style="margin-top:4px">{I("msg",13)}工作项话题 · TK-20871 · 和主对话共用记忆</div></div>
+{_feed(150, 104, f"""
+  <div class="col" style="align-items:flex-end;gap:6px">
+    <div style="max-width:84%;border-radius:14px;background:var(--fill);border:1px solid var(--hair);overflow:hidden"><div class="row g6 f12 t2" style="padding:6px 10px">{I("code",12)}引用 · group-list.tsx 42–46 行</div>
+      <div class="cd" style="border:0;border-radius:0;border-top:1px solid var(--hair);padding:2px 0"><div class="l"><span class="n">42</span><span class="c">if (loading) return;</span></div><div class="l"><span class="n">43</span><span class="c">await waitForList(id);</span></div><div class="l"><span class="n">44</span><span class="c">if (loading) return;</span></div></div></div>
+    <span class="ubub">这里为什么要判断两次？</span></div>
+  {_ailine("AI 同事 · 第 2 版")}
+  <div style="font-size:14.5px;line-height:1.6">第 42 行挡住重复点击；第 44 行挡住等列表时又切了分组，不然旧列表会把新分组覆盖掉。</div>
+  <div class="row g12 f12 t3" style="padding-left:2px"><span class="row g4">{I("chevr",12,st="transform:rotate(180deg)")}2 / 2{I("chevr",12)}</span><span class="row g4">{I("refresh",12)}重答</span><span class="row g4">{I("branch",12)}从这里分叉</span></div>
+  <div class="row" style="justify-content:flex-end"><span class="ubub">撤回那里会不会也有同样的问题？</span></div>
+  {_ailine("AI 同事")}
+  <div style="font-size:14.5px;line-height:1.6;color:var(--text-3)">撤回走的是另一条路：先改本地状态再发请求，所以…</div>
+  <div class="row g6 f12" style="color:var(--ink-orange);font-weight:600">{I("loader",12,2.4)}回答中断，正在重试</div>
+  <div class="col" style="align-items:flex-end;gap:4px"><span class="ubub" style="opacity:.7">顺便看下考勤那边</span><span class="f11 t3">排队中 · AI 读到前可以 <span class="lnk" style="font-weight:600">撤回</span></span></div>""")}
+{_aicmp("插话，AI 会在下一步读到…", stop=True)}'''
+    return phone(inner)
+
+
 BOARDS = {
+    "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 要你管的任务排前面"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
     "code-ask2": ("移动端 · 代码改动 · 问 AI 的其他状态", [(m_ask_wait, "等回答", "一次问一个，回答前输入框不能发"), (m_ask_done, "确认之后", "卡片写执行结果，问答也记在本单 AI 对话里"), (m_ask_fail, "没回答成功", "写出原因，可以再问一次")]),

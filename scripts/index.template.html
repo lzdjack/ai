@@ -741,11 +741,11 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（126 张 · 严格按链路第 3 → 13 步排序）</h3>
+    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（128 张 · 严格按链路第 3 → 13 步排序）</h3>
     <p class="sub" style="margin:0 0 12px">外壳（顶栏、Dock、工单列表含手动建单 <code>+</code>）与主界面完全一致（全部已同步「插件市场」Dock 图标，设置页已同步「执行器」「连接器」与免 SMTP 邀请链接），只换中间内容。每张图已标出对应 <code>05-链路流转</code> 步号，按从左到右、从上到下连贯阅读即可，也可按模块筛选、点图放大。</p>
     <div class="chips" id="pc-filter">
-      <button class="chip-btn on" data-cat="all">全部 <em>126</em></button>
-      <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>26</em></button>
+      <button class="chip-btn on" data-cat="all">全部 <em>128</em></button>
+      <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>28</em></button>
       <button class="chip-btn" data-cat="release">发布、复测与回滚（第 5～12 步） <em>17</em></button>
       <button class="chip-btn" data-cat="skills">Skills <em>3</em></button>
       <button class="chip-btn" data-cat="market">插件市场 <em>16</em></button>
@@ -755,7 +755,9 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     <div class="gal" id="pc-gal">
       <!-- 工单与审核：严格按 建单 → 3 → 3a → 3 异常 → 4 查看/打回/通过 → 13 完结；首屏 AI 同事放最前 -->
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-亮色.png" alt="AI 同事 · 主对话 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-暗色.png" alt="AI 同事 · 主对话 暗色"><figcaption><b>[首屏 · 全局入口] AI 同事 · 主对话</b> · 打开应用默认落在这里（Dock 第一个图标）：左栏主对话 / 话题 / 任务 / 定时；中间早报、任务卡（写明负责人是谁、AI 同事代办，在独立电脑上跑，可看画面、插话、停止）、任务状态由系统推算（在问你、可能卡住标橙色）、确认卡（15 分钟内有效，只能本人确认）；右栏等你决定、进行中的任务、我的电脑。工作台退到第二层（AC 阶段，06 §16）</figcaption></figure>
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-任务详情-亮色.png" alt="AI 同事 · 任务详情 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-任务详情-暗色.png" alt="AI 同事 · 任务详情 暗色"><figcaption><b>[AC3 · 待确认] AI 同事 · 任务详情</b> · 点左栏任务或任务卡进来，中间是这个任务自己的对话：头部写负责人、AI 同事代办、最后活动和已跑多久（看画面 / 停止），下面一行步骤；对话里有任务单、AI 说明、做过的事（看了几个文件、改了几个文件、跑了几条命令，可展开）、你的插话（标「AI 已读，从下一步开始照做」）；停下来问你时出橙色问题卡，点一个回答从这一步接着做。右栏是来源、代码改动（按仓库）、验收检查（由系统来跑，不由 AI 自己说通过）、这个任务的电脑</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-任务详情-亮色.png" alt="AI 同事 · 任务详情 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-任务详情-暗色.png" alt="AI 同事 · 任务详情 暗色"><figcaption><b>[AC3] AI 同事 · 任务详情</b> · 点左栏任务或任务卡进来，中间是这个任务自己的对话：头部写负责人、AI 同事代办、最后活动和已跑多久（看画面 / 停止），下面一行步骤；对话里有任务单、AI 说明、做过的事（看了几个文件、改了几个文件、跑了几条命令，可展开）、你的插话（标「AI 已读，从下一步开始照做」）；停下来问你时出橙色问题卡，点一个回答从这一步接着做。右栏是来源、代码改动（按仓库）、验收检查（由系统来跑，不由 AI 自己说通过）、这个任务的电脑</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-话题-亮色.png" alt="AI 同事 · 话题 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-话题-暗色.png" alt="AI 同事 · 话题 暗色"><figcaption><b>[AC3] AI 同事 · 话题</b> · 工作项话题：在工单、代码改动页里问 AI 都回到这里，和主对话共用记忆。较早的内容整理过但原文都在；用户的话上挂引用卡（文件、行号、第几轮）；只读的回答能重答、切换版本，动过代码的只能「从这里分叉」；回答进行中再发的话排队、读到前可撤回，输入框有「停下并发送」和停止键；右栏来源工作项、记住的要求（原话、范围、有效期）、引用过的内容</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-任务已停止-亮色.png" alt="AI 同事 · 任务已停止 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-任务已停止-暗色.png" alt="AI 同事 · 任务已停止 暗色"><figcaption><b>[AC3] AI 同事 · 任务已停止</b> · 停止后列出已完成 / 没做 / 不确定三栏，已做的不撤销；停止时待回答的问题作废；按钮换成「接着做」，左栏同一行同步为「已停止」</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-手动新建工单-亮色.png" alt="手动新建工单 亮色"><img class="img-d" src="reference/images/pages/PC-手动新建工单-暗色.png" alt="手动新建工单 暗色"><figcaption><b>[链路第 1～2 步 · 独立建单] 手动新建工单</b> · 点列表顶部 <code>+</code> 直接建单（不依赖 Jira / Tita），自动生成 <code>M-105</code> 入队派给 Bot，不产生原平台确认待办</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-修复中-亮色.png" alt="工单 · Bot 修复中 亮色"><img class="img-d" src="reference/images/pages/PC-工单-修复中-暗色.png" alt="工单 · Bot 修复中 暗色"><figcaption><b>[链路第 3 步] 工单 · Bot 修复中</b> · 步骤条实时进度、正在做的事和实时画面、中途补充标「已采纳」、我来接手 / 停止本轮</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-修复中-等执行器-亮色.png" alt="工单 · 修复中等执行器 亮色"><img class="img-d" src="reference/images/pages/PC-工单-修复中-等执行器-暗色.png" alt="工单 · 修复中等执行器 暗色"><figcaption><b>[链路第 3 步 · 等执行器] 工单 · 修复中等执行器</b> · 写明这一轮要哪个引擎、由哪条选模型规则定的、在线的执行器跑的是别的；给「查看执行器」「改选模型规则」，右栏照旧「我来接手」「停止本轮」</figcaption></figure>
@@ -794,7 +796,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure data-cat="release"><img class="img-l" src="reference/images/pages/PC-工单-发布-正式已回滚-亮色.png" alt="工单 · 发布 · 正式已回滚 亮色"><img class="img-d" src="reference/images/pages/PC-工单-发布-正式已回滚-暗色.png" alt="工单 · 发布 · 正式已回滚 暗色"><figcaption><b>[回滚之后 · 工单内] 工单 · 发布 · 正式已回滚</b> · 发布标签写「已回滚」和正式环境现在的版本，横幅和阶段明细各一行，「看回滚详情 ›」打开那次回滚；再发正式后恢复正常</figcaption></figure>
       <figure data-cat="release"><img class="img-l" src="reference/images/pages/PC-发布-正式已回滚-亮色.png" alt="发布 · 正式已回滚 亮色"><img class="img-d" src="reference/images/pages/PC-发布-正式已回滚-暗色.png" alt="发布 · 正式已回滚 暗色"><figcaption><b>[回滚之后 · 全局] 发布（Dock）· 正式已回滚</b> · 列表行写「已回滚到 3.8.0 · 林某 09:12」，详情和工单发布标签的回滚样式一致</figcaption></figure>
       <!-- Skills -->
-      <figure data-cat="skills"><img class="img-l" src="reference/images/pages/PC-Skills-亮色.png" alt="Skills 亮色"><img class="img-d" src="reference/images/pages/PC-Skills-暗色.png" alt="Skills 暗色"><figcaption><b>Skills · 主页</b> · 我的 / 内置、在线编辑、AI 帮写草稿、按项目启用和生效时机</figcaption></figure>
+      <figure data-cat="skills"><img class="img-l" src="reference/images/pages/PC-Skills-亮色.png" alt="Skills 亮色"><img class="img-d" src="reference/images/pages/PC-Skills-暗色.png" alt="Skills 暗色"><figcaption><b>Skills · 主页</b> · 我的 / 内置、在线编辑、按项目启用和生效时机；「AI 帮你改」是这个 Skill 的话题，回一张建议稿卡（新旧对比），点「用这一版」才写进正文（AC3）</figcaption></figure>
       <figure data-cat="skills"><img class="img-l" src="reference/images/pages/PC-Skills-版本历史-亮色.png" alt="Skills · 版本历史 亮色"><img class="img-d" src="reference/images/pages/PC-Skills-版本历史-暗色.png" alt="Skills · 版本历史 暗色"><figcaption><b>Skills · 版本历史</b> · 版本列表、相对上一版的改动、哪些轮次用过；退回旧版选中再启用</figcaption></figure>
       <figure data-cat="skills"><img class="img-l" src="reference/images/pages/PC-Skills-导入-亮色.png" alt="Skills · 导入 亮色"><img class="img-d" src="reference/images/pages/PC-Skills-导入-暗色.png" alt="Skills · 导入 暗色"><figcaption><b>Skills · 导入</b> · 文件 / GitLab 链接 / 粘贴；账号密码自动打码；导入先是草稿</figcaption></figure>
       <!-- 插件市场 -->
@@ -906,7 +908,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
 <!-- ========== 5 移动端 ========== -->
 <section class="pane" id="p-mobile" data-pane="mobile">
   <h2 class="ttl">第 5 步 · 移动端</h2>
-  <p class="sub">首页三屏：AI 同事主对话（打开就是这一屏）、工单列表、工单对话（审核）；下面是组件库、闪屏、登录、步骤器以及其余 25 张（76 屏，含插件市场、无执行器轻引导与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
+  <p class="sub">首页三屏：AI 同事主对话（打开就是这一屏）、工单列表、工单对话（审核）；下面是组件库、闪屏、登录、步骤器以及其余 26 张（79 屏，含插件市场、无执行器轻引导与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
   <p class="toggle-note">把鼠标移到红色编号上，下面对应的说明会高亮。</p>
   <div class="shot" id="mshot">
     <img class="img-l" src="reference/images/移动端-亮色.png" alt="移动端 亮色">
@@ -927,8 +929,9 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>其余功能页面（25 张 · 76 屏）</h3>
+    <h3>其余功能页面（26 张 · 79 屏）</h3>
     <div class="gal">
+      <figure><img class="img-l" src="reference/images/pages/移动端-AI同事-话题与任务-亮色.png" alt="AI 同事 · 话题与任务 亮色"><img class="img-d" src="reference/images/pages/移动端-AI同事-话题与任务-暗色.png" alt="AI 同事 · 话题与任务 暗色"><figcaption><b>[AC3] AI 同事 · 话题与任务</b> · 主对话右上角进来的话题和任务列表（要你管的任务排前面）；任务在问你时点一个回答接着做；工作项话题带引用问、重答换版本、断线时写「回答中断，正在重试」、插话排队可撤回</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-代码与审核-亮色.png" alt="代码与审核 亮色"><img class="img-d" src="reference/images/pages/移动端-代码与审核-暗色.png" alt="代码与审核 暗色"><figcaption><b>代码与审核</b> · 代码改动 · 打回 · Bot 在问你</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-代码改动-选中几行问AI-亮色.png" alt="选中几行问 AI 亮色"><img class="img-d" src="reference/images/pages/移动端-代码改动-选中几行问AI-暗色.png" alt="选中几行问 AI 暗色"><figcaption><b>选中几行问 AI</b> · 选中几行 · 问的是问题 · 说的是要改</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-代码改动-问AI的其他状态-亮色.png" alt="问 AI 的其他状态 亮色"><img class="img-d" src="reference/images/pages/移动端-代码改动-问AI的其他状态-暗色.png" alt="问 AI 的其他状态 暗色"><figcaption><b>问 AI 的其他状态</b> · 等回答 · 确认之后 · 没回答成功</figcaption></figure>
@@ -938,7 +941,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure><img class="img-l" src="reference/images/pages/移动端-发布-亮色.png" alt="移动端 · 发布 亮色"><img class="img-d" src="reference/images/pages/移动端-发布-暗色.png" alt="移动端 · 发布 暗色"><figcaption><b>移动端 · 发布</b> · 同一套发布详情的三种状态：工单里的「发布」标签、等复测（测试人点通过 / 打回）、发布到正式（前置齐了才能点）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-发布-负责人审批-亮色.png" alt="发布 · 负责人审批（3 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-发布-负责人审批-暗色.png" alt="发布 · 负责人审批（3 屏） 暗色"><figcaption><b>发布 · 负责人审批（3 屏）</b> · 发布列表里写「等你审批」/ 等你审批，打回和通过在底栏 / 等别人审批，只能看，能看到以前打回的原因</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-大包与紧急回滚-亮色.png" alt="大包与紧急回滚 亮色"><img class="img-d" src="reference/images/pages/移动端-大包与紧急回滚-暗色.png" alt="大包与紧急回滚 暗色"><figcaption><b>大包与紧急回滚</b> · 大包明细 · 回滚确认 · 回滚结果</figcaption></figure>
-      <figure><img class="img-l" src="reference/images/pages/移动端-Skills与设置-亮色.png" alt="Skills 与设置 亮色"><img class="img-d" src="reference/images/pages/移动端-Skills与设置-暗色.png" alt="Skills 与设置 暗色"><figcaption><b>Skills 与设置</b> · Skills · 编辑草稿 · 设置（含插件市场、连接器与执行器状态）</figcaption></figure>
+      <figure><img class="img-l" src="reference/images/pages/移动端-Skills与设置-亮色.png" alt="Skills 与设置 亮色"><img class="img-d" src="reference/images/pages/移动端-Skills与设置-暗色.png" alt="Skills 与设置 暗色"><figcaption><b>Skills 与设置</b> · Skills · 编辑草稿（AI 给建议稿，点「用这一版」才写进正文）· 设置（含插件市场、连接器与执行器状态）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-插件市场与执行器-亮色.png" alt="插件市场与执行器 亮色"><img class="img-d" src="reference/images/pages/移动端-插件市场与执行器-暗色.png" alt="插件市场与执行器 暗色"><figcaption><b>插件市场与执行器</b> · 设置 → 插件市场列表 · 紧急回滚（Apollo）5 贡献点详情 · 暂无在线执行器轻引导</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-插件市场-按来源-亮色.png" alt="插件市场按来源 亮色"><img class="img-d" src="reference/images/pages/移动端-插件市场-按来源-暗色.png" alt="插件市场按来源 暗色"><figcaption><b>插件市场 · 按来源（3 屏）</b> · 市场按来源分组 / 插件详情（社区标记、数据经过开发者服务器的提示、要填的配置、能做的事）/ 安装底部弹层（选服务、填本空间配置、谁能用上）；手机上也能装</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-插件推荐发布与安装策略-亮色.png" alt="插件推荐发布与安装策略 亮色"><img class="img-d" src="reference/images/pages/移动端-插件推荐发布与安装策略-暗色.png" alt="插件推荐发布与安装策略 暗色"><figcaption><b>插件推荐、发布与安装策略（3 屏）</b> · 首次使用第 1 步的推荐插件 / 发布底部弹层（可见范围四档）/ 管理员设置「谁能用上」：成员自己在市场里装，或替选中的角色、部门装好</figcaption></figure>
@@ -1044,7 +1047,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
         <li class="done">产品需求（00）、修复流转（04）、链路流转（05）与链路总图</li>
         <li class="done">应用图标、PC 和移动端闪屏、独立登录与注册（PC 2 页 + 移动端 4 屏）</li>
         <li class="done">标准组件库模块（<code>tokens/components.css</code> + <code>docs/01 §16</code> + <code>PC-组件库规范</code> 亮暗展示板）</li>
-        <li class="done">PC 主界面 + 阶段一（37 张，含登录注册防孤岛 / 头像菜单多空间切换 / 执行环境 3 路径 / 4 步开机向导）+ 阶段二（126 张，含项目流程模板与节点 Skills、边界逃生、设置→连接器/执行器与插件运行态）</li>
+        <li class="done">PC 主界面 + 阶段一（37 张，含登录注册防孤岛 / 头像菜单多空间切换 / 执行环境 3 路径 / 4 步开机向导）+ 阶段二（128 张，含项目流程模板与节点 Skills、边界逃生、设置→连接器/执行器与插件运行态）</li>
         <li class="done">移动端首页 3 屏 + 登录步骤器等 8 张 + 其余功能页面 25 张（76 屏，含插件市场、组织权限与运行态异常补齐）</li>
         <li class="done">技术设计方案第 0～14 节全锁版（含 <code>workspaces</code> 统一作用域、M1 六项零重构预留、四项 AI 飞轮守卫与二期跨项目需求变更集架构）</li>
         <li class="done">PC 选择执行环境 + 三路径接入页（本机初始化 / 连接自有服务器 / 开通云端 Pro）+ 设置→执行器（亮暗全套）</li>

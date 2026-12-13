@@ -24,8 +24,8 @@ def ai_dot(c):
     return f'<span style="width:8px;height:8px;border-radius:50%;background:var(--{c});flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--{c}) 18%,transparent)"></span>'
 
 
-def ai_left(sel="主对话"):
-    """AI 同事页左栏：主对话 / 话题 / 任务 / 定时。sel = 选中那一行的标题。"""
+def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange")):
+    """AI 同事页左栏：主对话 / 话题 / 任务 / 定时。sel = 选中那一行的标题；r112 = 「R-112 审批单加导出」那一行的进度和点的颜色，和中间保持一致。"""
     blue_on = 'background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent)'
 
     def lrow(title, sub, lead, on=False):
@@ -42,7 +42,7 @@ def ai_left(sel="主对话"):
             lrow("点击分组后界面卡住", "TK-20871 · 工作项话题", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == "点击分组后界面卡住"),
             f'<div class="g10h">任务<span>4</span></div>',
             lrow("复测 TK-20855", "浏览器复测中 · 4 分钟", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("teal")}</span>', sel == "复测 TK-20855"),
-            lrow("R-112 审批单加导出", "在问你 · 停在第 3 / 6 步", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("orange")}</span>', sel == "R-112 审批单加导出"),
+            lrow("R-112 审批单加导出", r112[0], f'<span style="width:28px;display:flex;justify-content:center">{ai_dot(r112[1])}</span>', sel == "R-112 审批单加导出"),
             lrow("修 TK-20833", "可能卡住 · 12 分钟没动静", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("orange")}</span>', sel == "修 TK-20833"),
             lrow("TK-20871 第 2 轮", "交付了 · 等你审核", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("blue")}</span>', sel == "TK-20871 第 2 轮"),
             '<div class="g10h">定时</div>',
@@ -196,6 +196,122 @@ def p_aitask():
         f'''<div class="card" style="padding:12px 14px"><div class="mini">这个任务的电脑</div>
   <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("monitor",16)}</span><div class="col grow" style="gap:1px"><span class="f13 w6">开着 · 空闲 6 分钟</span><span class="f12 t3">满 10 分钟自动休眠，改动都在</span></div></div></div>''')
     return ai_left("R-112 审批单加导出") + main + right
+
+
+def ai_acts(*items):
+    """回答下面的一行小操作：版本切换、重答、复制、从这里分叉。"""
+    return '<div class="row g12" style="padding-left:30px">' + "".join(items) + '</div>'
+
+
+def ai_act(icon, txt, c="var(--text-3)"):
+    return f'<span class="row g4 f12" style="color:{c}">{I(icon,13)}{txt}</span>'
+
+
+def p_aitopic():
+    """AI 同事 · 话题：从「代码改动 · 选中几行问 AI」进来的工作项话题。引用、重答和版本、从这里分叉、记住的要求、插话排队。"""
+    say = lambda t: f'<div class="f14" style="line-height:1.7;padding-left:30px">{t}</div>'
+    me = lambda t: f'<div class="row" style="justify-content:flex-end"><div class="me" style="max-width:78%">{t}</div></div>'
+    ref = f'''<div class="row" style="justify-content:flex-end"><div class="col" style="max-width:78%;border-radius:14px;background:var(--fill);border:1px solid var(--hair);overflow:hidden">
+      <div class="row g6 f12 t2" style="padding:7px 12px">{I("code",13)}<span class="w6">引用</span><span class="t3">代码改动 · group-list.tsx 第 42–46 行 · 第 2 轮</span></div>
+      <div style="font-family:var(--font-mono);font-size:12px;line-height:20px;padding:4px 12px 8px;color:var(--text-2);border-top:1px solid var(--hair)">
+        <div>42&nbsp;&nbsp;if (loading) return;</div><div>43&nbsp;&nbsp;await waitForList(groupId);</div><div>44&nbsp;&nbsp;if (loading) return;</div></div></div></div>'''
+    main = f'''<main class="glass pn grow" style="min-width:0">
+  <div class="row g10" style="padding:14px 22px 12px;border-bottom:1px solid var(--hair)">
+    <span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--fill);color:var(--text-2)">{I("msg",16)}</span>
+    <div class="col grow" style="gap:1px;min-width:0"><span class="row g8"><span class="f16 w7 ell">点击分组后界面卡住</span><span class="tag tg-n" style="height:20px">工作项话题</span></span><span class="f12 t3 ell">TK-20871 · 在工单、代码改动页里问 AI 都回到这个话题 · 和主对话共用记忆</span></div>
+    <button class="cc-btn cc-btn-sm cc-btn-sec">{I("ext",13)}在工单里打开</button>
+  </div>
+  <div class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 28px);mask-image:linear-gradient(180deg,transparent 0,#000 28px)">
+    <div class="row g10 f12 t3"><span class="grow" style="height:1px;background:var(--hair)"></span>{I("history",13)}已整理较早的 14 条，原文都在 · 点开看<span class="grow" style="height:1px;background:var(--hair)"></span></div>
+    {ai_line("AI 同事 · 昨天 17:40")}
+    {say("按你说的不再固定等 500 毫秒，开了任务「TK-20871 第 2 轮」去改，交付后在工单里审核。")}
+    {ai_acts(ai_act("branch", "从这里分叉"), '<span class="f12 t3">这一轮动过代码，不能重答</span>')}
+    {ref}
+    {me("这里为什么要判断两次 loading？")}
+    {ai_line("AI 同事 · 14:20 · 第 2 版")}
+    {say("第 42 行挡住「还在加载时又点了一次」；第 44 行挡住「等列表的这段时间里又切了分组」。少了第二次，旧分组的列表回来会把新分组覆盖掉，这就是卡住的原因。")}
+    {ai_acts('<span class="row g6 f12 t2"><span style="display:flex;color:var(--text-3)">' + I("chevl",13) + '</span>2 / 2<span style="display:flex;color:var(--text-3)">' + I("chevr",13) + '</span></span>', ai_act("refresh", "重答"), ai_act("copy", "复制"), ai_act("branch", "从这里分叉"))}
+    {me("撤回那里会不会也有同样的问题？")}
+    {ai_line("AI 同事 · 正在回答")}
+    <div class="col g8" style="padding-left:30px"><span class="row g6 f12 t3">{I("loader",12,2.4)}正在查撤回相关的 2 个文件</span>
+      <div class="f14" style="line-height:1.7">撤回走的是另一条路：先改本地状态再发请求，所以不会被旧列表覆盖，但有一处<span style="display:inline-block;width:2px;height:16px;background:var(--blue);vertical-align:-3px;margin-left:2px"></span></div></div>
+    <div class="col g4" style="align-items:flex-end"><div class="me" style="max-width:78%;opacity:.72">顺便看下考勤那边的分组列表</div><span class="row g6 f12 t3" style="padding-right:4px">{I("clock",12)}排队中 · AI 读到前可以撤回<span class="lnk" style="font-weight:600">撤回</span></span></div>
+  </div>
+  <div style="padding:6px 40px 18px">
+    <div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">插话，AI 会在下一步读到…</span>{I("paperclip",17,style="color:var(--text-3)")}<button class="cc-btn cc-btn-sm cc-btn-sec">停下并发送</button><span class="snd" style="width:40px;height:40px;border-radius:13px;background:var(--btn-danger-bg)"><span style="width:12px;height:12px;border-radius:3px;background:#fff"></span></span></div>
+  </div>
+</main>'''
+
+    def req(t, scope, until):
+        return f'<div class="row g8" style="padding:7px 0;align-items:flex-start"><span class="f13 grow" style="line-height:1.45">「{t}」<br><span class="f12 t3">{scope} · {until}</span></span><span class="f12 lnk" style="font-weight:500">改</span></div>'
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">来源工作项</span><span class="f12 lnk" style="font-weight:500">看工单 ›</span></div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#4FD6E6,#16A3C0);font-size:10px;font-weight:800">TITA</span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6 ell">TK-20871 点击分组后界面卡住</span><span class="f12 t3 ell">第 2 轮 · 交付了，等你审核</span></div></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">记住的要求</div>
+  {req("先别动代码，只解释给我听", "只这个话题", "今天 18:00 前有效")}
+  {req("交付都要带复现测试", "所有对话", "一直有效")}
+  <div class="f12 t3" style="margin-top:4px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">只记你亲口说过、点过「记住」的话。每次回答都会带上。</div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">引用过的内容</div>
+  <div class="kv2"><span class="t2 row g6">{I("code",13)}group-list.tsx 42–46 行</span><span class="f12 t3">第 2 轮</span></div>
+  <div class="kv2"><span class="t2 row g6">{I("terminal",13)}执行日志 · 报错</span><span class="f12 t3">第 1 轮</span></div></div>''')
+    return ai_left("点击分组后界面卡住") + main + right
+
+
+def p_aistop():
+    """AI 同事 · 任务已停止：停止后列出已完成 / 没做 / 不确定；停止时待回答的问题作废；已做的不撤销。"""
+    bar = lambda c: f'<span style="flex:1;height:2px;min-width:10px;background:{c}"></span>'
+    stop_st = f'<span class="row g6 f12 w6" style="color:var(--ink-red)"><span class="ck" style="background:var(--btn-danger-bg)">{I("x",11,3)}</span>改代码 · 停在这里</span>'
+    steps = [ai_step("看需求", "ok"), ai_step("定改法", "ok"), stop_st, ai_step("自己测一遍", "todo"), ai_step("系统检查", "todo"), ai_step("交给你审核", "todo")]
+    cols = ["var(--green)", "var(--green)", "var(--hair)", "var(--hair)", "var(--hair)"]
+    rail = "".join(s + (bar(cols[i]) if i < 5 else "") for i, s in enumerate(steps))
+    did = lambda icon, txt, sub: f'<div class="row g8" style="height:30px;padding:0 12px"><span style="color:var(--text-3);display:flex">{I(icon,14)}</span><span class="f13 w6">{txt}</span><span class="f12 t3 grow ell">{sub}</span></div>'
+    grp = lambda title, c, rows: f'<div class="col" style="gap:2px"><span class="f12 w7" style="color:{c};padding:0 12px">{title}</span>' + "".join(rows) + '</div>'
+    main = f'''<main class="glass pn grow" style="min-width:0">
+  <div class="row g10" style="padding:14px 22px 12px">
+    <span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--fill);color:var(--text-2)">{I("list",16)}</span>
+    <div class="col grow" style="gap:1px;min-width:0"><span class="row g8"><span class="f16 w7 ell">R-112 审批单加导出</span><span class="tag tg-r" style="height:20px">已停止</span></span><span class="f12 t3 ell"><span class="t2 w6">负责人 林某</span> · AI 同事代办 · 你在 14:29 停的 · 跑了 21 分钟</span></div>
+    <button class="cc-btn cc-btn-sm cc-btn-sec">{I("eye",13)}看画面</button><button class="cc-btn cc-btn-sm cc-btn-pri">{I("play",13)}接着做</button>
+  </div>
+  <div class="row g10" style="padding:4px 22px 14px;border-bottom:1px solid var(--hair)">{rail}</div>
+  <div class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 28px);mask-image:linear-gradient(180deg,transparent 0,#000 28px)">
+    <div class="card flat" style="padding:12px 16px">
+      <div class="row g8"><span class="f13 w7 grow">任务单</span><span class="f12 t3">按需求 R-112 整理 · 14:08</span></div>
+      <div class="f13 t2" style="margin-top:6px;line-height:1.65">审批单列表加「导出全部」，按当前筛选条件导出成表格，方便财务归档。在「审批中心」前端和服务端两个仓库里改。</div>
+    </div>
+    {ai_line("AI 同事 · 14:11")}
+    <div class="f14" style="line-height:1.7">列表现在只能导出当前页。我在服务端加一个导出接口，列表页加按钮，沿用现有的查看权限。</div>
+    <div class="col" style="padding:4px 0;border-radius:14px;background:var(--fill)">{did("file", "看了 9 个文件", "审批单列表、导出当前页、权限判断")}{did("code", "改了 4 个文件", "+98 −7 · 还没提交")}</div>
+    <div class="col g4" style="align-items:flex-end"><div class="me" style="max-width:100%">导出的列跟列表显示的一致就行。</div><span class="f12 t3" style="padding-right:4px">插话 · AI 已读</span></div>
+    <div class="card" style="padding:12px 16px;border-radius:18px;opacity:.6">
+      <div class="row g8"><span class="ic-box" style="width:24px;height:24px;border-radius:8px;background:var(--fill);color:var(--text-3)">{I("help",14,2.2)}</span><span class="f14 w6 grow" style="text-decoration:line-through">导出要不要带附件？</span><span class="tag tg-n">已作废</span></div>
+      <div class="f12 t3" style="margin-top:6px">你停止了任务，这个问题不用再回答。接着做时需要的话，AI 会重新问。</div>
+    </div>
+    <div class="card" style="padding:14px 16px;border-radius:20px;box-shadow:0 0 0 1.5px color-mix(in srgb,var(--red) 40%,transparent)">
+      <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-danger-bg)"><span style="width:10px;height:10px;border-radius:2px;background:#fff"></span></span><span class="f15 w7 grow">已停止 · 停之前做到哪了</span><span class="f12 t3">14:29</span></div>
+      <div class="row g12" style="margin-top:10px;align-items:flex-start">
+        <div class="col grow" style="flex:1;gap:4px;padding:8px 0;border-radius:14px;background:var(--fill)">{grp("已完成", "var(--ink-green)", [did("file", "看了 9 个文件", ""), did("code", "改了 4 个文件", "还没提交"), did("terminal", "类型检查", "通过")])}</div>
+        <div class="col grow" style="flex:1;gap:4px;padding:8px 0;border-radius:14px;background:var(--fill)">{grp("没做", "var(--text-2)", [did("terminal", "构建", "排在后面，没开始"), did("eye", "自己测一遍", ""), did("shield", "系统检查", "")])}</div>
+        <div class="col grow" style="flex:1;gap:4px;padding:8px 0;border-radius:14px;background:color-mix(in srgb,var(--orange) 10%,transparent)">{grp("不确定", "var(--ink-orange)", [did("terminal", "装依赖", "停的时候正在跑"), '<div class="f12 t2" style="padding:2px 12px 0;line-height:1.5">可能只装了一部分，接着做时会先检查一遍。</div>'])}</div>
+      </div>
+      <div class="f12 t3" style="margin-top:10px">已经做了的不会撤销，改动都还在这个任务的电脑上。</div>
+    </div>
+  </div>
+  <div style="padding:6px 40px 18px">
+    <div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">说一句就接着做，或者换个做法…</span>{I("mic",17,style="color:var(--text-3)")}{I("paperclip",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div>
+  </div>
+</main>'''
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">来源</span><span class="f12 lnk" style="font-weight:500">看需求 ›</span></div>
+  <div class="row g10"><span class="ic-box" style="background:var(--btn-pri-bg)">{I("list",16)}</span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6 ell">R-112 审批单加导出</span><span class="f12 t3 ell">需求 · 陈晨 提 · 审批中心</span></div></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">代码改动</span><span class="f12 lnk" style="font-weight:500">看改动 ›</span></div>
+  <div class="kv2"><span class="t2">审批中心 · 前端</span><span class="f12 t3">2 个文件 · +41 −5</span></div>
+  <div class="kv2"><span class="t2">审批中心 · 服务端</span><span class="f12 t3">2 个文件 · +57 −2</span></div>
+  <div class="f12 t3" style="margin-top:6px;line-height:1.5">还没提交。不要了可以在「看改动」里丢掉。</div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">验收检查</span><span class="f12 t3" style="font-weight:500">没跑 · 任务停了</span></div>
+  <div class="f12 t3" style="line-height:1.55">接着做、交付后由系统来跑。</div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">这个任务的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("monitor",16)}</span><div class="col grow" style="gap:1px"><span class="f13 w6">开着 · 停止时进程都已结束</span><span class="f12 t3">满 10 分钟自动休眠，改动都在</span></div></div></div>''')
+    return ai_left("R-112 审批单加导出", ("已停止 · 你在 14:29 停的", "red")) + main + right
 
 
 # =====================================================================
@@ -978,12 +1094,12 @@ def p_skills():
     body = [("1", "## 什么时候用", "h"), ("2", "审批、考勤这类表单页面的交互问题。", ""), ("3", "", ""),
             ("4", "## 复现", "h"), ("5", "1. 在目标环境用工单指定的角色登录；没写角色就**先问**。", ""),
             ("6", "2. 按工单的复现路径操作，录屏保留最后一次交互。", ""),
-            ("7", "+ 3. 每次切换分组、筛选后，等列表请求完成再进行下一步。", "add"), ("8", "", ""),
-            ("9", "## 复测", "h"), ("10", "1. 在包含改动的版本上重走复现路径。", ""),
-            ("11", "2. 工单没给的角色或分组名，标为「缺失条件」，不要猜。", ""),
-            ("12", "3. 只构建成功不算通过，必须有页面操作证据。", ""), ("13", "", ""),
-            ("14", "## 证据", "h"), ("15", "- 修前复现、修后复测各一段录屏，注明环境、版本和账号角色。", ""),
-            ("16", "- 未执行的步骤写明原因，交付时列为待确认项。", "")]
+            ("7", "", ""),
+            ("8", "## 复测", "h"), ("9", "1. 在包含改动的版本上重走复现路径。", ""),
+            ("10", "2. 工单没给的角色或分组名，标为「缺失条件」，不要猜。", ""),
+            ("11", "3. 只构建成功不算通过，必须有页面操作证据。", ""), ("12", "", ""),
+            ("13", "## 证据", "h"), ("14", "- 修前复现、修后复测各一段录屏，注明环境、版本和账号角色。", ""),
+            ("15", "- 未执行的步骤写明原因，交付时列为待确认项。", "")]
     bl = "".join(f'<div class="cl{" add" if t=="add" else ""}" style="line-height:24px"><span class="n">{n}</span><span class="c" style="padding-left:8px;{"color:var(--ink-purple);font-weight:600" if t=="h" else ""}">{c.replace("+ ","").replace("**","")}</span></div>' for n, c, t in body)
     main = f'''<main class="glass pn grow" style="min-width:0">
 <header class="thead"><div class="row g10"><span class="ic-box" style="width:40px;height:40px;border-radius:11px;background:linear-gradient(160deg,#5EDB7A,#28B04F)">{I("eye",20,2)}</span>
@@ -992,16 +1108,23 @@ def p_skills():
 <div class="col g12 grow" style="padding:16px 22px;min-height:0;overflow:hidden">
   <div class="row g12"><div class="grow"><div class="flabel">名称</div><div class="field">页面交互回归 · 我的版本</div></div><div style="width:150px"><div class="flabel">类型</div><div class="cc-seg" style="display:flex;width:100%"><span style="flex:1">编码</span><span class="on" style="flex:1">验证</span></div></div></div>
   <div><div class="flabel">用途（Bot 判断何时使用）</div><div class="field">审批、考勤等表单页面的交互类 Bug，复现和复测都按页面操作留证据。</div></div>
-  <div class="col grow" style="min-height:0"><div class="row g8"><span class="flabel grow" style="margin:0">规则正文</span><span class="f12 t3">Markdown · 16 行</span></div>
+  <div class="col grow" style="min-height:0"><div class="row g8"><span class="flabel grow" style="margin:0">规则正文</span><span class="f12 t3">Markdown · 15 行</span></div>
     <div class="code" style="margin-top:6px;border-radius:14px;background:var(--glass-2);border:1px solid var(--stroke);padding:8px 0;font-size:12.5px;flex:1;overflow:hidden">{bl}</div></div>
 </div>
 </main>'''
     right = aside(
         f'''<div class="gbord" style="padding:14px 14px 12px;border-radius:18px">
-  <div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px">{I("spark",12)}</span><span class="f13 w7 grow">AI 帮你改</span></div>
-  <div class="me" style="font-size:12.5px;padding:8px 12px;margin-top:10px;max-width:100%">加一条：切换分组后要等列表加载完再点</div>
-  <div class="f12 t2" style="margin-top:10px;line-height:1.6">已在第 7 行加入草稿（绿色）。先检查再决定是否采用：</div>
-  <div class="row g8" style="margin-top:8px"><span class="btn2 sm grow" style="background:var(--btn-pri-bg);color:#fff">采用</span><span class="btn2 sm a-sec grow" style="background:var(--fill)">放弃</span></div></div>''',
+  <div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px">{I("spark",12)}</span><span class="f13 w7 grow">AI 帮你改</span><span class="f12 lnk" style="font-weight:500">在 AI 同事里看 ›</span></div>
+  <div class="row g6 f12 t3" style="margin-top:10px">{I("book",12)}引用 · 正在编辑的草稿 15:02</div>
+  <div class="me" style="font-size:12.5px;padding:8px 12px;margin-top:6px;max-width:100%">加一条：切换分组后要等列表加载完再点</div>
+  <div style="margin-top:10px;border-radius:14px;background:var(--fill);border:1px solid var(--hair);overflow:hidden">
+    <div class="row g6" style="padding:8px 12px"><span class="f12 w7 grow">建议稿 · 加在第 7 行</span><span class="f12 t3">对比</span></div>
+    <div class="code" style="font-size:12px;line-height:20px;border-top:1px solid var(--hair)">
+      <div class="cl"><span class="n">6</span><span class="c" style="padding-left:8px">2. 按工单的复现路径操作，录屏…</span></div>
+      <div class="cl add"><span class="n">7</span><span class="c" style="padding-left:8px;white-space:normal">3. 每次切换分组、筛选后，等列表请求完成再进行下一步。</span></div></div>
+  </div>
+  <div class="row g8" style="margin-top:10px"><span class="btn2 sm grow" style="background:var(--btn-pri-bg);color:#fff;justify-content:center">用这一版</span><span class="btn2 sm a-sec grow" style="background:var(--fill);justify-content:center">不用</span></div>
+  <div class="f11 t3" style="margin-top:8px;line-height:1.5">点「用这一版」才写进左边正文，保存后从下一轮生效。</div></div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">启用到项目</div>
   <div class="row g8" style="padding:6px 0"><span class="cbx on">{I("check",12,3)}</span><span class="f13 grow">审批</span><span class="f12 t3">替换内置 v1</span></div>
   <div class="row g8" style="padding:6px 0"><span class="cbx"></span><span class="f13 grow">考勤</span><span class="f12 t3">未启用</span></div>
@@ -3237,6 +3360,8 @@ def p_connectors():
 PAGES = {
     "ai": ("AI 同事", "ai", p_ai()),
     "ai-task": ("AI 同事 · 任务详情", "ai", p_aitask()),
+    "ai-topic": ("AI 同事 · 话题", "ai", p_aitopic()),
+    "ai-stop": ("AI 同事 · 任务已停止", "ai", p_aistop()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
     "evidence": ("证据", "chat", p_evidence()),
