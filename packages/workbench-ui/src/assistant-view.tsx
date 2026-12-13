@@ -1,4 +1,4 @@
-// The global assistant's page (Dock's first icon; 01 §4, §10.10; designs PC-AI助手, PC-空状态-2): the
+// The global assistant's page (Dock's first icon; 01 §4, §10.10; designs PC-AI同事, PC-空状态-2): the
 // caller's conversations, the answers with their ticket rows, code places and confirm cards, and what
 // this conversation did. Nothing here is the model's HTML: each block is one typed payload.
 import type {

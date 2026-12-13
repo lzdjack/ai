@@ -18,78 +18,105 @@ def review_row(obj="a3f9c21", note=""):
 
 
 # =====================================================================
-# 1. AI 助手（全局）
+# 1. AI 同事 · 主对话（首屏）
 # =====================================================================
 def p_ai():
-    sess = [("今天", [("现在有哪些单在等我？", "全局", True), ("用普通员工再测 TK-20855", "TK-20855", False), ("今天 Tita 收单正常吗？", "全局", False)]),
-            ("昨天", [("TK-20871 为什么又退回来了", "TK-20871", False), ("本周哪些 Bug 修复失败过", "全局", False), ("把验证 Skill 用到审批项目", "审批项目", False)]),
-            ("本周", [("这个 Bug 测试和正式各是什么版本", "TK-20790", False), ("组件发了为什么主站看不到", "大包", False)])]
+    """AI 同事 · 主对话（首屏）：左栏主对话 / 话题 / 任务 / 定时，中间主对话，右栏等你决定、进行中的任务、我的电脑。"""
+    blue_on = 'background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent)'
+    dot = lambda c: f'<span style="width:8px;height:8px;border-radius:50%;background:var(--{c});flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--{c}) 18%,transparent)"></span>'
+
+    def lrow(title, sub, lead, on=False):
+        st = blue_on if on else ''
+        sc = 'color:rgba(255,255,255,.82)' if on else ''
+        return f'<div class="row g10" style="padding:9px 10px;border-radius:12px;{st}">{lead}<div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">{title}</span><span class="f11 t3 ell" style="{sc}">{sub}</span></div></div>'
+
     left = ['<section class="glass pn" style="width:270px;flex:none;padding:16px 10px 10px">',
-            f'<div class="row" style="padding:0 8px 8px"><span class="f18 w7 grow">AI 助手</span><span class="btn2 sm a-sec" style="background:var(--fill)">{I("plus",14,2.2)}新对话</span></div>',
-            f'<div class="row g8" style="margin:0 6px;height:var(--ctl-sm);padding:0 10px;border-radius:var(--r-sm);background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("search",14)}<span class="f12">搜索对话</span></div>']
-    for g, rows in sess:
-        left.append(f'<div class="g10h">{g}</div>')
-        for t, ctx, on in rows:
-            st = 'background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent)' if on else ''
-            cs = 'background:rgba(255,255,255,.22);color:#fff' if on else ''
-            left.append(f'<div class="col" style="padding:9px 10px;border-radius:12px;gap:4px;{st}"><span class="f13 w6 ell">{t}</span><span class="row g6"><span class="tag tg-n" style="height:18px;font-size:10.5px;{cs}">{ctx}</span></span></div>')
-    left.append("</section>")
+            f'<div class="row" style="padding:0 8px 8px"><span class="f18 w7 grow">AI 同事</span><span class="btn2 sm a-sec" style="background:var(--fill)">{I("plus",14,2.2)}新话题</span></div>',
+            f'<div class="row g8" style="margin:0 6px 6px;height:var(--ctl-sm);padding:0 10px;border-radius:var(--r-sm);background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("search",14)}<span class="f12">搜索话题和任务</span></div>',
+            lrow("主对话", "今天 14:32 · 等你确认 1 张卡", f'<span class="orb" style="width:28px;height:28px">{I("spark",13,style="color:#fff")}</span>', True),
+            '<div class="g10h">话题</div>',
+            lrow("下周发布节奏", "昨天 · 3 条", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>'),
+            lrow("点击分组后界面卡住", "TK-20871 · 工作项话题", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>'),
+            f'<div class="g10h">任务<span>3</span></div>',
+            lrow("复测 TK-20855", "浏览器复测中 · 4 分钟", f'<span style="width:28px;display:flex;justify-content:center">{dot("teal")}</span>'),
+            lrow("R-112 审批单加导出", "改代码 · 第 3 / 6 步", f'<span style="width:28px;display:flex;justify-content:center">{dot("teal")}</span>'),
+            lrow("TK-20871 第 2 轮", "交付了 · 等你审核", f'<span style="width:28px;display:flex;justify-content:center">{dot("blue")}</span>'),
+            '<div class="g10h">定时</div>',
+            lrow("每天 09:00 早报", "工作日 · 下次明天 09:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>'),
+            lrow("每周五 发布回顾", "下次 12 月 19 日 17:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>'),
+            '</section>']
 
     def tk(tid, state, stc, btn="去审核", sec=False):
         t = T[tid]
-        return trow(t, right_override="").replace('<span class="d10 ell"', f'<span class="tag tg-{stc}" style="height:17px;font-size:10.5px">{state}</span><span class="d10 ell"', 1).replace('</div></div>', f'</div></div>', 1)[:-12] + f'</div><span class="go{" sec" if sec else ""}" style="align-self:center">{btn}</span></div>'
+        return trow(t, right_override="").replace('<span class="d10 ell"', f'<span class="tag tg-{stc}" style="height:17px;font-size:10.5px">{state}</span><span class="d10 ell"', 1)[:-12] + f'</div><span class="go{" sec" if sec else ""}" style="align-self:center">{btn}</span></div>'
+
+    ai_line = lambda s: f'<div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px">{I("spark",12)}</span><span class="f12 t3">{s}</span></div>'
+    stat = lambda n, l, c="var(--text)": f'<div class="col" style="flex:1;padding:10px 12px;border-radius:12px;background:var(--fill)"><span class="f20 w7 num" style="color:{c};font-size:20px">{n}</span><span class="f12 t3">{l}</span></div>'
+    step = lambda txt, s: (f'<span class="row g6 f12 w6" style="color:var(--ink-green)">{CK()}{txt}</span>' if s == "ok" else
+                           f'<span class="row g6 f12 w6" style="color:var(--ink-teal)"><span class="ck" style="background:var(--btn-run-bg);box-shadow:0 0 0 4px color-mix(in srgb,var(--teal) 22%,transparent)">{I("loader",11,2.6)}</span>{txt}</span>' if s == "run" else
+                           f'<span class="row g6 f12 t3"><span class="ck" style="background:var(--fill)"></span>{txt}</span>')
+    bar = lambda c: f'<span style="width:22px;height:2px;background:{c}"></span>'
 
     main = f'''<main class="glass pn grow" style="min-width:0">
   <div class="row g10" style="padding:14px 22px;border-bottom:1px solid var(--hair)">
     <span class="orb" style="width:30px;height:30px">{I("spark",15,style="color:#fff")}</span>
-    <span class="f16 w7">现在有哪些单在等我？</span><span class="grow"></span>
-    <span class="cc-select cc-select-sm">{I("layers",13)}<span class="cc-sel-val">关联：全局 · 我的工单</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",13)}</span></span>
+    <div class="col" style="gap:1px"><span class="f16 w7">主对话</span><span class="f12 t3">林某的 AI 同事 · 记得你说过的事，按你的权限办事</span></div><span class="grow"></span>
     <span class="cc-pill">{I("monitor",13)}手机上可继续</span>
   </div>
-  <div class="col g14 grow" style="padding:14px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 60px);mask-image:linear-gradient(180deg,transparent 0,#000 60px)">
-    <div class="me">哪几张在等我审核？。</div>
+  <div class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 24px);mask-image:linear-gradient(180deg,transparent 0,#000 24px)">
+    <div class="divd">今天 09:00 · 早报</div>
     <div class="col g8">
-      <div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px">{I("spark",12)}</span><span class="f12 t3">AI 助手 · 查了你名下 8 张工单的最新一轮验证记录</span></div>
-      <div class="f14" style="line-height:1.6">有 <b>2 张</b>待你审核。按浏览器验证情况排序，<b style="color:var(--ink-orange)">执行受阻</b>的放在最前：</div>
-      <div class="card" style="padding:4px;width:640px">
-        {tk("20855","执行受阻","o","处理")}
-        {tk("20871","已通过 3/4","g")}
+      {ai_line("AI 同事 · 早上好，林某。昨天下班到现在：")}
+      <div class="card" style="width:660px;padding:14px">
+        <div class="row g10">{stat("5", "新进的单 · 团队同事分诊了 4 张")}{stat("2", "等你审核", "var(--ink-blue)")}{stat("1", "昨晚修好", "var(--ink-green)")}</div>
+        <div class="row g8 f12 t3" style="margin-top:10px"><span class="grow">分诊没把握的 1 张在「收单」里等人认领</span><span class="lnk">看今天进的单 ›</span></div>
       </div>
-      <div class="f12 t3">另有 1 张修复中（结果未知），未计入。<span class="lnk">在工单列表中查看 ›</span></div>
     </div>
     <div class="me">TK-20855 用普通员工再测一次，重点看切换第二个周期。</div>
     <div class="col g8">
-      <div class="row g8"><span class="aid" style="width:22px;height:22px;border-radius:7px">{I("spark",12)}</span><span class="f12 t3">AI 助手 · 已代你在 TK-20855 补充条件</span></div>
-      <div class="card" style="width:640px;padding:14px 16px">
-        <div class="row g8"><span class="sc10 sc-j">Jira</span><span class="f14 w7 grow">进度条切换周期不刷新 · 第 2 轮复测</span><span class="f12 t3">发起人 林某 · 14:26</span></div>
-        <div class="f13 t2" style="margin-top:6px">补充条件：<b style="color:var(--text)">普通员工</b> · 重点检查<b style="color:var(--text)">切换到第二个周期</b>后进度条是否刷新</div>
-        <div class="row g10" style="margin-top:12px">
-          <span class="row g6 f12 w6" style="color:var(--ink-green)">{CK()}已提交给 Bot-02</span><span style="width:28px;height:2px;background:var(--green)"></span>
-          <span class="row g6 f12 w6" style="color:var(--ink-teal)"><span class="ck" style="background:var(--btn-run-bg);box-shadow:0 0 0 4px color-mix(in srgb,var(--teal) 22%,transparent)">{I("loader",11,2.6)}</span>正在执行 · 浏览器复测</span><span style="width:28px;height:2px;background:var(--hair)"></span>
-          <span class="row g6 f12 t3"><span class="ck" style="background:var(--fill)"></span>已有验证结果</span>
-          <span class="grow"></span><span class="f12 lnk">在工单中查看 ›</span>
-        </div>
+      {ai_line("AI 同事 · 开了一个任务，在独立的电脑上跑，不占你的电脑")}
+      <div class="card" style="width:660px;padding:14px 16px">
+        <div class="row g8"><span class="sc10 sc-j">Jira</span><span class="f14 w7 grow">复测 TK-20855 · 进度条切换周期不刷新</span><span class="tag tg-t" style="height:20px">进行中</span></div>
+        <div class="row g8" style="margin-top:12px">{step("开好电脑","ok")}{bar("var(--green)")}{step("登录普通员工","ok")}{bar("var(--green)")}{step("浏览器复测","run")}{bar("var(--hair)")}{step("系统判定","todo")}</div>
+        <div class="row g8" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--hair)"><span class="f12 t3 grow">最后活动 14:31 · 已跑 4 分钟</span><button class="cc-btn cc-btn-sm cc-btn-sec">{I("eye",13)}看画面</button><button class="cc-btn cc-btn-sm cc-btn-sec">{I("msgq",13)}插话</button><button class="cc-btn cc-btn-sm cc-btn-red">停止</button></div>
+      </div>
+    </div>
+    <div class="me">顺便把 TK-20790 打回，撤回场景没复测。</div>
+    <div class="col g8">
+      {ai_line("AI 同事 · 打回要你确认")}
+      <div class="card" style="width:660px;padding:14px 16px;border-color:color-mix(in srgb,var(--blue) 35%,var(--stroke))">
+        <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-pri-bg)">{I("undo",13)}</span><span class="f14 w7 grow">打回 TK-20790 · 审批单撤回后状态错乱</span><span class="f12 t3">14:32 · 15 分钟内有效</span></div>
+        <div class="f13 t2" style="margin-top:8px;line-height:1.6">打回第 1 轮，Bot 按意见重修。意见：<b style="color:var(--text)">撤回场景没复测，请补一次撤回后再提交的检查</b></div>
+        <div class="row g8" style="margin-top:10px"><span class="row g6 f12" style="color:var(--ink-purple)">{I("spark",12)}AI 说明：你在上面说「撤回场景没复测」，意见照这句写</span><span class="grow"></span><button class="cc-btn cc-btn-sm cc-btn-sec">取消</button><button class="cc-btn cc-btn-sm cc-btn-pri">确认打回</button></div>
       </div>
     </div>
   </div>
   <div style="padding:6px 40px 18px">
-    <div class="row g8" style="margin-bottom:10px"><span class="sug">{I("spark",12,style="color:var(--ink-purple)")}本周哪些 Bug 修复失败过？</span><span class="sug">{I("spark",12,style="color:var(--ink-purple)")}今天 Tita 收单正常吗？</span><span class="sug">{I("spark",12,style="color:var(--ink-purple)")}TK-20790 测试和正式各是什么版本</span></div>
-    <div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">问所有工单、发布、收单情况，或让 AI 帮你办…</span>{I("mic",17,style="color:var(--text-3)")}{I("paperclip",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div>
+    <div class="row g8" style="margin-bottom:10px"><span class="sug">{I("spark",12,style="color:var(--ink-purple)")}今天进了哪些单？</span><span class="sug">{I("spark",12,style="color:var(--ink-purple)")}R-112 做到哪了？</span><span class="sug">{I("spark",12,style="color:var(--ink-purple)")}本周哪些 Bug 修复失败过？</span></div>
+    <div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">跟 AI 同事说：查单、改代码、发测试…</span>{I("mic",17,style="color:var(--text-3)")}{I("paperclip",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div>
   </div>
 </main>'''
 
+    def dec(icon, bg, title, sub, btn, sec=False):
+        return f'<div class="row g10" style="padding:8px 0">{"" }<span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:{bg}">{I(icon,15)}</span><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{title}</span><span class="f12 t3 ell">{sub}</span></div><span class="go{" sec" if sec else ""}">{btn}</span></div>'
+
+    def run(title, sub, pct):
+        return f'<div style="padding:8px 0"><div class="row g8">{dot("teal")}<span class="f13 w6 grow ell">{title}</span><span class="f12 t3">{sub}</span></div><span class="pg10"><i style="width:{pct}%"></i></span></div>'
+
     right = aside(
-        f'''<div class="card" style="padding:12px 14px"><div class="mini">当前关联</div>
-  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#5E8BFF,#B157F0)">{I("layers",16)}</span><div class="grow"><div class="f13 w6">全局 · 我的工单</div><div class="f12 t3">8 张 · 3 个项目</div></div><span class="f12 lnk">切换</span></div>
-  <div class="f12 t3" style="margin-top:10px;line-height:1.6">从工单、项目或设置页进入时，这里会显示对应对象。</div></div>''',
-        f'''<div class="card" style="padding:12px 14px"><div class="mini">本段对话已执行</div>
-  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--green)"></span><i></i></div><div style="padding-bottom:8px"><div class="f13 w6">查询待审核工单</div><div class="f12 t3">只读 · 8 张 · 14:20</div></div></div>
-  <div class="tlx"><div class="rail"><span class="bul" style="background:var(--teal);box-shadow:0 0 0 4px color-mix(in srgb,var(--teal) 20%,transparent)"></span></div><div><div class="f13 w6">TK-20855 发起复测</div><div class="f12 t3">已提交给 Bot-02 · 执行中</div></div></div></div>''',
-        f'''<div class="card" style="padding:12px 14px"><div class="mini">按你的权限办事</div>
-  <div class="kv2"><span class="t2">查询</span><span class="f12 t3">直接回答</span></div>
-  <div class="kv2"><span class="t2">单项操作</span><span class="f12 t3">对象明确就办</span></div>
-  <div class="kv2"><span class="t2">批量审核 · 改规则</span><span class="f12" style="color:var(--ink-orange)">先列影响再确认</span></div>
-  <div class="kv2"><span class="t2">可见项目</span><span class="f12 t3">审批 · OKR · 考勤</span></div></div>''')
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6">等你决定<span class="tag tg-b" style="height:18px;font-size:10.5px">3</span></div>
+  {dec("review","var(--btn-pri-bg)","审核 TK-20871","第 2 轮交付 · 验证 3/4","去审核")}
+  <div style="border-top:1px solid var(--hair)"></div>
+  {dec("undo","var(--btn-pri-bg)","确认打回 TK-20790","15 分钟内有效","看卡",True)}
+  <div style="border-top:1px solid var(--hair)"></div>
+  {dec("help","var(--btn-warn-bg)","R-112 在问你","导出要不要带附件？","回答",True)}</div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">进行中的任务</span><span class="f12 lnk" style="font-weight:500">全部 ›</span></div>
+  {run("复测 TK-20855","浏览器复测",62)}
+  {run("R-112 审批单加导出","第 3 / 6 步",45)}</div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">我的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("monitor",16)}</span><div class="col grow" style="gap:1px"><span class="f13 w6">休眠中</span><span class="f12 t3">要开浏览器、跑命令时自动唤醒</span></div></div>
+  <div class="kv2" style="margin-top:6px"><span class="t2">上次用</span><span class="f12 t3">昨天 18:20 · 打开测试环境</span></div>
+  <div class="kv2"><span class="t2">登录状态</span><span class="f12 t3">保留 Tita、Jira</span></div></div>''')
     return "".join(left) + main + right
 
 
@@ -1697,7 +1724,7 @@ html:not(.dark) .el .no{color:#fff}
       <div style="height:1px;background:var(--hair);margin:11px 0"></div>
       <div class="row g8 f12 t2">{I("msgq",14,style="color:var(--text-3)")}需要权限请联系项目管理员</div>
     </div>
-    <div class="f12 t3" style="line-height:1.6;padding:0 2px">工单列表、搜索和 AI 助手里也查不到这张单。</div>
+    <div class="f12 t3" style="line-height:1.6;padding:0 2px">工单列表、搜索和 AI 同事里也查不到这张单。</div>
     <button class="abtn a-sec" style="height:36px;justify-content:center">回到我的工单</button>
   </div>
 </div>'''
@@ -2456,7 +2483,7 @@ html:not(.dark) .el .no{color:#fff}
   <div class="eh">「我的 · 修复中」里没有「导出」</div>
   <div class="f13 t2" style="margin-top:6px">搜的是标题、工单号和原单内容</div>
   <div class="row g8" style="margin-top:14px"><span class="btn2 sm a-pri">在全部里找 · 2 张</span><span class="btn2 sm a-sec" style="background:var(--fill)">清除筛选</span></div>
-  <div class="row g8 f12 t2" style="margin-top:16px;padding:8px 10px;border-radius:10px;background:var(--fill)">{I("spark",13,style="color:var(--ink-purple)")}<span class="grow">也可以问 AI 助手：「上周和导出有关的单」</span></div>
+  <div class="row g8 f12 t2" style="margin-top:16px;padding:8px 10px;border-radius:10px;background:var(--fill)">{I("spark",13,style="color:var(--ink-purple)")}<span class="grow">也可以问 AI 同事：「上周和导出有关的单」</span></div>
   <div class="f12 t3" style="margin-top:8px">已完成的单也能搜到；没有权限的单不显示</div>
 </div>'''
 
@@ -2501,7 +2528,7 @@ html:not(.dark) .el .no{color:#fff}
 
 
 def p_empty2():
-    """空状态第二张：AI 助手第一次打开 · 紧急回滚没有可回滚的 · 代码改动还没提交 · 工单发布还没开始。同一套画板。"""
+    """空状态第二张：AI 同事第一次打开 · 紧急回滚没有可回滚的 · 代码改动还没提交 · 工单发布还没开始。同一套画板。"""
     css = p_empty()[1] + """
 .ask{padding:10px 12px;border-radius:12px;background:var(--fill);font-size:12.5px;line-height:1.5;display:flex;gap:8px;align-items:flex-start}
 .ask .k{flex:none;height:18px;padding:0 6px;border-radius:5px;font-size:10.5px;font-weight:700;display:inline-flex;align-items:center}
@@ -2521,25 +2548,25 @@ def p_empty2():
         return f'''<header class="thead"><div class="row g10"><span class="appic ic-tita" style="width:32px;height:32px;font-size:9px;border-radius:9px">TITA</span>
 <div class="col grow" style="min-width:0"><h1 class="ell">{title}</h1><div class="f12 t3 ell" style="margin-top:1px">{tid} · {meta}</div></div>{pill}</div>{tb}</header>'''
 
-    # 1 AI 助手 · 第一次打开
-    left1 = f'''<div class="ml"><div class="hd"><b class="grow">AI 助手</b></div>
-<div class="row g6" style="margin:0 4px 4px;height:28px;padding:0 9px;border-radius:var(--r-sm);background:var(--well);border:1px solid var(--hair);color:var(--text-3)">{I("search",12)}<span class="f12">搜索对话</span></div>
-<div class="ph"></div><div class="ph"></div><div class="ph s"></div>
-<div class="f11 t3" style="padding:10px 6px 0;line-height:1.5">问过的会留在这里，下次接着问</div><span class="grow"></span></div>'''
+    # 1 AI 同事 · 第一次打开（首屏）
+    left1 = f'''<div class="ml"><div class="hd"><b class="grow">AI 同事</b></div>
+<div class="row g6" style="margin:0 4px 6px;padding:7px 8px;border-radius:10px;background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff"><span class="orb" style="width:22px;height:22px">{I("spark",11,style="color:#fff")}</span><span class="f12 w6 grow">主对话</span></div>
+<div class="ph"></div><div class="ph s"></div>
+<div class="f11 t3" style="padding:10px 6px 0;line-height:1.5">话题、任务和定时会列在这里</div><span class="grow"></span></div>'''
     def ask(k, kc, t):
         return f'<div class="ask"><span class="k tag tg-{kc}">{k}</span><span class="grow">{t}</span></div>'
     t1 = left1 + f'''<div class="ec">
   <span class="orb" style="width:52px;height:52px">{I("spark",24,style="color:#fff")}</span>
-  <div class="eh">有事直接说</div>
-  <div class="f13 t2" style="margin-top:6px">能做的和页面上一样，按你的权限来</div>
+  <div class="eh">我是你的 AI 同事</div>
+  <div class="f13 t2" style="margin-top:6px">查单、改代码、发测试都可以直接说；要动东西会先问你</div>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px">
-    {ask("查","b","哪几张在等我审核？")}
-    {ask("办","p","把 TK-20871 打回，写明还差什么")}
-    {ask("查","b","今天 Tita 收单正常吗？")}
-    {ask("问","t","TK-20855 为什么打包失败")}
+    {ask("查","b","今天进了哪些单？")}
+    {ask("办","p","用普通员工复测 TK-20871")}
+    {ask("定时","t","每天 9 点给我发早报")}
+    {ask("问","b","R-112 做到哪了？")}
   </div>
-  <div class="row g8" style="margin-top:12px;height:38px;padding:0 6px 0 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)"><span class="f13 t3 grow">问 AI 助手…</span><span class="chip2" style="height:26px;font-size:11.5px">关联：全局</span><span class="ic-box" style="width:28px;height:28px;border-radius:9px;background:linear-gradient(160deg,#5AA0FF,#1F6FFF)">{I("arrowup",14,2.4)}</span></div>
-  <div class="f12 t3" style="margin-top:8px">说的不清楚是哪张单时，会先问你</div>
+  <div class="row g8" style="margin-top:12px;height:38px;padding:0 6px 0 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)"><span class="f13 t3 grow">跟 AI 同事说…</span><span class="ic-box" style="width:28px;height:28px;border-radius:9px;background:linear-gradient(160deg,#5AA0FF,#1F6FFF)">{I("arrowup",14,2.4)}</span></div>
+  <div class="f12 t3" style="margin-top:8px">按你的权限办事；说不清是哪张单时会先问你</div>
 </div>'''
 
     # 2 紧急回滚 · 没有可回滚的
@@ -2581,7 +2608,7 @@ def p_empty2():
   <div class="f12 t3" style="margin-top:14px">第 1 轮被你打回，没有发布过</div>
 </div>'''
 
-    body = '<div class="eb">' + tile(1, "AI 助手 · 第一次打开", "还没有任何对话", t1) + tile(2, "紧急回滚 · 没有可回滚的", "这个环境只发布过一次", t2) \
+    body = '<div class="eb">' + tile(1, "AI 同事 · 第一次打开", "首屏 · 还没有任何对话", t1) + tile(2, "紧急回滚 · 没有可回滚的", "这个环境只发布过一次", t2) \
         + tile(3, "代码改动 · 还没提交", "Bot 修复中，这一轮还没改完", t3, True) + tile(4, "工单 · 发布 · 还没开始", "审核通过之前", t4, True) + "</div>"
     return (body, css)
 
@@ -3130,7 +3157,7 @@ def p_connectors():
 
 
 PAGES = {
-    "ai": ("AI 助手", "ai", p_ai()),
+    "ai": ("AI 同事", "ai", p_ai()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
     "evidence": ("证据", "chat", p_evidence()),

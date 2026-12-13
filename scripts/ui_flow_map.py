@@ -133,7 +133,7 @@ def _pc_dock_pins(skip: str | tuple | set = "") -> list[dict]:
     """PC 左侧 Dock（7 大入口，DOM 实测于 apple-chat.html?v=10&sel=5&ic=3 及全部 v5 页面 `2.4, y, 3.2, 5.1`）。"""
     ex = _skips(skip)
     items = [
-        ("ai", 9.0, "g_ai", "Dock #1 · AI 助手", "info"),
+        ("ai", 9.0, "g_ai", "Dock #1 · AI 同事", "info"),
         ("chat", 17.3, "tk_main", "Dock #2 · 工单对话", "ok"),
         ("pub", 23.8, "rel_dock", "Dock #3 · 全局发布", "ok"),
         ("rb", 30.2, "rel_rb", "Dock #4 · 紧急回滚", "warn"),
@@ -189,7 +189,7 @@ def _m_tabbar_pins(px: float, skip: str | tuple | set = "") -> list[dict]:
     """移动端底部 5-Tab 悬浮栏（`px` 为所在手机偏移 `0 / 31.0 / 62.0`）。"""
     ex = _skips(skip)
     tabs = [
-        ("ai", px + 8.6, "m_home", "Tab #1 · AI 助手", "info"),
+        ("ai", px + 8.6, "m_home", "Tab #1 · AI 同事", "info"),
         ("chat", px + 13.0, "m_home", "Tab #2 · 工单", "ok"),
         ("pub", px + 17.4, "m_rel", "Tab #3 · 发布", "ok"),
         ("rb", px + 21.8, "m_rb", "Tab #4 · 回滚", "warn"),
@@ -605,7 +605,7 @@ JOURNEYS = [
                             pin(24.1, 40.2, 5.6, 3.1, "g_set_src", "去来源采集", "info"),
                             pin(66.5, 29.4, 8.0, 3.1, "tk_main", "在全部里找 · 2 张", "ok"),
                             pin(75.0, 29.4, 4.8, 3.1, "tk_main", "清除筛选", "warn"),
-                            pin(68.7, 35.1, 26.7, 2.1, "g_ai", "问 AI 助手查单", "info"),
+                            pin(68.7, 35.1, 26.7, 2.1, "g_ai", "问 AI 同事查单", "info"),
                             pin(43.3, 84.0, 3.2, 3.1, "g_set_proj", "去填发布配置", "warn"),
                             pin(77.4, 80.4, 7.7, 3.2, "g_skimp", "导入 Skill", "info"),
                         ],
@@ -615,14 +615,14 @@ JOURNEYS = [
                         "② AI / 回滚 / Diff / 发布空态",
                         "reference/images/pages/PC-空状态-2",
                         pins=[
-                            pin(18.8, 37.5, 25.8, 3.2, "g_ai", "进入全局 AI 助手", "info"),
+                            pin(17.9, 38.4, 29.4, 3.4, "g_ai", "跟 AI 同事说一句 → 主对话", "info"),
                             pin(51.8, 17.1, 11.9, 3.1, "rel_rb", "切测试环境查可回滚版本", "info"),
                             pin(66.5, 32.2, 4.8, 3.1, "rel_rb", "换个应用查回滚", "warn"),
                             pin(71.9, 32.2, 5.6, 3.1, "rel_dock", "看测试环境发布", "info"),
                             pin(22.4, 87.6, 6.5, 3.1, "tk_working", "去对话看 Bot 进度", "ok"),
                             pin(71.5, 88.2, 5.6, 3.1, "tk_main", "去审核代码", "ok"),
                         ],
-                        note="涵盖首次打开 AI 助手、只发布过一次无历史可回滚、修复中无 Diff、未通过审无发布。",
+                        note="涵盖首次打开 AI 同事（首屏）、只发布过一次无历史可回滚、修复中无 Diff、未通过审无发布。",
                     ),
                 ],
             ),
@@ -1024,22 +1024,21 @@ JOURNEYS = [
         "rows": 4,
         "nodes": [
             node(
-                "g_dock", 1, 2, "左侧 Dock (7 大入口)", "AI助手 / 对话 / 发布 / 回滚 / Skills / 插件市场 / 设置", "done", "全局导航", "layers",
+                "g_dock", 1, 2, "左侧 Dock (7 大入口)", "AI 同事 / 对话 / 发布 / 回滚 / Skills / 插件市场 / 设置", "done", "全局导航", "layers",
                 "reference/images/PC-主界面",
-                [("info", "#1 AI 助手（全局）", "g_ai"), ("ok", "#2 对话 / #3 发布 / #4 回滚", "rel_dock"), ("info", "#5 Skills（规则治理）", "g_skills"), ("warn", "#6 插件市场（固定设置上方）", "g_market"), ("ok", "#7 设置（8 个子菜单）", "g_set_conn")],
+                [("info", "#1 AI 同事（首屏）", "g_ai"), ("ok", "#2 对话 / #3 发布 / #4 回滚", "rel_dock"), ("info", "#5 Skills（规则治理）", "g_skills"), ("warn", "#6 插件市场（固定设置上方）", "g_market"), ("ok", "#7 设置（8 个子菜单）", "g_set_conn")],
                 "直接点击截图左侧 Dock 栏任一图标即可直达对应全局模块。",
                 pins=_pc_dock_pins(),
             ),
             node(
-                "g_ai", 2, 1, "AI 助手（全局）", "跨单问进度、收单异常、对话里直点待办/发布", "done", "PC 主页", "spark",
-                "reference/images/pages/PC-AI助手",
-                [("ok", "点「处理」 → 受阻执行日志", "tk_errlog"), ("ok", "点「去审核 / 在工单列表中查看」 → 主界面", "tk_main"), ("ok", "点「在工单中查看 ›」 → 工单发布", "rel_tk"), ("info", "点「新对话」 → 首次无对话空状态", "tk_empty:1")],
+                "g_ai", 2, 1, "AI 同事 · 主对话（首屏）", "打开就是主对话：早报、任务卡、确认卡；右栏等你决定", "done", "PC 主页", "spark",
+                "reference/images/pages/PC-AI同事",
+                [("ok", "点「去审核」 → 主界面", "tk_main"), ("ok", "点「看今天进的单 ›」 → 工单列表", "tk_main"), ("info", "点「新话题」 → 首次无对话空状态", "tk_empty:1")],
                 pins=[
                     pin(84.4, 2.1, 10.9, 2.9, "g_set_src", "Tita 采集失败 → 来源采集", "warn", below=True),
-                    pin(19.5, 9.2, 5.3, 3.1, "tk_empty:1", "新对话（首次空状态参考）", "info"),
-                    pin(70.1, 45.0, 3.2, 3.1, "tk_errlog", "处理验证受阻工单 → 报错日志", "warn"),
-                    pin(45.2, 58.0, 7.4, 1.7, "tk_main", "在工单列表中查看 ›", "info"),
-                    pin(67.5, 79.4, 5.7, 2.1, "rel_tk", "在工单中查看 › → 工单发布", "ok"),
+                    pin(19.4, 9.3, 5.4, 3.0, "tk_empty:1", "新话题（首次空状态参考）", "info"),
+                    pin(69.0, 29.4, 5.6, 1.7, "tk_main", "看今天进的单 › → 工单列表", "info"),
+                    pin(92.3, 15.1, 4.0, 2.8, "tk_main", "去审核 TK-20871 → 主界面", "ok"),
                 ] + _pc_dock_pins("ai"),
             ),
             node(
@@ -1289,7 +1288,7 @@ JOURNEYS = [
             ),
         ],
         "edges": [
-            edge("g_dock", "g_ai", "点 #1 AI 助手", "info", False, "right", "left"),
+            edge("g_dock", "g_ai", "点 #1 AI 同事", "info", False, "right", "left"),
             edge("g_dock", "g_skills", "点 #5 Skills", "ok", False, "right", "left"),
             edge("g_dock", "g_market", "点 #6 插件市场", "warn", False, "right", "left"),
             edge("g_dock", "g_set_conn", "点 #7 设置", "ok", False, "right", "left"),
@@ -1449,7 +1448,7 @@ JOURNEYS = [
                             pin(15.5, 63.7, 7.1, 2.0, "m_set:0", "P1 去来源采集看看 ›", "info"),
                             pin(57.3, 49.5, 3.4, 2.8, "m_onboard", "P2 发布配置去填", "warn"),
                         ] + _m_tabbar_pins(0.0, "chat") + _m_tabbar_pins(31.0, "pub") + _m_tabbar_pins(62.0, "ai"),
-                        note="收单就绪无新单、尚未有发布记录、首次打开 AI 助手。",
+                        note="收单就绪无新单、尚未有发布记录、首次打开 AI 同事（首屏）。",
                     ),
                     variant(
                         "④ 移动端空状态 2 (3 屏)",
@@ -1484,20 +1483,19 @@ JOURNEYS = [
                 ],
             ),
             node(
-                "m_home", 2, 2, "移动端 · 首页 3 屏", "工单列表 / 工单对话(吸底审核) / AI 助手", "done", "移动端核心", "chat",
+                "m_home", 2, 2, "移动端 · 首页 3 屏", "AI 同事主对话（首屏）/ 工单列表 / 工单对话(吸底审核)", "done", "移动端核心", "chat",
                 "reference/images/移动端",
-                [("ok", "P1 点右上头像「林」 → 设置页", "m_set:0"), ("warn", "P1 点「李娜 · Bot 在问你」 → 提问屏", "m_code"), ("info", "P2 切「改动/证据/日志/发布」", "m_code"), ("ok", "P2 点「打回 / 审核通过」", "m_rules")],
+                [("ok", "P1 点「等你决定 3」 → 工单列表（P2）", "m_home"), ("ok", "P2 点右上头像「林」 → 设置页", "m_set:0"), ("warn", "P2 点「李娜 · Bot 在问你」 → 提问屏", "m_code"), ("info", "P3 切「改动/证据/日志/发布」", "m_code"), ("ok", "P3 点「打回 / 审核通过」", "m_rules")],
                 pins=[
-                    pin(28.1, 13.4, 2.6, 3.8, "m_set:0", "P1 点头像「林」 → 设置页", "info", below=True),
-                    pin(7.7, 40.7, 22.6, 6.6, "m_home", "P1 点「王芳」→ 工单对话（P2）", "ok"),
-                    pin(7.7, 47.2, 22.6, 6.6, "m_evid", "P1 点「陈晨」→ 受阻报错", "warn"),
-                    pin(7.7, 58.9, 22.6, 6.6, "m_code", "P1 点「李娜」→ Bot 在问你", "warn"),
-                    pin(38.1, 12.0, 3.6, 4.4, "m_home", "P2 ‹ 工单返回列表", "info", below=True),
-                    pin(38.7, 75.9, 9.0, 4.4, "m_code", "P2 吸底「打回」Sheet", "gap"),
-                    pin(48.5, 75.9, 12.8, 4.4, "m_rules", "P2 吸底「审核通过」（未测项确认）", "ok"),
-                    pin(69.7, 58.1, 22.6, 7.4, "m_home", "P3 AI 回答「去审核」→ 工单对话", "ok"),
-                    pin(69.7, 65.5, 22.6, 7.4, "m_evid", "P3 AI 回答「处理」→ 受阻单", "warn"),
-                ] + _m_seg_pins(31.0, 23.6, "chat") + _m_tabbar_pins(0.0, "chat") + _m_tabbar_pins(62.0, "ai"),
+                    pin(7.4, 19.4, 6.5, 2.5, "m_home", "P1 点「等你决定 3」→ 工单列表（P2）", "ok"),
+                    pin(59.1, 13.4, 2.6, 3.8, "m_set:0", "P2 点头像「林」 → 设置页", "info", below=True),
+                    pin(38.7, 40.7, 22.6, 6.6, "m_home", "P2 点「王芳」→ 工单对话（P3）", "ok"),
+                    pin(38.7, 47.2, 22.6, 6.6, "m_evid", "P2 点「陈晨」→ 受阻报错", "warn"),
+                    pin(38.7, 58.9, 22.6, 6.6, "m_code", "P2 点「李娜」→ Bot 在问你", "warn"),
+                    pin(69.1, 12.0, 3.6, 4.4, "m_home", "P3 ‹ 工单返回列表", "info", below=True),
+                    pin(69.7, 75.9, 9.0, 4.4, "m_code", "P3 吸底「打回」Sheet", "gap"),
+                    pin(79.5, 75.9, 12.8, 4.4, "m_rules", "P3 吸底「审核通过」（未测项确认）", "ok"),
+                ] + _m_seg_pins(62.0, 23.6, "chat") + _m_tabbar_pins(31.0, "chat") + _m_tabbar_pins(0.0, "ai"),
             ),
             node(
                 "m_code", 3, 1, "代码改动 · 打回 · Bot 提问 (3 屏)", "单列 Diff · 选中行问 AI · 打回 Sheet", "done", "移动端 3 屏", "code",
