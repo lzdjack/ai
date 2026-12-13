@@ -21,7 +21,6 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
-import { itemError } from './assistant-map.ts';
 import { errText } from './onboarding-parts.tsx';
 import { shortTime } from './ticket-map.ts';
 
@@ -353,4 +352,12 @@ function PluginBody(p: {
       ) : null}
     </>
   );
+}
+
+/** An item's reason on a confirm card: the server's error words, or a plain sentence. */
+function itemError(code: string | null, t: Translate): string {
+  if (!code) return '';
+  const key = `error.${code}`;
+  const text = t(key);
+  return text === key ? t('error.assistant_action.item_failed') : text;
 }

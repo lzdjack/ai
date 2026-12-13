@@ -1,0 +1,1076 @@
+// AI 同事页（01 §4；定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2 第 1 格）：左栏主对话和话题，中间是会话，
+// 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
+import type {
+  AiApprovalCard,
+  AiConstraint,
+  AiItem,
+  AiSessionSummary,
+  TicketSummary,
+} from '@cloudcraft/core-protocol';
+import {
+  ArrowUpIcon,
+  BranchIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  CopyIcon,
+  ExternalIcon,
+  HelpIcon,
+  HistoryIcon,
+  LoaderIcon,
+  MessageIcon,
+  PlusIcon,
+  RefreshIcon,
+  ReviewIcon,
+  ScrollArea,
+  SearchIcon,
+  Seg,
+  ShieldCheckIcon,
+  SparkleIcon,
+  WarnIcon,
+  useT,
+  type Translate,
+} from '@cloudcraft/ui-kit';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  AiRefused,
+  useAiSession,
+  useAiSessions,
+  type AiCalls,
+  type AiLive,
+  type AiSessionModel,
+} from './ai-data.ts';
+import {
+  answerEnds,
+  decisionsOf,
+  examplesOf,
+  sessionSub,
+  suggestionsOf,
+  ticketNo,
+  type AiExample,
+} from './ai-colleague-map.ts';
+import { shortTime } from './ticket-map.ts';
+
+const KIND = { look: 'b', do: 'p', why: 't' } as const;
+
+export function AiOrb({ size }: { size: number }) {
+  return (
+    <span className="aic-orb" style={{ width: size, height: size }}>
+      <SparkleIcon width={Math.round(size * 0.46)} height={Math.round(size * 0.46)} />
+    </span>
+  );
+}
+
+/** 有这个词条用它，没有用备用的（原因、工具名可能比词条多） */
+const tOr = (t: Translate, key: string, other: string, v?: Record<string, string | number>) => {
+  const s = t(key, v);
+  return s === key ? t(other, v) : s;
+};
+
+const errorOf = (e: unknown, t: Translate) =>
+  e instanceof AiRefused
+    ? tOr(t, `aic.refused.${e.reason}`, 'aic.refused.other')
+    : t('aic.refused.other');
+
+// ---------- 左栏 ----------
+
+function SessionRow(p: {
+  on: boolean;
+  lead: ReactNode;
+  title: string;
+  sub: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`row g10 aic-row${p.on ? ' is-on' : ''}`}
+      aria-current={p.on || undefined}
+      onClick={p.onClick}
+    >
+      {p.lead}
+      <span className="col grow aic-row-txt">
+        <span className="f13 w6 ell">{p.title}</span>
+        <span className="f11 t3 ell aic-row-sub">{p.sub}</span>
+      </span>
+    </button>
+  );
+}
+
+export function AiSessionsColumn(p: {
+  sessions: AiSessionSummary[] | null;
+  selected: string | null;
+  /** 还什么都没有：只有主对话，下面留出位置 */
+  first: boolean;
+  workItemOf: (s: AiSessionSummary) => string | null;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+}) {
+  const t = useT();
+  const [q, setQ] = useState('');
+  const all = p.sessions ?? [];
+  const main = all.find((s) => s.kind === 'main');
+  const hit = (s: AiSessionSummary) =>
+    !q.trim() || (s.title ?? '').toLowerCase().includes(q.trim().toLowerCase());
+  const topics = all.filter((s) => s.kind === 'topic' && hit(s));
+  const tasks = all.filter((s) => s.kind === 'task' && hit(s));
+  return (
+    <section className="glass panel col aic-left">
+      <div className="row aic-left-hd">
+        <span className="f18 w7 grow">{t('aic.title')}</span>
+        {p.first ? null : (
+          <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onNew}>
+            <PlusIcon width={14} height={14} />
+            {t('aic.new_topic')}
+          </button>
+        )}
+      </div>
+      {p.first ? null : (
+        <label className="row g8 aic-search">
+          <SearchIcon width={14} height={14} />
+          <input
+            className="f12 grow"
+            value={q}
+            placeholder={t('aic.search')}
+            aria-label={t('aic.search')}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </label>
+      )}
+      <ScrollArea className="grow" style={{ minHeight: 0 }}>
+        {main ? (
+          <SessionRow
+            on={p.selected === main.id}
+            lead={<AiOrb size={28} />}
+            title={t('aic.main')}
+            sub={p.first ? '' : sessionSub(main, t, null)}
+            onClick={() => p.onSelect(main.id)}
+          />
+        ) : null}
+        {p.first ? (
+          <>
+            <div className="aic-ph" />
+            <div className="aic-ph is-s" />
+            <div className="f11 t3 aic-ph-note">{t('aic.first.list')}</div>
+          </>
+        ) : (
+          <>
+            {topics.length ? <div className="aic-gh">{t('aic.group.topics')}</div> : null}
+            {topics.map((s) => (
+              <SessionRow
+                key={s.id}
+                on={p.selected === s.id}
+                lead={
+                  <span className="aic-ic">
+                    <MessageIcon />
+                  </span>
+                }
+                title={s.title ?? t('aic.topic.untitled')}
+                sub={sessionSub(s, t, p.workItemOf(s))}
+                onClick={() => p.onSelect(s.id)}
+              />
+            ))}
+            {tasks.length ? (
+              <div className="aic-gh">
+                {t('aic.group.tasks')}
+                <span>{tasks.length}</span>
+              </div>
+            ) : null}
+            {tasks.map((s) => (
+              <SessionRow
+                key={s.id}
+                on={p.selected === s.id}
+                lead={
+                  <span className="aic-dotbox">
+                    <i className={`aic-dot${s.turn_state === 'idle' ? '' : ' is-run'}`} />
+                  </span>
+                }
+                title={s.title ?? t('aic.topic.untitled')}
+                sub={sessionSub(s, t, null)}
+                onClick={() => p.onSelect(s.id)}
+              />
+            ))}
+            {q.trim() && !topics.length && !tasks.length ? (
+              <div className="f12 t3 aic-ph-note">{t('aic.search_none', { q: q.trim() })}</div>
+            ) : null}
+          </>
+        )}
+      </ScrollArea>
+    </section>
+  );
+}
+
+// ---------- 中间：一条条 ----------
+
+function AiLine({ children }: { children: ReactNode }) {
+  return (
+    <div className="row g8">
+      <span className="aic-aid">
+        <SparkleIcon width={11} height={11} />
+      </span>
+      <span className="f12 t3">{children}</span>
+    </div>
+  );
+}
+
+function Act(p: { icon: ReactNode; label: string; onClick?: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      className="row g4 f12 aic-act"
+      disabled={p.disabled || !p.onClick}
+      onClick={p.onClick}
+    >
+      {p.icon}
+      {p.label}
+    </button>
+  );
+}
+
+/** 等人确认的卡：要做什么是系统写的，按钮 取消 / 确认 */
+export function AiCard(p: {
+  card: AiApprovalCard;
+  onDecide: (d: 'approved' | 'denied') => Promise<string | null>;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const left = Math.max(0, Math.round((Date.parse(p.card.expires_at) - Date.now()) / 60_000));
+  const go = (d: 'approved' | 'denied') => {
+    setBusy(true);
+    setNote(null);
+    p.onDecide(d)
+      .then(setNote)
+      .catch(() => setNote(t('aic.refused.other')))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="card aic-card">
+      <div className="row g8">
+        <span className="aic-card-ic">
+          <ShieldCheckIcon width={13} height={13} />
+        </span>
+        <span className="f14 w7 grow aic-card-what">{p.card.description}</span>
+        <span className="f12 t3">
+          {left >= 120
+            ? t('aic.card.valid_h', { n: Math.round(left / 60) })
+            : t('aic.card.valid_m', { n: Math.max(1, left) })}
+        </span>
+      </div>
+      <div className="row g8 aic-card-ft">
+        <span className={`f12 grow${note ? ' aic-warn' : ' t3'}`}>
+          {note ?? t('aic.card.note')}
+        </span>
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-sec"
+          disabled={busy}
+          onClick={() => go('denied')}
+        >
+          {t('aic.card.deny')}
+        </button>
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-pri"
+          disabled={busy}
+          onClick={() => go('approved')}
+        >
+          {t('aic.card.approve')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** 答复卡以后给人看的一句；null 表示这次算数 */
+export function decidedNote(
+  out: { status: string; decided_by_name: string | null },
+  t: Translate,
+): string | null {
+  if (out.status === 'done') return null;
+  if (out.decided_by_name && (out.status === 'approved' || out.status === 'denied'))
+    return t(`aic.card.by.${out.status}`, { name: out.decided_by_name });
+  return tOr(t, `aic.card.gone.${out.status}`, 'aic.card.gone.other');
+}
+
+function ToolLine({ item }: { item: AiItem }) {
+  const t = useT();
+  const name = item.tool?.name ?? '';
+  const failed = item.tool?.failed;
+  return (
+    <div className={`row g6 f12 aic-tool${failed ? ' is-failed' : ''}`}>
+      {failed ? <WarnIcon width={12} height={12} /> : <CheckIcon width={12} height={12} />}
+      {tOr(t, `aic.tool.${name}`, 'aic.tool.other')}
+      {failed ? ` · ${t('aic.tool.failed')}` : null}
+    </div>
+  );
+}
+
+function TurnEnd({ item }: { item: AiItem }) {
+  const t = useT();
+  const e = item.end;
+  if (!e) return null;
+  const doubt = e.calls.filter((c) => c.outcome === 'in_doubt').length;
+  const notRun = e.calls.filter((c) => c.outcome === 'not_run').length;
+  return (
+    <div className="row g6 f12 aic-end">
+      <WarnIcon width={12} height={12} />
+      {t(`aic.end.${e.reason}`)}
+      {notRun ? ` · ${t('aic.end.not_run', { n: notRun })}` : ''}
+      {doubt ? ` · ${t('aic.end.in_doubt', { n: doubt })}` : ''}
+    </div>
+  );
+}
+
+function Remember({ onRemember }: { onRemember: () => Promise<void> }) {
+  const t = useT();
+  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle');
+  return (
+    <button
+      type="button"
+      className="f12 aic-remember"
+      disabled={state === 'busy' || state === 'done'}
+      onClick={() => {
+        setState('busy');
+        onRemember().then(
+          () => setState('done'),
+          () => setState('failed'),
+        );
+      }}
+    >
+      {t(`aic.remember.${state}`)}
+    </button>
+  );
+}
+
+// ---------- 中间：会话 ----------
+
+export interface AiConversationProps {
+  model: AiSessionModel;
+  /** 主对话、话题 */
+  head: { kind: 'main'; me: string } | { kind: 'topic'; title: string; workItem: string | null };
+  /** 工作项话题：回到工单 */
+  onOpenWorkItem?: () => void;
+  /** 只在主对话：输入框上面的几句 */
+  suggestions?: string[];
+  onForked: (id: string) => void;
+  onRemember: (entryId: number) => Promise<void>;
+  /** 答卡以后（单子可能变了） */
+  onDecided?: () => void;
+}
+
+export function AiConversation(p: AiConversationProps) {
+  const t = useT();
+  const m = p.model;
+  const d = m.detail;
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<number | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  // 只在等人确认卡：输入框照常，不算正在回答（PC-AI同事）
+  const waiting = d?.turn?.state === 'waiting' && !!d.approvals.length;
+  const running = !!d?.turn && !waiting;
+  const items = d?.items ?? [];
+  const ends = useMemo(() => answerEnds(items), [items]);
+  const last = items.at(-1);
+  const tail = `${d?.session.id}:${last?.id}:${m.streaming?.text.length ?? 0}:${m.sent.length}:${d?.approvals.length}`;
+  useEffect(() => void end.current?.scrollIntoView({ block: 'end' }), [tail]);
+  useEffect(() => setError(null), [d?.session.id]);
+
+  const run = async (fn: () => Promise<unknown>, keep?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      if (keep !== undefined) setText('');
+    } catch (e) {
+      setError(errorOf(e, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = () => {
+    const q = text.trim();
+    if (!q || busy) return;
+    void run(() => m.send(q), q);
+  };
+
+  const flow: ReactNode[] = [];
+  for (const x of items) {
+    if (x.kind === 'segment')
+      flow.push(
+        <div key={x.id} className="aic-div">
+          {x.text}
+        </div>,
+      );
+    else if (x.kind === 'compaction')
+      flow.push(
+        <button
+          key={x.id}
+          type="button"
+          className="row g10 f12 t3 aic-compact"
+          onClick={() => void m.older()}
+          disabled={!d?.has_more}
+        >
+          <span className="grow aic-hair" />
+          <HistoryIcon width={13} height={13} />
+          {t('aic.compacted', { n: x.covered ?? 0 })}
+          <span className="grow aic-hair" />
+        </button>,
+      );
+    else if (x.kind === 'user')
+      flow.push(
+        <div key={x.id} className="col aic-me-wrap">
+          <div className="aic-me">{x.text}</div>
+          <Remember onRemember={() => p.onRemember(x.id)} />
+        </div>,
+      );
+    else if (x.kind === 'tool') flow.push(<ToolLine key={x.id} item={x} />);
+    else if (x.kind === 'turn_end') flow.push(<TurnEnd key={x.id} item={x} />);
+    else if (x.kind === 'assistant') {
+      const e = ends.get(x.id);
+      const u = e?.user ?? null;
+      const v = u?.versions;
+      flow.push(
+        <div key={x.id} className="col g8">
+          <AiLine>
+            {[
+              t('aic.who'),
+              x.at ? shortTime(x.at, t) : null,
+              v ? t('aic.version', { n: v.at }) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </AiLine>
+          <div className="f14 aic-say">
+            {x.text}
+            {x.aborted ? <span className="t3"> {t('aic.aborted')}</span> : null}
+          </div>
+          {e ? (
+            <div className="row g12 aic-acts">
+              {v && u ? (
+                <span className="row g6 f12 t2">
+                  <button
+                    type="button"
+                    className="aic-act"
+                    aria-label={t('aic.act.prev')}
+                    disabled={running || v.at <= 1}
+                    onClick={() => void run(() => m.selectAttempt(u.id, v.at - 1))}
+                  >
+                    <ChevronLeftIcon width={13} height={13} />
+                  </button>
+                  {v.at} / {v.of}
+                  <button
+                    type="button"
+                    className="aic-act"
+                    aria-label={t('aic.act.next')}
+                    disabled={running || v.at >= v.of}
+                    onClick={() => void run(() => m.selectAttempt(u.id, v.at + 1))}
+                  >
+                    <ChevronRightIcon width={13} height={13} />
+                  </button>
+                </span>
+              ) : null}
+              {u?.read_only ? (
+                <Act
+                  icon={<RefreshIcon width={13} height={13} />}
+                  label={t('aic.act.regenerate')}
+                  disabled={running}
+                  onClick={() => void run(() => m.regenerate(u.id))}
+                />
+              ) : null}
+              {u && !u.read_only ? null : (
+                <Act
+                  icon={<CopyIcon width={13} height={13} />}
+                  label={t(copied === x.id ? 'aic.act.copied' : 'aic.act.copy')}
+                  onClick={() =>
+                    void navigator.clipboard?.writeText(x.text).then(() => setCopied(x.id))
+                  }
+                />
+              )}
+              <Act
+                icon={<BranchIcon width={13} height={13} />}
+                label={t('aic.act.fork')}
+                onClick={() => void run(async () => p.onForked(await m.fork(e.forkAt)))}
+              />
+              {u && !u.read_only ? (
+                <span className="f12 t3">{t('aic.act.no_regenerate')}</span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>,
+      );
+    }
+  }
+
+  const s = m.streaming;
+  const queued = [
+    ...(d?.queued ?? []),
+    ...m.sent
+      .filter((x) => !d?.queued.some((q) => q.client_msg_id === x.client_msg_id))
+      .map((x) => ({ client_msg_id: null, text: x.text, sending: true })),
+  ];
+  const first = !!d && !items.length && p.head.kind === 'main';
+
+  return (
+    <main className="glass panel col grow wb-main">
+      <div className="row g10 aic-head">
+        {p.head.kind === 'main' ? (
+          <>
+            <AiOrb size={30} />
+            <div className="col grow aic-head-txt">
+              <span className="f16 w7">{t('aic.main')}</span>
+              <span className="f12 t3 ell">{t('aic.main_sub', { name: p.head.me })}</span>
+            </div>
+          </>
+        ) : (
+          <>
+            <span className="aic-ic is-lg">
+              <MessageIcon width={16} height={16} />
+            </span>
+            <div className="col grow aic-head-txt">
+              <span className="row g8">
+                <span className="f16 w7 ell">{p.head.title}</span>
+                {p.head.workItem ? (
+                  <span className="cc-tag cc-tag-n aic-tag">{t('aic.topic.work_item')}</span>
+                ) : null}
+              </span>
+              <span className="f12 t3 ell">
+                {p.head.workItem
+                  ? t('aic.topic.work_sub', { no: p.head.workItem })
+                  : t('aic.topic.sub')}
+              </span>
+            </div>
+            {p.onOpenWorkItem ? (
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-sec"
+                onClick={p.onOpenWorkItem}
+              >
+                <ExternalIcon width={13} height={13} />
+                {t('aic.topic.open_ticket')}
+              </button>
+            ) : null}
+          </>
+        )}
+      </div>
+      <ScrollArea className="grow aic-flow-scroll" style={{ minHeight: 0 }}>
+        <div className="col g12 aic-flow">
+          {m.failed && !d ? <div className="f13 t3">{t('aic.failed')}</div> : null}
+          {d?.has_more && items[0]?.kind !== 'compaction' ? (
+            <button type="button" className="f12 aic-more" onClick={() => void m.older()}>
+              {t('aic.older')}
+            </button>
+          ) : null}
+          {first ? (
+            <div className="col aic-hello">
+              <AiOrb size={52} />
+              <div className="aic-hello-h">{t('aic.hello')}</div>
+              <div className="f13 t3">{t('aic.hello_sub')}</div>
+            </div>
+          ) : null}
+          {flow}
+          {running ? (
+            <div className="col g8">
+              <AiLine>{t('aic.answering')}</AiLine>
+              {s?.text ? (
+                <div className={`f14 aic-say${s.live ? '' : ' is-stale'}`}>
+                  {s.text}
+                  {s.live ? <i className="aic-caret" /> : null}
+                </div>
+              ) : (
+                <span className="row g6 f12 t3 aic-say">
+                  <LoaderIcon width={12} height={12} className="aic-spin" />
+                  {t(d?.turn?.state === 'waiting' ? 'aic.waiting_card' : 'aic.thinking')}
+                </span>
+              )}
+              {s && !s.live ? (
+                <span className="f12 aic-warn aic-say">{t('aic.retrying')}</span>
+              ) : null}
+            </div>
+          ) : null}
+          {d?.approvals.map((c) => (
+            <div key={c.id} className="col g8">
+              <AiLine>{t('aic.card.line')}</AiLine>
+              <AiCard
+                card={c}
+                onDecide={async (dec) => {
+                  const note = decidedNote(await m.decide(c.id, dec), t);
+                  p.onDecided?.();
+                  return note;
+                }}
+              />
+            </div>
+          ))}
+          {queued.map((q, i) => (
+            <div key={q.client_msg_id ?? `s${i}`} className="col g4 aic-queued">
+              <div className="aic-me is-queued">{q.text}</div>
+              <span className="row g6 f12 t3">
+                <ClockIcon width={12} height={12} />
+                {'sending' in q
+                  ? t('aic.sending')
+                  : q.client_msg_id
+                    ? t('aic.queued')
+                    : t('aic.queued_read')}
+                {q.client_msg_id && !('sending' in q) ? (
+                  <button
+                    type="button"
+                    className="f12 w6 wb-link rv-plain"
+                    onClick={() => void run(() => m.withdraw(q.client_msg_id!))}
+                  >
+                    {t('aic.withdraw')}
+                  </button>
+                ) : null}
+              </span>
+            </div>
+          ))}
+          <div ref={end} />
+        </div>
+      </ScrollArea>
+      <div className="aic-foot">
+        {p.suggestions?.length && !first ? (
+          <div className="row g8 aic-sugs">
+            {p.suggestions.map((x) => (
+              <button
+                key={x}
+                type="button"
+                className="aic-sug"
+                disabled={busy}
+                onClick={() => void run(() => m.send(x))}
+              >
+                <SparkleIcon width={12} height={12} />
+                {x}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="row g10 aic-box">
+          <input
+            className="f14 grow aic-input"
+            value={text}
+            maxLength={100_000}
+            aria-label={t('aic.ph')}
+            placeholder={t(running ? 'aic.ph_steer' : 'aic.ph')}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              submit();
+            }}
+          />
+          {running ? (
+            <>
+              <button
+                type="button"
+                className="cc-btn cc-btn-sm cc-btn-sec"
+                disabled={busy || !text.trim()}
+                onClick={() => {
+                  const q = text.trim();
+                  void run(() => m.stopAndSend(q), q);
+                }}
+              >
+                {t('aic.stop_send')}
+              </button>
+              <button
+                type="button"
+                className="aic-send is-stop"
+                aria-label={t('aic.stop')}
+                disabled={busy}
+                onClick={() => void run(() => m.stop())}
+              >
+                <i />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="aic-send"
+              aria-label={t('aic.send')}
+              disabled={busy || !text.trim() || !d}
+              onClick={submit}
+            >
+              <ArrowUpIcon width={17} height={17} strokeWidth={2.4} />
+            </button>
+          )}
+        </div>
+        {error ? (
+          <div className="f12 aic-err" role="alert">
+            {error}
+          </div>
+        ) : null}
+      </div>
+    </main>
+  );
+}
+
+// ---------- 第一次打开 ----------
+
+function FirstOpen(p: { model: AiSessionModel; examples: AiExample[] }) {
+  const t = useT();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const send = (q: string) => {
+    if (!q.trim() || busy || !p.model.detail) return;
+    setBusy(true);
+    setError(null);
+    p.model
+      .send(q.trim())
+      .then(() => setText(''))
+      .catch((e: unknown) => setError(errorOf(e, t)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <main className="glass panel col grow wb-main aic-first">
+      <div className="col aic-first-in">
+        <AiOrb size={52} />
+        <div className="aic-hello-h">{t('aic.first.title')}</div>
+        <div className="f13 t2 aic-first-sub">{t('aic.first.sub')}</div>
+        <div className="aic-first-ex">
+          {p.examples.map((x) => (
+            <button
+              key={x.label}
+              type="button"
+              className="aic-ex"
+              disabled={busy}
+              onClick={() => {
+                if (x.ask) return send(x.ask);
+                setText(x.fill ?? '');
+                input.current?.focus();
+              }}
+            >
+              <span className={`cc-tag cc-tag-${KIND[x.kind]}`}>{t(`ast.kind.${x.kind}`)}</span>
+              <span className="grow">{x.label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="row g8 aic-first-box">
+          <input
+            ref={input}
+            className="f13 grow aic-input"
+            value={text}
+            aria-label={t('aic.first.ph')}
+            placeholder={t('aic.first.ph')}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) send(text);
+            }}
+          />
+          <button
+            type="button"
+            className="aic-first-send"
+            aria-label={t('aic.send')}
+            disabled={busy || !text.trim()}
+            onClick={() => send(text)}
+          >
+            <ArrowUpIcon width={14} height={14} strokeWidth={2.4} />
+          </button>
+        </div>
+        {error ? (
+          <div className="f12 aic-err" role="alert">
+            {error}
+          </div>
+        ) : null}
+        <div className="f12 t3 aic-first-note">{t('aic.first.note')}</div>
+      </div>
+    </main>
+  );
+}
+
+// ---------- 右栏 ----------
+
+const EXPIRY = ['never', 'today', 'week'] as const;
+type Expiry = (typeof EXPIRY)[number];
+function expiryAt(e: Expiry, now = new Date()): string | null {
+  if (e === 'never') return null;
+  const d = new Date(now);
+  if (e === 'today') d.setHours(23, 59, 0, 0);
+  else d.setDate(d.getDate() + 7);
+  return d.toISOString();
+}
+
+function ConstraintRow(p: { c: AiConstraint; calls: AiCalls; onChanged: () => void }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const c = p.c;
+  const until = c.expires_at
+    ? t('aic.rule.until', { at: shortTime(c.expires_at, t) })
+    : t('aic.rule.forever');
+  const save = (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    fn()
+      .then(p.onChanged)
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="col aic-rule">
+      <div className="row g8 aic-rule-top">
+        <span className="f13 grow aic-rule-txt">
+          {t('aic.rule.quote', { text: c.text })}
+          <br />
+          <span className="f12 t3">
+            {t(`aic.rule.scope.${c.scope}`)} · {until}
+          </span>
+        </span>
+        <button type="button" className="f12 wb-link rv-plain w6" onClick={() => setOpen(!open)}>
+          {t(open ? 'aic.rule.done' : 'aic.rule.edit')}
+        </button>
+      </div>
+      {open ? (
+        <div className="col g8 aic-rule-edit">
+          <Seg
+            size="xs"
+            value={c.scope}
+            onChange={(scope) =>
+              save(() => p.calls.change(c.id, { scope: scope as AiConstraint['scope'] }))
+            }
+            items={[
+              { key: 'session', label: t('aic.rule.scope.session') },
+              { key: 'user', label: t('aic.rule.scope.user') },
+            ]}
+          />
+          <div className="row g6 wrap">
+            {EXPIRY.map((e) => (
+              <button
+                key={e}
+                type="button"
+                className="cc-btn cc-btn-xs cc-btn-sec"
+                disabled={busy}
+                onClick={() => save(() => p.calls.change(c.id, { expires_at: expiryAt(e) }))}
+              >
+                {t(`aic.rule.expiry.${e}`)}
+              </button>
+            ))}
+            <span className="grow" />
+            <button
+              type="button"
+              className="cc-btn cc-btn-xs cc-btn-red"
+              disabled={busy}
+              onClick={() => save(() => p.calls.forget(c.id))}
+            >
+              {t('aic.rule.forget')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function AiRules(p: { rules: AiConstraint[]; calls: AiCalls; onChanged: () => void }) {
+  const t = useT();
+  return (
+    <div className="card aic-mini">
+      <div className="wb-mini">{t('aic.rule.title')}</div>
+      {p.rules.length ? (
+        p.rules.map((c) => (
+          <ConstraintRow key={c.id} c={c} calls={p.calls} onChanged={p.onChanged} />
+        ))
+      ) : (
+        <div className="f12 t3">{t('aic.rule.none')}</div>
+      )}
+      <div className="f12 t3 aic-rule-foot">{t('aic.rule.foot')}</div>
+    </div>
+  );
+}
+
+function Decisions(p: {
+  sessions: AiSessionSummary[];
+  tickets: TicketSummary[];
+  onSession: (id: string) => void;
+  onTicket: (id: string) => void;
+}) {
+  const t = useT();
+  const list = decisionsOf(p.sessions, p.tickets, t);
+  const ICON = {
+    card: { c: 'is-blue', i: <ShieldCheckIcon width={15} height={15} /> },
+    review: { c: 'is-blue', i: <ReviewIcon width={15} height={15} /> },
+    asking: { c: 'is-orange', i: <HelpIcon width={15} height={15} /> },
+  } as const;
+  return (
+    <div className="card aic-mini">
+      <div className="wb-mini row g6">
+        {t('aic.decide.title')}
+        {list.length ? <span className="cc-tag cc-tag-b aic-count">{list.length}</span> : null}
+      </div>
+      {list.length ? (
+        list.map((x, i) => (
+          <div key={x.key} className={`row g10 aic-dec${i ? ' is-sep' : ''}`}>
+            <span className={`aic-dec-ic ${ICON[x.kind].c}`}>{ICON[x.kind].i}</span>
+            <span className="col grow aic-row-txt">
+              <span className="f13 w6 ell">{x.title}</span>
+              <span className="f12 t3 ell">{x.sub}</span>
+            </span>
+            <button
+              type="button"
+              className={`aic-go${x.kind === 'review' ? '' : ' is-sec'}`}
+              onClick={() => (x.kind === 'card' ? p.onSession(x.target) : p.onTicket(x.target))}
+            >
+              {t(`aic.decide.go.${x.kind}`)}
+            </button>
+          </div>
+        ))
+      ) : (
+        <div className="f12 t3">{t('aic.decide.none')}</div>
+      )}
+    </div>
+  );
+}
+
+function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
+  const t = useT();
+  const x = p.ticket;
+  return (
+    <div className="card aic-mini">
+      <div className="wb-mini row g6">
+        <span className="grow">{t('aic.source.title')}</span>
+        <button type="button" className="f12 wb-link rv-plain" onClick={p.onOpen}>
+          {t('aic.source.open')}
+        </button>
+      </div>
+      <div className="row g10">
+        <span className="aic-dec-ic is-teal">
+          <MessageIcon width={15} height={15} />
+        </span>
+        <span className="col grow aic-row-txt">
+          <span className="f13 w6 ell">
+            {ticketNo(x)} {x.title}
+          </span>
+          <span className="f12 t3 ell">
+            {t(`wb.status.${x.status}`, { round: x.current_round })}
+          </span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// ---------- 整页 ----------
+
+export function AiColleaguePage(p: {
+  calls: AiCalls;
+  live: AiLive;
+  me: string;
+  tickets: TicketSummary[];
+  /** names of the places tickets are collected from (第一次打开的例句) */
+  sources: string[];
+  /** 打开这个会话（换工作项话题时从工单页带过来） */
+  open?: string | null;
+  onOpenTicket: (id: string) => void;
+  /** 答了卡：工单列表重读 */
+  onChanged: () => void;
+}) {
+  const t = useT();
+  const list = useAiSessions(p.calls);
+  const [picked, setPicked] = useState<string | null>(p.open ?? null);
+  useEffect(() => {
+    if (p.open) setPicked(p.open);
+  }, [p.open]);
+  const main = list.items?.find((s) => s.kind === 'main') ?? null;
+  const id = picked ?? main?.id ?? null;
+  const { reload } = list;
+  const model = useAiSession(p.calls, p.live, id, reload);
+  const summary = list.items?.find((s) => s.id === id) ?? model.detail?.session ?? null;
+  const byId = useMemo(() => new Map(p.tickets.map((x) => [x.id, x])), [p.tickets]);
+  const workItemOf = useCallback(
+    (s: AiSessionSummary) => {
+      const x = s.work_item_id ? byId.get(s.work_item_id) : undefined;
+      return x ? ticketNo(x) : null;
+    },
+    [byId],
+  );
+
+  const [rules, setRules] = useState<AiConstraint[]>([]);
+  const loadRules = useCallback(() => {
+    if (!id) return;
+    p.calls.constraints(id).then(
+      (r) => setRules(r.items),
+      () => {},
+    );
+  }, [p.calls, id]);
+  useEffect(() => {
+    setRules([]);
+    loadRules();
+  }, [loadRules]);
+
+  const first =
+    !!list.items &&
+    list.items.length === 1 &&
+    !!model.detail &&
+    model.detail.session.kind === 'main' &&
+    !model.detail.items.length &&
+    !model.detail.turn &&
+    !model.sent.length;
+
+  const newTopic = async () => {
+    const s = await p.calls.create({});
+    await reload();
+    setPicked(s.id);
+  };
+  const workTicket = summary?.work_item_id ? byId.get(summary.work_item_id) : undefined;
+  const head: AiConversationProps['head'] =
+    !summary || summary.kind === 'main'
+      ? { kind: 'main', me: p.me }
+      : {
+          kind: 'topic',
+          title: summary.title ?? t('aic.topic.untitled'),
+          workItem: summary.work_item_id ? (workItemOf(summary) ?? '') : null,
+        };
+
+  return (
+    <>
+      <AiSessionsColumn
+        sessions={list.items}
+        selected={id}
+        first={first}
+        workItemOf={workItemOf}
+        onSelect={setPicked}
+        onNew={() => void newTopic()}
+      />
+      {first ? (
+        <FirstOpen model={model} examples={examplesOf(p.tickets, p.sources, t)} />
+      ) : (
+        <AiConversation
+          key={id ?? ''}
+          model={model}
+          head={head}
+          onOpenWorkItem={workTicket ? () => p.onOpenTicket(workTicket.id) : undefined}
+          suggestions={head.kind === 'main' ? suggestionsOf(t) : undefined}
+          onForked={(next) => {
+            void reload();
+            setPicked(next);
+          }}
+          onRemember={async (entryId) => {
+            if (!id) return;
+            await p.calls.remember({ session_id: id, entry_id: entryId, scope: 'session' });
+            loadRules();
+          }}
+          onDecided={() => {
+            void reload();
+            p.onChanged();
+          }}
+        />
+      )}
+      {first ? null : (
+        <aside className="glass panel col g12 wb-rail aic-rail">
+          {head.kind === 'main' ? (
+            <Decisions
+              sessions={list.items ?? []}
+              tickets={p.tickets}
+              onSession={setPicked}
+              onTicket={p.onOpenTicket}
+            />
+          ) : workTicket ? (
+            <WorkItemCard ticket={workTicket} onOpen={() => p.onOpenTicket(workTicket.id)} />
+          ) : null}
+          <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
+        </aside>
+      )}
+    </>
+  );
+}

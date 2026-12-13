@@ -12,6 +12,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { helpReasonText, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
+import type { AiSessionModel } from './ai-data.ts';
 import { clock } from './round-map.ts';
 import type {
   CitationVM,
@@ -358,9 +359,54 @@ export function aiMessageVM(m: TicketAiThread['items'][number], t: Translate): F
   };
 }
 
-/** The caller's conversation with the ticket AI, as the bottom of the conversation. */
-function aiFlow(thread: TicketAiThread, t: Translate): FlowItemVM[] {
-  return thread.items.map((m) => aiMessageVM(m, t));
+/** What the ticket page shows of the caller's work-item topic (06 §16.9): ai-data's model of it */
+export type TicketTopic = Pick<AiSessionModel, 'detail' | 'streaming' | 'sent'>;
+
+/**
+ * The caller's work-item topic as the bottom of the ticket's conversation: what was asked, one answer per
+ * question (its steps are the AI 同事 page's to show), the answer on its way, cards and what waits to be read.
+ */
+function topicFlow(m: TicketTopic, t: Translate): FlowItemVM[] {
+  const d = m.detail;
+  if (!d) return [];
+  const out: FlowItemVM[] = [];
+  let answer: Extract<FlowItemVM, { kind: 'ai' }> | null = null;
+  const say = (text: string, at: string | null, state: 'committed' | 'failed') => {
+    const when = at ? shortTime(at, t) : '';
+    if (answer && answer.state === state) {
+      answer.text = `${answer.text}\n\n${text}`;
+      if (when) answer.at = when;
+      return;
+    }
+    answer = { kind: 'ai', state, text, sources: [], at: when };
+    out.push(answer);
+  };
+  for (const x of d.items) {
+    if (x.kind === 'user') {
+      answer = null;
+      out.push({
+        kind: 'user',
+        text: x.text,
+        note: t('wb.ai.asked_note', { at: x.at ? shortTime(x.at, t) : '' }),
+      });
+    } else if (x.kind === 'assistant' && x.text) say(x.text, x.at, 'committed');
+    else if (x.kind === 'turn_end' && x.end) say(t(`aic.end.${x.end.reason}`), x.at, 'failed');
+    else if (x.kind === 'segment' || x.kind === 'compaction') answer = null;
+  }
+  if (d.turn)
+    out.push({ kind: 'ai', state: 'pending', text: m.streaming?.text ?? '', sources: [], at: '' });
+  for (const c of d.approvals) out.push({ kind: 'ai_card', card: c });
+  for (const q of d.queued)
+    out.push({
+      kind: 'user',
+      text: q.text,
+      note: t(q.client_msg_id ? 'aic.queued' : 'aic.queued_read'),
+      ...(q.client_msg_id ? { withdraw: q.client_msg_id } : {}),
+    });
+  for (const q of m.sent)
+    if (!d.queued.some((x) => x.client_msg_id === q.client_msg_id))
+      out.push({ kind: 'user', text: q.text, note: t('aic.sending') });
+  return out;
 }
 
 const SUPPLEMENT_TONE = { adopted: 'g', declined: 'o', read: 'b', sent: 'n', late: 'o' } as const;
@@ -429,8 +475,8 @@ export function ticketVM(
     source?: { name: string; platform: string; icon?: string };
     /** the open 缺修复人 issue of the ticket, if any */
     issue?: IdentityIssueRow | null;
-    /** the caller's conversation with this ticket's AI */
-    ai?: TicketAiThread | null;
+    /** the caller's work-item topic about this ticket */
+    ai?: TicketTopic | null;
     /** where its release stands, as the Dock 「发布」 row says it (ticketReleaseNote) */
     release?: string | null;
     /** an emergency rollback took its change off production (the list row's prod_rolled_back) */
@@ -759,7 +805,7 @@ export function ticketVM(
       });
   }
   // the ticket AI answers below everything else: the newest is at the bottom
-  if (o.ai) flow.push(...aiFlow(o.ai, t));
+  if (o.ai) flow.push(...topicFlow(o.ai, t));
   // 缺修复人 belongs to the moment the report came in: before the rounds (01 §10.16)
   if (nofixer) {
     const platform = o.source?.platform ?? '';
@@ -954,7 +1000,7 @@ export function ticketVM(
     flow,
     composer: {
       answering: asking && d.is_assignee ? asking.id : null,
-      busy: !!o.ai?.busy,
+      running: !!o.ai?.detail?.turn,
       ...(asking && d.is_assignee
         ? { rule: { project: o.projectName, question: asking.title } }
         : {}),

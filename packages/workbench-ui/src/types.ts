@@ -1,7 +1,7 @@
 // View models of the workbench panels. P4 maps the API's ticket DTOs (core-protocol) onto these; U1
 // feeds them sample data shaped like the approved design.
 
-import type { AssistantActionView } from '@cloudcraft/core-protocol';
+import type { AiApprovalCard, AssistantActionView } from '@cloudcraft/core-protocol';
 
 /** Status colours of 01 §3.3: review blue, blocked / asking orange, fixing teal, passed green, action red. */
 export type StatusTone = 'blue' | 'orange' | 'teal' | 'green' | 'red' | 'gray';
@@ -148,6 +148,8 @@ export type FlowItemVM =
       kind: 'user';
       text: string;
       note: string;
+      /** still waiting for the AI to read it: it may be taken back */
+      withdraw?: string;
       /** pictures sent back with the comment (M3d-3, from the phone) */
       shots?: { id: string; label: string; image?: string }[];
     }
@@ -205,6 +207,8 @@ export type FlowItemVM =
       /** what it would tell the Bot, waiting for the caller */
       card?: AssistantActionView;
     }
+  /** what the ticket's AI would do, waiting for the caller (06 §16.9 确认卡) */
+  | { kind: 'ai_card'; card: AiApprovalCard }
   /** a collected report whose assignee matches no member (06 §4.4): the three ways out */
   | { kind: 'nofixer'; body: string; hasOwner: boolean }
   /** 「我来接手」: the person's round (06 §3.1), until it is delivered or given back */
@@ -268,7 +272,8 @@ export interface TicketDetailVM {
   /** the bottom bar: answers the Bot's open question when the caller may, otherwise asks the AI */
   composer: {
     answering: string | null;
-    busy: boolean;
+    /** the ticket's AI is answering: what is sent now is read at its next step */
+    running: boolean;
     /** the answer may be kept as a rule of this project, about this question */
     rule?: { project: string; question: string };
   };

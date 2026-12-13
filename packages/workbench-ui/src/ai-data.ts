@@ -1,0 +1,436 @@
+// AI 同事的一个会话在客户端的样子（docs/06 §16.9）：先读一次，再在同一条 WebSocket 上订阅它，之后的条目、回合现状、
+// 待确认卡由会话事件补上，正在生成的那段由逐字增量拼出来。命令都带客户端编号，回执说没收下时告诉用户为什么。
+import type {
+  AiApprovalOutcome,
+  AiCommand,
+  AiConstraint,
+  AiConstraintList,
+  AiItem,
+  AiReceipt,
+  AiSessionDetail,
+  AiSessionList,
+  AiSessionSummary,
+  AiWsEvent,
+  CreateAiConstraintRequest,
+  CreateAiTopicRequest,
+  UpdateAiConstraintRequest,
+} from '@cloudcraft/core-protocol';
+import type { Live } from '@cloudcraft/ui-kit';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+export interface AiCalls {
+  sessions(cursor?: string): Promise<AiSessionList>;
+  create(body: CreateAiTopicRequest): Promise<AiSessionSummary>;
+  read(id: string, q?: { before?: number; limit?: number }): Promise<AiSessionDetail>;
+  command(c: AiCommand): Promise<AiReceipt>;
+  decide(id: string, decision: 'approved' | 'denied'): Promise<AiApprovalOutcome>;
+  constraints(sessionId: string): Promise<AiConstraintList>;
+  remember(body: CreateAiConstraintRequest): Promise<AiConstraint>;
+  change(id: string, body: UpdateAiConstraintRequest): Promise<AiConstraint>;
+  forget(id: string): Promise<unknown>;
+}
+export type AiLive = Pick<Live<unknown>, 'attach'>;
+
+/** 正在生成的那段；live 为 false 时可能已经中断、正在重试 */
+export interface AiStreaming {
+  turn: number;
+  attempt: number;
+  epoch: number;
+  text: string;
+  live: boolean;
+}
+
+/** 刚发出去、还没出现在会话里的话 */
+export interface AiSent {
+  client_msg_id: string;
+  text: string;
+  /** 发出时会话里有几条用户的话：多了就说明它到了 */
+  users: number;
+}
+
+/** 命令没收下：回执里的原因，或者请求本身失败了 */
+export class AiRefused extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
+const newId = () => crypto.randomUUID();
+const users = (d: AiSessionDetail | null) => d?.items.filter((x) => x.kind === 'user').length ?? 0;
+
+/** 新来的条目：同号的换掉，其余接在后面 */
+function merged(items: AiItem[], more: AiItem[]): AiItem[] {
+  if (!more.length) return items;
+  const at = new Map(items.map((x, i) => [x.id, i]));
+  const out = [...items];
+  for (const x of more) {
+    const i = at.get(x.id);
+    if (i === undefined) out.push(x);
+    else out[i] = x;
+  }
+  return out;
+}
+
+type Ev = Extract<AiWsEvent, { op: 'ai.ev' }>['data'];
+function withEvent(d: AiSessionDetail, e: Ev): AiSessionDetail {
+  return {
+    ...d,
+    items: merged(d.items, e.items),
+    head_seq: Math.max(d.head_seq, e.head_seq),
+    turn: e.turn,
+    last_end: e.last_end,
+    queued: e.queued,
+    approvals: e.approvals,
+    session: {
+      ...d.session,
+      turn_state: e.turn ? e.turn.state : 'idle',
+      pending_cards: e.approvals.length,
+    },
+  };
+}
+
+type Delta = Extract<AiWsEvent, { op: 'ai.delta' }>['data'];
+function withDelta(s: AiStreaming | null, d: Delta): AiStreaming | null {
+  const same = s && s.turn === d.turn_id && s.attempt === d.attempt && s.epoch === d.run_epoch;
+  const base = same ? s.text : '';
+  // 中间缺了一段：等会话事件给全文
+  if (d.offset > base.length) return s;
+  return {
+    turn: d.turn_id,
+    attempt: d.attempt,
+    epoch: d.run_epoch,
+    text: base.slice(0, d.offset) + d.text,
+    live: true,
+  };
+}
+
+export interface AiSessionModel {
+  detail: AiSessionDetail | null;
+  /** 读不到这个会话 */
+  failed: boolean;
+  streaming: AiStreaming | null;
+  sent: AiSent[];
+  /** 往前再读一页 */
+  older(): Promise<void>;
+  send(text: string): Promise<void>;
+  stop(): Promise<void>;
+  stopAndSend(text: string): Promise<void>;
+  withdraw(clientMsgId: string): Promise<void>;
+  regenerate(entryId: number): Promise<void>;
+  selectAttempt(entryId: number, attempt: number): Promise<void>;
+  /** 新话题的编号 */
+  fork(entryId: number): Promise<string>;
+  decide(cardId: string, decision: 'approved' | 'denied'): Promise<AiApprovalOutcome>;
+}
+
+/**
+ * 一个会话：读、订阅、发命令。`id` 为空时什么都不读。`onUser` 在会话列表可能变了时叫（新建、删除、状态变化，
+ * 以及重连以后）。
+ */
+export function useAiSession(
+  calls: AiCalls,
+  live: AiLive,
+  id: string | null,
+  onUser?: () => void,
+): AiSessionModel {
+  const [detail, setDetail] = useState<AiSessionDetail | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [streaming, setStreaming] = useState<AiStreaming | null>(null);
+  const [sent, setSent] = useState<AiSent[]>([]);
+  const now = useRef({ id, detail, streaming });
+  now.current = { id, detail, streaming };
+  const user = useRef(onUser);
+  user.current = onUser;
+
+  const load = useCallback(async () => {
+    const want = now.current.id;
+    if (!want) return null;
+    try {
+      const d = await calls.read(want);
+      if (now.current.id !== want) return null;
+      setDetail(d);
+      setFailed(false);
+      if (!d.turn) setStreaming(null);
+      return d;
+    } catch {
+      if (now.current.id === want) setFailed(true);
+      return null;
+    }
+  }, [calls]);
+
+  useEffect(() => {
+    setDetail(null);
+    setFailed(false);
+    setStreaming(null);
+    setSent([]);
+  }, [id]);
+
+  // 订阅：每次连上（含重连）先重读，再说从哪一号接着收
+  useEffect(() => {
+    let send: ((m: unknown) => void) | null = null;
+    const watch = (d: AiSessionDetail | null) => {
+      const s = now.current.streaming;
+      send?.({
+        op: 'ai.watch',
+        sessions: d
+          ? [
+              {
+                session_id: d.session.id,
+                last_seq: d.head_seq,
+                ...(s
+                  ? {
+                      turn_id: s.turn,
+                      attempt: s.attempt,
+                      run_epoch: s.epoch,
+                      offset: s.text.length,
+                    }
+                  : {}),
+              },
+            ]
+          : [],
+      });
+    };
+    const ch = live.attach({
+      hello(fn) {
+        send = fn;
+        user.current?.();
+        void load().then((d) => watch(d ?? now.current.detail));
+      },
+      message(m) {
+        const e = m as AiWsEvent;
+        const mine = id && 'session_id' in e.data && e.data.session_id === id;
+        if (e.op === 'ai.user') return void user.current?.();
+        if (!mine) return;
+        if (e.op === 'ai.ev') {
+          const d = e.data;
+          setDetail((x) => (x ? withEvent(x, d) : x));
+          // 答完的那段已经在条目里了
+          if (!d.turn || d.items.some((x) => x.kind === 'assistant')) setStreaming(null);
+        } else if (e.op === 'ai.delta') {
+          const d = e.data;
+          setStreaming((s) => withDelta(s, d));
+        } else if (e.op === 'ai.snapshot') {
+          const d = e.data;
+          setStreaming({
+            turn: d.turn_id,
+            attempt: d.attempt,
+            epoch: d.run_epoch,
+            text: d.text,
+            live: d.authoritative,
+          });
+        } else if (e.op === 'ai.resync') {
+          setStreaming(null);
+          void load().then((d) => d && watch(d));
+        }
+      },
+    });
+    if (id) void load().then((d) => d && watch(d));
+    return () => {
+      // 不再看这个会话
+      send?.({ op: 'ai.watch', sessions: [] });
+      ch.detach();
+    };
+  }, [live, id, load]);
+
+  // 发出去的话出现在排队里或会话里，就不再单独显示
+  useEffect(() => {
+    if (!detail) return;
+    setSent((xs) => {
+      const queued = new Set(detail.queued.map((q) => q.client_msg_id));
+      const left = xs.filter((x) => !queued.has(x.client_msg_id) && users(detail) <= x.users);
+      return left.length === xs.length ? xs : left;
+    });
+  }, [detail]);
+
+  return useMemo(() => {
+    const command = async (c: AiCommand) => {
+      const r = await calls.command(c);
+      if (r.status === 'rejected') throw new AiRefused(r.reason ?? 'rejected');
+      return r;
+    };
+    const sid = () => {
+      if (!id) throw new AiRefused('not_found');
+      return id;
+    };
+    const say = async (text: string, how: (cid: string) => AiCommand) => {
+      const cid = newId();
+      setSent((xs) => [...xs, { client_msg_id: cid, text, users: users(now.current.detail) }]);
+      try {
+        await command(how(cid));
+      } catch (e) {
+        setSent((xs) => xs.filter((x) => x.client_msg_id !== cid));
+        throw e;
+      }
+    };
+    const send = (text: string) =>
+      say(text, (cid) => ({
+        type: 'send',
+        client_msg_id: cid,
+        session_id: sid(),
+        mode: 'auto',
+        text,
+      }));
+    return {
+      detail,
+      failed,
+      streaming,
+      sent,
+      async older() {
+        const d = now.current.detail;
+        const first = d?.items[0];
+        if (!d || !first || !d.has_more) return;
+        const more = await calls.read(d.session.id, { before: first.id });
+        setDetail((x) =>
+          x && x.session.id === d.session.id
+            ? {
+                ...x,
+                items: [
+                  ...more.items.filter((y) => !x.items.some((z) => z.id === y.id)),
+                  ...x.items,
+                ],
+                has_more: more.has_more,
+              }
+            : x,
+        );
+      },
+      send,
+      async stop() {
+        const turn = now.current.detail?.turn;
+        if (turn)
+          await command({
+            type: 'stop',
+            client_msg_id: newId(),
+            session_id: sid(),
+            turn_id: turn.id,
+          });
+      },
+      async stopAndSend(text) {
+        const turn = now.current.detail?.turn;
+        if (!turn) return send(text);
+        await say(text, (cid) => ({
+          type: 'stop_and_send',
+          client_msg_id: cid,
+          session_id: sid(),
+          turn_id: turn.id,
+          text,
+        }));
+      },
+      async withdraw(target) {
+        await command({
+          type: 'withdraw',
+          client_msg_id: newId(),
+          session_id: sid(),
+          target_client_msg_id: target,
+        });
+      },
+      async regenerate(entryId) {
+        await command({
+          type: 'regenerate',
+          client_msg_id: newId(),
+          session_id: sid(),
+          entry_id: entryId,
+        });
+      },
+      async selectAttempt(entryId, attempt) {
+        await command({
+          type: 'select_attempt',
+          client_msg_id: newId(),
+          session_id: sid(),
+          entry_id: entryId,
+          attempt,
+        });
+      },
+      async fork(entryId) {
+        const next = newId();
+        await command({
+          type: 'fork',
+          client_msg_id: newId(),
+          session_id: sid(),
+          entry_id: entryId,
+          new_session_id: next,
+        });
+        return next;
+      },
+      async decide(cardId, decision) {
+        const out = await calls.decide(cardId, decision);
+        // 算数或已有结论，这张卡都不用再答
+        if (out.status !== 'not_allowed')
+          setDetail((x) =>
+            x ? { ...x, approvals: x.approvals.filter((c) => c.id !== cardId) } : x,
+          );
+        return out;
+      },
+    };
+  }, [calls, id, detail, failed, streaming, sent]);
+}
+
+/** 会话列表：主对话在最前；`reload` 在列表可能变了时叫 */
+export function useAiSessions(calls: AiCalls) {
+  const [items, setItems] = useState<AiSessionSummary[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const reload = useCallback(async () => {
+    try {
+      // 一次读完：话题不多，列表要能搜
+      const all = await allSessions(calls);
+      setItems(all);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }, [calls]);
+  useEffect(() => void reload(), [reload]);
+  return { items, failed, reload };
+}
+
+/** 读完会话列表（最多 10 页） */
+async function allSessions(calls: AiCalls): Promise<AiSessionSummary[]> {
+  const all: AiSessionSummary[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    const page = await calls.sessions(cursor);
+    all.push(...page.items);
+    if (!page.has_more || !page.next_cursor) break;
+    cursor = page.next_cursor;
+  }
+  return all;
+}
+
+/**
+ * 单子页的 AI（06 §16.9 工作项话题）：一人一张单一个话题。打开单子时找已有的，没问过就不建；
+ * 第一次提问时才建，建好直接把这句发进去。
+ */
+export function useWorkItemTopic(calls: AiCalls, live: AiLive, workItemId: string | null) {
+  const [id, setId] = useState<string | null>(null);
+  const want = useRef(workItemId);
+  want.current = workItemId;
+  useEffect(() => {
+    setId(null);
+    if (!workItemId) return;
+    allSessions(calls).then(
+      (all) => {
+        const hit = all.find((s) => s.work_item_id === workItemId);
+        if (hit && want.current === workItemId) setId(hit.id);
+      },
+      () => {},
+    );
+  }, [calls, workItemId]);
+  const model = useAiSession(calls, live, id);
+  const ask = useCallback(
+    async (text: string) => {
+      if (id) return model.send(text);
+      if (!workItemId) return;
+      const s = await calls.create({ work_item_id: workItemId });
+      const r = await calls.command({
+        type: 'send',
+        client_msg_id: newId(),
+        session_id: s.id,
+        mode: 'auto',
+        text,
+      });
+      if (want.current === workItemId) setId(s.id);
+      if (r.status === 'rejected') throw new AiRefused(r.reason ?? 'rejected');
+    },
+    [calls, id, model, workItemId],
+  );
+  return { id, model, ask };
+}

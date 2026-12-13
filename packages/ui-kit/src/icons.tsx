@@ -670,6 +670,12 @@ export const HistoryIcon = line(
   </>,
 );
 export const ExpandIcon = line(13, 2.2, <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />);
+/** 话题：一个对话框（定稿图 PC-AI同事 的 msg） */
+export const MessageIcon = line(
+  14,
+  2,
+  <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" />,
+);
 export const ClockIcon = line(
   13,
   2.2,

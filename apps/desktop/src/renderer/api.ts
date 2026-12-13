@@ -62,10 +62,7 @@ import type {
   SelfDeliveryRequest,
   SetReviewMark,
   AnswerQuestionRequest,
-  AskGlobalAiRequest,
   AssistantActionView,
-  GlobalAiSession,
-  GlobalAiThread,
   ResolveAssistantActionRequest,
   RetryRoundRequest,
   SourceRecallRequest,
@@ -121,8 +118,16 @@ import type {
   SsoClient,
   SsoSignIn,
   SsoStart,
+  AiApprovalOutcome,
+  AiConstraint,
+  AiConstraintList,
+  AiReceipt,
+  AiSessionDetail,
+  AiSessionList,
+  AiSessionSummary,
 } from '@cloudcraft/core-protocol';
 import type {
+  AiCalls,
   IntakeCalls,
   InviteCalls,
   NotifyCalls,
@@ -849,17 +854,31 @@ export function ticketCalls(ws: string) {
 }
 export type TicketCalls = ReturnType<typeof ticketCalls>;
 
-/** The global assistant (Dock 全局 AI; 06 §11.3): the caller's own conversations and confirm cards. */
-export function assistantCalls(ws: string) {
-  const a = `/v1/workspaces/${ws}/assistant`;
+/** AI 同事 (06 §16.9): the caller's sessions, their record, commands, confirm cards and kept requests. */
+export function aiCalls(ws: string): AiCalls {
+  const a = `/v1/workspaces/${ws}/ai`;
   return {
-    /** a conversation; without an id the last one, when it was used within 24 hours */
-    thread: (id?: string) =>
-      call<GlobalAiThread>('GET', id ? `${a}?session_id=${encodeURIComponent(id)}` : a),
-    sessions: () => call<Page<GlobalAiSession>>('GET', `${a}/sessions`).then((r) => r.items),
-    ask: (body: AskGlobalAiRequest) => call<GlobalAiThread>('POST', a, body),
-    resolve: (id: string, body: ResolveAssistantActionRequest) =>
-      call<AssistantActionView>('POST', `${a}/actions/${id}/resolve`, body),
+    sessions: (cursor) =>
+      call<AiSessionList>(
+        'GET',
+        `${a}/sessions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
+      ),
+    create: (body) => call<AiSessionSummary>('POST', `${a}/sessions`, body),
+    read: (id, q) => {
+      const s = new URLSearchParams();
+      if (q?.before !== undefined) s.set('before', String(q.before));
+      if (q?.limit !== undefined) s.set('limit', String(q.limit));
+      const qs = s.toString();
+      return call<AiSessionDetail>('GET', `${a}/sessions/${id}${qs ? `?${qs}` : ''}`);
+    },
+    command: (c) => call<AiReceipt>('POST', `${a}/commands`, c),
+    decide: (id, decision) =>
+      call<AiApprovalOutcome>('POST', `${a}/approvals/${id}/decision`, { decision }),
+    constraints: (sessionId) =>
+      call<AiConstraintList>('GET', `${a}/constraints?session_id=${encodeURIComponent(sessionId)}`),
+    remember: (body) => call<AiConstraint>('POST', `${a}/constraints`, body),
+    change: (id, body) => call<AiConstraint>('PATCH', `${a}/constraints/${id}`, body),
+    forget: (id) => call<unknown>('DELETE', `${a}/constraints/${id}`),
   };
 }
 

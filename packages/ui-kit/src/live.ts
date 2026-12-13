@@ -15,6 +15,17 @@ export interface Live<C> {
   follow(read: () => Promise<unknown>, wants: (c: C) => boolean): () => void;
   /** every change as it arrives (not the ones missed while offline: those are re-read) */
   onChange(fn: (c: C) => void): () => void;
+  /**
+   * Another conversation on the same socket (the AI colleague's, docs/06 §16.9): `hello` on every
+   * (re)connect with a way to send, then every message that is not a change. `send` drops what it
+   * is given while offline: the next `hello` says it again.
+   */
+  attach(a: LiveChannel): { send(m: unknown): void; detach(): void };
+}
+
+export interface LiveChannel {
+  hello(send: (m: unknown) => void): void;
+  message(m: { op: string; data: unknown }): void;
 }
 
 /** One read at a time; whatever arrives during it makes one more, so the last answer is current. */
@@ -41,6 +52,9 @@ function oneAtATime(read: () => Promise<unknown>) {
 export function useLiveStream<C>(open: () => Promise<string>, key: string): Live<C> {
   const watchers = useMemo(() => new Set<{ run: () => unknown; wants: (c: C) => boolean }>(), []);
   const listeners = useMemo(() => new Set<(c: C) => void>(), []);
+  const channels = useMemo(() => new Set<LiveChannel>(), []);
+  // the open socket, once it said hello
+  const sender = useMemo(() => ({ send: null as ((m: unknown) => void) | null }), []);
 
   useEffect(() => {
     let socket: WebSocket | null = null;
@@ -71,12 +85,17 @@ export function useLiveStream<C>(open: () => Promise<string>, key: string): Live
           } else if (m.op === 'hello') {
             online = true;
             wait = 1000;
+            const open = socket!;
+            sender.send = (x) => open.readyState === WebSocket.OPEN && open.send(JSON.stringify(x));
             // whatever happened before this connection
             all();
+            for (const c of channels) c.hello(sender.send);
           } else if (m.op === 'resync_required') all();
+          else for (const c of channels) c.message(m);
         };
         socket.onclose = () => {
           online = false;
+          sender.send = null;
           later();
         };
       } catch {
@@ -90,12 +109,13 @@ export function useLiveStream<C>(open: () => Promise<string>, key: string): Live
     void connect();
     return () => {
       closed = true;
+      sender.send = null;
       clearInterval(timer);
       clearTimeout(retry);
       socket?.close();
     };
     // `open` is read when connecting; the stream is renamed by `key`
-  }, [key, watchers, listeners]);
+  }, [key, watchers, listeners, channels, sender]);
 
   return useMemo(
     () => ({
@@ -109,7 +129,15 @@ export function useLiveStream<C>(open: () => Promise<string>, key: string): Live
         listeners.add(fn);
         return () => void listeners.delete(fn);
       },
+      attach(a) {
+        channels.add(a);
+        if (sender.send) a.hello(sender.send);
+        return {
+          send: (m) => sender.send?.(m),
+          detach: () => void channels.delete(a),
+        };
+      },
     }),
-    [watchers, listeners],
+    [watchers, listeners, channels, sender],
   );
 }

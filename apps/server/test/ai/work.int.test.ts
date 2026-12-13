@@ -3,21 +3,21 @@
 // 工作进程是正式代码，模型是假的。
 import crypto from 'node:crypto';
 import os from 'node:os';
-import type { AiCommand, AiSessionView } from '@cloudcraft/core-protocol';
+import type { AiCommand } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { decideAiApproval } from '../../src/ai/approvals.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { effectPolicy } from '../../src/ai/tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
-import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
+import { createDb, type Db } from '../../src/db/client.ts';
 import { NotFoundError } from '../../src/db/write.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import {
   aiCommand,
   createAiTopic,
+  decideAiCard,
   listAiSessions,
   readAiSession,
   type Who,
@@ -130,28 +130,19 @@ const ended = (who: Who, id: string, k: number) =>
   });
 /** 工具交回给模型的原文（界面上不显示）：模型最近一次被问时读到的全部内容 */
 const lastAsked = () => asked.at(-1)!.messages.join('\n');
-/** 等卡出来，看卡上写的，再批准 */
+/** 等卡出来（客户端读会话时拿到），看卡上写的，在 PC 上批准；再点一次不算数 */
 const approve = async (who: Who, id: string) => {
   const card = await until('a card', async () => {
-    const { rows } = await su.query<{ view: AiSessionView }>(
-      'select view from ai_session_views where session_id = $1',
-      [id],
-    );
-    const v = rows[0]?.view;
-    return v?.turn?.state === 'waiting' && v.approvals[0];
+    const d = await read(who, id);
+    return d.turn?.state === 'waiting' && d.approvals[0];
   });
-  await withWorkspaceTx(db, who, (tx) =>
-    decideAiApproval(tx, {
-      approvalId: card.id,
-      decision: 'approved',
-      userId: who.userId,
-      via: 'pc',
-    }),
-  );
-  waker.wake(
-    (await su.query('select durable_session_id from ai_sessions where id = $1', [id])).rows[0]
-      .durable_session_id,
-  );
+  expect(await decideAiCard(db, who, card.id, 'approved', waker)).toEqual({
+    status: 'done',
+    decided_by_name: null,
+  });
+  expect(await decideAiCard(db, who, card.id, 'denied', waker)).toMatchObject({
+    status: 'approved',
+  });
   return card;
 };
 const supplements = async () =>
