@@ -12,11 +12,17 @@ import { defineAiTool, type AiTool } from '../../src/ai/tools.ts';
 import type { Db } from '../../src/db/client.ts';
 
 type ToolName = 'charge' | 'lookup' | 'slow' | 'broken';
+/** 内置工具（core-tools.ts）要带自己的参数 */
+type Call = ToolName | { name: string; args: Record<string, string | number> };
 export interface Script {
   /** 一项是一批同时要求的调用 */
-  calls: ToolName[][];
+  calls: Call[][];
   say?: string;
+  /** 只是让这句话里有点别的内容，模型不看 */
+  note?: string;
 }
+/** 整理旧对话时模型交回的摘要 */
+export const SUMMARY = 'Summary of the earlier conversation.';
 /** 交替来：单数步扣款（不可逆），双数步查询 */
 export const steps = (n: number): Script => ({
   calls: Array.from({ length: n }, (_, i) => [i % 2 === 0 ? 'charge' : 'lookup']),
@@ -37,6 +43,8 @@ const step: Step = (context) => {
   const at = context.messages.findLastIndex(
     (m) => m.role === 'user' && textOf(m).startsWith('{"calls"'),
   );
+  // 整理旧对话的请求：对话被转成一段文字交给模型，没有剧本
+  if (at < 0) return fauxAssistantMessage([fauxText(SUMMARY)]);
   const script = JSON.parse(textOf(context.messages[at]!)) as Script;
   asked.push({
     text: textOf(context.messages[at]!),
@@ -48,7 +56,11 @@ const step: Step = (context) => {
   const next = script.calls[done];
   if (!next) return fauxAssistantMessage([fauxText(script.say ?? 'ok')]);
   return fauxAssistantMessage(
-    next.map((name) => fauxToolCall(name, { step: name === 'broken' ? 0 : done })),
+    next.map((c) =>
+      typeof c === 'string'
+        ? fauxToolCall(c, { step: c === 'broken' ? 0 : done })
+        : fauxToolCall(c.name, c.args),
+    ),
     { stopReason: 'toolUse' },
   );
 };

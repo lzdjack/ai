@@ -110,6 +110,9 @@ export const ConfigSchema = Type.Object({
   // 模型一次读得下、写得下多少 token：决定什么时候整理旧对话，换更小的模型时要跟着改小
   CC_AI_CONTEXT_WINDOW: Type.Integer({ minimum: 32000, default: 128000 }),
   CC_AI_MAX_OUTPUT: Type.Integer({ minimum: 1024, default: 16384 }),
+  // 整理旧对话：最近多少 token 的原文留着不整理；离读满还差这么多时就在后台先整理（0 = 等满了再整理）
+  CC_AI_KEEP_RECENT_TOKENS: Type.Integer({ minimum: 1000, default: 20000 }),
+  CC_AI_COMPACT_AHEAD_TOKENS: Type.Integer({ minimum: 0, default: 32768 }),
   // 账号（06 §10.1、§2.9）：访问令牌签名密钥、验证码哈希的 pepper（dev:up 自动生成）；每个维度每小时
   // 最多几次登录 / 发验证码 / 试邀请口令；邀请链接里用的对外地址
   CC_AUTH_SECRET: Secret,

@@ -1,6 +1,11 @@
-// /v1 AI 同事（docs/06 §16.9）：会话列表、新建话题、读会话、上行命令和回执。实时的会话事件、逐字输出走 /v1/ws。
+// /v1 AI 同事（docs/06 §16.9）：会话列表、新建话题、读会话、上行命令和回执、记住的要求。实时的会话事件、逐字输出走 /v1/ws。
 import {
   AiCommand,
+  AiConstraint,
+  AiConstraintList,
+  AiConstraintQuery,
+  CreateAiConstraintRequest,
+  UpdateAiConstraintRequest,
   AiReceipt,
   AiReceiptQuery,
   AiSessionDetail,
@@ -17,7 +22,11 @@ import type { AccountSettings } from '../service/account-service.ts';
 import {
   aiCommand,
   aiReceipt,
+  createAiConstraint,
   createAiTopic,
+  deleteAiConstraint,
+  listAiConstraints,
+  updateAiConstraint,
   listAiSessions,
   readAiSession,
 } from '../service/ai-colleague-service.ts';
@@ -78,5 +87,39 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
         (req.query as Static<typeof AiReceiptQuery>).session_id,
         (req.params as Static<typeof Receipt>).client_msg_id,
       ),
+  );
+  // 记住的要求（§16.2 D12）
+  app.get(
+    `${B}/constraints`,
+    { schema: { params: Ws, querystring: AiConstraintQuery, response: { 200: AiConstraintList } } },
+    async (req) =>
+      listAiConstraints(db, who(req), (req.query as Static<typeof AiConstraintQuery>).session_id),
+  );
+  app.post(
+    `${B}/constraints`,
+    { schema: { params: Ws, body: CreateAiConstraintRequest, response: { 201: AiConstraint } } },
+    async (req, reply) => {
+      reply.code(201);
+      return createAiConstraint(db, who(req), req.body as CreateAiConstraintRequest);
+    },
+  );
+  app.patch(
+    `${B}/constraints/:id`,
+    { schema: { params: One, body: UpdateAiConstraintRequest, response: { 200: AiConstraint } } },
+    async (req) =>
+      updateAiConstraint(
+        db,
+        who(req),
+        (req.params as Static<typeof One>).id,
+        req.body as UpdateAiConstraintRequest,
+      ),
+  );
+  app.delete(
+    `${B}/constraints/:id`,
+    { schema: { params: One, response: { 204: Type.Null() } } },
+    async (req, reply) => {
+      await deleteAiConstraint(db, who(req), (req.params as Static<typeof One>).id);
+      return reply.code(204).send();
+    },
   );
 }

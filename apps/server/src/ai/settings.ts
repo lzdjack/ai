@@ -20,6 +20,12 @@ export interface AiWorkerSettings extends AiLeaseSettings {
   /** 模型一次读得下多少、写得下多少（token）；决定什么时候整理旧对话 */
   contextWindow: number;
   maxOutputTokens: number;
+  /**
+   * 整理旧对话（§16.2 D12）：只影响模型读到的，原文都在。最近这么多 token 的原文不整理；离读满还差
+   * compactAheadTokens 时就在后台先整理，不让用户等（0 = 读满了才整理）
+   */
+  keepRecentTokens: number;
+  compactAheadTokens: number;
   /** 模型请求失败（断线、限流、服务端错误）重试几次，第一次隔多久，之后翻倍 */
   modelRetries: number;
   modelRetryMs: number;
@@ -46,6 +52,8 @@ export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
   approvalMs: { foreground: 1440 * MINUTE, background: 30 * MINUTE },
   contextWindow: 128_000,
   maxOutputTokens: 16_384,
+  keepRecentTokens: 20_000,
+  compactAheadTokens: 32_768,
   modelRetries: 3,
   modelRetryMs: 2_000,
   restartLimit: 5,

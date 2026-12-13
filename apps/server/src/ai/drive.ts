@@ -48,6 +48,7 @@ import {
   type AiSessionLease,
 } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
+import { coreTools } from './core-tools.ts';
 import { stepDoor } from './step-door.ts';
 import {
   toolGate,
@@ -151,14 +152,15 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
 
   async function run(): Promise<void> {
     const toolDeps = { db: d.db, lease, settings: s, door, policy: d.policy, session: sessionOf };
+    const tools = [...coreTools(inTx), ...d.tools];
     const registry = createRegistry();
     registry.install(
       defineExtension({
         name: 'cloudcraft',
         sections: [section('role', () => INSTRUCTIONS, { tag: false })],
-        tools: d.tools.map((t) => toolRegistration(t, toolDeps)),
+        tools: tools.map((t) => toolRegistration(t, toolDeps)),
         hooks: [
-          toolGate(d.tools, toolDeps),
+          toolGate(tools, toolDeps),
           backgroundHook(s, inTx, sessionOf),
           sameCallBreaker(s.sameCallFailures, trip),
         ],
@@ -183,6 +185,13 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           retry: { maxRetries: s.modelRetries, baseDelayMs: s.modelRetryMs },
           restartLimit: s.restartLimit,
           toolExecution: 'sequential',
+          // 留够一次回答的位置；整理出的摘要是一条 pi.compaction，原文不删
+          compaction: {
+            enabled: true,
+            reserveTokens: s.maxOutputTokens,
+            keepRecentTokens: s.keepRecentTokens,
+            backgroundTokens: s.compactAheadTokens,
+          },
         },
         onWake: poke,
         onReport: (r) => {

@@ -142,6 +142,7 @@
   "error.ai.model_required": "7039eb3a5ac4",
   "error.ai.key_required": "a781b1776041",
   "error.ai.proxy_offline": "a23de384e88f",
+  "error.ai.not_your_words": "8446d69e9a97",
   "error.runner.name_required": "cc2a1632c0aa",
   "error.account.not_set": "2f0e8880b9b0",
   "error.auth.unauthenticated": "48144f96c150",
