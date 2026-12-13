@@ -14,6 +14,7 @@ import {
   AiSessionList,
   AiSessionQuery,
   AiSessionSummary,
+  CLIENT_HEADER,
   CreateAiTopicRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -84,6 +85,7 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
         who(req),
         (req.params as Static<typeof One>).id,
         (req.body as AiApprovalDecision).decision,
+        req.headers[CLIENT_HEADER] === 'mobile' ? 'mobile' : 'pc',
         waker,
       ),
   );

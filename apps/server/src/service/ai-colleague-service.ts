@@ -512,18 +512,19 @@ async function firstOwnEntry(
 
 /** 全部停止（D7）：我的每个会话里正在跑的回合都停下；任务和定时随 AC6、AC7 加进来 */
 /**
- * 在 PC 上答复一张确认卡（§16.10 第 3 条）：只有第一个合格的答复算数，算数就叫醒会话。没算数时说为什么、
- * 已有结论是谁给的。手机端的答复和端的识别随手机界面一起做（访问令牌带上端类型），这里只有 PC。
+ * 答复一张确认卡（§16.10 第 3 条）：PC 和手机同时答也只有第一个合格的算数，算数就叫醒会话。没算数时说为什么、
+ * 已有结论是谁给的。`via` 由路由按客户端请求头定（和审核工单同一个头）。
  */
 export async function decideAiCard(
   db: Db,
   who: Who,
   approvalId: string,
   decision: AiApprovalDecision['decision'],
+  via: 'pc' | 'mobile',
   waker: AiWaker,
 ): Promise<AiApprovalOutcome> {
   const out = await withWorkspaceTx(db, who, (tx) =>
-    decideAiApproval(tx, { approvalId, decision, userId: who.userId, via: 'pc' }),
+    decideAiApproval(tx, { approvalId, decision, userId: who.userId, via }),
   );
   if (out.ok) {
     waker.wake(out.durableSessionId);

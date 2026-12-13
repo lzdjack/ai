@@ -73,10 +73,18 @@ export type AiPolicy = (call: {
   session: AiToolSession;
 }) => AiVerdict | Promise<AiVerdict>;
 
-/** 五层规则（AC4）接上之前：不可逆的都问人，其余放行 */
-export const effectPolicy: AiPolicy = ({ tool }) =>
+/** 参数超过这么长的卡只在电脑上答：手机上看不全（§16.10 第 1 条，07 G6 有靠超长参数绕过规则的事故） */
+const MOBILE_ARGS_MAX = 16_000;
+
+/** 五层规则（AC4）接上之前：不可逆的都问人，其余放行；L2 和规则变更只在电脑上答随 AC4 */
+export const effectPolicy: AiPolicy = ({ tool, args }) =>
   tool.effect === 'irreversible'
-    ? { kind: 'ask', riskLevel: 'high', policyVersion: 'effect-1', mobileAllowed: false }
+    ? {
+        kind: 'ask',
+        riskLevel: 'high',
+        policyVersion: 'effect-1',
+        mobileAllowed: JSON.stringify(args).length <= MOBILE_ARGS_MAX,
+      }
     : { kind: 'allow' };
 
 /** 没人在看的会话，卡过期得快 */

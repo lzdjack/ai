@@ -123,6 +123,12 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/skills',
   'GET /v1/workspaces/{ws}/skills/{sid}',
   'GET /v1/workspaces/{ws}/projects/{id}/skills',
+  // AI 同事（AC3d）：主对话、话题、确认卡；工单页的本单 AI 是这张单的工作项话题
+  'GET /v1/workspaces/{ws}/ai/sessions',
+  'POST /v1/workspaces/{ws}/ai/sessions',
+  'GET /v1/workspaces/{ws}/ai/sessions/{id}',
+  'POST /v1/workspaces/{ws}/ai/commands',
+  'POST /v1/workspaces/{ws}/ai/approvals/{id}/decision',
   // 组织 · 数据加密（M3r）：只能看；装插件时填的密钥在手机上加密
   'GET /v1/workspaces/{ws}/encryption',
   'GET /v1/workspaces/{ws}/encryption/key',
