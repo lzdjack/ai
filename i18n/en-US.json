@@ -137,6 +137,7 @@
   "error.ai.model_required": "Enter a model name.",
   "error.ai.key_required": "Re-enter the API key after changing the endpoint or API format.",
   "error.ai.proxy_offline": "The model service isn’t running. Contact your deployment admin.",
+  "error.ai.not_your_words": "Only your own words can be remembered.",
   "error.runner.name_required": "Enter an executor name.",
   "error.account.not_set": "This account hasn’t been set up.",
   "error.auth.unauthenticated": "Please sign in first.",

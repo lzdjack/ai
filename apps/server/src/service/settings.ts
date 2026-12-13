@@ -149,4 +149,6 @@ export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   },
   contextWindow: c.CC_AI_CONTEXT_WINDOW,
   maxOutputTokens: c.CC_AI_MAX_OUTPUT,
+  keepRecentTokens: c.CC_AI_KEEP_RECENT_TOKENS,
+  compactAheadTokens: c.CC_AI_COMPACT_AHEAD_TOKENS,
 });

@@ -38,6 +38,7 @@ async function readBackground(
       and(
         eq(constraints.ownerUserId, owner),
         isNotNull(constraints.confirmedBy),
+        isNull(constraints.deletedAt),
         or(isNull(constraints.expiresAt), gt(constraints.expiresAt, new Date())),
         or(eq(constraints.scope, 'user'), eq(constraints.sessionId, session.id)),
       ),

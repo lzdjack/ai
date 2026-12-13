@@ -132,6 +132,35 @@ export function family(convs: Map<number, Conv>, sessionId: string, current: num
   return out;
 }
 
+/** 一条对话往上到根：每一段是哪条对话、看到它的第几条为止 */
+function lineageOf(convs: Map<number, Conv>, conversationId: number) {
+  const out: { id: number; upper: number }[] = [];
+  let upper = Number.MAX_SAFE_INTEGER;
+  for (let c = convs.get(conversationId); c; c = c.parent && convs.get(c.parent.conversationId)) {
+    out.push({ id: c.id, upper });
+    if (c.parent) upper = c.parent.at;
+  }
+  return out;
+}
+
+/** 整理掉了多少条：摘要起点之前，这条对话看得到的用户的话和回答 */
+async function coveredBy(
+  r: Reader,
+  durableSessionId: string,
+  convs: Map<number, Conv>,
+  conversationId: number,
+  head: number,
+) {
+  const line = lineageOf(convs, conversationId);
+  const { rows } = await r.client.query<{ n: number }>(
+    `select count(*)::int as n from ai_record_entries e
+     join unnest($2::bigint[], $3::bigint[]) as l(conv, upper) on e.conversation_id = l.conv and e.id <= l.upper
+     where e.durable_session_id = $1 and e.id < $4 and e.record ->> 'kind' in ('pi.user', 'pi.assistant')`,
+    [durableSessionId, line.map((x) => x.id), line.map((x) => x.upper), head],
+  );
+  return rows[0]?.n ?? 0;
+}
+
 /** 一句话之后的回答有哪些版本：在它前一条处分出来的、属于这个话题的对话，加上这句话本来所在的对话 */
 export function versionsOf(
   convs: Map<number, Conv>,
@@ -179,7 +208,10 @@ export function latestWithin(
 }
 
 type Message = NonNullable<EntryRecord['model']>[number];
-const textOf = (m: Message | undefined): string => {
+/** 会话记录里认它的结果画分段线（core-tools.ts）；结果文字就是段名 */
+export const TOPIC_TOOL = 'start_topic';
+
+export const textOf = (m: Message | undefined): string => {
   if (!m) return '';
   const c = (m as { content?: unknown }).content;
   if (typeof c === 'string') return c;
@@ -325,6 +357,11 @@ export async function transcript(
         });
     } else if (e.kind === 'pi.tool-result') {
       const tr = m as { toolName?: string; isError?: boolean };
+      // 分段线：结果文字就是段名
+      if (tr.toolName === TOPIC_TOOL) {
+        if (!tr.isError) items.push({ ...base, kind: 'segment', text: textOf(m) });
+        continue;
+      }
       if (lastUser && e.byTaskId !== undefined && writes.has(String(e.byTaskId)))
         lastUser.read_only = false;
       items.push({
@@ -341,8 +378,19 @@ export async function transcript(
         text: '',
         end: { reason: d.reason, calls: d.calls.map(({ tool, outcome }) => ({ tool, outcome })) },
       });
-    } else if (e.kind === 'pi.compaction') {
-      items.push({ ...base, kind: 'compaction', text: '' });
+    } else if (e.kind === 'pi.compaction' && e.head !== undefined) {
+      items.push({
+        ...base,
+        kind: 'compaction',
+        text: '',
+        covered: await coveredBy(
+          r,
+          o.durableSessionId,
+          convs,
+          Number(e.conversationId),
+          Number(e.head),
+        ),
+      });
     }
   }
   return { items, hasMore, headSeq };

@@ -2,7 +2,12 @@
 // 会话事件的 seq 是写入单位的提交序号（commit_seq）：同一个会话里只增不减，但不连续（别的对话、文档也占号），
 // 所以缺口由服务端按「上次给到第几号」补，客户端只记最后收到的号。
 import { Type, type Static } from 'typebox';
-import { AI_REJECT_REASONS, AI_SESSION_KINDS, AI_TURN_END_REASONS } from './ai-colleague.ts';
+import {
+  AI_CONSTRAINT_SCOPES,
+  AI_REJECT_REASONS,
+  AI_SESSION_KINDS,
+  AI_TURN_END_REASONS,
+} from './ai-colleague.ts';
 import { Nullable, Page } from './schema-kit.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -38,7 +43,15 @@ export type CreateAiTopicRequest = Static<typeof CreateAiTopicRequest>;
 /** 一个回答有几个版本、现在看的是第几个（从 1 数） */
 export const AiVersions = Type.Object({ at: Type.Integer(), of: Type.Integer() });
 
-export const AiItemKind = Type.Enum(['user', 'assistant', 'tool', 'turn_end', 'compaction']);
+/** segment：主对话里换了话题，text 是段名；compaction：从这里起模型只读较早内容的摘要 */
+export const AiItemKind = Type.Enum([
+  'user',
+  'assistant',
+  'tool',
+  'turn_end',
+  'compaction',
+  'segment',
+]);
 export type AiItemKind = Static<typeof AiItemKind>;
 
 /** 会话记录里的一条，按显示需要整理过；模型看的原文不外露 */
@@ -68,6 +81,8 @@ export const AiItem = Type.Object({
   ),
   /** assistant：生成到一半被打断留下的部分 */
   aborted: Type.Optional(Type.Boolean()),
+  /** compaction：模型从这里起只读摘要，之前这么多条整理掉了（原文都在，往前翻得到） */
+  covered: Type.Optional(Type.Integer()),
 });
 export type AiItem = Static<typeof AiItem>;
 
@@ -134,6 +149,43 @@ export const AiReceipt = Type.Object({
   reason: Nullable(Type.Enum([...AI_REJECT_REASONS])),
 });
 export type AiReceipt = Static<typeof AiReceipt>;
+
+/**
+ * 记住的要求（§16.2 D12 约束清单）：只收用户自己说过的原话，用户点「记住」就算确认。每次回答都带上，不参与整理。
+ * session = 只这个话题，user = 所有对话；到期后不再带上。
+ */
+export const AiConstraint = Type.Object({
+  id: uuid,
+  scope: Type.Enum([...AI_CONSTRAINT_SCOPES]),
+  session_id: Nullable(uuid),
+  text: Type.String(),
+  source_session_id: uuid,
+  source_entry_id: Type.Integer(),
+  expires_at: Nullable(Type.String({ format: 'date-time' })),
+  created_at: Type.String({ format: 'date-time' }),
+});
+export type AiConstraint = Static<typeof AiConstraint>;
+export const AiConstraintList = Page(AiConstraint);
+export type AiConstraintList = Static<typeof AiConstraintList>;
+export const AiConstraintQuery = Type.Object({ session_id: uuid });
+
+export const CreateAiConstraintRequest = Type.Object({
+  session_id: uuid,
+  /** 用户说的那句话 */
+  entry_id: Type.Integer({ minimum: 1 }),
+  /** 只记其中一段时传：必须原样出自那句话；不传记整句 */
+  text: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+  scope: Type.Enum([...AI_CONSTRAINT_SCOPES]),
+  expires_at: Type.Optional(Nullable(Type.String({ format: 'date-time' }))),
+});
+export type CreateAiConstraintRequest = Static<typeof CreateAiConstraintRequest>;
+
+/** 可改作用范围和有效期，原话不能改 */
+export const UpdateAiConstraintRequest = Type.Object({
+  scope: Type.Optional(Type.Enum([...AI_CONSTRAINT_SCOPES])),
+  expires_at: Type.Optional(Nullable(Type.String({ format: 'date-time' }))),
+});
+export type UpdateAiConstraintRequest = Static<typeof UpdateAiConstraintRequest>;
 
 export const AiReceiptQuery = Type.Object({ session_id: uuid });
 

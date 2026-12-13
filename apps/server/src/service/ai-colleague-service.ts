@@ -2,6 +2,10 @@
 // 收件箱里的一条，由持有会话的 worker 去做，这里只核对、登记、给回执。读会话记录走 ai/read.ts，以本人身份只读。
 import {
   type AiCommand,
+  type AiConstraint,
+  type AiConstraintList,
+  type CreateAiConstraintRequest,
+  type UpdateAiConstraintRequest,
   type AiReceipt,
   type AiSessionDetail,
   type AiSessionKind,
@@ -12,7 +16,7 @@ import {
   type CreateAiTopicRequest,
   type AiInboxKind,
 } from '@cloudcraft/core-protocol';
-import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { withWorkspaceTx, type Db, type Orm, type Tx } from '../db/client.ts';
 import {
   aiAgentProfiles,
@@ -20,9 +24,11 @@ import {
   aiInbox,
   aiSessions,
   aiSessionViews,
+  constraints,
   userChanges,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
+import { ApiFailure } from './errors.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import {
   asReader,
@@ -30,6 +36,7 @@ import {
   family,
   latestWithin,
   readStorage,
+  textOf,
   transcript,
   versionsOf,
   type Reader,
@@ -512,5 +519,135 @@ export async function aiReceipt(
       status,
       reason: (x.reason as AiReceipt['reason']) ?? null,
     };
+  });
+}
+
+type ConstraintRow = typeof constraints.$inferSelect;
+const constraintDto = (c: ConstraintRow): AiConstraint => ({
+  id: c.id,
+  scope: c.scope as AiConstraint['scope'],
+  session_id: c.sessionId,
+  text: c.text,
+  source_session_id: c.sourceSessionId,
+  source_entry_id: Number(c.sourceEntryId),
+  expires_at: c.expiresAt?.toISOString() ?? null,
+  created_at: c.createdAt.toISOString(),
+});
+
+/** 这个话题回答时会带上的要求（§16.2 D12）：所有对话的，加上只这个话题的；过期的不算 */
+export async function listAiConstraints(
+  db: Db,
+  who: Who,
+  sessionId: string,
+): Promise<AiConstraintList> {
+  return asReader(db, who, async (r) => {
+    await sessionRow(r, sessionId);
+    const rows = await r.orm
+      .select()
+      .from(constraints)
+      .where(
+        and(
+          eq(constraints.ownerUserId, who.userId),
+          isNull(constraints.deletedAt),
+          or(isNull(constraints.expiresAt), gt(constraints.expiresAt, new Date())),
+          or(eq(constraints.scope, 'user'), eq(constraints.sessionId, sessionId)),
+        ),
+      )
+      .orderBy(asc(constraints.createdAt));
+    return { items: rows.map(constraintDto), next_cursor: null, has_more: false };
+  });
+}
+
+/**
+ * 「记住」（D12）：只收用户自己在这个话题里说过的话，原样存；点了就算确认。要只记一段时，那一段必须原样出自
+ * 那句话，不让改写成用户没说过的意思。
+ */
+export async function createAiConstraint(
+  db: Db,
+  who: Who,
+  body: CreateAiConstraintRequest,
+): Promise<AiConstraint> {
+  const said = await asReader(db, who, async (r) => {
+    const row = await sessionRow(r, body.session_id);
+    if (row.ownerUserId !== who.userId) throw new NotFoundError();
+    const u = await userEntry(r, who, row, body.entry_id);
+    return u && textOf(u.entry.model?.[0]);
+  });
+  if (!said) throw new ApiFailure(422, 'ai.not_your_words');
+  const text = (body.text ?? said).trim();
+  if (!text || !said.includes(text)) throw new ApiFailure(422, 'ai.not_your_words');
+  return withWorkspaceTx(db, who, async (tx) => {
+    const [c] = await tx
+      .insert(constraints)
+      .values({
+        workspaceId: who.workspaceId,
+        ownerUserId: who.userId,
+        scope: body.scope,
+        sessionId: body.scope === 'session' ? body.session_id : null,
+        text,
+        sourceSessionId: body.session_id,
+        sourceEntryId: body.entry_id,
+        confirmedBy: who.userId,
+        expiresAt: body.expires_at ? new Date(body.expires_at) : null,
+      })
+      .returning();
+    return constraintDto(c!);
+  });
+}
+
+/** 改作用范围或有效期；改成「只这个话题」时指回说这句话的话题 */
+export async function updateAiConstraint(
+  db: Db,
+  who: Who,
+  id: string,
+  body: UpdateAiConstraintRequest,
+): Promise<AiConstraint> {
+  return withWorkspaceTx(db, who, async (tx) => {
+    const [c] = await tx
+      .select()
+      .from(constraints)
+      .where(
+        and(
+          eq(constraints.id, id),
+          eq(constraints.ownerUserId, who.userId),
+          isNull(constraints.deletedAt),
+        ),
+      );
+    if (!c) throw new NotFoundError();
+    const scope = body.scope ?? c.scope;
+    const [n] = await tx
+      .update(constraints)
+      .set({
+        scope,
+        sessionId: scope === 'session' ? (c.sessionId ?? c.sourceSessionId) : null,
+        expiresAt:
+          body.expires_at === undefined
+            ? c.expiresAt
+            : body.expires_at === null
+              ? null
+              : new Date(body.expires_at),
+        updatedAt: new Date(),
+      })
+      .where(eq(constraints.id, id))
+      .returning();
+    return constraintDto(n!);
+  });
+}
+
+/** 不要了：之后的回答不再带上 */
+export async function deleteAiConstraint(db: Db, who: Who, id: string): Promise<void> {
+  await withWorkspaceTx(db, who, async (tx) => {
+    const n = await tx
+      .update(constraints)
+      .set({ deletedAt: new Date() })
+      .where(
+        and(
+          eq(constraints.id, id),
+          eq(constraints.ownerUserId, who.userId),
+          isNull(constraints.deletedAt),
+        ),
+      )
+      .returning({ id: constraints.id });
+    if (!n.length) throw new NotFoundError();
   });
 }
