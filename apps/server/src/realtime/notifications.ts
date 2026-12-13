@@ -25,7 +25,7 @@ export function notifications(db: Db): Notifications {
       c.on('notification', (n) => {
         for (const fn of handlers.get(n.channel) ?? []) fn(n.payload ?? '');
       });
-      c.once('end', () => {
+      c.on('end', () => {
         if (client !== mine) return;
         c.release(true);
         lost();
