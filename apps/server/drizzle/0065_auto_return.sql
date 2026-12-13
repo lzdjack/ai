@@ -1,0 +1,1 @@
+ALTER TABLE "node_runs" ADD COLUMN "auto_return_no" integer DEFAULT 0 NOT NULL;

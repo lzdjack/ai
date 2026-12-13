@@ -17,11 +17,14 @@ import {
   InstallModuleRequest,
   ModuleRecordQuery,
   ModuleRevQuery,
+  UpgradeModuleQuery,
   SetAssistantReadsRequest,
   SetInstallPolicyRequest,
+  SetModuleRuntimeRequest,
   SetModuleStateRequest,
   DecidedConfirm,
   McpToolResult,
+  ModuleExecutorList,
   ModuleList,
   RecommendedModuleList,
   ModuleRow,
@@ -83,6 +86,12 @@ export function moduleRoutes(
     { schema: { params: Workspace, response: { 200: ModuleList } } },
     async (req) => mod.listModules(db, s, user(req), p(req).ws),
   );
+  // the executors a plugin's service may be run on (06 §12.6 第 4 条, M3t)
+  app.get(
+    '/v1/workspaces/:ws/module-executors',
+    { schema: { params: Workspace, response: { 200: ModuleExecutorList } } },
+    async (req) => mod.listModuleExecutors(db, user(req), p(req).ws),
+  );
   // the first-run wizard's suggestions (06 §12.6 第 3 条)
   app.get(
     '/v1/workspaces/:ws/module-recommendations',
@@ -133,6 +142,20 @@ export function moduleRoutes(
         req.body as SetInstallPolicyRequest,
       ),
   );
+  // 由谁运行, 调用配额 (06 §12.6 第 4、5 条)
+  app.put(
+    '/v1/workspaces/:ws/modules/:id/runtime',
+    { schema: { params: Module, body: SetModuleRuntimeRequest, response: { 200: ModuleRow } } },
+    async (req) =>
+      mod.setModuleRuntime(
+        db,
+        s,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        req.body as SetModuleRuntimeRequest,
+      ),
+  );
   // 可安装: a member installs it for themselves, or takes it off
   app.post(
     '/v1/workspaces/:ws/modules/:id/self-install',
@@ -146,8 +169,19 @@ export function moduleRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/upgrade',
-    { schema: { params: Module, querystring: ModuleRevQuery } },
-    async (req) => mod.upgradeModule(db, s, user(req), p(req).ws, p(req).id, rev(req)),
+    {
+      schema: { params: Module, querystring: UpgradeModuleQuery },
+    },
+    async (req) =>
+      mod.upgradeModule(
+        db,
+        s,
+        user(req),
+        p(req).ws,
+        p(req).id,
+        rev(req),
+        (req.query as UpgradeModuleQuery).approve ?? false,
+      ),
   );
   app.post(
     '/v1/workspaces/:ws/modules/:id/permissions/approve',
@@ -316,14 +350,7 @@ export function moduleRoutes(
       },
     },
     async (req) =>
-      cfg.getPluginSettings(
-        db,
-        s.modules,
-        user(req),
-        p(req).ws,
-        p(req).id,
-        req.query as PluginSettingsQuery,
-      ),
+      cfg.getPluginSettings(db, user(req), p(req).ws, p(req).id, req.query as PluginSettingsQuery),
   );
   app.put(
     '/v1/workspaces/:ws/modules/:id/settings',
@@ -337,7 +364,6 @@ export function moduleRoutes(
     async (req) =>
       cfg.savePluginSettings(
         db,
-        s.modules,
         s.masterKey,
         user(req),
         p(req).ws,

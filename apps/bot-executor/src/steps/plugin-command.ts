@@ -1,18 +1,18 @@
 // A command of a workspace's own YAML plugin (docs/06 §12.1 L1): its repo is cloned on the host and the
-// command runs in a container with that checkout and nothing else — no credential of any kind, not even
+// command runs in the sandbox with that checkout and nothing else — no credential of any kind, not even
 // the repo's. The core handed the command out once and never hands it out again by itself.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StepAssignment } from '@cloudcraft/core-protocol';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
-import { runContainer } from '../sandbox/docker.ts';
+import { WORK, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import { clone } from './git.ts';
 
 const TAIL = 2000;
 
 export interface PluginCommandOptions {
-  image: string;
+  sandbox: Sandbox;
   workRoot: string;
   gitAuth: GitAuth;
   labels?: Record<string, string>;
@@ -29,11 +29,11 @@ export function pluginCommand(o: PluginCommandOptions): StepHandler {
         ...(await o.gitAuth(step, repo)),
         signal,
       });
-      const r = await runContainer({
-        image: o.image,
+      const r = await o.sandbox.run({
+        image: 'code',
         network: 'bridge',
-        mounts: [{ host: work, container: '/work' }],
-        script: `set -e\ncd /work/${repo.name}\n${String(step.config.script)}`,
+        mounts: [{ host: work, container: WORK.container, env: WORK.env }],
+        script: `set -e\ncd "$${WORK.env}"/${sh(repo.name)}\n${String(step.config.script)}`,
         signal,
         labels: o.labels,
       });

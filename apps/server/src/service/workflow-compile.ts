@@ -2,6 +2,8 @@
 // round's facts (branch, material, environment) come in, a Plan comes out. The code-review gate ends
 // a round; what follows it is the delivery of the approved round (delivery-service).
 import {
+  type BotEnvAccount,
+  VERIFY_CHECKS,
   isCodeReview,
   isTestRelease,
   runWhenMatches,
@@ -27,6 +29,8 @@ export interface RoundFacts {
   envUrl: string | null;
   /** the environment is production: the Bot's browser may only look (06 §5.2) */
   envReadOnly?: boolean;
+  /** the environment's accounts the Bot and the browser replay may sign in as (06 §5.2 browser_login) */
+  envAccounts?: BotEnvAccount[];
   /** later rounds: what the last delivered round ended at, by repository name (06 §6.2) */
   prevHeads?: Record<string, string>;
   /** repro tests of sent-back rounds the machine check keeps running (06 §5.7 item 3) */
@@ -100,6 +104,27 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
     .at(-1);
   const kept =
     lastAi?.skip?.status === 'skipped_inherited' ? f.inherit!.runs[lastAi.n.key]!.output : null;
+  // the last check before the review goes back to the AI step the template names (06 §5.1a
+  // on_gate_fail); one the conditions leave out this round is not gone back to. A check set to only
+  // remind goes on to the review instead (06 §5.7)
+  const gate = exec.findLastIndex((n) => n.node_kind === 'deterministic_verify');
+  const to = exec.findIndex((n) => n.key === g.retry_routing.on_gate_fail);
+  const returns = (exec[gate]?.retry_policy.max_attempts ?? 1) - 1;
+  const onFail =
+    to >= 0 &&
+    to < gate &&
+    exec[gate]!.config.gate !== 'soft' &&
+    skips[to]?.status !== 'skipped' &&
+    returns > 0
+      ? { on_fail: { rework_to: exec[to]!.key, max_returns: returns } }
+      : {};
+  // browser steps nobody replays prove nothing: the AI is not asked for any (06 §5.7)
+  const replays = exec.some(
+    (n, i) =>
+      n.node_kind === 'deterministic_verify' &&
+      !skips[i] &&
+      ((n.config.checks as string[] | undefined) ?? VERIFY_CHECKS).includes('replay'),
+  );
   const nodes = chain.slice(0, review + 1).map((n, i): PlanNode => {
     const base = {
       key: n.key,
@@ -126,20 +151,28 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
         const tools = (n.config.allowed_tools as string[] | undefined) ?? [];
         const instructions = n.skill_bindings.node_instructions.trim();
         const skills = f.skills[n.key];
+        // 「接着上一步继续」: the AI step before it that runs in this round (06 §5.1 ai_phase)
+        const before =
+          n.stage_mode === 'ai_phase'
+            ? exec.findLast((x, k) => k < i && x.node_kind === 'ai_agent' && !skips[k])
+            : undefined;
         return {
           ...base,
           kind: 'auto',
           config: {
             branch: f.branch,
             material: f.material,
-            stage_mode: n.stage_mode,
+            ...(before ? { continue_from: before.key } : {}),
             milestones: n.config.milestones ?? [],
             require_repro: n.config.require_repro !== false,
             allowed_tools: tools.filter((t) => HOST_TOOLS.has(t)),
+            ...(tools.includes('edit_code') ? {} : { read_only: true }),
+            ...(replays ? {} : { browser_replay: false }),
             // the Bot's own browser (06 §5.2): only with an environment to open
             ...(tools.includes('browser') && f.envUrl
               ? { browser: { env_url: f.envUrl, read_only: !!f.envReadOnly } }
               : {}),
+            ...(f.envUrl && f.envAccounts?.length ? { env_accounts: f.envAccounts } : {}),
             ...(instructions ? { instructions } : {}),
             ...f.ai,
             ...(f.ratchet?.length
@@ -153,12 +186,14 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
         // the host replays the delivery: repro tests, the browser repro, the push (06 §5.7)
         return {
           ...base,
+          ...(i === gate ? onFail : {}),
           kind: 'auto',
           config: {
             action: 'replay',
-            checks: n.config.checks ?? [],
+            checks: n.config.checks ?? [...VERIFY_CHECKS],
             gate: n.config.gate ?? 'hard',
             ...(f.envUrl ? { env_url: f.envUrl } : {}),
+            ...(f.envUrl && f.envAccounts?.length ? { env_accounts: f.envAccounts } : {}),
             ...(f.prevHeads ? { prev_heads: f.prevHeads } : {}),
             ...(f.ratchet?.length ? { ratchet: f.ratchet } : {}),
             ...(kept ? { inherited: { delivery: kept.delivery, changes: kept.changes } } : {}),

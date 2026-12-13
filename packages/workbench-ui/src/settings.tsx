@@ -6,6 +6,7 @@ import type {
   ConnectorRow,
   EnvAccountRow,
   EnvironmentRow,
+  EvidenceRetentionView,
   PluginInfo,
   ProjectRow,
   ReleaseSettingsView,
@@ -35,8 +36,9 @@ import {
   type SettingsCalls,
 } from './release-config.tsx';
 import { CodeSourceDrawer } from './code-source.tsx';
+import { EvidenceRetentionDrawer } from './evidence-retention.tsx';
 import type { IntakeCalls } from './intake-parts.tsx';
-import { useOpLog } from './oplog.tsx';
+import { UndoBar, useOpLog } from './oplog.tsx';
 
 /** Wizard steps the rows reopen: 0 connectors, 1 repositories and build, 2 environments and accounts,
  * 3 the Bot's check. */
@@ -94,9 +96,13 @@ export function SettingsProjects(p: {
   const [flow, setFlow] = useState<WorkflowTemplateView | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [codeDrawer, setCodeDrawer] = useState(false);
+  const [keep, setKeep] = useState<EvidenceRetentionView | null>(null);
+  const [keepDrawer, setKeepDrawer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** bumped after a restore from 操作记录 */
   const [reloads, setReloads] = useState(0);
+  /** a repository just removed from 代码来源: 5 seconds to undo */
+  const [undo, setUndo] = useState<{ eventId: string; path: string } | null>(null);
 
   useEffect(() => {
     void Promise.all([
@@ -131,9 +137,11 @@ export function SettingsProjects(p: {
     setAccounts(null);
     setRelease(null);
     setFlow(null);
+    setKeep(null);
     if (!selected) return;
     calls.envAccounts(selected).then(setAccounts, () => setAccounts([]));
     calls.workflow(selected).then(setFlow, () => setFlow(null));
+    calls.evidenceRetention(selected).then(setKeep, () => setKeep(null));
     loadRelease(selected).catch((e: Error) => setError(e.message));
   }, [calls, selected, loadRelease, reloads]);
 
@@ -507,9 +515,45 @@ export function SettingsProjects(p: {
                       : done(t('set.rel.right'), () => setDrawer(true))
                 }
               />
+              <Row
+                st="ok"
+                title={t('set.keep.title')}
+                tag={t('set.optional')}
+                who={t('set.who.pm')}
+                detail={
+                  !keep
+                    ? ''
+                    : keep.purge
+                      ? t(`set.keep.on.${keep.keep_from}`, { n: keep.keep_days })
+                      : t('set.keep.off')
+                }
+                right={
+                  keep
+                    ? done(
+                        keep.purge
+                          ? t('set.keep.right.on', { n: keep.keep_days })
+                          : t('set.keep.right.off'),
+                        () => setKeepDrawer(true),
+                      )
+                    : null
+                }
+              />
             </Group>
           </div>
         </ScrollArea>
+        {undo ? (
+          <UndoBar
+            key={undo.eventId}
+            calls={calls}
+            eventId={undo.eventId}
+            pre={t('ol.undo.pre_repo')}
+            what={<span className="mono">{undo.path}</span>}
+            onDone={(undone) => {
+              setUndo(null);
+              if (undone) setReloads((n) => n + 1);
+            }}
+          />
+        ) : null}
       </main>
       {opLog.drawer}
       {codeDrawer && facts.repos.length ? (
@@ -523,7 +567,25 @@ export function SettingsProjects(p: {
             setCodeDrawer(false);
             setReloads((n) => n + 1);
           }}
+          onRemoved={(r, eventId) => {
+            setCodeDrawer(false);
+            setUndo({ eventId, path: r.path });
+            setReloads((n) => n + 1);
+          }}
           onMarket={p.onMarket}
+        />
+      ) : null}
+      {keepDrawer && keep ? (
+        <EvidenceRetentionDrawer
+          calls={calls}
+          projectId={project.id}
+          projectName={project.name}
+          settings={keep}
+          onClose={() => setKeepDrawer(false)}
+          onSaved={(v) => {
+            setKeep(v);
+            setKeepDrawer(false);
+          }}
         />
       ) : null}
       {drawer && release ? (

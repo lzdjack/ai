@@ -9,6 +9,7 @@ import type {
   ConnectorRow,
   RemoteBranch,
   RepoRow,
+  RepoUsage,
 } from '@cloudcraft/core-protocol';
 import { CheckIcon, ChevronDownIcon, GitIcon, LockIcon, WarnIcon, useT } from '@cloudcraft/ui-kit';
 import { useEffect, useState } from 'react';
@@ -51,6 +52,8 @@ export function CodeSourceDrawer(p: {
   connectors: ConnectorRow[];
   onClose: () => void;
   onSaved: (repo: RepoRow) => void;
+  /** 移出这个仓库 went through: the delete's event id is for the 5-second undo */
+  onRemoved: (repo: RepoRow, eventId: string) => void;
   onMarket?: () => void;
 }) {
   const t = useT();
@@ -67,6 +70,8 @@ export function CodeSourceDrawer(p: {
   const [check, setCheck] = useState<CodeSourceCheck | 'running' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 409 repo.in_use: the tickets still changing this repository */
+  const [inUse, setInUse] = useState<number[] | null>(null);
   const set = (x: Partial<Bound>) => setForm((f) => ({ ...f, ...x }));
 
   useEffect(() => {
@@ -84,6 +89,7 @@ export function CodeSourceDrawer(p: {
     setForm(boundOf(r, p.connectors));
     setToken(null);
     setError(null);
+    setInUse(null);
     setBranch(r?.settings?.default_branch ?? '');
     setBranches([]);
     setCheck(null);
@@ -103,6 +109,21 @@ export function CodeSourceDrawer(p: {
       ? /^https?:\/\/\S+$/.test(form.url.trim()) && (!needToken || token !== null)
       : !!form.module && !!form.remote.trim());
 
+  // the same as step 2's ×: out of the list at once, 撤销 on the project page
+  const remove = async (r: RepoRow) => {
+    setBusy(true);
+    setError(null);
+    setInUse(null);
+    try {
+      const res = await p.calls.deleteRepo(r.id);
+      p.onRemoved(r, res.event_id);
+    } catch (e) {
+      const err = e as { code?: string; data?: RepoUsage };
+      if (err.code === 'repo.in_use' && err.data?.tickets) setInUse(err.data.tickets);
+      else setError(errText(e));
+      setBusy(false);
+    }
+  };
   const save = async () => {
     if (!repo || !ready) return;
     setBusy(true);
@@ -238,6 +259,17 @@ export function CodeSourceDrawer(p: {
       onClose={p.onClose}
       footer={
         <>
+          {repo ? (
+            <button
+              type="button"
+              className="cc-btn cc-btn-lg cc-btn-sec"
+              style={{ color: 'var(--ink-red)' }}
+              disabled={busy}
+              onClick={() => remove(repo)}
+            >
+              {t('cs.remove')}
+            </button>
+          ) : null}
           <span className="row g6 f12 t3 grow" style={{ minWidth: 0 }}>
             <LockIcon width={13} height={13} style={{ flex: 'none' }} />
             <span className="ell">
@@ -453,6 +485,17 @@ export function CodeSourceDrawer(p: {
           ) : null}
         </>
       )}
+      {inUse ? (
+        <div className="set-busy">
+          <WarnIcon width={13} height={13} style={{ flex: 'none' }} />
+          <span>
+            {t('error.repo.in_use', {
+              n: inUse.length,
+              list: inUse.map((x) => `#${x}`).join(t('ob.list_sep')),
+            })}
+          </span>
+        </div>
+      ) : null}
       {error ? <div className="ob-err">{error}</div> : null}
     </Drawer>
   );

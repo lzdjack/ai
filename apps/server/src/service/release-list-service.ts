@@ -3,6 +3,7 @@
 // computed on each read from the flow's node runs, MRs, release tasks and test records.
 import {
   DELIVERY_STEPS,
+  approvalStage,
   deliveryStepKey,
   type ReleaseList,
   type ReleaseRow,
@@ -32,6 +33,7 @@ import {
 import type { Plan } from '../orchestrator/advance.ts';
 import { allowed, cfgOf } from './delivery-service.ts';
 import { inWorkspace } from './iam-service.ts';
+import { conflictOf } from './merge-cleanup.ts';
 import { ticketNo } from './ticket-service.ts';
 import { ticketsRolledBack } from '../repo/ticket-repo.ts';
 
@@ -45,6 +47,7 @@ interface Run {
   attemptNo: number;
   startedAt: Date | null;
   finishedAt: Date | null;
+  structuredOutput?: unknown;
 }
 
 /** What one stage of one flow looks like, before knowing who is asking. */
@@ -65,13 +68,20 @@ function standing(o: {
   plan: Plan;
   runs: Map<string, Run>;
   rejectedMr: boolean;
+  /** the stage's merge ran into its target branch */
+  conflict: boolean;
   taskStatus: string | null;
+  /** an approval step of the template (人工确认) in this stage waits on its approvers */
+  approval: boolean;
 }): Facts {
   const groups = DELIVERY_STEPS[o.stage];
   const has = (k: string) => o.plan.nodes.some((n) => deliveryStepKey(n.key) === k && !n.skip);
   const status = (k: string) => {
     if (!has(k)) return 'done';
-    const s = o.runs.get(k)?.status ?? 'pending';
+    const r = o.runs.get(k);
+    const s = r?.status ?? 'pending';
+    // a merge refused for a conflict is no failure to retry: the trial runs again, or the next round
+    if (s === 'failed' && conflictOf(k, s, r?.structuredOutput)) return 'cancelled';
     return s === 'skipped' || s === 'skipped_inherited' ? 'done' : s;
   };
   const done = groups.map((ks) => ks.every((k) => status(k) === 'done'));
@@ -80,12 +90,20 @@ function standing(o: {
     step,
     stepsDone: done.filter(Boolean).length,
   });
+  if (o.approval && o.flowStatus === 'running') return at('approval');
   // a stage that got as far as its goal stays that way, whatever happens to the flow later
   if (o.stage === 'test' && has('retest') && status('retest') === 'done')
     return at('retest_passed');
   if ((o.stage === 'production' || !has('retest')) && done.every(Boolean)) return at('effective');
   if (o.taskStatus === 'retest_rejected') return at('retest_rejected');
-  if (o.flowStatus !== 'running') return at(o.rejectedMr ? 'review_rejected' : 'cancelled');
+  if (o.flowStatus !== 'running')
+    return at(
+      o.rejectedMr
+        ? 'review_rejected'
+        : o.stage === 'production' && o.conflict
+          ? 'main_conflict'
+          : 'cancelled',
+    );
   const failed = groups.findIndex((ks) => ks.some((k) => status(k) === 'failed'));
   if (failed >= 0) return at('failed', failed);
   if (o.taskStatus === 'stale_needs_upgrade') return at('stale');
@@ -144,6 +162,7 @@ const FINISHED: ReleaseRowState[] = [
   'effective',
   'review_rejected',
   'retest_rejected',
+  'main_conflict',
   'cancelled',
 ];
 
@@ -297,16 +316,39 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
         const taskIn = (envId: string | null) =>
           tasks.filter((x) => x.rt.flowInstanceId === f.id && x.rt.environmentId === envId).at(-1);
         const testTask = taskIn(configOf('test_build').env_id);
+        // an approval step (人工确认) waiting now, and the stage it holds up
+        const gate =
+          f.status === 'running'
+            ? plan.nodes.find(
+                (n) =>
+                  cfgOf(n).stage === 'approval' &&
+                  latest.get(deliveryStepKey(n.key))?.status === 'waiting_human',
+              )
+            : undefined;
+        const gateStage = gate
+          ? approvalStage(
+              plan.nodes.map((n) => n.key),
+              gate.key,
+            )
+          : null;
         const record = records.find((r) => r.releaseTaskId === testTask?.rt.id);
         for (const stage of ['test', 'production'] as const) {
           const node = configOf(stage === 'test' ? 'test_build' : 'prod_build');
           const task = stage === 'test' ? testTask : taskIn(node.env_id);
-          // production starts to exist when the merge back can be asked for
+          const mr = stage === 'test' ? 'test' : 'main';
+          const conflict = [`${mr}_mr_trial`, `${mr}_mr_merge`].some((k) => {
+            const r = latest.get(k);
+            return !!r && !!conflictOf(k, r.status, r.structuredOutput);
+          });
+          // production starts to exist when the merge back can be asked for, or ran into main, or an
+          // approval before it waits
           if (
             !task &&
+            gateStage !== 'production' &&
             (stage === 'test' ||
-              f.status !== 'running' ||
-              latest.get('main_request')?.status !== 'waiting_human')
+              (f.status === 'running'
+                ? latest.get('main_request')?.status !== 'waiting_human'
+                : !conflict))
           )
             continue;
           const s = standing({
@@ -317,7 +359,9 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             rejectedMr: rejected.some(
               (m) => m.flowId === f.id && m.direction === (stage === 'test' ? 'to_env' : 'to_main'),
             ),
+            conflict,
             taskStatus: task?.rt.status ?? null,
+            approval: gateStage === stage,
           });
           const rc = configs.find((c) => c.id === node.release_config_id);
           const reviewers =
@@ -334,6 +378,12 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
               (await allowed(tx, userId, reviewers, t, 'core:tickets:review'));
           else if (s.state === 'pending_retest') waiting = record?.testerId === userId;
           else if (s.state === 'main_request') waiting = assigned;
+          else if (s.state === 'approval' && gate)
+            waiting = await theirs(
+              cfgOf(gate).approvers ?? { type: 'anyone' },
+              t,
+              cfgOf(gate).step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run',
+            );
           else if (s.state === 'release_ready' && rc)
             waiting = await theirs(
               rc.envDeployerRules.production ?? { type: 'anyone' },
@@ -345,6 +395,7 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
           const moved = DELIVERY_STEPS[stage]
             .flat()
             .concat(stage === 'test' ? ['retest'] : ['main_request', 'prod_request'])
+            .concat(gate && gateStage === stage ? [deliveryStepKey(gate.key)] : [])
             .flatMap((k) => {
               const r = latest.get(k);
               return [r?.startedAt, r?.finishedAt];
@@ -366,6 +417,7 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
             step: s.step,
             steps_done: s.stepsDone,
             mine,
+            conflict,
             // before the merge back is asked for, the row is about whoever passed the retest
             person_id: task?.rt.triggeredBy ?? record?.testerId ?? null,
             reviewers,
@@ -403,6 +455,7 @@ export function releaseList(db: Db, userId: string, ws: string): Promise<Release
           version: null,
           bundle_no: null,
           group: waiting ? 'waiting' : 'running',
+          conflict: false,
           state: 'before',
           step: null,
           steps_done: 0,

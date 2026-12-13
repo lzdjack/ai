@@ -1,22 +1,25 @@
 // First-run wizard (01 §11; approved designs PC-步骤器-1/2/4 and PC-首次使用步骤器). It fills the same
 // data as "Settings → Connectors / Projects" (06 §10.3), so leaving it half-way loses nothing. A pure
 // view: the app passes the API calls.
-import type {
-  ConnectorRow,
-  EnvAccountRow,
-  FlowStatus,
-  HealthCheckResponse,
-  ModuleRow,
-  PluginInfo,
-  ProjectRow,
-  RecommendedModule,
-  RepoRow,
+import {
+  KERNEL_LOCAL,
+  type ConnectorRow,
+  type EnvAccountRow,
+  type FlowStatus,
+  type HealthCheckResponse,
+  type ModuleRow,
+  type PluginInfo,
+  type ProjectRow,
+  type RecommendedModule,
+  type RepoRow,
+  type RepoUsage,
 } from '@cloudcraft/core-protocol';
 import {
   AlertIcon,
   BoxIcon,
   CheckIcon,
   ChevronRightIcon,
+  CloseIcon,
   DownloadIcon,
   EyeIcon,
   ForkIcon,
@@ -35,6 +38,8 @@ import logo from '@cloudcraft/ui-kit/assets/app-logo.svg';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectorDrawer, RepoPickerDrawer, RepoTuneDrawer } from './onboarding-drawers.tsx';
 import { StepEnvironments } from './onboarding-env.tsx';
+import { UndoBar } from './oplog.tsx';
+import { LocalFoldersCard, LocalFoldersDrawer, type LocalFoldersAccess } from './local-folders.tsx';
 import {
   BackButton,
   Footer,
@@ -58,6 +63,8 @@ export function OnboardingScreen(p: {
   /** 「去插件市场看全部」: leaves the wizard for the market */
   onMarket?: () => void;
   initialStep?: number;
+  /** 本机代码目录 (M3k): a personal space in a desktop client that runs this computer's executors */
+  local?: LocalFoldersAccess;
 }) {
   const t = useT();
   const { calls } = p;
@@ -89,6 +96,7 @@ export function OnboardingScreen(p: {
   } | null>(null);
   const editing = connectors.find((c) => c.id === connectorDrawer?.connectorId);
   const [picker, setPicker] = useState<string | null>(null);
+  const [folders, setFolders] = useState(false);
   const [tune, setTune] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -252,10 +260,11 @@ export function OnboardingScreen(p: {
               code={codeConnectors}
               repos={repos}
               recs={recs}
+              local={p.local}
+              onFolders={() => setFolders(true)}
               installed={
-                modules.filter(
-                  (m) => m.state !== 'not_installed' && m.state !== 'uninstalled' && !m.projected,
-                ).length
+                modules.filter((m) => m.state !== 'not_installed' && m.state !== 'uninstalled')
+                  .length
               }
               calls={calls}
               onModules={refreshModules}
@@ -275,6 +284,8 @@ export function OnboardingScreen(p: {
                 replaceRepo(r);
                 void calls.projects().then(setProjects);
               }}
+              onRemoved={(id) => setRepos((xs) => xs.filter((x) => x.id !== id))}
+              onRestored={() => void reload()}
               onPick={(id) => setPicker(id)}
               onTune={(id) => setTune(id)}
               onBack={() => setStep(0)}
@@ -321,6 +332,20 @@ export function OnboardingScreen(p: {
           }}
         />
       ) : null}
+      {folders && p.local ? (
+        <LocalFoldersDrawer
+          local={p.local}
+          calls={calls}
+          connector={codeConnectors.find((c) => c.plugin_id === KERNEL_LOCAL)}
+          onClose={() => setFolders(false)}
+          onSaved={(c) => {
+            setFolders(false);
+            setConnectors((xs) =>
+              xs.some((x) => x.id === c.id) ? xs.map((x) => (x.id === c.id ? c : x)) : [...xs, c],
+            );
+          }}
+        />
+      ) : null}
       {picker !== null ? (
         <RepoPickerDrawer
           calls={calls}
@@ -362,6 +387,8 @@ function StepConnectors(p: {
   /** plugins installed in the workspace */
   installed: number;
   calls: OnboardingCalls;
+  local?: LocalFoldersAccess;
+  onFolders: () => void;
   onModules: () => Promise<void>;
   onMarket?: () => void;
   onAdd: (category: string, pluginId?: string) => void;
@@ -372,6 +399,12 @@ function StepConnectors(p: {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const codePlugins = p.plugins.filter((x) => x.category === 'code_source');
+  // the local folders have their own card, shown only where they can be picked
+  const localConn = p.code.find((c) => c.plugin_id === KERNEL_LOCAL);
+  const remote = p.code.filter((c) => c !== localConn);
+  const showLocal = !!p.local;
+  // the add card fills the grid's row
+  const showAdd = showLocal ? (remote.length + 1) % 2 === 1 : remote.length % 2 === 0;
   const toggle = async (m: ModuleRow) => {
     setBusy(m.id);
     setError(null);
@@ -442,8 +475,7 @@ function StepConnectors(p: {
   };
   const rec = ({ module: m, reason }: RecommendedModule) => {
     const on = m.state === 'enabled' || m.state === 'disabled';
-    // one in use through a connector is removed in 设置 → 连接器, not here
-    const locked = !m.manage.allowed || (on && m.projected);
+    const locked = !m.manage.allowed;
     return (
       <div key={m.id} className={`ob-rcard${on ? ' is-on' : ''}`}>
         <div className="row g10">
@@ -473,9 +505,7 @@ function StepConnectors(p: {
           {busy === m.id
             ? t('ob.s1.rec.working')
             : on
-              ? m.projected
-                ? t('ob.s1.rec.in_use')
-                : t('ob.s1.rec.undo')
+              ? t('ob.s1.rec.undo')
               : t('ob.s1.rec.install')}
         </button>
       </div>
@@ -493,16 +523,19 @@ function StepConnectors(p: {
           <span className="ob-sub">{t('ob.s1.code.sub')}</span>
         </div>
         <div className="ob-cgrid">
-          {p.code.map((c) => card(c))}
-          {p.code.length % 2 === 0 ? (
+          {remote.map((c) => card(c))}
+          {showAdd ? (
             <AddCard
               title={t('ob.s1.code.add')}
               body={t('ob.s1.code.add_body')}
               onClick={() => p.onAdd('code_source')}
             />
           ) : null}
+          {p.local ? (
+            <LocalFoldersCard local={p.local} connector={localConn} onOpen={p.onFolders} />
+          ) : null}
         </div>
-        {p.code.length && codePlugins.length ? (
+        {remote.length && codePlugins.length ? (
           <div className="ob-qadd">
             <span className="f12 t3" style={{ whiteSpace: 'nowrap' }}>
               {t('ob.s1.more')}
@@ -631,6 +664,9 @@ function StepRepos(p: {
   projects: ProjectRow[];
   calls: OnboardingCalls;
   onChanged: (r: RepoRow) => void;
+  onRemoved: (repoId: string) => void;
+  /** 撤销 brought a removed repository back */
+  onRestored: () => void;
   onPick: (connectorId: string) => void;
   onTune: (repoId: string) => void;
   onBack: () => void;
@@ -641,6 +677,9 @@ function StepRepos(p: {
   const [filter, setFilter] = useState<'all' | 'read_write' | 'read_only'>('all');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; text: string } | null>(null);
+  /** 409 repo.in_use: the tickets still changing it, shown in its row */
+  const [inUse, setInUse] = useState<{ id: string; tickets: number[] } | null>(null);
+  const [undo, setUndo] = useState<{ eventId: string; path: string } | null>(null);
   const rw = p.repos.filter((r) => r.access_mode === 'read_write').length;
   const ro = p.repos.length - rw;
   const kw = q.trim().toLowerCase();
@@ -658,6 +697,23 @@ function StepRepos(p: {
       p.onChanged(await p.calls.updateRepo(r.id, { access_mode: mode, rev: r.rev }));
     } catch (e) {
       setError({ id: r.id, text: errText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async (r: RepoRow) => {
+    setBusy(r.id);
+    setError(null);
+    setInUse(null);
+    try {
+      const res = await p.calls.deleteRepo(r.id);
+      p.onRemoved(r.id);
+      setUndo({ eventId: res.event_id, path: r.path });
+    } catch (e) {
+      const tickets = (e as { code?: string; data?: RepoUsage }).data?.tickets;
+      if ((e as { code?: string }).code === 'repo.in_use' && tickets)
+        setInUse({ id: r.id, tickets });
+      else setError({ id: r.id, text: errText(e) });
     } finally {
       setBusy(null);
     }
@@ -726,8 +782,10 @@ function StepRepos(p: {
                       repo={r}
                       busy={busy === r.id}
                       error={error?.id === r.id ? error.text : null}
+                      inUse={inUse?.id === r.id ? inUse.tickets : null}
                       onMode={(m) => setMode(r, m)}
                       onTune={() => p.onTune(r.id)}
+                      onRemove={() => remove(r)}
                     />
                   ))}
                 </div>
@@ -735,6 +793,19 @@ function StepRepos(p: {
             })}
           </div>
         </ScrollArea>
+        {undo ? (
+          <UndoBar
+            key={undo.eventId}
+            calls={p.calls}
+            eventId={undo.eventId}
+            pre={t('ol.undo.pre_repo')}
+            what={<span className="mono">{undo.path}</span>}
+            onDone={(undone) => {
+              setUndo(null);
+              if (undone) p.onRestored();
+            }}
+          />
+        ) : null}
         <div className="ob-note" style={{ marginBottom: 10, padding: '8px 13px' }}>
           <ShieldIcon width={15} height={15} />
           <span>
@@ -772,8 +843,11 @@ function RepoLine(p: {
   repo: RepoRow;
   busy: boolean;
   error: string | null;
+  /** tickets not done yet still changing it: it cannot be removed now */
+  inUse: number[] | null;
   onMode: (m: RepoRow['access_mode']) => void;
   onTune: () => void;
+  onRemove: () => void;
 }) {
   const t = useT();
   const r = p.repo;
@@ -782,7 +856,7 @@ function RepoLine(p: {
   const s = r.settings;
   const incomplete = writable && r.probe.state === 'done' && !s?.build_command;
   return (
-    <div className={`ob-prow ${writable ? 'is-rw' : 'is-ro'}`}>
+    <div className={`ob-prow ${writable ? 'is-rw' : 'is-ro'}${p.inUse ? ' is-busy' : ''}`}>
       <span className={`ob-pic ${tile.tone}`}>{tile.label}</span>
       <div className="ob-pinfo">
         <div className="ob-ptop">
@@ -847,6 +921,15 @@ function RepoLine(p: {
           )}
         </div>
         {writable && p.error ? <div className="ob-err">{p.error}</div> : null}
+        {p.inUse ? (
+          <div className="ob-pwarn">
+            <AlertIcon width={13} height={13} />
+            {t('error.repo.in_use', {
+              n: p.inUse.length,
+              list: p.inUse.map((x) => `#${x}`).join(t('ob.list_sep')),
+            })}
+          </div>
+        ) : null}
       </div>
       <div className="ob-pseg" role="radiogroup">
         <button
@@ -872,6 +955,16 @@ function RepoLine(p: {
           {p.busy ? t('ob.s2.switching') : t('ob.s2.rw')}
         </button>
       </div>
+      <button
+        type="button"
+        className="ob-rmb"
+        title={t('ob.s2.remove')}
+        aria-label={t('ob.s2.remove')}
+        disabled={p.busy}
+        onClick={p.onRemove}
+      >
+        <CloseIcon width={14} height={14} />
+      </button>
     </div>
   );
 }
@@ -955,7 +1048,6 @@ function StepHealth(p: {
       ),
     0,
   );
-  const state = failure ? 'bad' : running ? 'run' : 'ok';
   const rwCount =
     facts?.repos.read_write ?? p.repos.filter((r) => r.access_mode === 'read_write').length;
   const roCount =
@@ -963,7 +1055,17 @@ function StepHealth(p: {
   const conns =
     facts?.connectors ??
     p.connectors.map((c) => ({ name: c.name, enabled: c.status === 'enabled' }));
-  const connOk = conns.every((c) => c.enabled);
+  const connOk = conns.length > 0 && conns.every((c) => c.enabled);
+  // nothing to run is not a pass: say what step 1 or 2 still needs
+  const missing = running
+    ? null
+    : !conns.length
+      ? t('ob.s4.missing.connectors')
+      : !rwCount
+        ? t('ob.s4.missing.rw')
+        : null;
+  const problem = failure ?? missing;
+  const state = problem ? 'bad' : running ? 'run' : 'ok';
   const notProbed = facts?.repos.not_probed ?? [];
   const envs = facts?.environments ?? [];
   const accountTotal = envs.reduce((s, e) => s + e.accounts, 0);
@@ -982,7 +1084,11 @@ function StepHealth(p: {
     {
       mark: connOk ? 'ok' : 'warn',
       text: t('ob.s4.c.connectors', { names: conns.map((c) => c.name).join(t('ob.list_sep')) }),
-      side: connOk ? t('ob.s4.c.connectors.ok') : t('ob.s4.c.connectors.bad'),
+      side: connOk
+        ? t('ob.s4.c.connectors.ok')
+        : conns.length
+          ? t('ob.s4.c.connectors.bad')
+          : t('ob.s4.c.connectors.none'),
     },
     {
       mark: !rwCount ? 'off' : buildFailed ? 'warn' : running ? 'run' : 'ok',
@@ -1074,7 +1180,7 @@ function StepHealth(p: {
               className="f13 t2"
               style={{ marginTop: 3, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
             >
-              {failure ??
+              {problem ??
                 (state === 'ok'
                   ? t('ob.s4.big.ok.sub', secs(elapsed))
                   : t('ob.s4.big.run.sub', { n: targets.length || p.projects.length }))}

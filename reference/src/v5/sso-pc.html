@@ -1,0 +1,83 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>单点登录 · PC</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);var h=document.documentElement;if(q.get('mode')==='dark')h.classList.add('dark');h.classList.add('s-'+(q.get('s')||'def'))})()</script>
+<style>
+.aura{position:absolute;border-radius:50%;background:conic-gradient(from 210deg,#4F8BFF,#9B5CFF,#FF5FA8,#FFB14A,#4FD1FF,#4F8BFF);filter:blur(70px);opacity:.36}
+html.dark .aura{opacity:.46}
+.ring{position:absolute;border-radius:50%;border:1px solid color-mix(in srgb,var(--text) 7%,transparent)}
+.nm{font-family:"Hiragino Sans GB","PingFang SC",sans-serif;font-weight:600;letter-spacing:2.8px;color:var(--text)}
+.sub{font-family:"Optima","Avenir Next",sans-serif;letter-spacing:3.2px;text-transform:uppercase;font-weight:700;background:linear-gradient(90deg,#3B6FE8,#7C4DDB);-webkit-background-clip:text;-webkit-text-fill-color:transparent;opacity:.88}
+html.dark .sub{background:var(--brand-grad);-webkit-background-clip:text;-webkit-text-fill-color:transparent;opacity:.92}
+.pri{background:var(--btn-pri-bg);color:#fff;box-shadow:0 12px 26px -10px color-mix(in srgb,var(--btn-pri-bg) 85%,transparent)}
+.sec{background:var(--fill);color:var(--text)}
+.ib{border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+.ib-b{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue)}
+.hr{height:1px;background:var(--hair)}
+.lnk{color:var(--ink-blue);font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 12px;border-radius:var(--r-full);font-size:12px;font-weight:600;color:var(--text-2);box-shadow:none!important}
+.lab{font-size:12px;font-weight:600;color:var(--text-2);margin:0 0 6px 2px}
+.inp{height:var(--ctl-lg);border-radius:var(--r-lg);background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:10px;padding:0 14px;font-size:14px;color:var(--text)}
+.inp>i,.inp>svg{color:var(--text-3);flex:none}
+.inp.focus{background:var(--glass-2);border-color:var(--focus-ring);box-shadow:0 0 0 3px var(--focus-halo)}
+.inp.ro{background:transparent;border-color:var(--hair)}
+.dots{letter-spacing:3px;font-size:15px}
+.bd{width:18px;height:18px;border-radius:5px;color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.bd-in{background:linear-gradient(155deg,#3B8BFF,#1D6FE0)}
+.bd-up{background:linear-gradient(155deg,#A86BFF,#6D3DF0)}
+.inp.err{background:color-mix(in srgb,var(--red) 7%,var(--glass-2));border-color:var(--red);box-shadow:0 0 0 3px var(--error-halo)}
+.errt{display:flex;align-items:center;gap:6px;color:var(--ink-red);font-size:12.5px;font-weight:600;margin:8px 0 0 2px}
+.ck{width:18px;height:18px;border-radius:5px;background:var(--btn-pri-bg);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none;position:relative}
+.cbtn{height:28px;padding:0 10px;border-radius:var(--r-sm);background:var(--glass-2);border:1px solid var(--border-ctl);font-size:12px;font-weight:600;color:var(--ink-blue);display:inline-flex;align-items:center;white-space:nowrap;position:relative}
+.cbtn.sent{color:var(--text-3)}
+
+.root{display:block;background:var(--wall)}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:var(--r-panel);display:flex;flex-direction:column;z-index:2}
+.btnL{height:44px;border-radius:var(--r-lg);border:0;font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:9px;width:100%}
+.ft{position:absolute;left:0;right:0;bottom:34px;display:flex;justify-content:center}
+.ver{position:absolute;right:30px;top:26px;font-size:12px;color:var(--text-3)}
+
+.sboard{display:flex;align-items:center;justify-content:center;gap:28px;height:100%;position:relative;z-index:2}
+.scol{display:flex;flex-direction:column;align-items:center;gap:16px}
+.scard{border-radius:var(--r-panel);display:flex;flex-direction:column;width:400px;height:560px;padding:30px 32px 26px}
+.slbl{font-size:14px;font-weight:600;color:var(--text-2)}.slbl em{font-style:normal;font-weight:400;color:var(--text-3);margin-left:8px;font-size:12.5px}
+.hero{display:flex;flex-direction:column;align-items:center;text-align:center}
+.ib-o{background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--ink-orange)}
+.ib-g{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--ink-green)}
+.ib-r{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--ink-red)}
+.note{display:flex;gap:8px;padding:10px 12px;border-radius:12px;font-size:12.5px;line-height:1.55;color:var(--text-2)}
+.note-o{background:color-mix(in srgb,var(--orange) 9%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 28%,transparent)}
+.note-f{background:var(--fill)}
+.bwin{border-radius:14px;overflow:hidden;border:1px solid var(--stroke);background:var(--glass-2);display:flex;flex-direction:column;flex:1}
+.bbar{height:34px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--hair);font-size:11.5px;color:var(--text-2)}
+.bbar i.d{width:9px;height:9px;border-radius:50%;display:block}
+</style></head><body><div class="root" style="width:1920px">
+  <div class="aura" style="width:520px;height:520px;left:700px;top:200px;opacity:.22"></div>
+  <div class="sboard"><div class="scol"><div class="scard glass"><div class="hero"><img src="logo.svg" width="64" height="64" alt="" style="margin:-6px 0 -2px">
+<div style="font-size:19px;font-weight:700;margin-top:6px">用单点登录</div><div class="f13 t2" style="margin-top:6px;line-height:1.55">填公司邮箱，用公司的统一账号登录</div></div>
+<div style="margin-top:28px"><div class="lab">公司邮箱</div><div class="inp focus"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span class="grow">lin.x@company.com</span></div></div>
+<span class="grow"></span>
+<button class="btnL pri">在浏览器里继续</button><div class="f13 lnk" style="text-align:center;margin-top:14px">返回邮箱密码登录</div></div><div class="slbl">1 填公司邮箱<em>按邮箱域名找公司的登录方式</em></div></div><div class="scol"><div class="scard glass"><div class="hero"><span class="ib ib-b" style="width:56px;height:56px;margin-top:6px"><i data-i="globe" data-s="26" data-w="2.1"></i></span>
+<div style="font-size:19px;font-weight:700;margin-top:14px">请在浏览器里完成登录</div><div class="f13 t2" style="margin-top:6px;line-height:1.6">已在浏览器里打开公司的登录页。<br>登录好以后会自动回到这里。</div></div>
+<div class="row g8" style="justify-content:center;margin-top:22px"><span class="cc-spinner"></span><span class="f13 t2">正在等浏览器里的登录</span></div>
+<span class="grow"></span>
+<div class="note note-f" style="margin-bottom:14px"><i data-i="link" data-s="14" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>浏览器没打开？<span class="lnk">复制登录链接</span>，粘贴到浏览器里打开。10 分钟内有效。</span></div>
+<button class="btnL sec">重新打开浏览器</button>
+<div class="f13 t2" style="text-align:center;margin-top:14px">取消</div></div><div class="slbl">2 在浏览器里登录<em>用系统浏览器，不在客户端里输公司密码</em></div></div><div class="scol"><div class="scard glass"><div class="bwin">
+  <div class="bbar"><i class="d" style="background:#FF5F57"></i><i class="d" style="background:#FEBC2E"></i><i class="d" style="background:#28C840"></i><span class="mono" style="margin-left:6px">craft.company.com/sso/done</span></div>
+  <div class="col" style="flex:1;align-items:center;justify-content:center;padding:0 22px 20px">
+    <div class="hero"><span class="ib ib-g" style="width:56px;height:56px;margin-top:6px"><i data-i="check" data-s="26" data-w="2.1"></i></span>
+<div style="font-size:19px;font-weight:700;margin-top:14px">已登录云匠</div><div class="f13 t2" style="margin-top:6px;line-height:1.6">可以关掉这个页面，回到云匠客户端。</div></div>
+    <button class="btnL pri" style="margin-top:24px;width:auto;padding:0 28px">打开云匠</button>
+    <div class="f12 t3" style="margin-top:12px">客户端没有自动打开时点这里</div>
+  </div>
+</div></div><div class="slbl">3 浏览器里登录完成<em>自动回到客户端</em></div></div><div class="scol"><div class="scard glass"><div class="hero"><img src="logo.svg" width="64" height="64" alt="" style="margin:-6px 0 -2px">
+<div style="font-size:19px;font-weight:700;margin-top:6px">欢迎回来，林某</div><div class="f13 t2" style="margin-top:6px;line-height:1.55">星辰研发中心 · 用公司统一登录进入</div></div>
+<div class="row g10" style="margin-top:30px;padding:12px 14px;border-radius:14px;background:var(--fill)">
+  <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(150deg,#FBC38A,#F08A3C)">林</span>
+  <div class="col grow"><span class="f13 w6">林某</span><span class="f12 t3">lin.x@company.com</span></div>
+  <span class="tag tg-g" style="height:22px;font-size:11px">已登录</span>
+</div>
+<div class="f12 t3" style="margin-top:12px;line-height:1.6">第一次用单点登录时，如果还没有云匠账号，会按管理员的设置自动建好账号、加入空间。</div>
+<span class="grow"></span>
+<div class="row g8" style="justify-content:center"><span class="cc-spinner cc-spinner-sm"></span><span class="f13 t2">正在打开工作台</span></div></div><div class="slbl">4 回到客户端<em>进工作台</em></div></div></div>
+</div><script src="icons.js"></script></body></html>

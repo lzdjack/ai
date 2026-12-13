@@ -6,7 +6,9 @@
 // mirror has none and none is configured.
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -84,7 +86,7 @@ export async function runGit(
   return r.stdout;
 }
 
-const errText = (e: unknown) =>
+export const errText = (e: unknown) =>
   String((e as { stderr?: string }).stderr || (e as Error).message || e)
     .trim()
     .slice(0, 500);
@@ -104,6 +106,40 @@ export function gitUrlAllowed(raw: string): boolean {
   );
 }
 
+/**
+ * Whether a resolved address may be reached under a name; the server sets it to the same rule as calls
+ * to plugin services (06 §12.7 第 9 条). Until set, every address the literal check lets through.
+ */
+type AddressCheck = (ip: string, host: string) => boolean;
+let addressOk: AddressCheck = () => true;
+
+export function configureGitAddresses(check: AddressCheck) {
+  addressOk = check;
+}
+
+/**
+ * The address checked as git will reach it: the name resolved now, every address it gives judged, and
+ * git pinned to exactly those (no second lookup between check and connect, no redirect elsewhere).
+ * Throws `address refused`.
+ */
+async function pinOf(raw: string): Promise<string[]> {
+  if (!gitUrlAllowed(raw)) throw new Error('address refused');
+  const u = new URL(raw);
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+  const addrs = net.isIP(host)
+    ? [{ address: host, family: net.isIP(host) }]
+    : await dns.lookup(host, { all: true });
+  if (!addrs.length || addrs.some((a) => !addressOk(a.address, host)))
+    throw new Error('address refused');
+  const to = addrs.map((a) => (a.family === 6 ? `[${a.address}]` : a.address)).join(',');
+  return [
+    '-c',
+    'http.followRedirects=false',
+    ...(net.isIP(host) ? [] : ['-c', `http.curloptResolve=${host}:${port}:${to}`]),
+  ];
+}
+
 // ---------- remote refs ----------
 
 interface Refs {
@@ -112,10 +148,10 @@ interface Refs {
 }
 
 export async function lsRemote(r: GitReach): Promise<Refs> {
-  if (!gitUrlAllowed(r.url)) throw new Error('address refused');
+  const pin = await pinOf(r.url);
   const out = await runGit(
     os.tmpdir(),
-    ['ls-remote', '--symref', r.url, 'HEAD', 'refs/heads/*'],
+    [...pin, 'ls-remote', '--symref', r.url, 'HEAD', 'refs/heads/*'],
     r.header,
     30_000,
   );
@@ -145,7 +181,7 @@ async function serial<T>(key: string, f: () => Promise<T>): Promise<T> {
 
 /** A bare mirror of the address with every branch, fetched now. */
 async function mirror(cacheDir: string, r: GitReach): Promise<string> {
-  if (!gitUrlAllowed(r.url)) throw new Error('address refused');
+  const pin = await pinOf(r.url);
   const dir = path.join(
     cacheDir,
     crypto.createHash('sha256').update(r.url).digest('hex').slice(0, 24),
@@ -157,14 +193,14 @@ async function mirror(cacheDir: string, r: GitReach): Promise<string> {
     }
     await runGit(
       dir,
-      ['fetch', '-q', '--prune', '--no-tags', r.url, '+refs/heads/*:refs/heads/*'],
+      [...pin, 'fetch', '-q', '--prune', '--no-tags', r.url, '+refs/heads/*:refs/heads/*'],
       r.header,
     );
     return dir;
   });
 }
 
-async function revOf(dir: string, ref: string): Promise<string | null> {
+export async function revOf(dir: string, ref: string): Promise<string | null> {
   try {
     return (await runGit(dir, ['rev-parse', '--verify', '-q', `${ref}^{commit}`])).trim() || null;
   } catch {
@@ -177,7 +213,7 @@ async function revOf(dir: string, ref: string): Promise<string | null> {
 /** The pair of branches a "change request" is: its number is the pair, written so it reads back. */
 export const mrIid = (source: string, target: string) =>
   Buffer.from(JSON.stringify([source, target])).toString('base64url');
-function pairOf(iid: string): [string, string] {
+export function pairOf(iid: string): [string, string] {
   try {
     const p = JSON.parse(Buffer.from(iid, 'base64url').toString()) as unknown;
     if (Array.isArray(p) && p.length === 2 && p.every((x) => typeof x === 'string'))
@@ -188,7 +224,7 @@ function pairOf(iid: string): [string, string] {
   throw new Error('not a change request of this repository');
 }
 
-async function isAncestorIn(dir: string, a: string, d: string) {
+export async function isAncestorIn(dir: string, a: string, d: string) {
   try {
     await runGit(dir, ['merge-base', '--is-ancestor', a, d]);
     return true;
@@ -214,11 +250,19 @@ async function mrState(cacheDir: string, r: GitReach, iid: string): Promise<Merg
  * expected_sha and target did not move meanwhile (the push is refused then and it is tried once more).
  */
 export async function mergeBranches(
-  r: GitReach,
+  r: GitReach & {
+    /** a repository on this computer by its path (本机代码目录, M3k): no address to check */
+    local?: boolean;
+  },
   o: { source: string; target: string; expected_sha: string; message: string },
   workRoot = os.tmpdir(),
 ): Promise<{ merge_sha: string }> {
-  if (!gitUrlAllowed(r.url)) throw new MergeRefused('other', 'address refused');
+  let pin: string[] = [];
+  try {
+    if (!r.local) pin = await pinOf(r.url);
+  } catch {
+    throw new MergeRefused('other', 'address refused');
+  }
   for (let attempt = 0; ; attempt++) {
     const dir = fs.mkdtempSync(path.join(workRoot, 'cc-merge-'));
     try {
@@ -227,6 +271,7 @@ export async function mergeBranches(
         await runGit(
           dir,
           [
+            ...pin,
             'fetch',
             '-q',
             '--no-tags',
@@ -262,11 +307,20 @@ export async function mergeBranches(
         throw new MergeRefused('conflict', errText(e));
       }
       const sha = (await runGit(dir, ['rev-parse', 'HEAD'])).trim();
+      // a folder with the target checked out is updated with it, only if nothing there is uncommitted
+      if (r.local) await cleanCheckout(r.url, o.target);
+      const into = r.local ? [`--receive-pack=${UPDATE_CHECKOUT}`] : [];
       try {
-        await runGit(dir, ['push', '-q', r.url, `HEAD:refs/heads/${o.target}`], r.header);
+        await runGit(
+          dir,
+          [...pin, 'push', '-q', ...into, r.url, `HEAD:refs/heads/${o.target}`],
+          r.header,
+        );
         return { merge_sha: sha };
       } catch (e) {
         const t = errText(e);
+        if (r.local && /working directory|would be overwritten|not clean/i.test(t))
+          throw new MergeRefused('dirty_checkout', t);
         if (/403|401|denied|protected|Authentication/i.test(t))
           throw new MergeRefused('forbidden', t);
         if (attempt === 0 && /rejected|non-fast-forward|fetch first/i.test(t)) continue;
@@ -276,6 +330,52 @@ export async function mergeBranches(
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+}
+
+/** Deletes a branch of the remote (06 §6.5 port/ cleanup); one that is gone already is fine. */
+export async function deleteRemoteBranch(r: GitReach, branch: string, workRoot = os.tmpdir()) {
+  const pin = await pinOf(r.url);
+  const dir = fs.mkdtempSync(path.join(workRoot, 'cc-delete-'));
+  try {
+    await runGit(dir, ['init', '-q']);
+    await runGit(dir, [...pin, 'push', '-q', r.url, `:refs/heads/${branch}`], r.header);
+  } catch (e) {
+    if (!/remote ref does not exist|unable to delete .*: remote ref/i.test(errText(e))) throw e;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * How a push reaches a repository on this computer: its own hooks never run (the push is ours, not a
+ * person's). For the remote of a clone of such a repository too (`remote.<name>.receivepack`).
+ */
+export const LOCAL_RECEIVE_PACK = 'git -c core.hooksPath=/dev/null receive-pack';
+/** a pushed branch that is checked out there takes its files along, refused if any is changed */
+const UPDATE_CHECKOUT =
+  'git -c core.hooksPath=/dev/null -c receive.denyCurrentBranch=updateInstead receive-pack';
+
+/** Refuses when `branch` is checked out in the repository at `dir` with changes not committed. */
+async function cleanCheckout(dir: string, branch: string) {
+  let changed: string;
+  try {
+    if ((await runGit(dir, ['rev-parse', '--is-bare-repository'])).trim() === 'true') return;
+    const head = (await runGit(dir, ['symbolic-ref', '-q', 'HEAD'])).trim();
+    if (head !== `refs/heads/${branch}`) return;
+    changed = await runGit(dir, [
+      '--no-optional-locks',
+      'status',
+      '--porcelain',
+      '--untracked-files=no',
+    ]);
+  } catch {
+    return; // detached or unreadable: the push says what it finds
+  }
+  if (changed.trim())
+    throw new MergeRefused(
+      'dirty_checkout',
+      `${branch} is checked out there with changes not committed`,
+    );
 }
 
 // ---------- the connector ----------
@@ -392,6 +492,11 @@ export function kernelGit(o: KernelGitOptions = {}): CodeSourceConnector {
         merge_sha: r.merge_sha,
         web_url: null,
       };
+    },
+    // a change request here is the pair of branches: there is nothing to close but the branch
+    async closeMergeRequest() {},
+    async deleteBranch(config, credential, _remoteId, branch) {
+      await deleteRemoteBranch(reachOf(config, credential), branch);
     },
     async isAncestor(config, credential, _remoteId, ancestor, descendant) {
       const dir = await mirror(cacheDir, reachOf(config, credential));

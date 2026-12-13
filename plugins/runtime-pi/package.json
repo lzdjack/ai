@@ -9,9 +9,7 @@
   },
   "dependencies": {
     "@cloudcraft/core-protocol": "workspace:*",
+    "@earendil-works/pi-coding-agent": "1.5.2",
     "typebox": "1.4.7"
-  },
-  "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.5.2"
   }
 }

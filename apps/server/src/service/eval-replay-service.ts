@@ -112,6 +112,8 @@ const omit = <T extends object>(o: T, ...keys: string[]) =>
  * The plan of a replay: the frozen round's preparing, AI and machine-check steps on the replay's own
  * repositories, ending at a person. The material is the report alone, as a first round reads it:
  * no review, no answers, no notes. No automatic retries (they would pay twice), no delivery steps.
+ * The machine check always stops the replay, also where the template only reminds (06 §5.7): a score
+ * counts what held, and nobody reviews a replay.
  */
 export function replayPlanOf(c: FrozenCase, t: ReplayTarget): Plan {
   if (!c.plan) throw new Error('the round this case froze has no plan any more');
@@ -160,7 +162,7 @@ export function replayPlanOf(c: FrozenCase, t: ReplayTarget): Plan {
         };
       }
       default: {
-        const rest = omit(cfg, 'env_url', 'prev_heads', 'ratchet');
+        const rest = omit(cfg, 'env_url', 'prev_heads', 'ratchet', 'gate');
         return { ...base, config: { ...rest, ...(t.envUrl ? { env_url: t.envUrl } : {}) } };
       }
     }

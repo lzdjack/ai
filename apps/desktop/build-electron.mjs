@@ -9,6 +9,8 @@ const common = {
   target: 'node22',
   external: ['electron'],
   logLevel: 'warning',
+  // the error page built into the client (page-guard.ts): the tokens' styles as text, the logo inline
+  loader: { '.css': 'text', '.svg': 'dataurl' },
 };
 await build({ ...common, entryPoints: ['src/main/main.ts'], outfile: 'dist-electron/main.cjs' });
 await build({

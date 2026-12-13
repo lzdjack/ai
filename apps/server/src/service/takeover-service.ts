@@ -376,6 +376,8 @@ export function humanPlan(plan: Plan, branch: string, at: string, delivery: Huma
   const nodes = plan.nodes.map((n, i) => {
     const rest = { ...n };
     delete rest.skip;
+    // a person's work is not sent back to the AI: they are told instead (06 §3.1)
+    delete rest.on_fail;
     const passed = { ...rest, skip: { status: 'skipped' as const, reason: 'human_takeover' } };
     switch (n.node_kind) {
       case 'host_prepare':

@@ -1,7 +1,8 @@
 // The executor's main loop (docs/06 §2.12, §5.3a, §5.8): heartbeat → renew held leases, take new
 // steps for free slots → run each step → write back with lease token and fence. A write-back may hand
 // over the flow's next sandbox step, which runs in the same slot (a segment stays on one runner and
-// its workspace); when the segment ends, onSegmentEnd lets the executor drop the workspace. A lease
+// its workspace); when the segment ends, onSegmentEnd lets the executor drop the workspace. When the
+// server says its keys are past their age it replaces them between steps (rotateKeys). A lease
 // reported lost aborts its step (its containers are killed); a refused write-back is dropped —
 // another runner owns that step now.
 import type {
@@ -9,6 +10,7 @@ import type {
   StepAssignment,
   StepLogSection,
   SupplementAck,
+  RunnerPluginSpec,
 } from '@cloudcraft/core-protocol';
 import { RunnerApiError, type RunnerCredentials, type RunnerTransport } from './transport.ts';
 
@@ -28,6 +30,8 @@ export interface StepIo {
   /** told of each note to the step, again and again until it is reported read */
   onSupplement(fn: (s: { id: string; text: string }) => void): void;
   ackSupplement(a: SupplementAck): void;
+  /** the milestone the AI is at now, for the ticket's progress bar (06 §5.1) */
+  reachMilestone(milestone: string): void;
 }
 
 export type StepHandler = (
@@ -44,6 +48,8 @@ class Running {
   readonly acks = new Map<string, SupplementAck>();
   /** not yet told with a heartbeat */
   readonly fresh = new Set<string>();
+  milestone: string | null = null;
+  milestoneTold: string | null = null;
   #listener: ((s: { id: string; text: string }) => void) | null = null;
   readonly io: StepIo = {
     onSupplement: (fn) => {
@@ -55,6 +61,9 @@ class Running {
       if (a.status === 'read' && had && had !== 'read') return;
       this.acks.set(a.id, a);
       this.fresh.add(a.id);
+    },
+    reachMilestone: (m) => {
+      this.milestone = m;
     },
   };
 
@@ -84,8 +93,14 @@ export function startRunnerLoop(o: {
   uploadLog?: (step: StepAssignment, log: StepLogSection[]) => Promise<void>;
   /** the flow's segment left this runner (finished, failed over, or the lease was lost) */
   onSegmentEnd?: (step: StepAssignment) => void;
+  /** true while no new round should be taken (memory above the pause line, 06 §5.3a) */
+  paused?: () => boolean;
   /** how the machine is doing, sent with each heartbeat (设置 → 执行器) */
   host?: () => RunnerHost;
+  /** replaces the runner's secret and keys; called when the server asks and nothing is running */
+  rotateKeys?: () => Promise<void>;
+  /** the plugin services the server wants running here, with each heartbeat's answer (M3t) */
+  onPlugins?: (plugins: RunnerPluginSpec[]) => void;
   log?: (msg: string) => void;
 }): RunnerLoop {
   const log = o.log ?? (() => {});
@@ -96,6 +111,7 @@ export function startRunnerLoop(o: {
   /** last drain_mode the server reported, to log only the changes */
   let draining = false;
   let idleLogged = false;
+  let pausedLogged = false;
   let timer: NodeJS.Timeout | undefined;
   let ticking: Promise<void> = Promise.resolve();
 
@@ -130,6 +146,7 @@ export function startRunnerLoop(o: {
         ...written,
         take_next: !stopped,
         ...(running.acks.size ? { supplements: [...running.acks.values()] } : {}),
+        ...(running.milestone ? { milestone: running.milestone } : {}),
       });
       log(`step ${step.node_key}#${step.attempt_no} ${result.outcome}`);
       return r.next ?? null;
@@ -163,11 +180,20 @@ export function startRunnerLoop(o: {
   }
 
   async function tick(): Promise<number> {
+    const paused = o.paused?.() === true;
+    if (paused !== pausedLogged)
+      log(paused ? 'memory above the pause line: taking no new steps' : 'memory fine again');
+    pausedLogged = paused;
     const told = [...active.values()].flatMap((a) =>
       [...a.fresh].map((id) => ({ running: a, ack: a.acks.get(id)! })),
     );
+    const reached = [...active.values()].flatMap((a) =>
+      a.milestone && a.milestone !== a.milestoneTold
+        ? [{ running: a, milestone: a.milestone }]
+        : [],
+    );
     const r = await o.transport.heartbeatAndPoll(o.creds, {
-      free_slots: stopped ? 0 : Math.max(0, o.slots - active.size),
+      free_slots: stopped || paused ? 0 : Math.max(0, o.slots - active.size),
       leases: [...active.values()].map((a) => ({
         work_item_id: a.step.work_item_id,
         lease_token: a.step.lease_token,
@@ -181,7 +207,17 @@ export function startRunnerLoop(o: {
             })),
           }
         : {}),
+      ...(reached.length
+        ? {
+            progress: reached.map((x) => ({
+              work_item_id: x.running.step.work_item_id,
+              milestone: x.milestone,
+            })),
+          }
+        : {}),
     });
+    for (const x of reached) x.running.milestoneTold = x.milestone;
+    if (r.plugins) o.onPlugins?.(r.plugins);
     for (const t of told)
       if (t.running.acks.get(t.ack.id) === t.ack) t.running.fresh.delete(t.ack.id);
     for (const s of r.supplements ?? [])
@@ -209,6 +245,12 @@ export function startRunnerLoop(o: {
     if (nowDraining !== draining)
       log(
         nowDraining ? 'drain mode on: taking no new steps' : 'drain mode off: taking steps again',
+      );
+    // keys past their age: the server hands out nothing until they are replaced (06 §2.10)
+    if (r.rotate_keys && segments.size === 0 && !stopped && o.rotateKeys)
+      await o.rotateKeys().then(
+        () => log('keys replaced'),
+        (e: Error) => log(`keys not replaced: ${e.message}`),
       );
     const idle = nowDraining && segments.size === 0;
     if (idle && !idleLogged) log('drained: nothing running, safe to restart');

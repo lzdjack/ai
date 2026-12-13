@@ -14,6 +14,7 @@
 @import './review.css';
 @import './settings-pages.css';
 @import './assistant.css';
+@import './runner-setup.css';
 /* 工作台三栏的内容（01 §3.3～§3.5，定稿图 PC-主界面）；数值取自 reference/src/v4/apple-chat.html（v=10、sel=5、ic=3） */
 
 /* —— 工单列表 —— */
@@ -245,6 +246,15 @@
   font-size: 14px;
   line-height: 1.55;
 }
+.wb-me-shots {
+  justify-content: flex-end;
+  max-width: 70%;
+}
+.wb-me-shot {
+  width: 96px;
+  height: 96px;
+  flex: none;
+}
 .wb-botav {
   width: 30px;
   height: 30px;
@@ -288,6 +298,19 @@
 .wb-step.is-wait {
   color: var(--ink-orange);
   font-weight: 600;
+}
+/* the step the Bot is at now (PC-工单-修复中) */
+.wb-step.is-now {
+  color: var(--ink-teal);
+  font-weight: 600;
+}
+.wb-step.is-now svg {
+  animation: cc-spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-step.is-now svg {
+    animation: none;
+  }
 }
 .wb-step.is-untested .ck {
   background: color-mix(in srgb, var(--orange) 18%, transparent);
@@ -424,9 +447,100 @@
   margin-top: 6px;
   line-height: 1.7;
 }
-.wb-delivery-body b {
+.wb-delivery-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 4px;
+}
+.wb-delivery-row > b {
+  width: 44px;
+  flex: none;
   color: var(--text);
-  margin-right: 1em;
+}
+.wb-delivery-text {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wb-delivery-checks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 14px;
+  margin-top: 6px;
+}
+.wb-delivery-test {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--fill);
+  min-width: 0;
+}
+.wb-delivery-test > :first-child,
+.wb-delivery-test > button {
+  flex: none;
+}
+/* 检查没过、流程设为只提醒（PC-审核通过-检查没过）：交付卡和审核通过确认框共用 */
+.wb-unheld {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--orange) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orange) 35%, transparent);
+}
+.wb-dlg .wb-unheld {
+  margin-top: 0;
+}
+.wb-unheld-row + .wb-unheld-row {
+  margin-top: 8px;
+}
+.wb-unheld-row button {
+  flex: none;
+}
+.wb-unheld-row button + button {
+  margin-left: 10px;
+}
+.wb-unheld .ck,
+.wb-held .ck {
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+  flex: none;
+  background: var(--btn-ok-bg);
+}
+.wb-unheld .ck {
+  background: var(--btn-warn-bg);
+  font-weight: 800;
+}
+.wb-unheld-in {
+  padding: 3px 0 0 24px;
+}
+.wb-held {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+/* 还没勾选确认：灰的，不是淡蓝 */
+.cc-btn.wb-btn-wait:disabled {
+  opacity: 1;
+  background: var(--fill);
+  color: var(--text-3);
+}
+.wb-accept .rv-check > span:last-child {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.wb-to-tester {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--hair);
+}
+.wb-flow-log {
+  color: inherit;
+}
+.wb-flow-log:hover {
+  color: var(--ink-blue);
 }
 .wb-gap {
   margin-left: 1em;
@@ -1004,9 +1118,6 @@
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--hair);
-}
-.wb-delivery-note b {
-  margin-right: 6px;
 }
 .wb-next-btn {
   width: 100%;

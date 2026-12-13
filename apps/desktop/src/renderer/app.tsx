@@ -18,8 +18,9 @@ import type {
   TicketAiThread,
   TicketDetail,
   TicketSummary,
+  WorkspaceKey,
 } from '@cloudcraft/core-protocol';
-import { ticketLink } from '@cloudcraft/core-protocol';
+import { SEND_TO_PC, ticketLink } from '@cloudcraft/core-protocol';
 import {
   AppShell,
   Dock,
@@ -27,7 +28,6 @@ import {
   applySkin,
   useLocalePref,
   useT,
-  useTheme,
   useThemePref,
   type LocalePref,
   type DockKind,
@@ -44,7 +44,9 @@ import {
   NotifySettings,
   noticeSource,
   type NotifyDevice,
+  ApproveDialog,
   RejectDialog,
+  checksOf,
   SettingsAccounts,
   SettingsAi,
   SettingsConnectors,
@@ -72,12 +74,14 @@ import {
   type SourceNames,
   type TicketTab,
   type WizardStep,
+  SealedContext,
   SmallDialog,
   type TakeoverCalls,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   api,
+  call,
   deliveryCalls,
   intakeCalls,
   notifyCalls,
@@ -94,6 +98,7 @@ import { AssistantPage } from './assistant-page.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
 import {
+  aboutEncryption,
   aboutModules,
   aboutNotices,
   aboutOrg,
@@ -134,14 +139,8 @@ function thisDevice(t: ReturnType<typeof useT>): NotifyDevice {
   };
 }
 
-function ThemeFollower() {
-  useTheme();
-  return null;
-}
-
 function Shell(p: {
   me: Me;
-  forcedTheme: boolean;
   status: StatusPillProps[];
   chatBadge?: number;
   releaseBadge?: number;
@@ -156,46 +155,49 @@ function Shell(p: {
   bell?: ReactNode;
   /** the avatar's account menu (not in the demo) */
   account?: ReactNode;
+  /** 数据加密 is on: the forms seal what is typed (not in the demo) */
+  sealed?: boolean;
   children: ReactNode;
 }) {
   const t = useT();
   return (
-    <AppShell
-      topBar={
-        <TopBar
-          status={p.status}
-          user={{ name: p.me.display_name, initial: p.me.display_name.slice(0, 1) }}
-          bell={p.bell}
-          account={p.account}
-          widgets={p.widgets}
-        />
-      }
-      dock={
-        <Dock
-          active={p.active}
-          onSelect={p.onDock}
-          plugins={p.plugins}
-          pluginPages={p.pluginPages}
-          top={[{ kind: 'ai', label: t('shell.dock.ai') }]}
-          modules={[
-            { kind: 'chat', label: t('shell.dock.chat'), badge: p.chatBadge },
-            { kind: 'release', label: t('shell.dock.release'), badge: p.releaseBadge },
-            { kind: 'skills', label: t('shell.dock.skills') },
-          ]}
-          bottom={[
-            { kind: 'market', label: t('shell.dock.market') },
-            { kind: 'settings', label: t('shell.dock.settings') },
-          ]}
-        />
-      }
-    >
-      {p.forcedTheme ? null : <ThemeFollower />}
-      {p.children}
-    </AppShell>
+    <SealedContext.Provider value={!!p.sealed}>
+      <AppShell
+        topBar={
+          <TopBar
+            status={p.status}
+            user={{ name: p.me.display_name, initial: p.me.display_name.slice(0, 1) }}
+            bell={p.bell}
+            account={p.account}
+            widgets={p.widgets}
+          />
+        }
+        dock={
+          <Dock
+            active={p.active}
+            onSelect={p.onDock}
+            plugins={p.plugins}
+            pluginPages={p.pluginPages}
+            top={[{ kind: 'ai', label: t('shell.dock.ai') }]}
+            modules={[
+              { kind: 'chat', label: t('shell.dock.chat'), badge: p.chatBadge },
+              { kind: 'release', label: t('shell.dock.release'), badge: p.releaseBadge },
+              { kind: 'skills', label: t('shell.dock.skills') },
+            ]}
+            bottom={[
+              { kind: 'market', label: t('shell.dock.market') },
+              { kind: 'settings', label: t('shell.dock.settings') },
+            ]}
+          />
+        }
+      >
+        {p.children}
+      </AppShell>
+    </SealedContext.Provider>
   );
 }
 
-function DemoApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
+function DemoApp({ me }: { me: Me }) {
   const t = useT();
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
   const [selected, setSelected] = useState('TK-20871');
@@ -205,7 +207,6 @@ function DemoApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
   return (
     <Shell
       me={me}
-      forcedTheme={forcedTheme}
       active={dock}
       onDock={setDock}
       status={[
@@ -234,12 +235,14 @@ function DemoApp({ forcedTheme, me }: { forcedTheme: boolean; me: Me }) {
 export interface AppEntry {
   dock: DockKind;
   projectId?: string | null;
+  /** the settings page to open on (改用团队服务器: 执行器) */
+  section?: SettingsSection;
 }
 
 /**
  * 「我的账号」 language and skin (06 §9.1, §12.2 themes), kept on the account so every device
- * follows: the language switches at once; the skin comes from an enabled plugin, and one no longer
- * installed falls back to the default look.
+ * follows (Root applies the account's language on signing in): the skin comes from an enabled
+ * plugin, and one no longer installed falls back to the default look.
  */
 function useLook(me: Me, ws: string, follow: (read: () => Promise<unknown>) => () => void) {
   const locale = useLocalePref();
@@ -247,7 +250,6 @@ function useLook(me: Me, ws: string, follow: (read: () => Promise<unknown>) => (
   const [themes, setThemes] = useState<PluginTheme[]>([]);
   const views = useMemo(() => pluginCalls(ws), [ws]);
   const { setPref } = locale;
-  useEffect(() => setPref(me.locale as LocalePref), [me.locale, setPref]);
   useEffect(() => {
     const read = () =>
       views.views().then(
@@ -274,7 +276,6 @@ function useLook(me: Me, ws: string, follow: (read: () => Promise<unknown>) => (
 }
 
 export interface AppProps {
-  forcedTheme: boolean;
   me: Me;
   /** the workspace on screen (switched in the avatar menu) */
   workspaceId: string;
@@ -287,20 +288,11 @@ export interface AppProps {
 }
 
 export function App(p: AppProps) {
-  if (new URLSearchParams(location.search).get('demo') === '1')
-    return <DemoApp forcedTheme={p.forcedTheme} me={p.me} />;
+  if (new URLSearchParams(location.search).get('demo') === '1') return <DemoApp me={p.me} />;
   return <LiveApp {...p} />;
 }
 
-function LiveApp({
-  forcedTheme,
-  me,
-  workspaceId: ws,
-  entry,
-  onOpenWizard,
-  account,
-  password,
-}: AppProps) {
+function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(ws), [ws]);
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
@@ -313,7 +305,7 @@ function LiveApp({
   const [projects, setProjects] = useState<NewTicketProject[]>([]);
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow | null>>({});
   const [tab, setTab] = useState<TicketTab>('chat');
-  const [dialog, setDialog] = useState<'reject' | 'new' | null>(null);
+  const [dialog, setDialog] = useState<'approve' | 'reject' | 'new' | null>(null);
   // what the send-back dialog opens with
   const [draft, setDraft] = useState<RejectDraft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -324,6 +316,11 @@ function LiveApp({
   const [releases, setReleases] = useState<ReleaseList | null>(null);
   const delivery = useMemo(() => deliveryCalls(ws), [ws]);
   const settings = useMemo(() => settingsCalls(ws), [ws]);
+  // 数据加密 (M3r): this computer's executors' fingerprints, shown in 设置 → 执行器
+  const fingerprints = useMemo(() => {
+    const lr = host.localRunner;
+    return lr.available ? () => lr.fingerprints(ws) : undefined;
+  }, [ws]);
   const intake = useMemo(() => intakeCalls(ws), [ws]);
   const org = useMemo(() => orgCalls(ws), [ws]);
   const notices = useMemo(() => notifyCalls(ws), [ws]);
@@ -331,7 +328,9 @@ function LiveApp({
   const skills = useMemo(() => skillCalls(ws), [ws]);
   const market = useMemo(() => marketCalls(ws), [ws]);
   const theme = useThemePref();
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>('projects');
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(
+    entry?.section ?? 'projects',
+  );
   // bumped when a settings page resolved something: the menu badges are read again
   const [navVersion, setNavVersion] = useState(0);
   // the numbers of the settings menu; executors only show to who may see them
@@ -374,6 +373,19 @@ function LiveApp({
     [live],
   );
   const look = useLook(me, ws, followModules);
+  // 数据加密: whether the forms seal accounts and tokens before sending them
+  const [sealed, setSealed] = useState(false);
+  useEffect(
+    () =>
+      live.follow(
+        () =>
+          call<WorkspaceKey>('GET', `/v1/workspaces/${ws}/encryption/key`)
+            .then((k) => setSealed(k.mode === 'e2e'))
+            .catch(() => setSealed(false)),
+        aboutEncryption,
+      ),
+    [live, ws],
+  );
   const followNotices = useCallback(
     (read: () => Promise<unknown>) => live.follow(read, aboutNotices),
     [live],
@@ -386,6 +398,7 @@ function LiveApp({
         if (to.workspace_id !== ws) return;
         setDock('chat');
         setWanted(to.ticket_id);
+        setTab(to.tab ?? 'chat');
       }),
     [ws],
   );
@@ -398,7 +411,10 @@ function LiveApp({
       const n = c.row as unknown as Notice;
       // decided when written: switched off, quiet hours, or the rest of a burst stay in the drawer
       if (!n.push) return;
-      const link = n.ref_type === 'ticket' && n.ref_id ? ticketLink(ws, n.ref_id) : n.link;
+      const link =
+        n.ref_type === 'ticket' && n.ref_id
+          ? ticketLink(ws, n.ref_id, n.event_type === SEND_TO_PC ? 'code' : undefined)
+          : n.link;
       // refused by the system (not allowed, no notification centre): the notice stays in the list
       void notices.show({ title: n.title, body: n.body, link }).catch(() => {});
     });
@@ -443,7 +459,9 @@ function LiveApp({
   const ask = async (text: string) => {
     if (!selected) return;
     try {
-      setThread(await calls.ask(selected, text));
+      const next = await calls.ask(selected, text);
+      setThread(next);
+      return next;
     } catch (e) {
       // the answer before it is still on its way: show where it stands
       void loadThread(selected);
@@ -657,6 +675,7 @@ function LiveApp({
         (detail?.questions ?? []).flatMap((q) =>
           q.evidence.filter((e) => e.available).map((e) => e.id),
         ),
+        (detail?.rounds ?? []).flatMap((r) => r.review?.attachments.map((a) => a.id) ?? []),
       )
       .filter((x): x is string => !!x && !images[x]);
     for (const id of ids)
@@ -669,6 +688,7 @@ function LiveApp({
   const current = detail?.rounds[detail.rounds.length - 1];
   const review = async (body: {
     decision: 'approve' | 'reject';
+    accept_failed_checks?: boolean;
     comment?: string;
     reject_category?: string;
     restart_from?: string;
@@ -685,6 +705,8 @@ function LiveApp({
     void loadList();
   };
   const approve = async () => {
+    // a check did not hold and the template only reminds: the reviewer ticks that they know (06 §5.7)
+    if (current?.delivery?.failed_checks?.length) return setDialog('approve');
     setBusy(true);
     try {
       await review({ decision: 'approve' });
@@ -692,6 +714,7 @@ function LiveApp({
       setBusy(false);
     }
   };
+  const unheld = current?.delivery ? checksOf(current.delivery, t) : null;
   const reviewTabs = useReviewTabs({
     calls,
     detail,
@@ -716,6 +739,13 @@ function LiveApp({
         ? retry
         : undefined,
     onTakeover: askTakeover,
+    ai: {
+      thread,
+      me: me.display_name,
+      ask,
+      onResolve: resolve,
+      onExpire: () => selected && void loadThread(selected),
+    },
   });
 
   // a place in a round asked for from another page, opened once its ticket is here
@@ -784,6 +814,8 @@ function LiveApp({
     detail,
     active: tab === 'release' && dock === 'chat',
     onRollback: slots.openRollback,
+    onOpenTicket: () => setTab('chat'),
+    onOpenChange: () => setTab('code'),
     onChanged: () => {
       void loadList();
       void loadReleases();
@@ -798,7 +830,10 @@ function LiveApp({
     setWorkflowOf(null);
     if (n.ref_type === 'ticket' && n.ref_id) {
       slots.closePage();
-      openTicket(n.ref_id, noticeSource(n) === 'release' ? 'release' : 'chat');
+      openTicket(
+        n.ref_id,
+        noticeSource(n) === 'release' ? 'release' : n.event_type === SEND_TO_PC ? 'code' : 'chat',
+      );
     } else if (slots.openNotice(n)) {
       return;
     } else if (n.ref_type === 'connector') {
@@ -836,7 +871,7 @@ function LiveApp({
   };
   const shell = {
     me,
-    forcedTheme,
+    sealed,
     bell: (
       <NotifyBell
         calls={notices}
@@ -911,6 +946,7 @@ function LiveApp({
             platform={platform}
             nav={nav}
             serverUrl={window.location.origin}
+            fingerprints={fingerprints}
             onOpenTicket={(id) => {
               if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
               setWanted(id);
@@ -1039,10 +1075,10 @@ function LiveApp({
             void loadReleases();
             void loadList();
           }}
-          onOpenTicket={(id) => {
+          onOpenTicket={(id, at) => {
             if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
             setSelected(id);
-            setTab('release');
+            setTab(at ?? 'release');
             setDock('chat');
           }}
         />
@@ -1074,7 +1110,7 @@ function LiveApp({
             onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
             onOpenRound={reviewTabs.openRound}
             onAnswer={answer}
-            onAsk={ask}
+            onAsk={(text) => ask(text).then(() => {})}
             onResolve={resolve}
             onExpire={() => selected && void loadThread(selected)}
             onPlatformConfirm={platformConfirm}
@@ -1127,6 +1163,35 @@ function LiveApp({
           error={taking.error}
           onClose={() => setTaking(null)}
           onSubmit={() => void takeOver()}
+        />
+      ) : null}
+      {dialog === 'approve' && detail && current?.delivery && unheld?.failed ? (
+        <ApproveDialog
+          ticketNo={detail.no}
+          round={current.round_no}
+          sha={current.delivery.repos[0]?.head_sha.slice(0, 7) ?? ''}
+          files={current.delivery.repos.reduce((n, r) => n + r.files.length, 0)}
+          passed={unheld.checks.map((c) => c.label)}
+          failed={unheld.failed}
+          onLog={() => {
+            setDialog(null);
+            reviewTabs.openRound(current.round_no, 'log');
+          }}
+          onSendBack={() =>
+            openReject(
+              [
+                t('wb.approve.send_back_note'),
+                ...unheld.failed!.map(
+                  (c) => `- ${[c.label, c.repo, c.line].filter(Boolean).join(' · ')}`,
+                ),
+              ].join('\n'),
+            )
+          }
+          onClose={() => setDialog(null)}
+          onSubmit={async () => {
+            await review({ decision: 'approve', accept_failed_checks: true });
+            setDialog(null);
+          }}
         />
       ) : null}
       {dialog === 'reject' && detail && current?.delivery ? (

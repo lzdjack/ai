@@ -1,0 +1,2 @@
+ALTER TABLE "runner_keys" DROP CONSTRAINT "runner_keys_role_check";--> statement-breakpoint
+ALTER TABLE "runner_keys" ADD CONSTRAINT "runner_keys_role_check" CHECK (key_role in ('bot_exec', 'release_exec', 'attest'));

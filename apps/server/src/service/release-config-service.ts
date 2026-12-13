@@ -22,7 +22,8 @@ import {
 import { insertRow, updateRow } from '../db/write.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { releaseProviderOf, type ConnectorRegistry } from './plugins.ts';
+import { releaseProviderOf } from './plugins.ts';
+import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { effective } from './source-service.ts';
 import { releaseDefaults, samePolicy } from './scoped-config-service.ts';
 
@@ -134,7 +135,7 @@ function checkEnvMap(v: unknown) {
 
 export function saveReleaseConfig(
   db: Db,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   userId: string,
   ws: string,
   projectId: string,
@@ -162,7 +163,7 @@ export function saveReleaseConfig(
       .where(and(eq(connectors.id, req.provider_connector_id), isNull(connectors.deletedAt)));
     if (!conn) throw new ApiFailure(404, 'connector.not_found');
     if (conn.status !== 'enabled') throw new ApiFailure(409, 'connector.disabled');
-    const plugin = releaseProviderOf(reg, conn.pluginId);
+    const plugin = releaseProviderOf(await connectorsIn(tx, reg), conn.pluginId);
     // the connector's own fields are checked against its schema, its defaults filled in
     const { env_map: envMap, ...own } = req.target_ref;
     checkEnvMap(envMap);

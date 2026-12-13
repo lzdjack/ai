@@ -1,9 +1,10 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
 import { BotQuestionView } from './api-assistant.ts';
+import { AttachmentIds, TicketAttachment } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { Nullable, Page } from './schema-kit.ts';
-import { SUPPLEMENT_STATUSES } from './runner-transport.ts';
+import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
 
 export const TICKET_STATUSES = [
@@ -111,6 +112,8 @@ export const ReviewLocation = Type.Object({
   repo: Type.String({ maxLength: 200 }),
   path: Type.String({ maxLength: 500 }),
   line: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** the last line when several were picked; left out for one line */
+  end_line: Type.Optional(Type.Integer({ minimum: 1 })),
   text: Type.Optional(Type.String({ maxLength: 500 })),
 });
 export type ReviewLocation = Static<typeof ReviewLocation>;
@@ -120,6 +123,8 @@ export const ReviewRequest = Type.Object({
   round_no: Type.Integer({ minimum: 1 }),
   delivery_digest: Type.String({ minLength: 1, maxLength: 128 }),
   review_rev: Type.Integer({ minimum: 0 }),
+  /** approving: the reviewer ticked that they know of the checks that did not hold (06 §5.7) */
+  accept_failed_checks: Type.Optional(Type.Boolean()),
   /** required to send back: handed to the bot as is */
   comment: Type.Optional(Type.String({ maxLength: 5000 })),
   reject_category: Type.Optional(
@@ -137,8 +142,13 @@ export const ReviewRequest = Type.Object({
   restart_from: Type.Optional(RestartFrom),
   /** code position the comment is about */
   location: Type.Optional(ReviewLocation),
+  /** sending back: pictures shown with the comment (M3d-3) */
+  attachment_ids: Type.Optional(AttachmentIds),
 });
 export type ReviewRequest = Static<typeof ReviewRequest>;
+
+/** The header the phone app sends with every request: some rules hold on the phone only (L2 approval). */
+export const CLIENT_HEADER = 'x-cc-client';
 
 /**
  * Project risk rules (06 §5.7 item 2, `projects.risk_rules`); anything left out keeps the default of
@@ -158,6 +168,17 @@ export interface RiskRules {
   ratchet_skip?: RejectCategory[];
   /** false: no repro tests are frozen */
   ratchet?: boolean;
+  /**
+   * true: an L2 round may be approved from the phone too, after its whole change was looked at there and
+   * confirmed twice (01 §16.4 item 2); false (default): the phone sends it back or hands it to PC
+   */
+  mobile_l2_approve?: boolean;
+  /**
+   * the weakest isolation an executor may run a round of each risk level in (06 §5.3, §13.6 item 15).
+   * A round's level is known once it is delivered; until then it counts as the highest level an earlier
+   * round of the ticket was delivered at, L0 for the first one
+   */
+  isolation?: Partial<Record<RiskLevel, IsolationTier>>;
 }
 
 /** A repro test of an earlier round the host keeps running; frozen into the round's plan. */
@@ -179,6 +200,9 @@ export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   // the tests of an approach the reviewer turned down say how it was done, not what must hold
   ratchet_skip: ['approach_rejected'],
   ratchet: true,
+  mobile_l2_approve: false,
+  // a ticket whose fix was L2 before is fixed again only where keys and the network are fenced
+  isolation: { L0: 'process', L1: 'process', L2: 'process_sandboxed' },
 };
 
 /** One repo's facts of a delivery: read by the host from git and checked against the remote branch. */
@@ -225,6 +249,16 @@ export type DiagnosisFacts = Static<typeof DiagnosisFacts>;
 
 const Check = Type.Object({ key: Type.String(), ok: Type.Boolean() });
 
+/** A check that did not hold where the template only reminds (06 §5.7): what the reviewer is told. */
+export const FailedCheck = Type.Object({
+  /** as in `checks` */
+  key: Type.String(),
+  repo: Nullable(Type.String()),
+  /** the first error of its log */
+  line: Nullable(Type.String()),
+});
+export type FailedCheck = Static<typeof FailedCheck>;
+
 /** The delivery card (01 §3.4): what the model said, next to what the host established. */
 export const DeliveryCard = Type.Object({
   round_no: Type.Integer(),
@@ -236,6 +270,8 @@ export const DeliveryCard = Type.Object({
   /** host facts */
   repos: Type.Array(DeliveryRepoFacts),
   checks: Type.Array(Check),
+  /** the template lets a delivery through that a check turned down; absent: every check held */
+  failed_checks: Type.Optional(Type.Array(FailedCheck)),
   repro: Type.Object({ tests: Type.Array(Type.String()), browser: Type.Boolean() }),
   /** evidence_id: the file uploaded by the executor (GET …/evidence/:id), null when it is missing */
   screenshots: Type.Array(
@@ -243,6 +279,13 @@ export const DeliveryCard = Type.Object({
       name: Type.String(),
       sha256: Type.String(),
       evidence_id: Type.Optional(Nullable(Type.String())),
+    }),
+  ),
+  /** the replay's recordings that arrived (06 §5.2), their length for the card's frames */
+  videos: Type.Array(
+    Type.Object({
+      side: Type.Union([Type.Literal('before'), Type.Literal('after')]),
+      duration_ms: Type.Number(),
     }),
   ),
   touched_tests: Type.Array(Type.String()),
@@ -418,9 +461,20 @@ export const TicketRound = Type.Object({
   flow_id: Nullable(Type.String()),
   /** the round's automatic steps as its workflow version names them, with the latest attempt */
   steps: Type.Array(
-    Type.Object({ key: Type.String(), title: Nullable(Type.String()), status: Type.String() }),
+    Type.Object({
+      key: Type.String(),
+      title: Nullable(Type.String()),
+      status: Type.String(),
+      /** an AI step: what the progress bar shows of it, in order (06 §5.1 里程碑) */
+      milestones: Type.Optional(Type.Array(Type.String())),
+      /** the milestone its latest attempt reported last */
+      milestone: Type.Optional(Nullable(Type.String())),
+    }),
   ),
-  /** steps that could not be run and were run again by themselves, oldest first (06 §5.8) */
+  /**
+   * steps the round went on from by itself, oldest first: run again because they could not be run
+   * (06 §5.8), or a check that turned the work down and sent it back to the AI (`returned`, 06 §5.7)
+   */
   auto_retries: Type.Array(
     Type.Object({
       key: Type.String(),
@@ -428,6 +482,7 @@ export const TicketRound = Type.Object({
       /** the attempt that failed, and what it said */
       attempt_no: Type.Integer(),
       error: Nullable(Type.String()),
+      returned: Type.Boolean(),
       at: Type.String(),
     }),
   ),
@@ -442,6 +497,8 @@ export const TicketRound = Type.Object({
       comment: Nullable(Type.String()),
       reject_category: Nullable(Type.String()),
       location: Nullable(ReviewLocation),
+      /** pictures sent back with the comment */
+      attachments: Type.Array(TicketAttachment),
       at: Type.String(),
     }),
   ),
@@ -461,6 +518,11 @@ export const TicketDetail = Type.Object({
   rev: Type.Integer(),
   /** the caller is one of the ticket's assignees (only they review, 05 step 4) */
   is_assignee: Type.Boolean(),
+  /**
+   * the project lets the phone approve an L2 change once the reviewer marked every file of it seen
+   * (risk_rules.mobile_l2_approve, 01 §16.4 item 2); off: L2 is approved on PC only
+   */
+  mobile_l2_approve: Type.Boolean(),
   source: Nullable(TicketSource),
   missing_fixer: Type.Boolean(),
   /** who fixes it (ticket_assignees) */

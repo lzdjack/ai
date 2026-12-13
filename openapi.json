@@ -16,6 +16,40 @@
     }
   ],
   "paths": {
+    "/v1/auth/admin-handoff/decline": {
+      "post": {
+        "operationId": "postAuthAdminHandoffDecline",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminHandoffRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/admin-handoff/exchange": {
       "post": {
         "operationId": "postAuthAdminHandoffExchange",
@@ -446,6 +480,88 @@
         }
       }
     },
+    "/v1/auth/sso/exchange": {
+      "post": {
+        "operationId": "postAuthSsoExchange",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SsoExchangeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoSignIn"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/sso/start": {
+      "post": {
+        "operationId": "postAuthSsoStart",
+        "tags": [
+          "auth"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SsoStartRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SsoStart"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/bootstrap": {
       "get": {
         "operationId": "getBootstrap",
@@ -463,6 +579,40 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/groups/{org}/admin-handoff": {
+      "post": {
+        "operationId": "postGroupsByOrgAdminHandoff",
+        "tags": [
+          "groups"
+        ],
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
           },
           "default": {
             "description": "ApiError",
@@ -591,6 +741,207 @@
         }
       }
     },
+    "/v1/me/devices": {
+      "get": {
+        "operationId": "getMeDevices",
+        "tags": [
+          "me"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/devices/{id}": {
+      "put": {
+        "operationId": "putMeDevicesById",
+        "tags": [
+          "me"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDeviceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/domain-join": {
+      "get": {
+        "operationId": "getMeDomainJoin",
+        "tags": [
+          "me"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyDomainJoin"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMeDomainJoin",
+        "tags": [
+          "me"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainJoin"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postMeDomainJoin",
+        "tags": [
+          "me"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainJoin"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/groups": {
+      "get": {
+        "operationId": "getMeGroups",
+        "tags": [
+          "me"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyGroupList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/password": {
       "post": {
         "operationId": "postMePassword",
@@ -676,39 +1027,6 @@
         "operationId": "getMeSessions",
         "tags": [
           "me"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/plugins": {
-      "get": {
-        "operationId": "getPlugins",
-        "tags": [
-          "plugins"
-        ],
-        "parameters": [
-          {
-            "name": "category",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
         ],
         "responses": {
           "200": {
@@ -1119,7 +1437,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantActionView"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -1373,7 +1698,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -1986,6 +2318,138 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/encryption": {
+      "get": {
+        "operationId": "getWorkspacesEncryption",
+        "tags": [
+          "encryption"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EncryptionStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/encryption/key": {
+      "get": {
+        "operationId": "getWorkspacesEncryptionKey",
+        "tags": [
+          "encryption"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceKey"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/encryption/release-runners": {
+      "get": {
+        "operationId": "getWorkspacesEncryptionReleaseRunners",
+        "tags": [
+          "encryption"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "connector_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseRunnerKeyList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/engine-routes": {
       "get": {
         "operationId": "getWorkspacesEngineRoutes",
@@ -2333,7 +2797,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlowStatus"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -2486,7 +2957,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityIssueList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -2539,7 +3017,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityIssueRow"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -2607,7 +3092,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectStatusList"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -3362,6 +3854,47 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/module-executors": {
+      "get": {
+        "operationId": "getWorkspacesModuleExecutors",
+        "tags": [
+          "module-executors"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleExecutorList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/module-recommendations": {
       "get": {
         "operationId": "getWorkspacesModuleRecommendations",
@@ -3865,6 +4398,67 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/modules/{id}/runtime": {
+      "put": {
+        "operationId": "putWorkspacesModulesByIdRuntime",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetModuleRuntimeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleRow"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/modules/{id}/self-install": {
       "post": {
         "operationId": "postWorkspacesModulesByIdSelfInstall",
@@ -4249,6 +4843,14 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "approve",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -4510,7 +5112,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -5552,6 +6161,218 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/plugin-markets": {
+      "get": {
+        "operationId": "getWorkspacesPluginMarkets",
+        "tags": [
+          "plugin-markets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postWorkspacesPluginMarkets",
+        "tags": [
+          "plugin-markets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMarketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/plugin-markets/{id}": {
+      "delete": {
+        "operationId": "deleteWorkspacesPluginMarketsById",
+        "tags": [
+          "plugin-markets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rev",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/plugin-markets/{id}/sync": {
+      "post": {
+        "operationId": "postWorkspacesPluginMarketsByIdSync",
+        "tags": [
+          "plugin-markets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/plugins": {
+      "get": {
+        "operationId": "getWorkspacesPlugins",
+        "tags": [
+          "plugins"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/projects": {
       "get": {
         "operationId": "getWorkspacesProjects",
@@ -6030,6 +6851,165 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/projects/{id}/evidence-retention": {
+      "get": {
+        "operationId": "getWorkspacesProjectsByIdEvidenceRetention",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putWorkspacesProjectsByIdEvidenceRetention",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveEvidenceRetentionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/projects/{id}/evidence-retention/preview": {
+      "get": {
+        "operationId": "getWorkspacesProjectsByIdEvidenceRetentionPreview",
+        "tags": [
+          "projects"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "keep_days",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650
+            }
+          },
+          {
+            "name": "keep_from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "ticket_end",
+                "captured"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK"
@@ -6878,6 +7858,47 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteWorkspacesReposById",
+        "tags": [
+          "repos"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/workspaces/{ws}/repos/{id}/branches": {
@@ -7346,6 +8367,57 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/runners/this-computer": {
+      "post": {
+        "operationId": "postWorkspacesRunnersThisComputer",
+        "tags": [
+          "runners"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateThisComputerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerEnrollment"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/runners/{id}": {
       "patch": {
         "operationId": "patchWorkspacesRunnersById",
@@ -7636,8 +8708,15 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -7817,8 +8896,15 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "OK"
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -7871,7 +8957,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -7924,7 +9017,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDetail"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -8111,7 +9211,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAiThread"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -8162,7 +9269,74 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAiThread"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/attachments": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdAttachments",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadAttachmentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TicketAttachment"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -9091,7 +10265,22 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "seen"
+                  ],
+                  "properties": {
+                    "seen": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -9269,6 +10458,56 @@
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/tickets/{id}/send-to-pc": {
+      "post": {
+        "operationId": "postWorkspacesTicketsByIdSendToPc",
+        "tags": [
+          "tickets"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
           },
           "default": {
             "description": "ApiError",
@@ -9722,6 +10961,36 @@
           }
         }
       },
+      "ActionProgressStep": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "status",
+          "error"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "done",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "ActivateWorkflowVersionRequest": {
         "type": "object",
         "required": [
@@ -9782,6 +11051,32 @@
           }
         }
       },
+      "AddMarketRequest": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^https?://[^\\s]+$"
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._/-]+$"
+          },
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "additionalProperties": false
+      },
       "AddModuleRecordRequest": {
         "type": "object",
         "required": [
@@ -9818,6 +11113,9 @@
             "type": "string",
             "minLength": 20,
             "maxLength": 200
+          },
+          "accept": {
+            "type": "boolean"
           }
         }
       },
@@ -9937,6 +11235,46 @@
           "data": {}
         }
       },
+      "ApprovalRecordView": {
+        "type": "object",
+        "required": [
+          "id",
+          "flow_id",
+          "node_key",
+          "user_id",
+          "result",
+          "comment",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "flow_id": {
+            "type": "string"
+          },
+          "node_key": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "approved",
+              "rejected"
+            ],
+            "type": "string"
+          },
+          "comment": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      },
       "ApprovalRequest": {
         "type": "object",
         "required": [
@@ -10011,6 +11349,265 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
+          },
+          "attachment_ids": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "AssistantActionItem": {
+        "type": "object",
+        "required": [
+          "target_id",
+          "label",
+          "included",
+          "off_target",
+          "result",
+          "error"
+        ],
+        "properties": {
+          "target_id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "included": {
+            "type": "boolean"
+          },
+          "off_target": {
+            "type": "boolean"
+          },
+          "result": {
+            "enum": [
+              "pending",
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "output": {
+            "type": "string"
+          },
+          "how": {
+            "$ref": "#/components/schemas/BotInstructWay"
+          }
+        }
+      },
+      "AssistantActionView": {
+        "type": "object",
+        "required": [
+          "id",
+          "action_type",
+          "status",
+          "comment",
+          "items",
+          "expires_at",
+          "token",
+          "drifted"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action_type": {
+            "enum": [
+              "review_reject",
+              "bot_instruct",
+              "plugin_call"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "executed",
+              "partial_failed",
+              "expired",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "comment": {
+            "type": "string",
+            "nullable": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantActionItem"
+            }
+          },
+          "plugin": {
+            "$ref": "#/components/schemas/AssistantPluginCall"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string",
+            "nullable": true
+          },
+          "drifted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AssistantMessage": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "blocks",
+          "status",
+          "error",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "type": "string"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageBlock"
+            }
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "committed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "AssistantPluginCall": {
+        "type": "object",
+        "required": [
+          "module_name",
+          "title",
+          "read_only",
+          "about",
+          "arguments",
+          "running"
+        ],
+        "properties": {
+          "module_name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "about": {
+            "enum": [
+              "ticket",
+              "project"
+            ],
+            "type": "string"
+          },
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "value"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "running": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AssistantTicketRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "no",
+          "external_key",
+          "title",
+          "status",
+          "priority",
+          "current_round",
+          "project_name",
+          "is_assignee",
+          "waiting_on_me"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "no": {
+            "type": "string"
+          },
+          "external_key": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "current_round": {
+            "type": "integer"
+          },
+          "project_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "is_assignee": {
+            "type": "boolean"
+          },
+          "waiting_on_me": {
+            "enum": [
+              "retest",
+              "merge_review"
+            ],
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -10091,6 +11688,14 @@
             "type": "boolean"
           }
         }
+      },
+      "BotInstructWay": {
+        "enum": [
+          "supplement",
+          "reject",
+          "retry"
+        ],
+        "type": "string"
       },
       "BotQuestionView": {
         "type": "object",
@@ -10484,6 +12089,32 @@
           }
         }
       },
+      "CallLimits": {
+        "type": "object",
+        "required": [
+          "timeout_seconds",
+          "concurrency",
+          "per_minute"
+        ],
+        "properties": {
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600
+          },
+          "concurrency": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "per_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6000
+          }
+        },
+        "additionalProperties": false
+      },
       "CapabilityList": {
         "type": "object",
         "required": [
@@ -10589,6 +12220,169 @@
         },
         "additionalProperties": false
       },
+      "Citation": {
+        "type": "object",
+        "required": [
+          "ref",
+          "kind",
+          "label",
+          "round_no",
+          "target",
+          "lines"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CitationKind"
+          },
+          "label": {
+            "type": "string"
+          },
+          "round_no": {
+            "type": "integer",
+            "nullable": true
+          },
+          "target": {
+            "type": "string",
+            "nullable": true
+          },
+          "lines": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "integer"
+              },
+              "to": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
+          },
+          "ticket_id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CitationKind": {
+        "enum": [
+          "ticket",
+          "delivery",
+          "review",
+          "diff",
+          "log",
+          "evidence",
+          "question",
+          "release",
+          "intake"
+        ],
+        "type": "string"
+      },
+      "CollectStatus": {
+        "type": "object",
+        "required": [
+          "connector_id",
+          "name",
+          "plugin_id",
+          "config",
+          "poll_interval_sec",
+          "last_run",
+          "last_ok_at",
+          "next_run_at",
+          "stale",
+          "auth_failed"
+        ],
+        "properties": {
+          "connector_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plugin_id": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "poll_interval_sec": {
+            "type": "integer"
+          },
+          "last_run": {
+            "type": "object",
+            "required": [
+              "started_at",
+              "finished_at",
+              "ok",
+              "attempts",
+              "error",
+              "fetched",
+              "created"
+            ],
+            "properties": {
+              "started_at": {
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "string",
+                "nullable": true
+              },
+              "ok": {
+                "type": "boolean"
+              },
+              "attempts": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string",
+                "nullable": true
+              },
+              "fetched": {
+                "type": "integer"
+              },
+              "created": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
+          },
+          "last_ok_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "next_run_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "auth_failed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CollectStatusList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectStatus"
+            }
+          }
+        }
+      },
       "CompleteTicketRequest": {
         "type": "object",
         "properties": {
@@ -10632,6 +12426,95 @@
           }
         }
       },
+      "ConnectorList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConnectorRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "plugin_id",
+          "name",
+          "category",
+          "config",
+          "credential_hint",
+          "status",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "plugin_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "credential_hint": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "usage": {
+            "type": "object",
+            "required": [
+              "projects",
+              "repos",
+              "release_configs",
+              "triggers"
+            ],
+            "properties": {
+              "projects": {
+                "type": "integer"
+              },
+              "repos": {
+                "type": "integer"
+              },
+              "release_configs": {
+                "type": "integer"
+              },
+              "triggers": {
+                "type": "integer"
+              }
+            }
+          },
+          "auth_failed": {
+            "type": "boolean"
+          }
+        }
+      },
       "CraftSlotSchema": {
         "enum": [
           "rollback"
@@ -10672,7 +12555,6 @@
         "required": [
           "role_name",
           "credential_type",
-          "secret",
           "data_permission"
         ],
         "properties": {
@@ -10697,6 +12579,9 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 16000
+          },
+          "sealed_secret": {
+            "$ref": "#/components/schemas/CredentialEnvelope"
           },
           "data_permission": {
             "type": "string",
@@ -10921,6 +12806,28 @@
         },
         "additionalProperties": false
       },
+      "CreateThisComputerRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "role"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "bot",
+              "release"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateTicketRequest": {
         "type": "object",
         "required": [
@@ -11013,6 +12920,33 @@
           }
         }
       },
+      "CredentialEnvelope": {
+        "type": "object",
+        "required": [
+          "secret_id",
+          "key_fingerprint",
+          "ephemeral_public_key",
+          "wrapped_key",
+          "ciphertext"
+        ],
+        "properties": {
+          "secret_id": {
+            "type": "string"
+          },
+          "key_fingerprint": {
+            "type": "string"
+          },
+          "ephemeral_public_key": {
+            "type": "string"
+          },
+          "wrapped_key": {
+            "type": "string"
+          },
+          "ciphertext": {
+            "type": "string"
+          }
+        }
+      },
       "DeactivateMemberRequest": {
         "type": "object",
         "required": [
@@ -11073,6 +13007,7 @@
           "checks",
           "repro",
           "screenshots",
+          "videos",
           "touched_tests",
           "risk_level",
           "risk_reasons",
@@ -11119,6 +13054,12 @@
               }
             }
           },
+          "failed_checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailedCheck"
+            }
+          },
           "repro": {
             "type": "object",
             "required": [
@@ -11155,6 +13096,28 @@
                 "evidence_id": {
                   "type": "string",
                   "nullable": true
+                }
+              }
+            }
+          },
+          "videos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "side",
+                "duration_ms"
+              ],
+              "properties": {
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "before",
+                    "after"
+                  ]
+                },
+                "duration_ms": {
+                  "type": "number"
                 }
               }
             }
@@ -11199,6 +13162,30 @@
           }
         }
       },
+      "DeliveryConflict": {
+        "type": "object",
+        "required": [
+          "files",
+          "port_branch",
+          "resolution"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "port_branch": {
+            "type": "string",
+            "nullable": true
+          },
+          "resolution": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "DeliveryNodeView": {
         "type": "object",
         "required": [
@@ -11213,7 +13200,10 @@
           "started_at",
           "finished_at",
           "error",
-          "repo"
+          "repo",
+          "conflict",
+          "approvers",
+          "description"
         ],
         "properties": {
           "key": {
@@ -11274,6 +13264,26 @@
           "repo": {
             "type": "string",
             "nullable": true
+          },
+          "conflict": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryConflict"
+              }
+            ],
+            "nullable": true
+          },
+          "approvers": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorPolicyView"
+              }
+            ],
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -11324,6 +13334,7 @@
           "merge_requests",
           "release_tasks",
           "test_records",
+          "approval_records",
           "prod_gates",
           "can",
           "restart",
@@ -11331,6 +13342,7 @@
           "environments",
           "config",
           "tester_id",
+          "barred_testers",
           "bundles",
           "people"
         ],
@@ -11380,6 +13392,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TestRecordView"
+            }
+          },
+          "approval_records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRecordView"
             }
           },
           "prod_gates": {
@@ -11546,6 +13564,13 @@
             "type": "string",
             "nullable": true
           },
+          "barred_testers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
           "bundles": {
             "type": "array",
             "items": {
@@ -11557,6 +13582,61 @@
             "additionalProperties": {
               "type": "string"
             }
+          }
+        }
+      },
+      "DeployEnvValues": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      },
+      "DeviceList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceRow"
+            }
+          }
+        }
+      },
+      "DevicePlatform": {
+        "type": "string",
+        "enum": [
+          "ios",
+          "android",
+          "mac",
+          "windows"
+        ]
+      },
+      "DeviceRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "platform",
+          "push_on",
+          "last_seen_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/DevicePlatform"
+          },
+          "push_on": {
+            "type": "boolean"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -11688,6 +13768,260 @@
           }
         }
       },
+      "DomainJoin": {
+        "type": "object",
+        "required": [
+          "id",
+          "workspace_id",
+          "workspace_name",
+          "domain",
+          "status",
+          "member_count",
+          "admin_name",
+          "admin_count",
+          "role_key",
+          "role_name",
+          "org_unit_name",
+          "created_at",
+          "decided_at",
+          "expires_at",
+          "retry_after"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_name": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "joined",
+              "pending",
+              "rejected",
+              "withdrawn",
+              "expired"
+            ]
+          },
+          "member_count": {
+            "type": "integer"
+          },
+          "admin_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "admin_count": {
+            "type": "integer"
+          },
+          "role_key": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "org_unit_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "decided_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "retry_after": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "EncryptionHolder": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "email",
+          "state",
+          "public_key",
+          "since",
+          "lost_at",
+          "invited_by"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "lost",
+              "awaiting_confirm",
+              "invited"
+            ]
+          },
+          "public_key": {
+            "type": "string",
+            "nullable": true
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lost_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "invited_by": {
+            "type": "string"
+          }
+        }
+      },
+      "EncryptionMode": {
+        "type": "string",
+        "enum": [
+          "platform",
+          "e2e"
+        ]
+      },
+      "EncryptionRunner": {
+        "type": "object",
+        "required": [
+          "runner_id",
+          "name",
+          "roles",
+          "online",
+          "last_seen_at",
+          "registered_at",
+          "key_id",
+          "public_key",
+          "state",
+          "vouch"
+        ],
+        "properties": {
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "registered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "key_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "public_key": {
+            "type": "string",
+            "nullable": true
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "granted",
+              "waiting"
+            ]
+          },
+          "vouch": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "EncryptionStatus": {
+        "type": "object",
+        "required": [
+          "mode",
+          "can_manage",
+          "am_holder",
+          "workspace_key",
+          "holders",
+          "runners",
+          "paused_plugins",
+          "secret_count"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/EncryptionMode"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "am_holder": {
+            "type": "boolean"
+          },
+          "workspace_key": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceKeyInfo"
+              }
+            ],
+            "nullable": true
+          },
+          "holders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EncryptionHolder"
+            }
+          },
+          "runners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EncryptionRunner"
+            }
+          },
+          "paused_plugins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PausedPlugin"
+            }
+          },
+          "secret_count": {
+            "type": "integer"
+          }
+        }
+      },
       "EnvFieldMapping": {
         "type": "object",
         "required": [
@@ -11764,6 +14098,76 @@
           },
           "covers_ticket": {
             "type": "boolean"
+          }
+        }
+      },
+      "FailedCheck": {
+        "type": "object",
+        "required": [
+          "key",
+          "repo",
+          "line"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string",
+            "nullable": true
+          },
+          "line": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "FlowStatus": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "nodes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "status",
+                "attempt_no",
+                "output",
+                "error"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "attempt_no": {
+                  "type": "integer"
+                },
+                "output": {},
+                "error": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
           }
         }
       },
@@ -11894,6 +14298,101 @@
         ],
         "type": "string"
       },
+      "IdentityIssueList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdentityIssueRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "IdentityIssueRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "ticket_id",
+          "ticket_no",
+          "ticket_title",
+          "connector_id",
+          "external_id",
+          "external_display",
+          "status",
+          "resolution",
+          "created_at",
+          "rev"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_no": {
+            "type": "string"
+          },
+          "ticket_title": {
+            "type": "string"
+          },
+          "connector_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "external_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "external_display": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "resolved",
+              "cancelled"
+            ]
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "identity",
+              "temp_override",
+              "cancelled"
+            ],
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "rev": {
+            "type": "integer"
+          }
+        }
+      },
       "ImportSkillLinkRequest": {
         "type": "object",
         "required": [
@@ -11943,6 +14442,39 @@
           "settings": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "run_by": {
+            "enum": [
+              "author",
+              "self",
+              "executor"
+            ],
+            "type": "string"
+          },
+          "service_url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^https?://[^\\s]+$"
+          },
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deploy_env": {
+            "$ref": "#/components/schemas/DeployEnvValues"
+          },
+          "sealed_deploy_env": {
+            "$ref": "#/components/schemas/CredentialEnvelope"
+          },
+          "secrets": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            }
           }
         }
       },
@@ -12166,6 +14698,57 @@
           },
           "mobile": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpDeploy": {
+        "type": "object",
+        "required": [
+          "run",
+          "env"
+        ],
+        "properties": {
+          "run": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "env": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "description"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "description": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "secret": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
           }
         },
         "additionalProperties": false
@@ -12700,6 +15283,323 @@
           }
         }
       },
+      "MessageBlock": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MessageBlockText"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockCitations"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockTicketList"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockActionProgress"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockCodeRef"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockConfirmCard"
+          },
+          {
+            "$ref": "#/components/schemas/MessageBlockAttachments"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "block_type",
+          "mapping": {
+            "text": "#/components/schemas/MessageBlockText",
+            "citations": "#/components/schemas/MessageBlockCitations",
+            "ticket_list": "#/components/schemas/MessageBlockTicketList",
+            "action_progress": "#/components/schemas/MessageBlockActionProgress",
+            "code_ref": "#/components/schemas/MessageBlockCodeRef",
+            "confirm_card": "#/components/schemas/MessageBlockConfirmCard",
+            "attachments": "#/components/schemas/MessageBlockAttachments"
+          }
+        }
+      },
+      "MessageBlockActionProgress": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "steps"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "action_progress"
+            ]
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionProgressStep"
+            }
+          }
+        }
+      },
+      "MessageBlockAttachments": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "attachments"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TicketAttachment"
+            }
+          }
+        }
+      },
+      "MessageBlockCitations": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "citations"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            }
+          }
+        }
+      },
+      "MessageBlockCodeRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "ticket_id",
+          "ticket_no",
+          "round_no",
+          "repo",
+          "path",
+          "lines",
+          "snippet",
+          "explanation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "code_ref"
+            ]
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "ticket_no": {
+            "type": "string"
+          },
+          "round_no": {
+            "type": "integer"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "object",
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "integer"
+              },
+              "to": {
+                "type": "integer"
+              }
+            },
+            "nullable": true
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          }
+        }
+      },
+      "MessageBlockConfirmCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "action_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "confirm_card"
+            ]
+          },
+          "action_id": {
+            "type": "string"
+          },
+          "action": {
+            "$ref": "#/components/schemas/AssistantActionView"
+          }
+        }
+      },
+      "MessageBlockText": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "text"
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "MessageBlockTicketList": {
+        "type": "object",
+        "required": [
+          "id",
+          "fallback_text",
+          "block_type",
+          "items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fallback_text": {
+            "type": "string"
+          },
+          "block_type": {
+            "type": "string",
+            "enum": [
+              "ticket_list"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantTicketRow"
+            }
+          }
+        }
+      },
+      "ModuleExecutor": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "online"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModuleExecutorList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleExecutor"
+            }
+          },
+          "next_cursor": {
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
       "ModuleList": {
         "type": "object",
         "required": [
@@ -12762,19 +15662,25 @@
           "version",
           "installed_version",
           "state",
-          "projected",
           "official",
+          "origin",
+          "market",
           "contributes",
           "permissions",
           "host_scopes",
           "assistant_reads",
           "snapshot_expires_at",
           "upgradable",
+          "review",
+          "undeclared",
+          "approved_secrets",
           "manage",
           "install_policy",
           "for_me",
           "custom",
           "package",
+          "service",
+          "call_limits",
           "rev"
         ],
         "properties": {
@@ -12804,11 +15710,26 @@
               "uninstalled"
             ]
           },
-          "projected": {
-            "type": "boolean"
-          },
           "official": {
             "type": "boolean"
+          },
+          "origin": {
+            "enum": [
+              "official",
+              "here",
+              "shared",
+              "community",
+              "market"
+            ],
+            "type": "string"
+          },
+          "market": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketAttachment"
+              }
+            ],
+            "nullable": true
           },
           "contributes": {
             "$ref": "#/components/schemas/PluginContributes"
@@ -12850,6 +15771,23 @@
           },
           "upgradable": {
             "type": "boolean"
+          },
+          "review": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewItem"
+            },
+            "nullable": true
+          },
+          "undeclared": {
+            "type": "boolean"
+          },
+          "approved_secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
           },
           "manage": {
             "$ref": "#/components/schemas/ActionGate"
@@ -12922,8 +15860,104 @@
             },
             "nullable": true
           },
+          "service": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModuleService"
+              }
+            ],
+            "nullable": true
+          },
+          "call_limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CallLimits"
+              }
+            ],
+            "nullable": true
+          },
           "rev": {
             "type": "integer",
+            "nullable": true
+          }
+        }
+      },
+      "ModuleService": {
+        "type": "object",
+        "required": [
+          "hosted",
+          "deploy",
+          "run_by",
+          "service_url",
+          "executor"
+        ],
+        "properties": {
+          "hosted": {
+            "type": "boolean"
+          },
+          "deploy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpDeploy"
+              }
+            ],
+            "nullable": true
+          },
+          "run_by": {
+            "enum": [
+              "author",
+              "self",
+              "executor"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "service_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "executor": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModuleServiceExecutor"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "ModuleServiceExecutor": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "state",
+          "error",
+          "last_seen_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "starting",
+              "failed",
+              "offline"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
             "nullable": true
           }
         }
@@ -13006,6 +16040,60 @@
                   }
                 }
               }
+            }
+          }
+        }
+      },
+      "MyDomainJoin": {
+        "type": "object",
+        "required": [
+          "join"
+        ],
+        "properties": {
+          "join": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DomainJoin"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "MyGroup": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active"
+            ]
+          }
+        }
+      },
+      "MyGroupList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MyGroup"
             }
           }
         }
@@ -13426,6 +16514,21 @@
           }
         }
       },
+      "PausedPlugin": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "name"
+        ],
+        "properties": {
+          "module_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "PlatformConfirmView": {
         "type": "object",
         "required": [
@@ -13548,6 +16651,71 @@
           }
         }
       },
+      "PluginCapability": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9._-]{1,62}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tool",
+              "command",
+              "event"
+            ]
+          },
+          "required_permission": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$"
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "input_schema": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "object"
+                ]
+              }
+            }
+          },
+          "craft": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/CraftSlotSchema"
+            }
+          },
+          "app_only": {
+            "type": "boolean"
+          }
+        }
+      },
       "PluginCard": {
         "type": "object",
         "required": [
@@ -13593,6 +16761,7 @@
         "properties": {
           "connectors": {
             "type": "array",
+            "maxItems": 10,
             "items": {
               "type": "object",
               "required": [
@@ -13607,6 +16776,74 @@
                     "release",
                     "notify"
                   ]
+                },
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,59}$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "icon": {
+                  "type": "string",
+                  "maxLength": 20000
+                },
+                "configSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "authSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "personalAuthSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "targetSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "triggerSchema": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "rollbackScope": {
+                  "type": "object",
+                  "required": [
+                    "scope",
+                    "keys"
+                  ],
+                  "properties": {
+                    "scope": {
+                      "type": "string"
+                    },
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "labels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "capabilities": {
+                  "type": "object",
+                  "properties": {
+                    "requires_external_confirm": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "recommend": {
+                  "$ref": "#/components/schemas/PluginRecommend"
                 }
               }
             }
@@ -13732,71 +16969,39 @@
           "capabilities": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "name",
-                "kind"
-              ],
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9._-]{1,62}$"
-                },
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "tool",
-                    "command",
-                    "event"
-                  ]
-                },
-                "required_permission": {
-                  "type": "string",
-                  "maxLength": 80,
-                  "pattern": "^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$"
-                },
-                "read_only": {
-                  "type": "boolean"
-                },
-                "title": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 40
-                },
-                "description": {
-                  "type": "string",
-                  "maxLength": 500
-                },
-                "input_schema": {
-                  "type": "object",
-                  "required": [
-                    "type"
-                  ],
-                  "properties": {
-                    "type": {
-                      "type": "string",
-                      "enum": [
-                        "object"
-                      ]
-                    }
-                  }
-                },
-                "craft": {
-                  "type": "array",
-                  "uniqueItems": true,
-                  "items": {
-                    "$ref": "#/components/schemas/CraftSlotSchema"
-                  }
-                },
-                "app_only": {
-                  "type": "boolean"
-                }
-              }
+              "$ref": "#/components/schemas/PluginCapability"
             }
           },
           "configuration": {
             "type": "object",
             "properties": {}
+          }
+        }
+      },
+      "PluginRecommend": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "when": {
+            "type": "object",
+            "properties": {
+              "code_hosts": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 10,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9.-]{1,39}$"
+                }
+              }
+            }
           }
         }
       },
@@ -13809,6 +17014,7 @@
           "type",
           "enum",
           "secret",
+          "purpose",
           "scope",
           "required"
         ],
@@ -13840,6 +17046,9 @@
           "secret": {
             "type": "boolean"
           },
+          "purpose": {
+            "type": "string"
+          },
           "scope": {
             "enum": [
               "workspace",
@@ -13858,6 +17067,7 @@
         "required": [
           "values",
           "secrets",
+          "stale",
           "editable"
         ],
         "properties": {
@@ -13880,6 +17090,12 @@
           "secrets": {
             "type": "object",
             "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "stale": {
+            "type": "array",
+            "items": {
               "type": "string"
             }
           },
@@ -14180,6 +17396,28 @@
           },
           "id": {
             "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "look": {
+            "enum": [
+              "approval",
+              "data",
+              "deploy",
+              "message",
+              "service"
+            ],
+            "type": "string"
+          },
+          "place": {
+            "enum": [
+              "both",
+              "flow",
+              "ticket"
+            ],
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -14362,6 +17600,15 @@
         },
         "additionalProperties": false
       },
+      "PushChannel": {
+        "type": "string",
+        "enum": [
+          "apns",
+          "fcm",
+          "vendor_push_proxy",
+          "webhook"
+        ]
+      },
       "QuestionEvidence": {
         "type": "object",
         "required": [
@@ -14446,6 +17693,38 @@
           }
         }
       },
+      "RegisterDeviceRequest": {
+        "type": "object",
+        "required": [
+          "platform",
+          "refresh_token",
+          "push_channel",
+          "push_token"
+        ],
+        "properties": {
+          "platform": {
+            "$ref": "#/components/schemas/DevicePlatform"
+          },
+          "refresh_token": {
+            "type": "string",
+            "minLength": 20
+          },
+          "push_channel": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PushChannel"
+              }
+            ],
+            "nullable": true
+          },
+          "push_token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "nullable": true
+          }
+        }
+      },
       "RegisterRequest": {
         "type": "object",
         "required": [
@@ -14489,7 +17768,8 @@
         "required": [
           "tokens",
           "user_id",
-          "workspace_id"
+          "workspace_id",
+          "domain_join"
         ],
         "properties": {
           "tokens": {
@@ -14500,6 +17780,14 @@
           },
           "workspace_id": {
             "type": "string"
+          },
+          "domain_join": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DomainJoin"
+              }
+            ],
+            "nullable": true
           }
         }
       },
@@ -14595,6 +17883,7 @@
           "step",
           "steps_done",
           "mine",
+          "conflict",
           "person_id",
           "assignee_id",
           "reviewers",
@@ -14659,6 +17948,8 @@
               "effective",
               "review_rejected",
               "retest_rejected",
+              "main_conflict",
+              "approval",
               "cancelled"
             ],
             "type": "string"
@@ -14671,6 +17962,9 @@
             "type": "integer"
           },
           "mine": {
+            "type": "boolean"
+          },
+          "conflict": {
             "type": "boolean"
           },
           "person_id": {
@@ -14717,6 +18011,49 @@
               }
             },
             "nullable": true
+          }
+        }
+      },
+      "ReleaseRunnerKey": {
+        "type": "object",
+        "required": [
+          "runner_id",
+          "name",
+          "key_id",
+          "public_key",
+          "online"
+        ],
+        "properties": {
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "key_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ReleaseRunnerKeyList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseRunnerKey"
+            }
           }
         }
       },
@@ -15429,6 +18766,37 @@
         },
         "additionalProperties": false
       },
+      "ReviewItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "title"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "host_scope",
+              "event",
+              "secret",
+              "capability",
+              "read_only",
+              "contribution",
+              "permission"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "read_only": {
+            "type": "boolean"
+          }
+        }
+      },
       "ReviewLocation": {
         "type": "object",
         "required": [
@@ -15445,6 +18813,10 @@
             "maxLength": 500
           },
           "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "end_line": {
             "type": "integer",
             "minimum": 1
           },
@@ -15483,6 +18855,9 @@
             "type": "integer",
             "minimum": 0
           },
+          "accept_failed_checks": {
+            "type": "boolean"
+          },
           "comment": {
             "type": "string",
             "maxLength": 5000
@@ -15502,6 +18877,14 @@
           },
           "location": {
             "$ref": "#/components/schemas/ReviewLocation"
+          },
+          "attachment_ids": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
@@ -15706,6 +19089,7 @@
         "required": [
           "attempt_no",
           "auto_retry",
+          "returned",
           "status",
           "started_at",
           "finished_at",
@@ -15720,6 +19104,9 @@
             "type": "integer"
           },
           "auto_retry": {
+            "type": "boolean"
+          },
+          "returned": {
             "type": "boolean"
           },
           "status": {
@@ -15798,6 +19185,8 @@
           "images",
           "videos",
           "browser",
+          "browser_repos",
+          "retest",
           "tests",
           "checks",
           "steps",
@@ -15852,6 +19241,60 @@
                 "items": {
                   "$ref": "#/components/schemas/RoundBrowserStep"
                 }
+              }
+            },
+            "nullable": true
+          },
+          "browser_repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "retest": {
+            "type": "object",
+            "required": [
+              "outcome",
+              "version",
+              "entry_url",
+              "tester",
+              "mine",
+              "sent_at",
+              "decided_at",
+              "comment"
+            ],
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "pending",
+                  "passed",
+                  "rejected"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "type": "string",
+                "nullable": true
+              },
+              "entry_url": {
+                "type": "string"
+              },
+              "tester": {
+                "type": "string"
+              },
+              "mine": {
+                "type": "boolean"
+              },
+              "sent_at": {
+                "type": "string"
+              },
+              "decided_at": {
+                "type": "string",
+                "nullable": true
+              },
+              "comment": {
+                "type": "string",
+                "nullable": true
               }
             },
             "nullable": true
@@ -16159,6 +19602,7 @@
           "cpu_used",
           "memory_used",
           "slots",
+          "isolation",
           "version",
           "engine"
         ],
@@ -16195,6 +19639,15 @@
             "minimum": 0,
             "maximum": 32
           },
+          "isolation": {
+            "enum": [
+              "process",
+              "process_sandboxed",
+              "container"
+            ],
+            "type": "string",
+            "nullable": true
+          },
           "version": {
             "type": "string",
             "maxLength": 40
@@ -16221,6 +19674,13 @@
               }
             },
             "nullable": true
+          },
+          "plugins": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/RunnerPluginState"
+            }
           }
         }
       },
@@ -16244,6 +19704,36 @@
           },
           "has_more": {
             "type": "boolean"
+          }
+        }
+      },
+      "RunnerPluginState": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "revision",
+          "state"
+        ],
+        "properties": {
+          "module_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "state": {
+            "enum": [
+              "starting",
+              "running",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "error": {
+            "type": "string",
+            "maxLength": 300
           }
         }
       },
@@ -16414,6 +19904,43 @@
         },
         "additionalProperties": false
       },
+      "SaveEvidenceRetentionRequest": {
+        "type": "object",
+        "required": [
+          "rev",
+          "purge",
+          "keep_days",
+          "keep_from",
+          "purge_hour"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "purge": {
+            "type": "boolean"
+          },
+          "keep_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "keep_from": {
+            "enum": [
+              "ticket_end",
+              "captured"
+            ],
+            "type": "string"
+          },
+          "purge_hour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          }
+        },
+        "additionalProperties": false
+      },
       "SaveMcpRequest": {
         "type": "object",
         "required": [
@@ -16487,6 +20014,17 @@
             "items": {
               "$ref": "#/components/schemas/HostScopeSchema"
             }
+          },
+          "hosted": {
+            "type": "boolean"
+          },
+          "deploy": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpDeploy"
+              }
+            ],
+            "nullable": true
           },
           "rev": {
             "type": "integer"
@@ -16658,6 +20196,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "SealingKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "public_key"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key": {
+            "type": "string"
+          }
+        }
       },
       "SecondReview": {
         "type": "object",
@@ -17040,6 +20594,47 @@
             }
           }
         }
+      },
+      "SetModuleRuntimeRequest": {
+        "type": "object",
+        "properties": {
+          "run_by": {
+            "enum": [
+              "author",
+              "self",
+              "executor"
+            ],
+            "type": "string"
+          },
+          "service_url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^https?://[^\\s]+$"
+          },
+          "runner_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "deploy_env": {
+            "$ref": "#/components/schemas/DeployEnvValues"
+          },
+          "sealed_deploy_env": {
+            "$ref": "#/components/schemas/CredentialEnvelope"
+          },
+          "call_limits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CallLimits"
+              }
+            ],
+            "nullable": true
+          },
+          "rev": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
       },
       "SetModuleStateRequest": {
         "type": "object",
@@ -17831,6 +21426,98 @@
           }
         }
       },
+      "SsoClient": {
+        "type": "string",
+        "enum": [
+          "desktop",
+          "mobile",
+          "web"
+        ]
+      },
+      "SsoExchangeRequest": {
+        "type": "object",
+        "required": [
+          "code",
+          "code_verifier"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 200
+          },
+          "code_verifier": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._~-]+$"
+          },
+          "device_id": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": false
+      },
+      "SsoSignIn": {
+        "type": "object",
+        "required": [
+          "tokens",
+          "workspace_id"
+        ],
+        "properties": {
+          "tokens": {
+            "$ref": "#/components/schemas/TokenPair"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        }
+      },
+      "SsoStart": {
+        "type": "object",
+        "required": [
+          "url",
+          "provider_name",
+          "expires_at"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          }
+        }
+      },
+      "SsoStartRequest": {
+        "type": "object",
+        "required": [
+          "email",
+          "client",
+          "code_challenge"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 320
+          },
+          "client": {
+            "$ref": "#/components/schemas/SsoClient"
+          },
+          "code_challenge": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "additionalProperties": false
+      },
       "StartTestReleaseRequest": {
         "type": "object",
         "required": [
@@ -17983,6 +21670,39 @@
           }
         }
       },
+      "TicketAiThread": {
+        "type": "object",
+        "required": [
+          "items",
+          "busy"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantMessage"
+            }
+          },
+          "busy": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TicketAttachment": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "TicketDetail": {
         "type": "object",
         "required": [
@@ -17997,6 +21717,7 @@
           "current_round",
           "rev",
           "is_assignee",
+          "mobile_l2_approve",
           "source",
           "missing_fixer",
           "assignees",
@@ -18052,6 +21773,9 @@
             "type": "integer"
           },
           "is_assignee": {
+            "type": "boolean"
+          },
+          "mobile_l2_approve": {
             "type": "boolean"
           },
           "source": {
@@ -18338,6 +22062,16 @@
                 },
                 "status": {
                   "type": "string"
+                },
+                "milestones": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "milestone": {
+                  "type": "string",
+                  "nullable": true
                 }
               }
             }
@@ -18351,6 +22085,7 @@
                 "title",
                 "attempt_no",
                 "error",
+                "returned",
                 "at"
               ],
               "properties": {
@@ -18367,6 +22102,9 @@
                 "error": {
                   "type": "string",
                   "nullable": true
+                },
+                "returned": {
+                  "type": "boolean"
                 },
                 "at": {
                   "type": "string"
@@ -18401,6 +22139,7 @@
               "comment",
               "reject_category",
               "location",
+              "attachments",
               "at"
             ],
             "properties": {
@@ -18429,6 +22168,12 @@
                   }
                 ],
                 "nullable": true
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TicketAttachment"
+                }
               },
               "at": {
                 "type": "string"
@@ -18675,6 +22420,11 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 365
+              },
+              "tool_search_after": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
               }
             },
             "additionalProperties": false
@@ -18735,6 +22485,9 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 16000
+          },
+          "sealed_secret": {
+            "$ref": "#/components/schemas/CredentialEnvelope"
           },
           "data_permission": {
             "type": "string",
@@ -18949,6 +22702,33 @@
               "type": "string",
               "maxLength": 120
             }
+          }
+        }
+      },
+      "UploadAttachmentRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "content_type",
+          "data_base64"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ]
+          },
+          "data_base64": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 13981018
           }
         }
       },
@@ -19323,6 +23103,55 @@
                 "$ref": "#/components/schemas/ActionGate"
               }
             }
+          }
+        }
+      },
+      "WorkspaceKey": {
+        "type": "object",
+        "required": [
+          "mode",
+          "key"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/EncryptionMode"
+          },
+          "key": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SealingKey"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "WorkspaceKeyInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "public_key",
+          "created_at",
+          "created_by",
+          "replaced"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "replaced": {
+            "type": "boolean"
           }
         }
       },

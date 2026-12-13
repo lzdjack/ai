@@ -27,19 +27,15 @@ export const WORKFLOW_PRESETS = [
 export type WorkflowPreset = (typeof WORKFLOW_PRESETS)[number];
 
 /**
- * What an AI step may do, as the node editor shows it. `submit_delivery` is the host tool that ends
- * the step (mcp-tool-host); the others are the engine's own tools, gated by the host per node.
+ * What an AI step may do, as the node editor shows it; reading the code and running its tests is
+ * always allowed. `browser`: the Bot's own browser on the test environment; `edit_code`: without it
+ * the host undoes whatever the step changed; `submit_delivery`: the host tool that ends the step.
  */
-export const AI_STEP_TOOLS = [
-  'read_code',
-  'browser',
-  'save_evidence',
-  'edit_code',
-  'submit_delivery',
-] as const;
+export const AI_STEP_TOOLS = ['browser', 'edit_code', 'submit_delivery'] as const;
 
 /** Checks a machine-check node runs (06 §5.1 deterministic_verify). */
 export const VERIFY_CHECKS = ['build', 'typecheck', 'unit', 'replay'] as const;
+export type VerifyCheck = (typeof VERIFY_CHECKS)[number];
 
 /** Facts a condition may test, known when the round's plan is compiled (06 §5.1a item 2). */
 export const RUN_WHEN_FIELDS = [
@@ -241,13 +237,17 @@ export function validateWorkflow(
   for (const n of exec)
     if (!['host_prepare', 'ai_agent', 'deterministic_verify', 'plugin_step'].includes(n.node_kind))
       issues.push({ code: 'kind_not_in_execution', node_key: n.key });
-  // an AI step ends by submitting what it did; no other finishing tool exists yet
+  // an AI step ends by submitting what it did; no other finishing tool exists yet. One that may not
+  // change code works on what a step before it changed: first in line it could deliver nothing
+  let edited = false;
   for (const n of exec)
-    if (
-      n.node_kind === 'ai_agent' &&
-      !(n.config.allowed_tools as string[] | undefined)?.includes('submit_delivery')
-    )
-      issues.push({ code: 'ai_cannot_submit', node_key: n.key });
+    if (n.node_kind === 'ai_agent') {
+      const tools = (n.config.allowed_tools as string[] | undefined) ?? [];
+      if (!tools.includes('submit_delivery'))
+        issues.push({ code: 'ai_cannot_submit', node_key: n.key });
+      if (tools.includes('edit_code')) edited = true;
+      else if (!edited) issues.push({ code: 'ai_nothing_to_check', node_key: n.key });
+    }
   const lastAi = exec.map((n) => n.node_kind).lastIndexOf('ai_agent');
   if (lastAi < 0) issues.push({ code: 'no_ai_step' });
   else {

@@ -14,7 +14,7 @@ import { PiRpc, type PiEvent } from './rpc.ts';
 import {
   EXTENSION_SRC,
   PI_ENV,
-  PI_PATHS,
+  PI_MOUNTS,
   piCommand,
   writePiRoundFiles,
   type ThinkingLevel,
@@ -91,12 +91,13 @@ async function start(ctx: AgentStartContext): Promise<AgentSession> {
       model: ctx.model.id,
       thinking: cfg.thinking,
       tools: ctx.tools.map((t) => t.name),
+      readOnly: ctx.readOnly,
       continueSession: ctx.resume,
     }),
     env: PI_ENV,
     mounts: [
-      { host: ctx.stateDir, container: PI_PATHS.round },
-      { host: EXTENSION_SRC, container: PI_PATHS.extensionDir, readonly: true },
+      { host: ctx.stateDir, ...PI_MOUNTS.round },
+      { host: EXTENSION_SRC, ...PI_MOUNTS.extension, readonly: true },
     ],
   });
   const rpc = new PiRpc(proc);

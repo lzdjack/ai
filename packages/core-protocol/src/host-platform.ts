@@ -2,6 +2,7 @@
 // explicit capabilities. Each one is either there or says why not; nothing is a silent no-op, so a
 // screen that needs one shows its own way around it (the web build has no window chrome, M2 brings
 // the admin hand-off, M3 the local runner). The shared packages reach the host only through this.
+import type { LocalFolder } from './slots.ts';
 
 /** why a capability is missing: this host cannot do it, or a later phase brings it */
 export type HostUnavailableReason = 'not_in_this_host' | 'later_phase';
@@ -64,8 +65,62 @@ export interface HostAdminHandoff {
   open(url: string): Promise<void>;
 }
 
-/** M3: the runner built into the desktop client; its calls come with it (06 §13.6) */
-export type HostLocalRunner = Record<string, never>;
+/** the steps of preparing this computer (PC-执行器初始化), in order */
+export const LOCAL_RUNNER_STEPS = ['tools', 'register', 'browser', 'connect'] as const;
+export type LocalRunnerStep = (typeof LOCAL_RUNNER_STEPS)[number];
+/** commands the executor's steps call on this computer */
+export type LocalRunnerTool = 'git' | 'node' | 'pnpm' | 'rg';
+/** the two executors this computer runs for a personal space, one per key domain (06 §2.10) */
+export type LocalRunnerRole = 'bot' | 'release';
+
+export interface LocalRunnerStatus {
+  /** none: never prepared for this space, or its executors were removed in 设置 → 执行器 */
+  state: 'none' | 'preparing' | 'running' | 'failed';
+  /** the step under way, or the one that failed */
+  step: LocalRunnerStep | null;
+  /** the commands not found (the tools step failed) */
+  missing: LocalRunnerTool[];
+  /** the browser download, while there is one (no Chrome or Edge on this computer) */
+  download: { received_mb: number; total_mb: number; mb_per_s: number } | null;
+  /** what went wrong, for 复制出错信息 */
+  detail: string | null;
+}
+
+/**
+ * M3j: the executors built into the desktop client (06 §5.3a). They work for the signed-in user's
+ * personal space only; the page registers them (it holds the session) and the host runs them.
+ */
+export interface HostLocalRunner {
+  /** this computer's name, the executors' default name */
+  computerName: string;
+  status(workspaceId: string): Promise<LocalRunnerStatus>;
+  onStatus(fn: (workspaceId: string, s: LocalRunnerStatus) => void): () => void;
+  /**
+   * Checks the tools, registers the executors not registered yet (`enroll` returns their one-time
+   * tokens), gets a browser and starts them. Returns once they are registered; the rest goes on in
+   * the background (先进入工作台 · 后台继续准备). Called again after a failure, it starts over.
+   */
+  prepare(
+    workspaceId: string,
+    enroll: (roles: LocalRunnerRole[]) => Promise<Partial<Record<LocalRunnerRole, string>>>,
+  ): Promise<void>;
+  /** starts this computer's executors for the space if they were prepared before (a new app run) */
+  resume(workspaceId: string): Promise<void>;
+  /** Git: the system's installer; the others: their download page in the browser */
+  installTool(tool: LocalRunnerTool): Promise<void>;
+  /** the user's home folder, to show paths as ~/… */
+  home: string;
+  /** 本机代码目录 (M3k): this computer's Bot executor for the space, once it is registered */
+  botExecutor(workspaceId: string): Promise<string | null>;
+  /** 数据加密 (M3r): this computer's executors for the space and their fingerprints, by executor id */
+  fingerprints(workspaceId: string): Promise<Record<string, string[]>>;
+  /** the system's choose-folder window; null when it was cancelled */
+  pickFolder(): Promise<string | null>;
+  /** the Git repositories in each folder */
+  scanFolders(roots: string[]): Promise<LocalFolder[]>;
+  /** the folders this computer's Bot executor may work in for the space, and no other */
+  allowFolders(workspaceId: string, roots: string[]): Promise<void>;
+}
 
 export interface HostPlatformAdapter {
   host: 'desktop' | 'web';
@@ -83,13 +138,17 @@ export const DEEP_LINK_SCHEME = 'cloudcraft:';
 export const DESKTOP_OPEN_LINK = 'cloudcraft://open';
 
 export type DeepLink =
-  | { kind: 'ticket'; workspace_id: string; ticket_id: string }
+  /** tab: open on the change (「发到 PC」 from the phone) instead of the conversation */
+  | { kind: 'ticket'; workspace_id: string; ticket_id: string; tab?: 'code' }
   /** `cloudcraft://join?token=…`: an invitation link opened in the client (06 §10.1) */
-  | { kind: 'join'; invitation: string };
+  | { kind: 'join'; invitation: string }
+  /** `cloudcraft://sso?code=…` / `?error=…`: the company's sign-in finished in the browser (M3p) */
+  | { kind: 'sso'; code: string }
+  | { kind: 'sso'; error: string; email?: string };
 
-/** `cloudcraft://workspaces/<ws>/tickets/<id>` */
-export const ticketLink = (workspaceId: string, ticketId: string) =>
-  `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/tickets/${encodeURIComponent(ticketId)}`;
+/** `cloudcraft://workspaces/<ws>/tickets/<id>[?tab=code]` */
+export const ticketLink = (workspaceId: string, ticketId: string, tab?: 'code') =>
+  `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/tickets/${encodeURIComponent(ticketId)}${tab ? `?tab=${tab}` : ''}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -106,6 +165,14 @@ export function parseDeepLink(link: string): DeepLink | null {
     const found = findInvitation(u.searchParams.get('token') ?? '');
     return found ? { kind: 'join', invitation: found } : null;
   }
+  if (u.host === 'sso') {
+    const code = u.searchParams.get('code') ?? '';
+    if (/^[A-Za-z0-9_-]{20,200}$/.test(code)) return { kind: 'sso', code };
+    const error = u.searchParams.get('error') ?? '';
+    const email = u.searchParams.get('email')?.slice(0, 320);
+    if (!/^[a-z_.]{1,80}$/.test(error)) return null;
+    return email ? { kind: 'sso', error, email } : { kind: 'sso', error };
+  }
   const parts = [u.host, ...u.pathname.split('/')].filter(Boolean).map(decodeURIComponent);
   const [a, ws, b, id] = parts;
   if (
@@ -115,7 +182,12 @@ export function parseDeepLink(link: string): DeepLink | null {
     UUID.test(ws!) &&
     UUID.test(id!)
   )
-    return { kind: 'ticket', workspace_id: ws!, ticket_id: id! };
+    return {
+      kind: 'ticket',
+      workspace_id: ws!,
+      ticket_id: id!,
+      ...(u.searchParams.get('tab') === 'code' ? { tab: 'code' as const } : {}),
+    };
   return null;
 }
 

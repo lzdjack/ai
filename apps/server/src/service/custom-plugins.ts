@@ -1,41 +1,42 @@
 // What a workspace's own plugins are made of (docs/06 §12.1 L1, L2): the manifest each gives, read by
-// everything that reads manifests, and where a call to one goes. Served plugins are called on their MCP
-// service (served-modules.ts); an enterprise MCP service is called through the host; a YAML file runs as a flow of its own.
+// everything that reads manifests, and where a call to one goes. Every remote plugin, official or not,
+// is run at its MCP service the same way (served-modules.ts, 06 §12.7 第 3 条); a YAML file runs as a
+// flow of its own.
 import crypto from 'node:crypto';
 import {
   APP_SLOTS,
   extKey,
-  isCustomId,
   isSlot,
-  type CustomKind,
+  type PackageKind,
   type CustomPlace,
   type HostScope,
   type McpAppChoice,
+  type McpDeploy,
   type McpHow,
   type McpLook,
-  type McpToolResult,
   type McpWho,
-  type PluginCall,
   type PluginManifest,
   type PluginVisibility,
+  type RunBy,
   type YamlSpec,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Tx } from '../db/client.ts';
+import { executorPluginState, pluginRevision } from '../repo/runner-repo.ts';
 import {
   orgUnitMembers,
   orgUnits,
   pluginPackages,
   pluginVersions,
+  secretItems,
   users,
   workspaceModules,
 } from '../db/schema/index.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
-import { mcpCall, McpError, type McpTarget, type RemoteTool } from './mcp-client.ts';
-import type { Served } from './served-modules.ts';
-import type { SourceSettings } from './source-service.ts';
+import type { McpTarget, RemoteTool } from './mcp-client.ts';
+import { remoteModule, type ServedModule } from './served-modules.ts';
 
 /**
  * A package as one workspace reads it (06 §12.6): the package row with one of its versions — the newest,
@@ -45,9 +46,12 @@ export interface CustomEntity {
   /** the package's id */
   id: string;
   moduleId: string;
-  kind: CustomKind;
-  /** the workspace it was made in: signing keys and editing go by it */
-  workspaceId: string;
+  kind: PackageKind;
+  /**
+   * the workspace it was made in: signing keys and editing go by it; null: the deployment's market
+   * brought it (06 §12.7 第 5 条)
+   */
+  workspaceId: string | null;
   ownerUserId: string | null;
   visibility: PluginVisibility;
   shareUserIds: string[];
@@ -62,6 +66,15 @@ export interface CustomEntity {
   spec: unknown;
   place: string;
   manifestJson: unknown;
+  /** 由谁运行 as this workspace installed it (06 §12.6 第 4 条); null: not installed here */
+  runBy: RunBy | null;
+  serviceUrl: string | null;
+  /** run_by executor: the executor that runs it */
+  runnerId: string | null;
+  /** marked 「官方认证」 by the platform's operators (06 §12.6 第 2 条) */
+  verified: boolean;
+  /** the external market of the owner workspace it was taken from; null: made by hand */
+  marketId: string | null;
 }
 
 /** A capability taken over from an MCP service; `name` is its name here, `remote` at the service. */
@@ -82,6 +95,21 @@ export interface McpSpec {
   apps?: McpAppChoice[];
   /** what of ours it asked to call back (M2t-2) */
   hostScopes?: HostScope[];
+  /** others may use the service at `url` (M2v-4); missing in plugins saved before: yes */
+  hosted?: boolean;
+  /** how others run it themselves (M2v-4); missing: they cannot */
+  deploy?: McpDeploy | null;
+  /**
+   * the service gave its manifest (06 §12.7 第 2 条): the plugin is what it says, each call carries a
+   * credential the core signs and the tools are checked against it. false or missing: a draft made of
+   * the service's tools (「未声明清单」)
+   */
+  declared?: boolean;
+  /**
+   * never stored: set where the workspace runs the service on one of its executors (M3t) — calls go
+   * down that executor's tunnel to `url` on its own loopback
+   */
+  runner?: string;
 }
 
 /** The view of an interface the admin placed: `app-<n>`, in the order of `apps`. */
@@ -96,9 +124,44 @@ export const mcpOf = (r: CustomEntity) => r.spec as McpSpec;
 
 const CURRENT_WS = sql`nullif(current_setting('app.current_workspace_id', true), '')::uuid`;
 
+type PackageRow = typeof pluginPackages.$inferSelect;
+type VersionRow = typeof pluginVersions.$inferSelect;
+
+/**
+ * The public catalog: platform-level and the same for every workspace, so each process keeps it parsed
+ * and reads it again only once a package in it changed — on every market request it grew with the
+ * catalog (07 M2v-8 压测). The stamp is a digest of the packages' rows, so any change to one is seen,
+ * made by the core or straight in the database; versions are never changed once written.
+ */
+let catalog: { stamp: string; rows: { p: PackageRow; newest: VersionRow }[] } | null = null;
+
+async function publicCatalog(tx: Tx) {
+  const r = await tx.execute<{ stamp: string | null }>(
+    sql`select md5(string_agg(p::text, ',' order by p.id)) as stamp from ${pluginPackages} p
+         where p.deleted_at is null and p.visibility = 'public'`,
+  );
+  const stamp = r.rows[0]!.stamp ?? '';
+  if (catalog?.stamp === stamp) return catalog.rows;
+  const rows = await tx
+    .select({ p: pluginPackages, newest: pluginVersions })
+    .from(pluginPackages)
+    .innerJoin(
+      pluginVersions,
+      and(
+        eq(pluginVersions.packageId, pluginPackages.id),
+        eq(pluginVersions.version, pluginPackages.version),
+      ),
+    )
+    .where(and(isNull(pluginPackages.deletedAt), eq(pluginPackages.visibility, 'public')));
+  catalog = { stamp, rows };
+  return rows;
+}
+
 /**
  * The packages a workspace reads (global tables, so the workspace is named here): the ones made in it,
  * the public ones and the ones it installed, removed or not. Whose they are to see is visibleTo's.
+ * `installed`: only the ones installed here, as calls to them go — the public catalog is not read on
+ * every call.
  */
 async function packagesOf(
   tx: Tx,
@@ -107,8 +170,17 @@ async function packagesOf(
 ): Promise<CustomEntity[]> {
   const live = and(isNull(workspaceModules.deletedAt), ne(workspaceModules.status, 'uninstalled'));
   const installed = alias(pluginVersions, 'installed_version');
+  // the whole list at the newest versions: the public catalog comes from publicCatalog
+  const all = at === 'latest' && !moduleId;
   const rows = await tx
-    .select({ p: pluginPackages, newest: pluginVersions, installed })
+    .select({
+      p: pluginPackages,
+      newest: pluginVersions,
+      installed,
+      runBy: workspaceModules.runBy,
+      serviceUrl: workspaceModules.serviceUrl,
+      runnerId: workspaceModules.runnerId,
+    })
     .from(pluginPackages)
     .leftJoin(workspaceModules, and(eq(workspaceModules.moduleId, pluginPackages.moduleId), live))
     .innerJoin(
@@ -129,52 +201,99 @@ async function packagesOf(
     .where(
       and(
         moduleId ? eq(pluginPackages.moduleId, moduleId) : undefined,
-        or(
-          and(
-            isNull(pluginPackages.deletedAt),
-            or(
-              eq(pluginPackages.ownerWorkspaceId, CURRENT_WS),
-              eq(pluginPackages.visibility, 'public'),
+        at === 'installed'
+          ? isNotNull(workspaceModules.id)
+          : or(
+              and(
+                isNull(pluginPackages.deletedAt),
+                or(
+                  eq(pluginPackages.ownerWorkspaceId, CURRENT_WS),
+                  all ? undefined : eq(pluginPackages.visibility, 'public'),
+                ),
+              ),
+              isNotNull(workspaceModules.id),
             ),
-          ),
-          isNotNull(workspaceModules.id),
-        ),
       ),
     );
   // a version installed before versions were kept may be missing: then the newest
-  return rows.map(({ p, newest, installed }) => {
+  const out = rows.map(({ p, newest, installed, runBy, serviceUrl, runnerId }) => {
     const v = installed ?? newest;
-    return {
-      id: p.id,
-      moduleId: p.moduleId,
-      kind: p.kind as CustomKind,
-      workspaceId: p.ownerWorkspaceId,
-      ownerUserId: p.ownerUserId,
-      visibility: p.visibility as PluginVisibility,
-      shareUserIds: p.shareUserIds,
-      shareDepartmentIds: p.shareDepartmentIds,
-      latest: p.version,
-      rev: p.rev,
-      deletedAt: p.deletedAt,
-      version: v.version,
-      source: v.source,
-      spec: v.spec,
-      place: v.place,
-      manifestJson: v.manifestJson,
+    const run = {
+      runBy: (runBy as RunBy | null) ?? null,
+      serviceUrl: serviceUrl ?? null,
+      runnerId: runnerId ?? null,
     };
+    if (at !== 'installed' || p.kind !== 'mcp') return entityOf(p, v, v.spec, run);
+    const spec = v.spec as McpSpec;
+    // calls go only to the workspace's own service once it runs one (06 §12.6 第 4 条)
+    if (runBy === 'self' && serviceUrl) return entityOf(p, v, { ...spec, url: serviceUrl }, run);
+    // or to the one its executor started: on that machine's loopback, through its tunnel (M3t)
+    if (runBy === 'executor' && runnerId && spec.deploy?.port)
+      return entityOf(p, v, { ...spec, url: executorUrl(spec), runner: runnerId }, run);
+    return entityOf(p, v, spec, run);
   });
+  if (!all) return out;
+  const here = new Set(out.map((r) => r.moduleId));
+  const none = { runBy: null, serviceUrl: null, runnerId: null };
+  for (const { p, newest } of await publicCatalog(tx))
+    if (!here.has(p.moduleId)) out.push(entityOf(p, newest, newest.spec, none));
+  return out;
 }
+
+/**
+ * Where an executor's copy of the service answers on that machine (M3t): the port of the deployment
+ * notes and the path of the author's address. The core never connects to it; the executor does.
+ */
+export const executorUrl = (spec: McpSpec) =>
+  `http://127.0.0.1:${spec.deploy!.port}${new URL(spec.url).pathname}`;
+
+const entityOf = (
+  p: PackageRow,
+  v: VersionRow,
+  spec: unknown,
+  run: { runBy: RunBy | null; serviceUrl: string | null; runnerId: string | null },
+): CustomEntity => ({
+  id: p.id,
+  moduleId: p.moduleId,
+  kind: p.kind as PackageKind,
+  workspaceId: p.ownerWorkspaceId,
+  ownerUserId: p.ownerUserId,
+  visibility: p.visibility as PluginVisibility,
+  shareUserIds: p.shareUserIds,
+  shareDepartmentIds: p.shareDepartmentIds,
+  latest: p.version,
+  rev: p.rev,
+  deletedAt: p.deletedAt,
+  version: v.version,
+  source: v.source,
+  spec,
+  place: v.place,
+  manifestJson: v.manifestJson,
+  ...run,
+  verified: !!p.verifiedAt,
+  marketId: p.marketId,
+});
 
 /** The packages on offer to the workspace, at their newest version. */
 export const customRows = (tx: Tx) => packagesOf(tx, 'latest');
 
-/** The packages as calls to them go: the version installed here, else the newest. */
+/** The packages installed here, as calls to them go: the version installed, else the newest. */
 export const installedRows = (tx: Tx) => packagesOf(tx, 'installed');
 
 /** One package made in this workspace and not removed, at its newest version; null otherwise. */
 export async function customRow(tx: Tx, moduleId: string): Promise<CustomEntity | null> {
   const [r] = await packagesOf(tx, 'latest', moduleId);
   return r && !r.deletedAt && r.workspaceId === (await currentWorkspace(tx)) ? r : null;
+}
+
+/** Whether any package, of any workspace or of the deployment's market, has the id (removed ones too). */
+export async function packageTaken(tx: Tx, moduleId: string): Promise<boolean> {
+  const [r] = await tx
+    .select({ id: pluginPackages.id })
+    .from(pluginPackages)
+    .where(eq(pluginPackages.moduleId, moduleId))
+    .limit(1);
+  return !!r;
 }
 
 /** The version of one package that calls to it go to here; null: none. */
@@ -226,10 +345,10 @@ export function visibleTo(r: CustomEntity, v: Viewer): boolean {
   );
 }
 
-/** The packages on offer to the workspace, with what each was made from. */
-export async function customOffers(tx: Tx) {
+/** The packages on offer to the workspace, with what each was made from; `moduleId`: only that one. */
+export async function customOffers(tx: Tx, moduleId?: string) {
   return new Map(
-    (await customRows(tx)).map((r) => [
+    (await packagesOf(tx, 'latest', moduleId)).map((r) => [
       r.moduleId,
       { kind: r.kind, place: placeOf(r), manifest: r.manifestJson as PluginManifest, row: r },
     ]),
@@ -341,8 +460,9 @@ export function mcpManifest(
 ): PluginManifest {
   const ownAccount = s.who === 'person';
   const keyOf = (t: McpTool) => (!t.readOnly ? actionOf(t) : ownAccount ? null : VIEW);
-  // a tool that fills a slot of the core is called by the core only (06 §12.5): no button, step or AI
-  const tools = s.tools.filter((t) => !isSlot(t.slot));
+  // a tool that fills a slot of the core is called by the core only (06 §12.5), and the view and event
+  // tools by the runtime (served-modules.ts): no button, step or AI
+  const tools = s.tools.filter((t) => !isSlot(t.slot) && !t.view && !t.event);
   const placed = (s.apps ?? []).flatMap((a, n) => (a.place === 'none' ? [] : [{ a, n }]));
   return {
     id,
@@ -412,29 +532,38 @@ export function mcpManifest(
 // ---------- where a call goes ----------
 
 /**
- * A plugin's own code: served whole by the official integrations (served-modules.ts); the core runs
- * no plugin code of its own (06 §12.5, M2u-4).
+ * A remote plugin's code, the same for every remote plugin (06 §12.7 第 3 条): its MCP service where its
+ * package says, reached for each person with `spec` (reachFor).
  */
-export type ModuleCode = { kind: 'served'; served: Served };
+export interface RemoteCode {
+  kind: 'remote';
+  module: ServedModule;
+  spec: McpSpec;
+  /** the workspace the package was made in, its signing key goes by it; null: the deployment's market */
+  owner: string | null;
+}
 
-export type Target = ModuleCode | { kind: 'mcp'; spec: McpSpec } | { kind: 'yaml'; spec: YamlSpec };
+export type Target = RemoteCode | { kind: 'yaml'; spec: YamlSpec };
 
-export const isCode = (t: Target | null): t is ModuleCode => t?.kind === 'served';
+export const isRemote = (t: Target | null): t is RemoteCode => t?.kind === 'remote';
 
-/** Where calls to each plugin go now; null: its code is not loaded, or its makers removed it. */
-export async function targetsOf(tx: Tx, s: SourceSettings): Promise<(id: string) => Target | null> {
+/**
+ * Where calls to each plugin go now; null: it has no code (a theme), or it is not installed here, or its
+ * makers removed it.
+ */
+export async function targetsOf(tx: Tx): Promise<(id: string) => Target | null> {
   const own = new Map((await installedRows(tx)).map((r) => [r.moduleId, r]));
-  const service = s.integrations;
   return (id) => {
-    const module = service?.modules.get(id);
-    if (service && module)
-      return {
-        kind: 'served',
-        served: { target: service.target, timeoutMs: service.timeoutMs, module },
-      };
-    const r = isCustomId(id) ? own.get(id) : undefined;
-    if (!r) return null;
-    return r.kind === 'mcp' ? { kind: 'mcp', spec: mcpOf(r) } : { kind: 'yaml', spec: yamlOf(r) };
+    const r = own.get(id);
+    if (!r || r.kind === 'declarative') return null;
+    if (r.kind === 'yaml') return { kind: 'yaml', spec: yamlOf(r) };
+    const spec = mcpOf(r);
+    return {
+      kind: 'remote',
+      module: remoteModule(r.manifestJson as PluginManifest, spec.tools, !!spec.declared),
+      spec,
+      owner: r.workspaceId,
+    };
   };
 }
 
@@ -447,13 +576,29 @@ export async function notForFlows(tx: Tx): Promise<Set<string>> {
 
 // ---------- calling an MCP service ----------
 
-/** Each plugin's own key, and a new one when its makers change it; never stored. */
-export function signingKey(masterKey: Buffer, workspaceId: string, moduleId: string, kid: string) {
+/**
+ * Each plugin's own key, and a new one when its makers change it; never stored. A package made in a
+ * workspace (`owner`) has the key its author is shown; one of the deployment's market (owner null) has
+ * one its service derives from the market's key (`presetKey`), so a service of many plugins is given one.
+ */
+export function signingKey(masterKey: Buffer, owner: string | null, moduleId: string, kid: string) {
+  if (owner === null)
+    return crypto
+      .createHmac('sha256', presetKey(masterKey))
+      .update(`${moduleId}:${kid}`)
+      .digest('base64url');
   return crypto
     .createHmac('sha256', masterKey)
-    .update(`mcp-signing:${workspaceId}:${moduleId}:${kid}`)
+    .update(`mcp-signing:${owner}:${moduleId}:${kid}`)
     .digest('base64url');
 }
+
+/**
+ * The key the services of the deployment's market are given (`pnpm plugins:keys`): each of its plugins
+ * signs with HMAC-SHA256(this key, "<plugin>:<kid>").
+ */
+export const presetKey = (masterKey: Buffer) =>
+  crypto.createHmac('sha256', masterKey).update('mcp-signing:preset').digest('base64url');
 
 const SIGNED_SECONDS = 60;
 
@@ -478,38 +623,135 @@ function signToken(
 }
 
 /**
- * How a service is reached for one person: with their own token (or the shared one), or with a token
- * signed for this call. 409 when there is none to use.
+ * A declared plugin's service for one call (06 §12.7 第 8 条): with a credential signed for its address,
+ * the workspace and plugin, and whoever acts (none: the workspace's own doing, e.g. a connector's call),
+ * by the key of the package (`owner`'s). 409 without a key.
+ */
+export function signedTarget(
+  masterKey: Buffer,
+  workspaceId: string,
+  moduleId: string,
+  spec: Pick<McpSpec, 'url' | 'kid' | 'runner'>,
+  owner: string | null,
+  person: { id: string; email: string; name: string } | null,
+): McpTarget {
+  if (!spec.kid) throw new ApiFailure(409, 'custom.token_missing');
+  const key = signingKey(masterKey, owner, moduleId, spec.kid);
+  return {
+    url: spec.url,
+    ...(spec.runner ? { runner: { id: spec.runner, module: moduleId } } : {}),
+    token: signToken(key, spec.kid, {
+      aud: new URL(spec.url).origin,
+      ws: workspaceId,
+      plugin: moduleId,
+      ...(person ? { sub: person.id, email: person.email, name: person.name } : {}),
+    }),
+  };
+}
+
+/**
+ * The plugin services the workspace's executors are to run (M3t), or the one of `moduleId`: each with
+ * the revision it is to run, null when its package gives no port.
+ */
+export async function executorRuns(tx: Tx, moduleId?: string) {
+  const rows = await tx
+    .select({
+      runnerId: workspaceModules.runnerId,
+      moduleId: workspaceModules.moduleId,
+      secretId: secretItems.id,
+      keyEpoch: secretItems.keyEpoch,
+    })
+    .from(workspaceModules)
+    .leftJoin(secretItems, eq(secretItems.id, workspaceModules.deploySecretId))
+    .where(
+      and(
+        isNotNull(workspaceModules.runnerId),
+        isNull(workspaceModules.deletedAt),
+        moduleId ? eq(workspaceModules.moduleId, moduleId) : undefined,
+      ),
+    );
+  return Promise.all(
+    rows.map(async (r) => {
+      const p = await installedRow(tx, r.moduleId);
+      const d = p?.kind === 'mcp' ? mcpOf(p).deploy : null;
+      const secret = r.secretId ? { id: r.secretId, keyEpoch: r.keyEpoch! } : null;
+      return {
+        runnerId: r.runnerId!,
+        moduleId: r.moduleId,
+        revision:
+          p && d?.port
+            ? pluginRevision(r.moduleId, p.version, { run: d.run, port: d.port }, secret)
+            : null,
+      };
+    }),
+  );
+}
+
+/**
+ * How a service is reached for one call. A declared plugin's service always gets a short-lived
+ * credential the core signs (06 §12.7 第 8 条) — for its address, the workspace and plugin, whoever acts
+ * — with the key of the package (`owner`'s), which its author is shown; it keeps the tenants apart by
+ * `ws`. A draft's: the person's own token (or the shared one), or a token signed in their name. 409
+ * when there is none to use.
  */
 export async function reachOf(
   tx: Tx,
   masterKey: Buffer,
   workspaceId: string,
   moduleId: string,
-  spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid'>,
+  spec: Pick<McpSpec, 'url' | 'who' | 'how' | 'kid' | 'declared' | 'runner'>,
   settings: Record<string, unknown>,
   userId: string | null,
+  owner: string | null = workspaceId,
 ): Promise<McpTarget> {
-  if (spec.who === 'none') return { url: spec.url, token: null };
+  // run on an executor: only while it is connected and the service is up there (M3t)
+  if (spec.runner) {
+    const [run] = await executorRuns(tx, moduleId);
+    const state = await executorPluginState(tx, spec.runner, moduleId, run?.revision ?? null);
+    if (state.state !== 'running')
+      throw new ApiFailure(409, 'plugin.executor_unavailable', { state: state.state });
+  }
+  const via = spec.runner ? { runner: { id: spec.runner, module: moduleId } } : {};
+  const person = async () => {
+    if (!userId) return null;
+    const [u] = await tx
+      .select({ email: users.email, name: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId));
+    return u ?? null;
+  };
+  const aud = new URL(spec.url).origin;
+  if (spec.declared) {
+    const u = await person();
+    return signedTarget(masterKey, workspaceId, moduleId, spec, owner, u && { id: userId!, ...u });
+  }
+  if (spec.who === 'none') return { url: spec.url, token: null, ...via };
   if (spec.who === 'person' && spec.how === 'signed') {
-    const [u] = userId
-      ? await tx
-          .select({ email: users.email, name: users.displayName })
-          .from(users)
-          .where(eq(users.id, userId))
-      : [];
+    const u = await person();
     if (!u || !spec.kid) throw new ApiFailure(409, 'custom.token_missing');
     const key = signingKey(masterKey, workspaceId, moduleId, spec.kid);
-    const aud = new URL(spec.url).origin;
     return {
       url: spec.url,
       token: signToken(key, spec.kid, { sub: userId, email: u.email, name: u.name, aud }),
+      ...via,
     };
   }
   const token = settings[TOKEN_FIELD];
   if (typeof token !== 'string' || !token) throw new ApiFailure(409, 'custom.token_missing');
-  return { url: spec.url, token };
+  return { url: spec.url, token, ...via };
 }
+
+/** How a remote plugin's service is reached for one call (none: an event, a slot). */
+export const reachFor = (
+  tx: Tx,
+  masterKey: Buffer,
+  workspaceId: string,
+  moduleId: string,
+  code: RemoteCode,
+  settings: Record<string, unknown>,
+  userId: string | null,
+): Promise<McpTarget> =>
+  reachOf(tx, masterKey, workspaceId, moduleId, code.spec, settings, userId, code.owner);
 
 /** `{{ticket}}`, `{{title}}` and `{{project}}` in a step's texts, as the ticket has them. */
 export const fillText = (v: unknown, values: Record<string, string>): unknown =>
@@ -520,27 +762,6 @@ export const fillText = (v: unknown, values: Record<string, string>): unknown =>
       : v && typeof v === 'object'
         ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillText(x, values)]))
         : v;
-
-/** One call at the service, as a plugin's run answers (plugin-call-service outcomeOf). */
-export async function runMcp(
-  spec: McpSpec,
-  reach: McpTarget,
-  call: Pick<PluginCall, 'tool' | 'arguments'>,
-  timeoutMs: number,
-  meta?: Record<string, unknown>,
-): Promise<{ error: string | null; result?: McpToolResult }> {
-  const tool = spec.tools.find((t) => t.name === call.tool);
-  if (!tool) return { error: 'capability.not_found' };
-  try {
-    return {
-      error: null,
-      result: await mcpCall(reach, timeoutMs, tool.remote, call.arguments, meta),
-    };
-  } catch (e) {
-    if (!(e instanceof McpError)) throw e;
-    return { error: tr(`mcp.err.${e.code}`) };
-  }
-}
 
 /** The key a capability of the plugin is under, or null. */
 export const permissionOf = (m: PluginManifest, tool: string) => {

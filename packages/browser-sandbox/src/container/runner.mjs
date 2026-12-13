@@ -8,6 +8,8 @@
 //   out {t:'console', text} | {t:'pageerror', text} | {t:'crash'} | {t:'ready'}
 //   out {t:'frame', data}  a screencast frame (JPEG, base64) while recording; the host stamps the time
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import readline from 'node:readline';
 import { chromium } from 'playwright-core';
 
@@ -24,7 +26,14 @@ const ask = (m) =>
   });
 
 const init = JSON.parse(process.env.CC_BROWSER_INIT ?? '{}');
-const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] });
+// a browser already on the executor's machine when it was given one (Chrome, Edge; M3j), with a
+// temporary profile of its own as every launch has
+const browser = await chromium.launch({
+  args: ['--disable-dev-shm-usage'],
+  ...(process.env.CC_BROWSER_EXECUTABLE
+    ? { executablePath: process.env.CC_BROWSER_EXECUTABLE }
+    : {}),
+});
 const ctx = await browser.newContext({
   serviceWorkers: 'block',
   viewport: VIEW,
@@ -287,6 +296,10 @@ async function run(c) {
       return login(c);
     case 'probe':
       return probe();
+    case 'set_read_only':
+      // the account signed in as decides whether controls that change data are refused (06 §5.2)
+      init.readOnly = !!c.value;
+      return null;
     case 'click':
       return acting(locate(c.loc), (x) => x.click());
     case 'fill':
@@ -302,8 +315,10 @@ async function run(c) {
         await ctx.tracing.stop();
         return null;
       }
-      await ctx.tracing.stop({ path: '/tmp/trace.zip' });
-      return fs.readFileSync('/tmp/trace.zip').toString('base64');
+      // the run's own temp dir
+      const zip = path.join(os.tmpdir(), 'trace.zip');
+      await ctx.tracing.stop({ path: zip });
+      return fs.readFileSync(zip).toString('base64');
     }
     case 'open': {
       docStatus = 0;

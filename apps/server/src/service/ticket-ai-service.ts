@@ -53,6 +53,7 @@ import {
   type DraftAction,
 } from './assistant-action-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
+import { attachmentsFor } from './evidence-service.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 import type { ModelProxy } from './model-proxy.ts';
@@ -202,13 +203,26 @@ export async function askTicketAi(
       .where(eq(assistantSessions.id, s!.id))
       .for('update');
     if ((await threadOf(tx, deps.secret, s!.id)).busy) throw new ApiFailure(409, 'ticket_ai.busy');
+    const pictures = await attachmentsFor(tx, ticketId, userId, req.attachment_ids);
     const base = { workspaceId: ctx.workspaceId, sessionId: s!.id, projectId: t.projectId, userId };
     const [q] = await tx
       .insert(assistantMessages)
       .values({
         ...base,
         role: 'user',
-        blocks: [{ id: 'q', block_type: 'text', text, fallback_text: text }],
+        blocks: [
+          { id: 'q', block_type: 'text', text, fallback_text: text },
+          ...(pictures.length
+            ? [
+                {
+                  id: 'p',
+                  block_type: 'attachments' as const,
+                  items: pictures,
+                  fallback_text: pictures.map((x) => x.name).join(', '),
+                },
+              ]
+            : []),
+        ],
       })
       .returning();
     const [a] = await tx
@@ -499,7 +513,9 @@ async function contextOf(
           ? b.text
           : b.block_type === 'confirm_card'
             ? `[card for the Bot: ${b.fallback_text}]`
-            : '',
+            : b.block_type === 'attachments'
+              ? `[pictures attached, not shown to you: ${b.fallback_text}]`
+              : '',
       )
       .filter(Boolean)
       .join('\n');

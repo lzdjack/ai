@@ -58,7 +58,11 @@ export const runners = workspaceTable(
   { definerAccess: true, audit: false },
 );
 
-/** X25519 public keys; the private halves never leave the executor host (06 §2.10). */
+/**
+ * A runner's public keys; the private halves never leave the executor host (06 §2.10): its key domain
+ * (X25519, bot_exec or release_exec) and the Ed25519 key it signs its results with (attest). Rotation
+ * revokes both and adds the next epoch.
+ */
 export const runnerKeys = workspaceTable(
   'runner_keys',
   {
@@ -70,6 +74,16 @@ export const runnerKeys = workspaceTable(
     status: text().notNull().default('active'),
     revokedAt: ts(),
     revokedReason: text(),
+    /**
+     * End-to-end tier (06 §2.10, M3r): the workspace private key sealed to this key by a holder who
+     * checked its fingerprint, or by the executor itself when it rotated from a key that had it
+     */
+    workspaceKeyId: uuid(),
+    workspaceKeyEnvelope: jsonb(),
+    /** the workspace key's mark on this key (core-protocol e2e `vouch`) */
+    workspaceKeyVouch: text(),
+    workspaceKeyGrantedBy: uuid().references(() => users.id),
+    workspaceKeyGrantedAt: ts(),
   },
   (t) => [
     foreignKey({
@@ -80,7 +94,7 @@ export const runnerKeys = workspaceTable(
     uniqueIndex('runner_keys_active_key')
       .on(t.runnerId, t.keyRole)
       .where(sql`status = 'active'`),
-    enumCheck('runner_keys_role_check', 'key_role', ['bot_exec', 'release_exec']),
+    enumCheck('runner_keys_role_check', 'key_role', ['bot_exec', 'release_exec', 'attest']),
     enumCheck('runner_keys_status_check', 'status', ['active', 'draining', 'revoked']),
   ],
   { definerAccess: true },

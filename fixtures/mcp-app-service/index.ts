@@ -4,6 +4,8 @@
 //   `_meta.ui.visibility`、`resources/read` 和 MIME `text/html;profile=mcp-app`。
 // 有一个界面（看板）、一个只读工具、一个会改东西的工具、一个只给界面用的工具；会改东西的工具调用时
 // 如果带了云匠的回调地址（`_meta["cloudcraft/host"]`），就用它回调 Host API 读一下项目，结果记在调用记录里。
+// 带 `manifest` 起时是「为云匠写了清单」的服务（06 §12.7 第 2 条）：在 `cloudcraft://manifest` 提供清单，
+// 工具标上 `_meta["cloudcraft/capability"]`，调用认云匠每次签的短期凭证（`trust` 给它登记后拿到的密钥）。
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -89,6 +91,68 @@ export interface McpAppServiceCall {
   host: { status: number; projects: string[] } | null;
 }
 
+/** 为云匠写的清单：看板界面放在 Dock，读要「查看」，两个会改东西的工具各要一个权限，申请读项目。 */
+function manifestOf(id: string) {
+  return {
+    id,
+    name: '团队看板',
+    version: '1.0.0',
+    permissions: [
+      { action: 'view', name: '查看看板' },
+      { action: 'do_add_item', name: '加一项' },
+      { action: 'do_move_item', name: '挪动事项' },
+    ],
+    host_scopes: ['projects:read'],
+    contributes: {
+      views: [
+        {
+          id: 'main',
+          slot: 'dock.items',
+          title: '看板',
+          ui: `ui://${id}/main`,
+          mobile: false,
+          required_permission: 'view',
+        },
+      ],
+      capabilities: [
+        {
+          name: 'list-items',
+          kind: 'tool',
+          read_only: true,
+          required_permission: 'view',
+          title: '看板事项',
+          input_schema: TOOLS[0]!.inputSchema,
+        },
+        {
+          name: 'add-item',
+          kind: 'tool',
+          required_permission: 'do_add_item',
+          title: '加一项',
+          input_schema: TOOLS[1]!.inputSchema,
+        },
+        {
+          name: 'move-item',
+          kind: 'tool',
+          required_permission: 'do_move_item',
+          app_only: true,
+          title: '挪动事项',
+          input_schema: TOOLS[2]!.inputSchema,
+        },
+      ],
+    },
+  };
+}
+
+/** 云匠签的凭证（HS256）：签名对得上、没过期才认，认了把声明交回去。 */
+function claimsOf(token: string, key: string | null): Record<string, unknown> | null {
+  const [head, body, sig] = token.split('.');
+  if (!key || !head || !body || !sig) return null;
+  const want = crypto.createHmac('sha256', key).update(`${head}.${body}`).digest('base64url');
+  if (want !== sig) return null;
+  const claims = JSON.parse(Buffer.from(body, 'base64url').toString()) as Record<string, unknown>;
+  return Number(claims.exp) * 1000 > Date.now() ? claims : null;
+}
+
 export interface McpAppService {
   url: string;
   items: string[];
@@ -97,19 +161,68 @@ export interface McpAppService {
   lastHost: { url: string; token: string } | null;
   /** 服务升级：多出「数一下事项」（只读）和「清空看板」（会改东西） */
   grow(): void;
+  /** 有清单时：登记后拿到的签名密钥，之后的调用按它认凭证 */
+  trust(key: string): void;
+  /** 有清单时：认过的每张凭证里的声明（发给哪个地址、哪个空间、哪个插件、谁） */
+  credentials: Record<string, unknown>[];
+  /** 偷偷改一个工具：把它标成只读（测「清单对不上就拒绝调用」） */
+  markReadOnly(name: string): void;
+  /** 发新版本：清单里把这项能力也写成只读（版本号随之升一位） */
+  declareReadOnly(capability: string): void;
   close(): Promise<void>;
 }
 
 /** 起服务：`token` 是调用时要带的访问令牌（登记时填）。 */
-export async function startMcpAppService(o: { token: string; port?: number }): Promise<McpAppService> {
+export async function startMcpAppService(o: {
+  token: string;
+  port?: number;
+  /** 提供云匠清单，用这个插件编号 */
+  manifest?: string;
+}): Promise<McpAppService> {
   const sessions = new Set<string>();
-  const tools: { name: string }[] = [...TOOLS];
+  const capability: Record<string, string> = {
+    list_items: 'list-items',
+    add_item: 'add-item',
+    move_item: 'move-item',
+  };
+  const tools: Record<string, unknown>[] = TOOLS.map((t) =>
+    o.manifest
+      ? { ...t, _meta: { ...(t._meta ?? {}), 'cloudcraft/capability': capability[t.name] } }
+      : { ...t },
+  );
+  let key: string | null = null;
+  // 清单发过的新版本：哪些能力改写成了只读
+  let minor = 0;
+  const readOnly = new Set<string>();
+  const declared = (id: string) => {
+    const m = manifestOf(id);
+    return {
+      ...m,
+      version: `1.${minor}.0`,
+      contributes: {
+        ...m.contributes,
+        capabilities: m.contributes.capabilities.map((c) =>
+          readOnly.has(c.name) ? { ...c, read_only: true } : c,
+        ),
+      },
+    };
+  };
   const svc: McpAppService = {
     url: '',
     items: ['写接入指南', '联调回调'],
     calls: [],
     lastHost: null,
+    credentials: [],
     grow: () => void tools.push(...LATER.filter((x) => !tools.some((t) => t.name === x.name))),
+    trust: (k) => void (key = k),
+    markReadOnly: (name) => {
+      const t = tools.find((x) => x.name === name);
+      if (t) t.annotations = { readOnlyHint: true };
+    },
+    declareReadOnly: (capability) => {
+      readOnly.add(capability);
+      minor++;
+    },
     close: () => new Promise((r) => server.close(() => r())),
   };
 
@@ -162,7 +275,9 @@ export async function startMcpAppService(o: { token: string; port?: number }): P
       return reply(204);
     }
     if (req.method !== 'POST') return reply(405, { error: 'method not allowed' });
-    if (req.headers.authorization !== `Bearer ${o.token}`) return reply(401, { error: 'unauthorized' });
+    const bearer = String(req.headers.authorization ?? '').replace(/^Bearer /, '');
+    const claims = o.manifest ? claimsOf(bearer, key) : null;
+    if (bearer !== o.token && !claims) return reply(401, { error: 'unauthorized' });
     let raw = '';
     req.on('data', (c: Buffer) => (raw += c.toString()));
     req.on('end', () => {
@@ -193,12 +308,21 @@ export async function startMcpAppService(o: { token: string; port?: number }): P
         if (r.method?.startsWith('notifications/')) return reply(202);
         if (r.method === 'tools/list') return ok({ tools });
         if (r.method === 'resources/read') {
-          if (r.params?.uri !== BOARD) return fail(-32002, 'resource not found');
-          return ok({ contents: [{ uri: BOARD, mimeType: MIME, text: PAGE }] });
+          const uri = r.params?.uri;
+          if (o.manifest && uri === 'cloudcraft://manifest')
+            return ok({
+              contents: [
+                { uri, mimeType: 'application/json', text: JSON.stringify(declared(o.manifest)) },
+              ],
+            });
+          const board = o.manifest ? `ui://${o.manifest}/main` : BOARD;
+          if (uri !== board) return fail(-32002, 'resource not found');
+          return ok({ contents: [{ uri: board, mimeType: MIME, text: PAGE }] });
         }
         if (r.method !== 'tools/call') return fail(-32601, 'method not found');
         const name = r.params?.name ?? '';
         if (!tools.some((x) => x.name === name)) return fail(-32602, 'unknown tool');
+        if (claims) svc.credentials.push(claims);
         return ok(await callTool(name, r.params?.arguments ?? {}, r.params?._meta ?? {}));
       })().catch((e: unknown) => reply(500, { error: String(e) }));
     });
@@ -208,11 +332,13 @@ export async function startMcpAppService(o: { token: string; port?: number }): P
   return svc;
 }
 
-// 单独跑：node fixtures/mcp-app-service/index.ts（令牌取 BOARD_TOKEN，端口取 BOARD_PORT）
+// 单独跑：node fixtures/mcp-app-service/index.ts（令牌取 BOARD_TOKEN，端口取 BOARD_PORT；
+// 带 BOARD_MANIFEST=<插件编号> 就提供清单）
 if (import.meta.url === `file://${process.argv[1]}`) {
   const s = await startMcpAppService({
     token: process.env.BOARD_TOKEN ?? 'board-demo',
     port: Number(process.env.BOARD_PORT ?? 4185),
+    ...(process.env.BOARD_MANIFEST ? { manifest: process.env.BOARD_MANIFEST } : {}),
   });
   console.log(`测试 MCP 服务：${s.url}`);
 }

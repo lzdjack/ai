@@ -74,7 +74,7 @@ html.dark .wnd{box-shadow:0 10px 24px -12px rgba(0,0,0,.7)}
 </div><div class="wnd" style="left:630px;top:96px;width:230px;height:116px">
   <div class="row g8"><span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:linear-gradient(155deg,#4FD6E6,#16A3C0);flex:none"><i data-i="shield" data-s="14" data-w="2.2"></i></span><span class="f11 w7" style="color:var(--ink-teal)">机器检查</span><span class="grow"></span>
     <span class="row g4 f11 t3"><i style="width:7px;height:7px;border-radius:50%;background:var(--purple)"></i>修复</span><span class="f11 w7 t3 mono" style="margin-left:4px">#3</span></div>
-  <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">修后检查</span><span class="f12 t3 ell">构建 · 单测 · 回放工单步骤</span></div>
+  <div class="col" style="gap:2px;min-width:0"><span class="f15 w7 ell">修后检查</span><span class="f12 t3 ell">构建 · 类型检查 · 单测 · 回放</span></div>
   <div class="row g4" style="overflow:hidden"><span class="tag tg-n" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">后端仓库跳过回放</span><span class="tag tg-p" style="height:19px;font-size:10.5px;padding:0 7px;white-space:nowrap">1 个 Skill</span></div>
   <span class="fh" style="left:-6px;top:50%;margin-top:-5px"></span><span class="fh" style="bottom:-6px;left:50%;margin-left:-5px"></span><span class="fh" style="top:-6px;left:22%;margin-left:-5px"></span>
 </div><div class="wnd" style="left:630px;top:452px;width:230px;height:116px">
@@ -143,11 +143,11 @@ html.dark .wnd{box-shadow:0 10px 24px -12px rgba(0,0,0,.7)}
     <div class="cc-input" style="height:auto;min-height:54px;align-items:flex-start;padding:8px 10px;font-size:12px;line-height:1.55;color:var(--text-2)">切换分组后要确认控制台没有新增报错；导出文件名要合法。</div>
   </div>
   <div class="cc-field">
-    <div class="cc-field-hd"><span>能用的工具</span><span class="cc-field-hint">改代码要先过上面的关卡</span></div>
-    <div class="row g6" style="flex-wrap:wrap"><span class="tag tg-b" style="height:20px;font-size:11px;padding:0 7px;white-space:nowrap">读代码</span><span class="tag tg-b" style="height:20px;font-size:11px;padding:0 7px;white-space:nowrap">浏览器操作</span><span class="tag tg-b" style="height:20px;font-size:11px;padding:0 7px;white-space:nowrap">保存证据</span><span class="tag tg-b" style="height:20px;font-size:11px;padding:0 7px;white-space:nowrap">改代码</span><span class="tag tg-g" style="height:20px;font-size:11px;padding:0 7px;white-space:nowrap">提交交付</span></div>
+    <div class="cc-field-hd"><span>能用的工具</span><span class="cc-field-hint">读代码、跑测试总能用；不勾改代码，这一步的改动会撤掉</span></div>
+    <div class="row g6" style="flex-wrap:wrap"><span class="tag tg-b" style="height:20px;font-size:11px;padding:0 7px;white-space:nowrap">浏览器操作</span><span class="tag tg-b" style="height:20px;font-size:11px;padding:0 7px;white-space:nowrap">改代码</span><span class="tag tg-g" style="height:20px;font-size:11px;padding:0 7px;white-space:nowrap">提交交付</span></div>
   </div>
   <div class="cc-field">
-    <div class="cc-field-hd"><span>和上一步的关系</span></div>
+    <div class="cc-field-hd"><span>和上一步的关系</span><span class="cc-field-hint">接着上一步：沿用前一个 AI 步骤的对话；单独开始：重新读单</span></div>
     <div class="cc-seg cc-seg-xs" style="width:100%;display:flex"><span class="on" style="flex:1">接着上一步继续</span><span style="flex:1">单独开始</span></div>
   </div>
   <span class="grow"></span>

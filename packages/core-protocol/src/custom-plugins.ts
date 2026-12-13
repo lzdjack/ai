@@ -11,8 +11,18 @@ import { APP_SLOTS } from './plugin-apps.ts';
 export const CUSTOM_PREFIX = 'own-';
 export const isCustomId = (id: string) => id.startsWith(CUSTOM_PREFIX);
 
+/** Ids of certified plugins (06 §12.7 第 5 条); no other author may give a plugin one. */
+export const CERTIFIED_PREFIXES = ['connector-', 'module-'] as const;
+export const isCertifiedId = (id: string) => CERTIFIED_PREFIXES.some((p) => id.startsWith(p));
+
 export const CUSTOM_KINDS = ['yaml', 'mcp'] as const;
 export type CustomKind = (typeof CUSTOM_KINDS)[number];
+/**
+ * What a package is (06 §12.7 第 1 条): the kinds people make here, and a manifest with nothing to run
+ * (a theme), which only a market brings.
+ */
+export const PACKAGE_KINDS = [...CUSTOM_KINDS, 'declarative'] as const;
+export type PackageKind = (typeof PACKAGE_KINDS)[number];
 /** 「放到哪」: steps of a flow, buttons on a ticket, or both */
 export const CUSTOM_PLACES = ['both', 'flow', 'ticket'] as const;
 export type CustomPlace = (typeof CUSTOM_PLACES)[number];
@@ -101,6 +111,7 @@ export const MCP_LOOKS = ['approval', 'data', 'deploy', 'message', 'service'] as
 export type McpLook = (typeof MCP_LOOKS)[number];
 
 const Url = Type.String({ minLength: 1, maxLength: 500, pattern: '^https?://[^\\s]+$' });
+export const ServiceUrl = Url;
 const Token = Type.String({ minLength: 1, maxLength: 4000 });
 
 const Reach = {
@@ -110,8 +121,63 @@ const Reach = {
   /** one's own (or the shared) token; left out: the saved one of the plugin being changed */
   token: Type.Optional(Token),
 };
+/**
+ * 由谁运行 (06 §12.6 第 4 条): the author's service, one the installing workspace runs itself, or one an
+ * executor of the installing workspace starts after the author's deployment notes (M3t)
+ */
+export const RUN_BY = ['author', 'self', 'executor'] as const;
+export type RunBy = (typeof RUN_BY)[number];
+
+/**
+ * What a deployment's `run` names, as an executor starts it (06 §12.6 第 4 条): `npm:<package>` or a
+ * scoped package (`@scope/name`) — an npm package it runs with npx; an https address — an executable it
+ * downloads; anything else — a container image.
+ */
+export const deployRunOf = (run: string): 'npm' | 'file' | 'image' =>
+  run.startsWith('npm:') || run.startsWith('@')
+    ? 'npm'
+    : run.startsWith('https://')
+      ? 'file'
+      : 'image';
+
+/** An executor can start the service only where the notes say which port it listens on. */
+export const executorDeployable = (d: { port?: number } | null | undefined) => !!d?.port;
+
+/**
+ * 部署说明: how somebody else runs the service themselves — an image, npm package or executable, the
+ * environment it needs and the port it listens on.
+ */
+export const McpDeploy = Type.Object(
+  {
+    /** an image name, an npm package or where to download the executable */
+    run: Type.String({ minLength: 1, maxLength: 300 }),
+    port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+    env: Type.Array(
+      Type.Object(
+        {
+          name: Type.String({ minLength: 1, maxLength: 64, pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }),
+          description: Type.String({ maxLength: 200 }),
+          secret: Type.Optional(Type.Boolean()),
+        },
+        { additionalProperties: false },
+      ),
+      { maxItems: 30 },
+    ),
+    notes: Type.Optional(Type.String({ maxLength: 2000 })),
+  },
+  { additionalProperties: false },
+);
+export type McpDeploy = Static<typeof McpDeploy>;
+
 export const ProbeMcpRequest = Type.Object(
-  { ...Reach, id: Type.Optional(Type.String()) },
+  {
+    ...Reach,
+    id: Type.Optional(Type.String()),
+    /** for the draft a plain service gets (06 §12.7 第 7 条), as the form has them so far */
+    name: Type.Optional(Type.String({ maxLength: 40 })),
+    look: Type.Optional(Type.Enum(MCP_LOOKS)),
+    place: Type.Optional(Place),
+  },
   { additionalProperties: false },
 );
 export type ProbeMcpRequest = Static<typeof ProbeMcpRequest>;
@@ -154,6 +220,13 @@ export type McpAppChoice = Static<typeof McpAppChoice>;
 export const ProbeMcpResult = Type.Object({
   tools: Type.Array(McpOffer),
   apps: Type.Array(McpAppOffer),
+  /**
+   * the service gave its manifest (`cloudcraft://manifest`): the plugin is what it says, and the form
+   * only shows it. false: a plain MCP service, of which `manifest` is the draft the form writes
+   */
+  declared: Type.Boolean(),
+  /** the manifest that would be saved (清单原文) */
+  manifest: Type.Record(Type.String(), Type.Unknown()),
 });
 export type ProbeMcpResult = Static<typeof ProbeMcpResult>;
 
@@ -167,6 +240,13 @@ export const SaveMcpRequest = Type.Object(
     apps: Type.Optional(Type.Array(McpAppChoice, { maxItems: 10 })),
     /** what of ours the service may call back (06 §12.3), approved by name on installing */
     host_scopes: Type.Optional(Type.Array(HostScopeSchema, { uniqueItems: true })),
+    /**
+     * 作者托管: other workspaces may use the service at `url` (06 §12.6 第 4 条); left out: yes. false:
+     * they run it themselves, after `deploy`, which then has to be given
+     */
+    hosted: Type.Optional(Type.Boolean()),
+    /** how others run the service themselves; left out: they cannot */
+    deploy: Type.Optional(Type.Union([McpDeploy, Type.Null()])),
     rev: Type.Optional(Type.Integer()),
   },
   { additionalProperties: false },
@@ -207,6 +287,13 @@ export const CustomPlugin = Type.Object({
   share_department_ids: Type.Array(Type.String()),
   /** the caller made it */
   by_me: Type.Boolean(),
+  /** 发布: whether the caller holds each level's key (`VISIBILITY_KEYS`); moving takes both levels' */
+  levels: Type.Object({
+    self: Type.Boolean(),
+    people: Type.Boolean(),
+    workspace: Type.Boolean(),
+    public: Type.Boolean(),
+  }),
   source: Nullable(Type.String()),
   mcp: Nullable(
     Type.Object({
@@ -218,8 +305,12 @@ export const CustomPlugin = Type.Object({
       tools: Type.Array(Type.String()),
       apps: Type.Array(McpAppChoice),
       host_scopes: Type.Array(HostScopeSchema),
-      /** how: signed — the key the service checks the tokens with */
+      hosted: Type.Boolean(),
+      deploy: Nullable(McpDeploy),
+      /** how: signed, or a declared service — the key the service checks the tokens with */
       signing_key: Nullable(Type.String()),
+      /** the service gave its manifest; false: 「未声明清单」, a draft made of its tools */
+      declared: Type.Boolean(),
     }),
   ),
 });

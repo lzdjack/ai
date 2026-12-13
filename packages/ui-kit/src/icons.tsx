@@ -376,6 +376,25 @@ export const EyeIcon = (p: P) => (
   </svg>
 );
 
+export const HelpIcon = (p: P) => (
+  <svg
+    width="17"
+    height="17"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    {...p}
+  >
+    <circle cx="12" cy="12" r="10" />
+    <path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3" />
+    <path d="M12 17h.01" />
+  </svg>
+);
+
 export const ShieldCheckIcon = (p: P) => (
   <svg
     width="17"
@@ -678,6 +697,14 @@ export const GitIcon = line(
 );
 
 // 设置 → 通知 (reference/src/v5/icons.js: monitor, lock).
+export const LaptopIcon = line(
+  22,
+  2,
+  <>
+    <rect x="3" y="4" width="18" height="12" rx="2" />
+    <path d="M2 20h20" />
+  </>,
+);
 export const MonitorIcon = line(
   16,
   2,
@@ -703,5 +730,24 @@ export const ImageIcon = line(
     <rect x="3" y="3" width="18" height="18" rx="2" />
     <circle cx="8.5" cy="8.5" r="1.5" />
     <path d="M21 15l-5-5L5 21" />
+  </>,
+);
+export const VideoIcon = line(
+  13,
+  1.8,
+  <>
+    <rect x="2" y="5" width="15" height="14" rx="2" />
+    <path d="M17 10l5-3v10l-5-3z" />
+  </>,
+);
+
+/** a safe: 数据加密, the workspace key (M3r) */
+export const VaultIcon = line(
+  16,
+  2,
+  <>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <circle cx="12" cy="12" r="3" />
+    <path d="M12 9V7.5M12 16.5V15M15 12h1.5M7.5 12H9M7 21v1M17 21v1" />
   </>,
 );

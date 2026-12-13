@@ -12,30 +12,49 @@ import {
   findInvitation,
   grants,
   type Bootstrap,
+  type DomainJoin,
   type InvitationPreview,
   type Me,
+  type MyGroup,
+  type WorkspaceKey,
 } from '@cloudcraft/core-protocol';
+import { useLocalePref, type LocalePref } from '@cloudcraft/ui-kit';
 import {
   AccountMenu,
   AuthScreen,
   createInviteWatcher,
+  DomainJoinScreen,
   InviteDeadCard,
   InviteFlow,
   OnboardingScreen,
+  type LocalFoldersAccess,
   ResetLinkScreen,
+  SealedContext,
   storedSeenInvitations,
   type ResetLinkState,
   type InviteSource,
   type PasswordCalls,
 } from '@cloudcraft/workbench-ui';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, inviteCalls, onboardingCalls, onSignedOut, orgCalls } from './api.ts';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  api,
+  call,
+  inviteCalls,
+  onboardingCalls,
+  onSignedOut,
+  orgCalls,
+  platformCalls,
+} from './api.ts';
 import { App, type AppEntry } from './app.tsx';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
+import { RunnerSetup, runnerLeftForLater } from './runner-setup.tsx';
+import { listenForSso, ssoCalls, ssoCameBack } from './sso.ts';
 
 const laterKey = (ws: string) => `cc.onboarding.later.${ws}`;
 const currentKey = (user: string) => `cc.ws.current.${user}`;
+/** how long 「欢迎回来」 stays up after a single sign-on before the workbench opens (design 单点登录 4) */
+const SSO_WELCOME_MS = 1200;
 
 function leftForLater(ws: string) {
   try {
@@ -67,7 +86,7 @@ interface Invite {
 const resetTokenOf = (path: string) => /^\/reset\/([A-Za-z0-9_-]{20,})\/?$/.exec(path)?.[1] ?? null;
 const leavePath = () => history.replaceState(null, '', `/${location.search}`);
 
-export function Root({ forcedTheme }: { forcedTheme: boolean }) {
+export function Root() {
   const [me, setMe] = useState<Me | null | 'loading'>(api.hasSession() ? 'loading' : null);
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   useEffect(() => {
@@ -85,6 +104,8 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   const [entry, setEntry] = useState<AppEntry | undefined>(undefined);
   const [picked, setPicked] = useState<string | null>(null);
   const [invite, setInvite] = useState<Invite | null>(null);
+  /** signed up into a workspace that verified the address's domain: joined, or asked to join */
+  const [domainJoin, setDomainJoin] = useState<DomainJoin | null>(null);
   /** 退出并用 … 登录: the address the sign-in card starts with */
   const [signInAs, setSignInAs] = useState<string | null>(null);
   /** 忘了现在的密码: the sign-in card opens at the reset */
@@ -103,6 +124,7 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
         // the page the last user was on belongs to their workspace
         setEntry(undefined);
         setReopen(null);
+        setDomainJoin(null);
         setMe(null);
       }),
     [],
@@ -111,6 +133,12 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     if (me === 'loading') api.me().then(setMe, () => setMe(null));
   }, [me]);
   const user = me && me !== 'loading' ? me : null;
+  // the account's language (06 §9.1), from the first screen after signing in on
+  const { setPref } = useLocalePref();
+  const accountLocale = user?.locale as LocalePref | undefined;
+  useEffect(() => {
+    if (accountLocale) setPref(accountLocale);
+  }, [accountLocale, setPref]);
   const ws = user ? currentWorkspace(user, picked) : undefined;
   const calls = useMemo(() => (ws ? onboardingCalls(ws) : null), [ws]);
   useEffect(() => {
@@ -125,9 +153,54 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     );
   }, [ws, calls]);
 
+  const wsKind = user?.workspaces.find((w) => w.id === ws)?.kind;
+  // 本机代码目录 (M3k): folders on this computer, for a personal space whose executors run here
+  const localFolders = useMemo<LocalFoldersAccess | undefined>(() => {
+    const lr = host.localRunner;
+    if (!ws || wsKind !== 'personal' || !lr.available) return undefined;
+    return {
+      computer: lr.computerName,
+      home: lr.home,
+      botExecutor: () => lr.botExecutor(ws),
+      pickFolder: lr.pickFolder,
+      scanFolders: lr.scanFolders,
+      allowFolders: (roots) => lr.allowFolders(ws, roots),
+    };
+  }, [ws, wsKind]);
+  // 首次选择执行环境 (M3j; 01 §14): a personal space with no executor, in a client that runs them;
+  // background: preparing goes on behind the workbench, and its failure brings the screen back
+  const [runnerStage, setRunnerStage] = useState<
+    'unknown' | 'select' | 'init' | 'background' | 'no'
+  >('unknown');
+  useEffect(() => {
+    if (!ws) return;
+    const lr = host.localRunner;
+    if (wsKind !== 'personal' || !lr.available) return setRunnerStage('no');
+    // this computer prepared for the space before: its executors start again
+    lr.resume(ws).catch(() => {});
+    if (runnerLeftForLater(ws)) return setRunnerStage('no');
+    setRunnerStage('unknown');
+    let gone = false;
+    platformCalls(ws)
+      .runners()
+      .then(
+        (rs) => !gone && setRunnerStage(rs.some((x) => x.status !== 'revoked') ? 'no' : 'select'),
+        () => !gone && setRunnerStage('no'),
+      );
+    return () => {
+      gone = true;
+    };
+  }, [ws, wsKind]);
+  useEffect(() => {
+    const lr = host.localRunner;
+    if (runnerStage !== 'background' || !ws || !lr.available) return;
+    return lr.onStatus((w, s) => {
+      if (w === ws && s.state === 'failed') setRunnerStage('init');
+    });
+  }, [runnerStage, ws]);
+
   // 企业管理后台 ↗ (06 §10.1): a team workspace the caller may manage, in a host that opens /admin
   const [canAdmin, setCanAdmin] = useState(false);
-  const wsKind = user?.workspaces.find((w) => w.id === ws)?.kind;
   useEffect(() => {
     setCanAdmin(false);
     if (!ws || wsKind !== 'organization' || !host.adminHandoff.available) return;
@@ -149,6 +222,30 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       .adminHandoff(ws)
       .then((h) => opener.open(adminHandoffUrl(location.origin, h.token)))
       .catch(() => setCanAdmin(false));
+  };
+
+  // 集团管理后台 ↗ (M3q): whatever workspace is open, for a group admin or one asked to be
+  const [groups, setGroups] = useState<MyGroup[]>([]);
+  const userId = user?.id;
+  useEffect(() => {
+    setGroups([]);
+    if (!userId || !host.adminHandoff.available) return;
+    let gone = false;
+    api.myGroups().then(
+      (g) => !gone && setGroups(g),
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, [userId, ws]);
+  const openGroup = (org: string) => {
+    if (!host.adminHandoff.available) return;
+    const opener = host.adminHandoff;
+    void api
+      .groupHandoff(org)
+      .then((h) => opener.open(adminHandoffUrl(location.origin, h.token)))
+      .catch(() => setGroups((g) => g.filter((x) => x.id !== org)));
   };
 
   const shown = useRef<Invite | null>(null);
@@ -229,6 +326,17 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       // storage blocked: back to the first workspace next time
     }
   };
+  // 用单点登录: the card says who signed in, then the workspace of that sign-in opens
+  const ssoDone = useRef<(m: Me, id: string) => void>(() => {});
+  ssoDone.current = (m, id) =>
+    setTimeout(() => {
+      setSignInAs(null);
+      setForgot(false);
+      setMe(m);
+      choose(id, m);
+    }, SSO_WELCOME_MS);
+  const sso = useMemo(ssoCalls, []);
+  useEffect(() => listenForSso((m, id) => ssoDone.current(m, id)), []);
   const logout = () => api.logout();
   const myEmail = user?.email;
   const password = useMemo<PasswordCalls>(
@@ -273,14 +381,17 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       <>
         <AuthScreen
           key={`${signInAs ?? ''} ${authInvite?.invitation ?? ''}`}
+          sso={sso}
           initialMode={
-            forgot
-              ? 'reset'
-              : signInAs
-                ? 'login'
-                : new URLSearchParams(location.search).get('auth') === 'register'
-                  ? 'register'
-                  : undefined
+            ssoCameBack
+              ? 'sso'
+              : forgot
+                ? 'reset'
+                : signInAs
+                  ? 'login'
+                  : new URLSearchParams(location.search).get('auth') === 'register'
+                    ? 'register'
+                    : undefined
           }
           defaultEmail={signInAs ?? undefined}
           invite={authInvite}
@@ -307,7 +418,8 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
             },
             register: async (v) => {
               try {
-                await api.register(v);
+                const r = await api.register(v);
+                setDomainJoin(r.domain_join);
               } catch (e) {
                 if (v.invitation && (e as { code?: string }).code === 'invitation.not_found')
                   setOutPreview({ invitation: v.invitation, preview: 'dead' });
@@ -334,6 +446,30 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
           />
         ) : null}
       </>
+    );
+  }
+
+  if (domainJoin) {
+    const personal = () => {
+      setDomainJoin(null);
+      const own = me.workspaces.find((w) => w.kind === 'personal');
+      if (own) choose(own.id, me);
+    };
+    return (
+      <DomainJoinScreen
+        join={domainJoin}
+        email={me.email}
+        onEnter={(id) => {
+          setDomainJoin(null);
+          setWizard(null);
+          choose(id, me);
+        }}
+        onPersonal={personal}
+        onWithdraw={async () => {
+          await api.withdrawDomainJoin();
+          personal();
+        }}
+      />
     );
   }
 
@@ -371,6 +507,24 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     />
   ) : null;
 
+  if (ws && runnerStage === 'unknown') return card;
+  const lr = host.localRunner;
+  if (ws && lr.available && (runnerStage === 'select' || runnerStage === 'init'))
+    return (
+      <>
+        <RunnerSetup
+          key={`${ws} ${runnerStage}`}
+          ws={ws}
+          runner={lr}
+          stage={runnerStage}
+          onExit={(how) => {
+            setRunnerStage(how === 'enter' ? 'background' : 'no');
+            if (how === 'team') setEntry({ dock: 'settings', section: 'executors' });
+          }}
+        />
+        {card}
+      </>
+    );
   if (ws && wizard === null) return card;
   const leaveWizard = (to: AppEntry | undefined) => {
     if (to) setEntry(to);
@@ -385,12 +539,15 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
   if (ws && calls && wizard)
     return (
       <>
-        <OnboardingScreen
-          calls={calls}
-          initialStep={reopen?.step}
-          onDone={() => leaveWizard(reopen?.back)}
-          onMarket={() => leaveWizard({ dock: 'market' })}
-        />
+        <Sealed ws={ws}>
+          <OnboardingScreen
+            calls={calls}
+            initialStep={reopen?.step}
+            local={localFolders}
+            onDone={() => leaveWizard(reopen?.back)}
+            onMarket={() => leaveWizard({ dock: 'market' })}
+          />
+        </Sealed>
         {card}
       </>
     );
@@ -399,7 +556,6 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
     <>
       <App
         key={ws}
-        forcedTheme={forcedTheme}
         me={me}
         workspaceId={ws}
         entry={entry}
@@ -418,6 +574,8 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
             }}
             onInvitation={(invitation) => offer({ invitation, source: 'typed' })}
             onAdmin={canAdmin ? openAdmin : undefined}
+            groups={groups}
+            onGroup={openGroup}
             onLogout={() => {
               if (invite) watcher.released(invite.invitation);
               setInvite(null);
@@ -429,4 +587,16 @@ export function Root({ forcedTheme }: { forcedTheme: boolean }) {
       {card}
     </>
   );
+}
+
+/** 数据加密 for the first-run guide, which is shown outside the workbench: its forms say what they seal */
+function Sealed(p: { ws: string; children: ReactNode }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    call<WorkspaceKey>('GET', `/v1/workspaces/${p.ws}/encryption/key`).then(
+      (k) => setOn(k.mode === 'e2e'),
+      () => setOn(false),
+    );
+  }, [p.ws]);
+  return <SealedContext.Provider value={on}>{p.children}</SealedContext.Provider>;
 }

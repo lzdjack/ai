@@ -2,6 +2,7 @@
 // code, the browser carries it in the URL fragment and trades it for an HttpOnly cookie; writes under
 // /admin/api also carry the CSRF token. Wire fields are snake_case.
 import { Type, type Static } from 'typebox';
+import { Page } from './schema-kit.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
 
@@ -20,6 +21,8 @@ export type AdminHandoff = Static<typeof AdminHandoff>;
 
 export const AdminHandoffRequest = Type.Object({
   token: Type.String({ minLength: 20, maxLength: 200 }),
+  /** 集团管理后台 asked of someone not yet a group admin (M3q): entering accepts it */
+  accept: Type.Optional(Type.Boolean()),
 });
 export type AdminHandoffRequest = Static<typeof AdminHandoffRequest>;
 
@@ -27,6 +30,17 @@ export type AdminHandoffRequest = Static<typeof AdminHandoffRequest>;
 export const AdminHandoffPreview = Type.Object({
   workspace_id: Uuid,
   workspace_name: Type.String(),
+  /** set: the code opens this group's 集团管理后台 (M3q), not the workspace's */
+  organization: Type.Union([
+    Type.Object({
+      id: Uuid,
+      name: Type.String(),
+      /** who asked this person to be a group admin, when not accepted yet */
+      invited_by: Type.Union([Type.String(), Type.Null()]),
+      pending: Type.Boolean(),
+    }),
+    Type.Null(),
+  ]),
 });
 export type AdminHandoffPreview = Static<typeof AdminHandoffPreview>;
 
@@ -38,6 +52,10 @@ export const AdminSession = Type.Object({
   expires_at: Type.String(),
   /** may see and export the security audit: the 安全审计 section shows only then */
   can_audit: Type.Boolean(),
+  /** set: a 集团管理后台 session (M3q), which opens only the group's pages */
+  organization: Type.Union([Type.Object({ id: Uuid, name: Type.String() }), Type.Null()]),
+  /** an enterprise workspace (not a personal one): 所属集团 shows, to make, join or leave a group */
+  enterprise: Type.Boolean(),
 });
 export type AdminSession = Static<typeof AdminSession>;
 
@@ -299,14 +317,69 @@ export const WorkspaceDomain = Type.Object({
     Type.Literal('dns_error'),
     Type.Null(),
   ]),
+  /** 同域同事自动加入 (M3o): switched on; works only while verified */
+  auto_join: Type.Boolean(),
+  /** switched on but the domain is no longer verified (a recheck failed): nobody joins until verified */
+  auto_join_paused: Type.Boolean(),
+  join_mode: Type.Union([Type.Literal('direct'), Type.Literal('approve')]),
+  /** the role newcomers get; null: the built-in member role */
+  join_role_id: Type.Union([Uuid, Type.Null()]),
+  /** the department newcomers go to; null: none yet */
+  join_org_unit_id: Type.Union([Uuid, Type.Null()]),
+  /** people who joined through this domain */
+  joined_count: Type.Integer(),
+  /** requests waiting for an admin */
+  pending_count: Type.Integer(),
   rev: Type.Integer(),
 });
 export type WorkspaceDomain = Static<typeof WorkspaceDomain>;
+
+export const DomainList = Type.Object({
+  items: Type.Array(WorkspaceDomain),
+  /** false without a mail service: an address cannot be proven, so nobody joins by domain */
+  auto_join_available: Type.Boolean(),
+});
+export type DomainList = Static<typeof DomainList>;
 
 export const AddDomainRequest = Type.Object({
   domain: Type.String({ minLength: 1, maxLength: 260 }),
 });
 export type AddDomainRequest = Static<typeof AddDomainRequest>;
+
+/** the auto-join settings of a verified domain */
+export const UpdateDomainJoinRequest = Type.Object(
+  {
+    auto_join: Type.Optional(Type.Boolean()),
+    join_mode: Type.Optional(Type.Union([Type.Literal('direct'), Type.Literal('approve')])),
+    join_role_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
+    join_org_unit_id: Type.Optional(Type.Union([Uuid, Type.Null()])),
+    rev: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false, minProperties: 2 },
+);
+export type UpdateDomainJoinRequest = Static<typeof UpdateDomainJoinRequest>;
+
+/** someone who joined, or asks to join, through a domain */
+export const DomainJoinRow = Type.Object({
+  id: Uuid,
+  user_id: Uuid,
+  display_name: Type.String(),
+  email: Type.String(),
+  status: Type.Union([Type.Literal('joined'), Type.Literal('pending')]),
+  created_at: Type.String(),
+  decided_at: Type.Union([Type.String(), Type.Null()]),
+});
+export type DomainJoinRow = Static<typeof DomainJoinRow>;
+export const DomainJoinList = Page(DomainJoinRow);
+export type DomainJoinList = Static<typeof DomainJoinList>;
+export const DomainJoinQuery = Type.Object({
+  status: Type.Union([Type.Literal('joined'), Type.Literal('pending')]),
+  cursor: Type.Optional(Type.String({ maxLength: 200 })),
+  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+});
+export type DomainJoinQuery = Static<typeof DomainJoinQuery>;
+export const ApprovedAll = Type.Object({ approved: Type.Integer() });
+export type ApprovedAll = Static<typeof ApprovedAll>;
 
 // ── 安全审计 (M2p-5, 06 §2.11): the security_audit events, filtered by time and type, exported ──
 
@@ -374,3 +447,132 @@ export const AuditExportRequest = Type.Object({
   format: Type.Union([Type.Literal('csv'), Type.Literal('json')]),
 });
 export type AuditExportRequest = Static<typeof AuditExportRequest>;
+
+// ── 集团 (M3q, 06 §10.1; 01 PC-企业管理后台-集团汇总 / 集团管理员 / 所属集团) ──
+// A group sees numbers of its workspaces only. Workspaces join and leave by their own admins.
+
+export const GROUP_PERIODS = ['7d', '30d', 'quarter'] as const;
+export const GroupPeriod = Type.Union([
+  Type.Literal('7d'),
+  Type.Literal('30d'),
+  Type.Literal('quarter'),
+]);
+export type GroupPeriod = Static<typeof GroupPeriod>;
+
+export const GroupSummaryQuery = Type.Object({ period: Type.Optional(GroupPeriod) });
+export type GroupSummaryQuery = Static<typeof GroupSummaryQuery>;
+
+/** One workspace of the group, in numbers. */
+export const GroupWorkspace = Type.Object({
+  id: Uuid,
+  name: Type.String(),
+  admin_name: Nullable(Type.String()),
+  admin_count: Type.Integer(),
+  member_count: Type.Integer(),
+  /** tickets not approved or done yet */
+  open_count: Type.Integer(),
+  /** tickets first approved in the period */
+  fixed_count: Type.Integer(),
+  /** their average time from the ticket to the approval */
+  fix_seconds: Nullable(Type.Number()),
+  runners_online: Type.Integer(),
+  runners_total: Type.Integer(),
+  last_active_at: Nullable(Type.String()),
+});
+export type GroupWorkspace = Static<typeof GroupWorkspace>;
+
+/** An invitation the group waits on. */
+export const GroupInvite = Type.Object({
+  id: Uuid,
+  workspace_name: Type.String(),
+  created_at: Type.String(),
+  expires_at: Type.String(),
+});
+export type GroupInvite = Static<typeof GroupInvite>;
+
+export const GroupSummary = Type.Object({
+  period: GroupPeriod,
+  workspaces: Type.Array(GroupWorkspace),
+  invites: Type.Array(GroupInvite),
+  /** people across the workspaces, each once */
+  member_total: Type.Integer(),
+  fixed_total: Type.Integer(),
+  /** fixed in the period before, for 比上个… */
+  fixed_before: Type.Integer(),
+  fix_seconds: Nullable(Type.Number()),
+  /** how long a new invitation stays open (CC_GROUP_INVITE_DAYS) */
+  invite_days: Type.Integer(),
+});
+export type GroupSummary = Static<typeof GroupSummary>;
+
+/** 邀请空间加入: the workspace's name and one of its admins' address, both as the inviter knows them. */
+export const GroupInviteRequest = Type.Object({
+  workspace_name: Type.String({ minLength: 1, maxLength: 80 }),
+  admin_email: Type.String({ format: 'email', maxLength: 254 }),
+});
+export type GroupInviteRequest = Static<typeof GroupInviteRequest>;
+
+export const GroupAdmin = Type.Object({
+  id: Uuid,
+  user_id: Uuid,
+  display_name: Type.String(),
+  email: Type.String(),
+  /** the workspace of the group they are a member of */
+  workspace_name: Type.String(),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('active')]),
+  /** null: made the group */
+  invited_by_name: Nullable(Type.String()),
+  created_at: Type.String(),
+  accepted_at: Nullable(Type.String()),
+});
+export type GroupAdmin = Static<typeof GroupAdmin>;
+
+export const GroupAdminList = Type.Object({ items: Type.Array(GroupAdmin) });
+export type GroupAdminList = Static<typeof GroupAdminList>;
+
+export const AddGroupAdminRequest = Type.Object({
+  email: Type.String({ format: 'email', maxLength: 254 }),
+});
+export type AddGroupAdminRequest = Static<typeof AddGroupAdminRequest>;
+
+export const GroupNameRequest = Type.Object({ name: Type.String({ minLength: 1, maxLength: 60 }) });
+export type GroupNameRequest = Static<typeof GroupNameRequest>;
+
+/** 所属集团, as the workspace's admin sees it: the group it is in, or the invitations waiting. */
+export const GroupMembershipInvite = Type.Object({
+  id: Uuid,
+  organization_name: Type.String(),
+  invited_by_name: Type.String(),
+  /** shown with the name, so the admin can tell who really sent it */
+  invited_by_email: Type.String(),
+  created_at: Type.String(),
+  expires_at: Type.String(),
+  /** the workspaces already in that group */
+  workspace_names: Type.Array(Type.String()),
+});
+export type GroupMembershipInvite = Static<typeof GroupMembershipInvite>;
+
+export const GroupMembership = Type.Object({
+  group: Nullable(
+    Type.Object({
+      id: Uuid,
+      name: Type.String(),
+      /** when this workspace joined (or made it) */
+      joined_at: Type.String(),
+      workspace_names: Type.Array(Type.String()),
+      admin_names: Type.Array(Type.String()),
+    }),
+  ),
+  invites: Type.Array(GroupMembershipInvite),
+});
+export type GroupMembership = Static<typeof GroupMembership>;
+
+/** The groups the signed-in person looks after or is asked to (desktop: 集团管理后台 ↗). */
+export const MyGroup = Type.Object({
+  id: Uuid,
+  name: Type.String(),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('active')]),
+});
+export type MyGroup = Static<typeof MyGroup>;
+export const MyGroupList = Type.Object({ items: Type.Array(MyGroup) });
+export type MyGroupList = Static<typeof MyGroupList>;

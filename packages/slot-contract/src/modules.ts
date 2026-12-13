@@ -1,9 +1,8 @@
-// Plugins a service serves (06 §12.5, M2u-3b): besides filling slots, the official integrations serve
-// whole plugins — 紧急回滚, Token 费用 — the way a plugin loaded in the core works, over MCP.
-// - The catalog lists their manifests (`modules`, the core's plugin manifest format, 06 §12.2); the
-//   core checks each when it loads the service and offers them in every workspace's market.
-// - Each capability of a manifest is a tool of the service with `_meta["cloudcraft/module"]` and
-//   `_meta["cloudcraft/capability"]` naming it. A call carries the call itself in
+// A plugin at its service (06 §12.5, §12.7 第 1～3 条, M2w-4): one MCP endpoint is one plugin — 紧急回滚,
+// Token 费用, a connector type's — whoever runs it.
+// - Its manifest (the core's plugin manifest format, 06 §12.2) is `resources/read` of MANIFEST_URI;
+//   the core checks it when the plugin is registered or taken from a market.
+// - Each capability of the manifest is a tool with `_meta["cloudcraft/capability"]` naming it. A call carries the call itself in
 //   `_meta["cloudcraft/call"]` (PluginCall, its `arguments` also as the tool's arguments) and where to
 //   call the Host API back in `_meta["cloudcraft/host"]` (HostAccess, with the plugin's settings).
 // - Views the core draws as native cards are answered by the plugin's one view tool
@@ -17,8 +16,8 @@
 // The core keeps every workspace's settings, permissions, records and credentials, as for any plugin;
 // the service keeps nothing.
 
-/** On a tool: which plugin of the service it belongs to. */
-export const MODULE_META = 'cloudcraft/module';
+/** The plugin's manifest at its endpoint: `resources/read`, JSON. */
+export const MANIFEST_URI = 'cloudcraft://manifest';
 /** On a plugin's tool: which capability of its manifest it runs. */
 export const CAPABILITY_META = 'cloudcraft/capability';
 /** In a `tools/call` of a capability: the call (PluginCall). */

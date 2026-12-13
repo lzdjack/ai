@@ -25,7 +25,7 @@ services:
   mailpit:
     image: axllent/mailpit:v1.33.1
     ports:
-      - '127.0.0.1:${CC_SMTP_PORT:?}:1025'
+      - '127.0.0.1:${CC_MAILPIT_SMTP_PORT:?}:1025'
       - '127.0.0.1:${CC_MAILPIT_UI_PORT:?}:8025'
     healthcheck:
       test: ['CMD', '/mailpit', 'readyz']

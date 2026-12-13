@@ -158,6 +158,8 @@ export function PluginSettingsDrawer(p: {
       );
     const hint = level?.secrets[f.key];
     const stored = f.secret && hint !== undefined;
+    // kept for the address the service was at: never sent, filled in again (06 §12.7 第 8 条)
+    const stale = f.secret && !!level?.stale.includes(f.key);
     return (
       <div className="row g10">
         <label className="ob-dinp grow">
@@ -171,9 +173,11 @@ export function PluginSettingsDrawer(p: {
             placeholder={
               v === null
                 ? t('pl.settings.cleared')
-                : stored
-                  ? t('pl.settings.keep', { hint: hint ? `···${hint}` : '' })
-                  : undefined
+                : stale
+                  ? t('pl.settings.stale')
+                  : stored
+                    ? t('pl.settings.keep', { hint: hint ? `···${hint}` : '' })
+                    : undefined
             }
             onChange={(e) => set(f.key, e.target.value)}
           />

@@ -209,6 +209,16 @@ describe('模拟 GitLab', { timeout: 30_000 }, () => {
     expect(gone.status).toBe(400);
     expect(gone.body.message).toBe(`Could not find ref: ${'f'.repeat(40)}`);
 
+    // 删分支：204，再删 404；默认分支删不了
+    const del = (b: string) =>
+      api('DELETE', `/api/v4/projects/${pid}/repository/branches/${encodeURIComponent(b)}`, bot);
+    expect((await del('fix/b')).status).toBe(204);
+    expect(
+      (await api('GET', `/api/v4/projects/${pid}/repository/branches/fix%2Fb`, bot)).status,
+    ).toBe(404);
+    expect((await del('fix/b')).status).toBe(404);
+    expect((await del('main')).status).toBe(403);
+
     // Webhook：推送、MR 建立与合并都投递了，带令牌头
     await expect.poll(() => hookEvents.length).toBeGreaterThanOrEqual(6);
     const actions = hookEvents.map((e) => e.body.object_attributes?.action ?? e.event);

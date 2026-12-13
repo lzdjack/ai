@@ -507,3 +507,66 @@
 .wb-bu-ck.is-run {
   background: var(--btn-run-bg);
 }
+.wb-ck.is-red {
+  background: var(--btn-danger-bg);
+}
+/* 合并冲突 (PC-发布-测试分支冲突, PC-合回主分支-主分支冲突) */
+.wb-res-title {
+  padding: 10px 0 6px;
+  border-top: 1px solid var(--hair);
+}
+.wb-res {
+  margin: 2px 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--hair);
+  overflow: hidden;
+}
+.wb-res-head {
+  padding: 6px 10px;
+  background: var(--fill);
+}
+.wb-res-add {
+  color: var(--ink-green);
+}
+.wb-res-del {
+  color: var(--ink-red);
+}
+.wb-res-body {
+  padding: 4px 0;
+  line-height: 1.7;
+}
+.wb-res-ln {
+  padding: 2px 8px;
+  color: var(--text-2);
+}
+.wb-res-ln.is-add {
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.wb-res-ln.is-del {
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+}
+.wb-res-sign {
+  width: 10px;
+  flex: none;
+  color: var(--text-3);
+}
+.wb-res-ln.is-add .wb-res-sign {
+  color: var(--ink-green);
+}
+.wb-res-ln.is-del .wb-res-sign {
+  color: var(--ink-red);
+}
+.wb-res-side {
+  flex: none;
+  font-family: inherit;
+}
+.wb-next-ic {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: var(--btn-purple-bg);
+}

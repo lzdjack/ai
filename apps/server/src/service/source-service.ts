@@ -4,10 +4,13 @@
 // project (1:1 by default) and probes them.
 import crypto from 'node:crypto';
 import {
+  isSealed,
   KERNEL_GIT,
+  KERNEL_LOCAL,
   type ConnectorUsage,
   type DeleteConfigQuery,
   type DeleteResult,
+  type RepoUsage,
   type CreateConnectorRequest,
   type UpdateConnectorRequest,
   type RepoRow,
@@ -33,29 +36,27 @@ import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { assertConnectable } from './module-keys.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
-import {
-  codeSourceOf,
-  connectorOf,
-  type ConnectorRegistry,
-  type IntegrationsService,
-  type ModuleManifests,
-} from './plugins.ts';
+import { codeSourceOf, connectorOf, type ConnectorRegistry } from './plugins.ts';
 import { probeRepo } from './probe.ts';
+import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
-import { openSecret, sealSecret } from './secrets.ts';
+import { credentialOf, secretColumns } from './secrets.ts';
+import { assertOwnComputer } from './local-folders.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
-export interface SourceSettings {
+export interface SourceSettings extends ConnectorSources {
   masterKey: Buffer;
   connectors: ConnectorRegistry;
-  /** plugins other than connectors on offer to workspaces (06 §12.2) */
-  modules?: ModuleManifests;
-  /** the official integrations service and the plugins it serves (06 §12.5) */
-  integrations?: IntegrationsService;
+  /**
+   * where the deployment's market file is served (06 §12.7 第 5 条): its plugins are on offer to every
+   * workspace, certified; null: none
+   */
+  presetMarket?: string | null;
   /** days an uninstalled plugin keeps its grants snapshot (default 30) */
   moduleSnapshotDays?: number;
+  /** hours between two reads of an external market (default 24, 06 §12.6 第 2 条) */
+  marketSyncHours?: number;
   /** where a connector service fetches built files from (short-lived links, 06 §12.5) */
   artifactLinkBase?: string;
 }
@@ -68,21 +69,31 @@ export async function need(tx: Tx, userId: string, key: string) {
     throw new ApiFailure(403, 'auth.forbidden', { permission: key });
 }
 
-export function listPlugins(s: SourceSettings, category?: string) {
-  return [...s.connectors.values()]
-    .map((p) => p.manifest)
-    .filter((m) => !category || m.category === category)
-    .map((m) => ({
-      id: m.id,
-      name: m.name,
-      category: m.category,
-      icon: m.icon ?? null,
-      config_schema: m.configSchema,
-      auth_schema: m.authSchema,
-      personal_auth_schema: m.personalAuthSchema ?? null,
-      target_schema: m.targetSchema ?? null,
-      trigger_schema: 'triggerSchema' in m ? (m.triggerSchema as never) : null,
-    }));
+/** The connector types the workspace can connect (06 §10.3), with the schemas their drawers render. */
+export function listPlugins(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  category?: string,
+) {
+  return inWorkspace(db, userId, ws, async (tx) =>
+    [...(await connectorsIn(tx, s)).values()]
+      .map((p) => p.manifest)
+      // local folders are picked on the computer they are on, never filled in a form (M3k)
+      .filter((m) => m.id !== KERNEL_LOCAL && (!category || m.category === category))
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        category: m.category,
+        icon: m.icon ?? null,
+        config_schema: m.configSchema,
+        auth_schema: m.authSchema,
+        personal_auth_schema: m.personalAuthSchema ?? null,
+        target_schema: m.targetSchema ?? null,
+        trigger_schema: 'triggerSchema' in m ? (m.triggerSchema as never) : null,
+      })),
+  );
 }
 
 export function verifyConnector(
@@ -94,6 +105,8 @@ export function verifyConnector(
 ) {
   return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:connectors:manage');
+    await assertConnectable(tx, req.plugin_id);
+    if (req.plugin_id === KERNEL_LOCAL) await assertOwnComputer(tx, userId, req.config);
     const plugin = await pluginFor(tx, s, ws, req.plugin_id, req.config);
     return plugin.verify(req.config, req.credential);
   });
@@ -118,20 +131,19 @@ export async function createConnector(
   ws: string,
   req: CreateConnectorRequest,
 ) {
-  const plugin = connectorOf(s.connectors, req.plugin_id);
   const check = await verifyConnector(db, s, userId, ws, req);
   if (!check.ok)
     throw new ApiFailure(400, 'connector.verify_failed', { error_raw: check.error_raw });
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await assertConnectable(tx, ctx, plugin.manifest.id);
-    const sealed = sealSecret(s.masterKey, req.credential);
+    const plugin = connectorOf(await connectorsIn(tx, s), req.plugin_id);
+    // a plugin's connector type: the plugin it came with must be on
+    await assertConnectable(tx, plugin.manifest.id, ctx);
+    const sealed = await secretColumns(tx, s.masterKey, req.credential);
     const secret = await insertRow(tx, ctx, secretItems, {
       // a release provider's credential (upload key) is a workspace secret, never a bot's
       credentialClass:
         plugin.manifest.category === 'release' ? 'workspace_secret' : 'shared_readonly',
-      ciphertext: sealed.ciphertext,
-      wrappedDek: sealed.wrappedDek,
-      hint: sealed.hint,
+      ...sealed,
     });
     const c = await insertRow(tx, ctx, connectors, {
       name: req.name,
@@ -183,9 +195,14 @@ async function usageOf(tx: Tx, id: string): Promise<ConnectorUsage | null> {
     .from(repos)
     .where(and(eq(repos.connectorId, id), isNull(repos.deletedAt)))
     .orderBy(asc(repos.path));
+  // a release setting counts only while its repository is still in the project
   const [{ n }] = (await tx
     .select({ n: sql<number>`count(*)::int` })
     .from(releaseConfigs)
+    .innerJoin(
+      repoTargets,
+      and(eq(repoTargets.id, releaseConfigs.repoTargetId), isNull(repoTargets.deletedAt)),
+    )
     .where(and(eq(releaseConfigs.providerConnectorId, id), isNull(releaseConfigs.deletedAt)))) as [
     { n: number },
   ];
@@ -220,10 +237,14 @@ export async function updateConnector(
           Object.entries(req.credential ?? {}).filter(([, v]) => v !== '' && v != null),
         );
         const config = { ...o.config, ...(req.config ?? {}) };
+        if (o.connector.pluginId === KERNEL_LOCAL) await assertOwnComputer(tx, userId, config);
+        // 数据加密 on: a new credential comes sealed whole, and replaces the stored one
+        if (isSealed(o.credential) && Object.keys(fresh).length && !isSealed(fresh))
+          throw new ApiFailure(400, 'encryption.plaintext_refused');
         return {
           plugin: await pluginFor(tx, s, ws, o.connector.pluginId, config),
           config,
-          credential: { ...o.credential, ...fresh },
+          credential: isSealed(fresh) ? fresh : { ...o.credential, ...fresh },
           rotated: Object.keys(fresh).length > 0,
         };
       })
@@ -239,12 +260,10 @@ export async function updateConnector(
       if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
     }
     if (merged?.rotated && c.secretId) {
-      const sealed = sealSecret(s.masterKey, merged.credential);
+      const sealed = await secretColumns(tx, s.masterKey, merged.credential);
       const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, c.secretId));
       await updateRow(tx, ctx, secretItems, c.secretId, {
-        ciphertext: sealed.ciphertext,
-        wrappedDek: sealed.wrappedDek,
-        hint: sealed.hint,
+        ...sealed,
         keyEpoch: (sec?.keyEpoch ?? 0) + 1,
       } as never);
     }
@@ -312,16 +331,10 @@ export async function openConnector(tx: Tx, s: SourceSettings, connectorId: stri
     .from(connectors)
     .innerJoin(secretItems, eq(secretItems.id, connectors.secretId))
     .where(and(eq(connectors.id, connectorId), isNull(connectors.deletedAt)));
-  if (!row || !row.secret.ciphertext || !row.secret.wrappedDek)
-    throw new ApiFailure(404, 'connector.not_found');
-  return {
-    connector: row.c,
-    config: row.c.config as Record<string, unknown>,
-    credential: openSecret(s.masterKey, {
-      ciphertext: row.secret.ciphertext,
-      wrappedDek: row.secret.wrappedDek,
-    }),
-  };
+  const credential = row ? credentialOf(s.masterKey, row.secret) : null;
+  if (!row || !credential) throw new ApiFailure(404, 'connector.not_found');
+  // sealed (数据加密): passed on as it is, to whoever can open it
+  return { connector: row.c, config: row.c.config as Record<string, unknown>, credential };
 }
 
 /**
@@ -336,7 +349,7 @@ export async function pluginFor(
   config: Record<string, unknown>,
 ) {
   const b = pluginId === KERNEL_GIT ? bindingOf(config) : null;
-  if (!b) return connectorOf(s.connectors, pluginId);
+  if (!b) return connectorOf(await connectorsIn(tx, s), pluginId);
   return slotConnector(await slotServiceOf(tx, s.masterKey, ws, b), kernelOf(s.connectors));
 }
 
@@ -345,7 +358,7 @@ export async function opened(tx: Tx, s: SourceSettings, connectorId: string) {
   const o = await openConnector(tx, s, connectorId);
   if (o.connector.status === 'disabled') throw new ApiFailure(409, 'connector.disabled');
   const b = o.connector.pluginId === KERNEL_GIT ? bindingOf(o.config) : null;
-  if (!b) return { ...o, plugin: codeSourceOf(s.connectors, o.connector.pluginId) };
+  if (!b) return { ...o, plugin: codeSourceOf(await connectorsIn(tx, s), o.connector.pluginId) };
   const svc = await slotServiceOf(tx, s.masterKey, o.connector.workspaceId, b);
   return { ...o, plugin: slotConnector(svc, kernelOf(s.connectors)) };
 }
@@ -434,7 +447,32 @@ export function attachRepos(
         continue;
       }
       const r = await o.plugin.getRepo(o.config, o.credential, id);
+      // the same repository under a new remote id (recreated or moved on the platform): known by
+      // its path, so it keeps its project and settings instead of becoming a second row
+      const [samePath] = await tx
+        .select()
+        .from(repos)
+        .where(
+          and(
+            eq(repos.connectorId, req.connector_id),
+            eq(repos.path, r.path),
+            isNull(repos.deletedAt),
+          ),
+        );
+      if (samePath) {
+        await updateRow(tx, ctx, repos, samePath.id, {
+          ...(o.connector.pluginId === KERNEL_LOCAL ? { localPath: r.remote_id } : {}),
+          remoteRepoId: r.remote_id,
+          cloneUrl: r.clone_url,
+          defaultBranch: r.default_branch,
+        } as never);
+        out.push(samePath.id);
+        continue;
+      }
+      const local = o.connector.pluginId === KERNEL_LOCAL;
       const row = await insertRow(tx, ctx, repos, {
+        // a folder on a computer is known by its path there too (M3k)
+        ...(local ? { sourceType: 'local', localPath: r.remote_id } : {}),
         connectorId: req.connector_id,
         remoteRepoId: r.remote_id,
         path: r.path,
@@ -725,6 +763,38 @@ export function updateRepo(
   });
 }
 
+/**
+ * 移出仓库 (01 §11 step 2 ×): the repository leaves the workspace with its places in projects, in one
+ * batch, so 撤销 / 操作记录 bring them back together; its release settings stay and come back with it.
+ * Refused with repo.in_use while a ticket not done yet still changes it.
+ */
+export function deleteRepo(db: Db, userId: string, ws: string, id: string): Promise<DeleteResult> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await need(tx, userId, 'core:projects:manage');
+    const [repo] = await tx
+      .select()
+      .from(repos)
+      .where(and(eq(repos.id, id), isNull(repos.deletedAt)));
+    if (!repo) throw new ApiFailure(404, 'repo.not_found');
+    const tickets = await ticketsChangingRepo(tx, id);
+    if (tickets.length)
+      throw new ApiFailure(409, 'repo.in_use', {
+        tickets,
+        n: tickets.length,
+        list: tickets.map((x) => `#${x}`).join(', '),
+      } satisfies RepoUsage);
+    const batchId = crypto.randomUUID();
+    for (const t of await tx
+      .select({ id: repoTargets.id })
+      .from(repoTargets)
+      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt))))
+      await softDelete(tx, ctx, repoTargets, t.id, { batchId });
+    await softDelete(tx, ctx, repos, id, { batchId });
+    if (repo.connectorId) forgetRemote(ws, repo.connectorId);
+    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
+  });
+}
+
 export function probe(db: Db, s: SourceSettings, userId: string, ws: string, id: string) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, 'core:projects:manage');
@@ -886,4 +956,4 @@ export function flowStatus(db: Db, userId: string, ws: string, flowId: string) {
     };
   });
 }
-import { connectorUsage, refusedCollectors } from '../repo/connector-repo.ts';
+import { connectorUsage, refusedCollectors, ticketsChangingRepo } from '../repo/connector-repo.ts';

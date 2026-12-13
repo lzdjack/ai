@@ -1,4 +1,4 @@
-// Plugins in a workspace (docs/06 §12.2): the built-in provider projected over workspace_modules, the
+// Plugins in a workspace (docs/06 §12.2): the market's packages seen through workspace_modules, the
 // four-state lifecycle, upgrades held for review, and a plugin's own records (module_records). New
 // keys are granted to no role; uninstalling takes the grants away and keeps a snapshot, from which a
 // reinstall puts back the deny rules only. Every change of authorisation is recorded as
@@ -6,18 +6,23 @@
 import {
   assistantToolsOf,
   extKey,
-  isCustomId,
   isReadKey,
   manifestKeys,
+  reviewOf,
+  secretFieldsOf,
   settingFilled,
+  SEALED,
   type AddModuleRecordRequest,
+  type CredentialEnvelope,
   type ApproveModulePermissionsRequest,
   type HostScope,
   type InstallModuleRequest,
+  type ModuleExecutorList,
   type ModuleList,
   type ModuleRecordList,
   type ModuleRecordQuery,
   type ModuleRecordRow,
+  type ModuleOrigin,
   type ModuleRow,
   type ModuleState,
   type PluginManifest,
@@ -26,8 +31,12 @@ import {
   type SetAssistantReadsRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
+  type SetModuleRuntimeRequest,
+  type RunBy,
+  CALL_LIMIT_DEFAULTS,
+  executorDeployable,
 } from '@cloudcraft/core-protocol';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
@@ -37,6 +46,9 @@ import {
   roles,
   tickets,
   workspaceModules,
+  pluginMarkets,
+  runners,
+  secretItems,
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, softDelete, updateRow } from '../db/write.ts';
 import { sha256 } from './auth-crypto.ts';
@@ -67,18 +79,22 @@ import {
 import { recordPage, wireRecord } from './module-records.ts';
 import { saveSettingsIn, settingFields, settingsFor } from './plugin-settings-service.ts';
 import { bumpEpoch } from './org-service.ts';
+import { mcpUrlAllowed } from './mcp-client.ts';
+import { secretColumns } from './secrets.ts';
+import { executorsSeen, pluginExecutors } from '../repo/runner-repo.ts';
 import {
   customOffers,
+  executorRuns,
+  mcpOf,
   placeOf,
   viewerOf,
   visibleTo,
   type CustomEntity,
   type Viewer,
 } from './custom-plugins.ts';
-import { catalogOf } from './plugins.ts';
-import { isServed } from './service-connectors.ts';
 import { actorPerms, lockRoles } from './role-service.ts';
 import type { SourceSettings } from './source-service.ts';
+import { typeOwners } from './workspace-connectors.ts';
 
 const MANAGE = 'core:plugins:manage';
 const SNAPSHOT_DAYS = 30;
@@ -101,12 +117,11 @@ interface GrantsSnapshot {
 /** One plugin as this workspace sees it. */
 interface Module {
   id: string;
-  /** on offer (loaded from config); null when a once installed plugin is no longer loaded */
+  /** on offer (its package's newest version); null when a once installed plugin was taken off its market */
   offer: PluginManifest | null;
   row: ModuleEntity | null;
   state: ModuleState;
-  projected: boolean;
-  /** a package somebody made (06 §12.6), at its newest version; null: it came with the deployment */
+  /** its package (06 §12.6), at its newest version; null once the package is gone */
   pkg: CustomEntity | null;
 }
 
@@ -114,7 +129,7 @@ interface Module {
  * Key order does not change what a manifest says, so it does not change its hash; nor does the wizard's
  * suggestion, which grants nothing and is no reason to upgrade.
  */
-function manifestHash(full: PluginManifest): string {
+export function manifestHash(full: PluginManifest): string {
   const m = { ...full };
   delete m.recommend;
   const sorted = (v: unknown): unknown =>
@@ -141,49 +156,43 @@ async function connectedPlugins(tx: Tx): Promise<Set<string>> {
     .selectDistinct({ id: connectors.pluginId })
     .from(connectors)
     .where(and(isNull(connectors.deletedAt), eq(connectors.scope, 'workspace')));
-  return new Set(rows.map((r) => r.id));
+  // a connector type a plugin declares (06 §12.7 第 6 条) counts for the plugin
+  const owners = await typeOwners(tx);
+  return new Set(rows.map((r) => owners.get(r.id) ?? r.id));
 }
 
-/** Served by the official integrations service: a plugin of it, or one of its connector types. */
-function isOfficial(s: SourceSettings, id: string) {
-  const c = s.connectors.get(id);
-  return !!s.integrations?.modules.has(id) || (!!c && isServed(c));
-}
-
-function stateOf(
-  s: SourceSettings,
-  row: ModuleEntity | null,
-  connected: boolean,
-  offered: boolean,
-) {
-  // a plugin that is no longer loaded cannot act; its history stays readable
+function stateOf(s: SourceSettings, row: ModuleEntity | null, offered: boolean) {
+  // a plugin taken off its market cannot act; its history stays readable
   if (row?.status === 'enabled') return offered ? 'enabled' : 'disabled';
   if (row?.status === 'disabled') return 'disabled';
-  if (connected) return 'enabled';
   return row && snapshotExpiry(s, row)!.getTime() > Date.now() ? 'uninstalled' : 'not_installed';
 }
 
-/** StaticBuiltinPluginProvider: what is loaded, seen through workspace_modules. */
-async function modulesOf(tx: Tx, s: SourceSettings): Promise<Map<string, Module>> {
-  const own = await customOffers(tx);
-  const offers = catalogOf(s.connectors, s.modules);
-  for (const [id, x] of own) offers.set(id, x.manifest);
+/**
+ * What the market offers this workspace, seen through workspace_modules. `only`: just that plugin,
+ * without reading the whole public catalog.
+ */
+async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<string, Module>> {
+  const own = await customOffers(tx, only);
+  const offers = new Map([...own].map(([id, x]) => [id, x.manifest]));
   const rows = new Map((await moduleRows(tx)).map((m) => [m.moduleId, m]));
-  const connected = await connectedPlugins(tx);
+  if (only) {
+    for (const id of [...offers.keys()]) if (id !== only) offers.delete(id);
+    for (const id of [...rows.keys()]) if (id !== only) rows.delete(id);
+  }
   const out = new Map<string, Module>();
   for (const id of [...new Set([...offers.keys(), ...rows.keys()])].sort()) {
     const offer = offers.get(id) ?? null;
     const row = rows.get(id) ?? null;
-    const state = stateOf(s, row, connected.has(id), !!offer);
+    const state = stateOf(s, row, !!offer);
     const pkg = own.get(id)?.row ?? null;
     // one its makers removed: nothing left to install
-    if (!offer && isCustomId(id) && row?.status === 'uninstalled') continue;
+    if (!offer && row?.status === 'uninstalled') continue;
     out.set(id, {
       id,
       offer,
       row,
       state,
-      projected: state === 'enabled' && row?.status !== 'enabled',
       pkg,
     });
   }
@@ -191,7 +200,7 @@ async function modulesOf(tx: Tx, s: SourceSettings): Promise<Map<string, Module>
 }
 
 async function moduleOf(tx: Tx, s: SourceSettings, id: string): Promise<Module> {
-  const m = (await modulesOf(tx, s)).get(id);
+  const m = (await modulesOf(tx, s, id)).get(id);
   if (!m) throw new ApiFailure(404, 'module.not_found');
   return m;
 }
@@ -217,20 +226,45 @@ const installedHere = (m: Module) => m.state === 'enabled' || m.state === 'disab
  */
 const listedFor = (m: Module, v: Viewer) => !m.pkg || installedHere(m) || visibleTo(m.pkg, v);
 
-/** Who asks, read once: their keys, what of the market they see, for whom installed plugins are on. */
+/**
+ * Who asks, read once: their keys, what of the market they see, for whom installed plugins are on, and
+ * the names of the workspace's external markets (removed ones too: what was installed from them keeps
+ * its group).
+ */
 interface Seen {
   perms: Set<string>;
   v: Viewer;
   who: Person;
+  markets: Map<string, string>;
+  /** how the services the workspace's executors run are doing (M3t) */
+  executors: Awaited<ReturnType<typeof executorsSeen>>;
 }
 
 const seenBy = async (tx: Tx, userId: string): Promise<Seen> => ({
+  executors: await executorsSeen(tx, await executorRuns(tx)),
   perms: await permissionsOf(tx, userId),
   v: await viewerOf(tx, userId),
   who: await personOf(tx, userId),
+  markets: new Map(
+    (await tx.select({ id: pluginMarkets.id, name: pluginMarkets.name }).from(pluginMarkets)).map(
+      (r) => [r.id, r.name],
+    ),
+  ),
 });
 
-function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRow {
+/** Which group of the market a plugin is in (06 §12.6 第 2 条). */
+function originOf(official: boolean, p: CustomEntity | null, v: Viewer): ModuleOrigin {
+  if (official || !p) return 'official';
+  if (p.marketId) return 'market';
+  if (p.workspaceId !== v.workspaceId) return 'community';
+  return p.visibility === 'people' && p.ownerUserId !== v.userId ? 'shared' : 'here';
+}
+
+function toWire(
+  s: SourceSettings,
+  m: Module,
+  { perms, v, who, markets, executors }: Seen,
+): ModuleRow {
   const p = m.pkg;
   const fromHere = !!p && p.workspaceId === v.workspaceId;
   const installed = m.state === 'enabled' || m.state === 'disabled';
@@ -239,6 +273,7 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRo
   const pending = m.row && installed ? pendingKeys(m.row) : new Set<string>();
   const expires =
     m.state === 'uninstalled' && m.row ? snapshotExpiry(s, m.row)!.toISOString() : null;
+  const official = !!p?.verified;
   return {
     id: m.id,
     name: shown.name,
@@ -246,8 +281,9 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRo
     version: (m.offer ?? shown).version,
     installed_version: installed ? shown.version : null,
     state: m.state,
-    projected: m.projected,
-    official: isOfficial(s, m.id),
+    official,
+    origin: originOf(official, p, v),
+    market: p?.marketId ? { id: p.marketId, name: markets.get(p.marketId) ?? '' } : null,
     contributes: shown.contributes ?? {},
     permissions: (shown.permissions ?? []).map((p) => {
       const key = extKey(m.id, p.action);
@@ -269,19 +305,167 @@ function toWire(s: SourceSettings, m: Module, { perms, v, who }: Seen): ModuleRo
         : []
       : null,
     snapshot_expires_at: expires,
-    upgradable: !!m.row && installed && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256,
+    upgradable: upgradable(m),
+    review: upgradable(m) ? reviewOf(manifestOf(m.row!), m.offer!) : null,
+    undeclared: !!p && p.kind === 'mcp' && !mcpOf(p).declared,
+    approved_secrets: installed && m.row ? m.row.approvedSecrets : null,
     manage: gate(perms, MANAGE),
     install_policy: installed && m.row ? policyOf(m.row) : null,
-    for_me: installed && m.row ? (m.projected ? 'on' : forMe(m.row, who)) : null,
+    for_me: installed && m.row ? forMe(m.row, who) : null,
     // its makers edit it in the workspace it was made in, if they see it
-    custom: p && fromHere && visibleTo(p, v) ? { kind: p.kind, place: placeOf(p) } : null,
+    custom:
+      p && p.kind !== 'declarative' && fromHere && !p.marketId && visibleTo(p, v)
+        ? { kind: p.kind, place: placeOf(p) }
+        : null,
     package: p && {
       visibility: p.visibility,
       from_here: fromHere,
       by_me: fromHere && p.ownerUserId === v.userId,
     },
+    service:
+      p && remoteElsewhere(p, v.workspaceId)
+        ? serviceOf(p, installed ? m.row : null, gate(perms, MANAGE).allowed, executors)
+        : null,
+    call_limits: installed && m.row ? (m.row.callLimits ?? CALL_LIMIT_DEFAULTS) : null,
     rev: m.row?.rev ?? null,
   };
+}
+
+const upgradable = (m: Module) =>
+  !!m.row && installedHere(m) && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256;
+
+/** What the version on offer brings that this workspace's admin has to agree to first (06 §12.7 第 2 条). */
+export async function reviewOn(tx: Tx, s: SourceSettings, id: string) {
+  const m = await moduleOf(tx, s, id);
+  return upgradable(m) ? reviewOf(manifestOf(m.row!), m.offer!) : [];
+}
+
+/**
+ * A remote MCP package made somewhere else — another workspace, or whoever wrote the external market it
+ * came from: whose service it uses is chosen here (06 §12.6 第 4 条).
+ */
+const remoteElsewhere = (p: CustomEntity, ws: string) =>
+  p.kind === 'mcp' && (p.workspaceId !== ws || !!p.marketId);
+
+/** The workspace's own address is for those who manage plugins. */
+function serviceOf(
+  p: CustomEntity,
+  row: ModuleEntity | null,
+  manager: boolean,
+  executors: Seen['executors'],
+) {
+  const spec = mcpOf(p);
+  return {
+    hosted: spec.hosted ?? true,
+    deploy: spec.deploy ?? null,
+    run_by: row ? (row.runBy as RunBy) : null,
+    service_url: manager ? (row?.serviceUrl ?? null) : null,
+    executor:
+      row?.runBy === 'executor' && row.runnerId ? executors(row.runnerId, p.moduleId) : null,
+  };
+}
+
+interface ServiceChoice {
+  runBy: RunBy;
+  serviceUrl: string | null;
+  runnerId: string | null;
+}
+
+/**
+ * Whose service is used, checked against what the package offers: the author's only if they host it,
+ * one's own only after their deployment notes and at an address that may be called, one of the
+ * workspace's executors only after notes that say the port (M3t) and only a code executor of its own
+ * that is not unbound. Anything else uses no service of its own to choose.
+ */
+async function serviceChoice(
+  tx: Tx,
+  m: Module,
+  ws: string,
+  runBy: RunBy,
+  url: string | null | undefined,
+  runnerId: string | null | undefined,
+): Promise<ServiceChoice> {
+  const none = { serviceUrl: null, runnerId: null };
+  if (!m.pkg || !remoteElsewhere(m.pkg, ws)) {
+    if (runBy !== 'author' || url || runnerId)
+      throw new ApiFailure(400, 'module.no_service_choice');
+    return { runBy: 'author', ...none };
+  }
+  const spec = mcpOf(m.pkg);
+  if (runBy === 'author') {
+    if (spec.hosted === false) throw new ApiFailure(409, 'module.not_hosted');
+    return { runBy, ...none };
+  }
+  if (!spec.deploy) throw new ApiFailure(409, 'module.no_deploy');
+  if (runBy === 'executor') {
+    if (!executorDeployable(spec.deploy)) throw new ApiFailure(409, 'module.no_executor_deploy');
+    if (!runnerId) throw new ApiFailure(400, 'module.runner_required');
+    const [r] = await tx
+      .select({ id: runners.id })
+      .from(runners)
+      .where(
+        and(
+          eq(runners.id, runnerId),
+          isNull(runners.deletedAt),
+          ne(runners.status, 'revoked'),
+          sql`'bot' = any(${runners.runnerRoles})`,
+        ),
+      );
+    if (!r) throw new ApiFailure(404, 'module.runner_not_found');
+    return { runBy, serviceUrl: null, runnerId };
+  }
+  if (!url) throw new ApiFailure(400, 'module.service_url_required');
+  if (!mcpUrlAllowed(url)) throw new ApiFailure(400, 'custom.url_refused');
+  return { runBy, serviceUrl: url, runnerId: null };
+}
+
+/**
+ * The environment an executor starts the service with (M3t): every variable of the deployment notes,
+ * sealed as a workspace secret; a new secret each time it is set, the one before removed. Left out when
+ * the service already ran on an executor: the values kept. Not run on an executor: none.
+ */
+async function deployEnvOf(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: SourceSettings,
+  m: Module,
+  choice: ServiceChoice,
+  values: Record<string, string> | undefined,
+  /** 数据加密 on: `{ env }` sealed on the client; its names are checked there */
+  sealedEnv?: CredentialEnvelope,
+): Promise<string | null> {
+  const was = m.row?.deploySecretId ?? null;
+  const drop = async () => {
+    if (was) await softDelete(tx, ctx, secretItems, was);
+  };
+  if (choice.runBy !== 'executor') {
+    await drop();
+    return null;
+  }
+  const names = (mcpOf(m.pkg!).deploy?.env ?? []).map((e) => e.name);
+  if (sealedEnv) {
+    if (values !== undefined) throw new ApiFailure(400, 'module.deploy_env_twice');
+    const cols = await secretColumns(tx, s.masterKey, { [SEALED]: sealedEnv });
+    await drop();
+    return (await insertRow(tx, ctx, secretItems, { credentialClass: 'workspace_secret', ...cols }))
+      .id;
+  }
+  if (values === undefined && m.row?.runBy === 'executor' && (was || !names.length)) return was;
+  const given = values ?? {};
+  const strays = Object.keys(given).filter((k) => !names.includes(k));
+  if (strays.length)
+    throw new ApiFailure(400, 'module.deploy_env_not_declared', { names: strays.join(', ') });
+  const missing = names.filter((n) => !given[n]);
+  if (missing.length)
+    throw new ApiFailure(400, 'module.deploy_env_required', { names: missing.join(', ') });
+  await drop();
+  if (!names.length) return null;
+  const sealed = await secretColumns(tx, s.masterKey, { env: given });
+  const secret = await insertRow(tx, ctx, secretItems, {
+    credentialClass: 'workspace_secret',
+    ...sealed,
+  });
+  return secret.id;
 }
 
 /** One plugin as its manager sees it, in the caller's transaction. */
@@ -289,6 +473,19 @@ export const moduleState = async (tx: Tx, s: SourceSettings, id: string) =>
   (await moduleOf(tx, s, id)).state;
 
 /** Every member sees the list; what they may do is in the gates. */
+/** The executors a plugin's service may be run on (M3t), for whoever manages plugins. */
+export function listModuleExecutors(
+  db: Db,
+  userId: string,
+  ws: string,
+): Promise<ModuleExecutorList> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    if (!gate(await permissionsOf(tx, userId), MANAGE).allowed)
+      throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
+    return { items: await pluginExecutors(tx), next_cursor: null, has_more: false };
+  });
+}
+
 export function listModules(
   db: Db,
   s: SourceSettings,
@@ -305,14 +502,13 @@ export function listModules(
 }
 
 /** Host names of the workspace's code sources, for a plugin's `recommend.when.code_hosts`. */
-async function codeHosts(tx: Tx, s: SourceSettings): Promise<string[]> {
+async function codeHosts(tx: Tx): Promise<string[]> {
   const rows = await tx
-    .select({ pluginId: connectors.pluginId, config: connectors.config })
+    .select({ config: connectors.config })
     .from(connectors)
-    .where(isNull(connectors.deletedAt));
+    .where(and(isNull(connectors.deletedAt), eq(connectors.category, 'code_source')));
   const hosts: string[] = [];
   for (const r of rows) {
-    if (s.connectors.get(r.pluginId)?.manifest.category !== 'code_source') continue;
     const config = (r.config ?? {}) as Record<string, unknown>;
     for (const v of [config.base_url, config.url]) {
       if (typeof v !== 'string') continue;
@@ -337,11 +533,11 @@ export function recommendModules(
 ): Promise<RecommendedModuleList> {
   return inWorkspace(db, userId, ws, async (tx) => {
     const seen = await seenBy(tx, userId);
-    const hosts = await codeHosts(tx, s);
+    const hosts = await codeHosts(tx);
     const items: RecommendedModule[] = [];
     for (const m of (await modulesOf(tx, s)).values()) {
       const r = m.offer?.recommend;
-      if (!r || !isOfficial(s, m.id)) continue;
+      if (!r || !m.pkg?.verified) continue;
       const words = r.when?.code_hosts;
       const matched = !!words?.some((w) => hosts.some((h) => h.includes(w)));
       if (words && !matched) continue;
@@ -524,6 +720,7 @@ export const installModule = (
 /**
  * The same in the caller's transaction (the wizard's one-click install, a package saved by who may
  * install it): on for everybody, its settings filled in later in 「插件设置」 — a call still checks them.
+ * A package saved here brings the host scopes its maker agreed to in the manifest editor.
  */
 export const installIn = (
   tx: Tx,
@@ -531,7 +728,8 @@ export const installIn = (
   s: SourceSettings,
   userId: string,
   id: string,
-): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, installing(s, userId, id, {}, false));
+  req: InstallModuleRequest = {},
+): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, installing(s, userId, id, req, false));
 
 const installing =
   (
@@ -551,6 +749,31 @@ const installing =
     assertDeclared(manifest, hostScopes);
     const policy = req.policy ?? EVERYBODY;
     await assertPolicy(tx, policy);
+    const service = await serviceChoice(
+      tx,
+      m,
+      ctx.workspaceId,
+      req.run_by ?? 'author',
+      req.service_url,
+      req.runner_id,
+    );
+    const deploySecretId = await deployEnvOf(
+      tx,
+      ctx,
+      s,
+      m,
+      service,
+      req.deploy_env,
+      req.sealed_deploy_env,
+    );
+    // the secrets agreed to, each named by the manifest (06 §12.7 第 8 条)
+    const secrets = req.secrets ?? (filled ? [] : secretFieldsOf(manifest).map((f) => f.key));
+    const strays = secrets.filter((k) => !secretFieldsOf(manifest).some((f) => f.key === k));
+    if (strays.length)
+      throw new ApiFailure(400, 'module.secret_not_declared', {
+        keys: strays,
+        names: strays.join(', '),
+      });
     // anything left over in a role from before is not a grant of this install
     const { holders } = await takeGrants(tx, ctx, id, '');
     const kept =
@@ -562,11 +785,16 @@ const installing =
       manifestSha256: manifestHash(manifest),
       approvedPermissions: Object.fromEntries(manifestKeys(manifest)) as Approved,
       approvedHostScopes: hostScopes as string[],
+      approvedSecrets: secrets,
       assistantReads: null,
       installedBy: userId,
       uninstalledAt: null,
       grantsSnapshot: null,
       installPolicy: policy,
+      runBy: service.runBy,
+      serviceUrl: service.serviceUrl,
+      runnerId: service.runnerId,
+      deploySecretId,
     };
     const row = m.row
       ? await updateRow(tx, ctx, workspaceModules, m.row.id, values)
@@ -585,7 +813,9 @@ const installing =
       after: {
         registered: values.approvedPermissions,
         host_scopes: hostScopes,
+        secrets,
         policy,
+        run_by: service.runBy,
         restored_denies: denies,
       },
       affected: [...holders, ...denies.map((d) => d.user_id)],
@@ -615,8 +845,7 @@ export function setInstallPolicy(
   req: SetInstallPolicyRequest,
 ): Promise<ModuleRow> {
   return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
-    if (!m.row || !installedHere(m) || m.projected)
-      throw new ApiFailure(409, 'module.not_installed');
+    if (!m.row || !installedHere(m)) throw new ApiFailure(409, 'module.not_installed');
     await assertPolicy(tx, req.policy);
     const before = policyOf(m.row);
     const row = await updateRow(
@@ -638,6 +867,60 @@ export function setInstallPolicy(
 }
 
 /**
+ * 由谁运行 and 调用配额 changed (06 §12.6 第 4、5 条): the author's service or the workspace's own, and how
+ * long, how many at once and how many a minute its calls may be. Limits left out stay; null: the defaults.
+ */
+export function setModuleRuntime(
+  db: Db,
+  s: SourceSettings,
+  userId: string,
+  ws: string,
+  id: string,
+  req: SetModuleRuntimeRequest,
+): Promise<ModuleRow> {
+  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+    if (!m.row || !installedHere(m)) throw new ApiFailure(409, 'module.not_installed');
+    const runBy = req.run_by ?? (m.row.runBy as RunBy);
+    const url = runBy === 'self' ? (req.service_url ?? m.row.serviceUrl) : req.service_url;
+    const runner = runBy === 'executor' ? (req.runner_id ?? m.row.runnerId) : req.runner_id;
+    const service = await serviceChoice(tx, m, ctx.workspaceId, runBy, url, runner);
+    const deploySecretId = await deployEnvOf(
+      tx,
+      ctx,
+      s,
+      m,
+      service,
+      req.deploy_env,
+      req.sealed_deploy_env,
+    );
+    const callLimits = req.call_limits === undefined ? m.row.callLimits : req.call_limits;
+    const row = await updateRow(
+      tx,
+      ctx,
+      workspaceModules,
+      m.row.id,
+      {
+        runBy: service.runBy,
+        serviceUrl: service.serviceUrl,
+        runnerId: service.runnerId,
+        deploySecretId,
+        callLimits,
+      },
+      { expectedRev: req.rev },
+    );
+    // the address and the environment are the workspace's own, but stay out of the log like the
+    // package's; which executor runs it is said
+    return {
+      row,
+      change: 'runtime',
+      before: { run_by: m.row.runBy, runner_id: m.row.runnerId, call_limits: m.row.callLimits },
+      after: { run_by: service.runBy, runner_id: service.runnerId, call_limits: callLimits },
+      affected: [],
+    };
+  });
+}
+
+/**
  * 可安装: a member installs it for themselves, or takes it off again (06 §12.6 第 3 条). Only an installed,
  * enabled plugin whose policy names them; it needs no key, what it may do still goes by their roles.
  */
@@ -651,8 +934,7 @@ export function installForMe(
 ): Promise<ModuleRow> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     const m = await moduleOf(tx, s, id);
-    if (!m.row || m.state !== 'enabled' || m.projected)
-      throw new ApiFailure(409, 'module.not_installed');
+    if (!m.row || m.state !== 'enabled') throw new ApiFailure(409, 'module.not_installed');
     const p = policyOf(m.row);
     if (p.mode !== 'self' || !named(p, await personOf(tx, userId)))
       throw new ApiFailure(403, 'module.not_for_me');
@@ -687,7 +969,6 @@ export function setModuleState(
   req: SetModuleStateRequest,
 ): Promise<ModuleRow> {
   return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
-    if (m.projected) await assertNotConnected(tx, id);
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     if (req.state === 'enabled') offered(m);
     else await assertNotConnected(tx, id);
@@ -717,7 +998,6 @@ export function uninstallModule(
   rev?: number,
 ): Promise<ModuleRow> {
   return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
-    if (m.projected) await assertNotConnected(tx, id);
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     await assertNotConnected(tx, id);
     const { snapshot, holders } = await takeGrants(tx, ctx, id, m.row.manifestSha256);
@@ -752,7 +1032,8 @@ export const upgradeModule = (
   ws: string,
   id: string,
   rev?: number,
-): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, upgrading(id, rev));
+  approve = false,
+): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, upgrading(id, rev, approve));
 
 /** The same in the caller's transaction. */
 export const upgradeIn = (
@@ -763,13 +1044,24 @@ export const upgradeIn = (
   id: string,
 ): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, upgrading(id));
 
+/**
+ * What only waits after an upgrade (pendingKeys, scopes to approve); anything else a version brings that
+ * needs the review is agreed to before it is taken (06 §12.7 第 2 条).
+ */
+const WAITS = new Set(['permission', 'host_scope', 'capability']);
+
 const upgrading =
-  (id: string, rev?: number): Write =>
+  (id: string, rev?: number, approve = false): Write =>
   async (tx, ctx, m) => {
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     const manifest = offered(m);
     const sha = manifestHash(manifest);
     if (sha === m.row.manifestSha256) throw new ApiFailure(409, 'module.up_to_date');
+    const review = reviewOf(manifestOf(m.row), manifest);
+    const held = review.filter((x) => !WAITS.has(x.kind));
+    if (held.length && !approve)
+      throw new ApiFailure(409, 'module.review_required', { items: held.map((x) => x.name) });
+    const agreed = approve ? review : [];
     const next = manifestKeys(manifest);
     const before = approvedOf(m.row);
     const dropped = new Set(
@@ -787,15 +1079,23 @@ const upgrading =
         manifestSha256: sha,
         // whoever let a tool through read what this version said of it
         assistantReads: null,
-        // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review
-        approvedPermissions: Object.fromEntries(
-          Object.entries(before)
-            .filter(([k]) => next.has(k))
-            .map(([k, risk]) => [k, next.get(k) === 'normal' ? 'normal' : risk]),
-        ),
-        approvedHostScopes: m.row.approvedHostScopes.filter((x) =>
-          manifest.host_scopes?.includes(x as HostScope),
-        ),
+        // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review.
+        // 同意并升级: every key of the new version as it is
+        approvedPermissions: approve
+          ? (Object.fromEntries(next) as Approved)
+          : Object.fromEntries(
+              Object.entries(before)
+                .filter(([k]) => next.has(k))
+                .map(([k, risk]) => [k, next.get(k) === 'normal' ? 'normal' : risk]),
+            ),
+        approvedHostScopes: [
+          ...m.row.approvedHostScopes,
+          ...agreed.filter((x) => x.kind === 'host_scope').map((x) => x.name),
+        ].filter((x) => manifest.host_scopes?.includes(x as HostScope)),
+        approvedSecrets: [
+          ...m.row.approvedSecrets,
+          ...agreed.filter((x) => x.kind === 'secret').map((x) => x.name),
+        ].filter((k) => secretFieldsOf(manifest).some((f) => f.key === k)),
       },
       { expectedRev: rev },
     );
@@ -805,6 +1105,7 @@ const upgrading =
       before: { version: m.row.version, manifest_sha256: m.row.manifestSha256 },
       after: {
         pending: [...pendingKeys(row)],
+        agreed: agreed.map((x) => `${x.kind}:${x.name}`),
         dropped: [...dropped],
         taken: snapshot.roles,
         host_scopes: row.approvedHostScopes,

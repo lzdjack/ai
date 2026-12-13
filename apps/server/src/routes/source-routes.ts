@@ -8,9 +8,13 @@ import {
   CreateEnvironmentRequest,
   CreateTicketRequest,
   CreateConnectorRequest,
+  ConnectorList,
   DeleteConfigQuery,
   CompleteTicketRequest,
   ReviewRequest,
+  UploadAttachmentRequest,
+  TicketAttachment,
+  ATTACHMENT_LIMIT,
   SelfDeliveryRequest,
   UpdateConnectorRequest,
   UpdateEnvAccountRequest,
@@ -21,6 +25,7 @@ import {
   SourceRecallRequest,
   DiffSnapshot,
   EVIDENCE_TYPES,
+  FlowStatus,
   HealthCheckResponse,
   ProjectList,
   ReplayFile,
@@ -28,6 +33,8 @@ import {
   StepLog,
   TicketDetail,
   TicketList,
+  CLIENT_HEADER,
+  Ok,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -35,7 +42,7 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
-import { evidenceFile } from '../service/evidence-service.ts';
+import { evidenceFile, uploadAttachment } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
 import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
 import { markFinding, retrySecondReview } from '../service/second-review-service.ts';
@@ -116,10 +123,20 @@ export function sourceRoutes(
   };
   const p = <T>(req: FastifyRequest) => req.params as T;
 
-  app.get('/v1/plugins', { schema: { querystring: PluginQuery } }, async (req) => {
-    user(req);
-    return { items: src.listPlugins(s, (req.query as Static<typeof PluginQuery>).category) };
-  });
+  // the connector types this workspace can connect: its plugins' own too (06 §12.7 第 6 条)
+  app.get(
+    '/v1/workspaces/:ws/plugins',
+    { schema: { params: Ws, querystring: PluginQuery } },
+    async (req) => ({
+      items: await src.listPlugins(
+        db,
+        s,
+        user(req),
+        p<Static<typeof Ws>>(req).ws,
+        (req.query as Static<typeof PluginQuery>).category,
+      ),
+    }),
+  );
   app.post(
     '/v1/workspaces/:ws/connectors/verify',
     { schema: { params: Ws, body: VerifyConnectorRequest } },
@@ -148,11 +165,15 @@ export function sourceRoutes(
           ),
         ),
   );
-  app.get('/v1/workspaces/:ws/connectors', { schema: { params: Ws } }, async (req) => ({
-    items: await src.listConnectors(db, user(req), p<Static<typeof Ws>>(req).ws),
-    next_cursor: null,
-    has_more: false,
-  }));
+  app.get(
+    '/v1/workspaces/:ws/connectors',
+    { schema: { params: Ws, response: { 200: ConnectorList } } },
+    async (req) => ({
+      items: await src.listConnectors(db, user(req), p<Static<typeof Ws>>(req).ws),
+      next_cursor: null,
+      has_more: false,
+    }),
+  );
   // 编辑 / 停用 / 删除连接器 (06 §10.3 item 1, edit mode)
   app.patch(
     '/v1/workspaces/:ws/connectors/:id',
@@ -230,6 +251,10 @@ export function sourceRoutes(
       return src.updateRepo(db, s, user(req), ws, id, req.body as Static<typeof UpdateRepoRequest>);
     },
   );
+  app.delete('/v1/workspaces/:ws/repos/:id', { schema: { params: Item } }, async (req) => {
+    const { ws, id } = p<Static<typeof Item>>(req);
+    return src.deleteRepo(db, user(req), ws, id);
+  });
   app.get(
     '/v1/workspaces/:ws/repos/:id/branches',
     { schema: { params: Item, querystring: BranchQuery } },
@@ -385,8 +410,36 @@ export function sourceRoutes(
         ws,
         id,
         req.body as Static<typeof ReviewRequest>,
-        s.connectors,
+        s,
+        req.headers[CLIENT_HEADER] === 'mobile' ? 'phone' : 'pc',
       );
+    },
+  );
+  // a person's picture for a send-back or the ticket's AI (M3d-3): read back as an evidence
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/attachments',
+    {
+      bodyLimit: Math.ceil((ATTACHMENT_LIMIT * 4) / 3) + 64 * 1024,
+      schema: { params: Item, body: UploadAttachmentRequest, response: { 200: TicketAttachment } },
+    },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return uploadAttachment(
+        db,
+        evidenceDir,
+        user(req),
+        ws,
+        id,
+        req.body as Static<typeof UploadAttachmentRequest>,
+      );
+    },
+  );
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/send-to-pc',
+    { schema: { params: Item, response: { 200: Ok } } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return tk.sendToPc(db, user(req), ws, id);
     },
   );
   app.post(
@@ -494,7 +547,13 @@ export function sourceRoutes(
   );
   app.put(
     '/v1/workspaces/:ws/tickets/:id/rounds/:no/marks',
-    { schema: { params: Round, body: SetReviewMark } },
+    {
+      schema: {
+        params: Round,
+        body: SetReviewMark,
+        response: { 200: Type.Object({ seen: Type.Boolean() }) },
+      },
+    },
     async (req) => {
       const { ws, id, no } = p<Static<typeof Round>>(req);
       return setReviewMark(db, user(req), ws, id, no, req.body as Static<typeof SetReviewMark>);
@@ -514,8 +573,12 @@ export function sourceRoutes(
         .send(fs.createReadStream(f.file));
     },
   );
-  app.get('/v1/workspaces/:ws/flows/:id', { schema: { params: Item } }, async (req) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    return src.flowStatus(db, user(req), ws, id);
-  });
+  app.get(
+    '/v1/workspaces/:ws/flows/:id',
+    { schema: { params: Item, response: { 200: FlowStatus } } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      return src.flowStatus(db, user(req), ws, id);
+    },
+  );
 }

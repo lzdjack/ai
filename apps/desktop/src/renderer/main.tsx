@@ -5,6 +5,7 @@ import {
   LocalePrefProvider,
   applyTheme,
   resolveLocale,
+  useTheme,
   type LocalePref,
   type ThemePref,
 } from '@cloudcraft/ui-kit';
@@ -13,6 +14,7 @@ import { createRoot } from 'react-dom/client';
 import en from '../../../../i18n/en-US.json';
 import zh from '../../../../i18n/zh-CN.json';
 import { sessionReady, setRequestLocale } from './api.ts';
+import { ErrorBoundary } from './error-boundary.tsx';
 import { host } from './host.ts';
 import { Root } from './root.tsx';
 
@@ -51,12 +53,22 @@ function Localized({ children }: { children: ReactNode }) {
   );
 }
 
+/** the device's light / dark choice, or the system's, from the sign-in page on */
+function ThemeFollower() {
+  useTheme();
+  return null;
+}
+const forcedTheme = mode === 'light' || mode === 'dark';
+
 // the stored session first (the desktop client reads it from the keychain), then the page
 void sessionReady.then(() =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <Localized>
-        <Root forcedTheme={mode === 'light' || mode === 'dark'} />
+        {forcedTheme ? null : <ThemeFollower />}
+        <ErrorBoundary>
+          <Root />
+        </ErrorBoundary>
       </Localized>
     </StrictMode>,
   ),

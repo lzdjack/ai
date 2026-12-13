@@ -18,10 +18,11 @@ import { locatorError } from '@cloudcraft/core-protocol';
 import { INTEGRITY_GUARD, rewriteEntry } from './entry.ts';
 import { DistAssetMatcher } from './matcher.ts';
 import { Recorder, redactTrace, sha256Of } from './record.ts';
+import { signIn, type SignInAccount } from './login.ts';
 import { fetchUpstream, openBrowser, type Msg } from './session.ts';
 
 export interface BrowserRunOptions {
-  /** starts the browser container: BROWSER_IMAGE, --network=none, workdir /tmp */
+  /** starts the browser in the sandbox: the browser image, no network, workdir /tmp */
   sandbox: AgentSandbox;
   repro: BrowserRepro;
   distDir: string;
@@ -35,11 +36,17 @@ export interface BrowserRunOptions {
   /** answers injected for matching requests (06 §5.2 route interception, §14.6 item 6) */
   mockRules?: MockRule[];
   /** record the run (06 §5.2): the video needs ffmpeg on the host, replay.json does not */
-  record?: { ffmpeg: string };
+  record?: {
+    ffmpeg: string;
+    /** the encode runs inside it, e.g. once a transcode slot is free (06 §5.3a); default: at once */
+    gate?: <T>(encode: () => Promise<T>) => Promise<T>;
+  };
   /** what this run should do; a trace is kept when it does otherwise (default: pass) */
   expectPass?: boolean;
   /** values to take out of the trace wherever they appear (accounts, cookies) */
   secrets?: string[];
+  /** the environment account the repro names: signed in on the entry page before the steps */
+  login?: SignInAccount;
 }
 
 export interface BrowserStepResult {
@@ -161,6 +168,15 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     const mock = mockFor(o.mockRules ?? [], o.envUrl, url, String(req.method));
     if (mock) return mockAnswer(mock, (req.headers as Record<string, string>).origin);
     const d = m.decide(url, req.nav === true);
+    // the sign-in may go through a single sign-on host of the company; the steps may not
+    if (d.kind === 'denied' && signingIn && /^https?:/.test(url)) {
+      try {
+        const up = await fetchUpstream(req);
+        return { status: up.status, headers: up.headers, body: up.body.toString('base64') };
+      } catch {
+        return { abort: true };
+      }
+    }
     if (d.kind === 'denied') {
       res.denied.push(redactUrl(url));
       return { abort: true };
@@ -202,6 +218,7 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     }
   };
 
+  let signingIn = false;
   const rec = o.record ? new Recorder(path.join(o.outDir, `${o.prefix}-frames`)) : null;
   const replay: ReplayFile['steps'] = [];
   const session = openBrowser({
@@ -234,6 +251,12 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
   o.signal?.addEventListener('abort', onAbort, { once: true });
   try {
     await session.ready;
+    if (o.login) {
+      signingIn = true;
+      const r = await signIn(cmd, o.envUrl, o.login).finally(() => (signingIn = false));
+      if (r.state !== 'ok' && r.state !== 'no_login')
+        throw new Error(`sign-in: ${r.state}${r.error ? ` (${r.error})` : ''}`);
+    }
     if (rec) await cmd({ op: 'record_start' });
     const steps: BrowserStep[] = o.repro.steps;
     for (let i = 0; i < steps.length; i++) {
@@ -309,7 +332,8 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     await cmd({ op: 'record_stop' });
     const duration = r.now();
     const base = path.join(o.outDir, o.prefix);
-    const video = await r.encode(o.record!.ffmpeg, `${base}-replay.mp4`, duration);
+    const encode = () => r.encode(o.record!.ffmpeg, `${base}-replay.mp4`, duration);
+    const video = await (o.record!.gate ? o.record!.gate(encode) : encode());
     if (video) res.video = video;
     const file: ReplayFile = {
       schema: 1,
@@ -326,7 +350,11 @@ export async function runBrowserRepro(o: BrowserRunOptions): Promise<BrowserRunR
     const keep = res.passed !== (o.expectPass ?? true) || !!res.error;
     const t = await cmd({ op: 'trace_stop', keep });
     if (keep && t.ok && typeof t.data === 'string') {
-      const zip = redactTrace(Buffer.from(t.data, 'base64'), o.secrets ?? [], redactText);
+      const zip = redactTrace(
+        Buffer.from(t.data, 'base64'),
+        [...(o.secrets ?? []), ...(o.login?.secret ? [o.login.secret] : [])],
+        redactText,
+      );
       fs.writeFileSync(`${base}-trace.zip`, zip);
       res.trace = { file: `${base}-trace.zip`, sha256: sha256Of(`${base}-trace.zip`) };
     }

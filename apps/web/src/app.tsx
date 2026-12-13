@@ -4,23 +4,36 @@
 // PC-企业管理后台-进入与失效), all pointing back to the desktop client.
 import {
   AdminConfirm,
+  AdminGroupAdminsPage,
+  AdminGroupConfirm,
+  AdminGroupMembershipPage,
+  AdminGroupSummaryPage,
   AdminNotice,
   AdminOrgPage,
   AdminPoliciesPage,
   AdminAuditPage,
   AdminDomainsPage,
   AdminScopedPage,
+  AdminSsoPage,
+  AdminEncryptionPage,
+  type EncryptionCalls,
   AdminShell,
   type PolicyCalls,
   type AuditCalls,
   type DomainCalls,
+  type SsoCalls,
   type ScopedCalls,
   type AdminNoticeKind,
   type AdminSection,
+  type GroupAdminCalls,
+  type GroupMembershipCalls,
+  type GroupSummaryCalls,
+  firstSection,
 } from '@cloudcraft/admin-ui';
 import {
   DESKTOP_OPEN_LINK,
   readAdminHandoffToken,
+  type AdminHandoffPreview,
   type AdminSession,
   type ChangeData,
   type Member,
@@ -30,7 +43,13 @@ import {
   type PolicyRule,
   type RoleRow,
   type ScopedConfig,
-  type WorkspaceDomain,
+  type DomainList,
+  type SsoProvider,
+  type EncryptionStatus,
+  type GroupAdmin,
+  type GroupMembership,
+  type GroupPeriod,
+  type GroupSummary,
 } from '@cloudcraft/core-protocol';
 import { useLiveStream, useT, useTheme } from '@cloudcraft/ui-kit';
 import { useEffect, useState } from 'react';
@@ -38,7 +57,14 @@ import { AdminApiError, adminApi } from './api.ts';
 
 type State =
   | { at: 'loading' }
-  | { at: 'confirm'; token: string; workspaceName: string; busy: boolean }
+  | {
+      at: 'confirm';
+      token: string;
+      workspaceName: string;
+      /** a 集团管理后台 code (M3q) */
+      group: AdminHandoffPreview['organization'];
+      busy: boolean;
+    }
   | { at: 'notice'; kind: AdminNoticeKind; workspaceName?: string | undefined }
   | { at: 'in'; session: AdminSession };
 
@@ -46,6 +72,7 @@ type State =
 function noticeOf(e: unknown): State | null {
   if (!(e instanceof AdminApiError)) return null;
   if (e.code === 'admin.handoff_invalid') return { at: 'notice', kind: 'expired' };
+  if (e.code === 'group.forbidden') return { at: 'notice', kind: 'group_forbidden' };
   if (e.code === 'admin.forbidden')
     return {
       at: 'notice',
@@ -85,6 +112,7 @@ export function AdminApp(p: { forcedTheme: boolean }) {
             at: 'confirm',
             token: handoffToken,
             workspaceName: pv.workspace_name,
+            group: pv.organization,
             busy: false,
           }),
         fail,
@@ -92,16 +120,38 @@ export function AdminApp(p: { forcedTheme: boolean }) {
     else adminApi.session().then((session) => setState({ at: 'in', session }), fail);
   }, []);
 
+  const cancel = () => {
+    setState({ at: 'notice', kind: 'signed_out' });
+    openDesktop();
+  };
   let page = null;
-  if (state.at === 'confirm')
+  if (state.at === 'confirm' && state.group) {
+    const { token, group } = state;
+    page = (
+      <AdminGroupConfirm
+        groupName={group.name}
+        invitedBy={group.invited_by}
+        pending={group.pending}
+        busy={state.busy}
+        onCancel={cancel}
+        onDecline={() => {
+          setState({ ...state, busy: true });
+          adminApi.declineHandoff(token).then(cancel, fail);
+        }}
+        onConfirm={() => {
+          setState({ ...state, busy: true });
+          adminApi
+            .exchange(token, group.pending)
+            .then((session) => setState({ at: 'in', session }), fail);
+        }}
+      />
+    );
+  } else if (state.at === 'confirm')
     page = (
       <AdminConfirm
         workspaceName={state.workspaceName}
         busy={state.busy}
-        onCancel={() => {
-          setState({ at: 'notice', kind: 'signed_out' });
-          openDesktop();
-        }}
+        onCancel={cancel}
         onConfirm={() => {
           setState({ ...state, busy: true });
           adminApi.exchange(state.token).then((session) => setState({ at: 'in', session }), fail);
@@ -117,7 +167,15 @@ export function AdminApp(p: { forcedTheme: boolean }) {
       />
     );
   else if (state.at === 'in')
-    page = (
+    page = state.session.organization ? (
+      <GroupSigned
+        session={state.session}
+        onRefused={fail}
+        onLogout={() =>
+          adminApi.logout().finally(() => setState({ at: 'notice', kind: 'signed_out' }))
+        }
+      />
+    ) : (
       <Signed
         session={state.session}
         onRefused={fail}
@@ -135,9 +193,14 @@ export function AdminApp(p: { forcedTheme: boolean }) {
 }
 
 // rule writes bump the member's epoch, so a 'member' change covers them; a plugin switched on or
-// off changes which rules wait
+// off changes which rules wait; a same-domain request changes what waits for an admin
 const aboutAdmin = (c: ChangeData) =>
-  c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit' || c.entity === 'module';
+  c.entity === 'member' ||
+  c.entity === 'role' ||
+  c.entity === 'org_unit' ||
+  c.entity === 'module' ||
+  c.entity === 'domain_join' ||
+  c.entity === 'encryption';
 
 const policyCalls: PolicyCalls = {
   create: adminApi.createPolicy,
@@ -155,12 +218,57 @@ const domainCalls: DomainCalls = {
   add: adminApi.addDomain,
   verify: adminApi.verifyDomain,
   remove: adminApi.removeDomain,
+  update: adminApi.updateDomain,
+  joins: adminApi.domainJoins,
+  decide: adminApi.decideJoin,
+  approveAll: adminApi.approveAllJoins,
+};
+
+const ssoCalls: SsoCalls = {
+  add: adminApi.addSso,
+  update: adminApi.updateSso,
+  remove: adminApi.removeSso,
+  test: adminApi.testSso,
+  testResult: adminApi.ssoTestResult,
+};
+
+const encryptionCalls: EncryptionCalls = {
+  enable: adminApi.enableEncryption,
+  disable: adminApi.disableEncryption,
+  secrets: adminApi.sealedSecrets,
+  rotate: adminApi.rotateWorkspaceKey,
+  invite: adminApi.inviteHolder,
+  remove: adminApi.removeHolder,
+  remind: adminApi.remindHolder,
+  confirm: adminApi.confirmHolder,
+  me: adminApi.myHolderKey,
+  setMe: adminApi.setHolderKey,
+  markDevice: adminApi.markMyDevice,
+  grant: adminApi.grantRunner,
+  reject: adminApi.rejectRunner,
 };
 
 const auditCalls: AuditCalls = {
   types: adminApi.auditTypes,
   list: adminApi.audit,
   exportFile: adminApi.exportAudit,
+};
+
+const summaryCalls: GroupSummaryCalls = {
+  invite: adminApi.inviteWorkspace,
+  resend: adminApi.resendInvite,
+  withdraw: adminApi.withdrawInvite,
+};
+
+const groupAdminCalls: GroupAdminCalls = {
+  add: adminApi.addGroupAdmin,
+  remove: adminApi.removeGroupAdmin,
+};
+
+const membershipCalls: GroupMembershipCalls = {
+  create: adminApi.createGroup,
+  decide: adminApi.decideGroupInvite,
+  leave: adminApi.leaveGroup,
 };
 
 interface AdminData {
@@ -171,36 +279,69 @@ interface AdminData {
   permissions: PolicyPermission[];
   projects: PolicyProject[];
   configs: ScopedConfig[];
-  domains: WorkspaceDomain[];
+  domains: DomainList;
+  /** 单点登录; empty for a personal workspace */
+  sso: SsoProvider[];
+  /** 所属集团; null for a personal workspace */
+  membership: GroupMembership | null;
+  /** 数据加密 */
+  encryption: EncryptionStatus;
 }
 
-async function loadAll(): Promise<AdminData> {
-  const [units, members, roles, rules, permissions, projects, configs, domains] = await Promise.all(
-    [
-      adminApi.orgUnits(),
-      adminApi.members(),
-      adminApi.roles(),
-      adminApi.policies(),
-      adminApi.policyPermissions(),
-      adminApi.projects(),
-      adminApi.configs(),
-      adminApi.domains(),
-    ],
-  );
-  return { units, members, roles, rules, permissions, projects, configs, domains };
+async function loadAll(enterprise: boolean): Promise<AdminData> {
+  const [
+    units,
+    members,
+    roles,
+    rules,
+    permissions,
+    projects,
+    configs,
+    domains,
+    membership,
+    sso,
+    encryption,
+  ] = await Promise.all([
+    adminApi.orgUnits(),
+    adminApi.members(),
+    adminApi.roles(),
+    adminApi.policies(),
+    adminApi.policyPermissions(),
+    adminApi.projects(),
+    adminApi.configs(),
+    adminApi.domains(),
+    enterprise ? adminApi.membership() : null,
+    enterprise ? adminApi.ssoProviders().then((r) => r.items) : [],
+    adminApi.encryption(),
+  ]);
+  return {
+    units,
+    members,
+    roles,
+    rules,
+    permissions,
+    projects,
+    configs,
+    domains,
+    membership,
+    sso,
+    encryption,
+  };
 }
+
+const waiting = (d: AdminData) => d.domains.items.reduce((n, x) => n + x.pending_count, 0);
 
 function Signed(p: {
   session: AdminSession;
   onRefused: (e: unknown) => void;
   onLogout: () => void;
 }) {
-  const [section, setSection] = useState<AdminSection>('org');
+  const [section, setSection] = useState<AdminSection>(firstSection(p.session));
   const [data, setData] = useState<AdminData | null>(null);
   const live = useLiveStream<ChangeData>(adminApi.streamUrl, p.session.workspace.id);
   const reload = async () => {
     try {
-      setData(await loadAll());
+      setData(await loadAll(p.session.enterprise));
     } catch (e) {
       // signed out elsewhere or the permission taken away: say so; otherwise keep what is shown
       if (noticeOf(e)) p.onRefused(e);
@@ -212,7 +353,19 @@ function Signed(p: {
     <AdminShell
       session={p.session}
       section={section}
-      counts={data ? { org: data.members.filter((m) => m.status === 'active').length } : {}}
+      counts={
+        data
+          ? {
+              org: data.members.filter((m) => m.status === 'active').length,
+              // requests waiting for an admin (同域同事自动加入)
+              ...(waiting(data) ? { domains: waiting(data) } : {}),
+              // groups asking this workspace to join
+              ...(data.membership?.invites.length
+                ? { membership: data.membership.invites.length }
+                : {}),
+            }
+          : {}
+      }
       onSection={setSection}
       onLogout={p.onLogout}
     >
@@ -247,13 +400,106 @@ function Signed(p: {
       ) : null}
       {data && section === 'domains' ? (
         <AdminDomainsPage
-          domains={data.domains}
+          domains={data.domains.items}
+          autoJoinAvailable={data.domains.auto_join_available}
+          roles={data.roles}
+          units={data.units}
           calls={domainCalls}
+          onChanged={() => void reload().catch(() => {})}
+        />
+      ) : null}
+      {data && section === 'sso' && p.session.enterprise ? (
+        <AdminSsoPage
+          providers={data.sso}
+          domains={data.domains.items}
+          roles={data.roles}
+          units={data.units}
+          calls={ssoCalls}
+          onChanged={() => void reload().catch(() => {})}
+        />
+      ) : null}
+      {data && section === 'encryption' ? (
+        <AdminEncryptionPage
+          session={p.session}
+          status={data.encryption}
+          members={data.members}
+          roles={data.roles}
+          units={data.units}
+          calls={encryptionCalls}
+          onChanged={() => void reload().catch(() => {})}
+          onAudit={() => setSection('audit')}
+          onOpenPlugins={openDesktop}
+        />
+      ) : null}
+      {data?.membership && section === 'membership' ? (
+        <AdminGroupMembershipPage
+          membership={data.membership}
+          calls={membershipCalls}
           onChanged={() => void reload().catch(() => {})}
         />
       ) : null}
       {section === 'audit' && p.session.can_audit ? (
         <AdminAuditPage calls={auditCalls} stamp={data} />
+      ) : null}
+    </AdminShell>
+  );
+}
+
+// 集团管理后台 (M3q): the group's numbers and its admins, nothing of any workspace's own
+function GroupSigned(p: {
+  session: AdminSession;
+  onRefused: (e: unknown) => void;
+  onLogout: () => void;
+}) {
+  const [section, setSection] = useState<AdminSection>(firstSection(p.session));
+  const [period, setPeriod] = useState<GroupPeriod>('30d');
+  const [summary, setSummary] = useState<GroupSummary | null>(null);
+  const [admins, setAdmins] = useState<GroupAdmin[] | null>(null);
+  const reload = async (at: GroupPeriod) => {
+    try {
+      const [s, a] = await Promise.all([adminApi.groupSummary(at), adminApi.groupAdmins()]);
+      setSummary(s);
+      setAdmins(a);
+    } catch (e) {
+      if (noticeOf(e)) p.onRefused(e);
+    }
+  };
+  useEffect(() => {
+    void reload(period);
+  }, [period]);
+  const changed = () => void reload(period);
+  return (
+    <AdminShell
+      session={p.session}
+      section={section}
+      counts={
+        summary && admins
+          ? {
+              group_sum: summary.workspaces.length,
+              group_admins: admins.filter((a) => a.status === 'active').length,
+            }
+          : {}
+      }
+      onSection={setSection}
+      onLogout={p.onLogout}
+    >
+      {summary && section === 'group_sum' ? (
+        <AdminGroupSummaryPage
+          groupName={p.session.organization?.name ?? ''}
+          summary={summary}
+          period={period}
+          onPeriod={setPeriod}
+          calls={summaryCalls}
+          onChanged={changed}
+        />
+      ) : null}
+      {admins && section === 'group_admins' ? (
+        <AdminGroupAdminsPage
+          admins={admins}
+          selfId={p.session.user.id}
+          calls={groupAdminCalls}
+          onChanged={changed}
+        />
       ) : null}
     </AdminShell>
   );

@@ -16,8 +16,8 @@ import {
   type AuditTypeCount,
   type AuditTypesQuery,
 } from '@cloudcraft/core-protocol';
-import { and, asc, count, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import { and, asc, count, desc, eq, gte, inArray, lt, type SQL } from 'drizzle-orm';
+import { dbNow, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import { events } from '../db/events.ts';
 import { users } from '../db/schema/index.ts';
 import { recordEvent } from '../db/write.ts';
@@ -51,12 +51,20 @@ function asAuditor<T>(
   });
 }
 
-/** from ≤ t < to; a `to` later than now counts as now */
-function rangeOf(from: string, to: string, types: string[]): Range {
+/**
+ * from ≤ t < to; a `to` later than now counts as now. Now is the database's, the clock
+ * `created_at` is written by: this process's clock may be behind it, and then the newest
+ * rows would fall out. It is the transaction's start, so what it writes itself (the
+ * export's own record) stays out too.
+ */
+async function rangeOf(tx: Tx, from: string, to: string, types: string[]): Promise<Range> {
   const f = new Date(from);
-  const t = new Date(Math.min(new Date(to).getTime(), Date.now()));
-  if (Number.isNaN(f.getTime()) || Number.isNaN(t.getTime()) || !(f < t))
+  const asked = new Date(to);
+  if (Number.isNaN(f.getTime()) || Number.isNaN(asked.getTime()))
     throw new ApiFailure(400, 'audit.bad_range');
+  const now = await dbNow(tx);
+  const t = asked < now ? asked : now;
+  if (!(f < t)) throw new ApiFailure(400, 'audit.bad_range');
   return { from: f, to: t, types: [...new Set(types.map((x) => x.trim()).filter(Boolean))] };
 }
 
@@ -68,8 +76,6 @@ const where = (ws: string, r: Range, typed = true): SQL =>
     eq(events.eventCategory, 'security_audit'),
     gte(events.createdAt, r.from),
     lt(events.createdAt, r.to),
-    // what this transaction writes itself (the export's own record) stays out
-    lt(events.createdAt, sql`now()`),
     ...(typed && r.types.length ? [inArray(events.entityType, r.types)] : []),
   )!;
 
@@ -102,8 +108,8 @@ export function listAuditTypes(
   wsId: string,
   q: AuditTypesQuery,
 ): Promise<AuditTypeCount[]> {
-  const r = rangeOf(q.from, q.to, []);
   return asAuditor(db, userId, wsId, async (tx, ctx) => {
+    const r = await rangeOf(tx, q.from, q.to, []);
     const rows = await tx
       .select({ entity_type: events.entityType, count: count() })
       .from(events)
@@ -122,9 +128,9 @@ export function listAudit(
   wsId: string,
   q: AuditQuery,
 ) {
-  const r = rangeOf(q.from, q.to, typesOf(q.types));
   const limit = q.limit ?? PAGE;
   return asAuditor(db, userId, wsId, async (tx, ctx) => {
+    const r = await rangeOf(tx, q.from, q.to, typesOf(q.types));
     const rows = await tx
       .select()
       .from(events)
@@ -215,9 +221,9 @@ export function exportAudit(
   req: AuditExportRequest,
   locale: Locale,
 ): Promise<AuditFile> {
-  const r = rangeOf(req.from, req.to, req.types);
   const limit = max ?? AUDIT_EXPORT_MAX;
   return asAuditor(db, userId, wsId, async (tx, ctx) => {
+    const r = await rangeOf(tx, req.from, req.to, req.types);
     const [n] = await tx.select({ n: count() }).from(events).where(where(ctx.workspaceId, r));
     if (n!.n > limit) throw new ApiFailure(400, 'audit.too_many', { max: limit, count: n!.n });
     const rows = await tx

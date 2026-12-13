@@ -32,6 +32,21 @@ describe('配置模块', () => {
     expect(`${url.hostname}:${url.port}${url.pathname}`).toBe('127.0.0.1:7000/cloudcraft');
   });
 
+  it('发信的账号、密码、发件人要一起填', () => {
+    const real = `${secrets}\nCC_SMTP_HOST=smtp.example.test\nCC_SMTP_PORT=465\nCC_SMTP_USER=u`;
+    expect(() => loadConfig({ CC_DATA_DIR: tempDir(real) })).toThrow(
+      /CC_SMTP_PASSWORD.*CC_SMTP_FROM/,
+    );
+    const full = `${real}\nCC_SMTP_PASSWORD=p\nCC_SMTP_FROM="云匠 <no-reply@example.test>"`;
+    const c = loadConfig({ CC_DATA_DIR: tempDir(full) });
+    expect(c.CC_SMTP_FROM).toBe('云匠 <no-reply@example.test>');
+    // 本机测试邮箱的端口不跟着真实发信服务的端口走
+    expect(c.CC_MAILPIT_SMTP_PORT).toBe(1025);
+    expect(() => loadConfig({ CC_DATA_DIR: tempDir(`${secrets}\nCC_SMTP_FROM=云匠`) })).toThrow(
+      /CC_SMTP_FROM/,
+    );
+  });
+
   it('不合法时一次列出全部问题', () => {
     const dir = tempDir('CC_PG_SUPERUSER_PASSWORD=short\nCC_PG_PORT=abc\n');
     let err: unknown;

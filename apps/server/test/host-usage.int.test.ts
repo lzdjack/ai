@@ -123,7 +123,7 @@ beforeAll(async () => {
   su = new pg.Client({ connectionString: t.superUrl });
   await su.connect();
   A = await seedSpace(db, 'cost-a');
-  stopPlugins = await servePlugins(sources, [ENTRY]);
+  stopPlugins = await servePlugins(db, sources, [ENTRY]);
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },

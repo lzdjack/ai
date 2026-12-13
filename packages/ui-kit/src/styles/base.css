@@ -35,6 +35,13 @@ input {
   flex: 1;
   min-width: 0;
 }
+/* a square tile with its icon in the middle; each page sets its size and colours */
+.ic-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
 .wrap {
   flex-wrap: wrap;
 }

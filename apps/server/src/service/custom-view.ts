@@ -1,4 +1,4 @@
-// The buttons a workspace's own plugin has on a ticket (docs/06 §12.1): drawn by the core from the
+// The buttons a plugin without a view tool of its own has on a ticket (docs/06 §12.1): drawn by the core from the
 // capabilities the viewer may use, with what each asks for first and, when it changes something, the
 // question whether to.
 import {
@@ -16,8 +16,6 @@ import { tr } from './i18n.ts';
 import { permissionsOf } from './iam-service.ts';
 import { keyGate, manifestOf, type ModuleEntity } from './module-keys.ts';
 import { projectRepoGraph } from './source-service.ts';
-
-type Own = Exclude<Target, { kind: 'served' }>;
 
 /** A file's two values are picked from what the project has; a single one is not asked for. */
 async function yamlFields(tx: Tx, vars: readonly string[], projectId: string) {
@@ -56,7 +54,7 @@ async function yamlFields(tx: Tx, vars: readonly string[], projectId: string) {
 export async function customView(
   tx: Tx,
   m: ModuleEntity,
-  target: Own,
+  target: Target,
   userId: string,
   projectId: string | null,
 ): Promise<RenderViewResult['content']> {

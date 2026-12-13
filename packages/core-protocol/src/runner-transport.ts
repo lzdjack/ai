@@ -1,11 +1,11 @@
 // RunnerTransport (docs/06 §5.3a, §2.12): how an executor talks to cc-app. Executors never connect
-// to the database; every call is authenticated by the runner's long-term secret, and every write-back
-// carries the lease token and fence it was handed, so a runner that lost its lease cannot write.
-//
-// Implemented now (E1): registerRunner, heartbeatAndPoll, completeRoundStep, over HTTP POST with JSON
-// bodies of at most RUNNER_FRAME_LIMIT bytes. A step's log goes up whole when the step ends
-// (uploadEvidence, P11a); reportRoundEvent and streamLogChunk are not there yet.
+// to the database and open no port: control calls go through one outbound WebSocket tunnel
+// (RUNNER_TUNNEL_PATH), frames of at most RUNNER_FRAME_LIMIT bytes; enrollment and files (evidence,
+// artifacts) are outbound HTTPS. Every call is authenticated by the runner's long-term secret, every
+// write-back carries the lease token and fence it was handed, so a runner that lost its lease cannot
+// write, and is signed with the runner's attest key, so a result nobody signed is refused.
 import { Type, type Static } from 'typebox';
+import { CredentialEnvelope } from './connectors.ts';
 import { EVIDENCE_TYPES } from './round-record.ts';
 
 /** control frames stay small; logs, recordings and bundles go through presigned uploads */
@@ -13,18 +13,130 @@ export const RUNNER_FRAME_LIMIT = 64 * 1024;
 /** structured output of one step, inside a frame */
 export const STEP_OUTPUT_LIMIT = 16 * 1024;
 
+/** Calls that are not control frames: enrollment (no secret yet) and files, over HTTPS. */
 export const RUNNER_PATHS = {
   registerRunner: '/v1/runner/register',
-  heartbeatAndPoll: '/v1/runner/heartbeat',
-  completeRoundStep: '/v1/runner/complete',
-  fetchCredential: '/v1/runner/credential',
   uploadEvidence: '/v1/runner/evidence',
   uploadArtifact: '/v1/runner/artifact',
   fetchArtifact: '/v1/runner/artifact/fetch',
-  fetchStepSecrets: '/v1/runner/step-secrets',
-  checkAncestry: '/v1/runner/ancestry',
-  mergeOnServer: '/v1/runner/merge',
-  providerCall: '/v1/runner/provider-call',
+  /**
+   * Model traffic of an executor on another machine (M3j): its sandbox's requests, forwarded by the
+   * server to its model proxy, so the model credential never leaves the server. Streams, so it is
+   * not a control frame; signed in with RUNNER_MODEL_AUTH, the round token stays the request's own.
+   */
+  model: '/v1/runner/llm',
+} as const;
+
+/** The header an executor signs its model traffic with: `<runner_id>:<secret>` (M3j). */
+export const RUNNER_MODEL_AUTH = 'x-cc-runner';
+
+/** The control tunnel: the executor dials out, says hello with its secret, then sends calls. */
+export const RUNNER_TUNNEL_PATH = '/v1/runner/tunnel';
+
+/** Control calls through the tunnel (TunnelRequest.method). */
+export const RUNNER_RPCS = [
+  'heartbeatAndPoll',
+  'completeRoundStep',
+  'fetchCredential',
+  'fetchStepSecrets',
+  'checkAncestry',
+  'mergeOnServer',
+  'providerCall',
+  'rotateKeys',
+  'sealedKeys',
+  'openModelRound',
+  'closeModelRound',
+] as const;
+export type RunnerRpc = (typeof RUNNER_RPCS)[number];
+
+/** First frame on a tunnel; the server answers TunnelWelcome or closes with RUNNER_CLOSE.unauthorized. */
+export const TunnelHello = Type.Object({
+  op: Type.Literal('hello'),
+  runner_id: Type.String({ format: 'uuid' }),
+  secret: Type.String({ minLength: 20, maxLength: 200 }),
+});
+export type TunnelHello = Static<typeof TunnelHello>;
+export const TunnelWelcome = Type.Object({ op: Type.Literal('welcome') });
+export type TunnelWelcome = Static<typeof TunnelWelcome>;
+
+/** One call; any number may be in flight, each answered by its id. */
+export const TunnelRequest = Type.Object({
+  id: Type.Integer({ minimum: 0 }),
+  method: Type.Union(RUNNER_RPCS.map((m) => Type.Literal(m))),
+  body: Type.Unknown(),
+});
+export type TunnelRequest = Static<typeof TunnelRequest>;
+
+/** The answer to a call: its result, or the ApiError an HTTP call would have had, with its status. */
+export type TunnelReply =
+  | { id: number; result: unknown }
+  | { id: number; error: { status: number; code: string; message: string; data?: unknown } };
+
+/**
+ * A call to a plugin service the executor runs (06 §12.6 第 4 条, M3t): the server sends it down the
+ * tunnel, the executor passes it to the service on its own loopback and sends the answer back. A body
+ * goes in base64 parts so no frame is over RUNNER_FRAME_LIMIT; the first part carries the head.
+ */
+/** base64 characters in one part: with the rest of the frame well under RUNNER_FRAME_LIMIT */
+export const PLUGIN_PART_CHARS = 40 * 1024;
+/** the largest body a plugin call or answer may have (the MCP client's own limit) */
+export const PLUGIN_BODY_LIMIT = 2 * 1024 * 1024;
+const PLUGIN_PARTS_MAX = Math.ceil((PLUGIN_BODY_LIMIT * 4) / 3 / PLUGIN_PART_CHARS) + 1;
+export const TunnelPluginCall = Type.Object({
+  op: Type.Literal('plugin_call'),
+  id: Type.String({ maxLength: 40 }),
+  part: Type.Integer({ minimum: 0 }),
+  parts: Type.Integer({ minimum: 1, maximum: PLUGIN_PARTS_MAX }),
+  head: Type.Optional(
+    Type.Object({
+      module_id: Type.String({ maxLength: 100 }),
+      method: Type.Enum(['POST', 'DELETE']),
+      /** path and query on the service's loopback address */
+      path: Type.String({ maxLength: 500, pattern: '^/' }),
+      headers: Type.Record(Type.String(), Type.String()),
+    }),
+  ),
+  data: Type.String(),
+});
+export type TunnelPluginCall = Static<typeof TunnelPluginCall>;
+/** The service's answer, in parts the same way; status 502 when the executor could not reach it. */
+export const TunnelPluginReply = Type.Object({
+  op: Type.Literal('plugin_reply'),
+  id: Type.String({ maxLength: 40 }),
+  part: Type.Integer({ minimum: 0 }),
+  parts: Type.Integer({ minimum: 1, maximum: PLUGIN_PARTS_MAX }),
+  head: Type.Optional(
+    Type.Object({
+      status: Type.Integer({ minimum: 100, maximum: 599 }),
+      headers: Type.Record(Type.String(), Type.String()),
+    }),
+  ),
+  data: Type.String(),
+});
+export type TunnelPluginReply = Static<typeof TunnelPluginReply>;
+/** A body cut into the parts of TunnelPluginCall / TunnelPluginReply (at least one, maybe empty). */
+export function pluginParts(body: Buffer): string[] {
+  const b64 = body.toString('base64');
+  const out: string[] = [];
+  for (let i = 0; i < b64.length; i += PLUGIN_PART_CHARS)
+    out.push(b64.slice(i, i + PLUGIN_PART_CHARS));
+  return out.length ? out : [''];
+}
+/** Headers a plugin call or answer carries; the rest stay where they are. */
+export const PLUGIN_HEADERS = [
+  'content-type',
+  'accept',
+  'authorization',
+  'mcp-session-id',
+  'mcp-protocol-version',
+] as const;
+
+/** Why the server closed a tunnel; the executor does not dial again with the same secret. */
+export const RUNNER_CLOSE = {
+  /** hello missing, late or with a secret that does not match */
+  unauthorized: 4401,
+  /** the runner was unbound (解绑) while connected */
+  revoked: 4403,
 } as const;
 
 /** A built target's files in one upload (M1: the server keeps them on disk, 06 §7.1 craft build). */
@@ -49,6 +161,8 @@ export const RegisterRunnerRequest = Type.Object({
    * only to it. A runner registers exactly one of the two.
    */
   release_exec_public_key: Type.Optional(Type.String({ minLength: 40, maxLength: 200 })),
+  /** Ed25519 public key (base64 SPKI DER) the runner signs its results with (attest) */
+  attest_public_key: Type.String({ minLength: 40, maxLength: 200 }),
   /** sha256 of the long-term secret the runner generated; the secret itself is never sent */
   secret_sha256: Type.String({ pattern: '^[0-9a-f]{64}$' }),
 });
@@ -68,6 +182,48 @@ export const LeaseRef = Type.Object({
 });
 export type LeaseRef = Static<typeof LeaseRef>;
 
+/**
+ * How strongly an executor keeps its runs apart from its machine (06 §5.3, `isolation_tier`), weakest
+ * first: process — a host process with a clean environment and its own HOME only; process_sandboxed —
+ * a host process under the OS sandbox (keys unreadable, writes and network fenced); container — Docker,
+ * non-root, no capabilities, its own network.
+ */
+export const ISOLATION_TIERS = ['process', 'process_sandboxed', 'container'] as const;
+export type IsolationTier = (typeof ISOLATION_TIERS)[number];
+/** a tier is at least another when it comes no earlier in ISOLATION_TIERS */
+export const isolationAtLeast = (have: IsolationTier, need: IsolationTier) =>
+  ISOLATION_TIERS.indexOf(have) >= ISOLATION_TIERS.indexOf(need);
+
+/**
+ * A plugin service the executor runs (M3t), as it reports it: the revision it was handed, and whether
+ * it is up — starting until its port answers; failed with why (the service exited or never came up).
+ */
+export const RunnerPluginState = Type.Object({
+  module_id: Type.String({ maxLength: 100 }),
+  revision: Type.String({ maxLength: 64 }),
+  state: Type.Enum(['starting', 'running', 'failed']),
+  error: Type.Optional(Type.String({ maxLength: 300 })),
+});
+export type RunnerPluginState = Static<typeof RunnerPluginState>;
+
+/**
+ * A plugin service the executor is to run (06 §12.6 第 4 条): the whole set comes with every heartbeat,
+ * and one left out is stopped. `deploy` only when the executor does not already run this revision: the
+ * author's notes and the workspace's values for its environment, sealed to the executor's bot_exec key.
+ */
+export const RunnerPluginSpec = Type.Object({
+  module_id: Type.String({ maxLength: 100 }),
+  revision: Type.String({ maxLength: 64 }),
+  deploy: Type.Optional(
+    Type.Object({
+      run: Type.String({ maxLength: 300 }),
+      port: Type.Integer({ minimum: 1, maximum: 65535 }),
+      env: Type.Union([CredentialEnvelope, Type.Null()]),
+    }),
+  ),
+});
+export type RunnerPluginSpec = Static<typeof RunnerPluginSpec>;
+
 /** What the executor's machine is and how busy it is (设置 → 执行器); never a path or an account. */
 export const RunnerHost = Type.Object({
   os: Type.String({ maxLength: 40 }),
@@ -79,7 +235,10 @@ export const RunnerHost = Type.Object({
   /** null where the system does not tell (macOS counts its file cache as used) */
   // null first: the validator would otherwise read it as 0
   memory_used: Type.Union([Type.Null(), Type.Number({ minimum: 0, maximum: 1 })]),
+  /** rounds it fixes at once (the fix slots, 06 §5.3a) */
   slots: Type.Integer({ minimum: 0, maximum: 32 }),
+  /** how its runs are kept apart; null: it runs no sandbox (the release executor) */
+  isolation: Type.Union([Type.Null(), Type.Enum([...ISOLATION_TIERS])]),
   version: Type.String({ maxLength: 40 }),
   /** the engine plugin it loaded; the release executor has none */
   engine: Type.Union([
@@ -90,6 +249,8 @@ export const RunnerHost = Type.Object({
     }),
     Type.Null(),
   ]),
+  /** the plugin services it runs for the workspace (M3t) and how each is doing */
+  plugins: Type.Optional(Type.Array(RunnerPluginState, { maxItems: 50 })),
 });
 export type RunnerHost = Static<typeof RunnerHost>;
 
@@ -107,6 +268,9 @@ export const SupplementAck = Type.Object({
 });
 export type SupplementAck = Static<typeof SupplementAck>;
 
+/** The milestone of its step the AI is at (06 §5.1), as the template names it. */
+const Milestone = Type.String({ minLength: 1, maxLength: 80 });
+
 export const HeartbeatRequest = Type.Object({
   /** steps the runner can take on now; 0 just renews */
   free_slots: Type.Integer({ minimum: 0, maximum: 32 }),
@@ -118,6 +282,13 @@ export const HeartbeatRequest = Type.Object({
     Type.Array(
       Type.Object({ work_item_id: Type.String({ format: 'uuid' }), ...SupplementAck.properties }),
       { maxItems: 100 },
+    ),
+  ),
+  /** where the AI steps it holds got to since the last heartbeat */
+  progress: Type.Optional(
+    Type.Array(
+      Type.Object({ work_item_id: Type.String({ format: 'uuid' }), milestone: Milestone }),
+      { maxItems: 64 },
     ),
   ),
 });
@@ -180,6 +351,11 @@ export const HeartbeatResponse = Type.Object({
    * its running steps are written back. Optional so older executors keep working.
    */
   drain_mode: Type.Optional(Type.Boolean()),
+  /**
+   * The runner's keys are older than the workspace allows (CC_RUNNER_KEY_DAYS): it is handed nothing
+   * new, and once it holds no lease it is told to replace them with rotateKeys.
+   */
+  rotate_keys: Type.Optional(Type.Boolean()),
   /** people's notes for AI steps it runs (06 §5.5), until it reports them read */
   supplements: Type.Optional(
     Type.Array(
@@ -190,6 +366,8 @@ export const HeartbeatResponse = Type.Object({
       }),
     ),
   ),
+  /** the plugin services it is to run (M3t); left out by the release executor, which runs none */
+  plugins: Type.Optional(Type.Array(RunnerPluginSpec)),
 });
 export type HeartbeatResponse = Static<typeof HeartbeatResponse>;
 
@@ -218,6 +396,13 @@ export const CompleteStepRequest = Type.Object({
   take_next: Type.Optional(Type.Boolean()),
   /** what became of people's notes the step got, not yet told with a heartbeat (06 §5.5) */
   supplements: Type.Optional(Type.Array(SupplementAck, { maxItems: 100 })),
+  /** the last milestone the step reported */
+  milestone: Type.Optional(Milestone),
+  /**
+   * Ed25519 signature (base64) with the runner's attest key over sha256 of attestedBytes(request):
+   * a result whose signature does not match is refused (06 §5.7).
+   */
+  attestation: Type.Object({ signature: Type.String({ minLength: 60, maxLength: 200 }) }),
 });
 export type CompleteStepRequest = Static<typeof CompleteStepRequest>;
 
@@ -239,7 +424,56 @@ export const RUNNER_ERRORS = {
   unauthorized: 'runner.unauthorized',
   leaseLost: 'runner.lease_lost',
   outputTooLarge: 'runner.output_too_large',
+  badSignature: 'runner.bad_signature',
 } as const;
+
+/** JSON with object keys sorted at every level: the same value always gives the same bytes. */
+export function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map((x) => canonicalJson(x ?? null)).join(',')}]`;
+  if (v && typeof v === 'object')
+    return `{${Object.keys(v)
+      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  return JSON.stringify(v);
+}
+
+/** What a write-back's attestation signs (its sha256): the request without the attestation. */
+export function attestedBytes(req: Omit<CompleteStepRequest, 'attestation'>): string {
+  return canonicalJson({ ...req, attestation: undefined });
+}
+
+/**
+ * New keys and secret for the runner (rotation, 06 §2.10): the old ones stop working in the same
+ * transaction. Sent only while it holds no lease.
+ */
+export const RotateKeysRequest = Type.Object({
+  /** the runner's own key domain: X25519, base64 SPKI DER */
+  exec_public_key: Type.String({ minLength: 40, maxLength: 200 }),
+  attest_public_key: Type.String({ minLength: 40, maxLength: 200 }),
+  secret_sha256: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+  /**
+   * End-to-end tier (06 §2.10): the runner moves what is sealed to its old key to the new one itself —
+   * its copy of the workspace key (with the workspace key's mark on the new key) and the personal
+   * accounts sealed to it. Nobody else could: the old private key never left the runner.
+   */
+  workspace_key: Type.Optional(
+    Type.Object({
+      id: Type.String({ format: 'uuid' }),
+      envelope: CredentialEnvelope,
+      vouch: Type.String(),
+    }),
+  ),
+  personal: Type.Optional(
+    Type.Array(
+      Type.Object({ secret_id: Type.String({ format: 'uuid' }), envelope: CredentialEnvelope }),
+    ),
+  ),
+});
+export type RotateKeysRequest = Static<typeof RotateKeysRequest>;
+export const RotateKeysResponse = Type.Object({ epoch: Type.Integer() });
+export type RotateKeysResponse = Static<typeof RotateKeysResponse>;
 
 /** The credential of one repo of a step the runner holds, sealed to the runner's bot_exec key. */
 export const FetchCredentialRequest = Type.Object({
@@ -361,3 +595,41 @@ export const MergeOnServerResult = Type.Object({
   error: Type.Union([Type.String(), Type.Null()]),
 });
 export type MergeOnServerResult = Static<typeof MergeOnServerResult>;
+
+/**
+ * A model round of an executor on another machine (M3j): registered with the server's model proxy
+ * while the executor holds the AI step's lease. The round token is the executor's own (64 hex), the
+ * one its sandbox then sends with every model request.
+ */
+export const OpenModelRoundRequest = Type.Object({
+  ...HeldLease.properties,
+  token: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+  max_requests: Type.Optional(Type.Integer({ minimum: 1 })),
+  max_tokens: Type.Optional(Type.Union([Type.Integer({ minimum: 1 }), Type.Null()])),
+  /** the workspace's own model, sealed to the server's model proxy (the step carried it) */
+  gateway: Type.Optional(Type.Object({ envelope: CredentialEnvelope, model: Type.String() })),
+  /** another model of the server's own upstream */
+  model: Type.Optional(Type.String()),
+});
+export type OpenModelRoundRequest = Static<typeof OpenModelRoundRequest>;
+export const OpenModelRoundResponse = Type.Object({ api: Type.String(), model: Type.String() });
+export type OpenModelRoundResponse = Static<typeof OpenModelRoundResponse>;
+
+export const CloseModelRoundRequest = Type.Object({
+  token: Type.String({ pattern: '^[0-9a-f]{64}$' }),
+});
+export type CloseModelRoundRequest = Static<typeof CloseModelRoundRequest>;
+/** What the proxy counted for the round; null when it was not open. */
+export const ModelRoundUsage = Type.Union([
+  Type.Object({
+    requests: Type.Integer(),
+    failed: Type.Integer(),
+    last_failed: Type.Optional(Type.Boolean()),
+    ms: Type.Number(),
+    input: Type.Integer(),
+    output: Type.Integer(),
+    cacheRead: Type.Integer(),
+  }),
+  Type.Null(),
+]);
+export type ModelRoundUsage = Static<typeof ModelRoundUsage>;

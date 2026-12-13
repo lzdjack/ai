@@ -177,7 +177,7 @@ describe('编排场景（自己实现）', () => {
           key: 'build',
           kind: 'auto',
           per_repo: true,
-          on_fail: { rework_to: 'fix', max_attempts: 2 },
+          on_fail: { rework_to: 'fix', max_returns: 1 },
         },
         { key: 'review', kind: 'human' },
       ],

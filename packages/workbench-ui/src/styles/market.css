@@ -211,6 +211,60 @@ button.mk-place:hover {
   border-color: color-mix(in srgb, var(--blue) 35%, transparent);
 }
 
+/* —— 用谁的服务（定稿图 PC-插件市场-安装填配置）—— */
+.mk-svc {
+  align-items: flex-start;
+  padding: 14px 16px;
+  background: var(--glass-2);
+}
+.mk-svc .cc-radio {
+  margin-top: 8px;
+  flex: none;
+}
+.mk-svc-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: var(--fill);
+  color: var(--text-2);
+}
+.mk-svc-url {
+  margin-top: 8px;
+  width: 100%;
+}
+.mk-svc-warn {
+  align-items: flex-start;
+}
+.mk-svc-link {
+  margin-left: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-blue);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mk-dep-notes {
+  white-space: pre-wrap;
+}
+
+/* —— 跑在执行器上的服务状态（定稿图 PC-插件市场-执行器上的服务状态）—— */
+.mk-exec-err {
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.mk-exec-bad {
+  color: var(--ink-red);
+}
+
 /* —— 安装填配置与谁能用上（定稿图 PC-插件市场-安装填配置）—— */
 .mk-pol-sel {
   width: 100%;
@@ -479,4 +533,137 @@ button.mk-place:hover {
 /* —— 插件按钮要填的内容 —— */
 .pl-field {
   margin-top: 10px;
+}
+
+/* —— 按来源分组与外部市场（定稿图 PC-插件市场-按来源）—— */
+.mk-group .mk-sync {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  font-style: normal;
+  color: var(--ink-blue);
+  letter-spacing: 0;
+}
+em.mk-sync {
+  color: var(--text-3);
+}
+.mk-group .mk-sync.is-warn {
+  color: var(--ink-orange);
+}
+.own-mark.is-market {
+  background: linear-gradient(155deg, #6b7a90, #3c4657);
+}
+.mk-market-url {
+  max-width: 260px;
+}
+.mk-market-probs {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--orange) 10%, transparent);
+}
+.mk-market-ft {
+  margin-top: 12px;
+  gap: 10px;
+}
+.ob-lnk.mk-market-rm {
+  color: var(--ink-red);
+}
+
+/* —— 发布（定稿图 PC-插件市场-发布可见范围）—— */
+.pub-opt.is-off {
+  cursor: default;
+  opacity: 0.55;
+}
+.pub-chips {
+  margin-top: 8px;
+}
+.pub-chips .cc-chip {
+  gap: 4px;
+}
+.pub-x {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.pub-pick {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+.pub-ver {
+  align-items: center;
+}
+.pub-ver-v {
+  width: 160px;
+  flex: none;
+}
+
+/* —— 插件清单（定稿图 PC-插件市场-接入MCP-草稿清单 / 安装同意密钥 / 新版本复核，01 §15.4）—— */
+.mk-rv {
+  align-items: flex-start;
+  padding: 10px 0;
+}
+.mk-rv + .mk-rv {
+  border-top: 1px solid var(--hair);
+}
+.mk-rv.is-warn {
+  margin: 0 -10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--orange) 7%, transparent);
+}
+.mk-rv-k {
+  width: 78px;
+  justify-content: center;
+  flex: none;
+  margin-top: 1px;
+}
+.mk-sk {
+  align-items: flex-start;
+  padding: 10px 0;
+}
+.mk-sk + .mk-sk {
+  border-top: 1px solid var(--hair);
+}
+.mk-sk > .cc-checkbox {
+  margin-top: 2px;
+  flex: none;
+}
+.mk-sk-in {
+  margin-top: 7px;
+  width: 260px;
+}
+.own-none {
+  align-items: flex-start;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1.5px dashed color-mix(in srgb, var(--text) 16%, transparent);
+  color: var(--text-2);
+}
+.own-none svg {
+  flex: none;
+  margin-top: 2px;
+}
+.own-raw {
+  width: 100%;
+  min-height: 360px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--glass-2);
+  border: 1px solid var(--border-ctl);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.own-tool-sub {
+  align-items: flex-start;
+}
+.own-tool-sub > .cc-tag {
+  margin-top: 1px;
 }

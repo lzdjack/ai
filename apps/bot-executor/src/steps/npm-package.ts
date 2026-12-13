@@ -14,8 +14,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
+import type { SlotPool } from '../runner/slots.ts';
 import { installRoundDeps, LOCKFILE } from '../sandbox/deps.ts';
-import { runContainer } from '../sandbox/docker.ts';
+import { WORK, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import { BOT_AUTHOR, clone, git } from './git.ts';
 
 const TAIL = 2000;
@@ -157,13 +158,15 @@ export function npmRegistry(o: { url: string; token?: string; fetch?: typeof fet
 // ---------- steps ----------
 
 export interface NpmStepOptions {
-  image: string;
+  sandbox: Sandbox;
   cacheRoot: string;
   workRoot: string;
   gitAuth: GitAuth;
   /** null: no registry configured on this executor (CC_NPM_REGISTRY) */
   registry: NpmRegistry | null;
   labels?: Record<string, string>;
+  /** each build waits for a build slot (06 §5.3a) */
+  slots: SlotPool;
 }
 
 const readManifest = (dir: string) =>
@@ -201,7 +204,7 @@ export function packagePublish(o: NpmStepOptions): StepHandler {
         return { outcome: 'done', output: { package: name, version: again, from, commit } };
 
       const deps = await installRoundDeps({
-        image: o.image,
+        sandbox: o.sandbox,
         workDir,
         repos: step.repos.map((r) => r.name),
         cacheRoot: o.cacheRoot,
@@ -216,21 +219,23 @@ export function packagePublish(o: NpmStepOptions): StepHandler {
           error: `${deps.label}: ${tail(deps.result.output)}`,
         };
       const version = nextVersion(latest, manifest.version);
-      const b = await runContainer({
-        image: o.image,
-        network: 'none',
-        mounts: deps.mounts,
-        script: [
-          'set -e',
-          `cd /work/${target}`,
-          spec.build_command,
-          `npm version ${version} --no-git-tag-version --allow-same-version >/dev/null`,
-          'mkdir -p /work/.pack',
-          'npm pack --ignore-scripts --pack-destination /work/.pack >/dev/null',
-        ].join('\n'),
-        signal,
-        labels: o.labels,
-      });
+      const b = await o.slots.hold('build', signal, () =>
+        o.sandbox.run({
+          image: 'code',
+          network: 'none',
+          mounts: deps.mounts,
+          script: [
+            'set -e',
+            `cd "$${WORK.env}"/${sh(target)}`,
+            spec.build_command,
+            `npm version ${version} --no-git-tag-version --allow-same-version >/dev/null`,
+            `mkdir -p "$${WORK.env}/.pack"`,
+            `npm pack --ignore-scripts --pack-destination "$${WORK.env}/.pack" >/dev/null`,
+          ].join('\n'),
+          signal,
+          labels: o.labels,
+        }),
+      );
       if (!b.ok)
         return {
           outcome: 'failed',
@@ -310,10 +315,10 @@ export function depUpgrade(o: NpmStepOptions): StepHandler {
 
       // the lockfile, online, reading the registry without credentials
       const reg = o.registry ? ` --registry=${o.registry.url}` : '';
-      const lock = await runContainer({
-        image: o.image,
+      const lock = await o.sandbox.run({
+        image: 'code',
         network: 'bridge',
-        mounts: [{ host: repoDir, container: '/src' }],
+        mounts: [{ host: repoDir, container: '/src', env: 'CC_SRC' }],
         workdir: '/src',
         script: `pnpm install --lockfile-only --ignore-scripts --ignore-workspace --reporter=append-only${reg}`,
         signal,
@@ -335,7 +340,7 @@ export function depUpgrade(o: NpmStepOptions): StepHandler {
 
       // trial build, offline, before anything is pushed
       const deps = await installRoundDeps({
-        image: o.image,
+        sandbox: o.sandbox,
         workDir,
         repos: [target],
         cacheRoot: o.cacheRoot,
@@ -349,14 +354,16 @@ export function depUpgrade(o: NpmStepOptions): StepHandler {
           output: { base_sha: base, log_tail: tail(deps.result.output) },
           error: `${deps.label}: ${tail(deps.result.output)}`,
         };
-      const b = await runContainer({
-        image: o.image,
-        network: 'none',
-        mounts: deps.mounts,
-        script: `cd /work/${target} && ${spec.build_command}`,
-        signal,
-        labels: o.labels,
-      });
+      const b = await o.slots.hold('build', signal, () =>
+        o.sandbox.run({
+          image: 'code',
+          network: 'none',
+          mounts: deps.mounts,
+          script: `cd "$${WORK.env}"/${sh(target)} && ${spec.build_command}`,
+          signal,
+          labels: o.labels,
+        }),
+      );
       if (!b.ok)
         return {
           outcome: 'failed',

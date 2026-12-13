@@ -29,6 +29,8 @@ class PluginPageView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // a rollback from the release page opens the page anew on it
+    final focus = ref.watch(pluginFocusProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -38,9 +40,10 @@ class PluginPageView extends ConsumerWidget {
           child: page.onPhone
               ? switch (ref.watch(pluginOpeningProvider(page))) {
                   AsyncData(:final value) => PluginWebView(
-                    key: ValueKey(page.key),
+                    key: ValueKey('${page.key}|$focus'),
                     page: page,
                     opening: value,
+                    focus: focus,
                     onUnbuilt: onUnbuilt,
                   ),
                   AsyncError(:final error) => PluginFailed(

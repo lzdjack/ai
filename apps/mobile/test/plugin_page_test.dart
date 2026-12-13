@@ -49,15 +49,25 @@ Map<String, Object?> _module(String id, String name, {bool official = false, boo
   'version': '1.0.0',
   'installed_version': '1.0.0',
   'state': 'enabled',
-  'projected': false,
   'official': official,
+  'origin': custom ? 'here' : 'official',
+  'market': null,
   'contributes': const <String, Object?>{},
   'permissions': const <Object>[],
   'host_scopes': const <String>[],
   'snapshot_expires_at': null,
   'upgradable': false,
   'manage': {'visible': true, 'allowed': true, 'reason_code': null},
+  'install_policy': null,
+  'for_me': null,
   'custom': custom ? {'kind': 'mcp', 'place': 'both'} : null,
+  'package': null,
+  'service': null,
+  'call_limits': null,
+  'review': null,
+  'undeclared': false,
+  'approved_secrets': null,
+  'rev': 1,
 };
 
 /// The server, as far as plugin pages go; sign-in and the home list as in app_test.dart.
@@ -139,7 +149,7 @@ Future<(ProviderContainer, L)> _signedIn(WidgetTester tester, PluginServer serve
   await tester.enterText(fields.at(0), 'me@demo.test');
   await tester.enterText(fields.at(1), 'right');
   await tester.pump();
-  await tester.tap(find.byType(CcPrimaryButton));
+  await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
   await _pump(tester);
   return (ProviderScope.containerOf(tester.element(find.byType(CcApp))), lookupL(const Locale('zh')));
 }

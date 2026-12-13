@@ -51,12 +51,12 @@ export function sealToRunner(
   };
 }
 
-/** The executor side of sealToRunner. */
+/** The executor side of sealToRunner: with its own key (PEM), or the workspace key it was given. */
 export function openFromServer(
-  privateKeyPem: string,
+  privateKey: string | crypto.KeyObject,
   env: CredentialEnvelope,
 ): Record<string, unknown> {
-  const priv = crypto.createPrivateKey(privateKeyPem);
+  const priv = typeof privateKey === 'string' ? crypto.createPrivateKey(privateKey) : privateKey;
   const eph = crypto.createPublicKey({
     key: Buffer.from(env.ephemeral_public_key, 'base64'),
     format: 'der',

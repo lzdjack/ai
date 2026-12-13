@@ -41,6 +41,7 @@ const detail = (over: Record<string, unknown>) =>
           repro: { tests: [], browser: false },
           checks: [],
           screenshots: [],
+          videos: [],
           touched_tests: [],
           risk_level: 'L1',
           risk_reasons: ['no_code_fix'],
@@ -74,7 +75,10 @@ it('诊断交付：对话里是诊断卡和确认结单，没有提交号；发�
     detail({
       status: 'fixing',
       rounds: [
-        { ...round1, review: { result: 'rejected', comment: 'c', at: round1.started_at } },
+        {
+          ...round1,
+          review: { result: 'rejected', comment: 'c', attachments: [], at: round1.started_at },
+        },
         { ...round1, round_no: 2, status: 'fixing', delivery: null },
       ],
     }),
@@ -103,4 +107,83 @@ it('确认结单后：详情和列表都写「无需改代码，已结单」，�
     'M-1 · wb.status.done_no_code',
     'M-1 · wb.status.done',
   ]);
+});
+
+it('交付卡：只靠测试验证的一轮不画截图框，写改法和复现测试；浏览器复现的一轮截图上写录屏时长', () => {
+  const round1 = detail({}).rounds[0]!;
+  const card = (over: Record<string, unknown>) => {
+    const code = { ...round1.delivery!, diagnosis: undefined };
+    const x = vm(detail({ rounds: [{ ...round1, delivery: { ...code, ...over } }] }));
+    return x.flow.find((f) => f.kind === 'bot' && f.delivery)!;
+  };
+  const tests = card({ repro: { tests: ['demo-lib/src/a.test.ts'], browser: false } });
+  expect(tests).toMatchObject({ round: 1 });
+  expect(tests.kind === 'bot' && tests.delivery).toMatchObject({
+    rootCause: 'r',
+    change: 's',
+    reproTests: ['demo-lib/src/a.test.ts'],
+  });
+  expect(tests.kind === 'bot' && tests.delivery?.before).toBeUndefined();
+  expect(tests.kind === 'bot' && tests.delivery?.after).toBeUndefined();
+
+  const browser = card({
+    repro: { tests: [], browser: true },
+    screenshots: [{ name: 'head-after', sha256: 'x', evidence_id: null }],
+    videos: [{ side: 'after', duration_ms: 41_200 }],
+  });
+  expect(browser.kind === 'bot' && browser.delivery).toMatchObject({
+    after: { duration: '0:41' },
+  });
+  expect(browser.kind === 'bot' && browser.delivery?.before).toBeUndefined();
+  expect(browser.kind === 'bot' && browser.delivery?.reproTests).toBeUndefined();
+});
+
+it('修复中：做完的打勾、正在做的转圈、没到的灰着；AI 步骤按里程碑平铺，右边写已用多久', () => {
+  const steps = [
+    { key: 'prepare', title: null, status: 'done' },
+    {
+      key: 'fix',
+      title: 'AI 修复',
+      status: 'running',
+      milestones: ['读单', '复现', '改代码'],
+      milestone: '复现',
+    },
+    { key: 'verify', title: null, status: 'pending' },
+  ];
+  const fixing = (s: unknown[]) =>
+    vm(
+      detail({
+        status: 'fixing',
+        rounds: [
+          {
+            round_no: 1,
+            status: 'fixing',
+            executor: 'bot',
+            started_at: new Date(Date.now() - 90 * 60_000).toISOString(),
+            steps: s,
+            auto_retries: [],
+            supplements: [],
+            skills: [],
+            takeover: null,
+            review: null,
+            delivery: null,
+          },
+        ],
+      }),
+    ).flow.find((f) => f.kind === 'bot')!;
+  expect(fixing(steps)).toMatchObject({
+    steps: ['wb.step.prepare', '读单', '复现', '改代码', 'wb.step.verify'],
+    stepStates: ['done', 'done', 'now', 'todo', 'todo'],
+    note: 'wb.flow.elapsed',
+  });
+  // nothing reported yet: at the first milestone; a step without milestones is one chip
+  expect(fixing([steps[0], { ...steps[1], milestone: null }, steps[2]])).toMatchObject({
+    stepStates: ['done', 'now', 'todo', 'todo', 'todo'],
+  });
+  expect(
+    fixing([steps[0], { key: 'fix', title: 'AI 修复', status: 'running' }, steps[2]]),
+  ).toMatchObject({
+    steps: ['wb.step.prepare', 'AI 修复', 'wb.step.verify'],
+    stepStates: ['done', 'now', 'todo'],
+  });
 });

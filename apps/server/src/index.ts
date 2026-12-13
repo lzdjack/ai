@@ -2,10 +2,17 @@
 // 编排推进函数、任务租约、Outbox 与外部副作用登记、HTTP 骨架。
 export { buildApp, type ApiError } from './app.ts';
 export { startSysLoop, type SysLoop } from './sys.ts';
-export { accountSettings, pluginSettings, sourceSettings } from './service/settings.ts';
+export {
+  accountSettings,
+  pluginSettings,
+  smtpOptions,
+  sourceSettings,
+} from './service/settings.ts';
 export { signAccessToken } from './service/auth-crypto.ts';
 export { modelProxy } from './service/model-proxy.ts';
 export { openSecret } from './service/secrets.ts';
+export { presetKey } from './service/custom-plugins.ts';
+export { syncPresetMarket } from './service/preset-market-service.ts';
 export { listRunners, setRunnerDrain } from './service/runner-admin-service.ts';
 export {
   currentSkillsOf,

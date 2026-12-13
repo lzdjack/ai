@@ -19,6 +19,7 @@ import {
   type NotifySettingsView,
   type NotifySeverity,
   type UpdateNotifySettings,
+  SEND_TO_PC,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Lease, Tx } from '../db/client.ts';
@@ -27,6 +28,7 @@ import { connectors, notifications, notifySettings, users, workItems } from '../
 import { insertRow, recordWritten, updateRow } from '../db/write.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { publish } from './changes.ts';
+import { queuePhonePush } from './device-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -157,7 +159,7 @@ export interface NotifySpec {
   /** critical goes through do-not-disturb (06 §3.7 D10: production release failed, P1 blocked …) */
   severity?: NotifySeverity;
   /** a plugin's notice (06 §12.3 notify.send): whether its kind pops up unless a person says otherwise */
-  plugin?: { desktop: boolean };
+  plugin?: { desktop: boolean; mobile?: boolean };
   /** pops up whatever the switches and quiet hours say (「发条测试通知」) */
   alwaysPush?: boolean;
 }
@@ -176,6 +178,15 @@ export async function notify(tx: Tx, ctx: ActorCtx, userId: string, n: NotifySpe
       : (p.kinds[kindKey]?.desktop ?? spec?.desktop ?? n.plugin?.desktop ?? true);
   const quiet = push && !n.alwaysPush && severity !== 'critical' ? quietUntil(p, now) : null;
   if (quiet) push = false;
+  // the phone's own switch (「什么事推送到这台手机」), held back by the same quiet hours; 「发到 PC」 is for
+  // the person's computer only
+  let mobile =
+    n.eventType === SEND_TO_PC
+      ? false
+      : n.alwaysPush || spec?.locked || !kindKey
+        ? true
+        : (p.kinds[kindKey]?.mobile ?? spec?.mobile ?? n.plugin?.mobile ?? true);
+  if (mobile && !n.alwaysPush && severity !== 'critical' && quietUntil(p, now)) mobile = false;
   // a burst: same kind, same thing, same window (bucket in the key, 06 §3.7); a critical notice
   // never hides in a burst of ordinary ones
   const bucket = Math.floor(now.getTime() / 1000 / p.burstWindowSec);
@@ -213,12 +224,14 @@ export async function notify(tx: Tx, ctx: ActorCtx, userId: string, n: NotifySpe
   if (!r.rowCount && burstKey) {
     row.burstHead = false;
     row.push = false;
+    mobile = false;
     r = await tx.insert(notifications).values(row).onConflictDoNothing();
     if (!r.rowCount) return;
   } else if (!r.rowCount) return;
   // held back by the quiet hours; the rest of a burst would not have popped up anyway
   if (quiet && (!burstKey || row.burstHead)) await holdForDigest(tx, ctx, userId, quiet);
   await recordWritten(tx, ctx, notifications, row);
+  if (mobile) await queuePhonePush(tx, ctx, userId, { ...row, kind: kindKey });
   await publish(tx, ctx, {
     entity: 'notification',
     entityId: row.id,

@@ -2,8 +2,11 @@
 // reports, external identities and identity issues.
 import {
   BindIdentityRequest,
+  CollectStatusList,
   PreviewTriggerRequest,
   ResolveIdentityIssueRequest,
+  IdentityIssueList,
+  IdentityIssueRow,
   ResolveUnmatchedRequest,
   SaveTriggerRequest,
   DeleteConfigQuery,
@@ -72,8 +75,10 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
   );
 
   // 设置 → 来源采集
-  app.get('/v1/workspaces/:ws/intake/sources', { schema: { params: Ws } }, async (req) =>
-    ik.collectStatus(db, user(req), p<Static<typeof Ws>>(req).ws),
+  app.get(
+    '/v1/workspaces/:ws/intake/sources',
+    { schema: { params: Ws, response: { 200: CollectStatusList } } },
+    async (req) => ik.collectStatus(db, user(req), p<Static<typeof Ws>>(req).ws),
   );
   app.get('/v1/workspaces/:ws/intake/recent', { schema: { params: Ws } }, async (req) =>
     ik.recentIntake(db, user(req), p<Static<typeof Ws>>(req).ws),
@@ -100,12 +105,20 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
   app.delete('/v1/workspaces/:ws/identities/:id', { schema: { params: Item } }, async (req) =>
     ik.unbindIdentity(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id),
   );
-  app.get('/v1/workspaces/:ws/identity-issues', { schema: { params: Ws } }, async (req) =>
-    ik.listIdentityIssues(db, user(req), p<Static<typeof Ws>>(req).ws),
+  app.get(
+    '/v1/workspaces/:ws/identity-issues',
+    { schema: { params: Ws, response: { 200: IdentityIssueList } } },
+    async (req) => ik.listIdentityIssues(db, user(req), p<Static<typeof Ws>>(req).ws),
   );
   app.post(
     '/v1/workspaces/:ws/identity-issues/:id/resolve',
-    { schema: { params: Item, body: ResolveIdentityIssueRequest } },
+    {
+      schema: {
+        params: Item,
+        body: ResolveIdentityIssueRequest,
+        response: { 200: IdentityIssueRow },
+      },
+    },
     async (req) =>
       ik.resolveIdentityIssue(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id, req.body as never),
   );

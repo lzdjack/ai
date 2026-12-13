@@ -38,7 +38,8 @@ export function stepText(s: BrowserStep, t: Translate): string {
   });
 }
 
-export type Verdict = 'pass' | 'fail' | 'untested';
+/** later: done after the review, in the test environment; waiting: sent there, not retested yet */
+export type Verdict = 'pass' | 'fail' | 'untested' | 'later' | 'waiting';
 
 export interface VerifyRow {
   key: string;
@@ -50,6 +51,7 @@ export interface VerifyRow {
     | { kind: 'image'; name: string; label: string }
     | { kind: 'video'; side: 'before' | 'after'; from: number; to: number }
     | { kind: 'log' }
+    | { kind: 'release' }
     | null;
 }
 
@@ -66,8 +68,12 @@ export function clock(ms: number) {
 /** The checks that the test and browser rows already tell one by one. */
 const COVERED = /^(?:repro|browser)_/;
 
-/** The verification table: each step of the browser repro, each repro test, then the other checks. */
-export function verifyRows(r: RoundRecord, t: Translate): VerifyRow[] {
+/**
+ * The verification table: each step of the browser repro, each repro test, the other checks, then
+ * the retest in the test environment. `latest`: the round is the ticket's last one, so a round
+ * checked by tests alone still has that retest ahead of it.
+ */
+export function verifyRows(r: RoundRecord, t: Translate, latest = false): VerifyRow[] {
   const rows: VerifyRow[] = [];
   const side = (
     x: { ok: boolean; error: string | null; actual: string | null } | null,
@@ -129,6 +135,33 @@ export function verifyRows(r: RoundRecord, t: Translate): VerifyRow[] {
       actual: t('rv.ev.check_ran'),
       verdict: c.ok ? 'pass' : 'fail',
       evidence: { kind: 'log' },
+    });
+  const x = r.retest;
+  if (x)
+    rows.push({
+      key: 'retest',
+      plan: t('rv.ev.retest.plan'),
+      actual:
+        x.outcome === 'pending'
+          ? x.version
+            ? t(x.mine ? 'rv.ev.retest.sent_mine' : 'rv.ev.retest.sent', {
+                v: x.version,
+                who: x.tester,
+              })
+            : t(x.mine ? 'rv.ev.retest.wait_mine' : 'rv.ev.retest.wait', { who: x.tester })
+          : x.outcome === 'passed'
+            ? (x.comment ?? t('rv.ev.retest.passed_by', { who: x.tester }))
+            : t('rv.ev.retest.rejected', { text: x.comment ?? '' }),
+      verdict: x.outcome === 'pending' ? 'waiting' : x.outcome === 'passed' ? 'pass' : 'fail',
+      evidence: { kind: 'release' },
+    });
+  else if (latest && !r.browser && r.repos.length)
+    rows.push({
+      key: 'retest',
+      plan: t('rv.ev.retest.plan'),
+      actual: t('rv.ev.retest.later'),
+      verdict: 'later',
+      evidence: null,
     });
   return rows;
 }

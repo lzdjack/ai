@@ -1,6 +1,8 @@
-// /v1 routes of a workspace's own plugins (docs/06 §12.1 L1, L2).
+// /v1 routes of a workspace's own plugins (docs/06 §12.1 L1, L2) and its external markets (§12.6 第 2 条).
 import {
+  AddMarketRequest,
   CheckYamlRequest,
+  ModuleRevQuery,
   ProbeMcpRequest,
   SaveMcpRequest,
   SaveYamlRequest,
@@ -12,6 +14,7 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import * as own from '../service/custom-plugin-service.ts';
+import * as markets from '../service/plugin-market-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
@@ -80,4 +83,28 @@ export function customPluginRoutes(
     await own.deleteCustom(db, s, user(req), p(req).ws, p(req).id);
     return reply.code(204).send();
   });
+
+  // 外部市场 (06 §12.6 第 2 条)
+  const mk = '/v1/workspaces/:ws/plugin-markets';
+  const Market = Type.Object({ ws: uuid, id: uuid });
+  app.get(mk, { schema: { params: Workspace } }, async (req) =>
+    markets.listMarkets(db, user(req), p(req).ws),
+  );
+  app.post(mk, { schema: { params: Workspace, body: AddMarketRequest } }, async (req, reply) =>
+    reply
+      .code(201)
+      .send(await markets.addMarket(db, s, user(req), p(req).ws, req.body as AddMarketRequest)),
+  );
+  app.post(`${mk}/:id/sync`, { schema: { params: Market } }, async (req) =>
+    markets.syncMarketNow(db, s, user(req), p(req).ws, p(req).id),
+  );
+  app.delete(
+    `${mk}/:id`,
+    { schema: { params: Market, querystring: ModuleRevQuery } },
+    async (req, reply) => {
+      const { rev } = req.query as ModuleRevQuery;
+      await markets.removeMarket(db, user(req), p(req).ws, p(req).id, rev);
+      return reply.code(204).send();
+    },
+  );
 }

@@ -45,6 +45,43 @@ function fixSealedRefs(dir: string) {
   return fixed;
 }
 
+/** swagger_parser writes a tagged union's kinds (`class MessageBlockMessageBlockText extends MessageBlock implements
+ *  MessageBlockText`) without the `@JsonKey(name: 'fallback_text')` its own model of the kind has, so they read
+ *  `fallbackText` and fail on every snake_case field (M3c-3): give each field the key its model has. */
+function fixSealedKeys(dir: string) {
+  let fixed = 0;
+  const snake = (s: string) =>
+    s.replace(/[A-Z]/g, (c, i: number) => (i ? '_' : '') + c.toLowerCase());
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.dart'))) {
+    const file = path.join(dir, f);
+    const src = fs.readFileSync(file, 'utf8');
+    const out = src.replace(
+      /^class \w+ extends \w+ implements (\w+) \{\n([\s\S]*?)^\}/gm,
+      (whole, kind: string, body: string) => {
+        const model = path.join(dir, `${snake(kind)}.dart`);
+        if (!fs.existsSync(model)) return whole;
+        const keys = new Map<string, string>();
+        for (const m of fs
+          .readFileSync(model, 'utf8')
+          .matchAll(/^ {2}(@JsonKey\([^\n]*\))\n {2}final [^\n;]+ (\w+);$/gm))
+          keys.set(m[2]!, m[1]!);
+        const next = body.replace(
+          /^ {2}@override\n {2}final ([^\n;]+) (\w+);$/gm,
+          (field, _t: string, name: string) => {
+            const key = keys.get(name);
+            if (!key) return field;
+            fixed++;
+            return `  ${key}\n${field}`;
+          },
+        );
+        return whole.replace(body, next);
+      },
+    );
+    if (out !== src) fs.writeFileSync(file, out);
+  }
+  return fixed;
+}
+
 /** `auth.email.placeholder` → `authEmailPlaceholder`; gen-l10n wants Dart identifiers. */
 export const arbKey = (k: string) =>
   k
@@ -87,6 +124,7 @@ function genL10n() {
 const t0 = Date.now();
 sh('dart', ['run', 'swagger_parser']);
 const sealed = fixSealedRefs(path.join(APP, 'lib/api/models'));
+const sealedKeys = fixSealedKeys(path.join(APP, 'lib/api/models'));
 const theme = readTheme(path.join(ROOT, 'tokens/theme.css'));
 fs.mkdirSync(path.join(APP, 'lib/gen'), { recursive: true });
 fs.writeFileSync(
@@ -99,5 +137,5 @@ for (const f of ['app-logo.svg', 'dock-chat.svg', 'dock-release.svg'])
   fs.copyFileSync(path.join(ROOT, 'packages/ui-kit/src/assets', f), path.join(APP, 'assets', f));
 sh('dart', ['run', 'build_runner', 'build', '--delete-conflicting-outputs']);
 console.log(
-  `手机端生成完成：接口客户端（修正联合类型引用 ${sealed} 处）、token、词条 ${words} 条，${Math.round((Date.now() - t0) / 1000)}s`,
+  `手机端生成完成：接口客户端（修正联合类型引用 ${sealed} 处、字段名 ${sealedKeys} 处）、token、词条 ${words} 条，${Math.round((Date.now() - t0) / 1000)}s`,
 );

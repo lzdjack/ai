@@ -8,6 +8,7 @@
 // renderer's dev server (CC_WEB_PORT, default 4300, which also proxies /v1 to cc-app). A package
 // updates itself (updater.ts). The window draws no system title bar on macOS and Windows: the page's
 // top bar is the title bar, with the window buttons inside it (07 M2m).
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,8 +25,12 @@ import {
   shell,
   type IpcMainInvokeEvent,
 } from 'electron';
+import type { LocalRunnerRole, LocalRunnerTool } from '@cloudcraft/core-protocol';
 import messages from '../../../../i18n/zh-CN.json';
-import { CHANNEL, titleBarOf } from '../bridge.ts';
+import { CHANNEL, HOME_ARG, RUNNER_ARG, titleBarOf } from '../bridge.ts';
+import { scanFolders } from '@cloudcraft/kernel-git/local';
+import { localRunners } from './local-runner.ts';
+import { guardPage } from './page-guard.ts';
 import { startUpdater, type Updater } from './updater.ts';
 
 const SCHEME = 'cloudcraft';
@@ -50,14 +55,14 @@ function packageSetup(): PackageSetup {
 
 const SETUP = packageSetup();
 
+/** the local data directory of development (docs/07 §3) */
+const devData = () => process.env.CC_DATA_DIR || path.join(os.homedir(), '.cloudcraft-dev');
+
 function pageUrl(): string {
   if (process.env.CC_DESKTOP_URL) return process.env.CC_DESKTOP_URL;
   if (SETUP.server_url) return SETUP.server_url;
   // only CC_WEB_PORT is read from the local env file, like the renderer's vite.config.ts
-  const envFile = path.join(
-    process.env.CC_DATA_DIR || path.join(os.homedir(), '.cloudcraft-dev'),
-    '.env',
-  );
+  const envFile = path.join(devData(), '.env');
   const fileEnv = fs.existsSync(envFile) ? parseEnv(fs.readFileSync(envFile, 'utf8')) : {};
   return `http://127.0.0.1:${Number(process.env.CC_WEB_PORT || fileEnv.CC_WEB_PORT || 4300)}/`;
 }
@@ -125,6 +130,74 @@ function writeStore(s: Record<string, string>) {
   const tmp = `${storeFile()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 });
   fs.renameSync(tmp, storeFile());
+}
+
+// ---------- the executors built in (M3j) ----------
+
+/** set once the app is ready (its profile directory follows its name); none without executors to run */
+let runners: ReturnType<typeof localRunners> | null = null;
+
+function computerName(): string {
+  if (process.platform === 'darwin')
+    try {
+      const name = execFileSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).trim();
+      if (name) return name.slice(0, 40);
+    } catch {
+      // the host name below
+    }
+  return os
+    .hostname()
+    .replace(/\.local$/, '')
+    .slice(0, 40);
+}
+const COMPUTER = computerName();
+
+/** the checkout the client runs from in development: where pnpm-workspace.yaml is, above the app */
+function checkoutRoot(): string | null {
+  for (let d = app.getAppPath(); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, 'pnpm-workspace.yaml'))) return d;
+    if (path.dirname(d) === d) return null;
+  }
+}
+
+/**
+ * Where the executors come from: the checkout in development; in a package the copy in its resources
+ * with the tools their steps call (pack-local-runner.mjs). A package keeps their identities and data
+ * beside the app's profile, not in it: steps never read the profile, and it holds the page's session.
+ */
+function runnerSource() {
+  if (!app.isPackaged) {
+    const root = checkoutRoot();
+    return root
+      ? {
+          root,
+          base: path.join(devData(), 'desktop-runner'),
+          // the dev secrets beside the data
+          denyRead: [path.join(devData(), '.env')],
+        }
+      : null;
+  }
+  const root = path.join(process.resourcesPath, 'executor');
+  if (!fs.existsSync(root)) return null;
+  return {
+    root,
+    tools: path.join(process.resourcesPath, 'tools'),
+    base: path.join(path.dirname(app.getPath('userData')), 'CloudCraft Runner'),
+    denyRead: [],
+  };
+}
+
+function startRunners() {
+  const from = runnerSource();
+  if (!from) return;
+  runners = localRunners({
+    ...from,
+    server: PAGE.origin,
+    // the page's session lives in the app's profile
+    denyRead: [app.getPath('userData'), ...from.denyRead],
+    changed: (ws, s) => win?.webContents.send(CHANNEL.runnerChanged, ws, s),
+    openExternal: (url) => void shell.openExternal(url),
+  });
 }
 
 // ---------- calls from the page ----------
@@ -219,10 +292,56 @@ handle(CHANNEL.saveFile, async (name: string, data: Uint8Array) => {
   return 'saved';
 });
 
+const runnerOf = () => {
+  if (!runners) throw new Error('no executors in this build');
+  return runners;
+};
+const wsArg = (v: unknown) => text(v, 64);
+handle(CHANNEL.runnerStatus, (ws: string) => runnerOf().status(wsArg(ws)));
+handle(CHANNEL.runnerCheck, (ws: string) => runnerOf().check(wsArg(ws)));
+handle(CHANNEL.runnerStart, (ws: string, tokens: Record<string, unknown>) => {
+  const t: Partial<Record<LocalRunnerRole, string>> = {};
+  for (const role of ['bot', 'release'] as const)
+    if (tokens?.[role] !== undefined) t[role] = text(tokens[role], 200);
+  runnerOf().start(wsArg(ws), t);
+});
+handle(CHANNEL.runnerFail, (ws: string, detail: string) =>
+  runnerOf().fail(wsArg(ws), text(detail, 4000)),
+);
+handle(CHANNEL.runnerResume, (ws: string) => runnerOf().resume(wsArg(ws)));
+handle(CHANNEL.runnerInstall, (tool: string) =>
+  runnerOf().install(text(tool, 10) as LocalRunnerTool),
+);
+
+// 本机代码目录 (M3k): folders are picked in the system window; only those (and ones allowed before)
+// can be handed to the Bot executor
+const picked = new Set<string>();
+const rootsArg = (v: unknown) => {
+  if (!Array.isArray(v) || v.length > 50) throw new Error('bad argument');
+  return v.map((r) => text(r, 1000));
+};
+handle(CHANNEL.runnerBot, (ws: string) => runnerOf().botExecutor(wsArg(ws)));
+handle(CHANNEL.runnerFingerprints, (ws: string) => runnerOf().fingerprints(wsArg(ws)));
+handle(CHANNEL.folderPick, async () => {
+  const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] });
+  const p = r.canceled ? null : (r.filePaths[0] ?? null);
+  if (p) picked.add(p);
+  return p;
+});
+handle(CHANNEL.folderScan, (roots: unknown) =>
+  scanFolders(rootsArg(roots).filter((r) => path.isAbsolute(r))),
+);
+handle(CHANNEL.folderAllow, (ws: string, roots: unknown) =>
+  runnerOf().allow(wsArg(ws), rootsArg(roots), picked),
+);
+
 // ---------- the window ----------
 
 /** the top bar's height in the page (shell.css .cc-topbar) */
 const TOP_BAR = 64;
+
+/** a duration in seconds from the environment, else the default */
+const seconds = (name: string, fallback: number) => Number(process.env[name]) || fallback;
 
 /** macOS: the traffic lights inside the top bar; Windows: its buttons drawn over its right end */
 function chrome(): Electron.BrowserWindowConstructorOptions {
@@ -244,6 +363,14 @@ function createWindow() {
     ...chrome(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      ...(runners
+        ? {
+            additionalArguments: [
+              RUNNER_ARG + encodeURIComponent(COMPUTER),
+              HOME_ARG + encodeURIComponent(os.homedir()),
+            ],
+          }
+        : {}),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -267,6 +394,21 @@ function createWindow() {
   win.on('closed', () => {
     win = null;
     pageListens = false;
+  });
+  // never a blank window: the error page when the workbench is not on screen (01「桌面客户端出错页」)
+  guardPage(win, {
+    page: PAGE,
+    t: (key, values) =>
+      Object.entries(values ?? {}).reduce(
+        (s, [k, v]) => s.replaceAll(`{${k}}`, String(v)),
+        (messages as Record<string, string>)[key] ?? key,
+      ),
+    // unpackaged, getVersion() is Electron's
+    version: app.isPackaged ? app.getVersion() : undefined,
+    loadSeconds: seconds('CC_DESKTOP_LOAD_SECONDS', 20),
+    retrySeconds: seconds('CC_DESKTOP_RETRY_SECONDS', 10),
+    blankSeconds: seconds('CC_DESKTOP_BLANK_SECONDS', 15),
+    hungSeconds: seconds('CC_DESKTOP_HUNG_SECONDS', 30),
   });
   void win.loadURL(PAGE.href);
 }
@@ -337,6 +479,7 @@ void app.whenReady().then(() => {
       tell,
     });
   setMenu();
+  startRunners();
   createWindow();
   // macOS: clicking the Dock icon with no window open
   app.on('activate', () => {
@@ -344,6 +487,7 @@ void app.whenReady().then(() => {
     else show();
   });
 });
+app.on('before-quit', () => runners?.stopAll());
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

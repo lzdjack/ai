@@ -9,6 +9,7 @@ import { loadConfig } from '@cloudcraft/config';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { DEMO_NAMESPACE, DEMO_REPOS, withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
+import { ensurePlugin } from './demo-project.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 const c = loadConfig();
@@ -35,6 +36,7 @@ await withSim(c, async (simBase) => {
   const ok: string[] = [];
   try {
     console.log('▶ 连接器');
+    await ensurePlugin(call, ws, 'connector-gitlab');
     const bot = await botToken(simBase);
     const v = await call('POST', `${ws}/connectors/verify`, {
       plugin_id: 'connector-gitlab',

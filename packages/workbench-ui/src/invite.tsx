@@ -6,6 +6,7 @@ import {
   findInvitation,
   type InvitationPreview,
   type Me,
+  type MyGroup,
   type WorkspaceSummary,
 } from '@cloudcraft/core-protocol';
 import {
@@ -391,6 +392,9 @@ export function AccountMenu(p: {
   onInvitation: (invitation: string) => void;
   /** 企业管理后台 ↗: only passed for a team workspace the caller may manage (06 §10.1) */
   onAdmin?: (() => void) | undefined;
+  /** 集团管理后台 ↗ (M3q): the groups the person looks after or is asked to, whatever the workspace */
+  groups?: MyGroup[] | undefined;
+  onGroup?: ((groupId: string) => void) | undefined;
   onLogout: () => void;
 }) {
   const t = useT();
@@ -555,6 +559,27 @@ export function AccountMenu(p: {
               <ExternalIcon width={13} height={13} className="inv-ck" />
             </button>
           ) : null}
+          {p.onGroup
+            ? p.groups?.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  role="menuitem"
+                  className="row g10 inv-mi"
+                  onClick={() => {
+                    setOpen(false);
+                    p.onGroup!(g.id);
+                  }}
+                >
+                  <LayersIcon width={15} height={15} />
+                  <span className="f13 w6 grow ell">{t('inv.menu.group', { name: g.name })}</span>
+                  {g.status === 'pending' ? (
+                    <span className="cc-tag cc-tag-o">{t('inv.menu.group_pending')}</span>
+                  ) : null}
+                  <ExternalIcon width={13} height={13} className="inv-ck" />
+                </button>
+              ))
+            : null}
           <button
             type="button"
             role="menuitem"

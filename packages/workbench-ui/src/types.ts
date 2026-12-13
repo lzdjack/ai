@@ -81,24 +81,40 @@ export interface SecondReviewVM {
   canAct: boolean;
 }
 
+/** A check that did not hold where the template only reminds (06 §5.7). */
+export interface FailedCheckVM {
+  label: string;
+  /** 仓库 expense-web */
+  repo: string | null;
+  /** the first error of its log */
+  line: string | null;
+}
+
 export interface DeliveryVM {
   round: number;
   by: string;
   at: string;
   rootCause: string;
+  /** the Bot's account of what it changed; a person's hand-over says it in notes */
+  change?: string;
   /** answer to last round's rejection */
   response?: string;
   responseHandled?: boolean;
   /** the last round has a change to compare with */
   diffFromLast?: boolean;
-  /** a person's hand-over without screenshots has none */
+  /** only a round replayed in the browser has them */
   before?: EvidenceShotVM;
   after?: EvidenceShotVM;
+  /** verified by tests alone: the repro test files, run before and after the fix */
+  reproTests?: string[];
   /** a person's hand-over: what they changed and how they tried it */
   notes?: { label: string; text: string }[];
   /** where the Bot verified, e.g. test environment · version · role */
   verifiedOn: string;
-  checks: { label: string; untested?: boolean }[];
+  /** the checks that held */
+  checks: { label: string }[];
+  /** the ones that did not, let through for the reviewer to decide */
+  failed?: FailedCheckVM[];
   files: { count: number; add: number; del: number };
   mr: string;
   skills: string[];
@@ -123,9 +139,18 @@ export interface CitationVM {
   round: number | null;
 }
 
+/** a step on a round's bar: done, at it now, stopped here (the Bot asked), waiting to start, not reached */
+export type StepState = 'done' | 'now' | 'warn' | 'wait' | 'todo';
+
 export type FlowItemVM =
   | { kind: 'divider'; text: string; tone?: 'orange' }
-  | { kind: 'user'; text: string; note: string }
+  | {
+      kind: 'user';
+      text: string;
+      note: string;
+      /** pictures sent back with the comment (M3d-3, from the phone) */
+      shots?: { id: string; label: string; image?: string }[];
+    }
   /** a note sent to the Bot while it works, and what became of it (PC-工单-修复中) */
   | {
       kind: 'supplement';
@@ -136,14 +161,15 @@ export type FlowItemVM =
     }
   | {
       kind: 'bot';
+      round: number;
       steps: string[];
       /** e.g. 42 */
       minutes: number;
       delivery?: DeliveryVM;
       /** sha null: no code change to approve, the ticket is closed (确认结单) */
       review?: { sha: string | null };
-      /** per step: done, stopped here (the Bot asked), waiting to start, not reached; all done when left out */
-      stepStates?: ('done' | 'warn' | 'wait' | 'todo')[];
+      /** per step: see StepState; all done when left out */
+      stepStates?: StepState[];
       /** in place of the time taken, e.g. 已暂停 · 等你回复 */
       note?: string;
       /** 独立复核 as the last step: its state, and how many doubts */

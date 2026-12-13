@@ -1,15 +1,16 @@
-// Connectors a connector service gives (docs/06 §12.5, M2u-3): the official integrations (GitLab, Jira,
-// Tita, Apollo) run as an MCP service of their own, and each connector type of its catalog
-// (`cloudcraft://connectors`) stands here as a connector plugin under the same id, so connectors,
+// Connectors of connector types a plugin's service implements (docs/06 §12.5, §12.7 第 6 条): a type in a
+// plugin's manifest (`contributes.connectors`) stands here as a connector plugin under its id, so connectors,
 // repositories and release settings made with it keep working. The service keeps nothing: each call
 // brings the connector's settings and credentials in `_meta["cloudcraft/connection"]`. Only the server
 // calls it; the release executor has its steps on such a connector done here (provider-call).
 import {
-  CATALOG_URI,
   CONNECTION_META,
-  Catalog,
+  hasSealed,
+  isSealed,
+  SEAL_ANSWER,
   MERGE_REFUSAL_FIELD,
   MergeRefused,
+  REQUIRED_SLOTS,
   ROLLBACK_SLOTS,
   SLOT_SCHEMAS,
   fillTemplate,
@@ -29,17 +30,28 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { TSchema } from 'typebox';
 import Value from 'typebox/value';
-import { mcpCall, McpError, mcpResource, mcpTools, type McpTarget } from './mcp-client.ts';
-import { servedModules, type ServedModule } from './served-modules.ts';
+import { mcpCall, McpError, type McpTarget, type RemoteTool } from './mcp-client.ts';
 
 type Obj = Record<string, unknown>;
-const REFUSALS: MergeRefusal[] = ['conflict', 'head_changed', 'forbidden', 'not_open', 'other'];
+const REFUSALS: MergeRefusal[] = [
+  'conflict',
+  'head_changed',
+  'forbidden',
+  'not_open',
+  'dirty_checkout',
+  'other',
+];
 /** a page of reports with their descriptions is larger than a tool's answer to a person */
 const SLOT_ANSWER_LIMIT = 1_500_000;
 
 /** Connectors the release executor can't call itself: its steps on them are done by the server. */
 const served = new WeakSet<ConnectorPlugin>();
 export const isServed = (p: ConnectorPlugin) => served.has(p);
+/** a connector of the core's own whose steps the server does too (本机代码目录, local-folders.ts) */
+export function serveOnServer<T extends ConnectorPlugin>(p: T): T {
+  served.add(p);
+  return p;
+}
 
 /** A release connector of a service publishes by links to the built files, not by their bytes. */
 export interface ServedRelease extends ReleaseProviderConnector {
@@ -63,7 +75,10 @@ const ofCtx = (ctx: ReleaseContext): Connection => ({
   target: ctx.target,
 });
 
-function caller(target: McpTarget, timeoutMs: number, tools: Map<ServiceSlot, string>) {
+/** Where the service is for one call: a plugin's own is reached with a credential signed for it. */
+export type Reach = () => McpTarget;
+
+function caller(reach: Reach, timeoutMs: number, tools: Map<ServiceSlot, string>) {
   return async <S extends ServiceSlot>(
     slot: S,
     c: Connection,
@@ -71,14 +86,16 @@ function caller(target: McpTarget, timeoutMs: number, tools: Map<ServiceSlot, st
   ): Promise<SlotResult<S>> => {
     const name = tools.get(slot);
     if (!name) throw new Error(`the connector service does not fill ${slot}`);
+    // 数据加密 (M3r): the way to the code made with a sealed token comes back sealed by the executor
+    const sealAnswer = slot === 'code.git_auth@1' && hasSealed(c);
     let r;
     try {
       r = await mcpCall(
-        target,
+        reach(),
         timeoutMs,
         name,
         args as Obj,
-        { [CONNECTION_META]: c },
+        { [CONNECTION_META]: c, ...(sealAnswer ? { [SEAL_ANSWER]: true } : {}) },
         SLOT_ANSWER_LIMIT,
       );
     } catch (e) {
@@ -93,6 +110,7 @@ function caller(target: McpTarget, timeoutMs: number, tools: Map<ServiceSlot, st
         throw new MergeRefused(why, text);
       throw new Error(text);
     }
+    if (sealAnswer && isSealed(r.structuredContent)) return r.structuredContent as never;
     if (!Value.Check(SLOT_SCHEMAS[slot][1], r.structuredContent))
       throw new Error(`the connector service answered ${slot} with something else`);
     return r.structuredContent as SlotResult<S>;
@@ -155,6 +173,15 @@ function codeSource(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boole
       call('code.get_mr@1', { config, credential }, { repo, iid }),
     mergeMergeRequest: (config, credential, repo, iid, o) =>
       call('code.merge@1', { config, credential }, { repo, iid, ...o }),
+    // optional: without them the core's record is what counts and the platform keeps the request
+    closeMergeRequest: async (config, credential, repo, iid) => {
+      if (has('code.close_mr@1'))
+        await call('code.close_mr@1', { config, credential }, { repo, iid });
+    },
+    deleteBranch: async (config, credential, repo, branch) => {
+      if (has('code.delete_branch@1'))
+        await call('code.delete_branch@1', { config, credential }, { repo, branch });
+    },
     isAncestor: async (config, credential, repo, ancestor, descendant) =>
       (await call('code.is_ancestor@1', { config, credential }, { repo, ancestor, descendant }))
         .is_ancestor,
@@ -217,30 +244,21 @@ function release(t: ConnectorType, call: Call, has: (s: ServiceSlot) => boolean)
 }
 
 /**
- * What the service has: its connector types, each as a plugin calling the service's slots, and the
- * plugins it serves whole (served-modules.ts).
+ * Each connector type as a connector plugin calling the service's tools that fill its slots: those
+ * naming it in `_meta["cloudcraft/connector"]`.
  */
-export async function serviceCatalog(
-  target: McpTarget,
+export function typeConnectors(
+  types: readonly ConnectorType[],
+  tools: readonly Pick<RemoteTool, 'name' | 'slot' | 'connector'>[],
+  reach: Reach,
   timeoutMs: number,
-): Promise<{ connectors: ConnectorPlugin[]; modules: ServedModule[] }> {
-  const res = await mcpResource(target, timeoutMs, CATALOG_URI);
-  let catalog: unknown = null;
-  try {
-    catalog = typeof res?.text === 'string' ? JSON.parse(res.text) : null;
-  } catch {
-    /* checked below */
-  }
-  if (!Value.Check(Catalog, catalog))
-    throw new Error(`the connector service has no catalog of connectors (${CATALOG_URI})`);
-  const tools = await mcpTools(target, timeoutMs);
-  const out: ConnectorPlugin[] = [];
-  for (const t of catalog.connectors) {
+): ConnectorPlugin[] {
+  return types.map((t) => {
     const own = new Map<ServiceSlot, string>();
     for (const x of tools)
       if (x.connector === t.id && x.slot && isSlot(x.slot)) own.set(x.slot, x.name);
     const has = (s: ServiceSlot) => own.has(s);
-    const call = caller(target, timeoutMs, own);
+    const call = caller(reach, timeoutMs, own);
     const p =
       t.category === 'code_source'
         ? codeSource(t, call, has)
@@ -248,9 +266,22 @@ export async function serviceCatalog(
           ? ticketSource(t, call, has)
           : release(t, call, has);
     served.add(p);
-    out.push(p);
-  }
-  return { connectors: out, modules: servedModules(catalog.modules ?? [], tools) };
+    return p;
+  });
+}
+
+/** The slots of a connector type its service does not fill, of those it must (REQUIRED_SLOTS). */
+export function missingSlots(
+  t: ConnectorType,
+  tools: readonly Pick<RemoteTool, 'slot' | 'connector'>[],
+): ServiceSlot[] {
+  const own = new Set(tools.filter((x) => x.connector === t.id).map((x) => x.slot));
+  const rollback = ROLLBACK_SLOTS.filter((x) => own.has(x));
+  return [
+    ...REQUIRED_SLOTS[t.category].filter((x) => !own.has(x)),
+    // rollback is all of its slots or none
+    ...(rollback.length ? ROLLBACK_SLOTS.filter((x) => !own.has(x)) : []),
+  ];
 }
 
 export const isServedRelease = (p: ConnectorPlugin): p is ServedRelease =>

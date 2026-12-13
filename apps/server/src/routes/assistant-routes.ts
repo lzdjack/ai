@@ -4,8 +4,10 @@ import {
   AnswerQuestionRequest,
   AskGlobalAiRequest,
   AskTicketAiRequest,
+  AssistantActionView,
   ResolveAssistantActionRequest,
   RetryRoundRequest,
+  TicketAiThread,
   TicketDetail,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -62,14 +64,22 @@ export function assistantRoutes(
       return retryRound(db, user(req), ws, id, req.body as RetryRoundRequest);
     },
   );
-  app.get(`${T}/ai`, { schema: { params: Item } }, async (req) => {
-    const { ws, id } = req.params as Static<typeof Item>;
-    return ticketAiThread(db, global, user(req), ws, id);
-  });
-  app.post(`${T}/ai`, { schema: { params: Item, body: AskTicketAiRequest } }, async (req) => {
-    const { ws, id } = req.params as Static<typeof Item>;
-    return askTicketAi(db, global, user(req), ws, id, req.body as AskTicketAiRequest);
-  });
+  app.get(
+    `${T}/ai`,
+    { schema: { params: Item, response: { 200: TicketAiThread } } },
+    async (req) => {
+      const { ws, id } = req.params as Static<typeof Item>;
+      return ticketAiThread(db, global, user(req), ws, id);
+    },
+  );
+  app.post(
+    `${T}/ai`,
+    { schema: { params: Item, body: AskTicketAiRequest, response: { 200: TicketAiThread } } },
+    async (req) => {
+      const { ws, id } = req.params as Static<typeof Item>;
+      return askTicketAi(db, global, user(req), ws, id, req.body as AskTicketAiRequest);
+    },
+  );
 
   // ---------- the global assistant (M2d-1) ----------
   const G = '/v1/workspaces/:ws/assistant';
@@ -92,7 +102,13 @@ export function assistantRoutes(
   );
   app.post(
     `${G}/actions/:id/resolve`,
-    { schema: { params: Item, body: ResolveAssistantActionRequest } },
+    {
+      schema: {
+        params: Item,
+        body: ResolveAssistantActionRequest,
+        response: { 200: AssistantActionView },
+      },
+    },
     async (req) => {
       const { ws, id } = req.params as Static<typeof Item>;
       return resolveAction(

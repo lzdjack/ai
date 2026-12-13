@@ -21,9 +21,12 @@ import '../l10n/app_localizations.dart';
 bool _isAppLink(String url) => url.startsWith('cloudcraft://');
 
 class PluginWebView extends ConsumerStatefulWidget {
-  const PluginWebView({super.key, required this.page, required this.opening, required this.onUnbuilt});
+  const PluginWebView({super.key, required this.page, required this.opening, required this.onUnbuilt, this.focus});
   final PluginPage page;
   final PluginOpening opening;
+
+  /// what the page opens on (a rollback from the release page); null: its own start
+  final String? focus;
 
   /// a page of the workbench the phone does not have yet (「插件设置」, 我的账号, 执行器)
   final VoidCallback onUnbuilt;
@@ -93,11 +96,11 @@ class _PluginWebViewState extends ConsumerState<PluginWebView> {
       'ccAppHost.open(${jsonEncode({
         'app_url': widget.page.sandboxUrl,
         'html': widget.opening.html,
-        'context': widget.opening.context,
+        'context': {...widget.opening.context, 'focus': widget.focus},
         'dark': look.dark,
         'skin': null,
         'locale': look.locale,
-        'focus': null,
+        'focus': widget.focus,
         'safe_area': {'top': 0, 'right': 0, 'bottom': 0, 'left': 0},
         'texts': {'no_project': L.of(context).plAppNoProject},
       })})',

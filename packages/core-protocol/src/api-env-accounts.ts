@@ -3,6 +3,7 @@
 // the data permission people granted it. The secret itself is sealed (06 §2.10, bot_exec domain) and
 // only reaches an executor as an envelope; the Bot's sign-in result is written back to the account.
 import { Type, type Static } from 'typebox';
+import { CredentialEnvelope } from './connectors.ts';
 
 export const ENV_CREDENTIAL_TYPES = ['password', 'cookie'] as const;
 export const DATA_PERMISSIONS = ['read_only', 'read_write'] as const;
@@ -23,7 +24,9 @@ export const CreateEnvAccountRequest = Type.Object(
     /** required for a password; a cookie's account is recognised by the Bot */
     account_name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
     /** the password, or the cookie as a Cookie header string or a JSON export */
-    secret: Type.String({ minLength: 1, maxLength: 16000 }),
+    secret: Type.Optional(Type.String({ minLength: 1, maxLength: 16000 })),
+    /** 数据加密 on: the same sealed on the client to the workspace key (`{ secret }`), in its place */
+    sealed_secret: Type.Optional(CredentialEnvelope),
     data_permission: DataPermission,
   },
   { additionalProperties: false },
@@ -37,6 +40,7 @@ export const UpdateEnvAccountRequest = Type.Object(
     /** a new secret replaces the old one (the old ciphertext is destroyed); left out keeps it */
     credential_type: Type.Optional(CredentialType),
     secret: Type.Optional(Type.String({ minLength: 1, maxLength: 16000 })),
+    sealed_secret: Type.Optional(CredentialEnvelope),
     data_permission: Type.Optional(DataPermission),
   },
   { additionalProperties: false },
@@ -74,6 +78,20 @@ export const EnvLoginTarget = Type.Object({
   credential_ref: Type.String({ format: 'uuid' }),
 });
 export type EnvLoginTarget = Static<typeof EnvLoginTarget>;
+
+/**
+ * An account of the step's environment the Bot may sign in as while it works (06 §5.2 browser_login):
+ * the model only sees the role and the account name; the host fetches the secret by credential_ref.
+ */
+export const BotEnvAccount = Type.Object({
+  role: Type.String(),
+  account_name: Type.Optional(Type.String()),
+  credential_type: CredentialType,
+  credential_ref: Type.String({ format: 'uuid' }),
+  /** 只能查看: controls that change data are refused while signed in as it */
+  read_only: Type.Boolean(),
+});
+export type BotEnvAccount = Static<typeof BotEnvAccount>;
 
 export const EnvLoginResult = Type.Object({
   credential_ref: Type.String({ format: 'uuid' }),

@@ -11,6 +11,7 @@ import {
   CheckIcon,
   ClockIcon,
   LinkIcon,
+  LoaderIcon,
   MessageQuestionIcon,
   PaperclipIcon,
   Pill,
@@ -25,7 +26,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { ConfirmCard } from './assistant-card.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
-import { Checkbox } from './review-parts.tsx';
+import { Checkbox, FailedChecks } from './review-parts.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
 import type { AssistantActionView } from '@cloudcraft/core-protocol';
@@ -38,6 +39,27 @@ import type {
   SourceRecallVM,
   TicketDetailVM,
 } from './types.ts';
+
+/** A labelled line of the delivery card: 根因, 改法, 验证 (PC-交付卡-根因改法与验证). */
+function DeliveryRow(p: { label: string; children: ReactNode }) {
+  return (
+    <div className="wb-delivery-row">
+      <b>{p.label}</b>
+      <div className="wb-delivery-text">{p.children}</div>
+    </div>
+  );
+}
+
+function Check({ c }: { c: DeliveryVM['checks'][number] }) {
+  return (
+    <div className="wb-step is-strong">
+      <span className="ck">
+        <CheckIcon />
+      </span>
+      {c.label}
+    </div>
+  );
+}
 
 function Shot(p: { shot: EvidenceShotVM; after: boolean; onOpen?: () => void }) {
   const t = useT();
@@ -150,24 +172,25 @@ function Delivery({
   return (
     <div className="card wb-delivery">
       <div className="row g8">
-        <span className="f15 w7 grow">{t('wb.delivery.title', { round: d.round })}</span>
+        <span className="f15 w7 grow">
+          {d.failed
+            ? t('wb.delivery.title_unchecked', { round: d.round, n: d.failed.length })
+            : t('wb.delivery.title', { round: d.round })}
+        </span>
         <span className="f12 t3">
           {d.by} · {d.at}
         </span>
       </div>
       <div className="f13 t2 wb-delivery-body">
-        <b>{t('wb.delivery.root_cause')}</b>
-        {d.rootCause}
+        <DeliveryRow label={t('wb.delivery.root_cause')}>{d.rootCause}</DeliveryRow>
+        {d.change ? <DeliveryRow label={t('wb.delivery.change')}>{d.change}</DeliveryRow> : null}
         {d.notes?.map((n) => (
-          <div key={n.label} className="wb-delivery-note">
-            <b>{n.label}</b>
+          <DeliveryRow key={n.label} label={n.label}>
             {n.text}
-          </div>
+          </DeliveryRow>
         ))}
         {d.response ? (
-          <>
-            <br />
-            <b>{t('wb.delivery.response')}</b>
+          <DeliveryRow label={t('wb.delivery.response')}>
             {d.response}{' '}
             {d.responseHandled ? <span className="wb-ok">{t('wb.delivery.handled')}</span> : null}
             {d.diffFromLast ? (
@@ -175,22 +198,49 @@ function Delivery({
                 {t('wb.delivery.diff_from_last')}
               </button>
             ) : null}
-          </>
+          </DeliveryRow>
         ) : null}
-      </div>
-      <div className="row g14" style={{ marginTop: 12, alignItems: 'stretch' }}>
-        {d.before ? <Shot shot={d.before} after={false} onOpen={open('evidence')} /> : null}
-        {d.after ? <Shot shot={d.after} after onOpen={open('evidence')} /> : null}
-        <div className="col g6 grow" style={{ minWidth: 0 }}>
-          <span className="f11 t3 ell">{d.verifiedOn}</span>
-          {d.checks.map((c) => (
-            <div key={c.label} className={`wb-step ${c.untested ? 'is-untested' : 'is-strong'}`}>
-              <span className="ck">{c.untested ? '!' : <CheckIcon />}</span>
-              {c.label}
+        {d.before || d.after ? null : (
+          <DeliveryRow label={t('wb.delivery.verify')}>
+            <span className="f12 t3">{d.verifiedOn}</span>
+            <div className="wb-delivery-checks">
+              {d.checks.map((c) => (
+                <Check key={c.label} c={c} />
+              ))}
             </div>
-          ))}
-        </div>
+            {d.reproTests?.map((f) => (
+              <div key={f} className="row g8 f12 wb-delivery-test">
+                <span className="t3">{t('wb.delivery.repro_test')}</span>
+                <span className="mono grow ell">{f}</span>
+                {onOpen ? (
+                  <button type="button" className="wb-link rv-plain" onClick={open('code')}>
+                    {t('wb.delivery.open_test')}
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </DeliveryRow>
+        )}
       </div>
+      {d.before || d.after ? (
+        <div className="row g14" style={{ marginTop: 12, alignItems: 'stretch' }}>
+          {d.before ? <Shot shot={d.before} after={false} onOpen={open('evidence')} /> : null}
+          {d.after ? <Shot shot={d.after} after onOpen={open('evidence')} /> : null}
+          <div className="col g6 grow" style={{ minWidth: 0 }}>
+            <span className="f11 t3 ell">{d.verifiedOn}</span>
+            {d.checks.map((c) => (
+              <Check key={c.label} c={c} />
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {d.failed ? (
+        <FailedChecks failed={d.failed} onLog={onOpen ? () => onOpen(d.round, 'log') : undefined}>
+          <div className="f12 t3 wb-unheld-in" style={{ paddingTop: 6 }}>
+            {t('wb.check_failed.why')}
+          </div>
+        </FailedChecks>
+      ) : null}
       {d.second ? <DoubtBox s={d.second} calls={second} /> : null}
       <div className="row g10 wb-delivery-foot">
         <BranchIcon style={{ color: 'var(--text-3)' }} />
@@ -606,6 +656,15 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
     return (
       <div className="col" style={{ alignItems: 'flex-end', gap: 4 }}>
         <div className="wb-me">{item.text}</div>
+        {item.shots?.length ? (
+          <div className="row g8 wrap wb-me-shots">
+            {item.shots.map((s) => (
+              <span key={s.id} className="shot wb-shot wb-me-shot" title={s.label}>
+                {s.image ? <img src={s.image} alt={s.label} /> : null}
+              </span>
+            ))}
+          </div>
+        ) : null}
         <span className="f11 t3">{item.note}</span>
       </div>
     );
@@ -638,11 +697,13 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
             const st = item.stepStates?.[i] ?? 'done';
             return (
               <span
-                key={s}
-                className={`wb-step${st === 'warn' ? ' is-untested' : st === 'wait' ? ' is-wait' : st === 'todo' ? ' is-todo' : ''}`}
+                key={i}
+                className={`wb-step${st === 'warn' ? ' is-untested' : st === 'wait' ? ' is-wait' : st === 'todo' ? ' is-todo' : st === 'now' ? ' is-now' : ''}`}
               >
                 {st === 'wait' ? (
                   <ClockIcon width={14} height={14} />
+                ) : st === 'now' ? (
+                  <LoaderIcon width={14} height={14} />
                 ) : (
                   <span className="ck">
                     {st === 'done' ? <CheckIcon /> : st === 'warn' ? '!' : null}
@@ -654,7 +715,25 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
           })}
           {item.second ? <SecondStep s={item.second} /> : null}
           <span className="grow" />
-          <span className="f12 t3">{item.note ?? t('wb.flow.took', { min: item.minutes })}</span>
+          {item.note ? (
+            <span className="f12 t3">{item.note}</span>
+          ) : (
+            <span className="f12 t3">
+              {t('wb.flow.took', { min: item.minutes })}
+              {actions.onOpenRound ? (
+                <>
+                  {' · '}
+                  <button
+                    type="button"
+                    className="rv-plain wb-flow-log"
+                    onClick={() => actions.onOpenRound?.(item.round, 'log')}
+                  >
+                    {t('wb.flow.open_log')}
+                  </button>
+                </>
+              ) : null}
+            </span>
+          )}
         </div>
         {item.delivery ? (
           <Delivery d={item.delivery} onOpen={actions.onOpenRound} second={actions.second} />

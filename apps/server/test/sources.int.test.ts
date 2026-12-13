@@ -21,6 +21,7 @@ import { users, workspaceMembers, roleBindings, roles } from '../src/db/schema/i
 import { insertRow } from '../src/db/write.ts';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
+import { rpc, runnerKeys } from './runner-rpc.ts';
 
 const TOKEN = 'glpat-super-secret-91d0';
 const FILES: Record<string, Record<string, string>> = {
@@ -88,6 +89,8 @@ const fake: CodeSourceConnector = {
   openMergeRequest: () => Promise.reject(new Error('not used here')),
   getMergeRequest: () => Promise.reject(new Error('not used here')),
   mergeMergeRequest: () => Promise.reject(new Error('not used here')),
+  closeMergeRequest: () => Promise.resolve(),
+  deleteBranch: () => Promise.resolve(),
   isAncestor: () => Promise.resolve(false),
   toRepo(id: string) {
     return {
@@ -160,22 +163,20 @@ const ws = () => `/v1/workspaces/${A.workspaceId}`;
 
 /** Enrolls an executor with a real X25519 key pair: its auth header and private key. */
 async function enrollRunner(name: string) {
-  const keys = crypto.generateKeyPairSync('x25519');
+  const keys = runnerKeys();
   const { token } = await withWorkspaceTx(
     db,
     { userId: A.userId, workspaceId: A.workspaceId },
     (tx, ctx) => issueEnrollToken(tx, ctx, { name }),
   );
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
   const reg = await call('POST', RUNNER_PATHS.registerRunner, undefined, {
     enroll_token: token,
-    bot_exec_public_key: keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
-    secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
+    ...keys.fields,
   });
   return {
     id: reg.body.runner_id as string,
-    auth: `Runner ${reg.body.runner_id}:${secret}`,
-    pem: keys.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string,
+    auth: `Runner ${reg.body.runner_id}:${keys.secret}`,
+    pem: keys.execKey,
   };
 }
 
@@ -380,24 +381,19 @@ describe('连接器、仓库与凭据信封（P3）', () => {
   });
 
   it('信封：持有租约的执行器拿到只有自己私钥能开的凭据；不在本步的、租约丢了的都拿不到；每次下发都记账', async () => {
-    const keys = crypto.generateKeyPairSync('x25519');
+    const keys = runnerKeys();
     const { token } = await withWorkspaceTx(
       db,
       { userId: A.userId, workspaceId: A.workspaceId },
       (tx, ctx) => issueEnrollToken(tx, ctx, { name: 'r1' }),
     );
-    const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
     const reg = await call('POST', RUNNER_PATHS.registerRunner, undefined, {
       enroll_token: token,
-      bot_exec_public_key: keys.publicKey
-        .export({ type: 'spki', format: 'der' })
-        .toString('base64'),
-      secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
+      ...keys.fields,
     });
-    const auth = `Runner ${reg.body.runner_id}:${secret}`;
-    const hb = (
-      await call('POST', RUNNER_PATHS.heartbeatAndPoll, auth, { free_slots: 1, leases: [] })
-    ).body as unknown as HeartbeatResponse;
+    const auth = `Runner ${reg.body.runner_id}:${keys.secret}`;
+    const hb = (await rpc(server, auth, 'heartbeatAndPoll', { free_slots: 1, leases: [] }))
+      .body as unknown as HeartbeatResponse;
     const step = hb.assigned.find((s) => s.flow_instance_id === flow) as StepAssignment;
     const ref = step.repos[1]!.credential_ref!;
     const req = {
@@ -407,9 +403,9 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       secret_id: ref,
     };
 
-    const got = await call('POST', RUNNER_PATHS.fetchCredential, auth, req);
+    const got = await rpc(server, auth, 'fetchCredential', req);
     expect(got.status).toBe(200);
-    const pem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+    const pem = keys.execKey;
     expect(openFromServer(pem, got.body as unknown as CredentialEnvelope)).toEqual({
       git_http_header: `Authorization: Bearer ${TOKEN}`,
     });
@@ -420,12 +416,12 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     expect(() => openFromServer(other, got.body as unknown as CredentialEnvelope)).toThrow();
     expect(JSON.stringify(got.body)).not.toContain(TOKEN);
 
-    const notInStep = await call('POST', RUNNER_PATHS.fetchCredential, auth, {
+    const notInStep = await rpc(server, auth, 'fetchCredential', {
       ...req,
       secret_id: crypto.randomUUID(),
     });
     expect([notInStep.status, notInStep.body.code]).toEqual([403, 'runner.credential_not_in_step']);
-    const wrongLease = await call('POST', RUNNER_PATHS.fetchCredential, auth, {
+    const wrongLease = await rpc(server, auth, 'fetchCredential', {
       ...req,
       lease_token: crypto.randomUUID(),
     });
@@ -441,7 +437,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
     /** the env_login step of a flow, leased to the test executor */
     const stepOf = async (flowId: string) => {
       const hb = (
-        await call('POST', RUNNER_PATHS.heartbeatAndPoll, runner.auth, {
+        await rpc(server, runner.auth, 'heartbeatAndPoll', {
           free_slots: 8,
           leases: [],
         })
@@ -449,7 +445,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       return hb.assigned.find((x) => x.flow_instance_id === flowId) as StepAssignment;
     };
     const secretOf = async (step: StepAssignment, ref: string) => {
-      const got = await call('POST', RUNNER_PATHS.fetchCredential, runner.auth, {
+      const got = await rpc(server, runner.auth, 'fetchCredential', {
         work_item_id: step.work_item_id,
         lease_token: step.lease_token,
         fence: step.fence,
@@ -459,7 +455,7 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       return openFromServer(runner.pem, got.body as unknown as CredentialEnvelope).secret;
     };
     const finish = (step: StepAssignment, output: Record<string, unknown>) =>
-      call('POST', RUNNER_PATHS.completeRoundStep, runner.auth, {
+      rpc(server, runner.auth, 'completeRoundStep', {
         work_item_id: step.work_item_id,
         lease_token: step.lease_token,
         fence: step.fence,
@@ -851,6 +847,89 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       // the reader's own midnight splits the days
       const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
       expect((await read(`&day_start=${tomorrow}`)).system_count).toMatchObject({ today: 0 });
+    });
+
+    it('移出仓库：还有没结束的工单在改它时不移出；移出后连同项目里的位置一起走、连接器不再算它在用，撤销一起回来；远端编号变了按路径认回原来那一行', async () => {
+      type Repo = { id: string; path: string; project_id: string | null; remote_repo_id: string };
+      const repoList = async () => (await call('GET', `${ws()}/repos`, owner)).body.items as Repo[];
+      const before = (await repoList()).find((r) => r.id === web)!;
+      expect(before.project_id).toBe(project);
+
+      // the ticket opened above now has a round working on demo-web
+      const tk = (
+        await su.query<{ id: string; seq_no: number; round: string }>(
+          `select t.id, t.seq_no, r.id as round from tickets t join rounds r on r.ticket_id = t.id
+            where t.title = '列表页白屏' order by r.round_no desc limit 1`,
+        )
+      ).rows[0]!;
+      await su.query(
+        `insert into round_repo_slices (workspace_id, project_id, round_id, repo_id, branch, start_sha, head_sha)
+         values ($1, $2, $3, $4, 'fix/1', 'a', 'b')`,
+        [A.workspaceId, project, tk.round, web],
+      );
+      expect((await call('DELETE', `${ws()}/repos/${web}`, member)).status).toBe(403);
+      const busy = await call('DELETE', `${ws()}/repos/${web}`, owner);
+      expect([busy.status, busy.body.code]).toEqual([409, 'repo.in_use']);
+      expect(busy.body.data).toMatchObject({ tickets: [tk.seq_no], n: 1 });
+      expect(busy.body.message).toContain(`#${tk.seq_no}`);
+
+      await su.query(`update tickets set status = 'done' where id = $1`, [tk.id]);
+      const gone = await call('DELETE', `${ws()}/repos/${web}`, owner);
+      expect(gone.status).toBe(200);
+      expect((await repoList()).map((r) => r.path)).toEqual(['demo/demo-lib']);
+      const targets = await su.query(
+        'select deleted_at is not null as gone, delete_batch_id from repo_targets where repo_id = $1',
+        [web],
+      );
+      const repoRow = await su.query('select delete_batch_id from repos where id = $1', [web]);
+      expect(targets.rows.every((x) => x.gone)).toBe(true);
+      expect(targets.rows[0].delete_batch_id).toBe(repoRow.rows[0].delete_batch_id);
+      // the connector is no longer held by the removed repository
+      const off = await call('PATCH', `${ws()}/connectors/${connectorId}`, owner, {
+        status: 'disabled',
+      });
+      expect((off.body.data as { repos: string[] }).repos).toEqual(['demo/demo-lib']);
+      expect((await call('DELETE', `${ws()}/repos/${web}`, owner)).status).toBe(404);
+
+      // 撤销 brings the repository back in its project with its settings
+      const id = gone.body.event_id as string;
+      const back = await restore(id, (await preview(id)).state_digest, 'k-repo-undo');
+      expect(back.status).toBe(200);
+      expect((await repoList()).find((r) => r.id === web)).toMatchObject({
+        project_id: project,
+        settings: { build_command: 'pnpm run again' },
+      });
+
+      // demo-lib recreated on the platform under a new id: picking it again finds the same row
+      REPOS['21'] = 'demo/demo-lib';
+      try {
+        const again = await call('POST', `${ws()}/repos/batch-attach`, owner, {
+          connector_id: connectorId,
+          remote_ids: ['21'],
+        });
+        expect((again.body.items as Repo[]).map((r) => [r.id, r.remote_repo_id])).toEqual([
+          [lib, '21'],
+        ]);
+        expect((await repoList()).filter((r) => r.path === 'demo/demo-lib')).toHaveLength(1);
+      } finally {
+        delete REPOS['21'];
+      }
+
+      // removed, then picked again before anyone undid it: restoring the old row would make a
+      // second demo-web, so the preview warns and the restore is refused
+      const second = await call('DELETE', `${ws()}/repos/${web}`, owner);
+      expect(second.status).toBe(200);
+      const readded = await call('POST', `${ws()}/repos/batch-attach`, owner, {
+        connector_id: connectorId,
+        remote_ids: [before.remote_repo_id],
+      });
+      expect((readded.body.items as Repo[])[0]!.id).not.toBe(web);
+      const sid = second.body.event_id as string;
+      const pv = await preview(sid);
+      expect(pv.warnings).toContain('key_conflict');
+      const clash = await restore(sid, pv.state_digest, 'k-repo-clash');
+      expect([clash.status, clash.body.code]).toEqual([409, 'oplog.key_conflict']);
+      expect((await repoList()).filter((r) => r.path === before.path)).toHaveLength(1);
     });
   });
 });

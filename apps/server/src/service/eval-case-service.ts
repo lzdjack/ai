@@ -1,7 +1,8 @@
 // Eval cases (docs/06 §2.13, §8 item 6): every reviewed round is frozen once, in the same transaction
 // as the decision that makes it final. A round sent back is a negative sample at once; an approved
 // round becomes a pass only when its ticket is done (released, or nothing comes after the review),
-// because a later retest or MR review can still send it back.
+// because a later retest or MR review can still send it back. A round approved although a check did not
+// hold (06 §5.7 gate 'soft') is no pass: a replay has nothing to tell a good fix from a bad one by.
 import type { DeliveryCard } from '@cloudcraft/core-protocol';
 import { desc, eq } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
@@ -38,6 +39,9 @@ export async function freezeEvalCase(
   if (!round || !card?.repos?.length) return null;
   // a person's own fix says nothing about the Bot (06 §3.1 我来接手)
   if (round.executorType === 'human') return null;
+  // the person let it through for reasons the checks do not know: its repro may not hold even on the
+  // accepted change, and a replay as good as it would fail the same check
+  if (outcome.label === 'approved' && card.failed_checks?.length) return null;
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, round.ticketId));
   const [verify] = await tx
     .select()
@@ -83,7 +87,7 @@ export async function freezeEvalCase(
 
 /**
  * The round's ticket is done (its delivery finished, or nothing comes after the review): the round
- * is a pass if a reviewer approved it.
+ * is a pass if a reviewer approved it and every check held.
  */
 export async function freezeApprovedRound(tx: Tx, ctx: ActorCtx, roundId: string) {
   const [review] = await tx

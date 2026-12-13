@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>集团管理后台 · 入口与确认</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css">
+<script>(function(){var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')})()</script>
+<style>
+.root{background:var(--wall);padding:18px}
+.eb{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:18px;width:100%;height:100%}
+.et{display:flex;flex-direction:column;gap:8px;min-height:0}
+.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
+.el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.el b{font-size:15px}.el em{font-style:normal;font-size:12.5px;color:var(--text-3)}
+.ep{flex:1;min-height:0;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 36px;text-align:center}
+.mi{height:36px;padding:0 10px;border-radius:9px;display:flex;align-items:center;gap:10px;font-size:13px}
+</style></head><body><div class="root"><div class="eb"><div class="et"><div class="el"><span class="no">1</span><b>头像菜单里的入口</b><em>集团管理员和被邀请担任的人才有</em></div><section class="glass ep"><div class="card col" style="width:340px;padding:12px;gap:4px;text-align:left;border-radius:18px">
+    <div class="row g10" style="padding:4px 6px 10px;border-bottom:1px solid var(--hair)">
+      <span class="av" style="width:34px;height:34px;font-size:13px;background:linear-gradient(150deg,#FFB27A,#F0584A)">王</span>
+      <div class="col"><span class="f13 w7">王某</span><span class="f11 t3 mono">wang@company.com</span></div>
+    </div>
+    <div class="mi"><i data-i="user" data-s="15"></i><span>我的账号</span></div>
+    <div class="mi"><i data-i="shield" data-s="15"></i><span class="grow">企业管理后台</span><span style="color:var(--ink-blue)"><i data-i="ext" data-s="13"></i></span></div>
+    <div class="mi" style="background:var(--fill);font-weight:600"><i data-i="layers" data-s="15"></i><span class="grow">集团管理后台 · 云匠集团</span><span style="color:var(--ink-blue)"><i data-i="ext" data-s="13"></i></span></div>
+    <div class="mi"><i data-i="ext" data-s="15"></i><span>退出登录</span></div>
+  </div>
+  <div class="f12 t3" style="margin-top:12px;line-height:1.6">你是集团管理员，或有人邀请你担任时出现；<br>不论当前在哪个空间。被邀请时项后面标「等你接受」。</div></section></div><div class="et"><div class="el"><span class="no">2</span><b>确认进入集团管理后台</b><em>跳转链接 60 秒内有效，只能用一次</em></div><section class="glass ep"><span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(155deg,#7C3AED,#DB2777)"><i data-i="layers" data-s="24" data-w="2.2"></i></span>
+  <div class="f18 w7" style="margin-top:12px">确认进入「云匠集团」集团管理后台？</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">集团管理后台只看各空间的数字汇总，<br>看不到任何空间里的单、代码和成员。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-sec">取消</button><button class="cc-btn cc-btn-md cc-btn-pri"><i data-i="check" data-s="14" data-w="2.6"></i>确认进入</button></div></section></div><div class="et"><div class="el"><span class="no">3</span><b>被邀请担任集团管理员</b><em>接受后才生效；暂不接受会告诉邀请的人</em></div><section class="glass ep"><span class="ic-box" style="width:52px;height:52px;border-radius:16px;background:linear-gradient(155deg,#7C3AED,#DB2777)"><i data-i="users" data-s="24" data-w="2.2"></i></span>
+  <div class="f18 w7" style="margin-top:12px">王某邀请你担任「云匠集团」的集团管理员</div>
+  <div class="f13 t2" style="margin-top:6px;line-height:1.6">接受后你能看各空间的数字汇总、邀请空间加入、增减集团管理员；<br>不会因此得到任何空间里的权限。</div>
+  <div class="row g10" style="margin-top:16px"><button class="cc-btn cc-btn-md cc-btn-sec">暂不接受</button><button class="cc-btn cc-btn-md cc-btn-pri"><i data-i="check" data-s="14" data-w="2.6"></i>接受并进入</button></div></section></div><div class="et"><div class="el"><span class="no">4</span><b>退出集团前确认</b><em>在本空间的「所属集团」点「退出集团」</em></div><section class="glass ep"><div class="cc-dialog cc-dialog-sm" style="position:static;transform:none;text-align:left;border:1px solid var(--stroke);box-shadow:var(--shadow-dialog)">
+  <div class="cc-drawer-hd"><div class="col grow"><div class="f17 w7">退出云匠集团？</div><div class="f12 t3" style="margin-top:2px">集团管理员会收到通知</div></div></div>
+  <div class="cc-drawer-bd"><div class="f13 t2" style="line-height:1.6">退出后集团马上看不到本空间的数字，以前的也不再显示。空间里的成员、单和设置都不变。要回来得等集团再次邀请。</div></div>
+  <div class="cc-drawer-ft"><button class="cc-btn cc-btn-sm cc-btn-glass" style="margin-left:auto">取消</button><button class="cc-btn cc-btn-sm cc-btn-danger-solid">退出集团</button></div>
+</div></section></div></div></div>
+<script src="icons.js"></script></body></html>

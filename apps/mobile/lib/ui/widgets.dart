@@ -1,9 +1,10 @@
 // Mobile primitives, one per `.cc-m-*` class in tokens/components.css §11 (01 §16.4 item 3): sizes, radii and
 // colors only from lib/gen/tokens.dart. Real blur only on floating layers (≤ 3 per screen); cards in a
 // scrolling list use the translucent color and the 1px stroke instead.
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ImageFilter, PathMetric;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/theme.dart';
 import '../gen/tokens.dart';
@@ -185,8 +186,12 @@ class CcInput extends StatefulWidget {
     this.onSubmitted,
     this.autofillHints,
     this.mono = false,
+    this.enabled = true,
   });
   final TextEditingController controller;
+
+  /// false: shown and kept, not edited (an address the invitation fixed)
+  final bool enabled;
   final IconData icon;
   final String? placeholder;
   final bool obscure;
@@ -239,6 +244,9 @@ class _CcInputState extends State<CcInput> {
             child: CupertinoTextField.borderless(
               controller: widget.controller,
               focusNode: _focus,
+              enabled: widget.enabled,
+              // a locked field keeps the input's own fill (the borderless field paints a white box when disabled)
+              decoration: const BoxDecoration(),
               obscureText: _hidden,
               keyboardType: widget.keyboardType,
               autofillHints: widget.autofillHints,
@@ -247,7 +255,7 @@ class _CcInputState extends State<CcInput> {
               placeholder: widget.placeholder,
               placeholderStyle: TextStyle(color: c.text3, fontSize: 16),
               style: TextStyle(
-                color: c.text,
+                color: widget.enabled ? c.text : c.text2,
                 fontSize: 16,
                 fontWeight: widget.mono ? FontWeight.w600 : FontWeight.w400,
                 letterSpacing: widget.mono ? 3 : 0,
@@ -321,10 +329,35 @@ class CcSegmented<T> extends StatelessWidget {
   }
 }
 
-/// `.cc-m-btn-lg.cc-m-btn-pri`
+/// `.cc-m-btn-lg.cc-m-btn-pri` (`.bigbtn.sec` with [secondary])
 class CcPrimaryButton extends StatelessWidget {
-  const CcPrimaryButton({super.key, required this.label, this.onPressed, this.busy = false});
+  const CcPrimaryButton({
+    super.key,
+    required this.label,
+    this.onPressed,
+    this.busy = false,
+    this.icon,
+    this.trailing,
+    this.danger = false,
+    this.secondary = false,
+    this.leading,
+  });
   final String label;
+
+  /// red, for what cannot be taken back (停用并交接)
+  final bool danger;
+
+  /// the quieter one under a primary button: grey fill, dark words (用单点登录, 重新打开)
+  final bool secondary;
+
+  /// an icon before the words (`.bigbtn` with an icon)
+  final IconData? icon;
+
+  /// a drawn icon before the words, where the icon font has none ([CcKeyIcon])
+  final Widget? leading;
+
+  /// an icon after the words (继续：… ›)
+  final IconData? trailing;
   final VoidCallback? onPressed;
   final bool busy;
 
@@ -341,17 +374,51 @@ class CcPrimaryButton extends StatelessWidget {
           height: CcSize.mBtnH,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: c.btnPriBg,
+            color: secondary ? c.fill : (danger ? c.btnDangerBg : c.btnPriBg),
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
-              BoxShadow(color: tint(c.btnPriBg, .85), offset: const Offset(0, 8), blurRadius: 20, spreadRadius: -10),
+              if (!secondary)
+                BoxShadow(
+                  color: tint(danger ? c.btnDangerBg : c.btnPriBg, .85),
+                  offset: const Offset(0, 8),
+                  blurRadius: 20,
+                  spreadRadius: -10,
+                ),
             ],
           ),
           child: busy
-              ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF))
-              : Text(
-                  label,
-                  style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 16, fontWeight: FontWeight.w600),
+              ? CupertinoActivityIndicator(color: secondary ? c.text2 : const Color(0xFFFFFFFF))
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon, size: 17, color: secondary ? c.text : const Color(0xFFFFFFFF)),
+                      const SizedBox(width: 7),
+                    ] else if (leading != null) ...[
+                      IconTheme(
+                        data: IconThemeData(size: 17, color: secondary ? c.text : const Color(0xFFFFFFFF)),
+                        child: leading!,
+                      ),
+                      const SizedBox(width: 7),
+                    ],
+                    // a narrow button (half a dock) cuts a long label short instead of overflowing
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: secondary ? c.text : const Color(0xFFFFFFFF),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (trailing != null) ...[
+                      const SizedBox(width: 7),
+                      Icon(trailing, size: 17, color: secondary ? c.text : const Color(0xFFFFFFFF)),
+                    ],
+                  ],
                 ),
         ),
       ),
@@ -361,10 +428,13 @@ class CcPrimaryButton extends StatelessWidget {
 
 /// `.cc-m-checkbox` with its label; the whole row is the hit area.
 class CcCheckbox extends StatelessWidget {
-  const CcCheckbox({super.key, required this.value, required this.onChanged, required this.label});
+  const CcCheckbox({super.key, required this.value, required this.onChanged, required this.label, this.strong = false});
   final bool value;
   final ValueChanged<bool> onChanged;
   final String label;
+
+  /// a confirmation that unlocks the button under it
+  final bool strong;
 
   @override
   Widget build(BuildContext context) {
@@ -372,8 +442,9 @@ class CcCheckbox extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => onChanged(!value),
-      child: SizedBox(
-        height: CcSize.mTouch,
+      // a long label wraps under itself; the row keeps at least the touch height
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: CcSize.mTouch),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -389,7 +460,14 @@ class CcCheckbox extends StatelessWidget {
               child: value ? const Icon(CupertinoIcons.checkmark_alt, size: 16, color: Color(0xFFFFFFFF)) : null,
             ),
             const SizedBox(width: 9),
-            Text(label, style: TextStyle(fontSize: 15, color: c.text2)),
+            Flexible(
+              child: Text(
+                label,
+                style: strong
+                    ? TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text)
+                    : TextStyle(fontSize: 15, color: c.text2),
+              ),
+            ),
           ],
         ),
       ),
@@ -462,4 +540,127 @@ class CcPhoneWidth extends StatelessWidget {
       : Center(
           child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 430), child: child),
         );
+}
+
+/// `.cc-m-ptr`: a small capsule over the content saying where it stands (没联网 · 显示的是 10:32 同步的工单).
+class CcPill extends StatelessWidget {
+  const CcPill({super.key, required this.icon, required this.iconColor, required this.text});
+  final IconData icon;
+  final Color iconColor;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Center(
+      child: Container(
+        height: 30,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: c.glass2,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: c.borderCtl),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: iconColor),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text2),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// `.cc-m-toast`: a raised line over the content (已联网 · 有 1 条没发出去).
+class CcToast extends StatelessWidget {
+  const CcToast({super.key, required this.icon, required this.iconColor, required this.text});
+  final IconData icon;
+  final Color iconColor;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: c.glassElev,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.borderCtl),
+        boxShadow: _shadow(context.ccDark),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 15, color: iconColor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The key of 用单点登录: ui-kit's `KeyIcon` (packages/ui-kit/src/icons.tsx), which the icon font lacks.
+/// Size and colour from [size]/[color], else the surrounding [IconTheme].
+class CcKeyIcon extends StatelessWidget {
+  const CcKeyIcon({super.key, this.size, this.color});
+  final double? size;
+  final Color? color;
+
+  static const _svg =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" '
+      'stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M16 7l3 3M18 5l2 2"/></svg>';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = IconTheme.of(context);
+    final s = size ?? t.size ?? 17;
+    return SvgPicture.string(
+      _svg,
+      width: s,
+      height: s,
+      colorFilter: ColorFilter.mode(color ?? t.color ?? context.cc.text, BlendMode.srcIn),
+    );
+  }
+}
+
+/// A dashed edge around a rounded box (`border: 1px dashed`), drawn over it as a foreground painter.
+class DashedEdge extends CustomPainter {
+  const DashedEdge(this.color, this.radius, {this.width = 1});
+  final Color color;
+  final double radius;
+  final double width;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width;
+    final edge = Path()
+      ..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(width / 2), Radius.circular(radius)));
+    for (final PathMetric m in edge.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 7) {
+        canvas.drawPath(m.extractPath(d, d + 4), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(DashedEdge old) => old.color != color || old.radius != radius || old.width != width;
 }

@@ -4,30 +4,45 @@ import path from 'node:path';
 import type { Config } from '@cloudcraft/config';
 import type { AccountSettings } from './account-service.ts';
 import type { OpsSettings } from './ops-service.ts';
-import { smtpMailer } from './mailer.ts';
+import { smtpMailer, smtpSecurity, type SmtpOptions } from './mailer.ts';
 import { modelProxy } from './model-proxy.ts';
+import type { PushSettings } from './push-channels.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import type { AppSandboxSettings } from './plugin-view-service.ts';
-import { loadConnectors, loadModules, loadService } from './plugins.ts';
+import { kernelConnectors } from './plugins.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
 import type { SourceSettings } from './source-service.ts';
+
+/** The mail server codes go out through (CC_SMTP_*). */
+export const smtpOptions = (c: Config): SmtpOptions => ({
+  host: c.CC_SMTP_HOST,
+  port: c.CC_SMTP_PORT,
+  from: c.CC_SMTP_FROM ?? 'CloudCraft <no-reply@cloudcraft.local>',
+  security: c.CC_SMTP_SECURITY ?? smtpSecurity(c.CC_SMTP_HOST, c.CC_SMTP_PORT),
+  timeoutMs: c.CC_SMTP_TIMEOUT_MS,
+  ...(c.CC_SMTP_USER && c.CC_SMTP_PASSWORD
+    ? { login: { user: c.CC_SMTP_USER, password: c.CC_SMTP_PASSWORD } }
+    : {}),
+});
 
 export function accountSettings(c: Config, over: Partial<AccountSettings> = {}): AccountSettings {
   return {
     authSecret: c.CC_AUTH_SECRET,
     otpPepper: c.CC_OTP_PEPPER,
     rateLimitPerHour: c.CC_AUTH_RATE_LIMIT_PER_HOUR,
-    mailer: smtpMailer({
-      host: c.CC_SMTP_HOST,
-      port: c.CC_SMTP_PORT,
-      from: 'CloudCraft <no-reply@cloudcraft.local>',
-    }),
+    mailer: smtpMailer(smtpOptions(c)),
     publicUrl: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
     deployMode: c.CC_DEPLOY_MODE,
     registerMode: c.CC_REGISTER_MODE,
     smtpEnabled: c.CC_SMTP_ENABLED,
     adminSessionHours: c.CC_ADMIN_SESSION_HOURS,
     auditExportMax: c.CC_AUDIT_EXPORT_MAX_ROWS,
+    domainJoin: {
+      requestDays: c.CC_DOMAIN_JOIN_REQUEST_DAYS,
+      retryDays: c.CC_DOMAIN_JOIN_RETRY_DAYS,
+    },
+    groupInviteDays: c.CC_GROUP_INVITE_DAYS,
+    ssoAllowHttp: c.CC_SSO_ALLOW_HTTP,
     dnsServers: c.CC_DNS_SERVERS?.split(',')
       .map((x) => x.trim())
       .filter(Boolean),
@@ -36,29 +51,18 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
 }
 
 /**
- * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5), the connectors and
- * plugins of the integrations service (CC_INTEGRATIONS_MCP_URL) and the theme plugins in
- * CC_THEME_PLUGINS.
+ * Master key of the credential store (locally the dev key dev:up creates, 07 §4.5), the core's own
+ * connectors, and the deployment's market (CC_PLUGIN_MARKET, 06 §12.7 第 5 条): every other plugin comes
+ * from a market and is installed like any.
  */
-export async function sourceSettings(c: Config): Promise<SourceSettings> {
-  const loaded = c.CC_INTEGRATIONS_MCP_URL
-    ? await loadService(
-        { url: c.CC_INTEGRATIONS_MCP_URL, token: c.CC_INTEGRATIONS_MCP_TOKEN ?? null },
-        c.CC_INTEGRATIONS_TIMEOUT_MS,
-      )
-    : null;
+export function sourceSettings(c: Config): SourceSettings {
   const keyFile = path.join(c.CC_DATA_DIR, 'keys', 'dev-master.key');
   return {
     masterKey: Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'base64'),
-    connectors: loadConnectors(loaded?.connectors),
-    modules: await loadModules(
-      c.CC_THEME_PLUGINS.split(',')
-        .map((x) => x.trim())
-        .filter(Boolean),
-      loaded?.service,
-    ),
-    ...(loaded ? { integrations: loaded.service } : {}),
+    connectors: kernelConnectors(),
+    presetMarket: c.CC_PLUGIN_MARKET.trim() || null,
     moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
+    marketSyncHours: c.CC_MARKET_SYNC_HOURS,
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
   };
 }
@@ -114,3 +118,13 @@ export function opsSettings(c: Config): OpsSettings {
     memoryFreeMin: c.CC_OPS_MEMORY_FREE_MIN,
   };
 }
+
+/** Where phone pushes go (06 §3.7, §13.6 item 4); a channel without an address pushes nothing. */
+export const pushSettings = (c: Config): PushSettings => ({
+  ...(c.CC_PUSH_APNS_URL ? { apnsUrl: c.CC_PUSH_APNS_URL } : {}),
+  apnsTopic: c.CC_PUSH_APNS_TOPIC,
+  ...(c.CC_PUSH_APNS_AUTH ? { apnsAuth: c.CC_PUSH_APNS_AUTH } : {}),
+  ...(c.CC_PUSH_FCM_URL ? { fcmUrl: c.CC_PUSH_FCM_URL } : {}),
+  ...(c.CC_PUSH_FCM_AUTH ? { fcmAuth: c.CC_PUSH_FCM_AUTH } : {}),
+  timeoutMs: c.CC_PUSH_TIMEOUT_MS,
+});

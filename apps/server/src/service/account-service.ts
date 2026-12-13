@@ -10,7 +10,9 @@ import {
   type UpdatePreferencesRequest,
   type MySessions,
   type OtpRequest,
+  type DomainJoin,
   type RegisterRequest,
+  type RegisterResult,
   type ResetLink,
   type ResetLinkPreview,
   type ResetLinkRequest,
@@ -52,6 +54,7 @@ import {
   verifyPassword,
   type AuthSecrets,
 } from './auth-crypto.ts';
+import { ssoEnforcedDomain } from '../repo/sso-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import type { Mailer } from './mailer.ts';
@@ -72,6 +75,12 @@ export interface AccountSettings extends AuthSecrets {
   dnsServers?: string[];
   /** the most rows one security audit export may hold (CC_AUDIT_EXPORT_MAX_ROWS, default 50000) */
   auditExportMax?: number;
+  /** 同域同事自动加入 (M3o): days a request waits, days a refusal holds (CC_DOMAIN_JOIN_*, default 7) */
+  domainJoin?: { requestDays: number; retryDays: number };
+  /** 集团邀请空间加入 (M3q): days an invitation waits (CC_GROUP_INVITE_DAYS, default 7) */
+  groupInviteDays?: number;
+  /** 单点登录 (M3p): identity providers may be plain http (CC_SSO_ALLOW_HTTP; only the local sim) */
+  ssoAllowHttp?: boolean;
 }
 
 const RESET_LINK_MINUTES = 30;
@@ -133,11 +142,18 @@ export async function requestOtp(db: Db, s: AccountSettings, req: OtpRequest, ip
       : existing?.status === 'active'
         ? ['mail.reset.subject', 'mail.reset.body']
         : ['mail.reset.none_subject', 'mail.reset.none_body'];
-  await s.mailer.send({
-    to: email,
-    subject: tr(subject!),
-    text: tr(text!, { code, minutes: OTP_TTL_MINUTES }),
-  });
+  try {
+    await s.mailer.send({
+      to: email,
+      subject: tr(subject!),
+      text: tr(text!, { code, minutes: OTP_TTL_MINUTES }),
+    });
+  } catch (e) {
+    // the reason is for whoever runs the server (logged), not for the person waiting for a code
+    const failure = new ApiFailure(502, 'auth.mail_failed');
+    failure.cause = e;
+    throw failure;
+  }
 }
 
 async function checkOtp(db: Db, s: AccountSettings, email: string, purpose: string, code: string) {
@@ -187,7 +203,9 @@ export async function register(
   req: RegisterRequest,
   ip: string,
   join: (userId: string, invitation: string) => Promise<string>,
-): Promise<{ tokens: TokenPair; user_id: string; workspace_id: string }> {
+  /** 同域同事自动加入 (M3o): after the account and its own workspace, by the proven address */
+  byDomain: (userId: string) => Promise<DomainJoin | null>,
+): Promise<RegisterResult> {
   const email = normEmail(req.email);
   await limit(db, s, 'register', [`ip:${ip}`, `email:${email}`]);
   // checked before the code is used up, so a weak password can be fixed and resent with the same code
@@ -244,7 +262,14 @@ export async function register(
         );
         return ctx.workspaceId;
       });
-  return { tokens: await issueTokens(db, s, user.id), user_id: user.id, workspace_id: workspaceId };
+  // an invitation names the workspace already; otherwise the domain of a proven address may
+  const domainJoin = req.invitation ? null : await byDomain(user.id);
+  return {
+    tokens: await issueTokens(db, s, user.id),
+    user_id: user.id,
+    workspace_id: workspaceId,
+    domain_join: domainJoin,
+  };
 }
 
 /**
@@ -383,6 +408,9 @@ export async function login(
       change_token: signPasswordChangeToken(s, user.id, user.passwordHash!),
       email: user.email,
     });
+  // 「必须用单点登录」(M3p): the address's domain signs in at the company only; its owners still can
+  const ssoDomain = await ssoEnforcedDomain(db.orm, user.id);
+  if (ssoDomain) throw new ApiFailure(403, 'auth.sso_required', { domain: ssoDomain });
   return issueTokens(db, s, user.id, req.device_id);
 }
 

@@ -27,8 +27,10 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { ChevronLeftIcon, SparkleOutlineIcon, useT } from '@cloudcraft/ui-kit';
 import type { ReactNode } from 'react';
+import type { OpLogCalls } from './oplog.tsx';
 
-export interface OnboardingCalls {
+/** with 操作记录's calls for the 5-second undo of a delete */
+export interface OnboardingCalls extends OpLogCalls {
   plugins(): Promise<PluginInfo[]>;
   connectors(): Promise<ConnectorRow[]>;
   verify(v: {
@@ -52,6 +54,8 @@ export interface OnboardingCalls {
   attach(connectorId: string, remoteIds: string[]): Promise<RepoRow[]>;
   repos(): Promise<RepoRow[]>;
   updateRepo(id: string, body: UpdateRepoRequest): Promise<RepoRow>;
+  /** 移出仓库: the delete's event id comes back for the 5-second undo */
+  deleteRepo(id: string): Promise<DeleteResult>;
   branches(repoId: string, q?: string): Promise<RemoteBranch[]>;
   projects(): Promise<ProjectRow[]>;
   environments(projectId: string): Promise<EnvironmentRow[]>;

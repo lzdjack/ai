@@ -1,15 +1,20 @@
 // HTTP entry of cc-app (docs/06 §1.2): request ids, the ApiError shape, a health check and the
-// RunnerTransport routes (E1) and the /v1 account routes with the WebSocket (P2; routes → service →
-// repo, contracts in core-protocol).
+// RunnerTransport (HTTPS calls and the control tunnel) and the /v1 account routes with the WebSocket
+// (P2; routes → service → repo, contracts in core-protocol).
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import type { ApiError } from '@cloudcraft/core-protocol';
+import { RUNNER_FRAME_LIMIT, type ApiError } from '@cloudcraft/core-protocol';
+import websocket from '@fastify/websocket';
 import Fastify, { type FastifyError, type RouteOptions } from 'fastify';
-import { LeaseLostError, RunnerAuthError, type Db } from './db/client.ts';
-import { NotFoundError, RevConflictError } from './db/write.ts';
+import type { Db } from './db/client.ts';
+import { notifications } from './realtime/notifications.ts';
+import { relayAcross } from './service/runner-relay.ts';
+import { apiErrorOf } from './routes/api-error.ts';
 import { accountRoutes } from './routes/account-routes.ts';
 import { adminRoutes } from './routes/admin-routes.ts';
+import { encryptionRoutes } from './routes/encryption-routes.ts';
+import { ssoRoutes } from './routes/sso-routes.ts';
 import { adminWebRoutes } from './routes/admin-web.ts';
 import { desktopUpdateRoutes, desktopWebRoutes, mobileHostRoutes } from './routes/desktop-web.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
@@ -31,9 +36,8 @@ import { runnerRoutes } from './routes/runner-routes.ts';
 import { sourceRoutes } from './routes/source-routes.ts';
 import type { SourceSettings } from './service/source-service.ts';
 import type { AccountSettings } from './service/account-service.ts';
-import { ApiFailure } from './service/errors.ts';
-import { hasText, localeOf, tr } from './service/i18n.ts';
-import { OutputTooLargeError, type RunnerSettings } from './service/runner-service.ts';
+import { localeOf } from './service/i18n.ts';
+import type { RunnerSettings } from './service/runner-service.ts';
 import type { PluginSettings } from './service/plugin-event-service.ts';
 import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-view-service.ts';
 
@@ -86,30 +90,12 @@ export function buildApp(o: {
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
     const send = (status: number, body: ApiError) => reply.status(status).send(body);
-    if (err instanceof ApiFailure) {
-      if (err.retryAfter) reply.header('retry-after', String(err.retryAfter));
-      const key = `error.${err.code}`;
-      return send(err.status, {
-        code: err.code,
-        // a text may name what the failure carries ({branch}, {error_raw})
-        message: hasText(key)
-          ? tr(
-              key,
-              err.data as Record<string, string> | undefined,
-              localeOf(req.headers['accept-language']),
-            )
-          : err.code,
-        ...(err.data === undefined ? {} : { data: err.data }),
-      });
+    const known = apiErrorOf(err, localeOf(req.headers['accept-language']));
+    if (known) {
+      if (known.status >= 500) req.log.error(err);
+      if (known.retryAfter) reply.header('retry-after', String(known.retryAfter));
+      return send(known.status, known.body);
     }
-    if (err instanceof NotFoundError) return send(404, { code: err.code, message: err.message });
-    if (err instanceof RevConflictError)
-      return send(409, { code: err.code, message: err.message, data: { rev: err.currentRev } });
-    if (err instanceof RunnerAuthError) return send(401, { code: err.code, message: err.message });
-    if (err instanceof LeaseLostError)
-      return send(409, { code: 'runner.lease_lost', message: err.message });
-    if (err instanceof OutputTooLargeError)
-      return send(413, { code: err.code, message: err.message });
     if (err.validation) return send(400, { code: 'common.invalid_request', message: err.message });
     if (err.statusCode === 413)
       return send(413, { code: 'common.payload_too_large', message: err.message });
@@ -117,9 +103,19 @@ export function buildApp(o: {
     return send(500, { code: 'common.internal', message: 'internal error' });
   });
 
-  runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir);
-  accountRoutes(app, o.db, o.accounts);
+  // one WebSocket server for the client change stream and the executors' control tunnel; nothing
+  // either receives is bigger than a control frame
+  app.register(websocket, { options: { maxPayload: RUNNER_FRAME_LIMIT } });
+  // the process's one LISTEN connection, for the change stream, sign-outs and executor revocations
+  const notes = notifications(o.db);
+  app.addHook('onClose', () => notes.close());
+  // calls to plugin services on executors whose tunnel this process holds (M3t)
+  void relayAcross(o.db, notes, { serve: true });
+  runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir, notes, o.modelProxy);
+  accountRoutes(app, o.db, o.accounts, notes);
   adminRoutes(app, o.db, o.accounts);
+  ssoRoutes(app, o.db, { accounts: o.accounts, masterKey: o.sources.masterKey });
+  encryptionRoutes(app, o.db, o.accounts, o.sources.masterKey);
   if (o.adminWebDir && !adminWebRoutes(app, o.adminWebDir))
     app.log.warn(
       { dir: o.adminWebDir },
@@ -141,7 +137,7 @@ export function buildApp(o: {
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
   customPluginRoutes(app, o.db, o.accounts, o.sources);
-  hostRoutes(app, o.db, evidenceDir, o.sources.connectors);
+  hostRoutes(app, o.db, evidenceDir, o.sources);
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
@@ -152,7 +148,7 @@ export function buildApp(o: {
   assistantRoutes(app, o.db, o.accounts, {
     evidenceDir,
     proxy: o.modelProxy,
-    connectors: o.sources.connectors,
+    connectors: o.sources,
     sources: o.sources,
     plugins: o.plugins,
   });

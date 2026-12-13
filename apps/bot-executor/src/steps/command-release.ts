@@ -1,5 +1,5 @@
 // Command release (docs/06 §12.5 item 2): a release with no release platform. Publishing has nothing to
-// upload; releasing builds the reviewed commit and runs the environment's deploy command in a container
+// upload; releasing builds the reviewed commit and runs the environment's deploy command in the sandbox
 // with network but no credential of the core's (whatever the command needs comes with the repository
 // or the executor's host); what runs now is that commit. Output goes to the ticket's execution log.
 import fs from 'node:fs';
@@ -7,13 +7,13 @@ import path from 'node:path';
 import type { StepAssignment } from '@cloudcraft/core-protocol';
 import type { GitAuth } from '../runner/credentials.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
-import { runContainer } from '../sandbox/docker.ts';
+import { WORK, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import { clone, git } from './git.ts';
 
 const TAIL = 2000;
 
 export interface CommandReleaseOptions {
-  image: string;
+  sandbox: Sandbox;
   workRoot: string;
   gitAuth: GitAuth;
   labels?: Record<string, string>;
@@ -45,11 +45,11 @@ export function commandRelease(o: CommandReleaseOptions): StepHandler {
       const at = path.join(work, repo.name);
       await clone(repo.clone_url, c.ref, at, { ...(await o.gitAuth(step, repo)), signal });
       await git(at, ['checkout', '-q', '--detach', c.commit]);
-      const r = await runContainer({
-        image: o.image,
+      const r = await o.sandbox.run({
+        image: 'code',
         network: 'bridge',
-        mounts: [{ host: work, container: '/work' }],
-        script: `set -e\ncd /work/${repo.name}\n${c.build_command ? `${c.build_command}\n` : ''}${c.deploy_command}`,
+        mounts: [{ host: work, container: WORK.container, env: WORK.env }],
+        script: `set -e\ncd "$${WORK.env}"/${sh(repo.name)}\n${c.build_command ? `${c.build_command}\n` : ''}${c.deploy_command}`,
         limits: { timeoutMs: c.timeout_ms },
         signal,
         labels: o.labels,

@@ -10,14 +10,17 @@ import path from 'node:path';
 import type { AgentRuntimePlugin, AgentSandbox } from '@cloudcraft/core-protocol';
 import {
   BROWSER_ACTION,
+  BROWSER_LOGIN,
   BROWSER_OPEN,
   BROWSER_SNAPSHOT,
   BROWSER_TOOLS,
   FINISHING_TOOLS,
   STOP_FOR_PEOPLE,
   HOST_TOOLS,
+  REPORT_PROGRESS,
   SUBMIT_DELIVERY,
   SUBMIT_DIAGNOSIS,
+  SUBMIT_REPRO,
   createToolHost,
   type ToolResult,
 } from '@cloudcraft/mcp-tool-host';
@@ -31,7 +34,7 @@ afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const workDir = path.join(tmp, 'work');
 fs.mkdirSync(path.join(workDir, 'demo-web', 'src'), { recursive: true });
 fs.writeFileSync(path.join(workDir, 'demo-web', 'src', 'sort.test.ts'), 'test');
-const round = { workDir, repos: ['demo-web'] };
+const round = { workDir, workPath: '/work', repos: ['demo-web'] };
 
 const DELIVERY = {
   root_cause: 'sort compares strings',
@@ -218,6 +221,26 @@ describe('宿主工具端', () => {
     expect(
       submit({ ...diagnosis, repro_tests: ['/work/demo-web/src/sort.test.ts'] }),
     ).toMatchObject({ ok: true, record: { repro_tests: ['demo-web/src/sort.test.ts'] } });
+    // an engine running as a process on the executor's machine sees the workspace where it is
+    const onHost = { ...round, workPath: workDir };
+    const absolute = path.join(workDir, 'demo-web/src/sort.test.ts');
+    expect(
+      HOST_TOOLS[SUBMIT_DIAGNOSIS]!.handle(
+        { ...diagnosis, repro_tests: [absolute] } as never,
+        onHost,
+      ) as ToolResult,
+    ).toMatchObject({ ok: true, record: { repro_tests: ['demo-web/src/sort.test.ts'] } });
+    expect(
+      (HOST_TOOLS[SUBMIT_DIAGNOSIS]!.handle(diagnosis as never, onHost) as ToolResult).ok,
+    ).toBe(true);
+    expect(
+      (
+        HOST_TOOLS[SUBMIT_DIAGNOSIS]!.handle(
+          { ...diagnosis, repro_tests: ['/work/demo-web/src/sort.test.ts'] } as never,
+          onHost,
+        ) as ToolResult
+      ).ok,
+    ).toBe(false);
 
     const host = createToolHost({ round, allowed: FINISHING_TOOLS, token: 'a'.repeat(64) });
     await new Promise<void>((r) => host.server.listen(0, '127.0.0.1', r));
@@ -247,6 +270,10 @@ describe('宿主工具端', () => {
           ? { ok: false, text: 'READ_ONLY_MUTATION_BLOCKED: "删除" would change data' }
           : { ok: true, text: '<page/>' };
       },
+      login: async (role: string) => (
+        seen.push(['login', role]),
+        { ok: true, text: `Signed in as ${role}.` }
+      ),
     };
     const start = async (r: typeof round & { browser?: typeof browser }) => {
       const host = createToolHost({
@@ -279,13 +306,22 @@ describe('宿主工具端', () => {
     const blocked = await post(BROWSER_ACTION, { action: 'click', ref: 'e9' });
     expect(blocked[0]).toBe(400);
     expect(blocked[1]).toContain('READ_ONLY_MUTATION_BLOCKED');
+    // the model names a role only; anything else in the call is refused
+    expect(await post(BROWSER_LOGIN, { role: '测试账号' })).toEqual([
+      200,
+      'Signed in as 测试账号.',
+    ]);
+    expect((await post(BROWSER_LOGIN, { role: '' }))[0]).toBe(400);
     expect(seen).toEqual([
       ['open', '/orders'],
       ['snapshot'],
       ['act', 'click', 'e3'],
       ['act', 'click', 'e9'],
+      ['login', '测试账号'],
     ]);
-    expect(host.calls.map((c) => c.status)).toEqual([200, 200, 200, 400, 400, 400, 400, 400]);
+    expect(host.calls.map((c) => c.status)).toEqual([
+      200, 200, 200, 400, 400, 400, 400, 400, 200, 400,
+    ]);
     host.server.close();
 
     const none = await start(round);
@@ -314,6 +350,52 @@ describe('宿主工具端', () => {
     expect(await post({ reason: '缺测试账号' })).toBe(200);
     expect(host.results.get(STOP_FOR_PEOPLE)).toEqual({ reason: '缺测试账号' });
     expect(await post({ reason: '再来一次' })).not.toBe(200);
+    host.server.close();
+  });
+
+  it('先交复现才能交付（06 §5.1）：复现被收下前交付被拒；里程碑只认模板写的那几个', async () => {
+    let accepted = false;
+    const checked: unknown[] = [];
+    const reached: unknown[] = [];
+    const host = createToolHost({
+      round: {
+        ...round,
+        repro: {
+          done: () => accepted,
+          check: async (r) => {
+            checked.push(r);
+            accepted = true;
+            return { ok: true, text: 'Repro accepted.' };
+          },
+        },
+        milestones: ['读单', '改代码'],
+      },
+      allowed: [...FINISHING_TOOLS, SUBMIT_REPRO, REPORT_PROGRESS],
+      token: 'a'.repeat(64),
+      onCall: (tool, record) => {
+        if (tool === REPORT_PROGRESS) reached.push(record);
+      },
+    });
+    await new Promise<void>((r) => host.server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(host.server.address() as AddressInfo).port}`;
+    const post = (tool: string, body: object) =>
+      fetch(`${url}/tools/${tool}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${'a'.repeat(64)}` },
+        body: JSON.stringify(body),
+      }).then((r) => r.status);
+    expect(await post(SUBMIT_DELIVERY, DELIVERY)).not.toBe(200);
+    expect(host.results.has(SUBMIT_DELIVERY)).toBe(false);
+    // the test has to be in the checkout before the host runs it
+    expect(await post(SUBMIT_REPRO, { repro_tests: ['demo-web/src/none.test.ts'] })).not.toBe(200);
+    expect(checked).toEqual([]);
+    expect(await post(SUBMIT_REPRO, { repro_tests: ['demo-web/src/sort.test.ts'] })).toBe(200);
+    expect(checked).toEqual([{ repro_tests: ['demo-web/src/sort.test.ts'] }]);
+
+    expect(await post(REPORT_PROGRESS, { milestone: '随便写的' })).not.toBe(200);
+    expect(await post(REPORT_PROGRESS, { milestone: '改代码' })).toBe(200);
+    expect(reached).toEqual(['改代码']);
+    expect(await post(SUBMIT_DELIVERY, DELIVERY)).toBe(200);
     host.server.close();
   });
 

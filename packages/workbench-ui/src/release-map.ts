@@ -2,6 +2,7 @@
 // §12.3, §12.5). Pure: what is shown is computed from the flow's node runs, MRs, release tasks and test
 // records on every read; nothing here decides what the caller may do — `can` does.
 import {
+  approvalStage,
   DELIVERY_STEPS,
   deliveryStepKey,
   type ActorPolicyView,
@@ -14,6 +15,7 @@ import {
   type TicketDetail,
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
+import { parsePatch } from './diff-map.ts';
 import { shortTime } from './ticket-map.ts';
 
 export type StepTone = 'ok' | 'run' | 'err' | 'wait' | 'you';
@@ -44,9 +46,19 @@ export interface ReleaseVM {
         kind: 'rows';
         title: string;
         ref: string;
-        rows: { tone: 'ok' | 'blue'; title: string; sub: string }[];
+        /** change: the row links to the ticket's change */
+        rows: { tone: 'ok' | 'blue'; title: string; sub: string; change?: boolean }[];
       }
-    | { kind: 'failure'; title: string; lines: { text: string; err?: boolean }[]; copy: string };
+    | { kind: 'failure'; title: string; lines: { text: string; err?: boolean }[]; copy: string }
+    | {
+        /** the merge ran into its target branch (06 §6.5, PC-发布-测试分支冲突, PC-合回主分支-主分支冲突) */
+        kind: 'conflict';
+        title: string;
+        ref: string;
+        rows: { tone: 'red' | 'warn' | 'ok' | 'blue'; mark?: string; title: string; sub: string }[];
+        /** into a test branch: the port/ branch it was resolved on and what resolving changed */
+        port?: { branch: string; files: ResolutionFile[] };
+      };
   side:
     | {
         kind: 'tester';
@@ -65,10 +77,33 @@ export interface ReleaseVM {
         reviewer: { name: string; who: string; sub: string };
         actions?: { account?: string };
         note: string;
+        /** the note goes above the buttons: a conflict resolved on a port branch is read before deciding */
+        noteFirst: boolean;
         head: string;
       }
+    | {
+        /** a step of the template waits for a person in charge (人工确认, PC-发布-负责人审批) */
+        kind: 'approval';
+        /** the template's own name of the step */
+        title: string;
+        waiting: string;
+        approver: { name: string; who: string; sub: string };
+        desc: string;
+        canAct: boolean;
+        note: string;
+      }
     | { kind: 'retry'; tester: { name: string; sub: string }; label: string; note: string }
-    | { kind: 'notify'; names: string; who: string; note: string };
+    | { kind: 'notify'; names: string; who: string; note: string }
+    | {
+        /** the merge back ran into main: the next round resolves it */
+        kind: 'next_round';
+        title: string;
+        tag: { tone: TagTone; text: string } | null;
+        what: string;
+        sub: string;
+        note: string;
+        open: string;
+      };
   table: {
     note: string;
     rows: {
@@ -81,6 +116,10 @@ export interface ReleaseVM {
     }[];
   };
   rail: {
+    /** 测试记录, or while an approval step waits 审批记录 */
+    title: string;
+    /** shown under the records */
+    hint?: string;
     records: {
       tone: TagTone;
       tag: string;
@@ -91,7 +130,8 @@ export interface ReleaseVM {
       decide?: string;
     }[];
     highlightRecords: boolean;
-    gates: { label: string; ok: boolean }[];
+    /** you: waits on a person now; main: the merge back, with its button */
+    gates: { label: string; ok: boolean; you?: boolean; main?: boolean }[];
     mainRequest?: { label: string; note: string };
     prod: { enabled: boolean; account?: string; who: string };
     highlightProd: boolean;
@@ -103,6 +143,55 @@ export interface ReleaseVM {
   retryKey: string | null;
   /** the MR the caller reviews (its head is what they approve) */
   reviewHead: string | null;
+  /** whose side a removed line of a resolution was on, when it was not this ticket's */
+  conflictTheirs: string;
+}
+
+/** One file of a conflict's resolution: what resolving changed against git's own merge. */
+export interface ResolutionFile {
+  path: string;
+  add: number;
+  del: number;
+  /** side: whose line a removed one was in the conflict (this ticket's, or the target branch's) */
+  lines: { kind: 'add' | 'del' | 'ctx'; text: string; side?: 'ours' | 'theirs' }[];
+}
+
+/**
+ * A remerge diff (`git show --remerge-diff`) as the release tab draws it: the conflict markers are
+ * left out, the lines between them say which side they came from.
+ */
+export function resolutionFiles(diff: string): ResolutionFile[] {
+  return diff
+    .split(/^diff --git /m)
+    .slice(1)
+    .map((chunk) => {
+      const path = /^\+\+\+ b\/(.+)$/m.exec(chunk)?.[1] ?? /^a\/(\S+)/.exec(chunk)?.[1] ?? '';
+      const at = chunk.search(/^@@ /m);
+      const lines: ResolutionFile['lines'] = [];
+      let side: 'ours' | 'theirs' | 'base' | undefined;
+      for (const h of at < 0 ? [] : parsePatch(chunk.slice(at)))
+        for (const l of h.lines) {
+          const mark = /^(<{7}|\|{7}|={7}|>{7})( |$)/.exec(l.text)?.[1]?.[0];
+          if (l.kind === 'del' && mark) {
+            side =
+              mark === '<' ? 'ours' : mark === '|' ? 'base' : mark === '=' ? 'theirs' : undefined;
+            continue;
+          }
+          if (l.kind === 'del' && side === 'base') continue;
+          lines.push({
+            kind: l.kind,
+            text: l.text,
+            ...(l.kind === 'del' && (side === 'ours' || side === 'theirs') ? { side } : {}),
+          });
+        }
+      return {
+        path,
+        add: lines.filter((l) => l.kind === 'add').length,
+        del: lines.filter((l) => l.kind === 'del').length,
+        lines,
+      };
+    })
+    .filter((f) => f.path);
 }
 
 export interface BundleUnitVM {
@@ -199,7 +288,7 @@ const errLine = (s: string | null) => {
 };
 
 export function releaseVM(
-  d: DeliveryView,
+  view: DeliveryView,
   o: {
     ticket: TicketDetail;
     me: string;
@@ -212,6 +301,14 @@ export function releaseVM(
   },
 ): ReleaseVM {
   const { t } = o;
+  // a merge refused for a conflict is no failure to retry (06 §6.5): into a test branch the trial
+  // merge runs again, into main the next round resolves it
+  const d: DeliveryView = {
+    ...view,
+    nodes: view.nodes.map((n) =>
+      n.status === 'failed' && n.conflict ? { ...n, status: 'cancelled', error: null } : n,
+    ),
+  };
   const name = (id: string | null | undefined) =>
     id ? (id === o.me ? t('rel.you') : (d.people[id] ?? t('rel.someone'))) : t('rel.someone');
   const plain = (id: string | null | undefined) => (id ? (d.people[id] ?? '') : '');
@@ -295,7 +392,18 @@ export function releaseVM(
   const inPlan = (k: string) => node(k) !== undefined && node(k)!.status !== 'skipped';
   const hasTest = !d.flow || inPlan('test_build');
   const mainStarted = node('main_request')?.status === 'done';
-  const stage: ReleaseVM['stage'] = o.stage ?? (mainStarted || !hasTest ? 'production' : 'test');
+  // an approval step (人工确认) waiting on its approvers, and the environment it holds up
+  const keys = d.nodes.map((n) => n.key);
+  const waitingGate =
+    d.flow?.status === 'running'
+      ? d.nodes.find((n) => n.stage === 'approval' && n.status === 'waiting_human')
+      : undefined;
+  const gateStage = waitingGate ? approvalStage(keys, waitingGate.key) : null;
+  const stage: ReleaseVM['stage'] =
+    o.stage ?? gateStage ?? (mainStarted || !hasTest ? 'production' : 'test');
+  const gate = gateStage === stage ? waitingGate : undefined;
+  const gateName = (n: DeliveryNodeView) =>
+    n.step === 'upgrade_review' ? t('rel.approval.upgrade') : (n.title ?? t('rel.approval.step'));
   const groups = DELIVERY_STEPS[stage].map((g) => [...g]);
   // retest passed and the merge back not asked for yet: the production release waits on that
   const awaitingMain =
@@ -304,6 +412,17 @@ export function releaseVM(
     inPlan('main_request') &&
     !mainStarted;
   const cancelled = d.flow?.status === 'cancelled';
+  const mrPrefix = stage === 'test' ? 'test' : 'main';
+  const conflictNode = nodesOf([`${mrPrefix}_mr_trial`, `${mrPrefix}_mr_merge`]).find(
+    (n) => n.conflict,
+  );
+  const conflict = conflictNode?.conflict ?? null;
+  // into a test branch: resolved on a port/ branch, the MR goes from there
+  const port = stage === 'test' && conflict?.port_branch ? conflict : null;
+  // into main: this release ended, the next round merges main into fix/ and resolves it
+  const mainConflict = stage === 'production' && cancelled && !!conflict;
+  const nextNo = round + 1;
+  const nextRound = mainConflict ? o.ticket.rounds.find((r) => r.round_no === nextNo) : undefined;
   const task = stage === 'test' ? testTask : prodTask;
   const mr = stage === 'test' ? toEnvMr : toMainMr;
   const env = stage === 'test' ? testEnv : prodEnv;
@@ -351,11 +470,15 @@ export function releaseVM(
         tone === 'ok'
           ? t('rel.sub.reviewed', { who: plain(mr?.reviewer_id) })
           : tone === 'you'
-            ? t('rel.sub.waiting_review', {
+            ? t(port ? 'rel.sub.port_review' : 'rel.sub.waiting_review', {
                 who: d.can.review_mr ? t('rel.you') : policyText(reviewers, people, t),
                 iid: mr?.external_iid ?? '',
               })
-            : t('rel.sub.mr_by', { who: policyText(reviewers, people, t) });
+            : ns.some((n) => n.key.includes('_mr_trial') && n.status === 'running')
+              ? t('rel.sub.trial', {
+                  branch: stage === 'test' ? (cfg?.test_branch ?? '') : (cfg?.main_branch ?? ''),
+                })
+              : t('rel.sub.mr_by', { who: policyText(reviewers, people, t) });
     else if (i === 1) {
       const b = stepOf('build');
       sub =
@@ -397,6 +520,17 @@ export function releaseVM(
             ? t('rel.sub.not_sent')
             : t('rel.sub.notify');
     if (!err && failed && tone === 'wait' && i !== 4) sub = t('rel.sub.not_run');
+    if (gate && i === 0 && tone === 'wait') sub = t('rel.sub.after_approval');
+    if (mainConflict && tone !== 'ok') {
+      // the merge back ran into main: the steps after it wait for the next round
+      if (i === 0)
+        return {
+          name: t(stepNames[i]!),
+          tone: 'err' as StepTone,
+          sub: t('rel.sub.main_conflict', { n: nextNo }),
+        };
+      return { name: t(stepNames[i]!), tone: 'wait' as StepTone, sub };
+    }
     if (cancelled && tone !== 'ok') {
       // a flow sent back: the MR step shows who sent it back, the rest never ran
       if (i === 0 && mr?.state === 'rejected')
@@ -425,11 +559,17 @@ export function releaseVM(
   if (!d.flow) pill = { tone: 'gray', text: t('rel.pill.before') };
   else if (stage === 'test' && retest?.status === 'done')
     pill = { tone: 'green', text: t('rel.pill.retest_passed') };
+  else if (mainConflict) pill = { tone: 'red', text: t('rel.pill.main_conflict') };
   else if (cancelled)
     pill =
       mr?.state === 'rejected' || (stage === 'test' && rejectedTest)
         ? { tone: 'red', text: t('rel.pill.rejected') }
         : { tone: 'gray', text: t('rel.pill.cancelled') };
+  else if (gate)
+    pill = {
+      tone: 'orange',
+      text: d.can.approve ? t('rel.pill.approval_you') : t('rel.pill.approval_wait'),
+    };
   else if (awaitingMain) pill = { tone: 'orange', text: t('rel.pill.main_request') };
   else if (failedStep)
     pill = { tone: 'red', text: t('rel.pill.failed', { step: failedStep.name }) };
@@ -452,24 +592,35 @@ export function releaseVM(
 
   const approved = rd?.review;
   const title = t('rel.title', { round, env: envName });
-  const meta = awaitingMain
-    ? t('rel.meta.main_request', {
-        who: plain(passedRec?.tester_id) || t('rel.someone'),
-        at: passedRec ? hm(passedRec.at) : '',
-      })
-    : task
-      ? t('rel.meta.task', {
-          no: task.no,
-          who: name(task.triggered_by),
-          at: hm(task.created_at),
+  const meta = gate
+    ? [
+        passedRec
+          ? t('rel.meta.retested', { who: plain(passedRec.tester_id), at: hm(passedRec.at) })
+          : '',
+        t(stage === 'production' ? 'rel.meta.approval_prod' : 'rel.meta.approval', {
+          step: gateName(gate),
+        }),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : awaitingMain
+      ? t('rel.meta.main_request', {
+          who: plain(passedRec?.tester_id) || t('rel.someone'),
+          at: passedRec ? hm(passedRec.at) : '',
         })
-      : approved?.result === 'approved'
-        ? t('rel.meta.before', {
-            who: name(approved.reviewer_id),
-            at: hm(approved.at),
-            sha: sha7(fix?.head_sha),
+      : task
+        ? t('rel.meta.task', {
+            no: task.no,
+            who: name(task.triggered_by),
+            at: hm(task.created_at),
           })
-        : t('rel.meta.not_approved');
+        : approved?.result === 'approved'
+          ? t('rel.meta.before', {
+              who: name(approved.reviewer_id),
+              at: hm(approved.at),
+              sha: sha7(fix?.head_sha),
+            })
+          : t('rel.meta.not_approved');
 
   // —— environment cards ——
   const liveOf = (e: typeof env) => e?.live_version ?? t('rel.env.none');
@@ -505,6 +656,26 @@ export function releaseVM(
       };
     }
     const effective = tk && (tk.status === 'effective' || tk.status === 'effective_pending_retest');
+    if (mainConflict && !tk)
+      return {
+        name: nm,
+        on: true,
+        tag: { tone: 'gray', text: t('rel.env.tag.not_released') },
+        from: liveOf(e),
+        note: t(hasTest ? 'rel.env.after_round_test' : 'rel.env.after_round', { n: nextNo }),
+      };
+    if (gate && !effective)
+      return {
+        name: nm,
+        on: true,
+        tag: { tone: 'gray', text: t('rel.env.tag.not_released') },
+        from: liveOf(e),
+        to: {
+          text: t(stage === 'production' ? 'rel.env.rebuild' : 'rel.env.after_build'),
+          mono: false,
+        },
+        note: t('rel.env.after_approval'),
+      };
     if (!d.flow || !tk)
       return {
         name: nm,
@@ -514,7 +685,7 @@ export function releaseVM(
           text: t(
             cancelled
               ? 'rel.env.tag.unchanged'
-              : awaitingMain
+              : awaitingMain || (d.flow && stage === 'test')
                 ? 'rel.env.tag.wait_merge'
                 : stage === 'production'
                   ? 'rel.env.tag.wait_release'
@@ -598,7 +769,58 @@ export function releaseVM(
     : null;
   const failedRunStep =
     failed && failedTask ? failedTask.steps.find((s) => s.status === 'failed') : null;
-  if (failed) {
+  const testBranch = cfg?.test_branch ?? '';
+  const mainBranch = cfg?.main_branch ?? '';
+  const sides = (files: string[]) => files.join(' · ');
+  if (mainConflict) {
+    const closed = toMainMr?.external_iid ?? null;
+    pkg = {
+      kind: 'conflict',
+      title: t('rel.conflict.main_title'),
+      ref: [
+        `${toMainMr?.source_branch ?? fix?.branch ?? ''} → ${mainBranch}`,
+        conflict!.files.length ? t('rel.conflict.files', { n: conflict!.files.length }) : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      rows: [
+        {
+          tone: 'red',
+          mark: '!',
+          title: t('rel.conflict.same_place', { branch: mainBranch }),
+          sub: conflict!.files.length ? sides(conflict!.files) : t('rel.conflict.at_merge'),
+        },
+        {
+          tone: 'ok',
+          title: closed
+            ? t('rel.conflict.closed_mr', { iid: closed, n: nextNo })
+            : t('rel.conflict.no_mr', { n: nextNo }),
+          sub: t('rel.conflict.next_sub', { branch: mainBranch }),
+        },
+        {
+          tone: 'blue',
+          mark: '3',
+          title: t('rel.conflict.again'),
+          sub: t(hasTest ? 'rel.conflict.again_sub_test' : 'rel.conflict.again_sub'),
+        },
+      ],
+    };
+  } else if (port && toEnvMr?.state !== 'merged' && !failed) {
+    pkg = {
+      kind: 'conflict',
+      title: t('rel.conflict.test_title'),
+      ref: toEnvMr?.external_iid ? `!${toEnvMr.external_iid} → ${testBranch}` : `→ ${testBranch}`,
+      rows: [
+        {
+          tone: 'warn',
+          mark: '!',
+          title: t('rel.conflict.same_place', { branch: testBranch }),
+          sub: sides(port.files),
+        },
+      ],
+      port: { branch: port.port_branch!, files: resolutionFiles(port.resolution ?? '') },
+    };
+  } else if (failed) {
     const lines = [
       ...(failedRunStep?.command ? [{ text: `$ ${failedRunStep.command}` }] : []),
       ...(failedRunStep?.log_tail ?? '')
@@ -619,6 +841,42 @@ export function releaseVM(
       lines,
       copy: lines.map((l) => l.text).join('\n'),
     };
+  } else if (stage === 'production' && gate && prodTask?.status !== 'effective') {
+    pkg = {
+      kind: 'rows',
+      title: t('rel.pkg.to_prod'),
+      ref: passedRec?.version ? t('rel.pkg.tested_version', { version: passedRec.version }) : '',
+      rows: [
+        ...(passedRec
+          ? [
+              {
+                tone: 'ok' as const,
+                title: t('rel.gate.retest'),
+                sub: [
+                  plain(passedRec.tester_id),
+                  hm(passedRec.at),
+                  passedRec.comment ? t('rel.pkg.quote', { text: passedRec.comment }) : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              },
+            ]
+          : []),
+        {
+          tone: 'ok',
+          title: t('rel.pkg.change'),
+          sub: [
+            t('rel.pkg.files', { n: files }),
+            rd?.review?.result === 'approved'
+              ? t('rel.pkg.reviewed', { who: plain(rd.review.reviewer_id) })
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          change: true,
+        },
+      ],
+    };
   } else if (stage === 'production') {
     pkg = {
       kind: 'rows',
@@ -632,11 +890,13 @@ export function releaseVM(
         {
           tone: 'ok',
           title: t('rel.pkg.same_as_test'),
-          sub: t('rel.pkg.same_sub', {
-            iid: toMainMr?.external_iid ?? '',
-            n: files,
-            sha: sha7(fix?.head_sha),
-          }),
+          // no number until the MR to main is opened
+          sub: [
+            toMainMr?.external_iid && `MR !${toMainMr.external_iid}`,
+            t('rel.pkg.same_sub', { n: files, sha: sha7(fix?.head_sha) }),
+          ]
+            .filter(Boolean)
+            .join(' · '),
         },
       ],
     };
@@ -674,9 +934,36 @@ export function releaseVM(
 
   // —— right card ——
   const testerId = d.flow ? d.tester_id : (o.tester ?? d.tester_id);
-  const testerName = plain(testerId) || t('rel.someone');
+  // 「另一位测试复测」: nobody comes up by themselves, or only a configured tester
+  const barred = d.flow ? null : d.barred_testers;
+  const testerName =
+    plain(testerId) ||
+    o.members.find((m) => m.id === testerId)?.name ||
+    t(barred ? 'rel.tester.pick' : 'rel.someone');
+  /** who may decide an approval step: the people it names, or everyone with the permission */
+  const approversText = (n: DeliveryNodeView) =>
+    n.approvers?.type === 'anyone' || !n.approvers
+      ? t(n.step === 'upgrade_review' ? 'rel.approval.reviewers' : 'rel.approval.releasers')
+      : policyText(n.approvers, people, t);
+  const approvalRule = (n: DeliveryNodeView) =>
+    t(n.approvers && n.approvers.type !== 'anyone' ? 'rel.approval.wait' : 'rel.approval.who', {
+      who: approversText(n),
+    });
+  const assigneeName =
+    o.ticket.assignees.map((a) => a.display_name).join(t('ob.list_sep')) ||
+    t('rel.policy.assignee');
   let side: ReleaseVM['side'];
-  if (failed) {
+  if (mainConflict) {
+    side = {
+      kind: 'next_round',
+      title: t('rel.next.title', { n: nextNo }),
+      tag: o.ticket.status === 'fixing' ? { tone: 'teal', text: t('rel.next.fixing') } : null,
+      what: t('rel.next.what'),
+      sub: nextRound ? t('rel.next.since', { at: hm(nextRound.started_at) }) : '',
+      note: t(hasTest ? 'rel.next.note_test' : 'rel.next.note', { round, n: nextNo }),
+      open: t('rel.next.open', { n: nextNo }),
+    };
+  } else if (failed) {
     const label = steps.find((s) => s.tone === 'err')?.name ?? '';
     side = {
       kind: 'retry',
@@ -687,6 +974,34 @@ export function releaseVM(
           ? 'rel.retry.note_mr'
           : 'rel.retry.note',
       ),
+    };
+  } else if (gate) {
+    const upgrade = gate.step === 'upgrade_review';
+    const named = gate.approvers?.type === 'users';
+    const next = keys.slice(keys.indexOf(gate.key) + 1);
+    const nextStep = deliveryStepKey(
+      next.find((k) => node(deliveryStepKey(k))?.status !== 'skipped') ?? '',
+    );
+    const people_ = approversText(gate);
+    side = {
+      kind: 'approval',
+      title: gateName(gate),
+      waiting: d.can.approve ? t('rel.review.you') : t('rel.res.approval'),
+      approver: {
+        name: d.can.approve ? `${t('rel.you')} · ${plain(o.me)}` : people_,
+        who: d.can.approve ? plain(o.me) : people_,
+        sub: named ? t('rel.approval.named') : approvalRule(gate),
+      },
+      desc: upgrade ? t('rel.approval.upgrade_desc') : (gate.description ?? ''),
+      canAct: d.can.approve,
+      note: [
+        nextStep === 'main_request'
+          ? t('rel.approval.then_main', { who: assigneeName })
+          : nextStep === 'prod_request'
+            ? t('rel.approval.then_prod')
+            : t('rel.approval.then'),
+        t('rel.approval.reject_note'),
+      ].join(''),
     };
   } else if (steps[0]!.tone === 'you' && mr) {
     side = {
@@ -700,7 +1015,8 @@ export function releaseVM(
         sub: t(stage === 'test' ? 'rel.review.sub_test' : 'rel.review.sub_main'),
       },
       ...(d.can.review_mr ? { actions: { account: account(cfg?.code_connector_id) } } : {}),
-      note: t('rel.review.note'),
+      note: t(port ? 'rel.review.port_note' : 'rel.review.note'),
+      noteFirst: !!port,
       head: mr.head_sha ?? '',
     };
   } else if (stage === 'production') {
@@ -720,7 +1036,7 @@ export function releaseVM(
         id: testerId,
         name: testerName,
         sub: before
-          ? t('rel.tester.default')
+          ? t(barred ? 'rel.tester.other' : 'rel.tester.default')
           : notified
             ? retest?.status === 'done'
               ? t('rel.tester.passed', { at: passedRec ? hm(passedRec.at) : '' })
@@ -731,10 +1047,10 @@ export function releaseVM(
       },
       ...(before
         ? {
-            hint: t('rel.tester.hint'),
+            hint: t(barred ? 'rel.tester.hint_other' : 'rel.tester.hint'),
             pick: {
               options: o.members.length
-                ? o.members
+                ? o.members.filter((m) => !barred?.includes(m.id))
                 : testerId
                   ? [{ id: testerId, name: testerName }]
                   : [],
@@ -743,7 +1059,7 @@ export function releaseVM(
               label: t('rel.start', { env: testEnv?.name ?? t('rel.env.test') }),
               account: account(cfg?.provider_connector_id),
               who: t('rel.start_who', { who: policyText(cfg?.test_deployers, people, t) }),
-              enabled: d.can.start_test,
+              enabled: d.can.start_test && (!barred || !!testerId),
             },
           }
         : notified && testEnv
@@ -781,7 +1097,7 @@ export function releaseVM(
     return { stage: label, what, time, result };
   };
   const mrNode = (prefix: string) =>
-    ['merge', 'review', 'open']
+    ['merge', 'review', 'open', 'trial']
       .map((x) => node(`${prefix}_mr_${x}`))
       .find((n) => n && n.status !== 'pending');
   const mrRow = (prefix: 'test' | 'main') => {
@@ -811,7 +1127,19 @@ export function releaseVM(
           branch,
           who: policyText(prefix === 'test' ? cfg?.test_reviewers : cfg?.main_reviewers, people, t),
         });
-    const base = rowOf(n?.key ?? `${prefix}_mr_open`, label, what);
+    if (mainConflict) {
+      const row = rowOf(conflictNode!.key, label, '');
+      row.what = toMainMr?.external_iid
+        ? t('rel.what.main_conflict_mr', { branch, iid: toMainMr.external_iid, n: nextNo })
+        : t('rel.what.main_conflict', { branch, n: nextNo });
+      row.result = { tone: 'red', text: t('rel.res.conflict') };
+      return row;
+    }
+    const base = rowOf(
+      n?.key ?? `${prefix}_mr_open`,
+      label,
+      port && m && m.state === 'open' ? t('rel.what.port_mr', { iid: m.external_iid ?? '' }) : what,
+    );
     if (n?.status === 'waiting_human') base.result = { tone: 'orange', text: t('rel.res.review') };
     return base;
   };
@@ -859,6 +1187,35 @@ export function releaseVM(
       rowOf(`${p}_verify`, t('rel.step.verify'), verifyWhat, 'verify'),
     ],
   };
+  // approval steps of this stage (人工确认), above the steps they hold up
+  const approvals = d.nodes.filter((n) => n.stage === 'approval' && n.status !== 'skipped');
+  const decided = (n: DeliveryNodeView) =>
+    d.approval_records.find((r) => r.flow_id === d.flow?.id && r.node_key === n.key);
+  table.rows.unshift(
+    ...approvals
+      .filter((n) => approvalStage(keys, n.key) === stage)
+      .map((n) => {
+        const rec = n.status === 'done' ? decided(n) : undefined;
+        const row = rowOf(
+          n.key,
+          n.repo ? `${gateName(n)} · ${n.repo.split('/').pop()}` : gateName(n),
+          rec
+            ? t('rel.what.approved', { who: plain(rec.user_id) })
+            : [
+                n.step === 'upgrade_review' ? t('rel.approval.upgrade_desc') : n.description,
+                approvalRule(n),
+              ]
+                .filter(Boolean)
+                .join(' · '),
+        );
+        if (n.status === 'waiting_human')
+          row.result = { tone: 'orange', text: t('rel.res.approval') };
+        return row;
+      }),
+  );
+  if (mainConflict)
+    for (const r of table.rows.slice(1))
+      r.result = { tone: 'gray', text: t('rel.res.next_round', { n: nextNo }) };
   if (rolled && stage === 'production') {
     table.note = t('rel.table.note_rollback');
     table.rows.push({
@@ -895,7 +1252,28 @@ export function releaseVM(
       : null;
 
   // —— rail ——
-  const records: ReleaseVM['rail']['records'] = d.test_records.map((r) => ({
+  // an approval step waiting: what was tested waits on it, and what earlier rounds' approvers said
+  const testedVersion = (flowId: string) =>
+    d.release_tasks.filter((x) => x.flow_id === flowId && x.environment.tier === 'test_gate').at(-1)
+      ?.version ?? '';
+  const approvalRecords: ReleaseVM['rail']['records'] = gate
+    ? [
+        {
+          tone: 'orange',
+          tag: t('rel.res.approval'),
+          version: testedVersion(d.flow!.id),
+          who: `${d.can.approve ? t('rel.you') : approversText(gate)} · ${t('rel.rec.now')}`,
+        },
+        ...d.approval_records.map((r): ReleaseVM['rail']['records'][number] => ({
+          tone: r.result === 'approved' ? 'green' : 'red',
+          tag: t(r.result === 'approved' ? 'rel.rec.passed' : 'rel.rec.rejected'),
+          version: testedVersion(r.flow_id),
+          who: `${name(r.user_id)} · ${shortTime(r.at, t)}`,
+          ...(r.comment ? { comment: `“${r.comment}”` } : {}),
+        })),
+      ]
+    : [];
+  const testRecords: ReleaseVM['rail']['records'] = d.test_records.map((r) => ({
     tone: r.result === 'passed' ? 'green' : r.result === 'rejected' ? 'red' : 'blue',
     tag: t(`rel.rec.${r.result}`),
     version: r.version ?? '',
@@ -903,47 +1281,119 @@ export function releaseVM(
       r.result === 'pending'
         ? `${name(r.tester_id)} · ${t('rel.rec.now')}`
         : `${name(r.tester_id)} · ${shortTime(r.at, t)}`,
-    ...(r.comment ? { comment: `“${r.comment}”` } : {}),
+    ...(r.comment
+      ? { comment: `“${r.comment}”` }
+      : mainConflict && r.result === 'passed'
+        ? { comment: t('rel.rec.again', { round, n: nextNo }) }
+        : {}),
     ...(r.result === 'pending' && d.can.retest ? { decide: r.release_task_id } : {}),
   }));
-  if (d.flow && testTask && !records.length && stage === 'test' && steps[4]!.tone !== 'ok')
-    records.unshift({
+  if (d.flow && testTask && !testRecords.length && stage === 'test' && steps[4]!.tone !== 'ok')
+    testRecords.unshift({
       tone: 'gray',
       tag: t('rel.rec.todo'),
       version: testTask.version ?? '',
       who: t('rel.rec.until_live'),
     });
-  const gates = [
+  const records = gate ? approvalRecords : testRecords;
+  // the template's own approval steps stand among the gates where the plan has them
+  const mainAt = keys.findIndex((k) => /^main_/.test(k));
+  const approvalGates = (before: boolean): ReleaseVM['rail']['gates'] =>
+    approvals
+      .filter(
+        (n) => n.step === 'approve' && (mainAt < 0 || keys.indexOf(n.key) < mainAt) === before,
+      )
+      .map((n) => ({
+        label:
+          n.status === 'waiting_human' && n === gate
+            ? `${gateName(n)} · ${t(d.can.approve ? 'rel.review.you' : 'rel.res.approval')}`
+            : gateName(n),
+        ok: !mainConflict && n.status === 'done',
+        ...(n.status === 'waiting_human' ? { you: true } : {}),
+      }));
+  // into main ran into a conflict: the next round passes review and retest again (06 §6.5)
+  const gates: ReleaseVM['rail']['gates'] = [
     {
       label: t('rel.gate.code_review'),
-      ok: d.prod_gates.code_review || o.ticket.status === 'approved' || o.ticket.status === 'done',
+      ok:
+        !mainConflict &&
+        (d.prod_gates.code_review || o.ticket.status === 'approved' || o.ticket.status === 'done'),
     },
-    { label: t('rel.gate.retest'), ok: d.prod_gates.retest },
+    { label: t('rel.gate.retest'), ok: !mainConflict && d.prod_gates.retest },
+    ...approvalGates(true),
     {
       label: d.prod_gates.main_merged
         ? t('rel.gate.main_merged')
         : node('main_mr_review')?.status === 'waiting_human'
           ? t('rel.gate.main_waiting')
           : t(d.can.request_main ? 'rel.gate.main' : 'rel.gate.main_merged'),
-      ok: d.prod_gates.main_merged,
+      ok: !mainConflict && d.prod_gates.main_merged,
+      main: true,
     },
+    ...approvalGates(false),
   ];
   const logSteps = [...(testTask?.steps ?? []), ...(prodTask?.steps ?? [])].sort((a, b) =>
     a.started_at.localeCompare(b.started_at),
   );
+  // the trial merge's own lines: what it found, and how it went on (06 §6.5)
+  const trialLog = conflictNode?.started_at
+    ? [
+        {
+          at: conflictNode.started_at,
+          text: conflict!.files.length
+            ? t('rel.log.trial', {
+                branch: stage === 'test' ? testBranch : mainBranch,
+                n: conflict!.files.length,
+              })
+            : t('rel.log.merge_conflict', { branch: stage === 'test' ? testBranch : mainBranch }),
+        },
+        ...(port
+          ? [
+              {
+                at: conflictNode.finished_at ?? conflictNode.started_at,
+                text: t('rel.log.port', { branch: port.port_branch! }),
+              },
+            ]
+          : mainConflict
+            ? [
+                {
+                  at: conflictNode.finished_at ?? conflictNode.started_at,
+                  text: t('rel.log.next_round', { n: nextNo }),
+                },
+              ]
+            : []),
+      ]
+    : [];
+  // an approval step waiting: what led to it
+  const approvalLog = gate
+    ? [
+        ...(passedRec
+          ? [{ at: passedRec.at, text: t('rel.log.retested', { who: plain(passedRec.tester_id) }) }]
+          : []),
+        ...(gate.started_at
+          ? [{ at: gate.started_at, text: t('rel.log.approval', { step: gateName(gate) }) }]
+          : []),
+      ]
+    : [];
   const log = logSteps
     .flatMap((s) => {
       const lines = (s.log_tail ?? '').split('\n').filter(Boolean);
       const at = s.finished_at ?? s.started_at;
       return [
-        ...(s.command ? [{ ts: hms(s.started_at), text: s.command }] : []),
-        ...lines.slice(-2).map((text) => ({ ts: hms(at), text })),
-        ...(s.status === 'failed' && s.error ? [{ ts: hms(at), text: errLine(s.error) }] : []),
+        ...(s.command ? [{ at: s.started_at, text: s.command }] : []),
+        ...lines.slice(-2).map((text) => ({ at, text })),
+        ...(s.status === 'failed' && s.error ? [{ at, text: errLine(s.error) }] : []),
       ];
     })
+    .concat(trialLog)
+    .concat(approvalLog)
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map((x) => ({ ts: hms(x.at), text: x.text }))
     .concat(rolled ? rollbackLog(rolled) : [])
     .slice(-3);
   const rail: ReleaseVM['rail'] = {
+    title: t(gate ? 'rel.rec.approval_title' : 'rel.rec.title'),
+    ...(gate && !d.approval_records.length ? { hint: t('rel.rec.approval_none') } : {}),
     records,
     highlightRecords: records.some((r) => r.decide),
     gates,
@@ -993,6 +1443,7 @@ export function releaseVM(
     bundle,
     retryKey: failed ? d.can.retry : null,
     reviewHead: d.can.review_mr ? (mr?.head_sha ?? null) : null,
+    conflictTheirs: stage === 'test' ? testBranch : mainBranch,
   };
 }
 

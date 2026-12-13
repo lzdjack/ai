@@ -65,7 +65,7 @@ beforeAll(async () => {
   db = createDb(t.appUrl, { max: 6 });
   A = await seedSpace(db, 'view-a');
   sources = testSources();
-  stopPlugins = await servePlugins(sources, [PLUGIN]);
+  stopPlugins = await servePlugins(db, sources, [PLUGIN]);
   server = buildApp({
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
@@ -108,6 +108,8 @@ beforeAll(async () => {
   });
   await ok('owner', 'POST', `/modules/${ID}/install`, {
     host_scopes: ['tickets:read', 'tickets.requestConfirm'],
+    // agreed to go to the plugin's service (06 §12.7 第 8 条)
+    secrets: ['token', 'my_token'],
   });
   const ops = (
     (await ok('owner', 'GET', '/roles')).items as {

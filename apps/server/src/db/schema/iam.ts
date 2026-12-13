@@ -19,25 +19,34 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
-import { enumCheck, users, workspaceTable } from './tenant.ts';
+import { enumCheck, organizations, users, workspaces, workspaceTable } from './tenant.ts';
 
 const ts = () => timestamp({ withTimezone: true });
 
 /**
- * Reserved for SSO / SCIM (06 §2.3, §13.6 item 8; M3): an outside identity of an account. provider is
- * an open name (email / oidc / saml / scim:<plugin>), never a fixed list of vendors. Empty until M3.
+ * An outside identity of an account (06 §2.3, §13.6 item 8). provider is an open name (oidc / saml /
+ * scim:<plugin>), never a fixed list of vendors. 单点登录 (M3p): tenant_key is the identity provider
+ * (workspace_sso_providers.id), subject its stable id for the person (OIDC sub, SAML NameID); once
+ * linked, the person is known by it, not by the address.
  */
-export const userAuthMethods = pgTable('user_auth_methods', {
-  id: uuid().primaryKey().defaultRandom(),
-  userId: uuid()
-    .notNull()
-    .references(() => users.id),
-  provider: varchar({ length: 64 }).notNull(),
-  subject: text().notNull(),
-  tenantKey: text(),
-  createdAt: ts().notNull().defaultNow(),
-  updatedAt: ts().notNull().defaultNow(),
-});
+export const userAuthMethods = pgTable(
+  'user_auth_methods',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    provider: varchar({ length: 64 }).notNull(),
+    subject: text().notNull(),
+    tenantKey: text(),
+    createdAt: ts().notNull().defaultNow(),
+    updatedAt: ts().notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('user_auth_methods_subject_key').on(t.provider, t.tenantKey, t.subject),
+    index('user_auth_methods_user_idx').on(t.userId),
+  ],
+);
 
 /**
  * Reserved for phone push (06 §2.8, §13.6 item 4; M3): one device of a person and how it is pushed
@@ -66,6 +75,53 @@ export const devices = pgTable(
       'vendor_push_proxy',
       'webhook',
     ]),
+  ],
+);
+
+/**
+ * 单点登录 (M3p): one sign-in or admin test started in the browser, until it is traded or lapses
+ * (SSO_ATTEMPT_MINUTES). The state given to the identity provider and the one-time code given to
+ * the client are stored hashed. A test keeps the settings tried, sealed, and creates nobody.
+ */
+export const ssoLoginAttempts = pgTable(
+  'sso_login_attempts',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id),
+    providerId: uuid().notNull(),
+    kind: text().notNull(),
+    client: text(),
+    stateHash: text().notNull(),
+    /** OIDC, between us and the identity provider */
+    nonce: text(),
+    codeVerifier: text(),
+    /** SAML: the request id; cleared when the answer comes, so an answer is taken once */
+    samlRequestId: text(),
+    /** the client's PKCE challenge (S256) */
+    clientChallenge: text(),
+    /** a test: the settings tried, sealed, their hash, who tests */
+    draftCiphertext: text(),
+    draftWrappedDek: text(),
+    draftHash: text(),
+    testerId: uuid().references(() => users.id),
+    status: text().notNull().default('pending'),
+    userId: uuid().references(() => users.id),
+    email: text(),
+    error: text(),
+    codeHash: text(),
+    createdAt: ts().notNull().defaultNow(),
+    expiresAt: ts().notNull(),
+    finishedAt: ts(),
+    usedAt: ts(),
+  },
+  (t) => [
+    uniqueIndex('sso_login_attempts_state_key').on(t.stateHash),
+    uniqueIndex('sso_login_attempts_code_key').on(t.codeHash),
+    enumCheck('sso_login_attempts_kind_check', 'kind', ['login', 'test']),
+    enumCheck('sso_login_attempts_client_check', 'client', ['desktop', 'mobile', 'web']),
+    enumCheck('sso_login_attempts_status_check', 'status', ['pending', 'passed', 'failed']),
   ],
 );
 
@@ -126,11 +182,20 @@ export const wsTickets = pgTable(
       .references(() => users.id),
     workspaceId: uuid().notNull(),
     channel: text().notNull().default('client'),
+    /** group_handoff: the group whose 集团管理后台 it opens (workspace_id: the admin's own workspace in it) */
+    organizationId: uuid().references(() => organizations.id),
     tokenHash: text().notNull().unique(),
     expiresAt: ts().notNull(),
     usedAt: ts(),
   },
-  () => [enumCheck('ws_tickets_channel_check', 'channel', ['client', 'admin', 'admin_handoff'])],
+  () => [
+    enumCheck('ws_tickets_channel_check', 'channel', [
+      'client',
+      'admin',
+      'admin_handoff',
+      'group_handoff',
+    ]),
+  ],
 );
 
 /**
@@ -146,12 +211,99 @@ export const adminSessions = pgTable(
       .notNull()
       .references(() => users.id),
     workspaceId: uuid().notNull(),
+    /**
+     * set: a 集团管理后台 session of this group (M3q), which opens only the group's pages; workspace_id
+     * is then the admin's own workspace in the group. Null: the workspace's own /admin.
+     */
+    organizationId: uuid().references(() => organizations.id),
     tokenHash: text().notNull().unique(),
     expiresAt: ts().notNull(),
     revokedAt: ts(),
     createdAt: ts().notNull().defaultNow(),
   },
   (t) => [index('admin_sessions_user_idx').on(t.userId)],
+);
+
+/**
+ * 集团管理员 (M3q, 06 §10.1): people who look after a group — its summary, invitations and admins.
+ * Chosen from members of the group's workspaces (from_workspace_id: where they came from); a new one
+ * counts once they accept. Being one gives nothing inside any workspace. Global, authorised in the
+ * service by the group the /admin session is for.
+ */
+export const organizationAdmins = pgTable(
+  'organization_admins',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id),
+    fromWorkspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id),
+    /** pending: asked, not accepted yet · active · declined · removed */
+    status: text().notNull(),
+    invitedBy: uuid().references(() => users.id),
+    acceptedAt: ts(),
+    endedAt: ts(),
+    rev: integer().notNull().default(0),
+    createdAt: ts().notNull().defaultNow(),
+    updatedAt: ts().notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('organization_admins_live_key')
+      .on(t.organizationId, t.userId)
+      .where(sql`status in ('pending', 'active')`),
+    index('organization_admins_user_idx').on(t.userId),
+    enumCheck('organization_admins_status_check', 'status', [
+      'pending',
+      'active',
+      'declined',
+      'removed',
+    ]),
+  ],
+);
+
+/**
+ * 邀请空间加入集团 (M3q): the workspace's own admin agrees or refuses in its /admin 所属集团; it lapses
+ * after CC_GROUP_INVITE_DAYS. One waiting invitation per group and workspace.
+ */
+export const organizationInvites = pgTable(
+  'organization_invites',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id),
+    workspaceId: uuid()
+      .notNull()
+      .references(() => workspaces.id),
+    /** pending · accepted · rejected · withdrawn (by the group) · expired is read from expires_at */
+    status: text().notNull(),
+    invitedBy: uuid()
+      .notNull()
+      .references(() => users.id),
+    expiresAt: ts().notNull(),
+    decidedBy: uuid().references(() => users.id),
+    decidedAt: ts(),
+    rev: integer().notNull().default(0),
+    createdAt: ts().notNull().defaultNow(),
+    updatedAt: ts().notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('organization_invites_pending_key')
+      .on(t.organizationId, t.workspaceId)
+      .where(sql`status = 'pending'`),
+    index('organization_invites_ws_idx').on(t.workspaceId),
+    enumCheck('organization_invites_status_check', 'status', [
+      'pending',
+      'accepted',
+      'rejected',
+      'withdrawn',
+    ]),
+  ],
 );
 
 /** Per hour and per key (IP, e-mail, account): login, codes, invitation codes (06 §2.9). */

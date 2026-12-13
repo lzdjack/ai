@@ -4,9 +4,17 @@
 // existing role, and decides every gate from the module's state in the workspace.
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { PluginRecommend } from '@cloudcraft/slot-contract';
+import { ConnectorType, PluginRecommend } from '@cloudcraft/slot-contract';
 import { CraftSlotSchema } from './capabilities.ts';
-import { CUSTOM_KINDS, CUSTOM_PLACES, PLUGIN_VISIBILITIES } from './custom-plugins.ts';
+import { CredentialEnvelope } from './connectors.ts';
+import {
+  CUSTOM_KINDS,
+  CUSTOM_PLACES,
+  McpDeploy,
+  PLUGIN_VISIBILITIES,
+  RUN_BY,
+  ServiceUrl,
+} from './custom-plugins.ts';
 import { HOST_EVENTS, HostScopeSchema, PERSON_SCOPES } from './host-api.ts';
 import { ActionGate } from './permissions.ts';
 import { APP_SLOTS } from './plugin-apps.ts';
@@ -64,8 +72,43 @@ export const PluginPermission = Type.Object({
 });
 export type PluginPermission = Static<typeof PluginPermission>;
 
+/** One thing a plugin can do (06 §12.2 `capabilities`): a tool, a command or an event it listens to. */
+export const PluginCapability = Type.Object({
+  /** an event's name is its topic (HOST_EVENTS); tools and commands are named like ids */
+  name: Type.String({ pattern: '^[a-z][a-z0-9._-]{1,62}$' }),
+  kind: Type.Union([Type.Literal('tool'), Type.Literal('command'), Type.Literal('event')]),
+  /** writing tools and commands must name one of this manifest's `permissions` */
+  required_permission: Type.Optional(Action),
+  read_only: Type.Optional(Type.Boolean()),
+  /**
+   * running it twice does no more than running it once: a call cut off when the core went
+   * down is run again by itself; otherwise it stops there for people (06 §12.7 第 4 条)
+   */
+  idempotent: Type.Optional(Type.Boolean()),
+  /** as MCP describes a tool: what people and models read, and what it takes */
+  title: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+  description: Type.Optional(Type.String({ maxLength: 500 })),
+  input_schema: Type.Optional(
+    Type.Object({ type: Type.Literal('object') }, { additionalProperties: true }),
+  ),
+  /** craft slots it can fill (06 §7.1) */
+  craft: Type.Optional(Type.Array(CraftSlotSchema, { uniqueItems: true })),
+  /**
+   * only the plugin's own interface calls it (MCP Apps `visibility: ["app"]`): no button, flow
+   * step or assistant tool is made of it
+   */
+  app_only: Type.Optional(Type.Boolean()),
+});
+export type PluginCapability = Static<typeof PluginCapability>;
+
 /** The five contribution points (06 §12.2). Each part is optional; an empty manifest adds nothing. */
 export const PluginContributes = Type.Object({
+  /**
+   * Connector types (06 §12.7 第 6 条): with an `id`, a kind of connector the plugin's service
+   * implements, the same as a connector type of a service's catalog — people make connections of it
+   * in 「设置 → 连接器」, each as many times as they like. Without one it only says what kind of
+   * connector it is.
+   */
   connectors: Type.Optional(
     Type.Array(
       Type.Object({
@@ -75,7 +118,9 @@ export const PluginContributes = Type.Object({
           Type.Literal('release'),
           Type.Literal('notify'),
         ]),
+        ...Type.Partial(Type.Omit(ConnectorType, ['category'])).properties,
       }),
+      { maxItems: 10 },
     ),
   ),
   runtimes: Type.Optional(Type.Array(Type.Object({ id: Id }))),
@@ -113,31 +158,7 @@ export const PluginContributes = Type.Object({
       }),
     ),
   ),
-  capabilities: Type.Optional(
-    Type.Array(
-      Type.Object({
-        /** an event's name is its topic (HOST_EVENTS); tools and commands are named like ids */
-        name: Type.String({ pattern: '^[a-z][a-z0-9._-]{1,62}$' }),
-        kind: Type.Union([Type.Literal('tool'), Type.Literal('command'), Type.Literal('event')]),
-        /** writing tools and commands must name one of this manifest's `permissions` */
-        required_permission: Type.Optional(Action),
-        read_only: Type.Optional(Type.Boolean()),
-        /** as MCP describes a tool: what people and models read, and what it takes */
-        title: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
-        description: Type.Optional(Type.String({ maxLength: 500 })),
-        input_schema: Type.Optional(
-          Type.Object({ type: Type.Literal('object') }, { additionalProperties: true }),
-        ),
-        /** craft slots it can fill (06 §7.1) */
-        craft: Type.Optional(Type.Array(CraftSlotSchema, { uniqueItems: true })),
-        /**
-         * only the plugin's own interface calls it (MCP Apps `visibility: ["app"]`): no button, flow
-         * step or assistant tool is made of it
-         */
-        app_only: Type.Optional(Type.Boolean()),
-      }),
-    ),
-  ),
+  capabilities: Type.Optional(Type.Array(PluginCapability)),
   /** JSON Schema of the plugin's settings (the 「插件设置」 drawer, module_configs) */
   configuration: Type.Optional(Type.Object({}, { additionalProperties: true })),
 });
@@ -248,6 +269,18 @@ export function parseManifest(
         issues.push({ path: at, code: 'manifest.ui_slot' });
     }
   });
+  const types = new Set<string>();
+  (c.connectors ?? []).forEach((t, i) => {
+    if (t.id === undefined) return;
+    const at = `/contributes/connectors/${i}`;
+    // a connection keeps its type's id: under the plugin's own, so no other plugin can take it
+    if (t.id !== m.id && !t.id.startsWith(`${m.id}-`))
+      issues.push({ path: `${at}/id`, code: 'manifest.connector_id' });
+    if (types.has(t.id)) issues.push({ path: `${at}/id`, code: 'manifest.duplicate_name' });
+    types.add(t.id);
+    if (!Value.Check(ConnectorType, { ...t, name: t.name ?? m.name }))
+      issues.push({ path: at, code: 'manifest.connector_type' });
+  });
   const names = new Set<string>();
   (c.capabilities ?? []).forEach((cap, i) => {
     if (names.has(cap.name))
@@ -268,6 +301,17 @@ export function parseManifest(
   return issues.length ? { ok: false, issues } : { ok: true, manifest: m };
 }
 
+/**
+ * The connector types a manifest declares (06 §12.7 第 6 条), as a service's catalog gives them; one
+ * without a name is called by the plugin's.
+ */
+export function connectorTypesOf(m: PluginManifest): ConnectorType[] {
+  return (m.contributes?.connectors ?? []).flatMap((t) => {
+    const x = { ...t, name: t.name ?? m.name };
+    return t.id !== undefined && Value.Check(ConnectorType, x) ? [x as ConnectorType] : [];
+  });
+}
+
 /** The registered keys of a manifest with their risk levels. */
 export function manifestKeys(m: PluginManifest): Map<string, PluginRiskLevel> {
   return new Map(
@@ -278,6 +322,96 @@ export function manifestKeys(m: PluginManifest): Map<string, PluginRiskLevel> {
 /** The topics a manifest subscribes to. */
 export const subscribedEvents = (m: PluginManifest): string[] =>
   (m.contributes?.capabilities ?? []).filter((c) => c.kind === 'event').map((c) => c.name);
+
+/**
+ * What a new version of a plugin changes that a workspace's admin must agree to before it is used
+ * (06 §12.7 第 2 条): data it newly asks for, events it newly takes, secrets it newly wants sent, new
+ * capabilities, contributions and keys, and a tool that wrote before and now says it only reads. Other
+ * changes (input fields, texts) go with the version.
+ */
+export const REVIEW_KINDS = [
+  'host_scope',
+  'event',
+  'secret',
+  'capability',
+  'read_only',
+  'contribution',
+  'permission',
+] as const;
+export type ReviewKind = (typeof REVIEW_KINDS)[number];
+export const ReviewItem = Type.Object({
+  kind: Type.Enum(REVIEW_KINDS),
+  /** the scope, topic, field key, capability name, view id or key */
+  name: Type.String(),
+  /** what people read: a capability's title, a secret's purpose */
+  title: Type.String(),
+  /** capability: whether it only reads */
+  read_only: Type.Optional(Type.Boolean()),
+});
+export type ReviewItem = Static<typeof ReviewItem>;
+
+interface ConfigProp {
+  format?: string;
+  title?: string;
+  purpose?: string;
+}
+const propsOf = (m: PluginManifest) =>
+  ((m.contributes?.configuration as { properties?: Record<string, ConfigProp> } | undefined)
+    ?.properties ?? {}) as Record<string, ConfigProp>;
+
+/** The secret fields of a manifest's settings, each with what it is sent for. */
+export function secretFieldsOf(
+  m: PluginManifest,
+): { key: string; title: string; purpose: string }[] {
+  return Object.entries(propsOf(m))
+    .filter(([, f]) => f?.format === 'secret')
+    .map(([key, f]) => ({ key, title: f.title ?? key, purpose: f.purpose ?? '' }));
+}
+
+/** What `to` brings that needs the review; empty: it may be taken as it is. */
+export function reviewOf(from: PluginManifest, to: PluginManifest): ReviewItem[] {
+  const out: ReviewItem[] = [];
+  const had = new Set(from.host_scopes ?? []);
+  for (const x of to.host_scopes ?? [])
+    if (!had.has(x)) out.push({ kind: 'host_scope', name: x, title: x });
+  const caps = new Map((from.contributes?.capabilities ?? []).map((c) => [c.name, c]));
+  for (const c of to.contributes?.capabilities ?? []) {
+    const was = caps.get(c.name);
+    const title = c.title ?? c.name;
+    if (c.kind === 'event') {
+      if (!was) out.push({ kind: 'event', name: c.name, title: c.name });
+    } else if (!was || was.kind === 'event')
+      out.push({ kind: 'capability', name: c.name, title, read_only: !!c.read_only });
+    else if (!was.read_only && c.read_only) out.push({ kind: 'read_only', name: c.name, title });
+    else if (JSON.stringify(was.craft ?? []) !== JSON.stringify(c.craft ?? []))
+      out.push({ kind: 'contribution', name: c.name, title });
+  }
+  const secrets = new Set(secretFieldsOf(from).map((f) => f.key));
+  for (const f of secretFieldsOf(to))
+    if (!secrets.has(f.key)) out.push({ kind: 'secret', name: f.key, title: f.purpose || f.title });
+  const views = new Set((from.contributes?.views ?? []).map((v) => `${v.id}@${v.slot}`));
+  for (const v of to.contributes?.views ?? [])
+    if (!views.has(`${v.id}@${v.slot}`))
+      out.push({ kind: 'contribution', name: v.id, title: v.title ?? v.id });
+  const kinds = new Set(connectorTypesOf(from).map((t) => t.id));
+  for (const t of connectorTypesOf(to))
+    if (!kinds.has(t.id)) out.push({ kind: 'contribution', name: t.id, title: t.name });
+  const themes = new Set((from.contributes?.themes ?? []).map((t) => t.id));
+  for (const t of to.contributes?.themes ?? [])
+    if (!themes.has(t.id)) out.push({ kind: 'contribution', name: t.id, title: t.name });
+  const keys = new Set((from.permissions ?? []).map((p) => p.action));
+  // a new capability's own key comes with it
+  const added = new Set(out.filter((x) => x.kind === 'capability').map((x) => x.name));
+  const named = new Set(
+    (to.contributes?.capabilities ?? []).flatMap((c) =>
+      added.has(c.name) && c.required_permission ? [c.required_permission] : [],
+    ),
+  );
+  for (const p of to.permissions ?? [])
+    if (!keys.has(p.action) && !named.has(p.action))
+      out.push({ kind: 'permission', name: p.action, title: p.name });
+  return out;
+}
 
 // ---------- wire contracts ----------
 
@@ -310,6 +444,75 @@ export type InstallPolicy = Static<typeof InstallPolicy>;
 export const MODULE_FOR_ME = ['on', 'available', 'off'] as const;
 export type ModuleForMe = (typeof MODULE_FOR_ME)[number];
 
+/**
+ * 调用配额 (06 §12.6 第 5 条): how long one call may take, how many of one plugin's calls run at once in
+ * a workspace and how many start in a minute. The timeout is cut to what the server allows a call.
+ */
+export const CallLimits = Type.Object(
+  {
+    timeout_seconds: Type.Integer({ minimum: 1, maximum: 600 }),
+    concurrency: Type.Integer({ minimum: 1, maximum: 50 }),
+    per_minute: Type.Integer({ minimum: 1, maximum: 6000 }),
+  },
+  { additionalProperties: false },
+);
+export type CallLimits = Static<typeof CallLimits>;
+/** What a workspace that changed nothing runs with. */
+export const CALL_LIMIT_DEFAULTS: CallLimits = {
+  timeout_seconds: 60,
+  concurrency: 4,
+  per_minute: 120,
+};
+
+/** run_by executor (M3t): the executor that runs a plugin's service and how the service is doing there */
+export const ModuleServiceExecutor = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  state: Type.Enum(['running', 'starting', 'failed', 'offline']),
+  error: Type.Union([Type.String(), Type.Null()]),
+  /** its last heartbeat; null: it never sent one */
+  last_seen_at: Type.Union([Type.String({ format: 'date-time' }), Type.Null()]),
+});
+export type ModuleServiceExecutor = Static<typeof ModuleServiceExecutor>;
+
+/**
+ * A plugin whose tools are a remote MCP service somebody made (06 §12.6 第 4 条): which ways of running
+ * it there are, and which this workspace chose once installed.
+ */
+export const ModuleService = Type.Object({
+  /** the author's service may be used: data then goes through the author's servers */
+  hosted: Type.Boolean(),
+  /** how to run it oneself; null: it cannot be */
+  deploy: Type.Union([McpDeploy, Type.Null()]),
+  /** what this workspace uses once installed; null: not installed */
+  run_by: Type.Union([Type.Enum(RUN_BY), Type.Null()]),
+  /** run_by self: the address of the workspace's own service */
+  service_url: Type.Union([Type.String(), Type.Null()]),
+  /**
+   * run_by executor (M3t): the executor that runs the service and how it is doing there — running;
+   * starting; failed (error says why, as the executor reported it); offline: the executor is not
+   * connected, so the plugin cannot be used. null otherwise
+   */
+  executor: Type.Union([ModuleServiceExecutor, Type.Null()]),
+});
+export type ModuleService = Static<typeof ModuleService>;
+
+/**
+ * run_by executor: the values of the deployment's environment variables (06 §12.6 第 4 条), each by its
+ * name. Kept sealed and handed only to the executor that runs the service
+ */
+export const DeployEnvValues = Type.Record(
+  Type.String({ pattern: '^[A-Za-z_][A-Za-z0-9_]*$', maxLength: 64 }),
+  Type.String({ maxLength: 4000 }),
+);
+
+/**
+ * The market's groups (06 §12.6 第 2 条): 官方认证 (and what came with the deployment), made in this
+ * workspace, shared with the caller by name, public ones of other tenants, and each external market.
+ */
+export const MODULE_ORIGINS = ['official', 'here', 'shared', 'community', 'market'] as const;
+export type ModuleOrigin = (typeof MODULE_ORIGINS)[number];
+
 export const ModuleRow = Type.Object({
   id: Type.String(),
   name: Type.String(),
@@ -324,10 +527,15 @@ export const ModuleRow = Type.Object({
     Type.Literal('disabled'),
     Type.Literal('uninstalled'),
   ]),
-  /** counted as installed because the workspace already connected one of its connectors */
-  projected: Type.Boolean(),
-  /** from the official integrations service (06 §12.5): 「官方认证」; installed only when someone installs it */
+  /**
+   * 「官方认证」: from the deployment's preset market (06 §12.5), or a package the platform's operators
+   * marked (06 §12.6 第 2 条); installed only when someone installs it
+   */
   official: Type.Boolean(),
+  /** which group of the market it is in (06 §12.6 第 2 条); `community`: public, not marked 官方认证 */
+  origin: Type.Enum(MODULE_ORIGINS),
+  /** origin market: the external market it came from */
+  market: Type.Union([Type.Object({ id: Type.String(), name: Type.String() }), Type.Null()]),
   contributes: PluginContributes,
   permissions: Type.Array(ModulePermissionRow),
   /** the Host API scopes it asks for, and whether this workspace approved them (06 §12.3) */
@@ -341,6 +549,15 @@ export const ModuleRow = Type.Object({
   snapshot_expires_at: Type.Union([Type.String(), Type.Null()]),
   /** the version on offer is not the installed one */
   upgradable: Type.Boolean(),
+  /**
+   * upgradable: what the version on offer brings that the admin must agree to (「待复核」); empty:
+   * nothing, null: not upgradable. Until then the installed version runs
+   */
+  review: Type.Union([Type.Array(ReviewItem), Type.Null()]),
+  /** registered from a plain MCP service that gave no manifest of ours (「未声明清单」) */
+  undeclared: Type.Boolean(),
+  /** installed: the secret fields this workspace agreed to send to the author's service */
+  approved_secrets: Type.Union([Type.Array(Type.String()), Type.Null()]),
   /** install, enable, disable, uninstall, upgrade and review */
   manage: ActionGate,
   /** who it is installed for once installed here; null when it is not */
@@ -364,9 +581,31 @@ export const ModuleRow = Type.Object({
     }),
     Type.Null(),
   ]),
+  /** a remote MCP package made by another workspace; null: everything else */
+  service: Type.Union([ModuleService, Type.Null()]),
+  /** in force once installed (the defaults where none were set); null: not installed */
+  call_limits: Type.Union([CallLimits, Type.Null()]),
   rev: Type.Union([Type.Integer(), Type.Null()]),
 });
 export type ModuleRow = Static<typeof ModuleRow>;
+
+/**
+ * An executor a plugin's service may be run on (M3t): the workspace's code executors that are not
+ * unbound, for whoever manages plugins — 安装 and 改运行方式 pick one.
+ */
+export const ModuleExecutor = Type.Object({
+  id: Type.String({ format: 'uuid' }),
+  name: Type.String(),
+  /** a heartbeat within the last minute */
+  online: Type.Boolean(),
+});
+export type ModuleExecutor = Static<typeof ModuleExecutor>;
+export const ModuleExecutorList = Type.Object({
+  items: Type.Array(ModuleExecutor),
+  next_cursor: Type.Null(),
+  has_more: Type.Boolean(),
+});
+export type ModuleExecutorList = Static<typeof ModuleExecutorList>;
 
 export const ModuleList = Type.Object({
   items: Type.Array(ModuleRow),
@@ -413,14 +652,58 @@ export const InstallModuleRequest = Type.Object({
    * 条). Checked against the plugin's own schema, as 「插件设置」 saves them
    */
   settings: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  /** whose service a remote package uses (06 §12.6 第 4 条); left out: the author's */
+  run_by: Type.Optional(Type.Enum(RUN_BY)),
+  /** run_by self: the address of the workspace's own service */
+  service_url: Type.Optional(ServiceUrl),
+  /** run_by executor: which of the workspace's executors runs the service */
+  runner_id: Type.Optional(Type.String({ format: 'uuid' })),
+  /** run_by executor: the deployment's environment, every variable it lists */
+  deploy_env: Type.Optional(DeployEnvValues),
+  /** 数据加密 on: the same sealed on the client to the workspace key (`{ env }`), in its place */
+  sealed_deploy_env: Type.Optional(CredentialEnvelope),
+  /**
+   * the secret fields agreed to be sent to the author's service (06 §12.7 第 8 条), each by its key;
+   * left out: none. One not agreed to is not sent, and what needs it does not work
+   */
+  secrets: Type.Optional(
+    Type.Array(Type.String({ maxLength: 64 }), { maxItems: 50, uniqueItems: true }),
+  ),
 });
 export type InstallModuleRequest = Static<typeof InstallModuleRequest>;
+
+/** Whose service an installed remote package uses, and its call limits (null: the defaults). */
+export const SetModuleRuntimeRequest = Type.Object(
+  {
+    run_by: Type.Optional(Type.Enum(RUN_BY)),
+    service_url: Type.Optional(ServiceUrl),
+    runner_id: Type.Optional(Type.String({ format: 'uuid' })),
+    /** left out when the executor stays the same: the values kept */
+    deploy_env: Type.Optional(DeployEnvValues),
+    sealed_deploy_env: Type.Optional(CredentialEnvelope),
+    call_limits: Type.Optional(Type.Union([CallLimits, Type.Null()])),
+    rev: Type.Optional(Type.Integer()),
+  },
+  { additionalProperties: false },
+);
+export type SetModuleRuntimeRequest = Static<typeof SetModuleRuntimeRequest>;
 
 export const SetInstallPolicyRequest = Type.Object(
   { policy: InstallPolicy, rev: Type.Optional(Type.Integer()) },
   { additionalProperties: false },
 );
 export type SetInstallPolicyRequest = Static<typeof SetInstallPolicyRequest>;
+
+/**
+ * 「同意并升级」: everything the new version brings that needs the review (`ModuleRow.review`) is agreed
+ * to with it — its keys may be given, its scopes called, its secrets sent. Left out: keys and scopes
+ * wait as before, and a version bringing anything else is refused until agreed to.
+ */
+export const UpgradeModuleQuery = Type.Object({
+  rev: Type.Optional(Type.Integer()),
+  approve: Type.Optional(Type.Boolean()),
+});
+export type UpgradeModuleQuery = Static<typeof UpgradeModuleQuery>;
 
 /** The review after an upgrade: keys and Host API scopes; at least one of the two. */
 export const ApproveModulePermissionsRequest = Type.Object({

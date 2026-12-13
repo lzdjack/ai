@@ -1,6 +1,8 @@
-// RunnerTransport over HTTP (docs/06 §5.3a): POST + JSON, frames capped at 64 KB. Authorization is
-// `Runner <runner_id>:<secret>` on every call except enrollment, which carries its one-time token.
+// RunnerTransport (docs/06 §5.3a). Control calls go through the tunnel (runner-tunnel.ts); what is
+// not a control frame stays HTTPS: enrollment, which carries its one-time token, and files, with
+// `Authorization: Runner <runner_id>:<secret>`.
 import fs from 'node:fs';
+import http from 'node:http';
 import {
   ARTIFACT_LIMIT,
   ProviderCallRequest,
@@ -21,17 +23,33 @@ import {
   RUNNER_PATHS,
   RegisterRunnerRequest,
   RegisterRunnerResponse,
+  RotateKeysRequest,
+  RotateKeysResponse,
+  CloseModelRoundRequest,
+  ModelRoundUsage,
+  OpenModelRoundRequest,
+  OpenModelRoundResponse,
+  RUNNER_MODEL_AUTH,
   UploadEvidenceRequest,
+  type RunnerRpc,
+  RunnerSealedKeys,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { RunnerAuthError, type Db } from '../db/client.ts';
+import { Type, type Static, type TSchema } from 'typebox';
+import { RunnerAuthError, withRunnerTx, type Db } from '../db/client.ts';
+import type { ModelProxy } from '../service/model-proxy.ts';
+import { runnerSealedKeys } from '../service/encryption-service.ts';
+import { closeModelRound, openModelRound } from '../service/runner-model-service.ts';
 import {
   completeRoundStep,
   heartbeatAndPoll,
   registerRunner,
+  rotateKeys,
   type RunnerSettings,
   fetchCredential,
 } from '../service/runner-service.ts';
+import type { Notifications } from '../realtime/notifications.ts';
+import { runnerTunnel, type RunnerAuth, type TunnelRpc } from './runner-tunnel.ts';
 import { ARTIFACT_LINK_PATH, artifactOfLink, type LinkParts } from '../service/artifact-links.ts';
 import { uploadEvidence } from '../service/evidence-service.ts';
 import {
@@ -43,8 +61,14 @@ import {
   uploadArtifact,
 } from '../service/release-step-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
+import { ApiFailure } from '../service/errors.ts';
 
 const AUTH = /^Runner ([0-9a-f-]{36}):(\S+)$/;
+const MODEL_AUTH = /^([0-9a-f-]{36}):(\S+)$/;
+/** a model request carries the whole conversation so far */
+const MODEL_BODY_LIMIT = 32 * 1024 * 1024;
+/** request headers that belong to this hop, not the next */
+const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', RUNNER_MODEL_AUTH]);
 
 function runnerAuth(req: FastifyRequest) {
   const m = AUTH.exec(req.headers.authorization ?? '');
@@ -59,30 +83,14 @@ export function runnerRoutes(
   sources: SourceSettings,
   evidenceDir: string,
   artifactDir: string,
+  notes: Notifications,
+  proxy?: ModelProxy,
 ) {
   const opts = { bodyLimit: RUNNER_FRAME_LIMIT };
   app.post<{ Body: RegisterRunnerRequest }>(
     RUNNER_PATHS.registerRunner,
     { ...opts, schema: { body: RegisterRunnerRequest, response: { 200: RegisterRunnerResponse } } },
     (req) => registerRunner(db, s, req.body),
-  );
-  app.post<{ Body: HeartbeatRequest }>(
-    RUNNER_PATHS.heartbeatAndPoll,
-    { ...opts, schema: { body: HeartbeatRequest, response: { 200: HeartbeatResponse } } },
-    (req) => heartbeatAndPoll(db, s, runnerAuth(req), req.body),
-  );
-  app.post<{ Body: CompleteStepRequest }>(
-    RUNNER_PATHS.completeRoundStep,
-    { ...opts, schema: { body: CompleteStepRequest, response: { 200: CompleteStepResponse } } },
-    async (req) => {
-      const next = await completeRoundStep(db, s, runnerAuth(req), req.body);
-      return { accepted: true, ...(next ? { next } : {}) };
-    },
-  );
-  app.post<{ Body: FetchCredentialRequest }>(
-    RUNNER_PATHS.fetchCredential,
-    { ...opts, schema: { body: FetchCredentialRequest, response: { 200: CredentialEnvelope } } },
-    (req) => fetchCredential(db, sources, runnerAuth(req), req.body),
   );
   // screenshots are bigger than a control frame: one file per call, base64 in JSON
   app.post<{ Body: UploadEvidenceRequest }>(
@@ -93,7 +101,7 @@ export function runnerRoutes(
     },
     (req) => uploadEvidence(db, evidenceDir, runnerAuth(req), req.body),
   );
-  // delivery steps (06 §7.1): craft build output in, artifact files out, the release step's accounts
+  // delivery steps (06 §7.1): craft build output in, artifact files out
   app.post<{ Body: UploadArtifactRequest }>(
     RUNNER_PATHS.uploadArtifact,
     {
@@ -107,30 +115,105 @@ export function runnerRoutes(
     { ...opts, schema: { body: FetchArtifactRequest } },
     (req) => fetchArtifact(db, artifactDir, runnerAuth(req), req.body),
   );
-  app.post<{ Body: HeldLease }>(
-    RUNNER_PATHS.fetchStepSecrets,
-    { ...opts, schema: { body: HeldLease, response: { 200: CredentialEnvelope } } },
-    (req) => fetchStepSecrets(db, sources, runnerAuth(req), req.body),
-  );
-  app.post<{ Body: CheckAncestryRequest }>(
-    RUNNER_PATHS.checkAncestry,
-    { ...opts, schema: { body: CheckAncestryRequest } },
-    (req) => checkAncestry(db, sources, runnerAuth(req), req.body),
-  );
-  app.post<{ Body: ProviderCallRequest }>(
-    RUNNER_PATHS.providerCall,
-    { ...opts, schema: { body: ProviderCallRequest, response: { 200: ProviderCallResult } } },
-    (req) => providerCall(db, sources, runnerAuth(req), req.body),
-  );
   // a connector service fetches the files it publishes by the short-lived link it was handed
   app.get<{ Params: LinkParts }>(`${ARTIFACT_LINK_PATH}/:ws/:sha/:exp/:mac`, async (req, reply) => {
     const file = artifactOfLink(sources.masterKey, artifactDir, req.params);
     if (!file) return reply.code(404).send({ code: 'artifact.not_found', message: 'not found' });
     return reply.type('application/octet-stream').send(fs.createReadStream(file));
   });
-  app.post<{ Body: HeldLease }>(
-    RUNNER_PATHS.mergeOnServer,
-    { ...opts, schema: { body: HeldLease, response: { 200: MergeOnServerResult } } },
-    (req) => mergeOnServer(db, sources, runnerAuth(req), req.body),
-  );
+
+  // model traffic of an executor on another machine (M3j), streamed to the model proxy as it comes:
+  // signed in as the runner, the round token stays in the request for the proxy to check
+  app.register(async (f) => {
+    f.removeAllContentTypeParsers();
+    f.addContentTypeParser('*', { bodyLimit: MODEL_BODY_LIMIT }, (_req, _payload, done) =>
+      done(null),
+    );
+    f.all(`${RUNNER_PATHS.model}/*`, async (req, reply) => {
+      const m = MODEL_AUTH.exec(String(req.headers[RUNNER_MODEL_AUTH] ?? ''));
+      if (!m) throw new RunnerAuthError();
+      await withRunnerTx(db, { runnerId: m[1]!, secret: m[2]! }, async () => {});
+      if (!proxy) throw new ApiFailure(503, 'model.proxy_unreachable');
+      const port = (await proxy.info().catch(() => null))?.port;
+      if (!port) throw new ApiFailure(503, 'model.proxy_unreachable');
+      const headers = Object.fromEntries(
+        Object.entries(req.headers).filter(([k]) => !HOP.has(k.toLowerCase())),
+      );
+      reply.hijack();
+      const up = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          method: req.method,
+          path: `/llm${req.url.slice(RUNNER_PATHS.model.length)}`,
+          headers,
+        },
+        (res) => {
+          reply.raw.writeHead(res.statusCode ?? 502, res.headers);
+          res.pipe(reply.raw);
+        },
+      );
+      up.on('error', () => {
+        if (!reply.raw.headersSent) reply.raw.writeHead(502);
+        reply.raw.end();
+      });
+      req.raw.on('aborted', () => up.destroy());
+      reply.raw.on('close', () => up.destroy());
+      req.raw.pipe(up);
+    });
+  });
+
+  const rpc = <B extends TSchema>(
+    body: B,
+    run: (auth: RunnerAuth, b: Static<B>) => Promise<unknown>,
+    reply?: TSchema,
+  ): TunnelRpc => ({ body, run: run as TunnelRpc['run'], ...(reply ? { reply } : {}) });
+  const rpcs: Record<RunnerRpc, TunnelRpc> = {
+    heartbeatAndPoll: rpc(
+      HeartbeatRequest,
+      (a, b) => heartbeatAndPoll(db, s, a, b, sources.masterKey),
+      HeartbeatResponse,
+    ),
+    completeRoundStep: rpc(
+      CompleteStepRequest,
+      async (a, b) => {
+        const next = await completeRoundStep(db, s, a, b);
+        return { accepted: true, ...(next ? { next } : {}) };
+      },
+      CompleteStepResponse,
+    ),
+    fetchCredential: rpc(
+      FetchCredentialRequest,
+      (a, b) => fetchCredential(db, sources, a, b),
+      CredentialEnvelope,
+    ),
+    // delivery steps (06 §7.1): the release step's accounts, ancestry and merges on the platform
+    fetchStepSecrets: rpc(
+      HeldLease,
+      (a, b) => fetchStepSecrets(db, sources, a, b),
+      CredentialEnvelope,
+    ),
+    checkAncestry: rpc(CheckAncestryRequest, (a, b) => checkAncestry(db, sources, a, b)),
+    mergeOnServer: rpc(HeldLease, (a, b) => mergeOnServer(db, sources, a, b), MergeOnServerResult),
+    providerCall: rpc(
+      ProviderCallRequest,
+      (a, b) => providerCall(db, sources, a, b),
+      ProviderCallResult,
+    ),
+    rotateKeys: rpc(RotateKeysRequest, (a, b) => rotateKeys(db, a, b), RotateKeysResponse),
+    // 数据加密 (M3r): its copy of the workspace key and the personal accounts sealed to it
+    sealedKeys: rpc(Type.Object({}), (a) => runnerSealedKeys(db, a), RunnerSealedKeys),
+    // model rounds of an executor on another machine (M3j)
+    openModelRound: rpc(
+      OpenModelRoundRequest,
+      (a, b) => openModelRound(db, proxy, a, b),
+      OpenModelRoundResponse,
+    ),
+    closeModelRound: rpc(
+      CloseModelRoundRequest,
+      (a, b) => closeModelRound(db, proxy, a, b),
+      ModelRoundUsage,
+    ),
+  };
+  runnerTunnel(app, db, notes, rpcs);
 }

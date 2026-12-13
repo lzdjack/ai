@@ -11,12 +11,19 @@ import '../core/tickets.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
+import 'home_empty.dart';
 
 class HomePage extends ConsumerStatefulWidget {
-  const HomePage({super.key, required this.onOpen});
+  const HomePage({super.key, required this.onOpen, required this.onTicket, required this.onAvatar});
 
-  /// a page the phone does not have yet (ticket, notifications, account)
+  /// a page the phone does not have yet (notifications)
   final VoidCallback onOpen;
+
+  /// a ticket of the list, by its id
+  final ValueChanged<String> onTicket;
+
+  /// 设置, opened from the avatar
+  final VoidCallback onAvatar;
 
   @override
   ConsumerState<HomePage> createState() => _HomePageState();
@@ -48,6 +55,9 @@ class _HomePageState extends ConsumerState<HomePage> {
     final me = auth.me!;
     final unread = (auth.workspace?.unreadNotifications ?? 0) > 0;
     final tickets = ref.watch(ticketsProvider);
+    // 没联网 (定稿图 `移动端-离线` screen 1): the tickets last synced, searched among themselves
+    final online = ref.watch(onlineProvider);
+    final readAt = ref.watch(ticketsReadAtProvider);
     final reload = ref.read(ticketsProvider.notifier).reload;
 
     return Builder(
@@ -96,13 +106,22 @@ class _HomePageState extends ConsumerState<HomePage> {
                       _Bell(dot: unread, onTap: widget.onOpen),
                       const SizedBox(width: 10),
                       GestureDetector(
-                        onTap: widget.onOpen,
+                        onTap: widget.onAvatar,
                         child: CcAvatar(name: me.displayName, size: 44),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  _SearchField(controller: _search, placeholder: l.mHomeSearch),
+                  if (!online && readAt != null) ...[
+                    const SizedBox(height: 10),
+                    CcPill(
+                      icon: CupertinoIcons.wifi_slash,
+                      iconColor: c.inkOrange,
+                      text: l.mOfflineList(shortTime(readAt.toUtc().toIso8601String(), l, now)),
+                    ),
+                    const SizedBox(height: 10),
+                  ] else
+                    const SizedBox(height: 16),
+                  _SearchField(controller: _search, placeholder: online ? l.mHomeSearch : l.mOfflineSearch),
                   const SizedBox(height: 14),
                   Row(
                     children: [
@@ -134,6 +153,15 @@ class _HomePageState extends ConsumerState<HomePage> {
                     const Padding(padding: EdgeInsets.only(top: 40), child: CupertinoActivityIndicator())
                   else if (tickets.hasError && !tickets.hasValue)
                     _LoadFailed(onRetry: reload)
+                  else if (shown.isEmpty && q.isNotEmpty)
+                    SearchNone(
+                      query: _search.text.trim(),
+                      where: _filter == null ? null : groupTitle(l, _filter!),
+                      inAll: items.length,
+                      onAll: () => setState(() => _filter = null),
+                    )
+                  else if (shown.isEmpty && (tickets.value?.isEmpty ?? false))
+                    BotWaiting(onSources: widget.onOpen)
                   else if (shown.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 40),
@@ -165,7 +193,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                           for (final (i, row) in e.value.indexed) ...[
                             if (i > 0)
                               Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 12), color: c.hair),
-                            _TicketTile(row: row, onTap: widget.onOpen),
+                            _TicketTile(row: row, onTap: () => widget.onTicket(row.ticket.id)),
                           ],
                         ],
                       ),

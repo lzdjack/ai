@@ -9,7 +9,7 @@ import pg from 'pg';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { withSim } from '../fixtures/lib.ts';
 import { DEMO_TEST_BRANCH, botToken, seedDemoRepos } from '../fixtures/seed.ts';
-import { setupDemoProject } from '../runner/demo-project.ts';
+import { ensurePlugin, setupDemoProject } from '../runner/demo-project.ts';
 
 type Json = Record<string, unknown>;
 const email = process.argv[2];
@@ -77,6 +77,7 @@ await withSim(c, async (simBase) => {
     env_tier: 'production',
     entry_url: envs.prod!.url,
   }).catch(() => null);
+  await ensurePlugin(call, ws, 'connector-tita-apollo');
   const conns = (await call('GET', `${ws}/connectors`)).items as Json[];
   const oss = await sim('/__sim/oss');
   const rel =

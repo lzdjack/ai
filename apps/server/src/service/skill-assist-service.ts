@@ -21,6 +21,7 @@ import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import type { ModelProxy } from './model-proxy.ts';
 import { need, opened, type SourceSettings } from './source-service.ts';
+import { connectorsIn } from './workspace-connectors.ts';
 
 const MANAGE = 'core:projects:manage';
 /** what a Skill's text may hold (CreateSkillRequest) */
@@ -37,30 +38,31 @@ type Source = {
 };
 
 /** The workspace's shared code sources that read links, in the order they were connected. */
-const linkRows = async (tx: Tx, s: SourceSettings) =>
-  (
-    await tx
-      .select({ id: connectors.id, pluginId: connectors.pluginId, name: connectors.name })
-      .from(connectors)
-      .where(
-        and(
-          eq(connectors.scope, 'workspace'),
-          eq(connectors.category, 'code_source'),
-          eq(connectors.status, 'enabled'),
-          isNull(connectors.deletedAt),
-        ),
-      )
-      .orderBy(asc(connectors.createdAt))
-  ).filter((r) => {
-    const p = s.connectors.get(r.pluginId);
-    return !!p && isCodeSource(p) && !!p.readLink;
+const linkRows = async (tx: Tx, s: SourceSettings) => {
+  const reg = await connectorsIn(tx, s);
+  const rows = await tx
+    .select({ id: connectors.id, pluginId: connectors.pluginId, name: connectors.name })
+    .from(connectors)
+    .where(
+      and(
+        eq(connectors.scope, 'workspace'),
+        eq(connectors.category, 'code_source'),
+        eq(connectors.status, 'enabled'),
+        isNull(connectors.deletedAt),
+      ),
+    )
+    .orderBy(asc(connectors.createdAt));
+  return rows.flatMap((r) => {
+    const p = reg.get(r.pluginId);
+    return p && isCodeSource(p) && p.readLink ? [{ ...r, platform: p.manifest.name }] : [];
   });
+};
 
 /** Names of the platforms whose file links can be read, for the import dialog; none without the right. */
 export async function linkSourcesOf(tx: Tx, s: SourceSettings, userId: string): Promise<string[]> {
   if (!grants(await permissionsOf(tx, userId), MANAGE)) return [];
   const rows = await linkRows(tx, s);
-  return [...new Set(rows.map((r) => s.connectors.get(r.pluginId)!.manifest.name))];
+  return [...new Set(rows.map((r) => r.platform))];
 }
 
 /** Reads the file a link points to with the workspace's own connector, whose address it must be on. */

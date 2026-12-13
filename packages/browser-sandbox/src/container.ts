@@ -1,5 +1,6 @@
-// The browser container (docs/06 §5.2): Playwright's own image at the driver's version, the driver and
-// container/runner.mjs mounted read-only. The caller adds network none, limits and labels.
+// The browser sandbox (docs/06 §5.2): Playwright's own image at the driver's version, the driver and
+// container/runner.mjs mounted read-only; on a host process the runner finds this package's driver.
+// The caller adds network none, limits and labels.
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -15,11 +16,11 @@ const PW_VERSION = (
 export const BROWSER_IMAGE = `mcr.microsoft.com/playwright:v${PW_VERSION}-noble`;
 const RUNNER = path.join(import.meta.dirname, 'container', 'runner.mjs');
 
-/** Mounts and command for the browser container; the caller adds network none, limits, labels. */
+/** Mounts and command for the browser sandbox; the caller adds network none, limits, labels. */
 export const browserContainer = {
   mounts: [
     { host: PW_DIR, container: '/opt/pw/node_modules/playwright-core', readonly: true },
-    { host: RUNNER, container: '/opt/pw/runner.mjs', readonly: true },
+    { host: RUNNER, container: '/opt/pw/runner.mjs', readonly: true, env: 'CC_PW_RUNNER' },
   ],
-  command: 'node /opt/pw/runner.mjs',
+  command: 'node "$CC_PW_RUNNER"',
 };

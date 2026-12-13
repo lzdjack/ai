@@ -15,6 +15,8 @@ export const aboutOrg = (c: ChangeData) =>
 export const aboutNotices = (c: ChangeData) => c.entity === 'notification';
 /** a plugin installed, switched on or off, or set up again: its slots read again */
 export const aboutModules = (c: ChangeData) => c.entity === 'module';
+/** 数据加密 switched on or off, or its key replaced: whether secrets are sealed here */
+export const aboutEncryption = (c: ChangeData) => c.entity === 'encryption';
 /** one ticket: its own row, or a step of one of its flows */
 export const aboutTicket = (id: string) => (c: ChangeData) =>
   (c.entity === 'ticket' && c.entity_id === id) ||

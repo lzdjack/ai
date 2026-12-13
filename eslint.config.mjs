@@ -21,6 +21,8 @@ export default defineConfig(
   {
     ignores: [
       '**/node_modules/**',
+      // other sessions' git worktrees (each has its own eslint.config.mjs)
+      '.claude/**',
       '**/dist/**',
       '**/dist-electron/**',
       '**/.turbo/**',

@@ -372,6 +372,111 @@
       "when": 1796521458151,
       "tag": "0052_install_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796531500607,
+      "tag": "0053_module_runtime",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796533400249,
+      "tag": "0054_plugin_markets",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1796560122525,
+      "tag": "0055_ticket_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796578756300,
+      "tag": "0056_plugin_secret_consent",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1796611227909,
+      "tag": "0057_preset_market",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796616538834,
+      "tag": "0058_runner_attest_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796622293503,
+      "tag": "0059_module_executor",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796633644201,
+      "tag": "0060_domain_auto_join",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796637002301,
+      "tag": "0061_group_view",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796663178566,
+      "tag": "0062_sso",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796689069836,
+      "tag": "0063_e2e",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1796866222368,
+      "tag": "0064_repos_path_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797041546331,
+      "tag": "0065_auto_return",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1797050148437,
+      "tag": "0066_node_milestone",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797079791561,
+      "tag": "0067_evidence_retention",
+      "breakpoints": true
     }
   ]
 }

@@ -58,32 +58,122 @@ def cl(n, t, c):
 
 
 # ============ 板 1：代码与审核 ============
-def m_code():
-    code = "".join([
-        '<div class="hk">@@ −42,6 +43,10 @@ GroupPicker</div>',
-        cl(43, "", f" {K('const')} {F('onSelectGroup')} = (id) =&gt; {{"),
-        cl(44, "", f"   {F('setActive')}(id);"),
-        cl(44, "del", f"   {F('fetchMembers')}(id).{F('then')}(l =&gt; {{"),
-        cl(45, "add", f"   reqRef.current?.{F('abort')}();"),
-        cl(46, "add", f"   {K('const')} req = {F('abortable')}(…);"),
-        cl(47, "add", "   reqRef.current = req;"),
-        cl(48, "add sel", f"   req.promise.{F('then')}(l =&gt; {{"),
-        cl(49, "add", f"     {K('if')} (req.aborted) {K('return')};"),
-        cl(50, "", f"     {F('setMembers')}(l);"),
-        cl(51, "", "   });"),
-    ])
+def _diff(sel, short=False, trim=False):
+    """GroupPicker 的单列差异；sel 是选中的新行号，short 只留 47–50 行、trim 去掉开头两行不变的，给下面的卡片腾地方"""
+    rows = [
+        (43, "", f" {K('const')} {F('onSelectGroup')} = (id) =&gt; {{"),
+        (44, "", f"   {F('setActive')}(id);"),
+        ("44d", "del", f"   {F('fetchMembers')}(id).{F('then')}(l =&gt; {{"),
+        (45, "add", f"   reqRef.current?.{F('abort')}();"),
+        (46, "add", f"   {K('const')} req = {F('abortable')}(…);"),
+        (47, "add", "   reqRef.current = req;"),
+        (48, "add", f"   req.promise.{F('then')}(l =&gt; {{"),
+        (49, "add", f"     {K('if')} (req.aborted) {K('return')};"),
+        (50, "", f"     {F('setMembers')}(l);"),
+        (51, "", "   });"),
+    ]
+    if short:
+        rows = [r for r in rows if r[0] in (47, 48, 49, 50)]
+    elif trim:
+        rows = rows[2:]
+    out = [] if short else ['<div class="hk">@@ −42,6 +43,10 @@ GroupPicker</div>']
+    for n, t, c in rows:
+        num = 44 if n == "44d" else n
+        out.append(cl(num, t + (" sel" if n in sel else ""), c))
+    return "".join(out)
+
+
+ME = '<span style="width:20px;height:20px;border-radius:50%;background:linear-gradient(160deg,#FFC9A8,#F08F7A);color:#5A2414;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none">林</span>'
+AID = f'<span class="aid" style="width:20px;height:20px;border-radius:6px;flex:none">{I("spark",11)}</span>'
+CHIP = "height:30px;font-size:12px"
+PURPLE = f"background:color-mix(in srgb,var(--purple) 12%,transparent);color:var(--ink-purple);{CHIP}"
+RED = f"background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red);{CHIP}"
+
+
+def _q(text, at):
+    return f'<div class="row g8" style="margin-top:9px">{ME}<span class="f13 grow" style="line-height:1.5">{text}</span><span class="f11 t3">{at}</span></div>'
+
+
+def _a(body):
+    return f'<div class="row g8" style="margin-top:8px;align-items:flex-start">{AID}<div class="grow f13 t2" style="line-height:1.55">{body}</div></div>'
+
+
+def _ask_in(text, busy=False):
+    dim = "opacity:.4" if busy else ""
+    snd = f'<span class="snd" style="width:30px;height:30px;border-radius:9px;{dim}">{I("arrowup",14,2.4)}</span>'
+    return f'<div class="cmp" style="margin-top:10px;height:40px;border-radius:12px"><span class="grow t3 ell" style="padding-left:6px;font-size:13px">{text}</span>{snd}</div>'
+
+
+ATTACH = f'<span class="chip" style="{RED}">{I("undo",12)}附到打回</span>'
+
+
+def _line_card(head, body, chips=ATTACH):
+    return (f'<div class="card2" style="margin-top:10px;padding:11px 12px">'
+            f'<div class="row g6">{head}<span class="grow"></span><span class="f12 lnk">查看完整文件</span></div>'
+            f'{body}<div class="row g8" style="margin-top:10px">{chips}</div></div>')
+
+
+H48 = '<span class="f12 t3">选中第 48 行</span>'
+ASKED = _q("这一行为什么这样改？", "15:02")
+EXPLAINED = _a('旧写法里，先点的分组请求晚返回会覆盖后点分组的成员，就是第 1 轮被打回的现象。这里改成可取消的请求，第 49 行丢掉过期结果。依据 <span class="mono lnk">:45–49</span>')
+
+
+def _confirm(tag, foot):
+    return (f'<div style="margin-top:10px;border-radius:14px;background:var(--fill);padding:10px 11px">'
+            f'<div class="row g8"><span style="width:22px;height:22px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--ink-red);flex:none">{I("undo",12)}</span><span class="f13 w7 grow">让 Bot 改做别的</span>{tag}</div>'
+            f'<div class="f11 t3" style="margin-top:8px">会原样交给 Bot</div>'
+            f'<div class="f12" style="margin-top:3px;line-height:1.55">针对 <span class="mono">GroupPicker.tsx:48</span>「req.promise.then(l =&gt; {{」：加载失败时也要收起加载态</div>'
+            f'{foot}</div>')
+
+
+def _code_page(sel, card, short=True, trim=False):
     inner = f'''{nav("工单", "代码改动")}
 <div class="pad" style="padding-top:2px">
   <div class="row g8"><div class="cc-m-select grow"><span class="tag tg-o">M</span><span class="cc-sel-val mono">GroupPicker.tsx</span><span class="cc-sel-sp"></span><span class="f13 t3">1 / 3</span><span class="cc-sel-caret">{I("chevd",14)}</span></div></div>
   <div class="row g8" style="margin-top:8px"><div class="cc-m-seg" style="flex:1"><span>相对基线</span><span class="on">相对上轮</span></div><span class="f12 t3 mono">a3f9c21</span></div>
-  <div class="cd" style="margin-top:10px">{code}</div>
-  <div class="card2" style="margin-top:10px;padding:11px 12px">
-    <div class="row g6"><span class="f12 t3">选中第 48 行</span><span class="grow"></span><span class="f12 lnk">查看完整文件</span></div>
-    <div class="row g8" style="margin-top:8px;align-items:flex-start"><span class="aid" style="width:20px;height:20px;border-radius:6px;flex:none">{I("spark",11)}</span><span class="f13 t2" style="line-height:1.55">改成可取消的请求，第 49 行丢掉晚返回的旧结果，避免覆盖新分组。依据 <span class="mono lnk">:45–49</span></span></div>
-    <div class="row g8" style="margin-top:10px"><span class="chip" style="background:var(--fill);height:30px;font-size:12px">{I("send",12)}发给 Bot</span><span class="chip" style="background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--ink-red);height:30px;font-size:12px">{I("undo",12)}附到打回</span></div>
-  </div>
+  <div class="cd" style="margin-top:10px">{_diff(sel, short, trim)}</div>
+  {card}
 </div>{review_dock()}'''
     return phone(inner)
+
+
+def m_code():
+    brief = _a('改成可取消的请求，第 49 行丢掉晚返回的旧结果，避免覆盖新分组。依据 <span class="mono lnk">:45–49</span>')
+    return _code_page({48}, _line_card(H48, ASKED + brief + _ask_in("接着问，或者说要 Bot 怎么改…")), short=False, trim=True)
+
+
+# ============ 板：选中几行问 AI（和 PC 同一个输入框，本单 AI 判断是问题还是要改） ============
+def m_ask_pick():
+    head = '<span class="f12 t3">选中第 45–49 行 · 5 行</span>'
+    chips = f'<span class="chip" style="{PURPLE}">{I("spark",12)}这几行为什么这样改？</span>{ATTACH}'
+    return _code_page({45, 46, 47, 48, 49}, _line_card(head, _ask_in("问这几行，或者说要 Bot 怎么改…"), chips), short=False)
+
+
+def m_ask_explain():
+    return _code_page({48}, _line_card(H48, ASKED + EXPLAINED + _ask_in("接着问，或者说要 Bot 怎么改…")))
+
+
+def m_ask_confirm():
+    foot = f'<div class="row g8" style="margin-top:10px"><span class="f11 t3 grow">15:21 前有效</span><span class="chip" style="background:var(--glass-2);{CHIP}">取消</span><span class="chip" style="{RED}">确认打回</span></div>'
+    body = _q("加载失败时也要收起加载态", "15:06") + _a("这一轮已交付，确认后打回，Bot 带着这句话重新做一轮。") + _confirm('<span class="tg tg-b">等你确认</span>', foot)
+    return _code_page({48}, _line_card(H48, body))
+
+
+def m_ask_wait():
+    spin = '<span style="width:13px;height:13px;border-radius:50%;border:2px solid var(--hair);border-top-color:var(--text-3);flex:none"></span>'
+    body = ASKED + f'<div class="row g8" style="margin-top:8px">{AID}{spin}<span class="f13 t3">AI 正在看这一行…</span></div>' + _ask_in("本单 AI 正在回答上一个问题…", busy=True)
+    return _code_page({48}, _line_card(H48, body))
+
+
+def m_ask_done():
+    body = _q("加载失败时也要收起加载态", "15:06") + _confirm('<span class="tg tg-g">已执行</span>', '<div class="f12 t3" style="margin-top:9px">已打回，Bot 会按这段话重新修</div>') + _ask_in("接着问，或者说要 Bot 怎么改…")
+    return _code_page({48}, _line_card(H48, body))
+
+
+def m_ask_fail():
+    again = f'<div style="margin-top:8px;padding-left:28px"><span class="chip" style="{PURPLE}">{I("refresh",12)}再问一次</span></div>'
+    body = ASKED + _a('<span style="color:var(--ink-red)">模型没有给出回答，请稍后再问一次</span>') + again + _ask_in("接着问，或者说要 Bot 怎么改…")
+    return _code_page({48}, _line_card(H48, body))
 
 
 def m_reject():
@@ -896,10 +986,141 @@ def m_plugin_desktop():
     return phone(_pl_head("质量周报", "质量周报", "企业自定义") + box + _pl_tab(WK_BG, "book"))
 
 
+# ---------- 离线（M3h）：没网时看上次同步的单，回复等联网再发 ----------
+def _offbar(text):
+    return (f'<div class="row" style="justify-content:center;margin-top:10px"><span class="cc-m-ptr">'
+            f'{I("wifioff",14,2.2,"color:var(--ink-orange)")}{text}</span></div>')
+
+
+def m_off_home():
+    inner = f'''<div class="pad">
+  <div class="row" style="margin-top:6px"><div class="grow"><div class="cap">11月20日 周四</div><div class="lgt">工单</div></div><span class="me">林</span></div>
+  {_offbar("没联网 · 显示的是 10:32 同步的工单")}
+  <div class="search glass" style="margin-top:10px">{I("search",17)}<span>搜索已同步的工单</span></div>
+  <div class="stats"><div class="stat glass on"><b>2</b><span>等你决定</span></div><div class="stat glass"><b>1</b><span>Bot 在问你</span></div><div class="stat glass"><b>3</b><span>修复中</span></div></div>
+  <div class="gh">等你决定<span>2</span></div>
+  <div class="grp glass">{row("周","#FFB27A,#F0794C","blue","发起审批时点击分组，界面卡住","t","TK-20871 · 待我审核 · 第 2 轮")}{row("王","#7FB2FF,#4C7DF0","blue","考勤导出部门名乱码","t","TK-20840 · 待我审核 · 第 1 轮")}</div>
+  <div class="gh">Bot 在问你<span>1</span></div>
+  <div class="grp glass">{row("李","#9BE3B0,#3DBE6E","orange","考勤：按部门筛选后列表没变化","t","TK-20862 · 复现要用哪个角色？")}</div>
+</div>{tabbar("chat", 41)}'''
+    return phone(inner)
+
+
+def m_off_reply():
+    inner = f'''{nav("工单", "TK-20871")}{thead("发起审批时点击分组，界面卡住", TAGS, 0)}
+<div class="pad">
+  {_offbar("没联网 · 审核和打回要联网后再点")}
+  <div class="dv"><span>第 2 轮 · 今天 14:10</span></div>
+  <div class="dcard glass" style="margin-top:0"><div class="row"><span class="grow" style="font-size:15px;font-weight:700">第 2 轮交付：已修复</span></div><div class="kv"><b>根因</b>切换分组时旧请求晚返回，覆盖了新分组的列表。</div><div class="kv"><b>改法</b>切换时取消旧请求，加载态在请求结束时收起。</div></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="ubub" style="opacity:.6">第 49 行为什么直接 return？</span></div>
+  <div class="row g6 f12 t3" style="justify-content:flex-end;margin-top:6px">{I("clock",13,2.2)}等联网再发 · <span class="lnk w6">撤回</span></div>
+</div>
+<div class="dock2 glass">
+  <div class="row g12"><span class="cc-m-btn cc-m-btn-locked" style="flex:1;height:44px;border-radius:14px">{I("undo",15)}打回</span><span class="cc-m-btn cc-m-btn-locked" style="flex:1.6;height:44px;border-radius:14px">{I("wifioff",15,2.2)}联网后才能审核</span></div>
+  <div class="cmp"><span class="aitag"><span class="aid">{I("spark",11)}</span>本单 AI</span><span class="grow t3 ell">问这张单，写好的联网后发出…</span><span class="snd">{I("arrowup",15,2.4)}</span></div>
+</div>'''
+    return phone(inner)
+
+
+def m_off_review():
+    inner = f'''{nav("工单", "TK-20862")}
+{thead("考勤：按部门筛选后列表没变化", '<span class="tg" style="color:var(--ink-teal);background:color-mix(in srgb,var(--teal) 14%,transparent)">Bot 修复中 · 第 1 轮</span>', 0)}
+<div class="pad">
+  <div class="cc-m-toast" style="margin-top:10px"><span style="color:var(--ink-orange)">{I("alert",15,2.4)}</span><span class="w6 grow">已联网 · 有 1 条没发出去</span></div>
+  <div class="dcard glass" style="margin-top:10px">
+    <div class="row g8"><span class="ck2" style="width:24px;height:24px;border-radius:7px;background:var(--btn-ok-bg)">{I("check",14,2.6)}</span><span class="grow" style="font-size:15.5px;font-weight:700">复现要用哪个角色？</span><span class="f11 t3">Bot-03</span></div>
+    <div class="f13 t2" style="margin-top:8px;line-height:1.6">王某 回答：用部门负责人</div>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="ubub" style="opacity:.6">用普通员工，账号 kq-staff-03</span></div>
+  <div class="row g6 f12" style="justify-content:flex-end;margin-top:6px;color:var(--ink-red)">{I("alert",13,2.2)}没发出去：这个问题已经有人回答了</div>
+  <div class="row g12 f12" style="justify-content:flex-end;margin-top:4px"><span class="lnk w6">重发</span><span class="lnk w6">删除</span></div>
+</div>
+<div class="dock2 glass"><div class="cmp"><span class="aitag"><span class="aid">{I("spark",11)}</span>本单 AI</span><span class="grow t3 ell">补充资料，或让 Bot 再做点什么…</span><span class="snd">{I("arrowup",15,2.4)}</span></div></div>'''
+    return phone(inner)
+
+
+# ============ 板：负责人审批（PC-发布-负责人审批 的同一步） ============
+_AV_ZHANG = "linear-gradient(150deg,#8FD9C0,#3FAE8C)"
+
+
+def m_ap_list():
+    tm = lambda t: f'<span class="f12 t3" style="flex:none">{t}</span>'
+    inner = f'''<div class="pad">
+  <div class="lgt" style="margin-top:8px">发布</div>
+  <div class="gh">等你确认<span>1</span></div>
+  <div class="grp glass">{row("王某", "#7FB2FF,#4C7DF0", "orange", "TK-20790 → 正式环境", "t", "复测通过 · 等你审批", tm("11:20"), 'style="color:var(--ink-orange)"')}</div>
+  <div class="gh">进行中<span>1</span></div>
+  <div class="grp glass">{row("林某", "#FFC59B,#F08A6B", "teal", "TK-20871 → 测试环境", "t", "核对生效中 · 审批 2.18.0-fix.2", tm("2 分钟"), prog=72)}</div>
+  <div class="gh">已完成<span>2</span></div>
+  <div class="grp glass">{row("张某", "#8FD9C0,#3FAE8C", "green", "TK-20811 → 正式环境", "j", "已生效 3.8.1", tm("昨天"))}{row("林某", "#FFC59B,#F08A6B", "green", "TK-20790 → 测试环境", "t", "已生效 · 王某复测通过", tm("11:20"))}</div>
+</div>{tabbar("pub", 32)}'''
+    return phone(inner)
+
+
+def _ap_head(no, tag, rnd="第 1 轮 · 王某 11:20 复测通过"):
+    return f'''{nav("发布", "TK-20790")}
+<div class="pad">
+  <div class="row" style="margin-top:2px"><div class="grow"><div class="cap">{rnd}</div><div class="lgt" style="font-size:24px">发布到正式</div></div><span class="tag tg-o" style="height:24px;font-size:12px">{tag}</span></div>
+  {_mtk("审批单撤回后状态错乱")}
+  <div class="card2" style="margin-top:8px">
+    <div class="row g8"><span class="f12 w6 grow">正式环境 <span class="tag" style="margin-left:4px;background:var(--fill);color:var(--text-2)">未发布</span></span><span class="mono f15 w6">2.17.4</span><span class="t3">{I("arrowr",14)}</span><span class="f13 w6" style="color:var(--ink-blue)">合入后重新打包</span></div>
+    <div class="row g8" style="margin-top:6px;padding-top:6px;border-top:1px solid var(--hair)"><span class="f12 t2" style="flex:none">测试环境 {no}</span><span class="f12 grow ell" style="text-align:right;color:var(--ink-green)">✓ 复测通过</span></div>
+  </div>'''
+
+
+def _ap_card(av, bg, name, who, tag):
+    """负责人审批：标题和说明取流程模板里这一步的名字和说明，橙色描边和 PC 一致。"""
+    return f'''<div class="card2" style="margin-top:10px;border:1.5px solid color-mix(in srgb,var(--orange) 60%,transparent)">
+    <div class="row g8"><span class="f15 w7 grow">负责人审批</span><span class="tag tg-o">{tag}</span></div>
+    <div class="f12 t2" style="margin-top:2px">发正式前由负责人确认</div>
+    <div class="row g10" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--hair)"><span class="av2" style="width:30px;height:30px;font-size:11px;background:{bg}">{av}</span><div class="col grow" style="min-width:0"><span class="f13 w6">{name}</span><span class="f11 t3">{who}</span></div></div>
+  </div>'''
+
+
+def _ap_pkg(no, files, quote):
+    return f'''<div class="sec2" style="margin-top:10px">要发到正式的内容<em>测过的版本 {no}</em></div>
+  <div class="grp glass">
+    <div class="ir" style="font-size:13.5px">{_mck("green","✓")}<div class="col grow" style="min-width:0"><b class="w6">测试环境复测通过</b><span class="t3 f12 ell">{quote}</span></div></div>
+    <div class="ir" style="font-size:13.5px">{_mck("green","✓")}<div class="col grow" style="min-width:0"><b class="w6">本单改动</b><span class="t3 f12 ell">{files} 个文件 · 陈某代码审核通过</span></div><span class="lnk f13" style="flex:none">看改动 ›</span></div>
+  </div>'''
+
+
+_AP_STEPS = [("wait", "1", "合回主分支", "审批通过后提 MR"), ("wait", "2", "打包上传", "tita build"), ("wait", "3", "发布到正式", "tita release · PROD"),
+             ("wait", "4", "核对生效", "读 Apollo 提交号"), ("wait", "5", "通知", "对上后发送")]
+
+
+def m_ap_mine():
+    inner = f'''{_ap_head("2.18.0-fix.1", "等你审批")}
+  {_ap_card("张某", _AV_ZHANG, "你 · 张某", "有发布权限的人都能审批", "等你")}
+  {_ap_pkg("2.18.0-fix.1", 2, "王某 · 11:20 ·「撤回后状态正常」")}
+  {_msteps(_AP_STEPS)}
+</div>
+<div class="dock2 glass">
+  <div class="f12 t3" style="padding:0 4px;line-height:1.5">通过后林某可以合回主分支；打回要写原因</div>
+  <div class="row g12"><button class="abtn a-red" style="flex:1;height:44px;justify-content:center;border-radius:14px">{I("undo",15)}打回</button><button class="abtn a-pri" style="flex:1.6;height:44px;justify-content:center;border-radius:14px">{I("check",16,2.6)}通过</button></div>
+</div>'''
+    return phone(inner)
+
+
+def m_ap_other():
+    inner = f'''{_ap_head("2.18.0-fix.2", "等审批", "第 2 轮 · 王某 16:05 复测通过")}
+  {_ap_card("张某", _AV_ZHANG, "张某", "流程里点名的审批人", "等审批")}
+  <div class="sec2" style="margin-top:10px">审批记录<em>1</em></div>
+  <div class="card2"><div class="row g8"><span class="tag tg-r">打回</span><span class="mono f13 w6 grow">2.18.0-fix.1</span><span class="f12 t3">张某 · 11:42</span></div><div class="f13 t2" style="margin-top:6px;line-height:1.5">“撤回之后审批人还收到一条待办，先一起改掉”</div></div>
+  {_ap_pkg("2.18.0-fix.2", 3, "王某 · 16:05 ·「待办也撤回了」")}
+  {_msteps(_AP_STEPS)}
+</div>'''
+    inner = f'<div style="position:absolute;inset:0;padding-top:50px;-webkit-mask-image:linear-gradient(#000 88%,transparent 97%)">{inner}</div>'
+    return phone(inner)
+
+
 BOARDS = {
-    "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中一行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
+    "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
+    "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
+    "code-ask2": ("移动端 · 代码改动 · 问 AI 的其他状态", [(m_ask_wait, "等回答", "一次问一个，回答前输入框不能发"), (m_ask_done, "确认之后", "卡片写执行结果，问答也记在本单 AI 对话里"), (m_ask_fail, "没回答成功", "写出原因，可以再问一次")]),
     "evidence": ("移动端 · 证据与发布", [(m_evidence, "证据", "用途、查阅状态、验证记录"), (m_error, "报错", "失败步骤 + 原文 + AI 解读"), (m_release, "发布到测试", "关掉 App 也能接着看进度")]),
     "release": ("移动端 · 发布", [(m_tkrelease, "工单 · 发布", "工单里的第 5 个标签，同一份发布详情"), (m_waittest, "等复测", "测试人本人看到通过 / 打回"), (m_prod, "发布到正式", "三项前置齐了才能点")]),
+    "approval": ("移动端 · 发布 · 负责人审批", [(m_ap_list, "发布列表", "这张单在「等你确认」里，写着等你审批"), (m_ap_mine, "等你审批", "打回和通过在底栏，不用往下翻"), (m_ap_other, "等别人审批", "没有审批权限的人只能看，看得到之前打回的原因")]),
     "rollback": ("移动端 · 大包与紧急回滚", [(m_bundle, "大包明细", "部分完成，从失败处重试"), (m_rb_preview, "紧急回滚", "看差异，本人确认"), (m_rb_result, "回滚结果", "请求、回读、业务验证分开")]),
     "notify": ("移动端 · 通知", [(m_lock, "锁屏推送", "说清哪张单、什么事，点开直达"), (m_notify, "通知设置", "核心发布失败锁定，插件告警随装随锁"), (m_dnd, "免打扰与设备", "免打扰、设备、点开去哪")]),
     "empty": ("移动端 · 空状态", [(m_empty_tk, "工单 · 还没收到单", "Bot 在等单，收单条件和采集状态"), (m_empty_pub, "发布 · 还没有发布", "审核通过后才有；配置没填先提醒"), (m_empty_ai, "AI 助手 · 第一次打开", "点一句就能问")]),
@@ -907,6 +1128,7 @@ BOARDS = {
     "rules": ("移动端 · 审核与排队", [(m_approve, "审核通过 · 有未测项", "勾「我知道有未测项」才能通过"), (m_queue, "工单 · 排队中", "前面是谁、预计几点开始"), (m_tester, "发测试 · 换测试人", "提单人找不到时必须选一个")]),
     "skills": ("移动端 · Skills 与设置", [(m_skills, "Skills", "我的 + 平台内置"), (m_skill_edit, "编辑 Skill", "接着 PC 的草稿写"), (m_settings, "设置", "从头像进入 · 含插件市场与连接器")]),
     "plugin": ("移动端 · 插件自带界面", [(m_plugin_page, "插件页", "底栏扩展位放一个插件页，标题上写来自哪个插件"), (m_plugin_switch, "切换插件页", "点标题换一个，底栏跟着换"), (m_plugin_desktop, "只做了电脑版", "插件声明不支持手机时")]),
+    "offline": ("移动端 · 离线", [(m_off_home, "工单 · 没联网", "显示上次同步的单，搜索只在已同步的里找"), (m_off_reply, "审核 · 没联网", "审核、打回要联网；写的话先存着，联网后发出"), (m_off_review, "恢复联网", "补发存着的话；服务端不收的留在原处，重发或删除")]),
     "market": ("移动端 · 插件市场与执行器", [(m_market_list, "插件市场", "查看与启停，安装与鉴权在 PC 端"), (m_market_detail, "紧急回滚 · 详情", "官方默认安装 · 出现位置与权限"), (m_no_runner, "暂无在线执行器", "个人电脑离线时的轻量引导")]),
 }
 

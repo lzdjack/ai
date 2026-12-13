@@ -1,6 +1,8 @@
 // What plugins bring to the global assistant (docs/06 §11.3, §12.3; M2d-3). The test plugin in
 // fixtures/plugins has a reading tool and writing ones: the reading one runs at once only after it is
 // let through, everything else stands on a confirm card; a card runs once, whoever presses twice.
+// They are few, so the model is given each as a tool of its own (06 §12.6 item 5; the search past the
+// threshold is in assistant-tool-search.int.test.ts).
 import type { AssistantActionView, GlobalAiThread, ModuleRow } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import http from 'node:http';
@@ -21,6 +23,7 @@ import {
 import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
+import { toolName } from '../src/service/assistant-plugins.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space, servePlugins } from './fixtures.ts';
@@ -58,7 +61,7 @@ const plugins: PluginSettings = {
 type Reply = [name: string, args: object][] | { answer: string };
 interface Sent {
   messages: { role: string; content: string }[];
-  tools?: { function: { name: string } }[];
+  tools?: { function: { name: string; description: string } }[];
 }
 let replies: Reply[] = [];
 let sent: Sent[] = [];
@@ -100,7 +103,7 @@ const proxy: ModelProxy = {
 let stopPlugins: (() => Promise<void>) | undefined;
 const offer = async (file: 'index.ts' | 'next.ts') => {
   await stopPlugins?.();
-  stopPlugins = await servePlugins(sources, [path.join(DIR, file), PERSON_ONLY]);
+  stopPlugins = await servePlugins(db, sources, [path.join(DIR, file), PERSON_ONLY]);
 };
 
 beforeAll(async () => {
@@ -212,14 +215,12 @@ const toolText = (s: Sent | undefined) =>
     .filter((m) => m.role === 'tool')
     .map((m) => m.content)
     .join('\n');
-/** what the list says to this person now */
+/** the plugin tools this person is given now */
 const listed = async (who: Who) => {
-  const r = await ask(who, [[['discover_tools', {}]], { answer: '看过了' }]);
-  return { tools: offered(r.sent[0]!), text: toolText(r.sent[1]) };
+  const r = await ask(who, [{ answer: '看过了' }]);
+  return { tools: offered(r.sent[0]!), text: JSON.stringify(r.sent[0]!.tools ?? []) };
 };
-const use = (tool: string, more: object = { ticket: 'M-7' }): Reply => [
-  ['use_tool', { tool, ...more }],
-];
+const use = (tool: string, more: object = { ticket: 'M-7' }): Reply => [[toolName(tool), more]];
 const cardOf = (r: { blocks: Block[] }) => blockOf(r.blocks, 'confirm_card')!.action!;
 const resolve = (who: Who, card: AssistantActionView, decision = 'confirm') =>
   call(who, 'POST', `/assistant/actions/${card.id}/resolve`, { decision, token: card.token ?? '' });
@@ -235,11 +236,12 @@ const callsMade = () =>
 describe('plugin tools of the global assistant', () => {
   it('a reading tool waits on a card until it is let through, then the answer uses it at once', async () => {
     const list = await listed('owner');
-    expect(list.tools).toEqual(expect.arrayContaining(['discover_tools', 'use_tool']));
-    expect(list.text).toContain(STATUS);
-    expect(list.text).toContain(ASK);
+    expect(list.tools).toEqual(expect.arrayContaining([toolName(STATUS), toolName(ASK)]));
+    // few tools: no search
+    expect(list.tools).not.toContain('search_tools');
+    expect(list.text).toContain('查看状态');
     // a tool in a craft slot runs from its own page only
-    expect(list.text).not.toContain(`${ID}.deploy`);
+    expect(list.tools).not.toContain(toolName(`${ID}.deploy`));
 
     const held = await ask('owner', [use(STATUS)]);
     expect(held.sent).toHaveLength(1);
@@ -311,7 +313,8 @@ describe('plugin tools of the global assistant', () => {
     const next = await ask('owner', [{ answer: '发出去了' }], {});
     expect(JSON.stringify(next.sent[0]!.messages)).toContain('已请人确认');
 
-    // the plugin refuses: the card says so, and is not pressed again
+    // the plugin refuses (no Host API scope approved, so no address to call back): the card says so,
+    // and is not pressed again
     await su.query(
       `update workspace_modules set approved_host_scopes = '{}' where module_id = $1`,
       [ID],
@@ -319,7 +322,7 @@ describe('plugin tools of the global assistant', () => {
     const bad = cardOf(await ask('owner', [use(ASK, { ticket: 'M-8', arguments: { key: 'k2' } })]));
     const failed = (await resolve('owner', bad)).body as unknown as AssistantActionView;
     expect(failed).toMatchObject({ status: 'partial_failed', token: null });
-    expect(failed.items[0]!.output).toContain('没有发出确认：403');
+    expect(failed.items[0]!.output).toContain('没有发出确认：没有获准回调');
     const made = (await callsMade()).length;
     expect((await resolve('owner', { ...failed, token: bad.token! })).status).not.toBe(200);
     expect(await callsMade()).toHaveLength(made);
@@ -327,11 +330,11 @@ describe('plugin tools of the global assistant', () => {
 
   it('who lacks the key is not told of a tool, and a plugin only a person may press is never listed', async () => {
     const member = await listed('member');
-    expect(member.text).toContain(STATUS);
-    expect(member.text).not.toContain(ASK);
+    expect(member.tools).toContain(toolName(STATUS));
+    expect(member.tools).not.toContain(toolName(ASK));
     const refused = await ask('member', [use(ASK), { answer: '不能用' }]);
     expect(blockOf(refused.blocks, 'confirm_card')).toBeUndefined();
-    expect(toolText(refused.sent[1])).toContain('capability.not_found');
+    expect(toolText(refused.sent[1])).toContain('unknown tool');
 
     const rb = ((await ok('owner', 'GET', '/modules')).items as ModuleRow[]).find(
       (m) => m.id !== ID && m.host_scopes.some((x) => x.scope === 'releases.rollback'),
@@ -339,7 +342,7 @@ describe('plugin tools of the global assistant', () => {
     await ok('owner', 'POST', `/modules/${rb.id}/install`, {
       host_scopes: rb.host_scopes.map((x) => x.scope),
     });
-    expect((await listed('owner')).text).not.toContain(rb.id);
+    expect((await listed('owner')).tools.join(' ')).not.toContain(rb.id);
   });
 
   it('a card goes stale with the plugin, a disabled plugin offers nothing, an upgrade ends what was let through', async () => {
@@ -352,7 +355,7 @@ describe('plugin tools of the global assistant', () => {
     expect((await resolve('owner', card)).body.code).toBe('assistant_action.changed');
     expect(await callsMade()).toHaveLength(made);
     const gone = await ask('owner', [use(STATUS), { answer: '没有这个插件' }]);
-    expect(offered(gone.sent[0]!)).not.toContain('discover_tools');
+    expect(offered(gone.sent[0]!)).not.toContain(toolName(STATUS));
     expect(JSON.stringify(gone.sent)).not.toContain('状态正常');
 
     await ok('owner', 'PUT', `/modules/${ID}/state`, {
@@ -360,12 +363,12 @@ describe('plugin tools of the global assistant', () => {
       rev: (await row()).rev,
     });
     expect((await row()).assistant_reads).toEqual(['status']);
-    expect((await listed('owner')).text).toContain(STATUS);
+    expect((await listed('owner')).tools).toContain(toolName(STATUS));
 
     await offer('next.ts');
     await ok('owner', 'POST', `/modules/${ID}/upgrade`);
     expect((await row()).assistant_reads).toEqual([]);
-    expect((await listed('owner')).text).not.toContain(STATUS);
+    expect((await listed('owner')).tools).not.toContain(toolName(STATUS));
     expect(await callsMade()).toHaveLength(made);
   });
 });

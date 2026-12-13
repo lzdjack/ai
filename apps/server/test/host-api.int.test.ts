@@ -163,6 +163,7 @@ async function inReview(space = A, projectId = space.projectId) {
           checks: [],
           repro: { tests: [], browser: false },
           screenshots: [],
+          videos: [],
           touched_tests: [],
           risk_level: 'L1',
           risk_reasons: [],
@@ -237,6 +238,7 @@ beforeAll(async () => {
   B = await seedSpace(db, 'host-b');
   evidenceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-host-'));
   stopPlugins = await servePlugins(
+    db,
     sources,
     [PROBE, HANG, OTHER].map((id) => path.join(PLUGINS, id, 'index.ts')),
   );
@@ -662,7 +664,12 @@ describe('插件收到事件', () => {
       return r.attempts === 2 && r.live === 0;
     });
     expect((await hung()).rows).toEqual([
-      { attempts: 2, delivered_at: null, live: 0, err: 'no answer within 2000 ms' },
+      {
+        attempts: 2,
+        delivered_at: null,
+        live: 0,
+        err: expect.stringContaining('太久没有回应') as string,
+      },
     ]);
     expect(sysErrors).toEqual([]);
     const unmatched = await withWorkspaceTx(

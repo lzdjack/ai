@@ -96,11 +96,50 @@ export const TokenPair = Type.Object({
 });
 export type TokenPair = Static<typeof TokenPair>;
 
-/** signed up: signed in at once, into the personal workspace or the one the invitation names */
+/**
+ * 同域同事自动加入 (M3o), as the person sees it: the workspace that verified the domain of their
+ * address, joined at once or asked to join. The admin's name only once joined.
+ */
+export const DomainJoin = Type.Object({
+  id: Uuid,
+  workspace_id: Uuid,
+  workspace_name: Type.String(),
+  domain: Type.String(),
+  status: Type.Union([
+    Type.Literal('joined'),
+    Type.Literal('pending'),
+    Type.Literal('rejected'),
+    Type.Literal('withdrawn'),
+    Type.Literal('expired'),
+  ]),
+  member_count: Type.Integer(),
+  admin_name: Type.Union([Type.String(), Type.Null()]),
+  admin_count: Type.Integer(),
+  role_key: Type.String(),
+  /** a custom role's own name; null for a built-in role (named from its key) */
+  role_name: Type.Union([Type.String(), Type.Null()]),
+  /** null: no department yet */
+  org_unit_name: Type.Union([Type.String(), Type.Null()]),
+  created_at: Type.String(),
+  decided_at: Type.Union([Type.String(), Type.Null()]),
+  /** a request waiting: when it lapses */
+  expires_at: Type.Union([Type.String(), Type.Null()]),
+  /** refused: when the person may ask this workspace again */
+  retry_after: Type.Union([Type.String(), Type.Null()]),
+});
+export type DomainJoin = Static<typeof DomainJoin>;
+export const MyDomainJoin = Type.Object({ join: Type.Union([DomainJoin, Type.Null()]) });
+export type MyDomainJoin = Static<typeof MyDomainJoin>;
+
+/**
+ * signed up: signed in at once, into the personal workspace or the one the invitation names; with a
+ * proven address, also the workspace that lets the domain join (domain_join)
+ */
 export const RegisterResult = Type.Object({
   tokens: TokenPair,
   user_id: Type.String(),
   workspace_id: Type.String(),
+  domain_join: Type.Union([DomainJoin, Type.Null()]),
 });
 export type RegisterResult = Static<typeof RegisterResult>;
 

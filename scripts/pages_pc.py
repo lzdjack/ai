@@ -926,7 +926,8 @@ SET_NAV = [("spark", "linear-gradient(160deg,#C58BFF,#6A3DF0)", "全局 AI", "")
            ("key", "linear-gradient(160deg,#FFC15A,#F08A00)", "我的账号", ""), ("bell", "linear-gradient(160deg,#FF8A7A,#E0281E)", "通知", "")]
 
 
-def p_settings():
+def p_settings(removed=False, keep_on=False):
+    """keep_on：截图和录像保留那一项显示「已开启自动删除」。removed：在代码来源抽屉里点「移出这个仓库」后回到项目页，底部 5 秒撤销条。"""
     nav = SET_NAV
     nv = "".join(f'<div class="sn{" on" if n=="项目" else ""}"><span class="si" style="background:{bg}">{I(ic,14,2)}</span>{n}<em{" style=\"color:var(--ink-orange)\"" if e=="!" else ""}>{e}</em></div>' for ic, bg, n, e in nav)
     def pj(name, st, c, on=False):
@@ -941,9 +942,9 @@ def p_settings():
     OK = '<span class="ck" style="background:var(--btn-ok-bg)">' + I("check",12,3.2) + '</span>'
     NO = '<span class="ck" style="background:var(--btn-danger-bg)">' + I("x",12,3.2) + '</span>'
     WN = '<span class="ck" style="background:var(--btn-warn-bg);font-size:12px;font-weight:800">!</span>'
-    def item(st, title, who, detail, right, req=True):
+    def item(st, title, who, detail, right, req=True, tag="只影响发布"):
         ic = {"ok": OK, "no": NO, "wn": WN}[st]
-        rq = '' if req else '<span class="tag tg-n" style="margin-left:6px">只影响发布</span>'
+        rq = '' if req else f'<span class="tag tg-n" style="margin-left:6px">{tag}</span>'
         return f'''<div class="pq"><span style="margin-top:1px">{ic}</span>
   <div class="grow" style="min-width:0"><div class="row g6"><span class="f14 w6">{title}</span>{rq}<span class="f12 t3" style="margin-left:4px">{who}</span></div>
   <div class="f12 t2 ell" style="margin-top:3px">{detail}</div></div><div class="pqr">{right}</div></div>'''
@@ -953,8 +954,9 @@ def p_settings():
         sty = "" if pri else ' style="background:var(--fill)"'
         return f'<button class="btn2 sm {cls}"{sty}>{t}</button>'
 
+    ro_api = '' if removed else '、<span class="mono">tita-okr-api</span>（宿主机禁写）'
     g1 = "".join([
-        item("ok", "代码来源与读写权限", "项目管理员", '可修改：<span class="mono">tita-okr-web</span>（GitLab · AI 推测 master/dev-okr）· 仅查看：<span class="mono">tita-ui-kit</span>（GitHub）、<span class="mono">tita-okr-api</span>（宿主机禁写）', done("10:20 实测通过")),
+        item("ok", "代码来源与读写权限", "项目管理员", f'可修改：<span class="mono">tita-okr-web</span>（GitLab · AI 推测 master/dev-okr）· 仅查看：<span class="mono">tita-ui-kit</span>（GitHub）{ro_api}', done("10:20 实测通过")),
         item("ok", "安装依赖与构建", "AI 推测 · Bot 实测", '<span class="mono">pnpm i &amp;&amp; pnpm build-prod</span>（AI 扫仓自动推测，构建通过 3 分 12 秒 · 可微调）', done("10:24 实测通过")),
         item("ok", "MR 审核人", "默认规则", '合入测试分支：工单的修复人（默认）· 合回主分支：林某（项目负责人）', done("已设置")),
     ])
@@ -966,10 +968,16 @@ def p_settings():
         item("ok", "工单来源", "管理员", 'Jira OKR「AI修复」→ 测试环境；Tita「AI干活」→ 正式环境（连接器可配）', done("2 分钟前收单")),
         item("ok", "工作流与 Skills", "项目管理员", '标准前端 6 节点（可定制 · 节级挂载 Skills 3 个）', done("3 个已启用")),
         item("wn", "发布配置", "项目管理员", '还没填 craft build / release 发布命令。不影响 Bot 修代码，但修完不能一键发测试', todo("去配置", False), req=False),
+        item("ok", "截图和录像保留", "项目管理员", ('工单结束 90 天后自动删除截图、录像和浏览器回放' if keep_on else 'Bot 留下的截图、录像和浏览器回放一直保留，不自动删除'), done("保留 90 天" if keep_on else "不自动删除"), req=False, tag="可选"),
     ])
     def grp(t, sub, body):
         return f'<div class="card" style="padding:2px 16px 0"><div class="row g8" style="padding:6px 0 2px"><span class="sec" style="font-size:14px">{t}</span><span class="f12 t3">{sub}</span></div>{body}</div>'
 
+    undo = f'''<div class="row g10" style="margin:0 22px 16px;padding:9px 14px;border-radius:12px;background:var(--glass-elev);border:1px solid var(--stroke)">
+  <span class="dt" style="width:7px;height:7px;border-radius:50%;background:var(--orange)"></span>
+  <span class="f12 t2 grow">刚才移出了仓库 <span class="w6 mono">okr/tita-okr-api</span>，30 天内可以恢复</span>
+  <span class="lnk f12 w7">撤销 ›</span>
+</div>''' if removed else ''
     main = f'''<main class="glass pn grow" style="min-width:0">
 <header class="thead"><div class="row g10"><div class="col grow"><h1>项目 · OKR</h1><div class="f12 t3" style="margin-top:2px">人才发展 · 你是项目管理员 · 和第一次使用的步骤器是同一份数据</div></div>
   <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「OKR 还差什么才能开工？」</span></div>
@@ -985,7 +993,7 @@ def p_settings():
   {grp("验证", "Bot 能在浏览器里复现和复测 · 测试数据由每张工单提供", g2)}
   {grp("收单与交付", "", g3)}
 </div>
-</main>'''
+{undo}</main>'''
 
     steps = [("ok","拉取 3 个仓库","8 秒"),("ok","安装依赖","1 分 40 秒"),("ok","构建","3 分 12 秒"),("ok","打开测试环境","2 秒"),
              ("ok","用「普通员工」登录","4 秒"),("no","用「OKR 管理员」登录","没有账号")]
@@ -1118,10 +1126,72 @@ def p_relconfig(locked=False, cmd=False):
 
 
 
-def p_codesrc(svc=False):
+def p_retention(on=False):
+    """设置 · 项目 · 点「截图和录像保留 → 改」打开的抽屉。默认不自动删除；打开开关、选好保留多久，
+    系统才按天自动删 Bot 留下的截图、录像和浏览器回放。从工单结束那天算，没结束的单一律不删。"""
+    base = p_settings(keep_on=on)
+    sel, fld = _dsel, _dfld
+    sw = f'<span class="cc-switch{" on" if on else ""}" style="flex:none"></span>'
+    def kind(ic, t, sub, keep):
+        c = "var(--text-3)" if keep else ("var(--ink-orange)" if on else "var(--text-3)")
+        tail = "保留" if keep else ("到期删除" if on else "保留")
+        return f'''<div class="row g10" style="height:38px;padding:0 12px;border-radius:12px;background:var(--glass-2)">
+      {I(ic,14,style="color:var(--text-2);flex:none")}<span class="f13 w6" style="width:88px;flex:none">{t}</span>
+      <span class="f12 t3 grow ell">{sub}</span><span class="f12" style="color:{c};font-weight:600">{tail}</span></div>'''
+    when = f'''<div class="tsec">
+      <div class="tsec-h"><span>什么时候删</span><em>天数、起算点和时间点都可以改</em></div>
+      {fld("保留", f'''<div class="dinp mono" style="width:96px;flex:none"><span class="grow">90</span><span class="f12 t3" style="font-family:inherit">天</span></div>
+        <div class="cc-seg" style="flex:none">{"".join(f'<span class="{"on" if d=="90" else ""}">{d} 天</span>' for d in ("30","90","180","365"))}</div>''')}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
+        {fld("从哪天算", sel("工单结束那天"))}
+        {fld("每天几点删", sel('<span class="mono">03:00</span>'))}
+      </div>
+      <div class="row g6 f12 t3">{I("clock",13,style="flex:none")}<span class="grow">从工单结束那天算时，没结束的单不会删；也可以改成从拍下那天算</span></div>
+      <div class="row g6 f12 t3">{I("history",13,style="flex:none")}<span class="grow">按现在的设置，下次清理会删掉 6 张单的 214 张截图、9 段录像，约 1.3 GB</span></div>
+    </div>''' if on else f'''<div class="tsec">
+      <div class="tsec-h"><span>现在占用</span><em>这个项目 Bot 留下的截图和录像</em></div>
+      <div class="row g6 f13"><span class="w6">3.8 GB</span><span class="f12 t3 grow">· 1 862 张截图 · 47 段录像 · 最早的是 5 个月前</span></div>
+    </div>'''
+    drw = f'''{_DRW_CSS}
+<div class="cc-scrim"></div>
+<div class="cc-drawer" style="width:560px">
+  <div class="cc-drawer-hd">
+    <span class="ic-box" style="width:38px;height:38px;background:linear-gradient(155deg,#9AA6B8,#5E6B80)">{I("image",17)}</span>
+    <div class="grow" style="min-width:0">
+      <div class="row g8"><span style="font-size:17px;font-weight:800">截图和录像保留</span><span class="tag tg-n">可选</span></div>
+      <div class="f12 t3 ell" style="margin-top:2px">项目 OKR · 默认一直保留，开了才会自动删除</div>
+    </div>
+    <span class="cc-close">{I("x",16,2.2)}</span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:10px">
+    <div class="row g10" style="padding:12px 14px;border-radius:15px;background:var(--fill)">
+      <div class="grow" style="min-width:0"><div class="f14 w6">到期自动删除</div>
+      <div class="f12 t3" style="margin-top:2px">{"已开启 · 到期的截图和录像每天删一次" if on else "没开启 · 全部一直保留，不会自动删"}</div></div>{sw}
+    </div>
+    {when}
+    <div class="tsec">
+      <div class="tsec-h"><span>删哪些</span><em>只删体积大的过程留档，结论都留着</em></div>
+      {kind("image","截图","修前、修后和复现时拍的",False)}
+      {kind("video","录像","Bot 操作浏览器的录屏",False)}
+      {kind("play","浏览器回放","能逐步回看的操作记录",False)}
+      {kind("code","改动和日志","代码改动、执行日志摘要、工单对话",True)}
+      {kind("paperclip","上传的附件","提单人和成员自己传的文件",True)}
+    </div>
+  </div>
+  <div class="cc-drawer-ft">
+    <span class="row g6 f12 t3 grow" style="min-width:0">{I("alert",13,style="flex:none")}<span class="ell">{"删掉的不能恢复，工单里会显示「已过保留期」" if on else "开启后，删掉的不能恢复"}</span></span>
+    <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button>
+    <button class="cc-btn cc-btn-lg cc-btn-pri">{I("check",14,2.6)}保存</button>
+  </div>
+</div>'''
+    return base + '<!--OVERLAY-->' + drw
+
+
+def p_codesrc(svc=False, in_use=False):
     """设置 · 项目 · 点「代码来源与读写权限 → 改」打开的抽屉（M2u-1、M2u-2）。每个仓库选代码从哪来：
     内置的通用 Git（填地址和凭据，审核通过后由云匠自己合并推回），或者接入的服务（官方集成或企业自己的
-    MCP 服务）。选了服务就列出它能做的几件事，服务没做的由云匠用内置的办法补上。"""
+    MCP 服务）。选了服务就列出它能做的几件事，服务没做的由云匠用内置的办法补上。
+    底栏左边「移出这个仓库」和开工第 2 步的 × 是同一件事；in_use：还有没结束的工单在改它，不移出。"""
     base = p_settings()
     sel, inp, fld = _dsel, _dinp, _dfld
     ok = lambda t: f'<div class="row g6 f12" style="flex:none;color:var(--ink-green);font-weight:600"><span class="dot" style="width:7px;height:7px;color:var(--green)"></span>{t}</div>'
@@ -1180,6 +1250,9 @@ def p_codesrc(svc=False):
       <div class="row g6 f12 t3">{I("alert",13,style="flex:none")}<span>目标分支在审核期间被别人改过、合不进去时，工单会停下来找人</span></div>
     </div>"""
         foot = "令牌加密保存，只用来拉代码、推修复分支和合并"
+    busy = (f'<div class="row g6 f12" style="flex:none;padding:9px 12px;border-radius:12px;font-weight:600;color:var(--ink-red);'
+            f'background:color-mix(in srgb,var(--red) 8%,var(--glass-2));border:1px solid color-mix(in srgb,var(--red) 32%,transparent)">'
+            f'{I("alert",13,style="flex:none")}<span>还有 2 张没结束的工单在改这个仓库（#128、#131），等它们结束再移出</span></div>') if in_use else ''
     drw = f"""{_DRW_CSS}
 <div class="cc-scrim"></div>
 <div class="cc-drawer" style="width:640px">
@@ -1198,8 +1271,10 @@ def p_codesrc(svc=False):
     </div>
     {choose}
     {body}
+    {busy}
   </div>
   <div class="cc-drawer-ft">
+    <button class="cc-btn cc-btn-lg cc-btn-sec" style="color:var(--ink-red)">移出这个仓库</button>
     <span class="row g6 f12 t3 grow" style="min-width:0">{I("lock",13,style="flex:none")}<span class="ell">{foot}</span></span>
     <button class="cc-btn cc-btn-lg cc-btn-sec">取消</button>
     <button class="cc-btn cc-btn-lg cc-btn-pri">{I("check",14,2.6)}保存</button>
@@ -1891,6 +1966,56 @@ def p_mrmain():
         _prod_card(True, True, False, "合回主分支 · 等你审核"),
         f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
   <div class="log t2"><div class="ln"><span class="ts">11:30:12</span>林某点合回主分支 → 提 MR</div><div class="ln"><span class="ts">11:32:40</span>试合并 master · 无冲突</div><div class="ln"><span class="ts">11:33:02</span>已通知林某审核</div></div>
+  <div class="f12 lnk" style="margin-top:6px">查看完整日志 ›</div></div>''')
+    return lst + main + right
+
+
+# ---------- 10a 发正式前 · 负责人审批（流程模板的人工确认步骤） ----------
+def p_approval():
+    lst = pub_list("pub3").replace("测试已通过 · 待合回主分支", "复测通过 · 等你审批")
+    pipe = _pipe([("合回主分支", "wait", "审批通过后提 MR"), ("打包上传", "wait", "tita build"), ("发布到正式", "wait", "tita release"), ("核对生效", "wait", "读 Apollo 提交号"), ("通知", "wait", "对上后发送")])
+    env = f'''<div class="card row g16" style="padding:12px 16px;align-items:stretch">{_env("正式环境","2.17.4","合入后重新打包","未发布","n","审批通过后才开始",PROD_G,nxt_mono=False)}<span style="width:1px;background:var(--hair)"></span>{_env("测试环境","2.18.0-fix.1","","复测通过","g","王某 · 今天 11:20",TEST_G,True)}</div>'''
+    left = (_crow(CK(), "测试环境复测通过", "王某 · 11:20 ·「撤回后状态正常，列表也刷新了」")
+            + _crow(CK(), "本单改动", "2 个文件 · 陈某代码审核通过", "看改动 ›")
+            + _crow(CK("orange", "!"), "合回主分支时会带上别人的 1 个提交", "TK-20802 列表排序 · 已在测试环境测过", "查看 ›"))
+    card = f'''<div class="card" style="width:300px;flex:none;padding:14px 16px;display:flex;flex-direction:column;box-shadow:0 0 0 2px color-mix(in srgb,var(--orange) 55%,transparent)">
+      <div class="row g8"><span class="sec grow">负责人审批</span><span class="tag tg-o">等你</span></div>
+      <div class="row g10" style="margin-top:10px;padding:8px 10px;border-radius:12px;background:var(--fill)"><span class="av" style="width:30px;height:30px;font-size:11px;background:linear-gradient(150deg,#8FD8C9,#3FAE9A)">张某</span><div class="col grow" style="min-width:0"><span class="f13 w6">你 · 张某</span><span class="f11 t3 ell">有发布权限的人都能审批 · 流程里可点名</span></div></div>
+      <div class="f12 t2" style="margin-top:10px;line-height:1.6">发正式前由负责人确认</div>
+      <span class="grow"></span>
+      <div class="row g8" style="margin-top:12px"><button class="abtn a-red" style="height:36px;flex:none;padding:0 14px">{I("undo",14)}打回</button><button class="abtn a-pri" style="height:36px;flex:1;justify-content:center;padding:0 10px">{I("check",15,2.6)}通过</button></div>
+      <div class="f12 t3" style="margin-top:8px;line-height:1.5">通过后林某可以合回主分支；打回要写原因，修复人和 Bot 按原因开下一轮</div>
+    </div>'''
+    rows = [("负责人审批", "发正式前由负责人确认 · 有发布权限的人都能审批", "11:20 起", '<span class="tag tg-o">等审批</span>', False),
+            ("合回主分支", 'MR <span class="mono">fix/TK-20790</span> → <span class="mono">master</span> · 林某点了才提', "—", '<span class="tag tg-n">等待</span>', True),
+            ("打包上传", '<span class="mono">tita build</span> · 合入后在 master 上重新打包', "—", '<span class="tag tg-n">等待</span>', True),
+            ]
+    main = f'''<main class="glass pn grow" style="min-width:0">
+{pub_head(PROD_G, "rocket", "TK-20790 第 1 轮 → 正式环境", "王某 11:20 复测通过 · 流程要求发正式前由负责人审批", pill_c("orange", "等你审批"), tk_bar("审批单撤回后状态错乱", "TK-20790 · 测试通过 · 修复人 林某"))}
+<div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
+  {env}
+  {pipe}
+  <div class="row g14" style="align-items:stretch">
+    <div class="card grow" style="padding:14px 16px 6px;min-width:0"><div class="row g8" style="margin-bottom:6px"><span class="sec grow">要发到正式的内容</span><span class="f12 t3">测过的版本 <span class="mono">2.18.0-fix.1</span></span></div>{left}</div>
+    {card}
+  </div>
+  {_table(rows)}
+</div>
+</main>'''
+    def r(ok, t, now=False):
+        mark = CK() if ok else (CK("orange", "!") if now else EMPTY_CK)
+        return f'<div class="row g8 f13" style="padding:5px 0">{mark}<span{"" if ok else (" style=\"color:var(--ink-orange)\"" if now else " class=\"t2\"")}>{t}</span></div>'
+    prod = f'''<div class="card" style="padding:12px 14px"><div class="mini">发布到正式环境</div>
+  {r(True, "代码审核已通过")}{r(True, "测试环境复测通过")}{r(False, "负责人审批 · 等你", True)}{r(False, "合回主分支 · MR 审核通过")}
+  <button class="abtn a-sec" style="width:100%;justify-content:center;height:36px;margin-top:8px;opacity:.46">{I("rocket",14)}发布到正式环境</button>
+  <div class="f12 t3" style="margin-top:8px">正式发布人：任何人 · 主分支重新打包</div></div>'''
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">审批记录</div>
+  <div class="row g8" style="padding:6px 0"><span class="tag tg-o">等审批</span><span class="mono f12">2.18.0-fix.1</span><span class="f12 t3 grow" style="text-align:right">你 · 现在</span></div>
+  <div class="f12 t3" style="margin-top:2px;line-height:1.6">这一轮还没人审批过；打回的原因会记在这里</div></div>''',
+        prod,
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">执行日志 · 最后 3 行</div>
+  <div class="log t2"><div class="ln"><span class="ts">11:20:04</span>王某复测通过 ✓</div><div class="ln"><span class="ts">11:20:05</span>到「负责人审批」</div><div class="ln"><span class="ts">11:20:05</span>已通知张某审批</div></div>
   <div class="f12 lnk" style="margin-top:6px">查看完整日志 ›</div></div>''')
     return lst + main + right
 
@@ -3017,6 +3142,7 @@ PAGES = {
     "tkrelease": ("工单 · 发布", "chat", p_release()),
     "prod": ("发布 · 发正式", "pub", p_prod()),
     "waittest": ("发布 · 等复测", "pub", p_waittest(), "王某"),
+    "approval": ("发布 · 负责人审批", "pub", p_approval(), "张某"),
     "pubfail": ("发布 · 失败", "pub", p_pubfail()),
     "bundle": ("大包明细", "pub", p_bundle()),
     "rollback": ("紧急回滚", "rb", p_rollback()),
@@ -3025,11 +3151,15 @@ PAGES = {
     "skhistory": ("Skills · 版本历史", "sk", p_skhistory()),
     "skimport": ("Skills · 导入", "sk", p_skimport()),
     "settings": ("设置 · 项目", "set", p_settings()),
+    "retention": ("设置 · 项目 · 截图和录像保留", "set", p_retention()),
+    "retention-on": ("设置 · 项目 · 截图和录像保留", "set", p_retention(on=True)),
     "relconfig": ("设置 · 项目 · 发布配置", "set", p_relconfig()),
     "relconfig-locked": ("设置 · 项目 · 发布配置", "set", p_relconfig(locked=True)),
     "relconfig-cmd": ("设置 · 项目 · 发布配置", "set", p_relconfig(cmd=True)),
     "codesrc-git": ("设置 · 项目 · 代码来源", "set", p_codesrc()),
     "codesrc-svc": ("设置 · 项目 · 代码来源", "set", p_codesrc(svc=True)),
+    "codesrc-in-use": ("设置 · 项目 · 代码来源", "set", p_codesrc(in_use=True)),
+    "settings-repo-removed": ("设置 · 项目", "set", p_settings(removed=True)),
     "aiset": ("设置 · 全局 AI", "set", p_aiset()),
     "aiset-routes": ("设置 · 全局 AI · 按单选模型", "set", p_aiset_routes()),
     "aiset-route-new": ("设置 · 全局 AI · 加一条按单选模型", "set", p_aiset_route_dlg()),

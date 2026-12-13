@@ -4,12 +4,18 @@
 // gate); everybody else reads. What a plugin shows elsewhere follows by itself (aboutModules).
 import {
   CUSTOM_KINDS,
+  type AddMarketRequest,
   type ApproveModulePermissionsRequest,
   type CustomKind,
   type HostScope,
   type InstallModuleRequest,
   type ModuleList,
+  type ModuleExecutor,
   type ModuleRow,
+  type SetModuleRuntimeRequest,
+  type PluginMarket as MarketRepo,
+  type ReviewItem,
+  type PluginMarketList,
   type SetAssistantReadsRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
@@ -17,6 +23,9 @@ import {
 import {
   CheckBoldIcon,
   ChevronRightIcon,
+  GitIcon,
+  HistoryIcon,
+  RefreshIcon,
   ScrollArea,
   PlusIcon,
   SearchIcon,
@@ -26,15 +35,22 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { errText } from './onboarding-parts.tsx';
+import { Drawer } from './onboarding-drawers.tsx';
 import { KindMark, OwnPluginDrawer, type OwnPluginCalls } from './own-plugin-drawers.tsx';
 import {
   ConfigCard,
+  fieldsOf,
   ForMeCard,
   InstallDrawer,
+  ExecutorBanner,
+  RuntimeDrawer,
+  ServiceBanner,
+  waysOf,
   PolicyDialog,
   useAudience,
   type Audience,
 } from './plugin-install.tsx';
+import { PublishDrawer, type PublishCalls } from './plugin-publish.tsx';
 import { PluginSettingsDrawer, type PluginSettingsCalls } from './plugin-settings.tsx';
 import { PluginMark } from './plugin-slots.tsx';
 import { Dialog } from './review-dialogs.tsx';
@@ -42,10 +58,17 @@ import { SmallDialog } from './settings-parts.tsx';
 
 export interface MarketCalls extends PluginSettingsCalls {
   own: OwnPluginCalls;
+  /** 发布: who sees one of the workspace's own (06 §12.6 第 2 条) */
+  publish: PublishCalls;
   modules(): Promise<ModuleList>;
   install(id: string, body: InstallModuleRequest): Promise<ModuleRow>;
   setState(id: string, body: SetModuleStateRequest): Promise<ModuleRow>;
-  upgrade(id: string, rev: number | null): Promise<ModuleRow>;
+  /** the executors that may run a plugin's service (M3t, 06 §12.6 第 4 条) */
+  executors(): Promise<ModuleExecutor[]>;
+  /** 改运行方式: whose service an installed plugin uses */
+  setRuntime(id: string, body: SetModuleRuntimeRequest): Promise<ModuleRow>;
+  /** `approve`: 同意并升级, everything the new version brings that needs the review (06 §12.7 第 2 条) */
+  upgrade(id: string, rev: number | null, approve?: boolean): Promise<ModuleRow>;
   approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
   uninstall(id: string, rev: number | null): Promise<ModuleRow>;
   setAssistantReads(id: string, body: SetAssistantReadsRequest): Promise<ModuleRow>;
@@ -55,9 +78,18 @@ export interface MarketCalls extends PluginSettingsCalls {
   selfInstall(id: string, on: boolean): Promise<ModuleRow>;
   /** the roles and departments 谁能用上 names */
   audience(): Promise<Audience>;
+  /** external markets (06 §12.6 第 2 条) */
+  markets(): Promise<PluginMarketList>;
+  addMarket(body: AddMarketRequest): Promise<MarketRepo>;
+  syncMarket(id: string): Promise<MarketRepo>;
+  removeMarket(id: string, rev: number): Promise<void>;
 }
 
-type Filter = 'all' | 'installed' | 'private';
+type Filter = 'all' | 'installed' | 'mine';
+
+/** the market's groups, in order (06 §12.6 第 2 条); the external markets come last, one group each */
+const ORIGINS = ['official', 'here', 'shared', 'community'] as const;
+const mine = (m: ModuleRow) => !!m.package?.by_me;
 
 const installed = (m: ModuleRow) => m.state === 'enabled' || m.state === 'disabled';
 const markOf = (m: ModuleRow) => ({ module_id: m.id, module_name: m.name, icon: m.icon });
@@ -102,6 +134,9 @@ export function PluginMarket(p: {
   const t = useT();
   const { calls, follow } = p;
   const [items, setItems] = useState<ModuleRow[] | null>(null);
+  const [markets, setMarkets] = useState<PluginMarketList | null>(null);
+  /** 导入外部市场 (null) or the one managed */
+  const [market, setMarket] = useState<{ id: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
@@ -109,12 +144,19 @@ export function PluginMarket(p: {
   const [act, setAct] = useState<{ kind: Act; id: string } | null>(null);
   /** a plugin of the workspace's own that is made or changed */
   const [making, setMaking] = useState<{ kind: CustomKind; id: string | null } | null>(null);
+  /** the plugin whose 发布 drawer is open */
+  const [publishing, setPublishing] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
-      calls.modules().then(
-        (r) => {
+      Promise.all([
+        calls.modules(),
+        // without the market list the plugins still show, grouped by what their rows say
+        calls.markets().catch(() => null),
+      ]).then(
+        ([r, ms]) => {
           setItems(r.items);
+          setMarkets(ms);
           setError(null);
         },
         (e: unknown) => setError(errText(e)),
@@ -130,14 +172,29 @@ export function PluginMarket(p: {
   const word = q.trim().toLowerCase();
   const shown = all.filter(
     (m) =>
-      (filter === 'all' || (filter === 'installed' ? installed(m) : !!m.custom)) &&
+      (filter === 'all' || (filter === 'installed' ? installed(m) : mine(m))) &&
       (!word || `${m.name} ${m.id} ${kindsOf(m, t)}`.toLowerCase().includes(word)),
   );
+  const repos = new Map<string, string>();
+  for (const x of markets?.items ?? []) repos.set(x.id, x.name);
+  for (const m of all)
+    if (m.market && !repos.has(m.market.id)) repos.set(m.market.id, m.market.name);
   const groups = [
-    { key: 'installed', items: shown.filter((m) => installed(m) && !m.custom) },
-    { key: 'own', items: shown.filter((m) => m.custom) },
-    { key: 'available', items: shown.filter((m) => !installed(m) && !m.custom) },
+    ...ORIGINS.map((o) => ({
+      key: o,
+      label: t(`mk.group.${o}`),
+      market: null as string | null,
+      items: shown.filter((m) => m.origin === o),
+    })),
+    ...[...repos].map(([id, name]) => ({
+      key: `market:${id}`,
+      label: t('mk.group.market', { name }),
+      market: id,
+      items: shown.filter((m) => m.origin === 'market' && m.market?.id === id),
+    })),
   ].filter((g) => g.items.length);
+  const canImport = !!markets?.import.allowed;
+  const managed = market?.id ? markets?.items.find((x) => x.id === market.id) : undefined;
   const open =
     all.find((m) => m.id === picked) ?? groups[0]?.items[0] ?? (word ? null : (all[0] ?? null));
   const canMake = all.some((m) => m.manage.allowed);
@@ -162,6 +219,7 @@ export function PluginMarket(p: {
               className="cc-btn cc-btn-sm cc-btn-sec"
               plus
               onPick={(kind) => setMaking({ kind, id: null })}
+              onMarket={canImport ? () => setMarket({ id: null }) : undefined}
             />
           ) : null}
         </div>
@@ -185,16 +243,17 @@ export function PluginMarket(p: {
                 key: 'installed',
                 label: t('mk.filter.installed', { n: all.filter(installed).length }),
               },
-              { key: 'private', label: t('mk.filter.private') },
+              { key: 'mine', label: t('mk.filter.mine', { n: all.filter(mine).length }) },
             ]}
           />
         </div>
         <ScrollArea className="grow">
           {groups.map((g) => (
             <div key={g.key}>
-              <div className="wb-group">
-                {t(`mk.group.${g.key}`)}
+              <div className="wb-group mk-group">
+                {g.label}
                 <span>{g.items.length}</span>
+                {g.market ? <SyncLink id={g.market} markets={markets} onOpen={setMarket} /> : null}
               </div>
               {g.items.map((m) => (
                 <Row
@@ -211,9 +270,7 @@ export function PluginMarket(p: {
             <div className="f12 t3 mk-none">{error ?? t('set.loading')}</div>
           ) : groups.length ? null : (
             <div className="f12 t3 mk-none">
-              {t(
-                word ? 'mk.none.search' : filter === 'private' ? 'mk.none.private' : 'mk.none.all',
-              )}
+              {t(word ? 'mk.none.search' : filter === 'mine' ? 'mk.none.mine' : 'mk.none.all')}
             </div>
           )}
         </ScrollArea>
@@ -225,6 +282,7 @@ export function PluginMarket(p: {
             m={open}
             onAct={(kind) => setAct({ kind, id: open.id })}
             onEdit={() => open.custom && setMaking({ kind: open.custom.kind, id: open.id })}
+            onPublish={() => setPublishing(open.id)}
             onConnectors={p.onConnectors}
             calls={calls}
             audience={audience}
@@ -257,6 +315,39 @@ export function PluginMarket(p: {
           onClose={() => setAct(null)}
         />
       ) : null}
+      {market && !market.id ? (
+        <AddMarketDialog
+          calls={calls}
+          onDone={(x) =>
+            void load().then(() => {
+              setMarket({ id: x.id });
+            })
+          }
+          onClose={() => setMarket(null)}
+        />
+      ) : null}
+      {managed ? (
+        <MarketDialog
+          key={managed.id}
+          m={managed}
+          calls={calls}
+          onChanged={() => void load()}
+          onGone={() => {
+            setMarket(null);
+            void load();
+          }}
+          onClose={() => setMarket(null)}
+        />
+      ) : null}
+      {publishing ? (
+        <PublishDrawer
+          id={publishing}
+          calls={calls.publish}
+          audience={audience}
+          onDone={() => void load().then(() => setPublishing(null))}
+          onClose={() => setPublishing(null)}
+        />
+      ) : null}
       {making ? (
         <OwnPluginDrawer
           kind={making.kind}
@@ -282,6 +373,8 @@ function MakeMenu(p: {
   plus?: boolean;
   up?: boolean;
   onPick: (kind: CustomKind) => void;
+  /** 导入外部市场: only for whoever may (`PluginMarketList.import`) */
+  onMarket?: () => void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -317,6 +410,24 @@ function MakeMenu(p: {
                 </span>
               </button>
             ))}
+            {p.onMarket ? (
+              <button
+                type="button"
+                className="cc-menu-item"
+                onClick={() => {
+                  setOpen(false);
+                  p.onMarket?.();
+                }}
+              >
+                <span className="ob-mark own-mark is-market is-sm">
+                  <GitIcon width={16} height={16} />
+                </span>
+                <span className="col">
+                  <span className="f13 w6">{t('mk.market.add')}</span>
+                  <span className="f12 t3">{t('mk.market.add_sub')}</span>
+                </span>
+              </button>
+            ) : null}
           </div>
         </>
       ) : null}
@@ -324,23 +435,39 @@ function MakeMenu(p: {
   );
 }
 
+/** an installed plugin's service on an executor, when it is not running */
+const EXEC_BADGE = {
+  failed: ['r', 'mk.badge.exec_failed'],
+  offline: ['n', 'mk.badge.exec_offline'],
+  starting: ['b', 'mk.badge.exec_starting'],
+} as const;
+
 function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: () => void }) {
   const t = useT();
   const { m } = p;
-  const badge: [string, string] | null =
+  const exec = installed(m) && m.service?.run_by === 'executor' ? m.service.executor : null;
+  const badge: readonly [string, string] | null =
     m.state === 'disabled'
       ? ['n', 'mk.badge.disabled']
-      : waitingCount(m)
-        ? ['o', 'mk.badge.waiting']
-        : m.upgradable
-          ? ['o', 'mk.badge.upgrade']
-          : m.official && installed(m)
-            ? ['b', 'mk.badge.official']
-            : m.state === 'enabled'
-              ? ['g', 'mk.badge.enabled']
-              : m.state === 'uninstalled'
-                ? ['n', 'mk.badge.uninstalled']
-                : null;
+      : exec && exec.state !== 'running'
+        ? EXEC_BADGE[exec.state]
+        : waitingCount(m)
+          ? ['o', 'mk.badge.waiting']
+          : m.review?.length
+            ? ['b', 'mk.badge.review']
+            : m.upgradable
+              ? ['o', 'mk.badge.upgrade']
+              : m.undeclared
+                ? ['o', 'mk.badge.undeclared']
+                : m.official && installed(m)
+                  ? ['b', 'mk.badge.official']
+                  : m.state === 'enabled'
+                    ? ['g', 'mk.badge.enabled']
+                    : m.state === 'uninstalled'
+                      ? ['n', 'mk.badge.uninstalled']
+                      : m.origin === 'community'
+                        ? ['n', 'mk.badge.community']
+                        : null;
   return (
     <div
       className={`wb-row mk-row${p.on ? ' is-on' : ''}`}
@@ -359,7 +486,7 @@ function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: ()
               {t(badge[1])}
             </span>
           ) : null}
-          {!installed(m) && m.manage.allowed ? (
+          {!installed(m) && m.manage.allowed && m.origin !== 'community' ? (
             <button
               type="button"
               className={`cc-btn cc-btn-xs mk-inst${p.on ? ' is-on' : ''}`}
@@ -372,7 +499,9 @@ function Row(p: { m: ModuleRow; on: boolean; onSelect: () => void; onInstall: ()
             </button>
           ) : null}
         </div>
-        <div className="f12 t3 ell mk-sub">{kindsOf(m, t)}</div>
+        <div className="f12 t3 ell mk-sub">
+          {exec ? t('mk.svc.on_exec', { name: exec.name }) : kindsOf(m, t)}
+        </div>
       </div>
     </div>
   );
@@ -417,6 +546,8 @@ function Detail(p: {
   onAct: (k: Act) => void;
   /** one of the workspace's own */
   onEdit: () => void;
+  /** 发布: one of the workspace's own, not from an external market */
+  onPublish: () => void;
   onConnectors: () => void;
   calls: MarketCalls;
   audience: Audience | null;
@@ -486,9 +617,10 @@ function Detail(p: {
       ? t('mk.note.disabled')
       : m.state === 'uninstalled'
         ? t('mk.note.uninstalled')
-        : m.projected
-          ? t('mk.note.in_use')
+        : m.market
+          ? t('mk.note.market', { name: m.market.name })
           : null;
+  const onExec = installed(m) && m.service?.run_by === 'executor' ? m.service.executor : null;
   return (
     <main className="glass panel col grow wb-main mk-main">
       <div className="row g14 mk-head">
@@ -501,7 +633,13 @@ function Detail(p: {
                 .filter(Boolean)
                 .join(' · ')}
             </span>
+            {m.origin === 'community' ? (
+              <span className="cc-tag cc-tag-n">{t('mk.badge.community')}</span>
+            ) : null}
             <span className="cc-tag cc-tag-n mono">v{m.installed_version ?? m.version}</span>
+            {m.undeclared ? (
+              <span className="cc-tag cc-tag-o">{t('mk.badge.undeclared')}</span>
+            ) : null}
             {installed(m) ? (
               <span className="cc-tag cc-tag-n" title={t('mk.projects_tip')}>
                 {t('mk.projects')}
@@ -509,10 +647,25 @@ function Detail(p: {
             ) : null}
           </div>
           <div className="f12 t2" style={{ lineHeight: 1.5 }}>
-            {[kindsOf(m, t), note, can ? null : t('mk.read_only')].filter(Boolean).join(' · ')}
+            {[
+              kindsOf(m, t),
+              note,
+              onExec ? t('mk.svc.on_exec', { name: onExec.name }) : null,
+              can ? null : t('mk.read_only'),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </div>
         </div>
         <div className="row g8" style={{ flex: 'none' }}>
+          {can &&
+          installed(m) &&
+          m.service &&
+          (waysOf(m.service).length > 1 || m.service.run_by === 'executor') ? (
+            <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('runtime')}>
+              {t('mk.runtime.open')}
+            </button>
+          ) : null}
           {m.state === 'enabled' && c.configuration ? (
             <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('settings')}>
               {t('mk.settings')}
@@ -521,6 +674,11 @@ function Detail(p: {
           {can && m.custom && installed(m) ? (
             <button type="button" className="cc-btn mk-set" onClick={p.onEdit}>
               {t('mk.own.edit')}
+            </button>
+          ) : null}
+          {m.custom && m.package?.from_here && !m.market ? (
+            <button type="button" className="cc-btn mk-set" onClick={p.onPublish}>
+              {t('pub.open')}
             </button>
           ) : null}
           {!can ? null : !installed(m) ? (
@@ -544,9 +702,9 @@ function Detail(p: {
             </>
           ) : (
             <>
-              {m.upgradable && !m.projected ? (
+              {m.upgradable ? (
                 <button type="button" className="cc-btn mk-set" onClick={() => p.onAct('upgrade')}>
-                  {t('mk.upgrade', { v: m.version })}
+                  {m.review?.length ? t('mk.rv.open') : t('mk.upgrade', { v: m.version })}
                 </button>
               ) : null}
               {m.state === 'disabled' ? (
@@ -558,12 +716,7 @@ function Detail(p: {
                   {t('mk.enable')}
                 </button>
               ) : null}
-              <button
-                type="button"
-                className="cc-btn cc-btn-red"
-                disabled={m.projected}
-                onClick={() => p.onAct('off')}
-              >
+              <button type="button" className="cc-btn cc-btn-red" onClick={() => p.onAct('off')}>
                 {t(m.state === 'disabled' ? 'mk.uninstall' : 'mk.off')}
               </button>
             </>
@@ -572,6 +725,22 @@ function Detail(p: {
       </div>
       <ScrollArea className="grow">
         <div className="col mk-body">
+          {m.review?.length ? (
+            <div className="cc-banner cc-banner-info">
+              <RefreshIcon width={15} height={15} style={{ flex: 'none', marginTop: 2 }} />
+              <span className="col" style={{ gap: 2 }}>
+                <b>{t('mk.rv.banner', { v: m.version })}</b>
+                <span>
+                  {t('mk.rv.banner_sub', { n: m.review.length, old: m.installed_version ?? '' })}
+                </span>
+              </span>
+            </div>
+          ) : null}
+          <ServiceBanner m={m} />
+          <ExecutorBanner
+            m={m}
+            {...(can ? { onEnv: () => p.onAct('runtime'), onMove: () => p.onAct('move') } : {})}
+          />
           <ForMeCard
             m={m}
             audience={p.audience}
@@ -711,6 +880,65 @@ function AssistantReads(p: {
 
 // ---------- what it may reach, what it hears ----------
 
+/**
+ * 来源 (定稿图 `PC-插件市场-按来源` right column): who it is shown to, whether it is 官方认证, and whose
+ * servers it runs on — the phone's detail shows the same (apps/mobile/lib/pages/market_detail_page.dart).
+ */
+const EXEC_DOT = {
+  running: 'var(--green)',
+  starting: 'var(--blue)',
+  failed: 'var(--red)',
+  offline: 'var(--text-3)',
+} as const;
+
+function SourceCard(p: { m: ModuleRow }) {
+  const t = useT();
+  const { m } = p;
+  const s = m.service;
+  const exec = s && installed(m) && s.run_by === 'executor' ? s.executor : null;
+  const author = s ? (installed(m) ? s.run_by === 'author' : s.hosted) : false;
+  const runsOn = !s
+    ? null
+    : exec
+      ? exec.name
+      : installed(m)
+        ? t(s.run_by === 'self' ? 'mk.src.run_self' : 'mk.src.run_author')
+        : t(s.hosted ? 'mk.src.run_author' : 'mk.src.run_deploy');
+  return (
+    <div className="card mk-rcard">
+      <div className="wb-mini">{t('mk.src.title')}</div>
+      {m.package ? (
+        <div className="wb-kv">
+          <span className="t2">{t('pub.who')}</span>
+          <span className="f12 w6">{t(`pub.level.${m.package.visibility}`)}</span>
+        </div>
+      ) : null}
+      <div className="wb-kv">
+        <span className="t2">{t('mk.group.official')}</span>
+        <span className={m.official ? 'f12 w6' : 'f12 w6 t3'}>
+          {t(m.official ? 'mk.src.yes' : 'mk.src.no')}
+        </span>
+      </div>
+      {runsOn ? (
+        <div className="wb-kv">
+          <span className="t2">{t('mk.src.run')}</span>
+          <span className={author ? 'f12 w6 mk-wait' : 'f12 w6'}>{runsOn}</span>
+        </div>
+      ) : null}
+      {exec ? (
+        <div className="wb-kv">
+          <span className="t2">{t('mk.src.state')}</span>
+          <span className={`row g6 f12 w6${exec.state === 'failed' ? ' mk-exec-bad' : ''}`}>
+            <span className="cc-dot" style={{ background: EXEC_DOT[exec.state] }} aria-hidden />
+            {t(`mk.src.state_${exec.state}`)}
+          </span>
+        </div>
+      ) : null}
+      <div className="f12 t3 mk-foot">{t(exec ? 'mk.src.foot_exec' : 'mk.src.foot')}</div>
+    </div>
+  );
+}
+
 function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKind) => void }) {
   const t = useT();
   const { m } = p;
@@ -721,6 +949,7 @@ function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKin
     <aside className="glass panel col wb-rail mk-rail">
       <ScrollArea className="grow">
         <div className="col g12">
+          <SourceCard m={m} />
           <div className="card mk-rcard">
             <div className="wb-mini">{t('mk.perm')}</div>
             {m.host_scopes.map((x) => (
@@ -805,7 +1034,18 @@ function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKin
 
 // ---------- what is done to it ----------
 
-type Act = 'install' | 'review' | 'policy' | 'upgrade' | 'enable' | 'off' | 'settings' | 'delete';
+type Act =
+  | 'install'
+  | 'review'
+  | 'policy'
+  | 'upgrade'
+  | 'enable'
+  | 'off'
+  | 'settings'
+  | 'delete'
+  /** 改运行方式, or 换一台执行器 (move) */
+  | 'runtime'
+  | 'move';
 
 function ActDialog(p: {
   kind: Act;
@@ -848,8 +1088,22 @@ function ActDialog(p: {
           audience={p.audience}
           busy={busy}
           error={error}
+          loadExecutors={calls.executors}
           onClose={p.onClose}
           onSubmit={(body) => run(() => calls.install(m.id, body), p.onDone)}
+        />
+      );
+    case 'runtime':
+    case 'move':
+      return (
+        <RuntimeDrawer
+          m={m}
+          move={p.kind === 'move'}
+          busy={busy}
+          error={error}
+          loadExecutors={calls.executors}
+          onClose={p.onClose}
+          onSubmit={(body) => run(() => calls.setRuntime(m.id, { ...body, ...rev }), p.onDone)}
         />
       );
     case 'policy':
@@ -882,8 +1136,19 @@ function ActDialog(p: {
           }
         />
       );
-    case 'enable':
     case 'upgrade':
+    case 'enable':
+      if (p.kind === 'upgrade' && m.review?.length)
+        return (
+          <ReviewDrawer
+            m={m}
+            items={m.review}
+            busy={busy}
+            error={error}
+            onClose={p.onClose}
+            onSubmit={() => run(() => calls.upgrade(m.id, m.rev, true), p.onDone)}
+          />
+        );
       return (
         <SmallDialog
           title={t(`mk.ask.${p.kind}`, { name: m.name, v: m.version })}
@@ -963,6 +1228,125 @@ function ActDialog(p: {
         />
       );
   }
+}
+
+/** the tone of each kind of change a new version brings (design PC-插件市场-新版本复核) */
+const REVIEW_TONE: Record<ReviewItem['kind'], string> = {
+  host_scope: 'b',
+  event: 't',
+  secret: 'p',
+  capability: 'n',
+  read_only: 'o',
+  contribution: 'n',
+  permission: 'n',
+};
+
+/**
+ * 复核新版本 (06 §12.7 第 2 条): what the service's new manifest brings that the admin agrees to first.
+ * Until then the installed version runs.
+ */
+function ReviewDrawer(p: {
+  m: ModuleRow;
+  items: ReviewItem[];
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  const t = useT();
+  const { m } = p;
+  const old = m.installed_version ?? '';
+  const fields = new Map(fieldsOf(m).map((f) => [f.key, f]));
+  const line = (x: ReviewItem): [string, string] => {
+    switch (x.kind) {
+      case 'host_scope':
+        return [t(`mk.scope.${x.name}`), t('mk.rv.sub.host_scope')];
+      case 'event':
+        return [t(`mk.event.${x.name}`), t('mk.rv.sub.event', { name: x.name })];
+      case 'secret': {
+        const f = fields.get(x.name);
+        const who = t(`mk.rv.fill.${f?.scope === 'user' ? 'user' : 'workspace'}`);
+        return [`${f?.title ?? x.name} · ${who}`, t('mk.rv.sub.secret', { purpose: x.title })];
+      }
+      case 'capability':
+        return [
+          `${x.title} · ${t(x.read_only ? 'mk.rv.reads' : 'mk.rv.writes')}`,
+          t(x.read_only ? 'mk.rv.sub.capability_read' : 'mk.rv.sub.capability'),
+        ];
+      default:
+        return [x.title, t(`mk.rv.sub.${x.kind}`)];
+    }
+  };
+  return (
+    <Drawer
+      icon={<PluginMark item={markOf(m)} size={40} />}
+      title={
+        <div className="row g8">
+          <span className="ell" style={{ fontSize: 17, fontWeight: 800 }}>
+            {t('mk.rv.title', { name: m.name })}
+          </span>
+          <span className="cc-tag cc-tag-n mono">{`${old} → ${m.version}`}</span>
+        </div>
+      }
+      sub={t('mk.rv.title_sub')}
+      width={560}
+      gap={16}
+      onClose={p.onClose}
+      footer={
+        <>
+          <span className="f12 t3 grow">{t('mk.rv.foot')}</span>
+          <button type="button" className="cc-btn cc-btn-lg cc-btn-sec" onClick={p.onClose}>
+            {t('mk.rv.later')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-lg cc-btn-pri"
+            disabled={p.busy}
+            onClick={p.onSubmit}
+          >
+            <CheckBoldIcon width={13} height={13} />
+            {t('mk.rv.agree')}
+          </button>
+        </>
+      }
+    >
+      <div className="col">
+        <div className="row" style={{ marginBottom: 4 }}>
+          <span className="mk-sec grow">{t('mk.rv.needs')}</span>
+          <span className="f12 t3">{t('mk.rv.count', { n: p.items.length })}</span>
+        </div>
+        {p.items.map((x) => {
+          const [title, sub] = line(x);
+          return (
+            <div
+              key={`${x.kind}/${x.name}`}
+              className={`row g12 mk-rv${x.kind === 'read_only' ? ' is-warn' : ''}`}
+            >
+              <span className={`cc-tag cc-tag-${REVIEW_TONE[x.kind]} mk-rv-k`}>
+                {t(`mk.rv.kind.${x.kind}`)}
+              </span>
+              <span className="col grow" style={{ gap: 3, minWidth: 0 }}>
+                <span className="f13 w7">{title}</span>
+                <span className="f12 t2">{sub}</span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="col g6">
+        <div className="row">
+          <span className="mk-sec grow">{t('mk.rv.rest')}</span>
+          <span className="f12 t3">{t('mk.rv.rest_sub')}</span>
+        </div>
+        <div className="f13 t2">{t('mk.rv.rest_body')}</div>
+      </div>
+      <div className="cc-banner cc-banner-info">
+        <HistoryIcon width={15} height={15} style={{ flex: 'none', marginTop: 2 }} />
+        <span>{t('mk.rv.hold', { old })}</span>
+      </div>
+      {p.error ? <div className="ob-err">{p.error}</div> : null}
+    </Drawer>
+  );
 }
 
 /** Reviewing after an upgrade: what is left to allow, nothing ticked. */
@@ -1058,5 +1442,213 @@ function AllowDialog(p: {
         {p.error ? <div className="wb-err">{p.error}</div> : null}
       </div>
     </Dialog>
+  );
+}
+
+// ---------- external markets (06 §12.6 第 2 条) ----------
+
+/** 「每天同步」 at the right of a market's group: opens it for whoever may manage markets. */
+function SyncLink(p: {
+  id: string;
+  markets: PluginMarketList | null;
+  onOpen: (x: { id: string }) => void;
+}) {
+  const t = useT();
+  const r = p.markets?.items.find((x) => x.id === p.id);
+  const label = t(r?.problems.length ? 'mk.market.has_problems' : 'mk.market.daily');
+  if (!r) return <em className="mk-sync">{t('mk.market.daily')}</em>;
+  return (
+    <button
+      type="button"
+      className={`ob-lnk mk-sync${r.problems.length ? ' is-warn' : ''}`}
+      onClick={() => p.onOpen({ id: r.id })}
+    >
+      {label}
+    </button>
+  );
+}
+
+/** 导入外部市场: a git repository with `cloudcraft-market.json` at its root. */
+function AddMarketDialog(p: {
+  calls: MarketCalls;
+  onDone: (m: MarketRepo) => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const [url, setUrl] = useState('');
+  const [branch, setBranch] = useState('');
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = () => {
+    setBusy(true);
+    setError(null);
+    p.calls
+      .addMarket({
+        url: url.trim(),
+        ...(branch.trim() ? { branch: branch.trim() } : {}),
+        ...(token ? { token } : {}),
+      })
+      .then(p.onDone, (e: unknown) => {
+        setError(errText(e));
+        setBusy(false);
+      });
+  };
+  return (
+    <SmallDialog
+      title={t('mk.market.add')}
+      action={busy ? t('mk.market.reading') : t('mk.market.import')}
+      cancel={t('mk.cancel')}
+      busy={busy}
+      disabled={!/^https?:\/\/\S+$/.test(url.trim())}
+      error={error}
+      onClose={p.onClose}
+      onSubmit={submit}
+      body={
+        <div className="col g12 mk-dlg-body">
+          <div className="f13 t2" style={{ lineHeight: 1.6 }}>
+            {t('mk.market.add_tip')}
+          </div>
+          <div className="cc-field">
+            <div className="cc-field-hd">{t('mk.market.url')}</div>
+            <label className="cc-input cc-input-sm">
+              <input
+                value={url}
+                placeholder={t('mk.market.url_ph')}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="cc-field">
+            <div className="cc-field-hd">
+              <span>{t('mk.market.branch')}</span>
+              <span className="cc-field-hint">{t('mk.market.branch_hint')}</span>
+            </div>
+            <label className="cc-input cc-input-sm">
+              <input value={branch} onChange={(e) => setBranch(e.target.value)} />
+            </label>
+          </div>
+          <div className="cc-field">
+            <div className="cc-field-hd">
+              <span>{t('mk.market.token')}</span>
+              <span className="cc-field-hint">{t('mk.market.token_hint')}</span>
+            </div>
+            <label className="cc-input cc-input-sm">
+              <input
+                type="password"
+                autoComplete="off"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+      }
+    />
+  );
+}
+
+/** One market: where it is read from, when, what went wrong; read now or remove it. */
+function MarketDialog(p: {
+  m: MarketRepo;
+  calls: MarketCalls;
+  onChanged: () => void;
+  onGone: () => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const { m } = p;
+  const [busy, setBusy] = useState<'sync' | 'remove' | null>(null);
+  const [sure, setSure] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const when = (s: string | null) =>
+    s
+      ? new Date(s).toLocaleString(document.documentElement.lang || undefined, {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        })
+      : t('mk.market.never');
+  const run = (kind: 'sync' | 'remove') => {
+    setBusy(kind);
+    setError(null);
+    (kind === 'sync'
+      ? p.calls.syncMarket(m.id).then(p.onChanged)
+      : p.calls.removeMarket(m.id, m.rev).then(p.onGone)
+    ).then(
+      () => setBusy(null),
+      (e: unknown) => {
+        setError(errText(e));
+        setBusy(null);
+      },
+    );
+  };
+  if (sure)
+    return (
+      <SmallDialog
+        title={t('mk.market.remove_title', { name: m.name })}
+        body={<div className="f13 t2 mk-dlg-body">{t('mk.market.remove_tip')}</div>}
+        action={t('mk.market.remove')}
+        cancel={t('mk.cancel')}
+        danger
+        busy={busy === 'remove'}
+        error={error}
+        onClose={() => setSure(false)}
+        onSubmit={() => run('remove')}
+      />
+    );
+  return (
+    <SmallDialog
+      title={m.name}
+      action={busy === 'sync' ? t('mk.market.reading') : t('mk.market.sync')}
+      cancel={t('mk.close')}
+      busy={!!busy}
+      error={error}
+      onClose={p.onClose}
+      onSubmit={() => run('sync')}
+      body={
+        <div className="col mk-dlg-body">
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.url')}</span>
+            <span className="f12 mono ell mk-market-url" title={m.url}>
+              {m.url}
+            </span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.branch')}</span>
+            <span className="f12">{m.branch ?? t('mk.market.default_branch')}</span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.synced_at')}</span>
+            <span className="f12">{when(m.synced_at)}</span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.next_at')}</span>
+            <span className="f12">{when(m.next_sync_at)}</span>
+          </div>
+          <div className="wb-kv">
+            <span className="t2">{t('mk.market.count')}</span>
+            <span className="f12">{m.plugin_count}</span>
+          </div>
+          {m.problems.length ? (
+            <div className="col g6 mk-market-probs">
+              <div className="f12 w6 mk-wait">{t('mk.market.problems')}</div>
+              {m.problems.map((x, i) => (
+                <div key={i} className="f12 t2">
+                  {x.id ? <span className="mono">{x.id}</span> : null}
+                  {x.id ? ' · ' : null}
+                  {x.message}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <div className="row mk-market-ft">
+            <span className="f12 t3 grow">{t('mk.market.manage_tip')}</span>
+            <button type="button" className="ob-lnk f12 mk-market-rm" onClick={() => setSure(true)}>
+              {t('mk.market.remove')}
+            </button>
+          </div>
+        </div>
+      }
+    />
   );
 }

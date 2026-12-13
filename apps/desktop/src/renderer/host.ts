@@ -4,10 +4,11 @@
 import type {
   HostAdminHandoff,
   HostCapability,
+  HostLocalRunner,
   HostNotificationsDeepLink,
   HostPlatformAdapter,
 } from '@cloudcraft/core-protocol';
-import type { HostBridge } from '../bridge.ts';
+import type { HostBridge, RunnerBridge } from '../bridge.ts';
 
 declare global {
   interface Window {
@@ -28,6 +29,36 @@ const adminInBrowser: HostCapability<HostAdminHandoff> = {
     window.open(url, '_blank', 'noopener');
   },
 };
+
+/** The executors built in (M3j): the page registers them, the main process runs them. */
+function localRunner(r: RunnerBridge): HostCapability<HostLocalRunner> {
+  return {
+    available: true,
+    computerName: r.computerName,
+    status: r.status,
+    onStatus: r.onChanged,
+    async prepare(ws, enroll) {
+      const c = await r.check(ws);
+      if (!c.ok) return;
+      let tokens = {};
+      if (c.register.length)
+        try {
+          tokens = await enroll(c.register);
+        } catch (e) {
+          return r.fail(ws, (e as Error).message || String(e));
+        }
+      await r.start(ws, tokens);
+    },
+    resume: r.resume,
+    installTool: r.install,
+    home: r.home,
+    botExecutor: r.botExecutor,
+    fingerprints: r.fingerprints,
+    pickFolder: r.pickFolder,
+    scanFolders: r.scanFolders,
+    allowFolders: r.allowFolders,
+  };
+}
 
 function desktopHost(b: HostBridge): HostPlatformAdapter {
   return {
@@ -52,7 +83,8 @@ function desktopHost(b: HostBridge): HostPlatformAdapter {
     },
     windowChrome: { available: true, platform: b.platform, titleBar: b.titleBar ?? 'system' },
     adminHandoff: adminInBrowser,
-    localRunner: missing('later_phase'),
+    // none in a client with no executors to run (a checkout without them, a package built without)
+    localRunner: b.runner ? localRunner(b.runner) : missing('not_in_this_host'),
   };
 }
 
@@ -130,7 +162,7 @@ function webHost(): HostPlatformAdapter {
     },
     windowChrome: missing('not_in_this_host'),
     adminHandoff: adminInBrowser,
-    localRunner: missing('later_phase'),
+    localRunner: missing('not_in_this_host'),
   };
 }
 

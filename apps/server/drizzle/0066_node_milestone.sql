@@ -1,0 +1,1 @@
+ALTER TABLE "node_runs" ADD COLUMN "milestone" text;

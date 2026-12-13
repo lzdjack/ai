@@ -166,6 +166,23 @@ export interface CodeSourceConnector {
     iid: string,
     o: { expected_sha: string; message: string },
   ): Promise<MergeRequestInfo>;
+  /**
+   * Closes an open change request without merging it (06 §6.5: superseded by a new round or a new
+   * port/ branch). One already merged or closed is left as it is.
+   */
+  closeMergeRequest(
+    config: Record<string, unknown>,
+    credential: Record<string, unknown>,
+    remoteId: string,
+    iid: string,
+  ): Promise<void>;
+  /** Deletes a branch the core made (06 §6.5 port/ branches); one that is gone already is fine. */
+  deleteBranch(
+    config: Record<string, unknown>,
+    credential: Record<string, unknown>,
+    remoteId: string,
+    branch: string,
+  ): Promise<void>;
   /** git merge-base --is-ancestor (06 §3.3 superseded check) */
   isAncestor(
     config: Record<string, unknown>,
@@ -321,6 +338,15 @@ export interface ConnectorUsage {
   release_configs: number;
 }
 
+/** 409 repo.in_use: tickets not done yet that still change the repository (data of the error). */
+export interface RepoUsage {
+  /** their numbers (#128) */
+  tickets: number[];
+  n: number;
+  /** #128, #131 */
+  list: string;
+}
+
 export const ConnectorRow = Type.Object({
   id: Type.String(),
   plugin_id: Type.String(),
@@ -344,6 +370,12 @@ export const ConnectorRow = Type.Object({
   auth_failed: Type.Optional(Type.Boolean()),
 });
 export type ConnectorRow = Static<typeof ConnectorRow>;
+export const ConnectorList = Type.Object({
+  items: Type.Array(ConnectorRow),
+  next_cursor: Type.Union([Type.String(), Type.Null()]),
+  has_more: Type.Boolean(),
+});
+export type ConnectorList = Static<typeof ConnectorList>;
 
 export const AttachReposRequest = Type.Object({
   connector_id: Type.String({ format: 'uuid' }),
@@ -400,7 +432,7 @@ export interface RepoRow {
   rev: number;
 }
 
-/** GET /v1/plugins item: an installed connector plugin and the schemas its drawer renders. */
+/** GET /v1/workspaces/:ws/plugins item: a connector type the workspace can connect and the schemas its drawer renders. */
 export interface PluginInfo {
   id: string;
   name: string;
@@ -424,18 +456,21 @@ export const ProjectList = Page(ProjectRow);
 export type ProjectList = Static<typeof ProjectList>;
 
 /** GET /v1/workspaces/:ws/flows/:id: a flow and its node runs (trial build, ticket rounds). */
-export interface FlowStatus {
-  id: string;
-  kind: string;
-  status: string;
-  nodes: {
-    key: string;
-    status: string;
-    attempt_no: number;
-    output: unknown;
-    error: string | null;
-  }[];
-}
+export const FlowStatus = Type.Object({
+  id: Type.String(),
+  kind: Type.String(),
+  status: Type.String(),
+  nodes: Type.Array(
+    Type.Object({
+      key: Type.String(),
+      status: Type.String(),
+      attempt_no: Type.Integer(),
+      output: Type.Unknown(),
+      error: Type.Union([Type.String(), Type.Null()]),
+    }),
+  ),
+});
+export type FlowStatus = Static<typeof FlowStatus>;
 
 // ---------- credential envelopes for executors (06 §2.10) ----------
 

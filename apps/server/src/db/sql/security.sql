@@ -410,6 +410,17 @@ drop trigger if exists cc_visible_to_creator on platform_confirms;
 drop trigger if exists cc_audit_probe on platform_confirms;
 create trigger cc_audit_probe after insert or update or delete on platform_confirms for each row execute function cc_audit_probe('workspace_id');
 
+-- plugin_markets (workspace, audit)
+alter table plugin_markets enable row level security;
+alter table plugin_markets force row level security;
+drop policy if exists cc_tenant on plugin_markets;
+create policy cc_tenant on plugin_markets using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on plugin_markets;
+drop trigger if exists cc_append_only on plugin_markets;
+drop trigger if exists cc_visible_to_creator on plugin_markets;
+drop trigger if exists cc_audit_probe on plugin_markets;
+create trigger cc_audit_probe after insert or update or delete on plugin_markets for each row execute function cc_audit_probe('workspace_id');
+
 -- project_skills (project, audit)
 alter table project_skills enable row level security;
 alter table project_skills force row level security;
@@ -438,7 +449,7 @@ create trigger cc_audit_probe after insert or update or delete on projects for e
 alter table recovery_keys enable row level security;
 alter table recovery_keys force row level security;
 drop policy if exists cc_tenant on recovery_keys;
-create policy cc_tenant on recovery_keys using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (owner_user_id is null or owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+create policy cc_tenant on recovery_keys using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on recovery_keys;
 drop trigger if exists cc_append_only on recovery_keys;
 drop trigger if exists cc_visible_to_creator on recovery_keys;
@@ -567,12 +578,13 @@ drop trigger if exists cc_visible_to_creator on round_repo_slices;
 drop trigger if exists cc_audit_probe on round_repo_slices;
 create trigger cc_audit_probe after insert or update or delete on round_repo_slices for each row execute function cc_audit_probe('workspace_id');
 
--- rounds (project, audit)
+-- rounds (project, audit, definer)
 alter table rounds enable row level security;
 alter table rounds force row level security;
 drop policy if exists cc_tenant on rounds;
 create policy cc_tenant on rounds using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on rounds;
+create policy cc_definer on rounds to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on rounds;
 drop trigger if exists cc_visible_to_creator on rounds;
 drop trigger if exists cc_audit_probe on rounds;
@@ -677,12 +689,13 @@ drop trigger if exists cc_visible_to_creator on ticket_assignees;
 drop trigger if exists cc_audit_probe on ticket_assignees;
 create trigger cc_audit_probe after insert or update or delete on ticket_assignees for each row execute function cc_audit_probe('workspace_id');
 
--- tickets (project, audit)
+-- tickets (project, audit, definer)
 alter table tickets enable row level security;
 alter table tickets force row level security;
 drop policy if exists cc_tenant on tickets;
 create policy cc_tenant on tickets using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
 drop policy if exists cc_definer on tickets;
+create policy cc_definer on tickets to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on tickets;
 drop trigger if exists cc_visible_to_creator on tickets;
 drop trigger if exists cc_audit_probe on tickets;
@@ -775,12 +788,25 @@ drop trigger if exists cc_append_only on workspace_counters;
 drop trigger if exists cc_visible_to_creator on workspace_counters;
 drop trigger if exists cc_audit_probe on workspace_counters;
 
--- workspace_domains (workspace, audit)
+-- workspace_domain_joins (workspace, audit, definer)
+alter table workspace_domain_joins enable row level security;
+alter table workspace_domain_joins force row level security;
+drop policy if exists cc_tenant on workspace_domain_joins;
+create policy cc_tenant on workspace_domain_joins using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on workspace_domain_joins;
+create policy cc_definer on workspace_domain_joins to cc_migrator using (true) with check (true);
+drop trigger if exists cc_append_only on workspace_domain_joins;
+drop trigger if exists cc_visible_to_creator on workspace_domain_joins;
+drop trigger if exists cc_audit_probe on workspace_domain_joins;
+create trigger cc_audit_probe after insert or update or delete on workspace_domain_joins for each row execute function cc_audit_probe('workspace_id');
+
+-- workspace_domains (workspace, audit, definer)
 alter table workspace_domains enable row level security;
 alter table workspace_domains force row level security;
 drop policy if exists cc_tenant on workspace_domains;
 create policy cc_tenant on workspace_domains using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on workspace_domains;
+create policy cc_definer on workspace_domains to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on workspace_domains;
 drop trigger if exists cc_visible_to_creator on workspace_domains;
 drop trigger if exists cc_audit_probe on workspace_domains;
@@ -820,6 +846,29 @@ drop trigger if exists cc_append_only on workspace_modules;
 drop trigger if exists cc_visible_to_creator on workspace_modules;
 drop trigger if exists cc_audit_probe on workspace_modules;
 create trigger cc_audit_probe after insert or update or delete on workspace_modules for each row execute function cc_audit_probe('workspace_id');
+
+-- workspace_recovery_escrows (workspace, audit)
+alter table workspace_recovery_escrows enable row level security;
+alter table workspace_recovery_escrows force row level security;
+drop policy if exists cc_tenant on workspace_recovery_escrows;
+create policy cc_tenant on workspace_recovery_escrows using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on workspace_recovery_escrows;
+drop trigger if exists cc_append_only on workspace_recovery_escrows;
+drop trigger if exists cc_visible_to_creator on workspace_recovery_escrows;
+drop trigger if exists cc_audit_probe on workspace_recovery_escrows;
+create trigger cc_audit_probe after insert or update or delete on workspace_recovery_escrows for each row execute function cc_audit_probe('workspace_id');
+
+-- workspace_sso_providers (workspace, audit, definer)
+alter table workspace_sso_providers enable row level security;
+alter table workspace_sso_providers force row level security;
+drop policy if exists cc_tenant on workspace_sso_providers;
+create policy cc_tenant on workspace_sso_providers using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on workspace_sso_providers;
+create policy cc_definer on workspace_sso_providers to cc_migrator using (true) with check (true);
+drop trigger if exists cc_append_only on workspace_sso_providers;
+drop trigger if exists cc_visible_to_creator on workspace_sso_providers;
+drop trigger if exists cc_audit_probe on workspace_sso_providers;
+create trigger cc_audit_probe after insert or update or delete on workspace_sso_providers for each row execute function cc_audit_probe('workspace_id');
 
 -- workspaces (workspace, audit, definer)
 alter table workspaces enable row level security;

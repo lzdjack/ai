@@ -1,7 +1,6 @@
 // From the ticket API (core-protocol DTOs) to the workbench view models (types.ts). Pure functions:
 // the app passes the translator and what it fetched (evidence images as object URLs).
 import type {
-  AssistantActionView,
   Citation,
   DeliveryCard,
   EnvironmentRow,
@@ -13,6 +12,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { helpReasonText, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
+import { clock } from './round-map.ts';
 import type {
   CitationVM,
   DeliveryVM,
@@ -20,6 +20,7 @@ import type {
   FlowItemVM,
   SecondReviewVM,
   StatusTone,
+  StepState,
   TicketDetailVM,
   TicketGroupKey,
   TicketGroupVM,
@@ -163,6 +164,10 @@ const SECOND_TONE: Record<SecondReviewVM['state'], StatusTone> = {
 const minutesBetween = (a: string, b: string) =>
   Math.max(1, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60_000));
 
+/** how long a round has been at it, e.g. 已用 1 小时 30 分 */
+const elapsed = (min: number, t: Translate) =>
+  t('wb.flow.elapsed', { h: Math.floor(min / 60), m: min % 60 });
+
 /** 独立复核 of a round's delivery (M2g); none for a conclusion without a change or when not queued. */
 export function secondReviewVM(
   r: TicketDetail['rounds'][number],
@@ -214,6 +219,22 @@ export function secondReviewVM(
   };
 }
 
+/** The checks of a delivery: the ones that held, and the ones the template let through (06 §5.7). */
+export function checksOf(c: DeliveryCard, t: Translate): Pick<DeliveryVM, 'checks' | 'failed'> {
+  return {
+    checks: c.checks.filter((k) => k.ok).map((k) => ({ label: t(`wb.check.${k.key}`) })),
+    ...(c.failed_checks?.length
+      ? {
+          failed: c.failed_checks.map((k) => ({
+            label: t(`wb.check_failed.${k.key}`),
+            repo: k.repo && t('wb.check_failed.repo', { repo: k.repo }),
+            line: k.line,
+          })),
+        }
+      : {}),
+  };
+}
+
 function deliveryVM(
   c: DeliveryCard,
   previous: TicketDetail['rounds'][number] | undefined,
@@ -228,9 +249,17 @@ function deliveryVM(
     (x?.evidence_id && images[x.evidence_id]) || '';
   // without the caller's marks (an earlier round) nothing asks to be looked at
   const human = c.executor === 'human';
-  const untested = human && !c.screenshots.length;
   const looked = (xs: typeof before) =>
     !marks || !xs.length || xs.every((x) => marks.includes(`evidence:${x.name}`));
+  // a side has a frame when the browser replay left a picture or a recording of it
+  const frame = (xs: typeof before, side: 'before' | 'after') => {
+    const v = c.videos.find((x) => x.side === side);
+    return xs.length || v
+      ? { image: img(xs[xs.length - 1]), duration: v ? clock(v.duration_ms) : '', seen: looked(xs) }
+      : undefined;
+  };
+  const shots = { before: frame(before, 'before'), after: frame(after, 'after') };
+  const answers = previous?.review?.result === 'rejected' && !human;
   const files = c.repos.reduce(
     (s, r) => ({ count: s.count + r.files.length, add: s.add + r.added, del: s.del + r.deleted }),
     { count: 0, add: 0, del: 0 },
@@ -244,19 +273,18 @@ function deliveryVM(
         : 'Bot',
     at: shortTime(c.delivered_at, t),
     rootCause: c.root_cause,
-    ...(previous?.review?.result === 'rejected' && !human
+    // answering a send-back, its account of the change is the answer
+    ...(human || answers || !c.summary ? {} : { change: c.summary }),
+    ...(answers
       ? {
           response: c.summary,
           responseHandled: true,
           diffFromLast: !previous.delivery?.diagnosis,
         }
       : {}),
-    ...(untested
-      ? {}
-      : {
-          before: { image: img(before[before.length - 1]), duration: '', seen: looked(before) },
-          after: { image: img(after[after.length - 1]), duration: '', seen: looked(after) },
-        }),
+    ...(shots.before ? { before: shots.before } : {}),
+    ...(shots.after ? { after: shots.after } : {}),
+    ...(!shots.before && !shots.after && c.repro.tests.length ? { reproTests: c.repro.tests } : {}),
     ...(human
       ? {
           notes: [
@@ -272,7 +300,7 @@ function deliveryVM(
           ? 'wb.delivery.verified_human'
           : 'wb.delivery.verified_tests',
     ),
-    checks: c.checks.map((k) => ({ label: t(`wb.check.${k.key}`), untested: !k.ok })),
+    ...checksOf(c, t),
     files,
     mr: c.repos.map((r) => `${r.branch} · ${r.head_sha.slice(0, 7)}`).join(t('ob.list_sep')),
     // the Skills the round's AI steps used (cards delivered before P8d have none), then the risk
@@ -302,36 +330,37 @@ const CITE_TAB: Partial<Record<Citation['kind'], CitationVM['to']>> = {
 };
 const AI_ERRORS = ['no_model', 'proxy_offline', 'model_failed', 'lost'];
 
+/** One message of the caller's conversation with the ticket AI. */
+export function aiMessageVM(m: TicketAiThread['items'][number], t: Translate): FlowItemVM {
+  const text = m.blocks.flatMap((b) => (b.block_type === 'text' ? [b.text] : [])).join('\n');
+  const at = shortTime(m.created_at, t);
+  if (m.role === 'user') return { kind: 'user', text, note: t('wb.ai.asked_note', { at }) };
+  const card = m.blocks.flatMap((b) =>
+    b.block_type === 'confirm_card' && b.action ? [b.action] : [],
+  )[0];
+  const code = m.error?.replace(/^ticket_ai\./, '') ?? '';
+  return {
+    kind: 'ai',
+    state: m.status,
+    text:
+      m.status === 'failed' ? t(`wb.ai.error.${AI_ERRORS.includes(code) ? code : 'failed'}`) : text,
+    sources: m.blocks.flatMap((b) =>
+      b.block_type === 'citations'
+        ? b.items.map((c) => ({
+            label: c.label,
+            to: CITE_TAB[c.kind] ?? null,
+            round: c.round_no,
+          }))
+        : [],
+    ),
+    at,
+    ...(card ? { card } : {}),
+  };
+}
+
 /** The caller's conversation with the ticket AI, as the bottom of the conversation. */
 function aiFlow(thread: TicketAiThread, t: Translate): FlowItemVM[] {
-  const cardOf = (m: TicketAiThread['items'][number]): AssistantActionView | undefined =>
-    m.blocks.flatMap((b) => (b.block_type === 'confirm_card' && b.action ? [b.action] : []))[0];
-  return thread.items.map((m): FlowItemVM => {
-    const text = m.blocks.flatMap((b) => (b.block_type === 'text' ? [b.text] : [])).join('\n');
-    const at = shortTime(m.created_at, t);
-    if (m.role === 'user') return { kind: 'user', text, note: t('wb.ai.asked_note', { at }) };
-    const card = cardOf(m);
-    const code = m.error?.replace(/^ticket_ai\./, '') ?? '';
-    return {
-      kind: 'ai',
-      state: m.status,
-      text:
-        m.status === 'failed'
-          ? t(`wb.ai.error.${AI_ERRORS.includes(code) ? code : 'failed'}`)
-          : text,
-      sources: m.blocks.flatMap((b) =>
-        b.block_type === 'citations'
-          ? b.items.map((c) => ({
-              label: c.label,
-              to: CITE_TAB[c.kind] ?? null,
-              round: c.round_no,
-            }))
-          : [],
-      ),
-      at,
-      ...(card ? { card } : {}),
-    };
-  });
+  return thread.items.map((m) => aiMessageVM(m, t));
 }
 
 const SUPPLEMENT_TONE = { adopted: 'g', declined: 'o', read: 'b', sent: 'n', late: 'o' } as const;
@@ -462,6 +491,15 @@ export function ticketVM(
           round: prev.round_no,
           at: shortTime(prev.review.at, t),
         }),
+        ...(prev.review.attachments.length
+          ? {
+              shots: prev.review.attachments.map((a) => ({
+                id: a.id,
+                label: a.name,
+                ...(o.images[a.id] ? { image: o.images[a.id]! } : {}),
+              })),
+            }
+          : {}),
       });
     const delivered = !!r.delivery;
     const questions = d.questions.filter((q) => q.round_no === r.round_no);
@@ -512,16 +550,39 @@ export function ticketVM(
     const reviewable =
       r === last && d.status === 'in_review' && d.is_assignee && r.status === 'delivered';
     const second = secondReviewVM(r, reviewable, t);
+    // the round's own steps as its workflow version names them; an AI step with milestones shows them
+    // in its place (06 §5.1 里程碑). Rounds before templates have none
+    const bar = r.steps.flatMap((s) =>
+      s.milestones?.length
+        ? s.milestones.map((m, k) => ({ label: m, step: s, at: k }))
+        : [{ label: s.title ?? t(`wb.step.${s.key}`), step: s, at: -1 }],
+    );
+    const per = (f: (s: (typeof r.steps)[number]) => StepState) => bar.map((x) => f(x.step));
+    const working = running && r.executor === 'bot' && !paused && !waiting && bar.length > 0;
     flow.push({
       kind: 'bot',
-      // the round's own steps as its workflow version names them (rounds before templates: none)
-      steps: r.steps.length
-        ? r.steps.map((s) => s.title ?? t(`wb.step.${s.key}`))
+      round: r.round_no,
+      steps: bar.length
+        ? bar.map((x) => x.label)
         : [t('wb.step.prepare'), t('wb.step.fix'), t('wb.step.verify')],
       minutes: r.delivery ? minutesBetween(r.started_at, r.delivery.delivered_at) : 0,
+      ...(working
+        ? {
+            stepStates: bar.map(({ step: s, at }): StepState => {
+              if (s.status === 'done' || s.status.startsWith('skipped')) return 'done';
+              if (s.status === 'failed') return 'warn';
+              if (s.status !== 'running') return 'todo';
+              if (at < 0) return 'now';
+              // nothing reported yet: the step is at its first milestone
+              const now = Math.max(0, s.milestones!.indexOf(s.milestone ?? ''));
+              return at < now ? 'done' : at === now ? 'now' : 'todo';
+            }),
+            note: elapsed(minutesBetween(r.started_at, new Date().toISOString()), t),
+          }
+        : {}),
       ...(r.executor === 'human'
         ? {
-            stepStates: r.steps.map((s) =>
+            stepStates: per((s) =>
               s.status === 'done' || s.status === 'skipped_inherited'
                 ? ('done' as const)
                 : s.status === 'failed'
@@ -543,13 +604,13 @@ export function ticketVM(
         : {}),
       ...(waiting
         ? {
-            stepStates: r.steps.map((_, k) => (k === 0 ? ('wait' as const) : ('todo' as const))),
+            stepStates: bar.map((_, k) => (k === 0 ? ('wait' as const) : ('todo' as const))),
             note: t('wb.flow.waited', { min: waited }),
           }
         : {}),
       ...(halted && r.steps.length
         ? {
-            stepStates: r.steps.map((s) =>
+            stepStates: per((s) =>
               s.status === 'done' || s.status.startsWith('skipped')
                 ? ('done' as const)
                 : s.status === 'failed'
@@ -561,7 +622,7 @@ export function ticketVM(
         : {}),
       ...(paused && r.steps.length
         ? {
-            stepStates: r.steps.map((s) =>
+            stepStates: per((s) =>
               s.status === 'failed'
                 ? ('warn' as const)
                 : s.status === 'done' || s.status.startsWith('skipped')
@@ -610,11 +671,11 @@ export function ticketVM(
         since: shortTime(wr.since, t),
       });
     if (running) flow.push(...supplementFlow(r, t));
-    // steps that could not be run and started over by themselves (06 §5.8)
+    // steps that could not be run and started over, checks that sent the work back (06 §5.7, §5.8)
     for (const a of r.auto_retries)
       flow.push({
         kind: 'divider',
-        text: t('wb.flow.auto_retried', {
+        text: t(a.returned ? 'wb.flow.auto_returned' : 'wb.flow.auto_retried', {
           at: shortTime(a.at, t),
           step: a.title ?? t(`wb.step.${a.key}`),
           reason: helpReasonText(a.error ?? '', t),

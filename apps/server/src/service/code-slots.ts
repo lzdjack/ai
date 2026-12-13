@@ -31,7 +31,14 @@ import { settingsFor } from './plugin-settings-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 
 const SLOT_TIMEOUT_MS = 30_000;
-const REFUSALS: MergeRefusal[] = ['conflict', 'head_changed', 'forbidden', 'not_open', 'other'];
+const REFUSALS: MergeRefusal[] = [
+  'conflict',
+  'head_changed',
+  'forbidden',
+  'not_open',
+  'dirty_checkout',
+  'other',
+];
 
 /** A service a repository is bound to, ready to be called (outside any write transaction). */
 export interface SlotService {
@@ -58,8 +65,9 @@ export async function filledSlots(tx: Tx, moduleId: string) {
   if (!row || row.kind !== 'mcp') return null;
   const spec = mcpOf(row);
   const tools = new Map<CodeSlot, string>();
+  // a code slot of one of its connector types is that type's, not the binding's
   for (const t of spec.tools)
-    if (isSlot(t.slot) && (CODE_SLOTS as readonly string[]).includes(t.slot))
+    if (!t.connector && isSlot(t.slot) && (CODE_SLOTS as readonly string[]).includes(t.slot))
       tools.set(t.slot as CodeSlot, t.remote);
   return { spec, tools };
 }
@@ -257,6 +265,17 @@ export function slotConnector(svc: SlotService, kernel: CodeSourceConnector): Co
         o,
       );
       return { ...k, iid };
+    },
+    async closeMergeRequest(_c, _k, _r, iid) {
+      const p = unwrapIid(iid);
+      if (p.own !== null && has('code.close_mr@1'))
+        await callSlot(svc, 'code.close_mr@1', { iid: p.own });
+    },
+    async deleteBranch(_c, _k, _r, branch) {
+      if (has('code.delete_branch@1'))
+        return void (await callSlot(svc, 'code.delete_branch@1', { branch }));
+      const a = await access();
+      return kernel.deleteBranch(a.config, a.credential, svc.repo, branch);
     },
     async isAncestor(_c, _k, _r, ancestor, descendant) {
       if (has('code.is_ancestor@1'))

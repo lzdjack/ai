@@ -3,7 +3,9 @@
 // through the same resolver code as a real one: only the server address differs. Writing the record
 // verifies the domain, deleting it fails the next check, another value is a mismatch, a lookup that
 // gets no answer leaves the status alone. One workspace at a time may hold a domain verified. Every
-// change goes to the security audit; only /admin may see or touch the domains.
+// change goes to the security audit; only /admin may see or touch the domains. 同域同事自动加入 (M3o):
+// a verified domain with auto-join lets people who sign up with a proven address there in, directly
+// or after an admin agrees; the daily recheck pauses it when the record is gone.
 import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,6 +18,7 @@ import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { roleBindings, roles, users, workspaceMembers } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { runDomainRechecks } from '../src/service/domain-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 
@@ -29,7 +32,8 @@ let B: Space;
 let server: ReturnType<typeof buildApp>;
 /** the same server, asking a DNS server that never answers */
 let deaf: ReturnType<typeof buildApp>;
-const { settings } = testAccounts();
+const { settings, mails } = testAccounts();
+let dnsAddr = '';
 let linId = '';
 
 type Dom = {
@@ -82,6 +86,7 @@ async function setTxt(name: string, values: string[]) {
 beforeAll(async () => {
   const s = await startSim();
   simUrl = s.url;
+  dnsAddr = s.dns;
   t = await createTestDb();
   db = createDb(t.appUrl, { max: 4 });
   su = new pg.Client({ connectionString: t.superUrl });
@@ -278,5 +283,201 @@ describe('域名验证（M2p-4，06 §10.1）', () => {
     expect(((await a('GET', '/domains')).body.items as Dom[]).map((x) => x.domain)).not.toContain(
       'csrf.example',
     );
+  });
+});
+
+describe('同域同事自动加入（M3o，06 §10.1）', () => {
+  type Join = { id: string; workspace_id: string; status: string; [k: string]: unknown };
+  const codeFor = (email: string) => {
+    const m = [...mails].reverse().find((x) => x.to === email);
+    return /\b(\d{6})\b/.exec(m?.text ?? '')?.[1] ?? '';
+  };
+  async function signUp(email: string, name: string) {
+    expect(
+      (await inject(server, 'POST', '/v1/auth/otp', {}, { email, purpose: 'register' })).status,
+    ).toBe(202);
+    const r = await inject(
+      server,
+      'POST',
+      '/v1/auth/register',
+      {},
+      { email, code: codeFor(email), password: 'joinpass123', display_name: name },
+    );
+    expect(r.status).toBe(201);
+    return r.body as {
+      user_id: string;
+      workspace_id: string;
+      tokens: { access_token: string };
+      domain_join: Join | null;
+    };
+  }
+  const me = (token: string, method = 'GET', url = '/v1/me/domain-join') =>
+    inject(server, method, url, { authorization: `Bearer ${token}` });
+  const memberOf = async (userId: string, wsId: string) =>
+    (
+      await su.query(
+        `select 1 from workspace_members where user_id = $1 and workspace_id = $2 and status = 'active'`,
+        [userId, wsId],
+      )
+    ).rowCount === 1;
+  const noticesOf = async (userId: string, type: string) =>
+    (
+      await su.query(
+        `select workspace_id, ref_id from notifications where user_id = $1 and event_type = $2`,
+        [userId, type],
+      )
+    ).rows as { workspace_id: string; ref_id: string }[];
+
+  it('直接加入、管理员同意后加入、拒绝后冷却、撤回；复查不到记录时暂停，重新验证后恢复', async () => {
+    const a = (await admin(A.userId, A.workspaceId))!;
+    const d = (await a('POST', '/domains', { domain: 'join.test' })).body as unknown as Dom;
+    // not verified yet: auto-join cannot be switched on
+    expect((await a('PATCH', `/domains/${d.id}`, { auto_join: true, rev: d.rev })).body.code).toBe(
+      'domain.not_verified',
+    );
+    await setTxt(`${d.record_host}.join.test`, [d.record_value]);
+    let v = (await a('POST', `/domains/${d.id}/verify`)).body as unknown as Dom & {
+      auto_join: boolean;
+    };
+    expect(v.status).toBe('verified');
+    // nobody becomes an owner by their address
+    const owner = (
+      await su.query(`select id from roles where workspace_id = $1 and key = 'ws_owner'`, [
+        A.workspaceId,
+      ])
+    ).rows[0] as { id: string };
+    expect(
+      (await a('PATCH', `/domains/${d.id}`, { join_role_id: owner.id, rev: v.rev })).body.code,
+    ).toBe('domain.join_role_invalid');
+    v = (await a('PATCH', `/domains/${d.id}`, { auto_join: true, rev: v.rev }))
+      .body as unknown as typeof v;
+    expect(v).toMatchObject({ auto_join: true, auto_join_paused: false, join_mode: 'direct' });
+
+    // direct: in at once, as the built-in member, no department; the personal workspace stays
+    const zhou = await signUp('zhou@join.test', '周宁');
+    expect(zhou.domain_join).toMatchObject({
+      workspace_id: A.workspaceId,
+      status: 'joined',
+      domain: 'join.test',
+      role_key: 'member',
+      org_unit_name: null,
+    });
+    expect(zhou.domain_join!.admin_count).toBeGreaterThan(0);
+    expect(zhou.workspace_id).not.toBe(A.workspaceId);
+    expect(await memberOf(zhou.user_id, A.workspaceId)).toBe(true);
+    expect(await memberOf(zhou.user_id, zhou.workspace_id)).toBe(true);
+    expect((await noticesOf(A.userId, 'domain_member_joined')).length).toBe(1);
+    // another domain, no auto-join: nothing
+    expect((await signUp('x@other-join.test', 'X')).domain_join).toBeNull();
+
+    // with approval: a request, the admins hear; the person sees nothing of the workspace yet
+    v = (await a('PATCH', `/domains/${d.id}`, { join_mode: 'approve', rev: v.rev }))
+      .body as unknown as typeof v;
+    const chen = await signUp('chen@join.test', '陈曦');
+    expect(chen.domain_join).toMatchObject({ status: 'pending', admin_name: null });
+    expect(chen.domain_join!.expires_at).not.toBeNull();
+    expect(await memberOf(chen.user_id, A.workspaceId)).toBe(false);
+    expect((await noticesOf(A.userId, 'domain_join_requested')).map((n) => n.ref_id)).toContain(
+      chen.domain_join!.id,
+    );
+    const wang = await signUp('wang@join.test', '王磊');
+    const li = await signUp('li@join.test', '李四');
+    const pending = await a('GET', `/domains/${d.id}/joins?status=pending`);
+    expect((pending.body.items as { email: string }[]).map((x) => x.email).sort()).toEqual([
+      'chen@join.test',
+      'li@join.test',
+      'wang@join.test',
+    ]);
+    expect(
+      ((await a('GET', '/domains')).body.items as (Dom & { pending_count: number })[]).find(
+        (x) => x.id === d.id,
+      )!.pending_count,
+    ).toBe(3);
+
+    // agreed: in, and hears in that workspace
+    expect((await a('POST', `/domain-joins/${chen.domain_join!.id}/approve`)).status).toBe(204);
+    expect(await memberOf(chen.user_id, A.workspaceId)).toBe(true);
+    expect((await noticesOf(chen.user_id, 'domain_join_approved'))[0]!.workspace_id).toBe(
+      A.workspaceId,
+    );
+    // handled already
+    expect((await a('POST', `/domain-joins/${chen.domain_join!.id}/reject`)).body.code).toBe(
+      'domain_join.not_found',
+    );
+    // refused: hears in the personal workspace, may not ask again for a while
+    expect((await a('POST', `/domain-joins/${wang.domain_join!.id}/reject`)).status).toBe(204);
+    expect(await memberOf(wang.user_id, A.workspaceId)).toBe(false);
+    expect((await noticesOf(wang.user_id, 'domain_join_rejected'))[0]!.workspace_id).toBe(
+      wang.workspace_id,
+    );
+    const wt = wang.tokens.access_token;
+    expect(((await me(wt)).body.join as Join).status).toBe('rejected');
+    expect((await me(wt, 'POST')).body.code).toBe('domain_join.refused');
+
+    // withdrawn, then asked again
+    const lt = li.tokens.access_token;
+    expect(((await me(lt, 'DELETE')).body as Join).status).toBe('withdrawn');
+    expect((await me(lt, 'DELETE')).body.code).toBe('domain_join.none');
+    const again = (await me(lt, 'POST')).body as Join;
+    expect(again.status).toBe('pending');
+    expect(again.id).not.toBe(li.domain_join!.id);
+    expect((await a('POST', `/domains/${d.id}/joins/approve-all`)).body).toEqual({ approved: 1 });
+    expect(await memberOf(li.user_id, A.workspaceId)).toBe(true);
+    const joined = await a('GET', `/domains/${d.id}/joins?status=joined&limit=2`);
+    expect(joined.body.has_more).toBe(true);
+    const rest = await a(
+      'GET',
+      `/domains/${d.id}/joins?status=joined&limit=2&cursor=${encodeURIComponent(joined.body.next_cursor as string)}`,
+    );
+    expect(
+      [...(joined.body.items as Join[]), ...(rest.body.items as Join[])].map((x) => x.id).length,
+    ).toBe(3);
+
+    // B's admin cannot touch A's requests
+    const b = (await admin(B.userId, B.workspaceId))!;
+    expect((await b('GET', `/domains/${d.id}/joins?status=joined`)).status).toBe(404);
+
+    // the record is gone: the daily recheck fails the domain, auto-join pauses, admins hear
+    await setTxt(`${d.record_host}.join.test`, []);
+    await su.query(`update work_items set run_after = now() where kind = 'domain_recheck'`);
+    await su.query(
+      `insert into work_items (workspace_id, kind, singleton_key, payload, run_after)
+       select $1, 'domain_recheck', 'domain_recheck', '{}'::jsonb, now()
+       where not exists (select 1 from work_items where workspace_id = $1 and kind = 'domain_recheck'
+         and status in ('queued', 'leased'))`,
+      [A.workspaceId],
+    );
+    await runDomainRechecks(db, { dnsServers: [dnsAddr], everyHours: 24 }, 'test');
+    v = ((await a('GET', '/domains')).body.items as (typeof v)[]).find((x) => x.id === d.id)!;
+    expect(v).toMatchObject({ status: 'failed', auto_join: true, auto_join_paused: true });
+    expect((await noticesOf(A.userId, 'domain_recheck_failed')).length).toBe(1);
+    expect((await signUp('late@join.test', 'Late')).domain_join).toBeNull();
+    // verified again by hand: joining resumes
+    await setTxt(`${d.record_host}.join.test`, [d.record_value]);
+    v = (await a('POST', `/domains/${d.id}/verify`)).body as unknown as typeof v;
+    expect(v).toMatchObject({ status: 'verified', auto_join_paused: false });
+    expect((await signUp('later@join.test', 'Later')).domain_join).toMatchObject({
+      status: 'pending',
+    });
+  });
+
+  it('没有邮件服务时开不了，也没人能按域名加入', async () => {
+    const quiet = buildApp({
+      db,
+      runner: { leaseSeconds: 30, pollMs: 100 },
+      accounts: { ...settings, smtpEnabled: false, dnsServers: [dnsAddr] },
+      sources: testSources(new Map() as never),
+    });
+    try {
+      const a = (await admin(A.userId, A.workspaceId, quiet))!;
+      const list = (await a('GET', '/domains')).body;
+      expect(list.auto_join_available).toBe(false);
+      const d = (list.items as Dom[]).find((x) => x.domain === 'join.test')!;
+      expect(
+        (await a('PATCH', `/domains/${d.id}`, { auto_join: true, rev: d.rev })).body.code,
+      ).toBe('domain.auto_join_needs_mail');
+    } finally {
+      await quiet.close();
+    }
   });
 });

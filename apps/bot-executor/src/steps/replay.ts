@@ -1,36 +1,47 @@
 // Host replay verdict (docs/06 §5.7): the repro tests the bot delivered must fail on the base commit
 // and pass on the fix, then the changed repos' typecheck and tests must pass, all in a
-// --network=none container. A browser repro (06 §5.2) is replayed on the test environment with the
+// sandbox with no network. A browser repro (06 §5.2) is replayed on the test environment with the
 // repo's base build, then its fix build swapped in: it must stop on an assertion before and pass
 // after, with the four replacement invariants holding both times. The repro files and the test config
 // are fingerprinted (sha256) at this first replay so later rounds can tell when the bot touched them.
 // The Bot's tests may not have got weaker (test-guard), and the repro tests frozen in earlier rounds must
 // still pass (ratchet); a person's change is not held to either, it counts as high risk instead.
+// Which of the general checks run (build, typecheck, tests, the browser replay) is the template's choice
+// (config.checks); the repro tests and the frozen ones always run.
 // Only a passing replay pushes the fix/ branch (checks before push). A diagnosis (no code has to change)
 // pushes nothing: its tests, if any, must pass on the code as it is.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BROWSER_IMAGE, runBrowserRepro, type BrowserRunResult } from '@cloudcraft/browser-sandbox';
 import {
+  runBrowserRepro,
+  type BrowserRunResult,
+  type SignInAccount,
+} from '@cloudcraft/browser-sandbox';
+import {
+  type BotEnvAccount,
   EVIDENCE_TYPES,
   RECORDING_NAMES,
   WORKSPACE_LOST,
+  deliveryRejected,
   diffName,
   evidenceName,
   invariantsHold,
-  type AgentSandbox,
   type BrowserRepro,
+  type FailedCheck,
   type HumanDelivery,
   type RatchetTest,
   type RepoSpec,
   type StepAssignment,
   type StepLogSection,
+  type VerifyCheck,
 } from '@cloudcraft/core-protocol';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
-import { ensureImage, runContainer, startContainer } from '../sandbox/docker.ts';
+import { OUT, WORK, agentSandbox, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import type { GitAuth } from '../runner/credentials.ts';
+import type { SlotPool } from '../runner/slots.ts';
 import { diffSnapshot } from './diff-snapshot.ts';
+import type { EnvSecret } from './env-login.ts';
 import { git } from './git.ts';
 import { runRatchet } from './ratchet.ts';
 import { browserSection, SECTION_BYTES, textSection } from './step-log.ts';
@@ -46,7 +57,7 @@ import {
 } from './workspace.ts';
 
 export interface ReplayOptions {
-  image: string;
+  sandbox: Sandbox;
   workspaces: Workspaces;
   gitAuth: GitAuth;
   labels?: Record<string, string>;
@@ -59,9 +70,12 @@ export interface ReplayOptions {
   ) => Promise<void>;
   /** records the browser runs (06 §5.2): the video needs it, replay.json does not */
   ffmpeg?: string;
+  /** builds, browsers and video encodes wait for their slots (06 §5.3a) */
+  slots: SlotPool;
+  /** the secret of the environment account a browser repro signs in as */
+  envSecret?: EnvSecret;
 }
 
-const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const TAIL = 1500;
 
 /** What the replay needs of a delivery; a person's hand-over brings no repro. */
@@ -80,6 +94,44 @@ async function humanChanges(ws: Workspace, human: HumanDelivery): Promise<RepoCh
   }
   const changes = await changesOf(ws);
   return changes.length ? changes : 'human.no_changes';
+}
+
+/** The verdicts that take the page opened with the fix's build. */
+const PAGE_CHECKS = [
+  'browser_fails_before',
+  'browser_passes_after',
+  'replacement_invariants',
+] as const;
+
+/** The verdict a run of the replay decides. */
+const CHECK_OF: Record<string, string> = {
+  'base-repro': 'repro_fails_before',
+  'head-repro': 'repro_passes_after',
+  'head-build': 'build',
+  'head-typecheck': 'typecheck',
+  'head-tests': 'tests',
+  'head-ratchet': 'ratchet',
+};
+
+/** What did not hold, as the reviewer reads it: the check, its repo and what its log says first. */
+function failedChecks(bad: string[], log: StepLogSection[], page: string | null): FailedCheck[] {
+  return bad.map((name) => {
+    const [, kind, repo] = /^((?:base|head)-[a-z]+)-(.+)$/.exec(name) ?? [];
+    const section = log.find((s) =>
+      kind
+        ? s.kind === kind && s.repo === repo && s.ok === false
+        : s.kind === (name === 'browser_fails_before' ? 'browser-base' : 'browser-head'),
+    );
+    const lines = section?.lines ?? [];
+    const said = (
+      lines.find((l) => l.level === 'error') ?? lines.findLast((l) => l.text.trim())
+    )?.text.trim();
+    return {
+      key: kind ? CHECK_OF[kind]! : name,
+      repo: repo ?? page,
+      line: said ? said.slice(0, 300) : null,
+    };
+  });
 }
 
 export function replayStep(o: ReplayOptions): StepHandler {
@@ -112,7 +164,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
     if (!ws || !delivery || !changes)
       return fail(`${WORKSPACE_LOST}: no delivery here`, {}, [], true);
     const spec = new Map<string, RepoSpec>(ws.repos.map((r) => [r.name, r]));
-    const browser = (delivery as { browser_repro?: BrowserRepro }).browser_repro;
+    // the checks the template picked; a plan that names none runs all of them
+    const picked = (step.config as { checks?: VerifyCheck[] }).checks;
+    const wants = (c: VerifyCheck) => !picked || picked.includes(c);
+    const browser = wants('replay')
+      ? (delivery as { browser_repro?: BrowserRepro }).browser_repro
+      : undefined;
     const target = browser ? spec.get(browser.repo) : undefined;
     const envUrl = (step.config as { env_url?: string }).env_url;
     if (browser) {
@@ -123,6 +180,29 @@ export function replayStep(o: ReplayOptions): StepHandler {
       )
         return fail(`${browser.repo} is not set up for browser verification`);
       if (!envUrl) return fail('browser repro without a test environment (config.env_url)');
+    }
+    // the account the repro signs in as (06 §5.2 browser_login): its secret is fetched for the runs
+    const account = browser?.account
+      ? ((step.config as { env_accounts?: BotEnvAccount[] }).env_accounts ?? []).find(
+          (a) => a.role === browser.account,
+        )
+      : undefined;
+    if (browser?.account && !account)
+      return fail(
+        `the browser repro signs in as "${browser.account}", an account the environment does not have`,
+      );
+    let login: SignInAccount | undefined;
+    if (account) {
+      try {
+        login = {
+          credentialType: account.credential_type,
+          ...(account.account_name ? { accountName: account.account_name } : {}),
+          secret: (await o.envSecret?.(step, account.credential_ref)) ?? '',
+        };
+      } catch (e) {
+        return fail(`the account "${account.role}" could not be fetched: ${(e as Error).message}`);
+      }
+      if (!login.secret) return fail(`the account "${account.role}" could not be fetched`);
     }
 
     const frozen = human ? [] : ((step.config as { ratchet?: RatchetTest[] }).ratchet ?? []);
@@ -162,11 +242,11 @@ export function replayStep(o: ReplayOptions): StepHandler {
     }
 
     const run = (tag: string, repo: string, cmd: string) =>
-      `(cd /work/${repo} && ${cmd} >/tmp/${tag}.log 2>&1); echo "RESULT ${tag} $?"; ` +
-      `grep -q AssertionError /tmp/${tag}.log && echo "ASSERT ${tag}"; ` +
-      `tail -c ${TAIL} /tmp/${tag}.log | sed 's/^/LOG ${tag} /'; ` +
-      `tail -c ${SECTION_BYTES} /tmp/${tag}.log >/out/logs/${tag}.log`;
-    // a browser repro needs the repo's build output at base and at the fix, copied out to /out
+      `(cd "$${WORK.env}"/${sh(repo)} && ${cmd} >"\${TMPDIR:-/tmp}/${tag}.log" 2>&1); echo "RESULT ${tag} $?"; ` +
+      `grep -q AssertionError "\${TMPDIR:-/tmp}/${tag}.log" && echo "ASSERT ${tag}"; ` +
+      `tail -c ${TAIL} "\${TMPDIR:-/tmp}/${tag}.log" | sed 's/^/LOG ${tag} /'; ` +
+      `tail -c ${SECTION_BYTES} "\${TMPDIR:-/tmp}/${tag}.log" >"$${OUT.env}/logs/${tag}.log"`;
+    // a browser repro needs the repo's build output at base and at the fix, copied out
     const outDir = path.join(ws.dir, 'replay', `${step.node_key}-${step.attempt_no}`);
     fs.rmSync(outDir, { recursive: true, force: true });
     fs.mkdirSync(path.join(outDir, 'logs'), { recursive: true });
@@ -174,7 +254,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
       browser
         ? [
             run(`${when}-build-${browser.repo}`, browser.repo, target!.build_command),
-            `cp -R /work/${browser.repo}/${sh(target!.dist_dir!)} /out/${when}-dist`,
+            `cp -R "$${WORK.env}"/${sh(browser.repo)}/${sh(target!.dist_dir!)} "$${OUT.env}/${when}-dist"`,
           ]
         : [];
     const reproRuns = (when: string) =>
@@ -185,12 +265,15 @@ export function replayStep(o: ReplayOptions): StepHandler {
           `${spec.get(repo)!.test_command} ${files.map(sh).join(' ')}`,
         ),
       );
+    const typechecks = (r: RepoSpec) => wants('typecheck') && !!r.typecheck_command;
+    const tests = (r: RepoSpec) => wants('unit') && !!r.test_command;
+    const builds = (r: RepoSpec) => wants('build') && !!r.build_command;
     const script = [
       `git config --global --add safe.directory '*'`,
       // base: the code before the fix, with only the bot's repro tests taken from the fix
       ...changes.map(
         (c) =>
-          `cd /work/${c.repo} && git checkout -q --detach ${c.base_sha} && ${
+          `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q --detach ${c.base_sha} && ${
             repro.has(c.repo)
               ? `git checkout -q ${c.head_sha} -- ${repro.get(c.repo)!.map(sh).join(' ')}`
               : 'true'
@@ -200,34 +283,44 @@ export function replayStep(o: ReplayOptions): StepHandler {
       // the base build is of the base code alone, without the repro tests
       ...(browser
         ? [
-            ...changes.map((c) => `cd /work/${c.repo} && git reset -q --hard && git clean -fdq`),
+            ...changes.map(
+              (c) => `cd "$${WORK.env}"/${sh(c.repo)} && git reset -q --hard && git clean -fdq`,
+            ),
             ...build('base'),
           ]
         : []),
       // head: the fix
-      ...changes.map((c) => `cd /work/${c.repo} && git checkout -q -f ${c.head_sha}`),
+      ...changes.map((c) => `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q -f ${c.head_sha}`),
       ...reproRuns('head'),
       ...build('head'),
       ...changes.flatMap((c) => {
         const r = spec.get(c.repo)!;
         return [
-          ...(r.typecheck_command
-            ? [run(`head-typecheck-${c.repo}`, c.repo, r.typecheck_command)]
+          ...(typechecks(r) ? [run(`head-typecheck-${c.repo}`, c.repo, r.typecheck_command!)] : []),
+          ...(tests(r) ? [run(`head-tests-${c.repo}`, c.repo, r.test_command!)] : []),
+          // the repo of a browser repro is built already
+          ...(builds(r) && c.repo !== browser?.repo
+            ? [run(`head-build-${c.repo}`, c.repo, r.build_command)]
             : []),
-          ...(r.test_command ? [run(`head-tests-${c.repo}`, c.repo, r.test_command)] : []),
         ];
       }),
-      // leave the work tree on the branch again
-      ...changes.map((c) => `cd /work/${c.repo} && git checkout -q -f ${ws.state.branch}`),
+      // leave the work tree on the branch again, without what a build wrote
+      ...changes.map(
+        (c) =>
+          `cd "$${WORK.env}"/${sh(c.repo)} && git checkout -q -f ${sh(ws.state.branch)} && git clean -fdq`,
+      ),
     ].join('\n');
-    const r = await runContainer({
-      image: o.image,
-      network: 'none',
-      mounts: [...ws.state.mounts, { host: outDir, container: '/out' }],
-      script,
-      signal,
-      labels: o.labels,
-    });
+    // tests and builds at base and at the fix: one run, under a build slot (06 §5.3a)
+    const r = await o.slots.hold('build', signal, () =>
+      o.sandbox.run({
+        image: 'code',
+        network: 'none',
+        mounts: [...ws.state.mounts, { host: outDir, container: OUT.container, env: OUT.env }],
+        script,
+        signal,
+        labels: o.labels,
+      }),
+    );
 
     const results: Record<string, number> = {};
     const asserted: string[] = [];
@@ -244,50 +337,44 @@ export function replayStep(o: ReplayOptions): StepHandler {
     const passes = (k: string) => results[k] === 0;
     const repos = [...repro.keys()];
 
-    // the browser runs, once per build, in a container with no network (06 §5.2)
+    // the browser runs, once per build, in the sandbox with no network (06 §5.2)
     let runs: { base: BrowserRunResult; head: BrowserRunResult } | null = null;
     if (browser && passes(`base-build-${browser.repo}`) && passes(`head-build-${browser.repo}`)) {
       digests[`browser_repro:${browser.repo}`] = crypto
         .createHash('sha256')
         .update(JSON.stringify(browser))
         .digest('hex');
-      ensureImage(BROWSER_IMAGE);
-      const sandbox: AgentSandbox = {
-        start(s) {
-          const c = startContainer({
-            image: BROWSER_IMAGE,
-            network: 'none',
-            mounts: s.mounts ?? [],
-            env: s.env,
-            script: s.command,
-            workdir: '/tmp',
-            labels: o.labels,
-            signal,
-            limits: { memory: '2g', timeoutMs: 5 * 60_000 },
-          });
-          return {
-            stdin: c.child.stdin,
-            stdout: c.child.stdout,
-            exited: c.done.then((x) => x.exitCode),
-            kill: c.kill,
-          };
-        },
-      };
+      const sandbox = agentSandbox(o.sandbox, {
+        image: 'browser',
+        network: 'none',
+        mounts: [],
+        workdir: '/tmp',
+        labels: o.labels,
+        signal,
+        limits: { memory: '2g', timeoutMs: 5 * 60_000 },
+      });
+      // each browser run under a browser slot, its video encoded under a transcode slot
       const runOn = (when: 'base' | 'head') =>
-        runBrowserRepro({
-          sandbox,
-          repro: browser,
-          distDir: path.join(outDir, `${when}-dist`),
-          envUrl: envUrl!,
-          assetUrlPatterns: target!.asset_url_patterns!,
-          outDir: path.join(outDir, 'shots'),
-          prefix: when,
-          signal,
-          mockRules: browser.mock_rules ?? [],
-          record: { ffmpeg: o.ffmpeg ?? 'ffmpeg' },
-          // the bug shows before the fix and is gone after it; a trace is kept when not
-          expectPass: when === 'head',
-        });
+        o.slots.hold('browser', signal, () =>
+          runBrowserRepro({
+            sandbox,
+            repro: browser,
+            distDir: path.join(outDir, `${when}-dist`),
+            envUrl: envUrl!,
+            assetUrlPatterns: target!.asset_url_patterns!,
+            outDir: path.join(outDir, 'shots'),
+            prefix: when,
+            signal,
+            mockRules: browser.mock_rules ?? [],
+            ...(login ? { login } : {}),
+            record: {
+              ffmpeg: o.ffmpeg ?? 'ffmpeg',
+              gate: (encode) => o.slots.hold('transcode', undefined, encode),
+            },
+            // the bug shows before the fix and is gone after it; a trace is kept when not
+            expectPass: when === 'head',
+          }),
+        );
       runs = { base: await runOn('base'), head: await runOn('head') };
       const upload = (side: 'base' | 'head', name: string, type: string, file?: string) =>
         file
@@ -311,7 +398,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
         ? await runRatchet({
             ws,
             tests: frozen,
-            image: o.image,
+            sandbox: o.sandbox,
             outDir,
             labels: o.labels,
             signal,
@@ -319,7 +406,12 @@ export function replayStep(o: ReplayOptions): StepHandler {
           })
         : null;
 
-    const verdict = {
+    // what was not run, not picked or without a command, is not claimed
+    const general = (kind: 'build' | 'typecheck' | 'tests', runs: (r: RepoSpec) => boolean) => {
+      const on = changes.filter((c) => runs(spec.get(c.repo)!));
+      return on.length ? { [kind]: on.every((c) => passes(`head-${kind}-${c.repo}`)) } : {};
+    };
+    const verdict: Record<string, boolean> = {
       ...(repos.length
         ? {
             repro_fails_before: repos.every((x) => fails(`base-repro-${x}`)),
@@ -336,15 +428,13 @@ export function replayStep(o: ReplayOptions): StepHandler {
               invariantsHold(runs.head.invariants),
           }
         : {}),
-      typecheck: changes.every(
-        (c) => !spec.get(c.repo)!.typecheck_command || passes(`head-typecheck-${c.repo}`),
-      ),
-      tests: changes.every(
-        (c) => !spec.get(c.repo)!.test_command || passes(`head-tests-${c.repo}`),
-      ),
+      ...general('build', builds),
+      ...general('typecheck', typechecks),
+      ...general('tests', tests),
       ...(ratchet && ratchet.ok !== null ? { ratchet: ratchet.ok } : {}),
     };
     const ok = r.exitCode !== null && Object.values(verdict).every(Boolean);
+    let notHeld: FailedCheck[] = [];
     const output: Record<string, unknown> = {
       network: 'none',
       verdict,
@@ -381,7 +471,7 @@ export function replayStep(o: ReplayOptions): StepHandler {
       }),
       ...(ratchet?.log ?? []),
       ...(runs ? [browserSection('base', runs.base), browserSection('head', runs.head)] : []),
-      // what stopped the container itself: a time limit, a git error
+      // what stopped the run itself: a time limit, a git error
       ...(r.ok
         ? []
         : [
@@ -406,15 +496,34 @@ export function replayStep(o: ReplayOptions): StepHandler {
         ...(ratchet?.failed ?? []).map((x) => `head-ratchet-${x}`),
         ...(browser && runs && !verdict.replacement_invariants ? ['replacement_invariants'] : []),
       ];
-      return fail(
-        `replay failed: ${bad.join(', ') || 'container error'}`,
-        {
-          ...output,
-          logs: Object.fromEntries(bad.map((k) => [k, logs[k]?.slice(-TAIL) ?? ''])),
-        },
+      const error = `replay failed: ${bad.join(', ') || 'container error'}`;
+      // a gate set to only remind (06 §5.7): the reviewer gets the change with what did not hold, as
+      // long as every check ran to its end and says something about the change
+      const told = r.ok && !ratchet?.broken && !bad.includes('replacement_invariants');
+      if (step.config.gate !== 'soft' || !told || !deliveryRejected(error))
+        return fail(
+          error,
+          {
+            ...output,
+            logs: Object.fromEntries(bad.map((k) => [k, logs[k]?.slice(-TAIL) ?? ''])),
+          },
+          log,
+          // the run broke before the checks could tell; one that ran out of time may be the fix's doing
+          !bad.length && !r.timedOut && !ratchet?.broken,
+        );
+      // the browser was never opened when the fix does not build: that is the check that did not hold
+      const built = !browser || !!runs;
+      if (!built)
+        output.verdict = {
+          ...Object.fromEntries(
+            Object.entries(verdict).filter(([k]) => !PAGE_CHECKS.includes(k as never)),
+          ),
+          build: false,
+        };
+      notHeld = failedChecks(
+        built ? bad : bad.filter((k) => !PAGE_CHECKS.includes(k as never)),
         log,
-        // the container broke before the checks could tell; one that ran out of time may be the fix's doing
-        !bad.length && !r.timedOut && !ratchet?.broken,
+        browser?.repo ?? null,
       );
     }
 
@@ -462,7 +571,16 @@ export function replayStep(o: ReplayOptions): StepHandler {
           touched_tests: touchedTests(changes, []),
         }
       : {};
-    return { outcome: 'done', output: { ...output, ...read, pushed }, log };
+    return {
+      outcome: 'done',
+      output: {
+        ...output,
+        ...read,
+        pushed,
+        ...(notHeld.length ? { failed_checks: notHeld } : {}),
+      },
+      log,
+    };
   };
 }
 
@@ -501,15 +619,16 @@ async function replayDiagnosis(
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   const repos = [...byRepo];
-  const r = await runContainer({
-    image: o.image,
+  const r = await o.sandbox.run({
+    image: 'code',
     network: 'none',
-    mounts: [...ws.state.mounts, { host: outDir, container: '/out' }],
+    mounts: [...ws.state.mounts, { host: outDir, container: OUT.container, env: OUT.env }],
     script: repos
       .map(
         ([repo, files], i) =>
-          `(cd /work/${repo} && ${spec.get(repo)!.test_command} ${files.map(sh).join(' ')} ` +
-          `>/tmp/d${i}.log 2>&1); echo "RESULT ${i} $?"; tail -c ${SECTION_BYTES} /tmp/d${i}.log >/out/${i}.log`,
+          `(cd "$${WORK.env}"/${sh(repo)} && ${spec.get(repo)!.test_command} ${files.map(sh).join(' ')} ` +
+          `>"\${TMPDIR:-/tmp}/d${i}.log" 2>&1); echo "RESULT ${i} $?"; ` +
+          `tail -c ${SECTION_BYTES} "\${TMPDIR:-/tmp}/d${i}.log" >"$${OUT.env}/${i}.log"`,
       )
       .join('\n'),
     signal,

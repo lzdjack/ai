@@ -5,6 +5,7 @@
 import {
   grants,
   type CreateRunnerRequest,
+  type CreateThisComputerRequest,
   type RenameRunnerRequest,
   type RevokeRunnerRequest,
   type RevokeRunnerResult,
@@ -13,11 +14,12 @@ import {
   type RunnerStep,
   type RunnerSummary,
 } from '@cloudcraft/core-protocol';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
 import { connectors, runnerKeys, runners, secretDeliveries } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
-import { listRunnerRows, listRunnerSteps } from '../repo/runner-repo.ts';
+import { inPersonalSpace, listRunnerRows, listRunnerSteps } from '../repo/runner-repo.ts';
+import { changed as encryptionChanged } from './encryption-service.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { issueEnrollToken } from './runner-service.ts';
@@ -86,6 +88,32 @@ export function createRunner(
   });
 }
 
+/**
+ * 「使用这台电脑」(M3j): an executor of the caller's own, built into the desktop client, waiting to
+ * enroll. Only in a personal space: there all work is the owner's; a team space's work stays with
+ * the team's executors (local folders in a team space come with M3k).
+ */
+export function createThisComputer(
+  db: Db,
+  userId: string,
+  ws: string,
+  req: CreateThisComputerRequest,
+): Promise<RunnerEnrollment> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await need(tx, userId);
+    if (!(await inPersonalSpace(tx))) throw new ApiFailure(409, 'runner.personal_space_only');
+    const name = req.name.trim();
+    if (!name) throw new ApiFailure(400, 'runner.name_required');
+    const { runnerId, token } = await issueEnrollToken(tx, ctx, {
+      name,
+      roles: [req.role],
+      personalOf: userId,
+    });
+    const runner = await one(tx, runnerId);
+    return { runner, token, expires_at: runner.enroll_expires_at! };
+  });
+}
+
 export function renameRunner(
   db: Db,
   userId: string,
@@ -123,6 +151,9 @@ export function setRunnerDrain(
   });
 }
 
+/** NOTIFY channel of an unbound runner's id: its control tunnels are closed at once. */
+export const RUNNER_REVOKED = 'cc_runner_revoked';
+
 /** 解绑: its sign-in and its keys stop working with this transaction (06 §2.10). */
 export function revokeRunner(
   db: Db,
@@ -152,6 +183,9 @@ export function revokeRunner(
         revokedAt: new Date(),
         revokedReason: 'unbound',
       });
+    // its open control tunnels are closed when this commits (runner-tunnel.ts)
+    await tx.execute(sql`select pg_notify(${RUNNER_REVOKED}, ${id})`);
+    await encryptionChanged(tx, ctx, id);
     const exposed = await tx
       .selectDistinct({ name: connectors.name })
       .from(secretDeliveries)

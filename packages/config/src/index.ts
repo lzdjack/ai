@@ -18,8 +18,26 @@ export const ConfigSchema = Type.Object({
   CC_PG_SUPERUSER_PASSWORD: Secret,
   CC_PG_MIGRATOR_PASSWORD: Secret,
   CC_PG_APP_PASSWORD: Secret,
-  CC_SMTP_HOST: Type.String({ default: '127.0.0.1' }),
+  // 发信（06 §10.1）：默认发到本机的测试邮箱 mailpit，不会真的寄出去。接真实的发信服务时填服务器地址、
+  // 端口、账号、密码（有的叫授权码、API 密钥）和发件人；发件人的域名要先在那家服务里验证过
+  CC_SMTP_HOST: Type.String({ minLength: 1, default: '127.0.0.1' }),
   CC_SMTP_PORT: Port(1025),
+  CC_SMTP_USER: Type.Optional(Type.String({ minLength: 1 })),
+  CC_SMTP_PASSWORD: Type.Optional(Type.String({ minLength: 1 })),
+  /** 如 云匠 <no-reply@example.com>，只写地址也行 */
+  CC_SMTP_FROM: Type.Optional(
+    Type.String({ pattern: '^([^<>\\r\\n]*<[^<>@\\s]+@[^<>@\\s]+>|[^<>@\\s]+@[^<>@\\s]+)$' }),
+  ),
+  /**
+   * 加密方式：tls 一连上就加密（多为 465 端口），starttls 先连上再切到加密、切不了就不发（多为 587），
+   * none 不加密（只给本机或内网的转发服务用）。不填按地址和端口选：465 用 tls，本机用 none，其余 starttls
+   */
+  CC_SMTP_SECURITY: Type.Optional(
+    Type.Union([Type.Literal('tls'), Type.Literal('starttls'), Type.Literal('none')]),
+  ),
+  CC_SMTP_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 15_000 }),
+  /** 本机测试邮箱 mailpit 收信和网页的端口 */
+  CC_MAILPIT_SMTP_PORT: Port(1025),
   CC_MAILPIT_UI_PORT: Port(8025),
   CC_APP_PORT: Port(4100),
   CC_SIM_PORT: Port(4200),
@@ -68,6 +86,8 @@ export const ConfigSchema = Type.Object({
   // 执行器租约（06 §2.12、§5.8）：租约时长、执行器多久来领一次活、后台多久回收一次过期租约
   CC_RUNNER_LEASE_SECONDS: Type.Integer({ minimum: 2, default: 60 }),
   CC_RUNNER_POLL_MS: Type.Integer({ minimum: 200, default: 5000 }),
+  // 执行器密钥用多少天就换（06 §2.10）：到期后不再派新活，空闲时执行器换一套新密钥，旧的当场作废
+  CC_RUNNER_KEY_DAYS: Type.Integer({ minimum: 1, default: 90 }),
   CC_SYS_REAP_INTERVAL_MS: Type.Integer({ minimum: 200, default: 15000 }),
   // 账号（06 §10.1、§2.9）：访问令牌签名密钥、验证码哈希的 pepper（dev:up 自动生成）；每个维度每小时
   // 最多几次登录 / 发验证码 / 试邀请口令；邀请链接里用的对外地址
@@ -94,6 +114,15 @@ export const ConfigSchema = Type.Object({
   // 域名验证（06 §10.1）查 TXT 记录用的 DNS 服务器，逗号分隔（如 127.0.0.1:4253）；不填用系统的。
   // 本机 dev:up 写成模拟服务的 DNS
   CC_DNS_SERVERS: Type.Optional(Type.String({ minLength: 1 })),
+  // 同域同事自动加入（06 §10.1，M3o）：加入申请几天没人处理算失效；被拒后几天内不能再申请同一个空间；
+  // 已验证的域名隔几小时自动复查一次验证记录
+  // 单点登录（06 §10.1，M3p）：身份提供方的地址允许用 http。只给本机连模拟服务用，dev:up 会打开；正式环境不要开
+  CC_SSO_ALLOW_HTTP: Type.Boolean({ default: false }),
+  CC_DOMAIN_JOIN_REQUEST_DAYS: Type.Integer({ minimum: 1, maximum: 90, default: 7 }),
+  CC_DOMAIN_JOIN_RETRY_DAYS: Type.Integer({ minimum: 0, maximum: 90, default: 7 }),
+  // 集团邀请空间加入（06 §10.1，M3q）：邀请几天没人处理算失效
+  CC_GROUP_INVITE_DAYS: Type.Integer({ minimum: 1, maximum: 90, default: 7 }),
+  CC_DOMAIN_RECHECK_HOURS: Type.Integer({ minimum: 1, maximum: 24 * 30, default: 24 }),
   // 安全审计导出（06 §2.11）一次最多多少条；超过就让人缩小时间范围，不截断
   CC_AUDIT_EXPORT_MAX_ROWS: Type.Integer({ minimum: 100, maximum: 1000000, default: 50000 }),
   // /admin 网页的构建目录：接口服务在 /admin/ 下直接提供这些文件。不填用仓库里 apps/web/dist
@@ -131,18 +160,28 @@ export const ConfigSchema = Type.Object({
   CC_OPS_STREAM_LAG_MAX_SECONDS: Type.Integer({ minimum: 1, default: 30 }),
   CC_OPS_DISK_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.1 }),
   CC_OPS_MEMORY_FREE_MIN: Type.Number({ minimum: 0, maximum: 1, default: 0.02 }),
-  // 官方集成服务（06 §12.5）：GitLab、Jira、Tita、Apollo 连接器和紧急回滚、Token 费用等插件都在独立的
-  // MCP 服务里，地址和口令填这里（连接器的设置和凭据仍只存在这边，每次调用时带过去）。不填时只有内核
-  // 自带的通用 Git 和命令发布。口令只放 .env
-  CC_INTEGRATIONS_MCP_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
-  CC_INTEGRATIONS_MCP_TOKEN: Type.Optional(Type.String({ minLength: 16 })),
-  // 调一次官方集成服务最多等多久（收单一页、上传构建产物都在这一次里）
-  CC_INTEGRATIONS_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 120_000 }),
-  // 主题插件（06 §12.2 themes）：按模块名加载，逗号分隔，默认导出只带清单、只贡献主题。
-  // 列在这里只是进插件市场，装不装由团队决定；带代码的插件都由官方集成服务提供
-  CC_THEME_PLUGINS: Type.String({ default: '@cloudcraft/theme-high-contrast' }),
+  // 手机锁屏推送（06 §3.7、§13.6 第 4 项）：APNs / FCM 的地址，不填就不推。本机都指向 sim 的模拟推送服务
+  // （http://127.0.0.1:<CC_SIM_PORT>，FCM 再加 /v1/projects/<项目>）。正式环境的令牌只放 .env
+  CC_PUSH_APNS_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  // App 的 Bundle ID（apns-topic）
+  CC_PUSH_APNS_TOPIC: Type.String({ minLength: 1, default: 'dev.cloudcraft.cloudcraft' }),
+  CC_PUSH_APNS_AUTH: Type.Optional(Type.String({ minLength: 16 })),
+  CC_PUSH_FCM_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
+  CC_PUSH_FCM_AUTH: Type.Optional(Type.String({ minLength: 16 })),
+  CC_PUSH_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 10_000 }),
+  // 调插件服务的地址检查（06 §12.7 第 9 条）：按域名解析出的地址判断，连接只去检查过的地址。云上部署
+  // （CC_DEPLOY_MODE=saas）不许调本机和内网地址，平台自己放在内网的服务（如官方集成服务）列在这里放行：
+  // 主机名或网段，逗号分隔，如 integrations.internal,10.8.0.0/16。私有部署本来就能调内网，不用填。
+  // 云厂商的元数据地址两种部署都不许调
+  CC_PLUGIN_PRIVATE_ALLOW: Type.String({ default: '' }),
+  // 部署自带的插件市场（06 §12.7 第 5 条）：一个能直接取到市场文件（cloudcraft-market.json 的格式）的
+  // 地址。默认是本机的官方集成服务；私有部署换成自己的市场。里面的插件每个空间都能在市场里看到、装上，
+  // 标「官方认证」。启动后在后台读，之后按 CC_MARKET_SYNC_HOURS 再读；读不到不挡启动。留空就没有
+  CC_PLUGIN_MARKET: Type.String({ default: 'http://127.0.0.1:4400/cloudcraft-market.json' }),
   // 卸载插件后保留授权快照的天数，期内重装恢复拒绝规则（06 §12.2）
   CC_MODULE_SNAPSHOT_DAYS: Type.Integer({ minimum: 1, default: 30 }),
+  // 外部插件市场（06 §12.6 第 2 条）隔多少小时从 git 仓库同步一次
+  CC_MARKET_SYNC_HOURS: Type.Integer({ minimum: 1, maximum: 720, default: 24 }),
   // 插件事件（06 §12.3）：一次最多跑多久、失败共试几次、第一次隔多久重试（之后翻倍）、同时投几个
   CC_PLUGIN_TIMEOUT_MS: Type.Integer({ minimum: 100, default: 5000 }),
   // 插件自带界面一份最大多少 KB（打成一个 HTML，脚本样式都在里面）
@@ -205,12 +244,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   );
   const raw = { ...readEnvFile(envFilePath(dataDir)), ...fromProcess, CC_DATA_DIR: dataDir };
   const value = Value.Default(ConfigSchema, Value.Convert(ConfigSchema, raw));
-  if (Value.Check(ConfigSchema, value)) return value;
+  if (Value.Check(ConfigSchema, value)) {
+    const mail = mailIssues(value);
+    if (mail.length) throw new ConfigError(mail);
+    return value;
+  }
   const issues = Value.Errors(ConfigSchema, value).map((e) => ({
     key: e.instancePath.replace(/^\//, '') || keyFromRequired(e) || '(root)',
     reason: e.message,
   }));
   throw new ConfigError(issues);
+}
+
+/** 账号、密码、发件人要一起填：只填一部分时，到发信那一刻才会被对方拒收 */
+function mailIssues(c: Config): ConfigIssue[] {
+  if (!c.CC_SMTP_USER && !c.CC_SMTP_PASSWORD) return [];
+  return (['CC_SMTP_USER', 'CC_SMTP_PASSWORD', 'CC_SMTP_FROM'] as const)
+    .filter((k) => !c[k])
+    .map((key) => ({ key, reason: 'required when logging in to the mail server' }));
 }
 
 function keyFromRequired(e: { params?: unknown }): string | undefined {

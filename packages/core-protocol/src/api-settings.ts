@@ -20,6 +20,23 @@ export const CreateRunnerRequest = Type.Object(
 );
 export type CreateRunnerRequest = Static<typeof CreateRunnerRequest>;
 
+/**
+ * 「使用这台电脑」(M3j): the caller's own executor, built into the desktop client. Only in a personal
+ * space; the token goes to the desktop client, which enrolls with it at once.
+ */
+/**
+ * 「使用这台电脑」(M3j): the desktop client registers two personal executors, one per key domain
+ * (06 §2.10): the Bot executor and the release executor.
+ */
+export const CreateThisComputerRequest = Type.Object(
+  {
+    name: Type.String({ minLength: 1, maxLength: 60 }),
+    role: Type.Union([Type.Literal('bot'), Type.Literal('release')]),
+  },
+  closed,
+);
+export type CreateThisComputerRequest = Static<typeof CreateThisComputerRequest>;
+
 /** The token is shown once; the server keeps only its hash. */
 export const RunnerEnrollment = Type.Object({
   runner: RunnerSummary,
@@ -115,6 +132,11 @@ export const AiLimits = Type.Object(
     review_model: Type.Optional(Type.String({ maxLength: 200 })),
     /** how many days an eval score counts for 按单选模型 and for making a Skill always on (M2f-2) */
     score_days: Type.Optional(Type.Integer({ minimum: 1, maximum: 365 })),
+    /**
+     * past how many plugin tools a person may use the AI is given only a tool search and loads the
+     * tools of the plugins it finds (06 §12.6 item 5); 0: always search
+     */
+    tool_search_after: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000 })),
   },
   closed,
 );
@@ -128,6 +150,7 @@ export const AI_LIMIT_DEFAULTS: AiLimits = {
   max_tokens: null,
   auto_retry: 1,
   score_days: 30,
+  tool_search_after: 40,
 };
 
 /**
@@ -234,4 +257,59 @@ export interface AiSettingsView {
     avg_ms: number | null;
   };
   changes: { id: string; actor: string | null; at: string; fields: string[] }[];
+}
+
+// ---------- 截图和录像保留 (06 §2.10) ----------
+
+export const EVIDENCE_KEEP_FROM = ['ticket_end', 'captured'] as const;
+export type EvidenceKeepFrom = (typeof EVIDENCE_KEEP_FROM)[number];
+
+/** What a project keeps: off by default, nothing is deleted until a project manager turns it on. */
+export const EvidenceRetention = Type.Object(
+  {
+    purge: Type.Boolean(),
+    keep_days: Type.Integer({ minimum: 1, maximum: 3650 }),
+    /** ticket_end: open tickets keep everything */
+    keep_from: Type.Enum(EVIDENCE_KEEP_FROM),
+    /** the hour of the day it runs, in the workspace's timezone */
+    purge_hour: Type.Integer({ minimum: 0, maximum: 23 }),
+  },
+  closed,
+);
+export type EvidenceRetention = Static<typeof EvidenceRetention>;
+
+export const SaveEvidenceRetentionRequest = Type.Object(
+  { rev: Type.Integer({ minimum: 0 }), ...EvidenceRetention.properties },
+  closed,
+);
+export type SaveEvidenceRetentionRequest = Static<typeof SaveEvidenceRetentionRequest>;
+
+/** GET …/evidence-retention/preview: what a cleanup would delete with these settings now. */
+export const EvidenceRetentionPreviewQuery = Type.Object(
+  {
+    keep_days: EvidenceRetention.properties.keep_days,
+    keep_from: EvidenceRetention.properties.keep_from,
+  },
+  closed,
+);
+export type EvidenceRetentionPreviewQuery = Static<typeof EvidenceRetentionPreviewQuery>;
+
+/** Screenshots, videos and replays still kept (counts and bytes; replays count only in bytes). */
+export interface EvidenceUsage {
+  screenshots: number;
+  videos: number;
+  bytes: number;
+  /** when the oldest still kept was captured; null when there is none */
+  oldest_at: string | null;
+}
+
+export interface EvidenceRetentionView extends EvidenceRetention {
+  rev: number;
+  usage: EvidenceUsage;
+  /** the caller may change it (core:projects:manage) */
+  can_manage: boolean;
+}
+
+export interface EvidenceRetentionPreview extends Omit<EvidenceUsage, 'oldest_at'> {
+  tickets: number;
 }

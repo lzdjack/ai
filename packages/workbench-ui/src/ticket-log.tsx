@@ -174,6 +174,10 @@ function RetryCard({
   );
 }
 
+/** An attempt's label: how it came to be, when nobody started it. */
+const attemptKey = (a: { auto_retry: boolean; returned: boolean }) =>
+  a.auto_retry ? 'rv.log.attempt_auto' : a.returned ? 'rv.log.attempt_returned' : 'rv.log.attempt';
+
 function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls }) {
   const t = useT();
   const list = step.attempts;
@@ -234,7 +238,7 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
             onChange={(k) => setNo(Number(k))}
             items={[...list].reverse().map((x) => ({
               key: String(x.attempt_no),
-              label: t(x.auto_retry ? 'rv.log.attempt_auto' : 'rv.log.attempt', {
+              label: t(attemptKey(x), {
                 n: x.attempt_no,
                 at: x.started_at ? shortTime(x.started_at, t) : '',
               }),
@@ -367,7 +371,7 @@ function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls })
           <div key={x.attempt_no} className="card flat rv-past">
             <div className="row g8">
               <span className="f12 w6 t2">
-                {t(x.auto_retry ? 'rv.log.attempt_auto' : 'rv.log.attempt', {
+                {t(attemptKey(x), {
                   n: x.attempt_no,
                   at: x.started_at ? shortTime(x.started_at, t) : '',
                 })}

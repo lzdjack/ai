@@ -19,6 +19,12 @@ export interface Db {
 }
 
 /** Short write transactions (06 §13.5): idle-in-transaction 60 s, statements 30 s. */
+/** the database's clock: `created_at`, `updated_at` and the rest are written by it (`now()`, the transaction's start) */
+export async function dbNow(tx: Tx): Promise<Date> {
+  const r = await tx.execute<{ t: Date | string }>(sql`select now() as t`);
+  return new Date(r.rows[0]!.t);
+}
+
 export function createDb(appUrl: string, opts: { max?: number } = {}): Db {
   const pool = new pg.Pool({
     connectionString: appUrl,

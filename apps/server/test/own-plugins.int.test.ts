@@ -16,7 +16,6 @@ import {
 } from '@cloudcraft/core-protocol';
 import { asc, eq } from 'drizzle-orm';
 import { spawn, type ChildProcess } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,6 +47,7 @@ import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { rpc, runnerKeys } from './runner-rpc.ts';
 
 const FILE = `name: 测试环境一键发布
 version: 1.0.0
@@ -337,35 +337,24 @@ async function post(url: string, body: unknown, r?: Runner) {
 }
 async function enroll(name: string): Promise<Runner> {
   const { token: one } = await inA((tx, ctx) => issueEnrollToken(tx, ctx, { name }));
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
-  const r = await post(RUNNER_PATHS.registerRunner, {
-    enroll_token: one,
-    bot_exec_public_key: crypto
-      .generateKeyPairSync('x25519')
-      .publicKey.export({ type: 'spki', format: 'der' })
-      .toString('base64'),
-    secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
-  });
-  return { id: r.body.runner_id as string, secret };
+  const keys = runnerKeys();
+  const r = await post(RUNNER_PATHS.registerRunner, { enroll_token: one, ...keys.fields });
+  return { id: r.body.runner_id as string, secret: keys.secret };
 }
 async function poll(r: Runner) {
-  const { body } = await post(RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, r);
+  const { body } = await rpc(server, r, 'heartbeatAndPoll', { free_slots: 1, leases: [] });
   return (body as unknown as HeartbeatResponse).assigned[0];
 }
 const work = (r: Runner) => until('a command', () => poll(r));
 const finish = (r: Runner, s: StepAssignment, outcome: 'done' | 'failed' = 'done') =>
-  post(
-    RUNNER_PATHS.completeRoundStep,
-    {
-      work_item_id: s.work_item_id,
-      lease_token: s.lease_token,
-      fence: s.fence,
-      outcome,
-      output: { repo: s.repos[0]!.name, text: 'ok' },
-      ...(outcome === 'failed' ? { error: 'exit 1' } : {}),
-    },
-    r,
-  );
+  rpc(server, r, 'completeRoundStep', {
+    work_item_id: s.work_item_id,
+    lease_token: s.lease_token,
+    fence: s.fence,
+    outcome,
+    output: { repo: s.repos[0]!.name, text: 'ok' },
+    ...(outcome === 'failed' ? { error: 'exit 1' } : {}),
+  });
 
 describe('YAML 插件（06 §12.1 L1）', () => {
   let own: CustomPlugin;
@@ -578,8 +567,12 @@ describe('MCP 服务（06 §12.1 L2）', () => {
       place: 'both',
     });
     expect(JSON.stringify(own)).not.toContain('appr-wangwu');
-    // the whole plugin is on: a tool that changes something still needs its key given to a role
+    // the whole plugin is on: a tool that changes something still needs its key given to a role —
+    // and without a manifest of ours every tool is taken as one (06 §12.7 第 7 条)
     expect((await press('ops', own.id, 'delete-approval', { no: 'SP-1001' })).status).toBe(403);
+    expect((await press('ops', own.id, 'list-my-approvals')).status).toBe(403);
+    for (const who of ['ops', 'qa'])
+      await grant(who, `ext:${own.id}:do_get_approval`, `ext:${own.id}:do_list_my_approvals`);
 
     expect(await press('ops', own.id, 'list-my-approvals')).toMatchObject({
       status: 409,
@@ -629,8 +622,11 @@ describe('MCP 服务（06 §12.1 L2）', () => {
     expect(rows).toEqual([]);
   });
 
-  it('流程节点：只读的直接查；会改东西的先让操作人确认，确认后只做一次，内容换成这张单的', async () => {
-    const r = await ended(await stepFlow('ops', own.id, 'get-approval', { no: 'SP-1002' }));
+  it('流程节点：没写清单的服务，查的也先让操作人确认；确认后只做一次，内容换成这张单的', async () => {
+    // the service says it only reads; a draft does not take its word (06 §12.7 第 7 条)
+    const get = await stepFlow('ops', own.id, 'get-approval', { no: 'SP-1002' });
+    await decide('ops', (await waitAsked()).id, true);
+    const r = await ended(get);
     expect([r.status, r.errorRaw]).toEqual(['done', null]);
     expect(JSON.stringify(r)).toContain('SP-1002');
 
@@ -714,12 +710,13 @@ describe('MCP 服务（06 §12.1 L2）', () => {
   });
 });
 
-describe('企业 MCP 服务带界面（M2t，06 §12.2「企业的界面」、§12.3）', () => {
+describe('企业 MCP 服务带界面（M2t、M2w-2，06 §12.2「企业的界面」、§12.3、§12.7）', () => {
   let board: McpAppService;
   let id: string;
   const reach = { who: 'shared', how: 'token', token: 'board-key' } as const;
   beforeAll(async () => {
-    board = await startMcpAppService({ token: 'board-key' });
+    // a service written for us: it gives its manifest (06 §12.7 第 2 条)
+    board = await startMcpAppService({ token: 'board-key', manifest: 'board' });
     // the service calls back on a real port
     const at = await server.listen({ port: 0, host: '127.0.0.1' });
     plugins.hostPublicUrl = `${at}/v1/host`;
@@ -729,56 +726,62 @@ describe('企业 MCP 服务带界面（M2t，06 §12.2「企业的界面」、§
     await board?.close();
   });
 
-  it('登记：列出界面和只给界面用的工具；没提供的界面存不进去', async () => {
-    const r = await ok<{ tools: McpOffer[]; apps: { uri: string; title: string }[] }>(
-      'owner',
-      'POST',
-      '/own-plugins/mcp/probe',
-      { url: board.url, ...reach },
-    );
+  it('登记：清单以服务提供的为准；认证插件的编号前缀别人不能用', async () => {
+    const r = await ok<{
+      tools: McpOffer[];
+      declared: boolean;
+      manifest: { id: string; host_scopes: string[] };
+    }>('owner', 'POST', '/own-plugins/mcp/probe', { url: board.url, ...reach });
+    expect(r.declared).toBe(true);
+    expect(r.manifest).toMatchObject({ id: 'board', host_scopes: ['projects:read'] });
     expect(r.tools.map((x) => [x.name, x.read_only, x.app_only, x.ui])).toEqual([
       ['list_items', true, false, 'ui://board/main'],
       ['add_item', false, false, null],
       ['move_item', false, true, 'ui://board/main'],
     ]);
-    expect(r.apps).toEqual([{ uri: 'ui://board/main', title: '看板事项' }]);
-    const body = {
+    // another author's service may not take a certified plugin's id (06 §12.7 第 5 条)
+    const fake = await startMcpAppService({ token: 'board-key', manifest: 'connector-board' });
+    try {
+      const refused = await call('owner', 'POST', '/own-plugins/mcp', {
+        url: fake.url,
+        ...reach,
+        name: '团队看板',
+        look: 'service',
+        place: 'both',
+      });
+      expect([refused.status, refused.body.code]).toEqual([400, 'custom.id_reserved']);
+    } finally {
+      await fake.close();
+    }
+    const saved = await ok<CustomPlugin>('owner', 'POST', '/own-plugins/mcp', {
       url: board.url,
       ...reach,
       name: '团队看板',
-      look: 'approval',
+      look: 'service',
       place: 'both',
-      host_scopes: ['projects:read'],
-    };
-    const gone = await call('owner', 'POST', '/own-plugins/mcp', {
-      ...body,
-      apps: [{ uri: 'ui://board/other', place: 'dock.items', title: '看板', mobile: true }],
     });
-    expect([gone.status, gone.body.code]).toEqual([409, 'custom.app_gone']);
-    id = (
-      await ok<CustomPlugin>('owner', 'POST', '/own-plugins/mcp', {
-        ...body,
-        apps: [{ uri: 'ui://board/main', place: 'dock.items', title: '看板', mobile: false }],
-      })
-    ).id;
+    expect([saved.id, saved.mcp!.declared]).toEqual(['board', true]);
+    id = saved.id;
+    // every call carries a credential signed for it; the service checks it with this key
+    board.trust(saved.mcp!.signing_key!);
   });
 
   it('打开界面：每个插件一个中转源，界面现取；只给界面用的工具不进按钮、不能从别处调', async () => {
     // no key to read it, no interface either
     const none = await ok<PluginViewList>('qa', 'GET', '/views');
-    expect(none.items.some((x) => x.module_id === id && x.view_id === 'app-1')).toBe(false);
-    expect((await call('qa', 'GET', `/modules/${id}/views/app-1/app`)).status).toBe(403);
+    expect(none.items.some((x) => x.module_id === id && x.view_id === 'main')).toBe(false);
+    expect((await call('qa', 'GET', `/modules/${id}/views/main/app`)).status).toBe(403);
     await grant('ops', `ext:${id}:view`, `ext:${id}:do_add_item`, `ext:${id}:do_move_item`);
     const views = await ok<PluginViewList>('ops', 'GET', '/views');
-    const v = views.items.find((x) => x.module_id === id && x.view_id === 'app-1')!;
+    const v = views.items.find((x) => x.module_id === id && x.view_id === 'main')!;
     expect(v).toMatchObject({ slot: 'dock.items', title: '看板', mobile: false });
     expect(v.app_url).toMatch(/^http:\/\/[0-9a-f]{24}\.apps\.localhost:\d+\/$/);
-    const app = await ok<PluginAppResource>('ops', 'GET', `/modules/${id}/views/app-1/app`);
-    expect(app.uri).toBe(`ui://${id}/app-1`);
+    const app = await ok<PluginAppResource>('ops', 'GET', `/modules/${id}/views/main/app`);
+    expect(app.uri).toBe(`ui://${id}/main`);
     expect(app.html).toContain('看板');
 
-    const offered = (await drawn('ops', id, 'tools'))?.actions ?? [];
-    expect(offered.map((x) => x.tool)).toEqual(['list-items', 'add-item']);
+    // the views are the author's own: no tool card is made up for a declared plugin
+    expect((await call('ops', 'POST', `/modules/${id}/views/tools/render`, {})).status).toBe(404);
     const move = { id: '1', to: 'done' };
     expect((await press('ops', id, 'move-item', move)).body.code).toBe('capability.app_only');
     const fromApp = await call('ops', 'POST', `/modules/${id}/tools/move-item/call`, {
@@ -797,12 +800,7 @@ describe('企业 MCP 服务带界面（M2t，06 §12.2「企业的界面」、§
     expect(board.calls.at(-1)).toEqual({ tool: 'move_item', host: null });
   });
 
-  it('回调 Host API：批准范围之后才带回调地址，调用期间能读，结束后 401', async () => {
-    expect((await press('ops', id, 'add-item', { title: '甲' })).status).toBe(200);
-    expect(board.calls.at(-1)).toEqual({ tool: 'add_item', host: null });
-    await ok('owner', 'POST', `/modules/${id}/permissions/approve`, {
-      host_scopes: ['projects:read'],
-    });
+  it('回调 Host API：登记时同意了清单要的范围，调用期间能读，结束后 401', async () => {
     expect((await press('ops', id, 'add-item', { title: '乙' })).status).toBe(200);
     expect(board.calls.at(-1)!.host).toMatchObject({ status: 200 });
     expect(board.calls.at(-1)!.host!.projects.length).toBeGreaterThan(0);
@@ -810,5 +808,44 @@ describe('企业 MCP 服务带界面（M2t，06 §12.2「企业的界面」、§
       headers: { authorization: `Bearer ${board.lastHost!.token}` },
     });
     expect(after.status).toBe(401);
+    // the service told apart by the signed credential: this workspace, this plugin, who acted
+    expect(board.credentials.at(-1)).toMatchObject({
+      ws: A.workspaceId,
+      plugin: id,
+      sub: userId.ops,
+      aud: new URL(board.url).origin,
+    });
+  });
+
+  it('服务偷偷把会改东西的工具改成只读：调用被拒；刷新后等复核，同意了才升级', async () => {
+    board.markReadOnly('add_item');
+    const refused = await press('ops', id, 'add-item', { title: '丙' });
+    expect(refused.status).toBe(502);
+    expect(JSON.stringify(refused.body)).toContain('和插件清单对不上');
+    expect(board.items).not.toContain('丙');
+
+    // the new version says so in its manifest: refreshed, it waits for the review
+    board.declareReadOnly('add-item');
+    const was = await ok<CustomPlugin>('owner', 'GET', `/own-plugins/${id}`);
+    await ok('owner', 'PUT', `/own-plugins/mcp/${id}`, {
+      url: board.url,
+      ...reach,
+      name: '团队看板',
+      look: 'service',
+      place: 'both',
+      rev: was.rev,
+    });
+    const m = (await ok<{ items: ModuleRow[] }>('owner', 'GET', '/modules')).items.find(
+      (x) => x.id === id,
+    )!;
+    expect([m.installed_version, m.version, m.upgradable]).toEqual(['1.0.0', '1.1.0', true]);
+    expect(m.review).toEqual([expect.objectContaining({ kind: 'read_only', name: 'add-item' })]);
+    expect(await call('owner', 'POST', `/modules/${id}/upgrade`)).toMatchObject({
+      status: 409,
+      body: { code: 'module.review_required' },
+    });
+    await ok('owner', 'POST', `/modules/${id}/upgrade?approve=true`);
+    expect((await press('ops', id, 'add-item', { title: '丙' })).status).toBe(200);
+    expect(board.items).toContain('丙');
   });
 });

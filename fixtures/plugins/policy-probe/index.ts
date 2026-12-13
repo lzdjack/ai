@@ -23,7 +23,7 @@ export default {
         type: 'object',
         properties: {
           base_url: { type: 'string', title: '服务地址' },
-          my_token: { type: 'string', format: 'secret', title: '访问令牌', scope: 'user' },
+          my_token: { type: 'string', format: 'secret', title: '访问令牌', scope: 'user', purpose: '以本人身份调用' },
           note: { type: 'string', title: '备注' },
         },
         required: ['base_url', 'my_token'],

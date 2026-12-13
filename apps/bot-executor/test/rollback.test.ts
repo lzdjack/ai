@@ -15,6 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { rollbackHandlers } from '../src/release/rollback-steps.ts';
 import type { ReleaseStepDeps } from '../src/release/steps.ts';
 import type { StepResult } from '../src/runner/loop.ts';
+import { sealedOpener } from '../src/runner/sealed.ts';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-rollback-'));
 const keyFile = path.join(tmp, 'release.pem');
@@ -61,18 +62,25 @@ beforeAll(() => {
   const keys = crypto.generateKeyPairSync('x25519');
   fs.writeFileSync(keyFile, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }));
   const pub = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const transport = {
+    fetchStepSecrets: async () =>
+      sealToRunner(pub, 'fp', 'secret', {
+        plugin_id: 'p',
+        config: {},
+        credential: {},
+        personal: {},
+      }),
+    // 数据加密 off: nothing sealed to the workspace key
+    sealedKeys: async () => ({
+      runner: { name: '', workspace_name: '' },
+      workspace_key: null,
+      personal: [],
+    }),
+  };
   handlers = rollbackHandlers({
-    transport: {
-      fetchStepSecrets: async () =>
-        sealToRunner(pub, 'fp', 'secret', {
-          plugin_id: 'p',
-          config: {},
-          credential: {},
-          personal: {},
-        }),
-    },
+    transport,
     creds: {},
-    keyFile,
+    sealed: sealedOpener({ transport: transport as never, creds: {} as never, keyFile }),
     plugins: new Map([['p', { manifest: { id: 'p', category: 'release' }, rollback }]]),
   } as unknown as ReleaseStepDeps);
 });

@@ -15,7 +15,7 @@ import { and, count, eq, isNull } from 'drizzle-orm';
 import { deployDemoEnv } from '../fixtures/env.ts';
 import { withSim } from '../fixtures/lib.ts';
 import { botToken, seedDemoRepos } from '../fixtures/seed.ts';
-import { setupDemoProject } from './demo-project.ts';
+import { ensurePlugin, setupDemoProject } from './demo-project.ts';
 import { fail, sec, startHarness, waitFor } from './harness.ts';
 
 type Json = Record<string, unknown>;
@@ -76,6 +76,8 @@ await withSim(c, async (simBase) => {
       botToken: await botToken(simBase),
       testEnvUrl: env.url,
     });
+    await ensurePlugin(call, ws, 'connector-jira');
+    await ensurePlugin(call, ws, 'connector-tita');
     const conns = (await call('GET', `${ws}/connectors`)).items as Json[];
     const conn =
       conns.find(

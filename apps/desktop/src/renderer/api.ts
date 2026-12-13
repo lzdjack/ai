@@ -3,6 +3,11 @@
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import type {
+  ReleaseRunnerKeyList,
+  DomainJoin,
+  RegisterResult,
+  PluginMarket,
+  PluginMarketList,
   Bootstrap,
   ResetLink,
   ResetLinkPreview,
@@ -29,6 +34,7 @@ import type {
   ReleaseList,
   MergeReviewRequest,
   PersonalAccountRow,
+  ApprovalRequest,
   RetestRequest,
   StartTestReleaseRequest,
   EnvironmentRow,
@@ -36,6 +42,7 @@ import type {
   Me,
   UpdatePreferencesRequest,
   PluginInfo,
+  ModuleExecutorList,
   ModuleList,
   ModuleRow,
   RecommendedModuleList,
@@ -44,6 +51,8 @@ import type {
   OtpRequest,
   ReleaseConfigRequest,
   ReleaseSettingsView,
+  EvidenceRetentionPreview,
+  EvidenceRetentionView,
   RemoteRepo,
   RepoRow,
   MySessions,
@@ -82,6 +91,7 @@ import type {
   RoleRow,
   WorkspaceDetail,
   AdminHandoff,
+  MyGroupList,
   NotificationList,
   McpToolResult,
   PluginAppResource,
@@ -98,6 +108,7 @@ import type {
   PersonalAccountCheck,
   RevokeRunnerResult,
   RunnerEnrollment,
+  CreateThisComputerRequest,
   RunnerStep,
   RunnerSummary,
   SkillAiDraft,
@@ -107,6 +118,9 @@ import type {
   CodeService,
   CodeSourceCheck,
   SetCodeSourceRequest,
+  SsoClient,
+  SsoSignIn,
+  SsoStart,
 } from '@cloudcraft/core-protocol';
 import type {
   IntakeCalls,
@@ -122,6 +136,13 @@ import type {
   SkillCalls,
 } from '@cloudcraft/workbench-ui';
 import { host } from './host.ts';
+import {
+  sealedCredential,
+  sealedDeployEnv,
+  sealedEnvSecret,
+  sealedPersonal,
+  sealedSettings,
+} from './sealing.ts';
 
 const KEY = 'cc.session';
 
@@ -268,6 +289,12 @@ const signedIn = (t: TokenPair, remember = true) =>
 export const api = {
   /** 企业管理后台 ↗: a 60-second one-time code for `/admin/#token=…` (06 §10.1) */
   adminHandoff: (ws: string) => call<AdminHandoff>('POST', `/v1/workspaces/${ws}/admin-handoff`),
+  /** 集团管理后台 ↗ (M3q): the groups the person looks after or is asked to, and a code for one */
+  myGroups: () => call<MyGroupList>('GET', '/v1/me/groups').then((r) => r.items),
+  groupHandoff: (org: string) => call<AdminHandoff>('POST', `/v1/groups/${org}/admin-handoff`),
+  /** 「使用这台电脑」 (M3j): a one-time token for one of this computer's personal executors */
+  thisComputer: (ws: string, b: CreateThisComputerRequest) =>
+    call<RunnerEnrollment>('POST', `/v1/workspaces/${ws}/runners/this-computer`, b),
   /** 「我的账号」 language and skin, kept on the account */
   setPreferences: (b: UpdatePreferencesRequest) => call<Me>('PATCH', '/v1/me/preferences', b),
   hasSession: () => !!session,
@@ -289,6 +316,15 @@ export const api = {
     const t = await call<TokenPair>('POST', '/v1/auth/login', { email, password });
     save((session = { access: t.access_token, refresh: t.refresh_token, remember }));
   },
+  /** 用单点登录 (M3p): the company's sign-in page for the address */
+  ssoStart: (email: string, client: SsoClient, code_challenge: string) =>
+    call<SsoStart>('POST', '/v1/auth/sso/start', { email, client, code_challenge }),
+  /** the code back from the browser and the verifier kept here: signed in */
+  async ssoExchange(code: string, code_verifier: string) {
+    const r = await call<SsoSignIn>('POST', '/v1/auth/sso/exchange', { code, code_verifier });
+    signedIn(r.tokens);
+    return r;
+  },
   requestCode: (email: string, purpose: OtpRequest['purpose']) =>
     call<unknown>('POST', '/v1/auth/otp', { email, purpose }).then(() => undefined),
   async resetPassword(v: ResetPasswordRequest) {
@@ -303,7 +339,7 @@ export const api = {
     workspaceName: string;
     invitation?: string;
   }) {
-    const r = await call<{ tokens: TokenPair }>('POST', '/v1/auth/register', {
+    const r = await call<RegisterResult>('POST', '/v1/auth/register', {
       email: v.email,
       ...(v.code ? { code: v.code } : {}),
       password: v.password,
@@ -318,8 +354,11 @@ export const api = {
         remember: true,
       }),
     );
+    return r;
   },
   me: () => call<Me>('GET', '/v1/me'),
+  // 同域同事自动加入: withdraw the request waiting for an admin
+  withdrawDomainJoin: () => call<DomainJoin>('DELETE', '/v1/me/domain-join'),
   otherSessions: () => call<MySessions>('GET', '/v1/me/sessions').then((r) => r.others),
   async changePassword(body: ChangePasswordRequest) {
     // a token about to expire is renewed first: no refresh may overlap the change
@@ -372,11 +411,23 @@ interface Page<T> {
 export function onboardingCalls(ws: string): OnboardingCalls {
   const w = `/v1/workspaces/${ws}`;
   return {
-    plugins: () => call<Page<PluginInfo>>('GET', '/v1/plugins').then((r) => r.items),
+    plugins: () => call<Page<PluginInfo>>('GET', `${w}/plugins`).then((r) => r.items),
     connectors: () => call<Page<ConnectorRow>>('GET', `${w}/connectors`).then((r) => r.items),
-    verify: (v) => call<VerifyResult>('POST', `${w}/connectors/verify`, v),
-    createConnector: (v) => call<ConnectorRow>('POST', `${w}/connectors`, v),
-    updateConnector: (id, body) => call<ConnectorRow>('PATCH', `${w}/connectors/${id}`, body),
+    verify: async (v) =>
+      call<VerifyResult>('POST', `${w}/connectors/verify`, {
+        ...v,
+        credential: await sealedCredential(ws, 'connector', v.credential),
+      }),
+    createConnector: async (v) =>
+      call<ConnectorRow>('POST', `${w}/connectors`, {
+        ...v,
+        credential: await sealedCredential(ws, 'connector', v.credential),
+      }),
+    updateConnector: async (id, body) =>
+      call<ConnectorRow>('PATCH', `${w}/connectors/${id}`, {
+        ...body,
+        credential: await sealedCredential(ws, 'connector', body.credential),
+      }),
     deleteConnector: (id) => call<DeleteResult>('DELETE', `${w}/connectors/${id}`),
     remoteRepos: (id, q) =>
       call<Page<RemoteRepo>>(
@@ -389,6 +440,22 @@ export function onboardingCalls(ws: string): OnboardingCalls {
       ),
     repos: () => call<Page<RepoRow>>('GET', `${w}/repos`).then((r) => r.items),
     updateRepo: (id, body) => call<RepoRow>('PATCH', `${w}/repos/${id}`, body),
+    deleteRepo: (id) => call<DeleteResult>('DELETE', `${w}/repos/${id}`),
+    operationLogs: (q) => {
+      const qs = new URLSearchParams(
+        Object.entries(q).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])),
+      ).toString();
+      return call<OpLogList>('GET', `${w}/operation-logs${qs ? `?${qs}` : ''}`);
+    },
+    restorePreview: (id) =>
+      call<RestorePreview>('GET', `${w}/operation-logs/${id}/restore-preview`),
+    restoreOperation: (id, state_digest, key) =>
+      call<RestoreResult>(
+        'POST',
+        `${w}/operation-logs/${id}/restore`,
+        { state_digest },
+        { 'idempotency-key': key },
+      ),
     branches: (id, q) =>
       call<Page<RemoteBranch>>(
         'GET',
@@ -401,12 +468,20 @@ export function onboardingCalls(ws: string): OnboardingCalls {
       call<EnvironmentRow>('POST', `${w}/projects/${id}/environments`, v),
     envAccounts: (id) =>
       call<Page<EnvAccountRow>>('GET', `${w}/projects/${id}/env-accounts`).then((r) => r.items),
-    createEnvAccount: (id, env, body) =>
-      call('POST', `${w}/projects/${id}/environments/${env}/accounts`, body),
-    tryEnvAccount: (id, env, body) =>
-      call('POST', `${w}/projects/${id}/environments/${env}/accounts/try`, body),
-    updateEnvAccount: (id, account, body) =>
-      call('PATCH', `${w}/projects/${id}/env-accounts/${account}`, body),
+    createEnvAccount: async (id, env, body) =>
+      call(
+        'POST',
+        `${w}/projects/${id}/environments/${env}/accounts`,
+        await sealedEnvSecret(ws, body),
+      ),
+    tryEnvAccount: async (id, env, body) =>
+      call(
+        'POST',
+        `${w}/projects/${id}/environments/${env}/accounts/try`,
+        await sealedEnvSecret(ws, body),
+      ),
+    updateEnvAccount: async (id, account, body) =>
+      call('PATCH', `${w}/projects/${id}/env-accounts/${account}`, await sealedEnvSecret(ws, body)),
     deleteEnvAccount: (id, account) =>
       call<unknown>('DELETE', `${w}/projects/${id}/env-accounts/${account}`),
     healthCheck: () => call<HealthCheckResponse>('POST', `${w}/onboarding/health-check`),
@@ -531,7 +606,14 @@ export function platformCalls(ws: string): PlatformCalls {
       call<{ items: RunnerStep[] }>('GET', `${w}/runners/${id}/steps`).then((r) => r.items),
     opsMetrics: () => call<OpsMetrics>('GET', `${w}/ops/metrics`),
     accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
-    saveAccount: (id, credential) => call<unknown>('PUT', `${w}/me/accounts/${id}`, { credential }),
+    saveAccount: async (id, credential, keyIds) =>
+      call<unknown>('PUT', `${w}/me/accounts/${id}`, {
+        credential: await sealedPersonal(ws, id, credential, keyIds),
+      }),
+    accountRunners: (id) =>
+      call<ReleaseRunnerKeyList>('GET', `${w}/encryption/release-runners?connector_id=${id}`).then(
+        (r) => r.items,
+      ),
     verifyAccount: (id) => call<PersonalAccountCheck>('POST', `${w}/me/accounts/${id}/verify`),
     removeAccount: (id) => call<unknown>('DELETE', `${w}/me/accounts/${id}`),
     capabilities: () => call<MyCapabilities>('GET', `${w}/me/capabilities`),
@@ -583,8 +665,16 @@ export function pluginCalls(ws: string): PluginCalls {
         'GET',
         `${w}/modules/${encodeURIComponent(id)}/settings${projectId ? `?project_id=${projectId}` : ''}`,
       ),
-    saveSettings: (id, body) =>
-      call<PluginSettingsView>('PUT', `${w}/modules/${encodeURIComponent(id)}/settings`, body),
+    saveSettings: async (id, body) =>
+      call<PluginSettingsView>(
+        'PUT',
+        `${w}/modules/${encodeURIComponent(id)}/settings`,
+        await sealedSettings(ws, id, body, () =>
+          call<PluginSettingsView>('GET', `${w}/modules/${encodeURIComponent(id)}/settings`).then(
+            (v) => v.fields.filter((f) => f.secret).map((f) => f.key),
+          ),
+        ),
+      ),
   };
 }
 
@@ -612,14 +702,37 @@ export function marketCalls(ws: string): MarketCalls {
   const of = (id: string) => `${w}/${encodeURIComponent(id)}`;
   const at = (rev: number | null) => (rev === null ? '' : `?rev=${rev}`);
   const { settings, saveSettings } = pluginCalls(ws);
+  const mk = `/v1/workspaces/${ws}/plugin-markets`;
   return {
     settings,
     saveSettings,
     own: ownPluginCalls(ws),
+    publish: {
+      one: (id) =>
+        call<CustomPlugin>('GET', `/v1/workspaces/${ws}/own-plugins/${encodeURIComponent(id)}`),
+      setVisibility: (id, body) =>
+        call<CustomPlugin>(
+          'PUT',
+          `/v1/workspaces/${ws}/own-plugins/${encodeURIComponent(id)}/visibility`,
+          body,
+        ),
+      people: () => intakeCalls(ws).people(),
+    },
     modules: () => call<ModuleList>('GET', w),
-    install: (id, body) => call<ModuleRow>('POST', `${of(id)}/install`, body),
+    install: async (id, body) =>
+      call<ModuleRow>('POST', `${of(id)}/install`, await sealedDeployEnv(ws, id, body)),
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),
-    upgrade: (id, rev) => call<ModuleRow>('POST', `${of(id)}/upgrade${at(rev)}`),
+    executors: () =>
+      call<ModuleExecutorList>('GET', `/v1/workspaces/${ws}/module-executors`).then((l) => l.items),
+    setRuntime: async (id, body) =>
+      call<ModuleRow>('PUT', `${of(id)}/runtime`, await sealedDeployEnv(ws, id, body)),
+    upgrade: (id, rev, approve) => {
+      const q = new URLSearchParams({
+        ...(rev === null ? {} : { rev: String(rev) }),
+        ...(approve ? { approve: 'true' } : {}),
+      }).toString();
+      return call<ModuleRow>('POST', `${of(id)}/upgrade${q ? `?${q}` : ''}`);
+    },
     approve: (id, body) => call<ModuleRow>('POST', `${of(id)}/permissions/approve`, body),
     setAssistantReads: (id, body) => call<ModuleRow>('PUT', `${of(id)}/assistant-reads`, body),
     setPolicy: (id, body) => call<ModuleRow>('PUT', `${of(id)}/install-policy`, body),
@@ -636,6 +749,10 @@ export function marketCalls(ws: string): MarketCalls {
       };
     },
     uninstall: (id, rev) => call<ModuleRow>('DELETE', `${of(id)}${at(rev)}`),
+    markets: () => call<PluginMarketList>('GET', mk),
+    addMarket: (body) => call<PluginMarket>('POST', mk, body),
+    syncMarket: (id) => call<PluginMarket>('POST', `${mk}/${encodeURIComponent(id)}/sync`),
+    removeMarket: (id, rev) => call<void>('DELETE', `${mk}/${encodeURIComponent(id)}?rev=${rev}`),
   };
 }
 
@@ -761,12 +878,16 @@ export function deliveryCalls(ws: string) {
     reviewMerge: (id: string, body: MergeReviewRequest) =>
       call<unknown>('POST', `${d(id)}/merge-review`, body),
     retest: (id: string, body: RetestRequest) => call<unknown>('POST', `${d(id)}/retest`, body),
+    approve: (id: string, body: ApprovalRequest) =>
+      call<unknown>('POST', `${d(id)}/approval`, body),
     requestMain: (id: string) => call<unknown>('POST', `${d(id)}/main`),
     releaseProd: (id: string) => call<unknown>('POST', `${d(id)}/production`),
     retry: (id: string, node_key: string) => call<unknown>('POST', `${d(id)}/retry`, { node_key }),
     accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
-    saveAccount: (connectorId: string, credential: Record<string, string>) =>
-      call<unknown>('PUT', `${w}/me/accounts/${connectorId}`, { credential }),
+    saveAccount: async (connectorId: string, credential: Record<string, string>) =>
+      call<unknown>('PUT', `${w}/me/accounts/${connectorId}`, {
+        credential: await sealedPersonal(ws, connectorId, credential),
+      }),
     /** people who can retest; empty when the caller may not list members */
     members: () =>
       call<Page<{ user_id: string; display_name: string; status: string }>>(
@@ -791,6 +912,15 @@ export function settingsCalls(ws: string): SettingsCalls {
     releaseSettings: (id) => call<ReleaseSettingsView>('GET', `${w}/projects/${id}/release-config`),
     saveReleaseConfig: (id, body: ReleaseConfigRequest) =>
       call<unknown>('PUT', `${w}/projects/${id}/release-config`, body),
+    evidenceRetention: (id) =>
+      call<EvidenceRetentionView>('GET', `${w}/projects/${id}/evidence-retention`),
+    previewEvidenceRetention: (id, q) =>
+      call<EvidenceRetentionPreview>(
+        'GET',
+        `${w}/projects/${id}/evidence-retention/preview?${new URLSearchParams({ keep_days: String(q.keep_days), keep_from: q.keep_from })}`,
+      ),
+    saveEvidenceRetention: (id, body) =>
+      call<EvidenceRetentionView>('PUT', `${w}/projects/${id}/evidence-retention`, body),
     members: deliveryCalls(ws).members,
     codeServices: () => call<Page<CodeService>>('GET', `${w}/code-services`).then((r) => r.items),
     setCodeSource: (id, body: SetCodeSourceRequest) =>
@@ -808,20 +938,5 @@ export function settingsCalls(ws: string): SettingsCalls {
     activateWorkflowVersion: (id, vid, rev) =>
       call<WorkflowTemplateView>('POST', `${wf(id)}/versions/${vid}/activate`, { rev }),
     projectSkills: (id) => call<ProjectSkillList>('GET', `${w}/projects/${id}/skills`),
-    operationLogs: (q) => {
-      const qs = new URLSearchParams(
-        Object.entries(q).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])),
-      ).toString();
-      return call<OpLogList>('GET', `${w}/operation-logs${qs ? `?${qs}` : ''}`);
-    },
-    restorePreview: (id) =>
-      call<RestorePreview>('GET', `${w}/operation-logs/${id}/restore-preview`),
-    restoreOperation: (id, state_digest, key) =>
-      call<RestoreResult>(
-        'POST',
-        `${w}/operation-logs/${id}/restore`,
-        { state_digest },
-        { 'idempotency-key': key },
-      ),
   };
 }

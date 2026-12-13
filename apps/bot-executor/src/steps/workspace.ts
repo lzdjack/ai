@@ -6,10 +6,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RepoSpec, StepAssignment } from '@cloudcraft/core-protocol';
-import type { SubmitDelivery, SubmitDiagnosis } from '@cloudcraft/mcp-tool-host';
+import type { Repro, SubmitDelivery, SubmitDiagnosis } from '@cloudcraft/mcp-tool-host';
 import type { GitAuth } from '../runner/credentials.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
-import type { Mount } from '../sandbox/docker.ts';
+import type { Mount, Sandbox } from '../sandbox/sandbox.ts';
 import { repoAtlas, type Atlas, type AtlasLimits } from './atlas.ts';
 import { BOT_AUTHOR, clone, git } from './git.ts';
 import { SECTION_BYTES } from './step-log.ts';
@@ -28,8 +28,14 @@ export interface RepoChange {
 export interface WorkspaceState {
   branch: string;
   mounts: Mount[];
+  /** the fix branch had no commit of its own when the workspace was prepared */
+  clean?: boolean;
+  /** the bug was shown before any code changed (repro-gate.ts) */
+  repro?: Repro;
   /** set by the AI node: what the model delivered and what the host committed */
   delivery?: SubmitDelivery;
+  /** the AI step the delivery or diagnosis is of */
+  by?: string;
   /** instead of a delivery: no code has to change */
   diagnosis?: SubmitDiagnosis;
   changes?: RepoChange[];
@@ -39,7 +45,7 @@ export interface WorkspaceState {
 
 export interface Workspace {
   dir: string;
-  /** mounted at /work */
+  /** the workspace mount ($CC_WORK) */
   workDir: string;
   repos: RepoSpec[];
   state: WorkspaceState;
@@ -47,7 +53,7 @@ export interface Workspace {
 }
 
 export interface WorkspaceOptions {
-  image: string;
+  sandbox: Sandbox;
   root: string;
   cacheRoot: string;
   gitAuth: GitAuth;
@@ -115,6 +121,8 @@ export class Workspaces {
     for (const r of step.repos) {
       const auth = { ...(await this.o.gitAuth(step, r)), signal };
       auths.set(r.name, auth);
+      // a retried step finds what the failed try already cloned
+      fs.rmSync(path.join(workDir, r.name), { recursive: true, force: true });
       await clone(r.clone_url, r.ref, path.join(workDir, r.name), auth);
     }
     const onRemote = async (name: string) => {
@@ -165,7 +173,7 @@ export class Workspaces {
     }
 
     const deps = await installRoundDeps({
-      image: this.o.image,
+      sandbox: this.o.sandbox,
       workDir,
       repos: step.repos.map((r) => r.name),
       cacheRoot: this.o.cacheRoot,
@@ -186,7 +194,12 @@ export class Workspaces {
       fs.appendFileSync(path.join(workDir, r.name, '.git', 'info', 'exclude'), '\nnode_modules/\n');
     fs.writeFileSync(
       path.join(dir, 'state.json'),
-      JSON.stringify({ branch, mounts: deps.mounts, atlas }),
+      JSON.stringify({
+        branch,
+        mounts: deps.mounts,
+        atlas,
+        clean: !pushed.length,
+      } satisfies WorkspaceState),
     );
     return { ws: this.open(dir, step.repos)!, timings };
   }
@@ -212,6 +225,35 @@ export async function commitChanges(ws: Workspace, message: string): Promise<Rep
     }
   }
   return changesOf(ws);
+}
+
+/** The commit each repo is at. */
+export async function headsOf(ws: Workspace): Promise<Record<string, string>> {
+  const heads: Record<string, string> = {};
+  for (const r of ws.repos)
+    heads[r.name] = (await git(path.join(ws.workDir, r.name), ['rev-parse', 'HEAD'])).trim();
+  return heads;
+}
+
+/**
+ * Puts the repos back to `heads`: a step that may not change code leaves none behind, whatever its
+ * engine wrote or committed. Returns the files that were changed.
+ */
+export async function undoChanges(ws: Workspace, heads: Record<string, string>): Promise<string[]> {
+  const undone: string[] = [];
+  for (const r of ws.repos) {
+    const dir = path.join(ws.workDir, r.name);
+    const head = heads[r.name]!;
+    const listed = [
+      await git(dir, ['diff', '--name-only', '--no-renames', '-z', head]),
+      await git(dir, ['ls-files', '--others', '--exclude-standard', '-z']),
+    ];
+    const files = [...new Set(listed.flatMap((x) => x.split('\0').filter(Boolean)))];
+    await git(dir, ['checkout', '-q', '-f', '-B', ws.state.branch, head]);
+    await git(dir, ['clean', '-fdq']);
+    undone.push(...files.map((f) => `${r.name}/${f}`));
+  }
+  return undone;
 }
 
 /** What the fix branch changes against the base ref, per repo; repos without a change are left out. */
@@ -274,3 +316,83 @@ export const diagnosisChanges = (changes: RepoChange[], tests: string[]) =>
       .filter((f) => !(f.startsWith('A ') && tests.includes(`${c.repo}/${f.slice(2)}`)))
       .map((f) => `${c.repo}/${f.slice(2)}`),
   );
+
+const MERGING = (dir: string) => fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD'));
+const conflicted = async (dir: string) =>
+  (await git(dir, ['diff', '--name-only', '--diff-filter=U', '-z'])).split('\0').filter(Boolean);
+
+/**
+ * Merges another branch into the checkout without committing it (06 §6.5): main into fix/ after a
+ * main_conflict, or the test branch into a port/ branch. `from` maps a repo to the branch (as fetched
+ * with the clone, origin/<branch>). Returns the files left in conflict per repo; a repo the branch is
+ * already in is left out, one merged before this run (a step run again) keeps its merge.
+ */
+export async function startMerge(
+  ws: Workspace,
+  from: Record<string, string>,
+): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+  for (const r of ws.repos) {
+    const ref = from[r.name];
+    if (!ref) continue;
+    const dir = path.join(ws.workDir, r.name);
+    if (!MERGING(dir)) {
+      try {
+        await git(dir, ['merge-base', '--is-ancestor', `origin/${ref}`, 'HEAD']);
+        continue;
+      } catch {
+        /* not in yet */
+      }
+      try {
+        await git(dir, [...BOT_AUTHOR, 'merge', '-q', '--no-ff', '--no-commit', `origin/${ref}`]);
+      } catch {
+        /* conflicts stay in the work tree for the engine */
+      }
+    }
+    out[r.name] = await conflicted(dir);
+  }
+  return out;
+}
+
+const MARKER = /^(<{7}|>{7}) /m;
+
+/**
+ * Commits the merges startMerge left, once nothing is in conflict any more: the files the engine left
+ * with a conflict marker in them, as repo/path (nothing committed then).
+ */
+export async function finishMerge(ws: Workspace, message: string): Promise<string[]> {
+  const left: string[] = [];
+  for (const r of ws.repos) {
+    const dir = path.join(ws.workDir, r.name);
+    if (!MERGING(dir)) continue;
+    const files = (await git(dir, ['diff', '--name-only', '-z', 'HEAD'])).split('\0');
+    for (const f of [...new Set([...files, ...(await conflicted(dir))])].filter(Boolean)) {
+      const file = path.join(dir, f);
+      if (fs.existsSync(file) && MARKER.test(fs.readFileSync(file, 'utf8')))
+        left.push(`${r.name}/${f}`);
+    }
+  }
+  if (left.length) return left;
+  for (const r of ws.repos) {
+    const dir = path.join(ws.workDir, r.name);
+    if (!MERGING(dir)) continue;
+    await git(dir, ['add', '-A']);
+    await git(dir, [...BOT_AUTHOR, 'commit', '-qm', message]);
+  }
+  return [];
+}
+
+/** What resolving the conflicts changed against git's own merge (git show --remerge-diff), per repo. */
+export async function resolutionOf(ws: Workspace, limit = 60_000): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const r of ws.repos) {
+    const dir = path.join(ws.workDir, r.name);
+    const parents = (await git(dir, ['rev-list', '--parents', '-n', '1', 'HEAD']))
+      .trim()
+      .split(' ');
+    if (parents.length < 3) continue;
+    const d = await git(dir, ['show', '--remerge-diff', '--format=', 'HEAD']);
+    if (d.trim()) out[r.name] = d.length > limit ? `${d.slice(0, limit)}\n…` : d;
+  }
+  return out;
+}

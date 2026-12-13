@@ -20,6 +20,7 @@ import {
   RefreshIcon,
   RocketIcon,
   ScrollArea,
+  SparkFillIcon,
   ServerIcon,
   UndoIcon,
   Avatar,
@@ -27,13 +28,14 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
 import { BundleGraph } from './bundle-view.tsx';
-import type { ReleaseVM, StepTone, TagTone } from './release-map.ts';
+import { fieldsOf } from './onboarding-drawers.tsx';
+import type { ReleaseVM, ResolutionFile, StepTone, TagTone } from './release-map.ts';
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
 const Tag = (p: { tone: TagTone; children: ReactNode }) => (
   <span className={`wb-tag is-${p.tone}`}>{p.children}</span>
 );
-const Ck = (p: { tone: 'ok' | 'blue' | 'warn' | 'off'; children?: ReactNode }) => (
+const Ck = (p: { tone: 'ok' | 'blue' | 'warn' | 'red' | 'off'; children?: ReactNode }) => (
   <span className={`wb-ck is-${p.tone}`}>
     {p.children ?? (p.tone === 'ok' ? <CheckIcon width={11} height={11} /> : null)}
   </span>
@@ -86,6 +88,13 @@ export interface ReleaseActions {
   onAccount: (which: 'provider' | 'code') => void;
   /** 看回滚详情 ›: the emergency rollback page on that rollback, when its plugin is on */
   onRollback?: (id: string) => void;
+  /** an approval step of the template (人工确认) */
+  onApprove: () => void;
+  onRejectApproval: () => void;
+  /** 看改动 ›: the ticket's change */
+  onOpenChange?: () => void;
+  /** 进入工单看第 N 轮 ›: the ticket's conversation, where the next round runs */
+  onOpenTicket?: () => void;
 }
 
 export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
@@ -105,6 +114,11 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             <span className="f11 t3 ell">{s.reviewer.sub}</span>
           </div>
         </div>
+        {s.noteFirst ? (
+          <div className="f12 t2" style={{ marginTop: 12, lineHeight: 1.6 }}>
+            {s.note}
+          </div>
+        ) : null}
         {s.actions ? (
           <>
             <div className="row g8" style={{ marginTop: 12 }}>
@@ -126,6 +140,51 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             </div>
             <AccountLine text={s.actions.account} onChange={() => a.onAccount('code')} />
           </>
+        ) : null}
+        {s.noteFirst ? null : (
+          <div className="f12 t3" style={{ marginTop: 8, lineHeight: 1.6 }}>
+            {s.note}
+          </div>
+        )}
+      </div>
+    );
+  if (s.kind === 'approval')
+    return (
+      <div className="card col wb-side-card is-you">
+        <div className="row g8">
+          <span className="wb-sec grow ell">{s.title}</span>
+          <Tag tone="orange">{s.waiting}</Tag>
+        </div>
+        <div className="row g10 wb-person">
+          <Avatar name={s.approver.who} label={initials(s.approver.who)} size={30} />
+          <div className="col grow" style={{ minWidth: 0 }}>
+            <span className="f13 w6 ell">{s.approver.name}</span>
+            <span className="f11 t3 ell">{s.approver.sub}</span>
+          </div>
+        </div>
+        {s.desc ? (
+          <div className="f12 t2" style={{ marginTop: 12, lineHeight: 1.6 }}>
+            {s.desc}
+          </div>
+        ) : null}
+        {s.canAct ? (
+          <div className="row g8" style={{ marginTop: 12 }}>
+            <Button variant="red" size="lg" onClick={a.onRejectApproval} disabled={a.busy}>
+              <UndoIcon />
+              {t('rel.review.reject')}
+            </Button>
+            <Button
+              variant="pri"
+              size="lg"
+              className="grow"
+              style={{ justifyContent: 'center' }}
+              onClick={a.onApprove}
+              disabled={a.busy}
+            >
+              <CheckBoldIcon />
+              {t('rel.rec.pass')}
+            </Button>
+          </div>
         ) : null}
         <div className="f12 t3" style={{ marginTop: 8, lineHeight: 1.6 }}>
           {s.note}
@@ -159,6 +218,37 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         </div>
       </div>
     );
+  if (s.kind === 'next_round')
+    return (
+      <div className="card col wb-side-card">
+        <div className="row g8">
+          <span className="wb-sec grow">{s.title}</span>
+          {s.tag ? <Tag tone={s.tag.tone}>{s.tag.text}</Tag> : null}
+        </div>
+        <div className="row g10 wb-person">
+          <span className="wb-next-ic">
+            <SparkFillIcon width={15} height={15} />
+          </span>
+          <div className="col grow" style={{ minWidth: 0 }}>
+            <span className="f13 w6 ell">{s.what}</span>
+            <span className="f11 t3 ell">{s.sub}</span>
+          </div>
+        </div>
+        <div className="f12 t2" style={{ marginTop: 10, lineHeight: 1.6 }}>
+          {s.note}
+        </div>
+        <span className="grow" />
+        {a.onOpenTicket ? (
+          <Button
+            size="lg"
+            style={{ justifyContent: 'center', marginTop: 12 }}
+            onClick={a.onOpenTicket}
+          >
+            {s.open}
+          </Button>
+        ) : null}
+      </div>
+    );
   if (s.kind === 'notify')
     return (
       <div className="card col wb-side-card">
@@ -182,7 +272,11 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         {s.hint ? <span className="f12 t3">{s.hint}</span> : null}
       </div>
       <div className={`row g10 wb-person${s.pick ? ' is-pick is-focus' : ''}`}>
-        <Avatar name={s.tester.name} label={initials(s.tester.name)} size={30} />
+        <Avatar
+          name={s.tester.name}
+          label={s.tester.id ? initials(s.tester.name) : '?'}
+          size={30}
+        />
         <div className="col grow" style={{ minWidth: 0 }}>
           <span className="f13 w6">{s.tester.name}</span>
           <span className="f11 t3 ell">{s.tester.sub}</span>
@@ -195,6 +289,11 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
               value={s.tester.id ?? ''}
               onChange={(e) => a.onTester(e.target.value)}
             >
+              {s.tester.id ? null : (
+                <option value="" disabled>
+                  {t('rel.tester.pick')}
+                </option>
+              )}
               {s.pick.options.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
@@ -241,10 +340,92 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   );
 }
 
-function PkgCard({ vm }: { vm: ReleaseVM }) {
+/** What resolving a conflict changed, file by file (PC-发布-测试分支冲突). */
+function Resolution({ f, ours, theirs }: { f: ResolutionFile; ours: string; theirs: string }) {
+  return (
+    <div className="wb-res">
+      <div className="row g8 f12 wb-res-head">
+        <span className="mono w6 grow ell">{f.path}</span>
+        <span className="t3" style={{ flex: 'none' }}>
+          <span className="wb-res-add">+{f.add}</span> <span className="wb-res-del">−{f.del}</span>
+        </span>
+      </div>
+      <div className="mono f12 wb-res-body">
+        {f.lines.map((l, i) => (
+          <div key={i} className={`row g8 wb-res-ln is-${l.kind}`}>
+            <span className="wb-res-sign">
+              {l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ''}
+            </span>
+            <span className="grow ell">{l.text}</span>
+            {l.side ? (
+              <span className="f11 t3 wb-res-side">{l.side === 'ours' ? ours : theirs}</span>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PkgCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
+  const [all, setAll] = useState(false);
   const p = vm.pkg;
+  if (p.kind === 'conflict') {
+    const files = p.port?.files ?? [];
+    const shown = all ? files : files.slice(0, 1);
+    return (
+      <div className="card grow" style={{ padding: '14px 16px 4px', minWidth: 0 }}>
+        <div className="row g8" style={{ marginBottom: 6 }}>
+          <span className="wb-sec" style={{ flex: 'none' }}>
+            {p.title}
+          </span>
+          <span className="f12 t3 mono grow ell" style={{ textAlign: 'right' }}>
+            {p.ref}
+          </span>
+        </div>
+        {p.rows.map((r) => (
+          <div key={r.title} className="row g10 wb-pkg-row">
+            <Ck tone={r.tone}>{r.mark}</Ck>
+            <div className="col grow" style={{ minWidth: 0 }}>
+              <span className="f13 w6">{r.title}</span>
+              <span className="f12 t3 ell">{r.sub}</span>
+            </div>
+          </div>
+        ))}
+        {p.port ? (
+          <>
+            <div className="row g8 wb-res-title">
+              <span className="f13 w6" style={{ flex: 'none' }}>
+                {t('rel.conflict.resolution')}
+              </span>
+              <span className="f12 t3 mono grow ell">{p.port.branch}</span>
+              {files.length > 1 ? (
+                <span className="f12 wb-link" role="button" onClick={() => setAll(!all)}>
+                  {t(all ? 'rel.conflict.fewer' : 'rel.conflict.all', { n: files.length })}
+                </span>
+              ) : null}
+            </div>
+            {shown.length ? (
+              shown.map((f) => (
+                <Resolution
+                  key={f.path}
+                  f={f}
+                  ours={t('rel.conflict.ours')}
+                  theirs={vm.conflictTheirs}
+                />
+              ))
+            ) : (
+              <div className="f12 t3" style={{ padding: '2px 0 10px' }}>
+                {t('rel.conflict.no_resolution')}
+              </div>
+            )}
+          </>
+        ) : null}
+      </div>
+    );
+  }
   if (p.kind === 'failure')
     return (
       <div className="card grow col" style={{ padding: '14px 16px', minWidth: 0 }}>
@@ -284,6 +465,11 @@ function PkgCard({ vm }: { vm: ReleaseVM }) {
             <span className="f13 w6">{r.title}</span>
             <span className="f12 t3 ell">{r.sub}</span>
           </div>
+          {r.change && a.onOpenChange ? (
+            <span className="f12 wb-link" role="button" onClick={a.onOpenChange}>
+              {t('rel.pkg.open_change')}
+            </span>
+          ) : null}
         </div>
       ))}
     </div>
@@ -404,7 +590,7 @@ export function ReleasePanel({
           ))}
         </Card>
         <div className="row g14" style={{ alignItems: 'stretch' }}>
-          <PkgCard vm={vm} />
+          <PkgCard vm={vm} a={a} />
           <SideCard vm={vm} a={a} />
         </div>
         <Card style={{ padding: '12px 16px 4px' }}>
@@ -453,7 +639,7 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         className={`wb-rail-card${r.highlightRecords ? ' is-you' : ''}`}
         style={{ padding: '12px 14px' }}
       >
-        <div className="wb-mini">{t('rel.rec.title')}</div>
+        <div className="wb-mini">{r.title}</div>
         {r.records.length ? (
           r.records.map((x, i) => (
             <div key={i} style={i ? { borderTop: '1px solid var(--hair)' } : undefined}>
@@ -498,24 +684,34 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         ) : (
           <div className="f13 t3">{t('rel.rec.none')}</div>
         )}
+        {r.hint ? (
+          <div className="f12 t3" style={{ marginTop: 2, lineHeight: 1.6 }}>
+            {r.hint}
+          </div>
+        ) : null}
       </Card>
       <Card
         className={`wb-rail-card${r.highlightProd ? ' is-you' : ''}`}
         style={{ padding: '12px 14px' }}
       >
         <div className="wb-mini">{t('rel.gate.title')}</div>
-        {r.gates.map((g, i) => (
+        {r.gates.map((g) => (
           <div key={g.label}>
             <div className="row g8 wb-gate">
-              <Ck tone={g.ok ? 'ok' : 'off'} />
-              <span className={`grow${g.ok ? '' : ' t2'}`}>{g.label}</span>
-              {i === 2 && r.mainRequest ? (
+              <Ck tone={g.ok ? 'ok' : g.you ? 'warn' : 'off'}>{g.you ? '!' : undefined}</Ck>
+              <span
+                className={`grow${g.ok || g.you ? '' : ' t2'}`}
+                style={g.you ? { color: 'var(--ink-orange)' } : undefined}
+              >
+                {g.label}
+              </span>
+              {g.main && r.mainRequest ? (
                 <Button variant="pri" size="sm" onClick={a.onRequestMain} disabled={a.busy}>
                   {r.mainRequest.label}
                 </Button>
               ) : null}
             </div>
-            {i === 2 && r.mainRequest ? (
+            {g.main && r.mainRequest ? (
               <div className="f12 t3 wb-gate-sub">{r.mainRequest.note}</div>
             ) : null}
           </div>
@@ -558,12 +754,6 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   );
 }
 
-/** One field of a personal account form, from the plugin's personal_auth_schema (TypeBox / JSON Schema). */
-function fieldsOf(schema: unknown): string[] {
-  const props = (schema as { properties?: Record<string, unknown> } | null)?.properties ?? {};
-  return Object.keys(props);
-}
-
 /**
  * PC-第一次发布-配账号: the caller's own account on a shared connector, asked for right where the
  * action needs it; saved (after a test login on the server) and the action continues.
@@ -579,7 +769,9 @@ export function AccountDialog(p: {
   onSave: (credential: Record<string, string>) => Promise<void>;
 }) {
   const t = useT();
-  const fields = fieldsOf(p.account.personal_auth_schema);
+  const schema = fieldsOf(p.account.personal_auth_schema);
+  const fields = schema.map(([k]) => k);
+  const titles = Object.fromEntries(schema.map(([k, f]) => [k, f.title]));
   const [v, setV] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -587,7 +779,7 @@ export function AccountDialog(p: {
   const label = (f: string) => {
     const key = `rel.acct.field.${f}`;
     const s = t(key);
-    return s === key ? f : s;
+    return s === key ? (titles[f] ?? f) : s;
   };
   const secret = (f: string) => /pass|token|secret|key/i.test(f);
   const submit = async () => {

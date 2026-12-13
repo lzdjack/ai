@@ -1,10 +1,12 @@
 // Applies advance() to the database (docs/06 §3.6). Runs inside the caller's transaction — the same
 // one as the write that produced the signal — after locking the flow instance row.
+import { deliveryRejected } from '@cloudcraft/core-protocol';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { flowInstances, nodeRuns, rounds } from '../db/schema/index.ts';
 import { NotFoundError, insertRow, updateRow } from '../db/write.ts';
 import { publish } from '../service/changes.ts';
+import { approvalOpened } from '../service/delivery-service.ts';
 import { freezeApprovedRound } from '../service/eval-case-service.ts';
 import { stopRunsOf } from '../service/plugin-run-service.ts';
 import {
@@ -54,6 +56,8 @@ export function workKindFor(node: PlanNode | undefined) {
     return BOT_STEP;
   // a bundle's package publish and dependency upgrade build repository code (04 §5)
   if (kind === 'package_publish' || kind === 'dep_upgrade') return BOT_STEP;
+  // a trial merge, and a test branch's conflict resolved by the Bot on a port/ branch (06 §6.5)
+  if (kind === 'cr_merge' && c.step === 'trial') return BOT_STEP;
   if (kind === 'release_deploy' && RELEASE_SLOTS.has(String(c.slot))) return RELEASE_STEP;
   if (kind === 'cr_merge' && c.step === 'merge') return RELEASE_STEP;
   if (kind === 'plugin_step') return PLUGIN_STEP;
@@ -137,7 +141,11 @@ async function signal(
     {
       status: flow.status as FlowStatus,
       plan: flow.plan as Plan,
-      nodeRuns: runs.map((r) => ({ ...r, error: r.errorRaw })),
+      nodeRuns: runs.map((r) => ({
+        ...r,
+        error: r.errorRaw,
+        rejected: r.errorRaw !== null && deliveryRejected(r.errorRaw),
+      })),
     },
     s,
   );
@@ -160,6 +168,7 @@ async function signal(
           nodeKind: c.nodeKind,
           attemptNo: c.attemptNo,
           autoRetryNo: c.autoRetryNo,
+          autoReturnNo: c.autoReturnNo,
           repoId: c.repoId,
           status: c.status,
           actorUserId: ctx.actorUserId,
@@ -179,6 +188,9 @@ async function signal(
         });
         opened.set(runKey(c), run.id);
         await publishNodeRun(tx, ctx, flow.ticketId, run);
+        const node = (flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey);
+        if (c.status === 'waiting_human' && node?.config?.stage === 'approval')
+          await approvalOpened(tx, ctx, flow, node, run.id);
         break;
       }
       case 'enqueue_work': {

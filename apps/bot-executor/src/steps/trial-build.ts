@@ -1,28 +1,31 @@
 // Trial build (docs/06 §5.3, 07 E1): clone the round's repos on the host, prepare dependencies
-// online, then install and build every repo in a --network=none container. The git credential stays
-// on the host (sent as a header, never written into .git/config or the container).
+// online, then install and build every repo in the sandbox with no network. The git credential stays
+// on the host (sent as a header, never written into .git/config or the sandbox).
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StepAssignment } from '@cloudcraft/core-protocol';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import { installRoundDeps } from '../sandbox/deps.ts';
-import { runContainer } from '../sandbox/docker.ts';
+import { WORK, sh, type Sandbox } from '../sandbox/sandbox.ts';
 import type { GitAuth } from '../runner/credentials.ts';
+import type { SlotPool } from '../runner/slots.ts';
 import { clone } from './git.ts';
 
 const TAIL = 2000;
 const tail = (s: string) => (s.length > TAIL ? s.slice(-TAIL) : s);
 
 export interface TrialBuildOptions {
-  image: string;
-  /** shared dependency caches, keyed by image + lockfile */
+  sandbox: Sandbox;
+  /** shared dependency caches, keyed by sandbox + lockfile */
   cacheRoot: string;
   /** per-step work directories go below this */
   workRoot: string;
   /** credential per repo: an envelope from the server, or the executor's own token (drills) */
   gitAuth: GitAuth;
-  /** labels for every container of this executor (crash cleanup) */
+  /** labels for every run of this executor (crash cleanup) */
   labels?: Record<string, string>;
+  /** each build waits for a build slot (06 §5.3a) */
+  slots: SlotPool;
 }
 
 export function trialBuild(o: TrialBuildOptions): StepHandler {
@@ -41,7 +44,7 @@ export function trialBuild(o: TrialBuildOptions): StepHandler {
       timings.push({ label: 'clone', ms: Date.now() - t0 });
 
       const deps = await installRoundDeps({
-        image: o.image,
+        sandbox: o.sandbox,
         workDir,
         repos: step.repos.map((r) => r.name),
         cacheRoot: o.cacheRoot,
@@ -59,14 +62,16 @@ export function trialBuild(o: TrialBuildOptions): StepHandler {
 
       const builds = [];
       for (const r of step.repos) {
-        const b = await runContainer({
-          image: o.image,
-          network: 'none',
-          mounts: deps.mounts,
-          script: `cd /work/${r.name} && ${r.build_command}`,
-          signal,
-          labels: o.labels,
-        });
+        const b = await o.slots.hold('build', signal, () =>
+          o.sandbox.run({
+            image: 'code',
+            network: 'none',
+            mounts: deps.mounts,
+            script: `cd "$${WORK.env}"/${sh(r.name)} && ${r.build_command}`,
+            signal,
+            labels: o.labels,
+          }),
+        );
         builds.push({
           repo: r.name,
           ok: b.ok,

@@ -1,0 +1,1 @@
+ALTER TABLE "workspace_modules" ADD COLUMN "approved_secrets" text[] DEFAULT '{}'::text[] NOT NULL;

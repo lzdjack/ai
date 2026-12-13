@@ -1,0 +1,97 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>端到端加密 · 移动端</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
+<script>(function(){var q=new URLSearchParams(location.search);var h=document.documentElement;if(q.get('mode')==='dark')h.classList.add('dark');h.classList.add('s-'+(q.get('s')||'def'))})()</script>
+<style>
+.aura{position:absolute;border-radius:50%;background:conic-gradient(from 210deg,#4F8BFF,#9B5CFF,#FF5FA8,#FFB14A,#4FD1FF,#4F8BFF);filter:blur(70px);opacity:.36}
+html.dark .aura{opacity:.46}
+.ring{position:absolute;border-radius:50%;border:1px solid color-mix(in srgb,var(--text) 7%,transparent)}
+.nm{font-family:"Hiragino Sans GB","PingFang SC",sans-serif;font-weight:600;letter-spacing:2.8px;color:var(--text)}
+.sub{font-family:"Optima","Avenir Next",sans-serif;letter-spacing:3.2px;text-transform:uppercase;font-weight:700;background:linear-gradient(90deg,#3B6FE8,#7C4DDB);-webkit-background-clip:text;-webkit-text-fill-color:transparent;opacity:.88}
+html.dark .sub{background:var(--brand-grad);-webkit-background-clip:text;-webkit-text-fill-color:transparent;opacity:.92}
+.pri{background:var(--btn-pri-bg);color:#fff;box-shadow:0 12px 26px -10px color-mix(in srgb,var(--btn-pri-bg) 85%,transparent)}
+.sec{background:var(--fill);color:var(--text)}
+.ib{border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+.ib-b{background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--ink-blue)}
+.hr{height:1px;background:var(--hair)}
+.lnk{color:var(--ink-blue);font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:7px;height:26px;padding:0 12px;border-radius:var(--r-full);font-size:12px;font-weight:600;color:var(--text-2);box-shadow:none!important}
+.lab{font-size:12px;font-weight:600;color:var(--text-2);margin:0 0 6px 2px}
+.inp{height:var(--ctl-lg);border-radius:var(--r-lg);background:var(--well);border:1px solid var(--hair);display:flex;align-items:center;gap:10px;padding:0 14px;font-size:14px;color:var(--text)}
+.inp>i,.inp>svg{color:var(--text-3);flex:none}
+.inp.focus{background:var(--glass-2);border-color:var(--focus-ring);box-shadow:0 0 0 3px var(--focus-halo)}
+.inp.ro{background:transparent;border-color:var(--hair)}
+.dots{letter-spacing:3px;font-size:15px}
+.bd{width:18px;height:18px;border-radius:5px;color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.bd-in{background:linear-gradient(155deg,#3B8BFF,#1D6FE0)}
+.bd-up{background:linear-gradient(155deg,#A86BFF,#6D3DF0)}
+.inp.err{background:color-mix(in srgb,var(--red) 7%,var(--glass-2));border-color:var(--red);box-shadow:0 0 0 3px var(--error-halo)}
+.errt{display:flex;align-items:center;gap:6px;color:var(--ink-red);font-size:12.5px;font-weight:600;margin:8px 0 0 2px}
+.ck{width:18px;height:18px;border-radius:5px;background:var(--btn-pri-bg);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none;position:relative}
+.cbtn{height:28px;padding:0 10px;border-radius:var(--r-sm);background:var(--glass-2);border:1px solid var(--border-ctl);font-size:12px;font-weight:600;color:var(--ink-blue);display:inline-flex;align-items:center;white-space:nowrap;position:relative}
+.cbtn.sent{color:var(--text-3)}
+
+.board{width:1880px;gap:44px}
+.mid{position:absolute;left:0;right:0;display:flex;flex-direction:column;align-items:center}
+.pad{position:absolute;left:22px;right:22px}
+.ctx{border-radius:20px;padding:14px 16px}
+.inp{height:var(--m-input-h);font-size:14.5px}
+.cc-seg-lg{height:var(--m-seg-h)}
+.ck{width:22px;height:22px;border-radius:6px}.ck::before{content:"";position:absolute;inset:-11px}
+.cbtn::before{content:"";position:absolute;inset:-8px -4px;min-height:var(--m-touch)}
+.m-act-row{min-height:var(--m-touch)}
+
+.lockn{display:flex;gap:7px;align-items:flex-start;font-size:12.5px;color:var(--ink-green);line-height:1.5;font-weight:600;margin:8px 2px 0}
+.minfo{border-radius:14px;padding:11px 13px;font-size:12.5px;line-height:1.55;color:var(--text-2);display:flex;gap:8px;background:var(--fill)}
+.mwarn{border-radius:14px;padding:11px 13px;font-size:12.5px;line-height:1.55;color:var(--text-2);display:flex;gap:8px;background:color-mix(in srgb,var(--orange) 10%,var(--glass-2));border:1px solid color-mix(in srgb,var(--orange) 28%,transparent)}
+.mrow{display:flex;align-items:center;gap:11px;padding:0 12px;min-height:60px;position:relative}
+.mrow+.mrow::before{content:"";position:absolute;left:59px;right:0;top:0;height:1px;background:var(--hair)}
+.mi{width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none;background:var(--fill);color:var(--text-2)}
+.fpm{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.fpm span{font-family:ui-monospace,monospace;font-size:18px;font-weight:700;letter-spacing:1.5px;text-align:center;padding:10px 0;border-radius:12px;background:var(--well);border:1px solid var(--hair)}
+.mnote{position:absolute;left:16px;right:16px}
+.av2{flex:none}</style></head><body><div class="board" style="width:1880px;gap:44px">
+<div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="nav"><span class="bk"><i data-i="chevr" data-s="20" style="transform:rotate(180deg)"></i>连接器</span><span style="text-align:center;font-weight:600;font-size:15px">GitLab</span><span aria-hidden="true"></span></div>
+<div class="pad" style="margin-top:6px">
+  <div class="sec2">公司代码库</div>
+  <div class="flb">地址</div><div class="cc-m-input mono" style="font-size:13.5px">https://git.company.com</div>
+  <div class="flb">访问令牌</div><div class="cc-m-input is-focus"><span style="letter-spacing:3px">••••••••••••</span></div>
+  <div class="lockn"><i data-i="lock" data-s="13" data-w="2.4"></i><span>在这台手机上加密后才发出，平台看不到原文</span></div>
+  <div class="minfo" style="margin-top:14px"><i data-i="server" data-s="15" data-w="2" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>试连接交给在线的执行器做，结果会通知你。</span></div>
+</div>
+<div class="dock2 glass"><button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff">保存</button></div><div class="home"></div></div></div><div class="lbl">填连接器令牌<em>在手机上就加密</em></div></div>
+<div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="nav"><span class="bk"><i data-i="chevr" data-s="20" style="transform:rotate(180deg)"></i>我的账号</span><span style="text-align:center;font-weight:600;font-size:15px">个人执行账号</span><span aria-hidden="true"></span></div>
+<div class="pad" style="margin-top:6px">
+  <div class="sec2">先核对发布执行器</div>
+  <div class="card2" style="padding:14px">
+    <div class="f14 w7">发布执行器</div><div class="f12 t3" style="margin-top:3px;line-height:1.5">和那台机器上显示的一致，再把令牌交给它</div>
+    <div class="fpm" style="margin-top:12px"><span>B812</span><span>0D5C</span><span>E7A9</span><span>41F0</span><span>2C6B</span><span>9DA3</span></div>
+  </div>
+  <div class="minfo" style="margin-top:12px"><i data-i="lock" data-s="15" data-w="2" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>你的令牌只加密给这台执行器，托管人和管理员都解不开。</span></div>
+</div>
+<div class="dock2 glass"><button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff">一致，继续填令牌</button>
+<div class="f13 t2" style="text-align:center;min-height:var(--m-touch);display:flex;align-items:center;justify-content:center">不一致</div></div><div class="home"></div></div></div><div class="lbl">个人执行账号<em>先核对发布执行器</em></div></div>
+<div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="nav"><span class="bk"><i data-i="chevr" data-s="20" style="transform:rotate(180deg)"></i>组织</span><span style="text-align:center;font-weight:600;font-size:15px">数据加密</span><span aria-hidden="true"></span></div>
+<div class="pad" style="margin-top:6px">
+  <div class="card2" style="padding:14px"><div class="row g8"><span class="f15 w7 grow">端到端加密</span><span class="tag tg-g">已打开</span></div>
+  <div class="f12 t3" style="margin-top:4px;line-height:1.55">账号和令牌只有本空间的执行器解得开</div></div>
+  <div class="sec2">等核对的执行器<em>1</em></div>
+  <div class="card2" style="padding:2px 0">
+    <div class="mrow"><span class="mi"><i data-i="server" data-s="17" data-w="2"></i></span><div class="col grow" style="min-width:0"><span class="f14 w6 ell">团队执行器 · 上海机房 2</span><span class="f12 t3">今天 10:12 周某登记</span></div><span class="tag tg-o">等核对</span></div>
+  </div>
+  <div class="minfo" style="margin-top:12px"><i data-i="monitor" data-s="15" data-w="2" style="color:var(--text-3);flex:none;margin-top:2px"></i><span>手机上不存空间密钥。核对执行器、请托管人、找回密钥要在电脑上做。</span></div>
+  <div class="sec2">托管人</div>
+  <div class="card2" style="padding:2px 0">
+    <div class="mrow"><span class="av2" style="width:36px;height:36px;border-radius:50%;background:linear-gradient(155deg,#3478F6,#5B21B6);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px">林</span><div class="col grow"><span class="f14 w6">林某（你）</span><span class="f12 t3">恢复码已保存</span></div></div>
+    <div class="mrow"><span class="av2" style="width:36px;height:36px;border-radius:50%;background:linear-gradient(155deg,#F59E0B,#EF4444);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px">周</span><div class="col grow"><span class="f14 w6">周某</span><span class="f12 t3">换了新电脑，还没找回</span></div></div>
+  </div>
+</div><div class="home"></div></div></div><div class="lbl">组织 · 数据加密<em>手机上只能看，不存密钥</em></div></div>
+<div class="col3"><div class="phone"><div class="scr"><div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div><div class="nav"><span class="bk"><i data-i="chevr" data-s="20" style="transform:rotate(180deg)"></i>插件</span><span style="text-align:center;font-weight:600;font-size:15px">需求看板</span><span aria-hidden="true"></span></div>
+<div class="pad" style="margin-top:6px">
+  <div class="mwarn"><i data-i="alert" data-s="15" data-w="2.2" style="color:var(--ink-orange);flex:none;margin-top:2px"></i><span><b>已暂停使用。</b>这个插件由作者托管，端到端加密下拿不到它的访问令牌。改成跑在我们的执行器上就能恢复。</span></div>
+  <div class="sec2">运行在</div>
+  <div class="card2" style="padding:2px 0">
+    <div class="mrow"><span class="mi"><i data-i="globe" data-s="17" data-w="2"></i></span><div class="col grow"><span class="f14 w6">作者的服务器</span><span class="f12 t3">dev-tools 团队托管</span></div><span class="tag tg-n">已暂停</span></div>
+  </div>
+</div>
+<div class="dock2 glass"><button class="bigbtn" style="background:var(--btn-pri-bg);color:#fff">改成跑在我们的执行器上</button></div><div class="home"></div></div></div><div class="lbl">作者托管的插件<em>端到端加密时暂停</em></div></div>
+</div><script src="icons.js"></script></body></html>

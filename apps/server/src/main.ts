@@ -4,10 +4,12 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { databaseUrls, loadConfig } from '@cloudcraft/config';
+import { configureGitAddresses } from '@cloudcraft/kernel-git';
 import { buildApp } from './app.ts';
 import { buildSandboxApp } from './app-sandbox.ts';
 import { createDb } from './db/client.ts';
 import { initInstanceAdmin } from './service/account-service.ts';
+import { addressAllowed, configureOutbound } from './service/outbound.ts';
 import { modelProxy } from './service/model-proxy.ts';
 import {
   accountSettings,
@@ -15,6 +17,7 @@ import {
   appSandboxSettings,
   opsSettings,
   pluginSettings,
+  pushSettings,
   secondReviewSettings,
   sourceSettings,
 } from './service/settings.ts';
@@ -24,6 +27,13 @@ const role = process.argv[2] ?? 'all';
 const c = loadConfig();
 const db = createDb(databaseUrls(c).app);
 
+// before anything calls a plugin's service, the integrations service's catalog included
+configureOutbound({
+  privateOk: c.CC_DEPLOY_MODE === 'self_hosted',
+  allow: c.CC_PLUGIN_PRIVATE_ALLOW.split(','),
+});
+// the generic Git address is judged the same way (06 §12.7 第 9 条)
+configureGitAddresses(addressAllowed);
 const sources = await sourceSettings(c);
 if (role === 'app' || role === 'all') {
   // empty self-hosted instance: the first admin from CC_INIT_ADMIN_* (06 §10.1)
@@ -35,7 +45,11 @@ if (role === 'app' || role === 'all') {
   const app = buildApp({
     db,
     logger: true,
-    runner: { leaseSeconds: c.CC_RUNNER_LEASE_SECONDS, pollMs: c.CC_RUNNER_POLL_MS },
+    runner: {
+      leaseSeconds: c.CC_RUNNER_LEASE_SECONDS,
+      pollMs: c.CC_RUNNER_POLL_MS,
+      keyDays: c.CC_RUNNER_KEY_DAYS,
+    },
     accounts: accountSettings(c),
     sources,
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
@@ -71,6 +85,11 @@ if (role === 'sys' || role === 'all')
     second: secondReviewSettings(c),
     ops: opsSettings(c),
     plugins: pluginSettings(c),
+    push: pushSettings(c),
     evidence: { dir: path.join(c.CC_DATA_DIR, 'evidence'), traceDays: c.CC_TRACE_KEEP_DAYS },
+    domains: {
+      dnsServers: accountSettings(c).dnsServers,
+      everyHours: c.CC_DOMAIN_RECHECK_HOURS,
+    },
     onError: (e) => console.error('cc-sys', e),
   });

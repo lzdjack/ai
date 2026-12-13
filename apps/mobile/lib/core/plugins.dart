@@ -57,21 +57,38 @@ final pluginPagesProvider = FutureProvider<List<PluginPage>>((ref) async {
   }
 });
 
-/// The page in the tab bar's extension slot (01 §5): the first one until another is chosen.
-final pluginTabProvider = NotifierProvider<PluginTabNotifier, String?>(PluginTabNotifier.new);
+/// The page of the plugin that rolls back a release through the Host API, found by what it may do and never by its
+/// name (the computer's `openRollback` in apps/desktop/src/renderer/plugin-slots.tsx); null while no such plugin is
+/// on, and then the phone has no rollback entry at all (01 §15.2).
+final rollbackPageProvider = Provider<PluginPage?>(
+  (ref) => (ref.watch(pluginPagesProvider).value ?? const <PluginPage>[])
+      .where((p) => p.view.hostScopes.contains('releases.rollback'))
+      .firstOrNull,
+);
 
-class PluginTabNotifier extends Notifier<String?> {
+/// The page in the tab bar's extension slot (01 §5) and what it opens on: the rollback page while there is one,
+/// else the first, until another is chosen.
+final pluginTabProvider = NotifierProvider<PluginTabNotifier, ({String key, String? focus})?>(PluginTabNotifier.new);
+
+class PluginTabNotifier extends Notifier<({String key, String? focus})?> {
   @override
-  String? build() => null;
+  ({String key, String? focus})? build() => null;
 
-  void choose(String key) => state = key;
+  /// [focus]: what the page opens on (a rollback from the release page), as the computer's frame passes it
+  void choose(String key, {String? focus}) => state = (key: key, focus: focus);
 }
 
-/// The chosen page, or the first; null while there is none.
+/// The chosen page, or the rollback page, or the first; null while there is none.
 final currentPluginPageProvider = Provider<PluginPage?>((ref) {
   final pages = ref.watch(pluginPagesProvider).value ?? const <PluginPage>[];
-  final chosen = ref.watch(pluginTabProvider);
-  return pages.where((p) => p.key == chosen).firstOrNull ?? pages.firstOrNull;
+  final chosen = ref.watch(pluginTabProvider)?.key;
+  return pages.where((p) => p.key == chosen).firstOrNull ?? ref.watch(rollbackPageProvider) ?? pages.firstOrNull;
+});
+
+/// What the page in the slot opens on; null: its own start.
+final pluginFocusProvider = Provider<String?>((ref) {
+  final t = ref.watch(pluginTabProvider);
+  return t != null && t.key == ref.watch(currentPluginPageProvider)?.key ? t.focus : null;
 });
 
 /// What an interface is opened with: its HTML and the workbench's part of the host context (`cloudcraft`).

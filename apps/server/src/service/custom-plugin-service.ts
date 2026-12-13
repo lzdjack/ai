@@ -7,7 +7,12 @@
 import crypto from 'node:crypto';
 import {
   CUSTOM_PREFIX,
+  CODE_SLOTS,
+  connectorTypesOf,
+  isCertifiedId,
+  isSlot,
   parseManifest,
+  secretFieldsOf,
   type CheckYamlRequest,
   type CheckYamlResult,
   type CustomKind,
@@ -21,6 +26,8 @@ import {
   type SaveYamlRequest,
   type SetVisibilityRequest,
   grants,
+  PLUGIN_VISIBILITIES,
+  type PluginVisibility,
   VISIBILITY_KEYS,
 } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -36,10 +43,11 @@ import { recordEvent, RevConflictError } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { lockModules, moduleRows } from './module-keys.ts';
-import { installIn, moduleState, upgradeIn } from './module-service.ts';
+import { installIn, manifestHash, moduleState, reviewOn, upgradeIn } from './module-service.ts';
 import {
   customRow,
   mcpManifest,
+  packageTaken,
   mcpOf,
   placeOf,
   reachOf,
@@ -53,16 +61,20 @@ import {
   yamlOf,
   type CustomEntity,
   type McpSpec,
+  type McpTool,
 } from './custom-plugins.ts';
 import { readYaml } from './custom-yaml.ts';
 import { tr } from './i18n.ts';
 import {
   McpError,
-  mcpTools,
+  mcpDescribe,
   mcpUrlAllowed,
+  sameSchema,
   type McpTarget,
   type RemoteTool,
 } from './mcp-client.ts';
+import { hostedUrlAllowed } from './outbound.ts';
+import { missingSlots } from './service-connectors.ts';
 import { saveSettingsIn, settingsFor } from './plugin-settings-service.ts';
 import { actorPerms } from './role-service.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -89,14 +101,20 @@ async function existing(
   const r = await customRow(tx, id);
   if (!r || (kind && r.kind !== kind) || !visibleTo(r, await viewerOf(tx, userId)))
     throw new ApiFailure(404, 'module.not_found');
+  // what an external market gives is changed in its repository, and is the market's to share
+  if (r.marketId) throw new ApiFailure(409, 'custom.from_market');
   return r;
 }
 
-const wire = (r: CustomEntity, key: string | null, userId: string): CustomPlugin => {
+const wire = (
+  r: CustomEntity,
+  key: string | null,
+  userId: string,
+): Omit<CustomPlugin, 'levels'> => {
   const m = r.kind === 'mcp' ? mcpOf(r) : null;
   return {
     id: r.moduleId,
-    kind: r.kind,
+    kind: r.kind as CustomKind, // made here: never a market's declarative package
     name: (r.manifestJson as PluginManifest).name,
     version: r.latest,
     place: placeOf(r),
@@ -114,19 +132,27 @@ const wire = (r: CustomEntity, key: string | null, userId: string): CustomPlugin
       tools: m.tools.map((t) => t.remote),
       apps: m.apps ?? [],
       host_scopes: m.hostScopes ?? [],
+      hosted: m.hosted ?? true,
+      deploy: m.deploy ?? null,
       signing_key: key,
+      declared: !!m.declared,
     },
   };
 };
 
-const wireOf = (masterKey: Buffer, r: CustomEntity, userId: string) => {
+const wireOf = (masterKey: Buffer, r: CustomEntity, userId: string, perms: Set<string>) => {
   const kid = r.kind === 'mcp' ? mcpOf(r).kid : null;
-  return wire(r, kid && signingKey(masterKey, r.workspaceId, r.moduleId, kid), userId);
+  return {
+    ...wire(r, kid && signingKey(masterKey, r.workspaceId, r.moduleId, kid), userId),
+    levels: Object.fromEntries(
+      PLUGIN_VISIBILITIES.map((v) => [v, grants(perms, VISIBILITY_KEYS[v])]),
+    ) as Record<PluginVisibility, boolean>,
+  };
 };
 
 type PackageRow = typeof pluginPackages.$inferSelect;
 /** What the operation log keeps of a package: never the spec, which may name inner addresses. */
-const logged = (p: PackageRow, name: string) => ({
+export const logged = (p: PackageRow, name: string) => ({
   module_id: p.moduleId,
   kind: p.kind,
   name,
@@ -202,11 +228,18 @@ async function put(
     after: logged(pkg!, name),
   });
   if (grants(await permissionsOf(tx, userId), MANAGE)) {
-    if (!was) await installIn(tx, ctx, s, userId, p.id);
+    if (!was)
+      await installIn(tx, ctx, s, userId, p.id, { host_scopes: p.manifest.host_scopes ?? [] });
     else {
       const installed = (await moduleRows(tx)).find((m) => m.moduleId === p.id);
-      const changed = JSON.stringify(was.manifestJson) !== JSON.stringify(p.manifest);
-      if (changed && installed && installed.status !== 'uninstalled')
+      const changed = manifestHash(was.manifestJson as PluginManifest) !== manifestHash(p.manifest);
+      // what needs the review waits for it (06 §12.7 第 2 条): the version installed runs till then
+      if (
+        changed &&
+        installed &&
+        installed.status !== 'uninstalled' &&
+        !(await reviewOn(tx, s, p.id)).length
+      )
         await upgradeIn(tx, ctx, s, userId, p.id);
     }
   }
@@ -255,7 +288,7 @@ export function saveYaml(
   req: SaveYamlRequest,
 ): Promise<CustomPlugin> {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await actorPerms(tx, userId, CREATE);
+    const perms = await actorPerms(tx, userId, CREATE);
     await lockModules(tx, ctx);
     const was = id ? await existing(tx, userId, id, 'yaml') : null;
     const { spec, issues } = await read(tx, req.source, was);
@@ -270,7 +303,7 @@ export function saveYaml(
       manifest: yamlManifest(moduleId, spec, req.place),
       rev: req.rev,
     });
-    return wireOf(s.masterKey, row, userId);
+    return wireOf(s.masterKey, row, userId, perms);
   });
 }
 
@@ -293,9 +326,19 @@ const appsOf = (tools: RemoteTool[]) => {
   return [...out].map(([uri, title]) => ({ uri, title }));
 };
 
-/** Which signing key is in use: a new one when the address changes, so the old service's is worth nothing. */
-const kidFor = (req: ProbeMcpRequest | SaveMcpRequest, was: CustomEntity | null) =>
-  req.who === 'person' && req.how === 'signed'
+/** The service's word on itself is kept only where it is the plugin's manifest. */
+const declaredSpec = (was: CustomEntity | null) => (was ? !!mcpOf(was).declared : false);
+
+/**
+ * Which signing key is in use: a new one when the address changes, so the old service's is worth
+ * nothing. A declared service always has one: every call to it carries a signed credential.
+ */
+const kidFor = (
+  req: ProbeMcpRequest | SaveMcpRequest,
+  was: CustomEntity | null,
+  declared: boolean,
+) =>
+  declared || (req.who === 'person' && req.how === 'signed')
     ? (was && mcpOf(was).url === req.url && mcpOf(was).kid) || crypto.randomBytes(6).toString('hex')
     : null;
 /** The service is told a key once the plugin is saved; until then it is asked without a token. */
@@ -303,39 +346,189 @@ const unknownKey = (kid: string | null, was: CustomEntity | null) =>
   kid !== null && (!was || mcpOf(was).kid !== kid);
 
 /**
- * Where to ask and with what: the token as it was typed, else the one kept of the plugin being changed,
- * but only for the address it was given for.
+ * Where to ask and with what: the plugin's signed credential when it is a declared one at the same
+ * address; else the token as it was typed, else the one kept of the plugin being changed, but only for
+ * the address it was given for.
  */
 async function reachFor(
   tx: Tx,
   ctx: ActorCtx,
   s: SourceSettings,
   userId: string,
-  id: string,
   was: CustomEntity | null,
   req: ProbeMcpRequest | SaveMcpRequest,
-  kid: string | null,
 ): Promise<McpTarget> {
   if (!mcpUrlAllowed(req.url)) throw new ApiFailure(400, 'custom.url_refused');
+  // others use the author's service: across networks, so over https (06 §12.7 第 9 条)
+  if (!('hosted' in req && req.hosted === false) && !hostedUrlAllowed(req.url))
+    throw new ApiFailure(400, 'custom.https_required');
+  if (was && declaredSpec(was) && mcpOf(was).url === req.url)
+    return reachOf(tx, s.masterKey, ctx.workspaceId, was.moduleId, mcpOf(was), {}, userId);
+  const kid = kidFor(req, was, false);
   if (unknownKey(kid, was)) return { url: req.url, token: null };
   let settings: Record<string, unknown> = req.token ? { [TOKEN_FIELD]: req.token } : {};
   if (!req.token && was && mcpOf(was).url === req.url && mcpOf(was).who === req.who) {
-    const m = (await moduleRows(tx)).find((x) => x.moduleId === id);
+    const m = (await moduleRows(tx)).find((x) => x.moduleId === was.moduleId);
     if (m) settings = await settingsFor(tx, s.masterKey, m, null, userId);
   }
+  const id = was?.moduleId ?? '';
   return reachOf(tx, s.masterKey, ctx.workspaceId, id, { ...req, kid }, settings, userId);
 }
 
-async function offeredBy(reach: McpTarget): Promise<RemoteTool[]> {
+/** What the service is: the manifest it keeps (null: none) and its tools. */
+async function describedBy(reach: McpTarget) {
   try {
-    return await mcpTools(reach, PROBE_MS);
+    return await mcpDescribe(reach, PROBE_MS);
   } catch (e) {
     if (!(e instanceof McpError)) throw e;
     throw new ApiFailure(502, `custom.mcp.${e.code}`, { error: e.message });
   }
 }
 
-/** 重新连: what the service offers now. */
+/** The tool at the service that runs a capability: named for it (`cloudcraft/capability`) or as it. */
+const toolFor = (tools: RemoteTool[], name: string) =>
+  tools.find((t) => t.capability === name) ?? tools.find((t) => t.name === name && !t.capability);
+
+/**
+ * The manifest a service declares, as the plugin it is (06 §12.7 第 1、2、5、8 条): under an id of its
+ * own that is no certified plugin's and no other package's. `was`: the plugin being refreshed, which
+ * keeps its id — an address is one plugin.
+ */
+async function declaredOf(
+  tx: Tx,
+  raw: unknown,
+  tools: RemoteTool[],
+  was: CustomEntity | null,
+): Promise<{ manifest: PluginManifest; tools: McpTool[] }> {
+  const d = declaredSpecOf(raw, tools);
+  const id = d.manifest.id;
+  if (was && was.moduleId !== id)
+    throw new ApiFailure(409, 'custom.id_changed', { id, was: was.moduleId });
+  if (!was) {
+    if (isCertifiedId(id)) throw new ApiFailure(400, 'custom.id_reserved', { id });
+    if (await packageTaken(tx, id)) throw new ApiFailure(409, 'custom.id_taken', { id });
+  }
+  return d;
+}
+
+/**
+ * A declared manifest against the service's tools, wherever it comes from (a workspace's address or
+ * the deployment's market): valid, each secret saying what it is for, every capability at the service
+ * as the manifest describes it, every slot of its connector types filled.
+ */
+export function declaredSpecOf(
+  raw: unknown,
+  tools: RemoteTool[],
+): { manifest: PluginManifest; tools: McpTool[] } {
+  const parsed = parseManifest(raw);
+  if (!parsed.ok) throw new ApiFailure(400, 'custom.manifest_invalid', { issues: parsed.issues });
+  const m = parsed.manifest;
+  const vague = secretFieldsOf(m).filter((f) => !f.purpose.trim());
+  if (vague.length)
+    throw new ApiFailure(400, 'custom.secret_purpose', {
+      keys: vague.map((f) => f.key),
+      names: vague.map((f) => f.title).join(', '),
+    });
+  const caps = m.contributes?.capabilities ?? [];
+  const missing: string[] = [];
+  const unlike: string[] = [];
+  const out: McpTool[] = [];
+  for (const c of caps) {
+    if (c.kind === 'event') continue;
+    const t = toolFor(tools, c.name);
+    if (!t) {
+      missing.push(c.name);
+      continue;
+    }
+    if (
+      t.readOnly !== !!c.read_only ||
+      (c.input_schema && !sameSchema(t.inputSchema, c.input_schema))
+    )
+      unlike.push(c.name);
+    out.push({
+      ...t,
+      name: c.name,
+      remote: t.name,
+      title: c.title ?? t.title,
+      readOnly: !!c.read_only,
+      inputSchema: (c.input_schema ?? t.inputSchema) as RemoteTool['inputSchema'],
+      view: false,
+      event: false,
+    });
+  }
+  if (missing.length)
+    throw new ApiFailure(409, 'custom.tool_missing', { tools: missing, names: missing.join(', ') });
+  if (unlike.length)
+    throw new ApiFailure(409, 'custom.tool_mismatch', { tools: unlike, names: unlike.join(', ') });
+  const event = tools.find((t) => t.event);
+  if (caps.some((c) => c.kind === 'event')) {
+    if (!event) throw new ApiFailure(409, 'custom.no_event_tool');
+    out.push({ ...event, remote: event.name });
+  }
+  const view = tools.find((t) => t.view);
+  if ((m.contributes?.views ?? []).some((v) => !v.ui && v.slot !== 'dock.items')) {
+    if (!view) throw new ApiFailure(409, 'custom.no_view_tool');
+    out.push({ ...view, remote: view.name });
+  }
+  // the tools filling the slots of its connector types (06 §12.7 第 6 条) and the code slots a
+  // repository can be bound to (§12.5 第 2 节): marks on tools, no capability is made of them
+  const types = connectorTypesOf(m);
+  for (const t of types) {
+    const gap = missingSlots(t, tools);
+    if (gap.length)
+      throw new ApiFailure(409, 'custom.slot_missing', {
+        type: t.id,
+        slots: gap,
+        names: `${t.name}: ${gap.join(', ')}`,
+      });
+  }
+  const ids = new Set(types.map((t) => t.id));
+  for (const t of tools)
+    if (
+      t.slot &&
+      isSlot(t.slot) &&
+      (t.connector ? ids.has(t.connector) : (CODE_SLOTS as readonly string[]).includes(t.slot)) &&
+      !out.some((x) => x.remote === t.name)
+    )
+      out.push({ ...t, remote: t.name, view: false, event: false });
+  return { manifest: m, tools: out };
+}
+
+/**
+ * The draft a plain MCP service gets (06 §12.7 第 7 条): every tool as one that changes things — its
+ * own word that it only reads is not taken — no Host API scopes, no secrets but the token to reach it.
+ */
+function draftSpec(
+  req: ProbeMcpRequest | SaveMcpRequest,
+  found: RemoteTool[],
+  was: CustomEntity | null,
+  kid: string | null,
+): McpSpec {
+  const names = toolNames(found.map((t) => t.name));
+  // one that is already here keeps its name: steps and buttons go by it
+  const kept = new Map((was ? mcpOf(was).tools : []).map((t) => [t.remote, t.name]));
+  return {
+    url: req.url,
+    who: req.who,
+    how: req.who === 'person' ? req.how : 'token',
+    look: ('look' in req && req.look) || 'service',
+    // the whole service (06 §12.6 第 3 条): a tool it adds comes along the next time it is saved
+    tools: found.map((t) => ({
+      ...t,
+      readOnly: false,
+      remote: t.name,
+      name: kept.get(t.name) ?? names.get(t.name)!,
+    })),
+    kid,
+    apps: ('apps' in req && req.apps) || [],
+    hostScopes: [],
+    hosted: 'hosted' in req ? (req.hosted ?? true) : true,
+    deploy: ('deploy' in req && req.deploy) || null,
+    declared: false,
+  };
+}
+
+/** 重新连: what the service offers now, and the manifest that would be saved. */
 export async function probeMcp(
   db: Db,
   s: SourceSettings,
@@ -343,13 +536,37 @@ export async function probeMcp(
   ws: string,
   req: ProbeMcpRequest,
 ): Promise<ProbeMcpResult> {
-  const reach = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+  const { reach, was } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     await actorPerms(tx, userId, CREATE);
     const was = req.id ? await existing(tx, userId, req.id, 'mcp') : null;
-    return reachFor(tx, ctx, s, userId, req.id ?? '', was, req, kidFor(req, was));
+    return { was, reach: await reachFor(tx, ctx, s, userId, was, req) };
   });
-  const found = await offeredBy(reach);
-  return { tools: found.map(offerOf), apps: appsOf(found) };
+  const found = await describedBy(reach);
+  const offer = { tools: found.tools.map(offerOf), apps: appsOf(found.tools) };
+  if (found.manifest !== null) {
+    const { manifest } = await inWorkspace(db, userId, ws, (tx) =>
+      declaredOf(tx, found.manifest, found.tools, was),
+    );
+    return { ...offer, declared: true, manifest };
+  }
+  const spec = draftSpec(req, found.tools, was, null);
+  const name = req.name?.trim() || (was ? (was.manifestJson as PluginManifest).name : '');
+  const manifest = mcpManifest(
+    req.id ?? `${CUSTOM_PREFIX}draft`,
+    name || tr('mcp.draft_name'),
+    '1.0.0',
+    spec,
+    req.place ?? 'both',
+  );
+  return { ...offer, declared: false, manifest };
+}
+
+/** The next version of a draft: the same when nothing it says changed. */
+function draftVersion(was: CustomEntity | null, next: (v: string) => PluginManifest) {
+  const before = was && (was.manifestJson as PluginManifest).version;
+  if (before && JSON.stringify(next(before)) === JSON.stringify(was.manifestJson))
+    return next(before);
+  return next(before ? `1.0.${Number(before.split('.')[2]) + 1}` : '1.0.0');
 }
 
 export async function saveMcp(
@@ -360,64 +577,78 @@ export async function saveMcp(
   id: string | null,
   req: SaveMcpRequest,
 ): Promise<CustomPlugin> {
-  const moduleId = id ?? newId();
-  const { reach, kid } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+  // nobody could use it: neither the author's service nor a way to run one's own (06 §12.6 第 4 条)
+  if (req.hosted === false && !req.deploy) throw new ApiFailure(400, 'custom.deploy_required');
+  const reach = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     await actorPerms(tx, userId, CREATE);
     const was = id ? await existing(tx, userId, id, 'mcp') : null;
-    const key = kidFor(req, was);
-    return {
-      kid: key,
-      reach: await reachFor(tx, ctx, s, userId, moduleId, was, req, key),
-    };
+    return reachFor(tx, ctx, s, userId, was, req);
   });
-  // what each does is what the service says now
-  const found = await offeredBy(reach);
+  // what the plugin is: what the service declares, or a draft of what it offers now
+  const found = await describedBy(reach);
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await actorPerms(tx, userId, CREATE);
+    const perms = await actorPerms(tx, userId, CREATE);
     await lockModules(tx, ctx);
     const was = id ? await existing(tx, userId, id, 'mcp') : null;
-    const shown = new Set(appsOf(found).map((x) => x.uri));
-    const noApp = (req.apps ?? []).filter((x) => !shown.has(x.uri)).map((x) => x.uri);
-    if (noApp.length) throw new ApiFailure(409, 'custom.app_gone', { apps: noApp });
-    const names = toolNames(found.map((t) => t.name));
-    // one that is already here keeps its name: steps and buttons go by it
-    const kept = new Map((was ? mcpOf(was).tools : []).map((t) => [t.remote, t.name]));
-    const spec: McpSpec = {
-      url: req.url,
-      who: req.who,
-      how: req.who === 'person' ? req.how : 'token',
-      look: req.look,
-      // the whole service (06 §12.6 第 3 条): a tool it adds comes along the next time it is saved
-      tools: found.map((t) => ({
-        ...t,
-        remote: t.name,
-        name: kept.get(t.name) ?? names.get(t.name)!,
-      })),
-      kid,
-      apps: req.apps ?? [],
-      hostScopes: req.host_scopes ?? [],
-    };
-    const before = was && (was.manifestJson as PluginManifest).version;
-    const next = (v: string) => mcpManifest(moduleId, req.name.trim(), v, spec, req.place);
-    const manifest =
-      before && JSON.stringify(next(before)) === JSON.stringify(was.manifestJson)
-        ? next(before)
-        : next(before ? `1.0.${Number(before.split('.')[2]) + 1}` : '1.0.0');
+    let made: { id: string; spec: McpSpec; manifest: PluginManifest };
+    if (found.manifest !== null) {
+      const d = await declaredOf(tx, found.manifest, found.tools, was);
+      // a version is never changed once written (06 §12.7 第 1 条); the stored copy (jsonb) has its
+      // keys in another order, which says nothing new
+      const before = was && (was.manifestJson as PluginManifest);
+      if (
+        before &&
+        before.version === d.manifest.version &&
+        manifestHash(before) !== manifestHash(d.manifest)
+      )
+        throw new ApiFailure(409, 'custom.same_version', { version: before.version });
+      made = {
+        id: d.manifest.id,
+        manifest: d.manifest,
+        spec: {
+          url: req.url,
+          who: 'none',
+          how: 'signed',
+          look: 'service',
+          tools: d.tools,
+          kid: kidFor(req, was, true),
+          apps: [],
+          hostScopes: d.manifest.host_scopes ?? [],
+          hosted: req.hosted ?? true,
+          deploy: req.deploy ?? null,
+          declared: true,
+        },
+      };
+    } else {
+      if (req.host_scopes?.length) throw new ApiFailure(400, 'custom.draft_no_scopes');
+      const shown = new Set(appsOf(found.tools).map((x) => x.uri));
+      const noApp = (req.apps ?? []).filter((x) => !shown.has(x.uri)).map((x) => x.uri);
+      if (noApp.length) throw new ApiFailure(409, 'custom.app_gone', { apps: noApp });
+      const moduleId = id ?? newId();
+      const spec = draftSpec(req, found.tools, was, kidFor(req, was, false));
+      made = {
+        id: moduleId,
+        spec,
+        manifest: draftVersion(was, (v) =>
+          mcpManifest(moduleId, req.name.trim(), v, spec, req.place),
+        ),
+      };
+    }
     const row = await put(tx, ctx, s, userId, was, {
-      id: moduleId,
+      id: made.id,
       kind: 'mcp',
       source: null,
-      spec,
+      spec: made.spec,
       place: req.place,
-      manifest,
+      manifest: made.manifest,
       rev: req.rev,
     });
-    if (req.token && req.who !== 'none' && spec.how === 'token')
-      await saveSettingsIn(tx, ctx, s.masterKey, userId, moduleId, {
+    if (req.token && !made.spec.declared && req.who !== 'none' && made.spec.how === 'token')
+      await saveSettingsIn(tx, ctx, s.masterKey, userId, made.id, {
         scope: tokenScope(req.who),
         values: { [TOKEN_FIELD]: req.token },
       });
-    return wireOf(s.masterKey, row, userId);
+    return wireOf(s.masterKey, row, userId, perms);
   });
 }
 
@@ -431,8 +662,8 @@ export function getCustom(
   id: string,
 ): Promise<CustomPlugin> {
   return inWorkspace(db, userId, ws, async (tx) => {
-    await actorPerms(tx, userId, CREATE);
-    return wireOf(s.masterKey, await existing(tx, userId, id), userId);
+    const perms = await actorPerms(tx, userId, CREATE);
+    return wireOf(s.masterKey, await existing(tx, userId, id), userId, perms);
   });
 }
 
@@ -538,6 +769,6 @@ export function setVisibility(
       before: logged(before, name),
       after: logged(after!, name),
     });
-    return wireOf(s.masterKey, (await customRow(tx, id))!, userId);
+    return wireOf(s.masterKey, (await customRow(tx, id))!, userId, perms);
   });
 }

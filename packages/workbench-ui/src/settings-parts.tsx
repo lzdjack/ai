@@ -18,6 +18,7 @@ import type {
   EngineScoreCompare,
   EngineScoreQuery,
   ProjectRow,
+  ReleaseRunnerKey,
   RepoRow,
   SaveEngineRouteRequest,
 } from '@cloudcraft/core-protocol';
@@ -32,7 +33,14 @@ export interface PlatformCalls {
   runnerSteps(id: string): Promise<RunnerStep[]>;
   opsMetrics(): Promise<OpsMetrics>;
   accounts(): Promise<PersonalAccountRow[]>;
-  saveAccount(connectorId: string, credential: Record<string, unknown>): Promise<unknown>;
+  /** keyIds (数据加密 on): the executors compared, the only ones the account is sealed to */
+  saveAccount(
+    connectorId: string,
+    credential: Record<string, unknown>,
+    keyIds?: string[],
+  ): Promise<unknown>;
+  /** 数据加密 on: the executors that would use a personal account for this connector */
+  accountRunners?(connectorId: string): Promise<ReleaseRunnerKey[]>;
   verifyAccount(connectorId: string): Promise<PersonalAccountCheck>;
   removeAccount(connectorId: string): Promise<unknown>;
   capabilities(): Promise<MyCapabilities>;

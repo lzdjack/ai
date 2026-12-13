@@ -113,10 +113,3 @@ export async function assertGrantable(tx: Tx, ext: { added: string[]; removed: s
   const pending = ext.added.filter((k) => pendingKeys(of(k)!).has(k));
   if (pending.length) throw new ApiFailure(409, 'module.review_pending', { keys: pending });
 }
-
-/** Connecting through a plugin the workspace switched off (call in the writing transaction). */
-export async function assertConnectable(tx: Tx, ctx: ActorCtx, pluginId: string) {
-  await lockModules(tx, ctx);
-  const row = (await moduleRows(tx)).find((m) => m.moduleId === pluginId);
-  if (row?.status === 'disabled') throw new ApiFailure(403, 'module.disabled');
-}

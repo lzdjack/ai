@@ -3,8 +3,12 @@
 import type { RoundImage, RoundRecord, RoundVideo, TicketDetail } from '@cloudcraft/core-protocol';
 import {
   CheckBoldIcon,
+  CheckIcon,
+  ExternalIcon,
+  ClockIcon,
   ImageIcon,
   LayersIcon,
+  MonitorIcon,
   PlayIcon,
   ScrollArea,
   Seg,
@@ -14,6 +18,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useState, type ReactNode } from 'react';
 import { clock, imageLabel, verifyRows, videoName, type Verdict } from './round-map.ts';
+import { shortTime } from './ticket-map.ts';
 import { Nothing, useFiles, type ReviewCalls } from './review-parts.tsx';
 
 type Filter = 'all' | 'source' | 'before' | 'after';
@@ -26,6 +31,126 @@ const hostOf = (url: string) => {
   }
 };
 
+const TONE: Record<Verdict, string> = {
+  pass: 'green',
+  fail: 'red',
+  untested: 'orange',
+  later: 'blue',
+  waiting: 'blue',
+};
+
+/** 12-09 15:42 */
+const dayTime = (iso: string) => {
+  const d = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+
+/**
+ * How the round was checked beyond the screenshots (design PC-证据-没在页面上验过): sent to the test
+ * environment and waiting for its retest, or retested; before that, a round checked by tests alone
+ * says so (no warning: a backend change has no page to check) and the retest that follows review.
+ */
+function RetestCard(p: {
+  r: RoundRecord;
+  onRelease: () => void;
+  onReject?: ((draft: string) => void) | undefined;
+}) {
+  const t = useT();
+  const { r } = p;
+  const x = r.retest;
+  const version = x?.version ? t('rv.ev.retest.version', { v: x.version }) : null;
+  const link = (key: string, on: () => void) => (
+    <button type="button" className="f12 wb-link rv-plain" onClick={on}>
+      {t(key)}
+    </button>
+  );
+  if (x?.outcome === 'pending')
+    return (
+      <div className="col g8 rv-card">
+        <div className="col rv-shot rv-state is-next">
+          <MonitorIcon width={22} height={22} />
+          <span className="f13 w6">
+            {t(x.mine ? 'rv.ev.retest.wait_mine' : 'rv.ev.retest.wait', { who: x.tester })}
+          </span>
+          <span className="f12 t2">
+            {[version, t('rv.ev.retest.steps')].filter(Boolean).join(' · ')}
+          </span>
+          <a className="rv-state-go" href={x.entry_url} target="_blank" rel="noreferrer">
+            {t('rv.ev.retest.open')}
+            <ExternalIcon width={12} height={12} />
+          </a>
+        </div>
+        <div className="row g6">
+          <span className="wb-tag is-blue">
+            {t(x.mine ? 'rv.ev.retest.tag_mine' : 'rv.ev.retest.tag')}
+          </span>
+          <span className="f12 grow t2 ell">
+            {t(x.mine ? 'rv.ev.retest.notified_mine' : 'rv.ev.retest.notified', {
+              at: shortTime(x.sent_at, t),
+              who: x.tester,
+            })}
+          </span>
+          {link('rv.ev.retest.go', p.onRelease)}
+        </div>
+      </div>
+    );
+  if (x?.outcome === 'passed')
+    return (
+      <div className="col g8 rv-card">
+        <div className="col rv-shot rv-state is-ok">
+          <CheckIcon width={22} height={22} />
+          <span className="f13 w6">{t('rv.ev.retest.passed')}</span>
+          <span className="f12 t2">
+            {[x.tester, dayTime(x.decided_at ?? x.sent_at), version].filter(Boolean).join(' · ')}
+          </span>
+        </div>
+        <div className="row g6">
+          <span className="wb-tag is-green">{t('rv.ev.retest.tag_passed')}</span>
+          <span className="f12 grow t2 ell">{t('rv.ev.retest.by_hand')}</span>
+          {link('rv.ev.retest.see', p.onRelease)}
+        </div>
+      </div>
+    );
+  if (r.browser || !r.repos.length) return null;
+  const names = new Set(r.repos.map((x) => x.repo));
+  const pageable = r.browser_repos.some((n) => names.has(n));
+  return (
+    <div className="col g8 rv-card">
+      <div className="col rv-shot rv-state is-info">
+        <CheckIcon width={22} height={22} />
+        <span className="f13 w6">{t('rv.ev.tested.title')}</span>
+        <span className="f12 t2">{t(pageable ? 'rv.ev.tested.sub_page' : 'rv.ev.tested.sub')}</span>
+        {!pageable ? (
+          <span className="f12 t3">{t('rv.ev.tested.no_page')}</span>
+        ) : p.onReject ? (
+          <button
+            type="button"
+            className="f12 wb-link rv-plain"
+            onClick={() => p.onReject!(t('rv.ev.tested.ask_draft'))}
+          >
+            {t('rv.ev.tested.ask_page')}
+          </button>
+        ) : null}
+      </div>
+      <div className="row g6">
+        {x?.outcome === 'rejected' ? (
+          <>
+            <span className="wb-tag is-red">{t('rv.ev.retest.tag_rejected')}</span>
+            <span className="f12 grow t2 ell">{x.comment}</span>
+            {link('rv.ev.retest.see', p.onRelease)}
+          </>
+        ) : (
+          <>
+            <span className="wb-tag is-blue">{t('rv.ev.tag_later')}</span>
+            <span className="f12 grow t2 ell">{t('rv.ev.later_hint')}</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function TicketEvidence(p: {
   detail: TicketDetail;
   record: RoundRecord;
@@ -35,6 +160,10 @@ export function TicketEvidence(p: {
   /** opens the large preview on a screenshot, or on a recording at a time (ms) */
   onZoom: (name: string, at?: number) => void;
   onLog: () => void;
+  /** the 发布 tab, where the round's retest is done */
+  onRelease: () => void;
+  /** while the round waits on the caller's review: send it back with this reason filled in */
+  onReject?: ((draft: string) => void) | undefined;
 }) {
   const t = useT();
   const r = p.record;
@@ -49,7 +178,7 @@ export function TicketEvidence(p: {
   const of = (s: RoundImage['side']) =>
     r.images.filter((x) => x.side === s).length + r.videos.filter((x) => x.side === s).length;
   const seen = new Set(r.seen);
-  const rows = verifyRows(r, t);
+  const rows = verifyRows(r, t, p.detail.rounds.at(-1)?.round_no === r.round_no);
   const count = (v: Verdict) => rows.filter((x) => x.verdict === v).length;
   if (!r.delivered_at) return <Nothing title={t('rv.ev.none')} hint={t('rv.ev.none_hint')} />;
   const shown = r.images.filter((x) => filter === 'all' || filter === x.side);
@@ -133,30 +262,30 @@ export function TicketEvidence(p: {
               onZoom={() => p.onZoom(x.name)}
             />
           ))}
-          {!r.browser && r.repos.length && filter !== 'source' ? (
-            <div className="col g8 rv-card">
-              <div className="col rv-shot rv-untested">
-                <WarnIcon width={22} height={22} />
-                <span className="f13 w6">{t('rv.ev.no_browser')}</span>
-                <span className="f12 t2">{t('rv.ev.no_browser_hint')}</span>
-              </div>
-              <div className="row g6">
-                <span className="wb-tag is-orange">{t('rv.ev.tag_confirm')}</span>
-                <span className="f12 grow t2 ell">{t('rv.ev.confirm_self')}</span>
-              </div>
-            </div>
+          {filter !== 'source' ? (
+            <RetestCard r={r} onRelease={p.onRelease} onReject={p.onReject} />
           ) : null}
         </div>
         <div className="card rv-verify">
           <div className="row g8" style={{ marginBottom: 8 }}>
             <span className="f15 w7 grow">{t('rv.ev.record')}</span>
             <span className="f12 t3">
-              {t('rv.ev.summary', {
-                n: rows.length,
-                run: rows.length - count('untested'),
-                ok: count('pass'),
-                bad: count('fail') + count('untested'),
-              })}
+              {[
+                t('rv.ev.summary', {
+                  n: rows.length,
+                  run: rows.length - count('untested') - count('later') - count('waiting'),
+                  ok: count('pass'),
+                }),
+                ...(
+                  [
+                    ['rv.ev.summary_bad', count('fail') + count('untested')],
+                    ['rv.ev.summary_later', count('later')],
+                    ['rv.ev.summary_waiting', count('waiting')],
+                  ] as const
+                )
+                  .filter(([, n]) => n)
+                  .map(([k, n]) => t(k, { n })),
+              ].join(' · ')}
             </span>
           </div>
           <table className="rv-tbl">
@@ -174,22 +303,30 @@ export function TicketEvidence(p: {
                   <td>
                     <div className="row g8">
                       <span className={`rv-ck is-${x.verdict}`}>
-                        {x.verdict === 'pass' ? <CheckBoldIcon width={11} height={11} /> : '!'}
+                        {x.verdict === 'pass' ? (
+                          <CheckBoldIcon width={11} height={11} />
+                        ) : x.verdict === 'later' || x.verdict === 'waiting' ? (
+                          <ClockIcon width={11} height={11} />
+                        ) : (
+                          '!'
+                        )}
                       </span>
                       <span className="w6 rv-break">{x.plan}</span>
                     </div>
                   </td>
                   <td className="t2 rv-break">{x.actual}</td>
                   <td>
-                    <span
-                      className={`wb-tag is-${x.verdict === 'pass' ? 'green' : x.verdict === 'fail' ? 'red' : 'orange'}`}
-                    >
+                    <span className={`wb-tag is-${TONE[x.verdict]}`}>
                       {t(`rv.ev.verdict.${x.verdict}`)}
                     </span>
                   </td>
                   <td>
                     {!x.evidence ? (
                       <span className="t3">—</span>
+                    ) : x.evidence.kind === 'release' ? (
+                      <button type="button" className="wb-link rv-plain" onClick={p.onRelease}>
+                        {t('rv.ev.see_release')}
+                      </button>
                     ) : x.evidence.kind === 'log' ? (
                       <button type="button" className="wb-link rv-plain" onClick={p.onLog}>
                         {t('rv.ev.see_log')}

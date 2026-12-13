@@ -15,17 +15,22 @@ import {
   type CompleteTicketRequest,
   type RetryRoundRequest,
   DEFAULT_RISK_RULES,
+  SEND_TO_PC,
   evidenceName,
+  RECORDING_NAMES,
   type CreateTicketRequest,
   type DeliveryCard,
   type DiagnosisFacts,
+  type FailedCheck,
   type DeliveryRepoFacts,
   type IntakeItem,
   type IntakeSnapshot,
+  deliveryRejected,
   helpReasonText,
   isCodeReview,
   type RestartChoices,
   type ReviewRequest,
+  type TicketAttachment,
   type RiskLevel,
   type RatchetTest,
   type RiskRules,
@@ -50,6 +55,7 @@ import {
 import {
   botQuestions,
   connectors,
+  envAccounts,
   environments,
   evidences,
   flowInstances,
@@ -71,6 +77,8 @@ import { insertRow, redact, updateRow } from '../db/write.ts';
 import { ASKED, retryAt, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
+import { botAccounts } from './env-account-service.ts';
+import { retireMergeRequests } from './merge-cleanup.ts';
 import { listRunnerRows } from '../repo/runner-repo.ts';
 import { nextTicketNo, roundsWaitingEngine, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
@@ -92,7 +100,8 @@ import { deniedTo, inWorkspace, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
 import { roundSkills, saveAnswerRule } from './skill-service.ts';
-import { connectorOf, type ConnectorRegistry } from './plugins.ts';
+import { connectorOf } from './plugins.ts';
+import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import {
   compileRound,
@@ -105,8 +114,10 @@ import {
   secondReviewView,
   type SecondReviewSettings,
 } from './second-review-service.ts';
+import type { Attestation } from './runner-service.ts';
 import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
+import { attachmentsFor } from './evidence-service.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -123,6 +134,8 @@ interface Material {
     category: string | null;
     location: ReviewRequest['location'] | null;
   };
+  /** main_conflict (06 §6.5): the branch each repo (by name) merges in first, resolving conflicts */
+  merge?: Record<string, string>;
 }
 
 export const ticketNo = (seq: number | null) => (seq === null ? '' : `M-${seq}`);
@@ -188,8 +201,15 @@ export async function startRound(
     project: typeof projects.$inferSelect;
     repoSpecs: Plan['repos'];
     roundNo: number;
-    cause: 'new' | 'code_rejected' | 'mr_rejected' | 'test_rejected' | 'manual_restart';
+    cause:
+      | 'new'
+      | 'code_rejected'
+      | 'mr_rejected'
+      | 'test_rejected'
+      | 'main_conflict'
+      | 'manual_restart';
     review?: Material['review'];
+    merge?: Material['merge'];
     /** later rounds: the branch the earlier one pushed (it may carry a -2 suffix) */
     branch?: string;
     /** nothing of this ticket is on a branch yet; left out: only of a new ticket */
@@ -209,6 +229,17 @@ export async function startRound(
   const env =
     envs.find((e) => o.ticket.reproEnvCode && e.envCode === o.ticket.reproEnvCode) ??
     envs.find((e) => e.envTier === 'test_gate');
+  // who the Bot may sign in as there (06 §5.2 browser_login); production only with look-only accounts
+  const accounts = env
+    ? botAccounts(
+        env.envTier,
+        await tx
+          .select()
+          .from(envAccounts)
+          .where(and(eq(envAccounts.environmentId, env.id), isNull(envAccounts.deletedAt)))
+          .orderBy(asc(envAccounts.sortOrder)),
+      )
+    : [];
   const workflow = await currentWorkflow(tx, ctx, o.project.id);
   // the Skill versions of this moment, frozen for the round: edits reach the next one (06 §5.9)
   const skills = await roundSkills(tx, ctx, o.project.id, workflow.graph);
@@ -266,9 +297,11 @@ export async function startRound(
       title: o.ticket.title,
       body: reportOf(o.ticket),
       ...(o.review ? { review: o.review } : {}),
+      ...(o.merge ? { merge: o.merge } : {}),
     },
     envUrl: env?.entryUrl ?? null,
     envReadOnly: env?.envTier === 'production',
+    ...(accounts.length ? { envAccounts: accounts } : {}),
     ...(Object.keys(prevHeads).length ? { prevHeads } : {}),
     ...(ratchet.length ? { ratchet } : {}),
   });
@@ -323,7 +356,7 @@ async function ratchetTests(
     .from(rounds)
     .innerJoin(verifyRuns, eq(verifyRuns.roundId, rounds.id))
     .leftJoin(reviews, eq(reviews.roundId, rounds.id))
-    .where(and(eq(rounds.ticketId, ticketId), eq(verifyRuns.passed, true)))
+    .where(eq(rounds.ticketId, ticketId))
     .orderBy(asc(rounds.roundNo), asc(verifyRuns.createdAt));
   const out: RatchetTest[] = [];
   for (const { round, verify, category } of rows) {
@@ -596,6 +629,7 @@ export async function cancelTicket(tx: Tx, ctx: ActorCtx, t: typeof tickets.$inf
   const closed = await updateRow(tx, ctx, tickets, t.id, {
     status: 'done',
     closeReason: 'cancelled',
+    closedAt: new Date(),
   } as never);
   await publish(tx, ctx, {
     entity: 'ticket',
@@ -641,7 +675,7 @@ const platformConfirmView = (r: Awaited<ReturnType<typeof platformConfirmOf>>) =
 async function openPlatformConfirm(
   tx: Tx,
   ctx: ActorCtx,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
   t: typeof tickets.$inferSelect,
 ) {
   if (t.sourceType !== 'connector' || !t.connectorId) return;
@@ -649,8 +683,9 @@ async function openPlatformConfirm(
     .select({ pluginId: connectors.pluginId })
     .from(connectors)
     .where(eq(connectors.id, t.connectorId));
-  if (!c || !reg.has(c.pluginId)) return;
-  if (!connectorOf(reg, c.pluginId).manifest.capabilities?.requires_external_confirm) return;
+  const here = c ? await connectorsIn(tx, reg) : null;
+  if (!c || !here?.has(c.pluginId)) return;
+  if (!connectorOf(here, c.pluginId).manifest.capabilities?.requires_external_confirm) return;
   const [had] = await tx
     .select({ id: platformConfirms.id })
     .from(platformConfirms)
@@ -739,7 +774,11 @@ export async function dropWaitingDelivery(tx: Tx, ctx: ActorCtx, ticketId: strin
         eq(flowInstances.status, 'running'),
       ),
     );
-  for (const f of waiting) await pgOrchestrator.signal(tx, ctx, f.id, { type: 'cancel' });
+  for (const f of waiting) {
+    await pgOrchestrator.signal(tx, ctx, f.id, { type: 'cancel' });
+    // its open MRs are superseded, port/ branches deleted (06 §6.5)
+    await retireMergeRequests(tx, ctx, f.id);
+  }
   const unstarted = await tx
     .select({ id: releaseTasks.id })
     .from(releaseTasks)
@@ -1068,7 +1107,13 @@ export function ticketDetail(
             const last = runs
               .filter((x) => x.flowInstanceId === flowId && x.nodeKey === n.key)
               .sort((a, b) => b.attemptNo - a.attemptNo)[0];
-            return { key: n.key, title: n.title ?? null, status: last?.status ?? 'pending' };
+            const milestones = (n.config?.milestones as string[] | undefined) ?? [];
+            return {
+              key: n.key,
+              title: n.title ?? null,
+              status: last?.status ?? 'pending',
+              ...(milestones.length ? { milestones, milestone: last?.milestone ?? null } : {}),
+            };
           });
       };
       const autoRetriesOf = (flowId: string | null) => {
@@ -1084,13 +1129,15 @@ export function ticketDetail(
         return mine.flatMap((x, i) => {
           const failed = mine[i - 1];
           // the steps after it carry the count on; only the first one follows the failure
-          if (x.autoRetryNo === 0 || failed?.status !== 'failed') return [];
+          const returned = x.autoReturnNo > (failed?.autoReturnNo ?? 0);
+          if ((x.autoRetryNo === 0 && !returned) || failed?.status !== 'failed') return [];
           return {
             key: failed.nodeKey,
             title: plan?.nodes.find((n) => n.key === failed.nodeKey)?.title ?? null,
             attempt_no: failed.attemptNo,
             error:
               failed.errorRaw === null ? null : (redact(failed.errorRaw) as string).slice(0, 300),
+            returned,
             at: x.createdAt.toISOString(),
           };
         });
@@ -1117,6 +1164,7 @@ export function ticketDetail(
         current_round: t.currentRound,
         rev: t.rev,
         is_assignee: assignees.some((a) => a.user_id === userId),
+        mobile_l2_approve: await mobileL2Approve(tx, t.projectId),
         source: sourceOf(t),
         missing_fixer: missing.has(id),
         assignees,
@@ -1175,6 +1223,7 @@ export function ticketDetail(
                   comment: rv.comment,
                   reject_category: rv.rejectCategory,
                   location: (rv.location as ReviewRequest['location'] | null) ?? null,
+                  attachments: (rv.attachments as TicketAttachment[] | null) ?? [],
                   at: rv.createdAt.toISOString(),
                 }
               : null,
@@ -1199,11 +1248,49 @@ export function reviewTicket(
   ws: string,
   id: string,
   req: ReviewRequest,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
+  from: 'phone' | 'pc' = 'pc',
 ): Promise<TicketDetail> {
-  return inWorkspace(db, userId, ws, (tx, ctx) => reviewIn(tx, ctx, userId, id, req, reg)).then(
-    () => ticketDetail(db, userId, ws, id),
-  );
+  return inWorkspace(db, userId, ws, (tx, ctx) =>
+    reviewIn(tx, ctx, userId, id, req, reg, from),
+  ).then(() => ticketDetail(db, userId, ws, id));
+}
+
+/**
+ * 「发到 PC」 (01 §16.4 item 2): the phone hands the review over to the caller's own computer, a
+ * notice that pops up there and opens the ticket's change. Anyone who sees the ticket may send it.
+ */
+export function sendToPc(db: Db, userId: string, ws: string, id: string): Promise<{ ok: boolean }> {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [t] = await tx
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)));
+    if (!t) throw new ApiFailure(404, 'ticket.not_found');
+    await notify(tx, ctx, userId, {
+      eventType: SEND_TO_PC,
+      dedupeKey: `send_to_pc:${crypto.randomUUID()}`,
+      refType: 'ticket',
+      refId: t.id,
+      title: tr('notify.send_to_pc.title', { no: ticketNo(t.seqNo), round: t.currentRound }),
+      body: t.title,
+      alwaysPush: true,
+    });
+    return { ok: true };
+  });
+}
+
+/** The project's risk rules say the phone may approve L2 (risk_rules.mobile_l2_approve). */
+async function mobileL2Approve(tx: Tx, projectId: string): Promise<boolean> {
+  const [project] = await tx
+    .select({ rules: projects.riskRules })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  return !!{
+    ...DEFAULT_RISK_RULES,
+    ...((project?.rules ?? {}) as RiskRules),
+    ...(await workspaceRiskRules(tx)),
+  }.mobile_l2_approve;
 }
 
 /** reviewTicket inside a transaction of the caller's (a person's click, a confirmed AI card). */
@@ -1213,7 +1300,8 @@ export async function reviewIn(
   userId: string,
   id: string,
   req: ReviewRequest,
-  reg: ConnectorRegistry,
+  reg: ConnectorSources,
+  from: 'phone' | 'pc' = 'pc',
 ): Promise<void> {
   const [t] = await tx
     .select()
@@ -1242,12 +1330,26 @@ export async function reviewIn(
   const comment = req.comment?.trim() ?? '';
   if (req.decision === 'reject' && !comment) throw new ApiFailure(400, 'review.comment_required');
   const approve = req.decision === 'approve';
+  // an L2 change is approved on PC unless the project lets the phone do it (01 §16.4 item 2); the
+  // phone asks for a tick that the reviewer looked at it, files marked seen are not counted (02)
+  if (
+    approve &&
+    from === 'phone' &&
+    round.riskLevel === 'L2' &&
+    !(await mobileL2Approve(tx, t.projectId))
+  )
+    throw new ApiFailure(409, 'review.l2_on_pc');
+  // the template let the change through with checks that did not hold (06 §5.7): the reviewer says so
+  const failed = (round.deliveryPayload as DeliveryCard).checks.some((c) => !c.ok);
+  if (approve && failed && !req.accept_failed_checks)
+    throw new ApiFailure(409, 'review.failed_checks');
   const graph = round.workflowTemplateVersionId
     ? await graphOfVersion(tx, round.workflowTemplateVersionId)
     : null;
   const restartFrom = approve
     ? null
     : pickRestart(graph && restartChoices(graph, 'code_review'), req.restart_from);
+  const attachments = approve ? [] : await attachmentsFor(tx, t.id, userId, req.attachment_ids);
   try {
     await insertRow(tx, ctx, reviews, {
       projectId: t.projectId,
@@ -1260,6 +1362,7 @@ export async function reviewIn(
       rejectCategory: approve ? null : (req.reject_category ?? null),
       riskLevel: round.riskLevel,
       location: approve ? null : (req.location ?? null),
+      attachments,
       textSnapshot: comment || null,
     });
   } catch (e) {
@@ -1287,6 +1390,7 @@ export async function reviewIn(
   const empty = graph && !hasDelivery(graph);
   const fresh = await updateRow(tx, ctx, tickets, t.id, {
     status: empty ? 'done' : 'approved',
+    ...(empty ? { closedAt: new Date() } : {}),
   } as never);
   if (empty) await freezeApprovedRound(tx, ctx, round.id);
   await openPlatformConfirm(tx, ctx, reg, t);
@@ -1366,6 +1470,7 @@ async function closeTicket(
   const closed = await updateRow(tx, ctx, tickets, t.id, {
     status: 'done',
     closeReason: reason,
+    closedAt: new Date(),
   } as never);
   await publish(tx, ctx, {
     entity: 'ticket',
@@ -1402,9 +1507,11 @@ export async function restartRound(
   ctx: ActorCtx,
   t: typeof tickets.$inferSelect,
   o: {
-    cause: 'code_rejected' | 'mr_rejected' | 'test_rejected';
+    cause: 'code_rejected' | 'mr_rejected' | 'test_rejected' | 'main_conflict';
     comment: string;
     roundId: string;
+    /** main_conflict: what the next round merges in first (06 §6.5) */
+    merge?: Material['merge'];
     category?: string | null;
     location?: ReviewRequest['location'] | null;
     /** the execution step the next round starts from; null: from the start */
@@ -1412,8 +1519,9 @@ export async function restartRound(
   },
 ) {
   const [round] = await tx.select().from(rounds).where(eq(rounds.id, o.roundId));
-  // the round a person sent back is a negative sample of the eval set (06 §8 item 6)
-  if (!ctx.moduleId)
+  // the round a person sent back is a negative sample of the eval set (06 §8 item 6); a conflict
+  // with main is nobody's verdict on the fix
+  if (!ctx.moduleId && o.cause !== 'main_conflict')
     await freezeEvalCase(tx, ctx, o.roundId, {
       label: 'rejected',
       cause: o.cause,
@@ -1459,6 +1567,7 @@ export async function restartRound(
       location: o.location ?? null,
     },
     ...(o.restartFrom && round ? { restart: { from: o.restartFrom, round } } : {}),
+    ...(o.merge ? { merge: o.merge } : {}),
   });
   await publish(tx, ctx, {
     entity: 'ticket',
@@ -1483,8 +1592,11 @@ export async function roundStepFinished(
   flowId: string,
   nodeRunId: string,
   outcome: 'done' | 'failed' | 'asked',
-  /** retried: the orchestrator runs it again by itself, nobody is asked (06 §5.8) */
-  o: { retried?: boolean; retries?: number } = {},
+  /**
+   * retried: the orchestrator runs it again by itself, nobody is asked (06 §5.8); attestation: the
+   * executor's signature of the result, kept with a replay verdict
+   */
+  o: { retried?: boolean; retries?: number; attestation?: Attestation } = {},
 ) {
   if (o.retried) return;
   const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flowId));
@@ -1503,13 +1615,15 @@ export async function roundStepFinished(
     const reason = (run?.errorRaw ?? 'step failed').slice(0, 300);
     if (reason.startsWith(WEAKENED_TESTS)) await raiseToHighRisk(tx, ctx, round.id);
     const retries = (run?.autoRetryNo ?? 0) + (o.retries ?? 0);
-    return needsHelp(
-      tx,
-      ctx,
-      round,
-      retries ? `after ${retries} auto retries: ${reason}` : reason,
-      { body: failedBody(reason, retries) },
-    );
+    const returns = run?.autoReturnNo ?? 0;
+    const help =
+      returns && deliveryRejected(reason)
+        ? `after ${returns} auto returns: ${reason}`
+        : retries
+          ? `after ${retries} auto retries: ${reason}`
+          : reason;
+    // the notice says it in the same words as the workbench (06 §5.7)
+    return needsHelp(tx, ctx, round, help, { body: helpReasonText(help, tr) });
   }
   const [flow] = await tx.select().from(flowInstances).where(eq(flowInstances.id, flowId));
   const node = (flow!.plan as Plan).nodes.find((n) => n.key === run!.nodeKey);
@@ -1521,6 +1635,7 @@ export async function roundStepFinished(
         round_id: round.id,
         verify_node_run_id: nodeRunId,
         fence_token: round.fenceToken,
+        ...(o.attestation ? { attestation: o.attestation } : {}),
       },
     });
 }
@@ -1552,10 +1667,6 @@ const STOPPED_FOR_TESTS = 'stopped_for_tests';
 /** 强升 L2 (06 §5.7 item 3): stays with the round, whatever it delivers after it was stopped. */
 const raiseToHighRisk = (tx: Tx, ctx: ActorCtx, roundId: string) =>
   updateRow(tx, ctx, rounds, roundId, { riskLevel: 'L2' } as never);
-
-/** A stopped step in a notice: the reason in the same words as the workbench (06 §5.7). */
-const failedBody = (reason: string, retries: number) =>
-  helpReasonText(retries ? `after ${retries} auto retries: ${reason}` : reason, tr);
 
 async function needsHelp(
   tx: Tx,
@@ -1840,6 +1951,10 @@ interface Pending {
   verdict: Record<string, unknown>;
   digests: Record<string, unknown>;
   verifyNodeRunId: string;
+  /** how the executor that replayed it keeps runs apart (node_runs.isolation_tier) */
+  verifyIsolation: string | null;
+  /** the executor's signature of the replay result; none when a person replayed it */
+  attestation: Attestation | null;
   rules: RiskRules;
 }
 
@@ -1853,7 +1968,12 @@ async function deliverOne(
   const pending = await withLeaseTx(db, lease, async (tx): Promise<Pending | null> => {
     const [item] = (
       await tx.execute<{
-        payload: { round_id: string; verify_node_run_id: string; fence_token?: number };
+        payload: {
+          round_id: string;
+          verify_node_run_id: string;
+          fence_token?: number;
+          attestation?: Attestation;
+        };
       }>(sql`select payload from work_items where id = ${lease.workItemId}`)
     ).rows;
     const [round] = await tx.select().from(rounds).where(eq(rounds.id, item!.payload.round_id));
@@ -1947,15 +2067,28 @@ async function deliverOne(
         evidence_id: files.find((f) => f.name === name)?.id ?? null,
       };
     };
-    const browser = vo.browser as
-      | {
-          base?: { screenshots?: { name: string; sha256: string }[] };
-          head?: { screenshots?: { name: string; sha256: string }[] };
-        }
-      | undefined;
+    type Side = {
+      screenshots?: { name: string; sha256: string }[];
+      recording?: { duration_ms: number };
+    };
+    const browser = vo.browser as { base?: Side; head?: Side } | undefined;
+    // a recording counts once its video arrived
+    const video = (side: 'base' | 'head') => {
+      const rec = browser?.[side]?.recording;
+      return rec && files.some((f) => f.name === evidenceName(side, RECORDING_NAMES.video))
+        ? [
+            {
+              side: side === 'base' ? ('before' as const) : ('after' as const),
+              duration_ms: rec.duration_ms,
+            },
+          ]
+        : [];
+    };
     return {
       round,
       verifyNodeRunId: verify.id,
+      verifyIsolation: verify.isolationTier,
+      attestation: item!.payload.attestation ?? null,
       // the review levels the workspace sets apply to every project (配置下发)
       rules: { ...((project?.rules ?? {}) as RiskRules), ...(await workspaceRiskRules(tx)) },
       verdict,
@@ -1968,11 +2101,13 @@ async function deliverOne(
         verification: String(d.verification ?? ''),
         repos: repoFacts,
         checks: Object.entries(verdict).map(([key, ok]) => ({ key, ok: !!ok })),
+        ...(vo.failed_checks ? { failed_checks: vo.failed_checks as FailedCheck[] } : {}),
         repro: { tests: (d.repro_tests as string[]) ?? [], browser: !!d.browser_repro },
         screenshots: [
           ...(browser?.base?.screenshots ?? []).map(shot('base')),
           ...(browser?.head?.screenshots ?? []).map(shot('head')),
         ],
+        videos: [...video('base'), ...video('head')],
         touched_tests: diag ? [] : ((fo.touched_tests as string[]) ?? []),
         executor: executorOf(round),
         by: taker?.name ?? null,
@@ -2060,6 +2195,12 @@ async function recordDelivery(
     risk.level = 'L2';
     risk.reasons.push(STOPPED_FOR_TESTS);
   }
+  // a check did not hold and the template lets it through: not a quick review either
+  const failed = p.card.failed_checks ?? [];
+  if (failed.length && risk.level === 'L0') {
+    risk.level = 'L1';
+    risk.reasons.push('checks_failed');
+  }
   const digest = crypto
     .createHash('sha256')
     .update(
@@ -2093,9 +2234,11 @@ async function recordDelivery(
     projectId: round.projectId,
     roundId: round.id,
     nodeRunId: p.verifyNodeRunId,
+    isolationTier: p.verifyIsolation,
     verdict: p.verdict,
     digests: p.digests,
-    passed: true,
+    passed: !failed.length,
+    attestation: p.attestation,
   });
   await updateRow(tx, ctx, rounds, round.id, {
     status: 'delivered',
@@ -2120,10 +2263,14 @@ async function recordDelivery(
       dedupeKey: `round_delivered:${round.id}`,
       refType: 'ticket',
       refId: t.id,
-      title: tr(noCode ? 'notify.round_diagnosed.title' : 'notify.round_delivered.title', {
-        no: ticketNo(t.seqNo),
-        round: round.roundNo,
-      }),
+      title: tr(
+        noCode
+          ? 'notify.round_diagnosed.title'
+          : failed.length
+            ? 'notify.round_delivered_unchecked.title'
+            : 'notify.round_delivered.title',
+        { no: ticketNo(t.seqNo), round: round.roundNo, n: failed.length },
+      ),
       body: t.title,
     });
 }

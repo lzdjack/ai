@@ -110,6 +110,8 @@ function onResource(req: { uri: string }) {
 
 async function onCall(call: Call, host: Host) {
   if (call.tool === 'ask') {
+    // no Host API scope approved: the core gives no address to call back
+    if (!host.url) return { content: text('没有发出确认：没有获准回调'), isError: true };
     const r = await fetch(`${host.url}/tickets/${call.ticket!.id}/confirm`, {
       method: 'POST',
       headers: { authorization: `Bearer ${host.token}`, 'content-type': 'application/json' },
@@ -226,10 +228,10 @@ export default {
         type: 'object',
         properties: {
           endpoint: { type: 'string', title: '服务地址', description: '测试服务的根地址' },
-          token: { type: 'string', format: 'secret', title: '访问令牌' },
+          token: { type: 'string', format: 'secret', title: '访问令牌', purpose: '调用部署平台' },
           env: { type: 'string', enum: ['测试', '正式'], title: '默认环境', scope: 'project' },
           label: { type: 'string', title: '我的称呼', scope: 'user' },
-          my_token: { type: 'string', format: 'secret', title: '我的令牌', scope: 'user' },
+          my_token: { type: 'string', format: 'secret', title: '我的令牌', scope: 'user', purpose: '以本人身份调用' },
           notify: { type: 'boolean', title: '出错时提醒我', scope: 'user' },
         },
       },

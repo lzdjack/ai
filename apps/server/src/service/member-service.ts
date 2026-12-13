@@ -15,6 +15,7 @@ import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   flowInstances,
+  nodeRuns,
   orgUnits,
   refreshTokens,
   releaseConfigs,
@@ -37,6 +38,7 @@ import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { activeMember, publishUnit } from './org-service.ts';
+import { ownPeople } from './delivery-service.ts';
 import { actorPerms, assertOwnerLeft, lockRoles, within } from './role-service.ts';
 import { ticketSummary } from './ticket-service.ts';
 import { handOverConfigs } from './scoped-config-service.ts';
@@ -290,6 +292,25 @@ export function deactivateMember(
     const unseen = [...handedProjects(held)].filter((p) => !sees.includes(p));
     if (unseen.length)
       throw new ApiFailure(409, 'member.successor_no_access', { project_ids: unseen });
+    // a retest by another tester cannot go to who reported the ticket or works on it
+    for (const f of held.flows) {
+      const retest = (f.plan as Plan).nodes.find((n) => isRetestOf(n, userId));
+      if (!retest?.config?.other_tester || !f.ticketId) continue;
+      const [done] = await tx
+        .select({ id: nodeRuns.id })
+        .from(nodeRuns)
+        .where(
+          and(
+            eq(nodeRuns.flowInstanceId, f.id),
+            eq(nodeRuns.nodeKey, retest.key),
+            eq(nodeRuns.status, 'done'),
+          ),
+        );
+      if (done) continue;
+      const [t] = await tx.select().from(tickets).where(eq(tickets.id, f.ticketId));
+      if (t && (await ownPeople(tx, t)).includes(to))
+        throw new ApiFailure(409, 'member.successor_own_retest', { title: t.title });
+    }
     await handOver(tx, ctx, userId, to, held);
 
     const after = await updateRow(tx, ctx, workspaceMembers, member.id, {

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@cloudcraft/core-protocol": "workspace:*",
+    "@cloudcraft/kernel-git": "workspace:*",
     "@cloudcraft/ui-kit": "workspace:*",
     "@cloudcraft/workbench-ui": "workspace:*",
     "electron-updater": "6.8.11",

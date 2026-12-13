@@ -57,6 +57,11 @@ export function SettingsExecutors(p: {
   /** 看排队: the tickets, where the waiting ones are */
   onShowTickets?: () => void;
   onChanged?: () => void;
+  /**
+   * 数据加密 (M3r): the fingerprints of this computer's executors, computed here from their keys (the
+   * desktop client), for a holder to compare with what the platform received
+   */
+  fingerprints?: () => Promise<Record<string, string[]>>;
 }) {
   const t = useT();
   const { platform } = p;
@@ -72,6 +77,12 @@ export function SettingsExecutors(p: {
   const [revoking, setRevoking] = useState<RunnerSummary | null>(null);
   const [steps, setSteps] = useState<RunnerSummary | null>(null);
   const [reading, setReading] = useState(false);
+  const [prints, setPrints] = useState<Record<string, string[]>>({});
+  // this computer's executors: their keys may be new since (a rotation)
+  const readPrints = p.fingerprints;
+  useEffect(() => {
+    if (readPrints) readPrints().then(setPrints, () => setPrints({}));
+  }, [readPrints, runners?.length]);
 
   const load = useCallback(
     () =>
@@ -197,6 +208,15 @@ export function SettingsExecutors(p: {
               </span>
             </div>
             <div className="f12 t2 ell">{meta}</div>
+            {prints[r.id] ? (
+              <div className="row g6 f12 t2">
+                <ShieldIcon width={12} height={12} />
+                <span>{t('ex.fingerprint')}</span>
+                <span className="mono w6" style={{ color: 'var(--text)', letterSpacing: 0.5 }}>
+                  {prints[r.id]!.join(' ')}
+                </span>
+              </div>
+            ) : null}
             {r.drain_mode && !drained ? (
               <div className="row g10 st-drain" onClick={(e) => e.stopPropagation()}>
                 <LoaderIcon width={14} height={14} />

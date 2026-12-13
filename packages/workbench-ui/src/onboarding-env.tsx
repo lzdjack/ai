@@ -26,6 +26,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Drawer } from './onboarding-drawers.tsx';
+import { SealedNote } from './sealed.tsx';
 import {
   BackButton,
   Footer,
@@ -778,6 +779,7 @@ function AccountDrawer(p: {
                   placeholder={edit && !needSecret ? t('ob.ad.keep') : undefined}
                 />
               </label>
+              <SealedNote />
             </div>
           </div>
         ) : (
@@ -798,6 +800,7 @@ function AccountDrawer(p: {
                 }}
                 placeholder={edit && !needSecret ? t('ob.ad.keep') : undefined}
               />
+              <SealedNote />
             </div>
             <div className="ob-aitip">
               <SparkleOutlineIcon />

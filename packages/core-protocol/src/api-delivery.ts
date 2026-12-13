@@ -59,14 +59,14 @@ export type ReleaseStage = Static<typeof ReleaseStage>;
  */
 export const DELIVERY_STEPS: Record<ReleaseStage, readonly (readonly string[])[]> = {
   test: [
-    ['test_mr_open', 'test_mr_review', 'test_mr_merge'],
+    ['test_mr_trial', 'test_mr_open', 'test_mr_review', 'test_mr_merge'],
     ['test_build', 'test_publish'],
     ['test_release'],
     ['test_verify'],
     ['test_notify'],
   ],
   production: [
-    ['main_mr_open', 'main_mr_review', 'main_mr_merge'],
+    ['main_mr_trial', 'main_mr_open', 'main_mr_review', 'main_mr_merge'],
     ['prod_build', 'prod_publish'],
     ['prod_release'],
     ['prod_verify'],
@@ -80,6 +80,17 @@ export const DELIVERY_STEPS: Record<ReleaseStage, readonly (readonly string[])[]
  * retest, the main and production requests) keep the plain key.
  */
 export const deliveryStepKey = (key: string) => key.split('@')[0]!;
+
+/**
+ * Which environment an approval step (人工确认) holds up, from the plan's node keys in order: after
+ * every test step it stands before production (06 §5.1a).
+ */
+export function approvalStage(keys: readonly string[], gate: string): ReleaseStage {
+  const test = new Set([...DELIVERY_STEPS.test.flat(), 'retest']);
+  return keys.indexOf(gate) > keys.findLastIndex((k) => test.has(deliveryStepKey(k)))
+    ? 'production'
+    : 'test';
+}
 
 /**
  * What a release unit of a bundle does (00 §5.2, 04 §5): changed business code and is released;
@@ -288,6 +299,18 @@ export interface PersonalAccountRow {
   account: { identity: string | null; hint: string; updated_at: string } | null;
 }
 
+/**
+ * A merge that ran into its target branch (06 §6.5): found by the trial merge before the MR, or the
+ * platform refused the merge (no files known then). Into a test branch it is resolved on port_branch
+ * and `resolution` is what resolving changed against git's own merge (a remerge diff).
+ */
+export const DeliveryConflict = Type.Object({
+  files: Type.Array(Type.String()),
+  port_branch: Nullable(Type.String()),
+  resolution: Nullable(Type.String()),
+});
+export type DeliveryConflict = Static<typeof DeliveryConflict>;
+
 export const DeliveryNodeView = Type.Object({
   key: Type.String(),
   /** cr_merge / release_deploy / human_gate */
@@ -317,6 +340,12 @@ export const DeliveryNodeView = Type.Object({
   error: Nullable(Type.String()),
   /** a bundle's per-unit node: the unit's repo path; null for steps of the whole delivery */
   repo: Nullable(Type.String()),
+  /** an MR's trial merge or merge that ran into the target branch */
+  conflict: Nullable(DeliveryConflict),
+  /** approval steps (stage approval): who may decide; names of `users` are in DeliveryView.people */
+  approvers: Nullable(ActorPolicyView),
+  /** approval steps: the template step's description */
+  description: Nullable(Type.String()),
 });
 export type DeliveryNodeView = Static<typeof DeliveryNodeView>;
 
@@ -386,6 +415,19 @@ export const TestRecordView = Type.Object({
 });
 export type TestRecordView = Static<typeof TestRecordView>;
 
+/** What an approver decided at an approval step (人工确认), in any round of the ticket. */
+export const ApprovalRecordView = Type.Object({
+  /** the node run decided */
+  id: Type.String(),
+  flow_id: Type.String(),
+  node_key: Type.String(),
+  user_id: Type.String(),
+  result: Type.Enum(['approved', 'rejected']),
+  comment: Nullable(Type.String()),
+  at: Type.String(),
+});
+export type ApprovalRecordView = Static<typeof ApprovalRecordView>;
+
 /** GET /v1/workspaces/:ws/tickets/:id/delivery?round_no= */
 export const DeliveryQuery = Type.Object({
   /** the release of this round; default the latest one */
@@ -403,6 +445,8 @@ export const DeliveryView = Type.Object({
   merge_requests: Type.Array(MergeRequestView),
   release_tasks: Type.Array(ReleaseTaskView),
   test_records: Type.Array(TestRecordView),
+  /** newest first */
+  approval_records: Type.Array(ApprovalRecordView),
   /** 发正式的三项前置, computed on every read (06 §2.6) */
   prod_gates: Type.Object({
     code_review: Type.Boolean(),
@@ -461,6 +505,11 @@ export const DeliveryView = Type.Object({
   ),
   /** who retests: the flow's tester, or before it starts the default (the reporter) */
   tester_id: Nullable(Type.String()),
+  /**
+   * the template asks for another tester: who may not be picked (the reporter and who works on the
+   * ticket). Null without that rule.
+   */
+  barred_testers: Nullable(Type.Array(Type.String())),
   /** a cross-repo delivery: its bundles (test, then production), each with its units in order */
   bundles: Type.Array(BundleView),
   /** display names of everyone the view refers to */
@@ -476,7 +525,8 @@ export type DeliveryView = Static<typeof DeliveryView>;
  * on, this version must be upgraded before its retest; main_request: retest passed, waiting for
  * someone to ask for the merge back to main; release_ready: merged back to main, waiting for the
  * production click; review_rejected / retest_rejected: sent back by the merge reviewer or the tester,
- * the next round started.
+ * the next round started; main_conflict: the merge back ran into main, the next round resolves it;
+ * approval: a person-in-charge step of the template (人工确认) waits on its approvers.
  */
 export const RELEASE_ROW_STATES = [
   'before',
@@ -491,6 +541,8 @@ export const RELEASE_ROW_STATES = [
   'effective',
   'review_rejected',
   'retest_rejected',
+  'main_conflict',
+  'approval',
   'cancelled',
 ] as const;
 export type ReleaseRowState = (typeof RELEASE_ROW_STATES)[number];
@@ -518,6 +570,8 @@ export const ReleaseRow = Type.Object({
   steps_done: Type.Integer(),
   /** the caller's own releases: theirs to fix, started, retest or act on */
   mine: Type.Boolean(),
+  /** this stage's merge ran into its target branch (06 §6.5) */
+  conflict: Type.Boolean(),
   /** whose avatar the row shows */
   person_id: Nullable(Type.String()),
   /** the ticket's (first) assignee, shown as 修复人 in the release detail */

@@ -5,7 +5,6 @@
 // Every step that changes the outside world looks first when the server says an earlier attempt
 // ended without an outcome (read_back_first), and the release step never goes backwards (不倒退):
 // it refuses when the environment runs something that is not in this build.
-import fs from 'node:fs';
 import {
   isCodeSource,
   isReleaseProvider,
@@ -17,7 +16,7 @@ import {
   type StepAssignment,
   type StepSecrets,
 } from '@cloudcraft/core-protocol';
-import { openFromServer } from '@cloudcraft/core-protocol/envelope';
+import type { SealedOpener } from '../runner/sealed.ts';
 import { rollbackHandlers } from './rollback-steps.ts';
 import type { StepHandler, StepResult } from '../runner/loop.ts';
 import type { RunnerCredentials, RunnerTransport } from '../runner/transport.ts';
@@ -25,7 +24,7 @@ import type { RunnerCredentials, RunnerTransport } from '../runner/transport.ts'
 export interface ReleaseStepDeps {
   transport: RunnerTransport;
   creds: RunnerCredentials;
-  keyFile: string;
+  sealed: SealedOpener;
   plugins: Map<string, ConnectorPlugin>;
 }
 
@@ -83,7 +82,7 @@ function relayed(
 
 export async function secretsOf(d: ReleaseStepDeps, step: StepAssignment) {
   const env = await d.transport.fetchStepSecrets(d.creds, lease(step));
-  const s = openFromServer(fs.readFileSync(d.keyFile, 'utf8'), env) as unknown as StepSecrets;
+  const s = (await d.sealed.opened(env)) as unknown as StepSecrets;
   if (s.served) return { s, plugin: relayed(d, step, { ...s, served: s.served }) };
   const plugin = d.plugins.get(s.plugin_id);
   if (!plugin)
@@ -102,6 +101,13 @@ export const failed = (error: string, output: Record<string, unknown> = {}): Ste
 /** 合入 (05 steps 6, 10): with the merger's own token, only if the source head is the reviewed one. */
 function merge(d: ReleaseStepDeps): StepHandler {
   return async (step) => {
+    // 06 §6.5 already_in_main: the trial merge found it merged already, there is no MR to merge
+    const pre = step.config as { already_merged?: boolean; merge_sha?: string | null };
+    if (pre.already_merged)
+      return {
+        outcome: 'done',
+        output: { merge_sha: pre.merge_sha ?? null, read_back: true, already_merged: true },
+      };
     const { s, plugin } = await secretsOf(d, step);
     if (!isCodeSource(plugin)) return failed(`${s.plugin_id} is not a code source`);
     // bound to a service, or a connector of one: only the server may call it, so it merges there

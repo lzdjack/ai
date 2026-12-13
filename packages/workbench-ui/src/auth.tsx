@@ -7,7 +7,10 @@
 // Self-hosted without mail (designs PC-私有部署-账号状态, PC-邀请加入, PC-邀请失效与切号 4): no codes —
 // an invitation sets the password and joins, a forgotten password goes through an admin's one-time
 // link, and the first admin must replace the initial password before anything else.
-import { isStrongPassword, type InvitationPreview } from '@cloudcraft/core-protocol';
+// 用单点登录 (designs PC-登录-单点登录, -异常; M3p): the work address finds the company's sign-in, which
+// opens in the browser; the card waits for it to come back, then welcomes or says why not. A password
+// sign-in the company has closed turns the card to the single sign-on button.
+import { isStrongPassword, type InvitationPreview, type SsoStart } from '@cloudcraft/core-protocol';
 import {
   AlertIcon,
   Avatar,
@@ -25,7 +28,10 @@ import {
   SparkFillIcon,
   UserIcon,
   UsersIcon,
+  WarnIcon,
   CheckIcon,
+  GlobeIcon,
+  HelpIcon,
   useT,
   type Translate,
 } from '@cloudcraft/ui-kit';
@@ -51,6 +57,25 @@ export interface AuthCalls {
   setInitialPassword(changeToken: string, password: string): Promise<void>;
 }
 
+/** what came back from the company's sign-in in the browser */
+export type SsoBack =
+  | { kind: 'signed_in'; name: string; email: string; workspace: string; provider: string }
+  /** email: the address the identity provider answered with, where the reason names it */
+  | { kind: 'failed'; error: string; email?: string | undefined };
+
+/** 用单点登录: the app keeps the PKCE pair and hears the browser come back (M3p) */
+export interface AuthSso {
+  /** finds the company's sign-in for the address and opens it in the browser */
+  start(email: string): Promise<SsoStart>;
+  /** 重新打开浏览器 */
+  open(url: string): void;
+  copy(text: string): Promise<void>;
+  /** the browser came back (one that came before the card was up is handed over at once) */
+  onBack(fn: (b: SsoBack) => void): () => void;
+  /** 取消: what still comes back of this sign-in is dropped */
+  cancel(): void;
+}
+
 /** An invitation opened while signed out, already previewed. */
 export interface AuthInvite {
   invitation: string;
@@ -64,10 +89,13 @@ export interface AuthError {
   data?: Record<string, unknown> | undefined;
 }
 
-function Shell(p: {
+/** the signed-out backdrop with one card in the middle; also the 同域同事自动加入 card after sign-up */
+export function AuthShell(p: {
   children: ReactNode;
   footer?: string | undefined;
-  kind?: 'invite' | 'reset' | 'state';
+  /** the footer pill's icon: the plug by default */
+  footerIcon?: ReactNode;
+  kind?: 'invite' | 'reset' | 'state' | 'join' | 'sso';
 }) {
   return (
     <div className="au-root">
@@ -79,7 +107,7 @@ function Shell(p: {
       {p.footer ? (
         <div className="au-ft">
           <span className="pill glass">
-            <PlugIcon />
+            {p.footerIcon ?? <PlugIcon />}
             {p.footer}
           </span>
         </div>
@@ -124,6 +152,18 @@ function Tabs(p: {
   );
 }
 
+/** a sentence with one value set off (a domain, a code): `{key}` in the text is where it goes */
+function withValue(t: Translate, key: string, name: string, value: ReactNode) {
+  const [a, b] = t(key, { [name]: '\u0001' }).split('\u0001');
+  return (
+    <>
+      {a}
+      {value}
+      {b}
+    </>
+  );
+}
+
 const errOf = (e: unknown): AuthError => {
   const x = e as Partial<AuthError>;
   return { code: x.code ?? 'common.internal', message: x.message ?? String(e), data: x.data };
@@ -131,14 +171,16 @@ const errOf = (e: unknown): AuthError => {
 
 export function AuthScreen(p: {
   calls: AuthCalls;
-  initialMode?: 'login' | 'register' | 'reset';
+  initialMode?: 'login' | 'register' | 'reset' | 'sso';
   defaultEmail?: string;
   /** opened with an invitation: sign-up joins it (signing in keeps it for the card after) */
   invite?: AuthInvite | undefined;
   /** this instance mails nothing (self-hosted without mail): no codes anywhere */
   mailOff?: boolean | undefined;
+  /** none: this client has no way back from the browser, so no 用单点登录 */
+  sso?: AuthSso | undefined;
 }) {
-  const [mode, setMode] = useState<'login' | 'register' | 'reset'>(
+  const [mode, setMode] = useState<'login' | 'register' | 'reset' | 'sso'>(
     p.initialMode ?? (p.invite ? 'register' : 'login'),
   );
   // carried between sign-in and the forgotten-password card
@@ -146,7 +188,17 @@ export function AuthScreen(p: {
   /** the first admin signed in with the initial password: only changing it is open */
   const [first, setFirst] = useState<string | null>(null);
   if (first) return <FirstPasswordCard calls={p.calls} changeToken={first} />;
-  return mode === 'login' ? (
+  const sso = p.sso;
+  return mode === 'sso' && sso ? (
+    <SsoCard
+      sso={sso}
+      defaultEmail={email}
+      onBack={(e) => {
+        setEmail(e);
+        setMode('login');
+      }}
+    />
+  ) : mode === 'login' || mode === 'sso' ? (
     <LoginCard
       calls={p.calls}
       onMode={setMode}
@@ -156,6 +208,14 @@ export function AuthScreen(p: {
         setMode('reset');
       }}
       onFirst={setFirst}
+      onSso={
+        sso
+          ? (e) => {
+              setEmail(e);
+              setMode('sso');
+            }
+          : undefined
+      }
     />
   ) : mode === 'reset' && p.mailOff ? (
     <AskAdminCard onBack={() => setMode('login')} />
@@ -183,6 +243,7 @@ function LoginCard(p: {
   defaultEmail: string;
   onForgot: (email: string) => void;
   onFirst: (changeToken: string) => void;
+  onSso?: ((email: string) => void) | undefined;
 }) {
   const t = useT();
   const [email, setEmail] = useState(p.defaultEmail);
@@ -207,8 +268,11 @@ function LoginCard(p: {
       setBusy(false);
     }
   };
+  // this address's company signs in only with single sign-on
+  const domain = error?.code === 'auth.sso_required' ? error.data?.domain : undefined;
+  const required = typeof domain === 'string' ? domain : null;
   return (
-    <Shell footer={t('auth.footer.login')}>
+    <AuthShell footer={t('auth.footer.login')}>
       <form onSubmit={submit} style={{ display: 'contents' }}>
         <div className="au-brand">
           <img src={logo} width={96} height={96} alt="" style={{ margin: '-8px 0 -4px' }} />
@@ -254,7 +318,7 @@ function LoginCard(p: {
               <EyeIcon />
             </button>
           </label>
-          {error ? (
+          {required ? null : error ? (
             <div className="au-err">
               {error.code === 'auth.login_failed' ? t('auth.login_failed') : error.message}
             </div>
@@ -277,14 +341,290 @@ function LoginCard(p: {
             {t('auth.forgot')}
           </button>
         </div>
-        <button type="submit" className="au-btn" style={{ marginTop: 20 }} disabled={busy}>
-          {t('auth.login')}
-        </button>
-        <div className="f12 t3" style={{ marginTop: 12, textAlign: 'center' }}>
-          {t('auth.login.note')}
-        </div>
+        {required && p.onSso ? (
+          <>
+            <div className="au-note is-orange" style={{ marginTop: 6 }}>
+              <KeyIcon width={14} height={14} />
+              <span>
+                {withValue(t, 'auth.sso.required', 'domain', <b className="mono">@{required}</b>)}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="au-btn"
+              style={{ marginTop: 20 }}
+              onClick={() => p.onSso?.(email)}
+            >
+              <KeyIcon width={16} height={16} />
+              {t('auth.sso.entry')}
+            </button>
+            <div className="f12 t3" style={{ marginTop: 12, textAlign: 'center' }}>
+              {t('auth.sso.required_note')}
+            </div>
+          </>
+        ) : (
+          <>
+            <button type="submit" className="au-btn" style={{ marginTop: 20 }} disabled={busy}>
+              {t('auth.login')}
+            </button>
+            {p.onSso ? (
+              <>
+                <div className="au-or">
+                  <span />
+                  {t('auth.or')}
+                  <span />
+                </div>
+                <button
+                  type="button"
+                  className="au-btn is-sec"
+                  style={{ marginTop: 12 }}
+                  onClick={() => p.onSso?.(email)}
+                >
+                  <KeyIcon width={16} height={16} />
+                  {t('auth.sso.entry')}
+                </button>
+              </>
+            ) : null}
+            <div className="f12 t3" style={{ marginTop: 12, textAlign: 'center' }}>
+              {t('auth.login.note')}
+            </div>
+          </>
+        )}
       </form>
-    </Shell>
+    </AuthShell>
+  );
+}
+
+/** the small logo over a card's title (designs PC-登录-单点登录 1, 4) */
+function SsoHead(p: { title: string; sub: string }) {
+  return (
+    <div className="au-hero">
+      <img src={logo} width={64} height={64} alt="" style={{ margin: '-6px 0 -2px' }} />
+      <div className="au-hero-t">{p.title}</div>
+      <div className="au-hero-s">{p.sub}</div>
+    </div>
+  );
+}
+
+function SsoTile(p: { tone: 'blue' | 'red'; icon: ReactNode; title: string; sub: ReactNode }) {
+  return (
+    <div className="au-hero">
+      <span className={`au-tile is-${p.tone}`}>{p.icon}</span>
+      <div className="au-hero-t" style={{ marginTop: 14 }}>
+        {p.title}
+      </div>
+      <div className="au-hero-s" style={{ lineHeight: 1.6 }}>
+        {p.sub}
+      </div>
+    </div>
+  );
+}
+
+const minutesLeft = (iso: string) =>
+  Math.max(1, Math.round((new Date(iso).getTime() - Date.now()) / 60_000));
+
+/**
+ * 用单点登录 (designs PC-登录-单点登录 1, 2, 4 and -异常 1, 2): the work address, then waiting for the
+ * browser, then signed in or why not.
+ */
+function SsoCard(p: { sso: AuthSso; defaultEmail: string; onBack: (email: string) => void }) {
+  const t = useT();
+  const [email, setEmail] = useState(p.defaultEmail);
+  const [started, setStarted] = useState<SsoStart | null>(null);
+  const [back, setBack] = useState<SsoBack | null>(null);
+  const [error, setError] = useState<AuthError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => p.sso.onBack(setBack), [p.sso]);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    setBack(null);
+    try {
+      setStarted(await p.sso.start(email));
+      setCopied(false);
+    } catch (x) {
+      setStarted(null);
+      setError(errOf(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void go();
+  };
+
+  if (back?.kind === 'signed_in')
+    return (
+      <AuthShell kind="sso">
+        <SsoHead
+          title={t('auth.sso.welcome', { name: back.name })}
+          sub={t('auth.sso.welcome_sub', { workspace: back.workspace, provider: back.provider })}
+        />
+        <div className="au-who">
+          <Avatar name={back.name} label={back.name.slice(0, 1)} size={34} fontSize={13} />
+          <div className="col grow" style={{ minWidth: 0 }}>
+            <span className="f13 w6">{back.name}</span>
+            <span className="f12 t3">{back.email}</span>
+          </div>
+          <span className="cc-tag cc-tag-g">{t('auth.sso.signed')}</span>
+        </div>
+        <div className="f12 t3" style={{ marginTop: 12, lineHeight: 1.6 }}>
+          {t('auth.sso.first_note')}
+        </div>
+        <span className="grow" />
+        <div className="row g8" style={{ justifyContent: 'center' }}>
+          <span className="cc-spinner cc-spinner-sm" />
+          <span className="f13 t2">{t('auth.sso.opening')}</span>
+        </div>
+      </AuthShell>
+    );
+
+  if (back?.kind === 'failed')
+    return (
+      <AuthShell kind="sso">
+        <SsoTile
+          tone="red"
+          icon={<WarnIcon width={26} height={26} />}
+          title={t('auth.sso.failed')}
+          sub={t(`error.${back.error}`, { email: back.email ?? '' })}
+        />
+        <div className="au-note is-fill" style={{ marginTop: 22 }}>
+          <HelpIcon width={14} height={14} />
+          <span>
+            {withValue(
+              t,
+              'auth.sso.failed_code',
+              'code',
+              <span className="mono">{back.error}</span>,
+            )}
+          </span>
+        </div>
+        <span className="grow" />
+        <button type="button" className="au-btn" disabled={busy} onClick={() => void go()}>
+          {t('auth.sso.retry')}
+        </button>
+        <button type="button" className="au-tx" onClick={() => p.onBack(email)}>
+          {t('auth.back_login')}
+        </button>
+      </AuthShell>
+    );
+
+  if (started)
+    return (
+      <AuthShell kind="sso">
+        <SsoTile
+          tone="blue"
+          icon={<GlobeIcon width={26} height={26} />}
+          title={t('auth.sso.wait.title')}
+          sub={
+            <>
+              {t('auth.sso.wait.sub_a')}
+              <br />
+              {t('auth.sso.wait.sub_b')}
+            </>
+          }
+        />
+        <div className="row g8" style={{ justifyContent: 'center', marginTop: 22 }}>
+          <span className="cc-spinner" />
+          <span className="f13 t2">{t('auth.sso.wait.spin')}</span>
+        </div>
+        <span className="grow" />
+        <div className="au-note is-fill" style={{ marginBottom: 14 }}>
+          <LinkIcon width={14} height={14} />
+          <span>
+            {t('auth.sso.wait.copy_a')}
+            <button
+              type="button"
+              className="au-lnk"
+              style={{ fontSize: 'inherit' }}
+              onClick={() => void p.sso.copy(started.url).then(() => setCopied(true))}
+            >
+              {copied ? t('auth.sso.wait.copied') : t('auth.sso.wait.copy')}
+            </button>
+            {t('auth.sso.wait.copy_b', { minutes: minutesLeft(started.expires_at) })}
+          </span>
+        </div>
+        <button type="button" className="au-btn is-sec" onClick={() => p.sso.open(started.url)}>
+          {t('auth.sso.reopen')}
+        </button>
+        <button
+          type="button"
+          className="au-tx"
+          onClick={() => {
+            p.sso.cancel();
+            setStarted(null);
+          }}
+        >
+          {t('auth.sso.cancel')}
+        </button>
+      </AuthShell>
+    );
+
+  const off = error?.code === 'sso.not_enabled';
+  const domain = email.split('@')[1] ?? '';
+  return (
+    <AuthShell kind="sso">
+      <form onSubmit={submit} style={{ display: 'contents' }}>
+        <SsoHead title={t('auth.sso.entry')} sub={t('auth.sso.sub')} />
+        <div style={{ marginTop: 28 }}>
+          <div className="au-lab">{t('auth.sso.email')}</div>
+          <label className={`au-inp${off ? ' is-error' : ''}`}>
+            <MailIcon />
+            <input
+              type="email"
+              autoComplete="username"
+              autoFocus
+              required
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (off) setError(null);
+              }}
+              placeholder={t('auth.email.placeholder')}
+            />
+          </label>
+          {off ? (
+            <div className="au-err is-strong">
+              <WarnIcon width={14} height={14} />
+              <span>
+                {withValue(t, 'auth.sso.off', 'domain', <span className="mono">{domain}</span>)}
+              </span>
+            </div>
+          ) : error ? (
+            <div className="au-err">{error.message}</div>
+          ) : null}
+        </div>
+        <span className="grow" />
+        {off ? (
+          <>
+            <button type="button" className="au-btn" onClick={() => p.onBack(email)}>
+              {t('auth.sso.use_password')}
+            </button>
+            <button
+              type="button"
+              className="au-tx"
+              onClick={() => {
+                setEmail('');
+                setError(null);
+              }}
+            >
+              {t('auth.sso.other_email')}
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="submit" className="au-btn" disabled={busy}>
+              {t('auth.sso.go')}
+            </button>
+            <button type="button" className="au-lnk au-tx" onClick={() => p.onBack(email)}>
+              {t('auth.sso.back')}
+            </button>
+          </>
+        )}
+      </form>
+    </AuthShell>
   );
 }
 
@@ -423,7 +763,7 @@ function InviteRegisterCard(p: {
   const name = preview.workspace_name;
   const role = roleName(t, preview);
   return (
-    <Shell kind="invite">
+    <AuthShell kind="invite">
       <form onSubmit={r.submit} style={{ display: 'contents' }}>
         <div className="row" style={{ marginBottom: 2 }}>
           <span className="cc-tag cc-tag-b au-inv-tg">
@@ -490,7 +830,7 @@ function InviteRegisterCard(p: {
           {t('auth.inv.note', { name })}
         </div>
       </form>
-    </Shell>
+    </AuthShell>
   );
 }
 
@@ -499,7 +839,7 @@ function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') =
   const r = useRegister(p.calls, '');
   const { v, set, error, busy, submit } = r;
   return (
-    <Shell footer={t('auth.footer.register')}>
+    <AuthShell footer={t('auth.footer.register')}>
       <form onSubmit={submit} style={{ display: 'contents' }}>
         <div className="au-brand">
           <img src={logo} width={84} height={84} alt="" style={{ margin: '-6px 0 -4px' }} />
@@ -550,7 +890,7 @@ function RegisterCard(p: { calls: AuthCalls; onMode: (m: 'login' | 'register') =
           {t('auth.register.note')}
         </div>
       </form>
-    </Shell>
+    </AuthShell>
   );
 }
 
@@ -613,7 +953,7 @@ function ResetCard(p: { calls: AuthCalls; defaultEmail: string; onBack: (email: 
         : null;
   const codeBad = error?.code === 'auth.code_invalid';
   return (
-    <Shell kind="reset">
+    <AuthShell kind="reset">
       <form onSubmit={submit} style={{ display: 'contents' }}>
         <div className="row" style={{ marginBottom: 4 }}>
           <button type="button" className="au-lnk au-back" onClick={() => p.onBack(v.email)}>
@@ -673,7 +1013,7 @@ function ResetCard(p: { calls: AuthCalls; defaultEmail: string; onBack: (email: 
           {t('auth.reset.note')}
         </div>
       </form>
-    </Shell>
+    </AuthShell>
   );
 }
 
@@ -749,13 +1089,13 @@ function StateCard(p: {
   children?: ReactNode;
 }) {
   return (
-    <Shell kind="state">
+    <AuthShell kind="state">
       <div className="au-brand">
         <span className={`inv-big is-${p.tone}`}>{p.icon}</span>
         <div className="au-state-title">{p.title}</div>
       </div>
       {p.children}
-    </Shell>
+    </AuthShell>
   );
 }
 
@@ -959,7 +1299,7 @@ function InviteJoinCard(p: {
     }
   };
   return (
-    <Shell kind="invite">
+    <AuthShell kind="invite">
       <form onSubmit={submit} style={{ display: 'contents' }}>
         <div className="row" style={{ marginBottom: 2 }}>
           <span className="cc-tag cc-tag-b au-inv-tg">
@@ -1046,6 +1386,6 @@ function InviteJoinCard(p: {
           {t('auth.join.note')}
         </div>
       </form>
-    </Shell>
+    </AuthShell>
   );
 }

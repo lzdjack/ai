@@ -9,6 +9,7 @@ import path from 'node:path';
 import {
   RUNNER_PATHS,
   type CodeSourceConnector,
+  type DeliveryCard,
   type DeliveryView,
   type HeartbeatResponse,
   type HostEvent,
@@ -20,6 +21,7 @@ import {
   type StepAssignment,
   type StepSecrets,
   type TicketSourceConnector,
+  type WorkflowGraph,
 } from '@cloudcraft/core-protocol';
 import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import pg from 'pg';
@@ -30,9 +32,10 @@ import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { projects, roleBindings, roles } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
-import { PLAN_SCHEMA_VERSION } from '../src/orchestrator/advance.ts';
+import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
+import { readEvalCases, replayPlanOf } from '../src/service/eval-replay-service.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
 import { deliveryStepInterrupted } from '../src/service/release-step-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
@@ -40,14 +43,8 @@ import { ensureDigests, runDigests } from '../src/service/platform-digest-servic
 import { createCollectedTicket } from '../src/service/ticket-service.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
-import {
-  seedSpace,
-  testAccounts,
-  testSources,
-  type Space,
-  offerManifests,
-  servePlugins,
-} from './fixtures.ts';
+import { seedSpace, testAccounts, testSources, type Space, servePlugins } from './fixtures.ts';
+import { rpc, runnerKeys } from './runner-rpc.ts';
 
 const sha = () => crypto.randomBytes(20).toString('hex');
 
@@ -88,6 +85,8 @@ const remoteRepos: Record<string, { name: string; pkg: Record<string, unknown> }
 /** commits known to contain another (descendant → ancestors) */
 const ancestry = new Map<string, Set<string>>();
 const merged: { iid: string; token: string; expected: string }[] = [];
+/** what the clean-up after a delivery did on the platform (06 §6.5): close:<iid>, delete:<branch> */
+const cleaned: string[] = [];
 const code: CodeSourceConnector = {
   manifest: {
     id: 'connector-code',
@@ -157,6 +156,14 @@ const code: CodeSourceConnector = {
   getMergeRequest: async (_c, _k, _id, iid) => mrs.get(iid)!,
   mergeMergeRequest: async () => {
     throw new Error('merges run in the release executor, not here');
+  },
+  closeMergeRequest: async (_c, _k, _id, iid) => {
+    cleaned.push(`close:${iid}`);
+    Object.assign(mrs.get(iid)!, { state: 'closed' });
+  },
+  deleteBranch: async (_c, _k, id, branch) => {
+    cleaned.push(`delete:${branch}`);
+    heads.delete(`${id}:${branch}`);
   },
   isAncestor: async (_c, _k, _id, a, d) => a === d || !!ancestry.get(d)?.has(a),
 };
@@ -274,24 +281,15 @@ async function enroll(roles: string[]) {
     { userId: A.userId, workspaceId: A.workspaceId },
     (tx, ctx) => issueEnrollToken(tx, ctx, { name: roles.join('+'), roles }),
   );
-  const keys = crypto.generateKeyPairSync('x25519');
-  const secret = `cc_run_key_${crypto.randomBytes(16).toString('hex')}`;
-  const pub = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const keys = runnerKeys(roles.includes('release') ? 'release_exec' : 'bot_exec');
   const reg = await call(
     'POST',
     RUNNER_PATHS.registerRunner,
-    {
-      enroll_token: token,
-      [roles.includes('release') ? 'release_exec_public_key' : 'bot_exec_public_key']: pub,
-      secret_sha256: crypto.createHash('sha256').update(secret).digest('hex'),
-    },
+    { enroll_token: token, ...keys.fields },
     '',
   );
   expect(reg.status).toBe(200);
-  return {
-    auth: `Runner ${reg.body.runner_id as string}:${secret}`,
-    key: keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-  };
+  return { auth: `Runner ${reg.body.runner_id as string}:${keys.secret}`, key: keys.execKey };
 }
 
 beforeAll(async () => {
@@ -372,9 +370,8 @@ const lease = (s: StepAssignment) => ({
 /** Polls a runner until it gets a step of the flow (cc-sys and the lock may take a moment). */
 async function take(auth: string, flowId: string) {
   for (let i = 0; i < 100; i++) {
-    const hb = (
-      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, auth)
-    ).body as unknown as HeartbeatResponse;
+    const hb = (await rpc(server, auth, 'heartbeatAndPoll', { free_slots: 1, leases: [] }))
+      .body as unknown as HeartbeatResponse;
     const s = hb.assigned.find((x) => x.flow_instance_id === flowId);
     if (s) return s;
     await new Promise((r) => setTimeout(r, 50));
@@ -388,12 +385,12 @@ async function complete(
   output: Record<string, unknown>,
   error?: string,
 ) {
-  const r = await call(
-    'POST',
-    RUNNER_PATHS.completeRoundStep,
-    { ...lease(s), outcome: error ? 'failed' : 'done', output, ...(error ? { error } : {}) },
-    auth,
-  );
+  const r = await rpc(server, auth, 'completeRoundStep', {
+    ...lease(s),
+    outcome: error ? 'failed' : 'done',
+    output,
+    ...(error ? { error } : {}),
+  });
   expect(r.status).toBe(200);
 }
 
@@ -412,10 +409,33 @@ async function waitNode(ticketId: string, key: string, status: string) {
 }
 
 /**
+ * Plays the Bot executor's trial merge before an MR (06 §6.5) — by default it merges cleanly — and
+ * waits for the MR's review.
+ */
+async function atReview(
+  ticketId: string,
+  key: string,
+  out: Record<string, unknown> = { conflict: false },
+) {
+  const s = await take(botAuth, (await view(ticketId)).flow!.id);
+  expect([s.node_key, s.config.action]).toEqual([
+    key.replace('_mr_review', '_mr_trial'),
+    'trial_merge',
+  ]);
+  await complete(botAuth, s, out);
+  return waitNode(ticketId, key, 'waiting_human');
+}
+
+/**
  * Plays the Bot executor through a round from this step: the delivered commit lands on fix/. A round
  * that keeps the earlier round's AI step pushes the commit already on the branch (`head`).
  */
-async function finishRound(first: StepAssignment, branch: string, head = sha()) {
+async function finishRound(
+  first: StepAssignment,
+  branch: string,
+  head = sha(),
+  checked: object = {},
+) {
   let step: StepAssignment | undefined = first;
   while (step) {
     const output =
@@ -439,14 +459,15 @@ async function finishRound(first: StepAssignment, branch: string, head = sha()) 
             {
               verdict: { repro_fails_before: true, repro_passes_after: true },
               pushed: [{ repo: 'demo-web', branch, head_sha: head }],
+              ...checked,
             })
           : {};
-    const r = await call(
-      'POST',
-      RUNNER_PATHS.completeRoundStep,
-      { ...lease(step), outcome: 'done', output, take_next: true },
-      botAuth,
-    );
+    const r = await rpc(server, botAuth, 'completeRoundStep', {
+      ...lease(step),
+      outcome: 'done',
+      output,
+      take_next: true,
+    });
     step = r.body.next as StepAssignment | undefined;
   }
   return head;
@@ -517,7 +538,7 @@ async function releaseRows(ticketId: string, auth?: string) {
 async function playMerge(flowId: string, branchHead: (target: string) => void) {
   const s = await take(relAuth, flowId);
   expect(s.config.action).toBe('merge');
-  const env = await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(s), relAuth);
+  const env = await rpc(server, relAuth, 'fetchStepSecrets', lease(s));
   const secrets = openFromServer(relKey, env.body as never) as unknown as StepSecrets;
   const mr = mrs.get(String(s.config.mr_iid))!;
   merged.push({
@@ -539,9 +560,7 @@ async function playRelease(flowId: string, ref: string, mergeSha: string, target
   const build = await take(botAuth, flowId);
   expect(build.config).toMatchObject({ action: 'build', ref, target_repo: target });
   // the build sandbox gets no account: step secrets are for the release executor only
-  expect((await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(build), botAuth)).status).toBe(
-    403,
-  );
+  expect((await rpc(server, botAuth, 'fetchStepSecrets', lease(build))).status).toBe(403);
   const commit = sha();
   ancestry.set(commit, new Set([mergeSha, ...(ancestry.get(mergeSha) ?? [])]));
   const file = Buffer.from(`<h1>${commit}</h1>`);
@@ -578,7 +597,7 @@ async function playRelease(flowId: string, ref: string, mergeSha: string, target
   const rel = await take(relAuth, flowId);
   const secrets = openFromServer(
     relKey,
-    (await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(rel), relAuth)).body as never,
+    (await rpc(server, relAuth, 'fetchStepSecrets', lease(rel))).body as never,
   ) as unknown as StepSecrets;
   return { build, rel, secrets, version, commit };
 }
@@ -671,7 +690,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect((await start()).body.flow_id).toBe(flowId);
 
     // 6 MR → test branch: cc-sys opens it with the workspace connector; the reviewer needs their token
-    let v = await waitNode(id, 'test_mr_review', 'waiting_human');
+    let v = await atReview(id, 'test_mr_review');
     const mr = v.merge_requests[0]!;
     expect(mr).toMatchObject({
       direction: 'to_env',
@@ -771,6 +790,9 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(listed2.find((x) => x.id === id)?.waiting_on_me).toBe('retest');
     expect(await releaseRows(id)).toEqual([['test', 'pending_retest', 'waiting', true]]);
     expect(await releaseRows(id, other)).toEqual([['test', 'pending_retest', 'running', false]]);
+    expect(
+      ((await call('GET', `${ws()}/tickets/${id}/rounds/1`)).body as { retest: unknown }).retest,
+    ).toMatchObject({ outcome: 'pending', version: p.version, decided_at: null });
     expect(v.prod_gates).toEqual({ code_review: true, retest: false, main_merged: false });
     expect((await call('POST', `${ws()}/tickets/${id}/delivery/production`)).body.code).toBe(
       'delivery.prod_gates_open',
@@ -783,6 +805,15 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
         })
       ).status,
     ).toBe(200);
+    // the round's 证据 tab: the repo can be checked on a page, and it was sent to test and retested
+    const retestOf = async () =>
+      (await call('GET', `${ws()}/tickets/${id}/rounds/1`)).body as {
+        browser_repos: string[];
+        retest: { outcome: string; version: string | null; decided_at: string | null } | null;
+      };
+    expect(await retestOf()).toMatchObject({ browser_repos: ['demo-web'] });
+    expect((await retestOf()).retest).toMatchObject({ outcome: 'passed', version: p.version });
+    expect((await retestOf()).retest?.decided_at).toBeTruthy();
 
     // 10 the assignee asks to merge back; MR → main, reviewed, merged by the release executor
     await waitNode(id, 'main_request', 'waiting_human');
@@ -792,7 +823,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
       ['production', 'main_request', 'waiting', true],
     ]);
     expect((await call('POST', `${ws()}/tickets/${id}/delivery/main`)).status).toBe(200);
-    v = await waitNode(id, 'main_mr_review', 'waiting_human');
+    v = await atReview(id, 'main_mr_review');
     expect(v.merge_requests[1]).toMatchObject({
       direction: 'to_main',
       target_branch: 'main',
@@ -838,12 +869,11 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     // the late write-back of the dead attempt is refused
     expect(
       (
-        await call(
-          'POST',
-          RUNNER_PATHS.completeRoundStep,
-          { ...lease(p.rel), outcome: 'done', output: {} },
-          relAuth,
-        )
+        await rpc(server, relAuth, 'completeRoundStep', {
+          ...lease(p.rel),
+          outcome: 'done',
+          output: {},
+        })
       ).status,
     ).toBe(409);
 
@@ -987,7 +1017,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(
       (await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 })).status,
     ).toBe(200);
-    await waitNode(id, 'test_mr_review', 'waiting_human');
+    await atReview(id, 'test_mr_review');
     const back = await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
       decision: 'reject',
       expected_head_sha: head,
@@ -1019,12 +1049,12 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     ]);
     const s = await take(botAuth, r2.flow_id);
     expect(s.config.branch).toBe(branch);
-    const fix = await call(
-      'POST',
-      RUNNER_PATHS.completeRoundStep,
-      { ...lease(s), outcome: 'done', output: {}, take_next: true },
-      botAuth,
-    );
+    const fix = await rpc(server, botAuth, 'completeRoundStep', {
+      ...lease(s),
+      outcome: 'done',
+      output: {},
+      take_next: true,
+    });
     const next = fix.body.next as StepAssignment;
     expect((next.config.material as { review: unknown }).review).toEqual({
       round_no: 1,
@@ -1201,11 +1231,14 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     return p.version;
   }
   /** Starts the release and merges the fix branch into the test branch. */
-  async function toTestBranch(id: string, head: string) {
-    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+  async function toTestBranch(id: string, head: string, tester?: string) {
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, {
+      round_no: 1,
+      ...(tester ? { tester_id: tester } : {}),
+    });
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
-    await waitNode(id, 'test_mr_review', 'waiting_human');
+    await atReview(id, 'test_mr_review');
     const ok = await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
       decision: 'approve',
       expected_head_sha: head,
@@ -1262,12 +1295,12 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect(r2.cause).toBe('code_rejected');
     const prep = await take(botAuth, r2.flow_id);
     expect(prep.node_key).toBe('prepare');
-    const after = await call(
-      'POST',
-      RUNNER_PATHS.completeRoundStep,
-      { ...lease(prep), outcome: 'done', output: {}, take_next: true },
-      botAuth,
-    );
+    const after = await rpc(server, botAuth, 'completeRoundStep', {
+      ...lease(prep),
+      outcome: 'done',
+      output: {},
+      take_next: true,
+    });
     // the AI step is not run again: the check replays what round 1 delivered
     const check =
       (after.body.next as StepAssignment | undefined) ?? (await take(botAuth, r2.flow_id));
@@ -1325,7 +1358,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
       import.meta.dirname,
       '../../../fixtures/plugins/host-probe/index.ts',
     );
-    await offerManifests(sources, [probe]);
+    await servePlugins(db, sources, [probe]);
     const scopes = ['tickets:read', 'tickets.triggerRework'];
     const inst = await call('POST', `${ws()}/modules/host-probe/install`, { host_scopes: scopes });
     expect(inst.status).toBe(201);
@@ -1368,7 +1401,7 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect(ta.event.repos).toMatchObject([{ branch: a.branch, commit_sha: a.head }]);
     expect((await rework(a.id, ta.token, 'mr_rejected')).body.code).toBe('host.rework_not_here');
     await call('POST', `${ws()}/tickets/${a.id}/delivery/test`, { round_no: 1 });
-    await waitNode(a.id, 'test_mr_review', 'waiting_human');
+    await atReview(a.id, 'test_mr_review');
     expect((await rework(a.id, ta.token, 'mr_rejected')).status).toBe(200);
     expect(await detail(a.id)).toMatchObject({ status: 'fixing', current_round: 2 });
     const va = (await call('GET', `${ws()}/tickets/${a.id}/delivery?round_no=1`))
@@ -1424,8 +1457,9 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
-    let v = await waitNode(id, 'main_mr_review', 'waiting_human');
+    let v = await atReview(id, 'main_mr_review');
     expect(v.nodes.map((n) => n.key)).toEqual([
+      'main_mr_trial',
       'main_mr_open',
       'main_mr_review',
       'main_mr_merge',
@@ -1470,17 +1504,185 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     expect(await releaseRows(id)).toEqual([['production', 'effective', 'done', true]]);
   }, 60_000);
 
+  /** Publishes the standard preset with a machine check that only reminds; cut: the review ends it. */
+  async function useSoftGate(cut = false) {
+    await usePreset('standard_frontend');
+    const { rev, graph } = (await call('GET', wfUrl())).body as unknown as {
+      rev: number;
+      graph: WorkflowGraph;
+    };
+    const kept = cut
+      ? graph.nodes.slice(0, graph.nodes.findIndex((n) => n.key === 'review') + 1)
+      : graph.nodes;
+    const keys = new Set(kept.map((n) => n.key));
+    const d = await call('PUT', `${wfUrl()}/draft`, {
+      rev,
+      graph: {
+        ...graph,
+        nodes: kept.map((n) =>
+          n.node_kind === 'deterministic_verify'
+            ? { ...n, config: { ...n.config, gate: 'soft' } }
+            : n,
+        ),
+        edges: graph.edges.filter((e) => keys.has(e.from) && keys.has(e.to)),
+      },
+    });
+    expect(d.body.draft_issues).toEqual([]);
+    expect((await call('POST', `${wfUrl()}/publish`, { rev: d.body.rev })).status).toBe(200);
+  }
+
+  it('机审设成只提醒：没过照样进审核，没勾选确认的通过被拒，没过的项写进复测通知', async () => {
+    await useSoftGate();
+
+    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '金额千分位不对',
+      body: 'x',
+    });
+    const id = created.body.id as string;
+    const flowId = created.body.flow_id as string;
+    const frozen = await su.query<{ plan: { nodes: { key: string; on_fail?: unknown }[] } }>(
+      'select plan from flow_instances where id = $1',
+      [flowId],
+    );
+    // going back to the AI by itself is for the check that stops the round
+    expect(frozen.rows[0]!.plan.nodes.filter((n) => n.on_fail)).toEqual([]);
+    const branch = `fix/main/${created.body.no as string}`;
+    const failed = [{ key: 'typecheck', repo: 'demo-web', line: 'a.ts(1,1): error TS2322' }];
+    const head = await finishRound(await take(botAuth, flowId), branch, sha(), {
+      verdict: { repro_fails_before: true, repro_passes_after: true, typecheck: false },
+      failed_checks: failed,
+    });
+    const t = (await detail(id, 'in_review')) as unknown as {
+      rounds: { delivery: DeliveryCard }[];
+    };
+    const card = t.rounds[0]!.delivery;
+    expect(card).toMatchObject({
+      failed_checks: failed,
+      risk_level: 'L1',
+      risk_reasons: ['checks_failed'],
+    });
+    const noted = async (event: string) =>
+      (
+        (await call('GET', `${ws()}/notifications`)).body.items as {
+          event_type: string;
+          ref_id: string;
+          title: string;
+          body: string;
+        }[]
+      ).find((n) => n.event_type === event && n.ref_id === id);
+    expect((await noted('round_delivered'))!.title).toContain('有 1 项检查没过');
+
+    const review = (more: object) =>
+      call('POST', `${ws()}/tickets/${id}/review`, {
+        decision: 'approve',
+        round_no: 1,
+        delivery_digest: card.delivery_digest,
+        review_rev: 0,
+        ...more,
+      });
+    for (const more of [{}, { accept_failed_checks: false }])
+      expect(await review(more)).toMatchObject({
+        status: 409,
+        body: { code: 'review.failed_checks' },
+      });
+    expect((await detail(id)).status).toBe('in_review');
+    expect((await review({ accept_failed_checks: true })).status).toBe(200);
+
+    const on = await toTestBranch(id, head);
+    await shipTest(on.flowId, on.testMerge);
+    await waitNode(id, 'retest', 'waiting_human');
+    expect((await noted('retest_ready'))!.body).toContain(
+      '重点测：类型检查没过（demo-web），审核人已知道',
+    );
+  }, 60_000);
+
+  it('机审只提醒时的评测用例：没过、勾选通过的轮次不收，打回的照收；检查全过的照旧收成通过，回放时没过就停', async () => {
+    await useSoftGate(true);
+    /** Plays round 1 with what the checks found, reviews it and returns the ticket's eval cases. */
+    const reviewed = async (title: string, checked: object, decision: object) => {
+      const { body } = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+        title,
+        body: 'x',
+      });
+      const id = body.id as string;
+      const first = await take(botAuth, body.flow_id as string);
+      await finishRound(first, `fix/main/${body.no as string}`, sha(), checked);
+      const t = (await detail(id, 'in_review')) as unknown as {
+        rounds: { delivery: DeliveryCard }[];
+      };
+      const done = await call('POST', `${ws()}/tickets/${id}/review`, {
+        round_no: 1,
+        delivery_digest: t.rounds[0]!.delivery.delivery_digest,
+        review_rev: 0,
+        ...decision,
+      });
+      expect(done.status).toBe(200);
+      const cases = await withWorkspaceTx(
+        db,
+        { userId: A.userId, workspaceId: A.workspaceId },
+        (tx) => readEvalCases(tx),
+      );
+      return { status: done.body.status, cases: cases.filter((c) => c.ticket_id === id) };
+    };
+    const notHeld = {
+      verdict: { repro_fails_before: true, repro_passes_after: false },
+      failed_checks: [{ key: 'repro_passes_after', repo: 'demo-web', line: null }],
+    };
+
+    const accepted = { decision: 'approve', accept_failed_checks: true };
+    expect(await reviewed('合计少一行', notHeld, accepted)).toEqual({ status: 'done', cases: [] });
+    expect(
+      await reviewed('筛选没生效', notHeld, { decision: 'reject', comment: '还是没生效' }),
+    ).toMatchObject({
+      status: 'fixing',
+      cases: [{ label: 'rejected', reject_cause: 'code_rejected' }],
+    });
+
+    const held = await reviewed('日期差一天', {}, { decision: 'approve' });
+    expect(held).toMatchObject({ status: 'done', cases: [{ label: 'approved', round_no: 1 }] });
+    const gateOf = (p: Plan) =>
+      p.nodes.find((n) => n.node_kind === 'deterministic_verify')!.config!.gate;
+    const frozen = held.cases[0]!;
+    expect(gateOf(frozen.plan!)).toBe('soft');
+    const replay = replayPlanOf(frozen, {
+      repo: (s) => ({ clone_url: `http://sim.test/eval/${s.name}.git`, ref: 'main' }),
+      branch: 'fix/eval/case-soft',
+      envUrl: null,
+    });
+    expect(gateOf(replay)).toBeUndefined();
+  }, 60_000);
+
   it('高合规：复测通过后等人工确认，确认了才去合主干；打回要写原因', async () => {
     await usePreset('high_compliance');
     const { id, head } = await approvedTicket('审批人看不到附件');
-    const { flowId, testMerge } = await toTestBranch(id, head);
+    // another tester retests: the reporter (who works on it too) does not come up and is refused
+    const otherAuth = await invitedMember('other-tester', [A.projectId]);
+    const other = (await call('GET', '/v1/me', undefined, otherAuth)).body.id as string;
+    expect(await view(id)).toMatchObject({ tester_id: null, barred_testers: [A.userId] });
+    for (const extra of [{}, { tester_id: A.userId }])
+      expect(
+        (await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1, ...extra })).body
+          .code,
+      ).toBe('delivery.other_tester');
+    const { flowId, testMerge } = await toTestBranch(id, head, other);
     await shipTest(flowId, testMerge);
     let v = await waitNode(id, 'retest', 'waiting_human');
-    const pass = await call('POST', `${ws()}/tickets/${id}/delivery/retest`, {
-      decision: 'pass',
-      release_task_id: v.release_tasks.at(-1)!.id,
-    });
-    expect(pass.status).toBe(200);
+    const decision = { decision: 'pass', release_task_id: v.release_tasks.at(-1)!.id };
+    const retest = (auth?: string) =>
+      call('POST', `${ws()}/tickets/${id}/delivery/retest`, decision, auth);
+    expect((await retest()).body.code).toBe('retest.not_tester');
+    // put on the ticket since: no longer another tester
+    await su.query(
+      `insert into ticket_assignees (workspace_id, project_id, ticket_id, user_id, source)
+         select workspace_id, project_id, id, $2, 'manual' from tickets where id = $1`,
+      [id, other],
+    );
+    expect((await retest(otherAuth)).body.code).toBe('retest.other_tester');
+    await su.query('delete from ticket_assignees where ticket_id = $1 and user_id = $2', [
+      id,
+      other,
+    ]);
+    expect((await retest(otherAuth)).status).toBe(200);
     v = await waitNode(id, 'gate_approval', 'waiting_human');
     expect(v.nodes.find((n) => n.key === 'gate_approval')).toMatchObject({
       stage: 'approval',
@@ -1488,13 +1690,297 @@ describe('回退与条件（P8b）：打回选节点、过审后原地重跑、�
     });
     expect(v.can.approve).toBe(true);
     expect(selectable(v.restart)).toEqual(['prepare', 'fix', 'verify', 'test_release']);
+    // what the card shows: the step's own words, who may decide, nobody has yet
+    expect(v.nodes.find((n) => n.key === 'gate_approval')).toMatchObject({
+      title: expect.any(String),
+      description: expect.any(String),
+      approvers: expect.objectContaining({ type: expect.any(String) }),
+    });
+    expect(v.approval_records).toEqual([]);
+    // it holds production up in Dock「发布」, and whoever works on the ticket is told
+    expect(await releaseRows(id)).toEqual([
+      ['test', 'retest_passed', 'done', true],
+      ['production', 'approval', 'waiting', true],
+    ]);
+    const told = async (event: string) =>
+      (
+        await su.query<{ user_id: string; title: string }>(
+          'select user_id, title from notifications where ref_id = $1 and event_type = $2',
+          [id, event],
+        )
+      ).rows;
+    expect(await told('approval_waiting')).toMatchObject([{ user_id: A.userId }]);
     const decide = (body: Record<string, unknown>) =>
       call('POST', `${ws()}/tickets/${id}/delivery/approval`, body);
     expect((await decide({ decision: 'reject' })).body.code).toBe('review.comment_required');
-    expect((await decide({ decision: 'approve' })).status).toBe(200);
-    await waitNode(id, 'main_request', 'waiting_human');
-    expect((await decide({ decision: 'approve' })).body.code).toBe('approval.not_waiting');
+    // sent back: the reason stays on record, and the ticket starts over from the step picked
+    const no = await decide({ decision: 'reject', comment: '附件权限要再改', restart_from: 'fix' });
+    expect(no.status).toBe(200);
+    v = await view(id);
+    expect(v.can.approve).toBe(false);
+    expect(v.approval_records).toMatchObject([
+      {
+        node_key: 'gate_approval',
+        user_id: A.userId,
+        result: 'rejected',
+        comment: '附件权限要再改',
+      },
+    ]);
+    expect((await decide({ decision: 'approve' })).body.code).toBe('delivery.not_running');
+
+    // approved: the merge back can be asked for
+    const next = await approvedTicket('审批人看不到备注');
+    const again = await toTestBranch(next.id, next.head, other);
+    await shipTest(again.flowId, again.testMerge);
+    v = await waitNode(next.id, 'retest', 'waiting_human');
+    const pass = { decision: 'pass', release_task_id: v.release_tasks.at(-1)!.id };
+    expect(
+      (await call('POST', `${ws()}/tickets/${next.id}/delivery/retest`, pass, otherAuth)).status,
+    ).toBe(200);
+    await waitNode(next.id, 'gate_approval', 'waiting_human');
+    const yes = () =>
+      call('POST', `${ws()}/tickets/${next.id}/delivery/approval`, { decision: 'approve' });
+    expect((await yes()).status).toBe(200);
+    v = await waitNode(next.id, 'main_request', 'waiting_human');
+    expect(v.approval_records).toMatchObject([{ result: 'approved', user_id: A.userId }]);
+    expect((await yes()).body.code).toBe('approval.not_waiting');
+    // the tests below release with the reporter retesting
+    await usePreset('standard_frontend');
   }, 60_000);
+
+  it('画布上打开、关掉「由另一位测试复测」：存进草稿并发布后，下一张单按它来；没开复测时不算', async () => {
+    /** Publishes the test release step's config changed, and returns it as the version in use has it. */
+    const setRetest = async (edit: (c: Record<string, unknown>) => void) => {
+      interface Graph {
+        nodes: { key: string; config: Record<string, unknown> }[];
+      }
+      const read = async () =>
+        (await call('GET', wfUrl())).body as unknown as { rev: number; graph: Graph };
+      const step = (g: Graph) => g.nodes.find((n) => n.key === 'test_release')!;
+      const w = await read();
+      const graph = structuredClone(w.graph);
+      edit(step(graph).config);
+      const d = await call('PUT', `${wfUrl()}/draft`, { graph, rev: w.rev });
+      expect(d.status).toBe(200);
+      expect((await call('POST', `${wfUrl()}/publish`, { rev: d.body.rev })).status).toBe(200);
+      return step((await read()).graph).config;
+    };
+    const release = (id: string) =>
+      call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+
+    expect(await setRetest((c) => (c.retest_by = 'other_tester'))).toMatchObject({
+      retest: true,
+      retest_by: 'other_tester',
+    });
+    const on = (await approvedTicket('导出按钮点两次')).id;
+    expect(await view(on)).toMatchObject({ tester_id: null, barred_testers: [A.userId] });
+    expect((await release(on)).body.code).toBe('delivery.other_tester');
+
+    // no retest at all: the choice stays in the template but bars nobody
+    await setRetest((c) => (c.retest = false));
+    const none = (await approvedTicket('列表页空白')).id;
+    expect((await view(none)).barred_testers).toBeNull();
+
+    expect(
+      await setRetest((c) => {
+        c.retest = true;
+        delete c.retest_by;
+      }),
+    ).not.toHaveProperty('retest_by');
+    const off = (await approvedTicket('筛选条件丢了')).id;
+    expect(await view(off)).toMatchObject({ tester_id: A.userId, barred_testers: null });
+    expect((await release(off)).status).toBe(200);
+  }, 60_000);
+
+  /** The release executor's merge, refused by the platform for a conflict that came in meanwhile. */
+  async function refuseMerge(flowId: string) {
+    const m = await take(relAuth, flowId);
+    expect(m.config.action).toBe('merge');
+    await complete(relAuth, m, { refusal: 'conflict' }, 'merge refused (conflict): conflicts');
+    return m;
+  }
+  const until = async (ok: () => Promise<boolean> | boolean, what: string) => {
+    for (let i = 0; i < 200; i++) {
+      if (await ok()) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`never: ${what}`);
+  };
+
+  it('合并冲突（06 §6.5）：和测试分支冲突时在 port/ 分支上解，修复分支不动；合入时才冲突就作废 MR、换新的 port/ 分支再试；合入后清掉 port/ 分支', async () => {
+    await usePreset('standard_frontend');
+    const { id, branch, head } = await approvedTicket('审批分组排序乱了');
+    const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
+    const flowId = r.body.flow_id as string;
+    cleaned.length = 0;
+
+    // the trial merge gets the reviewed head, the test branch, a port/ branch and the AI settings
+    let s = await take(botAuth, flowId);
+    expect(s.config).toMatchObject({
+      action: 'trial_merge',
+      target_repo: 'demo-web',
+      fix_branch: branch,
+      expect_head: head,
+      target_branch: 'test',
+      fix: { material: { title: '审批分组排序乱了' } },
+    });
+    const port1 = String(s.config.port_branch);
+    expect(port1).toBe(`port/${(await detail(id)).no as string}-r1-1-test`);
+    const head1 = sha();
+    heads.set(`31:${port1}`, head1);
+    const trialOut = (port: string, portHead: string) => ({
+      conflict: true,
+      head_sha: head,
+      files: ['src/approval/useApprovalGroups.ts'],
+      port_branch: port,
+      port_head: portHead,
+      resolution: '- return list.sort(byName)\n+ return list.filter(visible).sort(byName)\n',
+    });
+    await complete(botAuth, s, trialOut(port1, head1));
+
+    // the MR merges the port/ branch at the head the Bot pushed; fix/ is where the review left it
+    let v = await waitNode(id, 'test_mr_review', 'waiting_human');
+    expect(v.merge_requests).toMatchObject([
+      { source_branch: port1, target_branch: 'test', head_sha: head1, state: 'open' },
+    ]);
+    expect(heads.get(`31:${branch}`)).toBe(head);
+    // the release tab shows what resolving changed; the Dock row says it is a conflict
+    expect(v.nodes.find((n) => n.key === 'test_mr_trial')!.conflict).toEqual({
+      files: ['src/approval/useApprovalGroups.ts'],
+      port_branch: port1,
+      resolution: trialOut(port1, head1).resolution,
+    });
+    expect(await releaseList(id)).toMatchObject([
+      { stage: 'test', state: 'merge_review', conflict: true },
+    ]);
+    const approve = (at: string) =>
+      call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
+        decision: 'approve',
+        expected_head_sha: at,
+      });
+    expect((await approve(head1)).status).toBe(200);
+
+    // someone merged a conflicting change into the test branch meanwhile: the platform refuses
+    expect((await refuseMerge(flowId)).config.expected_sha).toBe(head1);
+    s = await take(botAuth, flowId);
+    expect(s.node_key).toBe('test_mr_trial');
+    const port2 = String(s.config.port_branch);
+    expect(port2).toBe(port1.replace('-r1-1-', '-r1-2-'));
+    const head2 = sha();
+    heads.set(`31:${port2}`, head2);
+    await complete(botAuth, s, trialOut(port2, head2));
+    v = await waitNode(id, 'test_mr_review', 'waiting_human');
+    expect(v.merge_requests.map((m) => [m.source_branch, m.state]).sort()).toEqual([
+      [port1, 'superseded'],
+      [port2, 'open'],
+    ]);
+    expect((await approve(head2)).status).toBe(200);
+    await playMerge(flowId, () => {});
+    expect(merged.at(-1)?.expected).toBe(head2);
+
+    // the superseded MR is closed on the platform, both port/ branches deleted; fix/ stays
+    const first = v.merge_requests.find((m) => m.source_branch === port1)!;
+    await until(() => cleaned.length === 3, 'cleaned up');
+    expect(cleaned.sort()).toEqual(
+      [`close:${first.external_iid}`, `delete:${port1}`, `delete:${port2}`].sort(),
+    );
+    expect(heads.get(`31:${branch}`)).toBe(head);
+  }, 60_000);
+
+  it('合回主分支有冲突（main_conflict）：试合并发现就关掉这次发布、开第 2 轮在修复分支上合入主分支再修；合入时才冲突一样；已在主分支的不再开 MR', async () => {
+    await usePreset('single_trunk');
+    cleaned.length = 0;
+
+    // found by the trial merge: no MR opens, round 2 merges main into fix/ and resolves it
+    const a = await approvedTicket('首页标题和主分支冲突');
+    let r = await call('POST', `${ws()}/tickets/${a.id}/delivery/test`, { round_no: 1 });
+    let flowId = r.body.flow_id as string;
+    let s = await take(botAuth, flowId);
+    expect(s.config).toMatchObject({ action: 'trial_merge', target_branch: 'main' });
+    expect(s.config).not.toHaveProperty('port_branch');
+    await complete(botAuth, s, { conflict: true, head_sha: a.head, files: ['src/title.ts'] });
+    await until(async () => (await view(a.id)).flow?.status === 'cancelled', 'flow cancelled');
+    expect((await view(a.id)).merge_requests).toEqual([]);
+    const d = await detail(a.id);
+    expect(d).toMatchObject({ status: 'fixing', current_round: 2 });
+    const r2 = (d.rounds as { cause: string; flow_id: string }[])[1]!;
+    expect(r2.cause).toBe('main_conflict');
+    // the Dock keeps the ended release as 主分支有冲突
+    expect(await releaseList(a.id)).toMatchObject([
+      { stage: 'production', state: 'main_conflict', group: 'done', conflict: true },
+    ]);
+    const prep = await take(botAuth, r2.flow_id);
+    expect(prep.config.branch).toBe(a.branch);
+    const fix = (
+      await rpc(server, botAuth, 'completeRoundStep', {
+        ...lease(prep),
+        outcome: 'done',
+        output: {},
+        take_next: true,
+      })
+    ).body.next as StepAssignment;
+    const material = fix.config.material as {
+      merge: Record<string, string>;
+      review: { category: string; comment: string };
+    };
+    expect(material.merge).toEqual({ 'demo-web': 'main' });
+    expect(material.review.category).toBe('main_conflict');
+    expect(material.review.comment).toContain('src/title.ts');
+    // nobody judged the fix: no rejected sample for the eval set
+    expect((await su.query(`select 1 from eval_cases where ticket_id = $1`, [a.id])).rows).toEqual(
+      [],
+    );
+
+    // found only when merging: the MR is superseded and closed on the platform, round 2 the same
+    const b = await approvedTicket('页脚链接和主分支冲突');
+    r = await call('POST', `${ws()}/tickets/${b.id}/delivery/test`, { round_no: 1 });
+    flowId = r.body.flow_id as string;
+    await atReview(b.id, 'main_mr_review');
+    const iid = (await view(b.id)).merge_requests[0]!.external_iid;
+    expect(
+      (
+        await call('POST', `${ws()}/tickets/${b.id}/delivery/merge-review`, {
+          decision: 'approve',
+          expected_head_sha: b.head,
+        })
+      ).status,
+    ).toBe(200);
+    await refuseMerge(flowId);
+    await until(async () => (await view(b.id)).flow?.status === 'cancelled', 'flow cancelled');
+    // a refused merge is no failure to retry
+    expect((await view(b.id)).can.retry).toBeNull();
+    expect((await view(b.id)).nodes.find((n) => n.key === 'main_mr_merge')!.conflict).toMatchObject(
+      { files: [] },
+    );
+    expect((await view(b.id)).merge_requests.map((m) => m.state)).toEqual(['superseded']);
+    expect((await detail(b.id)).rounds as { cause: string }[]).toMatchObject([
+      {},
+      { cause: 'main_conflict' },
+    ]);
+    await until(() => cleaned.includes(`close:${iid}`), 'MR closed');
+
+    // already in main (merged by hand before): no MR, no review, the merge step only reads back
+    const c = await approvedTicket('图标已在主分支修好');
+    r = await call('POST', `${ws()}/tickets/${c.id}/delivery/test`, { round_no: 1 });
+    flowId = r.body.flow_id as string;
+    s = await take(botAuth, flowId);
+    const mainHead = sha();
+    await complete(botAuth, s, {
+      conflict: false,
+      already_in: true,
+      head_sha: c.head,
+      target_head: mainHead,
+    });
+    const m = await take(relAuth, flowId);
+    expect(m.config).toMatchObject({ action: 'merge', already_merged: true, merge_sha: mainHead });
+    await complete(relAuth, m, { merge_sha: mainHead, read_back: true, already_merged: true });
+    const v = await waitNode(c.id, 'prod_request', 'waiting_human');
+    expect(v.merge_requests).toMatchObject([
+      { direction: 'to_main', state: 'merged', external_iid: null, head_sha: c.head },
+    ]);
+    expect(v.prod_gates.main_merged).toBe(true);
+    await usePreset('standard_frontend');
+  }, 90_000);
 });
 
 describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下游不放', () => {
@@ -1572,12 +2058,12 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
                 pushed: changed.map((repo) => ({ repo, branch, head_sha: head[repo] })),
               })
             : {};
-      const r = await call(
-        'POST',
-        RUNNER_PATHS.completeRoundStep,
-        { ...lease(step), outcome: 'done', output, take_next: true },
-        botAuth,
-      );
+      const r = await rpc(server, botAuth, 'completeRoundStep', {
+        ...lease(step),
+        outcome: 'done',
+        output,
+        take_next: true,
+      });
       step = r.body.next as StepAssignment | undefined;
     }
     await approve(id, 1);
@@ -1608,7 +2094,7 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     const flowId = r.body.flow_id as string;
 
     // the bundle: the library first, the app after it; only the app has a release task
-    let v = await waitNode(id, `test_mr_review@${libId}`, 'waiting_human');
+    let v = await atReview(id, `test_mr_review@${libId}`);
     expect(v.bundles).toHaveLength(1);
     expect(v.bundles[0]!.no).toMatch(/^B-\d+$/);
     expect(v.bundles[0]!.units.map((u) => [u.repo, u.role, u.after])).toEqual([
@@ -1652,7 +2138,7 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
       ).status,
     ).toBe(200);
     await playMerge(flowId, () => {});
-    v = await waitNode(id, `test_mr_review@${appId}`, 'waiting_human');
+    v = await atReview(id, `test_mr_review@${appId}`);
     expect(v.merge_requests.map((m) => [m.repo, m.state])).toEqual([
       ['demo/demo-lib', 'merged'],
       ['demo/demo-app', 'open'],
@@ -1685,14 +2171,14 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     // merging back: each changed repo has its MR to main, the library first
     await waitNode(id, 'main_request', 'waiting_human');
     expect((await call('POST', `${ws()}/tickets/${id}/delivery/main`)).status).toBe(200);
-    v = await waitNode(id, `main_mr_review@${libId}`, 'waiting_human');
+    v = await atReview(id, `main_mr_review@${libId}`);
     expect(v.bundles.map((b) => b.units.map((u) => u.role))).toEqual([
       ['library', 'changed'],
       ['library', 'changed'],
     ]);
     expect((await review(id, head['demo-lib']!)).status).toBe(200);
     await playMerge(flowId, () => {});
-    v = await waitNode(id, `main_mr_review@${appId}`, 'waiting_human');
+    v = await atReview(id, `main_mr_review@${appId}`);
     // one repo merged back is not enough to release production
     expect(v.prod_gates.main_merged).toBe(false);
     expect((await review(id, head['demo-app']!)).status).toBe(200);
@@ -1723,7 +2209,7 @@ describe('跨仓大包（P8e）：多仓按依赖逐层放行，上游失败下�
     const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
-    let v = await waitNode(id, `test_mr_review@${libId}`, 'waiting_human');
+    let v = await atReview(id, `test_mr_review@${libId}`);
     expect(v.bundles[0]!.units.map((u) => [u.repo, u.role])).toEqual([
       ['demo/demo-lib', 'library'],
       ['demo/demo-app', 'rebuild'],
@@ -1846,12 +2332,12 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
                 pushed: [{ repo: 'demo-kit', branch, head_sha: head }],
               })
             : {};
-      const r = await call(
-        'POST',
-        RUNNER_PATHS.completeRoundStep,
-        { ...lease(step), outcome: 'done', output, take_next: true },
-        botAuth,
-      );
+      const r = await rpc(server, botAuth, 'completeRoundStep', {
+        ...lease(step),
+        outcome: 'done',
+        output,
+        take_next: true,
+      });
       step = r.body.next as StepAssignment | undefined;
     }
     await approve(id, 1);
@@ -1923,7 +2409,7 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
     expect(order).toEqual(['demo-site', 'demo-admin']);
 
     // the upgrades go straight to MR review: no code-review gate, the package itself has no MR
-    let v = await waitNode(id, `test_mr_review@${idOf[order[0]!]}`, 'waiting_human');
+    let v = await atReview(id, `test_mr_review@${idOf[order[0]!]}`);
     expect(v.nodes.some((n) => n.key.startsWith('gate_test_upgrade'))).toBe(false);
     expect(v.nodes.some((n) => n.key === `test_mr_open@${kitId}`)).toBe(false);
     const units = (x: typeof v) => Object.fromEntries(x.bundles[0]!.units.map((u) => [u.repo, u]));
@@ -1948,7 +2434,9 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
     // each upgrade commit is reviewed and merged to the test branch like any MR
     const mergeOf: Record<string, string> = {};
     for (const app of order) {
-      await waitNode(id, `test_mr_review@${idOf[app]}`, 'waiting_human');
+      // the first one is there already
+      if (app === order[0]) await waitNode(id, `test_mr_review@${idOf[app]}`, 'waiting_human');
+      else await atReview(id, `test_mr_review@${idOf[app]}`);
       expect((await review(id, up[app]!)).status).toBe(200);
       mergeOf[app] = await playMerge(flowId, () => {});
     }
@@ -2131,31 +2619,26 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     const q = await collected(tita, 'OKR-413');
     let step: StepAssignment | undefined = await take(botAuth, q.flowId);
     while (step) {
-      const r = await call(
-        'POST',
-        RUNNER_PATHS.completeRoundStep,
-        {
-          ...lease(step),
-          outcome: 'done',
-          output:
-            step.node_key === 'fix'
-              ? {
-                  diagnosis: {
-                    category: 'third_party',
-                    root_cause: 'r',
-                    summary: 's',
-                    attempts: ['a'],
-                  },
-                  changes: [],
-                  touched_tests: [],
-                }
-              : step.node_key === 'verify'
-                ? { diagnosis: true, verdict: {} }
-                : {},
-          take_next: true,
-        },
-        botAuth,
-      );
+      const r = await rpc(server, botAuth, 'completeRoundStep', {
+        ...lease(step),
+        outcome: 'done',
+        output:
+          step.node_key === 'fix'
+            ? {
+                diagnosis: {
+                  category: 'third_party',
+                  root_cause: 'r',
+                  summary: 's',
+                  attempts: ['a'],
+                },
+                changes: [],
+                touched_tests: [],
+              }
+            : step.node_key === 'verify'
+              ? { diagnosis: true, verdict: {} }
+              : {},
+        take_next: true,
+      });
       step = r.body.next as StepAssignment | undefined;
     }
     await approve(q.id, 1);
@@ -2177,7 +2660,7 @@ describe('待原平台确认（M1a，05 第 13 步）', () => {
     expect(
       (await call('POST', `${ws()}/tickets/${c.id}/delivery/test`, { round_no: 1 })).status,
     ).toBe(200);
-    await waitNode(c.id, 'test_mr_review', 'waiting_human');
+    await atReview(c.id, 'test_mr_review');
     const back = await call('POST', `${ws()}/tickets/${c.id}/delivery/merge-review`, {
       decision: 'reject',
       expected_head_sha: head,
@@ -2273,7 +2756,6 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
   let stopPlugins: (() => Promise<void>) | undefined;
   afterAll(async () => {
     await stopPlugins?.();
-    delete sources.integrations;
   });
   const PLUGIN = 'rollback-probe';
   const scopes = ['releases:read', 'releases.rollback'];
@@ -2325,7 +2807,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     const s = await take(relAuth, await rollbackFlow(before));
     const secrets = openFromServer(
       relKey,
-      (await call('POST', RUNNER_PATHS.fetchStepSecrets, lease(s), relAuth)).body as never,
+      (await rpc(server, relAuth, 'fetchStepSecrets', lease(s))).body as never,
     ) as unknown as StepSecrets;
     await complete(relAuth, s, output);
     return { r: await pressed, s, secrets };
@@ -2388,7 +2870,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     const r = await call('POST', `${ws()}/tickets/${id}/delivery/test`, { round_no: 1 });
     expect(r.status).toBe(200);
     const flowId = r.body.flow_id as string;
-    await waitNode(id, 'main_mr_review', 'waiting_human');
+    await atReview(id, 'main_mr_review');
     await call('POST', `${ws()}/tickets/${id}/delivery/merge-review`, {
       decision: 'approve',
       expected_head_sha: head,
@@ -2431,7 +2913,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
       import.meta.dirname,
       '../../../fixtures/plugins/rollback-probe/index.ts',
     );
-    stopPlugins = await servePlugins(sources, [entry]);
+    stopPlugins = await servePlugins(db, sources, [entry]);
     const inst = await call('POST', `${ws()}/modules/${PLUGIN}/install`, { host_scopes: scopes });
     expect(inst.status).toBe(201);
     // no role has the plugin's keys until someone grants them, the owner's included
@@ -2618,7 +3100,7 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     expect(refusal(await press('history', place))).toBe('rollback.no_executor');
     expect(await flows()).toEqual(before);
 
-    await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 0, leases: [] }, relAuth);
+    await rpc(server, relAuth, 'heartbeatAndPoll', { free_slots: 0, leases: [] });
     expect(data(await press('targets')).release_executor).toMatchObject({ online: true });
     const h = await reading('history', place, { items: [] });
     expect(data(h.r).items).toEqual([]);
@@ -2635,9 +3117,8 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     expect((await view(queued.id)).release_tasks[0]!.status).toBe('paused');
     // the executor is publishing: the rollback waits for that step to end
     const flowId = await flowOf(String(row.id));
-    const hb = (
-      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, relAuth)
-    ).body as unknown as HeartbeatResponse;
+    const hb = (await rpc(server, relAuth, 'heartbeatAndPoll', { free_slots: 1, leases: [] }))
+      .body as unknown as HeartbeatResponse;
     expect(hb.assigned.map((x) => x.flow_instance_id)).not.toContain(flowId);
     await complete(relAuth, p.rel, { revision: String(seq + 1) });
     const v = await view(running.id);
@@ -2693,9 +3174,8 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
     const row = data(await confirm((await previewed()).preview.preview_id));
     const s = await take(relAuth, await flowOf(String(row.id)));
     const late = await toProduction('回滚期间发起的单');
-    const hb = (
-      await call('POST', RUNNER_PATHS.heartbeatAndPoll, { free_slots: 1, leases: [] }, botAuth)
-    ).body as unknown as HeartbeatResponse;
+    const hb = (await rpc(server, botAuth, 'heartbeatAndPoll', { free_slots: 1, leases: [] }))
+      .body as unknown as HeartbeatResponse;
     expect(hb.assigned.map((x) => x.flow_instance_id)).not.toContain(late.flowId);
     expect((await view(late.id)).release_tasks[0]!.status).toBe('waiting_lock');
     await complete(relAuth, s, matched);
@@ -2761,6 +3241,18 @@ describe('紧急回滚（M2c-1，06 §7.4 第 4 项）', () => {
           },
         }),
     );
+    // a step that changes something is asked about first (06 §12.7 第 4 条); a yes still is nobody's own click
+    type Note = { confirm?: { id: string; state: string } };
+    let card: Note | undefined;
+    for (let i = 0; i < 200 && !card; i++) {
+      const list = (await call('GET', `${ws()}/notifications`)).body.items as Note[];
+      card = list.find((n) => n.confirm?.state === 'pending');
+      if (!card) await new Promise((ok) => setTimeout(ok, 50));
+    }
+    expect(
+      (await call('POST', `${ws()}/confirmations/${card!.confirm!.id}/decide`, { approve: true }))
+        .status,
+    ).toBe(200);
     let run: { status: string; error_raw: string | null } | undefined;
     for (let i = 0; i < 200 && run?.status !== 'failed'; i++) {
       run = (

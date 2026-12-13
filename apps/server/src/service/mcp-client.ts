@@ -6,12 +6,17 @@ import {
   CAPABILITY_META,
   CONNECTOR_META,
   FIELD_ORDER,
-  MODULE_META,
+  MANIFEST_URI,
   SLOT_META,
   VIEW_META,
   EVENT_META,
+  hasSealed,
   type McpToolResult,
 } from '@cloudcraft/core-protocol';
+import { fetch, Response } from 'undici';
+import { ApiFailure } from './errors.ts';
+import { isRefused, outboundDispatcher, urlAllowed } from './outbound.ts';
+import { relayCall } from './runner-relay.ts';
 
 const PROTOCOL = '2025-06-18';
 const MAX_BODY = 2 * 1024 * 1024;
@@ -20,36 +25,66 @@ export interface McpTarget {
   url: string;
   /** sent as a bearer token; null: none */
   token: string | null;
+  /**
+   * the service runs on this executor of the workspace (M3t): requests go down its tunnel to `url` on
+   * that machine's loopback, never from here
+   */
+  runner?: { id: string; module: string };
 }
 
-/** `code` says what people can do about it; `detail` is for the one who set it up. */
+/**
+ * One request to a service on an executor (runner-relay.ts), answered like fetch would: only the
+ * headers the MCP exchange reads come back.
+ */
+async function relayed(
+  target: McpTarget & { runner: { id: string; module: string } },
+  method: 'POST' | 'DELETE',
+  headers: Record<string, string>,
+  body: string | null,
+  signal: AbortSignal,
+): Promise<Response> {
+  const url = new URL(target.url);
+  const a = await relayCall(
+    target.runner.id,
+    {
+      moduleId: target.runner.module,
+      path: url.pathname + url.search,
+      method,
+      headers,
+      body: Buffer.from(body ?? ''),
+    },
+    signal,
+  );
+  return new Response(a.status === 204 || a.status === 202 ? null : new Uint8Array(a.body), {
+    status: a.status,
+    headers: a.headers,
+  });
+}
+
+/**
+ * `code` says what people can do about it; `detail` is for the one who set it up; `reason` is what the
+ * service itself said when it refused, written by the plugin for people.
+ */
 export class McpError extends Error {
-  readonly code: 'unreachable' | 'timeout' | 'sign_in' | 'not_mcp' | 'refused' | 'too_large';
-  constructor(code: McpError['code'], detail: string) {
+  readonly code:
+    | 'unreachable'
+    | 'timeout'
+    | 'sign_in'
+    | 'not_mcp'
+    | 'refused'
+    | 'too_large'
+    /** the tool at the service is not the one the plugin's manifest describes (06 §12.7 第 2 条) */
+    | 'mismatch';
+  readonly reason: string | null;
+  constructor(code: McpError['code'], detail: string, reason?: string) {
     super(detail.slice(0, 500));
     this.code = code;
+    this.reason = reason ? reason.slice(0, 500) : null;
   }
 }
 
-/** Addresses no service of a company sits at, and where a cloud machine's own credentials are. */
-export function mcpUrlAllowed(raw: string): boolean {
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    return false;
-  }
-  if (!/^https?:$/.test(u.protocol) || u.username || u.password) return false;
-  const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  return (
-    !/^169\.254\./.test(h) &&
-    !/^0\./.test(h) &&
-    !h.startsWith('fe80:') &&
-    !h.startsWith('::ffff:') &&
-    h !== 'fd00:ec2::254' &&
-    h !== 'metadata.google.internal'
-  );
-}
+/** Addresses the core may call a service at (outbound.ts): a name is judged again once resolved. */
+export const mcpUrlAllowed = urlAllowed;
 
 interface Reply {
   id?: unknown;
@@ -111,28 +146,40 @@ async function replyOf(res: Response, id: number): Promise<Reply> {
 async function exchange<T>(
   target: McpTarget,
   timeoutMs: number,
-  fn: (ask: (method: string, params: object) => Promise<unknown>) => Promise<T>,
+  fn: (ask: Ask) => Promise<T>,
 ): Promise<T> {
-  if (!mcpUrlAllowed(target.url)) throw new McpError('refused', 'this address is not allowed');
+  // an executor's loopback is never called from here: the executor does (M3t)
+  if (!target.runner && !mcpUrlAllowed(target.url))
+    throw new McpError('refused', 'this address is not allowed');
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), timeoutMs);
   let session: string | null = null;
   let n = 0;
   const post = async (body: object) => {
-    const res = await fetch(target.url, {
-      method: 'POST',
-      // a redirect could carry the credential somewhere else
-      redirect: 'error',
-      signal: stop.signal,
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': PROTOCOL,
-        ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
-        ...(session ? { 'mcp-session-id': session } : {}),
-      },
-      body: JSON.stringify(body),
-    });
+    const headers = {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': PROTOCOL,
+      ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
+      ...(session ? { 'mcp-session-id': session } : {}),
+    };
+    const res = target.runner
+      ? await relayed(
+          { ...target, runner: target.runner },
+          'POST',
+          headers,
+          JSON.stringify(body),
+          stop.signal,
+        )
+      : await fetch(target.url, {
+          method: 'POST',
+          dispatcher: outboundDispatcher,
+          // a redirect could carry the credential somewhere else
+          redirect: 'error',
+          signal: stop.signal,
+          headers,
+          body: JSON.stringify(body),
+        });
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
       throw new McpError('sign_in', `signed in: ${res.status}`);
@@ -149,7 +196,8 @@ async function exchange<T>(
     session ??= res.headers.get('mcp-session-id');
     const r = await replyOf(res, id);
     stop.signal.throwIfAborted();
-    if (r.error) throw new McpError('refused', r.error.message ?? `error ${r.error.code}`);
+    if (r.error)
+      throw new McpError('refused', r.error.message ?? `error ${r.error.code}`, r.error.message);
     return r.result;
   };
   try {
@@ -163,23 +211,36 @@ async function exchange<T>(
     return await fn(ask);
   } catch (e) {
     if (e instanceof McpError) throw e;
+    if (isRefused(e)) throw new McpError('refused', 'this address is not allowed');
     if (stop.signal.aborted) throw new McpError('timeout', `no answer within ${timeoutMs} ms`);
     throw new McpError('unreachable', e instanceof Error ? e.message : String(e));
   } finally {
     clearTimeout(timer);
     stop.abort();
     // the session ends with the exchange; a service that does not know how is left alone
+    const end = {
+      'mcp-session-id': session ?? '',
+      'mcp-protocol-version': PROTOCOL,
+      ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
+    };
     if (session)
-      void fetch(target.url, {
-        method: 'DELETE',
-        redirect: 'error',
-        signal: AbortSignal.timeout(2000),
-        headers: {
-          'mcp-session-id': session,
-          'mcp-protocol-version': PROTOCOL,
-          ...(target.token ? { authorization: `Bearer ${target.token}` } : {}),
-        },
-      }).then(
+      void (
+        target.runner
+          ? relayed(
+              { ...target, runner: target.runner },
+              'DELETE',
+              end,
+              null,
+              AbortSignal.timeout(2000),
+            )
+          : fetch(target.url, {
+              method: 'DELETE',
+              dispatcher: outboundDispatcher,
+              redirect: 'error',
+              signal: AbortSignal.timeout(2000),
+              headers: end,
+            })
+      ).then(
         (r) => r.body?.cancel(),
         () => undefined,
       );
@@ -201,8 +262,6 @@ export interface RemoteTool {
   slot: string | null;
   /** `_meta["cloudcraft/connector"]`: the connector type of a connector service it is for */
   connector: string | null;
-  /** `_meta["cloudcraft/module"]`: the plugin of the service it belongs to (06 §12.5) */
-  module: string | null;
   /** `_meta["cloudcraft/capability"]`: the capability of that plugin it runs */
   capability: string | null;
   /** `_meta["cloudcraft/view"]`: it draws that plugin's card views */
@@ -215,52 +274,133 @@ const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice
 const ID = /^[a-z][a-z0-9-]{1,59}$/;
 const idOf = (v: unknown) => (ID.test(str(v, 60)) ? str(v, 60) : null);
 
+/**
+ * The tools of a `tools/list` page as the core takes them (each name once, up to 200 with `out`); also
+ * a market file's tools, which are written the same way (06 §12.6 第 2 条).
+ */
+export function toolsOf(raws: unknown[], out: RemoteTool[] = []): RemoteTool[] {
+  for (const raw of raws as Record<string, unknown>[]) {
+    if (!raw || typeof raw !== 'object') continue;
+    const name = str(raw.name, 200);
+    if (!name || out.some((x) => x.name === name) || out.length >= 200) continue;
+    const hints = (raw.annotations ?? {}) as Record<string, unknown>;
+    const schema = raw.inputSchema as { type?: unknown; properties?: object } | undefined;
+    const fits = schema?.type === 'object' && JSON.stringify(schema).length <= 20_000;
+    const meta = (raw._meta ?? {}) as Record<string, unknown>;
+    const ui = (meta.ui ?? {}) as { resourceUri?: unknown; visibility?: unknown };
+    const uri = str(ui.resourceUri, 500);
+    const seenBy = Array.isArray(ui.visibility) ? (ui.visibility as unknown[]) : null;
+    const slot = str(meta[SLOT_META], 60);
+    out.push({
+      name,
+      title: str(raw.title, 40) || str(hints.title, 40) || name.slice(0, 40),
+      description: str(raw.description, 500),
+      // what a service says of itself; an unsaid one changes something
+      readOnly: hints.readOnlyHint === true,
+      destructive: hints.readOnlyHint !== true && hints.destructiveHint !== false,
+      inputSchema: (fits
+        ? { ...schema, [FIELD_ORDER]: Object.keys(schema.properties ?? {}) }
+        : { type: 'object' }) as RemoteTool['inputSchema'],
+      ui: uri.startsWith('ui://') ? uri : null,
+      appOnly: !!seenBy && seenBy.includes('app') && !seenBy.includes('model'),
+      slot: /^[a-z]+(\.[a-z_]+)+(@\d+)?$/.test(slot) ? slot : null,
+      connector: idOf(meta[CONNECTOR_META]),
+      capability: str(meta[CAPABILITY_META], 64) || null,
+      view: meta[VIEW_META] === true,
+      event: meta[EVENT_META] === true,
+    });
+  }
+  return out;
+}
+
+type Ask = (method: string, params: object) => Promise<unknown>;
+
+async function listTools(ask: Ask): Promise<RemoteTool[]> {
+  const out: RemoteTool[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = (await ask('tools/list', cursor ? { cursor } : {})) as {
+      tools?: unknown;
+      nextCursor?: unknown;
+    } | null;
+    if (!Array.isArray(page?.tools)) throw new McpError('not_mcp', 'no list of tools');
+    toolsOf(page.tools as unknown[], out);
+    cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
+  } while (cursor && out.length < 200);
+  return out;
+}
+
 /** Every tool the service offers; a page it cannot read ends the list. */
 export function mcpTools(target: McpTarget, timeoutMs: number): Promise<RemoteTool[]> {
+  return exchange(target, timeoutMs, listTools);
+}
+
+const MANIFEST_LIMIT = 200_000;
+
+/**
+ * What a service is (06 §12.7 第 2 条): the manifest it keeps at `cloudcraft://manifest`, null when it
+ * keeps none (a plain MCP service), and its tools. The manifest is the stranger's JSON, checked by the
+ * caller.
+ */
+export function mcpDescribe(
+  target: McpTarget,
+  timeoutMs: number,
+): Promise<{ manifest: unknown; tools: RemoteTool[] }> {
   return exchange(target, timeoutMs, async (ask) => {
-    const out: RemoteTool[] = [];
-    let cursor: string | undefined;
-    do {
-      const page = (await ask('tools/list', cursor ? { cursor } : {})) as {
-        tools?: unknown;
-        nextCursor?: unknown;
-      } | null;
-      if (!Array.isArray(page?.tools)) throw new McpError('not_mcp', 'no list of tools');
-      for (const raw of page.tools as Record<string, unknown>[]) {
-        const name = str(raw?.name, 200);
-        if (!name || out.some((x) => x.name === name)) continue;
-        const hints = (raw.annotations ?? {}) as Record<string, unknown>;
-        const schema = raw.inputSchema as { type?: unknown; properties?: object } | undefined;
-        const fits = schema?.type === 'object' && JSON.stringify(schema).length <= 20_000;
-        const meta = (raw._meta ?? {}) as Record<string, unknown>;
-        const ui = (meta.ui ?? {}) as { resourceUri?: unknown; visibility?: unknown };
-        const uri = str(ui.resourceUri, 500);
-        const seenBy = Array.isArray(ui.visibility) ? (ui.visibility as unknown[]) : null;
-        const slot = str(meta[SLOT_META], 60);
-        out.push({
-          name,
-          title: str(raw.title, 40) || str(hints.title, 40) || name.slice(0, 40),
-          description: str(raw.description, 500),
-          // what a service says of itself; an unsaid one changes something
-          readOnly: hints.readOnlyHint === true,
-          destructive: hints.readOnlyHint !== true && hints.destructiveHint !== false,
-          inputSchema: (fits
-            ? { ...schema, [FIELD_ORDER]: Object.keys(schema.properties ?? {}) }
-            : { type: 'object' }) as RemoteTool['inputSchema'],
-          ui: uri.startsWith('ui://') ? uri : null,
-          appOnly: !!seenBy && seenBy.includes('app') && !seenBy.includes('model'),
-          slot: /^[a-z]+(\.[a-z_]+)+(@\d+)?$/.test(slot) ? slot : null,
-          connector: idOf(meta[CONNECTOR_META]),
-          module: idOf(meta[MODULE_META]),
-          capability: str(meta[CAPABILITY_META], 64) || null,
-          view: meta[VIEW_META] === true,
-          event: meta[EVENT_META] === true,
-        });
+    let manifest: unknown = null;
+    try {
+      const r = (await ask('resources/read', { uri: MANIFEST_URI })) as { contents?: unknown };
+      const c = Array.isArray(r?.contents) ? (r.contents as { text?: unknown }[])[0] : null;
+      if (typeof c?.text === 'string') {
+        if (c.text.length > MANIFEST_LIMIT) throw new McpError('too_large', 'manifest too large');
+        try {
+          manifest = JSON.parse(c.text) as unknown;
+        } catch {
+          throw new McpError('not_mcp', 'the manifest is not JSON');
+        }
       }
-      cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
-    } while (cursor && out.length < 200);
-    return out.slice(0, 200);
+    } catch (e) {
+      // a service without resources, or without this one, answers with an error: it has none
+      if (!(e instanceof McpError) || e.code !== 'refused') throw e;
+    }
+    return { manifest, tools: await listTools(ask) };
   });
+}
+
+/**
+ * What the manifest says of a tool, checked against the service before the tool is called: the same
+ * input schema and, where the manifest is the author's own word, the same reading flag.
+ */
+export interface ToolExpect {
+  schema: Record<string, unknown> | null;
+  /** null: not compared (a draft takes every tool as writing, whatever the service says) */
+  readOnly: boolean | null;
+}
+
+const canonical = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(canonical)
+    : v && typeof v === 'object'
+      ? Object.fromEntries(
+          Object.entries(v)
+            .filter(([k]) => k !== FIELD_ORDER)
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .map(([k, x]) => [k, canonical(x)]),
+        )
+      : v;
+/** Two input schemas say the same, whatever order their keys are in. */
+export const sameSchema = (a: unknown, b: unknown) =>
+  JSON.stringify(canonical(a ?? { type: 'object' })) ===
+  JSON.stringify(canonical(b ?? { type: 'object' }));
+
+/** 'mismatch' when the service's tool is gone or is not what the manifest describes. */
+function check(tools: RemoteTool[], name: string, want: ToolExpect) {
+  const t = tools.find((x) => x.name === name);
+  if (!t) throw new McpError('mismatch', `${name}: not at the service`);
+  if (want.readOnly !== null && t.readOnly !== want.readOnly)
+    throw new McpError('mismatch', `${name}: the service changed whether it only reads`);
+  if (want.schema && !sameSchema(t.inputSchema, want.schema))
+    throw new McpError('mismatch', `${name}: the service changed what it takes`);
 }
 
 /** An interface of the service (`resources/read`): its first content, as the service gave it. */
@@ -287,8 +427,15 @@ export function mcpCall(
   args: Record<string, unknown>,
   meta?: Record<string, unknown>,
   structuredLimit = 60_000,
+  expect?: ToolExpect,
 ): Promise<McpToolResult> {
+  // 数据加密 (M3r): a sealed secret is opened only by an executor holding the workspace key; a service
+  // anywhere else would get nothing it can use, so the plugin is paused rather than called
+  if (!target.runner && (hasSealed(args) || hasSealed(meta)))
+    return Promise.reject(new ApiFailure(409, 'encryption.plugin_paused'));
   return exchange(target, timeoutMs, async (ask) => {
+    // tools/list only to check the tool against the manifest, in the same exchange (06 §12.7 第 2 条)
+    if (expect) check(await listTools(ask), name, expect);
     const r = (await ask('tools/call', {
       name,
       arguments: args,
