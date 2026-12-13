@@ -477,6 +477,13 @@
       "when": 1797079791561,
       "tag": "0067_evidence_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1797174309650,
+      "tag": "0068_ai_colleague",
+      "breakpoints": true
     }
   ]
 }
