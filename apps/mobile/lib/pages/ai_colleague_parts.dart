@@ -8,11 +8,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/presence.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart' show shortTime;
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
+import '../ui/page_parts.dart' show CcSheet;
 import '../ui/tab_bar.dart' show ccAiTones;
 
 const _white = Color(0xFFFFFFFF);
@@ -220,37 +222,80 @@ class AicBubble extends StatelessWidget {
   }
 }
 
-/// A card waiting for the caller (06 §16.10): what would be done, written by the system; 取消 / 确认. Only the first
-/// answer counts, from the phone or the computer; a card the phone may not answer says to confirm it there.
-class AicCard extends StatefulWidget {
-  const AicCard({super.key, required this.card, required this.onDecide});
+/// A card waiting for the caller (01「确认卡」, 移动端-AI同事-确认卡; PC ai-cards.tsx): what would be done, written by
+/// the system; outside content read this turn, the lines of where it goes and as whom, 自动审查没结论, AI 说明;
+/// 以后都允许; a card that can't be undone is approved after checking it's the person on this phone; one the phone may
+/// only view is sent to the computer (「在电脑上提醒我」). Only the first answer counts, from the phone or the
+/// computer; one voided or expired by then says so in a sheet.
+class AicCard extends ConsumerStatefulWidget {
+  const AicCard({super.key, required this.card, required this.sessionId});
   final AiApprovalCard card;
-
-  /// null: the answer counted; otherwise what to say instead
-  final Future<String?> Function(bool approve) onDecide;
+  final String sessionId;
 
   @override
-  State<AicCard> createState() => _AicCardState();
+  ConsumerState<AicCard> createState() => _AicCardState();
 }
 
-class _AicCardState extends State<AicCard> {
+enum _Btn { plain, link, pri, danger }
+
+class _AicCardState extends ConsumerState<AicCard> {
   var _busy = false;
   String? _note;
+  var _noteOk = false;
 
-  Future<void> _go(bool approve) async {
+  AiSessionNotifier get _n => ref.read(aiSessionProvider(widget.sessionId).notifier);
+
+  /// [ok]: what [fn] says is good news (sent to the computer), not why the answer did not count
+  Future<void> _run(Future<String?> Function() fn, {bool ok = false}) async {
+    final l = L.of(context);
     setState(() {
       _busy = true;
       _note = null;
     });
-    final l = L.of(context);
     try {
-      final note = await widget.onDecide(approve);
-      if (mounted) setState(() => _note = note);
+      final note = await fn();
+      if (mounted) {
+        setState(() {
+          _note = note;
+          _noteOk = ok;
+        });
+      }
     } on Object catch (e) {
-      if (mounted) setState(() => _note = aicError(l, e));
+      if (mounted) {
+        setState(() {
+          _note = aicError(l, e);
+          _noteOk = false;
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<String?> _decide(bool approve, {bool remember = false}) async {
+    final l = L.of(context);
+    // the card leaves the list once answered: the sheet goes on the navigator, which stays
+    final nav = Navigator.of(context);
+    final p = widget.card;
+    var strong = false;
+    if (approve && p.strongAuth) {
+      final presence = ref.read(userPresenceProvider);
+      if (await presence.kind() == null) return l.mAicCardVerifyNone;
+      if (!await presence.verify(l.aicCardVerifyReason(p.description))) return l.aicCardVerifyFailed;
+      strong = true;
+    }
+    final out = await _n.decide(p.id, approve, remember: remember, strong: strong);
+    if (out.status == AiApprovalOutcomeStatus.voided || out.status == AiApprovalOutcomeStatus.expired) {
+      if (nav.mounted) await showAicGone(nav.context, out);
+      return null;
+    }
+    return decidedNote(out, l);
+  }
+
+  Future<String?> _remind() async {
+    final l = L.of(context);
+    await _n.sendToPc(widget.card.id);
+    return l.mAicCardRemindDone;
   }
 
   @override
@@ -258,40 +303,109 @@ class _AicCardState extends State<AicCard> {
     final l = L.of(context);
     final c = context.cc;
     final p = widget.card;
+    final tainted = p.taintSources.isNotEmpty;
+    final kind = p.strongAuth ? ref.watch(presenceKindProvider).value : null;
     final left = (DateTime.parse(p.expiresAt).difference(DateTime.now()).inSeconds / 60).round().clamp(0, 1 << 30);
     final valid = left >= 120 ? l.aicCardValidH((left / 60).round()) : l.aicCardValidM(left < 1 ? 1 : left);
-    Widget button(String label, bool approve, int flex) => Expanded(
-      flex: flex,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _busy ? null : () => unawaited(_go(approve)),
-        child: Container(
-          height: 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            color: approve ? null : c.fill,
-            gradient: approve
-                ? LinearGradient(
-                    colors: [c.btnPriBg, c.btnPriActive],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  )
-                : null,
-          ),
-          child: Text(
-            label,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: approve ? _white : c.text),
+    final (box, icon) = switch (p.tier) {
+      AiApprovalCardTier.read => (c.btnOkBg, CupertinoIcons.eye),
+      AiApprovalCardTier.externalWrite => (c.btnPriBg, CupertinoIcons.chat_bubble),
+      AiApprovalCardTier.irreversible => (c.btnDangerBg, CupertinoIcons.exclamationmark_triangle),
+      AiApprovalCardTier.beyond => (c.text3, CupertinoIcons.desktopcomputer),
+      _ => (c.text3, CupertinoIcons.chevron_left_slash_chevron_right),
+    };
+    final approveLabel = p.strongAuth
+        ? switch (kind) {
+            PresenceKind.face => l.mAicCardFace,
+            PresenceKind.fingerprint => l.mAicCardFinger,
+            _ => l.aicCardApproveStrong,
+          }
+        : p.canRemember
+        ? l.aicCardApproveOnce
+        : p.tier == AiApprovalCardTier.externalWrite
+        ? l.aicCardApproveSend
+        : l.aicCardApprove;
+    Widget button(String label, VoidCallback onTap, {int flex = 10, _Btn look = _Btn.plain, IconData? lead}) {
+      final ink = switch (look) {
+        _Btn.plain => c.text,
+        _Btn.link => c.inkBlue,
+        _ => _white,
+      };
+      return Expanded(
+        flex: flex,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _busy ? null : onTap,
+          child: Container(
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              color: switch (look) {
+                _Btn.danger => c.btnDangerBg,
+                _Btn.pri => null,
+                _ => c.fill,
+              },
+              gradient: look == _Btn.pri
+                  ? LinearGradient(
+                      colors: [c.btnPriBg, c.btnPriActive],
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                    )
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (lead != null) ...[Icon(lead, size: 15, color: ink), const SizedBox(width: 6)],
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ink),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
+      );
+    }
+
+    Widget line(IconData i, String text, Color ink, {bool bold = false}) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(i, size: 13, color: ink),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 12.5, color: ink, fontWeight: bold ? FontWeight.w700 : FontWeight.w400),
+            ),
+          ),
+        ],
       ),
     );
+
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
         color: c.glass2,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: tint(c.blue, .35)),
+        border: Border.all(
+          width: tainted || p.strongAuth ? 1.5 : 1,
+          color: tainted
+              ? tint(c.orange, .55)
+              : p.strongAuth
+              ? tint(c.red, .45)
+              : c.stroke,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -299,34 +413,278 @@ class _AicCardState extends State<AicCard> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Container(
+                width: 24,
+                height: 24,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: box, borderRadius: BorderRadius.circular(7)),
+                child: Icon(icon, size: 14, color: _white),
+              ),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   p.description,
-                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: c.text, height: 1.4),
+                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: c.text, height: 1.4),
                 ),
               ),
               const SizedBox(width: 8),
               Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(valid, style: TextStyle(fontSize: 11, color: c.text3)),
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(
+                  p.mobileAllowed ? valid : shortTime(p.createdAt, l, DateTime.now()),
+                  style: TextStyle(fontSize: 11.5, color: c.text3),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          Text(
-            _note ?? (p.mobileAllowed ? l.aicCardNote : l.mAicCardPc),
-            style: TextStyle(fontSize: 13, color: _note != null || !p.mobileAllowed ? c.inkOrange : c.text2),
-          ),
-          if (p.mobileAllowed) ...[
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                button(l.aicCardDeny, false, 10),
-                const SizedBox(width: 8),
-                button(l.aicCardApprove, true, 14),
-              ],
+          if (tainted)
+            Container(
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              decoration: BoxDecoration(color: tint(c.orange, .12), borderRadius: BorderRadius.circular(12)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Icon(CupertinoIcons.exclamationmark_triangle, size: 14, color: c.inkOrange),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          l.aicCardTaint,
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.inkOrange),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    l.aicCardTaintRead(p.taintSources.map((s) => _taint(l, s.json ?? '')).join(l.rtDot)),
+                    style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.45),
+                  ),
+                ],
+              ),
             ),
-          ],
+          if (p.fields.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Table(
+                columnWidths: const {0: IntrinsicColumnWidth(), 1: FlexColumnWidth()},
+                children: [
+                  for (final f in p.fields)
+                    TableRow(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(right: 12, bottom: 6),
+                          child: Text(f.label, style: TextStyle(fontSize: 13, color: c.text3, height: 1.45)),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(f.value, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          if (p.strongAuth && p.mobileAllowed) line(CupertinoIcons.lock, l.mAicCardStrong, c.inkRed, bold: true),
+          if (p.reviewFailed) line(CupertinoIcons.checkmark_shield, l.aicCardReviewFailed, c.text2),
+          if (p.rationale case final why? when why.isNotEmpty)
+            line(CupertinoIcons.sparkles, l.aicCardWhy(why), c.text3),
+          if (!p.mobileAllowed)
+            Container(
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(12)),
+              child: Row(
+                children: [
+                  Icon(CupertinoIcons.desktopcomputer, size: 14, color: c.text2),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(l.mAicCardPc, style: TextStyle(fontSize: 13, color: c.text2)),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              button(l.aicCardDeny, () => unawaited(_run(() => _decide(false)))),
+              const SizedBox(width: 8),
+              if (!p.mobileAllowed)
+                button(l.mAicCardRemindPc, () => unawaited(_run(_remind, ok: true)), look: _Btn.link)
+              else ...[
+                if (p.canRemember) ...[
+                  button(l.aicCardRemember, () => unawaited(_run(() => _decide(true, remember: true)))),
+                  const SizedBox(width: 8),
+                ],
+                button(
+                  approveLabel,
+                  () => unawaited(_run(() => _decide(true))),
+                  flex: 14,
+                  look: p.strongAuth ? _Btn.danger : _Btn.pri,
+                  lead: p.strongAuth ? CupertinoIcons.person : null,
+                ),
+              ],
+            ],
+          ),
+          if (_note case final note?)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(note, style: TextStyle(fontSize: 12.5, color: _noteOk ? c.inkGreen : c.inkOrange)),
+            ),
+          if (p.canRemember && p.mobileAllowed)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(l.aicCardRememberNote, style: TextStyle(fontSize: 11.5, color: c.text3, height: 1.45)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+String _taint(L l, String s) => switch (s) {
+  'ticket' => l.aicTaintTicket,
+  'web' => l.aicTaintWeb,
+  'executor_output' => l.aicTaintExecutorOutput,
+  'files' => l.aicTaintFiles,
+  'plugin' => l.aicTaintPlugin,
+  'memory' => l.aicTaintMemory,
+  'history' => l.aicTaintHistory,
+  _ => s,
+};
+
+/// 「这张卡已作废 / 已过期」: the card was voided or ran out before the answer came; why, and that nothing was done.
+Future<void> showAicGone(BuildContext context, AiApprovalOutcome out) {
+  final l = L.of(context);
+  final expired = out.status == AiApprovalOutcomeStatus.expired;
+  final why = expired
+      ? l.aicVoidExpired
+      : switch (out.voidReason) {
+          'interjected' => l.aicVoidInterjected,
+          'stopped' => l.aicVoidStopped,
+          _ => l.aicVoidOther,
+        };
+  return showCupertinoModalPopup<void>(
+    context: context,
+    builder: (sheet) {
+      final c = sheet.cc;
+      return CcSheet(
+        children: [
+          const SizedBox(height: 6),
+          Center(
+            child: Container(
+              width: 56,
+              height: 56,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(16)),
+              child: Icon(expired ? CupertinoIcons.clock : CupertinoIcons.xmark, size: 26, color: c.text2),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            expired ? l.mAicVoidExpired : l.mAicVoidTitle,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            l.mAicVoidBody(why),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 14.5, color: c.text2, height: 1.55),
+          ),
+          const SizedBox(height: 18),
+          GestureDetector(
+            onTap: () => Navigator.of(sheet).pop(),
+            child: Container(
+              height: CcSize.mBtnH,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(14)),
+              child: Text(
+                l.mAicVoidOk,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// An answered, expired or voided card folded into one line of the conversation (PC AiSettledRow): 已确认 /
+/// 已在手机上确认 / 已取消 / 已过期 / 已作废, what, and who and when · what came of it (a voided one says why not).
+class AicSettledRow extends StatelessWidget {
+  const AicSettledRow(this.card, {super.key});
+  final AiSettledCard card;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final x = card;
+    final ok = x.status == AiSettledCardStatus.approved;
+    final state = ok && x.decidedVia == AiSettledCardDecidedVia.mobile
+        ? l.aicSettledMobile
+        : switch (x.status) {
+            AiSettledCardStatus.approved => l.aicSettledApproved,
+            AiSettledCardStatus.denied => l.aicSettledDenied,
+            AiSettledCardStatus.expired => l.aicSettledExpired,
+            _ => l.aicSettledVoided,
+          };
+    final tail = switch (x.status) {
+      AiSettledCardStatus.voided => l.aicSettledNotDone(switch (x.voidReason) {
+        'interjected' => l.aicVoidInterjected,
+        'stopped' => l.aicVoidStopped,
+        _ => l.aicVoidOther,
+      }),
+      AiSettledCardStatus.expired => l.aicSettledNotDone(l.aicVoidExpired),
+      AiSettledCardStatus.denied => null,
+      _ => switch (x.outcome) {
+        AiSettledCardOutcome.succeeded => l.aicSettledOutcomeSucceeded,
+        AiSettledCardOutcome.failed => l.aicSettledOutcomeFailed,
+        AiSettledCardOutcome.inDoubt => l.aicSettledOutcomeInDoubt,
+        _ => l.aicSettledOutcomePending,
+      },
+    };
+    final gone = x.status == AiSettledCardStatus.voided || x.status == AiSettledCardStatus.expired;
+    final result = [if (!gone) shortTime(x.at, l, DateTime.now()), ?tail].join(l.rtDot);
+    final ink = ok ? c.inkGreen : c.text3;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(14)),
+      child: Row(
+        children: [
+          Icon(
+            ok
+                ? CupertinoIcons.checkmark_alt
+                : x.status == AiSettledCardStatus.expired
+                ? CupertinoIcons.clock
+                : CupertinoIcons.xmark,
+            size: 13,
+            color: ink,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            state,
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: ok ? c.inkGreen : c.text2),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              x.description,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(result, style: TextStyle(fontSize: 12, color: c.text3)),
         ],
       ),
     );
@@ -470,6 +828,20 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       ),
     );
     final say = TextStyle(fontSize: 14.5, color: c.text, height: 1.6);
+    // cards answered since midnight, each folded into one line where it was answered (PC ai-colleague.tsx)
+    final later = [...?ref.watch(aiSessionGuardProvider(widget.sessionId)).value?.settled]
+      ..sort((a, b) => a.at.compareTo(b.at));
+    List<Widget> settledUntil(String? at, {bool all = false}) {
+      if (at == null && !all) return const [];
+      final until = at == null ? null : DateTime.parse(at);
+      final out = <Widget>[];
+      while (later.isNotEmpty && (until == null || !DateTime.parse(later.first.at).isAfter(until))) {
+        final x = later.removeAt(0);
+        out.add(AicSettledRow(x, key: ValueKey('s${x.id}')));
+      }
+      return out;
+    }
+
     final flow = <Widget>[
       if (v.failed && d == null) Text(l.aicFailed, style: TextStyle(fontSize: 13, color: c.text3)),
       if (d != null && d.hasMore && items.firstOrNull?.kind != AiItemKind.compaction)
@@ -501,7 +873,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             ],
           ),
         ),
-      for (final x in items)
+      for (final x in items) ...[
+        ...settledUntil(x.at),
         switch (x.kind) {
           AiItemKind.segment => divider(x.text),
           AiItemKind.compaction => divider(
@@ -625,6 +998,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           ),
           _ => const SizedBox.shrink(),
         },
+      ],
+      ...settledUntil(null, all: true),
       if (running)
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -656,12 +1031,10 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             ],
           ],
         ),
+      if (d != null && d.approvals.isNotEmpty)
+        AicLine(d.approvals.length == 1 ? l.aicCardLine : l.aicCardLines(d.approvals.length)),
       for (final p in d?.approvals ?? const <AiApprovalCard>[])
-        AicCard(
-          key: ValueKey(p.id),
-          card: p,
-          onDecide: (approve) async => decidedNote(await _n.decide(p.id, approve), l),
-        ),
+        AicCard(key: ValueKey(p.id), card: p, sessionId: widget.sessionId),
       for (final q in d?.queued ?? const <AiQueued>[])
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,

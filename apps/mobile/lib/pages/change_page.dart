@@ -18,7 +18,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
-import 'ai_colleague_parts.dart' show AicCard, decidedNote;
+import 'ai_colleague_parts.dart' show AicCard;
 import 'ai_parts.dart';
 import 'preview_page.dart';
 import 'review_dock.dart';
@@ -745,12 +745,7 @@ class _LineCardState extends ConsumerState<_LineCard> {
           ],
           for (final x in cards) ...[
             const SizedBox(height: 10),
-            AicCard(
-              key: ValueKey(x.id),
-              card: x,
-              onDecide: (approve) async =>
-                  decidedNote(await ref.read(aiSessionProvider(topic!).notifier).decide(x.id, approve), l),
-            ),
+            AicCard(key: ValueKey(x.id), card: x, sessionId: topic!),
           ],
           const SizedBox(height: 10),
           Container(

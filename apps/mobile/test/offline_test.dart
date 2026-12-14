@@ -196,7 +196,22 @@ Map<String, Object?> _aiDetail(String id) => {
   'queued': <Object>[],
   'approvals': [
     if (id == 's1')
-      {'id': 'c1', 'description': '把 M-1 打回重修', 'risk_level': 'L1', 'expires_at': _now, 'mobile_allowed': true},
+      {
+        'id': 'c1',
+        'description': '把 M-1 打回重修',
+        'risk_level': 'L1',
+        'expires_at': _now,
+        'mobile_allowed': true,
+        'tool_name': 'x',
+        'tier': 'workspace',
+        'fields': <Object>[],
+        'rationale': null,
+        'created_at': _now,
+        'strong_auth': false,
+        'taint_sources': <Object>[],
+        'can_remember': false,
+        'review_failed': false,
+      },
   ],
   'items': [
     {'id': 3, 'seq': 3, 'kind': 'user', 'text': '把 M-1 打回', 'at': _now},
@@ -451,7 +466,22 @@ void main() {
       'last_end': null,
       'queued': <Object>[],
       'approvals': <Object>[
-        {'id': 'c1', 'description': '把 M-1 打回重修', 'risk_level': 'L1', 'expires_at': _now, 'mobile_allowed': true},
+        {
+          'id': 'c1',
+          'description': '把 M-1 打回重修',
+          'risk_level': 'L1',
+          'expires_at': _now,
+          'mobile_allowed': true,
+          'tool_name': 'x',
+          'tier': 'workspace',
+          'fields': <Object>[],
+          'rationale': null,
+          'created_at': _now,
+          'strong_auth': false,
+          'taint_sources': <Object>[],
+          'can_remember': false,
+          'review_failed': false,
+        },
       ],
       'items': [
         {'id': 4, 'seq': 6, 'kind': 'assistant', 'text': '好的，等你确认。', 'at': _now},
