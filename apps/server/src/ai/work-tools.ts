@@ -20,7 +20,7 @@ import {
 } from '../service/assistant-tools.ts';
 import { tr } from '../service/i18n.ts';
 import { botWayOf, handToBot, rejectable, ticketName } from '../service/ticket-action.ts';
-import { needPlugins, prepareAssistantCall, runCall } from '../service/plugin-call-service.ts';
+import { needPlugins } from '../service/plugin-call-service.ts';
 import {
   acting,
   ctxOf,
@@ -72,7 +72,7 @@ const sendBack = (d: WorkToolDeps) =>
           const now = await rejectable(tx, userId, t);
           if ('why' in now) return Refused(now.why);
           if (now.round.roundNo !== a.round) return Refused('review.round_changed');
-          await handToBot(tx, ctx, d.sources, userId, {
+          await handToBot(tx, ctx, userId, {
             ticketId: t.id,
             how: 'reject',
             round: now.round,
@@ -106,7 +106,7 @@ const tellBot = (d: WorkToolDeps) =>
           const way = await botWayOf(tx, userId, t);
           if (!way.how) return Refused(way.why);
           if (way.round.roundNo !== a.round) return Refused('bot_instruct.round_changed');
-          await handToBot(tx, ctx, d.sources, userId, {
+          await handToBot(tx, ctx, userId, {
             ticketId: t.id,
             how: way.how,
             round: way.round,
@@ -213,12 +213,16 @@ const pluginAct = (d: WorkToolDeps) =>
       refusing(async () => {
         const p = await planned(d, call, a);
         if (!('use' in p)) return Refused(p.why);
-        const o = needPlugins(d.plugins);
-        // 准备在事务里，调插件在事务外
-        const job = await acting(d, call, (tx, ctx) =>
-          prepareAssistantCall(tx, ctx, d.sources, o, p.c.userId, p.use.target, p.use.request),
-        );
-        const out = await runCall(d.db, o, job);
+        needPlugins(d.plugins);
+        // 解开它的配置、调服务都在凭据宿主里（§16.2 D9）；操作记录照样写明是 AI 同事这一次调用办的
+        const out = await d.vault.pluginCall({
+          ws: p.c.ws,
+          userId: p.c.userId,
+          target: p.use.target,
+          request: p.use.request,
+          direct: false,
+          requestId: call.idempotencyKey,
+        });
         return out.error === null
           ? { text: material(resultOf(out.result!)) }
           : Refused(`capability.failed ${String(out.error).slice(0, 2000)}`);

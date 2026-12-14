@@ -13,9 +13,9 @@ import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import { releaseList } from './release-list-service.ts';
-import type { SourceSettings } from './source-service.ts';
 import { fence, ticketMaterial } from './ticket-material.ts';
 import { ticketNo, waitingOnMe } from './ticket-service.ts';
+import type { Vault } from './vault.ts';
 
 const ROWS = 30;
 const TICKET_CHARS = 24_000;
@@ -62,8 +62,9 @@ const IntakeStatus = Type.Object({});
 
 export interface LookupCtx {
   db: Db;
-  /** the plugins loaded, and running their tools */
-  sources: SourceSettings;
+  /** where the person's keys are used: plugin calls, repository files (06 §16.2 D9) */
+  vault: Vault;
+  /** null: no plugins on this server */
   plugins: PluginSettings | undefined;
   userId: string;
   ws: string;

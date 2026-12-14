@@ -3,6 +3,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import type { AiCommand, AiSessionView } from '@cloudcraft/core-protocol';
+import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -25,6 +26,8 @@ import {
 import { toolName } from '../../src/service/assistant-plugins.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../../src/service/plugin-event-service.ts';
+import { localVault, type Vault } from '../../src/service/vault.ts';
+import { serveVault, vaultClient } from '../../src/service/vault-socket.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, servePlugins, testAccounts, testSources } from '../fixtures.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
@@ -50,6 +53,8 @@ let stopPlugins: (() => Promise<void>) | undefined;
 let token = '';
 const errors: unknown[] = [];
 const sources = testSources();
+let vaultServer: Server | undefined;
+let vault: Vault;
 const { settings } = testAccounts();
 const plugins: PluginSettings = {
   hostUrl: 'http://127.0.0.1:9/v1/host',
@@ -116,6 +121,10 @@ beforeAll(async () => {
   });
   await ok('PUT', `/modules/${ID}/ai-tools`, { tools: { status: 'direct', ask: 'ask' } });
 
+  // 回合进程经本机 socket 找凭据宿主，和部署时一样（§16.2 D9）
+  const socket = path.join(os.tmpdir(), `cc-vault-${process.pid}.sock`);
+  vaultServer = await serveVault(socket, localVault(db, sources, plugins));
+  vault = vaultClient(socket);
   workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 20 });
   notes = notifications(workerDb);
   worker = await startAiWorker({
@@ -123,7 +132,7 @@ beforeAll(async () => {
     settings: { ...AI_WORKER_DEFAULTS, modelRetryMs: 100, failureBackoffMs: 200 },
     name: 'worker',
     notifications: notes,
-    tools: workTools({ db: workerDb, sources, plugins, evidenceDir: os.tmpdir() }),
+    tools: workTools({ db: workerDb, vault, plugins, evidenceDir: os.tmpdir() }),
     reviewer: null,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
@@ -134,6 +143,7 @@ afterEach(() => {
 });
 afterAll(async () => {
   await worker?.stop(1000);
+  vaultServer?.close();
   await notes?.close();
   await workerDb?.close();
   await stopPlugins?.();
@@ -236,7 +246,7 @@ describe('AI 同事用插件的工具', () => {
 
   it('没有插件权限的人搜不到也调不了；插件停用后谁都用不了', async () => {
     const run = (name: string, args: object) =>
-      workTools({ db, sources, plugins, evidenceDir: os.tmpdir() })
+      workTools({ db, vault, plugins, evidenceDir: os.tmpdir() })
         .find((x) => x.name === name)!
         .run(args, {
           sessionId: A.workspaceId,

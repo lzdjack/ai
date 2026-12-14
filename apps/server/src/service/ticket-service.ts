@@ -1300,7 +1300,8 @@ export async function reviewIn(
   userId: string,
   id: string,
   req: ReviewRequest,
-  reg: ConnectorSources,
+  /** null: the caller cannot approve (the AI colleague only sends back and holds no keys, 06 §16.2 D9) */
+  reg: ConnectorSources | null,
   from: 'phone' | 'pc' = 'pc',
 ): Promise<void> {
   const [t] = await tx
@@ -1393,6 +1394,7 @@ export async function reviewIn(
     ...(empty ? { closedAt: new Date() } : {}),
   } as never);
   if (empty) await freezeApprovedRound(tx, ctx, round.id);
+  if (!reg) throw new Error('approving a review needs the connectors');
   await openPlatformConfirm(tx, ctx, reg, t);
   await emitEvent(tx, ctx, 'ticket.code_approved', {
     ...eventSubject(t),

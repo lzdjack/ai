@@ -1,0 +1,75 @@
+// 凭据宿主（AC4d-1，docs/06 §16.2 D9）：插件答回来的东西里不留发出去的密钥；回合进程经 socket 找它，
+// 业务上的拒绝原样带回，凭据宿主停了就说暂时用不了，不让 AI 卡住。
+import type { Server } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ApiFailure } from '../src/service/errors.ts';
+import { HIDDEN, scrub, type Vault } from '../src/service/vault.ts';
+import { serveVault, vaultClient } from '../src/service/vault-socket.ts';
+
+const sock = () =>
+  path.join(os.tmpdir(), `cc-vault-t-${process.pid}-${Math.random().toString(36).slice(2)}.sock`);
+let server: Server | undefined;
+afterEach(() => server?.close());
+
+describe('凭据宿主', () => {
+  it('插件答回来的东西里，发出去的密钥值一律抹掉，短的不动', () => {
+    const key = 'glpat-"abc\n123456';
+    const out = scrub(
+      {
+        result: {
+          content: [{ type: 'text', text: `token=${key}; again ${key}` }],
+          structuredContent: { echo: { token: key, bearer: 'svc-token-9876' }, id: 'abc' },
+        },
+        error: null,
+      },
+      [key, 'svc-token-9876', 'abc'],
+    );
+    expect(JSON.stringify(out)).not.toContain('123456');
+    expect(JSON.stringify(out)).not.toContain('svc-token');
+    expect(out.result.content[0]!.text).toBe(`token=${HIDDEN}; again ${HIDDEN}`);
+    expect(out.result.structuredContent).toEqual({
+      echo: { token: HIDDEN, bearer: HIDDEN },
+      id: 'abc',
+    });
+  });
+
+  it('经 socket 调到的就是凭据宿主那边的结果；业务拒绝原样带回；凭据宿主停了说暂时用不了', async () => {
+    const at = sock();
+    const seen: unknown[] = [];
+    const v: Vault = {
+      pluginCall: async (c) => {
+        seen.push(c);
+        if (c.target.tool === 'gone') throw new ApiFailure(403, 'capability.not_found');
+        return { result: { content: [{ type: 'text', text: 'done' }] }, error: null };
+      },
+      repoGuides: async () => [{ label: 'r/README.md', text: 'hi' }],
+    };
+    server = await serveVault(at, v);
+    const client = vaultClient(at);
+    const call = {
+      ws: 'w',
+      userId: 'u',
+      target: { moduleId: 'm', tool: 't' },
+      request: { arguments: { a: 1 } },
+      direct: true,
+    };
+    expect(await client.pluginCall(call)).toEqual({
+      result: { content: [{ type: 'text', text: 'done' }] },
+      error: null,
+    });
+    expect(seen).toEqual([call]);
+    expect(await client.repoGuides('w', 'u')).toEqual([{ label: 'r/README.md', text: 'hi' }]);
+    await expect(
+      client.pluginCall({ ...call, target: { moduleId: 'm', tool: 'gone' } }),
+    ).rejects.toMatchObject({ status: 403, code: 'capability.not_found' });
+
+    server.close();
+    server = undefined;
+    await expect(client.pluginCall(call)).rejects.toMatchObject({
+      status: 503,
+      code: 'capability.unavailable',
+    });
+  });
+});

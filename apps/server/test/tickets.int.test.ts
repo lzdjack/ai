@@ -51,6 +51,7 @@ import {
 } from '../src/service/eval-run-service.ts';
 import { routeStepConfig } from '../src/service/engine-route-service.ts';
 import { cancelTicket, roundStepFinished } from '../src/service/ticket-service.ts';
+import { localVault } from '../src/service/vault.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -198,7 +199,7 @@ async function aiTool(
 ) {
   const tool = workTools({
     db,
-    sources,
+    vault: localVault(db, sources, undefined),
     plugins: undefined,
     evidenceDir: path.join(os.tmpdir(), 'cc-evidence'),
   }).find((x) => x.name === name)!;

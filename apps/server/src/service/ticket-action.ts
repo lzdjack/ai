@@ -11,7 +11,6 @@ import {
   ticketAssignees,
   type tickets,
 } from '../db/schema/index.ts';
-import type { ConnectorSources } from './workspace-connectors.ts';
 import { addSupplement } from './supplement-service.ts';
 import { retryIn, reviewIn, ticketNo } from './ticket-service.ts';
 
@@ -80,7 +79,6 @@ export async function botWayOf(
 export async function handToBot(
   tx: Tx,
   ctx: ActorCtx,
-  connectors: ConnectorSources,
   userId: string,
   o: { ticketId: string; how: BotInstructWay; round: Round; words: string },
 ) {
@@ -99,6 +97,6 @@ export async function handToBot(
       review_rev: o.round.reviewRev,
       comment: o.words,
     },
-    connectors,
+    null,
   );
 }

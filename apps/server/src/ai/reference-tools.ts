@@ -19,7 +19,6 @@ import { inRead, material } from '../service/assistant-tools.ts';
 import { setupFacts } from '../service/env-account-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { deliveredDiffs } from '../service/round-record-service.ts';
-import { repoGuides } from '../service/skill-assist-service.ts';
 import { skillDetail } from '../service/skill-service.ts';
 import { need } from '../service/source-service.ts';
 import { fence, readEvidence } from '../service/ticket-material.ts';
@@ -360,7 +359,7 @@ const readRepoGuides = (d: WorkToolDeps) =>
     describe: () => '',
     async run(_a, call) {
       const { userId, ws } = ownerOf(call);
-      const files = await repoGuides(d.db, d.sources, userId, ws);
+      const files = await d.vault.repoGuides(ws, userId);
       return {
         text: files.length
           ? files.map((f) => data(f.label, f.text)).join('\n\n')
