@@ -83,6 +83,100 @@ class AicLine extends StatelessWidget {
 }
 
 /// `.ubub`: the caller's words, at the right.
+/// 「代码改动 · group-list.tsx 第 42–46 行 · 第 2 轮」 (ai-refs.tsx refLabel)
+String refLabel(AiRef r, L l) {
+  String place() {
+    final x = r.location;
+    if (r.kind == AiRefKind.code && x != null) {
+      final file = x.path.split('/').last;
+      if (x.line == null) return l.aiRefCodeRemoved(file);
+      return x.endLine != null ? l.aiRefCodeLines(file, x.line!, x.endLine!) : l.aiRefCodeLine(file, x.line!);
+    }
+    if (r.kind == AiRefKind.log) return l.aiRefLog(r.attemptNo ?? 1, r.stepTitle ?? r.stepKey ?? '');
+    if (r.kind == AiRefKind.skill) return r.title ?? '';
+    return switch (r.setupStep) {
+      AiRefSetupStep.repos => l.aiRefSetup(2, l.obS2Name),
+      AiRefSetupStep.envs => l.aiRefSetup(3, l.obS3Name),
+      AiRefSetupStep.check => l.aiRefSetup(4, l.obS4Name),
+      _ => l.aiRefSetup(1, l.obS1Name),
+    };
+  }
+
+  final kind = switch (r.kind) {
+    AiRefKind.code => l.aiRefKindCode,
+    AiRefKind.log => l.aiRefKindLog,
+    AiRefKind.skill => l.aiRefKindSkill,
+    _ => l.aiRefKindSetup,
+  };
+  return [kind, place(), if (r.roundNo != null) l.aiRefRound(r.roundNo!)].where((x) => x.isNotEmpty).join(' · ');
+}
+
+/// The reference above the caller's words in a topic (ai-refs.tsx RefQuote): what it is, and the lines asked about.
+class AicRefQuote extends StatelessWidget {
+  const AicRefQuote(this.r, {super.key});
+  final AiRef r;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final text = r.kind == AiRefKind.code ? (r.location?.text ?? '') : '';
+    final lines = text.isEmpty ? const <String>[] : text.split('\n');
+    final icon = switch (r.kind) {
+      AiRefKind.code => CupertinoIcons.chevron_left_slash_chevron_right,
+      AiRefKind.log => CupertinoIcons.square_list,
+      AiRefKind.skill => CupertinoIcons.doc_text,
+      _ => CupertinoIcons.square_stack_3d_up,
+    };
+    return FractionallySizedBox(
+      widthFactor: .78,
+      alignment: Alignment.centerRight,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(11, 8, 11, 8),
+        decoration: BoxDecoration(
+          color: c.glass2,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: c.stroke),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 12, color: c.text3),
+                const SizedBox(width: 6),
+                Text(
+                  l.aiRefHead,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text2),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    refLabel(r, l),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: c.text3),
+                  ),
+                ),
+              ],
+            ),
+            if (lines.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              for (final x in lines.take(6))
+                Text(
+                  x,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, fontFamily: 'Menlo', color: c.text2, height: 1.5),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class AicBubble extends StatelessWidget {
   const AicBubble(this.text, {super.key, this.dim = false});
   final String text;
@@ -414,7 +508,13 @@ class _AicFeedState extends ConsumerState<AicFeed> {
             l.aicCompacted(x.covered ?? 0),
             onTap: d!.hasMore ? () => unawaited(_run(_n.older)) : null,
           ),
-          AiItemKind.user => AicBubble(x.text),
+          AiItemKind.user => Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (final r in x.refs ?? const <AiRef>[]) ...[AicRefQuote(r), const SizedBox(height: 6)],
+              AicBubble(x.text),
+            ],
+          ),
           AiItemKind.tool => Row(
             children: [
               Icon(

@@ -6,6 +6,7 @@
 //     on the phone (the main conversation, a topic, a ticket's work-item topic) in one message.
 //   - Every command carries the phone's own id; a receipt that did not take it says why ([AiRefused]).
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -175,6 +176,7 @@ AiSessionDetail _withEvent(AiSessionDetail d, Map<String, Object?> e) {
       title: s.title,
       parentSessionId: s.parentSessionId,
       workItemId: s.workItemId,
+      about: s.about,
       turnState: turn == null ? AiTurnState.idle : AiTurnState.fromJson(turn.state.json!),
       pendingCards: approvals.length,
       createdAt: s.createdAt,
@@ -353,8 +355,17 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     );
   }
 
-  Future<void> send(String text) =>
-      _say(text, (cid) => {'type': 'send', 'client_msg_id': cid, 'mode': 'auto', 'text': text});
+  /// [refs]: what the words are about (06 §16.1): the AI reads them itself
+  Future<void> send(String text, {List<AiRef> refs = const []}) => _say(
+    text,
+    (cid) => {
+      'type': 'send',
+      'client_msg_id': cid,
+      'mode': 'auto',
+      'text': text,
+      if (refs.isNotEmpty) 'refs': _wire(refs),
+    },
+  );
 
   Future<void> stop() async {
     final turn = state.detail?.turn;
@@ -444,42 +455,64 @@ final aiSessionsProvider = FutureProvider.autoDispose<List<AiSessionSummary>>((r
   return all;
 });
 
-/// A ticket's AI (06 §16.9 工作项话题): one topic per person and ticket. Opening the ticket finds the one there is
-/// and makes none; the first question makes it and sends itself into it.
-final workItemTopicProvider = NotifierProvider.autoDispose.family<WorkItemTopicNotifier, String?, String>(
-  WorkItemTopicNotifier.new,
+/// What a topic is about: a ticket (06 §16.9 工作项话题), a Skill, or the setup wizard (06 §16.1). One topic per
+/// person and thing (ai-data.ts useAboutTopic).
+@immutable
+class AiAbout {
+  const AiAbout.workItem(String id) : workItemId = id, skillId = null;
+  const AiAbout.skill(String id) : skillId = id, workItemId = null;
+  final String? workItemId;
+  final String? skillId;
+
+  bool matches(AiSessionSummary s) =>
+      s.parentSessionId == null &&
+      (workItemId != null ? s.workItemId == workItemId : s.about?.kind == Kind.skill && s.about?.skillId == skillId);
+
+  CreateAiTopicRequest get request => CreateAiTopicRequest(workItemId: workItemId, skillId: skillId);
+
+  @override
+  bool operator ==(Object other) => other is AiAbout && other.workItemId == workItemId && other.skillId == skillId;
+  @override
+  int get hashCode => Object.hash(workItemId, skillId);
+}
+
+/// The caller's topic of a thing. Opening the thing finds the one there is and makes none; the first question makes
+/// it and sends itself into it.
+final aboutTopicProvider = NotifierProvider.autoDispose.family<AboutTopicNotifier, String?, AiAbout>(
+  AboutTopicNotifier.new,
 );
 
-class WorkItemTopicNotifier extends Notifier<String?> {
-  WorkItemTopicNotifier(this.workItemId);
-  final String workItemId;
+/// A ticket's topic (06 §16.9).
+NotifierProvider<AboutTopicNotifier, String?> workItemTopicProvider(String workItemId) =>
+    aboutTopicProvider(AiAbout.workItem(workItemId));
+
+class AboutTopicNotifier extends Notifier<String?> {
+  AboutTopicNotifier(this.about);
+  final AiAbout about;
 
   @override
   String? build() {
     final all = ref.watch(aiSessionsProvider).value;
-    return all?.where((s) => s.workItemId == workItemId).firstOrNull?.id ?? stateOrNull;
+    return all?.where(about.matches).firstOrNull?.id ?? stateOrNull;
   }
 
-  Future<void> ask(String text) async {
+  Future<void> ask(String text, {List<AiRef> refs = const []}) async {
     final id = state;
-    if (id != null) return ref.read(aiSessionProvider(id).notifier).send(text);
-    final made = await askWorkItemTopic(ref, workItemId, text);
+    if (id != null) return ref.read(aiSessionProvider(id).notifier).send(text, refs: refs);
+    final made = await askAboutTopic(ref, about, text, refs: refs);
     if (ref.mounted) state = made;
   }
 }
 
-/// Asks in the caller's topic of a ticket, making it first if there is none yet (the server hands back the one
-/// there is); also what was written without network, once there is some (core/outbox.dart). The topic's id.
-Future<String> askWorkItemTopic(Ref ref, String workItemId, String text) async {
+/// Asks in the caller's topic of a thing, making it first if there is none yet (the server hands back the one there
+/// is); also what was written without network, once there is some (core/outbox.dart). The topic's id.
+Future<String> askAboutTopic(Ref ref, AiAbout about, String text, {List<AiRef> refs = const []}) async {
   final ws = ref.read(authProvider).workspaceId!;
   final ai = ref.read(apiProvider).ai;
   final AiReceipt r;
   final String made;
   try {
-    made = (await ai.postWorkspacesAiSessions(
-      ws: ws,
-      body: CreateAiTopicRequest(workItemId: workItemId),
-    )).id;
+    made = (await ai.postWorkspacesAiSessions(ws: ws, body: about.request)).id;
     r = await ai.postWorkspacesAiCommands(
       ws: ws,
       body: AiCommand.fromJson({
@@ -488,6 +521,7 @@ Future<String> askWorkItemTopic(Ref ref, String workItemId, String text) async {
         'session_id': made,
         'mode': 'auto',
         'text': text,
+        if (refs.isNotEmpty) 'refs': _wire(refs),
       }),
     );
   } on Object catch (e) {
@@ -496,6 +530,57 @@ Future<String> askWorkItemTopic(Ref ref, String workItemId, String text) async {
   ref.invalidate(aiSessionsProvider);
   if (r.status == AiReceiptStatus.rejected) throw AiRefused(r.reason?.json ?? 'rejected');
   return made;
+}
+
+/// References as they go over the wire: the generated toJson leaves enums and nested objects as they are.
+List<Object?> _wire(List<AiRef> refs) => jsonDecode(jsonEncode(refs)) as List<Object?>;
+
+/// A question asked with references and what came back (ai-refs.tsx AiAsked).
+class AiAsked {
+  AiAsked(this.q);
+  final AiItem q;
+
+  /// the answer's text; while it is on its way, the part being written
+  String answer = '';
+  String? at;
+  bool pending = false;
+  AiTurnEndReason? failed;
+
+  /// the last suggestion a tool handed back, with its item's id
+  ({int id, AiSuggestion card})? suggestion;
+  AiExplanation? explanation;
+}
+
+/// What a session asked with a reference [match] takes, oldest first (ai-refs.tsx askedAbout).
+List<AiAsked> askedAbout(AiSessionView v, bool Function(AiRef r) match) {
+  final d = v.detail;
+  if (d == null) return const [];
+  final out = <AiAsked>[];
+  AiAsked? cur;
+  for (final x in d.items) {
+    if (x.kind == AiItemKind.user) {
+      cur = (x.refs ?? const []).any(match) ? AiAsked(x) : null;
+      if (cur != null) out.add(cur);
+    } else if (cur == null) {
+      continue;
+    } else if (x.kind == AiItemKind.assistant && x.text.isNotEmpty) {
+      cur.answer = cur.answer.isEmpty ? x.text : '${cur.answer}\n\n${x.text}';
+      cur.at = x.at;
+    } else if (x.kind == AiItemKind.tool) {
+      if (x.suggestion != null) cur.suggestion = (id: x.id, card: x.suggestion!);
+      if (x.explanation != null) cur.explanation = x.explanation;
+    } else if (x.kind == AiItemKind.turnEnd && x.end != null) {
+      cur.failed = x.end!.reason;
+    }
+  }
+  // the last question, its turn still going: being answered
+  final last = d.items.where((x) => x.kind == AiItemKind.user).lastOrNull;
+  if (cur != null && d.turn != null && last?.id == cur.q.id) {
+    cur.pending = true;
+    final s = v.streaming?.text ?? '';
+    if (s.isNotEmpty) cur.answer = cur.answer.isEmpty ? s : '${cur.answer}\n\n$s';
+  }
+  return out;
 }
 
 /// Words put into a session's input from elsewhere on the page (an example that needs finishing, 第一次打开).

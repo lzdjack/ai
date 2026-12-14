@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloudcraft/app.dart';
+import 'package:cloudcraft/core/ai_colleague.dart' show aiSessionProvider;
 import 'package:cloudcraft/core/attachments.dart';
 import 'package:cloudcraft/core/plugins.dart';
 import 'package:cloudcraft/core/session.dart';
@@ -605,69 +606,48 @@ class TicketServer implements HttpClientAdapter {
   /// what the phone sent: route and body
   final posts = <(String, Map<Object?, Object?>)>[];
 
-  /// 本单 AI's conversation of each ticket; an answer is on its way until the thread is read again
-  final ai = <String, List<Map<String, Object?>>>{};
-  Map<String, Object?> _thread(String id) {
-    final items = ai[id] ?? [];
-    return {'items': items, 'busy': items.any((x) => x['status'] == 'pending')};
-  }
-
-  static Map<String, Object?> _text(String text) => {
-    'id': 'b',
-    'block_type': 'text',
-    'text': text,
-    'fallback_text': text,
+  /// the caller's topic of ticket 5 (06 §16.9): what was asked with references and what came back
+  final topic = <Map<String, Object?>>[];
+  final cards = <Map<String, Object?>>[];
+  Map<String, Object?> _session() => {
+    'id': 's5',
+    'kind': 'topic',
+    'title': null,
+    'parent_session_id': null,
+    'work_item_id': '5',
+    'about': null,
+    'turn_state': 'idle',
+    'pending_cards': cards.length,
+    'created_at': _now,
+    'updated_at': _now,
   };
 
-  /// what the AI says when the answer comes: why with a source for a question, else a card for the Bot
-  static List<Object> _answer(String question) => !question.endsWith('？')
-      ? [
-          _text('会把这段话交给 Bot，等你确认。'),
-          {
-            'id': 'c',
-            'block_type': 'confirm_card',
-            'fallback_text': '',
-            'action_id': 'a1',
-            'action': <String, Object?>{
-              'id': 'a1',
-              'action_type': 'bot_instruct',
-              'status': 'pending',
-              'comment': question,
-              'items': [
-                {
-                  'target_id': '5',
-                  'label': 'M-5 切换分组时取消旧请求',
-                  'included': true,
-                  'off_target': false,
-                  'result': 'pending',
-                  'error': null,
-                  'how': 'reject',
-                },
-              ],
-              'expires_at': DateTime.now().add(const Duration(minutes: 10)).toUtc().toIso8601String(),
-              'token': 't1',
-              'drifted': false,
-            },
-          },
-        ]
-      : [
-          _text('改成可取消的请求，旧的晚返回时直接丢掉。'),
-          {
-            'id': 's',
-            'block_type': 'citations',
-            'fallback_text': '',
-            'items': [
-              {
-                'ref': 'diff:1:demo-web/src/GroupPicker.tsx',
-                'kind': 'diff',
-                'label': 'GroupPicker.tsx:45-47',
-                'round_no': 1,
-                'target': 'demo-web/src/GroupPicker.tsx',
-                'lines': {'from': 45, 'to': 47},
-              },
-            ],
-          },
-        ];
+  /// what the AI says to a question: why; to anything else a card to send the Bot back
+  void _asked(Map<Object?, Object?> body) {
+    final text = body['text']! as String;
+    final why = text.endsWith('？');
+    Map<String, Object?> item(String kind, String text, [Object? refs]) => {
+      'id': topic.length + 1,
+      'seq': topic.length + 1,
+      'kind': kind,
+      'text': text,
+      'at': _now,
+      'refs': ?refs,
+    };
+    topic
+      ..add(item('user', text, body['refs']))
+      ..add(item('assistant', why ? '改成可取消的请求，旧的晚返回时直接丢掉。' : '会把这段话交给 Bot，等你确认。'));
+    if (!why) {
+      cards.add({
+        'id': 'c1',
+        'description': '把 M-5 打回重修：$text',
+        'risk_level': 'L1',
+        'expires_at': DateTime.now().add(const Duration(minutes: 10)).toUtc().toIso8601String(),
+        'mobile_allowed': true,
+      });
+    }
+  }
+
   final clients = <Object?>{};
 
   @override
@@ -775,67 +755,43 @@ class TicketServer implements HttpClientAdapter {
         },
       );
     }
-    if (route == 'POST /v1/workspaces/ws1/assistant/actions/a1/resolve') {
-      posts.add(('/assistant/actions/a1/resolve', body));
-      final card = ((ai['5']!.last['blocks']! as List)[1] as Map)['action']! as Map<String, Object?>;
-      if (body['token'] != card['token']) {
-        return _json(409, {'code': 'assistant_action.token_invalid', 'message': '已处理'});
-      }
-      final confirm = body['decision'] == 'confirm';
-      card['status'] = confirm ? 'executed' : 'cancelled';
-      card['token'] = null;
-      ((card['items']! as List).first as Map)['result'] = confirm ? 'done' : 'skipped';
-      if (confirm) tickets['5']!['status'] = 'rework';
-      return _json(200, card);
+    if (route == 'GET /v1/workspaces/ws1/ai/sessions') {
+      return _json(200, {
+        'items': [if (topic.isNotEmpty) _session()],
+        'next_cursor': null,
+        'has_more': false,
+      });
+    }
+    if (route == 'POST /v1/workspaces/ws1/ai/sessions') {
+      posts.add(('/ai/sessions', body));
+      return _json(200, _session());
+    }
+    if (route == 'POST /v1/workspaces/ws1/ai/commands') {
+      posts.add(('/ai/commands', body));
+      if (body['type'] == 'send') _asked(body);
+      return _json(200, {'client_msg_id': body['client_msg_id'], 'status': 'accepted', 'reason': null});
+    }
+    if (route == 'GET /v1/workspaces/ws1/ai/sessions/s5') {
+      return _json(200, {
+        'session': _session(),
+        'turn': null,
+        'last_end': null,
+        'queued': <Object>[],
+        'approvals': cards,
+        'items': topic,
+        'has_more': false,
+        'head_seq': topic.length,
+      });
+    }
+    if (route == 'POST /v1/workspaces/ws1/ai/approvals/c1/decision') {
+      posts.add(('/ai/approvals/c1/decision', body));
+      cards.clear();
+      return _json(200, {'status': 'done', 'decided_by_name': null});
     }
     if (m != null) {
       final d = tickets[m.group(1)]!;
       final rest = m.group(2) ?? '';
       if (o.method == 'GET' && rest.isEmpty) return _json(200, d);
-      if (o.method == 'GET' && rest == '/ai') {
-        final t = _thread(d['id']! as String);
-        for (final x in ai[d['id']] ?? <Map<String, Object?>>[]) {
-          if (x['status'] != 'pending') continue;
-          x['status'] = 'committed';
-          x['blocks'] = _answer(x['q']! as String);
-        }
-        return _json(200, t);
-      }
-      if (o.method == 'POST' && rest == '/ai') {
-        posts.add((rest, body));
-        final items = ai.putIfAbsent(d['id']! as String, () => []);
-        final n = items.length;
-        items
-          ..add({
-            'id': 'm$n',
-            'role': 'user',
-            'blocks': [
-              _text(body['text']! as String),
-              if (body['attachment_ids'] case final List<Object?> ids)
-                {
-                  'id': 'p',
-                  'block_type': 'attachments',
-                  'fallback_text': '',
-                  'items': [
-                    for (final x in ids) {'id': x, 'name': '$x.png'},
-                  ],
-                },
-            ],
-            'status': 'committed',
-            'error': null,
-            'created_at': _now,
-          })
-          ..add({
-            'id': 'm${n + 1}',
-            'role': 'assistant',
-            'blocks': <Object>[],
-            'status': 'pending',
-            'error': null,
-            'created_at': _now,
-            'q': body['text'],
-          });
-        return _json(200, _thread(d['id']! as String));
-      }
       if (o.method == 'GET' && rest == '/rounds/1') {
         return _json(200, _record(d, seen, evidence: evidence, stopped: d['id'] == '6'));
       }
@@ -1146,75 +1102,74 @@ void main() {
     expect(server.clients, {'mobile'});
   });
 
-  testWidgets('本单 AI on the phone: picked lines asked about and the Bot told how to change them, a typed answer', (
-    tester,
-  ) async {
-    final server = TicketServer();
-    final l = await _start(tester, server);
-    String typed() => tester.widget<CupertinoTextField>(find.byType(CupertinoTextField).last).controller!.text;
+  testWidgets(
+    'the ticket\'s AI on the phone: picked lines asked about and the Bot told how to change them, a typed answer',
+    (tester) async {
+      final server = TicketServer();
+      final l = await _start(tester, server);
+      String typed() => tester.widget<CupertinoTextField>(find.byType(CupertinoTextField).last).controller!.text;
+      Map<Object?, Object?> sent() => server.posts.last.$2;
 
-    // a picked line asked why: the answer shows under it once it comes, with the line it relied on
-    await _open(tester, '切换分组时取消旧请求');
-    await tester.tap(find.text(l.mTkTabCode(2)));
-    await _settle(tester);
-    await tester.tap(find.textContaining('reqRef.current?.abort()', findRichText: true));
-    await _settle(tester);
-    expect(find.text(l.rvCodeAskPh), findsOneWidget);
-    await tester.tap(find.text(l.rvCodeWhyLine));
-    await _settle(tester);
-    final prefix = l.rvCodeAskLine('GroupPicker.tsx:45', 'reqRef.current?.abort();', 1);
-    expect(server.posts.last.$1, '/ai');
-    expect(server.posts.last.$2, {'text': '$prefix${l.rvCodeWhyLine}'});
-    expect(find.text(l.rvCodeAiThinking), findsOneWidget);
-    // one question at a time under the lines; the input at the bottom asks the caller's topic, which takes words
-    // while it answers (06 §16.9)
-    expect(find.text(l.wbAiPlaceholderBusy), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 1600));
-    await _settle(tester);
-    expect(find.text('改成可取消的请求，旧的晚返回时直接丢掉。'), findsOneWidget);
-    expect(find.text('GroupPicker.tsx:45-47'), findsOneWidget);
-    expect(find.text(l.rvCodeWhyLine), findsOneWidget);
-    expect(find.text(l.rvCodeAskPhMore), findsOneWidget);
+      // a picked line asked why: the caller's topic of the ticket is made and the words go in with the line as a
+      // reference, not pasted in (06 §16.1); the answer shows under it
+      await _open(tester, '切换分组时取消旧请求');
+      await tester.tap(find.text(l.mTkTabCode(2)));
+      await _settle(tester);
+      await tester.tap(find.textContaining('reqRef.current?.abort()', findRichText: true));
+      await _settle(tester);
+      expect(find.text(l.rvCodeAskPh), findsOneWidget);
+      await tester.tap(find.text(l.rvCodeWhyLine));
+      await _settle(tester);
+      final made = server.posts[server.posts.length - 2];
+      expect((made.$1, made.$2['work_item_id']), ('/ai/sessions', '5'));
+      expect(server.posts.last.$1, '/ai/commands');
+      expect(sent()['text'], l.rvCodeWhyLine);
+      final ref = (sent()['refs']! as List).single as Map;
+      expect((ref['kind'], ref['work_item_id'], ref['round_no']), ('code', '5', 1));
+      expect((ref['location']! as Map)['line'], 45);
+      await _settle(tester);
+      expect(find.text('改成可取消的请求，旧的晚返回时直接丢掉。'), findsOneWidget);
+      expect(find.text(l.rvCodeWhyLine), findsOneWidget);
+      expect(find.text(l.rvCodeAskPhMore), findsOneWidget);
 
-    // the same input says how the Bot should change it: the card to confirm comes under the line
-    await tester.enterText(find.widgetWithText(CupertinoTextField, l.rvCodeAskPhMore), '加载失败时也要收起加载态');
-    await tester.testTextInput.receiveAction(TextInputAction.send);
-    await _settle(tester);
-    expect(server.posts.last.$1, '/ai');
-    expect(server.posts.last.$2, {'text': '$prefix加载失败时也要收起加载态'});
-    await tester.pump(const Duration(milliseconds: 1600));
-    await _settle(tester);
-    expect(find.text('加载失败时也要收起加载态'), findsOneWidget);
-    expect(find.text(l.astCardBotTitle), findsOneWidget);
-    expect(find.text(l.astCardBotWayReject), findsOneWidget);
-    await tester.ensureVisible(find.text(l.astCardBotConfirmReject));
-    await tester.pump();
-    await tester.tap(find.text(l.astCardBotConfirmReject));
-    await _settle(tester);
-    expect(server.posts.last.$1, '/assistant/actions/a1/resolve');
-    expect(server.posts.last.$2, {'decision': 'confirm', 'token': 't1'});
-    expect(find.text(l.astCardBotExecutedReject), findsOneWidget);
-    await _back(tester);
+      // the same input says how the Bot should change it: the topic's card to confirm comes under the line
+      await tester.enterText(find.widgetWithText(CupertinoTextField, l.rvCodeAskPhMore), '加载失败时也要收起加载态');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await _settle(tester);
+      expect(server.posts.last.$1, '/ai/commands');
+      expect((sent()['session_id'], sent()['text']), ('s5', '加载失败时也要收起加载态'));
+      expect(sent()['refs'], [ref]);
+      // what the session says next comes on the change stream's socket: read again here
+      ProviderScope.containerOf(tester.element(find.byType(CupertinoTextField).last))
+          .invalidate(aiSessionProvider('s5'));
+      await _settle(tester);
+      expect(find.text('加载失败时也要收起加载态'), findsOneWidget);
+      expect(find.text('把 M-5 打回重修：加载失败时也要收起加载态'), findsOneWidget);
+      await tester.ensureVisible(find.text(l.aicCardApprove));
+      await tester.pump();
+      await tester.tap(find.text(l.aicCardApprove));
+      await _settle(tester);
+      expect((server.posts.last.$1, server.posts.last.$2['decision']), ('/ai/approvals/c1/decision', 'approved'));
+      // the ticket itself changes on the change stream's socket, as on the computer
+      await _back(tester);
+      await _back(tester);
 
-    // the Bot was sent back
-    expect(find.text(l.wbStatusRework(1)), findsOneWidget);
-    await _back(tester);
-
-    // 我来人工复现: the answer starts in the input, typed on and sent to the Bot
-    await _open(tester, '按部门筛选后列表没变化');
-    expect(find.text(l.wbAiPlaceholderAnswer), findsOneWidget);
-    await tester.tap(find.text(l.wbQuestionReproduced));
-    await _settle(tester);
-    expect(typed(), l.wbQuestionReproducedPrefix);
-    await tester.enterText(find.byType(CupertinoTextField).last, '${l.wbQuestionReproducedPrefix}普通员工能复现');
-    await tester.pump();
-    await tester.tap(find.byIcon(CupertinoIcons.arrow_up));
-    await _settle(tester);
-    expect(server.posts.last.$1, '/questions/q1/answer');
-    expect(server.posts.last.$2, {'answer': '${l.wbQuestionReproducedPrefix}普通员工能复现', 'save_rule': false});
-    expect(find.text(l.mTkAdopted), findsOneWidget);
-    expect(server.clients, {'mobile'});
-  });
+      // 我来人工复现: the answer starts in the input, typed on and sent to the Bot
+      await _open(tester, '按部门筛选后列表没变化');
+      expect(find.text(l.wbAiPlaceholderAnswer), findsOneWidget);
+      await tester.tap(find.text(l.wbQuestionReproduced));
+      await _settle(tester);
+      expect(typed(), l.wbQuestionReproducedPrefix);
+      await tester.enterText(find.byType(CupertinoTextField).last, '${l.wbQuestionReproducedPrefix}普通员工能复现');
+      await tester.pump();
+      await tester.tap(find.byIcon(CupertinoIcons.arrow_up));
+      await _settle(tester);
+      expect(server.posts.last.$1, '/questions/q1/answer');
+      expect(server.posts.last.$2, {'answer': '${l.wbQuestionReproducedPrefix}普通员工能复现', 'save_rule': false});
+      expect(find.text(l.mTkAdopted), findsOneWidget);
+      expect(server.clients, {'mobile'});
+    },
+  );
 
   testWidgets('evidence and logs on the phone: shots seen, a shot sent back, a retry with a note, the whole file', (
     tester,

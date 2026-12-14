@@ -169,7 +169,7 @@ class OutboxNotifier extends Notifier<List<Queued>> {
     if (q == null) {
       // a question to the AI goes to the caller's work-item topic (06 §16.9); the AI refusing it is no network error
       try {
-        await askWorkItemTopic(ref, x.ticket, x.text);
+        await askAboutTopic(ref, AiAbout.workItem(x.ticket), x.text);
       } on AiRefused {
         throw ApiFailure('ai.refused', '');
       }

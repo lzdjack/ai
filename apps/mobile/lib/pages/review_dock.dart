@@ -7,7 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
-import '../core/ai.dart';
+import '../core/composer.dart';
 import '../core/ai_colleague.dart';
 import '../core/attachments.dart';
 import '../core/change.dart';
