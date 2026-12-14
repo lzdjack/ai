@@ -48,8 +48,10 @@ afterAll(async () => {
   await t.drop();
 });
 
-async function hire(o: Partial<AiWorkerSettings> & { name?: string; slowMs?: number } = {}) {
-  const { name = 'worker', slowMs, ...settings } = o;
+async function hire(
+  o: Partial<AiWorkerSettings> & { name?: string; slowMs?: number; hold?: Promise<unknown> } = {},
+) {
+  const { name = 'worker', slowMs, hold, ...settings } = o;
   const own = createDb(`${t.appUrl}?application_name=${name}`, { max: 20 });
   const n = notifications(own);
   const worker = await startAiWorker({
@@ -57,7 +59,7 @@ async function hire(o: Partial<AiWorkerSettings> & { name?: string; slowMs?: num
     settings: { ...AI_WORKER_DEFAULTS, modelRetryMs: 100, failureBackoffMs: 200, ...settings },
     name,
     notifications: n,
-    tools: testTools(own, name, { slowMs }),
+    tools: testTools(own, name, { slowMs, hold }),
     policy: effectPolicy,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
@@ -387,20 +389,16 @@ describe('背景资料', () => {
 });
 
 describe('熔断', () => {
-  it('同一个调用连着失败、步数太多、跑得太久：都停下并写明原因', async () => {
-    await hire({ maxTurns: 6, turnMs: 2500, sameCallFailures: 3, pollMs: 100 });
-    const many = (tool: 'broken' | 'lookup' | 'slow', n: number): Script => ({
+  // 步数和时长两种上限分开测：放在同一个进程里，机器忙时步数多的会话会先撞上时长上限
+  it('同一个调用连着失败、步数太多：都停下并写明原因', async () => {
+    await hire({ maxTurns: 6, sameCallFailures: 3, pollMs: 100 });
+    const many = (tool: 'broken' | 'lookup', n: number): Script => ({
       calls: Array.from({ length: n }, () => [tool]),
     });
-    const [same, long, late] = await Promise.all([
-      ask(many('broken', 10)),
-      ask(many('lookup', 10)),
-      ask({ calls: [['slow', 'slow', 'slow', 'slow', 'slow', 'slow', 'slow', 'slow', 'slow']] }),
-    ]);
+    const [same, long] = await Promise.all([ask(many('broken', 10)), ask(many('lookup', 10))]);
     for (const [s, reason] of [
       [same, 'same_call_failed'],
       [long, 'step_limit'],
-      [late, 'time_limit'],
     ] as const) {
       expect((await idle(s)).last_end?.reason).toBe(reason);
       expect((await ends(s)).map((x) => x.reason)).toEqual([reason]);
@@ -410,16 +408,41 @@ describe('熔断', () => {
       'broken failed',
       'broken failed',
     ]);
+    expect(await effects(long)).toHaveLength(6);
+  });
+
+  it('跑得太久：停下并写明原因', async () => {
+    await hire({ turnMs: 2500, pollMs: 100 });
+    const late = await ask({
+      calls: [['slow', 'slow', 'slow', 'slow', 'slow', 'slow', 'slow', 'slow', 'slow']],
+    });
+    expect((await idle(late)).last_end?.reason).toBe('time_limit');
+    expect((await ends(late)).map((x) => x.reason)).toEqual(['time_limit']);
   });
 });
 
 describe('工作进程', () => {
   it('一个进程同时跑多个会话', async () => {
-    await hire({ slowMs: 600 });
+    // 12 个 slow 都卡住不放：只有一个进程同时带着 12 个会话，才能看到它们都已经开始执行
+    let release!: () => void;
+    await hire({ hold: new Promise<void>((r) => (release = r)) });
     const all = await Promise.all(Array.from({ length: 12 }, () => ask({ calls: [['slow']] })));
-    const at = Date.now();
+    await until('all 12 running at once', async () => {
+      const q = 'select count(*)::int as n from ai_outlet_claims where session_id = any($1)';
+      const [x] = await rows<{ n: number }>(
+        q,
+        all.map((s) => s.sessionId),
+      );
+      return x!.n === 12;
+    });
+    expect(
+      await rows(
+        'select 1 from test_effects where session_id = any($1)',
+        all.map((s) => s.sessionId),
+      ),
+    ).toEqual([]);
+    release();
     await Promise.all(all.map(idle));
-    expect(Date.now() - at).toBeLessThan(3000);
     for (const s of all) expect(await effects(s)).toEqual(['slow']);
   });
 

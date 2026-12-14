@@ -67,8 +67,14 @@ const step: Step = (context) => {
 faux.setResponses([step]);
 export const scriptedModel: ProviderStreams = faux.provider;
 
-/** 扣款和查询都在「外部世界」记一笔；slow 要跑一阵，收到停止就停；broken 每次都失败 */
-export function testTools(db: Db, worker: string, o: { slowMs?: number } = {}): AiTool[] {
+/**
+ * 扣款和查询都在「外部世界」记一笔；slow 要跑一阵（给了 `hold` 就一直等到它兑现），收到停止就停；broken 每次都失败
+ */
+export function testTools(
+  db: Db,
+  worker: string,
+  o: { slowMs?: number; hold?: Promise<unknown> } = {},
+): AiTool[] {
   const tool = (
     name: ToolName,
     effect: AiEffectClass,
@@ -98,7 +104,8 @@ export function testTools(db: Db, worker: string, o: { slowMs?: number } = {}): 
       'idempotent',
       (signal) =>
         new Promise((resolve, reject) => {
-          const timer = setTimeout(resolve, o.slowMs ?? 400);
+          const timer = o.hold ? undefined : setTimeout(resolve, o.slowMs ?? 400);
+          void o.hold?.then(() => resolve());
           signal.addEventListener('abort', () => {
             clearTimeout(timer);
             reject(signal.reason as Error);
