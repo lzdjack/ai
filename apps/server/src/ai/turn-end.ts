@@ -36,6 +36,7 @@ const WHY: Record<AiTurnEndReason, string> = {
   time_limit: 'This turn was stopped: it ran for too long.',
   step_limit: 'This turn was stopped: it took too many steps.',
   same_call_failed: 'This turn was stopped: the same call kept failing.',
+  too_many_blocks: 'This turn was stopped: too many actions were blocked by policy.',
   model_error: 'This turn ended early: the model did not answer.',
   no_model: 'This turn ended early: no model is set up.',
   interrupted: 'This turn ended early: it was interrupted.',

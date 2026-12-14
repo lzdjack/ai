@@ -45,7 +45,7 @@ async function rowOf(tx: Tx | Orm) {
 }
 
 /** The row to change; the first change of a workspace makes it, and then always moves it to rev 1+. */
-async function rowToChange(tx: Tx, ctx: ActorCtx) {
+export async function rowToChange(tx: Tx, ctx: ActorCtx) {
   const r = await rowOf(tx);
   if (r) return r;
   return { s: await insertRow(tx, ctx, aiSettings, {}), secret: null };

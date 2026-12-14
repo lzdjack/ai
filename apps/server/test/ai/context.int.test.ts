@@ -5,7 +5,6 @@ import type { AiCommand, AiSessionDetail } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
-import { effectPolicy } from '../../src/ai/tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
@@ -73,7 +72,7 @@ beforeAll(async () => {
     name: 'worker',
     notifications: notes,
     tools: testTools(workerDb, 'worker'),
-    policy: effectPolicy,
+    reviewer: null,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
   });

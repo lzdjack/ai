@@ -44,6 +44,7 @@ const historyTool = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>) =>
       limit: opt(num({ minimum: 1, maximum: HITS })),
     }),
     effect: 'read',
+    taints: 'history',
     describe: (a) => a.query,
     async run(a) {
       const like = `%${a.query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;

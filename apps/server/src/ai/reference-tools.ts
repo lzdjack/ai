@@ -98,6 +98,7 @@ const readChange = (d: WorkToolDeps) =>
       to: opt(int({ minimum: 1 })),
     }),
     effect: 'read',
+    taints: 'files',
     describe: (a) => `${a.ticket} ${a.file}`,
     run: (a, call) =>
       refusing(async () => {
@@ -200,6 +201,7 @@ const readLog = (d: WorkToolDeps) =>
       to: opt(int({ minimum: 1 })),
     }),
     effect: 'read',
+    taints: 'executor_output',
     describe: (a) => `${a.ticket} ${a.step}`,
     run: (a, call) =>
       refusing(async () => {
@@ -231,6 +233,7 @@ const explainFailure = (d: WorkToolDeps) =>
       lines: arr(obj({ from: int({ minimum: 1 }), to: int({ minimum: 1 }) }), { maxItems: 4 }),
     }),
     effect: 'read',
+    taints: 'executor_output',
     describe: (a) => `${a.ticket} ${a.step}`,
     run: (a, call) =>
       refusing(async () => {
@@ -353,6 +356,7 @@ const readRepoGuides = (d: WorkToolDeps) =>
       'Reads the guides kept in the code repositories of the projects this person manages (AGENTS.md, CLAUDE.md, README.md, package.json). Use it before drafting a new Skill from what the team already wrote down.',
     parameters: obj({}),
     effect: 'read',
+    taints: 'files',
     describe: () => '',
     async run(_a, call) {
       const { userId, ws } = ownerOf(call);

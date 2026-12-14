@@ -1,0 +1,261 @@
+// AI 同事每次调用工具前的五层判断（docs/06 §16.2 D10、§16.10、§16.11）：能力开关 → 动作分档和放行规则 → 回合污染
+// 升档 → 自动审查 → 人工确认卡。档位由工具按参数定，规则只做确定性匹配，不让模型判断。被拦的都记进
+// ai_blocked_actions；放行规则、自动审查放行的也出一张已批的卡，出口只认卡。
+import crypto from 'node:crypto';
+import {
+  AI_GUARD_DEFAULTS,
+  type AiActionTier,
+  type AiBlockKind,
+  type AiCapability,
+  type AiGuard,
+  type AiTaintSource,
+  type AiTierMode,
+} from '@cloudcraft/core-protocol';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import type { Orm } from '../db/client.ts';
+import type { ModelGateway } from '../service/model-proxy.ts';
+import {
+  aiAgentProfiles,
+  aiAllowRules,
+  aiBlockedActions,
+  aiSessions,
+  aiSettings,
+} from '../db/schema/index.ts';
+import { argsDigest } from './outlet.ts';
+
+/** 给模型看的被拦说明里都有它；熔断按它数一回合里被拦了几次 */
+export const BLOCKED = 'Blocked by policy:';
+
+/** 一次调用落在哪一档、要用到哪项能力（工具按参数说，不由模型说） */
+export interface ActionClass {
+  tier: AiActionTier;
+  capability?: AiCapability;
+  /** 每次都要问人，「以后都允许」也不放：插件工具设成「要确认」的（§16.16） */
+  ask?: boolean;
+}
+
+/** 自动审查：只给用户原话和要做的动作；null = 没结论（出错、超时、看不懂），转给人 */
+export type AiReviewer = (o: {
+  words: string;
+  action: string;
+  /** 审查用的模型；空 = 和对话一样 */
+  model: string;
+  /** 空间自己的模型网关 */
+  gateway: ModelGateway | null;
+  signal: AbortSignal;
+}) => Promise<{ allow: boolean; reason: string } | null>;
+
+export const guardOf = async (tx: Orm): Promise<AiGuard> => {
+  const [r] = await tx.select({ g: aiSettings.guard }).from(aiSettings);
+  return r?.g ?? AI_GUARD_DEFAULTS;
+};
+
+/** 本人在「我的账号」给自己关掉的能力，记在个人同事身份的 settings 里 */
+export async function capabilitiesOff(tx: Orm, userId: string): Promise<AiCapability[]> {
+  const [p] = await tx
+    .select({ s: aiAgentProfiles.settings })
+    .from(aiAgentProfiles)
+    .where(and(eq(aiAgentProfiles.kind, 'personal'), eq(aiAgentProfiles.userId, userId)));
+  return ((p?.s as { capabilities_off?: AiCapability[] } | undefined)?.capabilities_off ??
+    []) as AiCapability[];
+}
+
+/** 这一回合读过哪些外部内容；别的回合记的不算 */
+export async function taintOf(tx: Orm, sessionId: string, turn: number | undefined) {
+  if (turn === undefined) return [];
+  const [s] = await tx
+    .select({ turn: aiSessions.taintTurn, sources: aiSessions.taintSources })
+    .from(aiSessions)
+    .where(eq(aiSessions.id, sessionId));
+  return s?.turn === turn ? (s.sources as AiTaintSource[]) : [];
+}
+
+/** 这一回合读到了外部内容 */
+export async function markTaint(
+  tx: Orm,
+  sessionId: string,
+  turn: number,
+  source: AiTaintSource,
+): Promise<void> {
+  await tx
+    .update(aiSessions)
+    .set({
+      taintTurn: turn,
+      taintSources: sql`case when ${aiSessions.taintTurn} = ${turn}
+        then (select array_agg(distinct x) from unnest(${aiSessions.taintSources} || ${source}::text) x)
+        else array[${source}::text] end`,
+    })
+    .where(eq(aiSessions.id, sessionId));
+}
+
+/**
+ * 放行规则和被拦记录按它认「一模一样的动作」：工具名 + 规范化参数（卡上记的 action_digest 只是参数的，
+ * 出口拿它比对）
+ */
+export const sameActionOf = (tool: string, digest: string) =>
+  crypto.createHash('sha256').update(`${tool}:${digest}`).digest('hex');
+export const actionDigestOf = (tool: string, args: unknown) => sameActionOf(tool, argsDigest(args));
+
+const MODE_ORDER: readonly AiTierMode[] = ['direct', 'auto_review', 'ask', 'ask_strong'];
+const atLeast = (a: AiTierMode, b: AiTierMode) =>
+  MODE_ORDER.indexOf(a) >= MODE_ORDER.indexOf(b) ? a : b;
+
+/** 读过外部内容的回合里，这几档一律问人（§16.11） */
+const TAINT_ASKS: readonly AiActionTier[] = ['beyond', 'external_write', 'irreversible'];
+
+export interface GuardInput {
+  sessionId: string;
+  callKey: string;
+  ownerUserId: string | null;
+  turn: number | undefined;
+  tool: string;
+  args: object;
+  action: string;
+  cls: ActionClass;
+}
+
+export interface BlockDraft {
+  kind: AiBlockKind;
+  reason: string;
+}
+
+export type Plan =
+  | { kind: 'allow' }
+  | { kind: 'block'; block: BlockDraft }
+  /** 不用出卡问人：放行规则、放行一次 */
+  | { kind: 'pass'; via: 'rule' }
+  | { kind: 'review'; model: string }
+  | {
+      kind: 'ask';
+      strongAuth: boolean;
+      taint: AiTaintSource[];
+      canRemember: boolean;
+    };
+
+/** 第 1～3 层和规则：在一个事务里定这次怎么办。自动审查要调模型，留给调用方在事务外做 */
+export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiActionTier }> {
+  const { tier, capability } = g.cls;
+  const out = <P extends Plan>(p: P) => ({ ...p, tier });
+  // 钩子重跑（换进程、等完插话）时同一次调用已经被拦过：照旧拦，不再调一次自动审查
+  const [before] = await tx
+    .select({ kind: aiBlockedActions.kind, reason: aiBlockedActions.reason })
+    .from(aiBlockedActions)
+    .where(
+      and(eq(aiBlockedActions.sessionId, g.sessionId), eq(aiBlockedActions.callKey, g.callKey)),
+    );
+  if (before) return out({ kind: 'block', block: before as BlockDraft });
+  const guard = await guardOf(tx);
+  if (capability) {
+    const off = !guard.capabilities[capability]
+      ? 'workspace'
+      : g.ownerUserId && (await capabilitiesOff(tx, g.ownerUserId)).includes(capability)
+        ? 'person'
+        : null;
+    if (off)
+      return out({
+        kind: 'block',
+        block: { kind: 'capability', reason: `capability_off.${off}.${capability}` },
+      });
+  }
+  const taint = await taintOf(tx, g.sessionId, g.turn);
+  let mode = guard.tiers[tier];
+  if (taint.length && TAINT_ASKS.includes(tier)) mode = atLeast(mode, 'ask');
+  if (g.cls.ask) mode = atLeast(mode, 'ask');
+  if (mode === 'direct') return out({ kind: 'allow' });
+  const digest = actionDigestOf(g.tool, g.args);
+  // 规则和「放行一次」只在没读过外部内容的回合里用；规则不放不能撤回的
+  if (!taint.length && g.ownerUserId) {
+    const owner = eq(aiAllowRules.ownerUserId, g.ownerUserId);
+    const [rule] =
+      tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask
+        ? await tx
+            .select({ id: aiAllowRules.id })
+            .from(aiAllowRules)
+            .where(
+              and(
+                owner,
+                eq(aiAllowRules.actionDigest, digest),
+                isNull(aiAllowRules.revokedAt),
+                isNull(aiAllowRules.deletedAt),
+              ),
+            )
+        : [];
+    if (rule) return out({ kind: 'pass', via: 'rule' });
+    const [once] = await tx
+      .select({ id: aiBlockedActions.id })
+      .from(aiBlockedActions)
+      .where(
+        and(
+          eq(aiBlockedActions.ownerUserId, g.ownerUserId),
+          eq(aiBlockedActions.actionDigest, digest),
+          isNotNull(aiBlockedActions.releasedAt),
+          isNull(aiBlockedActions.usedAt),
+        ),
+      )
+      .orderBy(aiBlockedActions.releasedAt)
+      .limit(1)
+      .for('update');
+    if (once) {
+      await tx
+        .update(aiBlockedActions)
+        .set({ usedAt: sql`now()`, updatedAt: sql`now()` })
+        .where(eq(aiBlockedActions.id, once.id));
+      return out({ kind: 'pass', via: 'rule' });
+    }
+  }
+  if (mode === 'auto_review') return out({ kind: 'review', model: guard.auto_review.model });
+  return out({
+    kind: 'ask',
+    strongAuth: mode === 'ask_strong',
+    taint,
+    canRemember: !taint.length && tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask,
+  });
+}
+
+/** 记一条被拦的；同一次调用钩子重跑只记一条 */
+export async function recordBlock(
+  tx: Orm,
+  workspaceId: string,
+  g: GuardInput,
+  tier: AiActionTier,
+  b: BlockDraft,
+): Promise<void> {
+  await tx
+    .insert(aiBlockedActions)
+    .values({
+      workspaceId,
+      sessionId: g.sessionId,
+      callKey: g.callKey,
+      ownerUserId: g.ownerUserId,
+      turnId: g.turn ?? null,
+      kind: b.kind,
+      toolName: g.tool,
+      tier,
+      actionDigest: actionDigestOf(g.tool, g.args),
+      action: g.action,
+      detail: JSON.stringify(g.args).slice(0, DETAIL_CHARS),
+      reason: b.reason,
+    })
+    .onConflictDoNothing();
+}
+const DETAIL_CHARS = 2_000;
+
+/** 给模型看的被拦说明 */
+export function blockText(b: BlockDraft): string {
+  if (b.kind === 'capability')
+    return `${BLOCKED} this kind of action is switched off for this person or workspace. Do not try it again; tell the person what you wanted to do.`;
+  if (b.kind === 'auto_review')
+    return `${BLOCKED} an independent review found the person did not ask for this (${b.reason}). Do not try it again unless the person asks for it.`;
+  return `${BLOCKED} ${b.reason}. Do not try it again.`;
+}
+
+/**
+ * 熔断（D10 第 4 层）：这一回合连续被拦 `stop_in_a_row` 次，或最近 `stop_window` 次调用里被拦 `stop_in_window`
+ * 次。`results` 是这一回合的调用结果，最新的在前，被拦的那几条文字里有 BLOCKED。
+ */
+export function tooManyBlocks(results: readonly boolean[], g: AiGuard['auto_review']): boolean {
+  let row = 0;
+  while (row < results.length && results[row]) row++;
+  if (row >= g.stop_in_a_row) return true;
+  return results.slice(0, g.stop_window).filter(Boolean).length >= g.stop_in_window;
+}

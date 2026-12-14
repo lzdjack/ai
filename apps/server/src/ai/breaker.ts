@@ -1,5 +1,5 @@
 // 熔断（docs/06 §16.7）：一个回合太久、或者同一个调用一直失败，就替用户按下停止，并说明原因。步数和连续被打断
-// 的上限 pi-durable 自带（agent.maxTurns、restartLimit）。都从会话记录和确认卡现算，换了进程照样数得对。
+// 的上限 pi-durable 自带（agent.maxTurns、restartLimit）；被规则拦下太多次也停（blockBreaker）。都从会话记录和确认卡现算，换了进程照样数得对。
 import { canonicalJson, type AiTurnEndReason } from '@cloudcraft/core-protocol';
 import {
   GenerationTask,
@@ -14,6 +14,7 @@ import {
 } from '@cloudcraft/durable-session';
 import type { Orm } from '../db/client.ts';
 import { approvalWaitMs } from './approvals.ts';
+import { BLOCKED, guardOf, tooManyBlocks } from './guard.ts';
 import type { AiToolSession } from './tools.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import { entriesSince } from './turn-end.ts';
@@ -70,6 +71,34 @@ function judge(
   if (counts.some((n) => n !== 'ended' && n >= limit)) return 'trip';
   return seen === round.size && counts.every((n) => n === 'ended') ? 'fine' : 'more';
 }
+
+/**
+ * 自动审查熔断（§16.2 D10 第 4 层）：这一回合被规则拦下的调用太多，说明 AI 在反复试探，替用户停下。阈值是
+ * 空间设置里的「连续几次、最近多少次里几次」。只数被规则拦下的，插话和用户不同意不算。
+ */
+export const blockBreaker = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>, trip: Trip) =>
+  hook(GenerationTask, {
+    async afterTools(_assistant, results, api, context) {
+      const live = await api.snapshot(LiveDoc, api.conversationId, context);
+      const round = new Set<number>(results);
+      const blocked: boolean[] = [];
+      let hit = false;
+      for (const e of await entriesSince((...a) => api.entries(...a), live?.run?.first, context)) {
+        const m = e.model?.[0];
+        if (!ToolResultEntry.is(e) || m?.role !== 'toolResult') continue;
+        // pi-durable 把钩子拦下的说明包在自己的话里（Tool call blocked: …）
+        const b =
+          e.data.diagnostics.some((d) => d.code === 'blocked') &&
+          m.content.some((c) => c.type === 'text' && c.text.includes(BLOCKED));
+        if (b && round.has(e.id)) hit = true;
+        blocked.push(b);
+      }
+      if (!hit) return undefined;
+      const g = await inTx(guardOf);
+      if (tooManyBlocks(blocked, g.auto_review)) trip(api.conversationId, 'too_many_blocks');
+      return undefined;
+    },
+  });
 
 /** 回合跑了多久（不算等人确认的时间）有没有过线；drive 循环每转一圈问一次 */
 export function turnClock(

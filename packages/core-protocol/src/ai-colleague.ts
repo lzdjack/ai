@@ -87,10 +87,60 @@ export const AI_TURN_END_REASONS = [
   'time_limit',
   'step_limit',
   'same_call_failed',
+  'too_many_blocks',
   'model_error',
   'no_model',
   'interrupted',
 ] as const;
+
+// ---------- 审批（§16.2 D10、§16.11） ----------
+
+/**
+ * 动作分几档（D10 第 2 层）：查看、在隔离工作区里改和跑、超出工作区、对外写、不能撤回。档位由工具按参数定，
+ * 不让模型判断；合入和发布到正式不是工具，不在这里。
+ */
+export const AI_ACTION_TIERS = [
+  'read',
+  'workspace',
+  'beyond',
+  'external_write',
+  'irreversible',
+] as const;
+export type AiActionTier = (typeof AI_ACTION_TIERS)[number];
+/** 每档怎么处理：直接做、先自动审查、每次问发起人、问发起人并验证本人 */
+export const AI_TIER_MODES = ['direct', 'auto_review', 'ask', 'ask_strong'] as const;
+export type AiTierMode = (typeof AI_TIER_MODES)[number];
+/**
+ * 能力开关（D10 第 1 层）：用执行器上的电脑、发外部消息、在成员自己的电脑上跑、在成员的代码目录里直接改着试。
+ * 空间关掉谁都不能用；每人还能给自己再关掉。
+ */
+export const AI_CAPABILITIES = [
+  'computer',
+  'external_messages',
+  'local_run',
+  'local_direct',
+] as const;
+export type AiCapability = (typeof AI_CAPABILITIES)[number];
+/**
+ * 回合读过的外部内容（§16.11）：外部工单、网页、执行器输出、仓库里的文件、插件返回、带不可信标记的记忆、
+ * 查以前对话取回的内容
+ */
+export const AI_TAINT_SOURCES = [
+  'ticket',
+  'web',
+  'executor_output',
+  'files',
+  'plugin',
+  'memory',
+  'history',
+] as const;
+export type AiTaintSource = (typeof AI_TAINT_SOURCES)[number];
+/** 被拦下的原因：能力关了、确定性规则拦的、自动审查拒的、不能放行的硬规则 */
+export const AI_BLOCK_KINDS = ['capability', 'rule', 'auto_review', 'hard'] as const;
+export type AiBlockKind = (typeof AI_BLOCK_KINDS)[number];
+/** 插件工具给不给 AI 同事用（§16.13）：不给用、要确认、直接用（只有只读的工具能直接用） */
+export const AI_PLUGIN_TOOL_MODES = ['off', 'ask', 'direct'] as const;
+export type AiPluginToolMode = (typeof AI_PLUGIN_TOOL_MODES)[number];
 
 /** 回合停下时，一个有副作用的调用怎么样了 */
 export const AI_CALL_OUTCOMES = ['done', 'failed', 'not_run', 'in_doubt'] as const;
@@ -117,6 +167,10 @@ export interface AiSessionView {
     risk_level: string;
     expires_at: string;
     mobile_allowed: boolean;
+    strong_auth: boolean;
+    taint_sources: AiTaintSource[];
+    can_remember: boolean;
+    review_failed: boolean;
   }[];
 }
 

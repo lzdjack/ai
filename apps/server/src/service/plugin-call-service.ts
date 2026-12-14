@@ -21,6 +21,7 @@ import {
   type CraftPluginSlot,
   type PluginCall,
   type PluginManifest,
+  type PluginToolKind,
   type RunCraftRequest,
   type SetCraftMappingRequest,
   type WorkflowPluginStep,
@@ -65,7 +66,7 @@ import { stepFailed } from './delivery-service.ts';
 import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import {
-  assistantReadsOf,
+  aiToolsOf,
   keyGate,
   manifestOf,
   moduleRows,
@@ -523,6 +524,8 @@ export interface AssistantTool {
   c: Cap;
   /** somebody who manages plugins let it run without a confirm card */
   direct: boolean;
+  /** reads, changes something, sends a message, deletes */
+  kind: PluginToolKind;
   /** the projects the person may use it in */
   projects: { id: string; name: string }[];
 }
@@ -543,11 +546,22 @@ export async function assistantCatalog(
   const perms = new Map<string, Set<string>>();
   for (const p of seen) perms.set(p.id, await permissionsOf(tx, userId, p.id));
   return all.flatMap(({ m }) => {
-    const reads = assistantReadsOf(m);
+    const given = new Map(aiToolsOf(m).map((t) => [t.name, t]));
     return assistantToolsOf(manifestOf(m)).flatMap((c) => {
+      const t = given.get(c.name);
+      if (!t || t.mode === 'off') return [];
       const where = seen.filter((p) => capGate(m, c, perms.get(p.id)!).allowed);
       return where.length
-        ? [{ id: `${m.moduleId}.${c.name}`, m, c, direct: reads.includes(c.name), projects: where }]
+        ? [
+            {
+              id: `${m.moduleId}.${c.name}`,
+              m,
+              c,
+              direct: t.mode === 'direct',
+              kind: t.kind,
+              projects: where,
+            },
+          ]
         : [];
     });
   });

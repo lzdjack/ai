@@ -18,7 +18,7 @@ import {
   ModuleRecordQuery,
   ModuleRevQuery,
   UpgradeModuleQuery,
-  SetAssistantReadsRequest,
+  SetAiToolsRequest,
   SetInstallPolicyRequest,
   SetModuleRuntimeRequest,
   SetModuleStateRequest,
@@ -197,17 +197,10 @@ export function moduleRoutes(
       ),
   );
   app.put(
-    '/v1/workspaces/:ws/modules/:id/assistant-reads',
-    { schema: { params: Module, body: SetAssistantReadsRequest } },
+    '/v1/workspaces/:ws/modules/:id/ai-tools',
+    { schema: { params: Module, body: SetAiToolsRequest } },
     async (req) =>
-      mod.setAssistantReads(
-        db,
-        s,
-        user(req),
-        p(req).ws,
-        p(req).id,
-        req.body as SetAssistantReadsRequest,
-      ),
+      mod.setAiTools(db, s, user(req), p(req).ws, p(req).id, req.body as SetAiToolsRequest),
   );
   app.delete(
     '/v1/workspaces/:ws/modules/:id',

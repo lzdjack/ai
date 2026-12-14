@@ -9,6 +9,7 @@ import {
   AI_REF_KINDS,
   AI_REJECT_REASONS,
   AI_SESSION_KINDS,
+  AI_TAINT_SOURCES,
   AI_SETUP_STEPS,
   AI_TURN_END_REASONS,
 } from './ai-colleague.ts';
@@ -183,6 +184,14 @@ export const AiApprovalCard = Type.Object({
   expires_at: Type.String(),
   /** 手机上能不能答；不能时手机端写「到电脑上确认」（§16.10 第 1 条） */
   mobile_allowed: Type.Boolean(),
+  /** 不能撤回的动作：在本机验证本人（面容、指纹）以后再批 */
+  strong_auth: Type.Boolean(),
+  /** 这一轮读过的外部内容；不空时必须人点，自动审查不能放行（§16.11） */
+  taint_sources: Type.Array(Type.Enum(AI_TAINT_SOURCES)),
+  /** 能点「以后都允许」：正式、不能撤回、读过外部内容的不能 */
+  can_remember: Type.Boolean(),
+  /** 自动审查没给出结论，转给人 */
+  review_failed: Type.Boolean(),
 });
 export type AiApprovalCard = Static<typeof AiApprovalCard>;
 
@@ -289,7 +298,13 @@ export const UpdateAiConstraintRequest = Type.Object({
 export type UpdateAiConstraintRequest = Static<typeof UpdateAiConstraintRequest>;
 
 /** 答复一张确认卡：谁答、从哪个端答都取自登录会话，不取自请求体 */
-export const AiApprovalDecision = Type.Object({ decision: Type.Enum(['approved', 'denied']) });
+export const AiApprovalDecision = Type.Object({
+  decision: Type.Enum(['approved', 'denied']),
+  /** 以后都允许：只在卡上 can_remember 时有用，生成一条只放一模一样动作的规则 */
+  remember: Type.Optional(Type.Boolean()),
+  /** 客户端已在本机验证过本人；要验证本人的卡没有它批不下来 */
+  strong_auth: Type.Optional(Type.Boolean()),
+});
 export type AiApprovalDecision = Static<typeof AiApprovalDecision>;
 /** done：这次答复算数；其余是没算数的原因（已有结论、过期、作废，或你不能批） */
 export const AiApprovalOutcome = Type.Object({

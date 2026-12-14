@@ -7,7 +7,6 @@ import type { AiCommand, AiRef } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
-import { effectPolicy } from '../../src/ai/tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
@@ -77,7 +76,7 @@ beforeAll(async () => {
       plugins: undefined,
       evidenceDir: os.tmpdir(),
     }),
-    policy: effectPolicy,
+    reviewer: null,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
   });
@@ -140,8 +139,8 @@ const approve = async (who: Who, id: string) => {
   });
   expect(card.mobile_allowed).toBe(true);
   const both = await Promise.all([
-    decideAiCard(db, who, card.id, 'approved', 'pc', waker),
-    decideAiCard(db, who, card.id, 'approved', 'mobile', waker),
+    decideAiCard(db, who, card.id, { decision: 'approved' }, 'pc', waker),
+    decideAiCard(db, who, card.id, { decision: 'approved' }, 'mobile', waker),
   ]);
   expect(both.filter((x) => x.status === 'done')).toHaveLength(1);
   expect(both.find((x) => x.status !== 'done')).toMatchObject({ status: 'approved' });
@@ -149,7 +148,7 @@ const approve = async (who: Who, id: string) => {
   expect((await read(who, id)).approvals.map((c) => c.id)).not.toContain(card.id);
   expect((await listAiSessions(db, who)).items.find((x) => x.id === id)?.pending_cards).toBe(0);
   expect(
-    (await decideAiCard(db, who, card.id, 'denied', 'pc', waker)).decided_by_name,
+    (await decideAiCard(db, who, card.id, { decision: 'denied' }, 'pc', waker)).decided_by_name,
   ).toBeTruthy();
   return card;
 };

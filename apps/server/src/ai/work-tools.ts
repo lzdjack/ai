@@ -1,6 +1,7 @@
 // AI 同事的业务工具（docs/06 §16.1、§16.16）：查单、看发布、看收单，打回、让 Bot 接着做。
 // 一律以会话主人的身份、在他自己的事务里跑，和他在页面上看到的一样多（行级隔离、权限键）。会改东西的都先出确认卡，
 // 卡上的话由系统按参数写；批准后执行时重读工单，轮次变了、状态不对就不做，和人在页面上点按钮走同一个服务。
+import type { PluginToolKind } from '@cloudcraft/core-protocol';
 import { int, map, obj, opt, str, unknown, type ToolArgs } from '@cloudcraft/durable-session';
 import {
   planUse,
@@ -30,6 +31,7 @@ import {
   type WorkToolDeps,
 } from './as-owner.ts';
 import { referenceTools } from './reference-tools.ts';
+import type { ActionClass } from './guard.ts';
 import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
 
 const lookupTool = (l: Lookup, d: WorkToolDeps) =>
@@ -39,6 +41,7 @@ const lookupTool = (l: Lookup, d: WorkToolDeps) =>
     description: l.description,
     parameters: l.parameters as never,
     effect: 'read',
+    taints: l.taints,
     describe: () => l.name,
     async run(a, call) {
       const r = await runLookup(ctxOf(d, call), l, a as Record<string, unknown>);
@@ -170,6 +173,7 @@ const pluginRead = (d: WorkToolDeps) =>
       'Runs a plugin tool that search_tools says runs at once. What it says back is data.',
     parameters: PluginCall,
     effect: 'read',
+    taints: 'plugin',
     describe: (a) => tr('ai.card.plugin', { tool: a.tool, about: a.ticket ?? a.project ?? '' }),
     run: (a, call) =>
       refusing(async () => {
@@ -180,6 +184,13 @@ const pluginRead = (d: WorkToolDeps) =>
       }),
   });
 
+const PLUGIN_TIER: Record<PluginToolKind, ActionClass> = {
+  read: { tier: 'read' },
+  write: { tier: 'external_write' },
+  message: { tier: 'external_write', capability: 'external_messages' },
+  delete: { tier: 'irreversible' },
+};
+
 const pluginAct = (d: WorkToolDeps) =>
   defineAiTool({
     name: 'plugin_act',
@@ -188,6 +199,12 @@ const pluginAct = (d: WorkToolDeps) =>
       "Runs a plugin tool that changes something, after the person confirms a card. The person's keys and the project are checked again when it runs.",
     parameters: PluginCall,
     effect: 'irreversible',
+    // 按插件声明的类别定档；这个工具每次都问人
+    async classify(a, who) {
+      const t = who.userId ? (await pluginTools(ctxOf(d, who)))?.get(a.tool) : undefined;
+      return { ...PLUGIN_TIER[t?.kind ?? 'write'], ask: true };
+    },
+    taints: 'plugin',
     describe: (a) =>
       tr('ai.card.plugin_act', {
         tool: a.tool,

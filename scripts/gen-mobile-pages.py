@@ -1210,8 +1210,88 @@ def m_ai_topic():
     return phone(inner)
 
 
+def _mcard(icon, bg, title, meta, body, foot, ring="var(--blue)"):
+    """手机端确认卡：和 PC 同一套内容，只是竖排；按钮 40 高。"""
+    return f'''<div class="dcard" style="margin:0;padding:12px 14px;box-shadow:0 0 0 2px color-mix(in srgb,{ring} 45%,transparent)">
+    <div class="row g8"><span style="width:22px;height:22px;border-radius:7px;background:{bg};color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none">{I(icon,12)}</span><span class="grow ell" style="font-size:15px;font-weight:700">{title}</span><span class="f11 t3">{meta}</span></div>
+    {body}{foot}</div>'''
+
+
+def _mtaint(src):
+    return f'''<div style="margin-top:9px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--orange) 11%,transparent)"><div class="row g6 f12" style="color:var(--ink-orange);font-weight:700">{I("alert",12,2.4)}这一轮读过外部内容，必须你来点</div><div class="f12 t2" style="margin-top:3px;line-height:1.5">读过：{src}</div></div>'''
+
+
+def _mkv(k, v):
+    return f'<div class="row g8 f13" style="margin-top:6px;align-items:flex-start;line-height:1.5"><span class="t3" style="width:30px;flex:none">{k}</span><span class="grow">{v}</span></div>'
+
+
+def _mbtns(*bs):
+    return '<div class="row g8" style="margin-top:12px">' + "".join(f'<span class="chip" style="flex:1;height:40px;justify-content:center;{st}">{t}</span>' for t, st in bs) + '</div>'
+
+
+_SEC = "background:var(--fill)"
+_PRI = "background:var(--btn-pri-bg);color:#fff"
+_TOPIC = f'''{nav("话题和任务", "话题")}
+<div class="pad" style="padding-top:2px"><div class="ell" style="font-size:18px;font-weight:700">审批单撤回后状态错乱</div><div class="row g6 f12 t3" style="margin-top:4px">{I("msg",13)}工作项话题 · TK-20790 · 等你确认 2 张卡</div></div>'''
+
+
+def _mdone(icon, c, state, what, note):
+    return f'<div class="row g8" style="padding:9px 12px;border-radius:12px;background:var(--fill)"><span class="row g4 f12" style="color:{c};font-weight:700;flex:none">{I(icon,12,2.4)}{state}</span><span class="f13 ell grow" style="font-weight:600">{what}</span><span class="f11 t3" style="flex:none">{note}</span></div>'
+
+
+def m_card_taint():
+    card = _mcard("msg", "var(--btn-pri-bg)", "在 Jira 给 TK-20790 发评论", "24 小时内有效",
+                  _mtaint("TK-20790 原单正文（提单人 赵某，外部）· 提单人 14:02 的附言")
+                  + _mkv("发到", "TK-20790 评论区 · 提单人和关注人能看到")
+                  + _mkv("用谁", "你的个人 Jira 账号 · 只有你能批")
+                  + _mkv("内容", "已在测试环境复现：先撤回再重新提交，状态停在「已撤回」。")
+                  + f'<div class="row g6 f12 t3" style="margin-top:8px">{I("history",12)}卡出来以后 Bot 交付了第 2 轮</div>',
+                  _mbtns(("取消", _SEC), ("确认发送", _PRI)), ring="var(--orange)")
+    inner = _TOPIC + _feed(150, 104, f'''
+  {_mdone("check", "var(--ink-green)", "已确认", "打回 TK-20790 第 1 轮", "14:18 · 已执行")}
+  {_ailine("AI 同事 · 两个动作要你确认")}
+  {card}''') + _aicmp("跟 AI 同事说…")
+    return phone(inner)
+
+
+def m_card_desk():
+    c1 = _mcard("settings", "linear-gradient(160deg,#8E9AAF,#5B6478)", "把「撤回」加进团队检查规则", "14:40",
+                '<div class="f13 t2" style="margin-top:8px;line-height:1.55">以后每张审批单的修复都要跑撤回再提交的检查。</div>'
+                + f'<div class="row g6 f12" style="margin-top:9px;padding:8px 10px;border-radius:10px;background:var(--fill);color:var(--text-2)">{I("monitor",13)}改团队规则要在电脑上批，手机上只能看</div>',
+                _mbtns(("取消", _SEC), ("在电脑上提醒我", "background:var(--fill);color:var(--ink-blue)")), ring="var(--stroke)")
+    c2 = _mcard("terminal", "var(--btn-danger-bg)", "清空测试库里的审批单数据", "30 分钟内有效",
+                '<div class="mono f12" style="margin-top:9px;padding:7px 10px;border-radius:9px;background:var(--fill)">pnpm db:reset approval --env test</div>'
+                + f'<div class="row g6 f12" style="margin-top:8px;color:var(--ink-red);font-weight:600">{I("lock",12,2.4)}删了不能恢复，要验证本人</div>',
+                _mbtns(("取消", _SEC), (f'{I("user",14)}用面容 ID 确认', "background:var(--btn-danger-bg);color:#fff")), ring="var(--red)")
+    inner = _TOPIC + _feed(150, 104, f'''
+  {_ailine("AI 同事 · 两个动作要你确认")}
+  {c1}
+  {c2}''') + _aicmp("跟 AI 同事说…")
+    return phone(inner)
+
+
+def m_card_void():
+    bg = _TOPIC + _feed(150, 104, f'''
+  {_ailine("AI 同事 · 14:24")}
+  <div style="font-size:14.5px;line-height:1.6">评论写好了，发之前请你看一眼。</div>
+  {_mcard("msg", "var(--btn-pri-bg)", "在 Jira 给 TK-20790 发评论", "已作废",
+          '<div class="f13 t3" style="margin-top:8px;line-height:1.55">已在测试环境复现：撤回后刷新，状态停在「已撤回」。</div>',
+          "", ring="var(--stroke)")}''')
+    sheet = f'''<div class="scrim"></div><div class="sheet">
+  <div class="grab"></div>
+  <div class="col" style="align-items:center;text-align:center;padding:10px 6px 4px">
+    <span style="width:52px;height:52px;border-radius:16px;background:var(--fill);color:var(--text-2);display:flex;align-items:center;justify-content:center">{I("x",24,2.4)}</span>
+    <div class="ttl" style="margin-top:12px">这张卡已作废</div>
+    <div class="f14 t2" style="margin-top:6px;line-height:1.6">你 14:26 在电脑上发了新消息：「先别发，把原单的复现步骤再核对一遍」。这个动作没做。</div>
+    <div class="f12 t3" style="margin-top:8px;line-height:1.55">AI 同事核对完会重新出一张卡</div>
+  </div>
+  <button class="bigbtn" style="margin-top:16px;background:var(--fill);color:var(--text)">知道了</button>
+</div>'''
+    return phone(bg, sheet)
+
 BOARDS = {
     "ai-topics": ("移动端 · AI 同事 · 话题与任务", [(m_ai_list, "话题和任务", "主对话右上角进来 · 要你管的任务排前面"), (m_ai_task, "任务 · 在问你", "点一个回答，从这一步接着做"), (m_ai_topic, "工作项话题", "带引用问、重答换版本、断线后接着回答")]),
+    "ai-cards": ("移动端 · AI 同事 · 确认卡", [(m_card_taint, "读过外部内容", "只能本人点，内容和发到哪写清楚"), (m_card_desk, "要在电脑上批 · 验证本人", "改团队规则只在电脑上；删数据要面容 ID"), (m_card_void, "点晚了", "你发了新消息，卡已作废，动作没做")]),
     "code": ("移动端 · 代码与审核", [(m_code, "代码改动", "单列差异 · 选中几行问 AI"), (m_reject, "打回", "原因 + 代码位置 + 截图"), (m_ask, "Bot 在问你", "一键回答，回复后接着跑")]),
     "code-ask": ("移动端 · 代码改动 · 选中几行问 AI", [(m_ask_pick, "选中几行", "点一行选中，长按另一行扩成几行"), (m_ask_explain, "问的是问题 · 解释", "回答带依据，下面接着问"), (m_ask_confirm, "说的是要改 · 确认卡", "按单子现在的状态出卡：交付后是打回")]),
     "code-ask2": ("移动端 · 代码改动 · 问 AI 的其他状态", [(m_ask_wait, "等回答", "一次问一个，回答前输入框不能发"), (m_ask_done, "确认之后", "卡片写执行结果，问答也记在本单 AI 对话里"), (m_ask_fail, "没回答成功", "写出原因，可以再问一次")]),

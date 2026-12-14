@@ -28,7 +28,7 @@ import {
   type PluginManifest,
   type RecommendedModule,
   type RecommendedModuleList,
-  type SetAssistantReadsRequest,
+  type SetAiToolsRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
   type SetModuleRuntimeRequest,
@@ -57,7 +57,7 @@ import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf, rolePermissions } from './iam-service.ts';
 import {
   approvedOf,
-  assistantReadsOf,
+  aiToolsOf,
   keyGate,
   lockModules,
   manifestOf,
@@ -299,11 +299,7 @@ function toWire(
       scope,
       approved: !!m.row && installed && scopesOf(m.row).includes(scope),
     })),
-    assistant_reads: assistantToolsOf(shown).length
-      ? installed && m.row
-        ? assistantReadsOf(m.row)
-        : []
-      : null,
+    ai_tools: assistantToolsOf(shown).length ? (installed && m.row ? aiToolsOf(m.row) : []) : null,
     snapshot_expires_at: expires,
     upgradable: upgradable(m),
     review: upgradable(m) ? reviewOf(manifestOf(m.row!), m.offer!) : null,
@@ -786,7 +782,7 @@ const installing =
       approvedPermissions: Object.fromEntries(manifestKeys(manifest)) as Approved,
       approvedHostScopes: hostScopes as string[],
       approvedSecrets: secrets,
-      assistantReads: null,
+      aiTools: null,
       installedBy: userId,
       uninstalledAt: null,
       grantsSnapshot: null,
@@ -1011,7 +1007,7 @@ export function uninstallModule(
         uninstalledAt: sql`now()` as never,
         approvedPermissions: {},
         approvedHostScopes: [],
-        assistantReads: null,
+        aiTools: null,
         grantsSnapshot: snapshot,
       },
       { expectedRev: rev },
@@ -1077,8 +1073,6 @@ const upgrading =
         version: manifest.version,
         manifestJson: manifest,
         manifestSha256: sha,
-        // whoever let a tool through read what this version said of it
-        assistantReads: null,
         // a reviewed key keeps the level it was reviewed at; a lowered risk needs no new review.
         // 同意并升级: every key of the new version as it is
         approvedPermissions: approve
@@ -1115,17 +1109,16 @@ const upgrading =
   };
 
 /**
- * Which reading tools the global assistant runs without a confirm card (06 §11.3). A plugin's word that
- * a tool only reads cannot be checked, so somebody who manages plugins answers for it, and only for the
- * manifest as installed: after an upgrade every tool asks again.
+ * What the AI colleague may do with each tool (06 §16.13): off, after a card, or at once (reading tools
+ * only). Tools left out stay as they are; saving marks every tool there is now as seen.
  */
-export function setAssistantReads(
+export function setAiTools(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   id: string,
-  req: SetAssistantReadsRequest,
+  req: SetAiToolsRequest,
 ): Promise<ModuleRow> {
   return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
     if (m.state !== 'enabled' || !m.row)
@@ -1133,23 +1126,27 @@ export function setAssistantReads(
         409,
         m.state === 'disabled' ? 'module.disabled' : 'module.not_installed',
       );
-    const reading = assistantToolsOf(manifestOf(m.row)).filter((c) => c.read_only);
-    const stray = req.tools.filter((x) => !reading.some((c) => c.name === x));
-    if (stray.length) throw new ApiFailure(400, 'module.not_a_reading_tool', { tools: stray });
-    const before = assistantReadsOf(m.row);
+    const now = aiToolsOf(m.row);
+    const stray = Object.keys(req.tools).filter((x) => !now.some((t) => t.name === x));
+    if (stray.length) throw new ApiFailure(400, 'module.tool_not_found', { tools: stray });
+    const writing = now.filter((t) => req.tools[t.name] === 'direct' && t.kind !== 'read');
+    if (writing.length)
+      throw new ApiFailure(400, 'module.not_a_reading_tool', { tools: writing.map((t) => t.name) });
+    const before = Object.fromEntries(now.map((t) => [t.name, t.mode]));
+    const after = { ...before, ...req.tools };
     const row = await updateRow(
       tx,
       ctx,
       workspaceModules,
       m.row.id,
-      { assistantReads: { manifest_sha256: m.row.manifestSha256, tools: req.tools } },
+      { aiTools: { tools: after, known: now.map((t) => t.name) } },
       { expectedRev: req.rev },
     );
     return {
       row,
-      change: 'assistant_reads',
-      before: { assistant_reads: before },
-      after: { assistant_reads: req.tools },
+      change: 'ai_tools',
+      before: { ai_tools: before },
+      after: { ai_tools: after },
       affected: [],
     };
   });

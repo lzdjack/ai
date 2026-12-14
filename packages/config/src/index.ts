@@ -103,6 +103,8 @@ export const ConfigSchema = Type.Object({
   // 单次模型请求、单个工具调用的超时；模型请求失败重试几次
   CC_AI_MODEL_TIMEOUT_SECONDS: Type.Integer({ minimum: 10, default: 300 }),
   CC_AI_TOOL_TIMEOUT_SECONDS: Type.Integer({ minimum: 10, default: 600 }),
+  /** 自动审查一次最多等多久，超时转给人（§16.2 D10 第 4 层） */
+  CC_AI_REVIEW_TIMEOUT_SECONDS: Type.Integer({ minimum: 5, default: 60 }),
   CC_AI_MODEL_RETRIES: Type.Integer({ minimum: 0, default: 3 }),
   // 确认卡多久过期：有人在看的会话、没人看着的后台会话
   CC_AI_APPROVAL_MINUTES: Type.Integer({ minimum: 1, default: 1440 }),

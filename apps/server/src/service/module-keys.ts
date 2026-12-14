@@ -3,6 +3,8 @@
 // the user holds. Roles keep their keys while a plugin is disabled; keeping one opens nothing.
 import {
   assistantToolsOf,
+  pluginToolKind,
+  type ModuleAiTool,
   extPluginOf,
   isReadKey,
   manifestKeys,
@@ -51,12 +53,23 @@ export const scopesOf = (m: ModuleEntity): HostScope[] =>
   (manifestOf(m).host_scopes ?? []).filter((x) => m.approvedHostScopes.includes(x));
 
 /** Tools the global assistant may run without a card: still declared reading, for this very manifest. */
-export function assistantReadsOf(m: ModuleEntity): string[] {
-  const kept = m.assistantReads;
-  if (kept?.manifest_sha256 !== m.manifestSha256) return [];
-  return assistantToolsOf(manifestOf(m))
-    .filter((c) => c.read_only && kept.tools.includes(c.name))
-    .map((c) => c.name);
+/**
+ * What the AI colleague may do with each of the plugin's tools (06 §16.13): off until given. A tool that
+ * no longer only reads drops from 「直接用」 to 「要确认」; tools an upgrade brought are marked.
+ */
+export function aiToolsOf(m: ModuleEntity): ModuleAiTool[] {
+  const kept = m.aiTools;
+  return assistantToolsOf(manifestOf(m)).map((c) => {
+    const kind = pluginToolKind(c);
+    const given = kept?.tools[c.name] ?? 'off';
+    return {
+      name: c.name,
+      title: c.title ?? c.name,
+      kind,
+      mode: given === 'direct' && kind !== 'read' ? 'ask' : given,
+      added: !!kept && !kept.known.includes(c.name),
+    };
+  });
 }
 
 export function moduleRows(tx: Tx): Promise<ModuleEntity[]> {

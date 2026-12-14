@@ -236,6 +236,8 @@ describe('出口', () => {
           durableSessionId: s.durableSessionId,
           callKey: '10',
           sessionId: s.sessionId,
+          toolName: 'charge',
+          tier: 'irreversible',
           actionDigest: argsDigest({ amount: 1 }),
           systemDescription: '扣款 1 元',
           riskLevel: 'high',

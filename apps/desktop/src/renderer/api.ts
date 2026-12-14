@@ -735,7 +735,7 @@ export function marketCalls(ws: string): MarketCalls {
       return call<ModuleRow>('POST', `${of(id)}/upgrade${q ? `?${q}` : ''}`);
     },
     approve: (id, body) => call<ModuleRow>('POST', `${of(id)}/permissions/approve`, body),
-    setAssistantReads: (id, body) => call<ModuleRow>('PUT', `${of(id)}/assistant-reads`, body),
+    setAiTools: (id, body) => call<ModuleRow>('PUT', `${of(id)}/ai-tools`, body),
     setPolicy: (id, body) => call<ModuleRow>('PUT', `${of(id)}/install-policy`, body),
     selfInstall: (id, on) => call<ModuleRow>(on ? 'POST' : 'DELETE', `${of(id)}/self-install`),
     audience: async () => {

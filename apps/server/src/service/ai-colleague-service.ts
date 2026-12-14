@@ -610,12 +610,19 @@ export async function decideAiCard(
   db: Db,
   who: Who,
   approvalId: string,
-  decision: AiApprovalDecision['decision'],
+  d: AiApprovalDecision,
   via: 'pc' | 'mobile',
   waker: AiWaker,
 ): Promise<AiApprovalOutcome> {
   const out = await withWorkspaceTx(db, who, (tx) =>
-    decideAiApproval(tx, { approvalId, decision, userId: who.userId, via }),
+    decideAiApproval(tx, {
+      approvalId,
+      decision: d.decision,
+      userId: who.userId,
+      via,
+      remember: d.remember,
+      strongAuth: d.strong_auth,
+    }),
   );
   if (out.ok) {
     waker.wake(out.durableSessionId);

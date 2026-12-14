@@ -16,6 +16,7 @@ import {
   ENGINE_THINKING,
   type AiLimits,
   type AiStopRule,
+  type AiGuard,
   type AiTryResult,
 } from '@cloudcraft/core-protocol';
 import { evalRuns } from './tickets.ts';
@@ -41,6 +42,8 @@ export const aiSettings = workspaceTable(
     stopRules: jsonb().$type<AiStopRule[]>(),
     limits: jsonb().$type<AiLimits>(),
     lastTry: jsonb().$type<AiTryResult>(),
+    /** AI 同事能做什么（06 §16.2 D10）；null：推荐默认值 AI_GUARD_DEFAULTS */
+    guard: jsonb().$type<AiGuard>(),
   },
   (t) => [
     unique('ai_settings_workspace_key').on(t.workspaceId),

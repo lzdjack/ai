@@ -1,0 +1,290 @@
+// 设置 → 全局 AI → AI 同事能做什么（docs/06 §16.2 D10、§16.10、§16.11；01「AI 同事能做什么、被拦记录」）：
+// 能力开关、动作分几档、自动审查的设置，本人给自己关掉的能力，放行规则，被拦记录和「只放这一次」。
+// 被拦记录和放行规则在数据库里整个空间可见，这里按人收窄：成员只看自己的，能管空间的人看全部。
+import {
+  AI_CAPABILITIES,
+  AI_GUARD_DEFAULTS,
+  type AiAllowRule,
+  type AiBlockedItem,
+  type AiBlockedList,
+  type AiBlockedQuery,
+  type AiCapability,
+  type AiGuardView,
+  type SetMyAiCapabilitiesRequest,
+  type UpdateAiGuardRequest,
+} from '@cloudcraft/core-protocol';
+import { and, desc, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import type { Db, Tx } from '../db/client.ts';
+import {
+  aiAgentProfiles,
+  aiAllowRules,
+  aiBlockedActions,
+  aiSessions,
+  aiSettings,
+  users,
+} from '../db/schema/index.ts';
+import { updateRow } from '../db/write.ts';
+import { canEdit, need, rowToChange } from './ai-settings-service.ts';
+import { ApiFailure } from './errors.ts';
+import { tr } from './i18n.ts';
+import { inWorkspace } from './iam-service.ts';
+
+const WEEK_MS = 7 * 24 * 3600_000;
+const RECENT = 5;
+const PAGE = 30;
+/** 放行一次只给这几种：能力开关和硬规则拦的放不了 */
+const RELEASABLE = ['rule', 'auto_review'] as const;
+
+export async function getAiGuard(db: Db, userId: string, ws: string): Promise<AiGuardView> {
+  return inWorkspace(db, userId, ws, (tx) => view(tx, userId));
+}
+
+async function view(tx: Tx, userId: string): Promise<AiGuardView> {
+  const admin = await canEdit(tx, userId);
+  const [row] = await tx.select({ rev: aiSettings.rev, guard: aiSettings.guard }).from(aiSettings);
+  const since = new Date(Date.now() - WEEK_MS);
+  const counts = await tx.execute<{ direct: number; auto_review: number; people: number }>(
+    sql`select * from app_ai_guard_counts(${since.toISOString()}::timestamptz)`,
+  );
+  const [blocked] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(aiBlockedActions)
+    .where(gte(aiBlockedActions.createdAt, since));
+  const c = counts.rows[0];
+  return {
+    rev: row?.rev ?? 0,
+    can_edit: admin,
+    guard: row?.guard ?? AI_GUARD_DEFAULTS,
+    my_off: await myOff(tx, userId),
+    week: {
+      direct: Number(c?.direct ?? 0),
+      auto_review: Number(c?.auto_review ?? 0),
+      people: Number(c?.people ?? 0),
+      blocked: blocked?.n ?? 0,
+    },
+    recent_blocked: (await blockedRows(tx, userId, admin, undefined, RECENT)).items,
+    rules: await rules(tx, userId, admin),
+  };
+}
+
+export async function updateAiGuard(
+  db: Db,
+  userId: string,
+  ws: string,
+  req: UpdateAiGuardRequest,
+): Promise<AiGuardView> {
+  const a = req.guard.auto_review;
+  if (a.stop_in_window > a.stop_window) throw new ApiFailure(400, 'ai.guard_window');
+  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+    await need(tx, userId);
+    const { s } = await rowToChange(tx, ctx);
+    await updateRow(
+      tx,
+      ctx,
+      aiSettings,
+      s.id,
+      { guard: { ...req.guard, auto_review: { ...a, model: a.model.trim() } } },
+      { expectedRev: req.rev },
+    );
+    return view(tx, userId);
+  });
+}
+
+/** 我的账号：给自己再关掉几项；空间关掉的本来就用不了 */
+export async function setMyAiCapabilities(
+  db: Db,
+  userId: string,
+  ws: string,
+  req: SetMyAiCapabilitiesRequest,
+): Promise<AiGuardView> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const off = AI_CAPABILITIES.filter((c) => req.off.includes(c));
+    await tx
+      .insert(aiAgentProfiles)
+      .values({
+        workspaceId: ws,
+        kind: 'personal',
+        userId,
+        displayName: '',
+        settings: { capabilities_off: off },
+      })
+      .onConflictDoUpdate({
+        target: [aiAgentProfiles.workspaceId, aiAgentProfiles.userId],
+        targetWhere: sql`kind = 'personal'`,
+        set: {
+          settings: sql`${aiAgentProfiles.settings} || ${JSON.stringify({ capabilities_off: off })}::jsonb`,
+          updatedAt: sql`now()`,
+        },
+      });
+    return view(tx, userId);
+  });
+}
+
+async function myOff(tx: Tx, userId: string): Promise<AiCapability[]> {
+  const [p] = await tx
+    .select({ s: aiAgentProfiles.settings })
+    .from(aiAgentProfiles)
+    .where(and(eq(aiAgentProfiles.kind, 'personal'), eq(aiAgentProfiles.userId, userId)));
+  const off = (p?.s as { capabilities_off?: AiCapability[] } | undefined)?.capabilities_off ?? [];
+  return AI_CAPABILITIES.filter((c) => off.includes(c));
+}
+
+async function rules(tx: Tx, userId: string, admin: boolean): Promise<AiAllowRule[]> {
+  const rows = await tx
+    .select({ r: aiAllowRules, owner: users.displayName })
+    .from(aiAllowRules)
+    .leftJoin(users, eq(users.id, aiAllowRules.ownerUserId))
+    .where(
+      and(
+        isNull(aiAllowRules.revokedAt),
+        isNull(aiAllowRules.deletedAt),
+        admin ? undefined : eq(aiAllowRules.ownerUserId, userId),
+      ),
+    )
+    .orderBy(desc(aiAllowRules.createdAt));
+  return rows.map(({ r, owner }) => ({
+    id: r.id,
+    tool: r.toolName,
+    action: r.action,
+    where: r.envKey,
+    owner_name: owner,
+    created_at: r.createdAt.toISOString(),
+    can_revoke: admin || r.ownerUserId === userId,
+  }));
+}
+
+/** 收回一条放行规则：本人或能管空间的人 */
+export async function revokeAiAllowRule(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+): Promise<AiGuardView> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const admin = await canEdit(tx, userId);
+    const done = await tx
+      .update(aiAllowRules)
+      .set({ revokedAt: sql`now()`, revokedBy: userId, updatedAt: sql`now()` })
+      .where(
+        and(
+          eq(aiAllowRules.id, id),
+          isNull(aiAllowRules.revokedAt),
+          isNull(aiAllowRules.deletedAt),
+          admin ? undefined : eq(aiAllowRules.ownerUserId, userId),
+        ),
+      )
+      .returning({ id: aiAllowRules.id });
+    if (!done.length) throw new ApiFailure(404, 'ai.rule_not_found');
+    return view(tx, userId);
+  });
+}
+
+export async function listAiBlocked(
+  db: Db,
+  userId: string,
+  ws: string,
+  q: AiBlockedQuery,
+): Promise<AiBlockedList> {
+  return inWorkspace(db, userId, ws, async (tx) =>
+    blockedRows(tx, userId, await canEdit(tx, userId), q, q.limit ?? PAGE),
+  );
+}
+
+async function blockedRows(
+  tx: Tx,
+  userId: string,
+  admin: boolean,
+  q: AiBlockedQuery | undefined,
+  limit: number,
+): Promise<AiBlockedList> {
+  const [at, id] = q?.cursor ? q.cursor.split('|') : [];
+  const b = aiBlockedActions;
+  const where: (SQL | undefined)[] = [
+    admin ? undefined : eq(b.ownerUserId, userId),
+    q?.kind === 'rule' ? inArray(b.kind, ['rule', 'capability', 'hard']) : undefined,
+    q?.kind === 'auto_review' ? eq(b.kind, 'auto_review') : undefined,
+    at ? sql`(${b.createdAt}, ${b.id}) < (${at}::timestamptz, ${id}::uuid)` : undefined,
+  ];
+  // 会话只有主人看得见：别人的被拦记录不带对话标题
+  const rows = await tx
+    .select({ b, title: aiSessions.title, user: users.displayName })
+    .from(b)
+    .leftJoin(aiSessions, eq(aiSessions.id, b.sessionId))
+    .leftJoin(users, eq(users.id, b.ownerUserId))
+    .where(and(...where))
+    .orderBy(desc(b.createdAt), desc(b.id))
+    .limit(limit + 1);
+  const items = rows.slice(0, limit);
+  const last = items.at(-1)?.b;
+  return {
+    items: items.map(({ b: r, title, user }) => blockedItem(r, title, user, userId, admin)),
+    has_more: rows.length > limit,
+    next_cursor: rows.length > limit && last ? `${last.createdAt.toISOString()}|${last.id}` : null,
+  };
+}
+
+function blockedItem(
+  r: typeof aiBlockedActions.$inferSelect,
+  title: string | null,
+  user: string | null,
+  userId: string,
+  admin: boolean,
+): AiBlockedItem {
+  return {
+    id: r.id,
+    kind: r.kind as AiBlockedItem['kind'],
+    tool: r.toolName,
+    action: r.action,
+    detail: r.detail,
+    reason: reasonText(r.reason),
+    session_id: r.sessionId,
+    session_title: title,
+    user_name: user,
+    created_at: r.createdAt.toISOString(),
+    released: r.releasedAt !== null,
+    can_release:
+      (RELEASABLE as readonly string[]).includes(r.kind) &&
+      r.ownerUserId !== null &&
+      (admin || r.ownerUserId === userId),
+  };
+}
+
+/** 能力开关拦的记成 capability_off.<谁关的>.<能力>，这里换成人话；自动审查的理由是模型写的一句话 */
+function reasonText(reason: string): string {
+  const m = /^capability_off\.(workspace|person)\.(\w+)$/.exec(reason);
+  if (!m) return reason;
+  return tr(`aig.reason.${m[1]}`, { capability: tr(`aig.cap.${m[2]}`) });
+}
+
+/** 只放这一次：AI 下次做一模一样的动作时放行一次，用掉就没了 */
+export async function releaseAiBlocked(
+  db: Db,
+  userId: string,
+  ws: string,
+  id: string,
+): Promise<AiBlockedItem> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const admin = await canEdit(tx, userId);
+    const [r] = await tx
+      .select({ b: aiBlockedActions, title: aiSessions.title, user: users.displayName })
+      .from(aiBlockedActions)
+      .leftJoin(aiSessions, eq(aiSessions.id, aiBlockedActions.sessionId))
+      .leftJoin(users, eq(users.id, aiBlockedActions.ownerUserId))
+      .where(
+        and(
+          eq(aiBlockedActions.id, id),
+          admin ? undefined : eq(aiBlockedActions.ownerUserId, userId),
+        ),
+      );
+    if (!r) throw new ApiFailure(404, 'ai.blocked_not_found');
+    const item = blockedItem(r.b, r.title, r.user, userId, admin);
+    if (!item.can_release) throw new ApiFailure(409, 'ai.cannot_release');
+    if (item.released) return item;
+    const [b] = await tx
+      .update(aiBlockedActions)
+      .set({ releasedAt: sql`now()`, releasedBy: userId, updatedAt: sql`now()` })
+      .where(and(eq(aiBlockedActions.id, id), isNull(aiBlockedActions.releasedAt)))
+      .returning();
+    return blockedItem(b ?? r.b, r.title, r.user, userId, admin);
+  });
+}

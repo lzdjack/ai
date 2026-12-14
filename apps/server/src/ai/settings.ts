@@ -15,6 +15,8 @@ export interface AiWorkerSettings extends AiLeaseSettings {
   sameCallFailures: number;
   modelCallMs: number;
   toolCallMs: number;
+  /** 自动审查一次最多等多久，超时转给人 */
+  reviewMs: number;
   /** 确认卡多久过期：有人在看的会话、后台会话 */
   approvalMs: { foreground: number; background: number };
   /** 模型一次读得下多少、写得下多少（token）；决定什么时候整理旧对话 */
@@ -49,6 +51,7 @@ export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
   sameCallFailures: 3,
   modelCallMs: 5 * MINUTE,
   toolCallMs: 10 * MINUTE,
+  reviewMs: MINUTE,
   approvalMs: { foreground: 1440 * MINUTE, background: 30 * MINUTE },
   contextWindow: 128_000,
   maxOutputTokens: 16_384,

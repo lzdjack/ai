@@ -8,7 +8,7 @@ import { databaseUrls, loadConfig } from '@cloudcraft/config';
 import { configureGitAddresses } from '@cloudcraft/kernel-git';
 import { runAiPool } from './ai/pool.ts';
 import { sessionStreams } from './ai/models.ts';
-import { effectPolicy } from './ai/tools.ts';
+import { aiReviewer } from './ai/reviewer.ts';
 import { workTools } from './ai/work-tools.ts';
 import { startAiWorker } from './ai/worker.ts';
 import { buildApp } from './app.ts';
@@ -116,7 +116,7 @@ if (role === 'ai-worker' || role === 'all') {
       plugins: pluginSettings(c),
       evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     }),
-    policy: effectPolicy,
+    reviewer: aiReviewer(proxy),
     streams: (lease) => sessionStreams(db, lease, proxy, settings),
     onError: (e, session) => console.error('cc-ai', session, e),
   });

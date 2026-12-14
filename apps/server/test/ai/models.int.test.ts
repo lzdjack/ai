@@ -13,7 +13,6 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { postAiInbox } from '../../src/ai/inbox.ts';
 import { sessionStreams } from '../../src/ai/models.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
-import { effectPolicy } from '../../src/ai/tools.ts';
 import { startAiWorker } from '../../src/ai/worker.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import { assistantUsageSince } from '../../src/repo/ai-repo.ts';
@@ -249,7 +248,7 @@ async function turn(socket: string): Promise<AiSessionView> {
     settings,
     notifications: n,
     tools: testTools(db, 'w'),
-    policy: effectPolicy,
+    reviewer: null,
     streams: (lease) => sessionStreams(db, lease, modelProxy(socket), settings),
     onError: (e) => console.error(e),
   });

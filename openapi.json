@@ -1160,6 +1160,318 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai-guard": {
+      "get": {
+        "operationId": "getWorkspacesAiGuard",
+        "tags": [
+          "ai-guard"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGuardView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putWorkspacesAiGuard",
+        "tags": [
+          "ai-guard"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAiGuardRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGuardView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai-guard/blocked": {
+      "get": {
+        "operationId": "getWorkspacesAiGuardBlocked",
+        "tags": [
+          "ai-guard"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "rule",
+                "auto_review"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiBlockedList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai-guard/blocked/{id}/release": {
+      "post": {
+        "operationId": "postWorkspacesAiGuardBlockedByIdRelease",
+        "tags": [
+          "ai-guard"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiBlockedItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai-guard/mine": {
+      "put": {
+        "operationId": "putWorkspacesAiGuardMine",
+        "tags": [
+          "ai-guard"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMyAiCapabilitiesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGuardView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai-guard/rules/{id}": {
+      "delete": {
+        "operationId": "deleteWorkspacesAiGuardRulesById",
+        "tags": [
+          "ai-guard"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGuardView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai-settings": {
       "get": {
         "operationId": "getWorkspacesAiSettings",
@@ -4387,9 +4699,9 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/modules/{id}/assistant-reads": {
+    "/v1/workspaces/{ws}/modules/{id}/ai-tools": {
       "put": {
-        "operationId": "putWorkspacesModulesByIdAssistantReads",
+        "operationId": "putWorkspacesModulesByIdAiTools",
         "tags": [
           "modules"
         ],
@@ -4419,7 +4731,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SetAssistantReadsRequest"
+                "$ref": "#/components/schemas/SetAiToolsRequest"
               }
             }
           }
@@ -11295,6 +11607,43 @@
           }
         }
       },
+      "AiAllowRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "tool",
+          "action",
+          "where",
+          "owner_name",
+          "created_at",
+          "can_revoke"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "where": {
+            "type": "string",
+            "nullable": true
+          },
+          "owner_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "can_revoke": {
+            "type": "boolean"
+          }
+        }
+      },
       "AiApprovalCard": {
         "type": "object",
         "required": [
@@ -11302,7 +11651,11 @@
           "description",
           "risk_level",
           "expires_at",
-          "mobile_allowed"
+          "mobile_allowed",
+          "strong_auth",
+          "taint_sources",
+          "can_remember",
+          "review_failed"
         ],
         "properties": {
           "id": {
@@ -11320,6 +11673,30 @@
           },
           "mobile_allowed": {
             "type": "boolean"
+          },
+          "strong_auth": {
+            "type": "boolean"
+          },
+          "taint_sources": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "ticket",
+                "web",
+                "executor_output",
+                "files",
+                "plugin",
+                "memory",
+                "history"
+              ],
+              "type": "string"
+            }
+          },
+          "can_remember": {
+            "type": "boolean"
+          },
+          "review_failed": {
+            "type": "boolean"
           }
         }
       },
@@ -11335,6 +11712,12 @@
               "denied"
             ],
             "type": "string"
+          },
+          "remember": {
+            "type": "boolean"
+          },
+          "strong_auth": {
+            "type": "boolean"
           }
         }
       },
@@ -11359,6 +11742,92 @@
           "decided_by_name": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "AiBlockedItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "tool",
+          "action",
+          "detail",
+          "reason",
+          "session_id",
+          "session_title",
+          "user_name",
+          "created_at",
+          "released",
+          "can_release"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "capability",
+              "rule",
+              "auto_review",
+              "hard"
+            ],
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "session_title": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "released": {
+            "type": "boolean"
+          },
+          "can_release": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AiBlockedList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiBlockedItem"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
           }
         }
       },
@@ -11814,6 +12283,200 @@
                   "type": "integer"
                 }
               }
+            }
+          }
+        }
+      },
+      "AiGuard": {
+        "type": "object",
+        "required": [
+          "capabilities",
+          "tiers",
+          "auto_review"
+        ],
+        "properties": {
+          "capabilities": {
+            "type": "object",
+            "required": [
+              "computer",
+              "external_messages",
+              "local_run",
+              "local_direct"
+            ],
+            "properties": {
+              "computer": {
+                "type": "boolean"
+              },
+              "external_messages": {
+                "type": "boolean"
+              },
+              "local_run": {
+                "type": "boolean"
+              },
+              "local_direct": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "tiers": {
+            "type": "object",
+            "required": [
+              "read",
+              "workspace",
+              "beyond",
+              "external_write",
+              "irreversible"
+            ],
+            "properties": {
+              "read": {
+                "enum": [
+                  "direct",
+                  "auto_review",
+                  "ask",
+                  "ask_strong"
+                ],
+                "type": "string"
+              },
+              "workspace": {
+                "enum": [
+                  "direct",
+                  "auto_review",
+                  "ask",
+                  "ask_strong"
+                ],
+                "type": "string"
+              },
+              "beyond": {
+                "enum": [
+                  "direct",
+                  "auto_review",
+                  "ask",
+                  "ask_strong"
+                ],
+                "type": "string"
+              },
+              "external_write": {
+                "enum": [
+                  "direct",
+                  "auto_review",
+                  "ask",
+                  "ask_strong"
+                ],
+                "type": "string"
+              },
+              "irreversible": {
+                "enum": [
+                  "direct",
+                  "auto_review",
+                  "ask",
+                  "ask_strong"
+                ],
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "auto_review": {
+            "type": "object",
+            "required": [
+              "model",
+              "stop_in_a_row",
+              "stop_window",
+              "stop_in_window"
+            ],
+            "properties": {
+              "model": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "stop_in_a_row": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              "stop_window": {
+                "type": "integer",
+                "minimum": 10,
+                "maximum": 500
+              },
+              "stop_in_window": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "AiGuardView": {
+        "type": "object",
+        "required": [
+          "rev",
+          "can_edit",
+          "guard",
+          "my_off",
+          "week",
+          "recent_blocked",
+          "rules"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "guard": {
+            "$ref": "#/components/schemas/AiGuard"
+          },
+          "my_off": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "computer",
+                "external_messages",
+                "local_run",
+                "local_direct"
+              ],
+              "type": "string"
+            }
+          },
+          "week": {
+            "type": "object",
+            "required": [
+              "direct",
+              "auto_review",
+              "people",
+              "blocked"
+            ],
+            "properties": {
+              "direct": {
+                "type": "integer"
+              },
+              "auto_review": {
+                "type": "integer"
+              },
+              "people": {
+                "type": "integer"
+              },
+              "blocked": {
+                "type": "integer"
+              }
+            }
+          },
+          "recent_blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiBlockedItem"
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiAllowRule"
             }
           }
         }
@@ -12351,6 +13014,7 @@
           "time_limit",
           "step_limit",
           "same_call_failed",
+          "too_many_blocks",
           "model_error",
           "no_model",
           "interrupted"
@@ -16152,6 +16816,44 @@
           }
         }
       },
+      "ModuleAiTool": {
+        "type": "object",
+        "required": [
+          "name",
+          "title",
+          "kind",
+          "mode",
+          "added"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "read",
+              "write",
+              "message",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "off",
+              "ask",
+              "direct"
+            ],
+            "type": "string"
+          },
+          "added": {
+            "type": "boolean"
+          }
+        }
+      },
       "ModuleExecutor": {
         "type": "object",
         "required": [
@@ -16262,7 +16964,7 @@
           "contributes",
           "permissions",
           "host_scopes",
-          "assistant_reads",
+          "ai_tools",
           "snapshot_expires_at",
           "upgradable",
           "review",
@@ -16352,10 +17054,10 @@
               }
             }
           },
-          "assistant_reads": {
+          "ai_tools": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ModuleAiTool"
             },
             "nullable": true
           },
@@ -17270,6 +17972,12 @@
             "pattern": "^[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$"
           },
           "read_only": {
+            "type": "boolean"
+          },
+          "destructive": {
+            "type": "boolean"
+          },
+          "sends_message": {
             "type": "boolean"
           },
           "idempotent": {
@@ -20973,19 +21681,22 @@
         },
         "additionalProperties": false
       },
-      "SetAssistantReadsRequest": {
+      "SetAiToolsRequest": {
         "type": "object",
         "required": [
           "tools"
         ],
         "properties": {
           "tools": {
-            "type": "array",
-            "maxItems": 50,
-            "uniqueItems": true,
-            "items": {
-              "type": "string",
-              "maxLength": 64
+            "type": "object",
+            "maxProperties": 100,
+            "additionalProperties": {
+              "enum": [
+                "off",
+                "ask",
+                "direct"
+              ],
+              "type": "string"
             }
           },
           "rev": {
@@ -21226,6 +21937,28 @@
             "type": "integer"
           }
         }
+      },
+      "SetMyAiCapabilitiesRequest": {
+        "type": "object",
+        "required": [
+          "off"
+        ],
+        "properties": {
+          "off": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "computer",
+                "external_messages",
+                "local_run",
+                "local_direct"
+              ],
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "SetProjectSkillRequest": {
         "type": "object",
@@ -22883,6 +23616,23 @@
             "nullable": true
           }
         }
+      },
+      "UpdateAiGuardRequest": {
+        "type": "object",
+        "required": [
+          "rev",
+          "guard"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "guard": {
+            "$ref": "#/components/schemas/AiGuard"
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateAiSettingsRequest": {
         "type": "object",

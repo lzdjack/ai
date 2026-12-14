@@ -1,11 +1,23 @@
 // 确认卡（docs/06 §16.10）。工具停在卡上时不占进程；卡的状态以数据库为准，pi-durable 那边只有一个「有结果了」的
 // 信号。加锁顺序一律先会话行后卡，和登记输入（inbox.ts）、出口认领一致。
 import crypto from 'node:crypto';
-import type { AiApprovalStatus, AiVoidReason } from '@cloudcraft/core-protocol';
+import type {
+  AiActionTier,
+  AiApprovalStatus,
+  AiTaintSource,
+  AiVoidReason,
+} from '@cloudcraft/core-protocol';
 import { bool, defineSignal, obj } from '@cloudcraft/durable-session';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
-import { aiApprovals, aiDurableSessions, aiInbox, aiSessions } from '../db/schema/index.ts';
+import {
+  aiAllowRules,
+  aiApprovals,
+  aiDurableSessions,
+  aiInbox,
+  aiSessions,
+} from '../db/schema/index.ts';
+import { sameActionOf } from './guard.ts';
 import { NotFoundError } from '../db/write.ts';
 import { postAiInbox } from './inbox.ts';
 import { argsDigest } from './outlet.ts';
@@ -28,16 +40,24 @@ export function approvalIdOf(durableSessionId: string, callKey: string): string 
 export interface CardDraft {
   sessionId: string;
   callKey: string;
+  toolName: string;
   args: unknown;
   /** 系统按工具和参数写的「要做什么」，不用 AI 的话 */
   description: string;
+  tier: AiActionTier;
   riskLevel: string;
   policyVersion: string;
   origin: 'foreground' | 'background';
   mobileAllowed: boolean;
+  strongAuth: boolean;
+  taintSources: AiTaintSource[];
+  canRemember: boolean;
+  reviewFailed: boolean;
   /** 能批的人 */
   eligible: string[];
   ttlMs: number;
+  /** 不用问人：自动审查放行的、放行规则放的，出卡时就是已批 */
+  decided?: 'auto_review' | 'rule';
 }
 
 export type Gate =
@@ -101,23 +121,38 @@ export async function passGate(
   const card = await read();
   if (card) return card;
   if (!('args' in o.call)) return { kind: 'none' };
-  const c = o.call;
+  await insertCard(tx, lease, o.call);
+  return (await read())!;
+}
+
+/** 出一张卡；`decided` 的出来就是已批 */
+export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): Promise<string> {
+  const id = approvalIdOf(lease.durableSessionId, c.callKey);
   await tx.insert(aiApprovals).values({
     id,
     workspaceId: lease.workspaceId,
     durableSessionId: lease.durableSessionId,
     callKey: c.callKey,
     sessionId: c.sessionId,
+    toolName: c.toolName,
     actionDigest: argsDigest(c.args),
     systemDescription: c.description,
+    tier: c.tier,
     riskLevel: c.riskLevel,
     policyVersion: c.policyVersion,
     eligible: { user_ids: c.eligible },
     origin: c.origin,
     mobileAllowed: c.mobileAllowed,
+    strongAuth: c.strongAuth,
+    taintSources: c.taintSources,
+    canRemember: c.canRemember,
+    reviewFailed: c.reviewFailed,
     expiresAt: sql`clock_timestamp() + ${c.ttlMs} * interval '1 ms'`,
+    ...(c.decided
+      ? { status: 'approved', decidedVia: c.decided, decidedAt: sql`clock_timestamp()` }
+      : {}),
   });
-  return (await read())!;
+  return id;
 }
 
 export type DecideResult =
@@ -134,6 +169,10 @@ export async function decideAiApproval(
     decision: 'approved' | 'denied';
     userId: string;
     via: 'pc' | 'mobile';
+    /** 以后都允许：卡上能点时生成一条只放一模一样动作的规则 */
+    remember?: boolean;
+    /** 客户端已在本机验证过本人 */
+    strongAuth?: boolean;
   },
 ): Promise<DecideResult> {
   const [at] = await tx
@@ -147,7 +186,8 @@ export async function decideAiApproval(
     .where(eq(aiDurableSessions.id, at.durableSessionId))
     .for('update');
   const allowed = sql`${aiApprovals.eligible} -> 'user_ids' ? ${d.userId}::text
-    and not ${aiApprovals.strongAuth} and (${d.via === 'pc'} or ${aiApprovals.mobileAllowed})`;
+    and (not ${aiApprovals.strongAuth} or ${!!d.strongAuth})
+    and (${d.via === 'pc'} or ${aiApprovals.mobileAllowed})`;
   const [decided] = await tx
     .update(aiApprovals)
     .set({
@@ -165,8 +205,27 @@ export async function decideAiApproval(
         allowed,
       ),
     )
-    .returning({ callKey: aiApprovals.callKey });
+    .returning({
+      callKey: aiApprovals.callKey,
+      toolName: aiApprovals.toolName,
+      actionDigest: aiApprovals.actionDigest,
+      description: aiApprovals.systemDescription,
+      canRemember: aiApprovals.canRemember,
+      workspaceId: aiApprovals.workspaceId,
+    });
   if (decided) {
+    if (d.remember && d.decision === 'approved' && decided.canRemember)
+      await tx
+        .insert(aiAllowRules)
+        .values({
+          workspaceId: decided.workspaceId,
+          ownerUserId: d.userId,
+          toolName: decided.toolName,
+          actionDigest: sameActionOf(decided.toolName, decided.actionDigest),
+          action: decided.description,
+          approvalId: d.approvalId,
+        })
+        .onConflictDoNothing();
     await postAiInbox(tx, {
       sessionId: at.sessionId,
       clientMsgId: `approval:${d.approvalId}`,

@@ -1230,3 +1230,26 @@ grant execute on function sys_renew_ai_session(uuid, bigint, int) to cc_app;
 grant execute on function app_enter_ai_session(uuid, bigint, boolean, int) to cc_app;
 grant execute on function sys_claim_ai_outlet(uuid, uuid, bigint, text, uuid, text, text, text, text, uuid, uuid, uuid) to cc_app;
 grant execute on function sys_finish_ai_outlet(uuid, uuid, bigint, text, text, text) to cc_app;
+
+-- 设置 → 全局 AI 右栏「这周」（06 §16.2 D10）：整个空间里 AI 同事直接做的（含放行规则放的）、自动审查放行的、
+-- 人批的各多少次。
+-- 出口认领和确认卡只有会话主人读得到，这里只给计数，不给内容；空间取自当前事务的租户上下文。
+create or replace function app_ai_guard_counts(p_since timestamptz)
+returns table (direct bigint, auto_review bigint, people bigint)
+language sql stable security definer set search_path = public, pg_temp as $$
+  with ws as (select nullif(current_setting('app.current_workspace_id', true), '')::uuid as id)
+  select
+    (select count(*) from ai_outlet_claims o, ws
+      where o.workspace_id = ws.id and o.claimed_at >= p_since and o.approval_id is null)
+    + (select count(*) from ai_approvals a, ws
+      where a.workspace_id = ws.id and a.decided_at >= p_since and a.status = 'approved'
+        and a.decided_via = 'rule'),
+    (select count(*) from ai_approvals a, ws
+      where a.workspace_id = ws.id and a.decided_at >= p_since and a.status = 'approved'
+        and a.decided_via = 'auto_review'),
+    (select count(*) from ai_approvals a, ws
+      where a.workspace_id = ws.id and a.decided_at >= p_since and a.status = 'approved'
+        and a.decided_via in ('pc', 'mobile'))
+$$;
+revoke all on function app_ai_guard_counts(timestamptz) from public;
+grant execute on function app_ai_guard_counts(timestamptz) to cc_app;
