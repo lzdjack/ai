@@ -1,6 +1,7 @@
 // AI 同事的会话和命令（docs/06 §16.2 D1、D7，§16.9）：每人每空间一个主对话，话题各占一个写入单位；上行命令都变成
 // 收件箱里的一条，由持有会话的 worker 去做，这里只核对、登记、给回执。读会话记录走 ai/read.ts，以本人身份只读。
 import {
+  SEND_TO_PC,
   type AiAboutKind,
   type AiApprovalDecision,
   type AiApprovalOutcome,
@@ -37,6 +38,8 @@ import {
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
+import { inWorkspace } from './iam-service.ts';
+import { notify } from './notify-service.ts';
 import { tr } from './i18n.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { decideAiApproval } from '../ai/approvals.ts';
@@ -601,6 +604,42 @@ async function firstOwnEntry(
   return Number(rows[0]?.id ?? 0);
 }
 
+/**
+ * 「在电脑上提醒我」（01「确认卡」手机一条）：手机上只能看的卡，给自己的电脑发一条「发到 PC」通知，点开到这个话题。
+ * 只有话题主人能发；卡已经答过、过期或作废的不发。
+ */
+export async function sendAiCardToPc(
+  db: Db,
+  who: Who,
+  approvalId: string,
+): Promise<{ ok: boolean }> {
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx, ctx) => {
+    const [card] = await tx
+      .select({ sessionId: aiApprovals.sessionId, what: aiApprovals.systemDescription })
+      .from(aiApprovals)
+      .innerJoin(aiSessions, eq(aiSessions.id, aiApprovals.sessionId))
+      .where(
+        and(
+          eq(aiApprovals.id, approvalId),
+          eq(aiApprovals.status, 'pending'),
+          eq(aiSessions.ownerUserId, who.userId),
+          isNull(aiSessions.deletedAt),
+        ),
+      );
+    if (!card) throw new ApiFailure(404, 'ai.card_gone');
+    await notify(tx, ctx, who.userId, {
+      eventType: SEND_TO_PC,
+      dedupeKey: `send_to_pc:${crypto.randomUUID()}`,
+      refType: 'ai_session',
+      refId: card.sessionId,
+      title: tr('notify.send_to_pc.ai_card'),
+      body: card.what,
+      alwaysPush: true,
+    });
+    return { ok: true };
+  });
+}
+
 /** 全部停止（D7）：我的每个会话里正在跑的回合都停下；任务和定时随 AC6、AC7 加进来 */
 /**
  * 答复一张确认卡（§16.10 第 3 条）：PC 和手机同时答也只有第一个合格的算数，算数就叫醒会话。没算数时说为什么、
@@ -626,14 +665,18 @@ export async function decideAiCard(
   );
   if (out.ok) {
     waker.wake(out.durableSessionId);
-    return { status: 'done', decided_by_name: null };
+    return { status: 'done', decided_by_name: null, void_reason: null };
   }
   if (out.reason === 'not_allowed' || !out.decidedBy)
-    return { status: out.reason, decided_by_name: null };
+    return {
+      status: out.reason,
+      decided_by_name: null,
+      void_reason: out.reason === 'voided' ? (out.voidReason ?? null) : null,
+    };
   const [by] = await withWorkspaceTx(db, who, (tx) =>
     tx.select({ name: users.displayName }).from(users).where(eq(users.id, out.decidedBy!)),
   );
-  return { status: out.reason, decided_by_name: by?.name ?? null };
+  return { status: out.reason, decided_by_name: by?.name ?? null, void_reason: null };
 }
 
 async function stopAll(db: Db, who: Who, id: string, waker: AiWaker): Promise<AiReceipt> {

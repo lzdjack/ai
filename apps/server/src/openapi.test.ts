@@ -126,6 +126,9 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/ai/sessions/{id}',
   'POST /v1/workspaces/{ws}/ai/commands',
   'POST /v1/workspaces/{ws}/ai/approvals/{id}/decision',
+  // 手机确认卡（AC4c）：答过的卡收成一行、只能看的卡发到电脑
+  'GET /v1/workspaces/{ws}/ai/sessions/{id}/guard',
+  'POST /v1/workspaces/{ws}/ai/approvals/{id}/send-to-pc',
   // 组织 · 数据加密（M3r）：只能看；装插件时填的密钥在手机上加密
   'GET /v1/workspaces/{ws}/encryption',
   'GET /v1/workspaces/{ws}/encryption/key',

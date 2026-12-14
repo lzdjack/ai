@@ -17,6 +17,7 @@ import {
   AiSessionSummary,
   CLIENT_HEADER,
   CreateAiTopicRequest,
+  Ok,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
@@ -28,6 +29,7 @@ import {
   aiCommand,
   aiReceipt,
   decideAiCard,
+  sendAiCardToPc,
   createAiConstraint,
   createAiTopic,
   deleteAiConstraint,
@@ -94,6 +96,11 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
         since ? new Date(since) : new Date(Date.now() - 24 * 3600_000),
       );
     },
+  );
+  app.post(
+    `${B}/approvals/:id/send-to-pc`,
+    { schema: { params: One, response: { 200: Ok } } },
+    async (req) => sendAiCardToPc(db, who(req), (req.params as Static<typeof One>).id),
   );
   app.post(
     `${B}/approvals/:id/decision`,

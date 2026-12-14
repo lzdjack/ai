@@ -19,6 +19,7 @@ import {
   decideAiCard,
   listAiSessions,
   readAiSession,
+  sendAiCardToPc,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
 import { createSkill, skillDetail } from '../../src/service/skill-service.ts';
@@ -138,6 +139,14 @@ const approve = async (who: Who, id: string) => {
     return d.turn?.state === 'waiting' && d.approvals[0];
   });
   expect(card.mobile_allowed).toBe(true);
+  // 「在电脑上提醒我」：给自己的电脑发一条通知，点开到这个话题；别的空间的人发不了
+  expect(await sendAiCardToPc(db, who, card.id)).toEqual({ ok: true });
+  const sent = await su.query<{ ref_id: string; body: string }>(
+    "select ref_id, body from notifications where user_id = $1 and event_type = 'send_to_pc' and ref_type = 'ai_session'",
+    [who.userId],
+  );
+  expect(sent.rows.at(-1)).toEqual({ ref_id: id, body: card.description });
+  await expect(sendAiCardToPc(db, O, card.id)).rejects.toMatchObject({ code: 'ai.card_gone' });
   const both = await Promise.all([
     decideAiCard(db, who, card.id, { decision: 'approved' }, 'pc', waker),
     decideAiCard(db, who, card.id, { decision: 'approved' }, 'mobile', waker),
@@ -150,6 +159,8 @@ const approve = async (who: Who, id: string) => {
   expect(
     (await decideAiCard(db, who, card.id, { decision: 'denied' }, 'pc', waker)).decided_by_name,
   ).toBeTruthy();
+  // 答过的卡不再发到电脑
+  await expect(sendAiCardToPc(db, who, card.id)).rejects.toMatchObject({ code: 'ai.card_gone' });
   return card;
 };
 const supplements = async () =>

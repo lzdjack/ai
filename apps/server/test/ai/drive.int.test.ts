@@ -262,6 +262,7 @@ describe('确认卡', () => {
       ok: false,
       reason: 'approved',
       decidedBy: S.userId,
+      voidReason: null,
     });
     expect(await idle(s)).toMatchObject({ turn: null, last_end: null, approvals: [] });
     expect(await effects(s)).toEqual(['charge']);

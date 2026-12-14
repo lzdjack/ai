@@ -164,7 +164,13 @@ export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): 
 export type DecideResult =
   | { ok: true; durableSessionId: string }
   /** 已经有结论（是什么、谁给的）、过了时间、这个端或这个人不能批 */
-  | { ok: false; reason: Exclude<AiApprovalStatus, 'pending'>; decidedBy: string | null }
+  | {
+      ok: false;
+      reason: Exclude<AiApprovalStatus, 'pending'>;
+      decidedBy: string | null;
+      /** 作废的为什么（你发了新消息、回合被停下了……） */
+      voidReason?: string | null;
+    }
   | { ok: false; reason: 'not_allowed' };
 
 /** 答复一张卡：只有第一个合格的人算数。`userId` 取自登录会话。提交后用 AiWaker 叫醒会话。 */
@@ -191,9 +197,10 @@ export async function decideAiApproval(
     .from(aiDurableSessions)
     .where(eq(aiDurableSessions.id, at.durableSessionId))
     .for('update');
+  // 不批（取消）只看是不是合格的人：验证本人、手机能不能批只管批准（手机上只能看的卡也能取消）
   const allowed = sql`${aiApprovals.eligible} -> 'user_ids' ? ${d.userId}::text
-    and (not ${aiApprovals.strongAuth} or ${!!d.strongAuth})
-    and (${d.via === 'pc'} or ${aiApprovals.mobileAllowed})`;
+    and (${d.decision === 'denied'} or ((not ${aiApprovals.strongAuth} or ${!!d.strongAuth})
+    and (${d.via === 'pc'} or ${aiApprovals.mobileAllowed})))`;
   const [decided] = await tx
     .update(aiApprovals)
     .set({
@@ -244,12 +251,14 @@ export async function decideAiApproval(
     .select({
       status: aiApprovals.status,
       decidedBy: aiApprovals.decidedBy,
+      voidReason: aiApprovals.voidReason,
       late: sql<boolean>`${aiApprovals.expiresAt} <= clock_timestamp()`,
     })
     .from(aiApprovals)
     .where(eq(aiApprovals.id, d.approvalId));
   const status = now!.status as AiApprovalStatus;
-  if (status !== 'pending') return { ok: false, reason: status, decidedBy: now!.decidedBy };
+  if (status !== 'pending')
+    return { ok: false, reason: status, decidedBy: now!.decidedBy, voidReason: now!.voidReason };
   return now!.late
     ? { ok: false, reason: 'expired', decidedBy: null }
     : { ok: false, reason: 'not_allowed' };
