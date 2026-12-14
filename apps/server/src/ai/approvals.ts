@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import type {
   AiActionTier,
   AiApprovalStatus,
+  AiCardField,
   AiTaintSource,
   AiVoidReason,
 } from '@cloudcraft/core-protocol';
@@ -44,6 +45,9 @@ export interface CardDraft {
   args: unknown;
   /** 系统按工具和参数写的「要做什么」，不用 AI 的话 */
   description: string;
+  fields: AiCardField[];
+  /** AI 调这个工具时自己说的话 */
+  rationale: string | null;
   tier: AiActionTier;
   riskLevel: string;
   policyVersion: string;
@@ -137,6 +141,8 @@ export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): 
     toolName: c.toolName,
     actionDigest: argsDigest(c.args),
     systemDescription: c.description,
+    fields: c.fields,
+    aiRationale: c.rationale,
     tier: c.tier,
     riskLevel: c.riskLevel,
     policyVersion: c.policyVersion,

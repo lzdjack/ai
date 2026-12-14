@@ -38,6 +38,8 @@ export const CHANNEL = {
   folderPick: 'host:folder:pick',
   folderScan: 'host:folder:scan',
   folderAllow: 'host:folder:allow',
+  /** 验证本人：系统的触控 ID 窗口 */
+  verifyMe: 'host:verify-me',
 } as const;
 
 /** the window's argument that hands the preload this computer's name when executors run here */
@@ -64,6 +66,8 @@ export interface HostBridge {
   /** calls fn with every link, the ones that came before first; returns the unsubscribe */
   onOpenLink(fn: (link: string) => void): () => void;
   saveFile(name: string, data: Uint8Array): Promise<'saved' | 'cancelled'>;
+  /** 验证本人 (macOS 触控 ID); absent on systems the client has no way to ask on */
+  verifyMe?(reason: string): Promise<'ok' | 'failed' | 'unavailable'>;
   /** the executors built in (M3j); absent where this build cannot run them */
   runner?: RunnerBridge;
 }

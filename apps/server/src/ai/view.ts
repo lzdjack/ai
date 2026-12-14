@@ -3,6 +3,8 @@
 import {
   AI_TURN_END_ENTRY,
   type AiSessionView,
+  type AiActionTier,
+  type AiCardField,
   type AiTaintSource,
   type AiTurnEnd,
 } from '@cloudcraft/core-protocol';
@@ -123,6 +125,11 @@ export class SessionView {
         .select({
           id: aiApprovals.id,
           description: aiApprovals.systemDescription,
+          tool_name: aiApprovals.toolName,
+          tier: aiApprovals.tier,
+          fields: aiApprovals.fields,
+          rationale: aiApprovals.aiRationale,
+          createdAt: aiApprovals.createdAt,
           risk_level: aiApprovals.riskLevel,
           mobile_allowed: aiApprovals.mobileAllowed,
           strong_auth: aiApprovals.strongAuth,
@@ -141,8 +148,11 @@ export class SessionView {
           turn_input: id,
           inbox_id: this.#inboxIds.get(id) ?? null,
         })),
-        approvals: cards.map(({ expiresAt, taint_sources, ...x }) => ({
+        approvals: cards.map(({ expiresAt, createdAt, taint_sources, tier, fields, ...x }) => ({
           ...x,
+          tier: tier as AiActionTier,
+          fields: fields as AiCardField[],
+          created_at: createdAt.toISOString(),
           taint_sources: taint_sources as AiTaintSource[],
           expires_at: expiresAt.toISOString(),
         })),

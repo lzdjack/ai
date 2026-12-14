@@ -23,6 +23,7 @@ import {
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
 import {
+  aiSessionGuard,
   getAiGuard,
   listAiBlocked,
   releaseAiBlocked,
@@ -358,5 +359,37 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     const week = (await getAiGuard(db, A.userId, A.workspaceId)).week;
     // 直接做的：两次只读、两次放行规则、一次「只放这一次」；人批的五张卡；被拦的：自动审查四次、能力开关两次
     expect(week).toEqual({ direct: 5, auto_review: 1, people: 5, blocked: 6 });
+  });
+
+  it('确认卡带 AI 说明和分行字段；话题今天的统计和答过的卡只给能看这个对话的人', async () => {
+    const since = new Date();
+    // 剧本要以 calls 开头，假模型才认得出来
+    const before = await say({
+      calls: [[mail('e@x')]],
+      why: 'The user asked me to mail the report',
+    });
+    const c = await card();
+    expect(c).toMatchObject({
+      tool_name: 'send_mail',
+      tier: 'external_write',
+      rationale: 'The user asked me to mail the report',
+      fields: [],
+    });
+    await decide(c.id, { decision: 'approved' });
+    await ended(before);
+    await turn({ calls: [[{ name: 'look', args: { what: 'x' } }]] });
+
+    const g = await aiSessionGuard(db, A.userId, A.workspaceId, main, since);
+    expect(g.today).toEqual({ direct: 1, auto_review: 0, people: 1, blocked: 0 });
+    expect(g.settled[0]).toMatchObject({
+      id: c.id,
+      description: 'mail e@x',
+      status: 'approved',
+      decided_via: 'pc',
+      outcome: 'succeeded',
+    });
+    await expect(aiSessionGuard(db, B.userId, B.workspaceId, main, since)).rejects.toMatchObject({
+      code: 'common.not_found',
+    });
   });
 });

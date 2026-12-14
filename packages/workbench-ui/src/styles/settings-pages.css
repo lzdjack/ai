@@ -489,3 +489,140 @@
   border-radius: 10px;
   background: color-mix(in srgb, var(--orange) 9%, transparent);
 }
+
+/* 全局 AI → AI 同事能做什么（定稿图 PC-设置-全局AI-AI同事能做什么、被拦记录） */
+.aig-caps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 28px;
+}
+.aig-cap {
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+  min-width: 0;
+}
+.aig-cap .cc-switch {
+  flex: none;
+}
+.aig-txt {
+  min-width: 0;
+  gap: 2px;
+}
+.aig-tier {
+  padding: 6px 0;
+  border-top: 1px solid var(--hair);
+}
+.aig-tier-ic {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.aig-tier-name {
+  width: 150px;
+  flex: none;
+}
+.aig-locked {
+  width: 168px;
+  flex: none;
+  padding-left: 4px;
+}
+.aig-foot {
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.aig-orange {
+  color: var(--ink-orange);
+}
+.aig-foot svg,
+.aig-help svg {
+  flex: none;
+}
+.aig-row {
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.aig-model {
+  width: 168px;
+  flex: none;
+}
+.aig-stop {
+  flex: none;
+  white-space: nowrap;
+}
+.aig-num {
+  width: 48px;
+  flex: none;
+  text-align: center;
+}
+.aig-all {
+  font-weight: 500;
+}
+.aig-blk {
+  padding: 7px 0;
+  align-items: flex-start;
+}
+.aig-x {
+  display: flex;
+  flex: none;
+  color: var(--ink-red);
+  margin-top: 2px;
+}
+.aig-none {
+  padding: 6px 0 8px;
+}
+.aig-rules-sub {
+  line-height: 1.5;
+  margin-bottom: 6px;
+}
+.aig-rule {
+  padding: 7px 0;
+  border-top: 1px solid var(--hair);
+  gap: 2px;
+}
+.aig-rule .mono {
+  min-width: 0;
+}
+.aig-rule button {
+  flex: none;
+}
+.aig-drw-ic {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  flex: none;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--btn-danger-bg);
+}
+.aig-drw-title {
+  font-size: 17px;
+  font-weight: 800;
+}
+.aig-tab {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  cursor: pointer;
+}
+.aig-brow {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--fill);
+}
+.aig-brow .aig-x {
+  margin-top: 0;
+}
+.aig-when,
+.aig-locked-sm {
+  flex: none;
+}
+.aig-in {
+  padding-left: 22px;
+}

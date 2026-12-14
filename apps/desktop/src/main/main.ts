@@ -23,6 +23,7 @@ import {
   ipcMain,
   safeStorage,
   shell,
+  systemPreferences,
   type IpcMainInvokeEvent,
 } from 'electron';
 import type { LocalRunnerRole, LocalRunnerTool } from '@cloudcraft/core-protocol';
@@ -224,6 +225,17 @@ const text = (v: unknown, max = 1 << 20) => {
 // looked at when the client comes to the front, never in the background)
 handle(CHANNEL.clipboardRead, () => (win?.isFocused() ? clipboard.readText() : ''));
 handle(CHANNEL.clipboardWrite, (t: string) => clipboard.writeText(text(t)));
+
+// 验证本人 (06 D10): the system's Touch ID sheet; only where it can be asked
+handle(CHANNEL.verifyMe, async (reason: string) => {
+  if (process.platform !== 'darwin' || !systemPreferences.canPromptTouchID()) return 'unavailable';
+  try {
+    await systemPreferences.promptTouchID(text(reason, 300));
+    return 'ok';
+  } catch {
+    return 'failed';
+  }
+});
 
 handle(CHANNEL.storageGet, (k: string) => {
   const key = text(k, 200);

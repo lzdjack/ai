@@ -721,6 +721,7 @@ export const MonitorIcon = line(
 );
 export const CodeIcon = line(13, 1.8, <path d="M16 18l6-6-6-6M8 6l-6 6 6 6" />);
 export const TerminalIcon = line(13, 1.8, <path d="M4 17l6-5-6-5M12 19h8" />);
+export const SendIcon = line(13, 1.8, <path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />);
 export const DownloadIcon = line(
   13,
   1.8,

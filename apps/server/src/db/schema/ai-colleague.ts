@@ -456,6 +456,9 @@ export const aiApprovals = workspaceTable(
     toolName: text().notNull(),
     actionDigest: text().notNull(),
     systemDescription: text().notNull(),
+    /** 卡上分行写的：[{ label, value }]，系统按工具和参数写 */
+    fields: jsonb().notNull().default([]),
+    /** AI 调这个工具时自己说的话，卡上单独标「AI 说明」，自动审查不看 */
     aiRationale: text(),
     riskLevel: text().notNull(),
     /** 动作在哪一档（AI_ACTION_TIERS） */

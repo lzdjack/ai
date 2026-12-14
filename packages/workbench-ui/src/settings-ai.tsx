@@ -24,6 +24,7 @@ import {
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ago, dayTime } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
+import { AiBlockedDrawer, AiGuardCards, AiGuardRail, useAiGuard } from './settings-ai-guard.tsx';
 import { EngineRouteCards } from './settings-ai-routes.tsx';
 import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
@@ -44,9 +45,15 @@ export function SettingsAi(p: {
   platform: PlatformCalls;
   nav: SettingsNav;
   onChanged?: () => void;
+  /** 打开就显示被拦记录（AI 同事话题右栏「看被拦记录 ›」） */
+  blocked?: boolean;
+  onBlockedClosed?: () => void;
 }) {
   const t = useT();
   const { platform } = p;
+  const guard = useAiGuard(platform);
+  const [blocked, setBlocked] = useState(!!p.blocked);
+  useEffect(() => setBlocked(!!p.blocked), [p.blocked]);
   const [ai, setAi] = useState<AiSettingsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [trying, setTrying] = useState(false);
@@ -394,56 +401,73 @@ export function SettingsAi(p: {
                 </>
               )}
             </Card>
+            {guard.error ? <div className="ob-err">{guard.error}</div> : null}
+            <AiGuardCards g={guard} />
           </div>
         </ScrollArea>
       </main>
-      <aside className="glass panel col g12 wb-rail">
-        <Card style={{ padding: '12px 14px 4px' }}>
-          <div className="wb-mini">{t('ai.run')}</div>
-          {kv(
-            t('ai.run.online'),
-            <span className="f13 w6">{t('ai.run.n', { n: ai.stats.runners_online })}</span>,
-          )}
-          {kv(
-            t('ai.run.calls'),
-            <span className="f13">{t('ai.run.times', { n: ai.stats.requests })}</span>,
-          )}
-          {kv(
-            t('ai.run.failed'),
-            <span className={`f13 ${ai.stats.failed ? 'cn-bad' : 'st-yes'}`}>
-              {t('ai.run.times', { n: ai.stats.failed })}
-            </span>,
-          )}
-          {kv(
-            t('ai.run.avg'),
-            <span className="f13">
-              {ai.stats.avg_ms === null ? t('ai.run.no_avg') : seconds(ai.stats.avg_ms)}
-            </span>,
-          )}
-        </Card>
-        <Card style={{ padding: '12px 14px 6px' }}>
-          <div className="wb-mini">{t('ai.log')}</div>
-          {ai.changes.length ? (
-            ai.changes.map((c) => (
-              <div key={c.id} className="st-log">
-                <div className="f13" style={{ lineHeight: 1.6 }}>
-                  {t('ai.log.row', {
-                    who: c.actor ?? t('ai.log.system'),
-                    what: [...new Set(c.fields.map((f) => t(`ai.log.${FIELD[f] ?? 'conn'}`)))].join(
-                      t('ik.sep'),
-                    ),
-                  })}
+      <aside className="glass panel col wb-rail" style={{ padding: 0 }}>
+        <ScrollArea style={{ flex: 1, minHeight: 0 }}>
+          <div className="col g12" style={{ padding: '16px 14px' }}>
+            <AiGuardRail g={guard} onBlocked={() => setBlocked(true)} />
+            <Card style={{ padding: '12px 14px 4px' }}>
+              <div className="wb-mini">{t('ai.run')}</div>
+              {kv(
+                t('ai.run.online'),
+                <span className="f13 w6">{t('ai.run.n', { n: ai.stats.runners_online })}</span>,
+              )}
+              {kv(
+                t('ai.run.calls'),
+                <span className="f13">{t('ai.run.times', { n: ai.stats.requests })}</span>,
+              )}
+              {kv(
+                t('ai.run.failed'),
+                <span className={`f13 ${ai.stats.failed ? 'cn-bad' : 'st-yes'}`}>
+                  {t('ai.run.times', { n: ai.stats.failed })}
+                </span>,
+              )}
+              {kv(
+                t('ai.run.avg'),
+                <span className="f13">
+                  {ai.stats.avg_ms === null ? t('ai.run.no_avg') : seconds(ai.stats.avg_ms)}
+                </span>,
+              )}
+            </Card>
+            <Card style={{ padding: '12px 14px 6px' }}>
+              <div className="wb-mini">{t('ai.log')}</div>
+              {ai.changes.length ? (
+                ai.changes.map((c) => (
+                  <div key={c.id} className="st-log">
+                    <div className="f13" style={{ lineHeight: 1.6 }}>
+                      {t('ai.log.row', {
+                        who: c.actor ?? t('ai.log.system'),
+                        what: [
+                          ...new Set(c.fields.map((f) => t(`ai.log.${FIELD[f] ?? 'conn'}`))),
+                        ].join(t('ik.sep')),
+                      })}
+                    </div>
+                    <div className="f12 t3">{ago(t, c.at)}</div>
+                  </div>
+                ))
+              ) : (
+                <div className="f12 t3" style={{ padding: '4px 0 8px' }}>
+                  {t('ai.log.none')}
                 </div>
-                <div className="f12 t3">{ago(t, c.at)}</div>
-              </div>
-            ))
-          ) : (
-            <div className="f12 t3" style={{ padding: '4px 0 8px' }}>
-              {t('ai.log.none')}
-            </div>
-          )}
-        </Card>
+              )}
+            </Card>
+          </div>
+        </ScrollArea>
       </aside>
+      {blocked ? (
+        <AiBlockedDrawer
+          platform={platform}
+          onClose={() => {
+            setBlocked(false);
+            p.onBlockedClosed?.();
+            void guard.reload();
+          }}
+        />
+      ) : null}
       {connect ? (
         <ConnectDialog
           ai={ai}

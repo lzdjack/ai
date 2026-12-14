@@ -18,6 +18,8 @@ export interface Script {
   /** 一项是一批同时要求的调用 */
   calls: Call[][];
   say?: string;
+  /** 第一批调用前模型自己说的话（确认卡上的「AI 说明」）；写在 calls 后面 */
+  why?: string;
   /** 只是让这句话里有点别的内容，模型不看 */
   note?: string;
 }
@@ -57,11 +59,14 @@ const step: Step = (context) => {
   const next = script.calls[done];
   if (!next) return fauxAssistantMessage([fauxText(script.say ?? 'ok')]);
   return fauxAssistantMessage(
-    next.map((c) =>
-      typeof c === 'string'
-        ? fauxToolCall(c, { step: c === 'broken' ? 0 : done })
-        : fauxToolCall(c.name, c.args),
-    ),
+    [
+      ...(script.why && done === 0 ? [fauxText(script.why)] : []),
+      ...next.map((c) =>
+        typeof c === 'string'
+          ? fauxToolCall(c, { step: c === 'broken' ? 0 : done })
+          : fauxToolCall(c.name, c.args),
+      ),
+    ],
     { stopReason: 'toolUse' },
   );
 };

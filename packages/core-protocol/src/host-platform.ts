@@ -1,4 +1,4 @@
-// What the client may ask of the host it runs in (docs/06 §1.3, §10.1): seven
+// What the client may ask of the host it runs in (docs/06 §1.3, §10.1): eight
 // explicit capabilities. Each one is either there or says why not; nothing is a silent no-op, so a
 // screen that needs one shows its own way around it (the web build has no window chrome, M2 brings
 // the admin hand-off, M3 the local runner). The shared packages reach the host only through this.
@@ -122,6 +122,14 @@ export interface HostLocalRunner {
   allowFolders(workspaceId: string, roots: string[]): Promise<void>;
 }
 
+/**
+ * 验证本人（06 D10：不能撤回的动作要本机生物识别）：系统的触控 ID 窗口。unavailable 是这台电脑没有
+ * 或没设置生物识别，failed 是没通过或取消。
+ */
+export interface HostUserPresence {
+  verify(reason: string): Promise<'ok' | 'failed' | 'unavailable'>;
+}
+
 export interface HostPlatformAdapter {
   host: 'desktop' | 'web';
   clipboard: HostCapability<HostClipboard>;
@@ -131,6 +139,7 @@ export interface HostPlatformAdapter {
   windowChrome: HostCapability<HostWindowChrome>;
   adminHandoff: HostCapability<HostAdminHandoff>;
   localRunner: HostCapability<HostLocalRunner>;
+  userPresence: HostCapability<HostUserPresence>;
 }
 
 export const DEEP_LINK_SCHEME = 'cloudcraft:';

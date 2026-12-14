@@ -4,6 +4,7 @@
 import { Type, type Static } from 'typebox';
 import {
   AI_ABOUT_KINDS,
+  AI_ACTION_TIERS,
   AI_CALL_OUTCOMES,
   AI_CONSTRAINT_SCOPES,
   AI_REF_KINDS,
@@ -177,9 +178,20 @@ export const AiQueued = Type.Object({
 });
 
 /** 等人确认的卡（§16.10）：要做什么由系统按工具和参数写，不是 AI 的原话 */
+/** 卡上的一行：发到、内容、第几轮……由系统按工具和参数写 */
+export const AiCardField = Type.Object({ label: Type.String(), value: Type.String() });
+export type AiCardField = Static<typeof AiCardField>;
+
 export const AiApprovalCard = Type.Object({
   id: uuid,
+  /** 要做什么：系统按工具和参数写，不用 AI 的话 */
   description: Type.String(),
+  tool_name: Type.String(),
+  tier: Type.Enum(AI_ACTION_TIERS),
+  fields: Type.Array(AiCardField),
+  /** AI 说明：AI 调这个工具时自己说的话，单独标出来；没说为空 */
+  rationale: Nullable(Type.String()),
+  created_at: Type.String(),
   risk_level: Type.String(),
   expires_at: Type.String(),
   /** 手机上能不能答；不能时手机端写「到电脑上确认」（§16.10 第 1 条） */
@@ -194,6 +206,37 @@ export const AiApprovalCard = Type.Object({
   review_failed: Type.Boolean(),
 });
 export type AiApprovalCard = Static<typeof AiApprovalCard>;
+
+/** 答过、过期、作废的卡：对话里收成一行，右栏「处理过的卡」 */
+export const AiSettledCard = Type.Object({
+  id: uuid,
+  description: Type.String(),
+  tool_name: Type.String(),
+  tier: Type.Enum(AI_ACTION_TIERS),
+  status: Type.Enum(['approved', 'denied', 'expired', 'voided']),
+  /** 谁、在哪答的；rule、auto_review 是没问人就放行的 */
+  decided_via: Nullable(Type.Enum(['pc', 'mobile', 'auto_review', 'rule'])),
+  decided_by_name: Nullable(Type.String()),
+  /** 答复、过期或作废的时间 */
+  at: Type.String(),
+  void_reason: Nullable(Type.String()),
+  /** 批了以后做成没有；还没做或没批为空 */
+  outcome: Nullable(Type.Enum(['succeeded', 'failed', 'in_doubt'])),
+});
+export type AiSettledCard = Static<typeof AiSettledCard>;
+
+/** 话题右栏：这个话题今天直接做了、自动审查放行、你批的、被拦下几次，和处理过的卡 */
+export const AiSessionGuard = Type.Object({
+  today: Type.Object({
+    direct: Type.Integer(),
+    auto_review: Type.Integer(),
+    people: Type.Integer(),
+    blocked: Type.Integer(),
+  }),
+  /** 最近 24 小时答过的卡（问过人的），新的在前 */
+  settled: Type.Array(AiSettledCard),
+});
+export type AiSessionGuard = Static<typeof AiSessionGuard>;
 
 export const AiSessionDetail = Type.Object({
   session: AiSessionSummary,

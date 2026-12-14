@@ -27,7 +27,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
-import { AiCard, decidedNote } from './ai-colleague.tsx';
+import { AiCard, decidedNote } from './ai-cards.tsx';
 import type { AiSessionModel } from './ai-data.ts';
 import { askedAbout, failedText } from './ai-refs.tsx';
 import { diffBlocks, splitRows, type DiffLine } from './diff-map.ts';

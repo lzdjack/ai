@@ -24,12 +24,13 @@ import {
   UsersIcon,
   useT,
 } from '@cloudcraft/ui-kit';
-import { AiCard, decidedNote } from './ai-colleague.tsx';
+import { AiCard, decidedNote } from './ai-cards.tsx';
 import { DoubtBox, SecondStep, type SecondReviewCalls } from './second-review.tsx';
 import { Checkbox, FailedChecks } from './review-parts.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
 import type { AiApprovalOutcome } from '@cloudcraft/core-protocol';
+import type { AiDecision } from './ai-data.ts';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   DeliveryVM,
@@ -274,8 +275,7 @@ interface ReviewActions {
   /** asks this ticket's AI (its work-item topic); while it answers, what is sent is read at its next step */
   onAsk?: (text: string) => Promise<void>;
   /** answers a confirm card of the ticket's AI */
-  onDecide?:
-    ((cardId: string, decision: 'approved' | 'denied') => Promise<AiApprovalOutcome>) | undefined;
+  onDecide?: ((cardId: string, decision: AiDecision) => Promise<AiApprovalOutcome>) | undefined;
   /** takes back what the ticket's AI has not read yet */
   onWithdraw?: ((clientMsgId: string) => Promise<void>) | undefined;
   /** 我已在原单确认 (05 step 13) */

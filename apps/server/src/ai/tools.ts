@@ -2,6 +2,7 @@
 // 确认），执行一律从出口走（outlet.ts），停止和超时时立刻返回。给模型看的文字用英文，和仓库里其他提示词一致。
 import type {
   AiActionTier,
+  AiCardField,
   AiEffectClass,
   AiSessionKind,
   AiTaintSource,
@@ -19,6 +20,7 @@ import {
   type ToolRegistration,
 } from '@cloudcraft/durable-session';
 import type { Db, Orm } from '../db/client.ts';
+import { redact } from '../db/write.ts';
 import {
   ApprovalSettled,
   APPROVAL_KEY,
@@ -70,6 +72,8 @@ export interface AiTool {
   taints?: AiTaintSource;
   /** 确认卡上的「要做什么」，按参数生成 */
   describe(args: object): string;
+  /** 确认卡上分行写的：发到、内容、第几轮……；label 已经是给人看的话 */
+  fields?(args: object): AiCardField[];
   /** text 给模型，cards 给人看、模型看不到 */
   run(
     args: object,
@@ -79,9 +83,10 @@ export interface AiTool {
 
 /** 写工具用：参数类型跟着 `parameters` 走（pi-durable 调用前按它校验） */
 export const defineAiTool = <P extends object>(
-  t: Omit<AiTool, 'parameters' | 'describe' | 'run' | 'classify'> & {
+  t: Omit<AiTool, 'parameters' | 'describe' | 'run' | 'classify' | 'fields'> & {
     parameters: ToolRegistration<P>['parameters'];
     describe(args: ToolArgs<P>): string;
+    fields?(args: ToolArgs<P>): AiCardField[];
     classify?(args: ToolArgs<P>, who: AiToolWho): ActionClass | Promise<ActionClass>;
     run(args: ToolArgs<P>, call: AiToolCall): ReturnType<AiTool['run']>;
   },
@@ -229,14 +234,21 @@ export const toolGate = (tools: readonly AiTool[], d: ToolDeps) =>
       if (!tool) return undefined;
       const leave = await d.door.enter(context.abortSignal);
       try {
-        return await decide(tool, call.arguments, d, api, context);
+        return await decide(tool, call, d, api, context);
       } finally {
         leave();
       }
     },
   });
 
-async function decide(tool: AiTool, args: object, d: ToolDeps, api: HookApi, context: Context) {
+async function decide(
+  tool: AiTool,
+  call: { id: string; arguments: object },
+  d: ToolDeps,
+  api: HookApi,
+  context: Context,
+) {
+  const args = call.arguments;
   // 已经交给 pi-durable、等这一批工具结束再读的插话
   const inbox = await api.snapshot(InboxDoc, api.conversationId, context);
   if (inbox?.items.some((i) => i.mode === 'steer')) return { block: NOT_RUN.interjected };
@@ -256,8 +268,15 @@ async function decide(tool: AiTool, args: object, d: ToolDeps, api: HookApi, con
   let gate: Gate = await gateNow();
   // 头一回到这里：按五层规则定（卡已经出过就按卡，不再重判一次）
   if (gate.kind === 'none') {
-    const ruled = await rule(tool, args, d, session, at, live?.run?.inputs[0], () =>
-      turnWords(api, live?.run?.first, context),
+    let said: Promise<Said> | undefined;
+    const ruled = await rule(
+      tool,
+      args,
+      d,
+      session,
+      at,
+      live?.run?.inputs[0],
+      () => (said ??= turnSaid(api, live?.run?.first, call.id, context)),
     );
     if (ruled) return ruled;
     gate = await gateNow();
@@ -291,7 +310,7 @@ async function rule(
   session: AiToolSession,
   at: { sessionId: string; callKey: string },
   turn: number | undefined,
-  words: () => Promise<string>,
+  said: () => Promise<Said>,
 ): Promise<{ block: string } | null> {
   const who = {
     sessionId: session.id,
@@ -315,6 +334,8 @@ async function rule(
     toolName: tool.name,
     args,
     description: action,
+    fields: tool.fields?.(args) ?? [],
+    rationale: null,
     tier: cls.tier,
     riskLevel: HIGH_RISK.includes(cls.tier) ? 'high' : 'normal',
     policyVersion: POLICY_VERSION,
@@ -334,21 +355,32 @@ async function rule(
     const gateway = p.kind === 'review' ? await gatewayOf(tx) : null;
     if (p.kind === 'block') await recordBlock(tx, d.lease.workspaceId, g, p.tier, p.block);
     if (p.kind === 'pass') await insertCard(tx, d.lease, card({ decided: p.via }));
-    if (p.kind === 'ask')
-      await insertCard(
-        tx,
-        d.lease,
-        card({ strongAuth: p.strongAuth, taintSources: p.taint, canRemember: p.canRemember }),
-      );
     return { ...p, gateway };
   });
   if (p.kind === 'block') return { block: blockText(p.block) };
+  // 要人看的卡带上 AI 自己说的话；直接做的不读会话记录
+  if (p.kind === 'ask') {
+    const { rationale } = await said();
+    await inTx((tx) =>
+      insertCard(
+        tx,
+        d.lease,
+        card({
+          strongAuth: p.strongAuth,
+          taintSources: p.taint,
+          canRemember: p.canRemember,
+          rationale,
+        }),
+      ),
+    );
+  }
   if (p.kind !== 'review') return null;
+  const { words, rationale } = await said();
   // 自动审查只看用户原话和要做的动作（D10 第 4 层），不给工具输出和 AI 的说明；在事务外调模型
   const verdict = d.reviewer
     ? await d
         .reviewer({
-          words: await words(),
+          words,
           action: `${action}\n${tool.name} ${JSON.stringify(args)}`,
           model: p.model,
           gateway: p.gateway,
@@ -366,24 +398,40 @@ async function rule(
         d.lease,
         verdict
           ? card({ decided: 'auto_review' })
-          : card({ reviewFailed: true, canRemember: true }),
+          : card({ reviewFailed: true, canRemember: true, rationale }),
       );
   });
   return denied ? { block: blockText(denied) } : null;
 }
 
-/** 这一回合用户说的话（原话和插话），给自动审查 */
-async function turnWords(api: HookApi, first: number | undefined, context: Context) {
+interface Said {
+  /** 这一回合用户说的话（原话和插话），给自动审查 */
+  words: string;
+  /** AI 发出这个调用时自己说的话，只上卡 */
+  rationale: string | null;
+}
+
+const textOf = (c: string | readonly { type: string; text?: string }[]) =>
+  typeof c === 'string'
+    ? c
+    : c.flatMap((x) => (x.type === 'text' && x.text ? [x.text] : [])).join('\n');
+
+async function turnSaid(
+  api: HookApi,
+  first: number | undefined,
+  callId: string,
+  context: Context,
+): Promise<Said> {
   const entries = await entriesSince((...a) => api.entries(...a), first as never, context);
   const said: string[] = [];
+  let rationale: string | null = null;
   for (const e of entries) {
     const m = e.model?.[0];
-    if (m?.role !== 'user') continue;
-    const c = m.content;
-    said.unshift(
-      typeof c === 'string' ? c : c.flatMap((x) => (x.type === 'text' ? [x.text] : [])).join('\n'),
-    );
+    if (m?.role === 'user') said.unshift(textOf(m.content));
+    if (m?.role === 'assistant' && m.content.some((c) => c.type === 'toolCall' && c.id === callId))
+      rationale = (redact(textOf(m.content)) as string).trim().slice(0, RATIONALE_CHARS) || null;
   }
-  return said.join('\n\n').slice(-WORDS_CHARS);
+  return { words: said.join('\n\n').slice(-WORDS_CHARS), rationale };
 }
 const WORDS_CHARS = 8_000;
+const RATIONALE_CHARS = 500;

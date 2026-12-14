@@ -233,12 +233,21 @@ export async function recordBlock(
       tier,
       actionDigest: actionDigestOf(g.tool, g.args),
       action: g.action,
-      detail: JSON.stringify(g.args).slice(0, DETAIL_CHARS),
+      detail: detailOf(g.args).slice(0, DETAIL_CHARS),
       reason: b.reason,
     })
     .onConflictDoNothing();
 }
 const DETAIL_CHARS = 2_000;
+
+/** 被拦记录里的原文：参数都是简单值时按顺序拼成一行（命令、地址照原样），有嵌套的才给 JSON */
+function detailOf(args: unknown): string {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return JSON.stringify(args);
+  const vals = Object.values(args);
+  return vals.every((v) => ['string', 'number', 'boolean'].includes(typeof v))
+    ? vals.map(String).join(' ')
+    : JSON.stringify(args);
+}
 
 /** 给模型看的被拦说明 */
 export function blockText(b: BlockDraft): string {

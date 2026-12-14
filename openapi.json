@@ -2163,6 +2163,65 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/sessions/{id}/guard": {
+      "get": {
+        "operationId": "getWorkspacesAiSessionsByIdGuard",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSessionGuard"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/capabilities": {
       "get": {
         "operationId": "getWorkspacesCapabilities",
@@ -11649,6 +11708,11 @@
         "required": [
           "id",
           "description",
+          "tool_name",
+          "tier",
+          "fields",
+          "rationale",
+          "created_at",
           "risk_level",
           "expires_at",
           "mobile_allowed",
@@ -11663,6 +11727,32 @@
             "format": "uuid"
           },
           "description": {
+            "type": "string"
+          },
+          "tool_name": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "read",
+              "workspace",
+              "beyond",
+              "external_write",
+              "irreversible"
+            ],
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiCardField"
+            }
+          },
+          "rationale": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
             "type": "string"
           },
           "risk_level": {
@@ -11812,6 +11902,7 @@
         "type": "object",
         "required": [
           "items",
+          "counts",
           "next_cursor",
           "has_more"
         ],
@@ -11820,6 +11911,21 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AiBlockedItem"
+            }
+          },
+          "counts": {
+            "type": "object",
+            "required": [
+              "rule",
+              "auto_review"
+            ],
+            "properties": {
+              "rule": {
+                "type": "integer"
+              },
+              "auto_review": {
+                "type": "integer"
+              }
             }
           },
           "next_cursor": {
@@ -11839,6 +11945,21 @@
           "in_doubt"
         ],
         "type": "string"
+      },
+      "AiCardField": {
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
       },
       "AiCommand": {
         "oneOf": [
@@ -12791,6 +12912,44 @@
           }
         }
       },
+      "AiSessionGuard": {
+        "type": "object",
+        "required": [
+          "today",
+          "settled"
+        ],
+        "properties": {
+          "today": {
+            "type": "object",
+            "required": [
+              "direct",
+              "auto_review",
+              "people",
+              "blocked"
+            ],
+            "properties": {
+              "direct": {
+                "type": "integer"
+              },
+              "auto_review": {
+                "type": "integer"
+              },
+              "people": {
+                "type": "integer"
+              },
+              "blocked": {
+                "type": "integer"
+              }
+            }
+          },
+          "settled": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiSettledCard"
+            }
+          }
+        }
+      },
       "AiSessionList": {
         "type": "object",
         "required": [
@@ -12891,6 +13050,82 @@
           },
           "updated_at": {
             "type": "string"
+          }
+        }
+      },
+      "AiSettledCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "tool_name",
+          "tier",
+          "status",
+          "decided_via",
+          "decided_by_name",
+          "at",
+          "void_reason",
+          "outcome"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": {
+            "type": "string"
+          },
+          "tool_name": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "read",
+              "workspace",
+              "beyond",
+              "external_write",
+              "irreversible"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "approved",
+              "denied",
+              "expired",
+              "voided"
+            ],
+            "type": "string"
+          },
+          "decided_via": {
+            "enum": [
+              "pc",
+              "mobile",
+              "auto_review",
+              "rule"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "decided_by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string"
+          },
+          "void_reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "outcome": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "in_doubt"
+            ],
+            "type": "string",
+            "nullable": true
           }
         }
       },
