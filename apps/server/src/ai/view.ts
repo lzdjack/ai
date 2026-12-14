@@ -119,6 +119,7 @@ export class SessionView {
           id: aiApprovals.id,
           description: aiApprovals.systemDescription,
           risk_level: aiApprovals.riskLevel,
+          mobile_allowed: aiApprovals.mobileAllowed,
           expiresAt: aiApprovals.expiresAt,
         })
         .from(aiApprovals)

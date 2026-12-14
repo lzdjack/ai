@@ -6001,5 +6001,14 @@
   "aic.rule.expiry.never": "faeccebcaa31",
   "aic.rule.expiry.today": "998708f17d65",
   "aic.rule.expiry.week": "8a241d4b64b6",
+  "m.aic.main_cap": "a6794e1dcf1d",
+  "m.aic.decide": "6391f910ce82",
+  "m.aic.list_title": "14bbff549df1",
+  "m.aic.work_sub": "d15b9bf10676",
+  "m.aic.card_pc": "585929653281",
+  "m.aic.queued_lead": "1ace483a8f91",
+  "m.aic.list_running": "a910a34c196b",
+  "m.aic.can_ask": "66f3df58b66d",
+  "m.aic.ph": "f4899be02412",
   "wb.ai.placeholder_steer": "78a2f0285e52"
 }

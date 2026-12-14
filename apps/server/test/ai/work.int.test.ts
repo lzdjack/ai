@@ -130,19 +130,25 @@ const ended = (who: Who, id: string, k: number) =>
   });
 /** 工具交回给模型的原文（界面上不显示）：模型最近一次被问时读到的全部内容 */
 const lastAsked = () => asked.at(-1)!.messages.join('\n');
-/** 等卡出来（客户端读会话时拿到），看卡上写的，在 PC 上批准；再点一次不算数 */
+/** 等卡出来（客户端读会话时拿到），看卡上写的；PC 和手机同时批准，只有一个算数，另一个知道是谁先批的 */
 const approve = async (who: Who, id: string) => {
   const card = await until('a card', async () => {
     const d = await read(who, id);
     return d.turn?.state === 'waiting' && d.approvals[0];
   });
-  expect(await decideAiCard(db, who, card.id, 'approved', waker)).toEqual({
-    status: 'done',
-    decided_by_name: null,
-  });
-  expect(await decideAiCard(db, who, card.id, 'denied', waker)).toMatchObject({
-    status: 'approved',
-  });
+  expect(card.mobile_allowed).toBe(true);
+  const both = await Promise.all([
+    decideAiCard(db, who, card.id, 'approved', 'pc', waker),
+    decideAiCard(db, who, card.id, 'approved', 'mobile', waker),
+  ]);
+  expect(both.filter((x) => x.status === 'done')).toHaveLength(1);
+  expect(both.find((x) => x.status !== 'done')).toMatchObject({ status: 'approved' });
+  // 答完马上读：worker 还没重写快照，答过的卡也不再下发，列表里等你决定的数跟着变
+  expect((await read(who, id)).approvals.map((c) => c.id)).not.toContain(card.id);
+  expect((await listAiSessions(db, who)).items.find((x) => x.id === id)?.pending_cards).toBe(0);
+  expect(
+    (await decideAiCard(db, who, card.id, 'denied', 'pc', waker)).decided_by_name,
+  ).toBeTruthy();
   return card;
 };
 const supplements = async () =>

@@ -84,8 +84,9 @@ class ApiFailure implements Exception {
   }
 }
 
-/// The change stream's socket (core/live.dart): what it says, and how to hang it up.
-typedef LiveSocket = ({Stream<Object?> messages, void Function() close});
+/// The change stream's socket (core/live.dart): what it says, what the phone says on it (the AI colleague's
+/// `ai.watch`, core/ai_colleague.dart), and how to hang it up.
+typedef LiveSocket = ({Stream<Object?> messages, void Function(Object? m) send, void Function() close});
 
 /// Which server, and (in tests) a stand-in keychain, connection and change stream.
 @immutable

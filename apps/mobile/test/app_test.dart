@@ -142,6 +142,18 @@ Future<void> _signIn(WidgetTester tester, String password) async {
   await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
   for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 50));
+  } // the first screen is the AI colleague (01 §5); the tickets are under 对话
+  await _toTickets(tester);
+}
+
+Future<void> _toTickets(WidgetTester tester) async {
+  final chat = find.byWidgetPredicate(
+    (w) => w is Semantics && w.properties.label == lookupL(const Locale('zh')).shellDockChat,
+  );
+  if (chat.evaluate().isEmpty) return;
+  await tester.tap(chat);
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
   }
 }
 

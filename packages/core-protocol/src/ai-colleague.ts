@@ -1,4 +1,5 @@
 // AI 同事底座的状态与取值（docs/06 §16.3～§16.6）：表的 CHECK 约束、worker、客户端都只认这里的列表。
+import type { AiCallOutcome, AiTurnEndReason } from './api-ai.ts';
 
 /** ai_agent_profiles.kind：个人同事一人一个，团队同事每空间一个（§16.18） */
 export const AI_AGENT_KINDS = ['personal', 'team'] as const;
@@ -90,11 +91,9 @@ export const AI_TURN_END_REASONS = [
   'no_model',
   'interrupted',
 ] as const;
-export type AiTurnEndReason = (typeof AI_TURN_END_REASONS)[number];
 
 /** 回合停下时，一个有副作用的调用怎么样了 */
 export const AI_CALL_OUTCOMES = ['done', 'failed', 'not_run', 'in_doubt'] as const;
-export type AiCallOutcome = (typeof AI_CALL_OUTCOMES)[number];
 
 /** 会话记录里「回合停下了」这条的种类和内容 */
 export const AI_TURN_END_ENTRY = 'cc.turn_end';
@@ -112,7 +111,13 @@ export interface AiSessionView {
   turn: { id: number; inputs: number[]; state: 'running' | 'waiting' } | null;
   last_end: { reason: AiTurnEndReason; detail: string | null } | null;
   queued: { turn_input: number; inbox_id: string | null }[];
-  approvals: { id: string; description: string; risk_level: string; expires_at: string }[];
+  approvals: {
+    id: string;
+    description: string;
+    risk_level: string;
+    expires_at: string;
+    mobile_allowed: boolean;
+  }[];
 }
 
 /**

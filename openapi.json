@@ -11662,7 +11662,8 @@
           "id",
           "description",
           "risk_level",
-          "expires_at"
+          "expires_at",
+          "mobile_allowed"
         ],
         "properties": {
           "id": {
@@ -11677,6 +11678,9 @@
           },
           "expires_at": {
             "type": "string"
+          },
+          "mobile_allowed": {
+            "type": "boolean"
           }
         }
       },
@@ -11718,6 +11722,15 @@
             "nullable": true
           }
         }
+      },
+      "AiCallOutcome": {
+        "enum": [
+          "done",
+          "failed",
+          "not_run",
+          "in_doubt"
+        ],
+        "type": "string"
       },
       "AiCommand": {
         "oneOf": [
@@ -12149,16 +12162,7 @@
             ],
             "properties": {
               "reason": {
-                "enum": [
-                  "stopped",
-                  "time_limit",
-                  "step_limit",
-                  "same_call_failed",
-                  "model_error",
-                  "no_model",
-                  "interrupted"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/AiTurnEndReason"
               },
               "calls": {
                 "type": "array",
@@ -12173,13 +12177,7 @@
                       "type": "string"
                     },
                     "outcome": {
-                      "enum": [
-                        "done",
-                        "failed",
-                        "not_run",
-                        "in_doubt"
-                      ],
-                      "type": "string"
+                      "$ref": "#/components/schemas/AiCallOutcome"
                     }
                   }
                 }
@@ -12202,6 +12200,13 @@
           "turn_end",
           "compaction",
           "segment"
+        ],
+        "type": "string"
+      },
+      "AiOpenTurnState": {
+        "enum": [
+          "running",
+          "waiting"
         ],
         "type": "string"
       },
@@ -12284,11 +12289,7 @@
                 "type": "integer"
               },
               "state": {
-                "enum": [
-                  "running",
-                  "waiting"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/AiOpenTurnState"
               }
             },
             "nullable": true
@@ -12300,16 +12301,7 @@
             ],
             "properties": {
               "reason": {
-                "enum": [
-                  "stopped",
-                  "time_limit",
-                  "step_limit",
-                  "same_call_failed",
-                  "model_error",
-                  "no_model",
-                  "interrupted"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/AiTurnEndReason"
               }
             },
             "nullable": true
@@ -12503,6 +12495,18 @@
           }
         },
         "additionalProperties": false
+      },
+      "AiTurnEndReason": {
+        "enum": [
+          "stopped",
+          "time_limit",
+          "step_limit",
+          "same_call_failed",
+          "model_error",
+          "no_model",
+          "interrupted"
+        ],
+        "type": "string"
       },
       "AiTurnState": {
         "enum": [

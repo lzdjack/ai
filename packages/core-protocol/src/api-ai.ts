@@ -3,6 +3,7 @@
 // 所以缺口由服务端按「上次给到第几号」补，客户端只记最后收到的号。
 import { Type, type Static } from 'typebox';
 import {
+  AI_CALL_OUTCOMES,
   AI_CONSTRAINT_SCOPES,
   AI_REJECT_REASONS,
   AI_SESSION_KINDS,
@@ -13,6 +14,17 @@ import { Nullable, Page } from './schema-kit.ts';
 const uuid = Type.String({ format: 'uuid' });
 const Text = Type.String({ minLength: 1, maxLength: 100_000 });
 const ClientMsgId = Type.String({ minLength: 1, maxLength: 100 });
+
+/** 回合停下时，一个有副作用的调用怎么样了（单独命名：手机端生成的类型不和复测的结果重名） */
+export const AiCallOutcome = Type.Enum([...AI_CALL_OUTCOMES]);
+export type AiCallOutcome = Static<typeof AiCallOutcome>;
+
+/** 回合为什么没答完就结束了 */
+export const AiTurnEndReason = Type.Enum([...AI_TURN_END_REASONS]);
+export type AiTurnEndReason = Static<typeof AiTurnEndReason>;
+
+/** 还没结束的回合：在跑，或停下等人确认卡（单独命名：手机端生成的类型不和界面库的 State 重名） */
+export const AiOpenTurnState = Type.Enum(['running', 'waiting']);
 
 export const AiTurnState = Type.Enum(['idle', 'running', 'waiting']);
 export type AiTurnState = Static<typeof AiTurnState>;
@@ -72,11 +84,11 @@ export const AiItem = Type.Object({
   /** turn_end：回合没答完就结束了，为什么、每个会改东西的调用怎么样了 */
   end: Type.Optional(
     Type.Object({
-      reason: Type.Enum([...AI_TURN_END_REASONS]),
+      reason: AiTurnEndReason,
       calls: Type.Array(
         Type.Object({
           tool: Type.String(),
-          outcome: Type.Enum(['done', 'failed', 'not_run', 'in_doubt']),
+          outcome: AiCallOutcome,
         }),
       ),
     }),
@@ -100,14 +112,16 @@ export const AiApprovalCard = Type.Object({
   description: Type.String(),
   risk_level: Type.String(),
   expires_at: Type.String(),
+  /** 手机上能不能答；不能时手机端写「到电脑上确认」（§16.10 第 1 条） */
+  mobile_allowed: Type.Boolean(),
 });
 export type AiApprovalCard = Static<typeof AiApprovalCard>;
 
 export const AiSessionDetail = Type.Object({
   session: AiSessionSummary,
   /** 正在进行的回合：编号是它第一条输入的提交编号，插话和停止带上它 */
-  turn: Nullable(Type.Object({ id: Type.Integer(), state: Type.Enum(['running', 'waiting']) })),
-  last_end: Nullable(Type.Object({ reason: Type.Enum([...AI_TURN_END_REASONS]) })),
+  turn: Nullable(Type.Object({ id: Type.Integer(), state: AiOpenTurnState })),
+  last_end: Nullable(Type.Object({ reason: AiTurnEndReason })),
   queued: Type.Array(AiQueued),
   approvals: Type.Array(AiApprovalCard),
   items: Type.Array(AiItem),

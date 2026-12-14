@@ -114,7 +114,7 @@ class PushNotifier extends Notifier<PushState> {
       // no keychain: a new id each launch, the old one ends with its session
     }
     if (id == null) {
-      id = _uuid();
+      id = newUuid();
       try {
         await store.write(key: _idKey, value: id);
       } on Object {
@@ -165,7 +165,8 @@ class PushNotifier extends Notifier<PushState> {
   }
 }
 
-String _uuid() {
+/// A random (version 4) UUID.
+String newUuid() {
   final r = Random.secure();
   final b = List<int>.generate(16, (_) => r.nextInt(256));
   b[6] = (b[6] & 0x0f) | 0x40;

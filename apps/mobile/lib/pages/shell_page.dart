@@ -22,6 +22,7 @@ import '../ui/widgets.dart';
 import 'home_page.dart';
 import 'plugin_page.dart';
 import 'release_page.dart';
+import 'ai_colleague_page.dart';
 import 'settings_page.dart';
 import 'skills_page.dart';
 import 'invite_sheet.dart';
@@ -33,7 +34,8 @@ final shellTabProvider = NotifierProvider<ShellTabNotifier, CcTab>(ShellTabNotif
 
 class ShellTabNotifier extends Notifier<CcTab> {
   @override
-  CcTab build() => CcTab.chat;
+  // 默认首屏是 AI 同事主对话 (01 §5, 2026-12-13)
+  CcTab build() => CcTab.ai;
 
   void select(CcTab t) => state = t;
 }
@@ -153,6 +155,8 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                               Navigator.of(context)
                                   .push(CupertinoPageRoute<void>(builder: (_) => SettingsPage(onUnbuilt: _soon))),
                         )
+                      : tab == CcTab.ai
+                      ? AiColleagueTab(onUnbuilt: _soon)
                       : tab == CcTab.release
                       ? ReleasesPage(onTicket: openTicket, onUnbuilt: _soon)
                       : tab == CcTab.skills

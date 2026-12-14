@@ -1,11 +1,14 @@
 // The phone without network (07 M3h) as one flow against a stand-in server and change stream: what was read is
 // kept, the app opens signed in with it when the server cannot be reached, and once it can, the change stream
 // resumes where it stopped: a removed ticket drops its kept detail, and a change of what the caller may see
-// drops the workspace's whole copy before it is read again.
+// drops the workspace's whole copy before it is read again. The AI colleague rides the same socket: one `ai.watch`
+// for every session open on the phone, its events applied, a card answered from the phone counted once.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cloudcraft/api/export.dart' show AiApprovalOutcomeStatus;
+import 'package:cloudcraft/core/ai_colleague.dart';
 import 'package:cloudcraft/core/live.dart';
 import 'package:cloudcraft/core/local_store.dart';
 import 'package:cloudcraft/core/outbox.dart';
@@ -97,6 +100,9 @@ class _Server implements HttpClientAdapter {
   final sent = <String>[];
   final tickets = {'1': '分组切换后列表卡住', '2': '导出报表时日期错一天'};
 
+  /// answers to card c1: which client, what
+  final decisions = <String>[];
+
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     if (offline) throw DioException.connectionError(requestOptions: o, reason: 'no network');
@@ -110,7 +116,30 @@ class _Server implements HttpClientAdapter {
     if (route == 'POST /v1/workspaces/ws1/tickets/1/questions/q2/answer') {
       return _json(200, _detail('1', tickets['1']!));
     }
-    if (route == 'POST /v1/workspaces/ws1/tickets/1/ai') return _json(200, {'items': <Object>[], 'busy': true});
+    // a question to the AI: the caller's topic about the ticket first, then the words into it (06 §16.9)
+    if (route == 'POST /v1/workspaces/ws1/ai/sessions' && body['work_item_id'] == '1') {
+      return _json(200, {
+        'id': 's1',
+        'kind': 'topic',
+        'title': null,
+        'parent_session_id': null,
+        'work_item_id': '1',
+        'turn_state': 'idle',
+        'pending_cards': 0,
+        'created_at': '2026-12-13T08:00:00Z',
+        'updated_at': '2026-12-13T08:00:00Z',
+      });
+    }
+    if (route == 'POST /v1/workspaces/ws1/ai/commands' && body['session_id'] == 's1') {
+      return _json(200, {'client_msg_id': body['client_msg_id'], 'status': 'accepted', 'reason': null});
+    }
+    final ai = RegExp(r'^GET /v1/workspaces/ws1/ai/sessions/(s\d)$').firstMatch(route)?.group(1);
+    if (ai != null) return _json(200, _aiDetail(ai));
+    if (route == 'POST /v1/workspaces/ws1/ai/approvals/c1/decision') {
+      decisions.add('${o.headers['x-cc-client']} ${body['decision']}');
+      // only the first answer counts (06 §16.10)
+      return _json(200, {'status': decisions.length == 1 ? 'done' : 'approved', 'decided_by_name': '小刘'});
+    }
     final id = RegExp(r'^GET /v1/workspaces/ws1/tickets/(\w+)$').firstMatch(route)?.group(1);
     if (id != null) {
       final t = tickets[id];
@@ -150,15 +179,42 @@ class _Server implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-/// The change stream: the addresses it was opened at, and what the server says on the open one.
+Map<String, Object?> _aiDetail(String id) => {
+  'session': {
+    'id': id,
+    'kind': id == 's1' ? 'main' : 'topic',
+    'title': null,
+    'parent_session_id': null,
+    'work_item_id': null,
+    'turn_state': id == 's1' ? 'waiting' : 'idle',
+    'pending_cards': id == 's1' ? 1 : 0,
+    'created_at': _now,
+    'updated_at': _now,
+  },
+  'turn': id == 's1' ? {'id': 3, 'state': 'waiting'} : null,
+  'last_end': null,
+  'queued': <Object>[],
+  'approvals': [
+    if (id == 's1')
+      {'id': 'c1', 'description': '把 M-1 打回重修', 'risk_level': 'L1', 'expires_at': _now, 'mobile_allowed': true},
+  ],
+  'items': [
+    {'id': 3, 'seq': 3, 'kind': 'user', 'text': '把 M-1 打回', 'at': _now},
+  ],
+  'has_more': false,
+  'head_seq': id == 's1' ? 5 : 2,
+};
+
+/// The change stream: the addresses it was opened at, what the server says on the open one, what the phone said.
 class _Stream {
   final urls = <Uri>[];
+  final said = <Object?>[];
   StreamController<Object?>? _open;
 
   Future<LiveSocket> connect(Uri url) async {
     urls.add(url);
     final c = _open = StreamController<Object?>();
-    return (messages: c.stream, close: () => unawaited(c.close()));
+    return (messages: c.stream, send: said.add, close: () => unawaited(c.close()));
   }
 
   Future<void> say(String op, Map<String, Object?> data) async {
@@ -346,10 +402,11 @@ void main() {
       server.offline = false;
       await app.read(ticketsProvider.notifier).reload();
       await _settle();
-      expect(server.sent.where((x) => x.startsWith('POST /v1/workspaces/ws1/tickets/1/')), [
+      expect(server.sent.where((x) => x.startsWith('POST /v1/workspaces/ws1/')), [
         'POST /v1/workspaces/ws1/tickets/1/questions/q1/answer 用普通员工',
         'POST /v1/workspaces/ws1/tickets/1/questions/q2/answer 用部门负责人',
-        'POST /v1/workspaces/ws1/tickets/1/ai 第 49 行为什么直接 return？',
+        'POST /v1/workspaces/ws1/ai/sessions',
+        'POST /v1/workspaces/ws1/ai/commands 第 49 行为什么直接 return？',
       ]);
       final left = app.read(outboxProvider).single;
       expect((left.text, left.state, left.error), ('用普通员工', QueuedState.failed, '这个问题已经有人回答了'));
@@ -363,4 +420,64 @@ void main() {
       app.dispose();
     },
   );
+
+  test('the AI colleague on the change stream: one watch for all, events applied, a card answered once', () async {
+    final server = _Server();
+    final stream = _Stream();
+    final keychain = MemoryTokenStore();
+    await keychain.write('r0');
+    final app = await _open(server, stream, LocalStore(inMemoryDatabasePath), keychain);
+    app.listen(liveProvider, (_, _) {});
+    await _settle();
+    await stream.say('hello', {'workspace_id': 'ws1', 'seq': 40});
+    Object? watched() => stream.said.whereType<Map<String, Object?>>().lastWhere((m) => m['op'] == 'ai.watch');
+
+    // the main conversation and a topic open: the socket is told both, each from where it was read
+    final main = app.listen(aiSessionProvider('s1'), (_, _) {});
+    final topic = app.listen(aiSessionProvider('s2'), (_, _) {});
+    await _settle();
+    expect(watched(), {
+      'op': 'ai.watch',
+      'sessions': [
+        {'session_id': 's1', 'last_seq': 5},
+        {'session_id': 's2', 'last_seq': 2},
+      ],
+    });
+
+    // what the AI said comes on the socket, for that session only
+    await stream.say('ai.ev', {
+      'session_id': 's1',
+      'turn': {'id': 3, 'state': 'running'},
+      'last_end': null,
+      'queued': <Object>[],
+      'approvals': <Object>[
+        {'id': 'c1', 'description': '把 M-1 打回重修', 'risk_level': 'L1', 'expires_at': _now, 'mobile_allowed': true},
+      ],
+      'items': [
+        {'id': 4, 'seq': 6, 'kind': 'assistant', 'text': '好的，等你确认。', 'at': _now},
+      ],
+      'head_seq': 6,
+    });
+    expect([for (final x in app.read(aiSessionProvider('s1')).detail!.items) x.text], ['把 M-1 打回', '好的，等你确认。']);
+    expect(app.read(aiSessionProvider('s2')).detail!.items.length, 1);
+
+    // the card answered on the phone: said to be from the phone, gone once counted; a second answer changes nothing
+    final n = app.read(aiSessionProvider('s1').notifier);
+    expect((await n.decide('c1', true)).status, AiApprovalOutcomeStatus.done);
+    expect(app.read(aiSessionProvider('s1')).detail!.approvals, isEmpty);
+    expect((await n.decide('c1', false)).status, AiApprovalOutcomeStatus.approved);
+    expect(server.decisions, ['mobile approved', 'mobile denied']);
+
+    // the topic closed: the socket is told only the main conversation is still looked at
+    topic.close();
+    await _settle();
+    expect(watched(), {
+      'op': 'ai.watch',
+      'sessions': [
+        {'session_id': 's1', 'last_seq': 6},
+      ],
+    });
+    main.close();
+    app.dispose();
+  });
 }

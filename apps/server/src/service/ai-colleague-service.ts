@@ -22,6 +22,7 @@ import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import { withWorkspaceTx, type Db, type Orm, type Tx } from '../db/client.ts';
 import {
   aiAgentProfiles,
+  aiApprovals,
   aiDurableSessions,
   aiInbox,
   aiSessions,
@@ -128,6 +129,36 @@ export async function ensureMain(db: Db, who: Who): Promise<void> {
   });
 }
 
+/**
+ * 快照里的确认卡以确认卡表为准：答过、过期、作废的卡在 worker 重写快照之前就不再下发（06 §16.10），
+ * 不然刚答完的卡会随下一次推送闪回来。卡都没了而快照还写着在等卡，回合就是接着在跑。
+ */
+async function settled(
+  orm: Orm | Tx,
+  views: (AiSessionView | null)[],
+): Promise<(AiSessionView | null)[]> {
+  const ids = views.flatMap((v) => v?.approvals?.map((c) => c.id) ?? []);
+  if (!ids.length) return views;
+  const open = new Set(
+    (
+      await orm
+        .select({ id: aiApprovals.id })
+        .from(aiApprovals)
+        .where(and(inArray(aiApprovals.id, ids), eq(aiApprovals.status, 'pending')))
+    ).map((x) => x.id),
+  );
+  return views.map((v) => {
+    if (!v?.approvals?.length) return v;
+    const approvals = v.approvals.filter((c) => open.has(c.id));
+    if (approvals.length === v.approvals.length) return v;
+    const turn = v.turn && {
+      ...v.turn,
+      state: approvals.length ? v.turn.state : ('running' as const),
+    };
+    return { ...v, turn, approvals };
+  });
+}
+
 const stateOf = (view: AiSessionView | null | undefined): AiTurnState =>
   view?.turn ? view.turn.state : 'idle';
 
@@ -175,8 +206,12 @@ export async function listAiSessions(db: Db, who: Who, cursor?: string): Promise
       .limit(PAGE + 1);
     const items = rows.slice(0, PAGE);
     const last = items.at(-1)?.s;
+    const views = await settled(
+      tx,
+      items.map((x) => x.view as AiSessionView | null),
+    );
     return {
-      items: items.map((x) => summary(x.s, x.view as AiSessionView | null)),
+      items: items.map((x, i) => summary(x.s, views[i])),
       has_more: rows.length > PAGE,
       next_cursor: rows.length > PAGE && last ? `${last.updatedAt.toISOString()}|${last.id}` : null,
     };
@@ -250,7 +285,7 @@ export async function liveState(
     .select({ view: aiSessionViews.view })
     .from(aiSessionViews)
     .where(eq(aiSessionViews.sessionId, sessionId));
-  const view = (v?.view ?? null) as AiSessionView | null;
+  const [view = null] = await settled(r.orm, [(v?.view ?? null) as AiSessionView | null]);
   const handed = (view?.queued ?? []).flatMap((x) => (x.inbox_id ? [x.inbox_id] : []));
   const rows = await r.orm
     .select({
@@ -512,18 +547,19 @@ async function firstOwnEntry(
 
 /** 全部停止（D7）：我的每个会话里正在跑的回合都停下；任务和定时随 AC6、AC7 加进来 */
 /**
- * 在 PC 上答复一张确认卡（§16.10 第 3 条）：只有第一个合格的答复算数，算数就叫醒会话。没算数时说为什么、
- * 已有结论是谁给的。手机端的答复和端的识别随手机界面一起做（访问令牌带上端类型），这里只有 PC。
+ * 答复一张确认卡（§16.10 第 3 条）：PC 和手机同时答也只有第一个合格的算数，算数就叫醒会话。没算数时说为什么、
+ * 已有结论是谁给的。`via` 由路由按客户端请求头定（和审核工单同一个头）。
  */
 export async function decideAiCard(
   db: Db,
   who: Who,
   approvalId: string,
   decision: AiApprovalDecision['decision'],
+  via: 'pc' | 'mobile',
   waker: AiWaker,
 ): Promise<AiApprovalOutcome> {
   const out = await withWorkspaceTx(db, who, (tx) =>
-    decideAiApproval(tx, { approvalId, decision, userId: who.userId, via: 'pc' }),
+    decideAiApproval(tx, { approvalId, decision, userId: who.userId, via }),
   );
   if (out.ok) {
     waker.wake(out.durableSessionId);

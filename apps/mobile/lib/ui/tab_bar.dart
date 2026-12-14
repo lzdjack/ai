@@ -11,6 +11,10 @@ import '../gen/tokens.dart';
 
 enum CcTab { ai, chat, release, plugin, skills }
 
+/// The AI's colors (定稿图 `.snd.ai`, `.aicmp::before`, the AI orb below): blue, purple, pink. Not among the tokens
+/// (tokens/theme.css), so kept here once for the tab bar and the AI colleague's pages.
+const ccAiTones = [Color(0xFF4F8BFF), Color(0xFF9B5CFF), Color(0xFFFF5FA8)];
+
 const _aiSvg =
     '<svg viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/>'
     '<path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" opacity=".8"/></svg>';
@@ -80,14 +84,7 @@ class CcDockIcon extends StatelessWidget {
                         gradient: SweepGradient(
                           startAngle: 0,
                           transform: GradientRotation(2.09), // conic-gradient(from 210deg …)
-                          colors: [
-                            Color(0xFF4F8BFF),
-                            Color(0xFF9B5CFF),
-                            Color(0xFFFF5FA8),
-                            Color(0xFFFFB14A),
-                            Color(0xFF4FD1FF),
-                            Color(0xFF4F8BFF),
-                          ],
+                          colors: [...ccAiTones, Color(0xFFFFB14A), Color(0xFF4FD1FF), Color(0xFF4F8BFF)],
                         ),
                       ),
                     ),
