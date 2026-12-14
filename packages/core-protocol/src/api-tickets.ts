@@ -1,6 +1,6 @@
 // Contracts of tickets, rounds and the delivery card (docs/06 §2.5, §3.1, §3.2, §5.7; 05 step 3).
 import { Type, type Static } from 'typebox';
-import { BotQuestionView } from './api-assistant.ts';
+import { BotQuestionView } from './api-questions.ts';
 import { AttachmentIds, TicketAttachment } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { Nullable, Page } from './schema-kit.ts';

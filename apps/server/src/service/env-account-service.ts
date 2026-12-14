@@ -424,6 +424,38 @@ export async function loginFinished(
     } as never);
 }
 
+/** What is known about a workspace's set-up without running anything. */
+export async function setupFacts(tx: Tx): Promise<HealthCheckResponse['facts']> {
+  const conns = await tx
+    .select({ name: connectors.name, status: connectors.status })
+    .from(connectors)
+    .where(and(eq(connectors.scope, 'workspace'), isNull(connectors.deletedAt)))
+    .orderBy(asc(connectors.createdAt));
+  const repoList = await repoRows(tx);
+  const rw = repoList.filter((r) => r.access_mode === 'read_write');
+  const envs = await tx
+    .select({
+      id: environments.id,
+      name: environments.name,
+      tier: environments.envTier,
+      accounts: sql<number>`(select count(*)::int from env_accounts a where a.environment_id = "environments"."id" and a.deleted_at is null)`,
+    })
+    .from(environments)
+    .where(isNull(environments.deletedAt))
+    .orderBy(asc(environments.sortOrder), asc(environments.createdAt));
+  return {
+    connectors: conns.map((c) => ({ name: c.name, enabled: c.status === 'enabled' })),
+    repos: {
+      read_write: rw.length,
+      read_only: repoList.length - rw.length,
+      not_probed: rw
+        .filter((r) => r.probe.state !== 'done' || !r.settings?.build_command)
+        .map((r) => r.path),
+    },
+    environments: envs,
+  };
+}
+
 /**
  * 「AI 体检」(01 §11 step 4): what is known without running anything, and per project one flow that
  * signs in with every account (if it has any) and then trial-builds its repos (if they are probed).
@@ -432,24 +464,7 @@ export function healthCheck(db: Db, userId: string, ws: string): Promise<HealthC
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await need(tx, userId, MANAGE);
     const startedAt = new Date().toISOString();
-    const conns = await tx
-      .select({ name: connectors.name, status: connectors.status })
-      .from(connectors)
-      .where(and(eq(connectors.scope, 'workspace'), isNull(connectors.deletedAt)))
-      .orderBy(asc(connectors.createdAt));
-    const repoList = await repoRows(tx);
-    const rw = repoList.filter((r) => r.access_mode === 'read_write');
-    const envs = await tx
-      .select({
-        id: environments.id,
-        name: environments.name,
-        tier: environments.envTier,
-        project: environments.projectId,
-        accounts: sql<number>`(select count(*)::int from env_accounts a where a.environment_id = "environments"."id" and a.deleted_at is null)`,
-      })
-      .from(environments)
-      .where(isNull(environments.deletedAt))
-      .orderBy(asc(environments.sortOrder), asc(environments.createdAt));
+    const facts = await setupFacts(tx);
     const projectIds = (
       await tx.select({ id: projects.id }).from(projects).where(isNull(projects.deletedAt))
     ).map((x) => x.id);
@@ -498,25 +513,6 @@ export function healthCheck(db: Db, userId: string, ws: string): Promise<HealthC
         }),
       });
     }
-    return {
-      started_at: startedAt,
-      facts: {
-        connectors: conns.map((c) => ({ name: c.name, enabled: c.status === 'enabled' })),
-        repos: {
-          read_write: rw.length,
-          read_only: repoList.length - rw.length,
-          not_probed: rw
-            .filter((r) => r.probe.state !== 'done' || !r.settings?.build_command)
-            .map((r) => r.path),
-        },
-        environments: envs.map((e) => ({
-          id: e.id,
-          name: e.name,
-          tier: e.tier,
-          accounts: e.accounts,
-        })),
-      },
-      flows,
-    };
+    return { started_at: startedAt, facts, flows };
   });
 }

@@ -17,7 +17,7 @@ import {
   STEP_LOG_NAME,
   type StepLog,
 } from '@cloudcraft/core-protocol';
-import { chat, ChatError } from '@cloudcraft/llm-gateway';
+import { askOnce } from '@cloudcraft/durable-session';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
@@ -41,8 +41,8 @@ import { aiModels } from './ai-settings-service.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
-import type { ModelProxy } from './model-proxy.ts';
-import { fence, logText, readEvidence } from './ticket-ai-service.ts';
+import { ModelProxyError, type ModelProxy } from './model-proxy.ts';
+import { fence, logText, readEvidence } from './ticket-material.ts';
 
 export const DELIVERY_REVIEW = 'delivery_review';
 
@@ -265,6 +265,9 @@ async function reviewOne(db: Db, o: SecondReviewSettings, lease: Lease) {
 
 type Conclusion = Omit<SecondReview, 'at' | 'error'> & { error?: string };
 
+/** the model was never reached; the message is the reason the page shows */
+class NotAsked extends Error {}
+
 /** Asks the model; whatever goes wrong is a conclusion too ("could not be run"), never an exception. */
 async function conclude(
   o: SecondReviewSettings,
@@ -286,30 +289,29 @@ async function conclude(
   // the model that made the change does not check itself
   if (model === job.card.model) return failed('same_model', model);
   const token = crypto.randomBytes(32).toString('hex');
+  const signal = AbortSignal.timeout(o.timeoutMs);
   try {
-    const opened = await o.proxy.openRound(token, {
-      max_requests: 1,
-      ...(gateway ? { gateway } : { model }),
+    const [{ port }, opened] = await Promise.all([
+      o.proxy.info(),
+      o.proxy.openRound(token, { max_requests: 1, ...(gateway ? { gateway } : { model }) }),
+    ]).catch((e: unknown) => {
+      const none = e instanceof ModelProxyError && e.status === 409;
+      throw new NotAsked(none ? 'no_model' : 'proxy_offline', { cause: e });
     });
-    const { port } = await o.proxy.info();
-    const text = await chat({
-      proxyUrl: `http://127.0.0.1:${port}/llm`,
-      token,
-      api: opened.api,
-      model: opened.model,
-      timeoutMs: o.timeoutMs,
-      request: {
-        system: SYSTEM,
-        turns: [{ role: 'user', text: job.material }],
-        maxTokens: ANSWER_TOKENS,
+    const text = await askOnce(
+      {
+        api: opened.api,
+        model: opened.model,
+        baseUrl: `http://127.0.0.1:${port}/llm`,
+        apiKey: token,
       },
-    });
+      { system: SYSTEM, text: job.material, maxTokens: ANSWER_TOKENS, signal },
+    );
     const findings = findingsOf(text, job.files);
     return findings ? { status: 'done', model, findings } : failed('answer_unreadable', model);
   } catch (e) {
-    if (e instanceof ChatError)
-      return failed(e.message === 'TimeoutError' ? 'timeout' : 'model_failed', model);
-    return failed(/: 409$/.test((e as Error).message) ? 'no_model' : 'proxy_offline', model);
+    if (e instanceof NotAsked) return failed(e.message, model);
+    return failed(signal.aborted ? 'timeout' : 'model_failed', model);
   } finally {
     await o.proxy.closeRound(token).catch(() => null);
   }

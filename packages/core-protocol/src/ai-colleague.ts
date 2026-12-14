@@ -120,6 +120,16 @@ export interface AiSessionView {
   }[];
 }
 
+/** 带着引用说的话（§16.1）：data 里是原话和引用；没带引用的就是普通的用户消息 */
+export const AI_ASK_ENTRY = 'cc.ask';
+/** 话题关于什么（§16.1）：工作项另有 work_item_id；skill 是一份 Skill，setup 是这个空间的开工向导 */
+export const AI_ABOUT_KINDS = ['skill', 'setup'] as const;
+export type AiAboutKind = (typeof AI_ABOUT_KINDS)[number];
+/** 引用能指什么：交付里的一处代码、一步的执行日志、一份 Skill、开工向导的一步 */
+export const AI_REF_KINDS = ['code', 'log', 'skill', 'setup'] as const;
+/** 开工向导的步骤 */
+export const AI_SETUP_STEPS = ['connect', 'repos', 'envs', 'check'] as const;
+
 /**
  * 「从这里分叉」开出的新话题，第一条就是它（§16.2 D7）：写明这条对话属于哪个话题、从哪个话题分出来，并把原话题
  * 里已经做过的、会改东西的调用列给模型，免得它在新话题里再做一遍。

@@ -37,7 +37,7 @@ async function translate(keys: string[]): Promise<Book> {
   const ask = Object.fromEntries(keys.map((k) => [k, zh[k]!]));
   const body = chatBody(api, model, {
     system: prompt(read('glossary.json')),
-    turns: [{ role: 'user', text: JSON.stringify(ask, null, 1) }],
+    text: JSON.stringify(ask, null, 1),
     maxTokens: 8000,
   });
   const r = await fetch(url, {

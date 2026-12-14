@@ -1851,185 +1851,6 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/assistant": {
-      "get": {
-        "operationId": "getWorkspacesAssistant",
-        "tags": [
-          "assistant"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "session_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "operationId": "postWorkspacesAssistant",
-        "tags": [
-          "assistant"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AskGlobalAiRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/assistant/actions/{id}/resolve": {
-      "post": {
-        "operationId": "postWorkspacesAssistantActionsByIdResolve",
-        "tags": [
-          "assistant"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveAssistantActionRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AssistantActionView"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/assistant/sessions": {
-      "get": {
-        "operationId": "getWorkspacesAssistantSessions",
-        "tags": [
-          "assistant"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces/{ws}/capabilities": {
       "get": {
         "operationId": "getWorkspacesCapabilities",
@@ -9268,50 +9089,6 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/skills/ai-draft": {
-      "post": {
-        "operationId": "postWorkspacesSkillsAiDraft",
-        "tags": [
-          "skills"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SkillAiRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces/{ws}/skills/read-link": {
       "post": {
         "operationId": "postWorkspacesSkillsReadLink",
@@ -9703,114 +9480,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TicketDetail"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/workspaces/{ws}/tickets/{id}/ai": {
-      "get": {
-        "operationId": "getWorkspacesTicketsByIdAi",
-        "tags": [
-          "tickets"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TicketAiThread"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "operationId": "postWorkspacesTicketsByIdAi",
-        "tags": [
-          "tickets"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AskTicketAiRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TicketAiThread"
                 }
               }
             }
@@ -11498,36 +11167,6 @@
           }
         }
       },
-      "ActionProgressStep": {
-        "type": "object",
-        "required": [
-          "key",
-          "label",
-          "status",
-          "error"
-        ],
-        "properties": {
-          "key": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "pending",
-              "running",
-              "done",
-              "failed"
-            ],
-            "type": "string"
-          },
-          "error": {
-            "type": "string",
-            "nullable": true
-          }
-        }
-      },
       "ActivateWorkflowVersionRequest": {
         "type": "object",
         "required": [
@@ -11911,6 +11550,14 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100000
+          },
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/AiRef"
+            }
           }
         }
       },
@@ -11995,6 +11642,14 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100000
+          },
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/AiRef"
+            }
           }
         }
       },
@@ -12102,6 +11757,67 @@
           }
         }
       },
+      "AiExplanation": {
+        "type": "object",
+        "required": [
+          "work_item_id",
+          "round_no",
+          "step_key",
+          "attempt_no",
+          "confirmed",
+          "unconfirmed",
+          "next_step",
+          "lines"
+        ],
+        "properties": {
+          "work_item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "round_no": {
+            "type": "integer"
+          },
+          "step_key": {
+            "type": "string"
+          },
+          "attempt_no": {
+            "type": "integer"
+          },
+          "confirmed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unconfirmed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "next_step": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "from",
+                "to"
+              ],
+              "properties": {
+                "from": {
+                  "type": "integer"
+                },
+                "to": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
       "AiItem": {
         "type": "object",
         "required": [
@@ -12128,6 +11844,12 @@
             "type": "string",
             "nullable": true
           },
+          "refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiRef"
+            }
+          },
           "read_only": {
             "type": "boolean"
           },
@@ -12153,6 +11875,12 @@
                 "type": "boolean"
               }
             }
+          },
+          "suggestion": {
+            "$ref": "#/components/schemas/AiSuggestion"
+          },
+          "explanation": {
+            "$ref": "#/components/schemas/AiExplanation"
           },
           "end": {
             "type": "object",
@@ -12223,6 +11951,12 @@
           },
           "text": {
             "type": "string"
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiRef"
+            }
           }
         }
       },
@@ -12261,6 +11995,68 @@
           "converted"
         ],
         "type": "string"
+      },
+      "AiRef": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "code",
+              "log",
+              "skill",
+              "setup"
+            ],
+            "type": "string"
+          },
+          "work_item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "round_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "location": {
+            "$ref": "#/components/schemas/ReviewLocation"
+          },
+          "step_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "attempt_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "skill_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "setup_step": {
+            "enum": [
+              "connect",
+              "repos",
+              "envs",
+              "check"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "step_title": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
       },
       "AiSessionDetail": {
         "type": "object",
@@ -12363,6 +12159,7 @@
           "title",
           "parent_session_id",
           "work_item_id",
+          "about",
           "turn_state",
           "pending_cards",
           "created_at",
@@ -12396,6 +12193,28 @@
           "work_item_id": {
             "type": "string",
             "format": "uuid",
+            "nullable": true
+          },
+          "about": {
+            "type": "object",
+            "required": [
+              "kind",
+              "skill_id"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "skill",
+                  "setup"
+                ],
+                "type": "string"
+              },
+              "skill_id": {
+                "type": "string",
+                "format": "uuid",
+                "nullable": true
+              }
+            },
             "nullable": true
           },
           "turn_state": {
@@ -12495,6 +12314,36 @@
           }
         },
         "additionalProperties": false
+      },
+      "AiSuggestion": {
+        "type": "object",
+        "required": [
+          "skill_id",
+          "rev",
+          "name",
+          "description",
+          "body"
+        ],
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rev": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "body": {
+            "type": "string"
+          }
+        }
       },
       "AiTurnEndReason": {
         "enum": [
@@ -12647,298 +12496,6 @@
           }
         }
       },
-      "AskGlobalAiRequest": {
-        "type": "object",
-        "required": [
-          "text"
-        ],
-        "properties": {
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          },
-          "session_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "new_session": {
-            "type": "boolean"
-          }
-        }
-      },
-      "AskTicketAiRequest": {
-        "type": "object",
-        "required": [
-          "text"
-        ],
-        "properties": {
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          },
-          "attachment_ids": {
-            "type": "array",
-            "maxItems": 6,
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        }
-      },
-      "AssistantActionItem": {
-        "type": "object",
-        "required": [
-          "target_id",
-          "label",
-          "included",
-          "off_target",
-          "result",
-          "error"
-        ],
-        "properties": {
-          "target_id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "included": {
-            "type": "boolean"
-          },
-          "off_target": {
-            "type": "boolean"
-          },
-          "result": {
-            "enum": [
-              "pending",
-              "done",
-              "failed",
-              "skipped"
-            ],
-            "type": "string"
-          },
-          "error": {
-            "type": "string",
-            "nullable": true
-          },
-          "output": {
-            "type": "string"
-          },
-          "how": {
-            "$ref": "#/components/schemas/BotInstructWay"
-          }
-        }
-      },
-      "AssistantActionView": {
-        "type": "object",
-        "required": [
-          "id",
-          "action_type",
-          "status",
-          "comment",
-          "items",
-          "expires_at",
-          "token",
-          "drifted"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "action_type": {
-            "enum": [
-              "review_reject",
-              "bot_instruct",
-              "plugin_call"
-            ],
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "pending",
-              "executed",
-              "partial_failed",
-              "expired",
-              "cancelled"
-            ],
-            "type": "string"
-          },
-          "comment": {
-            "type": "string",
-            "nullable": true
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AssistantActionItem"
-            }
-          },
-          "plugin": {
-            "$ref": "#/components/schemas/AssistantPluginCall"
-          },
-          "expires_at": {
-            "type": "string"
-          },
-          "token": {
-            "type": "string",
-            "nullable": true
-          },
-          "drifted": {
-            "type": "boolean"
-          }
-        }
-      },
-      "AssistantMessage": {
-        "type": "object",
-        "required": [
-          "id",
-          "role",
-          "blocks",
-          "status",
-          "error",
-          "created_at"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "role": {
-            "enum": [
-              "user",
-              "assistant"
-            ],
-            "type": "string"
-          },
-          "blocks": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MessageBlock"
-            }
-          },
-          "status": {
-            "enum": [
-              "pending",
-              "committed",
-              "failed"
-            ],
-            "type": "string"
-          },
-          "error": {
-            "type": "string",
-            "nullable": true
-          },
-          "created_at": {
-            "type": "string"
-          }
-        }
-      },
-      "AssistantPluginCall": {
-        "type": "object",
-        "required": [
-          "module_name",
-          "title",
-          "read_only",
-          "about",
-          "arguments",
-          "running"
-        ],
-        "properties": {
-          "module_name": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "read_only": {
-            "type": "boolean"
-          },
-          "about": {
-            "enum": [
-              "ticket",
-              "project"
-            ],
-            "type": "string"
-          },
-          "arguments": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "name",
-                "value"
-              ],
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "value": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "running": {
-            "type": "boolean"
-          }
-        }
-      },
-      "AssistantTicketRow": {
-        "type": "object",
-        "required": [
-          "id",
-          "no",
-          "external_key",
-          "title",
-          "status",
-          "priority",
-          "current_round",
-          "project_name",
-          "is_assignee",
-          "waiting_on_me"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "no": {
-            "type": "string"
-          },
-          "external_key": {
-            "type": "string",
-            "nullable": true
-          },
-          "title": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "priority": {
-            "type": "string"
-          },
-          "current_round": {
-            "type": "integer"
-          },
-          "project_name": {
-            "type": "string",
-            "nullable": true
-          },
-          "is_assignee": {
-            "type": "boolean"
-          },
-          "waiting_on_me": {
-            "enum": [
-              "retest",
-              "merge_review"
-            ],
-            "type": "string",
-            "nullable": true
-          }
-        }
-      },
       "AttachReposRequest": {
         "type": "object",
         "required": [
@@ -13016,14 +12573,6 @@
             "type": "boolean"
           }
         }
-      },
-      "BotInstructWay": {
-        "enum": [
-          "supplement",
-          "reject",
-          "retry"
-        ],
-        "type": "string"
       },
       "BotQuestionView": {
         "type": "object",
@@ -13548,70 +13097,6 @@
         },
         "additionalProperties": false
       },
-      "Citation": {
-        "type": "object",
-        "required": [
-          "ref",
-          "kind",
-          "label",
-          "round_no",
-          "target",
-          "lines"
-        ],
-        "properties": {
-          "ref": {
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/CitationKind"
-          },
-          "label": {
-            "type": "string"
-          },
-          "round_no": {
-            "type": "integer",
-            "nullable": true
-          },
-          "target": {
-            "type": "string",
-            "nullable": true
-          },
-          "lines": {
-            "type": "object",
-            "required": [
-              "from",
-              "to"
-            ],
-            "properties": {
-              "from": {
-                "type": "integer"
-              },
-              "to": {
-                "type": "integer"
-              }
-            },
-            "nullable": true
-          },
-          "ticket_id": {
-            "type": "string",
-            "nullable": true
-          }
-        }
-      },
-      "CitationKind": {
-        "enum": [
-          "ticket",
-          "delivery",
-          "review",
-          "diff",
-          "log",
-          "evidence",
-          "question",
-          "release",
-          "intake"
-        ],
-        "type": "string"
-      },
       "CollectStatus": {
         "type": "object",
         "required": [
@@ -13895,6 +13380,13 @@
           "work_item_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "skill_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "setup": {
+            "type": "boolean"
           }
         }
       },
@@ -16657,281 +16149,6 @@
           "restart_from": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,39}$"
-          }
-        }
-      },
-      "MessageBlock": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/MessageBlockText"
-          },
-          {
-            "$ref": "#/components/schemas/MessageBlockCitations"
-          },
-          {
-            "$ref": "#/components/schemas/MessageBlockTicketList"
-          },
-          {
-            "$ref": "#/components/schemas/MessageBlockActionProgress"
-          },
-          {
-            "$ref": "#/components/schemas/MessageBlockCodeRef"
-          },
-          {
-            "$ref": "#/components/schemas/MessageBlockConfirmCard"
-          },
-          {
-            "$ref": "#/components/schemas/MessageBlockAttachments"
-          }
-        ],
-        "discriminator": {
-          "propertyName": "block_type",
-          "mapping": {
-            "text": "#/components/schemas/MessageBlockText",
-            "citations": "#/components/schemas/MessageBlockCitations",
-            "ticket_list": "#/components/schemas/MessageBlockTicketList",
-            "action_progress": "#/components/schemas/MessageBlockActionProgress",
-            "code_ref": "#/components/schemas/MessageBlockCodeRef",
-            "confirm_card": "#/components/schemas/MessageBlockConfirmCard",
-            "attachments": "#/components/schemas/MessageBlockAttachments"
-          }
-        }
-      },
-      "MessageBlockActionProgress": {
-        "type": "object",
-        "required": [
-          "id",
-          "fallback_text",
-          "block_type",
-          "steps"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "fallback_text": {
-            "type": "string"
-          },
-          "block_type": {
-            "type": "string",
-            "enum": [
-              "action_progress"
-            ]
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ActionProgressStep"
-            }
-          }
-        }
-      },
-      "MessageBlockAttachments": {
-        "type": "object",
-        "required": [
-          "id",
-          "fallback_text",
-          "block_type",
-          "items"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "fallback_text": {
-            "type": "string"
-          },
-          "block_type": {
-            "type": "string",
-            "enum": [
-              "attachments"
-            ]
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TicketAttachment"
-            }
-          }
-        }
-      },
-      "MessageBlockCitations": {
-        "type": "object",
-        "required": [
-          "id",
-          "fallback_text",
-          "block_type",
-          "items"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "fallback_text": {
-            "type": "string"
-          },
-          "block_type": {
-            "type": "string",
-            "enum": [
-              "citations"
-            ]
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Citation"
-            }
-          }
-        }
-      },
-      "MessageBlockCodeRef": {
-        "type": "object",
-        "required": [
-          "id",
-          "fallback_text",
-          "block_type",
-          "ticket_id",
-          "ticket_no",
-          "round_no",
-          "repo",
-          "path",
-          "lines",
-          "snippet",
-          "explanation"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "fallback_text": {
-            "type": "string"
-          },
-          "block_type": {
-            "type": "string",
-            "enum": [
-              "code_ref"
-            ]
-          },
-          "ticket_id": {
-            "type": "string"
-          },
-          "ticket_no": {
-            "type": "string"
-          },
-          "round_no": {
-            "type": "integer"
-          },
-          "repo": {
-            "type": "string"
-          },
-          "path": {
-            "type": "string"
-          },
-          "lines": {
-            "type": "object",
-            "required": [
-              "from",
-              "to"
-            ],
-            "properties": {
-              "from": {
-                "type": "integer"
-              },
-              "to": {
-                "type": "integer"
-              }
-            },
-            "nullable": true
-          },
-          "snippet": {
-            "type": "string"
-          },
-          "explanation": {
-            "type": "string"
-          }
-        }
-      },
-      "MessageBlockConfirmCard": {
-        "type": "object",
-        "required": [
-          "id",
-          "fallback_text",
-          "block_type",
-          "action_id"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "fallback_text": {
-            "type": "string"
-          },
-          "block_type": {
-            "type": "string",
-            "enum": [
-              "confirm_card"
-            ]
-          },
-          "action_id": {
-            "type": "string"
-          },
-          "action": {
-            "$ref": "#/components/schemas/AssistantActionView"
-          }
-        }
-      },
-      "MessageBlockText": {
-        "type": "object",
-        "required": [
-          "id",
-          "fallback_text",
-          "block_type",
-          "text"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "fallback_text": {
-            "type": "string"
-          },
-          "block_type": {
-            "type": "string",
-            "enum": [
-              "text"
-            ]
-          },
-          "text": {
-            "type": "string"
-          }
-        }
-      },
-      "MessageBlockTicketList": {
-        "type": "object",
-        "required": [
-          "id",
-          "fallback_text",
-          "block_type",
-          "items"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "fallback_text": {
-            "type": "string"
-          },
-          "block_type": {
-            "type": "string",
-            "enum": [
-              "ticket_list"
-            ]
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AssistantTicketRow"
-            }
           }
         }
       },
@@ -19845,27 +19062,6 @@
           }
         }
       },
-      "ResolveAssistantActionRequest": {
-        "type": "object",
-        "required": [
-          "decision",
-          "token"
-        ],
-        "properties": {
-          "decision": {
-            "type": "string",
-            "enum": [
-              "confirm",
-              "cancel"
-            ]
-          },
-          "token": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128
-          }
-        }
-      },
       "ResolveIdentityIssueRequest": {
         "oneOf": [
           {
@@ -22123,47 +21319,6 @@
         },
         "additionalProperties": false
       },
-      "SkillAiRequest": {
-        "type": "object",
-        "required": [
-          "instruction",
-          "kind"
-        ],
-        "properties": {
-          "instruction": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1000,
-            "pattern": "\\S"
-          },
-          "kind": {
-            "enum": [
-              "coding",
-              "verify"
-            ],
-            "type": "string"
-          },
-          "current": {
-            "type": "object",
-            "required": [
-              "name",
-              "body"
-            ],
-            "properties": {
-              "name": {
-                "type": "string",
-                "maxLength": 40
-              },
-              "body": {
-                "type": "string",
-                "maxLength": 20000
-              }
-            },
-            "additionalProperties": false
-          }
-        },
-        "additionalProperties": false
-      },
       "SkillDetail": {
         "type": "object",
         "required": [
@@ -23047,24 +22202,6 @@
           }
         }
       },
-      "TicketAiThread": {
-        "type": "object",
-        "required": [
-          "items",
-          "busy"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AssistantMessage"
-            }
-          },
-          "busy": {
-            "type": "boolean"
-          }
-        }
-      },
       "TicketAttachment": {
         "type": "object",
         "required": [
@@ -23814,11 +22951,6 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 365
-              },
-              "tool_search_after": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 1000
               }
             },
             "additionalProperties": false

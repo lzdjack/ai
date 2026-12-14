@@ -3,12 +3,16 @@
 // 所以缺口由服务端按「上次给到第几号」补，客户端只记最后收到的号。
 import { Type, type Static } from 'typebox';
 import {
+  AI_ABOUT_KINDS,
   AI_CALL_OUTCOMES,
   AI_CONSTRAINT_SCOPES,
+  AI_REF_KINDS,
   AI_REJECT_REASONS,
   AI_SESSION_KINDS,
+  AI_SETUP_STEPS,
   AI_TURN_END_REASONS,
 } from './ai-colleague.ts';
+import { ReviewLocation } from './api-tickets.ts';
 import { Nullable, Page } from './schema-kit.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -36,6 +40,8 @@ export const AiSessionSummary = Type.Object({
   title: Nullable(Type.String()),
   parent_session_id: Nullable(uuid),
   work_item_id: Nullable(uuid),
+  /** 关于一份 Skill 或开工向导的话题；一人一个，从原来的地方再问就回到它 */
+  about: Nullable(Type.Object({ kind: Type.Enum([...AI_ABOUT_KINDS]), skill_id: Nullable(uuid) })),
   turn_state: AiTurnState,
   /** 等你确认的卡几张 */
   pending_cards: Type.Integer(),
@@ -46,11 +52,68 @@ export type AiSessionSummary = Static<typeof AiSessionSummary>;
 export const AiSessionList = Page(AiSessionSummary);
 export type AiSessionList = Static<typeof AiSessionList>;
 
+/** 最多写一样：关于哪张单、哪份 Skill，或这个空间的开工向导 */
 export const CreateAiTopicRequest = Type.Object({
   title: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
   work_item_id: Type.Optional(uuid),
+  skill_id: Type.Optional(uuid),
+  setup: Type.Optional(Type.Boolean()),
 });
 export type CreateAiTopicRequest = Static<typeof CreateAiTopicRequest>;
+
+/**
+ * 引用（§16.1）：问的时候指着什么。只带编号和版本，内容由 AI 用工具现查，所以看到的总是它现在的样子、也不越过本人的
+ * 权限。发送时按 kind 填对应的几项，名字由服务端核对后补上。
+ */
+export const AiRef = Type.Object({
+  kind: Type.Enum([...AI_REF_KINDS]),
+  /** code、log：哪张单的第几轮 */
+  work_item_id: Type.Optional(uuid),
+  round_no: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** code：哪个文件的哪几行；text 只给人看 */
+  location: Type.Optional(ReviewLocation),
+  /** log：哪一步的第几次 */
+  step_key: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+  attempt_no: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** skill：哪份，问的时候草稿是第几版 */
+  skill_id: Type.Optional(uuid),
+  rev: Type.Optional(Type.Integer({ minimum: 0 })),
+  /** setup：向导的哪一步 */
+  setup_step: Type.Optional(Type.Enum([...AI_SETUP_STEPS])),
+  /** 服务端写的：单号或 Skill 的名字 */
+  title: Type.Optional(Type.String({ maxLength: 200 })),
+  /** 服务端写的：log 那一步自己起的名字 */
+  step_title: Type.Optional(Type.String({ maxLength: 200 })),
+});
+export type AiRef = Static<typeof AiRef>;
+const Refs = Type.Optional(Type.Array(AiRef, { minItems: 1, maxItems: 5 }));
+
+/** 建议稿（§16.1 Skills）：AI 写好的整篇，人点「用这一版」才进草稿 */
+export const AiSuggestion = Type.Object({
+  skill_id: uuid,
+  /** 照着草稿的第几版写的 */
+  rev: Type.Integer(),
+  name: Nullable(Type.String()),
+  description: Nullable(Type.String()),
+  body: Type.String(),
+});
+export type AiSuggestion = Static<typeof AiSuggestion>;
+
+/** 对一步失败的解读（§16.1 AI 解读）：是 AI 的推断，界面上和报错原文分开、标着「待核实」 */
+export const AiExplanation = Type.Object({
+  work_item_id: uuid,
+  round_no: Type.Integer(),
+  step_key: Type.String(),
+  attempt_no: Type.Integer(),
+  /** 日志里看得到的 */
+  confirmed: Type.Array(Type.String()),
+  /** 还说不准的 */
+  unconfirmed: Type.Array(Type.String()),
+  next_step: Type.String(),
+  /** 依据：日志的第几行到第几行，和页面上的行号一致 */
+  lines: Type.Array(Type.Object({ from: Type.Integer(), to: Type.Integer() })),
+});
+export type AiExplanation = Static<typeof AiExplanation>;
 
 /** 一个回答有几个版本、现在看的是第几个（从 1 数） */
 export const AiVersions = Type.Object({ at: Type.Integer(), of: Type.Integer() });
@@ -75,12 +138,17 @@ export const AiItem = Type.Object({
   text: Type.String(),
   /** 什么时候说的（用户、AI 的话和工具结果）；其余为空 */
   at: Nullable(Type.String()),
+  /** user：带着的引用 */
+  refs: Type.Optional(Type.Array(AiRef)),
   /** user：这一轮只用过只读工具，能重答；动过东西的只能分叉 */
   read_only: Type.Optional(Type.Boolean()),
   /** user：这句话之后的回答有几个版本 */
   versions: Type.Optional(Nullable(AiVersions)),
   /** tool：哪个工具、结果是否出错 */
   tool: Type.Optional(Type.Object({ name: Type.String(), failed: Type.Boolean() })),
+  /** tool：它交出来给人看的卡 */
+  suggestion: Type.Optional(AiSuggestion),
+  explanation: Type.Optional(AiExplanation),
   /** turn_end：回合没答完就结束了，为什么、每个会改东西的调用怎么样了 */
   end: Type.Optional(
     Type.Object({
@@ -104,6 +172,7 @@ export const AiQueued = Type.Object({
   /** 客户端发的编号；还没被 AI 读到的可以撤回 */
   client_msg_id: Nullable(Type.String()),
   text: Type.String(),
+  refs: Type.Optional(Type.Array(AiRef)),
 });
 
 /** 等人确认的卡（§16.10）：要做什么由系统按工具和参数写，不是 AI 的原话 */
@@ -150,10 +219,16 @@ export const AiCommand = Type.Union([
     mode: Type.Enum(['auto', 'steer', 'new_turn']),
     expected_turn_id: Type.Optional(Nullable(Type.Integer())),
     text: Text,
+    refs: Refs,
   }),
   cmd('withdraw', { session_id: uuid, target_client_msg_id: ClientMsgId }),
   cmd('stop', { session_id: uuid, turn_id: Type.Integer() }),
-  cmd('stop_and_send', { session_id: uuid, turn_id: Type.Integer(), text: Text }),
+  cmd('stop_and_send', {
+    session_id: uuid,
+    turn_id: Type.Integer(),
+    text: Text,
+    refs: Refs,
+  }),
   /** 我的所有会话里正在跑的回合都停下 */
   cmd('stop_all', {}),
   cmd('regenerate', { session_id: uuid, entry_id: Type.Integer() }),

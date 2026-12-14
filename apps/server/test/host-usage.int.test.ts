@@ -11,8 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import {
-  assistantMessages,
-  assistantSessions,
+  aiRecordEntries,
   nodeRuns,
   projects,
   roleBindings,
@@ -26,6 +25,7 @@ import { insertRow } from '../src/db/write.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../src/service/plugin-event-service.ts';
+import { newAiSession } from './ai/seed.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import {
   PLAN,
@@ -135,15 +135,29 @@ beforeAll(async () => {
   owner = signAccessToken(settings, A.userId);
   await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, async (tx, ctx) => {
     other = (await insertRow(tx, ctx, projects, { name: 'P2', slug: 'p2' })).id;
-    const s = await insertRow(tx, ctx, assistantSessions, { userId: A.userId, scope: 'global' });
-    await insertRow(tx, ctx, assistantMessages, {
-      sessionId: s.id,
-      userId: A.userId,
-      role: 'assistant',
-      model: 'fix-model',
-      usage: { input: 1_000_000, output: 0, cacheRead: 0 },
-    });
   });
+  const { durableSessionId } = await newAiSession(db, A);
+  await withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, (tx) =>
+    tx.insert(aiRecordEntries).values({
+      workspaceId: A.workspaceId,
+      durableSessionId,
+      id: 1,
+      conversationId: 1,
+      commitSeq: 1,
+      record: {
+        kind: 'pi.assistant',
+        model: [
+          {
+            role: 'assistant',
+            content: [],
+            model: 'fix-model',
+            usage: { input: 1_000_000, output: 0, cacheRead: 0 },
+            timestamp: Date.now(),
+          },
+        ],
+      },
+    }),
+  );
 });
 afterAll(async () => {
   await stopPlugins?.();

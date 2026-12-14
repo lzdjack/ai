@@ -3,7 +3,7 @@
 // 工作进程是正式代码，模型是假的。
 import crypto from 'node:crypto';
 import os from 'node:os';
-import type { AiCommand } from '@cloudcraft/core-protocol';
+import type { AiCommand, AiRef } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
@@ -22,6 +22,7 @@ import {
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
+import { createSkill, skillDetail } from '../../src/service/skill-service.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources, type Space } from '../fixtures.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
@@ -108,7 +109,7 @@ async function until<T>(
 }
 
 let n = 0;
-const say = (who: Who, sessionId: string, script: Script) =>
+const say = (who: Who, sessionId: string, script: Script, refs?: AiRef[]) =>
   aiCommand(
     db,
     who,
@@ -117,6 +118,7 @@ const say = (who: Who, sessionId: string, script: Script) =>
       session_id: sessionId,
       mode: 'auto',
       text: JSON.stringify(script),
+      ...(refs ? { refs } : {}),
       client_msg_id: `w${++n}`,
     } as AiCommand,
     waker,
@@ -216,5 +218,93 @@ describe('AI 同事替人办事', () => {
     await ended(O, main.id, 1);
     expect(lastAsked()).toMatch(/toolResult: /);
     expect(lastAsked()).not.toContain('Login button');
+  });
+
+  it('带着引用问：核对过的名字进记录，模型只拿到该读什么；看不见的、不存在的整条退回', async () => {
+    const a = await createAiTopic(db, A, { work_item_id: ticketId });
+    const before = (await read(A, a.id)).items.length;
+    const location = {
+      repo: 'demo-web',
+      path: 'src/login.tsx',
+      side: 'head',
+      line: 4,
+      end_line: 6,
+    };
+    const code = { kind: 'code', work_item_id: ticketId, round_no: 1, location } as AiRef;
+    const script = { calls: [], say: '因为要兜住空值。' };
+    await say(A, a.id, script, [code]);
+    const d = await ended(A, a.id, 4);
+    const mine = d.items.slice(before).find((x) => x.kind === 'user')!;
+    expect(mine).toMatchObject({
+      text: JSON.stringify(script),
+      refs: [{ kind: 'code', title: 'M-7' }],
+    });
+    expect(asked.at(-1)!.text).toContain(
+      '<reference read_with="read_change" ticket="M-7" round="1" file="demo-web/src/login.tsx" from="4" to="6"/>',
+    );
+    for (const bad of [
+      { ...code, work_item_id: crypto.randomUUID() },
+      { ...code, round_no: 99 },
+      { kind: 'log', work_item_id: ticketId, round_no: 1, step_key: 'fix', attempt_no: 1 },
+    ] as AiRef[])
+      await expect(say(A, a.id, script, [bad])).rejects.toMatchObject({ code: 'ai.ref_not_found' });
+    const others = (await listAiSessions(db, O)).items.find((x) => x.kind === 'main')!;
+    await expect(say(O, others.id, script, [code])).rejects.toMatchObject({
+      code: 'ai.ref_not_found',
+    });
+
+    // 重答带着原来的引用
+    await aiCommand(
+      db,
+      A,
+      { type: 'regenerate', session_id: a.id, entry_id: mine.id, client_msg_id: 'again' },
+      waker,
+    );
+    const r = await until('the second answer', async () => {
+      const x = await read(A, a.id);
+      return !x.turn && x.items.find((i) => i.versions?.of === 2) && x;
+    });
+    expect(r.items.filter((x) => x.kind === 'user').at(-1)!.refs).toHaveLength(1);
+  });
+
+  it('一份 Skill、一个空间的向导各一个话题；建议稿作为卡交给人看，什么都没存', async () => {
+    const skill = await createSkill(db, A.userId, A.workspaceId, {
+      name: 'Check twice',
+      kind: 'coding',
+      load_mode: 'on_demand',
+      body: '# Check twice\n1. Run the tests.',
+      draft: true,
+    });
+    const a = await createAiTopic(db, A, { skill_id: skill.id });
+    expect(a).toMatchObject({ title: 'Check twice', about: { kind: 'skill', skill_id: skill.id } });
+    expect((await createAiTopic(db, A, { skill_id: skill.id })).id).toBe(a.id);
+    await expect(createAiTopic(db, O, { skill_id: skill.id })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    const body = '# Check twice\n1. Run the tests.\n2. Run them again.';
+    await say(
+      A,
+      a.id,
+      { calls: [[{ name: 'suggest_skill', args: { skill: skill.id, rev: skill.rev, body } }]] },
+      [{ kind: 'skill', skill_id: skill.id }],
+    );
+    const d = await ended(A, a.id, 1);
+    expect(d.items.find((x) => x.suggestion)!.suggestion).toMatchObject({
+      skill_id: skill.id,
+      body,
+    });
+    expect(lastAsked()).toContain('This topic is about one Skill');
+    expect((await skillDetail(db, A.userId, A.workspaceId, skill.id)).latest.body).not.toContain(
+      'again',
+    );
+
+    const setup = await createAiTopic(db, A, { setup: true });
+    expect(setup.about).toEqual({ kind: 'setup', skill_id: null });
+    expect((await createAiTopic(db, A, { setup: true })).id).toBe(setup.id);
+    await say(A, setup.id, { calls: [[{ name: 'setup_status', args: {} }]] }, [
+      { kind: 'setup', setup_step: 'repos' },
+    ]);
+    await ended(A, setup.id, 1);
+    expect(lastAsked()).toContain('"own_gateway":false');
   });
 });

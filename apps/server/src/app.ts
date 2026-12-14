@@ -20,7 +20,7 @@ import { desktopUpdateRoutes, desktopWebRoutes, mobileHostRoutes } from './route
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { aiRoutes } from './routes/ai-routes.ts';
-import { assistantRoutes } from './routes/assistant-routes.ts';
+import { questionRoutes } from './routes/question-routes.ts';
 import { aiWaker } from './ai/wake.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
@@ -142,18 +142,12 @@ export function buildApp(o: {
   hostRoutes(app, o.db, evidenceDir, o.sources);
   intakeRoutes(app, o.db, o.accounts, o.sources);
   workflowRoutes(app, o.db, o.accounts);
-  skillRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
+  skillRoutes(app, o.db, o.accounts, o.sources);
   oplogRoutes(app, o.db, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, o.db, o.accounts, o.sources);
   settingsRoutes(app, o.db, o.accounts, o.sources, o.modelProxy);
-  assistantRoutes(app, o.db, o.accounts, {
-    evidenceDir,
-    proxy: o.modelProxy,
-    connectors: o.sources,
-    sources: o.sources,
-    plugins: o.plugins,
-  });
+  questionRoutes(app, o.db, o.accounts);
 
   aiRoutes(app, o.db, o.accounts, aiWaker(o.db));
 

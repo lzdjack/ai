@@ -6,11 +6,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  type AssistantActionView,
   EVIDENCE_TYPES,
   evidenceName,
   RECORDING_NAMES,
-  type GlobalAiThread,
   RUNNER_PATHS,
   STEP_LOG_NAME,
   diffName,
@@ -22,7 +20,6 @@ import {
   type RoundRecord,
   type SecondReview,
   type StepAssignment,
-  type TicketAiThread,
   type TicketDetail,
   type TicketSummary,
   CLIENT_HEADER,
@@ -33,13 +30,14 @@ import { openFromServer } from '@cloudcraft/core-protocol/envelope';
 import { botAccounts } from '../src/service/env-account-service.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
+import { workTools } from '../src/ai/work-tools.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { projects, tickets } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { reapExpiredLeases } from '../src/orchestrator/effects.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { purgeExpiredEvidence } from '../src/service/evidence-service.ts';
-import type { ModelProxy } from '../src/service/model-proxy.ts';
+import { ModelProxyError, type ModelProxy } from '../src/service/model-proxy.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { readEvalCases, replayPlanOf } from '../src/service/eval-replay-service.ts';
 import {
@@ -138,44 +136,26 @@ let runnerExecKey = '';
 const ENV_PASSWORD = 'env-pass-3f9b21';
 const envAccountRefs: string[] = [];
 const envAccountFlows: string[] = [];
-// the model behind the model proxy, for the ticket's AI: answers what `reply` says (P11c)
+// the model behind the model proxy, for the second look at a delivery: streams what `reply` says
 const modelCalls: {
-  auth: string;
   body: { model: string; messages: { role: string; content: string }[]; tools?: unknown[] };
 }[] = [];
-/** what the model replies with when it calls tools instead of answering (the global assistant) */
-class ToolUse {
-  readonly calls: [name: string, args: Record<string, unknown>][];
-  constructor(...calls: [name: string, args: Record<string, unknown>][]) {
-    this.calls = calls;
-  }
-}
-let reply = (): unknown => ({ answer: '', sources: [] });
+let reply = (): unknown => ({ findings: [] });
 let hold: Promise<void> | null = null;
 const model = http.createServer((req, res) => {
   let text = '';
   req.on('data', (d: Buffer) => (text += d.toString()));
   req.on('end', async () => {
-    modelCalls.push({ auth: req.headers.authorization ?? '', body: JSON.parse(text) });
+    modelCalls.push({ body: JSON.parse(text) });
     await hold;
-    res.setHeader('content-type', 'application/json');
-    const said = reply();
-    const message =
-      said instanceof ToolUse
-        ? {
-            role: 'assistant',
-            content: null,
-            tool_calls: said.calls.map(([name, args], i) => ({
-              id: `call_${modelCalls.length}_${i}`,
-              type: 'function',
-              function: { name, arguments: JSON.stringify(args) },
-            })),
-          }
-        : { role: 'assistant', content: JSON.stringify(said) };
-    res.end(JSON.stringify({ choices: [{ message }] }));
+    res.setHeader('content-type', 'text/event-stream');
+    const chunk = (delta: object, finish_reason: string | null) =>
+      `data: ${JSON.stringify({ id: 'r', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    res.end(
+      `${chunk({ role: 'assistant', content: JSON.stringify(reply()) }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
+    );
   });
 });
-const opened: string[] = [];
 let modelSetUp = true;
 const proxy: ModelProxy = {
   info: async () => ({
@@ -185,9 +165,8 @@ const proxy: ModelProxy = {
     key: { public_key: '', fingerprint: '' },
   }),
   try: () => Promise.reject(new Error('not used here')),
-  openRound: async (token, o) => {
-    if (!modelSetUp) throw new Error('model proxy /rounds/open: 409');
-    opened.push(token);
+  openRound: async (_token, o) => {
+    if (!modelSetUp) throw new ModelProxyError('/rounds/open', 409);
     return { api: 'openai-completions', model: o.model ?? 'server-model' };
   },
   closeRound: async () => ({ requests: 1, failed: 0, ms: 5, input: 100, output: 20, cacheRead: 0 }),
@@ -211,6 +190,26 @@ async function call(
   return { status: res.statusCode, body: res.json() as Record<string, unknown> };
 }
 const ws = () => `/v1/workspaces/${A.workspaceId}`;
+/** one tool of the AI colleague, run as this person (the confirm card before it: test/ai/work.int.test.ts) */
+async function aiTool(
+  name: string,
+  args: object,
+  who: { userId: string; workspaceId: string } = A,
+) {
+  const tool = workTools({
+    db,
+    sources,
+    plugins: undefined,
+    evidenceDir: path.join(os.tmpdir(), 'cc-evidence'),
+  }).find((x) => x.name === name)!;
+  return tool.run(args, {
+    sessionId: crypto.randomUUID(),
+    userId: who.userId,
+    workspaceId: who.workspaceId,
+    idempotencyKey: crypto.randomUUID(),
+    signal: new AbortController().signal,
+  });
+}
 const sha = () => crypto.randomBytes(20).toString('hex');
 
 beforeAll(async () => {
@@ -1696,106 +1695,47 @@ describe('Bot 提问与本单 AI（P11c）', () => {
     ]);
     await waitStatus(id, 'in_review');
 
-    // ---- the ticket's AI ----
-    const ai = (auth?: string) => call('GET', `${ws()}/tickets/${id}/ai`, undefined, auth);
-    const ask = (text: string) => call('POST', `${ws()}/tickets/${id}/ai`, { text });
-    const settled = async () => {
-      for (let i = 0; i < 100; i++) {
-        const th = (await ai()).body as unknown as TicketAiThread;
-        if (!th.busy) return th;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      throw new Error('the answer never came');
+    // ---- what the AI colleague reads of it, with the line numbers of the pages ----
+    const no = created.body.no as string;
+    const about = { ticket: no, round: 1 };
+    const whole = (await aiTool('read_ticket', { ticket: no })).text;
+    expect(whole).toContain('<material ref="');
+    expect(whole).toContain('选部门后没带子部门 id');
+    expect(whole).toContain('answer: 包含子部门');
+    const file = 'demo-web/src/GroupPicker.tsx';
+    const change = (await aiTool('read_change', { ...about, file, from: 41, to: 42 })).text;
+    expect(change).toContain('41| +  .flatMap(withChildren)');
+    expect((await aiTool('read_change', { ...about, file: 'demo-web/made/up.ts' })).text).toContain(
+      file,
+    );
+    const log = (await aiTool('read_log', { ...about, step: 'verify' })).text;
+    expect(log).toContain('1| GroupPicker.test.tsx 3 passed');
+    const why = {
+      ...about,
+      step: 'verify',
+      attempt: 1,
+      confirmed: ['3 个用例通过'],
+      unconfirmed: [],
+      next_step: '直接审核',
+      lines: [{ from: 1, to: 1 }],
     };
-    const diffRef = 'diff:1:demo-web/src/GroupPicker.tsx';
-    reply = () => ({
-      answer: '因为你答了包含子部门，所以第 41 行把子部门也展开了。',
-      sources: [
-        { ref: diffRef, lines: '41-42' },
-        { ref: 'log:1:verify' },
-        { ref: 'diff:9:made/up.ts' },
-      ],
+    expect((await aiTool('explain_failure', why)).cards!.explanation).toMatchObject({
+      work_item_id: id,
+      step_key: 'verify',
+      lines: [{ from: 1, to: 1 }],
     });
-    let release = () => {};
-    hold = new Promise<void>((r) => (release = r));
-    const first = await ask('为什么这里要加 flatMap？');
-    expect(first.status).toBe(200);
-    expect(first.body.busy).toBe(true);
-    // one question at a time
-    expect((await ask('再问一个')).status).toBe(409);
-    release();
-    let th = await settled();
-    expect(th.items.map((m) => [m.role, m.status])).toEqual([
-      ['user', 'committed'],
-      ['assistant', 'committed'],
-    ]);
-    const blocks = th.items[1]!.blocks;
-    expect(blocks[0]).toMatchObject({
-      block_type: 'text',
-      text: expect.stringContaining('子部门'),
-    });
-    // only what the server handed out stays a source, each pointing at its place
-    expect(blocks[1]).toMatchObject({
-      block_type: 'citations',
-      items: [
-        {
-          ref: diffRef,
-          kind: 'diff',
-          label: 'GroupPicker.tsx:41-42',
-          round_no: 1,
-          target: 'demo-web/src/GroupPicker.tsx',
-          lines: { from: 41, to: 42 },
-        },
-        { ref: 'log:1:verify', kind: 'log', round_no: 1, target: 'verify' },
-      ],
-    });
-    // what the model read: this ticket's change, logs, delivery and the Bot's question, as data
-    const sent = modelCalls.at(-1)!;
-    expect(sent.auth).toBe(`Bearer ${opened.at(-1)}`);
-    expect(sent.body.model).toBe('server-model');
-    const system = sent.body.messages[0]!.content;
-    expect(system).toContain(`<material ref="${diffRef}">`);
-    expect(system).toContain('.flatMap(withChildren)');
-    expect(system).toContain('GroupPicker.test.tsx 3 passed');
-    expect(system).toContain('选部门后没带子部门 id');
-    expect(system).toContain('answer: 包含子部门');
-    expect(sent.body.messages.at(-1)).toEqual({
-      role: 'user',
-      content: '为什么这里要加 flatMap？',
-    });
-
-    // the next question carries the conversation so far
-    reply = () => 'not json at all';
-    await ask('那只看本部门呢？');
-    th = await settled();
-    expect(
-      modelCalls
-        .at(-1)!
-        .body.messages.slice(1)
-        .map((m) => m.role),
-    ).toEqual(['user', 'assistant', 'user']);
-    expect(th.items[3]!.blocks).toHaveLength(1);
-
-    // nobody else reads it; with no model set up the answer fails with a reason
-    expect(((await ai(otherAuth)).body as unknown as TicketAiThread).items).toEqual([]);
-    modelSetUp = false;
-    await ask('还在吗');
-    th = await settled();
-    expect(th.items.at(-1)).toMatchObject({ status: 'failed', error: 'ticket_ai.no_model' });
-    modelSetUp = true;
-    expect(
-      (
-        await call(
-          'GET',
-          `/v1/workspaces/${(await seedSpace(db, 'tk-ai-b')).workspaceId}/tickets/${id}/ai`,
-        )
-      ).status,
-    ).toBe(404);
+    // lines the log does not have make no card
+    const off = await aiTool('explain_failure', { ...why, lines: [{ from: 1, to: 9999 }] });
+    expect(off.cards).toBeUndefined();
+    const elsewhere = await seedSpace(db, 'tk-ai-b');
+    expect((await aiTool('read_log', { ...about, step: 'verify' }, elsewhere)).text).toContain(
+      'ticket.not_found',
+    );
   });
 });
 
 describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2e）', () => {
-  it('修复中从输入框让 Bot 改做：确认后才送到正在跑的步骤，Bot 的回执显示在单子上；它带截图提问、回答存成草稿规则，启用后下一轮才用；待审核时同一句话是打回', async () => {
+  it('修复中让 Bot 改做：送到正在跑的步骤，Bot 的回执显示在单子上；它带截图提问、回答存成草稿规则，启用后下一轮才用；待审核时同一句话是打回', async () => {
     const reporter = (
       await su.query<{ id: string }>(
         `insert into users (email, display_name) values ('tk-bot-other@test.local', 'other') returning id`,
@@ -1810,7 +1750,6 @@ describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2
        select $1, $2, id from roles where workspace_id = $1 and is_owner`,
       [A.workspaceId, reporter],
     );
-    const otherAuth = `Bearer ${signAccessToken(settings, reporter)}`;
     const heartbeat = async (body: Record<string, unknown>) =>
       (await rpc(server, runnerAuth, 'heartbeatAndPoll', { free_slots: 0, leases: [], ...body }))
         .body as unknown as HeartbeatResponse;
@@ -1883,46 +1822,19 @@ describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2
     };
     const roundOf = async (n = 1) =>
       ((await call('GET', `${ws()}/tickets/${id}`)).body.rounds as Round[])[n - 1]!;
-    const say = async (text: string, auth?: string) => {
-      await call('POST', `${ws()}/tickets/${id}/ai`, { text }, auth);
-      for (let i = 0; i < 100; i++) {
-        const th = (await call('GET', `${ws()}/tickets/${id}/ai`, undefined, auth))
-          .body as unknown as TicketAiThread;
-        if (!th.busy) return th.items.at(-1)!;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      throw new Error('the answer never came');
-    };
-    const cardOf = (m: TicketAiThread['items'][number]) => {
-      const b = m.blocks.find((x) => x.block_type === 'confirm_card');
-      return b?.block_type === 'confirm_card' ? b.action! : null;
-    };
-    const confirm = (a: { id: string; token: string | null }, auth?: string) =>
-      call(
-        'POST',
-        `${ws()}/assistant/actions/${a.id}/resolve`,
-        { decision: 'confirm', token: a.token },
-        auth,
+    const tell = (round: number, instruction: string, userId = A.userId) =>
+      aiTool(
+        'tell_bot',
+        { ticket: created.body.no, round, instruction },
+        { userId, workspaceId: A.workspaceId },
       );
 
-    // ---- while it works: nothing reaches the Bot before the person confirms ----
+    // ---- while it works ----
     const words = '我已在群里和后端确认：schedule 字段会修好；前端只要兜住空值。';
-    reply = () => ({ answer: '等你确认后转给 Bot。', sources: [], bot: words });
-    const notMine = await say('让 Bot 改', otherAuth);
-    expect(cardOf(notMine)).toBeNull();
-    expect(modelCalls.at(-1)!.body.messages[0]!.content).toContain('cannot be told anything');
-    const card = cardOf(await say('告诉 Bot 前端只要兜住空值'))!;
-    expect(card).toMatchObject({
-      action_type: 'bot_instruct',
-      status: 'pending',
-      comment: words,
-      items: [{ how: 'supplement' }],
-    });
+    expect((await tell(1, words, reporter)).text).toContain('bot_instruct.not_assignee');
     const leases = [{ work_item_id: fix.work_item_id, lease_token: fix.lease_token }];
     expect((await heartbeat({ leases })).supplements).toBeUndefined();
-    expect((await confirm(card)).body.status).toBe('executed');
-    // pressing again gives the same result and sends nothing twice
-    await confirm(card);
+    expect((await tell(1, words)).text).toContain('(supplement)');
     const sent = (await heartbeat({ leases })).supplements!;
     expect(sent).toEqual([{ work_item_id: fix.work_item_id, id: expect.any(String), text: words }]);
     const note = sent[0]!.id;
@@ -1967,7 +1879,7 @@ describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2
       { id: ownShot, round_no: 1, side: 'base', name: 'base-entry.png', available: true },
     ]);
     // while it waits for the answer the Bot is not told anything else
-    expect(cardOf(await say('让 Bot 换个办法'))).toBeNull();
+    expect((await tell(1, '换个办法')).text).toContain('bot_instruct.question_open');
 
     // ---- the answer, kept as a rule ----
     const answered = await call('POST', `${ws()}/tickets/${id}/questions/${q.id}/answer`, {
@@ -2035,10 +1947,7 @@ describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2
       digests: {},
     });
     await waitStatus(id, 'in_review');
-    reply = () => ({ answer: '等你确认后打回。', sources: [], bot: '加上加载中的状态' });
-    const back = cardOf(await say('让 Bot 再加上加载中的状态'))!;
-    expect(back.items[0]!.how).toBe('reject');
-    expect((await confirm(back)).body.status).toBe('executed');
+    expect((await tell(1, '加上加载中的状态')).text).toContain('(reject)');
     const second = (await call('GET', `${ws()}/tickets/${id}`)).body;
     expect(second).toMatchObject({ status: 'fixing', current_round: 2 });
     const flow2 = (second.rounds as { flow_id: string }[])[1]!.flow_id;
@@ -2051,7 +1960,7 @@ describe('让 Bot 改做别的、提问带截图、回答存为项目规则（M2
       `select distinct client_source from events where entity_type = 'reviews' and entity_id in
        (select id from reviews where comment = '加上加载中的状态')`,
     );
-    expect(ev.rows).toEqual([{ client_source: 'ticket_ai' }]);
+    expect(ev.rows).toEqual([{ client_source: 'ai' }]);
   }, 60_000);
 });
 
@@ -2229,44 +2138,30 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
     });
     expect(linked.latest.body).toContain('密码: ********');
 
-    // drafting reads the repositories' own notes; the model's reply is only shown
-    const before = (await call('GET', sk())).body.items as unknown[];
-    reply = () => ({
-      name: '提交前自查',
-      description: '提交前',
-      body: '# 提交前自查\n1. 跑 vite build。\n密码: hunter3',
-    });
-    const at = modelCalls.length;
-    const ai = await call('POST', sk('ai-draft'), {
-      instruction: '按仓库说明写一条提交前自查',
-      kind: 'coding',
-    });
-    expect(ai.status).toBe(200);
-    expect(ai.body).toMatchObject({ name: '提交前自查' });
-    expect(ai.body.read).toEqual(['demo/demo-web/package.json']);
-    expect(ai.body.body).toContain('密码: ********');
-    expect(modelCalls[at]!.body.messages[0]!.content).toContain('vite build');
-    expect(((await call('GET', sk())).body.items as unknown[]).length).toBe(before.length);
-    const same = await call('POST', sk('ai-draft'), {
-      instruction: '改一下',
-      kind: 'coding',
-      current: { name: '提交前自查', body: ai.body.body },
-    });
-    expect(same.body.code).toBe('skill.ai_unchanged');
-
-    // taken: a draft; a round started before it is enabled goes without it, the next one carries it
-    let d = (
+    // the AI colleague reads the repositories' own notes and the draft; what it writes is a card, stored
+    // only when the page saves it
+    expect((await aiTool('read_repo_guides', {})).text).toContain('vite build');
+    const blank = (
       await call('POST', sk(), {
-        name: ai.body.name,
+        name: '提交前自查',
         kind: 'coding',
         load_mode: 'on_demand',
-        description: ai.body.description,
-        summary: ai.body.description,
-        body: ai.body.body,
+        body: '# 提交前自查',
         draft: true,
         origin: { via: 'ai' },
       })
     ).body as unknown as Detail;
+    expect((await aiTool('read_skill', { skill: '提交前自查' })).text).toContain('1| # 提交前自查');
+    const body = '# 提交前自查\n1. 跑 vite build。\n密码: hunter3';
+    const given = await aiTool('suggest_skill', { skill: blank.id, rev: blank.rev, body });
+    expect(given.cards!.suggestion).toMatchObject({ skill_id: blank.id, rev: blank.rev });
+    expect(given.cards!.suggestion!.body).toContain('密码: ********');
+    expect((await get(blank.id)).latest.body).toBe('# 提交前自查');
+    const stale = await aiTool('suggest_skill', { skill: blank.id, rev: blank.rev + 1, body });
+    expect(stale.cards).toBeUndefined();
+
+    // a draft: a round started before it is enabled goes without it, the next one carries it
+    let d = blank;
     expect(d).toMatchObject({ status: 'draft', provenance: 'ai_draft', trust_tier: 'T1' });
     const round = async (title: string) =>
       (await call('POST', `${ws()}/projects/${A.projectId}/tickets`, { title, body: 'x' })).body
@@ -3586,492 +3481,63 @@ describe('独立复核（M2g，06 §5.7）', () => {
   }, 30_000);
 });
 
-describe('全局 AI（M2d-1）', () => {
-  const G = () => `${ws()}/assistant`;
-  type Block = GlobalAiThread['items'][number]['blocks'][number];
-  const blockOf = <T extends Block['block_type']>(blocks: Block[], type: T) =>
-    blocks.find((b) => b.block_type === type) as Extract<Block, { block_type: T }> | undefined;
-
-  /** a person of A's workspace holding a built-in role in A's project only */
-  async function member(slug: string) {
-    const id = (
+describe('AI 同事查单、打回（AC3e）', () => {
+  it('只查得到有权看的单；打回按审核走，轮次不对、不是修复人的不做', async () => {
+    const other = (
       await su.query<{ id: string }>(
-        `insert into users (email, display_name) values ($1, $2) returning id`,
-        [`${slug}@test.local`, slug],
+        `insert into users (email, display_name) values ('ai-member@test.local', 'm') returning id`,
       )
     ).rows[0]!.id;
     await su.query(`insert into workspace_members (workspace_id, user_id) values ($1, $2)`, [
       A.workspaceId,
-      id,
+      other,
     ]);
+    // a built-in role in A's project only
     await su.query(
       `insert into role_bindings (workspace_id, user_id, role_id, scope_type, scope_id)
        select $1, $2, id, 'project', $3 from roles where workspace_id = $1 and key = 'member'`,
-      [A.workspaceId, id, A.projectId],
+      [A.workspaceId, other, A.projectId],
     );
-    return { id, auth: `Bearer ${signAccessToken(settings, id)}` };
-  }
-
-  const PATCH =
-    '@@ -40,3 +40,5 @@\n const ids = picked\n+  .flatMap(withChildren)\n+  .map((g) => g.id)\n return ids';
-
-  /** a ticket delivered to its creator's review */
-  async function delivered(title: string, auth?: string) {
-    const created = await call(
-      'POST',
-      `${ws()}/projects/${A.projectId}/tickets`,
-      { title, body: `${title} 的描述` },
-      auth,
-    );
-    const [id, no, flow] = ['id', 'no', 'flow_id'].map((k) => created.body[k] as string);
-    const branch = `fix/main/${no!}`;
-    const head = sha();
-    await playRound(flow!, {
-      fix: {
-        delivery: { root_cause: '没带子部门', summary: '展开子部门', verification: 'vitest' },
-        changes: [
-          {
-            repo: 'demo-web',
-            base_sha: 'b'.repeat(40),
-            head_sha: head,
-            files: ['M src/GroupPicker.tsx'],
-            added: 2,
-            deleted: 0,
-          },
-        ],
-        touched_tests: [],
-      },
-      verify: async (s) => {
-        heads.set(`21:${branch}`, head);
-        const data = Buffer.from(
-          JSON.stringify({
-            schema: 1,
-            repo: 'demo-web',
-            vs: 'base',
-            from_sha: 'b'.repeat(40),
-            to_sha: head,
-            files: [
-              {
-                path: 'src/GroupPicker.tsx',
-                status: 'M',
-                added: 2,
-                deleted: 0,
-                patch: PATCH,
-                full: false,
-                not_loaded: null,
-              },
-            ],
-          }),
-        );
-        await call(
-          'POST',
-          RUNNER_PATHS.uploadEvidence,
-          {
-            work_item_id: s.work_item_id,
-            lease_token: s.lease_token,
-            fence: s.fence,
-            name: diffName('base', 0),
-            sha256: crypto.createHash('sha256').update(data).digest('hex'),
-            content_type: EVIDENCE_TYPES.diff,
-            data_base64: data.toString('base64'),
-          },
-          runnerAuth,
-        );
-        return {
-          verdict: {
-            repro_fails_before: true,
-            repro_passes_after: true,
-            typecheck: true,
-            tests: true,
-          },
-          pushed: [{ repo: 'demo-web', branch, head_sha: head }],
-          digests: {},
-        };
-      },
-    });
-    await waitStatus(id!, 'in_review');
-    return { id: id!, no: no! };
-  }
-
-  /** asks; the model says these replies in turn. Gives the answer, and what each request held. */
-  async function ask(text: string, replies: unknown[], auth?: string, more: object = {}) {
-    const from = modelCalls.length;
-    reply = () => replies[Math.min(modelCalls.length - from, replies.length) - 1];
-    const r = await call('POST', G(), { text, ...more }, auth);
-    expect(r.status).toBe(200);
-    for (let i = 0; i < 100; i++) {
-      const th = (await call('GET', G(), undefined, auth)).body as unknown as GlobalAiThread;
-      if (!th.busy) {
-        const sent = modelCalls.slice(from).map((c) => c.body);
-        return { thread: th, answer: th.items.at(-1)!, sent };
-      }
-      await new Promise((ok) => setTimeout(ok, 50));
-    }
-    throw new Error('the answer never came');
-  }
-  const toolText = (b: { messages: { role: string; content: string }[] }) =>
-    b.messages
-      .filter((m) => m.role === 'tool')
-      .map((m) => m.content)
-      .join('\n');
-
-  it('只查得到有权看的单，回答的工单行、代码行和出处都来自查库结果；失去权限后旧回答里的也不再显示', async () => {
-    const m = await member('ga-member');
-    const own = await delivered('导出按钮没反应');
-    const theirs = await delivered('导出文件名乱码', m.auth);
+    const member = { userId: other, workspaceId: A.workspaceId };
     const hidden = await withWorkspaceTx(
       db,
       { userId: A.userId, workspaceId: A.workspaceId },
-      (tx, ctx) => insertRow(tx, ctx, projects, { name: '机密项目', slug: 'ga-secret' }),
+      (tx, ctx) => insertRow(tx, ctx, projects, { name: '机密项目', slug: 'ai-secret' }),
     );
-    const secret = (
-      await su.query<{ id: string; no: string }>(
-        `insert into tickets (workspace_id, project_id, seq_no, title, status)
-         values ($1, $2, 99001, '机密项目的导出漏洞', 'in_review') returning id, 'M-' || seq_no as no`,
-        [A.workspaceId, hidden.id],
-      )
-    ).rows[0]!;
     await su.query(
-      `insert into ticket_assignees (workspace_id, project_id, ticket_id, user_id) values ($1, $2, $3, $4)`,
-      [A.workspaceId, hidden.id, secret.id, A.userId],
+      `insert into tickets (workspace_id, project_id, seq_no, title, status)
+       values ($1, $2, 99001, '机密项目的导出漏洞', 'in_review')`,
+      [A.workspaceId, hidden.id],
     );
-
-    // 待我审核: the owner's own, not the one the member reviews; what the tools did not give drops out
-    const mine = await ask('哪几张在等我审核？', [
-      new ToolUse(['find_tickets', { waiting_for_me: 'review', mine: null }]),
-      {
-        answer: '有这些在等你审核。',
-        sources: [{ ref: `ticket:${own.no}` }, { ref: `ticket:${theirs.no}` }, { ref: 'made:up' }],
-        tickets: [own.no, secret.no, theirs.no, 'M-77777'],
-      },
-    ]);
-    expect(mine.sent).toHaveLength(2);
-    expect(mine.sent[0]!.tools).toHaveLength(5);
-    expect(toolText(mine.sent[1]!)).toContain(own.no);
-    expect(toolText(mine.sent[1]!)).not.toContain('导出文件名乱码');
-    expect(mine.answer.status).toBe('committed');
-    expect(blockOf(mine.answer.blocks, 'action_progress')!.steps).toEqual([
-      expect.objectContaining({ status: 'done', label: '查工单' }),
-    ]);
-    const rows = blockOf(mine.answer.blocks, 'ticket_list')!.items;
-    expect(rows.map((r) => r.no)).toEqual([own.no, secret.no]);
-    expect(rows[0]).toMatchObject({ id: own.id, status: 'in_review', is_assignee: true });
-    expect(blockOf(mine.answer.blocks, 'citations')!.items).toMatchObject([
-      { kind: 'ticket', ref: `ticket:${own.no}`, ticket_id: own.id },
-    ]);
-
-    // the member: their project's tickets only, whatever the model asks for
-    const seen = await ask(
-      '和导出有关的单',
-      [
-        new ToolUse(
-          ['find_tickets', { text: '导出' }],
-          ['read_ticket', { ticket: secret.no }],
-          ['list_releases', { group: 'waiting' }],
-          ['intake_status', {}],
-          ['drop_tables', {}],
-        ),
-        { answer: '有这几张。', sources: [], tickets: [own.no, theirs.no, secret.no] },
-      ],
-      m.auth,
-    );
-    const given = toolText(seen.sent[1]!);
-    expect(given).toContain('导出文件名乱码');
-    expect(given).not.toContain('机密');
-    expect(given).toContain('error: ticket.not_found');
-    expect(given).toContain('error: unknown tool');
-    expect(
-      blockOf(seen.answer.blocks, 'action_progress')!.steps.map((s) => [s.status, s.error]),
-    ).toEqual([
-      ['done', null],
-      ['failed', 'ticket.not_found'],
-      ['done', null],
-      // collecting is shown to those who may see it workspace-wide, like on its page
-      ['failed', 'auth.forbidden'],
-    ]);
-    expect(
-      blockOf(seen.answer.blocks, 'ticket_list')!
-        .items.map((r) => r.no)
-        .sort(),
-    ).toEqual([own.no, theirs.no].sort());
-
-    // collecting: how the sources are doing, and of the latest reports only what each may see
-    const conn = (
-      await su.query<{ id: string }>(
-        `insert into connectors (workspace_id, name, plugin_id, category)
-         values ($1, '收单用的 Jira', 'connector-fake', 'ticket_source') returning id`,
-        [A.workspaceId],
-      )
-    ).rows[0]!.id;
-    const report = (key: string, project_id: string | null, ticket_id: string | null) => ({
-      external_id: key,
-      key,
-      title: `${key} 的标题`,
-      project_id,
-      result: ticket_id ? 'created' : 'unmatched',
-      ticket_id,
-      missing_people: false,
+    const made = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '导出按钮没反应',
+      body: '点了没有下载',
     });
-    await su.query(
-      `insert into collect_runs (workspace_id, connector_id, finished_at, ok, items)
-       values ($1, $2, now(), true, $3)`,
-      [
-        A.workspaceId,
-        conn,
-        JSON.stringify([
-          report('GA-1', A.projectId, own.id),
-          report('GA-2', hidden.id, secret.id),
-          report('GA-3', null, null),
-        ]),
-      ],
+    const [id, no] = [made.body.id as string, made.body.no as string];
+    await playRound(made.body.flow_id as string, deliver(`fix/main/${no}`));
+    await waitStatus(id, 'in_review');
+    const found = (await aiTool('find_tickets', { text: '导出' }, member)).text;
+    expect(found).toContain('导出按钮没反应');
+    expect(found).not.toContain('机密');
+    expect((await aiTool('find_tickets', { text: '导出' })).text).toContain('机密');
+    expect((await aiTool('read_ticket', { ticket: 'M-99001' }, member)).text).toContain(
+      'ticket.not_found',
     );
-    const wide = await member('ga-wide');
-    await su.query(
-      `insert into role_bindings (workspace_id, user_id, role_id)
-       select $1, $2, id from roles where workspace_id = $1 and key = 'external_collab'`,
-      [A.workspaceId, wide.id],
+    // collecting is shown to those who may see it workspace-wide, like on its page
+    expect((await aiTool('intake_status', {}, member)).text).toContain('auth.forbidden');
+    const waiting = (await aiTool('find_tickets', { waiting_for_me: 'review' })).text;
+    expect(waiting).toContain('导出按钮没反应');
+
+    const back = { ticket: no, round: 1, comment: '只展开在用的分组' };
+    expect((await aiTool('send_back', back, member)).text).toContain('review.not_assignee');
+    expect((await aiTool('send_back', { ...back, round: 2 })).text).toContain(
+      'review.round_changed',
     );
-    const intake = [
-      new ToolUse(['intake_status', {}], ['list_releases', {}]),
-      { answer: '收单正常。', sources: [{ ref: `intake:${conn}` }] },
-    ];
-    const some = await ask('收单正常吗？', intake, wide.auth);
-    expect(toolText(some.sent[1]!)).toContain('GA-1');
-    expect(toolText(some.sent[1]!)).not.toMatch(/GA-[23]/);
-    expect(blockOf(some.answer.blocks, 'citations')!.items).toMatchObject([
-      { kind: 'intake', target: conn, label: '收单 · 收单用的 Jira' },
-    ]);
-    const all = await ask('收单正常吗？', intake, undefined, { new_session: true });
-    expect(toolText(all.sent[1]!)).toMatch(/GA-1[^]*GA-2[^]*GA-3/);
-
-    // a place in the code: the lines come from the change itself
-    const code = await ask(
-      '为什么要加 flatMap？',
-      [
-        new ToolUse(['read_ticket', { ticket: own.no }]),
-        {
-          answer: '把子部门也带上。',
-          sources: [{ ref: `${own.no}/diff:1:demo-web/src/GroupPicker.tsx`, lines: '41-42' }],
-          code_refs: [
-            {
-              ref: `${own.no}/diff:1:demo-web/src/GroupPicker.tsx`,
-              lines: '41-42',
-              explanation: '展开子部门',
-            },
-            { ref: `${own.no}/diff:1:demo-web/src/GroupPicker.tsx`, lines: '900-901' },
-            { ref: 'M-1/diff:1:made/up.ts', lines: '1-2' },
-          ],
-        },
-      ],
-      undefined,
-      { session_id: mine.thread.session_id },
-    );
-    // the conversation went on: the earlier answer is told with the tickets it listed
-    expect(code.thread.items).toHaveLength(4);
-    expect(JSON.stringify(code.sent[0]!.messages)).toContain(`[listed: ${own.no}, ${secret.no}]`);
-    expect(code.answer.blocks.filter((b) => b.block_type === 'code_ref')).toMatchObject([
-      {
-        ticket_id: own.id,
-        repo: 'demo-web',
-        path: 'src/GroupPicker.tsx',
-        lines: { from: 41, to: 42 },
-        snippet: '  .flatMap(withChildren)\n  .map((g) => g.id)',
-        explanation: '展开子部门',
-      },
-    ]);
-    expect(blockOf(code.answer.blocks, 'citations')!.items[0]).toMatchObject({
-      kind: 'diff',
-      ticket_id: own.id,
-      lines: { from: 41, to: 42 },
-    });
-
-    // conversations are their person's, and go on until someone starts a new one
-    const fresh = await ask('再问一个', [{ answer: '好。', sources: [] }], undefined, {
-      new_session: true,
-    });
-    expect(fresh.thread.items).toHaveLength(2);
-    const sessions = (await call('GET', `${G()}/sessions`)).body.items as {
-      id: string;
-      title: string;
-    }[];
-    expect(sessions.map((s) => s.title)).toEqual([
-      '再问一个',
-      '哪几张在等我审核？',
-      '收单正常吗？',
-    ]);
-    const old = `${G()}?session_id=${sessions[1]!.id}`;
-    expect((await call('GET', old)).body.items).toHaveLength(4);
-    expect((await call('GET', old, undefined, m.auth)).status).toBe(404);
-    const B = await seedSpace(db, 'ga-b');
-    const bAuth = `Bearer ${signAccessToken(settings, B.userId)}`;
-    expect((await call('GET', G(), undefined, bAuth)).status).toBe(404);
-
-    // the member loses the project: what they were shown of it is gone from their old answers
-    await su.query(`update role_bindings set deleted_at = now() where user_id = $1`, [m.id]);
-    const after = (await call('GET', G(), undefined, m.auth)).body as unknown as GlobalAiThread;
-    expect(blockOf(after.items.at(-1)!.blocks, 'ticket_list')).toBeUndefined();
-  }, 30_000);
-
-  it('打回出确认卡：确认前不执行、单变了就拒绝、重复确认只执行一次、部分失败只重试剩下的、过期和取消后不能再用', async () => {
-    const m = await member('ga-card');
-    const [a, b, c] = [
-      await delivered('卡片用例一'),
-      await delivered('卡片用例二'),
-      await delivered('卡片用例三'),
-    ];
-    const reject = (...nos: string[]) =>
-      new ToolUse(['reject_tickets', { tickets: nos, comment: '还要覆盖停用的部门' }]);
-    const cardOf = (blocks: Block[]) => blockOf(blocks, 'confirm_card')!.action!;
-    const resolve = (
-      card: AssistantActionView,
-      decision = 'confirm',
-      auth?: string,
-      token?: string,
-    ) =>
-      call(
-        'POST',
-        `${G()}/actions/${card.id}/resolve`,
-        { decision, token: token ?? card.token ?? 'none' },
-        auth,
-      );
-    const ticket = async (id: string) =>
-      (await call('GET', `${ws()}/tickets/${id}`)).body as {
-        status: string;
-        current_round: number;
-      };
-    const reviewsOf = async (id: string) =>
-      (
-        await su.query<{ n: number }>(
-          `select count(*)::int as n from reviews rv join rounds r on r.id = rv.round_id where r.ticket_id = $1`,
-          [id],
-        )
-      ).rows[0]!.n;
-
-    // the turn stops at the request: one model call, a card, nothing run
-    const first = await ask(`把 ${a.no} 打回`, [reject(a.no)], undefined, { new_session: true });
-    expect(first.sent).toHaveLength(1);
-    const card = cardOf(first.answer.blocks);
-    expect(card).toMatchObject({
-      status: 'pending',
-      comment: '还要覆盖停用的部门',
-      drifted: false,
-      items: [{ target_id: a.id, included: true, off_target: false, result: 'pending' }],
-    });
-    expect((await ticket(a.id)).status).toBe('in_review');
-    // only its person, only with the card's own token; the token is nowhere in the database
-    expect((await resolve(card, 'confirm', m.auth)).status).toBe(404);
-    expect((await resolve(card, 'confirm', undefined, 'x'.repeat(43))).status).toBe(403);
-    const stored = await su.query(`select * from assistant_actions where id = $1`, [card.id]);
-    expect(JSON.stringify(stored.rows)).not.toContain(card.token);
-
-    // asking again in words gives the same card, and the model reads that nothing has run
-    const again = await ask('打回啊', [reject(a.no)]);
-    expect(cardOf(again.answer.blocks).id).toBe(card.id);
-    expect(JSON.stringify(again.sent[0]!.messages)).toContain('[card review_reject: pending;');
-    expect(JSON.stringify(again.sent[0]!.messages)).not.toContain(card.token);
-
-    // the ticket changed in the meantime: the card says so, and confirming is refused for good
-    await su.query(`update tickets set title = '卡片用例一（改过）', rev = rev + 1 where id = $1`, [
-      a.id,
-    ]);
-    const now = (await call('GET', G())).body as unknown as GlobalAiThread;
-    expect(cardOf(now.items.at(-1)!.blocks).drifted).toBe(true);
-    const refused = await resolve(card);
-    expect([refused.status, refused.body.code]).toEqual([409, 'assistant_action.changed']);
-    expect((await resolve(card)).status).not.toBe(200);
-    expect(await ticket(a.id)).toMatchObject({ status: 'in_review', current_round: 1 });
-    expect(await reviewsOf(a.id)).toBe(0);
-
-    // a fresh card: confirmed twice at once, it runs once
-    const second = cardOf((await ask(`再打回 ${a.no}`, [reject(a.no)])).answer.blocks);
-    expect(second.id).not.toBe(card.id);
-    const both = await Promise.all([resolve(second), resolve(second)]);
-    expect(both.map((r) => [r.status, r.body.status])).toEqual([
-      [200, 'executed'],
-      [200, 'executed'],
-    ]);
-    expect((await resolve(second)).status).toBe(200);
-    expect(await ticket(a.id)).toMatchObject({ status: 'fixing', current_round: 2 });
-    expect(await reviewsOf(a.id)).toBe(1);
-    const ev = await su.query<{ client_source: string; request_id: string; actor_user_id: string }>(
-      `select e.client_source, e.request_id, e.actor_user_id from events e
-         join reviews rv on rv.id = e.entity_id join rounds r on r.id = rv.round_id
-        where r.ticket_id = $1`,
-      [a.id],
-    );
-    expect(ev.rows).toEqual([
-      {
-        client_source: 'global_ai',
-        request_id: (
-          await su.query<{ op_id: string }>(`select op_id from assistant_actions where id = $1`, [
-            second.id,
-          ])
-        ).rows[0]!.op_id,
-        actor_user_id: A.userId,
-      },
-    ]);
-
-    // not in review any more: no card, the model is told why and answers
-    const none = await ask(`把 ${a.no} 打回`, [
-      reject(a.no),
-      { answer: '它已经在修了。', sources: [] },
-    ]);
-    expect(blockOf(none.answer.blocks, 'confirm_card')).toBeUndefined();
-    expect(toolText(none.sent[1]!)).toContain('review.not_in_review');
-    expect(JSON.stringify(none.sent[0]!.messages)).toContain('[card review_reject: executed;');
-
-    // several at once: one fails, the other stays done; a new token runs only what is left
-    const batch = cardOf((await ask(`把 ${b.no} 打回`, [reject(b.no, c.no, a.no)])).answer.blocks);
-    expect(batch.items.map((i) => [i.target_id, i.included, i.off_target, i.error])).toEqual([
-      [b.id, true, false, null],
-      [c.id, true, true, null],
-      [a.id, false, true, 'review.not_in_review'],
-    ]);
-    const gone = await su.query(
-      `delete from ticket_assignees where ticket_id = $1 and user_id = $2
-       returning workspace_id, project_id, ticket_id, user_id`,
-      [c.id, A.userId],
-    );
-    const part = (await resolve(batch)).body as unknown as AssistantActionView;
-    expect(part.status).toBe('partial_failed');
-    expect(part.items.map((i) => [i.result, i.error])).toEqual([
-      ['done', null],
-      ['failed', 'review.not_assignee'],
-      ['skipped', 'review.not_in_review'],
-    ]);
-    expect(part.token).not.toBe(batch.token);
-    expect((await resolve(batch)).status).toBe(403);
-    const g = gone.rows[0] as Record<string, string>;
-    await su.query(
-      `insert into ticket_assignees (workspace_id, project_id, ticket_id, user_id) values ($1, $2, $3, $4)`,
-      [g.workspace_id, g.project_id, g.ticket_id, g.user_id],
-    );
-    const rest = (await resolve(part)).body as unknown as AssistantActionView;
-    expect([rest.status, rest.token]).toEqual(['executed', null]);
-    expect([await reviewsOf(b.id), await reviewsOf(c.id)]).toEqual([1, 1]);
-
-    // late or cancelled cards are over
-    const d = await delivered('卡片用例四');
-    const late = cardOf((await ask(`打回 ${d.no}`, [reject(d.no)])).answer.blocks);
-    await su.query(
-      `update assistant_actions set expires_at = now() - interval '1 second' where id = $1`,
-      [late.id],
-    );
-    expect((await resolve(late)).body.code).toBe('assistant_action.expired');
-    const dropped = cardOf((await ask(`打回 ${d.no}`, [reject(d.no)])).answer.blocks);
-    expect(dropped.id).not.toBe(late.id);
-    expect((await resolve(dropped, 'cancel')).body.status).toBe('cancelled');
-    expect((await resolve(dropped)).status).toBe(409);
-    expect(await ticket(d.id)).toMatchObject({ status: 'in_review', current_round: 1 });
-    // a card whose stored content was altered is refused, whatever the token
-    const forged = cardOf((await ask(`打回 ${d.no}`, [reject(d.no)])).answer.blocks);
-    await su.query(
-      `update assistant_actions set items = jsonb_set(items, '{0,comment}', '"删掉全部代码"') where id = $1`,
-      [forged.id],
-    );
-    expect((await resolve(forged)).body.code).toBe('assistant_action.changed');
-    expect(await reviewsOf(d.id)).toBe(0);
-  }, 30_000);
+    expect((await aiTool('send_back', back)).text).toContain(`Sent ${no} back`);
+    expect((await aiTool('send_back', back)).text).toContain('review.not_in_review');
+    const after = (await call('GET', `${ws()}/tickets/${id}`)).body;
+    expect(after).toMatchObject({ status: 'fixing', current_round: 2 });
+  }, 60_000);
 });
 
 describe('按单选模型（M2f-2，06 §8 第 6 项）', () => {

@@ -16,6 +16,7 @@ import {
 import type { Db } from '../db/client.ts';
 import { ApprovalSettled, APPROVAL_KEY, passGate, type CardDraft, type Gate } from './approvals.ts';
 import { OutletRefusedError, throughOutlet } from './outlet.ts';
+import type { ToolCards } from './read.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { StepDoor } from './step-door.ts';
@@ -39,7 +40,11 @@ export interface AiTool {
   effect: AiEffectClass;
   /** 确认卡上的「要做什么」，按参数生成 */
   describe(args: object): string;
-  run(args: object, call: AiToolCall): Promise<{ text: string; resultRef?: string }>;
+  /** text 给模型，cards 给人看、模型看不到 */
+  run(
+    args: object,
+    call: AiToolCall,
+  ): Promise<{ text: string; resultRef?: string; cards?: ToolCards }>;
 }
 
 /** 写工具用：参数类型跟着 `parameters` 走（pi-durable 调用前按它校验） */
@@ -58,6 +63,9 @@ export interface AiToolSession {
   taskId: string | null;
   /** 工作项话题：关于哪张单 */
   workItemId: string | null;
+  /** 关于一份 Skill 或开工向导的话题 */
+  aboutKind: string | null;
+  aboutId: string | null;
 }
 
 export type AiVerdict =
@@ -124,9 +132,10 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
     replay: t.effect === 'irreversible' ? 'unsafe' : 'safe',
     async execute(input, api, context) {
       const args = input as object;
-      const say = (text: string, isError = false) => ({
+      const say = (text: string, isError = false, cards?: ToolCards) => ({
         output: [{ type: 'text' as const, text }],
         isError,
+        ...(cards ? { details: JSON.parse(JSON.stringify(cards)) as never } : {}),
       });
       const { id: sessionId, ownerUserId } = await d.session(api.conversationId);
       const approvalId = await api.memo<string>(CARD, context);
@@ -154,12 +163,13 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               idempotencyKey,
               signal,
             });
-            return { value: r.text, resultRef: r.resultRef };
+            return { value: r, resultRef: r.resultRef };
           },
         );
         // 停止和超时不等它：不理会信号的那次在后面自己做完，按认领时的令牌回报结果
         work.catch(() => {});
-        return say(await Promise.race([work, aborted(signal)]));
+        const r = await Promise.race([work, aborted(signal)]);
+        return say(r.text, false, r.cards);
       } catch (e) {
         if (e instanceof OutletRefusedError && e.answer !== 'lease_lost')
           return say(REFUSED[e.answer], true);

@@ -16,6 +16,7 @@ import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { effectPolicy } from '../../src/ai/tools.ts';
 import { startAiWorker } from '../../src/ai/worker.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
+import { assistantUsageSince } from '../../src/repo/ai-repo.ts';
 import { notifications } from '../../src/realtime/notifications.ts';
 import { modelProxy } from '../../src/service/model-proxy.ts';
 import { createTestDb, type TestDb } from '../db.ts';
@@ -292,6 +293,14 @@ it.each(Object.keys(PROTOCOLS) as Api[])(
     expect(seen[0]!.body).toContain('"lookup"');
   },
 );
+
+it('用量按天按模型从会话记录里合计', async () => {
+  const day = await withWorkspaceTx(db, S, (tx) =>
+    assistantUsageSince(tx, new Date(Date.now() - 3_600_000).toISOString(), 'Asia/Shanghai'),
+  );
+  // 上面三种协议答过的：openai-responses 报的用量最好认
+  expect(day.reduce((n, x) => n + x.input, 0)).toBeGreaterThanOrEqual(5);
+});
 
 it('没有可用模型：不重试，原因写成没有模型；代理没起来：重试后写成模型没答上来', async () => {
   expect((await turn(await proxyProcess({}))).last_end?.reason).toBe('no_model');

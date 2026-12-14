@@ -330,32 +330,6 @@ export const SkillLinkFile = Type.Object({
 });
 export type SkillLinkFile = Static<typeof SkillLinkFile>;
 
-/** AI 帮你改 (with the rule as it stands in the editor) or AI 起草 (without). */
-export const SkillAiRequest = Type.Object(
-  {
-    instruction: Type.String({ minLength: 1, maxLength: 1000, pattern: '\\S' }),
-    kind: Type.Enum(SKILL_KINDS),
-    current: Type.Optional(
-      Type.Object(
-        { name: Type.String({ maxLength: 40 }), body: Type.String({ maxLength: 20000 }) },
-        { additionalProperties: false },
-      ),
-    ),
-  },
-  { additionalProperties: false },
-);
-export type SkillAiRequest = Static<typeof SkillAiRequest>;
-
-/** What the AI proposes; it is kept only when the person takes it. */
-export const SkillAiDraft = Type.Object({
-  name: Type.String(),
-  description: Type.String(),
-  body: Type.String(),
-  /** files of the repositories it looked at, as repository/path */
-  read: Type.Array(Type.String()),
-});
-export type SkillAiDraft = Static<typeof SkillAiDraft>;
-
 export const SkillVersionRequest = Type.Object(
   {
     body: Body,

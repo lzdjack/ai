@@ -211,6 +211,8 @@ export const conversationsOf = (tx: Orm, durableSessionId: string) =>
       kind: aiSessions.kind,
       taskId: aiSessions.taskId,
       workItemId: aiSessions.workItemId,
+      aboutKind: aiSessions.aboutKind,
+      aboutId: aiSessions.aboutId,
     })
     .from(aiSessions)
     .where(eq(aiSessions.durableSessionId, durableSessionId));

@@ -30,14 +30,7 @@ export const ACTION_KINDS = [
   'bind_change',
 ] as const;
 export const SCOPE_TYPES = ['workspace', 'project', 'org_unit', 'user'] as const;
-export const CLIENT_SOURCES = [
-  'pc_ui',
-  'mobile_ui',
-  'global_ai',
-  'ticket_ai',
-  'api',
-  'system_sync',
-] as const;
+export const CLIENT_SOURCES = ['pc_ui', 'mobile_ui', 'ai', 'api', 'system_sync'] as const;
 export const REVERT_MODES = [
   'soft_undelete',
   'version_pointer',

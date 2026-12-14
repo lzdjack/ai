@@ -4,6 +4,7 @@ import {
   createModels,
   createProvider,
   lazyStream,
+  normalizeContext,
   type Api,
   type AssistantMessageEvent,
   type Model,
@@ -30,6 +31,44 @@ export interface ModelRoute {
   apiKey: string;
   /** 这次请求结束（答完、出错、被停）时调用一次 */
   close(): void;
+}
+
+const PROVIDER = 'cloudcraft';
+const MODEL = 'default';
+/** 各家模型不一样的地方都不猜：上下文多大由设置给，钱另外按用量算 */
+const PLAIN = {
+  provider: PROVIDER,
+  reasoning: false,
+  input: ['text', 'image'] as ('text' | 'image')[],
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  contextWindow: 0,
+};
+
+/** 不进会话、没有工具的一问一答（§16.1「都走同一个模型层」）：回答的文字；没答成就抛错，到没到时间看 `signal` */
+export async function askOnce(
+  r: Omit<ModelRoute, 'close'>,
+  o: { system: string; text: string; maxTokens: number; signal: AbortSignal },
+): Promise<string> {
+  const answer = await PROTOCOLS[r.api]()
+    .streamSimple(
+      {
+        ...PLAIN,
+        id: r.model,
+        name: r.model,
+        api: r.api,
+        baseUrl: r.baseUrl,
+        maxTokens: o.maxTokens,
+      },
+      normalizeContext({
+        systemPrompt: o.system,
+        messages: [{ role: 'user', content: o.text, timestamp: Date.now() }],
+      }),
+      { apiKey: r.apiKey, maxTokens: o.maxTokens, signal: o.signal, maxRetries: 0 },
+    )
+    .result();
+  if (answer.stopReason === 'error' || answer.stopReason === 'aborted')
+    throw new Error(answer.errorMessage ?? answer.stopReason);
+  return answer.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
 }
 
 type Call = 'stream' | 'streamSimple';
@@ -73,9 +112,6 @@ export interface SessionModels {
   ref: { provider: string; modelId: string };
 }
 
-const PROVIDER = 'cloudcraft';
-const MODEL = 'default';
-
 /**
  * 把模型请求接成会话认得的那一个模型，并加两道控制：`enter` 在每次请求前调用（发版排空时用它挡住新请求），
  * 返回的函数在请求结束时调用；单次请求超过 `timeoutMs` 就断开，按可重试的错误算。
@@ -97,14 +133,11 @@ export function sessionModels(
       auth: { apiKey: { name: PROVIDER, resolve: () => Promise.resolve({ auth: {} }) } },
       models: [
         {
+          ...PLAIN,
           id: MODEL,
           name: MODEL,
-          provider: PROVIDER,
           api: 'openai-completions',
           baseUrl: '',
-          reasoning: false,
-          input: ['text', 'image'],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: o.contextWindow,
           maxTokens: o.maxTokens,
         },
