@@ -37,6 +37,7 @@ import {
 } from '@cloudcraft/workbench-ui';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  aiCalls,
   api,
   call,
   inviteCalls,
@@ -47,6 +48,7 @@ import {
 } from './api.ts';
 import { App, type AppEntry } from './app.tsx';
 import { host } from './host.ts';
+import { useLive } from './live.ts';
 import { onLink } from './links.ts';
 import { RunnerSetup, runnerLeftForLater } from './runner-setup.tsx';
 import { listenForSso, ssoCalls, ssoCameBack } from './sso.ts';
@@ -540,7 +542,8 @@ export function Root() {
     return (
       <>
         <Sealed ws={ws}>
-          <OnboardingScreen
+          <Wizard
+            ws={ws}
             calls={calls}
             initialStep={reopen?.step}
             local={localFolders}
@@ -599,4 +602,12 @@ function Sealed(p: { ws: string; children: ReactNode }) {
     );
   }, [p.ws]);
   return <SealedContext.Provider value={on}>{p.children}</SealedContext.Provider>;
+}
+
+/** 开工向导；「向导 AI 帮手」问的是这个人的 AI 同事，开着向导时才连实时通道 */
+function Wizard(p: { ws: string } & Omit<Parameters<typeof OnboardingScreen>[0], 'ai'>) {
+  const { ws, ...rest } = p;
+  const live = useLive(ws);
+  const ai = useMemo(() => ({ calls: aiCalls(ws), live }), [ws, live]);
+  return <OnboardingScreen {...rest} ai={ai} />;
 }

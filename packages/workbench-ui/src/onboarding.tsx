@@ -36,6 +36,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import logo from '@cloudcraft/ui-kit/assets/app-logo.svg';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { SetupAiDrawer, type SetupAi } from './onboarding-ai.tsx';
 import { ConnectorDrawer, RepoPickerDrawer, RepoTuneDrawer } from './onboarding-drawers.tsx';
 import { StepEnvironments } from './onboarding-env.tsx';
 import { UndoBar } from './oplog.tsx';
@@ -43,6 +44,8 @@ import { LocalFoldersCard, LocalFoldersDrawer, type LocalFoldersAccess } from '.
 import {
   BackButton,
   Footer,
+  AskAiChip,
+  AskAiContext,
   Head,
   Mark,
   STEPS,
@@ -65,9 +68,13 @@ export function OnboardingScreen(p: {
   initialStep?: number;
   /** 本机代码目录 (M3k): a personal space in a desktop client that runs this computer's executors */
   local?: LocalFoldersAccess;
+  /** 「向导 AI 帮手」问的是这个人的 AI 同事 */
+  ai: SetupAi;
 }) {
   const t = useT();
   const { calls } = p;
+  const [askAi, setAskAi] = useState(false);
+  const openAskAi = useCallback(() => setAskAi(true), []);
   const [step, setStep] = useState(p.initialStep ?? 0);
   const [allPlugins, setPlugins] = useState<PluginInfo[]>([]);
   const [modules, setModules] = useState<ModuleRow[]>([]);
@@ -189,191 +196,203 @@ export function OnboardingScreen(p: {
   const replaceRepo = (r: RepoRow) => setRepos((xs) => xs.map((x) => (x.id === r.id ? r : x)));
 
   return (
-    <div className="ob-root">
-      <div className="ob-top">
-        <img src={logo} width={40} height={40} alt="" style={{ margin: -4 }} />
-        <span className="ob-tt">
-          <b>{t('app.name')}</b>
-          <em>{t('app.name_latin')}</em>
-        </span>
-        <span className="grow" />
-        <button type="button" className="ob-later" onClick={p.onDone}>
-          {t('ob.later')}
-        </button>
-      </div>
-      <div className="ob-wz glass">
-        <aside className="ob-sl">
-          <div className="f12 t3">{t('ob.first_use')}</div>
-          <div style={{ fontSize: 21, fontWeight: 800, marginTop: 4 }}>{t('ob.title')}</div>
-          <div
-            className="f12 t2"
-            style={{ marginTop: 6, lineHeight: 1.55, whiteSpace: 'pre-line' }}
-          >
-            {t('ob.subtitle')}
-          </div>
-          <div style={{ marginTop: 22 }}>
-            {STEPS.map((s, i) => {
-              const state = i === step ? 'is-cur' : i < step ? 'is-done' : 'is-todo';
-              return (
-                <div key={s} className={`ob-st ${state}`}>
-                  <span className="ob-sc">
-                    {state === 'is-done' ? <CheckIcon width={13} height={13} /> : i + 1}
-                  </span>
-                  <div>
-                    <b>{t(`ob.${s}.name`)}</b>
-                    <em>{state === 'is-done' && summary[i] ? summary[i] : t(`ob.${s}.desc`)}</em>
+    <AskAiContext.Provider value={openAskAi}>
+      <div className="ob-root">
+        <div className="ob-top">
+          <img src={logo} width={40} height={40} alt="" style={{ margin: -4 }} />
+          <span className="ob-tt">
+            <b>{t('app.name')}</b>
+            <em>{t('app.name_latin')}</em>
+          </span>
+          <span className="grow" />
+          <button type="button" className="ob-later" onClick={p.onDone}>
+            {t('ob.later')}
+          </button>
+        </div>
+        <div className="ob-wz glass">
+          <aside className="ob-sl">
+            <div className="f12 t3">{t('ob.first_use')}</div>
+            <div style={{ fontSize: 21, fontWeight: 800, marginTop: 4 }}>{t('ob.title')}</div>
+            <div
+              className="f12 t2"
+              style={{ marginTop: 6, lineHeight: 1.55, whiteSpace: 'pre-line' }}
+            >
+              {t('ob.subtitle')}
+            </div>
+            <div style={{ marginTop: 22 }}>
+              {STEPS.map((s, i) => {
+                const state = i === step ? 'is-cur' : i < step ? 'is-done' : 'is-todo';
+                return (
+                  <div key={s} className={`ob-st ${state}`}>
+                    <span className="ob-sc">
+                      {state === 'is-done' ? <CheckIcon width={13} height={13} /> : i + 1}
+                    </span>
+                    <div>
+                      <b>{t(`ob.${s}.name`)}</b>
+                      <em>{state === 'is-done' && summary[i] ? summary[i] : t(`ob.${s}.desc`)}</em>
+                    </div>
                   </div>
-                </div>
+                );
+              })}
+            </div>
+            <div className="grow" />
+            <div className="ob-why">
+              <div className="ob-wh">
+                {step === 0 ? (
+                  <KeyIcon style={{ color: 'var(--purple)' }} />
+                ) : step === 2 ? (
+                  <ShieldIcon style={{ color: 'var(--purple)' }} />
+                ) : (
+                  <SparkleOutlineIcon style={{ color: 'var(--purple)' }} />
+                )}
+                {t(`ob.${STEPS[step]}.why.title`)}
+              </div>
+              {t(`ob.${STEPS[step]}.why.body`)}
+            </div>
+            <div className="row f12 t3" style={{ marginBottom: 8 }}>
+              <span className="grow">{t('ob.progress', { n: step + 1 })}</span>
+              <span>
+                {t('ob.progress_done', { n: done.slice(0, step).filter(Boolean).length })}
+              </span>
+            </div>
+            <div className="ob-pbar">
+              <i style={{ width: `${(step + 1) * 25}%` }} />
+            </div>
+          </aside>
+          <section className="ob-fm">
+            {loadError ? (
+              <div className="ob-fb">
+                <div className="ob-err">{loadError}</div>
+              </div>
+            ) : step === 0 ? (
+              <StepConnectors
+                plugins={plugins}
+                code={codeConnectors}
+                repos={repos}
+                recs={recs}
+                local={p.local}
+                onFolders={() => setFolders(true)}
+                installed={
+                  modules.filter((m) => m.state !== 'not_installed' && m.state !== 'uninstalled')
+                    .length
+                }
+                calls={calls}
+                onModules={refreshModules}
+                onMarket={p.onMarket}
+                onAdd={(category, pluginId) => setConnectorDrawer({ category, pluginId })}
+                onEdit={(id) => setConnectorDrawer({ category: '', connectorId: id })}
+                onNext={() => setStep(1)}
+              />
+            ) : step === 1 ? (
+              <StepRepos
+                connectors={codeConnectors}
+                plugins={plugins}
+                repos={repos}
+                projects={projects}
+                calls={calls}
+                onChanged={(r) => {
+                  replaceRepo(r);
+                  void calls.projects().then(setProjects);
+                }}
+                onRemoved={(id) => setRepos((xs) => xs.filter((x) => x.id !== id))}
+                onRestored={() => void reload()}
+                onPick={(id) => setPicker(id)}
+                onTune={(id) => setTune(id)}
+                onBack={() => setStep(0)}
+                onNext={() => setStep(2)}
+              />
+            ) : step === 2 ? (
+              <StepEnvironments
+                calls={calls}
+                projects={projects.filter((x) => rw.some((r) => r.project_id === x.id))}
+                onCount={onEnvCount}
+                onBack={() => setStep(1)}
+                onNext={() => setStep(3)}
+              />
+            ) : (
+              <StepHealth
+                calls={calls}
+                connectors={connectors}
+                repos={repos}
+                projects={projects}
+                onBack={() => setStep(2)}
+                onDone={p.onDone}
+              />
+            )}
+          </section>
+        </div>
+        {connectorDrawer ? (
+          <ConnectorDrawer
+            calls={calls}
+            plugins={
+              editing ? plugins : plugins.filter((x) => x.category === connectorDrawer.category)
+            }
+            initialPlugin={connectorDrawer.pluginId}
+            connector={editing}
+            onClose={() => setConnectorDrawer(null)}
+            onSaved={(c) => {
+              setConnectorDrawer(null);
+              setConnectors((xs) =>
+                xs.some((x) => x.id === c.id) ? xs.map((x) => (x.id === c.id ? c : x)) : [...xs, c],
               );
-            })}
-          </div>
-          <div className="grow" />
-          <div className="ob-why">
-            <div className="ob-wh">
-              {step === 0 ? (
-                <KeyIcon style={{ color: 'var(--purple)' }} />
-              ) : step === 2 ? (
-                <ShieldIcon style={{ color: 'var(--purple)' }} />
-              ) : (
-                <SparkleOutlineIcon style={{ color: 'var(--purple)' }} />
-              )}
-              {t(`ob.${STEPS[step]}.why.title`)}
-            </div>
-            {t(`ob.${STEPS[step]}.why.body`)}
-          </div>
-          <div className="row f12 t3" style={{ marginBottom: 8 }}>
-            <span className="grow">{t('ob.progress', { n: step + 1 })}</span>
-            <span>{t('ob.progress_done', { n: done.slice(0, step).filter(Boolean).length })}</span>
-          </div>
-          <div className="ob-pbar">
-            <i style={{ width: `${(step + 1) * 25}%` }} />
-          </div>
-        </aside>
-        <section className="ob-fm">
-          {loadError ? (
-            <div className="ob-fb">
-              <div className="ob-err">{loadError}</div>
-            </div>
-          ) : step === 0 ? (
-            <StepConnectors
-              plugins={plugins}
-              code={codeConnectors}
-              repos={repos}
-              recs={recs}
-              local={p.local}
-              onFolders={() => setFolders(true)}
-              installed={
-                modules.filter((m) => m.state !== 'not_installed' && m.state !== 'uninstalled')
-                  .length
-              }
-              calls={calls}
-              onModules={refreshModules}
-              onMarket={p.onMarket}
-              onAdd={(category, pluginId) => setConnectorDrawer({ category, pluginId })}
-              onEdit={(id) => setConnectorDrawer({ category: '', connectorId: id })}
-              onNext={() => setStep(1)}
-            />
-          ) : step === 1 ? (
-            <StepRepos
-              connectors={codeConnectors}
-              plugins={plugins}
-              repos={repos}
-              projects={projects}
-              calls={calls}
-              onChanged={(r) => {
-                replaceRepo(r);
-                void calls.projects().then(setProjects);
-              }}
-              onRemoved={(id) => setRepos((xs) => xs.filter((x) => x.id !== id))}
-              onRestored={() => void reload()}
-              onPick={(id) => setPicker(id)}
-              onTune={(id) => setTune(id)}
-              onBack={() => setStep(0)}
-              onNext={() => setStep(2)}
-            />
-          ) : step === 2 ? (
-            <StepEnvironments
-              calls={calls}
-              projects={projects.filter((x) => rw.some((r) => r.project_id === x.id))}
-              onCount={onEnvCount}
-              onBack={() => setStep(1)}
-              onNext={() => setStep(3)}
-            />
-          ) : (
-            <StepHealth
-              calls={calls}
-              connectors={connectors}
-              repos={repos}
-              projects={projects}
-              onBack={() => setStep(2)}
-              onDone={p.onDone}
-            />
-          )}
-        </section>
+            }}
+            onDeleted={(id) => {
+              setConnectorDrawer(null);
+              setConnectors((xs) => xs.filter((x) => x.id !== id));
+            }}
+          />
+        ) : null}
+        {folders && p.local ? (
+          <LocalFoldersDrawer
+            local={p.local}
+            calls={calls}
+            connector={codeConnectors.find((c) => c.plugin_id === KERNEL_LOCAL)}
+            onClose={() => setFolders(false)}
+            onSaved={(c) => {
+              setFolders(false);
+              setConnectors((xs) =>
+                xs.some((x) => x.id === c.id) ? xs.map((x) => (x.id === c.id ? c : x)) : [...xs, c],
+              );
+            }}
+          />
+        ) : null}
+        {picker !== null ? (
+          <RepoPickerDrawer
+            calls={calls}
+            plugins={plugins}
+            connectors={codeConnectors}
+            repos={repos}
+            initialConnector={picker || codeConnectors[0]?.id}
+            onNewConnector={async (c) => setConnectors((xs) => [...xs, c])}
+            onClose={() => setPicker(null)}
+            onAttached={(rows) => {
+              setPicker(null);
+              setRepos((xs) => [...xs.filter((x) => !rows.some((r) => r.id === x.id)), ...rows]);
+            }}
+          />
+        ) : null}
+        {tuneRepo ? (
+          <RepoTuneDrawer
+            calls={calls}
+            repo={tuneRepo}
+            connector={connectors.find((c) => c.id === tuneRepo.connector_id)}
+            projects={projects.filter((x) => repos.some((r) => r.project_id === x.id))}
+            build={tuneRepo.project_id ? builds[tuneRepo.project_id] : undefined}
+            startBuild={startBuild}
+            onSaved={replaceRepo}
+            onClose={() => setTune(null)}
+          />
+        ) : null}
+        {askAi ? (
+          <SetupAiDrawer
+            ai={p.ai}
+            step={step}
+            context={step === 0 ? connectors.map((c) => c.name).join(' · ') : (summary[step] ?? '')}
+            onClose={() => setAskAi(false)}
+          />
+        ) : null}
       </div>
-      {connectorDrawer ? (
-        <ConnectorDrawer
-          calls={calls}
-          plugins={
-            editing ? plugins : plugins.filter((x) => x.category === connectorDrawer.category)
-          }
-          initialPlugin={connectorDrawer.pluginId}
-          connector={editing}
-          onClose={() => setConnectorDrawer(null)}
-          onSaved={(c) => {
-            setConnectorDrawer(null);
-            setConnectors((xs) =>
-              xs.some((x) => x.id === c.id) ? xs.map((x) => (x.id === c.id ? c : x)) : [...xs, c],
-            );
-          }}
-          onDeleted={(id) => {
-            setConnectorDrawer(null);
-            setConnectors((xs) => xs.filter((x) => x.id !== id));
-          }}
-        />
-      ) : null}
-      {folders && p.local ? (
-        <LocalFoldersDrawer
-          local={p.local}
-          calls={calls}
-          connector={codeConnectors.find((c) => c.plugin_id === KERNEL_LOCAL)}
-          onClose={() => setFolders(false)}
-          onSaved={(c) => {
-            setFolders(false);
-            setConnectors((xs) =>
-              xs.some((x) => x.id === c.id) ? xs.map((x) => (x.id === c.id ? c : x)) : [...xs, c],
-            );
-          }}
-        />
-      ) : null}
-      {picker !== null ? (
-        <RepoPickerDrawer
-          calls={calls}
-          plugins={plugins}
-          connectors={codeConnectors}
-          repos={repos}
-          initialConnector={picker || codeConnectors[0]?.id}
-          onNewConnector={async (c) => setConnectors((xs) => [...xs, c])}
-          onClose={() => setPicker(null)}
-          onAttached={(rows) => {
-            setPicker(null);
-            setRepos((xs) => [...xs.filter((x) => !rows.some((r) => r.id === x.id)), ...rows]);
-          }}
-        />
-      ) : null}
-      {tuneRepo ? (
-        <RepoTuneDrawer
-          calls={calls}
-          repo={tuneRepo}
-          connector={connectors.find((c) => c.id === tuneRepo.connector_id)}
-          projects={projects.filter((x) => repos.some((r) => r.project_id === x.id))}
-          build={tuneRepo.project_id ? builds[tuneRepo.project_id] : undefined}
-          startBuild={startBuild}
-          onSaved={replaceRepo}
-          onClose={() => setTune(null)}
-        />
-      ) : null}
-    </div>
+    </AskAiContext.Provider>
   );
 }
 
@@ -1156,10 +1175,7 @@ function StepHealth(p: {
               {t('ob.s4.lead')}
             </div>
           </div>
-          <span className="ob-chip" title={t('ob.ask_ai.soon')}>
-            <SparkleOutlineIcon />
-            {t('ob.s4.ask')}
-          </span>
+          <AskAiChip label={t('ob.s4.ask')} />
         </div>
         <div className={`ob-big${state === 'ok' ? '' : ` is-${state}`}`} style={{ marginTop: 18 }}>
           <span

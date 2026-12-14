@@ -32,7 +32,6 @@ import type { FixerWay } from './fixer-dialog.tsx';
 import type { AiApprovalOutcome } from '@cloudcraft/core-protocol';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
-  CitationVM,
   DeliveryVM,
   EvidenceShotVM,
   FlowItemVM,
@@ -513,13 +512,7 @@ function Question({
   );
 }
 
-function AiAnswer({
-  item,
-  onCite,
-}: {
-  item: Extract<FlowItemVM, { kind: 'ai' }>;
-  onCite: (c: CitationVM) => void;
-}) {
+function AiAnswer({ item }: { item: Extract<FlowItemVM, { kind: 'ai' }> }) {
   const t = useT();
   return (
     <div className="row g10" style={{ alignItems: 'flex-start' }}>
@@ -535,25 +528,6 @@ function AiAnswer({
               {item.text}
             </div>
           )}
-          {item.sources.length ? (
-            <div className="row g6 wrap f12 t3 wb-ai-src">
-              <span>{t('wb.ai.sources')}</span>
-              {item.sources.map((c, i) =>
-                c.to ? (
-                  <button
-                    key={i}
-                    type="button"
-                    className="wb-link rv-plain"
-                    onClick={() => onCite(c)}
-                  >
-                    {c.label}
-                  </button>
-                ) : (
-                  <span key={i}>{c.label}</span>
-                ),
-              )}
-            </div>
-          ) : null}
           {item.state === 'pending' ? null : (
             <div className="f11 t3" style={{ marginTop: 6 }}>
               {t('wb.ai.answered_note', { at: item.at })}
@@ -577,13 +551,7 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
         <Question item={item} actions={actions} />
       </div>
     );
-  if (item.kind === 'ai')
-    return (
-      <AiAnswer
-        item={item}
-        onCite={(c) => c.to && c.round !== null && actions.onOpenRound?.(c.round, c.to)}
-      />
-    );
+  if (item.kind === 'ai') return <AiAnswer item={item} />;
   if (item.kind === 'ai_card')
     return (
       <div style={{ marginLeft: 40 }}>

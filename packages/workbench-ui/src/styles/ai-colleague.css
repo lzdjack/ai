@@ -653,3 +653,88 @@
   border-top: 1px solid var(--hair);
   line-height: 1.55;
 }
+
+/* —— 问 AI 带的引用、AI 交回来的卡（06 §16.1；四处入口和 AI 同事页共用） —— */
+.ai-quote {
+  align-self: flex-end;
+  max-width: 78%;
+  min-width: 0;
+  border-radius: 14px;
+  background: var(--fill);
+  border: 1px solid var(--hair);
+  overflow: hidden;
+}
+.ai-quote-h {
+  padding: 8px 12px;
+  align-items: center;
+  color: var(--text-2);
+}
+.ai-quote-code {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--hair);
+  line-height: 1.75;
+}
+.ai-quote-no {
+  min-width: 22px;
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ai-sug {
+  border-radius: 14px;
+  background: var(--fill);
+  overflow: hidden;
+}
+.ai-sug-h {
+  padding: 9px 12px;
+  align-items: center;
+  border-bottom: 1px solid var(--hair);
+}
+.ai-sug-lines {
+  max-height: 260px;
+  overflow: auto;
+  line-height: 1.7;
+}
+.ai-sug-l {
+  padding: 2px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ai-sug-l.is-add {
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+}
+.ai-sug-l.is-del {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  text-decoration: line-through;
+  color: var(--text-3);
+}
+.ai-why {
+  padding: 14px;
+}
+.ai-why-ok {
+  color: var(--ink-green);
+}
+.ai-warn {
+  color: var(--ink-orange);
+}
+.ai-why-basis {
+  border-top: 1px solid var(--hair);
+  padding-top: 8px;
+}
+.aic-used {
+  padding: 8px 0;
+  align-items: center;
+  color: var(--text-2);
+}
+.aic-used.is-sep {
+  border-top: 1px solid var(--hair);
+}
+.ai-why-row {
+  align-items: flex-start;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ai-why-k {
+  flex: none;
+  min-width: 4.5em;
+}

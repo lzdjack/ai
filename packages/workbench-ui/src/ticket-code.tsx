@@ -1,12 +1,6 @@
 // The ticket's 代码改动 tab (design PC-代码改动): the round's change per repository, against where the
 // fix started or the round before, from the snapshots the executor uploaded with the delivery.
-import type {
-  AssistantActionView,
-  DiffFile,
-  DiffSnapshot,
-  RoundRecord,
-  TicketAiThread,
-} from '@cloudcraft/core-protocol';
+import type { AiRef, DiffFile, DiffSnapshot, RoundRecord } from '@cloudcraft/core-protocol';
 import {
   ArrowUpIcon,
   Avatar,
@@ -33,17 +27,18 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
-import { ConfirmCard } from './assistant-card.tsx';
+import { AiCard, decidedNote } from './ai-colleague.tsx';
+import type { AiSessionModel } from './ai-data.ts';
+import { askedAbout, failedText } from './ai-refs.tsx';
 import { diffBlocks, splitRows, type DiffLine } from './diff-map.ts';
 import { errText } from './onboarding-parts.tsx';
-import { aiMessageVM, shortTime } from './ticket-map.ts';
+import { shortTime } from './ticket-map.ts';
 import type { DoubtVM } from './types.ts';
 import {
   CodeText,
   FileMark,
   Missing,
   Nothing,
-  positionOf,
   rangeOf,
   useFiles,
   type CodeLocation,
@@ -111,26 +106,16 @@ export function useTree(r: RoundRecord, vs: DiffBase, calls: ReviewCalls): TreeR
   });
 }
 
-const lineKey = (l: DiffLine) => `${l.old ?? ''}:${l.new ?? ''}`;
-
-/** A question asked from picked lines: the thread's message and what the caller typed. */
-export interface LineQuestion {
-  id: string;
-  text: string;
-}
-
-/** The ticket's AI, asked from picked lines (02「PC 改动页选中几行问本单 AI」). */
+/** The caller's work-item topic, asked from picked lines with the lines as a reference (06 §16.1). */
 export interface LineAi {
-  thread: TicketAiThread | null;
+  topic: Pick<AiSessionModel, 'detail' | 'streaming' | 'decide' | 'regenerate'>;
+  workItemId: string;
   /** the caller's name, on their questions */
   me: string;
-  /** asks the ticket's AI; the conversation right after */
-  ask: (text: string) => Promise<TicketAiThread | void>;
-  onResolve: (a: AssistantActionView, decision: 'confirm' | 'cancel') => Promise<void>;
-  onExpire: () => void;
-  /** what each place asked, while the ticket is open: "<round>:<file>:<first>~<last>" → questions */
-  asked: Record<string, LineQuestion[]>;
-  onAsked: (place: string, questions: LineQuestion[]) => void;
+  /** asks in the topic, opening it the first time */
+  ask: (text: string, refs: AiRef[]) => Promise<void>;
+  /** a card was answered: the ticket may have changed */
+  onDecided: () => void;
 }
 const sign = (l: DiffLine | null) => (l?.kind === 'add' ? '+' : l?.kind === 'del' ? '−' : '');
 const cls = (l: DiffLine | null) => (!l ? ' is-emp' : l.kind === 'ctx' ? '' : ` is-${l.kind}`);
@@ -571,25 +556,6 @@ function titleOf(lines: DiffLine[], loc: CodeLocation, t: Translate) {
     : t('rv.code.line', { n: loc.line });
 }
 
-/** What goes before the caller's words: the round, the place and the code (02 M3c-3). */
-function prefixOf(round: number, loc: CodeLocation, lines: DiffLine[], t: Translate) {
-  const file = fileName(loc.path);
-  if (lines.length === 1) {
-    const l = lines[0]!;
-    const code = l.text.trim().slice(0, 200);
-    return l.new === null
-      ? t('rv.code.ask_removed', { round, file, code })
-      : t('rv.code.ask_line', { round, at: positionOf(loc), code });
-  }
-  let code = lines
-    .map((l) => `${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '} ${l.text}`)
-    .join('\n');
-  if (code.length > 1200) code = `${code.slice(0, 1200)}\n…`;
-  return loc.line
-    ? t('rv.code.ask_lines', { round, at: positionOf(loc), n: lines.length, code })
-    : t('rv.code.ask_lines_removed', { round, file, n: lines.length, code });
-}
-
 /** Under the picked lines: ask the ticket's AI about them, take them along when the round is sent back. */
 function LineCard(p: {
   file: TreeFile;
@@ -612,36 +578,54 @@ function LineCard(p: {
     p.attached.end_line === loc.end_line &&
     p.attached.text === loc.text;
   const ai = p.ai;
-  const place = `${p.round}:${p.file.key}:${lineKey(p.lines[0]!)}~${lineKey(p.lines.at(-1)!)}`;
-  const asked = ai?.asked[place] ?? [];
-  const busy = !!ai?.thread?.busy;
+  const d = ai?.topic.detail ?? null;
+  // the reference: where in which round; the server reads the lines from the delivery (06 §16.1)
+  const where = { ...loc };
+  delete where.status;
+  const ref: AiRef = {
+    kind: 'code',
+    work_item_id: ai?.workItemId ?? '',
+    round_no: p.round,
+    location: where,
+  };
+  const talk = askedAbout(d, ai?.topic.streaming?.text ?? null, (r) => {
+    const l = r.location;
+    return (
+      r.kind === 'code' &&
+      r.round_no === p.round &&
+      !!l &&
+      l.repo === loc.repo &&
+      l.path === loc.path &&
+      l.line === loc.line &&
+      l.end_line === loc.end_line &&
+      (!!l.line || l.text === loc.text)
+    );
+  });
+  const busy = !!d?.turn;
+  // cards wait in the topic: they show here while the last thing asked was about these lines
+  const lastUser = d?.items.filter((x) => x.kind === 'user').at(-1);
+  const cards = talk.length && talk.at(-1)!.q.id === lastUser?.id ? (d?.approvals ?? []) : [];
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const send = async (q: string, instead?: string) => {
-    const words = q.trim();
-    if (!ai || !words || busy || sending) return;
+  const run = async (fn: () => Promise<unknown>) => {
     setSending(true);
     setError(null);
     try {
-      const thread = await ai.ask(`${prefixOf(p.round, loc, p.lines, t)}${words}`);
-      const id = thread ? thread.items.filter((m) => m.role === 'user').at(-1)?.id : undefined;
-      if (id) ai.onAsked(place, [...asked.filter((x) => x.id !== instead), { id, text: words }]);
-      setText('');
+      await fn();
+      return true;
     } catch (e) {
       setError(errText(e));
+      return false;
     } finally {
       setSending(false);
     }
   };
-  const items = ai?.thread?.items ?? [];
-  const talk = asked.flatMap((q) => {
-    const i = items.findIndex((m) => m.id === q.id);
-    if (i < 0) return [];
-    const next = items[i + 1];
-    const a = next?.role === 'assistant' ? aiMessageVM(next, t) : null;
-    return [{ q, at: shortTime(items[i]!.created_at, t), a: a?.kind === 'ai' ? a : null }];
-  });
+  const send = async (q: string) => {
+    const words = q.trim();
+    if (!ai || !words || busy || sending) return;
+    if (await run(() => ai.ask(words, [ref]))) setText('');
+  };
   const why = t(
     one
       ? gone
@@ -669,15 +653,15 @@ function LineCard(p: {
         </button>
       </div>
       {ai
-        ? talk.map(({ q, at, a }, k) => (
-            <div key={q.id} className="rv-qa">
+        ? talk.map((a, k) => (
+            <div key={a.q.id} className="rv-qa">
               <div className="row g8">
                 <Avatar name={ai.me} label={ai.me.slice(0, 1)} size={22} fontSize={10} />
                 <span className="f13 grow" style={{ minWidth: 0 }}>
-                  {q.text}
+                  {a.q.text}
                 </span>
                 <span className="f11 t3" style={{ flex: 'none' }}>
-                  {at}
+                  {a.q.at ? shortTime(a.q.at, t) : ''}
                 </span>
               </div>
               <div className="row g8 rv-qa-a">
@@ -685,21 +669,27 @@ function LineCard(p: {
                   <SparkleOutlineIcon width={12} height={12} />
                 </span>
                 <div className="col grow" style={{ minWidth: 0 }}>
-                  {!a || a.state === 'pending' ? (
+                  {a.pending && !a.answer ? (
                     <span className="row g8 f13 t3">
                       <span className="cc-spinner cc-spinner-sm" />
                       {t(one ? 'rv.code.ai_thinking' : 'rv.code.ai_thinking_lines')}
                     </span>
-                  ) : a.state === 'failed' ? (
+                  ) : a.failed && !a.answer ? (
                     <>
-                      <span className="f13 rv-qa-err">{a.text}</span>
+                      <span className="f13 rv-qa-err">{failedText(a.failed, t)}</span>
                       {k === talk.length - 1 && !busy ? (
                         <div className="row" style={{ marginTop: 8 }}>
                           <Button
                             size="sm"
                             className="rv-ask-btn"
                             disabled={sending}
-                            onClick={() => void send(q.text, q.id)}
+                            onClick={() =>
+                              void run(() =>
+                                a.q.read_only
+                                  ? ai.topic.regenerate(a.q.id)
+                                  : ai.ask(a.q.text, a.q.refs ?? [ref]),
+                              )
+                            }
                           >
                             <RefreshIcon width={13} height={13} />
                             {t('rv.code.ask_again')}
@@ -708,28 +698,24 @@ function LineCard(p: {
                       ) : null}
                     </>
                   ) : (
-                    <>
-                      <div className="f13 t2 rv-qa-text">{a.text}</div>
-                      {a.sources.length ? (
-                        <div className="f12 t3" style={{ marginTop: 2 }}>
-                          {t('wb.ai.sources')}
-                          {a.sources.map((c) => c.label).join(' · ')}
-                        </div>
-                      ) : null}
-                      {a.card ? (
-                        <div className="rv-qa-card">
-                          <ConfirmCard
-                            key={a.card.id}
-                            action={a.card}
-                            onResolve={(d) => ai.onResolve(a.card!, d)}
-                            onExpire={ai.onExpire}
-                          />
-                        </div>
-                      ) : null}
-                    </>
+                    <div className="f13 t2 rv-qa-text">{a.answer}</div>
                   )}
                 </div>
               </div>
+            </div>
+          ))
+        : null}
+      {ai
+        ? cards.map((c) => (
+            <div key={c.id} className="rv-qa-card">
+              <AiCard
+                card={c}
+                onDecide={async (dec) => {
+                  const note = decidedNote(await ai.topic.decide(c.id, dec), t);
+                  ai.onDecided();
+                  return note;
+                }}
+              />
             </div>
           ))
         : null}

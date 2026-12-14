@@ -3,7 +3,6 @@
 // with the before / after screenshots, and the assignee approves or sends back from the review row.
 // ?demo=1 keeps U1's sample data of the approved design for side-by-side checks.
 import type {
-  AssistantActionView,
   ConnectorRow,
   EnvironmentRow,
   IdentityIssueRow,
@@ -15,7 +14,6 @@ import type {
   PluginInfo,
   PluginTheme,
   ReleaseList,
-  TicketAiThread,
   TicketDetail,
   TicketSummary,
   WorkspaceKey,
@@ -35,7 +33,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import {
   AiColleaguePage,
-  useWorkItemTopic,
+  useAboutTopic,
   type CodeLocation,
   FixerDialog,
   IntakeMembers,
@@ -302,7 +300,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<TicketDetail | null>(null);
-  const [thread, setThread] = useState<TicketAiThread | null>(null);
   const [images, setImages] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<NewTicketProject[]>([]);
   const [envs, setEnvs] = useState<Record<string, EnvironmentRow | null>>({});
@@ -365,7 +362,9 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
 
   const live = useLive(ws);
   // this ticket's AI: the caller's work-item topic about it (06 §16.9)
-  const topic = useWorkItemTopic(aiApi, live, selected);
+  const topic = useAboutTopic(aiApi, live, selected ? { work_item_id: selected } : null);
+  // 「Skills」里「在 AI 同事里看」打开的话题
+  const [aiOpen, setAiOpen] = useState<string | null>(null);
   // 设置 → 成员与身份 reads again on a member, role or department change
   const followOrg = useCallback(
     (read: () => Promise<unknown>) => live.follow(read, aboutOrg),
@@ -441,56 +440,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     if (!selected) return setDetail(null);
     return live.follow(() => loadDetail(selected), aboutTicket(selected));
   }, [live, selected, loadDetail]);
-  // the caller's conversation with the ticket's AI: private, so not on the change stream; read again
-  // while an answer is on its way
-  const loadThread = useCallback(
-    (id: string) =>
-      calls.ai(id).then(
-        (x) => (id === openId.current ? setThread(x) : undefined),
-        () => {},
-      ),
-    [calls],
-  );
-  useEffect(() => {
-    setThread(null);
-    if (selected) void loadThread(selected);
-  }, [selected, loadThread]);
-  useEffect(() => {
-    if (!selected || !thread?.busy) return;
-    const id = setTimeout(() => void loadThread(selected), 1500);
-    return () => clearTimeout(id);
-  }, [selected, thread, loadThread]);
-  const ask = async (text: string) => {
-    if (!selected) return;
-    try {
-      const next = await calls.ask(selected, text);
-      setThread(next);
-      return next;
-    } catch (e) {
-      // the answer before it is still on its way: show where it stands
-      void loadThread(selected);
-      throw e;
-    }
-  };
-  // what a card of the ticket's AI would tell the Bot; after it, the conversation says what became of it
-  const resolve = async (a: AssistantActionView, decision: 'confirm' | 'cancel') => {
-    if (!selected) return;
-    try {
-      await calls.resolve(a.id, { decision, token: a.token ?? '' });
-    } finally {
-      await loadThread(selected);
-      void loadDetail(selected);
-      void loadList();
-    }
-  };
-  // a card says whether the ticket changed since: read again when it does
-  const hasCard = !!thread?.items.some((m) =>
-    m.blocks.some((b) => b.block_type === 'confirm_card' && !!b.action?.token),
-  );
-  useEffect(() => {
-    if (!selected || !hasCard) return;
-    return live.follow(() => loadThread(selected), aboutTicket(selected));
-  }, [live, selected, hasCard, loadThread]);
   const answer = async (questionId: string, text: string, saveRule: boolean) => {
     if (!detail) return;
     setDetail(
@@ -743,13 +692,18 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         ? retry
         : undefined,
     onTakeover: askTakeover,
-    ai: {
-      thread,
-      me: me.display_name,
-      ask,
-      onResolve: resolve,
-      onExpire: () => selected && void loadThread(selected),
-    },
+    ai: selected
+      ? {
+          topic: topic.model,
+          workItemId: selected,
+          me: me.display_name,
+          ask: topic.ask,
+          onDecided: () => {
+            void loadDetail(selected);
+            void loadList();
+          },
+        }
+      : undefined,
   });
 
   const sourceConnector = detail?.source
@@ -995,6 +949,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
           me={me.display_name}
           tickets={items}
           sources={Object.values(sourceNames).map((x) => x.name)}
+          open={aiOpen}
           onOpenTicket={(id) => openTicket(id, 'chat')}
           onChanged={() => {
             void loadList();
@@ -1007,7 +962,18 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   if (dock === 'skills')
     return (
       <Shell {...shell}>
-        <SkillsPage key={ws} calls={skills} />
+        <SkillsPage
+          key={ws}
+          calls={skills}
+          ai={{
+            calls: aiApi,
+            live,
+            onOpenTopic: (id) => {
+              setAiOpen(id);
+              setDock('ai');
+            },
+          }}
+        />
       </Shell>
     );
 

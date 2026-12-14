@@ -214,7 +214,7 @@
   height: 22px;
   border-radius: 7px;
 }
-.sk-ai-me {
+.wb-me.sk-ai-me {
   width: fit-content;
   max-width: 100%;
   box-sizing: border-box;
@@ -402,4 +402,8 @@
 }
 .sk-start > .f12 {
   white-space: pre-line;
+}
+.sk-ai-ref {
+  margin-top: 8px;
+  align-items: center;
 }

@@ -1,13 +1,11 @@
 // From the ticket API (core-protocol DTOs) to the workbench view models (types.ts). Pure functions:
 // the app passes the translator and what it fetched (evidence images as object URLs).
 import type {
-  Citation,
   DeliveryCard,
   EnvironmentRow,
   IdentityIssueRow,
   TicketDetail,
   TicketStatus,
-  TicketAiThread,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
 import { helpReasonText, ROUND_STOPPED } from '@cloudcraft/core-protocol';
@@ -15,7 +13,6 @@ import type { Translate } from '@cloudcraft/ui-kit';
 import type { AiSessionModel } from './ai-data.ts';
 import { clock } from './round-map.ts';
 import type {
-  CitationVM,
   DeliveryVM,
   DoubtVM,
   FlowItemVM,
@@ -324,41 +321,6 @@ function deliveryVM(
   };
 }
 
-const CITE_TAB: Partial<Record<Citation['kind'], CitationVM['to']>> = {
-  diff: 'code',
-  log: 'log',
-  evidence: 'evidence',
-};
-const AI_ERRORS = ['no_model', 'proxy_offline', 'model_failed', 'lost'];
-
-/** One message of the caller's conversation with the ticket AI. */
-export function aiMessageVM(m: TicketAiThread['items'][number], t: Translate): FlowItemVM {
-  const text = m.blocks.flatMap((b) => (b.block_type === 'text' ? [b.text] : [])).join('\n');
-  const at = shortTime(m.created_at, t);
-  if (m.role === 'user') return { kind: 'user', text, note: t('wb.ai.asked_note', { at }) };
-  const card = m.blocks.flatMap((b) =>
-    b.block_type === 'confirm_card' && b.action ? [b.action] : [],
-  )[0];
-  const code = m.error?.replace(/^ticket_ai\./, '') ?? '';
-  return {
-    kind: 'ai',
-    state: m.status,
-    text:
-      m.status === 'failed' ? t(`wb.ai.error.${AI_ERRORS.includes(code) ? code : 'failed'}`) : text,
-    sources: m.blocks.flatMap((b) =>
-      b.block_type === 'citations'
-        ? b.items.map((c) => ({
-            label: c.label,
-            to: CITE_TAB[c.kind] ?? null,
-            round: c.round_no,
-          }))
-        : [],
-    ),
-    at,
-    ...(card ? { card } : {}),
-  };
-}
-
 /** What the ticket page shows of the caller's work-item topic (06 §16.9): ai-data's model of it */
 export type TicketTopic = Pick<AiSessionModel, 'detail' | 'streaming' | 'sent'>;
 
@@ -378,7 +340,7 @@ function topicFlow(m: TicketTopic, t: Translate): FlowItemVM[] {
       if (when) answer.at = when;
       return;
     }
-    answer = { kind: 'ai', state, text, sources: [], at: when };
+    answer = { kind: 'ai', state, text, at: when };
     out.push(answer);
   };
   for (const x of d.items) {
@@ -393,8 +355,7 @@ function topicFlow(m: TicketTopic, t: Translate): FlowItemVM[] {
     else if (x.kind === 'turn_end' && x.end) say(t(`aic.end.${x.end.reason}`), x.at, 'failed');
     else if (x.kind === 'segment' || x.kind === 'compaction') answer = null;
   }
-  if (d.turn)
-    out.push({ kind: 'ai', state: 'pending', text: m.streaming?.text ?? '', sources: [], at: '' });
+  if (d.turn) out.push({ kind: 'ai', state: 'pending', text: m.streaming?.text ?? '', at: '' });
   for (const c of d.approvals) out.push({ kind: 'ai_card', card: c });
   for (const q of d.queued)
     out.push({

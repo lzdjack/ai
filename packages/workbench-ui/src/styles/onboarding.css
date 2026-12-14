@@ -214,6 +214,14 @@
 .ob-chip svg {
   color: var(--purple);
 }
+button.ob-chip {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.ob-chip:hover {
+  color: var(--ink-purple);
+}
 .ob-bigb {
   height: var(--ctl-lg);
   border-radius: var(--r-lg);
@@ -1504,4 +1512,84 @@ button.ob-env:not(.is-add) {
 /* 第 2 步移出仓库后的撤销条，和列表、说明对齐 */
 .ob-fb .ol-undo {
   margin: 0 0 10px;
+}
+
+/* —— 向导 AI 帮手（PC-步骤器-1-向导AI帮手）：右侧非模态浮层，底下的表单照常能填 —— */
+.ob-ai .cc-drawer-ft {
+  align-items: stretch;
+  gap: 8px;
+  border-top: 0;
+  padding-top: 0;
+}
+.ob-ai-ctx {
+  padding: 10px var(--sp-5);
+  align-items: center;
+  border-bottom: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--purple) 7%, transparent);
+}
+.ob-ai-ctx svg {
+  color: var(--ink-purple);
+  flex: none;
+}
+.cc-drawer-bd.ob-ai-bd {
+  overflow: visible;
+  gap: 12px;
+}
+.ob-ai-qs {
+  flex-wrap: wrap;
+}
+.ob-ai-q {
+  height: var(--ctl-sm);
+  padding: 0 14px;
+  border: 1px solid var(--hair);
+  border-radius: 16px;
+  background: var(--fill);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ob-ai-q.is-on {
+  color: var(--ink-purple);
+  border-color: color-mix(in srgb, var(--purple) 35%, transparent);
+  background: color-mix(in srgb, var(--purple) 10%, transparent);
+}
+.ob-ai-q:disabled {
+  cursor: default;
+}
+.ob-ai-say {
+  padding: 14px 16px;
+  border: 1px solid var(--stroke);
+  border-radius: 16px;
+  background: var(--glass-2);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ob-ai-note {
+  margin: 0 var(--sp-5) var(--sp-3);
+  padding: 10px 14px;
+  border-radius: 14px;
+  line-height: 1.6;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--orange) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--orange) 28%, transparent);
+}
+.ob-ai-note b {
+  color: var(--text);
+}
+.ob-ai-off {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--fill);
+}
+.ob-ai-off-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.55;
 }
