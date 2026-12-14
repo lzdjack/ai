@@ -6,6 +6,7 @@ import type {
   AiBlockedQuery,
   AiGuardView,
   UpdateAiGuardRequest,
+  SetMyAiCapabilitiesRequest,
   AiSettingsView,
   AiTryResult,
   CreateRunnerRequest,
@@ -61,6 +62,8 @@ export interface PlatformCalls {
   /** 全局 AI → AI 同事能做什么 (AC4) */
   aiGuard(): Promise<AiGuardView>;
   saveAiGuard(body: UpdateAiGuardRequest): Promise<AiGuardView>;
+  /** 我的账号 → 给自己再关掉的能力 (AC4b) */
+  setMyAiCapabilities(body: SetMyAiCapabilitiesRequest): Promise<AiGuardView>;
   revokeAiRule(id: string): Promise<AiGuardView>;
   aiBlocked(q: AiBlockedQuery): Promise<AiBlockedList>;
   releaseAiBlocked(id: string): Promise<AiBlockedItem>;

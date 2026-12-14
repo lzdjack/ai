@@ -508,6 +508,21 @@
   min-width: 0;
   gap: 2px;
 }
+/* 我的账号 → AI 同事替你做的事（定稿图 PC-设置-我的账号 底部） */
+.st-ai .aig-cap {
+  padding: 7px 0;
+}
+.st-ai-off {
+  opacity: 0.6;
+}
+.st-ai-lock {
+  flex: none;
+  white-space: nowrap;
+}
+.st-ai-note {
+  padding: 8px 0 9px;
+  border-top: 1px solid var(--hair);
+}
 .aig-tier {
   padding: 6px 0;
   border-top: 1px solid var(--hair);
