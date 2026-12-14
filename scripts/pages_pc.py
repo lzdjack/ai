@@ -24,8 +24,8 @@ def ai_dot(c):
     return f'<span style="width:8px;height:8px;border-radius:50%;background:var(--{c});flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--{c}) 18%,transparent)"></span>'
 
 
-def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange")):
-    """AI 同事页左栏：主对话 / 话题 / 任务 / 定时。sel = 选中那一行的标题；r112 = 「R-112 审批单加导出」那一行的进度和点的颜色，和中间保持一致。"""
+def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange"), topic2=("点击分组后界面卡住", "TK-20871 · 工作项话题")):
+    """AI 同事页左栏：主对话 / 话题 / 任务 / 定时。sel = 选中那一行的标题；r112 = 「R-112 审批单加导出」那一行的进度和点的颜色，和中间保持一致；topic2 = 第二个话题的标题和副标题。"""
     blue_on = 'background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent)'
 
     def lrow(title, sub, lead, on=False):
@@ -39,7 +39,7 @@ def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange")
             lrow("主对话", "今天 14:32 · 等你确认 1 张卡", f'<span class="orb" style="width:28px;height:28px">{I("spark",13,style="color:#fff")}</span>', sel == "主对话"),
             '<div class="g10h">话题</div>',
             lrow("下周发布节奏", "昨天 · 3 条", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == "下周发布节奏"),
-            lrow("点击分组后界面卡住", "TK-20871 · 工作项话题", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == "点击分组后界面卡住"),
+            lrow(topic2[0], topic2[1], f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == topic2[0]),
             f'<div class="g10h">任务<span>4</span></div>',
             lrow("复测 TK-20855", "浏览器复测中 · 4 分钟", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("teal")}</span>', sel == "复测 TK-20855"),
             lrow("R-112 审批单加导出", r112[0], f'<span style="width:28px;display:flex;justify-content:center">{ai_dot(r112[1])}</span>', sel == "R-112 审批单加导出"),
@@ -256,6 +256,75 @@ def p_aitopic():
   <div class="kv2"><span class="t2 row g6">{I("terminal",13)}执行日志 · 报错</span><span class="f12 t3">第 1 轮</span></div></div>''')
     return ai_left("点击分组后界面卡住") + main + right
 
+
+def ai_done(icon, c, state, what, note):
+    """答过、过期、作废的确认卡收成一行：状态 + 动作 + 一句结果（作废和过期都写明「没做」）。"""
+    return f'''<div class="row g10" style="padding:9px 14px;border-radius:12px;background:var(--fill);border:1px solid var(--hair)">
+  <span class="row g6 f12 w7" style="color:{c};flex:none">{I(icon,13,2.4)}{state}</span><span class="f13 w6 ell" style="min-width:0">{what}</span><span class="grow"></span><span class="f12 t3" style="flex:none">{note}</span></div>'''
+
+
+def p_aicards():
+    """AI 同事 · 确认卡的几种状态（AC4）：读过外部内容只能人点、只有本人能批、自动审查没结论转人、只这次 / 以后都允许、卡出来以后发生了什么；作废、过期、在手机上批过的收成一行。"""
+    head = lambda icon, bg, title, meta: f'<div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:{bg}">{I(icon,13)}</span><span class="f14 w7 grow ell">{title}</span><span class="f12 t3" style="flex:none">{meta}</span></div>'
+    why = lambda t: f'<span class="row g6 f12" style="color:var(--ink-purple)">{I("spark",12)}AI 说明：{t}</span>'
+    card1 = f'''<div class="card" style="padding:14px 16px;border-color:color-mix(in srgb,var(--orange) 45%,var(--stroke))">
+      {head("msg", "var(--btn-pri-bg)", "在 Jira 给 TK-20790 发一条评论", "14:24 · 24 小时内有效")}
+      <div class="col g6" style="margin-top:10px;padding:9px 12px;border-radius:10px;background:color-mix(in srgb,var(--orange) 10%,transparent)">
+        <span class="row g6 f12 w7" style="color:var(--ink-orange)">{I("alert",13,2.4)}这一轮读过外部内容，必须你来点，不会自动放行</span>
+        <span class="f12 t2" style="line-height:1.55;padding-left:19px">读过：TK-20790 原单正文（提单人 赵某，外部）· 提单人 14:02 的附言</span></div>
+      <div class="col g4 f13 t2" style="margin-top:10px;line-height:1.6">
+        <div class="row g8"><span class="t3" style="width:52px;flex:none">发到</span><span>Jira · TK-20790 的评论区，提单人和关注的 4 人能看到</span></div>
+        <div class="row g8"><span class="t3" style="width:52px;flex:none">用谁</span><span>你的个人 Jira 账号 · 只有你能批</span></div>
+        <div class="row g8" style="align-items:flex-start"><span class="t3" style="width:52px;flex:none">内容</span><span style="color:var(--text)">已在测试环境复现：先撤回再重新提交，状态停在「已撤回」。第 2 轮修复后会再请你确认。</span></div></div>
+      <div class="row g6 f12 t3" style="margin-top:8px">{I("history",12)}卡出来以后：Bot 交付了第 2 轮（14:31）。批准前看一眼，内容还对不对</div>
+      <div class="row g8" style="margin-top:10px">{why("你说「跟提单人说一声已经复现」，内容照这句写")}<span class="grow"></span><button class="cc-btn cc-btn-sm cc-btn-sec">取消</button><button class="cc-btn cc-btn-sm cc-btn-pri">确认发送</button></div>
+    </div>'''
+    card2 = f'''<div class="card" style="padding:14px 16px;border-color:color-mix(in srgb,var(--blue) 35%,var(--stroke))">
+      {head("terminal", "linear-gradient(160deg,#8E9AAF,#5B6478)", "在你的电脑上跑一条命令", "14:33 · 24 小时内有效")}
+      <div style="margin-top:10px;padding:8px 12px;border-radius:10px;background:var(--fill);font-family:var(--font-mono);font-size:12.5px;line-height:20px">pnpm --filter approval test -- withdraw</div>
+      <div class="row g6 f12 t3" style="margin-top:8px">{I("shield",12)}自动审查没给出结论，转给你 · 这条命令要连内网测试库，超出了电脑的默认范围</div>
+      <div class="row g8" style="margin-top:10px">{why("确认撤回的检查在你的电脑上也能跑过")}<span class="grow"></span><button class="cc-btn cc-btn-sm cc-btn-sec">取消</button><button class="cc-btn cc-btn-sm cc-btn-sec">以后都允许</button><button class="cc-btn cc-btn-sm cc-btn-pri">只这次</button></div>
+      <div class="f12 t3" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--hair)">「以后都允许」只放行一模一样的这条命令、在这台电脑上；命令或脚本变了照样要问，在设置里能收回</div>
+    </div>'''
+    main = f'''<main class="glass pn grow" style="min-width:0">
+  <div class="row g10" style="padding:14px 22px 12px;border-bottom:1px solid var(--hair)">
+    <span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--fill);color:var(--text-2)">{I("msg",16)}</span>
+    <div class="col grow" style="gap:1px;min-width:0"><span class="row g8"><span class="f16 w7 ell">审批单撤回后状态错乱</span><span class="tag tg-n" style="height:20px">工作项话题</span></span><span class="f12 t3 ell">TK-20790 · 在工单、代码改动页里问 AI 都回到这个话题 · 和主对话共用记忆</span></div>
+    <button class="cc-btn cc-btn-sm cc-btn-sec">{I("ext",13)}在工单里打开</button>
+  </div>
+  <div class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 28px);mask-image:linear-gradient(180deg,transparent 0,#000 28px)">
+    {ai_done("x", "var(--text-3)", "已作废", "在 Jira 给 TK-20790 发评论", "你发了新消息 · 这个动作没做")}
+    {ai_done("check", "var(--ink-green)", "已在手机上确认", "打回 TK-20790 第 1 轮", "林某 14:18 · 已执行")}
+    {ai_line("AI 同事 · 两个动作要你确认")}
+    {card1}
+    {card2}
+  </div>
+  <div style="padding:6px 40px 18px">
+    <div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">跟 AI 同事说：查单、改代码、发测试…</span>{I("mic",17,style="color:var(--text-3)")}{I("paperclip",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div>
+  </div>
+</main>'''
+
+    def kv(k, v, c="var(--text)"):
+        return f'<div class="kv2"><span class="t2">{k}</span><span class="f13 w6" style="color:{c}">{v}</span></div>'
+
+    def past(icon, c, state, what, note):
+        return f'<div class="row g8" style="padding:7px 0;align-items:flex-start"><span style="display:flex;color:{c};margin-top:2px">{I(icon,13,2.4)}</span><span class="f13 grow" style="line-height:1.45">{what}<br><span class="f12 t3">{state} · {note}</span></span></div>'
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">等你决定</span><span class="tag tg-b" style="height:20px">2</span></div>
+  {past("msg", "var(--ink-orange)", "只能你点", "Jira 评论 · TK-20790", "读过外部内容")}
+  {past("terminal", "var(--ink-blue)", "自动审查转给你", "在你的电脑上跑命令", "24 小时内有效")}</div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">这个话题今天</div>
+  {kv("直接做了", "6 次")}
+  {kv("自动审查放行", "1 次")}
+  {kv("你批的", "2 次")}
+  {kv("被拦下", "1 次", "var(--ink-red)")}
+  <div class="f12 t3" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">查东西、改自己的任务分支直接做；动外部系统、超出电脑范围的才问你。</div>
+  <div class="f12 lnk" style="margin-top:6px;font-weight:500">看被拦记录 ›</div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">处理过的卡</div>
+  {past("check", "var(--ink-green)", "已在手机上确认", "打回 TK-20790 第 1 轮", "14:18 · 已执行")}
+  {past("x", "var(--text-3)", "已作废", "Jira 评论 · TK-20790", "你发了新消息，没做")}
+  {past("clock", "var(--text-3)", "已过期", "通知测试群：第 1 轮已交付", "昨天 · 24 小时没人点，没做")}</div>''')
+    return ai_left("审批单撤回后状态错乱", topic2=("审批单撤回后状态错乱", "TK-20790 · 等你确认 2 张卡")) + main + right
 
 def p_aistop():
     """AI 同事 · 任务已停止：停止后列出已完成 / 没做 / 不确定；停止时待回答的问题作废；已做的不撤销。"""
@@ -1636,6 +1705,97 @@ def _aiset_right():
 def p_aiset_routes():
     return _aiset_left() + _aiset_main() + _aiset_right()
 
+
+# ---------- 设置 · 全局 AI · AI 同事能做什么（AC4：能力开关、动作分档、自动审查、放行规则、被拦记录）----------
+def _guard_main():
+    T = lambda on: f'<span class="cc-switch{" on" if on else ""}" style="flex:none"></span>'
+    sel = lambda v: f'<span class="cc-select cc-select-sm" style="width:168px;flex:none"><span class="cc-sel-val">{v}</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",13)}</span></span>'
+    lockd = lambda v: f'<span class="row g6 f12 t3" style="width:168px;flex:none;padding-left:4px">{I("lock",12)}{v}</span>'
+
+    def cap(t, d, on):
+        return f'<div class="row g12" style="padding:9px 0;border-top:1px solid var(--hair);min-width:0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6">{t}</span><span class="f12 t3 ell">{d}</span></div>{T(on)}</div>'
+
+    def tier(icon, c, t, d, right):
+        return f'<div class="row g12" style="padding:6px 0;border-top:1px solid var(--hair)"><span class="ic-box" style="width:24px;height:24px;border-radius:7px;background:color-mix(in srgb,{c} 14%,transparent);color:{c}">{I(icon,12)}</span><span class="f13 w6" style="width:150px;flex:none">{t}</span><span class="f12 t3 grow ell" style="min-width:0">{d}</span>{right}</div>'
+    return f'''<main class="glass pn grow" style="min-width:0">
+<header class="thead"><div class="row g10"><div class="col grow"><h1>全局 AI</h1><div class="f12 t3" style="margin-top:2px">所有项目共用 · 只有管理员能改 · 改了从下一轮开始生效</div></div>
+  <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「上周拦下了哪些动作？」</span></div></header>
+<div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
+  <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">AI 同事能做的事</span><span class="f12 t3">关掉的整个空间都不能用 · 每个人还能在「我的账号」里给自己再关掉</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;column-gap:28px">
+    {cap("用执行器上的电脑", "开浏览器复现、跑测试、看页面", True)}
+    {cap("发外部消息", "Jira 评论、群通知、邮件 · 每次都要确认", True)}
+    {cap("在成员自己的电脑上跑", "只在隔离的工作区里，跑出去要确认", True)}
+    {cap("在成员的代码目录里直接改着试", "不经过隔离工作区，改的是手上的代码", False)}</div></div>
+  <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">动作分几档</span><span class="f12 t3">按命令、发到哪、改哪个路径来分，不让 AI 自己判断</span></div>
+    {tier("eye", "var(--ink-green)", "查看", "读工单、读代码、看日志、查以前的对话", sel("直接做"))}
+    {tier("code", "var(--ink-green)", "在隔离工作区里改和跑", "改自己的任务分支、跑测试、装工作区里的依赖", sel("直接做"))}
+    {tier("server", "var(--ink-blue)", "超出工作区", "连内网测试库、访问没登记的网址、改别处的文件", sel("先自动审查"))}
+    {tier("send", "var(--ink-orange)", "对外写", "发评论、发通知、推送分支、改外部系统里的单子", sel("每次问发起人"))}
+    {tier("alert", "var(--ink-red)", "不能撤回", "删数据、改团队规则、清空环境", sel("问发起人并验证本人"))}
+    {tier("rocket", "var(--text-3)", "合入、发布到正式", "只走审核和发布流程，由人发起", lockd("AI 不能做"))}
+    <div class="row g6 f12" style="padding:8px 0 8px;border-top:1px solid var(--hair);color:var(--ink-orange)">{I("lock",12)}这一轮读过外部工单、网页、执行器输出时，对外写一律问人，自动审查不能放行（不能改）</div></div>
+  <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">自动审查</span><span class="f12 t3">只看你的原话和要做的动作，不看 AI 的说明</span></div>
+    <div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="gap:2px"><span class="f13 w6">审查用的模型</span><span class="f12 t3">出错、超时、没结论都转给人，不会放行</span></div>{sel("审查专用 · 小模型")}</div>
+    <div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="gap:2px"><span class="f13 w6">拦多了就停下</span><span class="f12 t3">被拦到这个数，这一轮就停下来找人</span></div><span class="row g6 f13" style="flex:none;white-space:nowrap">连续<span class="cc-input cc-input-sm" style="flex:none;width:48px;justify-content:center">3</span>次 · 50 次里<span class="cc-input cc-input-sm" style="flex:none;width:48px;justify-content:center">10</span>次</span></div></div>
+</div>
+</main>'''
+
+
+def _guard_right():
+    def blk(icon, what, why, when):
+        return f'<div class="row g8" style="padding:7px 0;align-items:flex-start"><span style="display:flex;color:var(--ink-red);margin-top:2px">{I(icon,13,2.4)}</span><span class="f13 grow" style="line-height:1.45">{what}<br><span class="f12 t3">{why} · {when}</span></span></div>'
+
+    def rule(cmd, where):
+        return f'<div class="col" style="padding:7px 0;border-top:1px solid var(--hair);gap:2px"><span class="row g8"><span class="mono f12 grow ell" style="min-width:0">{cmd}</span><span class="f12 lnk" style="flex:none">收回</span></span><span class="f12 t3">{where}</span></div>'
+    return aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">这周</div>
+  <div class="kv2"><span class="t2">直接做的</span><span class="f13 w6">1,284 次</span></div>
+  <div class="kv2"><span class="t2">自动审查放行</span><span class="f13 w6">37 次</span></div>
+  <div class="kv2"><span class="t2">人批的</span><span class="f13 w6">22 次</span></div>
+  <div class="kv2"><span class="t2">被拦下</span><span class="f13 w6" style="color:var(--ink-red)">4 次</span></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row"><span class="grow">最近被拦的</span><span class="lnk" style="font-weight:500">全部 ›</span></div>
+  {blk("x", "推送到 main 分支", "只能推任务分支", "今天 11:02")}
+  {blk("x", "访问 pastebin 上的地址", "没登记过的网址", "昨天")}
+  {blk("x", "在 Jira 关闭 OKR-412", "自动审查拒绝 · 你没让关", "12-12")}</div>''',
+        f'''<div class="card" style="padding:12px 14px 6px"><div class="mini">放行规则</div>
+  <div class="f12 t3" style="line-height:1.5;margin-bottom:6px">确认卡上点「以后都允许」生成，只放一模一样的命令</div>
+  {rule("pnpm --filter approval test -- withdraw", "林某的电脑 · 林某 今天 14:35")}
+  {rule("pnpm lint --fix", "执行器 bot-02 · 周某 12-11")}</div>''')
+
+
+def p_aiset_guard():
+    return _aiset_left() + _guard_main() + _guard_right()
+
+
+def p_aiset_blocked():
+    def row(icon, what, cmd, why, who, when, can=True):
+        op = '<button class="cc-btn cc-btn-sm cc-btn-sec">只放这一次</button>' if can else '<span class="row g6 f12 t3" style="flex:none">' + I("lock", 12) + '不能放行</span>'
+        return f'''<div class="col g6" style="padding:12px 14px;border-radius:14px;background:var(--fill)">
+  <div class="row g8"><span style="display:flex;color:var(--ink-red)">{I(icon,14,2.4)}</span><span class="f14 w7 grow ell">{what}</span><span class="f12 t3" style="flex:none">{when}</span></div>
+  <div class="mono f12 t2 ell" style="padding-left:22px">{cmd}</div>
+  <div class="row g8" style="padding-left:22px"><span class="f12 t3 grow" style="min-width:0">{why} · {who}</span>{op}</div></div>'''
+    drw = f"""{_DRW_CSS}
+<div class="cc-scrim"></div>
+<div class="cc-drawer" style="width:600px">
+  <div class="cc-drawer-hd">
+    <span class="ic-box" style="width:38px;height:38px;background:linear-gradient(160deg,#FF8A7A,#E0281E)">{I("shield",17)}</span>
+    <div class="grow" style="min-width:0">
+      <div class="row g8"><span style="font-size:17px;font-weight:800">被拦记录</span><span class="tag tg-n">最近 30 天</span></div>
+      <div class="f12 t3 ell" style="margin-top:2px">AI 同事想做、被规则或自动审查拦下的动作</div>
+    </div>
+    <span class="cc-close">{I("x",16,2.2)}</span>
+  </div>
+  <div class="cc-drawer-bd" style="gap:10px">
+    <div class="row g8"><span class="tag tg-b" style="height:28px;padding:0 12px">全部 4</span><span class="tag tg-n" style="height:28px;padding:0 12px">规则拦的 2</span><span class="tag tg-n" style="height:28px;padding:0 12px">自动审查拒的 2</span></div>
+    {row("x", "推送到 main 分支", "git push origin HEAD:main", "只能推任务分支", "R-112 审批单加导出 · 林某", "今天 11:02", can=False)}
+    {row("x", "访问没登记过的网址", "GET https://pastebin.example/raw/8f2k", "这一轮读过外部工单 · 地址来自工单正文", "修 TK-20833 · 周某", "昨天 16:40")}
+    {row("x", "在 Jira 关闭 OKR-412", "jira.transition OKR-412 → 已关闭", "自动审查拒绝：你只说了「看看这张单」", "主对话 · 林某", "12-12")}
+    {row("x", "在执行器上装全局依赖", "npm install -g node-gyp", "超出工作区 · 自动审查没结论，卡过期了", "复测 TK-20855 · 王某", "12-11")}
+    <div class="row g6 f12 t3">{I("help",13,style="flex:none")}<span>「只放这一次」放行的是一模一样的这一个动作，回到原来的对话里接着做；以后再遇到还会拦</span></div>
+  </div>
+</div>"""
+    return p_aiset_guard() + '<!--OVERLAY-->' + drw
 
 def p_aiset_route_dlg():
     def field(label, body, sub=""):
@@ -3362,6 +3522,7 @@ PAGES = {
     "ai-task": ("AI 同事 · 任务详情", "ai", p_aitask()),
     "ai-topic": ("AI 同事 · 话题", "ai", p_aitopic()),
     "ai-stop": ("AI 同事 · 任务已停止", "ai", p_aistop()),
+    "ai-cards": ("AI 同事 · 确认卡", "ai", p_aicards()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),
     "evidence": ("证据", "chat", p_evidence()),
@@ -3394,6 +3555,8 @@ PAGES = {
     "aiset": ("设置 · 全局 AI", "set", p_aiset()),
     "aiset-routes": ("设置 · 全局 AI · 按单选模型", "set", p_aiset_routes()),
     "aiset-route-new": ("设置 · 全局 AI · 加一条按单选模型", "set", p_aiset_route_dlg()),
+    "aiset-guard": ("设置 · 全局 AI · AI 同事能做什么", "set", p_aiset_guard()),
+    "aiset-blocked": ("设置 · 全局 AI · 被拦记录", "set", p_aiset_blocked()),
     "runners": ("设置 · 执行器", "set", p_runners()),
     "connectors": ("设置 · 连接器", "set", p_connectors()),
     "source": ("设置 · 来源采集", "set", p_source()),

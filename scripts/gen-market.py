@@ -173,3 +173,79 @@ right = f'''<aside class="glass pn" style="width:288px;flex:none;padding:16px 14
 html = page("插件市场 · PC", "mkt", EXTRA_CSS + left + main + right)
 (OUT / "pc-market.html").write_text(html, encoding="utf-8")
 print("ok: pc-market.html (Plugin Market unified)")
+
+
+# ---------- 插件详情 · AI 同事能用的工具（AC4：工具逐个勾选、每个插件独立运行）----------
+def plugin_tools():
+    jira_off = mrow("Jira 工单源连接器", "按条件收单、同步状态", SVG_MSG, "linear-gradient(155deg,#60A5FA,#4F46E5)", "官方预装", "tg-b")
+    jira_on = mrow("Jira 工单源连接器", "按条件收单、同步状态", SVG_MSG, "linear-gradient(155deg,#60A5FA,#4F46E5)", "已启用", "tg-g", on=True)
+    lft = left.replace('<div class="mk-item on">', '<div class="mk-item">', 1).replace(jira_off, jira_on, 1)
+
+    def seg3(on, lock_direct=False):
+        opts = ["不给用", "要确认", "直接用"]
+        cells = "".join(
+            f'<span class="{"on" if i == on else ""}" style="flex:1{";opacity:.38" if lock_direct and i == 2 else ""}">{t}</span>'
+            for i, t in enumerate(opts))
+        return f'<span class="cc-seg cc-seg-sm" style="display:flex;width:216px;flex:none">{cells}</span>'
+
+    def tool(name, what, kind, on, lock_direct=False, new=False):
+        kc = {"只读": "tg-g", "会改东西": "tg-o", "对外发": "tg-o", "删东西": "tg-r"}[kind]
+        nb = '<span class="tag tg-b" style="height:20px">升级新加</span>' if new else ""
+        return f'''<div class="row g12" style="padding:9px 0;border-top:1px solid var(--hair)">
+      <div class="col grow" style="min-width:0;gap:2px"><span class="row g8"><span class="f13 w6">{what}</span><span class="tag {kc}" style="height:20px">{kind}</span>{nb}</span><span class="f12 t3 mono ell">{name}</span></div>
+      {seg3(on, lock_direct)}</div>'''
+
+    def kv(k, v):
+        return f'<div class="kv2"><span class="t2">{k}</span><span class="f13">{v}</span></div>'
+
+    main2 = f'''<main class="glass pn grow" style="min-width:0;padding:18px 22px;gap:12px">
+  <div class="row g14" style="align-items:flex-start;padding-bottom:13px;border-bottom:1px solid var(--hair)">
+    <span class="mk-ic" style="width:52px;height:52px;border-radius:14px;background:linear-gradient(155deg,#60A5FA,#4F46E5)">{SVG_MSG}</span>
+    <div class="col grow" style="min-width:0;gap:5px">
+      <div class="row g8"><h1 class="f18 w7" style="font-size:19px;white-space:nowrap">Jira 工单源连接器</h1><span class="tag tg-g">已启用 · 官方集成</span><span class="tag tg-n mono">v2.4.0</span></div>
+      <div class="f12 t2" style="line-height:1.5">按条件收单、同步状态 · 账号在「设置 → 连接器」里配置</div>
+    </div>
+    <div class="row g8" style="flex:none"><button class="btn2" style="background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--ink-blue)">插件设置</button><button class="btn2" style="background:color-mix(in srgb,var(--red) 11%,transparent);color:var(--ink-red)">停用卸载</button></div>
+  </div>
+  <div class="card" style="padding:13px 16px 4px">
+    <div class="row" style="margin-bottom:2px"><span class="sec">AI 同事能用的工具</span><span class="grow"></span><span class="f12 t3">逐个给 · 新加的工具默认不给用，等管理员勾</span></div>
+    {tool("jira.search", "按条件查单", "只读", 2)}
+    {tool("jira.get_issue", "看单子详情和附件", "只读", 2)}
+    {tool("jira.add_comment", "在单子下写评论", "对外发", 1, lock_direct=True)}
+    {tool("jira.transition", "改单子状态", "会改东西", 1, lock_direct=True)}
+    {tool("jira.assign", "改处理人", "会改东西", 0, lock_direct=True, new=True)}
+    {tool("jira.delete_attachment", "删附件", "删东西", 0, lock_direct=True)}
+    <div class="row g6 f12 t3" style="padding:9px 0 8px;border-top:1px solid var(--hair)"><span style="display:flex">{I("lock",12)}</span>会改东西、对外发的工具最多到「要确认」；这一轮读过外部内容时，「直接用」的也改成要确认</div>
+  </div>
+  <div class="card" style="padding:13px 16px 6px">
+    <div class="row" style="margin-bottom:4px"><span class="sec">怎么运行</span><span class="grow"></span><span class="f12 t3">每个空间的每个插件各跑一份，互相看不到</span></div>
+    {kv("运行在", "单独的进程里 · 不和其他插件、不和云匠共用")}
+    {kv("能连的地址", '<span class="mono f12">jira.tita.work</span> · 别的地址一律连不上')}
+    {kv("账号密码", "插件拿不到原文 · 发请求时由云匠在出口处填进去")}
+    {kv("最近一次启动", "今天 09:12 · 运行正常")}
+  </div>
+</main>'''
+
+    right2 = f'''<aside class="glass pn" style="width:288px;flex:none;padding:16px 14px;gap:12px">
+  <div class="card" style="padding:13px 14px">
+    <div class="mini row"><span class="grow">等你批准</span><span class="tag tg-b" style="height:20px">1</span></div>
+    <div class="f13" style="line-height:1.55">v2.4.0 新加了「改处理人」</div>
+    <div class="f12 t3" style="margin-top:2px;line-height:1.5">升级后新加的工具先不给用，选了「要确认」才能用</div>
+  </div>
+  <div class="card" style="padding:13px 14px">
+    <div class="mini">AI 同事最近用的</div>
+    <div class="kv2"><span class="t2">按条件查单</span><span class="f13">今天 42 次</span></div>
+    <div class="kv2"><span class="t2">看单子详情</span><span class="f13">今天 18 次</span></div>
+    <div class="kv2"><span class="t2">写评论</span><span class="f13">批了 2 · 拦了 1</span></div>
+    <div class="f12 lnk" style="margin-top:8px;font-weight:500">看被拦记录 ›</div>
+  </div>
+  <div class="card" style="padding:13px 14px">
+    <div class="mini">谁能改这一页</div>
+    <div class="f12 t2" style="line-height:1.6">能管插件的人可以改；其他人只看。手机上只能看，不能改。</div>
+  </div>
+</aside>'''
+    return page("插件详情 · AI 同事能用的工具 · PC", "mkt", EXTRA_CSS + lft + main2 + right2)
+
+
+(OUT / "pc-plugin-tools.html").write_text(plugin_tools(), encoding="utf-8")
+print("ok: pc-plugin-tools.html")
