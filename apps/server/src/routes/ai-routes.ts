@@ -84,7 +84,7 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
         db,
         who(req),
         (req.params as Static<typeof One>).id,
-        (req.body as AiApprovalDecision).decision,
+        req.body as AiApprovalDecision,
         req.headers[CLIENT_HEADER] === 'mobile' ? 'mobile' : 'pc',
         waker,
       ),

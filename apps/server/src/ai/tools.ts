@@ -1,6 +1,11 @@
 // AI 的工具怎么接进 pi-durable（docs/06 §16.7）：每次调用先过 beforeTool（有没有插话、规则放不放行、要不要人
 // 确认），执行一律从出口走（outlet.ts），停止和超时时立刻返回。给模型看的文字用英文，和仓库里其他提示词一致。
-import type { AiEffectClass, AiSessionKind } from '@cloudcraft/core-protocol';
+import type {
+  AiActionTier,
+  AiEffectClass,
+  AiSessionKind,
+  AiTaintSource,
+} from '@cloudcraft/core-protocol';
 import {
   defineTool,
   hook,
@@ -13,19 +18,40 @@ import {
   type ToolArgs,
   type ToolRegistration,
 } from '@cloudcraft/durable-session';
-import type { Db } from '../db/client.ts';
-import { ApprovalSettled, APPROVAL_KEY, passGate, type CardDraft, type Gate } from './approvals.ts';
+import type { Db, Orm } from '../db/client.ts';
+import {
+  ApprovalSettled,
+  APPROVAL_KEY,
+  insertCard,
+  passGate,
+  type CardDraft,
+  type Gate,
+} from './approvals.ts';
+import {
+  blockText,
+  markTaint,
+  plan,
+  recordBlock,
+  type ActionClass,
+  type AiReviewer,
+  type GuardInput,
+} from './guard.ts';
+import { gatewayOf } from '../service/ai-settings-service.ts';
 import { OutletRefusedError, throughOutlet } from './outlet.ts';
 import type { ToolCards } from './read.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { StepDoor } from './step-door.ts';
+import { entriesSince } from './turn-end.ts';
 
-export interface AiToolCall {
+export interface AiToolWho {
   sessionId: string;
   /** 以谁的身份办：会话主人（团队同事的会话为空），在哪个空间 */
   userId: string | null;
   workspaceId: string;
+}
+
+export interface AiToolCall extends AiToolWho {
   /** 同一个调用每次都一样，目标系统靠它认出重来 */
   idempotencyKey: string;
   /** 停止或超时；真正在干活的一方应当跟着停 */
@@ -38,6 +64,10 @@ export interface AiTool {
   description: string;
   parameters: ToolRegistration['parameters'];
   effect: AiEffectClass;
+  /** 这次调用落在哪一档、用到哪项能力（§16.2 D10）；不写按 effect 推 */
+  classify?(args: object, who: AiToolWho): ActionClass | Promise<ActionClass>;
+  /** 它返回的是外部内容：调用成功后这一回合算读过（§16.11） */
+  taints?: AiTaintSource;
   /** 确认卡上的「要做什么」，按参数生成 */
   describe(args: object): string;
   /** text 给模型，cards 给人看、模型看不到 */
@@ -49,9 +79,10 @@ export interface AiTool {
 
 /** 写工具用：参数类型跟着 `parameters` 走（pi-durable 调用前按它校验） */
 export const defineAiTool = <P extends object>(
-  t: Omit<AiTool, 'parameters' | 'describe' | 'run'> & {
+  t: Omit<AiTool, 'parameters' | 'describe' | 'run' | 'classify'> & {
     parameters: ToolRegistration<P>['parameters'];
     describe(args: ToolArgs<P>): string;
+    classify?(args: ToolArgs<P>, who: AiToolWho): ActionClass | Promise<ActionClass>;
     run(args: ToolArgs<P>, call: AiToolCall): ReturnType<AiTool['run']>;
   },
 ): AiTool => t as unknown as AiTool;
@@ -68,32 +99,21 @@ export interface AiToolSession {
   aboutId: string | null;
 }
 
-export type AiVerdict =
-  | { kind: 'allow' }
-  /** `reason` 给模型看 */
-  | { kind: 'block'; reason: string }
-  | { kind: 'ask'; riskLevel: string; policyVersion: string; mobileAllowed: boolean };
-
-/** 这次调用放行、拦下还是问人（§16.2 D10） */
-export type AiPolicy = (call: {
-  tool: AiTool;
-  args: object;
-  session: AiToolSession;
-}) => AiVerdict | Promise<AiVerdict>;
-
 /** 参数超过这么长的卡只在电脑上答：手机上看不全（§16.10 第 1 条，07 G6 有靠超长参数绕过规则的事故） */
 const MOBILE_ARGS_MAX = 16_000;
+/** 卡上记的规则版本：五层规则（AC4） */
+const POLICY_VERSION = 'guard-1';
 
-/** 五层规则（AC4）接上之前：不可逆的都问人，其余放行；L2 和规则变更只在电脑上答随 AC4 */
-export const effectPolicy: AiPolicy = ({ tool, args }) =>
-  tool.effect === 'irreversible'
-    ? {
-        kind: 'ask',
-        riskLevel: 'high',
-        policyVersion: 'effect-1',
-        mobileAllowed: JSON.stringify(args).length <= MOBILE_ARGS_MAX,
-      }
-    : { kind: 'allow' };
+/** 工具没说自己落在哪一档时按 effect 推 */
+const TIER_OF: Record<AiEffectClass, AiActionTier> = {
+  read: 'read',
+  idempotent: 'workspace',
+  irreversible: 'external_write',
+  formal_request: 'external_write',
+};
+
+/** 卡上标高风险的档：对外写和不能撤回的 */
+const HIGH_RISK: readonly AiActionTier[] = ['external_write', 'irreversible'];
 
 /** 没人在看的会话，卡过期得快 */
 const BACKGROUND: readonly AiSessionKind[] = ['routine_run', 'triage'];
@@ -117,7 +137,8 @@ export interface ToolDeps {
   lease: AiSessionLease;
   settings: AiWorkerSettings;
   door: StepDoor;
-  policy: AiPolicy;
+  /** 自动审查；没有就转给人 */
+  reviewer: AiReviewer | null;
   session(conversationId: ConversationId): Promise<AiToolSession>;
 }
 
@@ -169,6 +190,16 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
         // 停止和超时不等它：不理会信号的那次在后面自己做完，按认领时的令牌回报结果
         work.catch(() => {});
         const r = await Promise.race([work, aborted(signal)]);
+        if (t.taints) {
+          const turn = (await api.snapshot(LiveDoc, api.conversationId, context))?.run?.inputs[0];
+          if (turn !== undefined)
+            await withAiSessionTx(
+              d.db,
+              d.lease,
+              (tx) => markTaint(tx, sessionId, turn, t.taints!),
+              d.settings,
+            );
+        }
         return say(r.text, false, r.cards);
       } catch (e) {
         if (e instanceof OutletRefusedError && e.answer !== 'lease_lost')
@@ -211,36 +242,26 @@ async function decide(tool: AiTool, args: object, d: ToolDeps, api: HookApi, con
   if (inbox?.items.some((i) => i.mode === 'steer')) return { block: NOT_RUN.interjected };
   const live = await api.snapshot(LiveDoc, api.conversationId, context);
   const session = await d.session(api.conversationId);
-  const verdict = await d.policy({ tool, args, session });
-  if (verdict.kind === 'block') return { block: verdict.reason };
   const at = { sessionId: session.id, callKey: String(api.taskId) };
-  const origin = BACKGROUND.includes(session.kind) ? 'background' : 'foreground';
-  const call: CardDraft | typeof at =
-    verdict.kind === 'allow'
-      ? at
-      : {
-          ...at,
-          args,
-          description: tool.describe(args),
-          riskLevel: verdict.riskLevel,
-          policyVersion: verdict.policyVersion,
-          mobileAllowed: verdict.mobileAllowed,
-          origin,
-          eligible: session.ownerUserId ? [session.ownerUserId] : [],
-          ttlMs: d.settings.approvalMs[origin],
-        };
   const answer = await api.readSignal(ApprovalSettled, APPROVAL_KEY, context);
-  const gate: Gate = await withAiSessionTx(
-    d.db,
-    d.lease,
-    (tx) =>
+  const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
+  const gateNow = () =>
+    inTx((tx) =>
       passGate(tx, d.lease, {
-        call,
+        call: at,
         turn: live?.run?.inputs ?? [],
         expired: answer?.kind === 'expired',
       }),
-    d.settings,
-  );
+    );
+  let gate: Gate = await gateNow();
+  // 头一回到这里：按五层规则定（卡已经出过就按卡，不再重判一次）
+  if (gate.kind === 'none') {
+    const ruled = await rule(tool, args, d, session, at, live?.run?.inputs[0], () =>
+      turnWords(api, live?.run?.first, context),
+    );
+    if (ruled) return ruled;
+    gate = await gateNow();
+  }
   if (gate.kind === 'interjected') return { block: NOT_RUN.interjected };
   if (gate.kind === 'none') return undefined;
   switch (gate.status) {
@@ -258,3 +279,111 @@ async function decide(tool: AiTool, args: object, d: ToolDeps, api: HookApi, con
       return { block: NOT_RUN[gate.status] };
   }
 }
+
+/**
+ * 能力开关、档位、规则、污染、自动审查（guard.ts）。拦下时返回给模型的说明；放行或出了卡返回 null，
+ * 由调用方再读卡。
+ */
+async function rule(
+  tool: AiTool,
+  args: object,
+  d: ToolDeps,
+  session: AiToolSession,
+  at: { sessionId: string; callKey: string },
+  turn: number | undefined,
+  words: () => Promise<string>,
+): Promise<{ block: string } | null> {
+  const who = {
+    sessionId: session.id,
+    userId: session.ownerUserId,
+    workspaceId: d.lease.workspaceId,
+  };
+  const cls = (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
+  const action = tool.describe(args);
+  const g: GuardInput = {
+    ...at,
+    ownerUserId: session.ownerUserId,
+    turn,
+    tool: tool.name,
+    args,
+    action,
+    cls,
+  };
+  const origin = BACKGROUND.includes(session.kind) ? 'background' : 'foreground';
+  const card = (more: Partial<CardDraft>): CardDraft => ({
+    ...at,
+    toolName: tool.name,
+    args,
+    description: action,
+    tier: cls.tier,
+    riskLevel: HIGH_RISK.includes(cls.tier) ? 'high' : 'normal',
+    policyVersion: POLICY_VERSION,
+    origin,
+    mobileAllowed: JSON.stringify(args).length <= MOBILE_ARGS_MAX,
+    strongAuth: false,
+    taintSources: [],
+    canRemember: false,
+    reviewFailed: false,
+    eligible: session.ownerUserId ? [session.ownerUserId] : [],
+    ttlMs: d.settings.approvalMs[origin],
+    ...more,
+  });
+  const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
+  const p = await inTx(async (tx) => {
+    const p = await plan(tx, g);
+    const gateway = p.kind === 'review' ? await gatewayOf(tx) : null;
+    if (p.kind === 'block') await recordBlock(tx, d.lease.workspaceId, g, p.tier, p.block);
+    if (p.kind === 'pass') await insertCard(tx, d.lease, card({ decided: p.via }));
+    if (p.kind === 'ask')
+      await insertCard(
+        tx,
+        d.lease,
+        card({ strongAuth: p.strongAuth, taintSources: p.taint, canRemember: p.canRemember }),
+      );
+    return { ...p, gateway };
+  });
+  if (p.kind === 'block') return { block: blockText(p.block) };
+  if (p.kind !== 'review') return null;
+  // 自动审查只看用户原话和要做的动作（D10 第 4 层），不给工具输出和 AI 的说明；在事务外调模型
+  const verdict = d.reviewer
+    ? await d
+        .reviewer({
+          words: await words(),
+          action: `${action}\n${tool.name} ${JSON.stringify(args)}`,
+          model: p.model,
+          gateway: p.gateway,
+          signal: AbortSignal.timeout(d.settings.reviewMs),
+        })
+        .catch(() => null)
+    : null;
+  const denied =
+    verdict && !verdict.allow ? { kind: 'auto_review' as const, reason: verdict.reason } : null;
+  await inTx(async (tx) => {
+    if (denied) await recordBlock(tx, d.lease.workspaceId, g, p.tier, denied);
+    else
+      await insertCard(
+        tx,
+        d.lease,
+        verdict
+          ? card({ decided: 'auto_review' })
+          : card({ reviewFailed: true, canRemember: true }),
+      );
+  });
+  return denied ? { block: blockText(denied) } : null;
+}
+
+/** 这一回合用户说的话（原话和插话），给自动审查 */
+async function turnWords(api: HookApi, first: number | undefined, context: Context) {
+  const entries = await entriesSince((...a) => api.entries(...a), first as never, context);
+  const said: string[] = [];
+  for (const e of entries) {
+    const m = e.model?.[0];
+    if (m?.role !== 'user') continue;
+    const c = m.content;
+    said.unshift(
+      typeof c === 'string' ? c : c.flatMap((x) => (x.type === 'text' ? [x.text] : [])).join('\n'),
+    );
+  }
+  return said.join('\n\n').slice(-WORDS_CHARS);
+}
+const WORDS_CHARS = 8_000;

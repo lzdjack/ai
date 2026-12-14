@@ -1,7 +1,7 @@
 // What the AI colleague may look up (docs/06 §16.16; 01 §4 跨工单、发布、收单情况). Every tool runs the
 // queries the pages run, as the person asking and in a transaction of its own (RLS, permission keys), so
 // it never reads more than that person's own pages. What a tool hands out is data.
-import type { CollectStatus, ReleaseRow } from '@cloudcraft/core-protocol';
+import type { AiTaintSource, CollectStatus, ReleaseRow } from '@cloudcraft/core-protocol';
 import { grants, TICKET_STATUSES } from '@cloudcraft/core-protocol';
 import { and, desc, eq, gte, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { Type, type Static, type TObject } from 'typebox';
@@ -74,6 +74,8 @@ export interface Lookup<T extends TObject = TObject> {
   name: string;
   description: string;
   parameters: T;
+  /** 返回别人写的内容（报告、日志）：读过以后这一回合对外写要问人（§16.11） */
+  taints?: AiTaintSource;
   run(c: LookupCtx, args: Static<T>): Promise<string>;
 }
 export const lookup = <T extends TObject>(l: Lookup<T>) => l as unknown as Lookup;
@@ -145,6 +147,7 @@ const like = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 const findTickets = lookup<typeof FindTickets>({
   name: 'find_tickets',
+  taints: 'ticket',
   description:
     'Searches the tickets this person can see, newest change first. Also the way to answer what waits for them.',
   parameters: FindTickets,
@@ -228,6 +231,7 @@ const findTickets = lookup<typeof FindTickets>({
 
 const readTicket = lookup<typeof ReadTicket>({
   name: 'read_ticket',
+  taints: 'ticket',
   description:
     "Reads one ticket: its report, deliveries, reviews, the Bot's questions, code changes and logs, each with a ref.",
   parameters: ReadTicket,
@@ -290,6 +294,7 @@ const listReleases = lookup<typeof ListReleases>({
 
 const intakeStatus = lookup<typeof IntakeStatus>({
   name: 'intake_status',
+  taints: 'ticket',
   description:
     'Tells how collecting tickets from the connected sources is going: last run, errors, and what happened to the latest reports.',
   parameters: IntakeStatus,

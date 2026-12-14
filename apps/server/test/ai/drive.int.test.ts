@@ -11,7 +11,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { decideAiApproval } from '../../src/ai/approvals.ts';
 import { postAiInbox } from '../../src/ai/inbox.ts';
 import { AI_WORKER_DEFAULTS, type AiWorkerSettings } from '../../src/ai/settings.ts';
-import { effectPolicy } from '../../src/ai/tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
@@ -60,7 +59,7 @@ async function hire(
     name,
     notifications: n,
     tools: testTools(own, name, { slowMs, hold }),
-    policy: effectPolicy,
+    reviewer: null,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
   });

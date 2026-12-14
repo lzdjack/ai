@@ -1,6 +1,11 @@
 // 会话现在什么样（docs/06 §16.3 ai_session_views）：列表和重连先读它，不用翻会话记录。worker 看到记录变了就在内存里
 // 算一遍，和上次写的不一样才写库，所以逐字输出不产生写入；worker 没了由接手的重新算。
-import { AI_TURN_END_ENTRY, type AiSessionView, type AiTurnEnd } from '@cloudcraft/core-protocol';
+import {
+  AI_TURN_END_ENTRY,
+  type AiSessionView,
+  type AiTaintSource,
+  type AiTurnEnd,
+} from '@cloudcraft/core-protocol';
 import {
   InboxDoc,
   LiveDoc,
@@ -120,6 +125,10 @@ export class SessionView {
           description: aiApprovals.systemDescription,
           risk_level: aiApprovals.riskLevel,
           mobile_allowed: aiApprovals.mobileAllowed,
+          strong_auth: aiApprovals.strongAuth,
+          taint_sources: aiApprovals.taintSources,
+          can_remember: aiApprovals.canRemember,
+          review_failed: aiApprovals.reviewFailed,
           expiresAt: aiApprovals.expiresAt,
         })
         .from(aiApprovals)
@@ -132,8 +141,9 @@ export class SessionView {
           turn_input: id,
           inbox_id: this.#inboxIds.get(id) ?? null,
         })),
-        approvals: cards.map(({ expiresAt, ...x }) => ({
+        approvals: cards.map(({ expiresAt, taint_sources, ...x }) => ({
           ...x,
+          taint_sources: taint_sources as AiTaintSource[],
           expires_at: expiresAt.toISOString(),
         })),
       };

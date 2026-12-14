@@ -30,11 +30,13 @@ import {
   ACCEPTANCE_CHECK_AUTHORS,
   ACCEPTANCE_CHECK_KINDS,
   AI_ABOUT_KINDS,
+  AI_ACTION_TIERS,
   AI_AGENT_KINDS,
   AI_AGENT_STATUSES,
   AI_APPROVAL_ORIGINS,
   AI_APPROVAL_STATUSES,
   AI_APPROVAL_VIA,
+  AI_BLOCK_KINDS,
   AI_COMMITMENT_KINDS,
   AI_CONSTRAINT_SCOPES,
   AI_EFFECT_CLASSES,
@@ -124,11 +126,6 @@ export const aiDurableSessions = workspaceTable(
     /** 用户什么时候按的停止，持有会话的进程取走就清空；太久没人取，别的进程可以直接接手 */
     stopSince: ts(),
     minWorkerVersion: integer().notNull().default(0),
-    tainted: boolean().notNull().default(false),
-    taintSources: text()
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
   },
   (t) => [
     index('ai_durable_sessions_wake_idx')
@@ -163,6 +160,15 @@ export const aiSessions = workspaceTable(
     aboutId: uuid(),
     taskId: uuid(),
     status: text().notNull().default('active'),
+    /**
+     * 回合污染（§16.11）：哪个回合（它第一条输入的提交编号）读过外部内容、读过哪些。只对那个回合有效，下一回合
+     * 编号变了就不算，不用到回合结束去清
+     */
+    taintTurn: big(),
+    taintSources: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
   },
   (t): PgTableExtraConfigValue[] => [
     enumCheck('ai_sessions_kind_check', 'kind', AI_SESSION_KINDS),
@@ -447,13 +453,25 @@ export const aiApprovals = workspaceTable(
     /** 停在这张卡上的工具调用（pi-durable 的任务编号） */
     callKey: text().notNull(),
     sessionId: uuid().notNull(),
+    toolName: text().notNull(),
     actionDigest: text().notNull(),
     systemDescription: text().notNull(),
     aiRationale: text(),
     riskLevel: text().notNull(),
+    /** 动作在哪一档（AI_ACTION_TIERS） */
+    tier: text().notNull(),
     policyVersion: text().notNull(),
-    /** 合格审批人（规则或名单，AC4 定内容） */
+    /** 合格审批人：{ user_ids }，默认会话主人；用到个人凭据时只能是本人 */
     eligible: jsonb().notNull().default({}),
+    /** 出卡时这一回合读过的外部内容；不空就必须人点（§16.11） */
+    taintSources: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /** 能点「以后都允许」 */
+    canRemember: boolean().notNull().default(false),
+    /** 自动审查没给出结论，转给人 */
+    reviewFailed: boolean().notNull().default(false),
     origin: text().notNull(),
     mobileAllowed: boolean().notNull().default(false),
     strongAuth: boolean().notNull().default(false),
@@ -468,6 +486,7 @@ export const aiApprovals = workspaceTable(
     enumCheck('ai_approvals_origin_check', 'origin', AI_APPROVAL_ORIGINS),
     enumCheck('ai_approvals_status_check', 'status', AI_APPROVAL_STATUSES),
     enumCheck('ai_approvals_decided_via_check', 'decided_via', AI_APPROVAL_VIA),
+    enumCheck('ai_approvals_tier_check', 'tier', AI_ACTION_TIERS),
     sameWs('ai_approvals_durable_fk', t.workspaceId, t.durableSessionId, aiDurableSessions),
     sameWs('ai_approvals_session_fk', t.workspaceId, t.sessionId, aiSessions),
     uniqueIndex('ai_approvals_pending_key')
@@ -475,6 +494,69 @@ export const aiApprovals = workspaceTable(
       .where(sql`status = 'pending'`),
   ],
   { audit: false, definerAccess: true, within: ofSession },
+);
+
+/**
+ * 放行规则（§16.10 第 7 条）：确认卡上点「以后都允许」生成，只放一模一样的动作（工具 + 规范化参数 + 环境），
+ * 只对生成它的人有效；被 AI 改过的脚本、换了电脑都对不上。本人或管理员能收回。
+ */
+export const aiAllowRules = workspaceTable(
+  'ai_allow_rules',
+  {
+    ownerUserId: uuid()
+      .notNull()
+      .references(() => users.id),
+    toolName: text().notNull(),
+    actionDigest: text().notNull(),
+    /** 系统写的动作，给人看 */
+    action: text().notNull(),
+    /** 在哪台电脑上（ai_environments.env_key）；不用电脑的动作为空 */
+    envKey: text(),
+    approvalId: uuid().notNull(),
+    revokedAt: ts(),
+    revokedBy: uuid().references(() => users.id),
+  },
+  (t) => [
+    uniqueIndex('ai_allow_rules_key')
+      .on(t.workspaceId, t.ownerUserId, t.actionDigest)
+      .where(sql`revoked_at is null and deleted_at is null`),
+  ],
+  { audit: false },
+);
+
+/**
+ * 被拦记录（D10）：能力关了、规则拦的、自动审查拒的、硬规则。「只放这一次」写 released_*，AI 再做一模一样的
+ * 动作时用掉（used_at）；硬规则的不能放行。
+ */
+export const aiBlockedActions = workspaceTable(
+  'ai_blocked_actions',
+  {
+    sessionId: uuid().notNull(),
+    /** 被拦的那次调用；钩子重跑不记第二条 */
+    callKey: text().notNull(),
+    /** 会话主人；团队同事的会话为空 */
+    ownerUserId: uuid().references(() => users.id),
+    turnId: big(),
+    kind: text().notNull(),
+    toolName: text().notNull(),
+    tier: text().notNull(),
+    actionDigest: text().notNull(),
+    action: text().notNull(),
+    /** 参数原文，截断过 */
+    detail: text().notNull(),
+    reason: text().notNull(),
+    releasedBy: uuid().references(() => users.id),
+    releasedAt: ts(),
+    usedAt: ts(),
+  },
+  (t) => [
+    enumCheck('ai_blocked_actions_kind_check', 'kind', AI_BLOCK_KINDS),
+    enumCheck('ai_blocked_actions_tier_check', 'tier', AI_ACTION_TIERS),
+    sameWs('ai_blocked_actions_session_fk', t.workspaceId, t.sessionId, aiSessions),
+    index('ai_blocked_actions_recent_idx').on(t.workspaceId, t.createdAt),
+    unique('ai_blocked_actions_call_key').on(t.sessionId, t.callKey),
+  ],
+  { audit: false },
 );
 
 // ---------- 电脑 ----------

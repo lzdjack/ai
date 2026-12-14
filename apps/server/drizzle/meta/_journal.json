@@ -512,6 +512,13 @@
       "when": 1797248887349,
       "tag": "0072_sloppy_ultimates",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797257574135,
+      "tag": "0073_green_kylun",
+      "breakpoints": true
     }
   ]
 }

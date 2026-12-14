@@ -1,6 +1,12 @@
 // /v1 routes of the settings pages 执行器, 我的账号 and 全局 AI (docs/01 §10; 06 §2.3, §2.4, §5.4), and
 // 项目 → 截图和录像保留 (06 §2.10).
 import {
+  AiBlockedItem,
+  AiBlockedList,
+  AiBlockedQuery,
+  AiGuardView,
+  SetMyAiCapabilitiesRequest,
+  UpdateAiGuardRequest,
   CreateRunnerRequest,
   CreateThisComputerRequest,
   EvidenceRetentionPreviewQuery,
@@ -22,6 +28,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
+import * as guard from '../service/ai-guard-service.ts';
 import * as ai from '../service/ai-settings-service.ts';
 import * as routes from '../service/engine-route-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
@@ -137,6 +144,36 @@ export function settingsRoutes(
   );
   app.post(`${AI}/try`, { schema: { params: Ws } }, async (req) =>
     ai.tryAiGateway(db, proxy, user(req), p(req).ws),
+  );
+
+  // ---------- 全局 AI · AI 同事能做什么 (AC4) ----------
+  const G = '/v1/workspaces/:ws/ai-guard';
+  const Guard = { 200: AiGuardView };
+  app.get(G, { schema: { params: Ws, response: Guard } }, async (req) =>
+    guard.getAiGuard(db, user(req), p(req).ws),
+  );
+  app.put(G, { schema: { params: Ws, body: UpdateAiGuardRequest, response: Guard } }, async (req) =>
+    guard.updateAiGuard(db, user(req), p(req).ws, req.body as UpdateAiGuardRequest),
+  );
+  app.put(
+    `${G}/mine`,
+    { schema: { params: Ws, body: SetMyAiCapabilitiesRequest, response: Guard } },
+    async (req) =>
+      guard.setMyAiCapabilities(db, user(req), p(req).ws, req.body as SetMyAiCapabilitiesRequest),
+  );
+  app.delete(`${G}/rules/:id`, { schema: { params: Item, response: Guard } }, async (req) =>
+    guard.revokeAiAllowRule(db, user(req), p(req).ws, (req.params as Static<typeof Item>).id),
+  );
+  app.get(
+    `${G}/blocked`,
+    { schema: { params: Ws, querystring: AiBlockedQuery, response: { 200: AiBlockedList } } },
+    async (req) => guard.listAiBlocked(db, user(req), p(req).ws, req.query as AiBlockedQuery),
+  );
+  app.post(
+    `${G}/blocked/:id/release`,
+    { schema: { params: Item, response: { 200: AiBlockedItem } } },
+    async (req) =>
+      guard.releaseAiBlocked(db, user(req), p(req).ws, (req.params as Static<typeof Item>).id),
   );
 
   // ---------- 全局 AI · 按单选模型 (M2f-2) ----------

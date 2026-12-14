@@ -605,6 +605,7 @@ String aicEndReason(L l, AiTurnEndReason r) => switch (r) {
   AiTurnEndReason.timeLimit => l.aicEndTimeLimit,
   AiTurnEndReason.stepLimit => l.aicEndStepLimit,
   AiTurnEndReason.sameCallFailed => l.aicEndSameCallFailed,
+  AiTurnEndReason.tooManyBlocks => l.aicEndTooManyBlocks,
   AiTurnEndReason.modelError => l.aicEndModelError,
   AiTurnEndReason.noModel => l.aicEndNoModel,
   _ => l.aicEndInterrupted,

@@ -41,3 +41,4 @@ export * from './round-reason.ts';
 export * from './token-cost.ts';
 export * from './ai-colleague.ts';
 export * from './api-ai.ts';
+export * from './api-ai-guard.ts';

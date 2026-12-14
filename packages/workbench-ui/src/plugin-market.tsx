@@ -16,7 +16,8 @@ import {
   type PluginMarket as MarketRepo,
   type ReviewItem,
   type PluginMarketList,
-  type SetAssistantReadsRequest,
+  type AiPluginToolMode,
+  type SetAiToolsRequest,
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
 } from '@cloudcraft/core-protocol';
@@ -71,7 +72,7 @@ export interface MarketCalls extends PluginSettingsCalls {
   upgrade(id: string, rev: number | null, approve?: boolean): Promise<ModuleRow>;
   approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
   uninstall(id: string, rev: number | null): Promise<ModuleRow>;
-  setAssistantReads(id: string, body: SetAssistantReadsRequest): Promise<ModuleRow>;
+  setAiTools(id: string, body: SetAiToolsRequest): Promise<ModuleRow>;
   /** 谁能用上 of an installed plugin */
   setPolicy(id: string, body: SetInstallPolicyRequest): Promise<ModuleRow>;
   /** 可安装: the caller installs it for themselves (true) or takes it off */
@@ -799,7 +800,7 @@ function Detail(p: {
                   </span>
                 ))}
               </div>
-              <AssistantReads m={m} calls={p.calls} onRow={p.onRow} onFailed={p.onFailed} />
+              <AiTools m={m} calls={p.calls} onRow={p.onRow} onFailed={p.onFailed} />
             </div>
           ) : null}
         </div>
@@ -809,10 +810,13 @@ function Detail(p: {
 }
 
 /**
- * Which reading tools the global assistant runs without asking (06 §11.3). Everybody reads it; who
- * manages plugins answers for a tool's word that it only reads.
+ * 「AI 同事能用的工具」(定稿图 `PC-插件市场-AI同事能用的工具`, 06 §16.13): each tool off, after a card or at
+ * once; only reading tools run at once. Who manages plugins changes it, everybody else reads it.
  */
-function AssistantReads(p: {
+const TOOL_MODES = ['off', 'ask', 'direct'] as const;
+const KIND_TAG = { read: 'g', write: 'o', message: 'b', delete: 'r' } as const;
+
+function AiTools(p: {
   m: ModuleRow;
   calls: MarketCalls;
   onRow: (m: ModuleRow) => void;
@@ -822,18 +826,15 @@ function AssistantReads(p: {
   const { m } = p;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const reads = m.assistant_reads;
-  const tools = capsOf(m).filter((x) => x.read_only && !x.craft?.length);
-  if (!reads || m.state !== 'enabled' || !tools.length) return null;
-  const flip = (name: string) => {
+  const tools = m.ai_tools;
+  if (!tools?.length || m.state !== 'enabled') return null;
+  const added = tools.filter((x) => x.added).length;
+  const set = (name: string, mode: AiPluginToolMode) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     p.calls
-      .setAssistantReads(m.id, {
-        tools: reads.includes(name) ? reads.filter((x) => x !== name) : [...reads, name],
-        ...(m.rev === null ? {} : { rev: m.rev }),
-      })
+      .setAiTools(m.id, { tools: { [name]: mode }, ...(m.rev === null ? {} : { rev: m.rev }) })
       .then(p.onRow, (e: unknown) => {
         setError(errText(e));
         return p.onFailed();
@@ -847,32 +848,37 @@ function AssistantReads(p: {
           {t('mk.ai')}
         </span>
         <span className="grow" />
-        <span className="f12 t3">{t('mk.ai_sub')}</span>
+        <span className="f12 t3">{t(added ? 'mk.ai_added' : 'mk.ai_sub', { n: added })}</span>
       </div>
-      {tools.map((x) => {
-        const on = reads.includes(x.name);
-        return (
-          <div key={x.name} className="wb-kv">
-            <span className="row g6" style={{ minWidth: 0 }}>
-              <span className="ell">{x.title ?? x.name}</span>
-            </span>
-            <span className="row g8" style={{ flex: 'none' }}>
-              <span className="f12 t3">{t(on ? 'mk.ai_on' : 'mk.ai_off')}</span>
-              {m.manage.allowed ? (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={on}
-                  aria-label={`${t('mk.ai')} ${x.title ?? x.name}`}
-                  disabled={busy}
-                  className={`cc-switch${on ? ' on' : ''}`}
-                  onClick={() => flip(x.name)}
-                />
-              ) : null}
-            </span>
-          </div>
-        );
-      })}
+      {tools.map((x) => (
+        <div key={x.name} className="wb-kv">
+          <span className="row g6" style={{ minWidth: 0 }}>
+            <span className="ell">{x.title}</span>
+            <span className={`cc-tag cc-tag-${KIND_TAG[x.kind]}`}>{t(`mk.ai_kind.${x.kind}`)}</span>
+            {x.added ? <span className="cc-tag cc-tag-o">{t('mk.ai_new')}</span> : null}
+            <span className="f12 t3 mono ell">{x.name}</span>
+          </span>
+          <span
+            className={`cc-seg cc-seg-xs${m.manage.allowed ? '' : ' is-disabled'}`}
+            role="radiogroup"
+            aria-label={`${t('mk.ai')} ${x.title}`}
+            style={{ flex: 'none' }}
+          >
+            {TOOL_MODES.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={x.mode === mode}
+                disabled={busy || !m.manage.allowed || (mode === 'direct' && x.kind !== 'read')}
+                onClick={() => set(x.name, mode)}
+              >
+                {t(`mk.ai_mode.${mode}`)}
+              </button>
+            ))}
+          </span>
+        </div>
+      ))}
       {error ? <div className="wb-err">{error}</div> : null}
     </div>
   );

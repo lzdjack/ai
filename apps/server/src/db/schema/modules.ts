@@ -16,6 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { AiPluginToolMode } from '@cloudcraft/core-protocol';
 import { deletion, enumCheck, projects, users, workspaces, workspaceTable } from './tenant.ts';
 import { repos, secretItems } from './sources.ts';
 import { runners } from './runner.ts';
@@ -51,8 +52,11 @@ export const workspaceModules = workspaceTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
-    /** tools the global assistant runs without a confirm card, for this manifest only (06 §11.3) */
-    assistantReads: jsonb().$type<{ manifest_sha256: string; tools: string[] }>(),
+    /**
+     * what the AI colleague may do with each tool (06 §16.13), by tool name; a tool not in it is off.
+     * `known`: the tools there were when somebody last looked, so an upgrade's new ones are marked
+     */
+    aiTools: jsonb().$type<{ tools: Record<string, AiPluginToolMode>; known: string[] }>(),
     installedBy: uuid().references(() => users.id),
     uninstalledAt: timestamp({ withTimezone: true }),
     /** at uninstall: which roles held its keys and the single-key bindings, deny ones included */

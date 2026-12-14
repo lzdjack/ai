@@ -35,8 +35,12 @@ await startAiWorker({
   settings,
   name: cfg.name,
   notifications: notifications(db),
-  tools: testTools(db, cfg.name),
-  policy: () => ({ kind: 'allow' }),
+  // 这里测换进程和续租，不测审批：工具都当只读，不出卡
+  tools: testTools(db, cfg.name).map((t) => ({
+    ...t,
+    classify: () => ({ tier: 'read' as const }),
+  })),
+  reviewer: null,
   streams: () => scriptedModel,
   onError: (e, id) => log('error', id, e),
 });

@@ -142,6 +142,7 @@ export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   sameCallFailures: c.CC_AI_SAME_CALL_FAILURES,
   modelCallMs: c.CC_AI_MODEL_TIMEOUT_SECONDS * 1000,
   toolCallMs: c.CC_AI_TOOL_TIMEOUT_SECONDS * 1000,
+  reviewMs: c.CC_AI_REVIEW_TIMEOUT_SECONDS * 1000,
   modelRetries: c.CC_AI_MODEL_RETRIES,
   approvalMs: {
     foreground: c.CC_AI_APPROVAL_MINUTES * 60_000,

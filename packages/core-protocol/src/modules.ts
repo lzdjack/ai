@@ -2,6 +2,7 @@
 // five orthogonal contribution points (`manifest.contributes`) and the actions it guards through
 // `manifest.permissions`; the core registers those as `ext:<plugin_id>:<action>`, grants them to no
 // existing role, and decides every gate from the module's state in the workspace.
+import { AI_PLUGIN_TOOL_MODES } from './ai-colleague.ts';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { ConnectorType, PluginRecommend } from '@cloudcraft/slot-contract';
@@ -80,6 +81,10 @@ export const PluginCapability = Type.Object({
   /** writing tools and commands must name one of this manifest's `permissions` */
   required_permission: Type.Optional(Action),
   read_only: Type.Optional(Type.Boolean()),
+  /** it deletes things that cannot be brought back (MCP destructiveHint) */
+  destructive: Type.Optional(Type.Boolean()),
+  /** it sends a message people outside read: a comment, a chat message, a mail */
+  sends_message: Type.Optional(Type.Boolean()),
   /**
    * running it twice does no more than running it once: a call cut off when the core went
    * down is run again by itself; otherwise it stops there for people (06 §12.7 第 4 条)
@@ -513,6 +518,26 @@ export const DeployEnvValues = Type.Record(
 export const MODULE_ORIGINS = ['official', 'here', 'shared', 'community', 'market'] as const;
 export type ModuleOrigin = (typeof MODULE_ORIGINS)[number];
 
+/** 插件工具的类别（01「AI 同事能用的工具」）：只读、会改东西、对外发、删东西 */
+export const PLUGIN_TOOL_KINDS = ['read', 'write', 'message', 'delete'] as const;
+export type PluginToolKind = (typeof PLUGIN_TOOL_KINDS)[number];
+export const pluginToolKind = (c: {
+  read_only?: boolean;
+  destructive?: boolean;
+  sends_message?: boolean;
+}): PluginToolKind =>
+  c.destructive ? 'delete' : c.sends_message ? 'message' : c.read_only ? 'read' : 'write';
+
+export const ModuleAiTool = Type.Object({
+  name: Type.String(),
+  title: Type.String(),
+  kind: Type.Enum(PLUGIN_TOOL_KINDS),
+  mode: Type.Enum(AI_PLUGIN_TOOL_MODES),
+  /** an upgrade brought it: off until somebody gives it */
+  added: Type.Boolean(),
+});
+export type ModuleAiTool = Static<typeof ModuleAiTool>;
+
 export const ModuleRow = Type.Object({
   id: Type.String(),
   name: Type.String(),
@@ -541,10 +566,10 @@ export const ModuleRow = Type.Object({
   /** the Host API scopes it asks for, and whether this workspace approved them (06 §12.3) */
   host_scopes: Type.Array(Type.Object({ scope: HostScopeSchema, approved: Type.Boolean() })),
   /**
-   * reading tools the global assistant runs without a confirm card (06 §11.3); they hold for the
-   * installed manifest only. null: none of its tools is offered to the assistant
+   * what the AI colleague may do with each tool (06 §16.13): off until somebody who manages plugins
+   * gives it; only reading tools run without a card. null: none of its tools is offered to the AI
    */
-  assistant_reads: Type.Union([Type.Array(Type.String()), Type.Null()]),
+  ai_tools: Type.Union([Type.Array(ModuleAiTool), Type.Null()]),
   /** uninstalled: when the kept grants snapshot expires */
   snapshot_expires_at: Type.Union([Type.String(), Type.Null()]),
   /** the version on offer is not the installed one */
@@ -712,12 +737,14 @@ export const ApproveModulePermissionsRequest = Type.Object({
 });
 export type ApproveModulePermissionsRequest = Static<typeof ApproveModulePermissionsRequest>;
 
-/** The reading tools the global assistant may run without asking first; the whole list. */
-export const SetAssistantReadsRequest = Type.Object({
-  tools: Type.Array(Type.String({ maxLength: 64 }), { maxItems: 50, uniqueItems: true }),
+/** What the AI colleague may do with each tool; tools left out stay as they are. */
+export const SetAiToolsRequest = Type.Object({
+  tools: Type.Record(Type.String({ maxLength: 64 }), Type.Enum(AI_PLUGIN_TOOL_MODES), {
+    maxProperties: 100,
+  }),
   rev: Type.Optional(Type.Integer()),
 });
-export type SetAssistantReadsRequest = Static<typeof SetAssistantReadsRequest>;
+export type SetAiToolsRequest = Static<typeof SetAiToolsRequest>;
 
 /** One document of a plugin's own data (module_records, 06 §12.3). */
 export const ModuleRecordRow = Type.Object({

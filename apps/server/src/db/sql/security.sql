@@ -23,6 +23,16 @@ drop trigger if exists cc_append_only on ai_agent_profiles;
 drop trigger if exists cc_visible_to_creator on ai_agent_profiles;
 drop trigger if exists cc_audit_probe on ai_agent_profiles;
 
+-- ai_allow_rules (workspace)
+alter table ai_allow_rules enable row level security;
+alter table ai_allow_rules force row level security;
+drop policy if exists cc_tenant on ai_allow_rules;
+create policy cc_tenant on ai_allow_rules using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ai_allow_rules;
+drop trigger if exists cc_append_only on ai_allow_rules;
+drop trigger if exists cc_visible_to_creator on ai_allow_rules;
+drop trigger if exists cc_audit_probe on ai_allow_rules;
+
 -- ai_approvals (workspace, definer)
 alter table ai_approvals enable row level security;
 alter table ai_approvals force row level security;
@@ -33,6 +43,16 @@ create policy cc_definer on ai_approvals to cc_migrator using (true) with check 
 drop trigger if exists cc_append_only on ai_approvals;
 drop trigger if exists cc_visible_to_creator on ai_approvals;
 drop trigger if exists cc_audit_probe on ai_approvals;
+
+-- ai_blocked_actions (workspace)
+alter table ai_blocked_actions enable row level security;
+alter table ai_blocked_actions force row level security;
+drop policy if exists cc_tenant on ai_blocked_actions;
+create policy cc_tenant on ai_blocked_actions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ai_blocked_actions;
+drop trigger if exists cc_append_only on ai_blocked_actions;
+drop trigger if exists cc_visible_to_creator on ai_blocked_actions;
+drop trigger if exists cc_audit_probe on ai_blocked_actions;
 
 -- ai_durable_sessions (workspace, definer)
 alter table ai_durable_sessions enable row level security;

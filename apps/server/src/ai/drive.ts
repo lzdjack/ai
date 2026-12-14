@@ -31,7 +31,8 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Db, Orm } from '../db/client.ts';
 import { aiOutletClaims, aiSessions, userChanges } from '../db/schema/index.ts';
 import { APPROVAL_KEY, ApprovalSettled, conversationsOf } from './approvals.ts';
-import { sameCallBreaker, turnClock } from './breaker.ts';
+import { blockBreaker, sameCallBreaker, turnClock } from './breaker.ts';
+import type { AiReviewer } from './guard.ts';
 import { backgroundHook, INSTRUCTIONS } from './context.ts';
 import {
   inboxByClientId,
@@ -52,13 +53,7 @@ import type { AiWorkerSettings } from './settings.ts';
 import { coreTools } from './core-tools.ts';
 import { askInput, type Ask } from './refs.ts';
 import { stepDoor } from './step-door.ts';
-import {
-  toolGate,
-  toolRegistration,
-  type AiPolicy,
-  type AiTool,
-  type AiToolSession,
-} from './tools.ts';
+import { toolGate, toolRegistration, type AiTool, type AiToolSession } from './tools.ts';
 import { endReason, entriesSince, submissionOf, writeTurnEnd } from './turn-end.ts';
 import { SessionView, type Generating } from './view.ts';
 import { AI_DELTA_CHANNEL, aiChanged } from './wake.ts';
@@ -67,7 +62,8 @@ export interface DriveDeps {
   db: Db;
   settings: AiWorkerSettings;
   tools: readonly AiTool[];
-  policy: AiPolicy;
+  /** 自动审查；没配模型时为空，该审查的都转给人 */
+  reviewer: AiReviewer | null;
   /** 这次持有期间的模型请求怎么发；正式环境经模型代理（models.ts） */
   streams(lease: AiSessionLease): ProviderStreams;
   onError(e: unknown, durableSessionId: string): void;
@@ -153,7 +149,14 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
   };
 
   async function run(): Promise<void> {
-    const toolDeps = { db: d.db, lease, settings: s, door, policy: d.policy, session: sessionOf };
+    const toolDeps = {
+      db: d.db,
+      lease,
+      settings: s,
+      door,
+      reviewer: d.reviewer,
+      session: sessionOf,
+    };
     const tools = [...coreTools(inTx), ...d.tools];
     const registry = createRegistry();
     registry.install(
@@ -165,6 +168,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           toolGate(tools, toolDeps),
           backgroundHook(s, inTx, sessionOf),
           sameCallBreaker(s.sameCallFailures, trip),
+          blockBreaker(inTx, trip),
         ],
       }),
     );

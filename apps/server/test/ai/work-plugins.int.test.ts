@@ -8,7 +8,6 @@ import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { decideAiApproval } from '../../src/ai/approvals.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
-import { effectPolicy } from '../../src/ai/tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
@@ -115,7 +114,7 @@ beforeAll(async () => {
     rev: asker.rev,
     permissions: ['core:tickets:view', `ext:${ID}:records:write`],
   });
-  await ok('PUT', `/modules/${ID}/assistant-reads`, { tools: ['status'] });
+  await ok('PUT', `/modules/${ID}/ai-tools`, { tools: { status: 'direct', ask: 'ask' } });
 
   workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 20 });
   notes = notifications(workerDb);
@@ -125,7 +124,7 @@ beforeAll(async () => {
     name: 'worker',
     notifications: notes,
     tools: workTools({ db: workerDb, sources, plugins, evidenceDir: os.tmpdir() }),
-    policy: effectPolicy,
+    reviewer: null,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
   });

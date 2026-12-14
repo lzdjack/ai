@@ -5,7 +5,7 @@ import { ApiFailure } from '../service/errors.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
-import type { AiTool, AiToolCall } from './tools.ts';
+import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
 
 export interface WorkToolDeps {
   db: Db;
@@ -15,12 +15,12 @@ export interface WorkToolDeps {
 }
 
 /** 团队同事的会话没有主人：这些工具只替人办 */
-export const ownerOf = (call: AiToolCall) => {
+export const ownerOf = (call: AiToolWho) => {
   if (!call.userId) throw new ApiFailure(403, 'ai.no_owner');
   return { userId: call.userId, ws: call.workspaceId };
 };
 
-export const ctxOf = (d: WorkToolDeps, call: AiToolCall): LookupCtx => {
+export const ctxOf = (d: WorkToolDeps, call: AiToolWho): LookupCtx => {
   const { userId, ws } = ownerOf(call);
   return {
     db: d.db,
