@@ -125,8 +125,11 @@ export const AiBlockedQuery = Type.Object(
 );
 export type AiBlockedQuery = Static<typeof AiBlockedQuery>;
 
+/** 被拦记录抽屉：最近 30 天 */
 export const AiBlockedList = Type.Object({
   items: Type.Array(AiBlockedItem),
+  /** 规则拦的（含能力开关、硬规则）、自动审查拒的各几条 */
+  counts: Type.Object({ rule: Type.Integer(), auto_review: Type.Integer() }),
   next_cursor: Type.Union([Type.String(), Type.Null()]),
   has_more: Type.Boolean(),
 });

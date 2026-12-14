@@ -214,7 +214,8 @@ describe('AI 同事用插件的工具', () => {
       const v = rows[0]?.view;
       return v?.turn?.state === 'waiting' && v.approvals[0];
     });
-    expect(card.description).toContain('"key":"k1"');
+    expect(card.description).toContain('test-plugin__ask');
+    expect(card.fields[0]!.value).toContain('"key": "k1"');
     expect(await callsMade()).toHaveLength(before);
     await withWorkspaceTx(db, A, (tx) =>
       decideAiApproval(tx, {

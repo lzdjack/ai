@@ -164,6 +164,11 @@ export interface AiSessionView {
   approvals: {
     id: string;
     description: string;
+    tool_name: string;
+    tier: AiActionTier;
+    fields: { label: string; value: string }[];
+    rationale: string | null;
+    created_at: string;
     risk_level: string;
     expires_at: string;
     mobile_allowed: boolean;

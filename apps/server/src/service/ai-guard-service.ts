@@ -10,6 +10,8 @@ import {
   type AiBlockedQuery,
   type AiCapability,
   type AiGuardView,
+  type AiSessionGuard,
+  type AiSettledCard,
   type SetMyAiCapabilitiesRequest,
   type UpdateAiGuardRequest,
 } from '@cloudcraft/core-protocol';
@@ -18,18 +20,24 @@ import type { Db, Tx } from '../db/client.ts';
 import {
   aiAgentProfiles,
   aiAllowRules,
+  aiApprovals,
   aiBlockedActions,
+  aiOutletClaims,
   aiSessions,
   aiSettings,
   users,
 } from '../db/schema/index.ts';
-import { updateRow } from '../db/write.ts';
+import { NotFoundError, updateRow } from '../db/write.ts';
 import { canEdit, need, rowToChange } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 
-const WEEK_MS = 7 * 24 * 3600_000;
+const DAY_MS = 24 * 3600_000;
+const WEEK_MS = 7 * DAY_MS;
+/** 被拦记录抽屉看最近 30 天 */
+const BLOCKED_DAYS = 30;
+const SETTLED = 20;
 const RECENT = 5;
 const PAGE = 30;
 /** 放行一次只给这几种：能力开关和硬规则拦的放不了 */
@@ -199,8 +207,12 @@ async function blockedRows(
 ): Promise<AiBlockedList> {
   const [at, id] = q?.cursor ? q.cursor.split('|') : [];
   const b = aiBlockedActions;
-  const where: (SQL | undefined)[] = [
+  const seen = and(
     admin ? undefined : eq(b.ownerUserId, userId),
+    gte(b.createdAt, new Date(Date.now() - BLOCKED_DAYS * DAY_MS)),
+  );
+  const where: (SQL | undefined)[] = [
+    seen,
     q?.kind === 'rule' ? inArray(b.kind, ['rule', 'capability', 'hard']) : undefined,
     q?.kind === 'auto_review' ? eq(b.kind, 'auto_review') : undefined,
     at ? sql`(${b.createdAt}, ${b.id}) < (${at}::timestamptz, ${id}::uuid)` : undefined,
@@ -216,8 +228,16 @@ async function blockedRows(
     .limit(limit + 1);
   const items = rows.slice(0, limit);
   const last = items.at(-1)?.b;
+  const [n] = await tx
+    .select({
+      auto_review: sql<number>`(count(*) filter (where ${b.kind} = 'auto_review'))::int`,
+      all: sql<number>`count(*)::int`,
+    })
+    .from(b)
+    .where(seen);
   return {
     items: items.map(({ b: r, title, user }) => blockedItem(r, title, user, userId, admin)),
+    counts: { rule: (n?.all ?? 0) - (n?.auto_review ?? 0), auto_review: n?.auto_review ?? 0 },
     has_more: rows.length > limit,
     next_cursor: rows.length > limit && last ? `${last.createdAt.toISOString()}|${last.id}` : null,
   };
@@ -286,5 +306,100 @@ export async function releaseAiBlocked(
       .where(and(eq(aiBlockedActions.id, id), isNull(aiBlockedActions.releasedAt)))
       .returning();
     return blockedItem(b ?? r.b, r.title, r.user, userId, admin);
+  });
+}
+
+/**
+ * 话题右栏：这个话题从 since 起直接做了、自动审查放行、人批的、被拦下几次，和最近 24 小时问过人的卡。
+ * 会话只有主人看得见，别人的话题 404。
+ */
+export async function aiSessionGuard(
+  db: Db,
+  userId: string,
+  ws: string,
+  sessionId: string,
+  since: Date,
+): Promise<AiSessionGuard> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const [own] = await tx
+      .select({ id: aiSessions.id })
+      .from(aiSessions)
+      .where(and(eq(aiSessions.id, sessionId), isNull(aiSessions.deletedAt)));
+    if (!own) throw new NotFoundError();
+    const a = aiApprovals;
+    const [cards] = await tx
+      .select({
+        rule: sql<number>`(count(*) filter (where ${a.decidedVia} = 'rule'))::int`,
+        auto_review: sql<number>`(count(*) filter (where ${a.decidedVia} = 'auto_review'))::int`,
+        people: sql<number>`(count(*) filter (where ${a.decidedVia} in ('pc', 'mobile')))::int`,
+      })
+      .from(a)
+      .where(and(eq(a.sessionId, sessionId), eq(a.status, 'approved'), gte(a.decidedAt, since)));
+    const [direct] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(aiOutletClaims)
+      .where(
+        and(
+          eq(aiOutletClaims.sessionId, sessionId),
+          isNull(aiOutletClaims.approvalId),
+          gte(aiOutletClaims.claimedAt, since),
+        ),
+      );
+    const [blocked] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(aiBlockedActions)
+      .where(
+        and(eq(aiBlockedActions.sessionId, sessionId), gte(aiBlockedActions.createdAt, since)),
+      );
+    const at = sql<Date>`coalesce(${a.decidedAt}, ${a.updatedAt})`;
+    const rows = await tx
+      .select({
+        id: a.id,
+        description: a.systemDescription,
+        tool: a.toolName,
+        tier: a.tier,
+        status: a.status,
+        via: a.decidedVia,
+        by: users.displayName,
+        at: sql<string>`${at}::text`,
+        voidReason: a.voidReason,
+        outcome: aiOutletClaims.status,
+      })
+      .from(a)
+      .leftJoin(users, eq(users.id, a.decidedBy))
+      .leftJoin(aiOutletClaims, eq(aiOutletClaims.approvalId, a.id))
+      .where(
+        and(
+          eq(a.sessionId, sessionId),
+          sql`${a.status} <> 'pending'`,
+          sql`${a.decidedVia} is distinct from 'rule' and ${a.decidedVia} is distinct from 'auto_review'`,
+          sql`${at} >= ${new Date(Date.now() - DAY_MS).toISOString()}::timestamptz`,
+        ),
+      )
+      .orderBy(desc(at))
+      .limit(SETTLED);
+    return {
+      today: {
+        direct: (direct?.n ?? 0) + (cards?.rule ?? 0),
+        auto_review: cards?.auto_review ?? 0,
+        people: cards?.people ?? 0,
+        blocked: blocked?.n ?? 0,
+      },
+      settled: rows.map((r): AiSettledCard => ({
+        id: r.id,
+        description: r.description,
+        tool_name: r.tool,
+        tier: r.tier as AiSettledCard['tier'],
+        status: r.status as AiSettledCard['status'],
+        decided_via: r.via as AiSettledCard['decided_via'],
+        decided_by_name: r.by,
+        at: new Date(r.at).toISOString(),
+        void_reason: r.voidReason,
+        outcome:
+          r.outcome === 'succeeded' || r.outcome === 'failed' || r.outcome === 'in_doubt'
+            ? r.outcome
+            : null,
+      })),
+    };
   });
 }

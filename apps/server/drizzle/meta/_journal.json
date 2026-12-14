@@ -519,6 +519,13 @@
       "when": 1797257574135,
       "tag": "0073_green_kylun",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797259004250,
+      "tag": "0074_flashy_metal_master",
+      "breakpoints": true
     }
   ]
 }

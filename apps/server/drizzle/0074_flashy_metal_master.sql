@@ -1,0 +1,1 @@
+ALTER TABLE "ai_approvals" ADD COLUMN "fields" jsonb DEFAULT '[]'::jsonb NOT NULL;

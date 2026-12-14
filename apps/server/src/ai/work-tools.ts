@@ -62,8 +62,8 @@ const sendBack = (d: WorkToolDeps) =>
       comment: str({ minLength: 1, maxLength: 4000 }),
     }),
     effect: 'irreversible',
-    describe: (a) =>
-      tr('ai.card.send_back', { ticket: a.ticket, round: a.round, comment: a.comment }),
+    describe: (a) => tr('ai.card.send_back', { ticket: a.ticket, round: a.round }),
+    fields: (a) => [{ label: tr('ai.card.f.comment'), value: a.comment }],
     run: (a, call) =>
       refusing(async () => {
         const { userId } = ownerOf(call);
@@ -96,8 +96,8 @@ const tellBot = (d: WorkToolDeps) =>
       instruction: str({ minLength: 1, maxLength: 4000 }),
     }),
     effect: 'irreversible',
-    describe: (a) =>
-      tr('ai.card.tell_bot', { ticket: a.ticket, round: a.round, instruction: a.instruction }),
+    describe: (a) => tr('ai.card.tell_bot', { ticket: a.ticket, round: a.round }),
+    fields: (a) => [{ label: tr('ai.card.f.instruction'), value: a.instruction }],
     run: (a, call) =>
       refusing(async () => {
         const { userId } = ownerOf(call);
@@ -205,12 +205,10 @@ const pluginAct = (d: WorkToolDeps) =>
       return { ...PLUGIN_TIER[t?.kind ?? 'write'], ask: true };
     },
     taints: 'plugin',
-    describe: (a) =>
-      tr('ai.card.plugin_act', {
-        tool: a.tool,
-        about: a.ticket ?? a.project ?? '',
-        arguments: JSON.stringify(a.arguments ?? {}),
-      }),
+    describe: (a) => tr('ai.card.plugin_act', { tool: a.tool, about: a.ticket ?? a.project ?? '' }),
+    fields: (a) => [
+      { label: tr('ai.card.f.arguments'), value: JSON.stringify(a.arguments ?? {}, null, 1) },
+    ],
     run: (a, call) =>
       refusing(async () => {
         const p = await planned(d, call, a);

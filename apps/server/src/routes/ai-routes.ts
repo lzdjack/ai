@@ -11,6 +11,7 @@ import {
   AiReceipt,
   AiReceiptQuery,
   AiSessionDetail,
+  AiSessionGuard,
   AiSessionList,
   AiSessionQuery,
   AiSessionSummary,
@@ -22,6 +23,7 @@ import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import type { AccountSettings } from '../service/account-service.ts';
+import { aiSessionGuard } from '../service/ai-guard-service.ts';
 import {
   aiCommand,
   aiReceipt,
@@ -42,6 +44,8 @@ const Ws = Type.Object({ ws: uuid });
 const One = Type.Object({ ws: uuid, id: uuid });
 const Receipt = Type.Object({ ws: uuid, client_msg_id: Type.String({ minLength: 1 }) });
 const Cursor = Type.Object({ cursor: Type.Optional(Type.String()) });
+/** 「今天」从哪一刻算：客户端按本地时间给零点 */
+const Since = Type.Object({ since: Type.Optional(Type.String({ format: 'date-time' })) });
 
 export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker: AiWaker) {
   const who = (req: FastifyRequest) => {
@@ -75,6 +79,21 @@ export function aiRoutes(app: FastifyInstance, db: Db, a: AccountSettings, waker
         (req.params as Static<typeof One>).id,
         req.query as Static<typeof AiSessionQuery>,
       ),
+  );
+  app.get(
+    `${B}/sessions/:id/guard`,
+    { schema: { params: One, querystring: Since, response: { 200: AiSessionGuard } } },
+    async (req) => {
+      const w = who(req);
+      const since = (req.query as Static<typeof Since>).since;
+      return aiSessionGuard(
+        db,
+        w.userId,
+        w.workspaceId,
+        (req.params as Static<typeof One>).id,
+        since ? new Date(since) : new Date(Date.now() - 24 * 3600_000),
+      );
+    },
   );
   app.post(
     `${B}/approvals/:id/decision`,

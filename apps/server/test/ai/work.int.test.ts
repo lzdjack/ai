@@ -186,7 +186,7 @@ describe('AI 同事替人办事', () => {
       ],
     });
     const card = await approve(A, a.id);
-    expect(card.description).toContain('Check Safari too');
+    expect(card.fields).toEqual([{ label: '让 Bot 做', value: 'Check Safari too' }]);
     expect(await supplements()).toEqual([]);
     await ended(A, a.id, 2);
     expect(lastAsked()).toContain('Told the Bot on M-7 (supplement)');
