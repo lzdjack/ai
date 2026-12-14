@@ -417,6 +417,8 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
         ),
       );
     }
+    // the list counts sessions with cards (「等你决定」): read it again, as the computer does after an answer
+    if (ref.mounted) ref.invalidate(aiSessionsProvider);
     return out;
   }
 }

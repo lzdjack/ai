@@ -143,6 +143,9 @@ const approve = async (who: Who, id: string) => {
   ]);
   expect(both.filter((x) => x.status === 'done')).toHaveLength(1);
   expect(both.find((x) => x.status !== 'done')).toMatchObject({ status: 'approved' });
+  // 答完马上读：worker 还没重写快照，答过的卡也不再下发，列表里等你决定的数跟着变
+  expect((await read(who, id)).approvals.map((c) => c.id)).not.toContain(card.id);
+  expect((await listAiSessions(db, who)).items.find((x) => x.id === id)?.pending_cards).toBe(0);
   expect(
     (await decideAiCard(db, who, card.id, 'denied', 'pc', waker)).decided_by_name,
   ).toBeTruthy();
