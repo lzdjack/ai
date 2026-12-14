@@ -95,6 +95,9 @@ import type {
   NotifySettingsView,
   InvitationPreview,
   AiSettingsView,
+  AiBlockedItem,
+  AiBlockedList,
+  AiGuardView,
   AiTryResult,
   EngineRouteList,
   EngineScoreCompare,
@@ -119,6 +122,7 @@ import type {
   AiConstraintList,
   AiReceipt,
   AiSessionDetail,
+  AiSessionGuard,
   AiSessionList,
   AiSessionSummary,
 } from '@cloudcraft/core-protocol';
@@ -631,6 +635,15 @@ export function platformCalls(ws: string): PlatformCalls {
         : call<EngineRouteList>('POST', `${w}/engine-routes`, body),
     deleteEngineRoute: (id, rev) =>
       call<EngineRouteList>('DELETE', `${w}/engine-routes/${id}?rev=${rev}`),
+    aiGuard: () => call<AiGuardView>('GET', `${w}/ai-guard`),
+    saveAiGuard: (body) => call<AiGuardView>('PUT', `${w}/ai-guard`, body),
+    revokeAiRule: (id) => call<AiGuardView>('DELETE', `${w}/ai-guard/rules/${id}`),
+    aiBlocked: (q) =>
+      call<AiBlockedList>(
+        'GET',
+        `${w}/ai-guard/blocked?${new URLSearchParams(q as Record<string, string>)}`,
+      ),
+    releaseAiBlocked: (id) => call<AiBlockedItem>('POST', `${w}/ai-guard/blocked/${id}/release`),
     projects: () => call<Page<ProjectRow>>('GET', `${w}/projects`).then((r) => r.items),
     repos: () => call<Page<RepoRow>>('GET', `${w}/repos`).then((r) => r.items),
   };
@@ -861,7 +874,9 @@ export function aiCalls(ws: string): AiCalls {
     },
     command: (c) => call<AiReceipt>('POST', `${a}/commands`, c),
     decide: (id, decision) =>
-      call<AiApprovalOutcome>('POST', `${a}/approvals/${id}/decision`, { decision }),
+      call<AiApprovalOutcome>('POST', `${a}/approvals/${id}/decision`, decision),
+    guard: (id, since) =>
+      call<AiSessionGuard>('GET', `${a}/sessions/${id}/guard?since=${encodeURIComponent(since)}`),
     constraints: (sessionId) =>
       call<AiConstraintList>('GET', `${a}/constraints?session_id=${encodeURIComponent(sessionId)}`),
     remember: (body) => call<AiConstraint>('POST', `${a}/constraints`, body),

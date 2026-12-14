@@ -1,6 +1,11 @@
 // Shared by 设置 → 连接器 / 我的账号 / 执行器 / 全局 AI (P11b): what those pages call, the small popup
 // menu, and the header every page starts with.
 import type {
+  AiBlockedItem,
+  AiBlockedList,
+  AiBlockedQuery,
+  AiGuardView,
+  UpdateAiGuardRequest,
   AiSettingsView,
   AiTryResult,
   CreateRunnerRequest,
@@ -53,6 +58,12 @@ export interface PlatformCalls {
   engineScore(q: EngineScoreQuery): Promise<EngineScoreCompare>;
   saveEngineRoute(id: string | null, body: SaveEngineRouteRequest): Promise<EngineRouteList>;
   deleteEngineRoute(id: string, rev: number): Promise<EngineRouteList>;
+  /** 全局 AI → AI 同事能做什么 (AC4) */
+  aiGuard(): Promise<AiGuardView>;
+  saveAiGuard(body: UpdateAiGuardRequest): Promise<AiGuardView>;
+  revokeAiRule(id: string): Promise<AiGuardView>;
+  aiBlocked(q: AiBlockedQuery): Promise<AiBlockedList>;
+  releaseAiBlocked(id: string): Promise<AiBlockedItem>;
   /** projects and their repositories, to pick which tickets a route takes */
   projects(): Promise<ProjectRow[]>;
   repos(): Promise<RepoRow[]>;

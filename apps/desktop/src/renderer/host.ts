@@ -85,6 +85,9 @@ function desktopHost(b: HostBridge): HostPlatformAdapter {
     adminHandoff: adminInBrowser,
     // none in a client with no executors to run (a checkout without them, a package built without)
     localRunner: b.runner ? localRunner(b.runner) : missing('not_in_this_host'),
+    userPresence: b.verifyMe
+      ? { available: true, verify: b.verifyMe }
+      : missing('not_in_this_host'),
   };
 }
 
@@ -163,6 +166,7 @@ function webHost(): HostPlatformAdapter {
     windowChrome: missing('not_in_this_host'),
     adminHandoff: adminInBrowser,
     localRunner: missing('not_in_this_host'),
+    userPresence: missing('not_in_this_host'),
   };
 }
 

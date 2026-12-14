@@ -667,3 +667,34 @@ em.mk-sync {
 .own-tool-sub > .cc-tag {
   margin-top: 1px;
 }
+
+/* AI 同事能用的工具（定稿图 PC-插件市场-AI同事能用的工具） */
+.mk-tools {
+  padding: 13px 16px 4px;
+}
+.mk-tool {
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.mk-tool-txt {
+  min-width: 0;
+  gap: 2px;
+}
+.mk-tool-seg {
+  display: flex;
+  width: 216px;
+  flex: none;
+}
+.mk-tool-seg > button {
+  flex: 1;
+}
+.mk-tool-seg > button:disabled:not([aria-checked='true']) {
+  opacity: 0.38;
+}
+.mk-tool-foot {
+  padding: 9px 0 8px;
+  border-top: 1px solid var(--hair);
+}
+.mk-tool-foot svg {
+  flex: none;
+}

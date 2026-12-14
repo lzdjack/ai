@@ -9,6 +9,7 @@ import {
   type LocalePref,
   type ThemePref,
 } from '@cloudcraft/ui-kit';
+import { AiVerifyMe } from '@cloudcraft/workbench-ui';
 import { StrictMode, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import en from '../../../../i18n/en-US.json';
@@ -60,6 +61,9 @@ function ThemeFollower() {
 }
 const forcedTheme = mode === 'light' || mode === 'dark';
 
+// 验证本人 for the AI colleague's 不能撤回 cards (06 D10); none here → they are confirmed on the phone
+const verifyMe = host.userPresence.available ? host.userPresence.verify : null;
+
 // the stored session first (the desktop client reads it from the keychain), then the page
 void sessionReady.then(() =>
   createRoot(document.getElementById('root')!).render(
@@ -67,7 +71,9 @@ void sessionReady.then(() =>
       <Localized>
         {forcedTheme ? null : <ThemeFollower />}
         <ErrorBoundary>
-          <Root />
+          <AiVerifyMe.Provider value={verifyMe}>
+            <Root />
+          </AiVerifyMe.Provider>
         </ErrorBoundary>
       </Localized>
     </StrictMode>,

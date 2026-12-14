@@ -26,6 +26,7 @@ import {
   ChevronRightIcon,
   GitIcon,
   HistoryIcon,
+  LockIcon,
   RefreshIcon,
   ScrollArea,
   PlusIcon,
@@ -742,6 +743,7 @@ function Detail(p: {
             m={m}
             {...(can ? { onEnv: () => p.onAct('runtime'), onMove: () => p.onAct('move') } : {})}
           />
+          <AiTools m={m} calls={p.calls} onRow={p.onRow} onFailed={p.onFailed} />
           <ForMeCard
             m={m}
             audience={p.audience}
@@ -800,7 +802,6 @@ function Detail(p: {
                   </span>
                 ))}
               </div>
-              <AiTools m={m} calls={p.calls} onRow={p.onRow} onFailed={p.onFailed} />
             </div>
           ) : null}
         </div>
@@ -828,7 +829,6 @@ function AiTools(p: {
   const [error, setError] = useState<string | null>(null);
   const tools = m.ai_tools;
   if (!tools?.length || m.state !== 'enabled') return null;
-  const added = tools.filter((x) => x.added).length;
   const set = (name: string, mode: AiPluginToolMode) => {
     if (busy) return;
     setBusy(true);
@@ -842,27 +842,28 @@ function AiTools(p: {
       .finally(() => setBusy(false));
   };
   return (
-    <div style={{ marginTop: 14 }}>
-      <div className="row g8" style={{ marginBottom: 4 }}>
-        <span className="f13 w7" style={{ flex: 'none' }}>
-          {t('mk.ai')}
-        </span>
+    <div className="card mk-card mk-tools">
+      <div className="row" style={{ marginBottom: 2 }}>
+        <span className="mk-sec">{t('mk.ai')}</span>
         <span className="grow" />
-        <span className="f12 t3">{t(added ? 'mk.ai_added' : 'mk.ai_sub', { n: added })}</span>
+        <span className="f12 t3">{t('mk.ai_sub')}</span>
       </div>
       {tools.map((x) => (
-        <div key={x.name} className="wb-kv">
-          <span className="row g6" style={{ minWidth: 0 }}>
-            <span className="ell">{x.title}</span>
-            <span className={`cc-tag cc-tag-${KIND_TAG[x.kind]}`}>{t(`mk.ai_kind.${x.kind}`)}</span>
-            {x.added ? <span className="cc-tag cc-tag-o">{t('mk.ai_new')}</span> : null}
-            <span className="f12 t3 mono ell">{x.name}</span>
+        <div key={x.name} className="row g12 mk-tool">
+          <span className="col grow mk-tool-txt">
+            <span className="row g8">
+              <span className="f13 w6 ell">{x.title}</span>
+              <span className={`cc-tag cc-tag-${KIND_TAG[x.kind]}`}>
+                {t(`mk.ai_kind.${x.kind}`)}
+              </span>
+              {x.added ? <span className="cc-tag cc-tag-b">{t('mk.ai_new')}</span> : null}
+            </span>
+            <span className="f12 t3 mono ell">{`${m.id}.${x.name}`}</span>
           </span>
           <span
-            className={`cc-seg cc-seg-xs${m.manage.allowed ? '' : ' is-disabled'}`}
+            className={`cc-seg cc-seg-sm mk-tool-seg${m.manage.allowed ? '' : ' is-disabled'}`}
             role="radiogroup"
             aria-label={`${t('mk.ai')} ${x.title}`}
-            style={{ flex: 'none' }}
           >
             {TOOL_MODES.map((mode) => (
               <button
@@ -880,6 +881,34 @@ function AiTools(p: {
         </div>
       ))}
       {error ? <div className="wb-err">{error}</div> : null}
+      <div className="row g6 f12 t3 mk-tool-foot">
+        <LockIcon width={12} height={12} />
+        {t('mk.ai_foot')}
+      </div>
+    </div>
+  );
+}
+
+/** 右栏「等你批准」：升级新加的工具，给不给用等管理插件的人决定 */
+function NewTools({ m }: { m: ModuleRow }) {
+  const t = useT();
+  const added = m.state === 'enabled' ? (m.ai_tools ?? []).filter((x) => x.added) : [];
+  if (!added.length) return null;
+  return (
+    <div className="card mk-rcard">
+      <div className="wb-mini row">
+        <span className="grow">{t('mk.ai_wait')}</span>
+        <span className="cc-tag cc-tag-b">{added.length}</span>
+      </div>
+      <div className="f13" style={{ lineHeight: 1.6 }}>
+        {t('mk.ai_wait_what', {
+          version: m.installed_version ?? m.version,
+          tools: added.map((x) => t('mk.ai_wait_tool', { title: x.title })).join(''),
+        })}
+      </div>
+      <div className="f12 t3" style={{ lineHeight: 1.6 }}>
+        {t('mk.ai_wait_sub')}
+      </div>
     </div>
   );
 }
@@ -955,6 +984,7 @@ function Rail(p: { m: ModuleRow; onReview: () => void; onMake?: (kind: CustomKin
     <aside className="glass panel col wb-rail mk-rail">
       <ScrollArea className="grow">
         <div className="col g12">
+          <NewTools m={m} />
           <SourceCard m={m} />
           <div className="card mk-rcard">
             <div className="wb-mini">{t('mk.perm')}</div>

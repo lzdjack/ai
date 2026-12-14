@@ -1,6 +1,7 @@
 // AI 同事的一个会话在客户端的样子（docs/06 §16.9）：先读一次，再在同一条 WebSocket 上订阅它，之后的条目、回合现状、
 // 待确认卡由会话事件补上，正在生成的那段由逐字增量拼出来。命令都带客户端编号，回执说没收下时告诉用户为什么。
 import type {
+  AiApprovalDecision,
   AiApprovalOutcome,
   AiCommand,
   AiConstraint,
@@ -9,6 +10,7 @@ import type {
   AiReceipt,
   AiRef,
   AiSessionDetail,
+  AiSessionGuard,
   AiSessionList,
   AiSessionSummary,
   AiWsEvent,
@@ -24,13 +26,17 @@ export interface AiCalls {
   create(body: CreateAiTopicRequest): Promise<AiSessionSummary>;
   read(id: string, q?: { before?: number; limit?: number }): Promise<AiSessionDetail>;
   command(c: AiCommand): Promise<AiReceipt>;
-  decide(id: string, decision: 'approved' | 'denied'): Promise<AiApprovalOutcome>;
+  decide(id: string, decision: AiDecision): Promise<AiApprovalOutcome>;
+  /** 话题右栏：从 since 起这个话题的审批统计，和最近答过的卡 */
+  guard(sessionId: string, since: string): Promise<AiSessionGuard>;
   constraints(sessionId: string): Promise<AiConstraintList>;
   remember(body: CreateAiConstraintRequest): Promise<AiConstraint>;
   change(id: string, body: UpdateAiConstraintRequest): Promise<AiConstraint>;
   forget(id: string): Promise<unknown>;
 }
 export type AiLive = Pick<Live<unknown>, 'attach'>;
+/** 答复一张卡：remember 是「以后都允许」，strong_auth 是在这台电脑上验证过本人 */
+export type AiDecision = AiApprovalDecision;
 
 /** 正在生成的那段；live 为 false 时可能已经中断、正在重试 */
 export interface AiStreaming {
@@ -165,7 +171,7 @@ export interface AiSessionModel {
   selectAttempt(entryId: number, attempt: number): Promise<void>;
   /** 新话题的编号 */
   fork(entryId: number): Promise<string>;
-  decide(cardId: string, decision: 'approved' | 'denied'): Promise<AiApprovalOutcome>;
+  decide(cardId: string, decision: AiDecision): Promise<AiApprovalOutcome>;
 }
 
 /**

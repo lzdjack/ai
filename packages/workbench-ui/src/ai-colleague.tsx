@@ -3,6 +3,8 @@
 import type {
   AiApprovalCard,
   AiConstraint,
+  AiSessionGuard,
+  AiSettledCard,
   AiItem,
   AiRef,
   AiSessionSummary,
@@ -51,6 +53,16 @@ import {
   ticketNo,
   type AiExample,
 } from './ai-colleague-map.ts';
+import {
+  AiCard,
+  AiGuardToday,
+  AiSettledCards,
+  AiSettledRow,
+  cardSub,
+  decidedNote,
+  tOr,
+  AI_TIER_ICON,
+} from './ai-cards.tsx';
 import { RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
 import { shortTime } from './ticket-map.ts';
 
@@ -63,12 +75,6 @@ export function AiOrb({ size }: { size: number }) {
     </span>
   );
 }
-
-/** 有这个词条用它，没有用备用的（原因、工具名可能比词条多） */
-const tOr = (t: Translate, key: string, other: string, v?: Record<string, string | number>) => {
-  const s = t(key, v);
-  return s === key ? t(other, v) : s;
-};
 
 const errorOf = (e: unknown, t: Translate) =>
   e instanceof AiRefused
@@ -230,72 +236,6 @@ function Act(p: { icon: ReactNode; label: string; onClick?: () => void; disabled
   );
 }
 
-/** 等人确认的卡：要做什么是系统写的，按钮 取消 / 确认 */
-export function AiCard(p: {
-  card: AiApprovalCard;
-  onDecide: (d: 'approved' | 'denied') => Promise<string | null>;
-}) {
-  const t = useT();
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const left = Math.max(0, Math.round((Date.parse(p.card.expires_at) - Date.now()) / 60_000));
-  const go = (d: 'approved' | 'denied') => {
-    setBusy(true);
-    setNote(null);
-    p.onDecide(d)
-      .then(setNote)
-      .catch(() => setNote(t('aic.refused.other')))
-      .finally(() => setBusy(false));
-  };
-  return (
-    <div className="card aic-card">
-      <div className="row g8">
-        <span className="aic-card-ic">
-          <ShieldCheckIcon width={13} height={13} />
-        </span>
-        <span className="f14 w7 grow aic-card-what">{p.card.description}</span>
-        <span className="f12 t3">
-          {left >= 120
-            ? t('aic.card.valid_h', { n: Math.round(left / 60) })
-            : t('aic.card.valid_m', { n: Math.max(1, left) })}
-        </span>
-      </div>
-      <div className="row g8 aic-card-ft">
-        <span className={`f12 grow${note ? ' aic-warn' : ' t3'}`}>
-          {note ?? t('aic.card.note')}
-        </span>
-        <button
-          type="button"
-          className="cc-btn cc-btn-sm cc-btn-sec"
-          disabled={busy}
-          onClick={() => go('denied')}
-        >
-          {t('aic.card.deny')}
-        </button>
-        <button
-          type="button"
-          className="cc-btn cc-btn-sm cc-btn-pri"
-          disabled={busy}
-          onClick={() => go('approved')}
-        >
-          {t('aic.card.approve')}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** 答复卡以后给人看的一句；null 表示这次算数 */
-export function decidedNote(
-  out: { status: string; decided_by_name: string | null },
-  t: Translate,
-): string | null {
-  if (out.status === 'done') return null;
-  if (out.decided_by_name && (out.status === 'approved' || out.status === 'denied'))
-    return t(`aic.card.by.${out.status}`, { name: out.decided_by_name });
-  return tOr(t, `aic.card.gone.${out.status}`, 'aic.card.gone.other');
-}
-
 function ToolLine({ item }: { item: AiItem }) {
   const t = useT();
   const name = item.tool?.name ?? '';
@@ -368,6 +308,8 @@ export interface AiConversationProps {
   onRemember: (entryId: number) => Promise<void>;
   /** 答卡以后（单子可能变了） */
   onDecided?: () => void;
+  /** 答过、过期、作废的卡：按时间插在对话里，收成一行 */
+  settled?: AiSettledCard[];
 }
 
 export function AiConversation(p: AiConversationProps) {
@@ -408,7 +350,15 @@ export function AiConversation(p: AiConversationProps) {
   };
 
   const flow: ReactNode[] = [];
+  const later = [...(p.settled ?? [])].sort((a, b) => a.at.localeCompare(b.at));
+  const settledUntil = (at: string | null) => {
+    while (later.length && (at === null || later[0]!.at <= at)) {
+      const c = later.shift()!;
+      flow.push(<AiSettledRow key={`s${c.id}`} c={c} />);
+    }
+  };
   for (const x of items) {
+    if (x.at) settledUntil(new Date(x.at).toISOString());
     if (x.kind === 'segment')
       flow.push(
         <div key={x.id} className="aic-div">
@@ -518,6 +468,7 @@ export function AiConversation(p: AiConversationProps) {
     }
   }
 
+  settledUntil(null);
   const s = m.streaming;
   const queued = [
     ...(d?.queued ?? []),
@@ -608,9 +559,15 @@ export function AiConversation(p: AiConversationProps) {
               ) : null}
             </div>
           ) : null}
+          {d?.approvals.length ? (
+            <AiLine>
+              {d.approvals.length > 1
+                ? t('aic.card.lines', { n: d.approvals.length })
+                : t('aic.card.line')}
+            </AiLine>
+          ) : null}
           {d?.approvals.map((c) => (
             <div key={c.id} className="col g8">
-              <AiLine>{t('aic.card.line')}</AiLine>
               <AiCard
                 card={c}
                 onDecide={async (dec) => {
@@ -939,6 +896,28 @@ function Decisions(p: {
   );
 }
 
+/** 话题右栏「等你决定」：这个话题等人答的卡 */
+function TopicDecisions({ cards }: { cards: AiApprovalCard[] }) {
+  const t = useT();
+  return (
+    <div className="card aic-mini">
+      <div className="wb-mini row g6">
+        {t('aic.decide.title')}
+        <span className="cc-tag cc-tag-b aic-count">{cards.length}</span>
+      </div>
+      {cards.map((c, i) => (
+        <div key={c.id} className={`row g10 aic-dec${i ? ' is-sep' : ''}`}>
+          <span className={`aic-dec-ic ${AI_TIER_ICON[c.tier].c}`}>{AI_TIER_ICON[c.tier].i}</span>
+          <span className="col grow aic-row-txt">
+            <span className="f13 w6 ell">{c.description}</span>
+            <span className="f12 t3 ell">{cardSub(t, c)}</span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** 右栏「引用过的内容」：这个话题里问的时候带过的东西 */
 function RefsUsed({ refs }: { refs: AiRef[] }) {
   const t = useT();
@@ -1000,6 +979,8 @@ export function AiColleaguePage(p: {
   onOpenTicket: (id: string) => void;
   /** 答了卡：工单列表重读 */
   onChanged: () => void;
+  /** 「看被拦记录 ›」：设置 → 全局 AI 的被拦记录 */
+  onBlocked?: () => void;
 }) {
   const t = useT();
   const list = useAiSessions(p.calls);
@@ -1033,6 +1014,26 @@ export function AiColleaguePage(p: {
     setRules([]);
     loadRules();
   }, [loadRules]);
+
+  // 右栏「这个话题今天」「处理过的卡」：换话题、卡变了、回合变了时重读
+  const [guard, setGuard] = useState<AiSessionGuard | null>(null);
+  const d = model.detail;
+  const guardKey = `${id}:${d?.approvals.map((c) => c.id).join()}:${d?.turn?.state}:${d?.items.length}`;
+  useEffect(() => {
+    if (!id) return setGuard(null);
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    let live = true;
+    p.calls.guard(id, midnight.toISOString()).then(
+      (g) => live && setGuard(g),
+      () => live && setGuard(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [p.calls, id, guardKey]);
+  const g = guard;
+  const counted = !!g && Object.values(g.today).some((n) => n > 0);
 
   const first =
     !!list.items &&
@@ -1092,6 +1093,7 @@ export function AiColleaguePage(p: {
             void reload();
             p.onChanged();
           }}
+          settled={g?.settled}
         />
       )}
       {first ? null : (
@@ -1103,9 +1105,14 @@ export function AiColleaguePage(p: {
               onSession={setPicked}
               onTicket={p.onOpenTicket}
             />
-          ) : workTicket ? (
+          ) : d?.approvals.length ? (
+            <TopicDecisions cards={d.approvals} />
+          ) : null}
+          {head.kind === 'topic' && workTicket ? (
             <WorkItemCard ticket={workTicket} onOpen={() => p.onOpenTicket(workTicket.id)} />
           ) : null}
+          {g && counted ? <AiGuardToday guard={g} onBlocked={p.onBlocked} /> : null}
+          {g?.settled.length ? <AiSettledCards items={g.settled} /> : null}
           <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
           {used.length ? <RefsUsed refs={used} /> : null}
         </aside>

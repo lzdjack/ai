@@ -330,6 +330,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(
     entry?.section ?? 'projects',
   );
+  // 全局 AI 打开就显示被拦记录（AI 同事话题右栏「看被拦记录 ›」），关掉抽屉就清掉
+  const [aiBlocked, setAiBlocked] = useState(false);
   // bumped when a settings page resolved something: the menu badges are read again
   const [navVersion, setNavVersion] = useState(0);
   // the numbers of the settings menu; executors only show to who may see them
@@ -520,7 +522,8 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
     setDetail(await calls.restartRound(detail.id));
     void loadList();
   };
-  const toSettings = (section: SettingsSection) => {
+  const toSettings = (section: SettingsSection, blocked = false) => {
+    setAiBlocked(blocked);
     setSettingsSection(section);
     setDock('settings');
   };
@@ -868,7 +871,13 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             onChanged={changed}
           />
         ) : settingsSection === 'ai' ? (
-          <SettingsAi platform={platform} nav={nav} onChanged={changed} />
+          <SettingsAi
+            platform={platform}
+            nav={nav}
+            onChanged={changed}
+            blocked={aiBlocked}
+            onBlockedClosed={() => setAiBlocked(false)}
+          />
         ) : settingsSection === 'executors' ? (
           <SettingsExecutors
             platform={platform}
@@ -955,6 +964,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             void loadList();
             void loadReleases();
           }}
+          onBlocked={() => toSettings('ai', true)}
         />
       </Shell>
     );

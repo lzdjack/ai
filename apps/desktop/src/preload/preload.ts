@@ -55,6 +55,9 @@ const bridge: HostBridge = {
     return () => void ipcRenderer.off(CHANNEL.openLink, on);
   },
   saveFile: (name, data) => ipcRenderer.invoke(CHANNEL.saveFile, name, data),
+  ...(process.platform === 'darwin'
+    ? { verifyMe: (reason: string) => ipcRenderer.invoke(CHANNEL.verifyMe, reason) }
+    : {}),
   ...(runner ? { runner } : {}),
 };
 
