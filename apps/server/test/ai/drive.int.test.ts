@@ -175,9 +175,12 @@ const decide = (id: string, decision: 'approved' | 'denied') =>
   });
 
 describe('停止', () => {
-  it('正在说话时停：1 秒内不再出字，留下说明，之后能接着聊', async () => {
-    await hire();
-    const s = await ask({ calls: [], say: '很长的回答 '.repeat(4000) });
+  // 「1 秒内停」（docs/06 §16.5）不按钟表测：停止要依次提交六七次，机器忙时每次提交都慢，测出来的是机器有多忙。
+  // 这里把轮询拉到 1 分钟、让手上的活远比等待时限（10 秒）长：只有通知叫醒了进程、当场中断了生成或工具，才停得下来。
+  it('正在说话时停：马上不再出字，留下说明，之后能接着聊', async () => {
+    await hire({ pollMs: 60_000 });
+    // 整段说完要 30 秒；没被打断、自己说完的回合不会以 stopped 结束
+    const s = await ask({ calls: [], say: '很长的回答 '.repeat(40_000) });
     const said = async () =>
       (
         await rows<{ n: number }>(
@@ -187,10 +190,8 @@ describe('停止', () => {
         )
       )[0]?.n ?? 0;
     await until('some text', async () => (await said()) > 500);
-    const at = Date.now();
     await post(s, 'stop');
     await until('the turn to end', async () => (await viewOf(s))?.turn === null);
-    expect(Date.now() - at).toBeLessThan(1000);
     expect(await ends(s)).toEqual([{ reason: 'stopped', calls: [] }]);
     expect((await idle(s)).last_end?.reason).toBe('stopped');
 
@@ -201,13 +202,11 @@ describe('停止', () => {
   });
 
   it('工具跑到一半时停：马上返回，没开始的不再开始；做完的、说不准的、没做的分开列', async () => {
-    await hire({ slowMs: 20_000 });
+    await hire({ slowMs: 20_000, pollMs: 60_000 });
     const s = await ask({ calls: [['lookup'], ['slow', 'charge']] });
     await claimed(s, 'slow');
-    const at = Date.now();
     await post(s, 'stop');
     await until('the turn to end', async () => (await viewOf(s))?.turn === null);
-    expect(Date.now() - at).toBeLessThan(1000);
     expect(await ends(s)).toEqual([
       { reason: 'stopped', calls: ['slow in_doubt', 'charge not_run'] },
     ]);
