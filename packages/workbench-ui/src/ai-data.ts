@@ -7,6 +7,7 @@ import type {
   AiConstraintList,
   AiItem,
   AiReceipt,
+  AiRef,
   AiSessionDetail,
   AiSessionList,
   AiSessionSummary,
@@ -44,6 +45,7 @@ export interface AiStreaming {
 export interface AiSent {
   client_msg_id: string;
   text: string;
+  refs?: AiRef[];
   /** 发出时会话里有几条用户的话：多了就说明它到了 */
   users: number;
 }
@@ -154,9 +156,10 @@ export interface AiSessionModel {
   sent: AiSent[];
   /** 往前再读一页 */
   older(): Promise<void>;
-  send(text: string): Promise<void>;
+  /** refs：问的时候指着的东西（代码几行、一步日志、Skill 草稿），最多 5 条 */
+  send(text: string, refs?: AiRef[]): Promise<void>;
   stop(): Promise<void>;
-  stopAndSend(text: string): Promise<void>;
+  stopAndSend(text: string, refs?: AiRef[]): Promise<void>;
   withdraw(clientMsgId: string): Promise<void>;
   regenerate(entryId: number): Promise<void>;
   selectAttempt(entryId: number, attempt: number): Promise<void>;
@@ -286,9 +289,16 @@ export function useAiSession(
       if (!id) throw new AiRefused('not_found');
       return id;
     };
-    const say = async (text: string, how: (cid: string) => AiCommand) => {
+    const say = async (
+      text: string,
+      refs: AiRef[] | undefined,
+      how: (cid: string) => AiCommand,
+    ) => {
       const cid = newId();
-      setSent((xs) => [...xs, { client_msg_id: cid, text, users: users(now.current.detail) }]);
+      setSent((xs) => [
+        ...xs,
+        { client_msg_id: cid, text, refs, users: users(now.current.detail) },
+      ]);
       try {
         await command(how(cid));
       } catch (e) {
@@ -296,13 +306,14 @@ export function useAiSession(
         throw e;
       }
     };
-    const send = (text: string) =>
-      say(text, (cid) => ({
+    const send = (text: string, refs?: AiRef[]) =>
+      say(text, refs, (cid) => ({
         type: 'send',
         client_msg_id: cid,
         session_id: sid(),
         mode: 'auto',
         text,
+        ...(refs?.length ? { refs } : {}),
       }));
     return {
       detail,
@@ -338,15 +349,16 @@ export function useAiSession(
             turn_id: turn.id,
           });
       },
-      async stopAndSend(text) {
+      async stopAndSend(text, refs) {
         const turn = now.current.detail?.turn;
-        if (!turn) return send(text);
-        await say(text, (cid) => ({
+        if (!turn) return send(text, refs);
+        await say(text, refs, (cid) => ({
           type: 'stop_and_send',
           client_msg_id: cid,
           session_id: sid(),
           turn_id: turn.id,
           text,
+          ...(refs?.length ? { refs } : {}),
         }));
       },
       async withdraw(target) {
@@ -429,42 +441,68 @@ async function allSessions(calls: AiCalls): Promise<AiSessionSummary[]> {
   return all;
 }
 
+/** 话题关于什么：一张单、一份 Skill，或这个空间的开工向导 */
+export type AiAbout = { work_item_id: string } | { skill_id: string } | { setup: true };
+
+const aboutKey = (a: AiAbout | null) =>
+  !a
+    ? ''
+    : 'work_item_id' in a
+      ? `w:${a.work_item_id}`
+      : 'skill_id' in a
+        ? `s:${a.skill_id}`
+        : 'setup';
+const isAbout = (s: AiSessionSummary, a: AiAbout) =>
+  !s.parent_session_id &&
+  ('work_item_id' in a
+    ? s.work_item_id === a.work_item_id
+    : 'skill_id' in a
+      ? s.about?.kind === 'skill' && s.about.skill_id === a.skill_id
+      : s.about?.kind === 'setup');
+
 /**
- * 单子页的 AI（06 §16.9 工作项话题）：一人一张单一个话题。打开单子时找已有的，没问过就不建；
- * 第一次提问时才建，建好直接把这句发进去。
+ * 关于一样东西的话题（06 §16.1、§16.9）：一人一样东西一个话题。打开时找已有的，没问过就不建；第一次提问时才建
+ * （服务端遇到已有的会回到原来那个），建好直接把这句发进去。
  */
-export function useWorkItemTopic(calls: AiCalls, live: AiLive, workItemId: string | null) {
+export function useAboutTopic(calls: AiCalls, live: AiLive, about: AiAbout | null) {
+  const key = aboutKey(about);
   const [id, setId] = useState<string | null>(null);
-  const want = useRef(workItemId);
-  want.current = workItemId;
+  const want = useRef(key);
+  want.current = key;
+  const of = useRef(about);
+  of.current = about;
   useEffect(() => {
     setId(null);
-    if (!workItemId) return;
+    const a = of.current;
+    if (!a) return;
     allSessions(calls).then(
       (all) => {
-        const hit = all.find((s) => s.work_item_id === workItemId);
-        if (hit && want.current === workItemId) setId(hit.id);
+        const hit = all.find((s) => isAbout(s, a));
+        if (hit && want.current === key) setId(hit.id);
       },
       () => {},
     );
-  }, [calls, workItemId]);
+  }, [calls, key]);
   const model = useAiSession(calls, live, id);
   const ask = useCallback(
-    async (text: string) => {
-      if (id) return model.send(text);
-      if (!workItemId) return;
-      const s = await calls.create({ work_item_id: workItemId });
+    // to: what a topic is about when it was only just made (a new Skill kept as a draft to ask about)
+    async (text: string, refs?: AiRef[], to?: AiAbout) => {
+      if (id && !to) return model.send(text, refs);
+      const a = to ?? of.current;
+      if (!a) return;
+      const s = await calls.create(a);
       const r = await calls.command({
         type: 'send',
         client_msg_id: newId(),
         session_id: s.id,
         mode: 'auto',
         text,
+        ...(refs?.length ? { refs } : {}),
       });
-      if (want.current === workItemId) setId(s.id);
+      if (want.current === aboutKey(a)) setId(s.id);
       if (r.status === 'rejected') throw new AiRefused(r.reason ?? 'rejected');
     },
-    [calls, id, model, workItemId],
+    [calls, id, model, key],
   );
   return { id, model, ask };
 }

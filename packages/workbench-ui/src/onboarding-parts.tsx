@@ -26,7 +26,7 @@ import type {
   VerifyResult,
 } from '@cloudcraft/core-protocol';
 import { ChevronLeftIcon, SparkleOutlineIcon, useT } from '@cloudcraft/ui-kit';
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import type { OpLogCalls } from './oplog.tsx';
 
 /** with 操作记录's calls for the 5-second undo of a delete */
@@ -140,11 +140,21 @@ export function Head(p: { step: number; ask: string }) {
           {t(`ob.${s}.lead`)}
         </div>
       </div>
-      <span className="ob-chip" title={t('ob.ask_ai.soon')}>
-        <SparkleOutlineIcon />
-        {p.ask}
-      </span>
+      <AskAiChip label={p.ask} />
     </div>
+  );
+}
+
+/** 打开「向导 AI 帮手」：开工向导提供，各步右上角的胶囊点它 */
+export const AskAiContext = createContext<() => void>(() => {});
+
+export function AskAiChip(p: { label: string }) {
+  const open = useContext(AskAiContext);
+  return (
+    <button type="button" className="ob-chip" onClick={open}>
+      <SparkleOutlineIcon />
+      {p.label}
+    </button>
   );
 }
 

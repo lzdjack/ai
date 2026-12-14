@@ -1,6 +1,7 @@
 // AI 同事的会话和命令（docs/06 §16.2 D1、D7，§16.9）：每人每空间一个主对话，话题各占一个写入单位；上行命令都变成
 // 收件箱里的一条，由持有会话的 worker 去做，这里只核对、登记、给回执。读会话记录走 ai/read.ts，以本人身份只读。
 import {
+  type AiAboutKind,
   type AiApprovalDecision,
   type AiApprovalOutcome,
   type AiCommand,
@@ -9,6 +10,7 @@ import {
   type CreateAiConstraintRequest,
   type UpdateAiConstraintRequest,
   type AiReceipt,
+  type AiRef,
   type AiSessionDetail,
   type AiSessionKind,
   type AiSessionList,
@@ -28,12 +30,14 @@ import {
   aiSessions,
   aiSessionViews,
   constraints,
+  skills,
   tickets,
   userChanges,
   users,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
+import { tr } from './i18n.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { decideAiApproval } from '../ai/approvals.ts';
 import {
@@ -42,11 +46,11 @@ import {
   family,
   latestWithin,
   readStorage,
-  textOf,
   transcript,
   versionsOf,
   type Reader,
 } from '../ai/read.ts';
+import { askOf, resolveRefs, type Ask } from '../ai/refs.ts';
 import type { AiWaker } from '../ai/wake.ts';
 
 export interface Who {
@@ -73,11 +77,14 @@ async function profileOf(tx: AnyTx, who: Who): Promise<string> {
   return p!.id;
 }
 
+/** 话题是关于什么的（§16.1）：一张单、一份 Skill、这个空间的开工向导；至多一样 */
+type About = Partial<Pick<SessionRow, 'workItemId' | 'aboutKind' | 'aboutId'>>;
+
 /** 新开一个写入单位和它的根对话对应的会话 */
 async function newSession(
   tx: AnyTx,
   who: Who,
-  o: { kind: AiSessionKind; title?: string | null; workItemId?: string | null },
+  o: { kind: AiSessionKind; title?: string | null; about?: About },
 ): Promise<SessionRow> {
   const agentProfileId = await profileOf(tx, who);
   const [durable] = await tx
@@ -93,7 +100,7 @@ async function newSession(
       agentProfileId,
       kind: o.kind,
       title: o.title ?? null,
-      workItemId: o.workItemId ?? null,
+      ...o.about,
     })
     .returning();
   await tx.insert(userChanges).values({
@@ -169,6 +176,12 @@ function summary(row: SessionRow, view: AiSessionView | null | undefined): AiSes
     title: row.title,
     parent_session_id: row.parentSessionId,
     work_item_id: row.workItemId,
+    about: row.aboutKind
+      ? {
+          kind: row.aboutKind as AiAboutKind,
+          skill_id: row.aboutKind === 'skill' ? row.aboutId : null,
+        }
+      : null,
     turn_state: stateOf(view),
     pending_cards: view?.approvals?.length ?? 0,
     created_at: row.createdAt.toISOString(),
@@ -218,46 +231,82 @@ export async function listAiSessions(db: Db, who: Who, cursor?: string): Promise
   });
 }
 
+/** 要开的话题关于什么、默认叫什么；看不见的不能开 */
+async function aboutOf(
+  tx: AnyTx,
+  who: Who,
+  req: CreateAiTopicRequest,
+): Promise<{ about: About; title: string | null } | null> {
+  if (req.work_item_id) {
+    const [t] = await tx
+      .select({ title: tickets.title })
+      .from(tickets)
+      .where(and(eq(tickets.id, req.work_item_id), isNull(tickets.deletedAt)));
+    if (!t) throw new NotFoundError();
+    return { about: { workItemId: req.work_item_id }, title: t.title };
+  }
+  if (req.skill_id) {
+    const [k] = await tx
+      .select({ name: skills.name })
+      .from(skills)
+      .where(and(eq(skills.id, req.skill_id), isNull(skills.deletedAt)));
+    if (!k) throw new NotFoundError();
+    return { about: { aboutKind: 'skill', aboutId: req.skill_id }, title: k.name };
+  }
+  return req.setup
+    ? { about: { aboutKind: 'setup', aboutId: who.workspaceId }, title: tr('ai.topic.setup') }
+    : null;
+}
+
 export async function createAiTopic(
   db: Db,
   who: Who,
   req: CreateAiTopicRequest,
 ): Promise<AiSessionSummary> {
-  const workItemId = req.work_item_id;
-  if (!workItemId) {
-    const row = await withWorkspaceTx(db, who, (tx) =>
-      newSession(tx, who, { kind: 'topic', title: req.title }),
-    );
-    return summary(row, null);
-  }
-  // 工作项话题（§16.1）：看得见这张单才能开；已经有了就回到原来那个
-  const row = await withWorkspaceTx(db, who, async (tx) => {
-    const [t] = await tx
-      .select({ title: tickets.title })
-      .from(tickets)
-      .where(and(eq(tickets.id, workItemId), isNull(tickets.deletedAt)));
-    if (!t) throw new NotFoundError();
-    const mine = () =>
-      tx
+  const { row, fresh } = await withWorkspaceTx(db, who, async (tx) => {
+    const of = await aboutOf(tx, who, req);
+    if (!of)
+      return {
+        row: await newSession(tx, who, { kind: 'topic', title: req.title }),
+        fresh: true,
+      };
+    // 关于同一样东西的话题一个人只有一个：已经有了就回到原来那个
+    const { workItemId, aboutKind, aboutId } = of.about;
+    const mine = async () => {
+      const [had] = await tx
         .select()
         .from(aiSessions)
         .where(
           and(
             eq(aiSessions.kind, 'topic'),
             eq(aiSessions.ownerUserId, who.userId),
-            eq(aiSessions.workItemId, workItemId),
+            workItemId
+              ? eq(aiSessions.workItemId, workItemId)
+              : and(eq(aiSessions.aboutKind, aboutKind!), eq(aiSessions.aboutId, aboutId!)),
             isNull(aiSessions.parentSessionId),
             isNull(aiSessions.deletedAt),
           ),
         );
-    const [had] = await mine();
-    if (had) return had;
+      return had;
+    };
+    const had = await mine();
+    if (had) return { row: had, fresh: false };
     await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext('cc:ai_work_item'), hashtext(${who.userId + workItemId}))`,
+      sql`select pg_advisory_xact_lock(hashtext('cc:ai_about'), hashtext(${who.userId + (workItemId ?? aboutId)}))`,
     );
-    const [raced] = await mine();
-    return raced ?? newSession(tx, who, { kind: 'topic', title: req.title ?? t.title, workItemId });
+    const raced = await mine();
+    return raced
+      ? { row: raced, fresh: false }
+      : {
+          row: await newSession(tx, who, {
+            kind: 'topic',
+            title: req.title ?? of.title,
+            about: of.about,
+          }),
+          fresh: true,
+        };
   });
+  if (fresh) return summary(row, null);
   const live = await asReader(db, who, (r) => liveState(r, row.id));
   return summary(row, live.view);
 }
@@ -312,10 +361,10 @@ export async function liveState(
       return x ? [x] : [];
     }),
     ...rows.filter((x) => x.status === 'queued'),
-  ].map((x) => ({
-    client_msg_id: x.clientMsgId,
-    text: String((x.payload as { text?: unknown }).text ?? ''),
-  }));
+  ].map((x) => {
+    const { text, refs } = x.payload as Partial<Ask>;
+    return { client_msg_id: x.clientMsgId, text: text ?? '', ...(refs ? { refs } : {}) };
+  });
   return {
     view,
     turn: view?.turn ? { id: view.turn.id, state: view.turn.state } : null,
@@ -365,9 +414,11 @@ async function userEntry(r: Reader, who: Who, row: SessionRow, entryId: number) 
     undefined,
   );
   const [entry, prev] = page.items;
-  if (!entry || Number(entry.id) !== entryId || entry.kind !== 'pi.user') return undefined;
+  const said = entry && Number(entry.id) === entryId ? askOf(entry) : undefined;
+  if (!entry || !said) return undefined;
   return {
     entry,
+    said,
     prev: prev && Number(prev.id),
     prevConversation: prev && Number(prev.conversationId),
   };
@@ -406,12 +457,17 @@ export async function aiCommand(
       expectedTurnId?: number;
       clientMsgId: string;
     }[] = [];
+    /** 问的那句话连同核对过的引用 */
+    const asked = async (c: { text: string; refs?: AiRef[] }) => ({
+      text: c.text,
+      ...(c.refs ? { refs: await resolveRefs(r.orm, c.refs) } : {}),
+    });
     switch (cmd.type) {
       case 'send': {
         const steer = cmd.mode === 'steer' || (cmd.mode === 'auto' && live.turn !== null);
         posts.push({
           kind: steer ? 'steer' : 'message',
-          payload: { text: cmd.text },
+          payload: await asked(cmd),
           expectedTurnId: steer
             ? cmd.mode === 'auto'
               ? live.turn?.id
@@ -434,7 +490,7 @@ export async function aiCommand(
       case 'stop_and_send':
         // 一次请求：先停，再用这句话开新回合
         posts.push({ kind: 'stop', expectedTurnId: cmd.turn_id, clientMsgId: `${id}#stop` });
-        posts.push({ kind: 'message', payload: { text: cmd.text }, clientMsgId: id });
+        posts.push({ kind: 'message', payload: await asked(cmd), clientMsgId: id });
         break;
       case 'regenerate': {
         if (live.turn) return { row, reject: 'busy' as const };
@@ -458,7 +514,7 @@ export async function aiCommand(
         if (!item?.read_only) return { row, reject: 'not_read_only' as const };
         posts.push({
           kind: 'regenerate',
-          payload: { entry_id: cmd.entry_id, prev: u.prev, text: item.text },
+          payload: { entry_id: cmd.entry_id, prev: u.prev, ...u.said },
           clientMsgId: id,
         });
         break;
@@ -677,7 +733,7 @@ export async function createAiConstraint(
     const row = await sessionRow(r, body.session_id);
     if (row.ownerUserId !== who.userId) throw new NotFoundError();
     const u = await userEntry(r, who, row, body.entry_id);
-    return u && textOf(u.entry.model?.[0]);
+    return u?.said.text;
   });
   if (!said) throw new ApiFailure(422, 'ai.not_your_words');
   const text = (body.text ?? said).trim();

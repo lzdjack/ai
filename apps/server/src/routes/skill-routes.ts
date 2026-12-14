@@ -4,7 +4,6 @@ import {
   ImportSkillLinkRequest,
   SaveSkillDraftRequest,
   SetProjectSkillRequest,
-  SkillAiRequest,
   SkillRolloutRequest,
   SkillVersionRequest,
   ProjectSkillList,
@@ -17,7 +16,6 @@ import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
-import type { ModelProxy } from '../service/model-proxy.ts';
 import * as assist from '../service/skill-assist-service.ts';
 import * as sk from '../service/skill-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
@@ -29,13 +27,7 @@ const Skill = Type.Object({ ws: uuid, sid: uuid });
 const ProjectSkill = Type.Object({ ws: uuid, id: uuid, sid: uuid });
 type P = Partial<Static<typeof ProjectSkill>> & { ws: string };
 
-export function skillRoutes(
-  app: FastifyInstance,
-  db: Db,
-  a: AccountSettings,
-  s: SourceSettings,
-  proxy?: ModelProxy,
-) {
+export function skillRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: SourceSettings) {
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -67,11 +59,6 @@ export function skillRoutes(
     '/v1/workspaces/:ws/skills/read-link',
     { schema: { params: Workspace, body: ImportSkillLinkRequest } },
     async (req) => assist.readSkillLink(db, s, user(req), p(req).ws, req.body as never),
-  );
-  app.post(
-    '/v1/workspaces/:ws/skills/ai-draft',
-    { schema: { params: Workspace, body: SkillAiRequest } },
-    async (req) => assist.draftSkill(db, s, proxy, user(req), p(req).ws, req.body as never),
   );
   app.put(
     '/v1/workspaces/:ws/skills/:sid/draft',

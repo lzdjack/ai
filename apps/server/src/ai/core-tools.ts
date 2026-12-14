@@ -4,7 +4,8 @@ import { num, obj, opt, str } from '@cloudcraft/durable-session';
 import type { EntryRecord } from '@cloudcraft/durable-session';
 import { sql } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
-import { textOf, TOPIC_TOOL } from './read.ts';
+import { TOPIC_TOOL } from './read.ts';
+import { askOf, ASKED_KINDS, textOf } from './refs.ts';
 import { defineAiTool, type AiTool } from './tools.ts';
 
 const topicTool = defineAiTool({
@@ -53,7 +54,7 @@ const historyTool = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>) =>
           from ai_record_entries e
           join ai_sessions s on s.durable_session_id = e.durable_session_id and s.deleted_at is null
           where s.owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid
-            and e.record ->> 'kind' in ('pi.user', 'pi.assistant', 'pi.tool-result')
+            and e.record ->> 'kind' = any(${sql.param([...ASKED_KINDS, 'pi.assistant', 'pi.tool-result'])}::text[])
             and e.record::text ilike ${like}
           order by s.updated_at desc, e.id desc
           limit 200`);
@@ -61,15 +62,11 @@ const historyTool = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>) =>
       });
       const lines: string[] = [];
       for (const x of rows) {
-        const hit = snippet(textOf(x.record.model?.[0]), a.query);
+        const asked = askOf(x.record);
+        const hit = snippet(asked?.text ?? textOf(x.record.model?.[0]), a.query);
         if (!hit) continue;
         const where = x.kind === 'main' ? 'main conversation' : `topic "${x.title ?? ''}"`;
-        const who =
-          x.record.kind === 'pi.user'
-            ? 'person'
-            : x.record.kind === 'pi.assistant'
-              ? 'you'
-              : 'material';
+        const who = asked ? 'person' : x.record.kind === 'pi.assistant' ? 'you' : 'material';
         lines.push(`[${where}] ${who}: ${hit}`);
         if (lines.length >= (a.limit ?? 10)) break;
       }

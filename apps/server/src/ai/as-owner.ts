@@ -1,0 +1,65 @@
+// AI 的业务工具都以会话主人的身份跑（docs/06 §16.16）：看见的、能做的和他在页面上一样多。
+import type { Db } from '../db/client.ts';
+import { inRead, ticketsNamed, type LookupCtx } from '../service/assistant-tools.ts';
+import { ApiFailure } from '../service/errors.ts';
+import { inWorkspace } from '../service/iam-service.ts';
+import type { PluginSettings } from '../service/plugin-event-service.ts';
+import type { SourceSettings } from '../service/source-service.ts';
+import type { AiTool, AiToolCall } from './tools.ts';
+
+export interface WorkToolDeps {
+  db: Db;
+  sources: SourceSettings;
+  plugins: PluginSettings | undefined;
+  evidenceDir: string;
+}
+
+/** 团队同事的会话没有主人：这些工具只替人办 */
+export const ownerOf = (call: AiToolCall) => {
+  if (!call.userId) throw new ApiFailure(403, 'ai.no_owner');
+  return { userId: call.userId, ws: call.workspaceId };
+};
+
+export const ctxOf = (d: WorkToolDeps, call: AiToolCall): LookupCtx => {
+  const { userId, ws } = ownerOf(call);
+  return {
+    db: d.db,
+    sources: d.sources,
+    plugins: d.plugins,
+    userId,
+    ws,
+    evidenceDir: d.evidenceDir,
+  };
+};
+
+/** 以本人身份改东西；操作记录里写明是 AI 同事办的、哪一次调用 */
+export const acting = <T>(
+  d: WorkToolDeps,
+  call: AiToolCall,
+  fn: Parameters<typeof inWorkspace<T>>[3],
+): Promise<T> => {
+  const { userId, ws } = ownerOf(call);
+  return inWorkspace(d.db, userId, ws, fn, undefined, {
+    clientSource: 'ai',
+    requestId: call.idempotencyKey,
+  });
+};
+
+/** 名字对上的、本人看得见的那张单 */
+export async function oneTicket(d: WorkToolDeps, call: AiToolCall, name: string) {
+  const { found } = await inRead(ctxOf(d, call), (tx) => ticketsNamed(tx, [name]));
+  if (!found[0]) throw new ApiFailure(404, 'ticket.not_found');
+  return found[0];
+}
+
+export const Refused = (code: string) => ({ text: `Not done: ${code}.` });
+
+/** 业务上的拒绝告诉模型为什么，不算工具出错 */
+export const refusing = async (fn: () => ReturnType<AiTool['run']>) => {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof ApiFailure) return Refused(e.code);
+    throw e;
+  }
+};

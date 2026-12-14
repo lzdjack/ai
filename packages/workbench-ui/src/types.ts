@@ -1,7 +1,7 @@
 // View models of the workbench panels. P4 maps the API's ticket DTOs (core-protocol) onto these; U1
 // feeds them sample data shaped like the approved design.
 
-import type { AiApprovalCard, AssistantActionView } from '@cloudcraft/core-protocol';
+import type { AiApprovalCard } from '@cloudcraft/core-protocol';
 
 /** Status colours of 01 §3.3: review blue, blocked / asking orange, fixing teal, passed green, action red. */
 export type StatusTone = 'blue' | 'orange' | 'teal' | 'green' | 'red' | 'gray';
@@ -132,13 +132,6 @@ export interface DeliveryVM {
   };
 }
 
-/** A source of the ticket AI's answer; `to` is the tab it opens, none for what is on this page. */
-export interface CitationVM {
-  label: string;
-  to: 'code' | 'log' | 'evidence' | null;
-  round: number | null;
-}
-
 /** a step on a round's bar: done, at it now, stopped here (the Bot asked), waiting to start, not reached */
 export type StepState = 'done' | 'now' | 'warn' | 'wait' | 'todo';
 
@@ -202,10 +195,7 @@ export type FlowItemVM =
       kind: 'ai';
       state: 'committed' | 'pending' | 'failed';
       text: string;
-      sources: CitationVM[];
       at: string;
-      /** what it would tell the Bot, waiting for the caller */
-      card?: AssistantActionView;
     }
   /** what the ticket's AI would do, waiting for the caller (06 §16.9 确认卡) */
   | { kind: 'ai_card'; card: AiApprovalCard }

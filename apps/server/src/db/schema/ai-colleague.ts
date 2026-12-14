@@ -29,6 +29,7 @@ import {
 import {
   ACCEPTANCE_CHECK_AUTHORS,
   ACCEPTANCE_CHECK_KINDS,
+  AI_ABOUT_KINDS,
   AI_AGENT_KINDS,
   AI_AGENT_STATUSES,
   AI_APPROVAL_ORIGINS,
@@ -157,11 +158,16 @@ export const aiSessions = workspaceTable(
     forkedFromEntry: big(),
     /** 需求或 Bug（ai_tasks.work_item_kind 说是哪种）；没有工作项为空 */
     workItemId: uuid(),
+    /** 关于别的什么（§16.1）：skill 是那份 Skill 的编号，setup（开工向导）是空间的编号 */
+    aboutKind: text(),
+    aboutId: uuid(),
     taskId: uuid(),
     status: text().notNull().default('active'),
   },
   (t): PgTableExtraConfigValue[] => [
     enumCheck('ai_sessions_kind_check', 'kind', AI_SESSION_KINDS),
+    enumCheck('ai_sessions_about_kind_check', 'about_kind', AI_ABOUT_KINDS),
+    check('ai_sessions_about_check', sql`(about_kind is null) = (about_id is null)`),
     enumCheck('ai_sessions_status_check', 'status', AI_SESSION_STATUSES),
     sameWs('ai_sessions_durable_fk', t.workspaceId, t.durableSessionId, aiDurableSessions),
     sameWs('ai_sessions_agent_fk', t.workspaceId, t.agentProfileId, aiAgentProfiles),
@@ -177,6 +183,12 @@ export const aiSessions = workspaceTable(
       .where(
         sql`kind = 'topic' and work_item_id is not null and parent_session_id is null and deleted_at is null`,
       ),
+    // 一份 Skill、一个空间的向导，同一个人也只有一个话题
+    uniqueIndex('ai_sessions_about_key')
+      .on(t.workspaceId, t.ownerUserId, t.aboutKind, t.aboutId)
+      .where(
+        sql`kind = 'topic' and about_kind is not null and parent_session_id is null and deleted_at is null`,
+      ),
     uniqueIndex('ai_sessions_triage_key')
       .on(t.agentProfileId, t.workItemId)
       .where(sql`kind = 'triage' and deleted_at is null`),
@@ -189,8 +201,8 @@ export const aiSessions = workspaceTable(
 // 编号是会话内的整数，不是 uuid，所以不走 workspaceTable；登记、隔离策略和复合外键照样有。记录只增改、由
 // 存储适配包写，没有 rev / deleted_at（删会话时整个写入单位一起删）。正文用 json 不用 jsonb：jsonb 不收 \u0000。
 
-const record = <T extends string>(name: T) => {
-  registerTenantTable(name, 'workspace', { audit: false, within: ofDurable });
+const record = <T extends string>(name: T, o: { definerAccess?: boolean } = {}) => {
+  registerTenantTable(name, 'workspace', { audit: false, within: ofDurable, ...o });
   return name;
 };
 const recordBase = () => ({ workspaceId: uuid().notNull(), durableSessionId: uuid().notNull() });
@@ -224,7 +236,8 @@ export const aiRecordConversations = pgTable(
 
 /** 条目；commit_seq 同一写入单位内连续递增，客户端续传用它（§16.9） */
 export const aiRecordEntries = pgTable(
-  record('ai_record_entries'),
+  // 按天按模型的用量合计（app_assistant_usage）只经数据库函数读，读不到谁说了什么
+  record('ai_record_entries', { definerAccess: true }),
   {
     ...recordBase(),
     id: big().notNull(),

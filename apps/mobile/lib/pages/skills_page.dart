@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../api/export.dart';
+import '../core/ai_colleague.dart';
 import '../core/session.dart';
 import '../core/skills.dart';
 import '../core/theme.dart';
@@ -13,6 +14,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'ai_parts.dart' show AiMark;
 
 enum _Filter { all, coding, verify }
 
@@ -385,6 +387,9 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
   var _kind = SaveSkillDraftRequestKind.coding;
   bool _filled = false;
   bool _busy = false;
+
+  /// suggestions put aside while the page is open (skills-page.tsx dropped)
+  final _dropped = <int>{};
   String? _error;
   String? _savedAt;
 
@@ -415,6 +420,13 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
     _savedAt = f?.savedAt;
     _filled = true;
   }
+
+  /// 用这一版: the text, and the name and description where still empty (skills-page.tsx apply)
+  void _take(AiSuggestion a) => setState(() {
+    if (_name.text.trim().isEmpty && a.name != null) _name.text = a.name!;
+    if (_desc.text.trim().isEmpty && a.description != null) _desc.text = a.description!;
+    _body.text = a.body;
+  });
 
   bool _dirty(SkillDetail? d) {
     if (d == null) return _name.text.trim().isNotEmpty || _body.text.trim().isNotEmpty;
@@ -480,6 +492,17 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
       context: context,
       builder: (_) => _EnableSheet(id: cur.id),
     );
+  }
+
+  /// the last thing asked about this Skill, when it came back with a suggestion not put aside
+  ({int id, AiSuggestion card})? _suggestion(String sid) {
+    final topic = ref.watch(aboutTopicProvider(AiAbout.skill(sid)));
+    if (topic == null) return null;
+    final last = askedAbout(
+      ref.watch(aiSessionProvider(topic)),
+      (r) => r.kind == AiRefKind.skill && r.skillId == sid,
+    ).lastOrNull?.suggestion;
+    return last == null || _dropped.contains(last.id) ? null : last;
   }
 
   @override
@@ -556,6 +579,18 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
                             lines: 10,
                             code: true,
                           ),
+                          // AI 帮你改 asked on the computer or in AI 同事: its last suggestion, under the text
+                          if (!readOnly && d != null)
+                            if (_suggestion(d.id) case final x?) ...[
+                              const SizedBox(height: 10),
+                              _SuggestionCard(
+                                card: x.card,
+                                body: _body.text,
+                                rev: d.rev,
+                                onTake: () => _take(x.card),
+                                onDrop: () => setState(() => _dropped.add(x.id)),
+                              ),
+                            ],
                           if (_error != null) CcErrorText(_error!),
                         ],
                       ),
@@ -580,6 +615,123 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
                       ),
                     ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 建议稿 (定稿图 `移动端-Skills与设置` screen 2; ai-refs.tsx SuggestionCard): where it changes, the changed lines,
+/// 不用 / 用这一版. One already in the text says so; one written against an older draft is not taken as it is.
+class _SuggestionCard extends StatelessWidget {
+  const _SuggestionCard({
+    required this.card,
+    required this.body,
+    required this.rev,
+    required this.onTake,
+    required this.onDrop,
+  });
+  final AiSuggestion card;
+  final String body;
+  final int rev;
+  final VoidCallback onTake;
+  final VoidCallback onDrop;
+
+  /// 「加在第 7 行」「加 2 行、删 1 行」 (ai-refs.tsx suggestionNote)
+  static String note(L l, String before, String after) {
+    final d = lineDiff(before, after);
+    if (before.trim().isEmpty) return l.aiSugDrafted(after.split('\n').length);
+    final adds = [
+      for (final x in d)
+        if (x.kind == 'add') x.no,
+    ];
+    final dels = d.where((x) => x.kind == 'del').length;
+    if (adds.isEmpty && dels == 0) return l.aiSugSame;
+    if (dels > 0) return l.aiSugChanged(adds.length, dels);
+    final from = adds.first;
+    if (adds.length == 1) return l.aiSugAddedOne(from);
+    return adds.last - from == adds.length - 1 ? l.aiSugAddedRange(from, adds.last) : l.aiSugAdded(adds.length);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final same = body == card.body;
+    final stale = !same && rev != card.rev;
+    final changed = [
+      for (final x in lineDiff(body, card.body))
+        if (x.kind != 'same') x,
+    ];
+    Widget button(String label, bool take) => Expanded(
+      flex: take ? 14 : 10,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: take ? onTake : onDrop,
+        child: Container(
+          height: 40,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), color: take ? c.btnPriBg : c.fill),
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: take ? const Color(0xFFFFFFFF) : c.text),
+          ),
+        ),
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: c.glass2,
+        borderRadius: BorderRadius.circular(CcSize.rXl),
+        border: Border.all(color: c.stroke),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const AiMark(size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l.aiSugTitle(note(l, body, card.body)),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
+                ),
+              ),
+              if (!same && !stale) Text(l.mAiSugNote, style: TextStyle(fontSize: 12, color: c.text3)),
+            ],
+          ),
+          if (changed.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            for (final x in changed)
+              Container(
+                margin: const EdgeInsets.only(bottom: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: tint(x.kind == 'add' ? c.green : c.red, .12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '${x.kind == 'add' ? '+' : '−'} ${x.text}',
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: x.kind == 'add' ? c.inkGreen : c.inkRed,
+                    decoration: x.kind == 'del' ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+              ),
+          ],
+          const SizedBox(height: 10),
+          if (same)
+            Text(l.aiSugTaken, style: TextStyle(fontSize: 12.5, color: c.text3))
+          else if (stale)
+            Text(l.aiSugStale, style: TextStyle(fontSize: 12.5, color: c.inkOrange))
+          else
+            Row(children: [button(l.skAiDrop, false), const SizedBox(width: 10), button(l.skAiTake, true)]),
         ],
       ),
     );

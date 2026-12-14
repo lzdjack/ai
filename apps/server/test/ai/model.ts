@@ -45,7 +45,8 @@ const step: Step = (context) => {
   );
   // 整理旧对话的请求：对话被转成一段文字交给模型，没有剧本
   if (at < 0) return fauxAssistantMessage([fauxText(SUMMARY)]);
-  const script = JSON.parse(textOf(context.messages[at]!)) as Script;
+  // 带引用时，引用附在剧本后面
+  const script = JSON.parse(textOf(context.messages[at]!).split('\n\n<reference ')[0]!) as Script;
   asked.push({
     text: textOf(context.messages[at]!),
     messages: context.messages.map((m) => `${m.role}: ${textOf(m)}`),

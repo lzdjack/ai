@@ -233,4 +233,36 @@ describe('AI 同事用插件的工具', () => {
     expect(lastAsked()).toContain('已请人确认');
     expect(await callsMade()).toHaveLength(before + 1);
   });
+
+  it('没有插件权限的人搜不到也调不了；插件停用后谁都用不了', async () => {
+    const run = (name: string, args: object) =>
+      workTools({ db, sources, plugins, evidenceDir: os.tmpdir() })
+        .find((x) => x.name === name)!
+        .run(args, {
+          sessionId: A.workspaceId,
+          userId: A.userId,
+          workspaceId: A.workspaceId,
+          idempotencyKey: 'direct',
+          signal: new AbortController().signal,
+        });
+    const read = { tool: STATUS, ticket: 'M-7' };
+    const write = { tool: ASK, ticket: 'M-7', arguments: { key: 'k2' } };
+    expect((await run('plugin_read', read)).text).toContain('状态正常');
+    const keys = async (permissions: string[]) => {
+      const r = (
+        (await ok('GET', '/roles')).items as { id: string; key: string; rev: number }[]
+      ).find((x) => x.key === 'asker')!;
+      await ok('PATCH', `/roles/${r.id}`, { rev: r.rev, permissions });
+    };
+    await keys(['core:tickets:view']);
+    expect((await run('search_tools', { text: 'confirm 确认' })).text).not.toContain(ASK);
+    expect((await run('plugin_act', write)).text).toContain('capability.not_found');
+    await keys(['core:tickets:view', `ext:${ID}:records:write`]);
+    expect((await run('plugin_read', read)).text).toContain('状态正常');
+    const rev = ((await ok('GET', '/modules')).items as { id: string; rev: number }[]).find(
+      (x) => x.id === ID,
+    )!.rev;
+    await ok('PUT', `/modules/${ID}/state`, { state: 'disabled', rev });
+    expect((await run('plugin_read', read)).text).toContain('capability.not_found');
+  });
 });

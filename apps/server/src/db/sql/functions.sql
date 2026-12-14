@@ -671,20 +671,26 @@ end $$;
 
 -- ---------- AI usage outside tickets (06 §12, official Token cost plugin) ----------
 
--- What the assistant's answers counted in the transaction's workspace since p_since, by day (in
+-- What the AI colleague's answers counted in the transaction's workspace since p_since, by day (in
 -- p_timezone) and model: sums only, never a question, an answer or who asked. Conversations are
 -- readable by their own person only (cc_tenant), so a plugin's credential reads them through here.
 drop function if exists app_assistant_usage(timestamptz, text);
 create function app_assistant_usage(p_since timestamptz, p_timezone text)
 returns table (day date, model text, input bigint, output bigint, cache_read bigint)
 language sql stable security definer set search_path = public, pg_temp as $$
-  select (m.created_at at time zone p_timezone)::date, coalesce(m.model, ''),
-         sum(coalesce((m.usage->>'input')::bigint, 0))::bigint,
-         sum(coalesce((m.usage->>'output')::bigint, 0))::bigint,
-         sum(coalesce((m.usage->>'cacheRead')::bigint, 0))::bigint
-  from assistant_messages m
-  where m.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
-    and m.usage is not null and jsonb_typeof(m.usage) = 'object' and m.created_at >= p_since
+  select (m.at at time zone p_timezone)::date, coalesce(m.message->>'model', ''),
+         sum(coalesce((m.message->'usage'->>'input')::bigint, 0))::bigint,
+         sum(coalesce((m.message->'usage'->>'output')::bigint, 0))::bigint,
+         sum(coalesce((m.message->'usage'->>'cacheRead')::bigint, 0))::bigint
+  from (
+    select e.record->'model'->0 as message,
+           to_timestamp((e.record->'model'->0->>'timestamp')::float8 / 1000) as at
+    from ai_record_entries e
+    where e.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+      and e.record->>'kind' = 'pi.assistant'
+      and json_typeof(e.record->'model'->0->'usage') = 'object'
+  ) m
+  where m.at >= p_since
   group by 1, 2
 $$;
 

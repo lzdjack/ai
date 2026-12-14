@@ -50,7 +50,7 @@ export async function aiRunsSince(tx: Tx, since: string) {
   return r.rows.map((x) => ({ ...x, at: new Date(x.at).toISOString() }));
 }
 
-/** The assistant's answers of the transaction's workspace since a time, summed by day and model. */
+/** The AI colleague's answers of the transaction's workspace since a time, summed by day and model. */
 export async function assistantUsageSince(tx: Tx, since: string, timezone: string) {
   const r = await tx.execute<{
     day: string;

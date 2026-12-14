@@ -4,6 +4,7 @@ import type {
   AiApprovalCard,
   AiConstraint,
   AiItem,
+  AiRef,
   AiSessionSummary,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
@@ -50,6 +51,7 @@ import {
   ticketNo,
   type AiExample,
 } from './ai-colleague-map.ts';
+import { RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
 import { shortTime } from './ticket-map.ts';
 
 const KIND = { look: 'b', do: 'p', why: 't' } as const;
@@ -349,7 +351,15 @@ function Remember({ onRemember }: { onRemember: () => Promise<void> }) {
 export interface AiConversationProps {
   model: AiSessionModel;
   /** 主对话、话题 */
-  head: { kind: 'main'; me: string } | { kind: 'topic'; title: string; workItem: string | null };
+  head:
+    | { kind: 'main'; me: string }
+    | {
+        kind: 'topic';
+        title: string;
+        workItem: string | null;
+        /** 从 Skills、开工向导问出来的话题 */
+        about: 'skill' | 'setup' | null;
+      };
   /** 工作项话题：回到工单 */
   onOpenWorkItem?: () => void;
   /** 只在主对话：输入框上面的几句 */
@@ -423,6 +433,9 @@ export function AiConversation(p: AiConversationProps) {
     else if (x.kind === 'user')
       flow.push(
         <div key={x.id} className="col aic-me-wrap">
+          {x.refs?.map((r) => (
+            <RefQuote key={refKey(r)} r={r} />
+          ))}
           <div className="aic-me">{x.text}</div>
           <Remember onRemember={() => p.onRemember(x.id)} />
         </div>,
@@ -533,14 +546,18 @@ export function AiConversation(p: AiConversationProps) {
             <div className="col grow aic-head-txt">
               <span className="row g8">
                 <span className="f16 w7 ell">{p.head.title}</span>
-                {p.head.workItem ? (
-                  <span className="cc-tag cc-tag-n aic-tag">{t('aic.topic.work_item')}</span>
+                {p.head.workItem !== null || p.head.about ? (
+                  <span className="cc-tag cc-tag-n aic-tag">
+                    {t(`aic.topic.${p.head.about ?? 'work_item'}`)}
+                  </span>
                 ) : null}
               </span>
               <span className="f12 t3 ell">
-                {p.head.workItem
+                {p.head.workItem !== null
                   ? t('aic.topic.work_sub', { no: p.head.workItem })
-                  : t('aic.topic.sub')}
+                  : p.head.about
+                    ? t(`aic.topic.${p.head.about}_sub`)
+                    : t('aic.topic.sub')}
               </span>
             </div>
             {p.onOpenWorkItem ? (
@@ -922,6 +939,25 @@ function Decisions(p: {
   );
 }
 
+/** 右栏「引用过的内容」：这个话题里问的时候带过的东西 */
+function RefsUsed({ refs }: { refs: AiRef[] }) {
+  const t = useT();
+  return (
+    <div className="card aic-mini">
+      <div className="wb-mini">{t('ai.ref.used')}</div>
+      {refs.map((r, i) => (
+        <div key={refKey(r)} className={`row g8 f13 aic-used${i ? ' is-sep' : ''}`}>
+          <RefIcon r={r} />
+          <span className="grow ell">{refPlace(r, t)}</span>
+          {r.round_no ? (
+            <span className="f12 t3">{t('ai.ref.round', { n: r.round_no })}</span>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
   const t = useT();
   const x = p.ticket;
@@ -1020,7 +1056,9 @@ export function AiColleaguePage(p: {
           kind: 'topic',
           title: summary.title ?? t('aic.topic.untitled'),
           workItem: summary.work_item_id ? (workItemOf(summary) ?? '') : null,
+          about: summary.about?.kind ?? null,
         };
+  const used = model.detail && head.kind === 'topic' ? refsUsed(model.detail.items) : [];
 
   return (
     <>
@@ -1069,6 +1107,7 @@ export function AiColleaguePage(p: {
             <WorkItemCard ticket={workTicket} onOpen={() => p.onOpenTicket(workTicket.id)} />
           ) : null}
           <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
+          {used.length ? <RefsUsed refs={used} /> : null}
         </aside>
       )}
     </>

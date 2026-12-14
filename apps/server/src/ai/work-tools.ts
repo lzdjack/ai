@@ -1,15 +1,7 @@
-// AI 同事的业务工具（docs/06 §16.1、§16.16）：原来全局 AI 和本单 AI 的查单、看发布、看收单，打回、让 Bot 接着做。
+// AI 同事的业务工具（docs/06 §16.1、§16.16）：查单、看发布、看收单，打回、让 Bot 接着做。
 // 一律以会话主人的身份、在他自己的事务里跑，和他在页面上看到的一样多（行级隔离、权限键）。会改东西的都先出确认卡，
 // 卡上的话由系统按参数写；批准后执行时重读工单，轮次变了、状态不对就不做，和人在页面上点按钮走同一个服务。
 import { int, map, obj, opt, str, unknown, type ToolArgs } from '@cloudcraft/durable-session';
-import type { Db } from '../db/client.ts';
-import {
-  botWayOf,
-  callTarget,
-  draftReviewReject,
-  runItem,
-  ticketName,
-} from '../service/assistant-action-service.ts';
 import {
   planUse,
   pluginTools,
@@ -19,48 +11,26 @@ import {
   searchTools,
 } from '../service/assistant-plugins.ts';
 import {
-  inRead,
   LOOKUPS,
   material,
   runLookup,
-  ticketsNamed,
   type Lookup,
   type LookupCtx,
 } from '../service/assistant-tools.ts';
-import { ApiFailure } from '../service/errors.ts';
-import { inWorkspace } from '../service/iam-service.ts';
 import { tr } from '../service/i18n.ts';
+import { botWayOf, handToBot, rejectable, ticketName } from '../service/ticket-action.ts';
 import { needPlugins, prepareAssistantCall, runCall } from '../service/plugin-call-service.ts';
-import type { PluginSettings } from '../service/plugin-event-service.ts';
-import type { SourceSettings } from '../service/source-service.ts';
+import {
+  acting,
+  ctxOf,
+  oneTicket,
+  ownerOf,
+  Refused,
+  refusing,
+  type WorkToolDeps,
+} from './as-owner.ts';
+import { referenceTools } from './reference-tools.ts';
 import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
-
-export interface WorkToolDeps {
-  db: Db;
-  sources: SourceSettings;
-  plugins: PluginSettings | undefined;
-  evidenceDir: string;
-}
-
-/** 团队同事的会话没有主人：这些工具只替人办 */
-const ownerOf = (call: AiToolCall) => {
-  if (!call.userId) throw new ApiFailure(403, 'ai.no_owner');
-  return { userId: call.userId, ws: call.workspaceId };
-};
-
-const ctxOf = (d: WorkToolDeps, call: AiToolCall): LookupCtx => {
-  const { userId, ws } = ownerOf(call);
-  return {
-    db: d.db,
-    sources: d.sources,
-    plugins: d.plugins,
-    userId,
-    ws,
-    evidenceDir: d.evidenceDir,
-    // 原来用来把查到的单画成回答里的卡片；AI 同事的回答是文字，用不上
-    seen: { sources: new Map(), tickets: new Map() },
-  };
-};
 
 const lookupTool = (l: Lookup, d: WorkToolDeps) =>
   defineAiTool({
@@ -69,31 +39,12 @@ const lookupTool = (l: Lookup, d: WorkToolDeps) =>
     description: l.description,
     parameters: l.parameters as never,
     effect: 'read',
-    describe: (a) => l.label(a as never),
+    describe: () => l.name,
     async run(a, call) {
       const r = await runLookup(ctxOf(d, call), l, a as Record<string, unknown>);
       return { text: r.text };
     },
   });
-
-/** 名字对上的、本人看得见的那张单 */
-async function oneTicket(d: WorkToolDeps, call: AiToolCall, name: string) {
-  const { found } = await inRead(ctxOf(d, call), (tx) => ticketsNamed(tx, [name]));
-  if (!found[0]) throw new ApiFailure(404, 'ticket.not_found');
-  return found[0];
-}
-
-const Refused = (code: string) => ({ text: `Not done: ${code}.` });
-
-/** 业务上的拒绝告诉模型为什么，不算工具出错 */
-const refusing = async (fn: () => Promise<{ text: string }>) => {
-  try {
-    return await fn();
-  } catch (e) {
-    if (e instanceof ApiFailure) return Refused(e.code);
-    throw e;
-  }
-};
 
 /** 打回：这一轮交付不行，按意见再修 */
 const sendBack = (d: WorkToolDeps) =>
@@ -112,14 +63,18 @@ const sendBack = (d: WorkToolDeps) =>
       tr('ai.card.send_back', { ticket: a.ticket, round: a.round, comment: a.comment }),
     run: (a, call) =>
       refusing(async () => {
-        const { userId, ws } = ownerOf(call);
+        const { userId } = ownerOf(call);
         const t = await oneTicket(d, call, a.ticket);
-        return inWorkspace(d.db, userId, ws, async (tx, ctx) => {
-          const { items } = await draftReviewReject(tx, userId, [t], a.comment, '');
-          const item = items[0]!;
-          if (!item.included) return Refused(item.error ?? 'review.not_in_review');
-          if (item.round_no !== a.round) return Refused('review.round_changed');
-          await runItem(tx, ctx, d.sources, userId, item);
+        return acting(d, call, async (tx, ctx) => {
+          const now = await rejectable(tx, userId, t);
+          if ('why' in now) return Refused(now.why);
+          if (now.round.roundNo !== a.round) return Refused('review.round_changed');
+          await handToBot(tx, ctx, d.sources, userId, {
+            ticketId: t.id,
+            how: 'reject',
+            round: now.round,
+            words: a.comment,
+          });
           return { text: `Sent ${ticketName(t)} back on round ${a.round}.` };
         });
       }),
@@ -142,26 +97,17 @@ const tellBot = (d: WorkToolDeps) =>
       tr('ai.card.tell_bot', { ticket: a.ticket, round: a.round, instruction: a.instruction }),
     run: (a, call) =>
       refusing(async () => {
-        const { userId, ws } = ownerOf(call);
+        const { userId } = ownerOf(call);
         const t = await oneTicket(d, call, a.ticket);
-        return inWorkspace(d.db, userId, ws, async (tx, ctx) => {
+        return acting(d, call, async (tx, ctx) => {
           const way = await botWayOf(tx, userId, t);
           if (!way.how) return Refused(way.why);
           if (way.round.roundNo !== a.round) return Refused('bot_instruct.round_changed');
-          await runItem(tx, ctx, d.sources, userId, {
-            target_id: t.id,
-            label: ticketName(t),
-            included: true,
-            off_target: false,
-            result: 'pending',
-            error: null,
-            digest: '',
+          await handToBot(tx, ctx, d.sources, userId, {
+            ticketId: t.id,
             how: way.how,
-            round_no: way.round.roundNo,
-            comment: a.instruction,
-            ...(way.how === 'reject'
-              ? { delivery_digest: way.round.deliveryDigest!, review_rev: way.round.reviewRev }
-              : {}),
+            round: way.round,
+            words: a.instruction,
           });
           return { text: `Told the Bot on ${ticketName(t)} (${way.how}).` };
         });
@@ -185,7 +131,7 @@ async function planned(
   a: ToolArgs<typeof PluginCall>,
 ): Promise<{ c: LookupCtx; use: PluginUse } | { why: string }> {
   const c = ctxOf(d, call);
-  const tool = (await pluginTools(c))?.byName.get(a.tool);
+  const tool = (await pluginTools(c))?.get(a.tool);
   if (!tool) return { why: 'capability.not_found' };
   const p = await planUse(c, tool.id, {
     ticket: a.ticket ?? null,
@@ -209,10 +155,10 @@ const searchPluginTools = (d: WorkToolDeps) =>
       }),
     }),
     effect: 'read',
-    describe: (a) => tr('global_ai.step.discover') + ` ${a.text}`,
+    describe: (a) => a.text,
     async run(a, call) {
       const p = await pluginTools(ctxOf(d, call));
-      return { text: p ? searchTools(p, a).text : 'No plugin tools for this person.' };
+      return { text: p ? searchTools(p, a.text) : 'No plugin tools for this person.' };
     },
   });
 
@@ -254,16 +200,8 @@ const pluginAct = (d: WorkToolDeps) =>
         if (!('use' in p)) return Refused(p.why);
         const o = needPlugins(d.plugins);
         // 准备在事务里，调插件在事务外
-        const job = await inWorkspace(d.db, p.c.userId, p.c.ws, (tx, ctx) =>
-          prepareAssistantCall(
-            tx,
-            ctx,
-            d.sources,
-            o,
-            p.c.userId,
-            { moduleId: p.use.call.module_id, tool: p.use.call.tool },
-            callTarget(p.use.call),
-          ),
+        const job = await acting(d, call, (tx, ctx) =>
+          prepareAssistantCall(tx, ctx, d.sources, o, p.c.userId, p.use.target, p.use.request),
         );
         const out = await runCall(d.db, o, job);
         return out.error === null
@@ -274,6 +212,7 @@ const pluginAct = (d: WorkToolDeps) =>
 
 export const workTools = (d: WorkToolDeps): AiTool[] => [
   ...LOOKUPS.map((l) => lookupTool(l, d)),
+  ...referenceTools(d),
   sendBack(d),
   tellBot(d),
   ...(d.plugins ? [searchPluginTools(d), pluginRead(d), pluginAct(d)] : []),

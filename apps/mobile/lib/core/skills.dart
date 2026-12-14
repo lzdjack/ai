@@ -114,3 +114,47 @@ class SkillNotifier extends AsyncNotifier<SkillDetail?> {
     );
   }
 }
+
+/// A line of the difference between two texts (skill-text.ts DiffLine).
+typedef TextLine = ({String kind, String text, int no});
+
+/// Line diff of two texts (longest common subsequence), in the newer text's order (skill-text.ts lineDiff).
+List<TextLine> lineDiff(String before, String after) {
+  final a = before.split('\n');
+  final b = after.split('\n');
+  final n = a.length;
+  final m = b.length;
+  final lcs = List.generate(n + 1, (_) => List.filled(m + 1, 0));
+  for (var i = n - 1; i >= 0; i--) {
+    for (var j = m - 1; j >= 0; j--) {
+      lcs[i][j] = a[i] == b[j]
+          ? lcs[i + 1][j + 1] + 1
+          : (lcs[i + 1][j] > lcs[i][j + 1] ? lcs[i + 1][j] : lcs[i][j + 1]);
+    }
+  }
+  final out = <TextLine>[];
+  var i = 0;
+  var j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] == b[j]) {
+      out.add((kind: 'same', text: b[j], no: j + 1));
+      i++;
+      j++;
+    } else if (j < m && (i >= n || lcs[i][j + 1] >= lcs[i + 1][j])) {
+      out.add((kind: 'add', text: b[j], no: j + 1));
+      j++;
+    } else {
+      out.add((kind: 'del', text: a[i], no: i + 1));
+      i++;
+    }
+  }
+  // a changed line reads better as the old line followed by the new one
+  for (var k = 0; k + 1 < out.length; k++) {
+    if (out[k].kind == 'add' && out[k + 1].kind == 'del') {
+      final x = out[k];
+      out[k] = out[k + 1];
+      out[k + 1] = x;
+    }
+  }
+  return out;
+}

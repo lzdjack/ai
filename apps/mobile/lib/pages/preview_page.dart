@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
-import '../core/ai.dart';
+import '../core/ai_colleague.dart';
 import '../core/change.dart';
 import '../core/evidence.dart';
 import '../core/session.dart';
@@ -199,11 +199,23 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
       _scrolled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) => _show(_lineKey));
     }
-    // what 本单 AI said of the picked line, asked on the change page
-    final place = picked == null ? null : '${r.roundNo}:${file.key}:${_keyOf(picked)}~${_keyOf(picked)}';
-    final thread = ref.watch(ticketAiProvider(widget.id)).value;
-    final asked = place == null ? null : ref.watch(lineAskedProvider(widget.id))[place]?.lastOrNull?.id;
-    final answer = thread == null || asked == null ? null : answerTo(thread, asked);
+    // what the ticket's AI said of the picked line, asked on the change page
+    final topic = ref.watch(workItemTopicProvider(widget.id));
+    final view = topic == null ? null : ref.watch(aiSessionProvider(topic));
+    final loc = picked == null ? null : locationOf(file.repo, file.path, file.status, picked);
+    final answer = view == null || loc == null
+        ? null
+        : askedAbout(view, (x) {
+            final w = x.location;
+            return x.kind == AiRefKind.code &&
+                x.roundNo == r.roundNo &&
+                w != null &&
+                w.repo == loc.repo &&
+                w.path == loc.path &&
+                w.line == loc.line &&
+                w.endLine == null &&
+                (w.line != null || w.text == loc.text);
+          }).where((x) => x.answer.isNotEmpty).lastOrNull?.answer;
     return [
       if (symbols.length > 1)
         SizedBox(
@@ -249,7 +261,7 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
                   text: '${l.mPvAiNote(picked.newNo ?? picked.oldNo!)}　',
                   style: TextStyle(fontWeight: FontWeight.w700, color: c.inkPurple),
                 ),
-                TextSpan(text: messageText(answer)),
+                TextSpan(text: answer),
               ],
             ),
           ),

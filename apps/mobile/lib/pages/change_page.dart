@@ -9,7 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
-import '../core/ai.dart';
+import '../core/ai_colleague.dart';
 import '../core/change.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -18,6 +18,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'ai_colleague_parts.dart' show AicCard, decidedNote;
 import 'ai_parts.dart';
 import 'preview_page.dart';
 import 'review_dock.dart';
@@ -377,7 +378,6 @@ class _ChangePageState extends ConsumerState<ChangePage> {
         );
       }
     }
-    String lineKey(DiffLine x) => '${x.oldNo ?? ''}:${x.newNo ?? ''}';
     final at = picked.map((x) => x.newNo).nonNulls.firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -397,7 +397,6 @@ class _ChangePageState extends ConsumerState<ChangePage> {
             key: ValueKey('${file.key}@$lo~$hi'),
             id: widget.id,
             round: r.roundNo,
-            place: '${r.roundNo}:${file.key}:${lineKey(picked.first)}~${lineKey(picked.last)}',
             file: file,
             lines: picked,
             reviewing: reviewing,
@@ -410,14 +409,6 @@ class _ChangePageState extends ConsumerState<ChangePage> {
                     ),
                   )
                 : null,
-            onSource: (s) => openSource(
-              s,
-              onChange: (f) => setState(() {
-                if (f != null) _file = f;
-                _unpick();
-              }),
-              onUnbuilt: widget.onUnbuilt,
-            ),
           ),
         ],
       ],
@@ -557,25 +548,19 @@ class _LineCard extends ConsumerStatefulWidget {
     super.key,
     required this.id,
     required this.round,
-    required this.place,
     required this.file,
     required this.lines,
     required this.reviewing,
     required this.onClose,
     this.onFullFile,
-    required this.onSource,
   });
   final String id;
   final int round;
-
-  /// what its questions are remembered by: `<round>:<file key>:<first line>~<last line>`
-  final String place;
   final ChangeFile file;
   final List<DiffLine> lines;
   final bool reviewing;
   final VoidCallback onClose;
   final VoidCallback? onFullFile;
-  final ValueChanged<Citation> onSource;
 
   @override
   ConsumerState<_LineCard> createState() => _LineCardState();
@@ -612,47 +597,39 @@ class _LineCardState extends ConsumerState<_LineCard> {
     return loc.endLine != null ? l.mCodeLines(loc.line!, lines.length, loc.endLine!) : l.rvCodeLine(loc.line!);
   }
 
-  /// what goes before the caller's words: the round, the place and the code (ticket-code.tsx prefixOf)
-  String _prefix(L l, CodeLocation loc) {
-    final lines = widget.lines;
-    final file = loc.path.split('/').last;
-    if (_one) {
-      final x = lines.first;
-      var code = x.text.trim();
-      if (code.length > 200) code = code.substring(0, 200);
-      return x.newNo == null
-          ? l.rvCodeAskRemoved(code, file, widget.round)
-          : l.rvCodeAskLine(loc.short, code, widget.round);
-    }
-    var code = lines.map((x) => '${signOf(x)} ${x.text}').join('\n');
-    if (code.length > 1200) code = '${code.substring(0, 1200)}\n…';
-    return loc.line != null
-        ? l.rvCodeAskLines(loc.short, code, lines.length, widget.round)
-        : l.rvCodeAskLinesRemoved(code, file, lines.length, widget.round);
+  /// the reference: where in which round; the server reads the lines from the delivery (06 §16.1)
+  AiRef get _ref => AiRef(kind: AiRefKind.code, workItemId: widget.id, roundNo: widget.round, location: _loc.wire);
+
+  /// questions asked about these lines in this round (ticket-code.tsx LineCard)
+  bool _here(AiRef r) {
+    final x = r.location;
+    final loc = _loc;
+    return r.kind == AiRefKind.code &&
+        r.roundNo == widget.round &&
+        x != null &&
+        x.repo == loc.repo &&
+        x.path == loc.path &&
+        x.line == loc.line &&
+        x.endLine == loc.endLine &&
+        (x.line != null || x.text == loc.text);
   }
 
-  /// [instead]: the question it asks again, which leaves the list
-  Future<void> _send(String q, {String? instead}) async {
+  Future<void> _send(String q) async {
     final words = q.trim();
-    final busy = ref.read(ticketAiProvider(widget.id)).value?.busy ?? false;
+    final topic = ref.read(workItemTopicProvider(widget.id));
+    final busy = topic != null && ref.read(aiSessionProvider(topic)).detail?.turn != null;
     if (words.isEmpty || busy || _sending) return;
-    final l = L.of(context);
     setState(() {
       _sending = true;
       _error = null;
     });
     try {
-      final id = await ref.read(ticketAiProvider(widget.id).notifier).ask('${_prefix(l, _loc)}$words');
-      if (id != null) {
-        final asked = ref.read(lineAskedProvider(widget.id))[widget.place] ?? const [];
-        ref.read(lineAskedProvider(widget.id).notifier).put(widget.place, [
-          ...asked.where((x) => x.id != instead),
-          (id: id, text: words),
-        ]);
-      }
+      await ref.read(workItemTopicProvider(widget.id).notifier).ask(words, refs: [_ref]);
       _text.clear();
     } on ApiFailure catch (f) {
       if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
+    } on AiRefused catch (f) {
+      if (mounted) setState(() => _error = f.toString());
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -667,26 +644,22 @@ class _LineCardState extends ConsumerState<_LineCard> {
     final gone = widget.lines.every((x) => x.newNo == null);
     final on = ref.watch(attachedProvider(id)) == loc;
     final me = ref.watch(authProvider).me?.displayName ?? '';
-    final thread = ref.watch(ticketAiProvider(id)).value;
-    final items = thread?.items ?? const <AssistantMessage>[];
-    final talk = [
-      for (final q in ref.watch(lineAskedProvider(id))[widget.place] ?? const <LineQuestion>[])
-        if (items.indexWhere((m) => m.id == q.id) case final i when i >= 0)
-          (
-            q: q,
-            at: items[i].createdAt,
-            a: i + 1 < items.length && items[i + 1].role == AssistantMessageRole.assistant ? items[i + 1] : null,
-          ),
-    ];
+    final topic = ref.watch(workItemTopicProvider(id));
+    final view = topic == null ? null : ref.watch(aiSessionProvider(topic));
+    final d = view?.detail;
+    final talk = view == null ? const <AiAsked>[] : askedAbout(view, _here);
+    // cards wait in the topic: they show here while the last thing asked was about these lines
+    final lastUser = d?.items.where((x) => x.kind == AiItemKind.user).lastOrNull;
+    final cards = talk.isNotEmpty && talk.last.q.id == lastUser?.id ? d!.approvals : const <AiApprovalCard>[];
     // one question at a time: the AI is still answering another one
-    final busy = _sending || (thread?.busy ?? false);
+    final busy = _sending || d?.turn != null;
     final can = !busy && _text.text.trim().isNotEmpty;
     final why = _one
         ? (gone ? l.rvCodeWhyRemoved : l.rvCodeWhyLine)
         : (gone ? l.rvCodeWhyRemovedLines : l.rvCodeWhyLines);
 
-    Widget answer(AssistantMessage? a, LineQuestion q, bool last) {
-      if (a == null || a.status == AssistantMessageStatus.pending) {
+    Widget answer(AiAsked a, bool last) {
+      if (a.pending && a.answer.isEmpty) {
         return Row(
           children: [
             const CupertinoActivityIndicator(radius: 7),
@@ -695,24 +668,24 @@ class _LineCardState extends ConsumerState<_LineCard> {
           ],
         );
       }
-      final card = cardOf(a);
-      final sources = citationsOf(a);
+      final failed = a.failed;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          AiAnswerText(a),
-          if (a.status == AssistantMessageStatus.failed && last && !busy) ...[
+          if (a.answer.isNotEmpty) Text(a.answer, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.5)),
+          if (failed != null) Text(aicEndReason(l, failed), style: TextStyle(fontSize: 13, color: c.inkRed)),
+          if (failed != null && last && !busy) ...[
             const SizedBox(height: 8),
             _Pill(
               icon: CupertinoIcons.arrow_clockwise,
               label: l.rvCodeAskAgain,
               fg: c.inkPurple,
               bg: tint(c.purple, .12),
-              onTap: () => _send(q.text, instead: q.id),
+              onTap: () => a.q.readOnly == true
+                  ? ref.read(aiSessionProvider(topic!).notifier).regenerate(a.q.id)
+                  : _send(a.q.text),
             ),
           ],
-          if (sources.isNotEmpty) ...[const SizedBox(height: 4), AiSources(sources, onTap: widget.onSource)],
-          if (card != null) ...[const SizedBox(height: 10), BotCard(id: id, a: card)],
         ],
       );
     }
@@ -747,17 +720,17 @@ class _LineCardState extends ConsumerState<_LineCard> {
               ),
             ],
           ),
-          for (final (k, (:q, :at, :a)) in talk.indexed) ...[
+          for (final (k, a) in talk.indexed) ...[
             const SizedBox(height: 9),
             Row(
               children: [
                 CcAvatar(name: me, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(q.text, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
+                  child: Text(a.q.text, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
                 ),
                 const SizedBox(width: 6),
-                Text(shortTimeOf(at, l), style: TextStyle(fontSize: 11, color: c.text3)),
+                Text(shortTimeOf(a.q.at ?? '', l), style: TextStyle(fontSize: 11, color: c.text3)),
               ],
             ),
             const SizedBox(height: 8),
@@ -766,8 +739,17 @@ class _LineCardState extends ConsumerState<_LineCard> {
               children: [
                 const AiMark(size: 20),
                 const SizedBox(width: 8),
-                Expanded(child: answer(a, q, k == talk.length - 1)),
+                Expanded(child: answer(a, k == talk.length - 1)),
               ],
+            ),
+          ],
+          for (final x in cards) ...[
+            const SizedBox(height: 10),
+            AicCard(
+              key: ValueKey(x.id),
+              card: x,
+              onDecide: (approve) async =>
+                  decidedNote(await ref.read(aiSessionProvider(topic!).notifier).decide(x.id, approve), l),
             ),
           ],
           const SizedBox(height: 10),

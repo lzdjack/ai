@@ -117,12 +117,13 @@ drop trigger if exists cc_append_only on ai_record_documents;
 drop trigger if exists cc_visible_to_creator on ai_record_documents;
 drop trigger if exists cc_audit_probe on ai_record_documents;
 
--- ai_record_entries (workspace)
+-- ai_record_entries (workspace, definer)
 alter table ai_record_entries enable row level security;
 alter table ai_record_entries force row level security;
 drop policy if exists cc_tenant on ai_record_entries;
 create policy cc_tenant on ai_record_entries using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_durable_sessions p where p.id = ai_record_entries.durable_session_id)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_durable_sessions p where p.id = ai_record_entries.durable_session_id));
 drop policy if exists cc_definer on ai_record_entries;
+create policy cc_definer on ai_record_entries to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on ai_record_entries;
 drop trigger if exists cc_visible_to_creator on ai_record_entries;
 drop trigger if exists cc_audit_probe on ai_record_entries;
@@ -196,37 +197,6 @@ drop policy if exists cc_definer on ai_tasks;
 drop trigger if exists cc_append_only on ai_tasks;
 drop trigger if exists cc_visible_to_creator on ai_tasks;
 drop trigger if exists cc_audit_probe on ai_tasks;
-
--- assistant_actions (workspace)
-alter table assistant_actions enable row level security;
-alter table assistant_actions force row level security;
-drop policy if exists cc_tenant on assistant_actions;
-create policy cc_tenant on assistant_actions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and actor_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
-drop policy if exists cc_definer on assistant_actions;
-drop trigger if exists cc_append_only on assistant_actions;
-drop trigger if exists cc_visible_to_creator on assistant_actions;
-drop trigger if exists cc_audit_probe on assistant_actions;
-
--- assistant_messages (mixed, definer)
-alter table assistant_messages enable row level security;
-alter table assistant_messages force row level security;
-drop policy if exists cc_tenant on assistant_messages;
-create policy cc_tenant on assistant_messages using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
-drop policy if exists cc_definer on assistant_messages;
-create policy cc_definer on assistant_messages to cc_migrator using (true) with check (true);
-drop trigger if exists cc_append_only on assistant_messages;
-drop trigger if exists cc_visible_to_creator on assistant_messages;
-drop trigger if exists cc_audit_probe on assistant_messages;
-
--- assistant_sessions (mixed)
-alter table assistant_sessions enable row level security;
-alter table assistant_sessions force row level security;
-drop policy if exists cc_tenant on assistant_sessions;
-create policy cc_tenant on assistant_sessions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))));
-drop policy if exists cc_definer on assistant_sessions;
-drop trigger if exists cc_append_only on assistant_sessions;
-drop trigger if exists cc_visible_to_creator on assistant_sessions;
-drop trigger if exists cc_audit_probe on assistant_sessions;
 
 -- audit_log (workspace, append-only)
 alter table audit_log enable row level security;

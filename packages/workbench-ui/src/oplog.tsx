@@ -37,7 +37,7 @@ export interface OpLogCalls {
   ): Promise<RestoreResult>;
 }
 
-const SOURCES = ['pc_ui', 'mobile_ui', 'global_ai', 'ticket_ai', 'api', 'system_sync'];
+const SOURCES = ['pc_ui', 'mobile_ui', 'ai', 'api', 'system_sync'];
 const VERSION_FIELDS = ['current_version_id', 'version_id'];
 const WHOLE_ROW = ['deleted_at', ...VERSION_FIELDS];
 const DAY = 86_400_000;

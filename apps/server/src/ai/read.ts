@@ -7,7 +7,9 @@
 import {
   AI_FORK_ENTRY,
   AI_TURN_END_ENTRY,
+  type AiExplanation,
   type AiItem,
+  type AiSuggestion,
   type AiTurnEnd,
 } from '@cloudcraft/core-protocol';
 import {
@@ -20,6 +22,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import type { PoolClient } from 'pg';
 import type { Db, Orm } from '../db/client.ts';
 import * as schema from '../db/schema/index.ts';
+import { askOf, ASKED_KINDS, textOf } from './refs.ts';
 
 export interface Reader {
   orm: Orm;
@@ -155,8 +158,14 @@ async function coveredBy(
   const { rows } = await r.client.query<{ n: number }>(
     `select count(*)::int as n from ai_record_entries e
      join unnest($2::bigint[], $3::bigint[]) as l(conv, upper) on e.conversation_id = l.conv and e.id <= l.upper
-     where e.durable_session_id = $1 and e.id < $4 and e.record ->> 'kind' in ('pi.user', 'pi.assistant')`,
-    [durableSessionId, line.map((x) => x.id), line.map((x) => x.upper), head],
+     where e.durable_session_id = $1 and e.id < $4 and e.record ->> 'kind' = any($5::text[])`,
+    [
+      durableSessionId,
+      line.map((x) => x.id),
+      line.map((x) => x.upper),
+      head,
+      [...ASKED_KINDS, 'pi.assistant'],
+    ],
   );
   return rows[0]?.n ?? 0;
 }
@@ -207,19 +216,14 @@ export function latestWithin(
   return Math.max(...out);
 }
 
-type Message = NonNullable<EntryRecord['model']>[number];
 /** 会话记录里认它的结果画分段线（core-tools.ts）；结果文字就是段名 */
 export const TOPIC_TOOL = 'start_topic';
 
-export const textOf = (m: Message | undefined): string => {
-  if (!m) return '';
-  const c = (m as { content?: unknown }).content;
-  if (typeof c === 'string') return c;
-  if (!Array.isArray(c)) return '';
-  return c
-    .map((b: { type?: string; text?: string }) => (b.type === 'text' ? (b.text ?? '') : ''))
-    .join('');
-};
+/** 工具除了给模型的文字，另外交出来给人看的卡（pi-durable 存在结果的 details 里，模型看不到） */
+export interface ToolCards {
+  suggestion?: AiSuggestion;
+  explanation?: AiExplanation;
+}
 
 /** 一页会话记录整理成显示用的条目；最早的在前 */
 export async function transcript(
@@ -323,7 +327,8 @@ export async function transcript(
       seq: seqs.get(Number(e.id)) ?? 0,
       at: typeof ts === 'number' ? new Date(ts).toISOString() : null,
     };
-    if (e.kind === 'pi.user') {
+    const asked = askOf(e);
+    if (asked) {
       const own = o.forkedFrom === null || Number(e.id) > o.forkedFrom;
       const before = at > 0 ? all[at - 1] : undefined;
       const prev = before && Number(before.id);
@@ -345,7 +350,8 @@ export async function transcript(
       lastUser = {
         ...base,
         kind: 'user',
-        text: textOf(m),
+        text: asked.text,
+        ...(asked.refs ? { refs: asked.refs } : {}),
         read_only: own && prev !== undefined,
         versions,
       };
@@ -361,7 +367,7 @@ export async function transcript(
           aborted: stop === 'aborted' || stop === 'error',
         });
     } else if (e.kind === 'pi.tool-result') {
-      const tr = m as { toolName?: string; isError?: boolean };
+      const tr = m as { toolName?: string; isError?: boolean; details?: ToolCards };
       // 分段线：结果文字就是段名
       if (tr.toolName === TOPIC_TOOL) {
         if (!tr.isError) items.push({ ...base, kind: 'segment', text: textOf(m) });
@@ -374,6 +380,8 @@ export async function transcript(
         kind: 'tool',
         text: '',
         tool: { name: tr.toolName ?? '', failed: tr.isError === true },
+        ...(tr.details?.suggestion ? { suggestion: tr.details.suggestion } : {}),
+        ...(tr.details?.explanation ? { explanation: tr.details.explanation } : {}),
       });
     } else if (e.kind === AI_TURN_END_ENTRY) {
       const d = e.data as unknown as AiTurnEnd;

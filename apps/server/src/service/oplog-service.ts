@@ -672,10 +672,7 @@ export function restoreOperation(
     // a person's own connection is theirs alone
     if (a.current?.scope === 'user' && a.current.ownerUserId !== userId)
       throw new ApiFailure(403, 'auth.forbidden', { permission: 'personal_exec' });
-    if (
-      L2.has(ev.entityType) &&
-      (ctx.clientSource === 'global_ai' || ctx.clientSource === 'ticket_ai')
-    )
+    if (L2.has(ev.entityType) && ctx.clientSource === 'ai')
       throw new ApiFailure(403, 'oplog.ai_forbidden');
     if ((await preview(tx, ctx, p)).state_digest !== digest)
       throw new ApiFailure(409, 'oplog.state_stale');

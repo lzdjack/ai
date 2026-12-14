@@ -1,15 +1,14 @@
 // Dock「Skills」(01 §13; designs PC-Skills, PC-Skills-版本历史, PC-Skills-导入): every Skill of the
 // workspace on the left, the editor (or a Skill's version history) in the middle, and on the right
 // where it is enabled. Edits are kept as a draft; enabling to a project publishes the draft as the
-// next version there. 「AI 帮你改」 proposes a text that is shown as a diff and goes into the editor only
-// when the person takes it. Rounds already running keep the versions they froze (06 §5.9).
+// next version there. 「AI 帮你改」 asks the person's AI 同事 in the Skill's topic with the draft as the reference;
+// it answers with a suggestion card that goes into the editor only when the person takes it (06 §16.1). Rounds already running keep the versions they froze (06 §5.9).
 import {
   SECRET_MASK,
   maskSecrets,
   type CreateSkillRequest,
   type SaveSkillDraftRequest,
-  type SkillAiDraft,
-  type SkillAiRequest,
+  type AiSuggestion,
   type SkillDetail,
   type SkillKind,
   type SkillLinkFile,
@@ -31,7 +30,6 @@ import {
   PencilIcon,
   PlusIcon,
   LinkIcon,
-  LoaderIcon,
   ScrollArea,
   Seg,
   SparkleOutlineIcon,
@@ -40,6 +38,8 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useAboutTopic, type AiAbout, type AiCalls, type AiLive } from './ai-data.ts';
+import { askedAbout, failedText, SuggestionCard } from './ai-refs.tsx';
 import { Dialog } from './review-dialogs.tsx';
 import { SIMILAR_AT, changedOnly, lineDiff, readImport, similarity } from './skill-text.ts';
 import { shortTime } from './ticket-map.ts';
@@ -52,7 +52,14 @@ export interface SkillCalls {
   copy: (id: string) => Promise<SkillDetail>;
   rollout: (id: string, body: SkillRolloutRequest) => Promise<SkillDetail>;
   readLink: (url: string) => Promise<SkillLinkFile>;
-  aiDraft: (body: SkillAiRequest) => Promise<SkillAiDraft>;
+}
+
+/** The person's AI 同事, for 「AI 帮你改」 */
+export interface SkillAi {
+  calls: AiCalls;
+  live: AiLive;
+  /** 「在 AI 同事里看」 */
+  onOpenTopic: (sessionId: string) => void;
 }
 
 const errText = (e: unknown) => (e as { message?: string }).message ?? String(e);
@@ -64,8 +71,10 @@ const NEW = 'new';
 interface EditorHandle {
   save: () => Promise<SkillDetail | null | undefined>;
   form: () => Form;
-  /** puts what the AI wrote into the fields; `drafted`: the rule was not there before */
-  apply: (d: SkillAiDraft, drafted: boolean) => void;
+  /** puts the suggestion into the fields: the text, and the name and description where still empty */
+  apply: (s: AiSuggestion) => void;
+  /** a new Skill is kept as a draft first, so the AI has something to read and suggest for */
+  create: () => Promise<SkillDetail | null>;
 }
 
 const KindIcon = (p: { kind: SkillKind; size?: number }) =>
@@ -341,10 +350,6 @@ function SkillEditor(p: {
   onHistory: () => void;
   /** tells the page whether there are unsaved edits and how to reach them (「确认启用」, AI) */
   register: (h: EditorHandle, dirty: boolean) => void;
-  /** what the AI would write, to look at before it is taken */
-  proposal: SkillAiDraft | null;
-  /** the AI is at work or waits for an answer: the fields stay as they are */
-  locked: boolean;
 }) {
   const t = useT();
   const d = p.detail;
@@ -354,8 +359,7 @@ function SkillEditor(p: {
   const [form, setForm] = useState<Form>(saved);
   const [busy, setBusy] = useState<'save' | 'copy' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [drafted, setDrafted] = useState(false);
-  const editable = (d ? d.editable : true) && !p.locked;
+  const editable = d ? d.editable : true;
   const dirty = !same(form, saved);
   const ready = !!form.name.trim() && !!form.body.trim();
 
@@ -380,7 +384,6 @@ function SkillEditor(p: {
   const saveRef = useRef(save);
   saveRef.current = save;
   const { register } = p;
-  const written = !!form.body.trim();
   const formRef = useRef(form);
   formRef.current = form;
   useEffect(
@@ -389,19 +392,18 @@ function SkillEditor(p: {
         {
           save: () => saveRef.current(),
           form: () => formRef.current,
-          apply: (a, isNew) => {
+          apply: (a) =>
             setForm((f) => ({
               ...f,
-              name: f.name.trim() ? f.name : a.name,
-              description: f.description.trim() ? f.description : a.description,
+              name: f.name.trim() ? f.name : (a.name ?? f.name),
+              description: f.description.trim() ? f.description : (a.description ?? f.description),
               body: a.body,
-            }));
-            if (isNew) setDrafted(true);
-          },
+            })),
+          create: () => createRef.current(true),
         },
         dirty,
       ),
-    [register, dirty, written],
+    [register, dirty, form.body],
   );
   useEffect(() => {
     if (!d || !editable || !dirty || !ready || busy) return;
@@ -409,28 +411,33 @@ function SkillEditor(p: {
     return () => clearTimeout(h);
   }, [form, d, editable, dirty, ready, busy]);
 
-  const create = async () => {
+  // forAi: kept so the AI can write it; what is still empty gets a placeholder the suggestion replaces
+  const create = async (forAi = false) => {
     setBusy('save');
     setError(null);
     try {
       const desc = form.description.trim();
-      p.onCreated(
-        await p.calls.create({
-          name: form.name.trim(),
-          kind: form.kind,
-          description: desc,
-          ...(desc ? { summary: desc } : {}),
-          body: form.body,
-          load_mode: 'on_demand',
-          draft: true,
-          origin: { via: drafted ? 'ai' : 'online' },
-        }),
-      );
+      const name = form.name.trim() || t('sk.ai.untitled');
+      const made = await p.calls.create({
+        name,
+        kind: form.kind,
+        description: desc,
+        ...(desc ? { summary: desc } : {}),
+        body: form.body.trim() ? form.body : `# ${name}\n`,
+        load_mode: 'on_demand',
+        draft: true,
+        origin: { via: forAi ? 'ai' : 'online' },
+      });
+      p.onCreated(made);
+      return made;
     } catch (e) {
       setError(errText(e));
       setBusy(null);
+      return null;
     }
   };
+  const createRef = useRef(create);
+  createRef.current = create;
   const copy = async () => {
     if (!d) return;
     setBusy('copy');
@@ -443,11 +450,7 @@ function SkillEditor(p: {
     }
   };
 
-  // a proposal fills what is still empty, as taking it would
-  const shown = {
-    name: form.name || (p.proposal?.name ?? ''),
-    description: form.description || (p.proposal?.description ?? ''),
-  };
+  const shown = form;
   const src = d ? copyFrom(d.origin, p.list) : null;
   const sub = !d
     ? [t('sk.head.kind', { kind: t(`sk.kind.${form.kind}`) }), t('sk.head.unsaved')]
@@ -506,7 +509,7 @@ function SkillEditor(p: {
             <button
               type="button"
               className="cc-btn cc-btn-pri"
-              disabled={!!busy || p.locked || !ready || (!!d && !dirty)}
+              disabled={!!busy || !ready || (!!d && !dirty)}
               onClick={() => void (d ? save() : create())}
             >
               {t('sk.save')}
@@ -558,22 +561,14 @@ function SkillEditor(p: {
             <span className="wb-flabel grow" style={{ margin: 0 }}>
               {t('sk.f.body')}
             </span>
-            <span className="f12 t3">
-              {t('sk.f.lines', { n: bodyLines(p.proposal?.body ?? form.body) })}
-            </span>
+            <span className="f12 t3">{t('sk.f.lines', { n: bodyLines(form.body) })}</span>
           </div>
-          {p.proposal ? (
-            <ScrollArea className="grow sk-code">
-              <ProposalLines before={form.body} after={p.proposal.body} />
-            </ScrollArea>
-          ) : (
-            <BodyEditor
-              value={form.body}
-              base={d ? d.latest.body : undefined}
-              placeholder={t('sk.f.body_ph')}
-              onChange={editable ? (body) => setForm({ ...form, body }) : undefined}
-            />
-          )}
+          <BodyEditor
+            value={form.body}
+            base={d ? d.latest.body : undefined}
+            placeholder={t('sk.f.body_ph')}
+            onChange={editable ? (body) => setForm({ ...form, body }) : undefined}
+          />
           {error ? <div className="wb-err">{error}</div> : null}
         </div>
       </div>
@@ -585,68 +580,56 @@ function SkillEditor(p: {
 
 const bodyLines = (s: string) => (s ? s.split('\n').length : 0);
 
-const proposalDiff = (before: string, after: string) =>
-  before.trim()
-    ? lineDiff(before, after)
-    : after.split('\n').map((text, i) => ({ kind: 'add' as const, text, no: i + 1 }));
-
-function ProposalLines(p: { before: string; after: string }) {
-  const lines = useMemo(() => proposalDiff(p.before, p.after), [p.before, p.after]);
-  return (
-    <div className="sk-code-in">
-      {lines.map((l, i) => (
-        <div key={i} className={`sk-ln${l.kind === 'same' ? '' : ` is-${l.kind}`}`}>
-          <span className="n">{l.kind === 'del' ? '' : l.no}</span>
-          <span className="s">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ''}</span>
-          <span className={`c${/^#{1,6}\s/.test(l.text) ? ' is-h' : ''}`}>{l.text || '​'}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** Where the proposal differs from the text in the editor, in words. */
-function proposalText(before: string, after: string, t: Translate) {
-  if (!before.trim()) return t('sk.ai.drafted', { n: bodyLines(after) });
-  const d = proposalDiff(before, after);
-  const adds = d.filter((l) => l.kind === 'add').map((l) => l.no);
-  const dels = d.filter((l) => l.kind === 'del').length;
-  if (dels) return t('sk.ai.changed', { adds: adds.length, dels });
-  const from = adds[0] ?? 1;
-  return adds.length === 1
-    ? t('sk.ai.added_one', { n: from })
-    : adds.at(-1)! - from === adds.length - 1
-      ? t('sk.ai.added_range', { from, to: adds.at(-1)! })
-      : t('sk.ai.added', { n: adds.length });
-}
-
-export interface AiState {
-  asked: string;
-  busy: boolean;
-  proposal: SkillAiDraft | null;
-  /** the text it was asked about */
-  before: string;
-  error: string | null;
-}
-
-function AiCard(p: {
-  ai: AiState | null;
+/**
+ * 「AI 帮你改」: the last thing asked about this Skill in its topic (the draft as the reference), its answer and the
+ * suggestion card; the box to ask again once nothing waits on the person.
+ */
+function SkillAiCard(p: {
+  topic: ReturnType<typeof useAboutTopic>;
+  skillId: string | null;
   /** nothing written yet: it drafts */
   empty: boolean;
-  onAsk: (instruction: string) => void;
-  onTake: () => void;
-  onDrop: () => void;
+  /** the text in the editor and the draft's version */
+  body: string;
+  rev: number | null;
+  /** suggestions the person put aside */
+  dropped: Set<number>;
+  onAsk: (text: string) => Promise<void>;
+  onTake: (s: AiSuggestion) => void;
+  onDrop: (id: number) => void;
+  onOpenTopic: (sessionId: string) => void;
 }) {
   const t = useT();
   const [text, setText] = useState('');
-  const { ai } = p;
-  const open = !!ai && (ai.busy || !!ai.proposal);
-  const ask = () => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const m = p.topic.model;
+  const last = p.skillId
+    ? askedAbout(
+        m.detail,
+        m.streaming?.text ?? null,
+        (r) => r.kind === 'skill' && r.skill_id === p.skillId,
+      ).at(-1)
+    : undefined;
+  const sent = m.sent.at(-1);
+  const sug = last?.suggestion && !p.dropped.has(last.suggestion.id) ? last.suggestion : null;
+  const waiting = !!sug && p.body !== sug.card.body && (p.rev === null || p.rev === sug.card.rev);
+  const running = !!m.detail?.turn || busy;
+  const ask = async () => {
     const v = text.trim();
-    if (!v) return;
-    p.onAsk(v);
-    setText('');
+    if (!v || running) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await p.onAsk(v);
+      setText('');
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
   };
+  const asked = last?.q ?? (sent ? { text: sent.text, at: null } : null);
   return (
     <div className="sk-ai">
       <div className="row g8">
@@ -654,48 +637,46 @@ function AiCard(p: {
           <SparkleOutlineIcon width={12} height={12} />
         </span>
         <span className="f13 w7 grow">{t(p.empty ? 'sk.ai.title_new' : 'sk.ai.title')}</span>
+        {p.topic.id ? (
+          <button
+            type="button"
+            className="f12 w6 wb-link rv-plain"
+            onClick={() => p.onOpenTopic(p.topic.id!)}
+          >
+            {t('ai.open_topic')}
+          </button>
+        ) : null}
       </div>
-      {open ? (
+      {asked ? (
         <>
-          <div className="wb-me sk-ai-me">{ai.asked}</div>
-          {ai.proposal ? (
-            <>
-              <div className="f12 t2 sk-ai-note">
-                {proposalText(ai.before, ai.proposal.body, t)}
-                {!ai.before.trim() ? (
-                  <>
-                    <br />
-                    {ai.proposal.read.length
-                      ? t('sk.ai.read', { list: ai.proposal.read.join(t('ob.list_sep')) })
-                      : t('sk.ai.read_none')}
-                  </>
-                ) : null}
-              </div>
-              <div className="row g8" style={{ marginTop: 8 }}>
-                <button
-                  type="button"
-                  className="cc-btn cc-btn-sm cc-btn-pri grow"
-                  onClick={p.onTake}
-                >
-                  {t('sk.ai.take')}
-                </button>
-                <button
-                  type="button"
-                  className="cc-btn cc-btn-sm cc-btn-sec grow"
-                  onClick={p.onDrop}
-                >
-                  {t('sk.ai.drop')}
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="row g6 f12 t2 sk-ai-note">
-              <LoaderIcon width={13} height={13} className="ast-spin" />
-              {t(p.empty ? 'sk.ai.drafting' : 'sk.ai.changing')}
-            </div>
-          )}
+          <div className="row g6 f12 t3 sk-ai-ref">
+            <FileIcon width={12} height={12} />
+            {t('ai.ref.draft', { hm: asked.at ? hm(asked.at) : '' })}
+          </div>
+          <div className="wb-me sk-ai-me">{asked.text}</div>
         </>
-      ) : (
+      ) : null}
+      {last?.pending || (busy && !last) ? (
+        <div className="row g6 f12 t2 sk-ai-note">
+          <span className="cc-spinner cc-spinner-sm" />
+          {t(p.empty ? 'sk.ai.drafting' : 'sk.ai.changing')}
+        </div>
+      ) : sug ? (
+        <div className="sk-ai-note">
+          <SuggestionCard
+            card={sug.card}
+            body={p.body}
+            rev={p.rev}
+            onTake={() => p.onTake(sug.card)}
+            onDrop={() => p.onDrop(sug.id)}
+          />
+        </div>
+      ) : last?.failed ? (
+        <div className="f12 sk-ai-note ai-warn">{failedText(last.failed, t)}</div>
+      ) : last?.answer ? (
+        <div className="f12 t2 sk-ai-note">{last.answer}</div>
+      ) : null}
+      {waiting || last?.pending ? null : (
         <>
           <textarea
             className="wb-field is-well sk-ai-in"
@@ -707,19 +688,19 @@ function AiCard(p: {
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
               e.preventDefault();
-              ask();
+              void ask();
             }}
           />
           <button
             type="button"
             className="cc-btn cc-btn-sm cc-btn-pri sk-wide"
             style={{ marginTop: 8 }}
-            disabled={!text.trim()}
-            onClick={ask}
+            disabled={!text.trim() || running}
+            onClick={() => void ask()}
           >
             {t(p.empty ? 'sk.ai.go_new' : 'sk.ai.go')}
           </button>
-          {ai?.error ? <div className="wb-err">{ai.error}</div> : null}
+          {error ? <div className="wb-err">{error}</div> : null}
         </>
       )}
     </div>
@@ -1585,7 +1566,8 @@ const Choice = (p: { on: boolean; onPick: () => void; children: ReactNode }) => 
 
 // ---------- the page ----------
 
-export function SkillsPage(p: { calls: SkillCalls }) {
+export function SkillsPage(p: { calls: SkillCalls; ai: SkillAi }) {
+  const t = useT();
   const { calls } = p;
   const [list, setList] = useState<SkillList | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
@@ -1597,19 +1579,17 @@ export function SkillsPage(p: { calls: SkillCalls }) {
   // the editor's unsaved state, for the rail's 「确认启用」
   const editor = useRef<EditorHandle | null>(null);
   const [dirty, setDirty] = useState(false);
+  // the text in the editor, for the suggestion card's diff
+  const [body, setBody] = useState('');
   const register = useCallback((h: EditorHandle, d: boolean) => {
     editor.current = h;
     setDirty(d);
-    setWritten(!!h.form().body.trim());
+    setBody(h.form().body);
   }, []);
-  // AI 帮你改: one request at a time, on the Skill that is open
-  const [written, setWritten] = useState(false);
-  const [ai, setAi] = useState<AiState | null>(null);
-  const aiAsk = useRef(0);
-  const dropAi = () => {
-    aiAsk.current++;
-    setAi(null);
-  };
+  const written = !!body.trim();
+  // AI 帮你改: the person's topic about the open Skill; suggestions put aside stay aside while it is open
+  const [dropped, setDropped] = useState<Set<number>>(new Set());
+  const dropAi = () => setDropped(new Set());
 
   const loadList = useCallback(
     () =>
@@ -1664,26 +1644,15 @@ export function SkillsPage(p: { calls: SkillCalls }) {
     setDirty(false);
     dropAi();
   };
-  const askAi = async (instruction: string) => {
-    const f = editor.current?.form();
-    if (!f) return;
-    const mine = ++aiAsk.current;
-    const state = { asked: instruction, before: f.body, proposal: null, error: null };
-    setAi({ ...state, busy: true });
-    try {
-      const proposal = await calls.aiDraft({
-        instruction,
-        kind: f.kind,
-        ...(f.body.trim() ? { current: { name: f.name, body: f.body } } : {}),
-      });
-      if (mine === aiAsk.current) setAi({ ...state, busy: false, proposal });
-    } catch (e) {
-      if (mine === aiAsk.current) setAi({ ...state, busy: false, error: errText(e) });
-    }
-  };
-  const takeAi = () => {
-    if (ai?.proposal) editor.current?.apply(ai.proposal, !ai.before.trim());
-    dropAi();
+  const about: AiAbout | null = selected && selected !== NEW ? { skill_id: selected } : null;
+  const topic = useAboutTopic(p.ai.calls, p.ai.live, about);
+  // the draft is saved first (a new Skill kept as one), so the AI reads what is on screen
+  const askAi = async (text: string) => {
+    const h = editor.current;
+    if (!h) return;
+    const d = !detail ? await h.create() : dirty ? await h.save() : detail;
+    if (!d) throw new Error(t('sk.ai.save_failed'));
+    await topic.ask(text, [{ kind: 'skill', skill_id: d.id, rev: d.rev }], { skill_id: d.id });
   };
 
   const items = list?.items ?? [];
@@ -1763,8 +1732,6 @@ export function SkillsPage(p: { calls: SkillCalls }) {
         onCopied={opened}
         onHistory={() => setMode('history')}
         register={register}
-        proposal={ai?.proposal ?? null}
-        locked={!!ai && (ai.busy || !!ai.proposal)}
       />
       <EditorRail
         key={`rail-${detail?.id ?? NEW}`}
@@ -1777,12 +1744,17 @@ export function SkillsPage(p: { calls: SkillCalls }) {
         onHistory={() => setMode('history')}
         ai={
           !detail || detail.editable ? (
-            <AiCard
-              ai={ai}
-              empty={ai?.busy || ai?.proposal ? !ai.before.trim() : !written}
-              onAsk={(v) => void askAi(v)}
-              onTake={takeAi}
-              onDrop={dropAi}
+            <SkillAiCard
+              topic={topic}
+              skillId={detail?.id ?? null}
+              empty={!written}
+              body={body}
+              rev={detail?.rev ?? null}
+              dropped={dropped}
+              onAsk={askAi}
+              onTake={(s) => editor.current?.apply(s)}
+              onDrop={(id) => setDropped((x) => new Set(x).add(id))}
+              onOpenTopic={p.ai.onOpenTopic}
             />
           ) : null
         }

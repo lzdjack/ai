@@ -1,6 +1,7 @@
 // The ticket's 执行日志 tab (design PC-执行日志报错): the round's steps, each attempt's log as the
 // executor sent it when the step ended, what went wrong first. Secrets are masked before upload.
 import type {
+  AiRef,
   RoundLogAttempt,
   RoundLogStep,
   RoundRecord,
@@ -12,6 +13,7 @@ import {
   CheckBoldIcon,
   CopyIcon,
   ImageIcon,
+  SparkleOutlineIcon,
   LoaderIcon,
   RefreshIcon,
   ScrollArea,
@@ -21,8 +23,10 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
+import { askedAbout, ExplanationCard, failedText } from './ai-refs.tsx';
 import { inheritedRound, keyLines, logRows, logTone, openingStep } from './round-map.ts';
 import { Nothing, useFiles, type ReviewCalls } from './review-parts.tsx';
+import type { LineAi } from './ticket-code.tsx';
 import { shortTime } from './ticket-map.ts';
 
 const clock = (iso: string) => {
@@ -49,13 +53,24 @@ export function TicketLog(p: {
   onRetry?: ((note: string) => Promise<void>) | undefined;
   /** … or take it over (asks first) */
   onTakeover?: (() => void) | undefined;
+  /** the caller's work-item topic: 「AI 解读」 asks it about a failed attempt (06 §16.1) */
+  ai?: LineAi | undefined;
 }) {
   const t = useT();
   const steps = p.record.steps;
   const opening = openingStep(steps);
   const [picked, setPicked] = useState<string | null>(null);
+  const [no, setNo] = useState<number | null>(null);
   const step = steps.find((s) => s.key === (picked ?? opening)) ?? null;
   if (!step) return <Nothing title={t('rv.log.none')} hint={t('rv.log.none_hint')} />;
+  const a = step.attempts.find((x) => x.attempt_no === no) ?? step.attempts.at(-1) ?? null;
+  const failed =
+    !!a && logTone(a.status) === 'err' && a.error !== ASKED_ERROR && inheritedRound(a) === null;
+  const why =
+    p.ai && failed && a ? (
+      <ExplainCard ai={p.ai} round={p.record.round_no} step={step.key} attempt={a.attempt_no} />
+    ) : null;
+  const detail = <StepDetail key={step.key} step={step} calls={p.calls} a={a} onAttempt={setNo} />;
   return (
     <ScrollArea className="grow" style={{ minHeight: 0 }}>
       <div className="col g14 rv-pad">
@@ -70,7 +85,10 @@ export function TicketLog(p: {
                 type="button"
                 className={`wb-pst rv-plain${tone === 'ok' ? ' is-done' : ''}`}
                 aria-current={s.key === step.key}
-                onClick={() => setPicked(s.key)}
+                onClick={() => {
+                  setPicked(s.key);
+                  setNo(null);
+                }}
               >
                 <span className={`wb-pdot is-${tone}`}>
                   {tone === 'ok' ? (
@@ -105,15 +123,18 @@ export function TicketLog(p: {
             );
           })}
         </div>
-        {p.onRetry ? (
+        {p.onRetry || why ? (
           <div className="row g14 rv-log-split">
             <div className="col grow" style={{ minWidth: 0 }}>
-              <StepDetail key={step.key} step={step} calls={p.calls} />
+              {detail}
             </div>
-            <RetryCard onRetry={p.onRetry} onTakeover={p.onTakeover} />
+            <div className="col g10 rv-log-side">
+              {why}
+              {p.onRetry ? <RetryCard onRetry={p.onRetry} onTakeover={p.onTakeover} /> : null}
+            </div>
           </div>
         ) : (
-          <StepDetail key={step.key} step={step} calls={p.calls} />
+          detail
         )}
       </div>
     </ScrollArea>
@@ -144,32 +165,104 @@ function RetryCard({
     }
   };
   return (
-    <div className="col g10 rv-log-side">
-      <div className="card col rv-need">
-        <div className="f13 w7">{t('rv.log.need_title')}</div>
-        <textarea
-          className="wb-field"
-          rows={2}
-          value={note}
-          maxLength={2000}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder={t('rv.log.need_placeholder')}
-          aria-label={t('rv.log.need_title')}
-        />
-        <div className="row g8">
-          <Button variant="pri" disabled={busy} onClick={() => void go()}>
-            <RefreshIcon width={14} height={14} />
-            {t('rv.log.retry')}
+    <div className="card col rv-need">
+      <div className="f13 w7">{t('rv.log.need_title')}</div>
+      <textarea
+        className="wb-field"
+        rows={2}
+        value={note}
+        maxLength={2000}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder={t('rv.log.need_placeholder')}
+        aria-label={t('rv.log.need_title')}
+      />
+      <div className="row g8">
+        <Button variant="pri" disabled={busy} onClick={() => void go()}>
+          <RefreshIcon width={14} height={14} />
+          {t('rv.log.retry')}
+        </Button>
+        {onTakeover ? (
+          <Button disabled={busy} onClick={onTakeover}>
+            {t('rv.log.takeover')}
           </Button>
-          {onTakeover ? (
-            <Button disabled={busy} onClick={onTakeover}>
-              {t('rv.log.takeover')}
-            </Button>
-          ) : null}
-        </div>
-        {failed ? <div className="f12 rv-red">{failed}</div> : null}
-        <div className="f11 t3">{t('rv.log.retry_hint')}</div>
+        ) : null}
       </div>
+      {failed ? <div className="f12 rv-red">{failed}</div> : null}
+      <div className="f11 t3">{t('rv.log.retry_hint')}</div>
+    </div>
+  );
+}
+
+/**
+ * 「AI 解读」 of a failed attempt (design PC-执行日志报错): asks the caller's work-item topic with the attempt's log as
+ * the reference; the explanation comes back as a card, marked as not verified.
+ */
+function ExplainCard(p: { ai: LineAi; round: number; step: string; attempt: number }) {
+  const t = useT();
+  const { ai } = p;
+  const ref: AiRef = {
+    kind: 'log',
+    work_item_id: ai.workItemId,
+    round_no: p.round,
+    step_key: p.step,
+    attempt_no: p.attempt,
+  };
+  const asked = askedAbout(
+    ai.topic.detail,
+    ai.topic.streaming?.text ?? null,
+    (r) =>
+      r.kind === 'log' &&
+      r.round_no === p.round &&
+      r.step_key === p.step &&
+      r.attempt_no === p.attempt,
+  );
+  const last = asked.at(-1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const busyTopic = !!ai.topic.detail?.turn;
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await ai.ask(t('ai.why.ask_text'), [ref]);
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (last?.explanation) return <ExplanationCard e={last.explanation} />;
+  return (
+    <div className="card col g10 ai-why">
+      <div className="row g8">
+        <span className="wb-aiav rv-aiav">
+          <SparkleOutlineIcon width={12} height={12} />
+        </span>
+        <span className="f14 w7 grow">{t('ai.why.title')}</span>
+      </div>
+      {last?.pending ? (
+        <span className="row g8 f13 t3">
+          <span className="cc-spinner cc-spinner-sm" />
+          {t('ai.why.reading')}
+        </span>
+      ) : (
+        <>
+          {last?.failed ? (
+            <span className="f13 rv-red">{failedText(last.failed, t)}</span>
+          ) : last?.answer ? (
+            <span className="f13 t2">{last.answer}</span>
+          ) : (
+            <span className="f13 t2">{t('ai.why.hint')}</span>
+          )}
+          <div className="row">
+            <Button size="sm" disabled={busy || busyTopic} onClick={() => void go()}>
+              <SparkleOutlineIcon width={13} height={13} />
+              {t(last ? 'ai.why.again' : 'ai.why.ask')}
+            </Button>
+          </div>
+        </>
+      )}
+      {error ? <div className="f12 rv-red">{error}</div> : null}
     </div>
   );
 }
@@ -178,13 +271,22 @@ function RetryCard({
 const attemptKey = (a: { auto_retry: boolean; returned: boolean }) =>
   a.auto_retry ? 'rv.log.attempt_auto' : a.returned ? 'rv.log.attempt_returned' : 'rv.log.attempt';
 
-function StepDetail({ step, calls }: { step: RoundLogStep; calls: ReviewCalls }) {
+function StepDetail({
+  step,
+  calls,
+  a,
+  onAttempt: setNo,
+}: {
+  step: RoundLogStep;
+  calls: ReviewCalls;
+  /** the attempt on screen: the last one unless another was picked */
+  a: RoundLogAttempt | null;
+  onAttempt: (no: number) => void;
+}) {
   const t = useT();
   const list = step.attempts;
-  const [no, setNo] = useState<number | null>(null);
   const [all, setAll] = useState(false);
   const [shots, setShots] = useState(false);
-  const a = list.find((x) => x.attempt_no === no) ?? list.at(-1) ?? null;
   useEffect(() => {
     setAll(false);
     setShots(false);

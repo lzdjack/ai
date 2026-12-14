@@ -23,6 +23,7 @@ import {
   AI_START_ENTRY,
   type AiCallOutcome,
   type AiFork,
+  type AiRef,
   type AiSessionKind,
   type AiTurnEndReason,
 } from '@cloudcraft/core-protocol';
@@ -49,6 +50,7 @@ import {
 } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import { coreTools } from './core-tools.ts';
+import { askInput, type Ask } from './refs.ts';
 import { stepDoor } from './step-door.ts';
 import {
   toolGate,
@@ -391,6 +393,7 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
   const { conversation } = x;
   const payload = m.payload as {
     text?: string;
+    refs?: AiRef[];
     voided?: string[];
     call_key?: string;
     client_msg_id?: string;
@@ -424,7 +427,7 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
         await conversation.submit(
           {
             type: 'input',
-            content: payload.text ?? '',
+            ...askInput({ text: payload.text ?? '', refs: payload.refs }),
             requestId: m.id,
             whenBusy: m.kind === 'steer' ? 'steer' : 'followUp',
             // 停止只停正在做的；排队的留着，等下一条消息一起处理，或者由用户撤回
@@ -482,7 +485,7 @@ async function withdraw(
  * 接口已经核对过这一轮只读过东西，并给了前一条的编号和这句话的原文。崩溃后再来：已经绑到新版本、还没问的就直接问。
  */
 async function regenerate(m: QueuedInput, x: Open, d: InputDeps): Promise<Settled> {
-  const { prev, text } = m.payload as { prev: number; text: string };
+  const { prev, ...ask } = m.payload as unknown as { prev: number } & Ask;
   const at = prev as EntryId;
   let target = x.conversation;
   if (!(await submissionOf(target, m.id, ctx))) {
@@ -496,7 +499,13 @@ async function regenerate(m: QueuedInput, x: Open, d: InputDeps): Promise<Settle
       await d.rebind(m.sessionId, x.conversation.id, target.id);
     }
     await target.submit(
-      { type: 'input', content: text, requestId: m.id, whenBusy: 'followUp', onAbort: 'keep' },
+      {
+        type: 'input',
+        ...askInput(ask),
+        requestId: m.id,
+        whenBusy: 'followUp',
+        onAbort: 'keep',
+      },
       ctx,
     );
   }
@@ -569,6 +578,8 @@ async function fork(m: QueuedInput, x: Open, d: InputDeps): Promise<Settled> {
       parentSessionId: from.id,
       forkedFromEntry: entry_id,
       workItemId: from.workItemId,
+      aboutKind: from.aboutKind,
+      aboutId: from.aboutId,
     });
     if (from.ownerUserId)
       await tx.insert(userChanges).values({
