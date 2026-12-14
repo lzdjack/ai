@@ -2,7 +2,10 @@
 // systems (the form comes from each plugin's personal_auth_schema) and in plugins that take a secret of
 // one's own (plugin-account.tsx), the look of this device, and what one may do in each project.
 import {
+  AI_CAPABILITIES,
   CAPABILITIES,
+  type AiCapability,
+  type AiGuardView,
   type CapabilityState,
   type Me,
   type MyCapabilities,
@@ -18,6 +21,7 @@ import {
   Card,
   CheckBoldIcon,
   CloseIcon,
+  HelpIcon,
   LockIcon,
   RocketIcon,
   ScrollArea,
@@ -65,6 +69,8 @@ export function SettingsAccounts(p: {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [own, setOwn] = useState<PluginAccount[]>([]);
   const [can, setCan] = useState<MyCapabilities['items'] | null>(null);
+  const [ai, setAi] = useState<AiGuardView | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pw, setPw] = useState<'open' | 'done' | null>(null);
   const load = useCallback(() => {
@@ -74,6 +80,7 @@ export function SettingsAccounts(p: {
       (e) => setError(errText(e)),
     );
     readPlugins().then(setPlugins, () => setPlugins([]));
+    platform.aiGuard().then(setAi, (e) => setError(errText(e)));
   }, [platform, readPlugins]);
   useEffect(load, [load]);
   const loadOwn = useCallback(
@@ -84,6 +91,16 @@ export function SettingsAccounts(p: {
     if (follow) return follow(loadOwn);
     void loadOwn();
   }, [follow, loadOwn]);
+
+  const toggleAi = (c: AiCapability) => {
+    if (!ai || aiBusy) return;
+    const off = ai.my_off.includes(c) ? ai.my_off.filter((x) => x !== c) : [...ai.my_off, c];
+    setAiBusy(true);
+    platform
+      .setMyAiCapabilities({ off })
+      .then(setAi, (e) => setError(errText(e)))
+      .finally(() => setAiBusy(false));
+  };
 
   const space = p.me.workspaces.find((w) => w.id === p.workspaceId)?.name ?? '';
   const identities = [
@@ -273,6 +290,50 @@ export function SettingsAccounts(p: {
                 </div>
               )}
             </Card>
+            {ai ? (
+              <Card style={{ padding: '10px 14px 4px' }}>
+                <div className="row g8">
+                  <span className="wb-sec grow" style={{ fontSize: 14 }}>
+                    {t('ac.ai')}
+                  </span>
+                  <span className="f12 t3">{t('ac.ai.sub')}</span>
+                </div>
+                <div className="aig-caps st-ai">
+                  {AI_CAPABILITIES.map((c) => {
+                    const open = ai.guard.capabilities[c];
+                    const on = open && !ai.my_off.includes(c);
+                    return (
+                      <div key={c} className="row g12 aig-cap">
+                        <div className={`col grow aig-txt${open ? '' : ' st-ai-off'}`}>
+                          <span className="f13 w6">{t(`ac.ai.${c}`)}</span>
+                          <span className="f12 t3 ell">{t(`ac.ai.${c}.sub`)}</span>
+                        </div>
+                        {open ? (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={on}
+                            aria-label={t(`ac.ai.${c}`)}
+                            disabled={aiBusy}
+                            className={`cc-switch${on ? ' on' : ''}`}
+                            onClick={() => toggleAi(c)}
+                          />
+                        ) : (
+                          <span className="row g4 f12 t3 st-ai-lock">
+                            <LockIcon width={12} height={12} />
+                            {t('ac.ai.space_off')}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="row g6 f12 t3 st-ai-note">
+                  <HelpIcon width={12} height={12} />
+                  {t('ac.ai.note')}
+                </div>
+              </Card>
+            ) : null}
           </div>
         </ScrollArea>
         {pw === 'open' ? (
