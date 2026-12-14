@@ -10,12 +10,9 @@ import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { givenOf, inRead, material, ticketsNamed, type LookupCtx } from './assistant-tools.ts';
 import { ApiFailure } from './errors.ts';
-import { inWorkspace } from './iam-service.ts';
 import {
   assistantCatalog,
   needPlugins,
-  prepareAssistantCall,
-  runCall,
   textOf,
   type AssistantTool,
 } from './plugin-call-service.ts';
@@ -57,7 +54,7 @@ const pluginOf = (x: AssistantTool) => (x.m.manifestJson as { name: string }).na
 /** Every plugin tool the person may use, by the name the model calls it by. */
 export async function pluginTools(c: LookupCtx): Promise<Map<string, AssistantTool> | null> {
   if (!c.plugins) return null;
-  const all = await inRead(c, (tx) => assistantCatalog(tx, c.sources, c.userId));
+  const all = await inRead(c, (tx) => assistantCatalog(tx, c.userId));
   return all.length ? new Map(all.map((x) => [toolName(x.id), x])) : null;
 }
 
@@ -110,7 +107,7 @@ export async function planUse(
   const a = given as Static<typeof PluginArgs>;
   if (JSON.stringify(a.arguments ?? {}).length > ARGUMENT_CHARS) return no('arguments too long');
   return inRead(c, async (tx) => {
-    const tool = (await assistantCatalog(tx, c.sources, c.userId)).find((x) => x.id === id);
+    const tool = (await assistantCatalog(tx, c.userId)).find((x) => x.id === id);
     if (!tool) return no('capability.not_found', 'capability.not_found');
     let at: { ticket: string | null; project: string };
     if (a.ticket) {
@@ -158,19 +155,15 @@ export async function runUse(
   u: PluginUse,
 ): Promise<{ text: string; error: string | null }> {
   try {
-    const o = needPlugins(c.plugins);
-    const job = await inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
-      const now = (await assistantCatalog(tx, c.sources, c.userId)).find(
-        (x) => x.m.moduleId === u.target.moduleId && x.c.name === u.target.tool,
-      );
-      if (!now?.direct) throw new ApiFailure(403, 'capability.not_found');
-      return prepareAssistantCall(tx, ctx, c.sources, o, c.userId, u.target, u.request);
+    needPlugins(c.plugins);
+    const out = await c.vault.pluginCall({
+      ws: c.ws,
+      userId: c.userId,
+      target: u.target,
+      request: u.request,
+      direct: true,
+      timeoutMs: READ_MS,
     });
-    const out = await runCall(
-      c.db,
-      { ...o, stepTimeoutMs: Math.min(o.stepTimeoutMs, READ_MS) },
-      job,
-    );
     return out.error === null
       ? { text: material(resultOf(out.result!)), error: null }
       : { text: `error: capability.failed ${material(out.error)}`, error: 'capability.failed' };

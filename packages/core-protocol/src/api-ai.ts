@@ -354,6 +354,8 @@ export const AiApprovalOutcome = Type.Object({
   status: Type.Enum(['done', 'approved', 'denied', 'expired', 'voided', 'not_allowed']),
   /** 已经有结论时是谁给的 */
   decided_by_name: Nullable(Type.String()),
+  /** 作废的为什么（interjected、stopped……），手机端「这张卡已作废」浮层里写 */
+  void_reason: Nullable(Type.String()),
 });
 export type AiApprovalOutcome = Static<typeof AiApprovalOutcome>;
 

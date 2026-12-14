@@ -4,12 +4,13 @@ import { inRead, ticketsNamed, type LookupCtx } from '../service/assistant-tools
 import { ApiFailure } from '../service/errors.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
-import type { SourceSettings } from '../service/source-service.ts';
+import type { Vault } from '../service/vault.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
 
 export interface WorkToolDeps {
   db: Db;
-  sources: SourceSettings;
+  /** the keys stay there; this process never holds the master key (06 §16.2 D9) */
+  vault: Vault;
   plugins: PluginSettings | undefined;
   evidenceDir: string;
 }
@@ -24,7 +25,7 @@ export const ctxOf = (d: WorkToolDeps, call: AiToolWho): LookupCtx => {
   const { userId, ws } = ownerOf(call);
   return {
     db: d.db,
-    sources: d.sources,
+    vault: d.vault,
     plugins: d.plugins,
     userId,
     ws,

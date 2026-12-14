@@ -1,0 +1,88 @@
+// 凭据宿主和回合进程之间的本机 socket（AC4d-1，docs/06 §16.2 D9）：只听 Unix socket，文件只给本系统用户读写，
+// 不开网络端口。回合进程这边的客户端和凭据宿主是同一个 Vault 接口；业务上的拒绝（ApiFailure）原样带回去，
+// 凭据宿主没起来或断了就说「暂时用不了」，不让 AI 卡在那里等。
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import { ApiFailure } from './errors.ts';
+import type { Vault, VaultPluginCall } from './vault.ts';
+
+const MAX_BODY = 1024 * 1024;
+/** a plugin call has its own limit at the vault; this only catches a vault that stopped answering */
+const CALL_MS = 15 * 60_000;
+const GUIDES_MS = 60_000;
+
+type Answer = { ok: unknown } | { failure: { status: number; code: string; data?: unknown } };
+
+/** Serves `v` on `socketPath` until the server is closed. */
+export async function serveVault(socketPath: string, v: Vault): Promise<http.Server> {
+  await fs.rm(socketPath, { force: true });
+  const server = http.createServer((req, res) => {
+    let text = '';
+    req.on('data', (d: Buffer) => {
+      text += d.toString();
+      if (text.length > MAX_BODY) req.destroy();
+    });
+    req.on('end', () => {
+      const send = (status: number, a?: Answer) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(a === undefined ? undefined : JSON.stringify(a));
+      };
+      let body: { c?: VaultPluginCall; ws?: string; userId?: string };
+      try {
+        body = JSON.parse(text) as typeof body;
+      } catch {
+        return send(400);
+      }
+      const run =
+        req.method === 'POST' && req.url === '/plugin-call' && body.c
+          ? () => v.pluginCall(body.c!)
+          : req.method === 'POST' && req.url === '/repo-guides' && body.ws && body.userId
+            ? () => v.repoGuides(body.ws!, body.userId!)
+            : null;
+      if (!run) return send(404);
+      run().then(
+        (ok) => send(200, { ok }),
+        (e: unknown) => {
+          if (e instanceof ApiFailure)
+            return send(200, { failure: { status: e.status, code: e.code, data: e.data } });
+          console.error('cc-vault', e);
+          send(500);
+        },
+      );
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, resolve);
+  });
+  await fs.chmod(socketPath, 0o600);
+  return server;
+}
+
+/** The vault as a turn worker reaches it. */
+export function vaultClient(socketPath: string): Vault {
+  const call = <T>(path: string, body: unknown, timeoutMs: number) =>
+    new Promise<T>((resolve, reject) => {
+      const away = () => reject(new ApiFailure(503, 'capability.unavailable'));
+      const req = http.request({ socketPath, method: 'POST', path, timeout: timeoutMs }, (res) => {
+        let text = '';
+        res.on('data', (d: Buffer) => (text += d.toString()));
+        res.on('error', away);
+        res.on('end', () => {
+          if (res.statusCode !== 200) return reject(new Error(`vault ${path}: ${res.statusCode}`));
+          const a = JSON.parse(text) as Answer;
+          if ('failure' in a)
+            reject(new ApiFailure(a.failure.status, a.failure.code, a.failure.data));
+          else resolve(a.ok as T);
+        });
+      });
+      req.on('timeout', () => req.destroy(new Error('timeout')));
+      // not there, refused, cut off or silent: the vault is down for now
+      req.on('error', away);
+      req.end(JSON.stringify(body));
+    });
+  return {
+    pluginCall: (c) => call('/plugin-call', { c }, CALL_MS),
+    repoGuides: (ws, userId) => call('/repo-guides', { ws, userId }, GUIDES_MS),
+  };
+}

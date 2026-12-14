@@ -644,6 +644,15 @@ class TicketServer implements HttpClientAdapter {
         'risk_level': 'L1',
         'expires_at': DateTime.now().add(const Duration(minutes: 10)).toUtc().toIso8601String(),
         'mobile_allowed': true,
+        'tool_name': 'x',
+        'tier': 'workspace',
+        'fields': <Object>[],
+        'rationale': null,
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'strong_auth': false,
+        'taint_sources': <Object>[],
+        'can_remember': false,
+        'review_failed': false,
       });
     }
   }

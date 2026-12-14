@@ -637,6 +637,7 @@ export function platformCalls(ws: string): PlatformCalls {
       call<EngineRouteList>('DELETE', `${w}/engine-routes/${id}?rev=${rev}`),
     aiGuard: () => call<AiGuardView>('GET', `${w}/ai-guard`),
     saveAiGuard: (body) => call<AiGuardView>('PUT', `${w}/ai-guard`, body),
+    setMyAiCapabilities: (body) => call<AiGuardView>('PUT', `${w}/ai-guard/mine`, body),
     revokeAiRule: (id) => call<AiGuardView>('DELETE', `${w}/ai-guard/rules/${id}`),
     aiBlocked: (q) =>
       call<AiBlockedList>(

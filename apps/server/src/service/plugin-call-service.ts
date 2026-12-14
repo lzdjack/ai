@@ -11,6 +11,7 @@ import {
   extKey,
   fieldsOfSchema,
   McpToolResult,
+  secretFieldsOf,
   type ActionGate,
   type CallCapabilityRequest,
   type CapabilityList,
@@ -118,7 +119,7 @@ const isCallable = (c: Cap) => c.kind === 'tool' || c.kind === 'command';
  * Enabled plugins whose code is loaded and that are on for the person (the install policy, 06 §12.6 第
  * 3 条), with the tools and commands they offer.
  */
-async function offered(tx: Tx, s: SourceSettings, userId: string | null) {
+async function offered(tx: Tx, userId: string | null) {
   const target = await targetsOf(tx);
   // null: for the workspace as a whole (a craft slot's mapping)
   const on = userId ? await onFor(tx, userId) : () => true;
@@ -191,7 +192,7 @@ export function listCapabilities(
   return inWorkspace(db, userId, ws, async (tx) => {
     if (q.project_id) await projectOf(tx, q.project_id);
     const perms = await permissionsOf(tx, userId, q.project_id);
-    const items = (await offered(tx, s, userId)).flatMap(({ m, caps }) =>
+    const items = (await offered(tx, userId)).flatMap(({ m, caps }) =>
       caps.map((c) => toRow(m, c, capGate(m, c, perms))),
     );
     return { items, next_cursor: null, has_more: false };
@@ -369,6 +370,17 @@ export interface Prepared {
   lease: Lease;
   call: PluginCall;
   work: Work;
+  /** the secret settings and the service's token sent with it: never shown back to a model (06 §16.2 D9) */
+  secrets: string[];
+}
+
+/** What of a prepared call is a secret: the settings the manifest marks secret, and the bearer token. */
+function secretsOf(m: ModuleEntity, w: Work): string[] {
+  if (w.kind !== 'code') return [];
+  const keys = secretFieldsOf(manifestOf(m)).map((f) => f.key);
+  return [...keys.map((k) => w.settings[k]), w.reach.token].filter(
+    (v): v is string => typeof v === 'string' && v.length > 0,
+  );
 }
 
 /** A plugin's own interface knows its tools by the names at its service (MCP Apps), and an MCP service's
@@ -416,16 +428,18 @@ async function prepare(
     actor_user_id: userId,
   };
   const { lease } = await leasedItem(tx, ctx, PLUGIN_CALL, p, leaseSeconds(o));
+  const work = await workOf(tx, ctx, s, m, at, {
+    projectId,
+    ticketId: ticket?.id ?? null,
+    userId,
+    arguments: p.arguments,
+  });
   return {
     moduleId: target.moduleId,
     lease,
     call: callOf(lease.workItemId, p, ctx.workspaceId, ticket),
-    work: await workOf(tx, ctx, s, m, at, {
-      projectId,
-      ticketId: ticket?.id ?? null,
-      userId,
-      arguments: p.arguments,
-    }),
+    work,
+    secrets: secretsOf(m, work),
   };
 }
 
@@ -531,12 +545,8 @@ export interface AssistantTool {
 }
 
 /** Read again for every question: a plugin switched off is gone from it at once. */
-export async function assistantCatalog(
-  tx: Tx,
-  s: SourceSettings,
-  userId: string,
-): Promise<AssistantTool[]> {
-  const all = await offered(tx, s, userId);
+export async function assistantCatalog(tx: Tx, userId: string): Promise<AssistantTool[]> {
+  const all = await offered(tx, userId);
   if (!all.length) return [];
   const seen = await tx
     .select({ id: projects.id, name: projects.name })
@@ -658,7 +668,7 @@ export function setCraftMapping(
     const key = level.projectId ? MANAGE_PROJECT : MANAGE_PLUGINS;
     if (!gate(perms, key).allowed) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
     if (req.capability) {
-      const cap = (await offered(tx, s, null))
+      const cap = (await offered(tx, null))
         .find((x) => x.m.moduleId === req.capability!.module_id)
         ?.caps.find((c) => c.name === req.capability!.tool);
       if (!cap) throw new ApiFailure(404, 'capability.not_found');

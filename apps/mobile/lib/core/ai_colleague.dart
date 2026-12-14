@@ -395,8 +395,9 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     return next;
   }
 
-  /// Only the first answer to a card counts, from the phone or the computer (06 §16.10).
-  Future<AiApprovalOutcome> decide(String cardId, bool approve) async {
+  /// Only the first answer to a card counts, from the phone or the computer (06 §16.10). [remember]: 以后都允许;
+  /// [strong]: the person was checked on this phone (face or fingerprint) for a card that can't be undone.
+  Future<AiApprovalOutcome> decide(String cardId, bool approve, {bool remember = false, bool strong = false}) async {
     final AiApprovalOutcome out;
     try {
       out = await _ai.postWorkspacesAiApprovalsByIdDecision(
@@ -404,6 +405,8 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
         id: cardId,
         body: AiApprovalDecision(
           decision: approve ? AiApprovalDecisionDecision.approved : AiApprovalDecisionDecision.denied,
+          remember: remember ? true : null,
+          strongAuth: strong ? true : null,
         ),
       );
     } on Object catch (e) {
@@ -432,7 +435,38 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     if (ref.mounted) ref.invalidate(aiSessionsProvider);
     return out;
   }
+
+  /// 「在电脑上提醒我」: a card the phone may only view, sent to the caller's computer as a notice that opens this
+  /// topic there.
+  Future<void> sendToPc(String cardId) async {
+    try {
+      await _ai.postWorkspacesAiApprovalsByIdSendToPc(ws: _ws, id: cardId);
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
 }
+
+/// The cards of a topic answered, expired or voided since midnight, each folded into one line of the conversation
+/// (PC ai-colleague.tsx guard); read again when the cards, the turn or the items change.
+final aiSessionGuardProvider = FutureProvider.autoDispose.family<AiSessionGuard, String>((ref, id) async {
+  ref.watch(
+    aiSessionProvider(id).select(
+      (v) => '${v.detail?.approvals.map((c) => c.id).join()}:${v.detail?.turn?.state}:${v.detail?.items.length}',
+    ),
+  );
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  final now = DateTime.now();
+  try {
+    return await ref
+        .read(apiProvider)
+        .ai
+        .getWorkspacesAiSessionsByIdGuard(ws: ws, id: id, since: DateTime(now.year, now.month, now.day).toUtc());
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
 
 /// The caller's sessions, the main conversation first; all pages at once (at most 10): topics are few and the
 /// list is searched.
@@ -466,7 +500,7 @@ class AiAbout {
 
   bool matches(AiSessionSummary s) =>
       s.parentSessionId == null &&
-      (workItemId != null ? s.workItemId == workItemId : s.about?.kind == Kind.skill && s.about?.skillId == skillId);
+      (workItemId != null ? s.workItemId == workItemId : s.about?.kind.json == 'skill' && s.about?.skillId == skillId);
 
   CreateAiTopicRequest get request => CreateAiTopicRequest(workItemId: workItemId, skillId: skillId);
 

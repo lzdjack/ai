@@ -1,6 +1,8 @@
 // cc-app (HTTP) and cc-sys (background tasks) are one program in two processes (docs/06 §1.2):
 // `main.ts app`, `main.ts sys`; `main.ts ai` is the pool of AI session workers (docs/06 §16.4), each a process
-// of its own (`ai-worker`, started by the pool). Without an argument (pnpm dev) all of it runs in this process.
+// of its own (`ai-worker`, started by the pool). `main.ts vault` is the one the AI workers go to for anything that
+// needs a key (06 §16.2 D9): they never hold the master key. Without an argument (pnpm dev) all of it runs in this
+// process.
 // The database is reached as cc_app, which cannot bypass RLS.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +20,8 @@ import { notifications } from './realtime/notifications.ts';
 import { initInstanceAdmin } from './service/account-service.ts';
 import { addressAllowed, configureOutbound } from './service/outbound.ts';
 import { modelProxy } from './service/model-proxy.ts';
+import { localVault } from './service/vault.ts';
+import { serveVault, vaultClient } from './service/vault-socket.ts';
 import {
   accountSettings,
   aiWorkerSettings,
@@ -44,7 +48,10 @@ configureOutbound({
 });
 // the generic Git address is judged the same way (06 §12.7 第 9 条)
 configureGitAddresses(addressAllowed);
-const sources = await sourceSettings(c);
+// the master key is read only where keys are used: never in an AI worker (06 §16.2 D9)
+const sources = role === 'ai-worker' ? null : await sourceSettings(c);
+const vaultSocket = path.join(c.CC_DATA_DIR, 'run', 'vault.sock');
+if (role === 'vault') await serveVault(vaultSocket, localVault(db, sources!, pluginSettings(c)));
 if (role === 'app' || role === 'all') {
   // empty self-hosted instance: the first admin from CC_INIT_ADMIN_* (06 §10.1)
   await initInstanceAdmin(db, {
@@ -61,7 +68,7 @@ if (role === 'app' || role === 'all') {
       keyDays: c.CC_RUNNER_KEY_DAYS,
     },
     accounts: accountSettings(c),
-    sources,
+    sources: sources!,
     oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
     ops: opsSettings(c),
     modelProxy: modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock')),
@@ -91,7 +98,7 @@ if (role === 'app' || role === 'all') {
 if (role === 'sys' || role === 'all')
   startSysLoop(db, {
     reapIntervalMs: c.CC_SYS_REAP_INTERVAL_MS,
-    sources,
+    sources: sources!,
     second: secondReviewSettings(c),
     ops: opsSettings(c),
     plugins: pluginSettings(c),
@@ -112,7 +119,8 @@ if (role === 'ai-worker' || role === 'all') {
     notifications: notifications(db),
     tools: workTools({
       db,
-      sources,
+      vault:
+        role === 'all' ? localVault(db, sources!, pluginSettings(c)) : vaultClient(vaultSocket),
       plugins: pluginSettings(c),
       evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     }),

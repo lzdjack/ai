@@ -291,14 +291,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   TopicAnswer() => TopicAnswerBubble(x),
                                   TopicCard(:final card) => Padding(
                                     padding: const EdgeInsets.only(left: 30, bottom: 10),
-                                    child: AicCard(
-                                      key: ValueKey(card.id),
-                                      card: card,
-                                      onDecide: (approve) async => decidedNote(
-                                        await ref.read(aiSessionProvider(topic!).notifier).decide(card.id, approve),
-                                        l,
-                                      ),
-                                    ),
+                                    child: AicCard(key: ValueKey(card.id), card: card, sessionId: topic!),
                                   ),
                                 },
                               for (final x in queued)

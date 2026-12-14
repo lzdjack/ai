@@ -1686,6 +1686,56 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/approvals/{id}/send-to-pc": {
+      "post": {
+        "operationId": "postWorkspacesAiApprovalsByIdSendToPc",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/commands": {
       "post": {
         "operationId": "postWorkspacesAiCommands",
@@ -11815,7 +11865,8 @@
         "type": "object",
         "required": [
           "status",
-          "decided_by_name"
+          "decided_by_name",
+          "void_reason"
         ],
         "properties": {
           "status": {
@@ -11830,6 +11881,10 @@
             "type": "string"
           },
           "decided_by_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "void_reason": {
             "type": "string",
             "nullable": true
           }

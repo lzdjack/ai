@@ -18,7 +18,7 @@ import type {
   TicketSummary,
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
-import { SEND_TO_PC, ticketLink } from '@cloudcraft/core-protocol';
+import { SEND_TO_PC, aiSessionLink, ticketLink } from '@cloudcraft/core-protocol';
 import {
   AppShell,
   Dock,
@@ -407,6 +407,16 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       }),
     [ws],
   );
+  // an AI colleague topic: a card the phone sent here (「在电脑上提醒我」)
+  useEffect(
+    () =>
+      onLink('ai_session', (to) => {
+        if (to.workspace_id !== ws) return;
+        setAiOpen(to.session_id);
+        setDock('ai');
+      }),
+    [ws],
+  );
   // the caller's new notices become system notifications; a ticket's one opens the ticket
   useEffect(() => {
     const notices = host.notifications_deepLink;
@@ -419,7 +429,9 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
       const link =
         n.ref_type === 'ticket' && n.ref_id
           ? ticketLink(ws, n.ref_id, n.event_type === SEND_TO_PC ? 'code' : undefined)
-          : n.link;
+          : n.ref_type === 'ai_session' && n.ref_id
+            ? aiSessionLink(ws, n.ref_id)
+            : n.link;
       // refused by the system (not allowed, no notification centre): the notice stays in the list
       void notices.show({ title: n.title, body: n.body, link }).catch(() => {});
     });
@@ -786,6 +798,10 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         n.ref_id,
         noticeSource(n) === 'release' ? 'release' : n.event_type === SEND_TO_PC ? 'code' : 'chat',
       );
+    } else if (n.ref_type === 'ai_session' && n.ref_id) {
+      slots.closePage();
+      setAiOpen(n.ref_id);
+      setDock('ai');
     } else if (slots.openNotice(n)) {
       return;
     } else if (n.ref_type === 'connector') {

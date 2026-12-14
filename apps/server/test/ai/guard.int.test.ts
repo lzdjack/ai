@@ -346,6 +346,14 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     expect((await decide(c.id, { decision: 'approved', strong_auth: true })).status).toBe('done');
     await ended(before);
     expect(wiped).toBe(1);
+    // 取消不用验证本人，手机上也能取消
+    const again = await say({ calls: [[{ name: 'wipe', args: { what: 'all' } }]] });
+    const c2 = await card();
+    expect((await decideAiCard(db, A, c2.id, { decision: 'denied' }, 'mobile', waker)).status).toBe(
+      'done',
+    );
+    await ended(again);
+    expect(wiped).toBe(1);
 
     // 普通成员看不到别人的被拦记录，也放不了
     expect((await listAiBlocked(db, B.userId, B.workspaceId, {})).items).toEqual([]);
