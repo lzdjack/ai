@@ -3124,6 +3124,10 @@ def p_myacct():
   <span class="f12 {"w7" if on else "t2"} grow ell">{nm}</span>
   {"<span style=\"color:var(--ink-blue);font-size:11px;font-weight:700\">✓</span>" if on else ""}
 </div>'''
+    sw = lambda on: f'<span class="cc-switch{" on" if on else ""}" style="flex:none"></span>'
+    def aicap(t, d, right, dim=False):
+        op = "opacity:.6;" if dim else ""
+        return f'<div class="row g12" style="padding:5px 0;border-top:1px solid var(--hair);min-width:0"><div class="col grow" style="min-width:0;gap:1px;{op}"><span class="f12 w6">{t}</span><span class="f11 t3 ell">{d}</span></div>{right}</div>'
     GL = '<span style="width:19px;height:19px;border-radius:5px;background:#FC6D26;color:#fff;font-size:10.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex:none">G</span>'
     AP = '<span style="width:19px;height:19px;border-radius:5px;background:linear-gradient(160deg,#4FA3FF,#1D6FE0);color:#fff;font-size:10.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex:none">A</span>'
     gl_f = '''<div class="flabel" style="margin-top:8px">个人访问令牌（只有你能用）</div><div class="field mono" style="font-size:12px;letter-spacing:1px;height:32px">•••••••••••••••• 7c2e</div>
@@ -3134,7 +3138,7 @@ def p_myacct():
     main = f'''<main class="glass pn grow" style="min-width:0">
 <header class="thead"><div class="row g10"><div class="col grow"><h1>我的账号</h1><div class="f12 t3" style="margin-top:2px">你的登录信息、在各平台的个人账号，以及外观与语言</div></div>
   <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「我能合哪些分支？」</span></div></header>
-<div class="col g10 grow" style="padding:12px 20px;min-height:0;overflow:hidden">
+<div class="col g8 grow" style="padding:12px 20px;min-height:0;overflow:hidden">
   <div class="card" style="padding:9px 14px">
     <div class="row g10"><span class="av" style="width:32px;height:32px;font-size:12px;background:linear-gradient(150deg,#FFB38A,#F0703C)">林</span>
       <div class="col grow" style="gap:1px"><span class="f13 w6">林某 <span class="f12 t3" style="font-weight:400">· 独立邮箱 <span class="mono">lin@company.com</span></span></span><span class="f11 t3">空间管理员 · 本人跨空间与个人连接器中心</span></div>
@@ -3154,12 +3158,21 @@ def p_myacct():
       {swatch("深空暗夜霓虹 (市场插件)", "linear-gradient(135deg,#1E1B4B,#6D28D9)")}
     </div>
   </div>
-  <div class="card" style="padding:10px 14px 4px;flex:1;min-height:0">
+  <div class="card" style="padding:10px 14px 4px">
     <div class="row g8"><span class="sec grow">你能做什么</span><span class="f11 t3">需要权限和个人账号同时有效</span></div>
     <div class="row g8" style="margin-top:5px;padding-bottom:4px"><span style="width:62px;flex:none"></span>{hcell("合入测试分支","代码源")}{hcell("合回主分支","代码源")}{hcell("发测试·正式","内置 + 连接器")}{hcell("紧急回滚","扩展插件")}<span class="grow"></span></div>
     {mrow("OKR", yes(), yes(), yes(), yes())}
     {mrow("审批", yes(), no(), yes(), no("只能看"), "未配主干/PROD 写权限")}
     {mrow("考勤", yes(), yes(), yes(), yes())}
+  </div>
+  <div class="card" style="padding:10px 14px 4px">
+    <div class="row g8"><span class="sec grow">AI 同事替你做的事</span><span class="f11 t3">只对你自己有效 · 空间没开的你打不开</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;column-gap:24px;margin-top:3px">
+    {aicap("用执行器上的电脑", "开浏览器复现、跑测试、看页面", sw(True))}
+    {aicap("发外部消息", "用你的账号发 Jira 评论、群通知、邮件", sw(False))}
+    {aicap("在我的电脑上跑", "只在隔离的工作区里，跑出去要确认", sw(True))}
+    {aicap("在我的代码目录里直接改着试", "不经过隔离工作区，改的是手上的代码", f'<span class="row g4 f11 t3" style="flex:none;white-space:nowrap">{I("lock",12)}空间没开</span>', dim=True)}</div>
+    <div class="row g6 f11 t3" style="padding:6px 0 7px;border-top:1px solid var(--hair)">{I("help",12)}关掉的这类动作 AI 同事直接不做，记进被拦记录，不出确认卡；从下一轮开始生效</div>
   </div>
 </div>
 </main>'''
