@@ -127,6 +127,7 @@ import type {
   AiSessionGuard,
   AiSessionList,
   AiSessionSummary,
+  ComputerDeviceCode,
   ComputerList,
   ComputerView,
 } from '@cloudcraft/core-protocol';
@@ -905,6 +906,9 @@ export function aiCalls(ws: string): AiCalls {
     takeOver: (id) => call<ComputerView>('POST', `${a}/computers/${id}/takeover`),
     computerInput: (id, input) => call<unknown>('POST', `${a}/computers/${id}/input`, input),
     handBack: (id) => call<unknown>('POST', `${a}/computers/${id}/handback`),
+    deviceCode: () => call<ComputerDeviceCode>('POST', `${a}/computers/device-code`),
+    removeComputer: (id) => call<unknown>('DELETE', `${a}/computers/${id}`),
+    aiGuard: () => call<AiGuardView>('GET', `/v1/workspaces/${ws}/ai-guard`),
   };
 }
 

@@ -4,6 +4,7 @@ import type {
   AiApprovalDecision,
   AiApprovalOutcome,
   AiCommand,
+  AiGuardView,
   AiConstraint,
   AiConstraintList,
   AiItem,
@@ -14,6 +15,7 @@ import type {
   AiSessionList,
   AiSessionSummary,
   AiWsEvent,
+  ComputerDeviceCode,
   ComputerList,
   ComputerView,
   CreateAiConstraintRequest,
@@ -42,6 +44,10 @@ export interface AiCalls {
   takeOver(id: string): Promise<ComputerView>;
   computerInput(id: string, input: ViewInput): Promise<unknown>;
   handBack(id: string): Promise<unknown>;
+  /** 登记本机（AC5-4b）：一次性登记码、在服务端移除这台电脑、空间允不允许「直接用这台电脑」 */
+  deviceCode(): Promise<ComputerDeviceCode>;
+  removeComputer(id: string): Promise<unknown>;
+  aiGuard(): Promise<AiGuardView>;
 }
 export type AiLive = Pick<Live<unknown>, 'attach'>;
 /** 答复一张卡：remember 是「以后都允许」，strong_auth 是在这台电脑上验证过本人 */

@@ -76,6 +76,7 @@ import {
   SealedContext,
   SmallDialog,
   type TakeoverCalls,
+  type ThisComputer,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -319,6 +320,25 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
   const fingerprints = useMemo(() => {
     const lr = host.localRunner;
     return lr.available ? () => lr.fingerprints(ws) : undefined;
+  }, [ws]);
+  // 登记本机 (AC5-4b): this computer bound to the open space; registered ones reconnect when the space opens
+  const thisComputer = useMemo<ThisComputer | undefined>(() => {
+    const lc = host.localComputer;
+    if (!lc.available) return undefined;
+    return {
+      platform: host.windowChrome.available ? host.windowChrome.platform : 'mac',
+      status: () => lc.status(ws),
+      onStatus: (fn) => lc.onStatus((w, s) => w === ws && fn(s)),
+      check: () => lc.check(),
+      register: (mode, code) => lc.register(ws, mode, code),
+      setMode: (mode) => lc.setMode(ws, mode),
+      forget: () => lc.forget(ws),
+      installTool: (tool) => lc.installTool(tool),
+    };
+  }, [ws]);
+  useEffect(() => {
+    const lc = host.localComputer;
+    if (lc.available) void lc.resume(ws).catch(() => {});
   }, [ws]);
   const intake = useMemo(() => intakeCalls(ws), [ws]);
   const org = useMemo(() => orgCalls(ws), [ws]);
@@ -970,6 +990,7 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
         <AiColleaguePage
           key={ws}
           calls={aiApi}
+          thisComputer={thisComputer}
           live={live}
           me={me.display_name}
           tickets={items}
