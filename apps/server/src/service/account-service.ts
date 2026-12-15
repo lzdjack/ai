@@ -64,6 +64,8 @@ export interface AccountSettings extends AuthSecrets {
   mailer: Mailer;
   /** base of invitation links, e.g. https://cloudcraft.example */
   publicUrl: string;
+  /** CC_PUBLIC_URL as configured (null when unset): the default 执行器连的地址 (01 §14.5) */
+  deploymentUrl?: string | null;
   /** deploy switches (06 §10.1) */
   deployMode: 'saas' | 'self_hosted';
   registerMode: 'open' | 'invite_only';

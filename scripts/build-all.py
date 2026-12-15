@@ -40,6 +40,7 @@ GENERATORS = [
     ("gen-runner-pro.py",),
     ("gen-market.py",),
     ("gen-m2-gaps.py",),            # 依赖 gen-market 的市场页
+    ("gen-runner-connect.py",),     # 依赖 gen-m2-gaps
     ("gen-delivery-states.py",),
     ("gen-merge-conflict.py",),
     ("gen-code-ask-states.py",),
@@ -163,6 +164,9 @@ RENDERS = [
     ("v5/pc-oplog-people.html", "", "pages/PC-设置-操作记录-只看人做的"),
     ("v5/pc-oplog-system.html", "", "pages/PC-设置-操作记录-显示系统记录"),
     ("v5/pc-runners-drain.html", "", "pages/PC-设置-执行器-排空"),
+    ("v5/pc-runners-addr.html", "", "pages/PC-设置-执行器-连的地址"),
+    ("v5/pc-runner-join.html", "", "pages/PC-执行器-接入命令"),
+    ("v5/pc-runner-join-states.html", "", "pages/PC-执行器-接入-各种状态"),
     ("v5/pc-runners-ops.html", "", "pages/PC-设置-执行器-运行状况"),
     ("v5/pc-selfhost-acct.html", "", "pages/PC-私有部署-账号状态"),
     ("v5/pc-token-cost.html", "", "pages/PC-Token费用"),

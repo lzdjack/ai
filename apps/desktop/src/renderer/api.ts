@@ -107,6 +107,8 @@ import type {
   PersonalAccountCheck,
   RevokeRunnerResult,
   RunnerEnrollment,
+  RunnerConnectCheck,
+  RunnerConnectInfo,
   CreateThisComputerRequest,
   RunnerStep,
   RunnerSummary,
@@ -607,6 +609,10 @@ export function platformCalls(ws: string): PlatformCalls {
   return {
     runners: () => call<Page<RunnerSummary>>('GET', `${w}/runners`).then((r) => r.items),
     createRunner: (body) => call<RunnerEnrollment>('POST', `${w}/runners`, body),
+    runnerConnect: () => call<RunnerConnectInfo>('GET', `${w}/runners/connect`),
+    saveRunnerConnect: (url) => call<RunnerConnectInfo>('PUT', `${w}/runners/connect`, { url }),
+    checkRunnerConnect: (url) =>
+      call<RunnerConnectCheck>('POST', `${w}/runners/connect/check`, { url }),
     renameRunner: (id, name, rev) =>
       call<RunnerSummary>('PATCH', `${w}/runners/${id}`, { name, rev }),
     drainRunner: (id, on) => call<unknown>('POST', `${w}/runners/${id}/drain`, { drain_mode: on }),
