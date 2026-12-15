@@ -1,8 +1,16 @@
 // `docker` 提供方（docs/06 §16.8、§16.14，AC5-2）：一台服务端电脑 = 一个容器 + 三个卷。容器每次醒来都新建：根文件
 // 系统只读，工作目录、HOME 在磁盘卷上，执行器的钥匙和账本在它自己的卷上（只有 root 读写）；休眠就是删掉容器、留下卷。
 // 电脑里面的样子（镜像、目录、执行器的环境）各提供方共用，见 computer-inside.ts。出网（AC4d-3）：电脑只在自己的
-// --internal 网络里，那里只有它的中继。
+// --internal 网络里，那里只有它的中继。中继怎么连到只听本机的网关和出口代理：Docker Desktop 上经
+// host.docker.internal；Linux 原生 Docker 连不到宿主机的本机地址，每台电脑一个只有服务端用户进得去的目录，里面两个
+// Unix 套接字分别转到网关和出口代理，目录只挂进中继，中继只在电脑的内部网络里、以服务端自己的用户跑。
 import path from 'node:path';
+import {
+  containerUser,
+  hostSockets,
+  nativeLinuxDocker,
+  type HostSockets,
+} from '@cloudcraft/egress-net';
 import {
   COMPUTER_LABEL,
   EXECUTOR,
@@ -19,7 +27,7 @@ import {
   relayForwards,
   sandboxDir,
 } from './computer-inside.ts';
-import type { EnvCapabilities, EnvProvider } from './env-provider.ts';
+import type { EnvCapabilities, EnvConnect, EnvProvider } from './env-provider.ts';
 
 export interface DockerProviderSettings {
   runtime: 'runsc' | 'runc';
@@ -29,6 +37,18 @@ export interface DockerProviderSettings {
 
 const relayOf = (ref: string) => `${ref}-relay`;
 const netOf = (ref: string) => `${ref}-net`;
+/** Linux 原生 Docker：中继里看到套接字目录的位置、两个套接字的名字 */
+const HOST_DIR = '/run/cc-host';
+const GATEWAY_SOCK = 'gateway.sock';
+const EGRESS_SOCK = 'egress.sock';
+
+/** 中继连得到的「宿主机」在服务端这边就是本机 */
+const onHost = (host: string) => (host === 'host.docker.internal' ? '127.0.0.1' : host);
+
+function hostPort(address: string): { host: string; port: number } {
+  const i = address.lastIndexOf(':');
+  return { host: onHost(address.slice(0, i)), port: Number(address.slice(i + 1)) };
+}
 
 const volumes = (ref: string) => ({
   disk: `${ref}-disk`,
@@ -65,6 +85,47 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     await gone(ref);
     await gone(relayOf(ref));
     await docker(['network', 'rm', netOf(ref)]).catch(() => undefined);
+    const sockets = hostDirs.get(ref);
+    hostDirs.delete(ref);
+    await sockets?.close();
+  }
+
+  /** Linux 原生 Docker 上每台在跑的电脑的套接字目录：服务端重启后没了，电脑要重新开机 */
+  const hostDirs = new Map<string, HostSockets>();
+  let host: { native: boolean; user: string } | undefined;
+  const hostMode = () => {
+    if (host) return host;
+    const native = nativeLinuxDocker();
+    return (host = { native, user: containerUser(native) });
+  };
+
+  /** 中继怎么连网关和出口代理、它在哪个网络上 */
+  async function relayLink(ref: string, connect: EnvConnect, native: boolean) {
+    if (!native)
+      return {
+        args: ['--network=bridge', '--add-host=host.docker.internal:host-gateway'],
+        forwards: relayForwards(connect),
+        joinLater: true,
+      };
+    const g = new URL(connect.gatewayUrl);
+    const sockets = await hostSockets('cc-computer-', {
+      [GATEWAY_SOCK]: {
+        host: onHost(g.hostname),
+        port: Number(g.port || (g.protocol === 'https:' ? 443 : 80)),
+      },
+      [EGRESS_SOCK]: hostPort(connect.egress.address),
+    });
+    hostDirs.set(ref, sockets);
+    return {
+      // 不连默认网桥：中继只在电脑的内部网络里，出去只靠挂进来的套接字
+      args: [
+        `--network=${netOf(ref)}`,
+        `--network-alias=${RELAY}`,
+        `--volume=${sockets.dir}:${HOST_DIR}:ro`,
+      ],
+      forwards: `8080=unix:${HOST_DIR}/${GATEWAY_SOCK},3128=unix:${HOST_DIR}/${EGRESS_SOCK}`,
+      joinLater: false,
+    };
   }
 
   return {
@@ -73,13 +134,19 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     status,
     async ensure(envId, spec, connect) {
       const ref = refOf(envId);
-      if ((await status(ref)) === 'running' && (await status(relayOf(ref))) === 'running')
+      const { native, user } = hostMode();
+      if (
+        (await status(ref)) === 'running' &&
+        (await status(relayOf(ref))) === 'running' &&
+        (!native || hostDirs.has(ref))
+      )
         return ref;
       await ensureImage();
       // a container that stopped (its executor ended) goes, and its relay and network; the volumes stay
       await down(ref);
       const label = `${COMPUTER_LABEL}=${envId}`;
       await docker(['network', 'create', '--internal', '--label', label, netOf(ref)]);
+      const link = await relayLink(ref, connect, native);
       await docker([
         'run',
         '-d',
@@ -87,11 +154,10 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
         '--init',
         '--name',
         relayOf(ref),
-        '--network=bridge',
-        '--add-host=host.docker.internal:host-gateway',
+        ...link.args,
         '--label',
         label,
-        '--user=1000:1000',
+        `--user=${user}`,
         '--cap-drop=ALL',
         '--security-opt=no-new-privileges',
         '--read-only',
@@ -99,14 +165,15 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
         '--pids-limit=128',
         `--volume=${path.join(sandboxDir(s.executorDir), 'egress-relay.mjs')}:/relay.mjs:ro`,
         '--env',
-        `RELAY_FORWARDS=${relayForwards(connect)}`,
+        `RELAY_FORWARDS=${link.forwards}`,
         '--env',
         `RELAY_TOKEN=${connect.egress.token}`,
         image,
         'node',
         '/relay.mjs',
       ]);
-      await docker(['network', 'connect', '--alias', RELAY, netOf(ref), relayOf(ref)]);
+      if (link.joinLater)
+        await docker(['network', 'connect', '--alias', RELAY, netOf(ref), relayOf(ref)]);
       const v = volumes(ref);
       for (const name of Object.values(v))
         await docker(['volume', 'create', '--label', `${COMPUTER_LABEL}=${envId}`, name]);

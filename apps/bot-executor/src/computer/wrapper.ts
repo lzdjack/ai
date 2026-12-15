@@ -44,7 +44,13 @@ child.on('error', (e) => {
   put('exit.json', { code: 127, signal: null, timed_out: false });
   process.exit(0);
 });
-if (child.pid) put('pid.json', { pid: child.pid, life: process.env.CC_COMPUTER_LIFE ?? '' });
+// the watcher's own pid too: exit.json is there once the watcher is gone, not once the run is
+if (child.pid)
+  put('pid.json', {
+    pid: child.pid,
+    watcher: process.pid,
+    life: process.env.CC_COMPUTER_LIFE ?? '',
+  });
 const timer = setTimeout(() => {
   timedOut = true;
   try {
