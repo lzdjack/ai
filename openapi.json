@@ -1200,6 +1200,96 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai-egress": {
+      "get": {
+        "operationId": "getWorkspacesAiEgress",
+        "tags": [
+          "ai-egress"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiEgressView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putWorkspacesAiEgress",
+        "tags": [
+          "ai-egress"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAiEgressRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiEgressView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai-guard": {
       "get": {
         "operationId": "getWorkspacesAiGuard",
@@ -12564,6 +12654,156 @@
           },
           "has_more": {
             "type": "boolean"
+          }
+        }
+      },
+      "AiEgressEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "computer_kind",
+          "method",
+          "host",
+          "path",
+          "outcome",
+          "reason",
+          "reason_text",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "computer_kind": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "secret",
+              "blocked"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason_text": {
+            "type": "string",
+            "nullable": true
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      },
+      "AiEgressRule": {
+        "type": "object",
+        "required": [
+          "id",
+          "host",
+          "path_prefix",
+          "write",
+          "kinds",
+          "secret",
+          "note"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 260,
+            "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$"
+          },
+          "path_prefix": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^/"
+          },
+          "write": {
+            "type": "boolean"
+          },
+          "kinds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "task",
+                "scratch",
+                "personal"
+              ],
+              "type": "string"
+            }
+          },
+          "secret": {
+            "type": "object",
+            "required": [
+              "env",
+              "hint"
+            ],
+            "properties": {
+              "env": {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "hint": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "nullable": true
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "additionalProperties": false
+      },
+      "AiEgressView": {
+        "type": "object",
+        "required": [
+          "rev",
+          "can_edit",
+          "rules",
+          "upload_limit_mb",
+          "recent"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiEgressRule"
+            }
+          },
+          "upload_limit_mb": {
+            "type": "integer"
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiEgressEvent"
+            }
           }
         }
       },
@@ -24213,6 +24453,88 @@
             "nullable": true
           }
         }
+      },
+      "UpdateAiEgressRequest": {
+        "type": "object",
+        "required": [
+          "rev",
+          "upload_limit_mb",
+          "rules"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          },
+          "upload_limit_mb": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048
+          },
+          "rules": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "required": [
+                "host",
+                "path_prefix",
+                "write",
+                "kinds",
+                "secret_env",
+                "note"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "host": {
+                  "type": "string",
+                  "maxLength": 260,
+                  "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$"
+                },
+                "path_prefix": {
+                  "type": "string",
+                  "maxLength": 500,
+                  "pattern": "^/"
+                },
+                "write": {
+                  "type": "boolean"
+                },
+                "kinds": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "task",
+                      "scratch",
+                      "personal"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "secret_env": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "nullable": true
+                },
+                "secret_value": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8192
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 200
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateAiGuardRequest": {
         "type": "object",

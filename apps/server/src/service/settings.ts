@@ -7,6 +7,7 @@ import type { Config } from '@cloudcraft/config';
 import type { AccountSettings } from './account-service.ts';
 import type { ComputerToolSettings } from '../ai/computer-tools.ts';
 import type { DockerProviderSettings } from './docker-provider.ts';
+import { extraCaOf, type EgressProxySettings } from './egress-proxy.ts';
 import { ENV_CONTROLLER_DEFAULTS, type EnvControllerSettings } from './env-controller.ts';
 import type { OpsSettings } from './ops-service.ts';
 import { smtpMailer, smtpSecurity, type SmtpOptions } from './mailer.ts';
@@ -163,6 +164,7 @@ export function computerSettings(c: Config): {
   docker: DockerProviderSettings | null;
   controller: EnvControllerSettings;
   tools: ComputerToolSettings;
+  egress: EgressProxySettings;
 } {
   const docker =
     c.CC_COMPUTER_PROVIDER === 'docker'
@@ -180,6 +182,7 @@ export function computerSettings(c: Config): {
     controller: {
       ...ENV_CONTROLLER_DEFAULTS,
       gatewayUrl: c.CC_COMPUTER_GATEWAY_URL ?? `http://host.docker.internal:${c.CC_APP_PORT}`,
+      egressAddress: c.CC_COMPUTER_EGRESS_ADDRESS ?? `host.docker.internal:${c.CC_EGRESS_PORT}`,
       slots: {
         personal: c.CC_COMPUTER_SLOTS_PERSONAL,
         task: c.CC_COMPUTER_SLOTS_TASK,
@@ -206,6 +209,11 @@ export function computerSettings(c: Config): {
       servers: docker
         ? { provider: 'docker', isolation: docker.runtime === 'runsc' ? 'gvisor' : 'container' }
         : null,
+    },
+    egress: {
+      host: c.CC_EGRESS_HOST,
+      port: c.CC_EGRESS_PORT,
+      extraCaPem: extraCaOf(c.CC_EGRESS_EXTRA_CA),
     },
   };
 }

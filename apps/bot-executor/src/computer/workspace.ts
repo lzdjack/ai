@@ -110,6 +110,8 @@ export function computerWorkspace(o: {
    * read nor change the executor's key and records (§16.8); its HOME stays on the computer's disk
    */
   runAs?: { uid: number; gid: number; home: string };
+  /** a server computer: on top of every run's environment (egress proxy, its CA, secret placeholders) */
+  runEnv?: Record<string, string>;
   limits?: ComputerLimits;
 }): Workspace {
   const limits = o.limits ?? COMPUTER_LIMITS;
@@ -150,6 +152,7 @@ export function computerWorkspace(o: {
     if (o.runAs)
       return {
         ...BASE_ENV,
+        ...o.runEnv,
         HOME: o.runAs.home,
         TMPDIR: '/tmp',
         GIT_CONFIG_NOSYSTEM: '1',

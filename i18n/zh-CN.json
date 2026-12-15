@@ -6177,5 +6177,20 @@
   "computer.not_found": "找不到这台电脑，可能已经移除",
   "computer.unrecognised": "认不出这台电脑，请重新连接",
   "computer.expiring_title": "AI 的个人电脑快要回收了",
-  "computer.expiring_body": "它很久没用了，{date} 会连同里面的文件一起回收。再用一次就会重新计时。"
+  "computer.expiring_body": "它很久没用了，{date} 会连同里面的文件一起回收。再用一次就会重新计时。",
+  "error.ai_egress.env_reserved": "变量名 {env} 由系统使用，换一个",
+  "error.ai_egress.env_repeated": "变量名 {env} 用了不止一次",
+  "error.ai_egress.secret_required": "{host} 这条规则要填密钥",
+  "ai_egress.verify_closed": "验证环境不能出网",
+  "ai_egress.not_allowed": "出网规则里没有这个地址",
+  "ai_egress.read_only": "这条规则只能读，不能改",
+  "ai_egress.private_address": "内网和本机地址要写进出网规则才能连",
+  "ai_egress.metadata_address": "云主机元数据地址一律不能连",
+  "ai_egress.code_host_write": "不能直接往已接入的代码仓库站点写东西",
+  "ai_egress.secret_elsewhere": "密钥只能发往它那条规则的地址",
+  "ai_egress.secret_in_url": "密钥不能放在地址里，只能放在请求头里",
+  "ai_egress.secret_unavailable": "这个密钥取不到（数据加密空间里服务端解不开）",
+  "ai_egress.upload_too_large": "上传超过了上限",
+  "ai_egress.unsupported": "不支持这种连接",
+  "ai_egress.unresolved": "找不到这个主机"
 }

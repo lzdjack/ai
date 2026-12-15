@@ -6,14 +6,19 @@ import crypto from 'node:crypto';
 import type { Db } from '../db/client.ts';
 import { withWorkspaceTx } from '../db/client.ts';
 import { notifications } from '../realtime/notifications.ts';
+import { aiSettings } from '../db/schema/index.ts';
 import { COMPUTER_WANTED, serverComputerCode } from './computer-service.ts';
+import { egressPlaceholders, egressRelayToken } from './egress-proxy.ts';
+import type { EgressCa } from './egress-tls.ts';
 import type { EnvProvider, EnvSpec, ServerComputerKind } from './env-provider.ts';
 import { tr } from './i18n.ts';
 import { notify } from './notify-service.ts';
 
 export interface EnvControllerSettings {
-  /** 电脑里的执行器从哪连网关 */
+  /** 电脑里的执行器从哪连网关（中继能连到的地址） */
   gatewayUrl: string;
+  /** 出口代理在哪（host:port，中继能连到的地址） */
+  egressAddress: string;
   /** 每种同时醒着几台，超出的排队 */
   slots: Record<ServerComputerKind, number>;
   spec: Record<ServerComputerKind, Omit<EnvSpec, 'kind'>>;
@@ -29,20 +34,21 @@ export interface EnvControllerSettings {
   sweepMs: number;
 }
 
-export const ENV_CONTROLLER_DEFAULTS: Omit<EnvControllerSettings, 'gatewayUrl'> = {
-  slots: { personal: 2, task: 2, verify: 1, scratch: 2 },
-  spec: {
-    personal: { memoryMb: 1229, cpus: 1 },
-    task: { memoryMb: 3072, cpus: 2 },
-    verify: { memoryMb: 3072, cpus: 2 },
-    scratch: { memoryMb: 1229, cpus: 1 },
-  },
-  idleMs: { personal: 10 * 60_000, task: 10 * 60_000, scratch: 5 * 60_000 },
-  keepDays: { personal: 90, task: 3, scratch: 1, verify: 1 },
-  noticeDays: 7,
-  lostMs: 120_000,
-  sweepMs: 30_000,
-};
+export const ENV_CONTROLLER_DEFAULTS: Omit<EnvControllerSettings, 'gatewayUrl' | 'egressAddress'> =
+  {
+    slots: { personal: 2, task: 2, verify: 1, scratch: 2 },
+    spec: {
+      personal: { memoryMb: 1229, cpus: 1 },
+      task: { memoryMb: 3072, cpus: 2 },
+      verify: { memoryMb: 3072, cpus: 2 },
+      scratch: { memoryMb: 1229, cpus: 1 },
+    },
+    idleMs: { personal: 10 * 60_000, task: 10 * 60_000, scratch: 5 * 60_000 },
+    keepDays: { personal: 90, task: 3, scratch: 1, verify: 1 },
+    noticeDays: 7,
+    lostMs: 120_000,
+    sweepMs: 30_000,
+  };
 
 const KINDS: ServerComputerKind[] = ['verify', 'task', 'personal', 'scratch'];
 
@@ -65,6 +71,8 @@ export function startEnvController(o: {
   db: Db;
   provider: EnvProvider;
   masterKey: Buffer;
+  /** 出口代理的 CA：起电脑时装进去 */
+  ca: EgressCa;
   settings: EnvControllerSettings;
   onError?: (e: unknown) => void;
 }): EnvController {
@@ -87,10 +95,30 @@ export function startEnvController(o: {
         ownerUserId: w.owner_user_id,
         envId: w.env_id,
       });
+      const stored = await withWorkspaceTx(
+        db,
+        { userId: w.owner_user_id, workspaceId: w.workspace_id },
+        async (tx) => (await tx.select({ e: aiSettings.egress }).from(aiSettings))[0]?.e ?? null,
+      );
       const ref = await provider.ensure(
         w.env_id,
         { kind, ...s.spec[kind] },
-        { gatewayUrl: s.gatewayUrl, code, life: crypto.randomUUID() },
+        {
+          gatewayUrl: s.gatewayUrl,
+          code,
+          life: crypto.randomUUID(),
+          egress: {
+            address: s.egressAddress,
+            token: egressRelayToken(o.masterKey, {
+              ws: w.workspace_id,
+              u: w.owner_user_id,
+              env: w.env_id,
+              kind,
+            }),
+            caPem: o.ca.certPem,
+            env: egressPlaceholders(o.masterKey, w.env_id, kind, stored),
+          },
+        },
       );
       // the executor may already be online: only the name is written here
       await mark(w.env_id, null, ref);
