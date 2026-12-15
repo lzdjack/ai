@@ -2,7 +2,7 @@
 // its heartbeats and what it is on —, adding one with a one-time token, renaming, pausing and unbinding.
 import type {
   OpsMetrics,
-  RunnerEnrollment,
+  RunnerConnectInfo,
   RunnerStep,
   RunnerSummary,
 } from '@cloudcraft/core-protocol';
@@ -10,7 +10,6 @@ import {
   BoltIcon,
   BoxIcon,
   Card,
-  CopyIcon,
   LoaderIcon,
   PlusIcon,
   RefreshIcon,
@@ -18,7 +17,6 @@ import {
   Seg,
   ServerIcon,
   ShieldIcon,
-  TerminalIcon,
   useT,
   type Translate,
 } from '@cloudcraft/ui-kit';
@@ -28,6 +26,7 @@ import { Drawer } from './onboarding-drawers.tsx';
 import { errText } from './onboarding-parts.tsx';
 import { OpsPanel, OpsRail } from './settings-ops.tsx';
 import { SmallDialog, refused, type PlatformCalls } from './settings-parts.tsx';
+import { ConnectDialog, RunnerAddressCard } from './runner-connect.tsx';
 import { SettingsLeft, type SettingsNav } from './settings.tsx';
 
 const EVERY_MS = 10_000;
@@ -51,7 +50,7 @@ const ink = (tone: string) => (tone === 'text-3' ? 'var(--text-3)' : `var(--ink-
 export function SettingsExecutors(p: {
   platform: PlatformCalls;
   nav: SettingsNav;
-  /** what an executor connects to */
+  /** the browser's own address: what an executor connects to when nothing else is set */
   serverUrl: string;
   onOpenTicket?: (id: string) => void;
   /** 看排队: the tickets, where the waiting ones are */
@@ -73,6 +72,10 @@ export function SettingsExecutors(p: {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [connect, setConnect] = useState<RunnerConnectInfo | null>(null);
+  useEffect(() => {
+    platform.runnerConnect().then(setConnect, () => setConnect(null));
+  }, [platform]);
   const [renaming, setRenaming] = useState<RunnerSummary | null>(null);
   const [revoking, setRevoking] = useState<RunnerSummary | null>(null);
   const [steps, setSteps] = useState<RunnerSummary | null>(null);
@@ -353,6 +356,12 @@ export function SettingsExecutors(p: {
           <ScrollArea style={{ flex: 1, minHeight: 0 }}>
             <div className="col g12" style={{ padding: '14px 22px 22px' }}>
               {error ? <div className="ob-err">{error}</div> : null}
+              <RunnerAddressCard
+                platform={platform}
+                browserUrl={p.serverUrl}
+                info={connect}
+                onSaved={setConnect}
+              />
               {draining ? null : (
                 <Card className="row g12 cn-hint" style={{ padding: '11px 16px' }}>
                   <span className="st-ic is-pri">
@@ -401,33 +410,26 @@ export function SettingsExecutors(p: {
           <>
             {shown?.host ? <Resources runner={shown} /> : null}
             <Card style={{ padding: '12px 14px' }}>
-              <div className="wb-mini">{t('ex.quick')}</div>
-              <div className="f12 t2" style={{ marginTop: 6, lineHeight: 1.6 }}>
-                {t('ex.quick.sub')}
-              </div>
-              <button
-                type="button"
-                className="cc-btn cc-btn-md cc-btn-sec"
-                style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
-                onClick={() => setAdding(true)}
-              >
-                <TerminalIcon width={13} height={13} />
-                {t('ex.quick.go')}
-              </button>
+              <div className="wb-mini">{t('ex.rail.net')}</div>
+              <div className="f12 t2 st-rail-text">{t('ex.rail.net.sub')}</div>
             </Card>
             <Card style={{ padding: '12px 14px' }}>
-              <div className="wb-mini">{t('ex.swap')}</div>
-              <div className="f12 t2" style={{ marginTop: 6, lineHeight: 1.6 }}>
-                {t('ex.swap.sub')}
-              </div>
+              <div className="wb-mini">{t('ex.rail.addr')}</div>
+              <div className="f12 t2 st-rail-text">{t('ex.rail.addr.sub')}</div>
+            </Card>
+            <Card style={{ padding: '12px 14px' }}>
+              <div className="wb-mini">{t('ex.rail.join')}</div>
+              <div className="f12 t2 st-rail-text">{t('ex.rail.join.sub')}</div>
             </Card>
           </>
         )}
       </aside>
       {adding ? (
-        <AddDialog
+        <ConnectDialog
           platform={platform}
-          serverUrl={p.serverUrl}
+          browserUrl={p.serverUrl}
+          info={connect}
+          runners={runners}
           onMade={changed}
           onClose={() => {
             setAdding(false);
@@ -551,113 +553,6 @@ function Resources(p: { runner: RunnerSummary }) {
           : null}
       </div>
     </Card>
-  );
-}
-
-function AddDialog(p: {
-  platform: PlatformCalls;
-  serverUrl: string;
-  onMade: () => void;
-  onClose: () => void;
-}) {
-  const t = useT();
-  const [name, setName] = useState('');
-  const [role, setRole] = useState<'bot' | 'release'>('bot');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [made, setMade] = useState<RunnerEnrollment | null>(null);
-  const [copied, setCopied] = useState(false);
-  const submit = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setMade(await p.platform.createRunner({ name: name.trim(), role }));
-      p.onMade();
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  if (made) {
-    const command = `CC_RUNNER_SERVER=${p.serverUrl} CC_RUNNER_ENROLL_TOKEN=${made.token} pnpm ${
-      role === 'bot' ? 'runner' : 'release-runner'
-    }`;
-    return (
-      <SmallDialog
-        title={t('ex.add.made', { name: made.runner.name })}
-        body={
-          <div className="col g10" style={{ marginTop: 10 }}>
-            <span className="f13 t2" style={{ lineHeight: 1.6 }}>
-              {t('ex.add.run')}
-            </span>
-            <div className="st-cmd mono">{command}</div>
-            <div className="row g8">
-              <button
-                type="button"
-                className="cc-btn cc-btn-sm cc-btn-sec"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(command).then(() => setCopied(true));
-                }}
-              >
-                <CopyIcon width={13} height={13} />
-                {t(copied ? 'ex.add.copied' : 'ex.add.copy')}
-              </button>
-              <span className="f12 t3 grow">{t('ex.add.once', { at: hm(made.expires_at) })}</span>
-            </div>
-          </div>
-        }
-        action={t('ex.add.done')}
-        cancel={t('ob.cancel')}
-        onClose={p.onClose}
-      />
-    );
-  }
-  return (
-    <SmallDialog
-      title={t('ex.add')}
-      body={
-        <div className="col g12" style={{ marginTop: 12 }}>
-          <label className="col g4">
-            <span className="wb-flabel">{t('ex.add.name')}</span>
-            <input
-              className="wb-input wb-acct-input"
-              autoFocus
-              maxLength={60}
-              value={name}
-              placeholder={t('ex.add.name.ph')}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && name.trim() && !busy && void submit()}
-            />
-          </label>
-          <div className="col g4">
-            <span className="wb-flabel">{t('ex.add.kind')}</span>
-            <div className="cc-seg">
-              {(['bot', 'release'] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={role === k ? 'on' : undefined}
-                  onClick={() => setRole(k)}
-                >
-                  {t(`ex.kind.${k}`)}
-                </button>
-              ))}
-            </div>
-            <span className="f12 t3" style={{ lineHeight: 1.6 }}>
-              {t(`ex.add.kind.${role}`)}
-            </span>
-          </div>
-        </div>
-      }
-      action={t('ex.add.go')}
-      cancel={t('ob.cancel')}
-      busy={busy}
-      disabled={!name.trim()}
-      error={error}
-      onClose={p.onClose}
-      onSubmit={() => void submit()}
-    />
   );
 }
 

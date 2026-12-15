@@ -28,7 +28,7 @@ export default defineConfig({
     port,
     strictPort: true,
     // a regex: '/admin/api' alone would also catch this app's own api.ts
-    proxy: { '/v1': app, '^/admin/api/': app },
+    proxy: { '/v1': app, '/runner/': app, '^/admin/api/': app },
   },
   build: { outDir: '../dist', emptyOutDir: true },
 });
