@@ -39,6 +39,9 @@ const PLACEHOLDER_PREFIX = 'ccph_';
 const POLICY_MS = 30_000;
 /** 同一台电脑、同一主机、同一原因拦下的，多久记一条 */
 const BLOCK_LOG_MS = 60_000;
+/** 拦下以后还在传的请求体最多读掉多少、等多久再断开，让电脑里的命令先看到 403 */
+const DRAIN_BYTES = 64 * 1024 * 1024;
+const DRAIN_MS = 10_000;
 const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
 const HOP = [
   'connection',
@@ -401,8 +404,22 @@ export async function startEgressProxy(o: {
   }
 
   /** 拦下：403，原因写在头里，电脑里的命令看得到 */
-  const refuse = (res: http.ServerResponse, reason: string) => {
+  const refuse = (req: http.IncomingMessage, res: http.ServerResponse, reason: string) => {
     if (res.headersSent) return res.destroy();
+    if (!req.complete) {
+      // what the run still sends is read and dropped (bounded), so it sees the 403 rather than a broken pipe
+      res.shouldKeepAlive = true;
+      let dropped = 0;
+      const stop = () => req.socket.destroy();
+      const timer = setTimeout(stop, DRAIN_MS);
+      req.on('data', (c: Buffer) => {
+        dropped += c.length;
+        if (dropped > DRAIN_BYTES) stop();
+      });
+      req.on('end', () => clearTimeout(timer));
+      req.on('close', () => clearTimeout(timer));
+      req.resume();
+    }
     res.writeHead(403, { 'content-type': 'text/plain', 'x-cc-egress': reason });
     res.end(`blocked by the egress policy: ${reason}\n`);
   };
@@ -456,24 +473,24 @@ export async function startEgressProxy(o: {
         res.end();
       });
       let sent = 0;
-      req.on('data', (c: Buffer) => {
+      const counting = (c: Buffer) => {
         sent += c.length;
-        if (sent > p.uploadBytes) {
-          record(id, { ...shown, outcome: 'blocked', reason: 'egress.upload_too_large' });
-          up.destroy();
-          refuse(res, 'egress.upload_too_large');
-        }
-      });
+        if (sent <= p.uploadBytes) return;
+        req.off('data', counting);
+        req.unpipe(up);
+        up.destroy();
+        record(id, { ...shown, outcome: 'blocked', reason: 'egress.upload_too_large' });
+        refuse(req, res, 'egress.upload_too_large');
+      };
+      req.on('data', counting);
       req.pipe(up);
     } catch (e) {
-      // what the run still sends is read and dropped here, so it sees the 403 rather than a broken pipe
-      req.resume();
       if (!(e instanceof Blocked)) {
         o.onError?.(e);
-        return refuse(res, 'egress.not_allowed');
+        return refuse(req, res, 'egress.not_allowed');
       }
       record(id, { ...shown, outcome: 'blocked', reason: e.reason });
-      refuse(res, e.reason);
+      refuse(req, res, e.reason);
     }
   }
 
@@ -483,7 +500,7 @@ export async function startEgressProxy(o: {
     const t = target.get(req.socket);
     if (!id || !t) return res.destroy();
     const named = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
-    if (named && named !== t.host) return refuse(res, 'egress.not_allowed');
+    if (named && named !== t.host) return refuse(req, res, 'egress.not_allowed');
     void forward(id, req, res, t.scheme, t.host, t.port, req.url ?? '/');
   });
   inner.on('upgrade', (_req, socket: net.Socket) => socket.destroy());
@@ -496,9 +513,9 @@ export async function startEgressProxy(o: {
     try {
       u = new URL(req.url ?? '');
     } catch {
-      return refuse(res, 'egress.unsupported');
+      return refuse(req, res, 'egress.unsupported');
     }
-    if (u.protocol !== 'http:') return refuse(res, 'egress.unsupported');
+    if (u.protocol !== 'http:') return refuse(req, res, 'egress.unsupported');
     const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     void forward(id, req, res, 'http', host, Number(u.port || 80), u.pathname + u.search);
   });
