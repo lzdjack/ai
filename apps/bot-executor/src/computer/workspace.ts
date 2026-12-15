@@ -246,19 +246,22 @@ export function computerWorkspace(o: {
   function exitOf(runDir: string): ProcessReadResult['exited'] {
     const exited = readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json'));
     if (exited) return exited;
-    const started = readJson<{ pid: number; life?: string }>(path.join(runDir, 'pid.json'));
-    const pid = (started?.life ?? '') === life ? started?.pid : undefined;
+    const started = readJson<{ pid: number; watcher: number; life?: string }>(
+      path.join(runDir, 'pid.json'),
+    );
+    const pid = (started?.life ?? '') === life ? started?.watcher : undefined;
     const lost = { code: null, signal: null, timed_out: false };
     if (started && !pid) return lost;
     if (!pid) {
       const age = Date.now() - fs.statSync(path.join(runDir, 'spec.json')).mtimeMs;
       return age > 30_000 ? lost : undefined;
     }
+    // the watcher writes exit.json before it ends: the run itself may be gone a moment earlier
     try {
       process.kill(pid, 0);
       return undefined;
     } catch {
-      // the watcher wrote no exit and its run is gone; one last look, it may have just written it
+      // the watcher is gone; one last look, it may have written it just now
       return readJson<ProcessReadResult['exited']>(path.join(runDir, 'exit.json')) ?? lost;
     }
   }
