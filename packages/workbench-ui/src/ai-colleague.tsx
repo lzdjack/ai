@@ -8,6 +8,7 @@ import type {
   AiItem,
   AiRef,
   AiSessionSummary,
+  AiTaskSummary,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
 import {
@@ -72,6 +73,17 @@ import {
   type ThisComputer,
 } from './ai-computer.tsx';
 import { RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
+import {
+  TaskBrief,
+  TaskDid,
+  TaskDot,
+  TaskHead,
+  TaskQuestion,
+  TaskRail,
+  TaskStopped,
+  taskSub,
+  useAiTask,
+} from './ai-task.tsx';
 import { shortTime } from './ticket-map.ts';
 
 const KIND = { look: 'b', do: 'p', why: 't' } as const;
@@ -198,12 +210,16 @@ export function AiSessionsColumn(p: {
                 key={s.id}
                 on={p.selected === s.id}
                 lead={
-                  <span className="aic-dotbox">
-                    <i className={`aic-dot${s.turn_state === 'idle' ? '' : ' is-run'}`} />
-                  </span>
+                  s.task ? (
+                    <TaskDot task={s.task} />
+                  ) : (
+                    <span className="aic-dotbox">
+                      <i className={`aic-dot${s.turn_state === 'idle' ? '' : ' is-run'}`} />
+                    </span>
+                  )
                 }
                 title={s.title ?? t('aic.topic.untitled')}
-                sub={sessionSub(s, t, null)}
+                sub={s.task ? taskSub(s.task, t) : sessionSub(s, t, null)}
                 onClick={() => p.onSelect(s.id)}
               />
             ))}
@@ -307,7 +323,10 @@ export interface AiConversationProps {
         workItem: string | null;
         /** 从 Skills、开工向导问出来的话题 */
         about: 'skill' | 'setup' | null;
-      };
+      }
+    | { kind: 'task'; title: string; task: AiTaskSummary };
+  /** 任务：这个任务有电脑时看画面 */
+  onViewTask?: () => void;
   /** 工作项话题：回到工单 */
   onOpenWorkItem?: () => void;
   /** 只在主对话：输入框上面的几句 */
@@ -365,9 +384,48 @@ export function AiConversation(p: AiConversationProps) {
       flow.push(<AiSettledRow key={`s${c.id}`} c={c} />);
     }
   };
-  for (const x of items) {
+  const task = p.head.kind === 'task' ? p.head.task : null;
+  // 任务里连在一起的工具调用收成一块（看了几个文件、改了几个文件、跑了几条命令）；报步骤的不单列，看步骤条
+  let tools: AiItem[] = [];
+  const flushTools = () => {
+    if (!tools.length) return;
+    const xs = tools;
+    tools = [];
+    flow.push(
+      <TaskDid key={`d${xs[0]!.id}`} items={xs} line={(x) => <ToolLine key={x.id} item={x} />} />,
+    );
+  };
+  const lastEnd = items.findLast((x) => x.kind === 'turn_end');
+  for (const [i, x] of items.entries()) {
     if (x.at) settledUntil(new Date(x.at).toISOString());
-    if (x.kind === 'segment')
+    if (task && x.kind === 'tool' && !x.question) {
+      if (!x.step) tools.push(x);
+      continue;
+    }
+    flushTools();
+    if (x.kind === 'brief') flow.push(<TaskBrief key={x.id} item={x} />);
+    else if (task && x.question) {
+      const answered = items.slice(i + 1).some((y) => y.kind === 'user');
+      flow.push(
+        <TaskQuestion
+          key={x.id}
+          item={x}
+          state={
+            answered
+              ? 'answered'
+              : task.state === 'stopped' || task.state === 'failed'
+                ? 'voided'
+                : task.state === 'asking'
+                  ? 'live'
+                  : 'answered'
+          }
+          busy={busy}
+          onAnswer={(a) => void run(() => m.send(a))}
+        />,
+      );
+    } else if (task?.state === 'stopped' && x === lastEnd && x.end?.reason === 'stopped')
+      flow.push(<TaskStopped key={x.id} item={x} items={items.slice(0, i)} task={task} />);
+    else if (x.kind === 'segment')
       flow.push(
         <div key={x.id} className="aic-div">
           {x.text}
@@ -476,6 +534,7 @@ export function AiConversation(p: AiConversationProps) {
     }
   }
 
+  flushTools();
   settledUntil(null);
   const s = m.streaming;
   const queued = [
@@ -488,50 +547,61 @@ export function AiConversation(p: AiConversationProps) {
 
   return (
     <main className="glass panel col grow wb-main">
-      <div className="row g10 aic-head">
-        {p.head.kind === 'main' ? (
-          <>
-            <AiOrb size={30} />
-            <div className="col grow aic-head-txt">
-              <span className="f16 w7">{t('aic.main')}</span>
-              <span className="f12 t3 ell">{t('aic.main_sub', { name: p.head.me })}</span>
-            </div>
-          </>
-        ) : (
-          <>
-            <span className="aic-ic is-lg">
-              <MessageIcon width={16} height={16} />
-            </span>
-            <div className="col grow aic-head-txt">
-              <span className="row g8">
-                <span className="f16 w7 ell">{p.head.title}</span>
-                {p.head.workItem !== null || p.head.about ? (
-                  <span className="cc-tag cc-tag-n aic-tag">
-                    {t(`aic.topic.${p.head.about ?? 'work_item'}`)}
-                  </span>
-                ) : null}
+      {p.head.kind === 'task' ? (
+        <TaskHead
+          title={p.head.title}
+          task={p.head.task}
+          busy={busy}
+          onView={p.onViewTask}
+          onStop={() => void run(() => m.stop())}
+          onGoOn={() => void run(() => m.send(t('aic.task.go_on_say')))}
+        />
+      ) : (
+        <div className="row g10 aic-head">
+          {p.head.kind === 'main' ? (
+            <>
+              <AiOrb size={30} />
+              <div className="col grow aic-head-txt">
+                <span className="f16 w7">{t('aic.main')}</span>
+                <span className="f12 t3 ell">{t('aic.main_sub', { name: p.head.me })}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="aic-ic is-lg">
+                <MessageIcon width={16} height={16} />
               </span>
-              <span className="f12 t3 ell">
-                {p.head.workItem !== null
-                  ? t('aic.topic.work_sub', { no: p.head.workItem })
-                  : p.head.about
-                    ? t(`aic.topic.${p.head.about}_sub`)
-                    : t('aic.topic.sub')}
-              </span>
-            </div>
-            {p.onOpenWorkItem ? (
-              <button
-                type="button"
-                className="cc-btn cc-btn-sm cc-btn-sec"
-                onClick={p.onOpenWorkItem}
-              >
-                <ExternalIcon width={13} height={13} />
-                {t('aic.topic.open_ticket')}
-              </button>
-            ) : null}
-          </>
-        )}
-      </div>
+              <div className="col grow aic-head-txt">
+                <span className="row g8">
+                  <span className="f16 w7 ell">{p.head.title}</span>
+                  {p.head.workItem !== null || p.head.about ? (
+                    <span className="cc-tag cc-tag-n aic-tag">
+                      {t(`aic.topic.${p.head.about ?? 'work_item'}`)}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="f12 t3 ell">
+                  {p.head.workItem !== null
+                    ? t('aic.topic.work_sub', { no: p.head.workItem })
+                    : p.head.about
+                      ? t(`aic.topic.${p.head.about}_sub`)
+                      : t('aic.topic.sub')}
+                </span>
+              </div>
+              {p.onOpenWorkItem ? (
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-sm cc-btn-sec"
+                  onClick={p.onOpenWorkItem}
+                >
+                  <ExternalIcon width={13} height={13} />
+                  {t('aic.topic.open_ticket')}
+                </button>
+              ) : null}
+            </>
+          )}
+        </div>
+      )}
       <ScrollArea className="grow aic-flow-scroll" style={{ minHeight: 0 }}>
         <div className="col g12 aic-flow">
           {m.failed && !d ? <div className="f13 t3">{t('aic.failed')}</div> : null}
@@ -634,7 +704,15 @@ export function AiConversation(p: AiConversationProps) {
             value={text}
             maxLength={100_000}
             aria-label={t('aic.ph')}
-            placeholder={t(running ? 'aic.ph_steer' : 'aic.ph')}
+            placeholder={t(
+              running
+                ? 'aic.ph_steer'
+                : task?.state === 'asking'
+                  ? 'aic.task.ph_asking'
+                  : task?.state === 'stopped'
+                    ? 'aic.task.ph_stopped'
+                    : 'aic.ph',
+            )}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
@@ -1060,15 +1138,28 @@ export function AiColleaguePage(p: {
     setPicked(s.id);
   };
   const workTicket = summary?.work_item_id ? byId.get(summary.work_item_id) : undefined;
+  // 任务的状态和步骤随回合变：每回一条、回合起停都重读一次任务详情，页头和右栏用新读到的
+  const task = useAiTask(
+    p.calls,
+    summary?.kind === 'task' ? id : null,
+    `${d?.items.length}:${d?.turn?.state}`,
+  );
+  const taskNow = task?.task ?? summary?.task ?? null;
+  useEffect(() => {
+    // 左栏的圆点和副标题跟着变
+    if (task && summary?.task && task.task.state !== summary.task.state) void reload();
+  }, [task, summary?.task, reload]);
   const head: AiConversationProps['head'] =
     !summary || summary.kind === 'main'
       ? { kind: 'main', me: p.me }
-      : {
-          kind: 'topic',
-          title: summary.title ?? t('aic.topic.untitled'),
-          workItem: summary.work_item_id ? (workItemOf(summary) ?? '') : null,
-          about: summary.about?.kind ?? null,
-        };
+      : summary.kind === 'task' && taskNow
+        ? { kind: 'task', title: summary.title ?? t('aic.topic.untitled'), task: taskNow }
+        : {
+            kind: 'topic',
+            title: summary.title ?? t('aic.topic.untitled'),
+            workItem: summary.work_item_id ? (workItemOf(summary) ?? '') : null,
+            about: summary.about?.kind ?? null,
+          };
   const used = model.detail && head.kind === 'topic' ? refsUsed(model.detail.items) : [];
   const here = useThisComputer(p.thisComputer);
   const pc = useMyComputer(p.calls, here ? `${here.state}:${here.mode}` : null);
@@ -1076,6 +1167,8 @@ export function AiColleaguePage(p: {
   /** 画面窗开着：一打开就接手的是 true */
   const [viewing, setViewing] = useState<boolean | null>(null);
   const running = !!d?.turn;
+  /** 看画面的是哪台：任务看它自己的电脑，别的会话看我的电脑 */
+  const shown = head.kind === 'task' ? (task?.computer ?? null) : pc;
 
   return (
     <>
@@ -1095,6 +1188,7 @@ export function AiColleaguePage(p: {
           model={model}
           head={head}
           onOpenWorkItem={workTicket ? () => p.onOpenTicket(workTicket.id) : undefined}
+          onViewTask={task?.computer ? () => setViewing(false) : undefined}
           suggestions={head.kind === 'main' ? suggestionsOf(t) : undefined}
           onForked={(next) => {
             void reload();
@@ -1114,7 +1208,16 @@ export function AiColleaguePage(p: {
       )}
       {first ? null : (
         <aside className="glass panel col g12 wb-rail aic-rail">
-          {head.kind === 'main' ? (
+          {head.kind === 'task' ? (
+            task ? (
+              <TaskRail
+                detail={task}
+                ticket={workTicket}
+                onOpenTicket={p.onOpenTicket}
+                onOpenSession={setPicked}
+              />
+            ) : null
+          ) : head.kind === 'main' ? (
             <Decisions
               sessions={list.items ?? []}
               tickets={p.tickets}
@@ -1124,33 +1227,37 @@ export function AiColleaguePage(p: {
           ) : d?.approvals.length ? (
             <TopicDecisions cards={d.approvals} />
           ) : null}
-          {head.kind === 'topic' && workTicket ? (
+          {head.kind === 'task' ? null : head.kind === 'topic' && workTicket ? (
             <WorkItemCard ticket={workTicket} onOpen={() => p.onOpenTicket(workTicket.id)} />
           ) : null}
-          {g && counted ? <AiGuardToday guard={g} onBlocked={p.onBlocked} /> : null}
-          {g?.settled.length ? <AiSettledCards items={g.settled} /> : null}
-          <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
-          {used.length ? <RefsUsed refs={used} /> : null}
-          <MyComputerCard
-            pc={pc}
-            aiUsing={running}
-            onView={setViewing}
-            here={
-              p.thisComputer && here
-                ? {
-                    platform: p.thisComputer.platform,
-                    status: here,
-                    onOpen: () => setRegistering(true),
-                  }
-                : undefined
-            }
-          />
+          {head.kind === 'task' ? null : (
+            <>
+              {g && counted ? <AiGuardToday guard={g} onBlocked={p.onBlocked} /> : null}
+              {g?.settled.length ? <AiSettledCards items={g.settled} /> : null}
+              <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
+              {used.length ? <RefsUsed refs={used} /> : null}
+              <MyComputerCard
+                pc={pc}
+                aiUsing={running}
+                onView={setViewing}
+                here={
+                  p.thisComputer && here
+                    ? {
+                        platform: p.thisComputer.platform,
+                        status: here,
+                        onOpen: () => setRegistering(true),
+                      }
+                    : undefined
+                }
+              />
+            </>
+          )}
         </aside>
       )}
-      {pc && viewing !== null ? (
+      {shown && viewing !== null ? (
         <ComputerViewDialog
           calls={p.calls}
-          pc={pc}
+          pc={shown}
           takeOver={viewing}
           items={d?.items ?? []}
           running={running}

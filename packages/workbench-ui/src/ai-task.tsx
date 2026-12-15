@@ -1,0 +1,639 @@
+// AI 同事的任务（docs/06 §16.2 D6；定稿图 PC-AI同事-任务详情、PC-AI同事-任务已停止）：会话头上的状态和步骤、
+// 对话里的任务单 / 做过的事 / 提问 / 停之前做到哪了，右栏的来源、代码改动、验收检查、这个任务的电脑。
+// 状态和步骤都是服务端按记录推算的（AiTaskSummary），这里只管怎么显示。
+import type {
+  AiItem,
+  AiTaskDetail,
+  AiTaskState,
+  AiTaskStep,
+  AiTaskSummary,
+  TicketSummary,
+} from '@cloudcraft/core-protocol';
+import { AI_TASK_STEPS } from '@cloudcraft/core-protocol';
+import {
+  CheckIcon,
+  CloseIcon,
+  CodeIcon,
+  EyeIcon,
+  FileIcon,
+  HelpIcon,
+  LoaderIcon,
+  MessageQuestionIcon,
+  MonitorIcon,
+  PlayIcon,
+  ShieldIcon,
+  TerminalIcon,
+  useT,
+  type Translate,
+} from '@cloudcraft/ui-kit';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { AiCalls } from './ai-data.ts';
+import { tOr } from './ai-cards.tsx';
+import { lookOf } from './ai-computer.tsx';
+import { ticketNo } from './ai-colleague-map.ts';
+import { shortTime } from './ticket-map.ts';
+
+const OF = AI_TASK_STEPS.length;
+
+/** 停在第几步（从 1 数）：等人审核算最后一步；还没报步骤的算第一步 */
+export const stepAt = (x: AiTaskSummary): number =>
+  x.state === 'review' ? OF : AI_TASK_STEPS.indexOf(x.step ?? 'read') + 1;
+
+const minutes = (from: string, to: Date) =>
+  Math.max(0, Math.round((to.getTime() - new Date(from).getTime()) / 60_000));
+
+const TAG: Record<AiTaskState, string> = {
+  stopped: 'r',
+  failed: 'r',
+  cancelled: 'n',
+  done: 'g',
+  review: 'b',
+  asking: 'o',
+  queued: 'o',
+  stuck: 'o',
+  running: 't',
+};
+const DOT: Record<AiTaskState, string> = {
+  stopped: ' is-stop',
+  failed: ' is-stop',
+  cancelled: ' is-off',
+  done: ' is-off',
+  review: '',
+  asking: ' is-ask',
+  queued: ' is-ask',
+  stuck: ' is-ask',
+  running: ' is-run',
+};
+
+/** 左栏任务行前面的圆点 */
+export function TaskDot({ task }: { task: AiTaskSummary }) {
+  return (
+    <span className="aic-dotbox">
+      <i className={`aic-dot${DOT[task.state]}`} />
+    </span>
+  );
+}
+
+/** 左栏任务行的第二行：在问你 · 停在第 3 / 6 步 */
+export function taskSub(x: AiTaskSummary, t: Translate, now = new Date()): string {
+  const n = stepAt(x);
+  if (x.state === 'stopped' && x.stopped_at)
+    return t('aic.task.list.stopped', { at: shortTime(x.stopped_at, t) });
+  if (x.state === 'stuck')
+    return t('aic.task.list.stuck', { m: minutes(x.last_activity_at ?? x.started_at, now) });
+  if (x.state === 'asking' || x.state === 'running')
+    return t(`aic.task.list.${x.state}`, { n, of: OF });
+  return t(`aic.task.state.${x.state}`);
+}
+
+// ---------- 会话头 ----------
+
+export function TaskHead(p: {
+  title: string;
+  task: AiTaskSummary;
+  busy: boolean;
+  /** 这个任务有电脑才能看画面 */
+  onView?: () => void;
+  onStop: () => void;
+  onGoOn: () => void;
+}) {
+  const t = useT();
+  const x = p.task;
+  const now = new Date();
+  const stopped = x.state === 'stopped' || x.state === 'failed';
+  const ended = stopped || x.state === 'done' || x.state === 'cancelled';
+  const sub = [
+    <span key="o" className="t2 w6">
+      {t('aic.task.head.owner', { owner: x.owner_name })}
+    </span>,
+    t('aic.task.head.proxy'),
+    ...(stopped && x.stopped_at
+      ? [
+          t('aic.task.head.stopped_at', { at: shortTime(x.stopped_at, t) }),
+          t('aic.task.head.ran_total', { m: minutes(x.started_at, new Date(x.stopped_at)) }),
+        ]
+      : [
+          x.last_activity_at
+            ? t('aic.task.head.last', { at: shortTime(x.last_activity_at, t) })
+            : null,
+          t('aic.task.head.ran', { m: minutes(x.started_at, now) }),
+        ]),
+  ].filter(Boolean);
+  return (
+    <>
+      <div className="row g10 aic-head is-task">
+        <span className={`aic-ic is-lg aic-task-ic is-${x.state}`}>
+          {x.state === 'asking' ? (
+            <MessageQuestionIcon width={16} height={16} />
+          ) : (
+            <CodeIcon width={16} height={16} />
+          )}
+        </span>
+        <div className="col grow aic-head-txt">
+          <span className="row g8">
+            <span className="f16 w7 ell">{p.title}</span>
+            <span className={`cc-tag cc-tag-${TAG[x.state]} aic-tag`}>
+              {t(`aic.task.state.${x.state}`)}
+            </span>
+          </span>
+          <span className="f12 t3 ell">
+            {sub.map((s, i) => (
+              <span key={i}>
+                {i ? ' · ' : ''}
+                {s}
+              </span>
+            ))}
+          </span>
+        </div>
+        {p.onView ? (
+          <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onView}>
+            <EyeIcon width={13} height={13} />
+            {t('aic.task.view')}
+          </button>
+        ) : null}
+        {stopped ? (
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm cc-btn-pri"
+            disabled={p.busy}
+            onClick={p.onGoOn}
+          >
+            <PlayIcon width={13} height={13} />
+            {t('aic.task.go_on')}
+          </button>
+        ) : ended ? null : (
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm cc-btn-red"
+            disabled={p.busy}
+            onClick={p.onStop}
+          >
+            {t('aic.task.stop_btn')}
+          </button>
+        )}
+      </div>
+      <TaskSteps task={x} />
+    </>
+  );
+}
+
+/** 步骤条：前四步 AI 报，后两步是系统检查和人审核 */
+function TaskSteps({ task }: { task: AiTaskSummary }) {
+  const t = useT();
+  const at = stepAt(task) - 1;
+  const done = task.state === 'done';
+  const cells: ReactNode[] = [];
+  AI_TASK_STEPS.forEach((s: AiTaskStep, i) => {
+    const name = t(`aic.task.step.${s}`);
+    const st =
+      done || i < at
+        ? 'ok'
+        : i > at
+          ? 'todo'
+          : task.state === 'asking'
+            ? 'ask'
+            : task.state === 'stopped' || task.state === 'failed'
+              ? 'stop'
+              : 'run';
+    if (i) cells.push(<span key={`b${i}`} className={`aic-step-bar${i <= at ? ' is-ok' : ''}`} />);
+    cells.push(
+      <span key={s} className={`row g6 f12 aic-step is-${st}`}>
+        <span className="aic-step-ck">
+          {st === 'ok' ? (
+            <CheckIcon width={11} height={11} strokeWidth={2.6} />
+          ) : st === 'ask' ? (
+            <HelpIcon width={12} height={12} />
+          ) : st === 'stop' ? (
+            <CloseIcon width={10} height={10} />
+          ) : st === 'run' ? (
+            <LoaderIcon width={11} height={11} className="aic-spin" />
+          ) : null}
+        </span>
+        {st === 'ask'
+          ? t('aic.task.step_ask', { step: name })
+          : st === 'stop'
+            ? t('aic.task.step_stop', { step: name })
+            : name}
+      </span>,
+    );
+  });
+  return <div className="row g10 aic-steps">{cells}</div>;
+}
+
+// ---------- 对话里 ----------
+
+/** 任务单：会话的第一条，系统按工作项拼的；AI 补充的单独标出 */
+export function TaskBrief({ item }: { item: AiItem }) {
+  const t = useT();
+  const b = item.brief;
+  if (!b) return null;
+  const at = shortTime(b.at, t);
+  return (
+    <div className="card flat col aic-brief">
+      <div className="row g8">
+        <span className="f13 w7 grow">{t('aic.task.brief')}</span>
+        <span className="f12 t3">
+          {b.work_item
+            ? t('aic.task.brief_from', {
+                kind: t(`aic.task.kind.${b.work_item.kind}`),
+                no: b.work_item.no,
+                at,
+              })
+            : at}
+        </span>
+      </div>
+      <div className="f13 t2 aic-brief-txt">{b.goal}</div>
+      {b.ai_notes ? (
+        <div className="f12 t3 aic-brief-txt">{t('aic.task.brief_ai', { text: b.ai_notes })}</div>
+      ) : null}
+    </div>
+  );
+}
+
+const READS = new Set(['computer_read_file', 'computer_list_files', 'computer_search']);
+
+/** 一串工具调用里的事实：看了几个文件、改了几个文件几行、跑了几条命令 */
+export function didOf(items: AiItem[]) {
+  const read = new Set<string>();
+  const changed = new Map<string, { added: number; removed: number }>();
+  let runs = 0;
+  let failedRuns = 0;
+  let pending = 0;
+  const rest: AiItem[] = [];
+  for (const x of items) {
+    if (x.change) {
+      const c = changed.get(x.change.path) ?? { added: 0, removed: 0 };
+      c.added += x.change.added;
+      c.removed += x.change.removed;
+      changed.set(x.change.path, c);
+    } else if (x.command) {
+      runs += 1;
+      if (x.command.exit_code === null) pending += 1;
+      else if (x.command.exit_code !== 0) failedRuns += 1;
+    } else if (READS.has(x.tool?.name ?? '') && !x.tool?.failed) read.add(String(x.id));
+    else rest.push(x);
+  }
+  const lines = [...changed.values()];
+  return {
+    read: read.size,
+    changed: changed.size,
+    added: lines.reduce((n, c) => n + c.added, 0),
+    removed: lines.reduce((n, c) => n + c.removed, 0),
+    runs,
+    failedRuns,
+    pending,
+    rest,
+  };
+}
+
+function DidRow(p: { icon: ReactNode; what: string; sub?: string }) {
+  return (
+    <div className="row g8 aic-did-row">
+      <span className="aic-did-ic">{p.icon}</span>
+      <span className="f13 w6">{p.what}</span>
+      {p.sub ? <span className="f12 t3 grow ell">{p.sub}</span> : null}
+    </div>
+  );
+}
+
+/** 连在一起的几次工具调用收成一块：看了几个文件、改了几个文件、跑了几条命令；别的工具照常一行 */
+export function TaskDid({ items, line }: { items: AiItem[]; line: (x: AiItem) => ReactNode }) {
+  const t = useT();
+  const d = didOf(items);
+  const rows: ReactNode[] = [];
+  if (d.read)
+    rows.push(
+      <DidRow
+        key="r"
+        icon={<FileIcon width={14} height={14} />}
+        what={t('aic.task.did.read', { n: d.read })}
+      />,
+    );
+  if (d.changed)
+    rows.push(
+      <DidRow
+        key="c"
+        icon={<CodeIcon width={14} height={14} />}
+        what={t('aic.task.did.change', { n: d.changed })}
+        sub={t('aic.task.did.lines', { a: d.added, r: d.removed })}
+      />,
+    );
+  if (d.runs)
+    rows.push(
+      <DidRow
+        key="t"
+        icon={<TerminalIcon width={14} height={14} />}
+        what={t('aic.task.did.run', { n: d.runs })}
+        sub={
+          d.pending
+            ? t('aic.task.did.run_pending')
+            : d.failedRuns
+              ? t('aic.task.did.run_failed', { n: d.failedRuns })
+              : t('aic.task.did.run_ok')
+        }
+      />,
+    );
+  return (
+    <>
+      {rows.length ? <div className="col aic-did">{rows}</div> : null}
+      {d.rest.map(line)}
+    </>
+  );
+}
+
+/** AI 停下来问人：还没答的是一张卡，点个回答就发出去；停了以后作废；答过的收成一行 */
+export function TaskQuestion(p: {
+  item: AiItem;
+  /** live：还在等这个回答；voided：任务停了，不用答了 */
+  state: 'live' | 'voided' | 'answered';
+  busy: boolean;
+  onAnswer: (text: string) => void;
+}) {
+  const t = useT();
+  const q = p.item.question;
+  if (!q) return null;
+  if (p.state === 'voided')
+    return (
+      <div className="card flat col aic-q is-voided">
+        <div className="row g8">
+          <HelpIcon width={15} height={15} />
+          <span className="f14 w6 grow aic-q-gone">{q.text}</span>
+          <span className="cc-tag cc-tag-n aic-tag">{t('aic.task.q.voided')}</span>
+        </div>
+        <div className="f12 t3">{t('aic.task.q.voided_sub')}</div>
+      </div>
+    );
+  if (p.state === 'answered')
+    return (
+      <div className="row g6 f12 t3 aic-tool">
+        <HelpIcon width={12} height={12} />
+        {t('aic.task.q.asked', { q: q.text })}
+      </div>
+    );
+  return (
+    <div className="card col aic-q">
+      <div className="row g8">
+        <span className="aic-card-ic is-orange">
+          <HelpIcon width={15} height={15} />
+        </span>
+        <span className="f15 w7 grow">{q.text}</span>
+        {p.item.at ? <span className="f12 t3">{shortTime(p.item.at, t)}</span> : null}
+      </div>
+      {q.why ? <div className="f13 t2 aic-brief-txt">{q.why}</div> : null}
+      <div className="row g8 aic-q-acts">
+        {q.options.map((o) => (
+          <button
+            key={o}
+            type="button"
+            className="aic-qr"
+            disabled={p.busy}
+            onClick={() => p.onAnswer(o)}
+          >
+            {o}
+          </button>
+        ))}
+        <span className="grow" />
+        <span className="f12 t3">{t('aic.task.q.hint')}</span>
+      </div>
+    </div>
+  );
+}
+
+/** 已停止 · 停之前做到哪了：已完成 / 没做 / 不确定，都按记录算，不由 AI 说 */
+export function TaskStopped(p: { item: AiItem; items: AiItem[]; task: AiTaskSummary }) {
+  const t = useT();
+  const e = p.item.end;
+  if (!e) return null;
+  const d = didOf(p.items.filter((x) => x.kind === 'tool'));
+  const tool = (name: string) => tOr(t, `aic.tool.${name}`, 'aic.tool.other');
+  const done: ReactNode[] = [];
+  if (d.read)
+    done.push(
+      <DidRow
+        key="r"
+        icon={<FileIcon width={14} height={14} />}
+        what={t('aic.task.did.read', { n: d.read })}
+      />,
+    );
+  if (d.changed)
+    done.push(
+      <DidRow
+        key="c"
+        icon={<CodeIcon width={14} height={14} />}
+        what={t('aic.task.did.change', { n: d.changed })}
+        sub={t('aic.task.stop.uncommitted')}
+      />,
+    );
+  if (d.runs - d.pending)
+    done.push(
+      <DidRow
+        key="t"
+        icon={<TerminalIcon width={14} height={14} />}
+        what={t('aic.task.did.run', { n: d.runs - d.pending })}
+      />,
+    );
+  // 没做：排着没开始的调用，和还没走到的自测、系统检查
+  const at = AI_TASK_STEPS.indexOf(p.task.step ?? 'read');
+  const notDone: ReactNode[] = [
+    ...e.calls
+      .filter((c) => c.outcome === 'not_run')
+      .map((c, i) => (
+        <DidRow
+          key={`n${i}`}
+          icon={<TerminalIcon width={14} height={14} />}
+          what={tool(c.tool)}
+          sub={t('aic.task.stop.not_started')}
+        />
+      )),
+    ...(['self_test', 'check'] as const)
+      .filter((s) => AI_TASK_STEPS.indexOf(s) > at)
+      .map((s) => (
+        <DidRow
+          key={s}
+          icon={
+            s === 'check' ? (
+              <ShieldIcon width={14} height={14} />
+            ) : (
+              <EyeIcon width={14} height={14} />
+            )
+          }
+          what={t(`aic.task.step.${s}`)}
+        />
+      )),
+  ];
+  const unsure = e.calls.filter((c) => c.outcome === 'in_doubt');
+  return (
+    <div className="card col aic-stopcard">
+      <div className="row g8">
+        <span className="aic-card-ic is-red">
+          <i className="aic-stop-sq" />
+        </span>
+        <span className="f15 w7 grow">{t('aic.task.stop.title')}</span>
+        {p.item.at ? <span className="f12 t3">{shortTime(p.item.at, t)}</span> : null}
+      </div>
+      <div className="row g10 aic-stop-cols">
+        <div className="col aic-stop-col is-done">
+          <span className="f12 w7">{t('aic.task.stop.done')}</span>
+          {done.length ? done : <span className="f12 t3">{t('aic.task.stop.nothing')}</span>}
+        </div>
+        <div className="col aic-stop-col">
+          <span className="f12 w7">{t('aic.task.stop.not_done')}</span>
+          {notDone.length ? notDone : <span className="f12 t3">{t('aic.task.stop.nothing')}</span>}
+        </div>
+        {unsure.length ? (
+          <div className="col aic-stop-col is-unsure">
+            <span className="f12 w7">{t('aic.task.stop.unsure')}</span>
+            {unsure.map((c, i) => (
+              <DidRow
+                key={i}
+                icon={<TerminalIcon width={14} height={14} />}
+                what={tool(c.tool)}
+                sub={t('aic.task.stop.in_flight')}
+              />
+            ))}
+            <span className="f12 t2 aic-brief-txt">{t('aic.task.stop.unsure_sub')}</span>
+          </div>
+        ) : null}
+      </div>
+      <div className="f12 t2">{t('aic.task.stop.foot')}</div>
+    </div>
+  );
+}
+
+// ---------- 右栏 ----------
+
+/** 任务详情右栏要的那份：会话、回合、条目数变了就重读 */
+export function useAiTask(calls: AiCalls, sessionId: string | null, key: string) {
+  const [got, setGot] = useState<{ id: string; detail: AiTaskDetail } | null>(null);
+  useEffect(() => {
+    if (!sessionId) return setGot(null);
+    let live = true;
+    calls.task(sessionId).then(
+      (detail) => live && setGot({ id: sessionId, detail }),
+      () => live && setGot(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [calls, sessionId, key]);
+  // 换到别的任务时，上一个任务的还没换掉：不拿出来
+  return got && got.id === sessionId ? got.detail : null;
+}
+
+export function TaskRail(p: {
+  detail: AiTaskDetail;
+  ticket: TicketSummary | undefined;
+  onOpenTicket: (id: string) => void;
+  onOpenSession: (id: string) => void;
+}) {
+  const t = useT();
+  const { task, brief, changes, computer, subtasks } = p.detail;
+  const w = brief?.work_item ?? null;
+  const stopped = task.state === 'stopped' || task.state === 'failed';
+  const pc = computer ? lookOf(computer, task.state === 'running', t) : null;
+  return (
+    <>
+      {w ? (
+        <div className="card aic-mini">
+          <div className="wb-mini row g6">
+            <span className="grow">{t('aic.task.src.title')}</span>
+            <button
+              type="button"
+              className="f12 wb-link rv-plain"
+              onClick={() => p.onOpenTicket(w.id)}
+            >
+              {t(`aic.task.src.open_${w.kind}`)}
+            </button>
+          </div>
+          <div className="row g10">
+            <span className="aic-dec-ic is-blue">
+              <FileIcon width={15} height={15} />
+            </span>
+            <span className="col grow aic-row-txt">
+              <span className="f13 w6 ell">
+                {p.ticket ? ticketNo(p.ticket) : w.no} {w.title}
+              </span>
+              <span className="f12 t3 ell">{t(`aic.task.kind.${w.kind}`)}</span>
+            </span>
+          </div>
+        </div>
+      ) : null}
+      <div className="card aic-mini">
+        <div className="wb-mini">{t('aic.task.changes')}</div>
+        {changes.length ? (
+          changes.map((c) => (
+            <div key={c.repo} className="wb-kv aic-pc-kv">
+              <span className="t2 ell">{c.repo || t('aic.task.changes_root')}</span>
+              <span className="f12 t3">
+                {t('aic.task.changes_row', { n: c.files, a: c.added, r: c.removed })}
+              </span>
+            </div>
+          ))
+        ) : (
+          <span className="f12 t3">{t('aic.task.changes_none')}</span>
+        )}
+      </div>
+      <div className="card aic-mini">
+        <div className="wb-mini row g6">
+          <span className="grow">{t('aic.task.checks')}</span>
+          <span className="f12 t3">
+            {t(
+              p.detail.checks_run
+                ? 'aic.task.checks_ran'
+                : stopped
+                  ? 'aic.task.checks_stopped'
+                  : 'aic.task.checks_not_yet',
+            )}
+          </span>
+        </div>
+        {stopped ? (
+          <span className="f12 t3">{t('aic.task.checks_later')}</span>
+        ) : (
+          <>
+            {brief?.acceptance.length ? (
+              brief.acceptance.map((a) => (
+                <div key={a} className="row g8 aic-chk">
+                  <span className="aic-chk-o" />
+                  <span className="f13 t2">{a}</span>
+                </div>
+              ))
+            ) : (
+              <span className="f12 t3">{t('aic.task.checks_none')}</span>
+            )}
+            <div className="f12 t3 aic-chk-foot">{t('aic.task.checks_foot')}</div>
+          </>
+        )}
+      </div>
+      {subtasks.length ? (
+        <div className="card aic-mini">
+          <div className="wb-mini">{t('aic.task.subtasks', { n: subtasks.length })}</div>
+          {subtasks.map((s) => (
+            <button
+              key={s.session_id}
+              type="button"
+              className="wb-kv aic-pc-kv rv-plain aic-sub-row"
+              onClick={() => p.onOpenSession(s.session_id)}
+            >
+              <span className="t2 ell">{s.title ?? t('aic.topic.untitled')}</span>
+              <span className={`cc-tag cc-tag-${TAG[s.state]} aic-tag`}>
+                {t(`aic.task.state.${s.state}`)}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="card aic-mini">
+        <div className="wb-mini">{t('aic.task.pc')}</div>
+        <div className="row g10">
+          <span className={`ic-box aic-pc-ic is-${pc?.tone ?? 'gray'}`}>
+            <MonitorIcon width={16} height={16} />
+          </span>
+          <span className="col grow aic-row-txt">
+            <span className="f13 w6">{pc ? pc.title : t('aic.task.pc_none')}</span>
+            <span className="f12 t3">{pc ? pc.sub : t('aic.task.pc_none_sub')}</span>
+          </span>
+        </div>
+      </div>
+    </>
+  );
+}
