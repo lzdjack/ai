@@ -74,6 +74,13 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
     }
   }
 
+  /** 删掉容器并等它真没了：`--rm` 的自动删除和这里的删除会撞上，撞上时 docker 先报错、过一会儿才删完 */
+  async function gone(ref: string) {
+    await docker(['rm', '-f', ref]).catch(() => undefined);
+    for (let i = 0; i < 100 && (await status(ref)) !== 'missing'; i++)
+      await new Promise((r) => setTimeout(r, 200));
+  }
+
   return {
     name: 'docker',
     capabilities: () => caps,
@@ -83,7 +90,7 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       if ((await status(ref)) === 'running') return ref;
       await ensureImage();
       // a container that stopped (its executor ended) goes; the volumes stay
-      await docker(['rm', '-f', ref]).catch(() => undefined);
+      await gone(ref);
       const v = volumes(ref);
       for (const name of Object.values(v))
         await docker(['volume', 'create', '--label', `${COMPUTER_LABEL}=${envId}`, name]);
@@ -136,10 +143,10 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       return ref;
     },
     async suspend(ref) {
-      await docker(['rm', '-f', ref]).catch(() => undefined);
+      await gone(ref);
     },
     async destroy(ref) {
-      await docker(['rm', '-f', ref]).catch(() => undefined);
+      await gone(ref);
       await docker(['volume', 'rm', '-f', ...Object.values(volumes(ref))]);
     },
   };
