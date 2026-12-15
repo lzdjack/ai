@@ -1,7 +1,7 @@
 // The task doing a round's AI step (06 §16.2 D6), played in scenario tests in place of a model: the
 // task pushes through the Git proxy (a git_pushes row) and asks for the checks (requestCheck).
 import crypto from 'node:crypto';
-import type { DiagnosisCategory } from '@cloudcraft/core-protocol';
+import type { AiClaim, DiagnosisCategory } from '@cloudcraft/core-protocol';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../src/db/client.ts';
 import type { Plan } from '../src/orchestrator/advance.ts';
@@ -19,6 +19,8 @@ export interface TaskPlay {
    */
   acceptance?: AcceptanceSubmission;
   delivery?: Record<string, unknown>;
+  /** the explanation, each sentence with the checks it cites; by default one sentence citing the repro */
+  claims?: AiClaim[];
   changes?: { repo: string; head_sha: string; [k: string]: unknown }[];
   touched_tests?: string[];
   /** no code has to change (06 §5.7 no_code_fix) */
@@ -147,6 +149,9 @@ export async function playTask(su: pg.Client, db: Db, flowId: string, fix: TaskP
         summary: d?.summary ?? String(w.summary ?? ''),
         verification: String(w.verification ?? ''),
         repro_tests: d?.repro_tests ?? (w.repro_tests as string[] | undefined) ?? [],
+        claims: fix.claims ?? [
+          { text: String(w.root_cause ?? 'fixed'), cites: ['before', 'after'] },
+        ],
         ...(d
           ? {
               diagnosis: {

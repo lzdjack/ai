@@ -1,7 +1,16 @@
 // AI 同事的任务（docs/06 §16.2 D6）：任务单、任务卡上的状态、任务详情右栏。要进仓库的改动一律是任务：任务有自己的
 // 会话和电脑，负责人是人，AI 是代办；状态由系统按记录推算，模型报不了。
 import { Type, type Static } from 'typebox';
-import { AI_TASK_STATES, AI_TASK_STEPS } from './ai-colleague.ts';
+import {
+  ACCEPTANCE_CHECK_AUTHORS,
+  ACCEPTANCE_CHECK_KINDS,
+  AI_CLAIM_CITES,
+  AI_CLAIM_UNVERIFIED,
+  AI_TASK_STATES,
+  AI_TASK_STEPS,
+  GATE_LEVELS,
+  GATE_RESULTS,
+} from './ai-colleague.ts';
 import { ComputerSummary } from './computer.ts';
 import { Nullable } from './schema-kit.ts';
 
@@ -83,6 +92,88 @@ export const AiTaskRepoChange = Type.Object({
 });
 export type AiTaskRepoChange = Static<typeof AiTaskRepoChange>;
 
+/** AI 说明里的一句话和它引用的检查项（请求检查时交，§16.12 第 8 步） */
+export const AiClaim = Type.Object({
+  text: Type.String({ minLength: 1, maxLength: 1000 }),
+  cites: Type.Array(Type.Enum([...AI_CLAIM_CITES]), { maxItems: 6 }),
+});
+export type AiClaim = Static<typeof AiClaim>;
+
+/** 检查运行器记下的一项检查（evidence_items）；no 是这次判定里的证据编号，从 1 数 */
+export const AiEvidence = Type.Object({
+  no: Type.Integer({ minimum: 1 }),
+  id: uuid,
+  kind: Type.String(),
+  repo: Type.String(),
+  ok: Type.Boolean(),
+  commit_sha: Type.String(),
+  command: Type.String(),
+  exit_code: Nullable(Type.Integer()),
+  /** 输出在哪：回放那一步的日志文件和段落 */
+  log_ref: Nullable(Type.String()),
+  producer: Type.String(),
+  at: Type.String(),
+});
+export type AiEvidence = Static<typeof AiEvidence>;
+
+/**
+ * 一轮做完的结果（§16.12 第 7～9 步，定稿图 PC-AI同事-结果卡）：系统的判定在上，AI 的说明在下，每句按引用核对过。
+ * 判定和证据只有检查运行器写，这里只读。
+ */
+export const AiTaskResult = Type.Object({
+  verdict_id: uuid,
+  result: Type.Enum([...GATE_RESULTS]),
+  level: Type.Enum([...GATE_LEVELS]),
+  /** 判 needs_human / fail 的原因（check-runner judge 的 reasons） */
+  reasons: Type.Array(Type.String()),
+  /** 判定绑定的提交（多仓库是「仓库@提交」排好） */
+  commit: Type.String(),
+  checked_at: Type.String(),
+  round_no: Type.Integer(),
+  ticket_id: uuid,
+  evidence: Type.Array(AiEvidence),
+  /** AI 的说明：引用对到证据编号；对不上的给原因 */
+  claims: Type.Array(
+    Type.Object({
+      text: Type.String(),
+      evidence: Type.Array(Type.Integer()),
+      unverified: Nullable(Type.Enum([...AI_CLAIM_UNVERIFIED])),
+    }),
+  ),
+  /** 改了哪些文件；protected：碰了受保护的（原有测试、验收检查） */
+  files: Type.Array(
+    Type.Object({
+      path: Type.String(),
+      added: Type.Integer(),
+      removed: Type.Integer(),
+      protected: Type.Boolean(),
+    }),
+  ),
+  /** 二次审查的第一条疑点：只提醒，不改判定 */
+  second_review: Nullable(Type.String()),
+  /** 这一轮走到哪：等审核、等合入、等发测试、等复测、修好了、被打回 */
+  stage: Type.Enum(['review', 'merge', 'release', 'retest', 'fixed', 'rejected']),
+  /** 验收检查（Bug 是复现检查）：谁写的、谁确认的；need_confirm：审核通过前要有人确认 */
+  acceptance: Nullable(
+    Type.Object({
+      id: uuid,
+      kind: Type.Enum([...ACCEPTANCE_CHECK_KINDS]),
+      author_kind: Type.Enum([...ACCEPTANCE_CHECK_AUTHORS]),
+      expected: Type.String(),
+      tests: Type.Array(Type.String()),
+      confirmed_by: Nullable(Type.String()),
+      confirmed_at: Nullable(Type.String()),
+      need_confirm: Type.Boolean(),
+      version: Type.Integer(),
+    }),
+  ),
+});
+export type AiTaskResult = Static<typeof AiTaskResult>;
+
+/** 确认验收检查：按版本确认，内容换过的要重新看 */
+export const ConfirmAcceptanceRequest = Type.Object({ version: Type.Integer({ minimum: 1 }) });
+export type ConfirmAcceptanceRequest = Static<typeof ConfirmAcceptanceRequest>;
+
 /** 任务详情右栏：来源、代码改动、验收检查、这个任务的电脑、子任务 */
 export const AiTaskDetail = Type.Object({
   task: AiTaskSummary,
@@ -90,6 +181,8 @@ export const AiTaskDetail = Type.Object({
   changes: Type.Array(AiTaskRepoChange),
   /** 验收检查跑过没有：由检查运行器来跑（§16.12），没跑过时列任务单上的验收标准 */
   checks_run: Type.Boolean(),
+  /** 最近一次判定的结果卡；还没判过为空 */
+  result: Nullable(AiTaskResult),
   /** 这个任务的电脑：还没用过电脑为空 */
   computer: Nullable(ComputerSummary),
   subtasks: Type.Array(

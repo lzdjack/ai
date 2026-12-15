@@ -84,6 +84,7 @@ import {
   taskSub,
   useAiTask,
 } from './ai-task.tsx';
+import { TaskResultCard } from './ai-result.tsx';
 import { shortTime } from './ticket-map.ts';
 
 const KIND = { look: 'b', do: 'p', why: 't' } as const;
@@ -337,6 +338,8 @@ export interface AiConversationProps {
   onDecided?: () => void;
   /** 答过、过期、作废的卡：按时间插在对话里，收成一行 */
   settled?: AiSettledCard[];
+  /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
+  result?: ReactNode;
 }
 
 export function AiConversation(p: AiConversationProps) {
@@ -618,6 +621,7 @@ export function AiConversation(p: AiConversationProps) {
             </div>
           ) : null}
           {flow}
+          {p.result}
           {running ? (
             <div className="col g8">
               <AiLine>{t('aic.answering')}</AiLine>
@@ -1139,10 +1143,12 @@ export function AiColleaguePage(p: {
   };
   const workTicket = summary?.work_item_id ? byId.get(summary.work_item_id) : undefined;
   // 任务的状态和步骤随回合变：每回一条、回合起停都重读一次任务详情，页头和右栏用新读到的
+  /** 确认了验收检查：右栏重读 */
+  const [taskRev, setTaskRev] = useState(0);
   const task = useAiTask(
     p.calls,
     summary?.kind === 'task' ? id : null,
-    `${d?.items.length}:${d?.turn?.state}`,
+    `${d?.items.length}:${d?.turn?.state}:${taskRev}`,
   );
   const taskNow = task?.task ?? summary?.task ?? null;
   useEffect(() => {
@@ -1204,6 +1210,15 @@ export function AiColleaguePage(p: {
             p.onChanged();
           }}
           settled={g?.settled}
+          result={
+            head.kind === 'task' && task?.result ? (
+              <TaskResultCard
+                result={task.result}
+                bug={task.brief?.work_item?.kind === 'bug'}
+                onOpenTicket={p.onOpenTicket}
+              />
+            ) : undefined
+          }
         />
       )}
       {first ? null : (
@@ -1215,6 +1230,10 @@ export function AiColleaguePage(p: {
                 ticket={workTicket}
                 onOpenTicket={p.onOpenTicket}
                 onOpenSession={setPicked}
+                onConfirmAcceptance={async (aid, version) => {
+                  await p.calls.confirmAcceptance(aid, version);
+                  setTaskRev((n) => n + 1);
+                }}
               />
             ) : null
           ) : head.kind === 'main' ? (

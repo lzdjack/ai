@@ -124,6 +124,7 @@ import { currentWorkflow, graphOfVersion } from './workflow-service.ts';
 import { workspaceRiskRules } from './scoped-config-service.ts';
 import { attachmentsFor } from './evidence-service.ts';
 import { policyVersion, recordVerdict, type CheckRun } from './check-runner.ts';
+import { acceptanceOfItem, latestVerdict, needsAcceptanceConfirm, roundTask } from './ai-result.ts';
 import { grants } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -1348,6 +1349,18 @@ export async function reviewIn(
   const failed = (round.deliveryPayload as DeliveryCard).checks.some((c) => !c.ok);
   if (approve && failed && !req.accept_failed_checks)
     throw new ApiFailure(409, 'review.failed_checks');
+  // the check runner's verdict on the task's change (06 §16.12 step 9): the review records which one it
+  // saw; a failed one is let through only knowingly, and from L1 up (L0 per the risk rules) a person has
+  // confirmed the acceptance check first (step 2)
+  const task = round.flowInstanceId ? await roundTask(tx, round.flowInstanceId) : null;
+  const verdict = task ? await latestVerdict(tx, task.id) : null;
+  if (approve && verdict?.result === 'fail' && !req.accept_failed_checks)
+    throw new ApiFailure(409, 'review.failed_checks');
+  if (approve && verdict && task?.workItemId) {
+    const a = await acceptanceOfItem(tx, task.workItemId);
+    if (a && !a.confirmedBy && (await needsAcceptanceConfirm(tx, t.projectId, verdict.level)))
+      throw new ApiFailure(409, 'review.acceptance_unconfirmed');
+  }
   const graph = round.workflowTemplateVersionId
     ? await graphOfVersion(tx, round.workflowTemplateVersionId)
     : null;
@@ -1369,6 +1382,7 @@ export async function reviewIn(
       location: approve ? null : (req.location ?? null),
       attachments,
       textSnapshot: comment || null,
+      gateVerdictId: verdict?.id ?? null,
     });
   } catch (e) {
     if (pgCode(e) === '23505') throw new ApiFailure(409, 'review.already_reviewed');
@@ -1403,6 +1417,7 @@ export async function reviewIn(
   await emitEvent(tx, ctx, 'ticket.code_approved', {
     ...eventSubject(t),
     round_no: round.roundNo,
+    ...(verdict ? { verdict_id: verdict.id, commit: verdict.commitSha } : {}),
     repos: reposOf(round.deliveryPayload as DeliveryCard | null),
   });
   await publish(tx, ctx, {
@@ -2190,6 +2205,7 @@ async function deliverOne(
         checks: Object.entries(verdict).map(([key, ok]) => ({ key, ok: !!ok })),
         ...(vo.failed_checks ? { failed_checks: vo.failed_checks as FailedCheck[] } : {}),
         repro: { tests: (d.repro_tests as string[]) ?? [], browser: !!d.browser_repro },
+        claims: human ? [] : (task?.claims ?? []),
         screenshots: [
           ...(browser?.base?.screenshots ?? []).map(shot('base')),
           ...(browser?.head?.screenshots ?? []).map(shot('head')),

@@ -1,7 +1,7 @@
 // 工作流的 AI 节点由 AI 同事的任务来做（docs/06 §16.2 D6、§16.12、§16.16）：节点开始时 cc-sys 以负责人的身份开任务
 // （任务单由工单拼，任务分支就是这一轮的分支），之后节点一直「进行中」，直到任务调「请求检查」交出改动；人停掉这一轮时
 // 任务跟着取消。同一张单打回、检查没过再回到 AI 节点，都是同一个任务接着做，把这次的材料作为一条消息发过去。
-import type { DiagnosisCategory, TaskDelivery } from '@cloudcraft/core-protocol';
+import type { AiClaim, DiagnosisCategory, TaskDelivery } from '@cloudcraft/core-protocol';
 import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   LeaseLostError,
@@ -500,6 +500,8 @@ export interface CheckRequest {
   summary: string;
   verification: string;
   repro_tests: string[];
+  /** 说明，一句一个结论，带它引用的检查项（§16.12 第 8 步） */
+  claims: AiClaim[];
   diagnosis?: { category: DiagnosisCategory; attempts: string[]; next_step?: string };
 }
 
@@ -655,6 +657,7 @@ export async function requestCheck(
     summary: a.summary,
     verification: a.verification,
     repro_tests: a.repro_tests,
+    claims: a.claims,
     heads,
     task_id: taskId,
     model: routeModel(flow.plan as Plan, run.nodeKey) ?? (await gatewayOf(tx))?.model ?? null,

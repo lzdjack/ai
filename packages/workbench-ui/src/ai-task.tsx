@@ -31,6 +31,7 @@ import type { AiCalls } from './ai-data.ts';
 import { tOr } from './ai-cards.tsx';
 import { lookOf } from './ai-computer.tsx';
 import { ticketNo } from './ai-colleague-map.ts';
+import { AcceptanceRail, NextRail } from './ai-result.tsx';
 import { shortTime } from './ticket-map.ts';
 
 const OF = AI_TASK_STEPS.length;
@@ -47,7 +48,7 @@ const TAG: Record<AiTaskState, string> = {
   failed: 'r',
   cancelled: 'n',
   done: 'g',
-  review: 'b',
+  review: 'o',
   asking: 'o',
   queued: 'o',
   stuck: 'o',
@@ -190,7 +191,7 @@ function TaskSteps({ task }: { task: AiTaskSummary }) {
         ? 'ok'
         : i > at
           ? 'todo'
-          : task.state === 'asking'
+          : task.state === 'asking' || task.state === 'review'
             ? 'ask'
             : task.state === 'stopped' || task.state === 'failed'
               ? 'stop'
@@ -209,7 +210,7 @@ function TaskSteps({ task }: { task: AiTaskSummary }) {
             <LoaderIcon width={11} height={11} className="aic-spin" />
           ) : null}
         </span>
-        {st === 'ask'
+        {st === 'ask' && task.state === 'asking'
           ? t('aic.task.step_ask', { step: name })
           : st === 'stop'
             ? t('aic.task.step_stop', { step: name })
@@ -525,9 +526,11 @@ export function TaskRail(p: {
   ticket: TicketSummary | undefined;
   onOpenTicket: (id: string) => void;
   onOpenSession: (id: string) => void;
+  /** 人确认验收检查（结果卡右栏） */
+  onConfirmAcceptance: (id: string, version: number) => Promise<void>;
 }) {
   const t = useT();
-  const { task, brief, changes, computer, subtasks } = p.detail;
+  const { task, brief, computer, subtasks, result } = p.detail;
   const w = brief?.work_item ?? null;
   const stopped = task.state === 'stopped' || task.state === 'failed';
   const pc = computer ? lookOf(computer, task.state === 'running', t) : null;
@@ -558,6 +561,59 @@ export function TaskRail(p: {
           </div>
         </div>
       ) : null}
+      {result ? (
+        <>
+          <AcceptanceRail
+            result={result}
+            bug={w?.kind === 'bug'}
+            onConfirm={p.onConfirmAcceptance}
+          />
+          <NextRail result={result} />
+        </>
+      ) : (
+        <TaskChecks detail={p.detail} stopped={stopped} />
+      )}
+      {subtasks.length ? (
+        <div className="card aic-mini">
+          <div className="wb-mini">{t('aic.task.subtasks', { n: subtasks.length })}</div>
+          {subtasks.map((s) => (
+            <button
+              key={s.session_id}
+              type="button"
+              className="wb-kv aic-pc-kv rv-plain aic-sub-row"
+              onClick={() => p.onOpenSession(s.session_id)}
+            >
+              <span className="t2 ell">{s.title ?? t('aic.topic.untitled')}</span>
+              <span className={`cc-tag cc-tag-${TAG[s.state]} aic-tag`}>
+                {t(`aic.task.state.${s.state}`)}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="card aic-mini">
+        <div className="wb-mini">{t('aic.task.pc')}</div>
+        <div className="row g10">
+          <span className={`ic-box aic-pc-ic is-${pc?.tone ?? 'gray'}`}>
+            <MonitorIcon width={16} height={16} />
+          </span>
+          <span className="col grow aic-row-txt">
+            <span className="f13 w6">{pc ? pc.title : t('aic.task.pc_none')}</span>
+            <span className="f12 t3">{pc ? pc.sub : t('aic.task.pc_none_sub')}</span>
+          </span>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** 还没判定时的右栏：代码改动和任务单上的验收标准 */
+function TaskChecks(p: { detail: AiTaskDetail; stopped: boolean }) {
+  const t = useT();
+  const { brief, changes } = p.detail;
+  const stopped = p.stopped;
+  return (
+    <>
       <div className="card aic-mini">
         <div className="wb-mini">{t('aic.task.changes')}</div>
         {changes.length ? (
@@ -603,36 +659,6 @@ export function TaskRail(p: {
             <div className="f12 t3 aic-chk-foot">{t('aic.task.checks_foot')}</div>
           </>
         )}
-      </div>
-      {subtasks.length ? (
-        <div className="card aic-mini">
-          <div className="wb-mini">{t('aic.task.subtasks', { n: subtasks.length })}</div>
-          {subtasks.map((s) => (
-            <button
-              key={s.session_id}
-              type="button"
-              className="wb-kv aic-pc-kv rv-plain aic-sub-row"
-              onClick={() => p.onOpenSession(s.session_id)}
-            >
-              <span className="t2 ell">{s.title ?? t('aic.topic.untitled')}</span>
-              <span className={`cc-tag cc-tag-${TAG[s.state]} aic-tag`}>
-                {t(`aic.task.state.${s.state}`)}
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <div className="card aic-mini">
-        <div className="wb-mini">{t('aic.task.pc')}</div>
-        <div className="row g10">
-          <span className={`ic-box aic-pc-ic is-${pc?.tone ?? 'gray'}`}>
-            <MonitorIcon width={16} height={16} />
-          </span>
-          <span className="col grow aic-row-txt">
-            <span className="f13 w6">{pc ? pc.title : t('aic.task.pc_none')}</span>
-            <span className="f12 t3">{pc ? pc.sub : t('aic.task.pc_none_sub')}</span>
-          </span>
-        </div>
       </div>
     </>
   );

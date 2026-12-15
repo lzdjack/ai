@@ -14,6 +14,8 @@ import {
   diffName,
   type AcceptanceHandover,
   type CodeSourceConnector,
+  type AiClaim,
+  type AiTaskResult,
   type DeliveryCard,
   type EngineRouteList,
   type EngineScoreCompare,
@@ -917,6 +919,12 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         fix: {
           acceptance,
           delivery: { root_cause: 'x', summary: 'y', verification: 'z' },
+          // the explanation, each sentence with the checks it cites (06 §16.12 step 8)
+          claims: [
+            { text: '导出少算了最后一行', cites: ['before', 'after', 'reversed'] },
+            { text: '别的导出没有这个问题', cites: [] },
+            { text: '构建也过了', cites: ['build'] },
+          ] satisfies AiClaim[],
           changes: [
             { repo: 'demo-web', base_sha: sha(), head_sha: head, files, added: 2, deleted: 1 },
           ],
@@ -933,6 +941,11 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
               acceptance_fails_reversed: true,
             },
             acceptance_id: (s.config.acceptance as AcceptanceHandover).id,
+            results: {
+              'base-accept-demo-web': 1,
+              'head-accept-demo-web': 0,
+              'reverse-accept-demo-web': 1,
+            },
             pushed: [{ repo: 'demo-web', branch: `fix/main/${no}`, head_sha: head }],
           };
         },
@@ -955,6 +968,35 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     // the acceptance check stands in for the fixer's own repro
     expect(await verdicts()).toEqual([{ result: 'pass', level: 'L0', reasons: [] }]);
 
+    // the result card: the verdict, its evidence numbered, each sentence matched to this commit's evidence
+    const session = (
+      await su.query(
+        `select s.id from ai_sessions s join ai_tasks t on t.id = s.task_id
+          where t.work_item_id = $1 and t.kind = 'code'`,
+        [id],
+      )
+    ).rows[0].id as string;
+    const result = (await call('GET', `${ws()}/ai/sessions/${session}/task`)).body
+      .result as AiTaskResult;
+    expect(result).toMatchObject({ result: 'pass', level: 'L0', round_no: 1, stage: 'review' });
+    expect(result.evidence.map((e) => [e.no, e.kind, e.ok])).toEqual([
+      [1, 'base-accept', true],
+      [2, 'head-accept', true],
+      [3, 'reverse-accept', true],
+    ]);
+    expect(result.claims.map((c) => [c.evidence, c.unverified])).toEqual([
+      [[1, 2, 3], null],
+      [[], 'no_cite'],
+      [[], 'not_this_commit'],
+    ]);
+    expect(result.acceptance).toMatchObject({
+      author_kind: 'blind_session',
+      expected: 'expected 9 to be 10',
+      confirmed_by: null,
+      // L0 too, by default
+      need_confirm: true,
+    });
+
     const back = await call('POST', `${ws()}/tickets/${id}/review`, {
       round_no: 1,
       delivery_digest: (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery.delivery_digest,
@@ -975,6 +1017,42 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       level: 'L2',
       reasons: ['protected:acceptance_check'],
     });
+    // approving needs the acceptance check confirmed first; the review records the verdict it saw
+    const review = (r: { delivery: DeliveryCard }) => ({
+      round_no: 2,
+      delivery_digest: r.delivery.delivery_digest,
+      review_rev: 0,
+      decision: 'approve',
+    });
+    const r2 = (d.rounds as { delivery: DeliveryCard }[])[1]!;
+    const early = await call('POST', `${ws()}/tickets/${id}/review`, review(r2));
+    expect(early.status).toBe(409);
+    expect(early.body.code).toBe('review.acceptance_unconfirmed');
+    const acc = (await call('GET', `${ws()}/ai/sessions/${session}/task`)).body
+      .result as AiTaskResult;
+    const stale = await call('POST', `${ws()}/ai/acceptance-checks/${acc.acceptance!.id}/confirm`, {
+      version: acc.acceptance!.version + 1,
+    });
+    expect(stale.body.code).toBe('acceptance.stale');
+    expect(
+      (
+        await call('POST', `${ws()}/ai/acceptance-checks/${acc.acceptance!.id}/confirm`, {
+          version: acc.acceptance!.version,
+        })
+      ).status,
+    ).toBe(200);
+    const ok = await call('POST', `${ws()}/tickets/${id}/review`, review(r2));
+    expect(ok.status).toBe(200);
+    const saw = await su.query(
+      `select r.gate_verdict_id, v.result from reviews r join gate_verdicts v on v.id = r.gate_verdict_id
+        join rounds o on o.id = r.round_id where o.ticket_id = $1 and o.round_no = 2`,
+      [id],
+    );
+    expect(saw.rows).toEqual([{ gate_verdict_id: expect.any(String), result: 'needs_human' }]);
+    const after = (await call('GET', `${ws()}/ai/sessions/${session}/task`)).body
+      .result as AiTaskResult;
+    expect(after.stage).not.toBe('review');
+    expect(after.acceptance?.confirmed_by).toBeTruthy();
     const kinds = await su.query(
       `select kind, count(*)::int as n from ai_tasks where work_item_id = $1 group by kind order by kind`,
       [id],
@@ -2448,7 +2526,7 @@ describe('我来接手（M1b）', () => {
     );
     await expect(
       withWorkspaceTx(db, { userId: A.userId, workspaceId: A.workspaceId }, (tx, ctx) =>
-        requestCheck(tx, ctx, task.id, { ...TEXT, repro_tests: [] }),
+        requestCheck(tx, ctx, task.id, { ...TEXT, repro_tests: [], claims: [] }),
       ),
     ).rejects.toMatchObject({ code: 'task.not_active' });
     expect((await detail(tk.id)).rounds[0]!.status).toBe('fixing');

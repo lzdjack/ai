@@ -1,5 +1,6 @@
 // 「我来接手」(docs/06 §3.1, §5.6): a fixer takes a running round over, works on its fix/ branch
 // locally and hands the result to the machine gate.
+import type { AiClaim } from './api-ai-task.ts';
 import { Type, type Static } from 'typebox';
 import { RestartFrom, type DiagnosisCategory, type RestartChoices } from './api-tickets.ts';
 
@@ -54,6 +55,8 @@ export interface TaskDelivery extends HumanDelivery {
   repro_tests: string[];
   /** the model the task's session asked (the round's route, else the workspace's) */
   model: string | null;
+  /** its explanation, each sentence with the checks that show it (06 §16.12 step 8) */
+  claims: AiClaim[];
   /**
    * No code has to change (06 §5.7 no_code_fix): the task pushed only `repro_tests`, which the replay
    * runs on the code as it is and which must pass.

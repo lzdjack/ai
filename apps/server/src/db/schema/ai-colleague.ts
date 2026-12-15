@@ -713,7 +713,9 @@ export const acceptanceChecks = workspaceTable(
     tests: text().array().notNull(),
     /** 改之前跑它时失败输出里要出现的一句 */
     expectedOutcome: text().notNull(),
+    /** 人确认（§16.12 第 2 步）：L1 及以上审核通过前要有；L0 看项目的风险规则 */
     confirmedBy: uuid().references(() => users.id),
+    confirmedAt: ts(),
     version: integer().notNull().default(1),
   },
   (t) => [

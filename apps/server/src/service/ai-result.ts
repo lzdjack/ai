@@ -1,0 +1,279 @@
+// 任务一轮做完的结果卡（06 §16.12 第 7～9 步，定稿图 PC-AI同事-结果卡）：检查运行器的判定和证据在上，AI 的说明在下，
+// 每句按它引用的检查项对到这次判定的证据上，对不上的标「未核实」。判定和证据只读，只有检查运行器写。
+import {
+  CLAIM_CITE_KINDS,
+  DEFAULT_RISK_RULES,
+  type AiClaim,
+  type AiEvidence,
+  type AiFileChange,
+  type AiTaskResult,
+  type DeliveryCard,
+  type RiskRules,
+  type SecondReview,
+} from '@cloudcraft/core-protocol';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { withWorkspaceTx, type Db, type Orm, type Tx } from '../db/client.ts';
+import { ApiFailure } from './errors.ts';
+import type { Who } from './ai-colleague-service.ts';
+import {
+  acceptanceChecks,
+  aiTasks,
+  evidenceItems,
+  flowInstances,
+  gateVerdicts,
+  nodeRuns,
+  projects,
+  reviews,
+  rounds,
+  ticketAssignees,
+  tickets,
+  users,
+  verifyRuns,
+} from '../db/schema/index.ts';
+import type { Plan } from '../orchestrator/advance.ts';
+import { workspaceRiskRules } from './scoped-config-service.ts';
+
+type AnyTx = Tx | Orm;
+type Claim = AiTaskResult['claims'][number];
+
+/**
+ * 核对 AI 的说明：引用的检查项要在这次判定的证据里有、而且结果对得上，否则标未核实——没引用（no_cite）、
+ * 这次提交没有这项检查（not_this_commit）、引用的检查没过（conflict，界面上划掉标红）。
+ */
+export function checkClaims(claims: AiClaim[], evidence: AiEvidence[]): Claim[] {
+  return claims.map((c) => {
+    if (!c.cites.length) return { text: c.text, evidence: [], unverified: 'no_cite' };
+    const hit = c.cites.map((k) => evidence.filter((e) => CLAIM_CITE_KINDS[k].includes(e.kind)));
+    const nos = [...new Set(hit.flat().map((e) => e.no))].sort((a, b) => a - b);
+    if (hit.some((h) => !h.length))
+      return { text: c.text, evidence: nos, unverified: 'not_this_commit' };
+    if (hit.flat().some((e) => !e.ok))
+      return { text: c.text, evidence: nos, unverified: 'conflict' };
+    return { text: c.text, evidence: nos, unverified: null };
+  });
+}
+
+/** 证据的排法：改之前、改之后、撤掉改动、原有测试、类型、构建，其余在后；同一项按仓库 */
+const ORDER = [
+  'base-accept',
+  'base-repro',
+  'browser-base',
+  'head-accept',
+  'head-repro',
+  'browser-head',
+  'reverse-accept',
+  'reverse-repro',
+  'head-tests',
+  'head-typecheck',
+  'head-build',
+];
+const rank = (k: string) => (ORDER.includes(k) ? ORDER.indexOf(k) : ORDER.length);
+
+/** 审核通过前要不要有人确认验收检查（§16.12 第 2 步）：L1 及以上要；L0 看风险规则 */
+export async function needsAcceptanceConfirm(
+  tx: AnyTx,
+  projectId: string,
+  level: string,
+): Promise<boolean> {
+  if (level !== 'L0') return true;
+  const [p] = await tx
+    .select({ rules: projects.riskRules })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  return !!{
+    ...DEFAULT_RISK_RULES,
+    ...((p?.rules ?? {}) as RiskRules),
+    ...(await workspaceRiskRules(tx as Tx)),
+  }.l0_acceptance_confirm;
+}
+
+/** 一轮改代码任务最近一次判定：审核和结果卡都看它 */
+export async function latestVerdict(tx: AnyTx, taskId: string) {
+  const [v] = await tx
+    .select()
+    .from(gateVerdicts)
+    .where(eq(gateVerdicts.taskId, taskId))
+    .orderBy(desc(gateVerdicts.createdAt))
+    .limit(1);
+  return v ?? null;
+}
+
+/** 这一轮的改代码任务（工作流 AI 步开的） */
+export async function roundTask(tx: AnyTx, flowInstanceId: string) {
+  const [t] = await tx
+    .select()
+    .from(aiTasks)
+    .where(and(eq(aiTasks.workflowInstanceId, flowInstanceId), eq(aiTasks.kind, 'code')))
+    .orderBy(desc(aiTasks.createdAt))
+    .limit(1);
+  return t ?? null;
+}
+
+/** 工作项上的验收检查（盲写或人写）：同一张单最近写的那份 */
+export async function acceptanceOfItem(tx: AnyTx, workItemId: string) {
+  const [a] = await tx
+    .select()
+    .from(acceptanceChecks)
+    .where(eq(acceptanceChecks.workItemId, workItemId))
+    .orderBy(desc(acceptanceChecks.createdAt))
+    .limit(1);
+  return a ?? null;
+}
+
+/** 审核通过以后走到哪：交付流程正在跑的那一步 */
+async function deliveryStage(tx: AnyTx, ticketId: string): Promise<AiTaskResult['stage']> {
+  const [flow] = await tx
+    .select({ id: flowInstances.id, plan: flowInstances.plan })
+    .from(flowInstances)
+    .where(and(eq(flowInstances.ticketId, ticketId), eq(flowInstances.kind, 'delivery')))
+    .orderBy(desc(flowInstances.createdAt))
+    .limit(1);
+  if (!flow) return 'merge';
+  const [run] = await tx
+    .select({ key: nodeRuns.nodeKey })
+    .from(nodeRuns)
+    .where(
+      and(
+        eq(nodeRuns.flowInstanceId, flow.id),
+        inArray(nodeRuns.status, ['running', 'waiting', 'pending']),
+      ),
+    )
+    .orderBy(desc(nodeRuns.createdAt))
+    .limit(1);
+  const nodes = (flow.plan as Plan).nodes;
+  const at = nodes.findIndex((n) => n.key === run?.key);
+  if (at < 0) return 'merge';
+  const kind = nodes[at]!.node_kind;
+  if (kind === 'cr_merge') return 'merge';
+  // 发完测试以后的人工节点就是复测
+  const released = nodes.slice(0, at).some((n) => n.node_kind === 'release_deploy');
+  return kind === 'release_deploy' ? 'release' : released ? 'retest' : 'merge';
+}
+
+/** 结果卡：任务最近一次判定，连同证据、核对过的说明、改了哪些文件、验收检查、走到哪 */
+export async function taskResult(
+  tx: AnyTx,
+  task: typeof aiTasks.$inferSelect,
+  files: AiFileChange[],
+): Promise<AiTaskResult | null> {
+  const v = await latestVerdict(tx, task.id);
+  if (!v || !task.workflowInstanceId) return null;
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(eq(rounds.flowInstanceId, task.workflowInstanceId));
+  if (!round) return null;
+  const [ticket] = await tx
+    .select({ id: tickets.id, status: tickets.status, projectId: tickets.projectId })
+    .from(tickets)
+    .where(and(eq(tickets.id, round.ticketId), isNull(tickets.deletedAt)));
+  if (!ticket) return null;
+  const ids = (v.evidenceIds ?? []) as string[];
+  const rows = ids.length
+    ? await tx.select().from(evidenceItems).where(inArray(evidenceItems.id, ids))
+    : [];
+  const evidence: AiEvidence[] = rows
+    .sort(
+      (a, b) =>
+        rank(a.kind ?? '') - rank(b.kind ?? '') || (a.repo ?? '').localeCompare(b.repo ?? ''),
+    )
+    .map((e, i) => ({
+      no: i + 1,
+      id: e.id,
+      kind: e.kind ?? '',
+      repo: e.repo ?? '',
+      ok: !!e.ok,
+      commit_sha: e.commitSha,
+      command: e.command,
+      exit_code: e.exitCode,
+      log_ref: e.logRef,
+      producer: e.producer,
+      at: e.createdAt.toISOString(),
+    }));
+  const card = (round.deliveryPayload ?? null) as DeliveryCard | null;
+  const a = task.workItemId ? await acceptanceOfItem(tx, task.workItemId) : null;
+  const guarded = new Set([...(card?.touched_tests ?? []), ...(a?.tests ?? [])]);
+  const [confirmer] = a?.confirmedBy
+    ? await tx.select({ name: users.displayName }).from(users).where(eq(users.id, a.confirmedBy))
+    : [];
+  const [review] = await tx
+    .select({ result: reviews.result })
+    .from(reviews)
+    .where(eq(reviews.roundId, round.id));
+  const [check] = await tx
+    .select({ second: verifyRuns.secondReview })
+    .from(verifyRuns)
+    .where(eq(verifyRuns.roundId, round.id))
+    .orderBy(desc(verifyRuns.createdAt))
+    .limit(1);
+  const second = (check?.second ?? null) as SecondReview | null;
+  const stage: AiTaskResult['stage'] =
+    review?.result === 'rejected'
+      ? 'rejected'
+      : ticket.status === 'done'
+        ? 'fixed'
+        : ticket.status === 'approved'
+          ? await deliveryStage(tx, ticket.id)
+          : 'review';
+  return {
+    verdict_id: v.id,
+    result: v.result as AiTaskResult['result'],
+    level: v.level as AiTaskResult['level'],
+    reasons: (v.reasons ?? []) as string[],
+    commit: v.commitSha,
+    checked_at: v.createdAt.toISOString(),
+    round_no: round.roundNo,
+    ticket_id: ticket.id,
+    evidence,
+    claims: checkClaims(card?.claims ?? [], evidence),
+    files: files.map((f) => ({ ...f, protected: guarded.has(f.path) })),
+    second_review: second?.status === 'done' ? (second.findings[0]?.doubt ?? null) : null,
+    stage,
+    acceptance: a
+      ? {
+          id: a.id,
+          kind: a.kind as 'repro' | 'acceptance',
+          author_kind: a.authorKind as 'human' | 'blind_session',
+          expected: a.expectedOutcome,
+          tests: a.tests,
+          confirmed_by: confirmer?.name ?? null,
+          confirmed_at: a.confirmedAt?.toISOString() ?? null,
+          need_confirm: await needsAcceptanceConfirm(tx, ticket.projectId, v.level),
+          version: a.version,
+        }
+      : null,
+  };
+}
+
+/**
+ * 人确认验收检查（§16.12 第 2 步）：单子的处理人看过检查的内容和期望结果，按版本确认；确认过的不再改。审核 L1 及以上
+ * 一轮时要先有这一步（ticket-service reviewIn）。
+ */
+export async function confirmAcceptance(
+  db: Db,
+  who: Who,
+  id: string,
+  version: number,
+): Promise<void> {
+  await withWorkspaceTx(db, who, async (tx) => {
+    const [a] = await tx
+      .select()
+      .from(acceptanceChecks)
+      .where(eq(acceptanceChecks.id, id))
+      .for('update');
+    if (!a) throw new ApiFailure(404, 'acceptance.not_found');
+    const [mine] = await tx
+      .select({ id: ticketAssignees.id })
+      .from(ticketAssignees)
+      .where(
+        and(eq(ticketAssignees.ticketId, a.workItemId), eq(ticketAssignees.userId, who.userId)),
+      );
+    if (!mine) throw new ApiFailure(403, 'acceptance.not_assignee');
+    if (a.version !== version) throw new ApiFailure(409, 'acceptance.stale');
+    if (a.confirmedBy) return;
+    await tx
+      .update(acceptanceChecks)
+      .set({ confirmedBy: who.userId, confirmedAt: new Date() })
+      .where(eq(acceptanceChecks.id, id));
+  });
+}

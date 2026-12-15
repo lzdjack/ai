@@ -1517,8 +1517,8 @@ def _msys(t):
     return f'<div class="row g8"><span style="width:22px;height:22px;border-radius:7px;background:linear-gradient(160deg,#8E9AAF,#5B6478);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none">{I("shield",12)}</span><span class="f12 t3">{t}</span></div>'
 
 
-_RHEAD = _taskhead("TK-20871 第 2 轮", '<span class="tg tg-o">在问你</span>', "这一轮做完了 · 31 分钟",
-                   f'<span class="sp2">{_OK}看问题</span><span class="sp2">{_OK}改代码</span><span class="sp2">{_OK}自测</span><span class="sp2">{_OK}系统检查</span><span class="sp2" style="color:var(--ink-orange);font-weight:600">{_ASK}你来判断</span>',
+_RHEAD = _taskhead("TK-20871 第 2 轮", '<span class="tg tg-o">等你判断</span>', "这一轮做完了 · 31 分钟",
+                   f'<span class="sp2">{_OK}看问题</span><span class="sp2">{_OK}定改法</span><span class="sp2">{_OK}改代码</span><span class="sp2">{_OK}测</span><span class="sp2" style="color:var(--ink-orange);font-weight:600">{_ASK}交给你判断</span>',
                    _EYE, info=False)
 
 _RDOCK = f'''<div class="dock2 glass">
@@ -1534,8 +1534,8 @@ def _rtop(hl=False):
     <div class="row g6" style="margin-top:8px">{_mverdict("human")}<span class="tg tg-r">L2</span><span class="grow"></span><span class="f11 t3 mono">a3f9c21</span></div>
     <div style="margin-top:9px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--orange) 11%,transparent)"><div class="row g6 f12" style="color:var(--ink-orange);font-weight:700">{I("lock",12,2.4)}改了受保护的文件</div><div class="f12 t2" style="margin-top:3px;line-height:1.5">group-list.test.tsx 是原有测试，被改过，系统没法替你判通过</div></div>
     <div class="f12 t3" style="margin-top:10px;font-weight:600">检查 · 7 项 · 在新开的验证环境里跑</div>
-    {_mchk("ok", "复现 · 改之前", "失败，原因对得上", 1)}
-    {_mchk("ok", "复现 · 改之后", "通过", 2)}
+    {_mchk("ok", "复现检查 · 改之前", "失败，原因对得上", 1)}
+    {_mchk("ok", "复现检查 · 改之后", "通过", 2)}
     {_mchk("ok", "撤掉改动再跑", "又失败了", 3, hl)}
     {_mchk("warn", "原有测试", "1 项被这次改过", 4)}
     {_mchk("ok", "构建", "通过", 5)}
@@ -1605,7 +1605,7 @@ def m_result_home():
     ck = lambda s, t: f'<span class="sp2" style="{"color:var(--ink-red);font-weight:600" if s == "bad" else "color:var(--text-2)"}">{_OK if s == "ok" else "<b class=ok style=background:var(--btn-danger-bg)>" + I("x",9,3) + "</b>"}{t}</span>'
     spark = f'<span style="color:var(--ink-purple);display:inline-flex;vertical-align:-1px;margin-right:4px">{I("spark",12)}</span>'
     c1 = card("Tita", "修 TK-20855 · 进度条切换周期不刷新", "pass", "L1",
-              ck("ok", "复现：改前失败，改后通过") + ck("ok", "撤掉改动又失败") + ck("ok", "其余 3 项"),
+              ck("ok", "复现检查：改前失败，改后通过") + ck("ok", "撤掉改动又失败") + ck("ok", "其余 3 项"),
               f'{spark}<span class="f13">切换周期后没重新取进度，改成切换时重新取。</span> {_mev(1)} {_mev(2)}',
               f'<div class="row g8" style="margin-top:10px"><span class="chip" style="flex:1;height:40px;justify-content:center;background:var(--fill)">看结果</span><span class="chip" style="flex:1.4;height:40px;justify-content:center;background:var(--btn-pri-bg);color:#fff">去审核</span></div>', "var(--green)")
     c2 = card("Jira", "修 TK-20833 · 导出按钮点了没反应", "fail", "L1",
