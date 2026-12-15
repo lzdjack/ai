@@ -11,6 +11,7 @@ import {
   type ComputerMethod,
   type ComputerProvider,
   type ComputerState,
+  type ComputerSummary,
 } from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
@@ -27,6 +28,7 @@ import {
   setComputerState,
   setTaskComputer,
   wantComputer,
+  type ComputerRow,
 } from '../repo/computer-repo.ts';
 import { aiSettings } from '../db/schema/index.ts';
 import { egressPlaceholders, egressRelayToken } from './egress-proxy.ts';
@@ -171,18 +173,19 @@ export async function listComputers(db: Db, who: Who): Promise<ComputerList> {
   const rows = await inWorkspace(db, who.userId, who.workspaceId, (tx) =>
     myComputers(tx, who.userId),
   );
-  return {
-    items: rows.map((r) => ({
-      id: r.id,
-      kind: r.kind as ComputerList['items'][number]['kind'],
-      provider: r.provider as ComputerProvider,
-      state: r.state as ComputerState,
-      isolation: r.isolationLevel as ComputerIsolation,
-      executor_version: r.executorVersion,
-      last_active_at: r.lastActiveAt?.toISOString() ?? null,
-    })),
-  };
+  return { items: rows.map(computerSummary) };
 }
+
+/** 一台电脑给页面看的样子：我的电脑列表、任务详情右栏「这个任务的电脑」 */
+export const computerSummary = (r: ComputerRow): ComputerSummary => ({
+  id: r.id,
+  kind: r.kind as ComputerSummary['kind'],
+  provider: r.provider as ComputerProvider,
+  state: r.state as ComputerState,
+  isolation: r.isolationLevel as ComputerIsolation,
+  executor_version: r.executorVersion,
+  last_active_at: r.lastActiveAt?.toISOString() ?? null,
+});
 
 export async function removeMyComputer(db: Db, who: Who, envId: string): Promise<void> {
   await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {

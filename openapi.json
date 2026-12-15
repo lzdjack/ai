@@ -2850,6 +2850,56 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/sessions/{id}/task": {
+      "get": {
+        "operationId": "getWorkspacesAiSessionsByIdTask",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiTaskDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/capabilities": {
       "get": {
         "operationId": "getWorkspacesCapabilities",
@@ -12839,6 +12889,22 @@
           }
         }
       },
+      "AiCommandRun": {
+        "type": "object",
+        "required": [
+          "line",
+          "exit_code"
+        ],
+        "properties": {
+          "line": {
+            "type": "string"
+          },
+          "exit_code": {
+            "type": "integer",
+            "nullable": true
+          }
+        }
+      },
       "AiCommandSelectAttempt": {
         "type": "object",
         "required": [
@@ -13436,6 +13502,25 @@
           }
         }
       },
+      "AiFileChange": {
+        "type": "object",
+        "required": [
+          "path",
+          "added",
+          "removed"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "added": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          }
+        }
+      },
       "AiGuard": {
         "type": "object",
         "required": [
@@ -13705,6 +13790,25 @@
           "explanation": {
             "$ref": "#/components/schemas/AiExplanation"
           },
+          "brief": {
+            "$ref": "#/components/schemas/AiTaskBrief"
+          },
+          "change": {
+            "$ref": "#/components/schemas/AiFileChange"
+          },
+          "command": {
+            "$ref": "#/components/schemas/AiCommandRun"
+          },
+          "question": {
+            "$ref": "#/components/schemas/AiQuestion"
+          },
+          "step": {
+            "$ref": "#/components/schemas/AiTaskStepT"
+          },
+          "task_session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "end": {
             "type": "object",
             "required": [
@@ -13745,6 +13849,7 @@
       },
       "AiItemKind": {
         "enum": [
+          "brief",
           "user",
           "assistant",
           "tool",
@@ -13760,6 +13865,29 @@
           "waiting"
         ],
         "type": "string"
+      },
+      "AiQuestion": {
+        "type": "object",
+        "required": [
+          "text",
+          "why",
+          "options"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string",
+            "nullable": true
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "AiQueued": {
         "type": "object",
@@ -14023,6 +14151,7 @@
           "about",
           "turn_state",
           "pending_cards",
+          "task",
           "created_at",
           "updated_at"
         ],
@@ -14083,6 +14212,14 @@
           },
           "pending_cards": {
             "type": "integer"
+          },
+          "task": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiTaskSummary"
+              }
+            ],
+            "nullable": true
           },
           "created_at": {
             "type": "string"
@@ -14279,6 +14416,292 @@
           },
           "body": {
             "type": "string"
+          }
+        }
+      },
+      "AiTaskBrief": {
+        "type": "object",
+        "required": [
+          "title",
+          "goal",
+          "work_item",
+          "repro",
+          "acceptance",
+          "constraints",
+          "repos",
+          "paths",
+          "ai_notes",
+          "parent_task_id",
+          "at"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "work_item": {
+            "type": "object",
+            "required": [
+              "id",
+              "no",
+              "title",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "no": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "requirement",
+                  "bug"
+                ],
+                "type": "string"
+              }
+            },
+            "nullable": true
+          },
+          "repro": {
+            "type": "string",
+            "nullable": true
+          },
+          "acceptance": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "constraints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "path",
+                "clone_url",
+                "default_branch"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "clone_url": {
+                  "type": "string"
+                },
+                "default_branch": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ai_notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "parent_task_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "at": {
+            "type": "string"
+          }
+        }
+      },
+      "AiTaskDetail": {
+        "type": "object",
+        "required": [
+          "task",
+          "brief",
+          "changes",
+          "checks_run",
+          "computer",
+          "subtasks"
+        ],
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/AiTaskSummary"
+          },
+          "brief": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiTaskBrief"
+              }
+            ],
+            "nullable": true
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiTaskRepoChange"
+            }
+          },
+          "checks_run": {
+            "type": "boolean"
+          },
+          "computer": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ComputerSummary"
+              }
+            ],
+            "nullable": true
+          },
+          "subtasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "session_id",
+                "title",
+                "state"
+              ],
+              "properties": {
+                "session_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "state": {
+                  "$ref": "#/components/schemas/AiTaskStateT"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AiTaskRepoChange": {
+        "type": "object",
+        "required": [
+          "repo",
+          "files",
+          "added",
+          "removed"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "files": {
+            "type": "integer"
+          },
+          "added": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          }
+        }
+      },
+      "AiTaskStateT": {
+        "enum": [
+          "stopped",
+          "failed",
+          "cancelled",
+          "done",
+          "review",
+          "asking",
+          "queued",
+          "stuck",
+          "running"
+        ],
+        "type": "string"
+      },
+      "AiTaskStepT": {
+        "enum": [
+          "read",
+          "plan",
+          "code",
+          "self_test",
+          "check",
+          "review"
+        ],
+        "type": "string"
+      },
+      "AiTaskSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "step",
+          "owner_name",
+          "work_item_id",
+          "parent_task_id",
+          "children",
+          "started_at",
+          "last_activity_at",
+          "stopped_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AiTaskStateT"
+          },
+          "step": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiTaskStepT"
+              }
+            ],
+            "nullable": true
+          },
+          "owner_name": {
+            "type": "string"
+          },
+          "work_item_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "parent_task_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "children": {
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "last_activity_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "stopped_at": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -25421,6 +25844,11 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 365
+              },
+              "task_stuck_minutes": {
+                "type": "integer",
+                "minimum": 3,
+                "maximum": 240
               }
             },
             "additionalProperties": false

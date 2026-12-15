@@ -1,0 +1,52 @@
+// 任务单（docs/06 §16.2 D6）：系统拼装的结构化任务单，作为任务会话的第一条输入。记录里存结构化的那份（界面显示
+// 成「任务单」卡），模型读的是按它写出来的一段文字；单子上抄来的和 AI 补充的分开写。
+import { AI_TASK_BRIEF_ENTRY, type AiTaskBrief } from '@cloudcraft/core-protocol';
+
+export const START_TASK_TOOL = 'start_task';
+export const TASK_STEP_TOOL = 'task_step';
+export const ASK_PERSON_TOOL = 'ask_person';
+export const SPLIT_TASK_TOOL = 'split_task';
+
+const list = (title: string, xs: string[]) =>
+  xs.length ? [`${title}:`, ...xs.map((x) => `- ${x}`)] : [];
+
+/** 模型读到的任务单 */
+export function briefText(b: AiTaskBrief): string {
+  const w = b.work_item;
+  return [
+    '<task_brief>',
+    `Task: ${b.title}`,
+    w ? `For ${w.kind} ${w.no}: ${w.title} (read it with read_ticket for the full text)` : '',
+    b.parent_task_id ? 'This is a sub-task: change only the paths listed below.' : '',
+    `Goal: ${b.goal}`,
+    ...(b.repro ? ['Steps to reproduce, from the ticket:', b.repro] : []),
+    ...list('Acceptance criteria', b.acceptance),
+    ...list('Constraints', b.constraints),
+    ...list(
+      'Repositories',
+      b.repos.map((r) => `${r.path} (${r.clone_url}, branch ${r.default_branch})`),
+    ),
+    ...list('Change only these paths', b.paths),
+    b.ai_notes
+      ? `Added by the AI that opened this task (not checked by a person): ${b.ai_notes}`
+      : '',
+    '</task_brief>',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** 提交给 pi-durable 的样子：结构化的放进自己的条目，模型那份是写出来的文字 */
+export function briefInput(b: AiTaskBrief) {
+  return {
+    content: briefText(b),
+    entry: { kind: AI_TASK_BRIEF_ENTRY, data: JSON.parse(JSON.stringify(b)) as never },
+  };
+}
+
+/** 任务会话的固定说明，放在背景里（context.ts）：怎么干活、怎么报步骤、什么时候问人 */
+export const TASK_BACKGROUND = `This is a task session: you work on the task brief above, on this task's own computer (the computer_* tools), as the person's stand-in. The person is the owner; you are not.
+- Tell the system which step you are on with task_step: read (understand the request), plan (decide how), code (change it), self_test (try it yourself). Checking and review are done by the system and by people, not by you.
+- When you need a decision only a person can make, ask it with ask_person and end your turn; do not guess.
+- When the work is large, propose sub-tasks with split_task. Sub-tasks run in parallel on their own computers, so their paths must not overlap; work that touches the same files stays in one task, done one after another.
+- Never say the task passed or is done: the system checks it and people review it.`;

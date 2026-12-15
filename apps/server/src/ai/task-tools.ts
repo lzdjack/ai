@@ -1,0 +1,226 @@
+// AI 同事的任务工具（docs/06 §16.2 D6）：在主对话或话题里开任务、在任务里报做到哪一步、停下来问人、拆子任务。
+// 开任务和拆子任务都先出确认卡（人确认后才开电脑、才拆）；状态由系统推算，这里没有改状态的工具。
+import { AI_TASK_AI_STEPS } from '@cloudcraft/core-protocol';
+import { arr, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
+import { eq } from 'drizzle-orm';
+import { aiSessions, aiTasks } from '../db/schema/index.ts';
+import { inRead } from '../service/assistant-tools.ts';
+import { createTask } from '../service/ai-task-service.ts';
+import { tr } from '../service/i18n.ts';
+import {
+  acting,
+  ctxOf,
+  oneTicket,
+  ownerOf,
+  Refused,
+  refusing,
+  type WorkToolDeps,
+} from './as-owner.ts';
+import type { ActionClass } from './guard.ts';
+import { ASK_PERSON_TOOL, SPLIT_TASK_TOOL, START_TASK_TOOL, TASK_STEP_TOOL } from './task-brief.ts';
+import { defineAiTool, type AiTool, type AiToolWho } from './tools.ts';
+
+/** 开任务、拆子任务：在任务自己的电脑上干活，每次都问人 */
+const ASKED: ActionClass = { tier: 'workspace', capability: 'computer', ask: true };
+/** 这次调用只会被退回（开在了不该开的地方、路径重叠），不出卡 */
+const NOTHING: ActionClass = { tier: 'read' };
+
+/** 发起调用的会话是哪种、属于哪个任务 */
+async function sessionOf(d: WorkToolDeps, who: AiToolWho) {
+  const [s] = await inRead(ctxOf(d, who), (tx) =>
+    tx
+      .select({ kind: aiSessions.kind, taskId: aiSessions.taskId })
+      .from(aiSessions)
+      .where(eq(aiSessions.id, who.sessionId)),
+  );
+  return s ?? null;
+}
+
+const lines = (o: { maxItems: number }) =>
+  opt(arr(str({ minLength: 1, maxLength: 400 }), { maxItems: o.maxItems }));
+
+const startTask = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: START_TASK_TOOL,
+    version: '1',
+    description:
+      "Open a task for a code change that should land in a repository: a requirement, a bug, or something the person asked for here. The task gets its own session and its own computer, and runs as the person's work, with them as its owner; you work on it there. The system writes the task brief from the ticket and what you give here; put only what the person said or the ticket says into acceptance and constraints, and your own additions into notes. Only from the main conversation or a topic. It runs only after the person confirms a card.",
+    parameters: obj({
+      title: str({ minLength: 1, maxLength: 80 }),
+      goal: str({ minLength: 1, maxLength: 4000 }),
+      ticket: opt(str({ maxLength: 120, description: 'the ticket it is for, e.g. M-12' })),
+      repos: opt(
+        arr(str({ minLength: 1, maxLength: 200 }), {
+          maxItems: 5,
+          description: "repository paths; leave out to use the ticket's project repositories",
+        }),
+      ),
+      acceptance: lines({ maxItems: 10 }),
+      constraints: lines({ maxItems: 10 }),
+      notes: opt(str({ maxLength: 2000 })),
+    }),
+    effect: 'idempotent',
+    async classify(_a, who) {
+      const s = await sessionOf(d, who);
+      return s && s.kind !== 'task' ? ASKED : NOTHING;
+    },
+    describe: (a) => tr('ai.card.start_task', { title: a.title }),
+    fields: (a) => [
+      { label: tr('ai.card.f.goal'), value: a.goal },
+      ...(a.ticket ? [{ label: tr('ai.card.f.ticket'), value: a.ticket }] : []),
+      ...(a.repos?.length ? [{ label: tr('ai.card.f.repos'), value: a.repos.join('\n') }] : []),
+    ],
+    run: (a, call) =>
+      refusing(async () => {
+        const s = await sessionOf(d, call);
+        if (!s || s.kind === 'task') return Refused('task.not_here');
+        const ticket = a.ticket ? await oneTicket(d, call, a.ticket) : null;
+        const { userId, ws } = ownerOf(call);
+        const { sessionId } = await acting(d, call, (tx) =>
+          createTask(
+            tx,
+            { userId, workspaceId: ws },
+            {
+              title: a.title,
+              goal: a.goal,
+              ticket,
+              acceptance: a.acceptance ?? [],
+              constraints: a.constraints ?? [],
+              repoPaths: a.repos ?? [],
+              paths: [],
+              aiNotes: a.notes ?? null,
+              parentTaskId: null,
+            },
+          ),
+        );
+        return {
+          text: `Opened the task "${a.title}". It works in its own session on its own computer; the person follows it there. Do not do its work here.`,
+          cards: { task_session_id: sessionId },
+        };
+      }),
+  });
+
+const taskStep = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: TASK_STEP_TOOL,
+    version: '1',
+    description:
+      'In a task: tell the system which step you are on. read = understanding the request, plan = deciding how, code = changing it, self_test = trying it yourself. The person sees it on the task card.',
+    parameters: obj({ step: oneOf(AI_TASK_AI_STEPS) }),
+    effect: 'read',
+    describe: (a) => a.step,
+    run: async (a, call) => {
+      const s = await sessionOf(d, call);
+      if (s?.kind !== 'task') return Refused('task.not_here');
+      return { text: `Step: ${a.step}.`, cards: { step: a.step } };
+    },
+  });
+
+const askPerson = defineAiTool({
+  name: ASK_PERSON_TOOL,
+  version: '1',
+  description:
+    'Ask the person something only they can decide, then end your turn and wait: their answer comes as their next message. Say why you ask, and offer up to 4 short answers when there are obvious ones.',
+  parameters: obj({
+    question: str({ minLength: 1, maxLength: 1000 }),
+    why: opt(str({ maxLength: 1000 })),
+    options: opt(arr(str({ minLength: 1, maxLength: 120 }), { maxItems: 4 })),
+  }),
+  effect: 'read',
+  describe: (a) => a.question,
+  run: async (a) => ({
+    text: 'Asked. End your turn now; do not guess the answer.',
+    cards: { question: { text: a.question, why: a.why ?? null, options: a.options ?? [] } },
+  }),
+});
+
+/** 仓库路径/目录：去掉开头的 ./ 和结尾的 / */
+const norm = (p: string) => p.trim().replace(/^\.\//, '').replace(/\/+$/, '');
+const under = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b === '';
+
+/** 各个子任务要改的路径有没有碰在一起的：一个是另一个的上级或同一个 */
+function overlapOf(parts: { paths: string[] }[]): [string, string] | null {
+  for (let i = 0; i < parts.length; i++)
+    for (let j = i + 1; j < parts.length; j++)
+      for (const a of parts[i]!.paths.map(norm))
+        for (const b of parts[j]!.paths.map(norm)) if (under(a, b) || under(b, a)) return [a, b];
+  return null;
+}
+
+const splitTask = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: SPLIT_TASK_TOOL,
+    version: '1',
+    description:
+      'In a task: propose splitting the work into sub-tasks that run in parallel, each on its own computer. Each sub-task names the paths (repository/directory) it may change; paths of different sub-tasks must not overlap, otherwise keep that work in this task and do it one after another. It runs only after the person confirms a card.',
+    parameters: obj({
+      parts: arr(
+        obj({
+          title: str({ minLength: 1, maxLength: 80 }),
+          goal: str({ minLength: 1, maxLength: 4000 }),
+          paths: arr(str({ minLength: 1, maxLength: 300 }), { minItems: 1, maxItems: 10 }),
+          acceptance: lines({ maxItems: 10 }),
+        }),
+        { minItems: 2, maxItems: 5 },
+      ),
+    }),
+    effect: 'idempotent',
+    async classify(a, who) {
+      if (overlapOf(a.parts)) return NOTHING;
+      const s = await sessionOf(d, who);
+      return s?.kind === 'task' ? ASKED : NOTHING;
+    },
+    describe: (a) => tr('ai.card.split_task', { count: a.parts.length }),
+    fields: (a) => a.parts.map((p) => ({ label: p.title, value: p.paths.map(norm).join('\n') })),
+    run: (a, call) =>
+      refusing(async () => {
+        const both = overlapOf(a.parts);
+        if (both)
+          return {
+            text: `Not done: task.paths_overlap (${both[0]} and ${both[1]}). Work on the same files stays in this task, done one after another; split only parts whose paths do not overlap.`,
+          };
+        const s = await sessionOf(d, call);
+        if (s?.kind !== 'task' || !s.taskId) return Refused('task.not_here');
+        const { userId, ws } = ownerOf(call);
+        const made = await acting(d, call, async (tx) => {
+          const [me] = await tx
+            .select({ status: aiTasks.status })
+            .from(aiTasks)
+            .where(eq(aiTasks.id, s.taskId!));
+          if (me?.status !== 'active') return null;
+          const out: string[] = [];
+          for (const p of a.parts)
+            out.push(
+              (
+                await createTask(
+                  tx,
+                  { userId, workspaceId: ws },
+                  {
+                    title: p.title,
+                    goal: p.goal,
+                    ticket: null,
+                    acceptance: p.acceptance ?? [],
+                    constraints: [],
+                    repoPaths: [],
+                    paths: p.paths.map(norm),
+                    aiNotes: null,
+                    parentTaskId: s.taskId,
+                  },
+                )
+              ).sessionId,
+            );
+          return out;
+        });
+        if (!made) return Refused('task.not_active');
+        return {
+          text: `Started ${made.length} sub-tasks, each in its own session on its own computer. Do not change their paths in this task.`,
+        };
+      }),
+  });
+
+export const taskTools = (d: WorkToolDeps): AiTool[] => [
+  startTask(d),
+  taskStep(d),
+  askPerson,
+  splitTask(d),
+];

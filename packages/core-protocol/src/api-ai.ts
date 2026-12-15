@@ -14,6 +14,14 @@ import {
   AI_SETUP_STEPS,
   AI_TURN_END_REASONS,
 } from './ai-colleague.ts';
+import {
+  AiCommandRun,
+  AiFileChange,
+  AiQuestion,
+  AiTaskBrief,
+  AiTaskStepT,
+  AiTaskSummary,
+} from './api-ai-task.ts';
 import { ReviewLocation } from './api-tickets.ts';
 import { Nullable, Page } from './schema-kit.ts';
 
@@ -47,6 +55,8 @@ export const AiSessionSummary = Type.Object({
   turn_state: AiTurnState,
   /** 等你确认的卡几张 */
   pending_cards: Type.Integer(),
+  /** 任务会话：任务卡上的状态和步骤（§16.2 D6）；别的会话为空 */
+  task: Nullable(AiTaskSummary),
   created_at: Type.String(),
   updated_at: Type.String(),
 });
@@ -120,8 +130,11 @@ export type AiExplanation = Static<typeof AiExplanation>;
 /** 一个回答有几个版本、现在看的是第几个（从 1 数） */
 export const AiVersions = Type.Object({ at: Type.Integer(), of: Type.Integer() });
 
-/** segment：主对话里换了话题，text 是段名；compaction：从这里起模型只读较早内容的摘要 */
+/**
+ * segment：主对话里换了话题，text 是段名；compaction：从这里起模型只读较早内容的摘要；brief：任务会话开头的任务单
+ */
 export const AiItemKind = Type.Enum([
+  'brief',
   'user',
   'assistant',
   'tool',
@@ -151,6 +164,18 @@ export const AiItem = Type.Object({
   /** tool：它交出来给人看的卡 */
   suggestion: Type.Optional(AiSuggestion),
   explanation: Type.Optional(AiExplanation),
+  /** brief：任务单 */
+  brief: Type.Optional(AiTaskBrief),
+  /** tool：在电脑上改了一个文件，前后差几行 */
+  change: Type.Optional(AiFileChange),
+  /** tool：在电脑上跑了一条命令 */
+  command: Type.Optional(AiCommandRun),
+  /** tool：AI 停下来问人 */
+  question: Type.Optional(AiQuestion),
+  /** tool：AI 报做到哪一步了 */
+  step: Type.Optional(AiTaskStepT),
+  /** tool：开出来的任务（主对话里显示成任务卡） */
+  task_session_id: Type.Optional(uuid),
   /** turn_end：回合没答完就结束了，为什么、每个会改东西的调用怎么样了 */
   end: Type.Optional(
     Type.Object({

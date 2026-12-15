@@ -210,6 +210,29 @@ export const AI_WORK_ITEM_KINDS = ['requirement', 'bug', 'none'] as const;
 export const AI_TASK_KINDS = ['code', 'research'] as const;
 /** 单一写者只看 active 的任务（§16.3 ai_tasks） */
 export const AI_TASK_STATUSES = ['active', 'done', 'failed', 'cancelled'] as const;
+/**
+ * 任务卡上显示的状态（§16.2 D6）：系统按会话记录和任务表推算，自上而下取第一个符合的，不落库，模型也报不了。
+ * stopped 有停止登记、failed 以失败结束、cancelled 取消了、done 做完了、review 系统判定通过等人审核、asking 有没答的
+ * 提问或确认卡、queued 还没分到电脑或执行名额、stuck 太久没有新活动（只是提醒）、running 以上都不是
+ */
+export const AI_TASK_STATES = [
+  'stopped',
+  'failed',
+  'cancelled',
+  'done',
+  'review',
+  'asking',
+  'queued',
+  'stuck',
+  'running',
+] as const;
+export type AiTaskState = (typeof AI_TASK_STATES)[number];
+/** 任务的步骤（定稿图 PC-AI同事-任务详情）：前四步 AI 做到哪自己报，后两步是系统的（检查运行器、人审核） */
+export const AI_TASK_STEPS = ['read', 'plan', 'code', 'self_test', 'check', 'review'] as const;
+export type AiTaskStep = (typeof AI_TASK_STEPS)[number];
+export const AI_TASK_AI_STEPS = ['read', 'plan', 'code', 'self_test'] as const;
+/** 任务单（§16.2 D6）：系统拼装、作为任务会话的第一条输入；data 是结构化的任务单 */
+export const AI_TASK_BRIEF_ENTRY = 'cc.task_brief';
 
 export const ACCEPTANCE_CHECK_KINDS = ['repro', 'acceptance'] as const;
 export const ACCEPTANCE_CHECK_AUTHORS = ['human', 'blind_session'] as const;

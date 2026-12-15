@@ -132,6 +132,8 @@ export const AiLimits = Type.Object(
     review_model: Type.Optional(Type.String({ maxLength: 200 })),
     /** how many days an eval score counts for 按单选模型 and for making a Skill always on (M2f-2) */
     score_days: Type.Optional(Type.Integer({ minimum: 1, maximum: 365 })),
+    /** how many minutes without new activity before a task shows 可能卡住 (06 §16.2 D6); only a hint */
+    task_stuck_minutes: Type.Optional(Type.Integer({ minimum: 3, maximum: 240 })),
   },
   closed,
 );
@@ -145,6 +147,7 @@ export const AI_LIMIT_DEFAULTS: AiLimits = {
   max_tokens: null,
   auto_retry: 1,
   score_days: 30,
+  task_stuck_minutes: 10,
 };
 
 /**
