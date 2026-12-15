@@ -88,12 +88,21 @@ export class EnvSites {
   }
 
   /** 起环境站点（单独端口，0 = 随机）；随主服务关闭 */
-  async listen(name: (typeof ENV_NAMES)[number], port: number) {
+  /** host: 听哪个地址；publicHost: 给出去的地址里写哪个（默认同 host） */
+  async listen(
+    name: (typeof ENV_NAMES)[number],
+    port: number,
+    host = '127.0.0.1',
+    publicHost = host,
+  ) {
     const site = this.site(name);
-    await site.listen({ host: '127.0.0.1', port });
+    await site.listen({ host, port });
     this.sites.push(site);
     const addr = site.server.address();
-    this.urls.set(name, `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : port}/`);
+    this.urls.set(
+      name,
+      `http://${publicHost}:${typeof addr === 'object' && addr ? addr.port : port}/`,
+    );
     return this.urls.get(name)!;
   }
 

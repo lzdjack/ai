@@ -22,6 +22,7 @@
     "test": "vitest run",
     "dev:up": "tsx tools/dev/up.ts",
     "dev:down": "tsx tools/dev/down.ts",
+    "dev:lan": "tsx tools/dev/lan.ts",
     "dev:reset": "tsx tools/dev/reset.ts",
     "dev:executor": "tsx tools/dev/executor.ts",
     "desktop": "pnpm --filter @cloudcraft/desktop electron",
