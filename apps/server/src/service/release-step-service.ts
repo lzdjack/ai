@@ -164,6 +164,43 @@ export async function defer(tx: Tx, workItemId: string, seconds: number) {
  * Called when a delivery step is handed to an executor: adds what the step needs to its config,
  * records the release_steps row and registers the outside effect. null: deferred (lock busy).
  */
+/** The test branch a trial merge to an environment goes into. */
+async function trialTarget(tx: Tx, flow: Flow, c: ReturnType<typeof cfgOf>) {
+  const [rt] = await tx
+    .select()
+    .from(repoTargets)
+    .where(and(eq(repoTargets.repoId, c.repo_id), eq(repoTargets.projectId, flow.projectId)));
+  return c.target_branch ?? rt?.testBranch ?? '';
+}
+
+/** One per try: the branch a try before left is deleted after the transaction, never reused. */
+async function portBranchOf(tx: Tx, flow: Flow, run: Run, target: string) {
+  const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
+  const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId!));
+  return `${PORT_PREFIX}${ticketNo(t!.seqNo)}-r${round!.roundNo}-${run.attemptNo}-${target}`;
+}
+
+/**
+ * The branches a delivery step of the executor pushes to (06 §16.13, the Git proxy): a trial merge
+ * into an environment its own port branch, a dependency upgrade the unit's fix/ branch; none else.
+ */
+export async function deliveryPushBranches(
+  tx: Tx,
+  run: Run,
+  flow: Flow,
+  node: PlanNode,
+): Promise<string[]> {
+  if (!isExecutorDeliveryStep(node)) return [];
+  const c = cfgOf(node);
+  if (node.node_kind === 'dep_upgrade') {
+    const b = await unitBranch(tx, flow.roundId!, c.repo_id);
+    return b ? [b] : [];
+  }
+  if (node.node_kind === 'cr_merge' && c.step === 'trial' && c.direction === 'to_env')
+    return [await portBranchOf(tx, flow, run, await trialTarget(tx, flow, c))];
+  return [];
+}
+
 export async function prepareDeliveryStep(
   tx: Tx,
   ctx: ActorCtx,
@@ -223,16 +260,10 @@ export async function prepareDeliveryStep(
     let target = repo!.defaultBranch;
     let port: Record<string, unknown> = {};
     if (c.direction === 'to_env') {
-      const [rt] = await tx
-        .select()
-        .from(repoTargets)
-        .where(and(eq(repoTargets.repoId, c.repo_id), eq(repoTargets.projectId, flow.projectId)));
-      target = c.target_branch ?? rt?.testBranch ?? '';
-      const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId!));
+      target = await trialTarget(tx, flow, c);
       const [project] = await tx.select().from(projects).where(eq(projects.id, flow.projectId));
-      // one per try: the branch a try before left is deleted after the transaction, never reused
       port = {
-        port_branch: `${PORT_PREFIX}${ticketNo(t!.seqNo)}-r${round!.roundNo}-${run.attemptNo}-${target}`,
+        port_branch: await portBranchOf(tx, flow, run, target),
         fix: {
           ...(await aiStepConfig(tx)),
           // the Bot writes what people read in the project's language (06 §9.3)

@@ -262,12 +262,13 @@ const slots = new SlotPool({
   ...(env.CC_RUNNER_TRANSCODE_SLOTS ? { transcode: env.CC_RUNNER_TRANSCODE_SLOTS } : {}),
 });
 const runtime = await loadRuntime(env.CC_AGENT_RUNTIME);
-// clone / push credentials: envelopes from the server; the executor's own token only for repos
-// without a credential reference (local drills)
+// git through the server's Git proxy (数据加密: envelopes, pushes checked here); the executor's own
+// token only for repos without a credential reference (local drills)
 const gitAuth = gitAuthSource({
   transport,
   creds,
   sealed: opener,
+  server: env.CC_RUNNER_SERVER,
   fallbackToken: env.CC_RUNNER_GIT_TOKEN,
 });
 const workspaces = new Workspaces({

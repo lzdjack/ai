@@ -9,6 +9,9 @@ import {
   type CompleteStepResponse,
   type CredentialEnvelope,
   type FetchCredentialRequest,
+  type GitAccessRequest,
+  type ReportPushRequest,
+  type RunnerGitAccess,
   type HeartbeatRequest,
   type HeartbeatResponse,
   type RegisterRunnerRequest,
@@ -106,6 +109,11 @@ export function runnerTransport(
       tunnel.call<CompleteStepResponse>(creds, 'completeRoundStep', signCompleteStep(creds, req)),
     fetchCredential: (creds: RunnerCredentials, req: FetchCredentialRequest) =>
       tunnel.call<CredentialEnvelope>(creds, 'fetchCredential', req),
+    /** how to reach a repository of the held step: the Git proxy, or (数据加密) directly */
+    fetchGitAccess: (creds: RunnerCredentials, req: GitAccessRequest) =>
+      tunnel.call<RunnerGitAccess>(creds, 'fetchGitAccess', req),
+    reportPush: (creds: RunnerCredentials, req: ReportPushRequest) =>
+      tunnel.call<{ ok: true }>(creds, 'reportPush', req),
     fetchStepSecrets: (creds: RunnerCredentials, req: HeldLease) =>
       tunnel.call<CredentialEnvelope>(creds, 'fetchStepSecrets', req),
     checkAncestry: (creds: RunnerCredentials, req: CheckAncestryRequest) =>

@@ -118,20 +118,30 @@ export function configureGitAddresses(check: AddressCheck) {
 }
 
 /**
- * The address checked as git will reach it: the name resolved now, every address it gives judged, and
- * git pinned to exactly those (no second lookup between check and connect, no redirect elsewhere).
+ * The addresses a repository URL reaches, each judged; whoever connects goes to exactly these.
  * Throws `address refused`.
  */
-async function pinOf(raw: string): Promise<string[]> {
+export async function addressesOf(raw: string): Promise<{ address: string; family: number }[]> {
   if (!gitUrlAllowed(raw)) throw new Error('address refused');
-  const u = new URL(raw);
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+  const host = new URL(raw).hostname.replace(/^\[|\]$/g, '');
   const addrs = net.isIP(host)
     ? [{ address: host, family: net.isIP(host) }]
     : await dns.lookup(host, { all: true });
   if (!addrs.length || addrs.some((a) => !addressOk(a.address, host)))
     throw new Error('address refused');
+  return addrs;
+}
+
+/**
+ * The address checked as git will reach it: the name resolved now, every address it gives judged, and
+ * git pinned to exactly those (no second lookup between check and connect, no redirect elsewhere).
+ * Throws `address refused`.
+ */
+async function pinOf(raw: string): Promise<string[]> {
+  const addrs = await addressesOf(raw);
+  const u = new URL(raw);
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const port = u.port || (u.protocol === 'https:' ? '443' : '80');
   const to = addrs.map((a) => (a.family === 6 ? `[${a.address}]` : a.address)).join(',');
   return [
     '-c',
@@ -179,8 +189,15 @@ async function serial<T>(key: string, f: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** A bare mirror of the address with every branch, fetched now. */
-async function mirror(cacheDir: string, r: GitReach): Promise<string> {
+/**
+ * A bare mirror of the address with every branch (and tag, for the Git proxy: a pushed thin pack may
+ * build on any ref the remote shows), fetched now.
+ */
+export async function mirror(
+  cacheDir: string,
+  r: GitReach,
+  o: { tags?: boolean } = {},
+): Promise<string> {
   const pin = await pinOf(r.url);
   const dir = path.join(
     cacheDir,
@@ -193,7 +210,16 @@ async function mirror(cacheDir: string, r: GitReach): Promise<string> {
     }
     await runGit(
       dir,
-      [...pin, 'fetch', '-q', '--prune', '--no-tags', r.url, '+refs/heads/*:refs/heads/*'],
+      [
+        ...pin,
+        'fetch',
+        '-q',
+        '--prune',
+        '--no-tags',
+        r.url,
+        '+refs/heads/*:refs/heads/*',
+        ...(o.tags ? ['+refs/tags/*:refs/tags/*'] : []),
+      ],
       r.header,
     );
     return dir;

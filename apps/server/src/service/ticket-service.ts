@@ -79,6 +79,7 @@ import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { botAccounts } from './env-account-service.ts';
 import { retireMergeRequests } from './merge-cleanup.ts';
+import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { listRunnerRows } from '../repo/runner-repo.ts';
 import { nextTicketNo, roundsWaitingEngine, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import { publish } from './changes.ts';
@@ -1949,6 +1950,8 @@ interface Pending {
     remoteId: string | null;
     branch: string;
     head: string;
+    /** a Bot round's head came through the Git proxy (or was reported by a 数据加密 executor) */
+    pushedHere: boolean;
   }[];
   verdict: Record<string, unknown>;
   digests: Record<string, unknown>;
@@ -2043,6 +2046,7 @@ async function deliverOne(
         remoteId: repo?.remoteRepoId ?? null,
         branch: f.branch,
         head: f.head_sha,
+        pushedHere: human || (await pushedThroughProxy(tx, spec.id, f.branch, f.head_sha)),
       });
     }
     const verdict = (vo.verdict ?? {}) as Record<string, boolean>;
@@ -2136,6 +2140,11 @@ async function deliverOne(
     for (const c of pending.checks) {
       if (mismatch) break;
       if (!c.connectorId || !c.remoteId) continue;
+      // a Bot's commits reach the platform only through the Git proxy (06 §16.13)
+      if (!c.pushedHere) {
+        mismatch = `facts.not_via_git_proxy:${c.repo}`;
+        break;
+      }
       const head = await withLeaseTx(db, lease, (tx) => opened(tx, sources, c.connectorId!)).then(
         (o) => o.plugin.branchHead(o.config, o.credential, c.remoteId!, c.branch),
       );

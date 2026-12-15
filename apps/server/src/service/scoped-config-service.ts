@@ -45,7 +45,12 @@ type Row = typeof scopedConfigs.$inferSelect;
 type Rc = typeof releaseConfigs.$inferSelect;
 
 const MANAGE = 'core:projects:manage';
-const UNIFORM: ReadonlySet<string> = new Set(['risk.l0', 'risk.l1', 'risk.high_risk_paths']);
+const UNIFORM: ReadonlySet<string> = new Set([
+  'risk.l0',
+  'risk.l1',
+  'risk.high_risk_paths',
+  'risk.ci_paths',
+]);
 /** written through by /admin: not something a project member rewinds from the operation log */
 const SYNC = { revertMode: 'non_revertible' } as const;
 
@@ -131,6 +136,8 @@ export async function workspaceRiskRules(tx: Tx): Promise<RiskRules> {
   if (l0) Object.assign(out, { l0_max_lines: l0.lines, l0_max_files: l0.files });
   if (l1) Object.assign(out, { l1_max_lines: l1.lines, l1_max_files: l1.files });
   if (paths) out.high_risk_paths = paths;
+  const ci = row?.values['risk.ci_paths'] as string[] | undefined;
+  if (ci) out.ci_paths = ci;
   return out;
 }
 
@@ -252,7 +259,7 @@ async function checkValue(tx: Tx, row: Row | null, key: ScopedConfigKey, v: unkn
     await checkPolicy(tx, RELEASE_CONFIG_FIELDS[key], p);
     return p;
   }
-  if (key === 'risk.high_risk_paths') {
+  if (key === 'risk.high_risk_paths' || key === 'risk.ci_paths') {
     if (!Value.Check(Paths, v)) throw bad();
     return [...new Set((v as string[]).map((s) => s.trim()))];
   }

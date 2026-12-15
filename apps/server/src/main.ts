@@ -76,6 +76,10 @@ if (role === 'app' || role === 'all') {
     apps: appSandboxSettings(c),
     evidenceDir: path.join(c.CC_DATA_DIR, 'evidence'),
     artifactDir: path.join(c.CC_DATA_DIR, 'artifacts'),
+    gitProxy: {
+      cacheDir: path.join(c.CC_DATA_DIR, 'git-proxy'),
+      pushLimit: c.CC_GIT_PUSH_LIMIT_MB * 1024 * 1024,
+    },
     adminWebDir: c.CC_ADMIN_WEB_DIR ?? fileURLToPath(new URL('../../web/dist', import.meta.url)),
     desktopWebDir:
       c.CC_DESKTOP_WEB_DIR ?? fileURLToPath(new URL('../../desktop/dist', import.meta.url)),

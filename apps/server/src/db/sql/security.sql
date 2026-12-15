@@ -484,6 +484,19 @@ create trigger cc_append_only before update or delete on gate_verdicts for each 
 drop trigger if exists cc_visible_to_creator on gate_verdicts;
 drop trigger if exists cc_audit_probe on gate_verdicts;
 
+-- git_pushes (project, audit, append-only)
+alter table git_pushes enable row level security;
+alter table git_pushes force row level security;
+drop policy if exists cc_tenant on git_pushes;
+create policy cc_tenant on git_pushes using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}'))) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')));
+drop policy if exists cc_definer on git_pushes;
+drop trigger if exists cc_append_only on git_pushes;
+revoke update, delete, truncate on git_pushes from cc_app;
+create trigger cc_append_only before update or delete on git_pushes for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on git_pushes;
+drop trigger if exists cc_audit_probe on git_pushes;
+create trigger cc_audit_probe after insert or update or delete on git_pushes for each row execute function cc_audit_probe('workspace_id');
+
 -- identities (workspace, audit)
 alter table identities enable row level security;
 alter table identities force row level security;

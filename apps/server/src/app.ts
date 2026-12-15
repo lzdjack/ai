@@ -35,6 +35,8 @@ import { OPS_DEFAULTS, type OpsSettings } from './service/ops-service.ts';
 import type { OplogSettings } from './service/oplog-service.ts';
 import { workflowRoutes } from './routes/workflow-routes.ts';
 import { runnerRoutes } from './routes/runner-routes.ts';
+import { gitProxyRoutes } from './routes/git-proxy-routes.ts';
+import type { GitProxySettings } from './service/git-proxy.ts';
 import { sourceRoutes } from './routes/source-routes.ts';
 import type { SourceSettings } from './service/source-service.ts';
 import type { AccountSettings } from './service/account-service.ts';
@@ -54,6 +56,8 @@ export function buildApp(o: {
   evidenceDir?: string;
   /** where craft build artifacts are kept (main: <CC_DATA_DIR>/artifacts) */
   artifactDir?: string;
+  /** the Git proxy's mirrors and push limit (06 §16.13; main: CC_DATA_DIR, CC_GIT_PUSH_LIMIT_MB) */
+  gitProxy?: GitProxySettings;
   /** recycle and log retention (main: CC_RECYCLE_KEEP_DAYS, CC_OPLOG_KEEP_DAYS) */
   oplog?: OplogSettings;
   /** alert thresholds of the health numbers (main: CC_OPS_*) */
@@ -114,6 +118,15 @@ export function buildApp(o: {
   // calls to plugin services on executors whose tunnel this process holds (M3t)
   void relayAcross(o.db, notes, { serve: true });
   runnerRoutes(app, o.db, o.runner, o.sources, evidenceDir, artifactDir, notes, o.modelProxy);
+  gitProxyRoutes(
+    app,
+    o.db,
+    o.sources,
+    o.gitProxy ?? {
+      cacheDir: path.join(os.tmpdir(), 'cc-git-proxy'),
+      pushLimit: 512 * 1024 * 1024,
+    },
+  );
   accountRoutes(app, o.db, o.accounts, notes);
   adminRoutes(app, o.db, o.accounts);
   ssoRoutes(app, o.db, { accounts: o.accounts, masterKey: o.sources.masterKey });

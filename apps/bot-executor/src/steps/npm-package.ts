@@ -17,7 +17,7 @@ import type { StepHandler, StepResult } from '../runner/loop.ts';
 import type { SlotPool } from '../runner/slots.ts';
 import { installRoundDeps, LOCKFILE } from '../sandbox/deps.ts';
 import { WORK, sh, type Sandbox } from '../sandbox/sandbox.ts';
-import { BOT_AUTHOR, clone, git } from './git.ts';
+import { BOT_AUTHOR, clone, git, pushBranch } from './git.ts';
 
 const TAIL = 2000;
 const tail = (s: string) => (s.length > TAIL ? s.slice(-TAIL) : s);
@@ -374,7 +374,7 @@ export function depUpgrade(o: NpmStepOptions): StepHandler {
       await git(repoDir, ['add', 'package.json', LOCKFILE]);
       await git(repoDir, [...BOT_AUTHOR, 'commit', '-q', '-m', String(step.config.message)]);
       const head = (await git(repoDir, ['rev-parse', 'HEAD'])).trim();
-      await git(repoDir, ['push', '-q', 'origin', `HEAD:refs/heads/${branch}`], auth);
+      await pushBranch(repoDir, 'HEAD', branch, target, auth);
       return { outcome: 'done', output: out(head) };
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

@@ -1,0 +1,447 @@
+// The Git proxy (06 §16.2 D9, §16.13; AC4d-2). A Bot executor never holds a repository's credential:
+// it reaches each repository of its step as `RUNNER_PATHS.git/<repo_id>` on the server with a token
+// good for 15 minutes and for that step's lease only, and the server adds the credential on the way
+// to the platform. Fetches pass through. A push is read first: its objects go into a scratch
+// directory beside a mirror of the repository, and each ref update is checked against the step's
+// rules (only the step's own branch, fast-forward only, no tag, no delete, no change to the CI paths
+// of risk.ci_paths); a refused push never reaches the platform and git shows why. Every push the
+// proxy let through or refused is a row of git_pushes, which is audited; a delivery whose head did
+// not come through here is not taken (ticket-service deliverOne).
+//
+// 数据加密: where the server cannot open the credential, the executor gets it sealed as before, with
+// the same rules to check on its own clone before it pushes, and reports the push (reportPush).
+import crypto from 'node:crypto';
+import {
+  DEFAULT_RISK_RULES,
+  isSealed,
+  KERNEL_GIT,
+  RUNNER_PATHS,
+  type RunnerGitAccess,
+  type GitAccessRequest,
+  type GitPushPolicy,
+  type RepoSpec,
+  type ReportPushRequest,
+  type RiskRules,
+} from '@cloudcraft/core-protocol';
+import { headerOf, lsRemote, mirror } from '@cloudcraft/kernel-git';
+import {
+  parseReceivePack,
+  pushRefusals,
+  refusedAnswer,
+  withPushedObjects,
+  type PushRefusal,
+  type RefUpdate,
+} from '@cloudcraft/kernel-git/push';
+import { eq } from 'drizzle-orm';
+import {
+  LeaseLostError,
+  withLeaseTx,
+  withRunnerTx,
+  type ActorCtx,
+  type Db,
+  type Lease,
+  type Tx,
+} from '../db/client.ts';
+import { connectors, gitPushes, projects, secretItems, workItems } from '../db/schema/index.ts';
+import { insertRow } from '../db/write.ts';
+import type { Plan } from '../orchestrator/advance.ts';
+import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
+import { accessOf, bindingOf, slotServiceOf } from './code-slots.ts';
+import { ApiFailure } from './errors.ts';
+import { codeSourceOf } from './plugins.ts';
+import { deliveryPushBranches } from './release-step-service.ts';
+import { botKeyOf, preparedBranch, recordDelivery } from './runner-service.ts';
+import { workspaceRiskRules } from './scoped-config-service.ts';
+import { credentialOf, sealToRunner } from './secrets.ts';
+import type { SourceSettings } from './source-service.ts';
+import { connectorsIn } from './workspace-connectors.ts';
+
+export interface GitProxySettings {
+  /** where the mirrors pushes are checked against are kept */
+  cacheDir: string;
+  /** the largest push taken, in bytes */
+  pushLimit: number;
+}
+
+const TOKEN_MS = 15 * 60_000;
+
+// ---------- the token ----------
+
+interface Claims {
+  ws: string;
+  wi: string;
+  lt: string;
+  f: number;
+  repo: string;
+  exp: number;
+}
+
+const keyOf = (masterKey: Buffer) =>
+  Buffer.from(crypto.hkdfSync('sha256', masterKey, Buffer.alloc(0), 'cloudcraft git proxy', 32));
+const macOf = (masterKey: Buffer, body: string) =>
+  crypto.createHmac('sha256', keyOf(masterKey)).update(body).digest('base64url');
+
+function tokenOf(masterKey: Buffer, c: Claims): string {
+  const body = Buffer.from(JSON.stringify(c)).toString('base64url');
+  return `${body}.${macOf(masterKey, body)}`;
+}
+
+function claimsOf(masterKey: Buffer, token: string): Claims | null {
+  const [body, mac] = token.split('.');
+  if (!body || !mac) return null;
+  const want = Buffer.from(macOf(masterKey, body));
+  const got = Buffer.from(mac);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+  const c = JSON.parse(Buffer.from(body, 'base64url').toString()) as Claims;
+  return c.exp > Date.now() ? c : null;
+}
+
+// ---------- what a step may do with a repository ----------
+
+type Credential =
+  | { kind: 'none' }
+  | {
+      kind: 'bound';
+      svc: Awaited<ReturnType<typeof slotServiceOf>>;
+      secretId: string;
+      keyEpoch: number;
+    }
+  | {
+      kind: 'plugin';
+      plugin: NonNullable<ReturnType<typeof codeSourceOf>>;
+      pluginId: string;
+      credential: Record<string, unknown>;
+      secretId: string;
+      keyEpoch: number;
+    };
+
+interface StepGit {
+  projectId: string;
+  nodeRunId: string;
+  spec: RepoSpec;
+  policy: GitPushPolicy;
+  credential: Credential;
+}
+
+/** The CI paths of the project: the workspace's setting over the project's own, else the default. */
+async function ciPathsOf(tx: Tx, projectId: string): Promise<string[]> {
+  const [p] = await tx
+    .select({ rules: projects.riskRules })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  const rules = { ...((p?.rules ?? {}) as RiskRules), ...(await workspaceRiskRules(tx)) };
+  return rules.ci_paths ?? [...DEFAULT_RISK_RULES.ci_paths];
+}
+
+/**
+ * A round pushes to its fix/ branch: the one its prepare step took, or, before that, the name the
+ * plan gives it or a numbered one beside it (a first round whose name was taken). A delivery step
+ * pushes to the branch it was handed; any other step only reads.
+ */
+async function policyOf(
+  tx: Tx,
+  run: Awaited<ReturnType<typeof getNodeRunWithFlow>>['run'],
+  flow: Awaited<ReturnType<typeof getNodeRunWithFlow>>['flow'],
+): Promise<GitPushPolicy> {
+  const plan = flow.plan as Plan;
+  const node = plan.nodes.find((n) => n.key === run.nodeKey)!;
+  const ci_paths = await ciPathsOf(tx, flow.projectId);
+  if (flow.kind === 'round') {
+    const prepared = await preparedBranch(tx, flow.id, plan);
+    if (prepared) return { branches: [prepared], ci_paths };
+    const named = plan.nodes
+      .map((n) => n.config?.branch)
+      .find((b): b is string => typeof b === 'string' && !!b);
+    return named ? { branches: [named], numbered: named, ci_paths } : { branches: [], ci_paths };
+  }
+  if (flow.kind === 'delivery')
+    return { branches: await deliveryPushBranches(tx, run, flow, node), ci_paths };
+  return { branches: [], ci_paths };
+}
+
+async function credentialIn(
+  tx: Tx,
+  sources: SourceSettings,
+  workspaceId: string,
+  secretId: string | undefined,
+): Promise<Credential> {
+  if (!secretId) return { kind: 'none' };
+  // only what the step's plan references (the repo is in its plan), never a personal credential
+  const [row] = await tx
+    .select({ secret: secretItems, connector: connectors })
+    .from(secretItems)
+    .innerJoin(connectors, eq(connectors.secretId, secretItems.id))
+    .where(eq(secretItems.id, secretId));
+  const credential = row ? credentialOf(sources.masterKey, row.secret) : null;
+  if (!row || !credential) throw new ApiFailure(404, 'runner.credential_gone');
+  if (row.secret.credentialClass === 'personal_exec')
+    throw new ApiFailure(403, 'runner.credential_not_for_bot');
+  const keyEpoch = row.secret.keyEpoch;
+  const bound =
+    row.connector.pluginId === KERNEL_GIT ? bindingOf(row.connector.config as never) : null;
+  // bound to a service: the way to the code it gives now, asked between the transactions
+  if (bound)
+    return {
+      kind: 'bound',
+      svc: await slotServiceOf(tx, sources.masterKey, workspaceId, bound),
+      secretId,
+      keyEpoch,
+    };
+  const plugin = codeSourceOf(await connectorsIn(tx, sources), row.connector.pluginId);
+  if (!plugin) throw new ApiFailure(409, 'runner.credential_gone');
+  return {
+    kind: 'plugin',
+    plugin,
+    pluginId: row.connector.pluginId,
+    credential,
+    secretId,
+    keyEpoch,
+  };
+}
+
+async function stepGitOf(
+  tx: Tx,
+  sources: SourceSettings,
+  item: { workspaceId: string; payload: unknown },
+  repoId: string,
+): Promise<StepGit> {
+  const { run, flow } = await getNodeRunWithFlow(
+    tx,
+    (item.payload as { node_run_id: string }).node_run_id,
+  );
+  const spec = ((flow.plan as Plan).repos ?? []).find((r) => r.id === repoId);
+  if (!spec) throw new ApiFailure(403, 'runner.repo_not_in_step');
+  return {
+    projectId: flow.projectId,
+    nodeRunId: run.id,
+    spec,
+    policy: await policyOf(tx, run, flow),
+    credential: await credentialIn(tx, sources, item.workspaceId, spec.credential_ref),
+  };
+}
+
+/** The header the platform takes, made here (the network, outside any transaction). */
+async function headerFor(c: Credential): Promise<string | null> {
+  if (c.kind === 'none') return null;
+  if (c.kind === 'bound') {
+    const h = headerOf((await accessOf(c.svc)).credential);
+    if (!h) throw new ApiFailure(409, 'code_slot.no_git_access');
+    return h;
+  }
+  const h = await c.plugin.gitAuth(c.credential);
+  return `${h.header}: ${h.value}`;
+}
+
+const sealedHere = (c: Credential) => c.kind === 'plugin' && isSealed(c.credential);
+
+// ---------- what the executor asks for ----------
+
+/** How the executor reaches a repository of the step it holds (RUNNER_RPCS fetchGitAccess). */
+export async function fetchGitAccess(
+  db: Db,
+  sources: SourceSettings,
+  auth: { runnerId: string; secret: string },
+  req: GitAccessRequest,
+): Promise<RunnerGitAccess> {
+  type Out =
+    | { access: RunnerGitAccess }
+    | {
+        service: Extract<Credential, { kind: 'plugin' }>;
+        key: Awaited<ReturnType<typeof botKeyOf>>;
+        policy: GitPushPolicy;
+      };
+  const out = await withRunnerTx(db, auth, async (tx): Promise<Out> => {
+    const item = await lockHeldLease(tx, auth.runnerId, req);
+    if (!item) throw new LeaseLostError();
+    const g = await stepGitOf(tx, sources, item, req.repo_id);
+    if (g.credential.kind === 'none') return { access: { mode: 'none' } satisfies RunnerGitAccess };
+    if (!sealedHere(g.credential) || g.credential.kind !== 'plugin') {
+      const exp = Date.now() + TOKEN_MS;
+      const token = tokenOf(sources.masterKey, {
+        ws: item.workspaceId,
+        wi: item.id,
+        lt: req.lease_token,
+        f: req.fence,
+        repo: req.repo_id,
+        exp,
+      });
+      return {
+        access: {
+          mode: 'proxy',
+          path: `${RUNNER_PATHS.git}/${req.repo_id}`,
+          header: `Authorization: Bearer ${token}`,
+          expires_at: new Date(exp).toISOString(),
+        } satisfies RunnerGitAccess,
+      };
+    }
+    // 数据加密: only an executor opens it; it is handed out sealed, as before, with the rules
+    const c = g.credential;
+    const key = await botKeyOf(tx, auth.runnerId);
+    await recordDelivery(tx, item.workspaceId, c.secretId, auth.runnerId, c.keyEpoch);
+    if (c.pluginId === KERNEL_GIT)
+      return {
+        access: {
+          mode: 'direct',
+          envelope: sealToRunner(key.publicKey, key.keyFingerprint, c.secretId, {
+            git_credential: c.credential,
+          }),
+          policy: g.policy,
+        } satisfies RunnerGitAccess,
+      };
+    return { service: c, key, policy: g.policy };
+  });
+  if ('access' in out) return out.access;
+  // a connector service's answer for a sealed token comes sealed to the workspace key
+  const h = await out.service.plugin.gitAuth(out.service.credential);
+  return {
+    mode: 'direct',
+    envelope: sealToRunner(out.key.publicKey, out.key.keyFingerprint, out.service.secretId, {
+      git_auth: h,
+    }),
+    policy: out.policy,
+  };
+}
+
+/** A push the executor made directly (数据加密), after checking it against the rules itself. */
+export async function reportPush(
+  db: Db,
+  sources: SourceSettings,
+  auth: { runnerId: string; secret: string },
+  req: ReportPushRequest,
+): Promise<{ ok: true }> {
+  await withRunnerTx(db, auth, async (tx, ctx) => {
+    const item = await lockHeldLease(tx, auth.runnerId, req);
+    if (!item) throw new LeaseLostError();
+    const g = await stepGitOf(tx, sources, item, req.repo_id);
+    if (!sealedHere(g.credential)) throw new ApiFailure(409, 'git_proxy.use_proxy');
+    await insertRow(tx, ctx, gitPushes, {
+      projectId: g.projectId,
+      repoId: req.repo_id,
+      nodeRunId: g.nodeRunId,
+      runnerId: auth.runnerId,
+      ref: req.ref,
+      oldSha: req.old_sha,
+      newSha: req.new_sha,
+      outcome: 'pushed',
+      via: 'runner',
+    });
+  });
+  return { ok: true };
+}
+
+// ---------- the proxy ----------
+
+const leaseOf = (c: Claims): Lease => ({
+  workspaceId: c.ws,
+  workItemId: c.wi,
+  leaseToken: c.lt,
+  fence: c.f,
+});
+
+/** A request to the proxy, its token checked against a lease that is still held. */
+export interface ProxiedStep {
+  claims: Claims;
+  step: StepGit;
+  /** the platform's address of the repository and the header that reaches it */
+  reach: { url: string; header: string | null };
+}
+
+/** `Authorization: Bearer <token>` of a request for `repo`: the step it was given to, or null. */
+export async function proxiedStep(
+  db: Db,
+  sources: SourceSettings,
+  authorization: string | undefined,
+  repo: string,
+): Promise<ProxiedStep | null> {
+  const bearer = /^Bearer (\S+)$/.exec(authorization ?? '')?.[1];
+  const claims = bearer ? claimsOf(sources.masterKey, bearer) : null;
+  if (!claims || claims.repo !== repo) return null;
+  const step = await withLeaseTx(db, leaseOf(claims), async (tx) => {
+    const [item] = await tx
+      .select({ workspaceId: workItems.workspaceId, payload: workItems.payload })
+      .from(workItems)
+      .where(eq(workItems.id, claims.wi));
+    if (!item) throw new LeaseLostError();
+    return stepGitOf(tx, sources, item, claims.repo);
+  });
+  // 数据加密: the server cannot open the credential; the executor pushes directly
+  if (sealedHere(step.credential)) throw new ApiFailure(409, 'git_proxy.sealed');
+  return {
+    claims,
+    step,
+    reach: { url: step.spec.clone_url, header: await headerFor(step.credential) },
+  };
+}
+
+async function recordPushes(
+  db: Db,
+  p: ProxiedStep,
+  rows: { u: RefUpdate; refused?: PushRefusal }[],
+) {
+  if (!rows.length) return;
+  await withLeaseTx(db, leaseOf(p.claims), async (tx, ctx: ActorCtx) => {
+    for (const { u, refused } of rows)
+      await insertRow(tx, ctx, gitPushes, {
+        projectId: p.step.projectId,
+        repoId: p.claims.repo,
+        nodeRunId: p.step.nodeRunId,
+        runnerId: null,
+        ref: u.ref,
+        oldSha: u.old,
+        newSha: u.new,
+        outcome: refused ? 'refused' : 'pushed',
+        reason: refused ? [refused.reason, ...(refused.paths ?? [])].join(' ') : null,
+        via: 'proxy',
+      });
+  });
+}
+
+const MESSAGE: Record<PushRefusal['reason'], string> = {
+  tag: 'CloudCraft: tags are not pushed from here',
+  not_task_branch: "CloudCraft: only this step's own branch can be pushed",
+  delete: 'CloudCraft: branches are not deleted from here',
+  force: 'CloudCraft: the branch can only move forward (no force push)',
+  ci_path: 'CloudCraft: CI files are changed by a person, not by the Bot',
+};
+
+/**
+ * A push read whole, checked against the step's rules on a mirror of the repository. Refused: what
+ * git is answered (the platform never sees it), recorded. Passed: null, to go on to the platform.
+ */
+export async function checkPush(
+  db: Db,
+  o: GitProxySettings,
+  p: ProxiedStep,
+  body: Buffer,
+): Promise<{ answer: Buffer | null; updates: RefUpdate[] }> {
+  let push;
+  try {
+    push = parseReceivePack(body);
+  } catch {
+    throw new ApiFailure(400, 'git_proxy.bad_push');
+  }
+  const dir = await mirror(o.cacheDir, p.reach, { tags: true });
+  const refused = await withPushedObjects(dir, push.pack, (env) =>
+    pushRefusals(dir, push.updates, p.step.policy, { known: ['--all'], env }),
+  );
+  if (!refused.length) return { answer: null, updates: push.updates };
+  await recordPushes(
+    db,
+    p,
+    refused.map((r) => ({ u: push.updates.find((u) => u.ref === r.ref)!, refused: r })),
+  );
+  const message = [...new Set(refused.map((r) => MESSAGE[r.reason]))].join('\n');
+  return { answer: refusedAnswer(push, refused, message), updates: push.updates };
+}
+
+/** After the platform took a push: what it now shows at each pushed ref is what came through here. */
+export async function recordPassed(db: Db, p: ProxiedStep, updates: RefUpdate[]) {
+  const now = await lsRemote(p.reach);
+  await recordPushes(
+    db,
+    p,
+    updates
+      .filter((u) => now.branches.get(u.ref.slice('refs/heads/'.length)) === u.new)
+      .map((u) => ({ u })),
+  );
+}

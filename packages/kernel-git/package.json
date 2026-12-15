@@ -6,7 +6,8 @@
   "description": "内核自带的通用 Git 代码来源与命令发布（06 §12.5）",
   "exports": {
     ".": "./src/index.ts",
-    "./local": "./src/local.ts"
+    "./local": "./src/local.ts",
+    "./push": "./src/push.ts"
   },
   "dependencies": {
     "@cloudcraft/core-protocol": "workspace:*",

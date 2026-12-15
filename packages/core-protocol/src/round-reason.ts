@@ -55,6 +55,11 @@ function knownReason(error: string, t: ReasonTranslate): string | null {
     return t('wb.reason.no_changes');
   const head = /^facts\.head_mismatch:(.+)$/.exec(error);
   if (head) return t('wb.reason.head_mismatch', { repo: head[1]! });
+  const bypass = /^facts\.not_via_git_proxy:(.+)$/.exec(error);
+  if (bypass) return t('wb.reason.not_via_git_proxy', { repo: bypass[1]! });
+  // the Git proxy turned a Bot's push down (06 §16.13): push_refused:<reason>:<repo>[:<paths>]
+  const push = /^push_refused:([a-z_]+):([^:]+)(?::(.+))?$/.exec(error);
+  if (push) return t(`wb.reason.push_refused.${push[1]}`, { repo: push[2]!, paths: push[3] ?? '' });
   if (error === 'human.no_changes') return t('wb.reason.human_no_changes');
   const moved = /^human\.head_moved:(.+)$/.exec(error);
   if (moved) return t('wb.reason.human_head_moved', { repo: moved[1]! });

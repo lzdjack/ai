@@ -162,6 +162,11 @@ export interface RiskRules {
   /** path segments (directory or file name) that make a change L2 */
   high_risk_paths?: string[];
   /**
+   * paths a Bot's push may not change (git glob pathspecs, 06 §16.13): the platform's CI runs what is
+   * there with its keys, so a change to them is made by a person
+   */
+  ci_paths?: string[];
+  /**
    * the verifier ratchet (06 §5.7 item 3): rounds sent back for one of these reasons do not have their
    * repro tests frozen; every other sent-back round does
    */
@@ -191,12 +196,27 @@ export interface RatchetTest {
   sha256: string;
   round_no: number;
 }
+/** Where the common CI services read their pipelines from. */
+export const DEFAULT_CI_PATHS = [
+  '.gitlab-ci.yml',
+  '.gitlab/ci/**',
+  '.github/workflows/**',
+  '.github/actions/**',
+  'Jenkinsfile',
+  '.circleci/**',
+  'azure-pipelines.yml',
+  '.drone.yml',
+  'bitbucket-pipelines.yml',
+  '.travis.yml',
+  '.buildkite/**',
+] as const;
 export const DEFAULT_RISK_RULES: Required<RiskRules> = {
   l0_max_lines: 30,
   l0_max_files: 3,
   l1_max_lines: 300,
   l1_max_files: 15,
   high_risk_paths: ['auth', 'rbac', 'pay', 'salary', 'migration', 'migrations', 'Dockerfile'],
+  ci_paths: [...DEFAULT_CI_PATHS],
   // the tests of an approach the reviewer turned down say how it was done, not what must hold
   ratchet_skip: ['approach_rejected'],
   ratchet: true,
