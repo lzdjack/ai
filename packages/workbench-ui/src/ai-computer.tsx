@@ -422,7 +422,7 @@ export function RegisterComputerDialog(p: {
           t('aic.reg.sandbox_sub'),
           [
             [<FolderIcon key="f" width={12} height={12} />, t('aic.reg.sandbox_p1')],
-            // 定稿图第二行「出网照 AI 同事出网的规则走」要等本机隔离区接上出网规则（AC5-4c）再露出
+            [<GlobeIcon key="g" width={12} height={12} />, t('aic.reg.sandbox_p2')],
             [<EyeIcon key="e" width={12} height={12} />, t('aic.reg.sandbox_p3')],
             ...(canSandbox
               ? []

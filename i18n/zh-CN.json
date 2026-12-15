@@ -5936,6 +5936,7 @@
   "aic.reg.sandbox": "隔离的工作区",
   "aic.reg.sandbox_sub": "AI 在单独的目录里干活",
   "aic.reg.sandbox_p1": "只能读写自己的工作目录，看不到你的文档、钥匙和浏览器资料",
+  "aic.reg.sandbox_p2": "出网照「AI 同事出网」的规则走，和服务器上的电脑一样",
   "aic.reg.sandbox_p3": "浏览器用你装的 Chrome，单独一份资料，你能看画面、接手",
   "aic.reg.sandbox_none": "这台电脑的系统还不支持隔离，目前只有 Mac 可以",
   "aic.reg.recommended": "推荐",
