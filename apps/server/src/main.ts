@@ -38,6 +38,8 @@ import {
 } from './service/settings.ts';
 import { startSysLoop } from './sys.ts';
 import { dockerProvider } from './service/docker-provider.ts';
+import { startEgressProxy } from './service/egress-proxy.ts';
+import { egressCa } from './service/egress-tls.ts';
 import { startEnvController } from './service/env-controller.ts';
 
 const role = process.argv[2] ?? 'all';
@@ -121,14 +123,25 @@ if (role === 'sys' || role === 'all')
   });
 // the only process that drives the provider: its socket is root on the host (06 §16.14)
 const computers = computerSettings(c);
-if ((role === 'sys' || role === 'all') && computers.docker)
+if ((role === 'sys' || role === 'all') && computers.docker) {
+  // the egress proxy sits with the controller: the only place the secrets of server computers are opened
+  const ca = await egressCa(sources!.masterKey);
+  await startEgressProxy({
+    db,
+    masterKey: sources!.masterKey,
+    ca,
+    settings: computers.egress,
+    onError: (e) => console.error('cc-sys egress', e),
+  });
   startEnvController({
     db,
     provider: dockerProvider(computers.docker),
     masterKey: sources!.masterKey,
+    ca,
     settings: computers.controller,
     onError: (e) => console.error('cc-sys computers', e),
   });
+}
 if (role === 'ai-worker' || role === 'all') {
   const proxy = modelProxy(path.join(c.CC_DATA_DIR, 'run', 'llm-proxy.sock'));
   const settings = aiWorkerSettings(c);

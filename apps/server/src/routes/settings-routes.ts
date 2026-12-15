@@ -4,8 +4,10 @@ import {
   AiBlockedItem,
   AiBlockedList,
   AiBlockedQuery,
+  AiEgressView,
   AiGuardView,
   SetMyAiCapabilitiesRequest,
+  UpdateAiEgressRequest,
   UpdateAiGuardRequest,
   CreateRunnerRequest,
   CreateThisComputerRequest,
@@ -28,6 +30,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
+import * as egress from '../service/ai-egress-service.ts';
 import * as guard from '../service/ai-guard-service.ts';
 import * as ai from '../service/ai-settings-service.ts';
 import * as routes from '../service/engine-route-service.ts';
@@ -144,6 +147,25 @@ export function settingsRoutes(
   );
   app.post(`${AI}/try`, { schema: { params: Ws } }, async (req) =>
     ai.tryAiGateway(db, proxy, user(req), p(req).ws),
+  );
+
+  // ---------- 全局 AI · 服务端电脑的出网规则 (AC4d-3) ----------
+  const E = '/v1/workspaces/:ws/ai-egress';
+  const Egress = { 200: AiEgressView };
+  app.get(E, { schema: { params: Ws, response: Egress } }, async (req) =>
+    egress.getAiEgress(db, user(req), p(req).ws),
+  );
+  app.put(
+    E,
+    { schema: { params: Ws, body: UpdateAiEgressRequest, response: Egress } },
+    async (req) =>
+      egress.updateAiEgress(
+        db,
+        s.masterKey,
+        user(req),
+        p(req).ws,
+        req.body as UpdateAiEgressRequest,
+      ),
   );
 
   // ---------- 全局 AI · AI 同事能做什么 (AC4) ----------

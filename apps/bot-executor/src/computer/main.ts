@@ -4,6 +4,7 @@
 // the system has one (macOS), or directly on this computer when the member chose that.
 // The same executor runs in every server computer (AC5-2): the environment controller starts it in the
 // container as root with a fresh code each time it makes the container, and every run is CC_COMPUTER_RUN_AS.
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Type } from 'typebox';
@@ -40,6 +41,11 @@ const Env = Type.Object({
   /** a server computer: uid:gid every run and file is, and its HOME */
   CC_COMPUTER_RUN_AS: Type.Optional(Type.String({ pattern: '^[0-9]+:[0-9]+$' })),
   CC_COMPUTER_HOME: Type.Optional(Type.String()),
+  /** a server computer: what every run gets on top (the egress proxy, its CA, secret placeholders; JSON) */
+  CC_COMPUTER_RUN_ENV: Type.Optional(Type.String()),
+  /** a server computer: the egress proxy's CA, written to CC_COMPUTER_CA_FILE for runs to trust */
+  CC_COMPUTER_CA_PEM: Type.Optional(Type.String()),
+  CC_COMPUTER_CA_FILE: Type.Optional(Type.String()),
 });
 
 const env = Value.Parse(Env, { ...process.env });
@@ -58,12 +64,21 @@ const id = await loadOrEnroll({
   isolation,
 });
 const [uid, gid] = (env.CC_COMPUTER_RUN_AS ?? '').split(':').map(Number);
+// root's file in the sticky /tmp: runs read it and can't replace it
+if (env.CC_COMPUTER_CA_PEM && env.CC_COMPUTER_CA_FILE)
+  fs.writeFileSync(env.CC_COMPUTER_CA_FILE, env.CC_COMPUTER_CA_PEM, { mode: 0o644 });
+const runEnv = env.CC_COMPUTER_RUN_ENV
+  ? (JSON.parse(env.CC_COMPUTER_RUN_ENV) as Record<string, string>)
+  : {};
 const workspace = computerWorkspace({
   root: env.CC_COMPUTER_ROOT,
   dir,
   isolation,
   ...(env.CC_COMPUTER_RUN_AS
-    ? { runAs: { uid: uid!, gid: gid!, home: env.CC_COMPUTER_HOME ?? env.CC_COMPUTER_ROOT } }
+    ? {
+        runAs: { uid: uid!, gid: gid!, home: env.CC_COMPUTER_HOME ?? env.CC_COMPUTER_ROOT },
+        runEnv,
+      }
     : {}),
 });
 workspace.prune();

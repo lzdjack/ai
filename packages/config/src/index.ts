@@ -121,6 +121,13 @@ export const ConfigSchema = Type.Object({
   }),
   CC_COMPUTER_GATEWAY_URL: Type.Optional(Type.String({ pattern: '^https?://' })),
   CC_COMPUTER_EXECUTOR_DIR: Type.Optional(Type.String()),
+  // 出口代理（06 §16.2 D9，AC4d-3）：服务端电脑出网都经它，跑在 cc-sys 里。监听在哪；电脑的中继从哪连它（默认经
+  // host.docker.internal，Linux 原生 Docker 要监听到网桥能到的地址并设这一项）；公司内网站点用自己的 CA 时，给上游
+  // 证书多认的 CA 文件
+  CC_EGRESS_HOST: Type.String({ default: '127.0.0.1' }),
+  CC_EGRESS_PORT: Port(4160),
+  CC_COMPUTER_EGRESS_ADDRESS: Type.Optional(Type.String({ pattern: '^[^:/]+:[0-9]+$' })),
+  CC_EGRESS_EXTRA_CA: Type.Optional(Type.String()),
   // 每种电脑同时醒着几台（槽位，超出的排队），默认紧凑档：验证环境 1 台就是构建槽（§16.14）
   CC_COMPUTER_SLOTS_PERSONAL: Type.Integer({ minimum: 0, default: 2 }),
   CC_COMPUTER_SLOTS_TASK: Type.Integer({ minimum: 0, default: 2 }),

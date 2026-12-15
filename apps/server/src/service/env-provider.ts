@@ -16,11 +16,24 @@ export interface EnvSpec {
   cpus: number;
 }
 
-/** 电脑里的执行器怎么连回来：网关在哪、这次开机的一次性登记码、这次开机的编号 */
+/** 电脑里的执行器怎么连回来：网关在哪、这次开机的一次性登记码、这次开机的编号；出网怎么走（AC4d-3） */
 export interface EnvConnect {
   gatewayUrl: string;
   code: string;
   life: string;
+  egress: EnvEgress;
+}
+
+/** 电脑只连得到它的中继，中继把出网交给出口代理（egress-proxy.ts） */
+export interface EnvEgress {
+  /** 出口代理在哪（host:port，中继能连到的地址） */
+  address: string;
+  /** 中继报给出口代理的令牌：不进电脑 */
+  token: string;
+  /** 电脑要认的 CA */
+  caPem: string;
+  /** 进每个命令的环境：密钥的占位符 */
+  env: Record<string, string>;
 }
 
 export interface EnvProvider {

@@ -65,6 +65,19 @@ drop trigger if exists cc_append_only on ai_durable_sessions;
 drop trigger if exists cc_visible_to_creator on ai_durable_sessions;
 drop trigger if exists cc_audit_probe on ai_durable_sessions;
 
+-- ai_egress_events (workspace, audit, append-only)
+alter table ai_egress_events enable row level security;
+alter table ai_egress_events force row level security;
+drop policy if exists cc_tenant on ai_egress_events;
+create policy cc_tenant on ai_egress_events using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ai_egress_events;
+drop trigger if exists cc_append_only on ai_egress_events;
+revoke update, delete, truncate on ai_egress_events from cc_app;
+create trigger cc_append_only before update or delete on ai_egress_events for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on ai_egress_events;
+drop trigger if exists cc_audit_probe on ai_egress_events;
+create trigger cc_audit_probe after insert or update or delete on ai_egress_events for each row execute function cc_audit_probe('workspace_id');
+
 -- ai_env_leases (workspace, definer)
 alter table ai_env_leases enable row level security;
 alter table ai_env_leases force row level security;

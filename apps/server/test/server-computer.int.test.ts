@@ -11,6 +11,7 @@ import {
   startEnvController,
   type EnvController,
 } from '../src/service/env-controller.ts';
+import { egressCa } from '../src/service/egress-tls.ts';
 import type { EnvProvider } from '../src/service/env-provider.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testSources, type Space } from './fixtures.ts';
@@ -84,13 +85,16 @@ beforeAll(async () => {
     const c = await computerFor(db, { ...s, sessionId: session.sessionId }, servers);
     members.push({ s, session, env: c!.id });
   }
+  const masterKey = testSources().masterKey;
   controller = startEnvController({
     db,
     provider,
-    masterKey: testSources().masterKey,
+    masterKey,
+    ca: await egressCa(masterKey),
     settings: {
       ...ENV_CONTROLLER_DEFAULTS,
       gatewayUrl: 'http://host.docker.internal:1',
+      egressAddress: 'host.docker.internal:2',
       sweepMs: 3_600_000,
     },
   });

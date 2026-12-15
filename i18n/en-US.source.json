@@ -6177,5 +6177,20 @@
   "computer.not_found": "eb21307ae753",
   "computer.unrecognised": "b47c444c2de1",
   "computer.expiring_title": "67f8a1a96f77",
-  "computer.expiring_body": "959bb65e88e9"
+  "computer.expiring_body": "959bb65e88e9",
+  "error.ai_egress.env_reserved": "80895f40d7dd",
+  "error.ai_egress.env_repeated": "a90111af698a",
+  "error.ai_egress.secret_required": "a705c539b9be",
+  "ai_egress.verify_closed": "416c9018f720",
+  "ai_egress.not_allowed": "872e24447b50",
+  "ai_egress.read_only": "00baddce4b6d",
+  "ai_egress.private_address": "a7b97cb7606f",
+  "ai_egress.metadata_address": "27d5e5959d3e",
+  "ai_egress.code_host_write": "7a4bbc762479",
+  "ai_egress.secret_elsewhere": "8fcf6aa46e77",
+  "ai_egress.secret_in_url": "b0993e2ba425",
+  "ai_egress.secret_unavailable": "a75dada0d88c",
+  "ai_egress.upload_too_large": "8687d6e9f1bd",
+  "ai_egress.unsupported": "316a86e8bea2",
+  "ai_egress.unresolved": "21b763bcc251"
 }

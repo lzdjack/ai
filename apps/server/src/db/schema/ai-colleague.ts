@@ -601,6 +601,32 @@ export const aiEnvironments = workspaceTable(
   { audit: false, definerAccess: true, ownerColumn: 'owner_user_id', ownerNullable: true },
 );
 
+/**
+ * 出口代理记下的（D9、§16.13，AC4d-3）：换了真值放行的请求每次一条；拦下的同一台电脑、同一主机、同一原因一分钟
+ * 记一条。只能追加，进安全审计。
+ */
+export const aiEgressEvents = workspaceTable(
+  'ai_egress_events',
+  {
+    envId: uuid().notNull(),
+    computerKind: text().notNull(),
+    method: text().notNull(),
+    host: text().notNull(),
+    /** 不带查询参数，截断过 */
+    path: text().notNull(),
+    outcome: text().notNull(),
+    reason: text(),
+    /** 用了哪条规则的密钥 */
+    ruleId: uuid(),
+  },
+  (t) => [
+    enumCheck('ai_egress_events_outcome_check', 'outcome', ['secret', 'blocked']),
+    sameWs('ai_egress_events_env_fk', t.workspaceId, t.envId, aiEnvironments),
+    index('ai_egress_events_recent_idx').on(t.workspaceId, t.createdAt),
+  ],
+  { appendOnly: true },
+);
+
 /** 电脑租约：多行；有任一未过期的就不休眠（检查和人工接手也会占着电脑） */
 export const aiEnvLeases = workspaceTable(
   'ai_env_leases',

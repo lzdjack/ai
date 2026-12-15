@@ -18,10 +18,26 @@ import {
   type AiStopRule,
   type AiGuard,
   type AiTryResult,
+  type AiEgressKind,
 } from '@cloudcraft/core-protocol';
 import { evalRuns } from './tickets.ts';
 import { repos, secretItems } from './sources.ts';
 import { enumCheck, projectTable, workspaceTable } from './tenant.ts';
+
+/** 出网规则存的样子：密钥在 secret_items，这里只记是哪一行 */
+export interface AiEgressStored {
+  upload_limit_mb: number;
+  rules: {
+    id: string;
+    host: string;
+    path_prefix: string;
+    write: boolean;
+    kinds: AiEgressKind[];
+    secret_env: string | null;
+    secret_id: string | null;
+    note: string;
+  }[];
+}
 
 export const aiSettings = workspaceTable(
   'ai_settings',
@@ -44,6 +60,8 @@ export const aiSettings = workspaceTable(
     lastTry: jsonb().$type<AiTryResult>(),
     /** AI 同事能做什么（06 §16.2 D10）；null：推荐默认值 AI_GUARD_DEFAULTS */
     guard: jsonb().$type<AiGuard>(),
+    /** 服务端电脑的出网规则（06 §16.2 D9，AC4d-3）；null：没有规则，上传上限用默认值 */
+    egress: jsonb().$type<AiEgressStored>(),
   },
   (t) => [
     unique('ai_settings_workspace_key').on(t.workspaceId),

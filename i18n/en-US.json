@@ -6177,5 +6177,20 @@
   "computer.not_found": "This computer was not found. It may have been removed.",
   "computer.unrecognised": "This computer is not recognised. Connect it again.",
   "computer.expiring_title": "Your AI's personal computer will be recycled soon",
-  "computer.expiring_body": "It hasn't been used for a long time and will be recycled with its files on {date}. Using it once resets the timer."
+  "computer.expiring_body": "It hasn't been used for a long time and will be recycled with its files on {date}. Using it once resets the timer.",
+  "error.ai_egress.env_reserved": "The variable {env} is used by the system; choose another name",
+  "error.ai_egress.env_repeated": "The variable {env} is used more than once",
+  "error.ai_egress.secret_required": "The rule for {host} needs a secret",
+  "ai_egress.verify_closed": "Verification environments cannot reach the network",
+  "ai_egress.not_allowed": "No egress rule allows this address",
+  "ai_egress.read_only": "This rule allows reading only",
+  "ai_egress.private_address": "Private and local addresses need an egress rule",
+  "ai_egress.metadata_address": "Cloud metadata addresses are always blocked",
+  "ai_egress.code_host_write": "Writing to a connected code host directly is blocked",
+  "ai_egress.secret_elsewhere": "A secret can only be sent to the address of its own rule",
+  "ai_egress.secret_in_url": "Secrets go in request headers, not in the address",
+  "ai_egress.secret_unavailable": "This secret is not available (the server cannot open it in an encrypted workspace)",
+  "ai_egress.upload_too_large": "The upload is over the limit",
+  "ai_egress.unsupported": "This kind of connection is not supported",
+  "ai_egress.unresolved": "This host could not be found"
 }

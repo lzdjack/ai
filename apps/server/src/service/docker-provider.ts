@@ -2,6 +2,8 @@
 // 系统只读，工作目录（/work）、HOME（/home/work）在磁盘卷上，执行器的钥匙和账本在它自己的卷上（只有 root 读写）；
 // 休眠就是删掉容器、留下卷。执行器以 root 跑、只留切换用户和改文件属主的能力，命令一律以普通用户（1000）跑。
 // 开发时执行器以源码跑：仓库只读挂进 /opt/cloudcraft，Node 直接剥类型。镜像沿用代码沙箱的镜像（infra/sandbox）。
+// 出网（AC4d-3）：电脑只在自己的 --internal 网络里，那里只有它的中继（infra/sandbox/egress-relay.mjs）：网关和出口
+// 代理都经中继到；命令的 HTTP(S)_PROXY 指向中继，只认出口代理的 CA。
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -16,6 +18,9 @@ const SYS_DIR = '/var/lib/cc-computer';
 const ROOT = '/work';
 const HOME = '/home/work';
 const RUN_AS = '1000:1000';
+/** 电脑里看到的中继的名字和端口 */
+const RELAY = 'cc-relay';
+const CA_FILE = '/tmp/cc-egress-ca.pem';
 /** 能找到某台电脑留下的东西（容器、卷）的标签 */
 export const COMPUTER_LABEL = 'cloudcraft.computer';
 
@@ -36,6 +41,30 @@ async function docker(args: string[]): Promise<string> {
     });
   }
 }
+
+/** 电脑里每个命令的出网设置：都经中继到出口代理，只认它的 CA；网关不走代理 */
+function runEnv(placeholders: Record<string, string>): Record<string, string> {
+  const proxy = `http://${RELAY}:3128`;
+  return {
+    ...placeholders,
+    HTTP_PROXY: proxy,
+    HTTPS_PROXY: proxy,
+    http_proxy: proxy,
+    https_proxy: proxy,
+    NO_PROXY: RELAY,
+    no_proxy: RELAY,
+    SSL_CERT_FILE: CA_FILE,
+    NODE_EXTRA_CA_CERTS: CA_FILE,
+    CURL_CA_BUNDLE: CA_FILE,
+    REQUESTS_CA_BUNDLE: CA_FILE,
+    GIT_SSL_CAINFO: CA_FILE,
+    NPM_CONFIG_CAFILE: CA_FILE,
+    PIP_CERT: CA_FILE,
+  };
+}
+
+const relayOf = (ref: string) => `${ref}-relay`;
+const netOf = (ref: string) => `${ref}-net`;
 
 const volumes = (ref: string) => ({
   disk: `${ref}-disk`,
@@ -81,21 +110,61 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       await new Promise((r) => setTimeout(r, 200));
   }
 
+  /** 电脑、它的中继和网络都删掉（卷留着） */
+  async function down(ref: string) {
+    await gone(ref);
+    await gone(relayOf(ref));
+    await docker(['network', 'rm', netOf(ref)]).catch(() => undefined);
+  }
+
   return {
     name: 'docker',
     capabilities: () => caps,
     status,
     async ensure(envId, spec, connect) {
       const ref = `cc-env-${envId}`;
-      if ((await status(ref)) === 'running') return ref;
+      if ((await status(ref)) === 'running' && (await status(relayOf(ref))) === 'running')
+        return ref;
       await ensureImage();
-      // a container that stopped (its executor ended) goes; the volumes stay
-      await gone(ref);
+      // a container that stopped (its executor ended) goes, and its relay and network; the volumes stay
+      await down(ref);
+      const label = `${COMPUTER_LABEL}=${envId}`;
+      await docker(['network', 'create', '--internal', '--label', label, netOf(ref)]);
+      const gateway = new URL(connect.gatewayUrl);
+      await docker([
+        'run',
+        '-d',
+        '--rm',
+        '--init',
+        '--name',
+        relayOf(ref),
+        '--network=bridge',
+        '--add-host=host.docker.internal:host-gateway',
+        '--label',
+        label,
+        '--user=1000:1000',
+        '--cap-drop=ALL',
+        '--security-opt=no-new-privileges',
+        '--read-only',
+        '--memory=128m',
+        '--pids-limit=128',
+        `--volume=${path.join(context, 'egress-relay.mjs')}:/relay.mjs:ro`,
+        '--env',
+        `RELAY_GATEWAY=${gateway.hostname}:${gateway.port || (gateway.protocol === 'https:' ? 443 : 80)}`,
+        '--env',
+        `RELAY_EGRESS=${connect.egress.address}`,
+        '--env',
+        `RELAY_TOKEN=${connect.egress.token}`,
+        image,
+        'node',
+        '/relay.mjs',
+      ]);
+      await docker(['network', 'connect', '--alias', RELAY, netOf(ref), relayOf(ref)]);
       const v = volumes(ref);
       for (const name of Object.values(v))
         await docker(['volume', 'create', '--label', `${COMPUTER_LABEL}=${envId}`, name]);
       const env: Record<string, string> = {
-        CC_COMPUTER_SERVER: connect.gatewayUrl,
+        CC_COMPUTER_SERVER: `http://${RELAY}:8080`,
         CC_COMPUTER_CODE: connect.code,
         CC_COMPUTER_LIFE: connect.life,
         CC_COMPUTER_DIR: SYS_DIR,
@@ -103,6 +172,9 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
         CC_COMPUTER_HOME: HOME,
         CC_COMPUTER_RUN_AS: RUN_AS,
         CC_COMPUTER_ISOLATION: caps.isolation,
+        CC_COMPUTER_RUN_ENV: JSON.stringify(runEnv(connect.egress.env)),
+        CC_COMPUTER_CA_PEM: connect.egress.caPem,
+        CC_COMPUTER_CA_FILE: CA_FILE,
       };
       await docker([
         'run',
@@ -113,7 +185,8 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
         ref,
         `--runtime=${s.runtime}`,
         '--label',
-        `${COMPUTER_LABEL}=${envId}`,
+        label,
+        `--network=${netOf(ref)}`,
         '--user=0:0',
         '--cap-drop=ALL',
         // the executor switches to the ordinary user for every run, owns what it writes for that user and
@@ -128,8 +201,6 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
         `--memory-swap=${spec.memoryMb}m`,
         `--cpus=${spec.cpus}`,
         '--pids-limit=1024',
-        // gVisor has its own network stack and no docker DNS: the gateway is named by address
-        '--add-host=host.docker.internal:host-gateway',
         `--volume=${v.disk}:${ROOT}`,
         `--volume=${v.home}:${HOME}`,
         `--volume=${v.sys}:${SYS_DIR}`,
@@ -143,10 +214,10 @@ export function dockerProvider(s: DockerProviderSettings): EnvProvider {
       return ref;
     },
     async suspend(ref) {
-      await gone(ref);
+      await down(ref);
     },
     async destroy(ref) {
-      await gone(ref);
+      await down(ref);
       await docker(['volume', 'rm', '-f', ...Object.values(volumes(ref))]);
     },
   };
