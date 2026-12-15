@@ -99,6 +99,7 @@ function valueFor(table: CatalogTable, col: Column, space: Space): string | null
   if (allowed) return allowed;
   if (col.type === 'uuid') return crypto.randomUUID();
   if (col.type.startsWith('timestamp')) return new Date().toISOString();
+  if (col.type.endsWith('[]')) return `{x-${crypto.randomUUID().slice(0, 8)}}`;
   if (col.type === 'jsonb' || col.type === 'json') return '{}';
   if (col.type === 'boolean') return 'false';
   if (/int|numeric/.test(col.type)) return '1';

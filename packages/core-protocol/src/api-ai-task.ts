@@ -49,6 +49,8 @@ export const AiTaskBrief = Type.Object({
   parent_task_id: Nullable(uuid),
   /** 工作流的 AI 节点开的：第几轮（做完推到任务分支后请求检查）；其他任务没有 */
   workflow_round: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** 盲写验收检查的任务（§16.12 第 2 步）：只写检查，不改代码，交上来以后才开始改 */
+  writes_acceptance: Type.Optional(Type.Literal(true)),
   at: Type.String(),
 });
 export type AiTaskBrief = Static<typeof AiTaskBrief>;

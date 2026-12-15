@@ -56,6 +56,7 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
+  acceptanceChecks,
   botQuestions,
   connectors,
   envAccounts,
@@ -1919,6 +1920,8 @@ export function riskOf(
   repos: DeliveryRepoFacts[],
   touchedTests: string[],
   rules: RiskRules = {},
+  /** the acceptance check written blind for the ticket (repo/path): the change may not touch it */
+  acceptance: string[] = [],
 ): { level: RiskLevel; reasons: string[] } {
   const r = { ...DEFAULT_RISK_RULES, ...rules };
   const words = r.high_risk_paths.map((w) => w.toLowerCase());
@@ -1938,6 +1941,8 @@ export function riskOf(
   const ci = r.ci_paths.map(pathspec);
   if (files.some((f) => ci.some((re) => re.test(f)))) reasons.push('ci_config');
   if (files.some((f) => GENERATED.test(f))) reasons.push('generated_file');
+  if (repos.some((x) => x.files.some((f) => acceptance.includes(`${x.repo}/${f.slice(2)}`))))
+    reasons.push('acceptance_check');
   if (lines > r.l1_max_lines || files.length > r.l1_max_files) reasons.push('large_change');
   if (reasons.length) return { level: 'L2', reasons };
   if (lines > r.l0_max_lines || files.length > r.l0_max_files)
@@ -2140,6 +2145,14 @@ async function deliverOne(
       .select({ id: evidences.id })
       .from(evidences)
       .where(and(eq(evidences.nodeRunId, verify.id), eq(evidences.name, STEP_LOG_NAME)));
+    // the acceptance check the replay ran with (06 §16.12 第 2 步)
+    const [accepted] =
+      typeof vo.acceptance_id === 'string'
+        ? await tx
+            .select({ id: acceptanceChecks.id, tests: acceptanceChecks.tests })
+            .from(acceptanceChecks)
+            .where(eq(acceptanceChecks.id, vo.acceptance_id))
+        : [];
     return {
       round,
       verifyNodeRunId: verify.id,
@@ -2153,6 +2166,7 @@ async function deliverOne(
               repos: repoFacts,
               specs: plan.repos ?? [],
               reproTests: task.repro_tests,
+              acceptance: accepted ?? null,
               results: (vo.results ?? {}) as Record<string, number>,
               checks: verdict,
               ...(browser?.repo ? { browser: { repo: browser.repo as string } } : {}),
@@ -2273,7 +2287,7 @@ function deliveryRisk(
   // closing without a change is a person's judgement, never the quick review of small changes (L0)
   const risk: { level: RiskLevel; reasons: string[] } = noCode
     ? { level: 'L1', reasons: ['no_code_fix'] }
-    : riskOf(p.card.repos, p.card.touched_tests, p.rules);
+    : riskOf(p.card.repos, p.card.touched_tests, p.rules, p.check?.acceptance?.tests);
   // the round was stopped for its tests before: whatever it delivers now is looked at closely
   if (!noCode && round.riskLevel === 'L2') {
     risk.level = 'L2';

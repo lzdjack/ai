@@ -5,10 +5,19 @@ import type { DiagnosisCategory } from '@cloudcraft/core-protocol';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../src/db/client.ts';
 import type { Plan } from '../src/orchestrator/advance.ts';
-import { requestCheck } from '../src/service/ai-node-service.ts';
+import {
+  requestCheck,
+  submitAcceptance,
+  type AcceptanceSubmission,
+} from '../src/service/ai-node-service.ts';
 
 /** What the AI colleague's task did for a round's AI step. */
 export interface TaskPlay {
+  /**
+   * What the blind task handed in first, when the ticket had no acceptance check yet (06 §16.12 第 2
+   * 步): its test files, pushed to its own branch; by default it says it could not write one.
+   */
+  acceptance?: AcceptanceSubmission;
   delivery?: Record<string, unknown>;
   changes?: { repo: string; head_sha: string; [k: string]: unknown }[];
   touched_tests?: string[];
@@ -30,13 +39,14 @@ export async function nodeTask(su: pg.Client, flowId: string) {
   for (let i = 0; i < 100; i++) {
     const r = await su.query<{
       id: string;
+      kind: 'code' | 'acceptance';
       branch: string;
       owner_user_id: string;
       session_id: string;
       node_run_id: string;
       workspace_id: string;
     }>(
-      `select t.id, t.branch, t.owner_user_id, t.session_id, t.node_run_id, t.workspace_id
+      `select t.id, t.kind, t.branch, t.owner_user_id, t.session_id, t.node_run_id, t.workspace_id
          from ai_tasks t join node_runs n on n.id = t.node_run_id
         where n.flow_instance_id = $1 and n.status = 'running' and t.status = 'active'`,
       [flowId],
@@ -72,8 +82,49 @@ export async function aiStepRunning(su: pg.Client, flowId: string) {
   return r.rows.some((x) => x.plan.nodes.find((n) => n.key === x.key)?.node_kind === 'ai_agent');
 }
 
+/** A push of the task's branch through the Git proxy. */
+async function pushed(
+  su: pg.Client,
+  task: Awaited<ReturnType<typeof nodeTask>>,
+  repoId: string,
+  head: string,
+) {
+  await su.query(
+    `insert into git_pushes (workspace_id, project_id, repo_id, task_id, ref, old_sha, new_sha, outcome, via)
+     select workspace_id, project_id, $1, $2, $3, $4, $5, 'pushed', 'proxy' from node_runs where id = $6`,
+    [repoId, task.id, `refs/heads/${task.branch}`, '0'.repeat(40), head, task.node_run_id],
+  );
+}
+
+/**
+ * The blind task cc-sys opened before the change, if the AI step started with one: it hands in
+ * `play` (its test files pushed to its branch), and the step goes on to the task that changes code.
+ * Returns the acceptance check's commits.
+ */
+export async function playBlindTask(
+  su: pg.Client,
+  db: Db,
+  flowId: string,
+  play: AcceptanceSubmission = { cannot: 'played without a check' },
+) {
+  const task = await nodeTask(su, flowId);
+  if (task.kind !== 'acceptance') return null;
+  const plan = (await su.query('select plan from flow_instances where id = $1', [flowId])).rows[0]
+    .plan as Plan;
+  const repos = plan.repos ?? [];
+  if ('tests' in play)
+    for (const name of new Set(play.tests.map((t) => t.split('/')[0]!)))
+      await pushed(su, task, repos.find((r) => r.name === name)!.id, sha());
+  return withWorkspaceTx(
+    db,
+    { userId: task.owner_user_id, workspaceId: task.workspace_id },
+    (tx, ctx) => submitAcceptance(tx, ctx, task.id, play),
+  );
+}
+
 /** The task pushes what `fix` changed to its branch through the Git proxy and asks for the checks. */
 export async function playTask(su: pg.Client, db: Db, flowId: string, fix: TaskPlay) {
+  await playBlindTask(su, db, flowId, fix.acceptance);
   const task = await nodeTask(su, flowId);
   const plan = (await su.query('select plan from flow_instances where id = $1', [flowId])).rows[0]
     .plan as Plan;
@@ -85,18 +136,7 @@ export async function playTask(su: pg.Client, db: Db, flowId: string, fix: TaskP
       ? [[repos[0]!.name, sha()]]
       : [];
   for (const [name, head] of pushes)
-    await su.query(
-      `insert into git_pushes (workspace_id, project_id, repo_id, task_id, ref, old_sha, new_sha, outcome, via)
-       select workspace_id, project_id, $1, $2, $3, $4, $5, 'pushed', 'proxy' from node_runs where id = $6`,
-      [
-        repos.find((r) => r.name === name)!.id,
-        task.id,
-        `refs/heads/${task.branch}`,
-        '0'.repeat(40),
-        head,
-        task.node_run_id,
-      ],
-    );
+    await pushed(su, task, repos.find((r) => r.name === name)!.id, head);
   const w = (fix.delivery ?? {}) as Record<string, string | string[] | undefined>;
   return withWorkspaceTx(
     db,

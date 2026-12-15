@@ -13,6 +13,7 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
+  acceptanceChecks,
   aiSessions,
   aiSessionViews,
   aiTasks,
@@ -27,7 +28,7 @@ import { updateRow } from '../db/write.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { AI_TASK_STEP, pgOrchestrator } from '../orchestrator/flow.ts';
 import type { Plan } from '../orchestrator/advance.ts';
-import { claimWork, completeWork } from '../orchestrator/queue.ts';
+import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import { gatewayOf } from './ai-settings-service.ts';
 import { answersFor, evidenceFor, retryNotesFor } from './bot-question-service.ts';
@@ -157,6 +158,76 @@ function materialText(roundNo: number, again: boolean, material: Record<string, 
 }
 
 /**
+ * 改代码之前先盲写验收检查（§16.12 第 2 步）：这张单还没有验收检查时，开一个看不到改动的任务，只在这一轮的分支
+ * （还没改过）上写检查；它交上来（或说写不了）以后，节点再开改代码的任务。返回 true：这一步在等它。
+ * 节点配了不要复现（require_repro: false）或只读的不写。
+ */
+async function blindFirst(tx: Tx, j: Job): Promise<boolean> {
+  if (j.material.require_repro === false || j.material.read_only) return false;
+  const [written] = await tx
+    .select({ id: acceptanceChecks.id })
+    .from(acceptanceChecks)
+    .where(and(eq(acceptanceChecks.workItemId, j.ticket.id), isNull(acceptanceChecks.deletedAt)))
+    .limit(1);
+  if (written) return false;
+  // 这张单另有人在做改代码任务：写了验收检查也开不了改代码的任务，不先写，照常交给人（单一写者，D6）
+  const [writer] = await tx
+    .select({ id: aiTasks.id })
+    .from(aiTasks)
+    .where(
+      and(
+        eq(aiTasks.workItemId, j.ticket.id),
+        eq(aiTasks.kind, 'code'),
+        isNull(aiTasks.parentTaskId),
+        eq(aiTasks.status, 'active'),
+      ),
+    )
+    .limit(1);
+  if (writer) throw new ApiFailure(409, 'task.single_writer');
+  const [last] = await tx
+    .select()
+    .from(aiTasks)
+    .where(
+      and(
+        eq(aiTasks.workItemId, j.ticket.id),
+        eq(aiTasks.kind, 'acceptance'),
+        isNull(aiTasks.deletedAt),
+      ),
+    )
+    .orderBy(desc(aiTasks.createdAt))
+    .limit(1);
+  // 写完了但说写不了：不再写，改代码
+  if (last?.status === 'done') return false;
+  if (last?.status === 'active') {
+    // 还在写：写完时叫醒的是这一步
+    if (last.nodeRunId !== j.runId)
+      await tx
+        .update(aiTasks)
+        .set({ workflowInstanceId: j.flowId, nodeRunId: j.runId, roundNo: j.roundNo })
+        .where(eq(aiTasks.id, last.id));
+    return true;
+  }
+  await createTask(
+    tx,
+    { userId: j.owner, workspaceId: j.ws },
+    {
+      title: j.ticket.title,
+      goal: j.ticket.body || j.ticket.title,
+      ticket: j.ticket,
+      acceptance: [],
+      constraints: [],
+      repoPaths: [],
+      paths: [],
+      aiNotes: null,
+      parentTaskId: null,
+      node: { flowId: j.flowId, nodeRunId: j.runId, roundNo: j.roundNo, branch: j.branch },
+      kind: 'acceptance',
+    },
+  );
+  return true;
+}
+
+/**
  * 以负责人的身份开任务，或让这张单的任务接着做（打回、检查没过回到 AI 节点：同一个任务、同一条分支，§16.2 D6）。
  */
 async function openTask(tx: Tx, j: Job) {
@@ -203,6 +274,7 @@ async function openTask(tx: Tx, j: Job) {
     });
     return;
   }
+  if (await blindFirst(tx, j)) return;
   const { sessionId } = await createTask(
     tx,
     { userId: j.owner, workspaceId: j.ws },
@@ -454,6 +526,106 @@ export async function sessionModel(tx: Tx | Orm, durableSessionId: string): Prom
 }
 
 /**
+ * 任务推到自己分支上的提交：各仓库取 Git 代理记下的最近一次推送，不信 AI 说的；按这一轮计划里的仓库名记
+ * （执行器的工作区按这个名字放仓库）
+ */
+async function pushedHeads(
+  tx: Tx,
+  taskId: string,
+  branch: string,
+  plan: Plan,
+): Promise<Record<string, string>> {
+  const pushed = await tx
+    .selectDistinctOn([gitPushes.repoId], { repoId: gitPushes.repoId, head: gitPushes.newSha })
+    .from(gitPushes)
+    .where(
+      and(
+        eq(gitPushes.taskId, taskId),
+        eq(gitPushes.ref, `refs/heads/${branch}`),
+        eq(gitPushes.outcome, 'pushed'),
+      ),
+    )
+    .orderBy(gitPushes.repoId, desc(gitPushes.createdAt));
+  const specs = plan.repos ?? [];
+  return Object.fromEntries(
+    pushed.flatMap((p) => {
+      const spec = specs.find((r) => r.id === p.repoId);
+      return spec ? [[spec.name, p.head]] : [];
+    }),
+  );
+}
+
+/** 盲写任务交上来的：测试文件（仓库名/路径）和改之前跑它时失败输出里要出现的一句；写不了时是为什么 */
+export type AcceptanceSubmission =
+  { tests: string[]; expected_failure: string } | { cannot: string };
+
+/**
+ * 盲写任务交出验收检查（§16.12 第 2 步）：提交号取 Git 代理记下的这个任务的推送；记下检查，任务做完，节点接着开
+ * 改代码的任务。写不了的也算做完，不记检查，改代码照常开始，判定会交给人。以负责人的身份在他的事务里做。
+ */
+export async function submitAcceptance(
+  tx: Tx,
+  ctx: ActorCtx,
+  taskId: string,
+  a: AcceptanceSubmission,
+): Promise<{ heads: Record<string, string> }> {
+  const [t] = await tx.select().from(aiTasks).where(eq(aiTasks.id, taskId));
+  if (
+    !t?.nodeRunId ||
+    !t.workflowInstanceId ||
+    !t.branch ||
+    !t.workItemId ||
+    t.kind !== 'acceptance'
+  )
+    throw new ApiFailure(409, 'task.not_a_node');
+  if (t.status !== 'active') throw new ApiFailure(409, 'task.not_active');
+  const [flow] = await tx
+    .select({ plan: flowInstances.plan })
+    .from(flowInstances)
+    .where(eq(flowInstances.id, t.workflowInstanceId));
+  const plan = (flow?.plan ?? {}) as Plan;
+  let heads: Record<string, string> = {};
+  if ('tests' in a) {
+    heads = await pushedHeads(tx, taskId, t.branch, plan);
+    const names = (plan.repos ?? []).map((r) => r.name);
+    const tests = [...new Set(a.tests.map((x) => x.replace(/^\/+/, '')))];
+    const off = tests.find((x) => !names.includes(x.split('/')[0]!) || !x.includes('/'));
+    if (off) throw new ApiFailure(422, 'task.acceptance_repo', { test: off });
+    const unpushed = tests.find((x) => !heads[x.split('/')[0]!]);
+    if (unpushed) throw new ApiFailure(409, 'task.nothing_pushed');
+    const [item] = await tx
+      .select({ kind: tickets.kind })
+      .from(tickets)
+      .where(eq(tickets.id, t.workItemId));
+    await tx.insert(acceptanceChecks).values({
+      workspaceId: t.workspaceId,
+      taskId,
+      workItemId: t.workItemId,
+      kind: item?.kind === 'requirement' ? 'acceptance' : 'repro',
+      authorKind: 'blind_session',
+      branch: t.branch,
+      // 只记有检查的仓库
+      heads: Object.fromEntries(
+        Object.entries(heads).filter(([r]) => tests.some((x) => x.startsWith(`${r}/`))),
+      ),
+      tests,
+      expectedOutcome: a.expected_failure,
+    });
+  }
+  await tx
+    .update(aiTasks)
+    .set({ status: 'done', lastActivityAt: sql`now()` })
+    .where(eq(aiTasks.id, taskId));
+  // 节点接着开改代码的任务（stepOf → openTask）
+  await enqueueWork(tx, ctx, {
+    kind: AI_TASK_STEP,
+    singletonKey: `acceptance:${taskId}`,
+    payload: { flow_instance_id: t.workflowInstanceId, node_run_id: t.nodeRunId },
+  });
+  return { heads };
+}
+
+/**
  * 任务请求检查（§16.12 第 4 步）：各仓库的头取 Git 代理记下的这个任务最近一次推送，不信 AI 说的；节点做完，
  * 交付交给后面的机器检查；任务算做完，令牌随之失效，交上去的提交不会再变。以负责人的身份在他的事务里做。
  */
@@ -464,7 +636,7 @@ export async function requestCheck(
   a: CheckRequest,
 ): Promise<TaskDelivery> {
   const [t] = await tx.select().from(aiTasks).where(eq(aiTasks.id, taskId));
-  if (!t?.nodeRunId || !t.workflowInstanceId || !t.branch)
+  if (!t?.nodeRunId || !t.workflowInstanceId || !t.branch || t.kind !== 'code')
     throw new ApiFailure(409, 'task.not_a_node');
   if (t.status !== 'active') throw new ApiFailure(409, 'task.not_active');
   const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, t.nodeRunId));
@@ -474,25 +646,7 @@ export async function requestCheck(
     .where(eq(flowInstances.id, t.workflowInstanceId));
   if (run?.status !== 'running' || flow?.kind !== 'round')
     throw new ApiFailure(409, 'task.node_not_running');
-  const pushed = await tx
-    .selectDistinctOn([gitPushes.repoId], { repoId: gitPushes.repoId, head: gitPushes.newSha })
-    .from(gitPushes)
-    .where(
-      and(
-        eq(gitPushes.taskId, taskId),
-        eq(gitPushes.ref, `refs/heads/${t.branch}`),
-        eq(gitPushes.outcome, 'pushed'),
-      ),
-    )
-    .orderBy(gitPushes.repoId, desc(gitPushes.createdAt));
-  // 按这一轮计划里的仓库名记（执行器的工作区按这个名字放仓库）
-  const specs = (flow.plan as Plan).repos ?? [];
-  const heads = Object.fromEntries(
-    pushed.flatMap((p) => {
-      const spec = specs.find((r) => r.id === p.repoId);
-      return spec ? [[spec.name, p.head]] : [];
-    }),
-  );
+  const heads = await pushedHeads(tx, taskId, t.branch, flow.plan as Plan);
   // 不用改代码时可以什么都不推（它没写测试）；推了测试就要在原代码上跑通
   if (!Object.keys(heads).length && !(a.diagnosis && !a.repro_tests.length))
     throw new ApiFailure(409, 'task.nothing_pushed');

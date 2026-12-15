@@ -204,6 +204,7 @@ String? riskReason(L l, String key) => switch (key) {
   'generated_file' => l.mTkRiskGeneratedFile,
   'large_change' => l.mTkRiskLargeChange,
   'stopped_for_tests' => l.mTkRiskStoppedForTests,
+  'acceptance_check' => l.mTkRiskAcceptanceCheck,
   _ => null,
 };
 
@@ -211,6 +212,9 @@ String checkLabel(L l, String key) => switch (key) {
   'repro_fails_before' => l.wbCheckReproFailsBefore,
   'repro_passes_after' => l.wbCheckReproPassesAfter,
   'repro_fails_reversed' => l.wbCheckReproFailsReversed,
+  'acceptance_fails_before' => l.wbCheckAcceptanceFailsBefore,
+  'acceptance_passes_after' => l.wbCheckAcceptancePassesAfter,
+  'acceptance_fails_reversed' => l.wbCheckAcceptanceFailsReversed,
   'browser_fails_before' => l.wbCheckBrowserFailsBefore,
   'browser_passes_after' => l.wbCheckBrowserPassesAfter,
   'replacement_invariants' => l.wbCheckReplacementInvariants,
@@ -226,6 +230,9 @@ String failedCheckLabel(L l, String key) => switch (key) {
   'repro_fails_before' => l.wbCheckFailedReproFailsBefore,
   'repro_passes_after' => l.wbCheckFailedReproPassesAfter,
   'repro_fails_reversed' => l.wbCheckFailedReproFailsReversed,
+  'acceptance_fails_before' => l.wbCheckFailedAcceptanceFailsBefore,
+  'acceptance_passes_after' => l.wbCheckFailedAcceptancePassesAfter,
+  'acceptance_fails_reversed' => l.wbCheckFailedAcceptanceFailsReversed,
   'browser_fails_before' => l.wbCheckFailedBrowserFailsBefore,
   'browser_passes_after' => l.wbCheckFailedBrowserPassesAfter,
   'build' => l.wbCheckFailedBuild,

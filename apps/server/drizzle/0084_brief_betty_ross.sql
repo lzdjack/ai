@@ -1,0 +1,1 @@
+ALTER TABLE "acceptance_checks" DROP COLUMN "steps_ref";

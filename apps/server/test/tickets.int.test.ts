@@ -12,6 +12,7 @@ import {
   RUNNER_PATHS,
   STEP_LOG_NAME,
   diffName,
+  type AcceptanceHandover,
   type CodeSourceConnector,
   type DeliveryCard,
   type EngineRouteList,
@@ -358,7 +359,11 @@ async function takeStep(flowId: string, body: Record<string, unknown> = {}) {
   }
 }
 
-const nodeTask = (flowId: string) => aiStep.nodeTask(su, flowId);
+/** the task changing code for the AI step, once the blind task wrote no acceptance check */
+const nodeTask = async (flowId: string) => {
+  await aiStep.playBlindTask(su, db, flowId);
+  return aiStep.nodeTask(su, flowId);
+};
 const nodeMaterial = (flowId: string, nodeKey?: string) => aiStep.nodeMaterial(su, flowId, nodeKey);
 const aiStepRunning = (flowId: string) => aiStep.aiStepRunning(su, flowId);
 const playTask = (flowId: string, fix: TaskPlay) => aiStep.playTask(su, db, flowId, fix);
@@ -475,8 +480,11 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     const head = sha();
     const base = sha();
     const branch = 'fix/main/M-1';
+    const ACCEPT = 'demo-web/src/pages/approvals/newest-first.test.ts';
     const seen = await playRound(created.body.flow_id as string, {
       fix: {
+        // first a task that cannot see the change writes the acceptance check (06 §16.12 第 2 步)
+        acceptance: { tests: [ACCEPT], expected_failure: 'expected 3 to be 1' },
         delivery: {
           root_cause: 'sort.ts compared strings',
           summary: 'compare timestamps',
@@ -507,21 +515,29 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         expect(got.status).toBe(200);
         expect(openFromServer(runnerExecKey, got.body as never).secret).toBe(ENV_PASSWORD);
         heads.set(`21:${branch}`, head);
+        const acc = s.config.acceptance as AcceptanceHandover;
         return {
           verdict: {
             repro_fails_before: true,
             repro_passes_after: true,
             repro_fails_reversed: true,
+            acceptance_fails_before: true,
+            acceptance_passes_after: true,
+            acceptance_fails_reversed: true,
             typecheck: true,
             tests: true,
           },
           results: {
             'base-repro-demo-web': 1,
+            'base-accept-demo-web': 1,
             'head-repro-demo-web': 0,
             'head-typecheck-demo-web': 0,
             'head-tests-demo-web': 0,
+            'head-accept-demo-web': 0,
             'reverse-repro-demo-web': 1,
+            'reverse-accept-demo-web': 1,
           },
+          acceptance_id: acc.id,
           pushed: [{ repo: 'demo-web', branch, head_sha: head }],
           digests: {},
         };
@@ -554,16 +570,56 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     // a first round starts a new branch, never continues one already on the platform
     expect(seen[0]!.config.fresh).toBe(true);
     expect(seen[1]!.config.env_url).toBe('http://env.test/');
+    // the acceptance check came first, from a task of its own on its own branch: it read the ticket,
+    // not the change, which did not exist yet (06 §16.12 第 2 步)
+    const blind = (
+      await su.query(
+        `select t.id, t.branch, t.status, t.created_at, i.payload
+           from ai_tasks t join ai_inbox i on i.session_id = t.session_id
+          where t.workflow_instance_id = $1 and t.kind = 'acceptance' order by i.order_no limit 1`,
+        [created.body.flow_id],
+      )
+    ).rows[0];
+    expect(blind).toMatchObject({ branch: expect.stringMatching(/^ai\//), status: 'done' });
+    expect(blind.payload.brief).toMatchObject({
+      writes_acceptance: true,
+      repro: '1. 打开 /#/approvals',
+    });
+    expect(blind.payload.brief.workflow_round).toBeUndefined();
+    const check = (
+      await su.query(
+        `select id, kind, author_kind, branch, tests, expected_outcome from acceptance_checks
+          where work_item_id = $1`,
+        [created.body.id],
+      )
+    ).rows;
+    expect(check).toEqual([
+      {
+        id: expect.any(String),
+        kind: 'repro',
+        author_kind: 'blind_session',
+        branch: blind.branch,
+        tests: [ACCEPT],
+        expected_outcome: 'expected 3 to be 1',
+      },
+    ]);
+    expect(seen[1]!.config.acceptance).toMatchObject({
+      id: check[0].id,
+      branch: blind.branch,
+      tests: [ACCEPT],
+      expected: 'expected 3 to be 1',
+    });
     // the AI step was the fixer's task on the round's branch (06 §16.2 D6): its brief is the ticket,
     // and it is closed for changes once handed to the checks
     const task = (
       await su.query(
-        `select t.branch, t.status, t.owner_user_id, t.round_no, i.payload
+        `select t.branch, t.status, t.owner_user_id, t.round_no, t.created_at, i.payload
            from ai_tasks t join ai_inbox i on i.session_id = t.session_id
-          where t.workflow_instance_id = $1 order by i.order_no limit 1`,
+          where t.workflow_instance_id = $1 and t.kind = 'code' order by i.order_no limit 1`,
         [created.body.flow_id],
       )
     ).rows[0];
+    expect(task.created_at.getTime()).toBeGreaterThan(blind.created_at.getTime());
     expect(task).toMatchObject({
       branch: 'fix/main/M-1',
       status: 'done',
@@ -630,16 +686,49 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       },
     ]);
     const evidence = await su.query(
-      `select kind, repo, ok, commit_sha, exit_code from evidence_items
+      `select kind, repo, ok, commit_sha, exit_code, check_id from evidence_items
         where id = any($1::uuid[]) order by kind`,
       [judged.rows[0].evidence_ids],
     );
+    const accepted = { check_id: check[0].id };
+    const own = { check_id: null };
     expect(evidence.rows).toEqual([
-      { kind: 'base-repro', repo: 'demo-web', ok: true, commit_sha: base, exit_code: 1 },
-      { kind: 'head-repro', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 0 },
-      { kind: 'head-tests', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 0 },
-      { kind: 'head-typecheck', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 0 },
-      { kind: 'reverse-repro', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 1 },
+      {
+        kind: 'base-accept',
+        repo: 'demo-web',
+        ok: true,
+        commit_sha: base,
+        exit_code: 1,
+        ...accepted,
+      },
+      { kind: 'base-repro', repo: 'demo-web', ok: true, commit_sha: base, exit_code: 1, ...own },
+      {
+        kind: 'head-accept',
+        repo: 'demo-web',
+        ok: true,
+        commit_sha: head,
+        exit_code: 0,
+        ...accepted,
+      },
+      { kind: 'head-repro', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 0, ...own },
+      { kind: 'head-tests', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 0, ...own },
+      {
+        kind: 'head-typecheck',
+        repo: 'demo-web',
+        ok: true,
+        commit_sha: head,
+        exit_code: 0,
+        ...own,
+      },
+      {
+        kind: 'reverse-accept',
+        repo: 'demo-web',
+        ok: true,
+        commit_sha: head,
+        exit_code: 1,
+        ...accepted,
+      },
+      { kind: 'reverse-repro', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 1, ...own },
     ]);
     // only the check runner's account writes them: the runtime account reads them, and nothing more
     const app = new pg.Client({ connectionString: t.appUrl });
@@ -811,6 +900,88 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
         level: 'L2',
         reasons: expect.arrayContaining(['protected:touched_existing_tests']),
       },
+    ]);
+  });
+
+  it('验收检查盲写在先、修复在后，下一轮还用它、不再盲写；修复碰了验收检查的文件，检查运行器交人且判 L2', async () => {
+    const created = await call('POST', `${ws()}/projects/${A.projectId}/tickets`, {
+      title: '导出的表格少了最后一行',
+      body: '导出 10 条只有 9 条',
+    });
+    const id = created.body.id as string;
+    const no = created.body.no as string;
+    const ACCEPT = 'demo-web/src/export/last-row.test.ts';
+    const round = (acceptance: TaskPlay['acceptance'], files: string[]) => {
+      const head = sha();
+      return {
+        fix: {
+          acceptance,
+          delivery: { root_cause: 'x', summary: 'y', verification: 'z' },
+          changes: [
+            { repo: 'demo-web', base_sha: sha(), head_sha: head, files, added: 2, deleted: 1 },
+          ],
+          touched_tests: [],
+        },
+        verify: (s: StepAssignment) => {
+          heads.set(`21:fix/main/${no}`, head);
+          // the check written before the first round, in every round
+          expect(s.config.acceptance).toMatchObject({ tests: [ACCEPT] });
+          return {
+            verdict: {
+              acceptance_fails_before: true,
+              acceptance_passes_after: true,
+              acceptance_fails_reversed: true,
+            },
+            acceptance_id: (s.config.acceptance as AcceptanceHandover).id,
+            pushed: [{ repo: 'demo-web', branch: `fix/main/${no}`, head_sha: head }],
+          };
+        },
+      };
+    };
+    const verdicts = async () =>
+      (
+        await su.query(
+          `select v.result, v.level, v.reasons from gate_verdicts v
+             join ai_tasks t on t.id = v.task_id
+            where t.work_item_id = $1 order by v.created_at`,
+          [id],
+        )
+      ).rows;
+    await playRound(
+      created.body.flow_id as string,
+      round({ tests: [ACCEPT], expected_failure: 'expected 9 to be 10' }, ['M src/export/rows.ts']),
+    );
+    let d = await waitStatus(id, 'in_review');
+    // the acceptance check stands in for the fixer's own repro
+    expect(await verdicts()).toEqual([{ result: 'pass', level: 'L0', reasons: [] }]);
+
+    const back = await call('POST', `${ws()}/tickets/${id}/review`, {
+      round_no: 1,
+      delivery_digest: (d.rounds as { delivery: DeliveryCard }[])[0]!.delivery.delivery_digest,
+      review_rev: 0,
+      decision: 'reject',
+      comment: '边界再看看',
+    });
+    expect(back.status).toBe(200);
+    // the fix wrote over the acceptance check
+    await playRound(
+      (back.body.rounds as { flow_id: string }[])[1]!.flow_id,
+      round(undefined, ['M src/export/rows.ts', 'A src/export/last-row.test.ts']),
+    );
+    d = await waitStatus(id, 'in_review');
+    expect((d.rounds as { delivery: DeliveryCard }[])[1]!.delivery.risk_level).toBe('L2');
+    expect((await verdicts())[1]).toEqual({
+      result: 'needs_human',
+      level: 'L2',
+      reasons: ['protected:acceptance_check'],
+    });
+    const kinds = await su.query(
+      `select kind, count(*)::int as n from ai_tasks where work_item_id = $1 group by kind order by kind`,
+      [id],
+    );
+    expect(kinds.rows).toEqual([
+      { kind: 'acceptance', n: 1 },
+      { kind: 'code', n: 1 },
     ]);
   });
 });
@@ -1221,7 +1392,15 @@ describe('审核（P5）：通过 / 打回开下一轮、证据、项目风险�
     expect(
       (await su.query(`select label from eval_cases where ticket_id = $1`, [id])).rows,
     ).toEqual([{ label: 'rejected' }]);
-    expect((await su.query('select count(*)::int as n from reviews')).rows[0].n).toBe(2);
+    expect(
+      (
+        await su.query(
+          `select count(*)::int as n from reviews v join rounds r on r.id = v.round_id
+            where r.ticket_id = $1`,
+          [id],
+        )
+      ).rows[0].n,
+    ).toBe(2);
 
     // 截图和录像保留 (06 §2.10): off by default; on, files go only in the project's purge hour and,
     // counted from the ticket's end, only once the ticket has ended

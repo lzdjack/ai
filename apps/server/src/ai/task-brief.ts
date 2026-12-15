@@ -7,6 +7,7 @@ export const TASK_STEP_TOOL = 'task_step';
 export const ASK_PERSON_TOOL = 'ask_person';
 export const SPLIT_TASK_TOOL = 'split_task';
 export const REQUEST_CHECK_TOOL = 'request_check';
+export const SUBMIT_ACCEPTANCE_TOOL = 'submit_acceptance_check';
 
 const list = (title: string, xs: string[]) =>
   xs.length ? [`${title}:`, ...xs.map((x) => `- ${x}`)] : [];
@@ -21,6 +22,9 @@ export function briefText(b: AiTaskBrief): string {
     b.parent_task_id ? 'This is a sub-task: change only the paths listed below.' : '',
     b.workflow_round
       ? `This task does the AI step of round ${b.workflow_round} of the ticket's workflow. Work on the task branch; when the change is committed and pushed there, call ${REQUEST_CHECK_TOOL}.`
+      : '',
+    b.writes_acceptance
+      ? `This task writes the acceptance check for the ticket before anyone changes the code: you see only the code as it is now. Add new test files that check what the ticket asks for, on this task's own branch; change no other file. They must fail on this code for the reason the ticket gives, and pass once the ticket is done right, however it is done: test behavior, not one way of doing it. Run them to see them fail, commit, push, then call ${SUBMIT_ACCEPTANCE_TOOL}. If no test can check this ticket, call it with cannot and say why.`
       : '',
     `Goal: ${b.goal}`,
     ...(b.repro ? ['Steps to reproduce, from the ticket:', b.repro] : []),
