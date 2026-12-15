@@ -639,6 +639,9 @@ importers:
       '@cloudcraft/core-protocol':
         specifier: workspace:*
         version: link:../packages/core-protocol
+      '@cloudcraft/desktop':
+        specifier: workspace:*
+        version: link:../apps/desktop
       '@cloudcraft/llm-gateway':
         specifier: workspace:*
         version: link:../packages/llm-gateway
