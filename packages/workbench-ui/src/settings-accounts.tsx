@@ -15,6 +15,7 @@ import {
   type ReleaseRunnerKey,
 } from '@cloudcraft/core-protocol';
 import {
+  AlertIcon,
   Avatar,
   BoltIcon,
   BranchIcon,
@@ -71,6 +72,8 @@ export function SettingsAccounts(p: {
   const [can, setCan] = useState<MyCapabilities['items'] | null>(null);
   const [ai, setAi] = useState<AiGuardView | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  /** 打开「往代码仓库网站写」的确认窗 */
+  const [codeHost, setCodeHost] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pw, setPw] = useState<'open' | 'done' | null>(null);
   const load = useCallback(() => {
@@ -99,6 +102,21 @@ export function SettingsAccounts(p: {
     platform
       .setMyAiCapabilities({ off })
       .then(setAi, (e) => setError(errText(e)))
+      .finally(() => setAiBusy(false));
+  };
+
+  const setCodeHostWrite = (on: boolean) => {
+    if (aiBusy) return;
+    setAiBusy(true);
+    platform
+      .setMyCodeHostWrite(on ? { on, acknowledged: true } : { on })
+      .then(
+        (v) => {
+          setAi(v);
+          setCodeHost(false);
+        },
+        (e) => setError(errText(e)),
+      )
       .finally(() => setAiBusy(false));
   };
 
@@ -327,15 +345,40 @@ export function SettingsAccounts(p: {
                       </div>
                     );
                   })}
-                </div>
-                <div className="row g6 f12 t3 st-ai-note">
-                  <HelpIcon width={12} height={12} />
-                  {t('ac.ai.note')}
+                  <div className="row g12 aig-cap">
+                    <div className="col grow aig-txt">
+                      <span className="f13 w6">{t('ac.ai.code_host_write')}</span>
+                      <span className="f12 t3 ell">{t('ac.ai.code_host_write.sub')}</span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={ai.my_code_host_write}
+                      aria-label={t('ac.ai.code_host_write')}
+                      disabled={aiBusy}
+                      className={`cc-switch${ai.my_code_host_write ? ' on' : ''}`}
+                      onClick={() =>
+                        ai.my_code_host_write ? setCodeHostWrite(false) : setCodeHost(true)
+                      }
+                    />
+                  </div>
+                  <div className="row g6 f12 t3 aig-cap st-ai-note">
+                    <HelpIcon width={12} height={12} />
+                    {t('ac.ai.note')}
+                  </div>
                 </div>
               </Card>
             ) : null}
           </div>
         </ScrollArea>
+        {codeHost && ai ? (
+          <CodeHostDialog
+            hosts={ai.code_hosts}
+            busy={aiBusy}
+            onClose={() => setCodeHost(false)}
+            onOpen={() => setCodeHostWrite(true)}
+          />
+        ) : null}
         {pw === 'open' ? (
           <PasswordDialog
             calls={p.password}
@@ -601,5 +644,88 @@ function AccountCard(p: {
         />
       ) : null}
     </Card>
+  );
+}
+
+/** 让 AI 同事在我的个人电脑上往代码仓库网站写？（定稿图 PC-设置-我的账号-往代码仓库网站写） */
+function CodeHostDialog(p: {
+  hosts: string[];
+  busy: boolean;
+  onClose: () => void;
+  onOpen: () => void;
+}) {
+  const t = useT();
+  const [know, setKnow] = useState(false);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !p.busy && p.onClose();
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, [p.busy, p.onClose]);
+  return (
+    <>
+      <div className="cc-scrim" onClick={p.onClose} />
+      <div className="cc-dialog st-ch-dlg" role="dialog" aria-modal="true">
+        <div className="row g10">
+          <span className="st-ch-ic">
+            <AlertIcon width={16} height={16} />
+          </span>
+          <div className="col grow" style={{ minWidth: 0 }}>
+            <span className="f18 w7">{t('ac.ch.title')}</span>
+            <span className="f12 t3">{t('ac.ch.sub')}</span>
+          </div>
+          <button type="button" className="cc-close" aria-label={t('ob.close')} onClick={p.onClose}>
+            <CloseIcon />
+          </button>
+        </div>
+        <div className="f13 t2 st-ch-lead">{t('ac.ch.lead')}</div>
+        <div className="st-ch-hosts">
+          {p.hosts.length ? (
+            p.hosts.map((h) => (
+              <div key={h} className="row g8 st-ch-host">
+                <span className="mono f13 w6 grow ell">{h}</span>
+                <span className="f12 t3">{t('ac.ch.connected')}</span>
+              </div>
+            ))
+          ) : (
+            <div className="f12 t3 st-ch-host">{t('ac.ch.none')}</div>
+          )}
+        </div>
+        <div className="col g6 st-ch-points">
+          {(['logged', 'taint', 'protected'] as const).map((k) => (
+            <div key={k} className="row g6 f12 t2">
+              <CheckBoldIcon width={12} height={12} className="st-ch-ok" />
+              {t(`ac.ch.${k}`)}
+            </div>
+          ))}
+        </div>
+        <label className="row g8 f13 st-ch-know">
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={know}
+            aria-label={t('ac.ch.know')}
+            className={`cc-checkbox${know ? ' is-checked' : ''}`}
+            onClick={() => setKnow(!know)}
+          >
+            {know ? <CheckBoldIcon width={11} height={11} /> : null}
+          </button>
+          {t('ac.ch.know')}
+        </label>
+        <div className="row g10 st-ch-ft">
+          <span className="f12 t3 grow">{t('ac.ch.foot')}</span>
+          <button type="button" className="cc-btn cc-btn-md cc-btn-sec" onClick={p.onClose}>
+            {t('ob.cancel')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-md cc-btn-pri"
+            disabled={!know || p.busy}
+            onClick={p.onOpen}
+          >
+            {t('ac.ch.open')}
+          </button>
+        </div>
+      </div>
+    </>
   );
 }

@@ -96,6 +96,8 @@ import type {
   InvitationPreview,
   AiSettingsView,
   AiBlockedItem,
+  AiEgressEventList,
+  AiEgressView,
   AiBlockedList,
   AiGuardView,
   AiTryResult,
@@ -645,6 +647,15 @@ export function platformCalls(ws: string): PlatformCalls {
         `${w}/ai-guard/blocked?${new URLSearchParams(q as Record<string, string>)}`,
       ),
     releaseAiBlocked: (id) => call<AiBlockedItem>('POST', `${w}/ai-guard/blocked/${id}/release`),
+    setMyCodeHostWrite: (body) =>
+      call<AiGuardView>('PUT', `${w}/ai-guard/mine/code-host-write`, body),
+    aiEgress: () => call<AiEgressView>('GET', `${w}/ai-egress`),
+    saveAiEgress: (body) => call<AiEgressView>('PUT', `${w}/ai-egress`, body),
+    aiEgressEvents: (q) =>
+      call<AiEgressEventList>(
+        'GET',
+        `${w}/ai-egress/events?${new URLSearchParams(q as Record<string, string>)}`,
+      ),
     projects: () => call<Page<ProjectRow>>('GET', `${w}/projects`).then((r) => r.items),
     repos: () => call<Page<RepoRow>>('GET', `${w}/repos`).then((r) => r.items),
   };

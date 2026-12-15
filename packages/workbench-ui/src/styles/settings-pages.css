@@ -641,3 +641,236 @@
 .aig-in {
   padding-left: 22px;
 }
+
+/* 全局 AI → AI 同事出网（定稿图 PC-设置-全局AI-AI同事出网、-加一条出网规则、-出网记录） */
+.aeg-hd {
+  margin-bottom: 10px;
+}
+.aeg-kinds {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.aeg-kind {
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  min-width: 0;
+}
+.aeg-ic {
+  display: flex;
+  flex: none;
+}
+.aeg-key {
+  color: var(--ink-purple);
+}
+.aeg-lh {
+  line-height: 1.45;
+}
+.aeg-lh6 {
+  line-height: 1.6;
+}
+.aeg-howto-b {
+  margin-top: 6px;
+}
+.aeg-meta {
+  margin-top: 10px;
+}
+.aeg-meta svg,
+.aeg-callout svg {
+  flex: none;
+}
+.aeg-rules-hd {
+  margin-bottom: 8px;
+}
+.aeg-rules-hd .cc-btn {
+  flex: none;
+}
+.aeg-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) 56px minmax(0, 1.3fr) minmax(0, 0.95fr) 24px;
+  gap: 12px;
+  align-items: center;
+}
+.aeg-th {
+  padding: 0 0 6px;
+}
+.aeg-tr {
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.aeg-cell {
+  min-width: 0;
+  gap: 2px;
+}
+.aeg-path {
+  font-weight: 500;
+}
+.aeg-tag {
+  height: 22px;
+  padding: 0 8px;
+  justify-self: start;
+}
+.aeg-wrap {
+  flex-wrap: wrap;
+}
+.aeg-edit {
+  display: flex;
+  justify-content: flex-end;
+}
+.aeg-none {
+  padding: 6px 0 10px;
+}
+.aeg-upload {
+  padding: 10px 0 8px;
+  border-top: 1px solid var(--hair);
+}
+.aeg-nowrap {
+  flex: none;
+  white-space: nowrap;
+}
+.aeg-num {
+  width: 56px;
+  flex: none;
+  text-align: center;
+}
+.aeg-ev {
+  padding: 7px 0;
+  align-items: flex-start;
+  border-top: 1px solid var(--hair);
+}
+.aeg-ev-ic {
+  margin-top: 2px;
+}
+.aeg-dlg {
+  width: min(660px, calc(100vw - 32px));
+  padding: 20px 22px;
+}
+.aeg-dlg-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  flex: none;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--btn-pri-bg);
+}
+.aeg-drw-ic {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+}
+.aeg-log-sub {
+  margin-top: 2px;
+}
+.aeg-grp {
+  margin-top: 14px;
+}
+.aeg-grp + .aeg-f {
+  margin-top: 2px;
+}
+.aeg-f {
+  padding: 7px 0;
+  align-items: flex-start;
+}
+.aeg-f-label {
+  width: 72px;
+  flex: none;
+  line-height: 32px;
+}
+.aeg-f-sub {
+  width: 168px;
+  flex: none;
+  line-height: 1.5;
+  padding-top: 7px;
+}
+.aeg-full {
+  width: 100%;
+}
+.aeg-bare {
+  border: 0;
+  background: transparent;
+  outline: none;
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+}
+.aeg-callout {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  color: var(--ink-orange);
+  background: color-mix(in srgb, var(--orange) 9%, transparent);
+}
+.aeg-callout .t2 {
+  line-height: 1.55;
+}
+.aeg-dlg-ft {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}
+.aeg-dlg-ft .cc-btn-pri {
+  padding: 0 18px;
+}
+
+/* 我的账号 → 往代码仓库网站写的确认窗（定稿图 PC-设置-我的账号-往代码仓库网站写） */
+.st-ch-dlg {
+  width: min(560px, calc(100vw - 32px));
+  padding: 20px 22px;
+}
+.st-ch-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  flex: none;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--btn-warn-bg);
+}
+.st-ch-lead {
+  margin-top: 14px;
+  line-height: 1.65;
+}
+.st-ch-hosts {
+  margin-top: 12px;
+  padding: 6px 14px;
+  border-radius: var(--r-lg);
+  background: var(--fill);
+}
+.st-ch-host {
+  padding: 6px 0;
+}
+.st-ch-host + .st-ch-host {
+  border-top: 1px solid var(--hair);
+}
+.st-ch-points {
+  margin-top: 12px;
+}
+.st-ch-ok {
+  flex: none;
+  color: var(--ink-green);
+}
+.st-ch-know {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--orange) 9%, transparent);
+}
+.st-ch-know .cc-checkbox {
+  flex: none;
+}
+.st-ch-ft {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}
+.st-ch-ft .cc-btn-pri {
+  padding: 0 18px;
+}

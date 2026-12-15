@@ -698,3 +698,21 @@ em.mk-sync {
 .mk-tool-foot svg {
   flex: none;
 }
+
+/* 服务要连外面的：安装方加的地址（AC4d-3c） */
+.mk-host-mine {
+  font-family: var(--font);
+  opacity: 0.75;
+}
+.mk-host-x {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.mk-host-in {
+  width: 220px;
+  height: 28px;
+}
