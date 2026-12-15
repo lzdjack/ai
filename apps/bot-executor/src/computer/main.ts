@@ -94,9 +94,10 @@ const link = connectComputer({
 for (const signal of ['SIGTERM', 'SIGINT'] as const)
   process.once(signal, () => {
     link.stop();
-    process.exit(0);
+    void workspace.close().finally(() => process.exit(0));
   });
 const why = await link.refused;
+await workspace.close();
 console.error(
   `the server no longer accepts this computer (${why}); connect it again with a new code`,
 );

@@ -18,6 +18,16 @@ RUN apt-get update \
 RUN npm install -g --no-fund --no-audit --ignore-scripts "@earendil-works/pi-coding-agent@${PI_VERSION}" \
  && npm cache clean --force
 
+# 电脑里的浏览器（06 §16.8，AC5-4）：Playwright 的无头 Chromium，版本和执行器的 playwright-core 一致；执行器以
+# 普通用户起它、经 CDP 连上
+ARG PLAYWRIGHT_VERSION=1.65.0
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN npx -y "playwright-core@${PLAYWRIGHT_VERSION}" install --with-deps chromium-headless-shell \
+ && ln -s "$(find /opt/ms-playwright -name chrome-headless-shell -type f | head -1)" /usr/local/bin/chrome-headless-shell \
+ && rm -rf /var/lib/apt/lists/* \
+ && npm cache clean --force
+ENV CC_BROWSER_EXECUTABLE=/usr/local/bin/chrome-headless-shell
+
 # 非 root 运行；node 镜像自带 uid 1000 的 node 用户
 USER node
 ENV HOME=/home/node \
