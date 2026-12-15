@@ -57,7 +57,14 @@ for (const target of targets) {
   fs.writeFileSync(path.join(app, 'run'), run(onPath), { mode: 0o755 });
 
   const file = path.join(bundleDir, `${target}.tar.gz`);
-  execFileSync('tar', ['-czf', `${file}.part`, '-C', app, '.']);
+  // owner 0 and no macOS metadata: Linux tar warns on every file about Apple's extended headers
+  const plain =
+    process.platform === 'darwin'
+      ? ['--uid', '0', '--gid', '0', '--no-mac-metadata', '--no-xattrs']
+      : ['--owner=0', '--group=0', '--numeric-owner', '--no-xattrs'];
+  execFileSync('tar', ['-czf', `${file}.part`, ...plain, '-C', app, '.'], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' },
+  });
   fs.renameSync(`${file}.part`, file);
   console.log(`  → ${file} (${mb(file)})`);
 

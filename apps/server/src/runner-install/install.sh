@@ -99,7 +99,8 @@ if [ -n "$DOCKER" ]; then
   [ -n "$IMAGE" ] || die "执行器镜像载入失败"
 else
   rm -rf "$HOME_DIR/app"; mkdir -p "$HOME_DIR/app"
-  tar -xzf "$TMPB" -C "$HOME_DIR/app"; rm -f "$TMPB"
+  # -o：文件归装的人（root 时就是 root），不沿用包里记的属主
+  tar -xozf "$TMPB" -C "$HOME_DIR/app"; rm -f "$TMPB"
   [ -x "$HOME_DIR/app/run" ] || die "安装包里没有启动程序 run"
 fi
 
@@ -133,6 +134,9 @@ umask 077
   [ -z "$CA_SHA" ] || echo "CC_RUNNER_CA_FILE=$CONF_DIR/server-ca.pem"
   [ -z "$PROXY" ] || echo "HTTPS_PROXY=$PROXY"
   [ -z "$NO_PROXY_LIST" ] || echo "NO_PROXY=$NO_PROXY_LIST"
+  # launchd 给服务的 PATH 只有系统目录，Docker Desktop、OrbStack 的 docker 在 /usr/local/bin 或自己的目录：
+  # 用装的人当时的 PATH（换了 Docker 重装一次）
+  [ "$OS" != darwin ] || echo "PATH=$PATH"
 } > "$ENV_FILE"
 umask 022
 if [ -n "$RUN_USER" ]; then
@@ -169,6 +173,8 @@ EnvironmentFile=$ENV_FILE
 ExecStart=$HOME_DIR/app/run $ROLE
 Restart=always
 RestartSec=5
+# 3：服务端不认它了（解绑），再起也连不上
+RestartPreventExitStatus=3
 
 [Install]
 WantedBy=multi-user.target
@@ -179,6 +185,9 @@ UNIT
   systemctl restart "$SERVICE"
   say "已装成系统服务 $SERVICE，开机自启。看日志：journalctl -u $SERVICE -n 50"
 else
+  # env 文件一行一个「名=值」、值不加引号（systemd 和 docker --env-file 都这么读）；路径里有空格
+  # （Application Support），所以逐行 export，不能 source。退出码 3 是服务端不认它了（解绑）：当成
+  # 正常结束，launchd 只在异常退出时再起
   PLIST="$HOME/Library/LaunchAgents/com.cloudcraft.runner.$ROLE.plist"
   mkdir -p "$HOME/Library/LaunchAgents"
   cat > "$PLIST" <<PL
@@ -186,9 +195,9 @@ else
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.cloudcraft.runner.$ROLE</string>
-  <key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>set -a; . "$ENV_FILE"; set +a; exec "$HOME_DIR/app/run" $ROLE</string></array>
+  <key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>while IFS= read -r l || [ -n "\$l" ]; do case "\$l" in ''|'#'*) ;; *) export "\$l" ;; esac; done &lt; "$ENV_FILE"; "$HOME_DIR/app/run" $ROLE || [ \$? = 3 ]</string></array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>StandardErrorPath</key><string>$DATA_DIR/$ROLE.log</string>
   <key>StandardOutPath</key><string>$DATA_DIR/$ROLE.log</string>
 </dict></plist>
