@@ -195,3 +195,41 @@ export async function removeComputer(tx: Tx, envId: string, userId: string): Pro
     .returning({ id: aiEnvironments.id });
   return rows.length > 0;
 }
+
+/** 有人接手（AC5-4）：接手的人一行，到 `until`；前一次早到点了的，从现在重新算起 */
+export async function takeOver(
+  tx: Tx,
+  o: { workspaceId: string; envId: string; userId: string; until: Date },
+): Promise<void> {
+  await tx.execute(sql`
+    insert into ai_env_leases (workspace_id, env_id, holder_kind, holder_id, expires_at)
+    values (${o.workspaceId}, ${o.envId}, 'human_takeover', ${o.userId}, ${o.until})
+    on conflict (workspace_id, env_id, holder_kind, holder_id) do update
+    set created_at = case when ai_env_leases.expires_at <= now() then now()
+                          else ai_env_leases.created_at end,
+        expires_at = excluded.expires_at, updated_at = now()`);
+}
+
+/** 交还：接手到此为止 */
+export async function handBack(tx: Tx, envId: string, userId: string): Promise<boolean> {
+  const r = await tx.execute<{ env_id: string }>(sql`
+    update ai_env_leases set expires_at = now(), updated_at = now()
+    where env_id = ${envId} and holder_kind = 'human_takeover' and holder_id = ${userId}
+      and expires_at > now() and deleted_at is null
+    returning env_id`);
+  return r.rows.length > 0;
+}
+
+/** 这台电脑现在被谁接手着；没人是 null */
+export async function takeoverOf(
+  tx: Tx,
+  envId: string,
+): Promise<{ userId: string; since: Date } | null> {
+  const r = await tx.execute<{ holder_id: string; created_at: string | Date }>(sql`
+    select holder_id, created_at from ai_env_leases
+    where env_id = ${envId} and holder_kind = 'human_takeover' and expires_at > now()
+      and deleted_at is null
+    order by created_at limit 1`);
+  const row = r.rows[0];
+  return row ? { userId: row.holder_id, since: new Date(row.created_at) } : null;
+}

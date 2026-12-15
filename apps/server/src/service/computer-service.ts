@@ -41,12 +41,17 @@ export const COMPUTER_CHANGED = 'cc_computer_changed';
 /** NOTIFY：有服务端电脑排上队了，叫醒环境控制器（AC5-2） */
 export const COMPUTER_WANTED = 'cc_computer_wanted';
 
-/** 到一台电脑的连接上，命令转过来时带的：调什么、参数，和据以核对的出口认领 */
-export interface ComputerFrameHead {
+/**
+ * 到一台电脑的连接上，命令转过来时带的：调什么、参数，和据以核对的身份——AI 的调用带出口认领，人看画面、接手
+ * 时的操作带这个人（AC5-4）
+ */
+export type ComputerFrameHead = {
   method: ComputerMethod;
   params: Record<string, unknown>;
-  claim: { workspaceId: string; durableSessionId: string; token: number; callKey: string };
-}
+} & (
+  | { claim: { workspaceId: string; durableSessionId: string; token: number; callKey: string } }
+  | { viewer: { workspaceId: string; userId: string } }
+);
 
 /** 网关里到这台电脑的连接叫这个名字（runner-relay） */
 export const computerTarget = (envId: string) => `computer:${envId}`;

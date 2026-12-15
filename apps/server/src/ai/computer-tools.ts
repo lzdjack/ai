@@ -4,8 +4,14 @@
 // 档位按电脑的隔离程度定：成员电脑的隔离工作区里跑和写是「工作区内」、要「本机隔离运行」开着；直接在本机是
 // 「超出工作区」、要「本机直接改」开着；服务端电脑是「工作区内」、要「用电脑」开着。读也要开关开着：关了 AI 就碰
 // 不到这台电脑。
+// 浏览器（AC5-4）：电脑里一个浏览器，AI 打开网页、看无障碍快照、按编号操作。有人接手（human_takeover 租约）时
+// 所有电脑工具都停在这一步等着，交还后接着跑；等过接手的浏览器操作不再照原样做，回去让 AI 先重新看一眼页面。
 import {
+  BROWSER_ACTIONS,
   COMPUTER_PART_CHARS,
+  type BrowserActResult,
+  type BrowserPage,
+  type BrowserSnapshotResult,
   type ComputerMethod,
   type FsReadResult,
   type FsSearchHit,
@@ -13,7 +19,7 @@ import {
   type FsWriteResult,
   type ProcessReadResult,
 } from '@cloudcraft/core-protocol';
-import { bool, int, obj, opt, str } from '@cloudcraft/durable-session';
+import { bool, int, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import type { Db } from '../db/client.ts';
 import {
   computerFor,
@@ -22,6 +28,7 @@ import {
   type ComputerFrameHead,
   type ServerComputers,
 } from '../service/computer-service.ts';
+import { takenOver } from '../service/computer-view.ts';
 import { tr } from '../service/i18n.ts';
 import { relayFrame } from '../service/runner-relay.ts';
 import { ownerOf, Refused } from './as-owner.ts';
@@ -50,6 +57,13 @@ const POLL_MS = 2_000;
 /** 给模型看的输出：开头留多少、结尾留多少 */
 const HEAD_CHARS = 8_000;
 const TAIL_CHARS = 24_000;
+
+/** 等过一次接手的浏览器操作：不照原样做，先重新看页面 */
+const HANDED_BACK =
+  'Not done: the person took over this computer meanwhile and has handed it back, so the page may have changed. Look at it again (computer_browser_look) before going on.';
+/** 等过一次接手的其他调用：照常做了，告诉模型一声 */
+const TAKEN_NOTE =
+  'Note: the person took over this computer for a while before this ran and has handed it back; what is on it, the browser page included, may have changed.';
 
 class ComputerRefused extends Error {
   constructor(readonly code: string) {
@@ -88,6 +102,15 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
         capability: direct ? 'local_direct' : 'local_run',
       };
     };
+  /** 浏览器有自己的资料目录，碰不到本机的文件：成员电脑上什么隔离程度都算「本机隔离运行」 */
+  const browserClass = async (_a: object, who: AiToolWho): Promise<ActionClass> => {
+    const c = who.userId ? await mine(who) : null;
+    return c?.server
+      ? { tier: 'workspace', capability: 'computer' }
+      : { tier: 'workspace', capability: 'local_run' };
+  };
+  /** 这次调用里等过接手的 */
+  const tookOver = new WeakSet<AiToolCall>();
   const env = async (who: AiToolWho) => (who.userId ? ((await mine(who))?.id ?? null) : null);
 
   /**
@@ -102,6 +125,18 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     holdMs = 0,
   ): Promise<T> {
     if (!call.envId) throw new ComputerRefused('computer.none');
+    // 有人接手着：停在这一步等交还（接手要一直续，人走了到点自动交还）
+    const owner = ownerOf(call);
+    let waited = false;
+    while (await takenOver(db, { userId: owner.userId, workspaceId: owner.ws }, call.envId)) {
+      waited = true;
+      await sleep(POLL_MS, call.signal);
+    }
+    if (waited) {
+      tookOver.add(call);
+      if (method === 'browser.act' || method === 'browser.open')
+        throw new ComputerRefused(HANDED_BACK);
+    }
     const head: ComputerFrameHead = {
       method,
       params,
@@ -143,11 +178,13 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     }
   }
 
-  const refusing = async (fn: () => Promise<{ text: string }>) => {
+  const refusing = async (call: AiToolCall, fn: () => Promise<{ text: string }>) => {
     try {
-      return await fn();
+      const r = await fn();
+      return tookOver.has(call) ? { text: `${TAKEN_NOTE}\n${r.text}` } : r;
     } catch (e) {
-      if (e instanceof ComputerRefused) return Refused(e.code);
+      if (e instanceof ComputerRefused)
+        return e.code === HANDED_BACK ? { text: HANDED_BACK } : Refused(e.code);
       throw e;
     }
   };
@@ -217,7 +254,7 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     describe: (a) => tr('ai.card.computer_run', { command: a.command.slice(0, 200) }),
     fields: (a) => [{ label: tr('ai.card.f.command'), value: a.command }],
     run: (a, call) =>
-      refusing(async () => {
+      refusing(call, async () => {
         const runId = call.idempotencyKey;
         const timeoutMs = (a.timeout_seconds ?? 600) * 1000;
         await on(
@@ -256,7 +293,7 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     env,
     describe: () => tr('ai.card.computer_output'),
     run: (a, call) =>
-      refusing(async () => {
+      refusing(call, async () => {
         const r = await follow(
           call,
           a.run_id,
@@ -279,7 +316,7 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     env,
     describe: () => tr('ai.card.computer_stop'),
     run: (a, call) =>
-      refusing(async () => {
+      refusing(call, async () => {
         const r = await on<{ sent: boolean }>(call, 'process.signal', {
           call_id: a.run_id,
           signal: a.force ? 'KILL' : 'TERM',
@@ -300,7 +337,7 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     env,
     describe: (a) => tr('ai.card.computer_read', { path: a.path }),
     run: (a, call) =>
-      refusing(async () => {
+      refusing(call, async () => {
         const r = await on<FsReadResult>(call, 'fs.read', { path: a.path });
         const note = r.truncated ? ` (only the first part of ${r.size} bytes)` : '';
         return { text: `sha256 ${r.sha256}${note}\n${r.content}` };
@@ -319,7 +356,7 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     env,
     describe: (a) => tr('ai.card.computer_list', { path: a.path ?? '.' }),
     run: (a, call) =>
-      refusing(async () => {
+      refusing(call, async () => {
         const r = await on<{ entries: FsEntry[] }>(call, 'fs.list', { path: a.path ?? '.' });
         const lines = r.entries.map((e) =>
           e.kind === 'dir' ? `${e.name}/` : `${e.name}  ${e.size}`,
@@ -344,7 +381,7 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     env,
     describe: (a) => tr('ai.card.computer_search', { pattern: a.pattern.slice(0, 100) }),
     run: (a, call) =>
-      refusing(async () => {
+      refusing(call, async () => {
         const r = await on<{ hits: FsSearchHit[]; more: boolean }>(call, 'fs.search', {
           pattern: a.pattern,
           ...(a.path ? { path: a.path } : {}),
@@ -371,7 +408,7 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     env,
     describe: (a) => tr('ai.card.computer_write', { path: a.path }),
     run: (a, call) =>
-      refusing(async () => {
+      refusing(call, async () => {
         const r = await on<FsWriteResult>(call, 'fs.write', {
           call_id: call.idempotencyKey,
           path: a.path,
@@ -397,7 +434,7 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
     env,
     describe: (a) => tr('ai.card.computer_edit', { path: a.path }),
     run: (a, call) =>
-      refusing(async () => {
+      refusing(call, async () => {
         const r = await on<FsWriteResult>(call, 'fs.edit', {
           call_id: call.idempotencyKey,
           path: a.path,
@@ -408,5 +445,76 @@ export function computerTools(db: Db, s: ComputerToolSettings = COMPUTER_TOOL_DE
       }),
   });
 
-  return [run, output, stop, readFile, listFiles, search, writeFile, editFile];
+  const pageLine = (p: { url: string; title: string }) => `${p.title || '(no title)'} — ${p.url}`;
+
+  const browse = defineAiTool({
+    name: 'computer_browser_open',
+    version: '1',
+    description:
+      "Open a web page in the browser on the person's computer (the same browser they can watch and take over). Returns the page's title and status; then use computer_browser_look to read it.",
+    parameters: obj({ url: str({ minLength: 1, maxLength: 4000 }) }),
+    effect: 'idempotent',
+    taints: 'web',
+    classify: browserClass,
+    env,
+    describe: (a) => tr('ai.card.computer_browse', { url: a.url.slice(0, 200) }),
+    run: (a, call) =>
+      refusing(call, async () => {
+        const r = await on<BrowserPage>(call, 'browser.open', {
+          call_id: call.idempotencyKey,
+          url: a.url,
+        });
+        return { text: `${pageLine(r)}\nStatus ${r.status || 'unknown'}.` };
+      }),
+  });
+
+  const look = defineAiTool({
+    name: 'computer_browser_look',
+    version: '1',
+    description:
+      "Read the page open in the browser on the person's computer, as an accessibility snapshot. Elements carry refs like [ref=e12] for computer_browser_act.",
+    parameters: obj({}),
+    effect: 'read',
+    taints: 'web',
+    classify: browserClass,
+    env,
+    describe: () => tr('ai.card.computer_look'),
+    run: (_a, call) =>
+      refusing(call, async () => {
+        const r = await on<BrowserSnapshotResult>(call, 'browser.snapshot', {});
+        const more = r.truncated ? '\n(the rest of the page left out)' : '';
+        return { text: `${pageLine(r)}\n${r.snapshot}${more}` };
+      }),
+  });
+
+  const act = defineAiTool({
+    name: 'computer_browser_act',
+    version: '1',
+    description:
+      "Act on an element of the page open in the browser on the person's computer, by its ref from computer_browser_look: click it, fill it with value, select value in it, or press a key (value: Enter, Tab…) in it.",
+    parameters: obj({
+      ref: str({ minLength: 1, maxLength: 40 }),
+      action: oneOf(BROWSER_ACTIONS),
+      value: opt(str({ maxLength: 4000 })),
+    }),
+    effect: 'idempotent',
+    taints: 'web',
+    classify: browserClass,
+    env,
+    describe: (a) => tr('ai.card.computer_act', { ref: a.ref }),
+    run: (a, call) =>
+      refusing(call, async () => {
+        const r = await on<BrowserActResult>(call, 'browser.act', {
+          call_id: call.idempotencyKey,
+          ref: a.ref,
+          action: a.action,
+          ...(a.value !== undefined ? { value: a.value } : {}),
+        });
+        if (r.missing)
+          return { text: `No element ${a.ref} on the page any more. Look at it again.` };
+        return { text: `Done. Now on ${pageLine(r)}.` };
+      }),
+  });
+
+  return [run, output, stop, readFile, listFiles, search, writeFile, editFile, browse, look, act];
 }
