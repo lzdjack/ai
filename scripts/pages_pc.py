@@ -486,7 +486,7 @@ def p_airesult():
     main = f'''<main class="glass pn grow" style="min-width:0">
   <div class="row g10" style="padding:14px 22px 12px">
     <span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--btn-warn-bg)">{I("review",16)}</span>
-    <div class="col grow" style="gap:1px;min-width:0"><span class="row g8"><span class="f16 w7 ell">TK-20871 第 2 轮 · 点击分组后界面卡住</span><span class="tag tg-o" style="height:20px">在问你</span></span><span class="f12 t3 ell"><span class="t2 w6">负责人 林某</span> · AI 同事代办 · 这一轮做完了，系统判定要你来看 · 已跑 31 分钟</span></div>
+    <div class="col grow" style="gap:1px;min-width:0"><span class="row g8"><span class="f16 w7 ell">TK-20871 第 2 轮 · 点击分组后界面卡住</span><span class="tag tg-o" style="height:20px">等你判断</span></span><span class="f12 t3 ell"><span class="t2 w6">负责人 林某</span> · AI 同事代办 · 这一轮做完了，系统判定要你来看 · 已跑 31 分钟</span></div>
     <button class="cc-btn cc-btn-sm cc-btn-sec">{I("eye",13)}看画面</button>
   </div>
   <div class="row g10" style="padding:4px 22px 14px;border-bottom:1px solid var(--hair)">{rail}</div>
@@ -543,15 +543,15 @@ def p_airesults():
     who = lambda t: f'<span class="f12 t3"><span class="t2 w6">负责人 林某</span> · AI 同事代办 · {t}</span>'
 
     c_pass = rcard("Tita", "修 TK-20855 · 进度条切换周期不刷新 · 第 1 轮", "pass", "L1",
-                   [mini_ck("ok", "复现：改前失败，改后通过"), mini_ck("ok", "撤掉改动又失败"), mini_ck("ok", "原有测试 214 项"), mini_ck("ok", "构建"), mini_ck("ok", "代码规范")],
+                   [mini_ck("ok", "复现检查：改前失败，改后通过"), mini_ck("ok", "撤掉改动又失败"), mini_ck("ok", "原有测试 214 项"), mini_ck("ok", "构建"), mini_ck("ok", "代码规范")],
                    f'<span class="f13 grow" style="line-height:1.55">切换周期后没有重新取进度，改成切换时重新取。</span>{ev(1)}{ev(2)}',
                    who("改了 2 个文件 +24 −6 · 13:58"), sec("list", "看结果") + pri("review", "去审核"), "var(--green)")
     c_human = rcard("Tita", "TK-20871 第 2 轮 · 点击分组后界面卡住", "human", "L2",
-                    [mini_ck("ok", "复现：改前失败，改后通过"), mini_ck("ok", "撤掉改动又失败"), mini_ck("warn", "改了受保护的测试文件", 4), mini_ck("ok", "构建")],
+                    [mini_ck("ok", "复现检查：改前失败，改后通过"), mini_ck("ok", "撤掉改动又失败"), mini_ck("warn", "改了受保护的测试文件", 4), mini_ck("ok", "构建")],
                     f'<span class="f13 grow ell" style="line-height:1.55">分组列表晚回来盖掉了新分组，改成回来时核对分组。</span>{ev(1)}{unver("2 句")}',
                     who("改了 3 个文件 +29 −10 · 14:52"), sec("list", "看结果") + pri("review", "去审核"), "var(--orange)")
     c_fail = rcard("Jira", "修 TK-20833 · 导出按钮点了没反应 · 第 1 轮", "fail", "L1",
-                   [mini_ck("ok", "复现：改前失败"), mini_ck("bad", "改后还是失败", 2), mini_ck("bad", "原有测试 2 项没过", 4), mini_ck("ok", "构建")],
+                   [mini_ck("ok", "复现检查：改前失败"), mini_ck("bad", "改后还是失败", 2), mini_ck("bad", "原有测试 2 项没过", 4), mini_ck("ok", "构建")],
                    f'<span class="f13" style="line-height:1.55;text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--red) 60%,transparent);color:var(--text-2)">改好了，检查都通过了。</span><span class="row g4 f11 w7" style="flex:none;padding:1px 7px;border-radius:6px;color:var(--ink-red);background:color-mix(in srgb,var(--red) 12%,transparent)">{I("x",11,2.8)}和检查结果对不上</span><span class="grow"></span>',
                    f'<span class="row g6 f12" style="color:var(--ink-teal);font-weight:600">{I("loader",12,2.4)}照没过的检查自动再改 · 第 1 / 2 次</span>', sec("list", "看没过的检查") + sec("user", "停下交给我"), "var(--red)")
 
