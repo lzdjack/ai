@@ -50,7 +50,6 @@ Map<String, Object?> _summary(Map<String, Object?> d) => {
   'missing_fixer': false,
   'platform_pending': false,
   'prod_rolled_back': false,
-  'waiting_runner_since': null,
   'updated_at': _now,
 };
 
@@ -140,7 +139,7 @@ Map<String, Object?> _detail(
   'completion': null,
   'platform_confirm': null,
   'source_recall': null,
-  'waiting_runner': null,
+  'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],
   'rounds': [round],
@@ -1364,34 +1363,15 @@ void main() {
     expect(find.text(l.relRecPass), findsNothing);
   });
 
-  testWidgets('a ticket waiting for an executor: the guide when none is online, the queue card when one is', (
-    tester,
-  ) async {
-    final wait = <String, Object?>{
-      'engine_id': 'e1',
-      'engine_name': 'Pi',
-      'route_no': null,
-      'since': _now,
-      'online_name': null,
-      'last': {'name': '小刘的 Mac', 'at': _now},
-    };
+  testWidgets('the task doing the AI step asks: the ticket says so, the answer is given in the task', (tester) async {
     final server = TicketServer()
-      ..put({..._detail('7', '导出按钮没反应', 'fixing', _round(status: 'fixing')), 'waiting_runner': wait});
+      ..put({
+        ..._detail('7', '导出按钮没反应', 'fixing', _round(status: 'fixing')),
+        'round_task': {'session_id': 's1', 'state': 'asking', 'step': 'plan'},
+      });
     final l = await _start(tester, server);
-
-    // none online: what there is (the last one that ran this engine) and how to start it from the PC
     await _open(tester, '导出按钮没反应');
-    expect(find.text(l.mRnTitle), findsOneWidget);
-    expect(find.text(l.mRnSub('Pi')), findsOneWidget);
-    expect(find.text('小刘的 Mac'), findsOneWidget);
-    expect(find.text(l.mRnOff), findsOneWidget);
-    await _back(tester);
-
-    // another one online: no guide, the ticket only waits its turn
-    wait['online_name'] = '小王的 Mac';
-    await _open(tester, '导出按钮没反应');
-    expect(find.text(l.wbStatusWaitingRunner(1)), findsWidgets);
-    expect(find.text(l.mRnTitle), findsNothing);
+    expect(find.text(l.wbStatusTaskAsking), findsWidgets);
   });
 
   testWidgets('pictures on the phone: a photo with the send-back', (tester) async {

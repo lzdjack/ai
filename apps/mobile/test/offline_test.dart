@@ -41,7 +41,6 @@ Map<String, Object?> _summary(String id, String title) => {
   'missing_fixer': false,
   'platform_pending': false,
   'prod_rolled_back': false,
-  'waiting_runner_since': null,
   'updated_at': _now,
 };
 
@@ -66,7 +65,7 @@ Map<String, Object?> _detail(String id, String title) => {
   'completion': null,
   'platform_confirm': null,
   'source_recall': null,
-  'waiting_runner': null,
+  'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],
   'rounds': [

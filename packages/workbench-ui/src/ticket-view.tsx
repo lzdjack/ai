@@ -17,7 +17,6 @@ import {
   Pill,
   PlayIcon,
   ScrollArea,
-  ServerIcon,
   SparkleOutlineIcon,
   Tabs,
   UndoIcon,
@@ -287,9 +286,6 @@ interface ReviewActions {
   second?: SecondReviewCalls | undefined;
   /** 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1) */
   onRecall?: ((decision: 'keep' | 'cancel') => Promise<void>) | undefined;
-  /** 等执行器: to the executors page, to 全局 AI's 按单选模型 */
-  onRunners?: (() => void) | undefined;
-  onRoutes?: (() => void) | undefined;
 }
 
 /** What the reviewer does with a round: 审核通过 a change, or 确认结单 when no code has to change. */
@@ -567,12 +563,6 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
     return <TakeoverCard item={item} calls={actions.takeover} onFailedLog={actions.onOpenRound} />;
   if (item.kind === 'platform')
     return <PlatformConfirm item={item} onConfirm={actions.onPlatformConfirm} />;
-  if (item.kind === 'waiting')
-    return (
-      <div style={{ marginLeft: 40 }}>
-        <WaitingCard item={item} actions={actions} />
-      </div>
-    );
   if (item.kind === 'nofixer')
     return (
       <div className="row g10" style={{ alignItems: 'flex-start' }}>
@@ -722,68 +712,6 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
         ) : null}
         {item.review ? <ReviewRow sha={item.review.sha} actions={actions} /> : null}
       </div>
-    </div>
-  );
-}
-
-/** Puts the engine's name in bold where the text names it. */
-function withEngine(text: string, engine: string): ReactNode {
-  const parts = text.split('\u0001');
-  return parts.flatMap((x, i) => (i ? [<b key={i}>{engine}</b>, x] : [x]));
-}
-
-/**
- * 等执行器 (design PC-工单-修复中-等执行器): the round's route picked an engine no online executor
- * runs; it starts by itself once one does.
- */
-function WaitingCard({
-  item,
-  actions,
-}: {
-  item: Extract<FlowItemVM, { kind: 'waiting' }>;
-  actions: FlowActions;
-}) {
-  const t = useT();
-  const mark = '\u0001';
-  return (
-    <div className="card wb-waiting">
-      <div className="row g8">
-        <span className="wb-icbox is-orange" style={{ width: 26, height: 26, borderRadius: 8 }}>
-          <ServerIcon width={15} height={15} strokeWidth={2.2} />
-        </span>
-        <span className="f15 w7 grow">{t('wb.waiting.title')}</span>
-        <span className="f12 t3">{t('wb.waiting.since', { at: item.since })}</span>
-      </div>
-      <div className="f13 t2" style={{ marginTop: 8, lineHeight: 1.65 }}>
-        {withEngine(
-          t(item.rule ? 'wb.waiting.body_rule' : 'wb.waiting.body', {
-            rule: item.rule,
-            engine: mark,
-          }),
-          item.engine,
-        )}
-        {item.online ? t('wb.waiting.online', { name: item.online }) : t('wb.waiting.none_online')}
-        <br />
-        {t('wb.waiting.auto', { engine: item.engine })}
-      </div>
-      <div className="row g8 f12 t2 wb-waiting-last">
-        <MessageQuestionIcon width={13} height={13} style={{ color: 'var(--text-3)' }} />
-        <span className="grow">{item.last}</span>
-      </div>
-      {actions.onRunners || actions.onRoutes ? (
-        <div className="row g8" style={{ marginTop: 12 }}>
-          {actions.onRunners ? (
-            <Button size="sm" onClick={actions.onRunners}>
-              {t('wb.waiting.runners')}
-            </Button>
-          ) : null}
-          {actions.onRoutes ? (
-            <Button size="sm" onClick={actions.onRoutes}>
-              {t('wb.waiting.routes')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -990,8 +918,6 @@ export function TicketView(
                     saveRule: saveRule && !!rule,
                     onPlatformConfirm: p.onPlatformConfirm,
                     onTakeover: p.onTakeover,
-                    onRunners: p.onRunners,
-                    onRoutes: p.onRoutes,
                     takeover: p.takeover,
                     second: p.second,
                     sending,

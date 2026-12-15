@@ -219,22 +219,27 @@ export function takeoverChoices(g: WorkflowGraph): RestartChoices {
 const choicesOf = async (tx: Tx, round: Round) =>
   takeoverChoices(await graphOfVersion(tx, round.workflowTemplateVersionId!));
 
-/** What the last finished AI step of the flow changed, by repository name. */
+/**
+ * What the AI changed last in this flow, by repository name: the check of what the task pushed reads
+ * it from the branch (06 §16.2 D6).
+ */
 async function botFiles(tx: Tx, c: Current): Promise<Record<string, string[]>> {
-  const ai = c.plan.nodes.filter((n) => n.node_kind === 'ai_agent').map((n) => n.key);
-  if (!ai.length) return {};
-  const [run] = await tx
+  const keys = c.plan.nodes
+    .filter((n) => n.node_kind === 'ai_agent' || n.node_kind === 'deterministic_verify')
+    .map((n) => n.key);
+  if (!keys.length) return {};
+  const runs = await tx
     .select({ out: nodeRuns.structuredOutput })
     .from(nodeRuns)
     .where(
       and(
         eq(nodeRuns.flowInstanceId, c.flow.id),
-        inArray(nodeRuns.nodeKey, ai),
+        inArray(nodeRuns.nodeKey, keys),
         inArray(nodeRuns.status, ['done', 'skipped_inherited']),
       ),
     )
-    .orderBy(desc(nodeRuns.createdAt))
-    .limit(1);
+    .orderBy(desc(nodeRuns.createdAt));
+  const run = runs.find((r) => Array.isArray((r.out as { changes?: unknown } | null)?.changes));
   const changes = ((run?.out as { changes?: unknown } | null)?.changes ?? []) as {
     repo: string;
     files?: string[];

@@ -1,0 +1,523 @@
+// 工作流的 AI 节点由 AI 同事的任务来做（docs/06 §16.2 D6、§16.12、§16.16）：节点开始时 cc-sys 以负责人的身份开任务
+// （任务单由工单拼，任务分支就是这一轮的分支），之后节点一直「进行中」，直到任务调「请求检查」交出改动；人停掉这一轮时
+// 任务跟着取消。同一张单打回、检查没过再回到 AI 节点，都是同一个任务接着做，把这次的材料作为一条消息发过去。
+import type { DiagnosisCategory, TaskDelivery } from '@cloudcraft/core-protocol';
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import {
+  LeaseLostError,
+  withLeaseTx,
+  type ActorCtx,
+  type Db,
+  type Lease,
+  type Orm,
+  type Tx,
+} from '../db/client.ts';
+import {
+  aiSessions,
+  aiSessionViews,
+  aiTasks,
+  flowInstances,
+  gitPushes,
+  nodeRuns,
+  rounds,
+  ticketAssignees,
+  tickets,
+} from '../db/schema/index.ts';
+import { updateRow } from '../db/write.ts';
+import { postAiInbox } from '../ai/inbox.ts';
+import { AI_TASK_STEP, pgOrchestrator } from '../orchestrator/flow.ts';
+import type { Plan } from '../orchestrator/advance.ts';
+import { claimWork, completeWork } from '../orchestrator/queue.ts';
+import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
+import { gatewayOf } from './ai-settings-service.ts';
+import { answersFor, evidenceFor, retryNotesFor } from './bot-question-service.ts';
+import { createTask } from './ai-task-service.ts';
+import { ApiFailure, pgCode } from './errors.ts';
+import { inWorkspace } from './iam-service.ts';
+import { lastRejection, preparedBranch } from './runner-service.ts';
+import { publishTicket, supplementsFor } from './supplement-service.ts';
+import { roundStepFinished } from './ticket-service.ts';
+import type { AiSessionView, SkillsSnapshot, UsedSkill } from '@cloudcraft/core-protocol';
+import { usedSkills } from './skill-service.ts';
+
+interface Payload {
+  flow_instance_id: string;
+  node_run_id?: string;
+  /** 修复中有人补了一句（supplement-service.ts）：转给正在做的任务 */
+  supplement_id?: string;
+  fence_token?: number;
+  /** 人停掉了这一轮：取消做这个节点的任务 */
+  stop?: boolean;
+}
+
+/** 节点交给任务的事：开任务或接着做，用负责人的身份 */
+interface Job {
+  ws: string;
+  owner: string;
+  flowId: string;
+  runId: string;
+  roundNo: number;
+  branch: string;
+  ticket: typeof tickets.$inferSelect;
+  /**
+   * 这一步交给任务的东西（和以前交给执行器的一样）：节点上配的说明和 Skills、受保护的复现测试、环境和账号、
+   * 打回意见，以及上次检查没过的原因、问过人的回答、补充说明、证据
+   */
+  material: Record<string, unknown>;
+}
+
+/** 负责人：工单的第一个负责人，没有就是建单的人（§16.2 D6「负责人是人」） */
+async function ownerOf(tx: Tx, t: typeof tickets.$inferSelect): Promise<string | null> {
+  const [a] = await tx
+    .select({ userId: ticketAssignees.userId })
+    .from(ticketAssignees)
+    .where(eq(ticketAssignees.ticketId, t.id))
+    .orderBy(ticketAssignees.createdAt)
+    .limit(1);
+  return a?.userId ?? t.createdBy ?? null;
+}
+
+/** 节点配置里交给做事的一方的部分（workflow-compile.ts 编进计划，本轮冻结）；引擎、限额这些不归任务 */
+function guideOf(c: Record<string, unknown>) {
+  // 标题和描述在任务单里已经有了
+  const said = Object.fromEntries(
+    Object.entries((c.material ?? {}) as Record<string, unknown>).filter(
+      ([k]) => k !== 'title' && k !== 'body',
+    ),
+  );
+  const browser = c.browser as { env_url: string; read_only: boolean } | undefined;
+  return {
+    ...said,
+    ...(c.instructions ? { instructions: c.instructions } : {}),
+    ...(c.shared_prompt ? { shared_prompt: c.shared_prompt } : {}),
+    ...(c.skills ? { skills: c.skills } : {}),
+    // 打回前证实过的复现测试，不能改弱（§5.7 第 3 项）
+    ...(c.ratchet ? { protected_tests: c.ratchet } : {}),
+    ...(c.require_repro === false ? { require_repro: false } : {}),
+    ...(c.read_only ? { read_only: true } : {}),
+    ...(browser || c.env_accounts
+      ? {
+          environment: {
+            ...(browser ?? {}),
+            ...(c.env_accounts ? { accounts: c.env_accounts } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+async function materialOf(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
+  const config = plan.nodes.find((n) => n.key === nodeKey)?.config ?? {};
+  const answers = [
+    ...(await answersFor(tx, flowId, nodeKey)),
+    ...(await retryNotesFor(tx, flowId, nodeKey)),
+  ];
+  const check = await lastRejection(tx, flowId);
+  const supplements = await supplementsFor(tx, flowId);
+  const evidence = await evidenceFor(tx, flowId);
+  return {
+    ...guideOf(config),
+    ...(answers.length ? { answers } : {}),
+    ...(check ? { check } : {}),
+    ...(supplements.length ? { supplements } : {}),
+    ...(evidence.length ? { evidence } : {}),
+  };
+}
+
+/** 节点结束：结果记在节点上，工作流往下走（和插件步骤、执行器写回同一条路） */
+async function finishNode(
+  tx: Tx,
+  ctx: ActorCtx,
+  flowId: string,
+  runId: string,
+  outcome: 'done' | 'failed',
+  o: { output?: Record<string, unknown>; error?: string; used?: UsedSkill[] },
+) {
+  await updateRow(tx, ctx, nodeRuns, runId, {
+    ...(o.output ? { structuredOutput: o.output } : {}),
+    ...(o.used?.length ? { usedSkillVersions: o.used } : {}),
+    ...(o.error ? { errorRaw: o.error } : {}),
+  } as never);
+  await pgOrchestrator.signal(tx, ctx, flowId, {
+    type: 'node_finished',
+    nodeRunId: runId,
+    outcome,
+  });
+  await roundStepFinished(tx, ctx, flowId, runId, outcome);
+}
+
+/** 这次材料作为一条消息交给接着做的任务 */
+function materialText(roundNo: number, again: boolean, material: Record<string, unknown>) {
+  const head = again
+    ? `Round ${roundNo} of this ticket's workflow is on this task again. Go on on the same branch, push, then call request_check.`
+    : `This task does round ${roundNo} of this ticket's workflow.`;
+  return Object.keys(material).length
+    ? `${head}\nWhat this step of the workflow gives you (its instructions and Skills, tests you must keep, the environment, review comments, checks that did not pass, answers, notes):\n${JSON.stringify(material, null, 2)}`
+    : head;
+}
+
+/**
+ * 以负责人的身份开任务，或让这张单的任务接着做（打回、检查没过回到 AI 节点：同一个任务、同一条分支，§16.2 D6）。
+ */
+async function openTask(tx: Tx, j: Job) {
+  const [kept] = await tx
+    .select()
+    .from(aiTasks)
+    .where(
+      and(
+        eq(aiTasks.workItemId, j.ticket.id),
+        eq(aiTasks.kind, 'code'),
+        isNull(aiTasks.parentTaskId),
+        isNotNull(aiTasks.workflowInstanceId),
+        isNull(aiTasks.deletedAt),
+      ),
+    )
+    .orderBy(desc(aiTasks.createdAt))
+    .limit(1);
+  if (kept?.sessionId) {
+    if (kept.nodeRunId === j.runId) return;
+    // 这张单另有一个在做的改代码任务（单一写者，D6）：这一步停下交给人
+    await tx
+      .transaction((sp) =>
+        sp
+          .update(aiTasks)
+          .set({
+            status: 'active',
+            workflowInstanceId: j.flowId,
+            nodeRunId: j.runId,
+            roundNo: j.roundNo,
+            branch: j.branch,
+            lastActivityAt: sql`now()`,
+          })
+          .where(eq(aiTasks.id, kept.id)),
+      )
+      .catch((e: unknown) => {
+        if (pgCode(e) === '23505') throw new ApiFailure(409, 'task.single_writer');
+        throw e;
+      });
+    await postAiInbox(tx, {
+      sessionId: kept.sessionId,
+      kind: 'message',
+      clientMsgId: `node:${j.runId}`,
+      payload: { text: materialText(j.roundNo, true, j.material) },
+    });
+    return;
+  }
+  const { sessionId } = await createTask(
+    tx,
+    { userId: j.owner, workspaceId: j.ws },
+    {
+      title: j.ticket.title,
+      goal: j.ticket.body || j.ticket.title,
+      ticket: j.ticket,
+      acceptance: [],
+      constraints: [],
+      repoPaths: [],
+      paths: [],
+      aiNotes: null,
+      parentTaskId: null,
+      node: { flowId: j.flowId, nodeRunId: j.runId, roundNo: j.roundNo, branch: j.branch },
+    },
+  );
+  if (Object.keys(j.material).length)
+    await postAiInbox(tx, {
+      sessionId,
+      kind: 'message',
+      clientMsgId: `node:${j.runId}`,
+      payload: { text: materialText(j.roundNo, false, j.material) },
+    });
+}
+
+/** 人停掉了这一轮：做这个节点的任务取消（任务令牌随之失效），正在跑的回合停下 */
+async function stopTask(tx: Tx, runId: string) {
+  const [t] = await tx
+    .select()
+    .from(aiTasks)
+    .where(and(eq(aiTasks.nodeRunId, runId), eq(aiTasks.status, 'active')));
+  if (!t) return;
+  await tx.update(aiTasks).set({ status: 'cancelled' }).where(eq(aiTasks.id, t.id));
+  if (!t.sessionId) return;
+  const [v] = await tx
+    .select({ view: aiSessionViews.view })
+    .from(aiSessionViews)
+    .innerJoin(aiSessions, eq(aiSessions.id, aiSessionViews.sessionId))
+    .where(eq(aiSessions.id, t.sessionId));
+  const turn = (v?.view as AiSessionView | undefined)?.turn;
+  if (turn)
+    await postAiInbox(tx, {
+      sessionId: t.sessionId,
+      kind: 'stop',
+      clientMsgId: `node_stop:${runId}`,
+      expectedTurnId: turn.id,
+    });
+}
+
+type Step =
+  | { kind: 'open'; job: Job }
+  | { kind: 'stop'; ws: string; owner: string; runId: string }
+  | {
+      kind: 'note';
+      ws: string;
+      owner: string;
+      sessionId: string;
+      roundId: string;
+      note: { id: string; text: string };
+    }
+  | null;
+
+/** 这个流程里在做的任务和它的负责人：任务只有负责人看得见，系统先经数据库函数找到人，再以他的身份去做 */
+async function flowTask(tx: Tx, flowId: string) {
+  const { rows } = await tx.execute<{
+    task_id: string;
+    owner_user_id: string;
+    session_id: string | null;
+    node_run_id: string | null;
+  }>(sql`select * from sys_flow_task(${flowId})`);
+  return rows[0] ?? null;
+}
+
+/** 补的这句话交给正在做这一轮的任务；没有在做的（两步之间）就留着，下一步开始时随材料给 */
+async function noteOf(tx: Tx, lease: Lease, p: Payload): Promise<Step> {
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(eq(rounds.flowInstanceId, p.flow_instance_id));
+  const note = round?.supplements.find((x) => x.id === p.supplement_id);
+  if (!round || round.status !== 'fixing' || !note || note.status !== 'sent') return null;
+  const task = await flowTask(tx, p.flow_instance_id);
+  if (!task?.session_id) return null;
+  return {
+    kind: 'note',
+    ws: lease.workspaceId,
+    owner: task.owner_user_id,
+    sessionId: task.session_id,
+    roundId: round.id,
+    note: { id: note.id, text: note.text },
+  };
+}
+
+const postNote = (tx: Tx, step: Extract<Step, { kind: 'note' }>) =>
+  postAiInbox(tx, {
+    sessionId: step.sessionId,
+    kind: 'message',
+    clientMsgId: `supplement:${step.note.id}`,
+    payload: {
+      text: `A person working on the ticket added this while you work on it:\n${step.note.text}`,
+    },
+  });
+
+/** 转过去了：单子上这句显示「已读」 */
+async function noteRead(tx: Tx, ctx: ActorCtx, step: Extract<Step, { kind: 'note' }>) {
+  const [round] = await tx.select().from(rounds).where(eq(rounds.id, step.roundId)).for('update');
+  if (!round) return;
+  const next = round.supplements.map((x) =>
+    x.id === step.note.id && x.status === 'sent' ? { ...x, status: 'read' as const } : x,
+  );
+  await updateRow(tx, ctx, rounds, round.id, { supplements: next } as never);
+  const [t] = await tx.select().from(tickets).where(eq(tickets.id, round.ticketId));
+  if (t) await publishTicket(tx, ctx, t);
+}
+
+/** 读这一步要做什么；节点已经不在跑、这一轮换了人做的，什么都不做 */
+async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
+  const [item] = (
+    await tx.execute<{ payload: Payload }>(
+      sql`select payload from work_items where id = ${lease.workItemId}`,
+    )
+  ).rows;
+  const p = item!.payload;
+  if (p.supplement_id) return noteOf(tx, lease, p);
+  const { run, flow } = await getNodeRunWithFlow(tx, p.node_run_id!);
+  const [round] = await tx.select().from(rounds).where(eq(rounds.flowInstanceId, flow.id));
+  const [t] = round ? await tx.select().from(tickets).where(eq(tickets.id, round.ticketId)) : [];
+  if (!round || !t) return null;
+  const owner = await ownerOf(tx, t);
+  if (p.stop) {
+    const task = await flowTask(tx, flow.id);
+    return task?.node_run_id === run.id
+      ? { kind: 'stop', ws: lease.workspaceId, owner: task.owner_user_id, runId: run.id }
+      : null;
+  }
+  if (run.status !== 'running' || round.status !== 'fixing') return null;
+  if (p.fence_token !== undefined && p.fence_token !== round.fenceToken) return null;
+  const plan = flow.plan as Plan;
+  const branch = await preparedBranch(tx, flow.id, plan);
+  if (!owner || !branch) {
+    await finishNode(tx, ctxOfLease(lease), flow.id, run.id, 'failed', {
+      error: !owner ? 'task.no_owner' : 'task.no_branch',
+    });
+    return null;
+  }
+  return {
+    kind: 'open',
+    job: {
+      ws: lease.workspaceId,
+      owner,
+      flowId: flow.id,
+      runId: run.id,
+      roundNo: round.roundNo,
+      branch,
+      ticket: t,
+      material: await materialOf(tx, flow.id, run.nodeKey, plan),
+    },
+  };
+}
+
+const ctxOfLease = (lease: Lease): ActorCtx => ({
+  workspaceId: lease.workspaceId,
+  actorUserId: null,
+  clientSource: 'system_sync',
+});
+
+async function runOne(db: Db, lease: Lease) {
+  const step = await withLeaseTx(db, lease, async (tx) => {
+    const s = await stepOf(tx, lease);
+    if (!s) await completeWork(tx, lease, 'done');
+    return s;
+  });
+  if (!step) return;
+  let refused: string | null = null;
+  try {
+    await inWorkspace(
+      db,
+      step.kind === 'open' ? step.job.owner : step.owner,
+      step.kind === 'open' ? step.job.ws : step.ws,
+      (tx) =>
+        step.kind === 'open'
+          ? openTask(tx, step.job)
+          : step.kind === 'stop'
+            ? stopTask(tx, step.runId)
+            : postNote(tx, step).then(() => undefined),
+      undefined,
+      { clientSource: 'system_sync' },
+    );
+  } catch (e) {
+    // 开不了任务（这张单已经有人在做的任务、没有仓库……）：这一步停下，交给人
+    if (!(e instanceof ApiFailure) || step.kind !== 'open') throw e;
+    refused = e.code;
+  }
+  await withLeaseTx(db, lease, async (tx, ctx) => {
+    if (refused && step.kind === 'open')
+      await finishNode(tx, ctx, step.job.flowId, step.job.runId, 'failed', { error: refused });
+    if (step.kind === 'note') await noteRead(tx, ctx, step);
+    await completeWork(tx, lease, 'done');
+  });
+}
+
+/**
+ * 领最多 `free` 个到点的 AI 节点：开任务或停任务。开完这一项就做完了，节点留在「进行中」，等任务请求检查。
+ */
+export async function startAiNodes(db: Db, owner: string, free: number): Promise<Promise<void>[]> {
+  if (free <= 0) return [];
+  const leases = await claimWork(db, {
+    kinds: [AI_TASK_STEP],
+    limit: free,
+    owner,
+    leaseSeconds: 60,
+  });
+  return leases.map((l) =>
+    runOne(db, l).catch((e: unknown) => {
+      if (!(e instanceof LeaseLostError)) throw e;
+    }),
+  );
+}
+
+/** 「请求检查」要的：AI 自己写的说明，和它说能证明 Bug 的测试；不用改代码时是它的结论 */
+export interface CheckRequest {
+  root_cause: string;
+  summary: string;
+  verification: string;
+  repro_tests: string[];
+  diagnosis?: { category: DiagnosisCategory; attempts: string[]; next_step?: string };
+}
+
+/** 这一轮按规则选出的模型（按单选模型，M2f-2）：计划里 AI 节点的 config.model；没有规则命中时 null */
+function routeModel(plan: Plan, nodeKey: string): string | null {
+  const m = plan.nodes.find((n) => n.key === nodeKey)?.config?.model;
+  return typeof m === 'string' && m ? m : null;
+}
+
+/**
+ * 任务会话该用的模型（ai/models.ts 每次向模型发请求前问）：做工作流 AI 节点的任务用这一轮选出的模型，
+ * 别的会话用工作空间的主模型（null）。
+ */
+export async function sessionModel(tx: Tx | Orm, durableSessionId: string): Promise<string | null> {
+  const [row] = await tx
+    .select({ plan: flowInstances.plan, key: nodeRuns.nodeKey })
+    .from(aiSessions)
+    .innerJoin(aiTasks, eq(aiTasks.sessionId, aiSessions.id))
+    .innerJoin(nodeRuns, eq(nodeRuns.id, aiTasks.nodeRunId))
+    .innerJoin(flowInstances, eq(flowInstances.id, nodeRuns.flowInstanceId))
+    .where(and(eq(aiSessions.durableSessionId, durableSessionId), eq(aiTasks.status, 'active')))
+    .limit(1);
+  return row ? routeModel(row.plan as Plan, row.key) : null;
+}
+
+/**
+ * 任务请求检查（§16.12 第 4 步）：各仓库的头取 Git 代理记下的这个任务最近一次推送，不信 AI 说的；节点做完，
+ * 交付交给后面的机器检查；任务算做完，令牌随之失效，交上去的提交不会再变。以负责人的身份在他的事务里做。
+ */
+export async function requestCheck(
+  tx: Tx,
+  ctx: ActorCtx,
+  taskId: string,
+  a: CheckRequest,
+): Promise<TaskDelivery> {
+  const [t] = await tx.select().from(aiTasks).where(eq(aiTasks.id, taskId));
+  if (!t?.nodeRunId || !t.workflowInstanceId || !t.branch)
+    throw new ApiFailure(409, 'task.not_a_node');
+  if (t.status !== 'active') throw new ApiFailure(409, 'task.not_active');
+  const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, t.nodeRunId));
+  const [flow] = await tx
+    .select({ kind: flowInstances.kind, plan: flowInstances.plan })
+    .from(flowInstances)
+    .where(eq(flowInstances.id, t.workflowInstanceId));
+  if (run?.status !== 'running' || flow?.kind !== 'round')
+    throw new ApiFailure(409, 'task.node_not_running');
+  const pushed = await tx
+    .selectDistinctOn([gitPushes.repoId], { repoId: gitPushes.repoId, head: gitPushes.newSha })
+    .from(gitPushes)
+    .where(
+      and(
+        eq(gitPushes.taskId, taskId),
+        eq(gitPushes.ref, `refs/heads/${t.branch}`),
+        eq(gitPushes.outcome, 'pushed'),
+      ),
+    )
+    .orderBy(gitPushes.repoId, desc(gitPushes.createdAt));
+  // 按这一轮计划里的仓库名记（执行器的工作区按这个名字放仓库）
+  const specs = (flow.plan as Plan).repos ?? [];
+  const heads = Object.fromEntries(
+    pushed.flatMap((p) => {
+      const spec = specs.find((r) => r.id === p.repoId);
+      return spec ? [[spec.name, p.head]] : [];
+    }),
+  );
+  // 不用改代码时可以什么都不推（它没写测试）；推了测试就要在原代码上跑通
+  if (!Object.keys(heads).length && !(a.diagnosis && !a.repro_tests.length))
+    throw new ApiFailure(409, 'task.nothing_pushed');
+  const delivery: TaskDelivery = {
+    root_cause: a.root_cause,
+    summary: a.summary,
+    verification: a.verification,
+    repro_tests: a.repro_tests,
+    heads,
+    task_id: taskId,
+    model: routeModel(flow.plan as Plan, run.nodeKey) ?? (await gatewayOf(tx))?.model ?? null,
+    ...(a.diagnosis ? { diagnosis: a.diagnosis } : {}),
+  };
+  await tx
+    .update(aiTasks)
+    .set({ status: 'done', lastActivityAt: sql`now()` })
+    .where(eq(aiTasks.id, taskId));
+  // 交付卡列出这一步用到的 Skills：本轮冻结时随这一步加载的那些（§5.9）
+  const [round] = await tx
+    .select({ snapshot: rounds.skillsSnapshot })
+    .from(rounds)
+    .where(eq(rounds.flowInstanceId, t.workflowInstanceId));
+  await finishNode(tx, ctx, t.workflowInstanceId, run.id, 'done', {
+    output: { task_delivery: { ...delivery, branch: t.branch } },
+    used: usedSkills((round?.snapshot as SkillsSnapshot | null)?.[run.nodeKey], []),
+  });
+  return delivery;
+}

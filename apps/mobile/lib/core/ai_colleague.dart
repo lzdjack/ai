@@ -179,6 +179,7 @@ AiSessionDetail _withEvent(AiSessionDetail d, Map<String, Object?> e) {
       about: s.about,
       turnState: turn == null ? AiTurnState.idle : AiTurnState.fromJson(turn.state.json!),
       pendingCards: approvals.length,
+      task: s.task,
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
     ),

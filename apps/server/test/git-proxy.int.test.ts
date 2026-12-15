@@ -28,6 +28,7 @@ import { createTask, taskBranch } from '../src/service/ai-task-service.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { localVault } from '../src/service/vault.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
+import * as aiStep from './ai-step.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -285,45 +286,55 @@ describe('Git 代理（AC4d-2）', () => {
     async () => {
       const bypass = git.commit('demo/web', branch, 'evil.ts', 'pushed around the proxy\n');
       const repo = step.repos[0]!.name;
+      // the task pushed `pushed` through the proxy and asked for the checks (06 §16.2 D6); the
+      // branch the replay reads is at the commit pushed around it
+      const delivery = { root_cause: 'r', summary: 's', verification: 'v', repro_tests: [] };
       let s: StepAssignment | undefined = step;
-      while (s) {
-        const output =
-          s.node_key === 'fix'
-            ? {
-                model: 'gpt-x',
-                delivery: { root_cause: 'r', summary: 's', verification: 'v', repro_tests: [] },
-                changes: [
-                  {
-                    repo,
-                    base_sha: pushed,
-                    head_sha: bypass,
-                    files: ['A evil.ts'],
-                    added: 1,
-                    deleted: 0,
-                  },
-                ],
-                touched_tests: [],
-              }
-            : s.node_key === 'verify'
-              ? {
-                  verdict: {
-                    repro_fails_before: true,
-                    repro_passes_after: true,
-                    typecheck: true,
-                    tests: true,
-                  },
-                  pushed: [{ repo, branch, head_sha: bypass }],
-                  digests: {},
-                }
-              : {};
-        const r = await rpc(server, runnerAuth, 'completeRoundStep', {
-          ...lease(s),
-          outcome: 'done',
-          output,
-          take_next: true,
+      for (let played = false; ;) {
+        while (s) {
+          const output =
+            s.node_key === 'prepare'
+              ? { branch }
+              : s.node_key === 'verify'
+                ? {
+                    delivery,
+                    changes: [
+                      {
+                        repo,
+                        base_sha: pushed,
+                        head_sha: bypass,
+                        files: ['A evil.ts'],
+                        added: 1,
+                        deleted: 0,
+                      },
+                    ],
+                    touched_tests: [],
+                    verdict: {
+                      repro_fails_before: true,
+                      repro_passes_after: true,
+                      typecheck: true,
+                      tests: true,
+                    },
+                    pushed: [{ repo, branch, head_sha: bypass }],
+                    digests: {},
+                  }
+                : {};
+          const r = await rpc(server, runnerAuth, 'completeRoundStep', {
+            ...lease(s),
+            outcome: 'done',
+            output,
+            take_next: true,
+          });
+          expect(r.status).toBe(200);
+          s = r.body.next as StepAssignment | undefined;
+        }
+        if (played || !(await aiStep.aiStepRunning(su, flowId))) break;
+        await aiStep.playTask(su, db, flowId, {
+          delivery,
+          changes: [{ repo, head_sha: pushed }],
         });
-        expect(r.status).toBe(200);
-        s = r.body.next as StepAssignment | undefined;
+        played = true;
+        s = await takeStep(flowId);
       }
       for (let i = 0; i < 100; i++) {
         const round = await su.query(

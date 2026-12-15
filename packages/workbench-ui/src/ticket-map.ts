@@ -92,7 +92,8 @@ export function groupTickets(
   const by = new Map<TicketGroupKey, TicketRowVM[]>();
   for (const x of shown) {
     const nofixer = x.missing_fixer && x.status !== 'done';
-    const asking = x.question_open && x.status === 'needs_help';
+    // the Bot's question pauses the round; the task doing the AI step asks while the round runs on
+    const asking = x.question_open && (x.status === 'needs_help' || x.status === 'fixing');
     // approved and the source still waits for 我已在原单确认 (05 step 13)
     const confirm = x.status === 'approved' && x.platform_pending;
     const src = x.source ? sources[x.source.connector_id] : undefined;
@@ -132,8 +133,8 @@ export function groupTickets(
               ? `${no} · ${t('wb.status.done_no_code')}`
               : x.status === 'needs_help' && x.help_reason
                 ? `${no} · ${asking ? firstLine(x.help_reason) : helpReasonText(x.help_reason, t)}`
-                : x.waiting_runner_since && !human
-                  ? `${no} · ${t('wb.list.waiting_runner', { min: minutesBetween(x.waiting_runner_since, new Date().toISOString()) })}`
+                : asking
+                  ? `${no} · ${t('wb.list.task_asking')}`
                   : x.prod_rolled_back
                     ? `${no} · ${t('wb.list.prod_rolled_back', { status: t(`wb.status.${x.status}`, { round: x.current_round }) })}`
                     : `${no} · ${t(human ? 'wb.status.human' : `wb.status.${x.status}`, { round: x.current_round })}`,
@@ -467,12 +468,9 @@ export function ticketVM(
     (last.status === 'fixing' || last.status === 'needs_help') &&
     (d.status === 'fixing' || d.status === 'needs_help');
   const human = !!taken && d.status === 'fixing';
-  // the round's engine has no online executor: nothing of it started yet (按单选模型)
-  const wr =
-    d.waiting_runner && last?.executor === 'bot' && last.status === 'fixing'
-      ? d.waiting_runner
-      : null;
-  const waited = wr ? minutesBetween(wr.since, new Date().toISOString()) : 0;
+  // the task doing the round's AI step asks its owner, in the AI colleague's task (06 §16.2 D6)
+  const taskAsking =
+    d.round_task?.state === 'asking' && last?.executor === 'bot' && last.status === 'fixing';
   // 「停止本轮」 (06 §3.1): the ticket waits in 需要协助 until 「重新开始」
   const stopped =
     d.status === 'needs_help' && last?.status === 'stopped' && last.reason === ROUND_STOPPED;
@@ -552,7 +550,6 @@ export function ticketVM(
     const running = r === last && r.status === 'fixing' && !delivered;
     if (!running) flow.push(...supplementFlow(r, t));
     const paused = !!asking && r === last;
-    const waiting = !!wr && r === last;
     const halted = r.executor === 'bot' && r.status === 'stopped' && !delivered;
     const reviewable =
       r === last && d.status === 'in_review' && d.is_assignee && r.status === 'delivered';
@@ -565,7 +562,7 @@ export function ticketVM(
         : [{ label: s.title ?? t(`wb.step.${s.key}`), step: s, at: -1 }],
     );
     const per = (f: (s: (typeof r.steps)[number]) => StepState) => bar.map((x) => f(x.step));
-    const working = running && r.executor === 'bot' && !paused && !waiting && bar.length > 0;
+    const working = running && r.executor === 'bot' && !paused && bar.length > 0;
     flow.push({
       kind: 'bot',
       round: r.round_no,
@@ -609,12 +606,7 @@ export function ticketVM(
                 }),
           }
         : {}),
-      ...(waiting
-        ? {
-            stepStates: bar.map((_, k) => (k === 0 ? ('wait' as const) : ('todo' as const))),
-            note: t('wb.flow.waited', { min: waited }),
-          }
-        : {}),
+      ...(taskAsking && r === last ? { note: t('wb.flow.task_asking') } : {}),
       ...(halted && r.steps.length
         ? {
             stepStates: per((s) =>
@@ -662,21 +654,6 @@ export function ticketVM(
           }
         : {}),
     });
-    if (waiting)
-      flow.push({
-        kind: 'waiting',
-        engine: wr.engine_name,
-        rule: wr.route_no ? t('wb.waiting.rule_no', { no: wr.route_no }) : '',
-        online: wr.online_name,
-        last: wr.last
-          ? t('wb.waiting.last', {
-              engine: wr.engine_name,
-              name: wr.last.name,
-              at: shortTime(wr.last.at, t),
-            })
-          : t('wb.waiting.never', { engine: wr.engine_name }),
-        since: shortTime(wr.since, t),
-      });
     if (running) flow.push(...supplementFlow(r, t));
     // steps that could not be run and started over, checks that sent the work back (06 §5.7, §5.8)
     for (const a of r.auto_retries)
@@ -841,40 +818,33 @@ export function ticketVM(
   ];
   if (last && !last.review)
     timeline.push(
-      wr
+      stopped
         ? {
-            tone: 'orange',
-            title: t('wb.rail.now.waiting'),
-            sub: t('wb.rail.now.waiting_sub', { engine: wr.engine_name, min: waited }),
+            tone: 'red',
+            title: t('wb.rail.now.stopped', { round: last.round_no }),
+            sub: shortTime(last.started_at, t),
             current: !nofixer && !recalled,
           }
-        : stopped
+        : asking
           ? {
-              tone: 'red',
-              title: t('wb.rail.now.stopped', { round: last.round_no }),
-              sub: shortTime(last.started_at, t),
+              tone: 'orange',
+              title: t('wb.rail.now.asking'),
+              sub: `${asking.title} · ${shortTime(asking.asked_at, t)}`,
               current: !nofixer && !recalled,
             }
-          : asking
-            ? {
-                tone: 'orange',
-                title: t('wb.rail.now.asking'),
-                sub: `${asking.title} · ${shortTime(asking.asked_at, t)}`,
-                current: !nofixer && !recalled,
-              }
-            : {
-                tone: human ? 'blue' : TONE[d.status],
-                title: t(
-                  human
-                    ? taken.checking
-                      ? 'wb.rail.now.human_checking'
-                      : 'wb.rail.now.human'
-                    : `wb.rail.now.${d.status}`,
-                  { round: last.round_no },
-                ),
-                sub: shortTime(card?.delivered_at ?? taken?.at ?? last.started_at, t),
-                current: !nofixer && !recalled,
-              },
+          : {
+              tone: human ? 'blue' : TONE[d.status],
+              title: t(
+                human
+                  ? taken.checking
+                    ? 'wb.rail.now.human_checking'
+                    : 'wb.rail.now.human'
+                  : `wb.rail.now.${d.status}`,
+                { round: last.round_no },
+              ),
+              sub: shortTime(card?.delivered_at ?? taken?.at ?? last.started_at, t),
+              current: !nofixer && !recalled,
+            },
     );
   if (recalled)
     timeline.push({
@@ -934,8 +904,8 @@ export function ticketVM(
       ? { tone: 'red', text: t('wb.nofixer.state') }
       : asking
         ? { tone: 'orange', text: t('wb.status.asking') }
-        : wr
-          ? { tone: 'orange', text: t('wb.status.waiting_runner', { round: d.current_round }) }
+        : taskAsking
+          ? { tone: 'orange', text: t('wb.status.task_asking') }
           : d.status === 'approved' && pc?.status === 'pending'
             ? { tone: 'green', text: t('wb.status.approved_platform') }
             : {
@@ -1063,10 +1033,7 @@ export function ticketVM(
                 ? ('asking' as const)
                 : d.status === 'needs_help'
                   ? ('stuck' as const)
-                  : wr
-                    ? ('waiting' as const)
-                    : ('fixing' as const),
-              ...(wr ? { engine: wr.engine_name } : {}),
+                  : ('fixing' as const),
             },
           }
         : stopped && d.is_assignee

@@ -134,7 +134,6 @@ RENDERS = [
     ("v5/pc-approve.html", "", "pages/PC-审核通过-有未测项"),
     ("v5/pc-edge-extra.html", "", "pages/PC-工作台-边界补全"),
     ("v5/pc-working.html", "", "pages/PC-工单-修复中"),
-    ("v5/pc-workwait.html", "", "pages/PC-工单-修复中-等执行器"),
     ("v5/pc-tkrelease.html", "", "pages/PC-工单-发布"),
     ("v5/pc-tkrolledback.html", "", "pages/PC-工单-发布-正式已回滚"),
     ("v5/pc-confirm.html", "", "pages/PC-工单-待原平台确认"),

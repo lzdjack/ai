@@ -69,7 +69,7 @@ const SEGMENT: Plan = {
   ],
   nodes: [
     { key: 'prepare', kind: 'auto', node_kind: 'host_prepare' },
-    { key: 'fix', kind: 'auto', node_kind: 'ai_agent' },
+    // two executor steps in a row (an AI step is done by a task, not by the executor: 06 §16.2 D6)
     {
       key: 'verify',
       kind: 'auto',
@@ -217,7 +217,7 @@ describe('运维底线（Q1）', () => {
     expect(await runsOf(flowId)).toEqual(
       expect.arrayContaining([
         { key: 'prepare', status: 'done', attempt: 1 },
-        { key: 'fix', status: 'running', attempt: 1 },
+        { key: 'verify', status: 'running', attempt: 1 },
       ]),
     );
 
@@ -229,7 +229,7 @@ describe('运维底线（Q1）', () => {
     const back = await heartbeat(r, 1);
     expect(back.drain_mode).toBeUndefined();
     expect(back.assigned).toEqual([
-      expect.objectContaining({ node_key: 'fix', flow_instance_id: flowId, attempt_no: 1 }),
+      expect.objectContaining({ node_key: 'verify', flow_instance_id: flowId, attempt_no: 1 }),
     ]);
     const runs = await runsOf(flowId);
     expect(runs.filter((x) => x.key === 'prepare')).toEqual([

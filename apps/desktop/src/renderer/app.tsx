@@ -1107,8 +1107,6 @@ function LiveApp({ me, workspaceId: ws, entry, onOpenWizard, account, password }
             onWithdraw={topic.model.withdraw}
             onPlatformConfirm={platformConfirm}
             onTakeover={askTakeover}
-            onRunners={() => toSettings('executors')}
-            onRoutes={() => toSettings('ai')}
             takeover={takeoverCalls}
             second={secondCalls}
             onRecall={sourceRecall}

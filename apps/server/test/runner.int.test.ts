@@ -427,7 +427,13 @@ describe('执行器协议（RunnerTransport）', () => {
       repos: PLAN.repos,
       nodes: [
         { key: 'prepare', kind: 'auto', node_kind: 'host_prepare' },
-        { key: 'fix', kind: 'auto', node_kind: 'ai_agent' },
+        // executor steps in a row (an AI step is done by a task, not by the executor: 06 §16.2 D6)
+        {
+          key: 'check',
+          kind: 'auto',
+          node_kind: 'deterministic_verify',
+          config: { action: 'replay' },
+        },
         {
           key: 'verify',
           kind: 'auto',
@@ -456,7 +462,11 @@ describe('执行器协议（RunnerTransport）', () => {
       take_next: true,
     });
     const fix = (done1.body as { next?: StepAssignment }).next;
-    expect(fix).toMatchObject({ node_key: 'fix', node_kind: 'ai_agent', flow_instance_id: flowId });
+    expect(fix).toMatchObject({
+      node_key: 'check',
+      node_kind: 'deterministic_verify',
+      flow_instance_id: flowId,
+    });
     // already leased to r: nobody else gets it, and r can renew it
     expect((await heartbeat(other, 4)).assigned).toEqual([]);
     expect((await heartbeat(r, 0, [fix!])).lost).toEqual([]);

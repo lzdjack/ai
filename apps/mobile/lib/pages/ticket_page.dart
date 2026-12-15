@@ -27,7 +27,6 @@ import 'evidence_parts.dart';
 import 'release_page.dart';
 import 'review_dock.dart';
 import 'no_access_view.dart';
-import 'runner_guide.dart';
 
 class TicketPage extends ConsumerStatefulWidget {
   const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 0});
@@ -143,8 +142,6 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final card = d.rounds.lastWhere((x) => x.delivery != null, orElse: () => d.rounds.first).delivery;
     final flow = flowOf(d, l, DateTime.now());
-    // 暂无在线执行器: nothing online runs this ticket's engine
-    final noRunner = d.waitingRunner != null && d.waitingRunner!.onlineName == null;
     final retrying = _tab == 3 && canRetry(d);
     final rvm = _tab == 4 ? watchReleaseVM(ref, widget.id, l, null) : null;
     final release = rvm == null ? null : ReleaseDock(id: widget.id, vm: rvm);
@@ -240,7 +237,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                         ? () => setState(() => _tab = 3)
                                         : null,
                                   ),
-                                  FlowQueued() => noRunner ? RunnerGuide(d.waitingRunner!) : _QueuedCard(x),
+                                  FlowQueued() => _QueuedCard(x),
                                   FlowQuestion() => _QuestionCard(
                                     x,
                                     busy: _busy,
@@ -256,7 +253,6 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                         .put(l.wbQuestionReproducedPrefix),
                                   ),
                                 },
-                              if (noRunner && !flow.any((x) => x is FlowQueued)) RunnerGuide(d.waitingRunner!),
                               if (l2)
                                 CcNotice(
                                   icon: CupertinoIcons.lock_fill,
@@ -757,10 +753,6 @@ class _QueuedCard extends StatelessWidget {
               ),
             ],
           ),
-          if (x.since != null) ...[
-            const SizedBox(height: 8),
-            Text(l.wbWaitingSince(x.since!), style: TextStyle(fontSize: 15, color: c.text2)),
-          ],
           Container(height: 1, color: c.hair, margin: const EdgeInsets.symmetric(vertical: 12)),
           Row(
             children: [

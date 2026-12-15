@@ -1,7 +1,7 @@
 // 「我来接手」(docs/06 §3.1, §5.6): a fixer takes a running round over, works on its fix/ branch
 // locally and hands the result to the machine gate.
 import { Type, type Static } from 'typebox';
-import { RestartFrom, type RestartChoices } from './api-tickets.ts';
+import { RestartFrom, type DiagnosisCategory, type RestartChoices } from './api-tickets.ts';
 
 /** GET …/tickets/:id/takeover: what the person needs to go on locally. */
 export interface TakeoverInfo {
@@ -41,4 +41,22 @@ export interface HumanDelivery {
   verification: string;
   /** repository name → the branch head the server saw when it was handed over */
   heads: Record<string, string>;
+}
+
+/**
+ * What the task of a workflow AI step hands to the machine check (06 §16.2 D6, §16.12 step 4): its
+ * commits are on the round's branch already, pushed through the Git proxy; heads as the proxy
+ * recorded them. Unlike a person's hand-over it is held to the test guard and the ratchet.
+ */
+export interface TaskDelivery extends HumanDelivery {
+  task_id: string;
+  /** repo/path of the tests that show the bug, for the replay to run before and after */
+  repro_tests: string[];
+  /** the model the task's session asked (the round's route, else the workspace's) */
+  model: string | null;
+  /**
+   * No code has to change (06 §5.7 no_code_fix): the task pushed only `repro_tests`, which the replay
+   * runs on the code as it is and which must pass.
+   */
+  diagnosis?: { category: DiagnosisCategory; attempts: string[]; next_step?: string };
 }

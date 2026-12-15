@@ -52,7 +52,6 @@ export function TicketRail({
       .catch(() => {})
       .finally(() => setConfirming(false));
   };
-  const waiting = rail.next?.now === 'waiting';
   return (
     <aside className="glass panel col g12 wb-rail">
       <ScrollArea style={{ flex: 1, minHeight: 0 }}>
@@ -125,8 +124,7 @@ export function TicketRail({
               </div>
             </Card>
           ) : null}
-          {/* waiting for an executor: nothing has started, the design keeps only 经过 and 接下来 */}
-          {rail.fixerTip || waiting ? null : (
+          {rail.fixerTip ? null : (
             <>
               <Card style={{ padding: '8px 14px' }}>
                 <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
@@ -227,7 +225,7 @@ export function TicketRail({
               </Card>
             </>
           )}
-          {rail.used && !waiting ? (
+          {rail.used ? (
             <Card style={{ padding: '8px 14px' }}>
               <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
                 {t('wb.rail.used')}
@@ -441,7 +439,7 @@ function NextCard({
     <Card style={{ padding: '12px 14px' }}>
       <div className="wb-mini">{t('wb.rail.next')}</div>
       <div className="f12 t2" style={{ lineHeight: 1.7, whiteSpace: 'pre-line' }}>
-        {t(`wb.rail.next_${next.now}`, { round: next.round, engine: next.engine ?? '' })}
+        {t(`wb.rail.next_${next.now}`, { round: next.round })}
       </div>
       {stoppedNow ? (
         <Button className="wb-next-btn" disabled={busy} onClick={() => run(onRestart)}>

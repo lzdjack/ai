@@ -40,7 +40,6 @@ Map<String, Object?> _ticket(
   'missing_fixer': false,
   'platform_pending': false,
   'prod_rolled_back': false,
-  'waiting_runner_since': null,
   'updated_at': DateTime.now().toUtc().toIso8601String(),
 };
 

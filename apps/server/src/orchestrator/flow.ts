@@ -30,6 +30,12 @@ export const RELEASE_STEP = 'release_step';
 /** a plugin's tool as a step of a flow (06 §12.2), run by cc-sys in a thread */
 export const PLUGIN_STEP = 'plugin_step';
 
+/**
+ * A round's AI step, done by an AI colleague's task (06 §16.2 D6): cc-sys opens the task and watches
+ * it until it hands over or ends (ai-node-service.ts); `stop` takes the task back.
+ */
+export const AI_TASK_STEP = 'ai_task_step';
+
 /** Node kinds that run in the code sandbox of a Bot executor (06 §5.1). */
 export const BOT_NODE_KINDS = new Set([
   'host_prepare',
@@ -46,9 +52,11 @@ const RELEASE_SLOTS = new Set(['publish', 'release', 'verify', 'rollback']);
  * network), the release executor for merges and the publish / release / verify slots (credentials,
  * never repository code), cc-sys workers for the rest (opening MRs, notifications).
  */
-export function workKindFor(node: PlanNode | undefined) {
+export function workKindFor(node: PlanNode | undefined, flowKind?: string) {
   const kind = node?.node_kind;
   const c = node?.config ?? {};
+  // a round's AI step is a task of the AI colleague's, not a step of an executor (06 §16.16)
+  if (kind === 'ai_agent' && flowKind === 'round') return AI_TASK_STEP;
   if (kind && BOT_NODE_KINDS.has(kind)) return BOT_STEP;
   if (kind === 'release_deploy' && c.slot === 'build') return BOT_STEP;
   // a command release deploys with the repository's own command: repository code, so a Bot executor
@@ -195,7 +203,10 @@ async function signal(
       }
       case 'enqueue_work': {
         const nodeRunId = opened.get(runKey(c))!;
-        const kind = workKindFor((flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey));
+        const kind = workKindFor(
+          (flow.plan as Plan).nodes.find((n) => n.key === c.nodeKey),
+          flow.kind,
+        );
         await enqueueWork(tx, ctx, {
           kind,
           singletonKey: `node_run:${nodeRunId}`,
@@ -203,7 +214,7 @@ async function signal(
             flow_instance_id: flowInstanceId,
             node_run_id: nodeRunId,
             // a round's step is bound to who works on the round now (06 §3.1 我来接手)
-            ...(flow.kind === 'round' && kind === BOT_STEP
+            ...(flow.kind === 'round' && (kind === BOT_STEP || kind === AI_TASK_STEP)
               ? { fence_token: await roundFence(tx, flow.roundId) }
               : {}),
           },
@@ -216,8 +227,20 @@ async function signal(
         // item goes first: executors lock it before the node run, too
         if (c.status === 'cancelled') {
           const key = `node_run:${c.nodeRunId}`;
-          await cancelWork(tx, { singletonKey: key, kinds: [BOT_STEP, PLUGIN_STEP] });
+          await cancelWork(tx, {
+            singletonKey: key,
+            kinds: [BOT_STEP, PLUGIN_STEP, AI_TASK_STEP],
+          });
           await cancelWork(tx, { singletonKey: key, queuedOnly: true });
+          // the task doing an AI step stops too, in its owner's name (ai-node-service.ts)
+          const stopped = runs.find((r) => r.id === c.nodeRunId);
+          const of = (flow.plan as Plan).nodes.find((n) => n.key === stopped?.nodeKey);
+          if (workKindFor(of, flow.kind) === AI_TASK_STEP)
+            await enqueueWork(tx, ctx, {
+              kind: AI_TASK_STEP,
+              singletonKey: `ai_task_stop:${c.nodeRunId}`,
+              payload: { flow_instance_id: flowInstanceId, node_run_id: c.nodeRunId, stop: true },
+            });
           if (
             (flow.plan as Plan).nodes.some(
               (n) =>

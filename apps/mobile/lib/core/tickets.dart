@@ -75,11 +75,6 @@ String _firstLine(String s) {
   return line.length > 80 ? '${line.substring(0, 80)}…' : line;
 }
 
-int _minutesSince(String iso, DateTime now) {
-  final m = (now.difference(DateTime.parse(iso)).inSeconds / 60).round();
-  return m < 1 ? 1 : m;
-}
-
 String _status(L l, TicketSummary x, {bool human = false}) {
   final r = x.currentRound;
   if (human) return l.wbStatusHuman(r);
@@ -101,7 +96,9 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
     (x) => (x.isAssignee || x.waitingOnMe != null || x.missingFixer) && x.status != TicketSummaryStatus.done,
   )) {
     final nofixer = x.missingFixer;
-    final asking = x.questionOpen && x.status == TicketSummaryStatus.needsHelp;
+    // the Bot's question pauses the round; the task doing the AI step asks while the round runs on
+    final asking =
+        x.questionOpen && (x.status == TicketSummaryStatus.needsHelp || x.status == TicketSummaryStatus.fixing);
     final confirm = x.status == TicketSummaryStatus.approved && x.platformPending;
     final human = x.status == TicketSummaryStatus.fixing && x.executor == RoundExecutor.human;
     final waiting = x.waitingOnMe != null;
@@ -122,8 +119,8 @@ Map<TicketGroup, List<TicketRow>> groupTickets(List<TicketSummary> items, L l, D
         ? '$no · ${x.waitingOnMe == TicketSummaryWaitingOnMe.retest ? l.wbWaitingRetest : l.wbWaitingMergeReview}'
         : x.status == TicketSummaryStatus.needsHelp && (x.helpReason ?? '').isNotEmpty && asking
         ? '$no · ${_firstLine(x.helpReason!)}'
-        : x.waitingRunnerSince != null && !human
-        ? '$no · ${l.wbListWaitingRunner(_minutesSince(x.waitingRunnerSince!, now))}'
+        : asking
+        ? '$no · ${l.wbListTaskAsking}'
         : x.prodRolledBack
         ? '$no · ${l.wbListProdRolledBack(_status(l, x))}'
         : '$no · ${_status(l, x, human: human)}';

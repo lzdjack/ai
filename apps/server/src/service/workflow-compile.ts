@@ -82,7 +82,13 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
   const exec = chain.slice(0, review);
   const picked = f.inherit ? exec.findIndex((n) => n.key === f.inherit!.from) : -1;
   // a conclusion that no code has to change leaves nothing to go on with: its step runs again
-  const concluded = exec.findIndex((n) => !!f.inherit?.runs[n.key]?.output?.diagnosis);
+  // (the task of an AI step hands it over in task_delivery, 06 §16.2 D6)
+  const concluded = exec.findIndex((n) => {
+    const out = f.inherit?.runs[n.key]?.output;
+    return !!(
+      out?.diagnosis ?? (out?.task_delivery as { diagnosis?: unknown } | undefined)?.diagnosis
+    );
+  });
   const from = concluded >= 0 ? Math.min(picked, concluded) : picked;
   // what each step does this round: run, keep the earlier round's result, or skip by condition
   const skips = exec.map((n, i): PlanNode['skip'] => {
@@ -96,14 +102,6 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
     if (!runWhenMatches(n.run_when, f.conditions)) return { status: 'skipped', reason: 'run_when' };
     return undefined;
   });
-  // the replay checks what the last AI step to have run delivered; kept from the earlier round,
-  // it is not in the new workspace, so it goes along with the step (06 §5.7)
-  const lastAi = exec
-    .map((n, i) => ({ n, skip: skips[i] }))
-    .filter((x) => x.n.node_kind === 'ai_agent' && x.skip?.status !== 'skipped')
-    .at(-1);
-  const kept =
-    lastAi?.skip?.status === 'skipped_inherited' ? f.inherit!.runs[lastAi.n.key]!.output : null;
   // the last check before the review goes back to the AI step the template names (06 §5.1a
   // on_gate_fail); one the conditions leave out this round is not gone back to. A check set to only
   // remind goes on to the review instead (06 §5.7)
@@ -196,7 +194,6 @@ export function compileRound(g: WorkflowGraph, f: RoundFacts): Plan {
             ...(f.envUrl && f.envAccounts?.length ? { env_accounts: f.envAccounts } : {}),
             ...(f.prevHeads ? { prev_heads: f.prevHeads } : {}),
             ...(f.ratchet?.length ? { ratchet: f.ratchet } : {}),
-            ...(kept ? { inherited: { delivery: kept.delivery, changes: kept.changes } } : {}),
           },
         };
       case 'plugin_step':

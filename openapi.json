@@ -14528,6 +14528,10 @@
             "format": "uuid",
             "nullable": true
           },
+          "workflow_round": {
+            "type": "integer",
+            "minimum": 1
+          },
           "at": {
             "type": "string"
           }
@@ -22648,6 +22652,30 @@
           }
         }
       },
+      "RoundTaskView": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "state",
+          "step"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AiTaskStateT"
+          },
+          "step": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiTaskStepT"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
       "RoundTestRun": {
         "type": "object",
         "required": [
@@ -25039,7 +25067,7 @@
           "completion",
           "platform_confirm",
           "source_recall",
-          "waiting_runner",
+          "round_task",
           "plugin_cards",
           "plugin_badges",
           "rounds"
@@ -25175,10 +25203,10 @@
             ],
             "nullable": true
           },
-          "waiting_runner": {
+          "round_task": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/WaitingRunnerView"
+                "$ref": "#/components/schemas/RoundTaskView"
               }
             ],
             "nullable": true
@@ -25537,7 +25565,6 @@
           "missing_fixer",
           "platform_pending",
           "prod_rolled_back",
-          "waiting_runner_since",
           "updated_at"
         ],
         "properties": {
@@ -25613,10 +25640,6 @@
           },
           "prod_rolled_back": {
             "type": "boolean"
-          },
-          "waiting_runner_since": {
-            "type": "string",
-            "nullable": true
           },
           "updated_at": {
             "type": "string"
@@ -26280,52 +26303,6 @@
           "text": {
             "type": "string",
             "maxLength": 2000
-          }
-        }
-      },
-      "WaitingRunnerView": {
-        "type": "object",
-        "required": [
-          "engine_id",
-          "engine_name",
-          "route_no",
-          "since",
-          "online_name",
-          "last"
-        ],
-        "properties": {
-          "engine_id": {
-            "type": "string"
-          },
-          "engine_name": {
-            "type": "string"
-          },
-          "route_no": {
-            "type": "integer",
-            "nullable": true
-          },
-          "since": {
-            "type": "string"
-          },
-          "online_name": {
-            "type": "string",
-            "nullable": true
-          },
-          "last": {
-            "type": "object",
-            "required": [
-              "name",
-              "at"
-            ],
-            "properties": {
-              "name": {
-                "type": "string"
-              },
-              "at": {
-                "type": "string"
-              }
-            },
-            "nullable": true
           }
         }
       },

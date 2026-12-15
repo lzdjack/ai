@@ -286,8 +286,17 @@ async function conclude(
   });
   if (!job.model) return failed('no_model', null);
   const { model, gateway } = job.model;
-  // the model that made the change does not check itself
-  if (model === job.card.model) return failed('same_model', model);
+  // the model that made the change does not check itself; an AI delivery with no model of its own was
+  // made by the server's model (no route and no gateway of the workspace's own, 06 §16.2 D6)
+  const made =
+    job.card.model ??
+    (job.card.executor === 'human'
+      ? null
+      : await o.proxy.info().then(
+          (x) => x.model,
+          () => null,
+        ));
+  if (model === made) return failed('same_model', model);
   const token = crypto.randomBytes(32).toString('hex');
   const signal = AbortSignal.timeout(o.timeoutMs);
   try {

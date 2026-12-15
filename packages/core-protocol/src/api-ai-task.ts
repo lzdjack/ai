@@ -47,6 +47,8 @@ export const AiTaskBrief = Type.Object({
   ai_notes: Nullable(Type.String()),
   /** 子任务：从哪个任务拆出来的 */
   parent_task_id: Nullable(uuid),
+  /** 工作流的 AI 节点开的：第几轮（做完推到任务分支后请求检查）；其他任务没有 */
+  workflow_round: Type.Optional(Type.Integer({ minimum: 1 })),
   at: Type.String(),
 });
 export type AiTaskBrief = Static<typeof AiTaskBrief>;

@@ -5,6 +5,7 @@ import { proxiedStreams, type ProviderStreams } from '@cloudcraft/durable-sessio
 import type { Db } from '../db/client.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
 import { ModelProxyError, type ModelProxy } from '../service/model-proxy.ts';
+import { sessionModel } from '../service/ai-node-service.ts';
 import { withAiSessionTx, type AiLeaseSettings, type AiSessionLease } from './sessions.ts';
 import { NO_MODEL } from './turn-end.ts';
 
@@ -15,13 +16,20 @@ export function sessionStreams(
   settings: AiLeaseSettings,
 ): ProviderStreams {
   return proxiedStreams(async () => {
-    const gateway = await withAiSessionTx(db, lease, (tx) => gatewayOf(tx), settings);
+    // 做工作流 AI 节点的任务用这一轮按规则选出的模型（M2f-2）；网关的凭据不变
+    const [gateway, model] = await withAiSessionTx(
+      db,
+      lease,
+      (tx) => Promise.all([gatewayOf(tx), sessionModel(tx, lease.durableSessionId)]),
+      settings,
+    );
     const token = crypto.randomBytes(32).toString('hex');
     try {
       const [{ port }, round] = await Promise.all([
         proxy.info(),
         proxy.openRound(token, {
-          ...(gateway ? { gateway } : {}),
+          ...(gateway ? { gateway: model ? { ...gateway, model } : gateway } : {}),
+          ...(!gateway && model ? { model } : {}),
           holder: { id: lease.durableSessionId, epoch: lease.token },
         }),
       ]);
