@@ -27,6 +27,7 @@ let memberId = '';
 const webDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-admin-web-'));
 const deskDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-desktop-web-'));
 const updDir = path.join(deskDir, 'updates');
+const bundleDir = path.join(deskDir, 'runner-bundles');
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -44,6 +45,7 @@ beforeAll(async () => {
     adminWebDir: webDir,
     desktopWebDir: path.join(deskDir, 'web'),
     desktopUpdatesDir: updDir,
+    runnerBundleDir: bundleDir,
     db,
     runner: { leaseSeconds: 30, pollMs: 100 },
     accounts: settings,
@@ -335,5 +337,21 @@ describe('desktop client page and update feed served by cc-app (06 §1.3)', () =
     expect((await server.inject({ url: '/desktop/updates/.secret' })).statusCode).toBe(404);
     const up = await server.inject({ url: '/desktop/updates/../web/index.html' });
     expect(up.body).not.toContain('<title>desk</title>');
+  });
+
+  it('serves the executor packages the enrollment command installs, and not one still being written', async () => {
+    // 404 is what install.sh tells apart: 「这套部署还没放 … 的执行器安装包」
+    const url = '/runner/bundle/linux-x64.tar.gz';
+    expect((await server.inject({ url })).statusCode).toBe(404);
+    fs.writeFileSync(path.join(bundleDir, 'linux-x64.tar.gz.part'), 'half');
+    expect((await server.inject({ url: `${url}.part` })).statusCode).toBe(404);
+    fs.renameSync(
+      path.join(bundleDir, 'linux-x64.tar.gz.part'),
+      path.join(bundleDir, 'linux-x64.tar.gz'),
+    );
+    const got = await server.inject({ url });
+    expect(got.statusCode).toBe(200);
+    expect(got.body).toBe('half');
+    expect(got.headers['cache-control']).toBe('no-cache');
   });
 });

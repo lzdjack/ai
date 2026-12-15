@@ -77,17 +77,26 @@ export function desktopWebRoutes(app: FastifyInstance, dir: string, sandboxUrl: 
 
 /** Serves the desktop client's update feed (latest*.yml, packages, blockmaps) from `dir`. */
 export function desktopUpdateRoutes(app: FastifyInstance, dir: string) {
+  filesFrom(app, DESKTOP_UPDATES_PREFIX, dir);
+}
+
+/**
+ * The files in `dir` under `prefix`, as they are when asked for: copying one in publishes it, without
+ * restarting cc-app. No sign-in: only what is meant for anyone who can reach the server goes there.
+ */
+export function filesFrom(app: FastifyInstance, prefix: string, dir: string) {
   fs.mkdirSync(dir, { recursive: true });
   void app.register(fastifyStatic, {
     root: dir,
-    prefix: DESKTOP_UPDATES_PREFIX,
+    prefix,
     // files copied in later are found too
     wildcard: true,
     index: false,
     decorateReply: false,
-    // hidden files are not there as far as a client can tell
+    // hidden files (and a package still being written, *.part) are not there as far as a client can tell
     dotfiles: 'ignore',
-    // the feed says which version is newest: always ask again
+    allowedPath: (p) => !p.endsWith('.part'),
+    // which version is there changes: always ask again
     cacheControl: false,
     setHeaders: (reply) =>
       void reply.header('cache-control', 'no-cache').header('x-content-type-options', 'nosniff'),
