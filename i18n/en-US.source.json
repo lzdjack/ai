@@ -6478,7 +6478,7 @@
   "ex.join.os.linux": "676e7b8be0ac",
   "ex.join.os.macos": "254ad972c721",
   "ex.join.os.windows": "b39351d88988",
-  "ex.join.os.docker": "3ab2fcd6d5c1",
+  "ex.join.os.docker": "1bab6402817c",
   "ex.join.cert": "4d2eb52547ce",
   "ex.join.cert.sub": "91b7513a41fe",
   "ex.join.cert.none": "a27956d5ce19",

@@ -6478,7 +6478,7 @@
   "ex.join.os.linux": "装成系统服务，开机自启 · 需要 sudo",
   "ex.join.os.macos": "装成当前用户的后台服务，登录后自启",
   "ex.join.os.windows": "在「以管理员身份运行」的 PowerShell 里执行 · 装成 Windows 服务",
-  "ex.join.os.docker": "数据卷 cc-runner 存接入身份，删容器不用重新接入",
+  "ex.join.os.docker": "Linux 上起成容器，跟着 Docker 自启 · 当前用户要能用 Docker",
   "ex.join.cert": "服务端用的是自签证书",
   "ex.join.cert.sub": "浏览器打开会提示不安全时勾上",
   "ex.join.cert.none": "服务端证书是受信任的，不用勾",

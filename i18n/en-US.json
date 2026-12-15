@@ -6478,7 +6478,7 @@
   "ex.join.os.linux": "Installs as a system service that starts on boot · needs sudo",
   "ex.join.os.macos": "Installs as a background service for the current user, starts on login",
   "ex.join.os.windows": "Run in PowerShell opened as administrator · installs as a Windows service",
-  "ex.join.os.docker": "The cc-runner volume keeps its identity; removing the container doesn't need a new setup",
+  "ex.join.os.docker": "Runs as a container on Linux that starts with Docker · the current user needs access to Docker",
   "ex.join.cert": "The server uses a self-signed certificate",
   "ex.join.cert.sub": "Tick this if browsers warn the site isn't secure",
   "ex.join.cert.none": "The server's certificate is trusted; no need to tick",
