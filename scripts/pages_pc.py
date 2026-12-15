@@ -24,8 +24,8 @@ def ai_dot(c):
     return f'<span style="width:8px;height:8px;border-radius:50%;background:var(--{c});flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--{c}) 18%,transparent)"></span>'
 
 
-def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange"), topic2=("点击分组后界面卡住", "TK-20871 · 工作项话题")):
-    """AI 同事页左栏：主对话 / 话题 / 任务 / 定时。sel = 选中那一行的标题；r112 = 「R-112 审批单加导出」那一行的进度和点的颜色，和中间保持一致；topic2 = 第二个话题的标题和副标题。"""
+def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange"), topic2=("点击分组后界面卡住", "TK-20871 · 工作项话题"), tasks=None):
+    """AI 同事页左栏：主对话 / 话题 / 任务 / 定时。sel = 选中那一行的标题；r112 = 「R-112 审批单加导出」那一行的进度和点的颜色，和中间保持一致；topic2 = 第二个话题的标题和副标题；tasks = 换掉任务分组的四行 [(标题, 副标题, 点的颜色)]。"""
     blue_on = 'background:linear-gradient(180deg,var(--btn-pri-bg),var(--btn-pri-active));color:#fff;box-shadow:0 8px 18px -10px color-mix(in srgb,var(--btn-pri-bg) 88%,transparent)'
 
     def lrow(title, sub, lead, on=False):
@@ -41,10 +41,11 @@ def ai_left(sel="主对话", r112=("在问你 · 停在第 3 / 6 步", "orange")
             lrow("下周发布节奏", "昨天 · 3 条", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == "下周发布节奏"),
             lrow(topic2[0], topic2[1], f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("msg",14)}</span>', sel == topic2[0]),
             f'<div class="g10h">任务<span>4</span></div>',
-            lrow("复测 TK-20855", "浏览器复测中 · 4 分钟", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("teal")}</span>', sel == "复测 TK-20855"),
-            lrow("R-112 审批单加导出", r112[0], f'<span style="width:28px;display:flex;justify-content:center">{ai_dot(r112[1])}</span>', sel == "R-112 审批单加导出"),
-            lrow("修 TK-20833", "可能卡住 · 12 分钟没动静", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("orange")}</span>', sel == "修 TK-20833"),
-            lrow("TK-20871 第 2 轮", "交付了 · 等你审核", f'<span style="width:28px;display:flex;justify-content:center">{ai_dot("blue")}</span>', sel == "TK-20871 第 2 轮"),
+            *[lrow(t, s, f'<span style="width:28px;display:flex;justify-content:center">{ai_dot(c)}</span>', sel == t) for t, s, c in (tasks or [
+                ("复测 TK-20855", "浏览器复测中 · 4 分钟", "teal"),
+                ("R-112 审批单加导出", r112[0], r112[1]),
+                ("修 TK-20833", "可能卡住 · 12 分钟没动静", "orange"),
+                ("TK-20871 第 2 轮", "交付了 · 等你审核", "blue")])],
             '<div class="g10h">定时</div>',
             lrow("每天 09:00 早报", "工作日 · 下次明天 09:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>', sel == "每天 09:00 早报"),
             lrow("每周五 发布回顾", "下次 12 月 19 日 17:00", f'<span class="ic-box" style="width:28px;height:28px;border-radius:8px;background:var(--fill);color:var(--text-2)">{I("clock",14)}</span>', sel == "每周五 发布回顾"),
@@ -381,6 +382,211 @@ def p_aistop():
         f'''<div class="card" style="padding:12px 14px"><div class="mini">这个任务的电脑</div>
   <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("monitor",16)}</span><div class="col grow" style="gap:1px"><span class="f13 w6">开着 · 停止时进程都已结束</span><span class="f12 t3">满 10 分钟自动休眠，改动都在</span></div></div></div>''')
     return ai_left("R-112 审批单加导出", ("已停止 · 你在 14:29 停的", "red")) + main + right
+
+
+# ---------------------------------------------------------------------
+# AI 同事 · 改代码结果卡（AC6-6）：系统判定在上，AI 的说明在下（06 §16.12 第 7～9 步、D6「怎么回来」）
+# ---------------------------------------------------------------------
+RESULT_TASKS = [("TK-20871 第 2 轮", "交回给你 · 需人判断", "orange"),
+                ("修 TK-20855", "待审核 · 系统判定通过", "blue"),
+                ("修 TK-20833", "没通过 · 照没过的检查再改", "teal"),
+                ("R-112 审批单加导出", "在问你 · 停在第 3 / 6 步", "orange")]
+
+_VERDICT = {"pass": ("通过", "g", "check"), "human": ("需人判断", "o", "help"), "fail": ("不通过", "r", "x")}
+
+
+def verdict(kind, big=False):
+    """系统判定标签：通过（绿）/ 需人判断（橙）/ 不通过（红）。"""
+    t, c, ic = _VERDICT[kind]
+    h, f = (26, 13) if big else (22, 12)
+    return f'<span class="tag tg-{c} row g4" style="height:{h}px;font-size:{f}px;padding:0 9px">{I(ic,12,2.8)}系统判定 · {t}</span>'
+
+
+def lvl(n, note=""):
+    tone = {"L0": "n", "L1": "b", "L2": "r"}[n]
+    return f'<span class="tag tg-{tone}" style="height:22px">{n}{(" · " + note) if note else ""}</span>'
+
+
+def ev(n):
+    """证据编号：点开看这项检查的输出。"""
+    return f'<span class="f11 w6" style="flex:none;padding:1px 7px;border-radius:6px;background:var(--fill);color:var(--text-2);border:1px solid var(--hair)">证据 {n}</span>'
+
+
+def unver(why):
+    return f'<span class="row g4 f11 w7" style="flex:none;padding:1px 7px;border-radius:6px;color:var(--ink-orange);background:color-mix(in srgb,var(--orange) 13%,transparent)">{I("alert",11,2.6)}未核实 · {why}</span>'
+
+
+def sys_line(s):
+    """系统写的（不是 AI）：灰色盾牌头像。"""
+    return f'<div class="row g8"><span class="ic-box" style="width:22px;height:22px;border-radius:7px;background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("shield",12)}</span><span class="f12 t3">{s}</span></div>'
+
+
+def p_airesult():
+    """AI 同事 · 改代码结果卡（需人判断）：任务详情里一轮做完，系统检查的判定、L 等级、各项检查和证据、改了哪些文件、碰了受保护的文件；下面是 AI 的说明，每句核对引用。"""
+    bar = lambda c: f'<span style="flex:1;height:2px;min-width:10px;background:{c}"></span>'
+    steps = [("看问题", "ok"), ("定改法", "ok"), ("改代码", "ok"), ("自己测一遍", "ok"), ("系统检查", "ok"), ("交给你判断", "ask")]
+    rail = "".join(ai_step(t, st) + (bar("var(--green)" if st == "ok" else "var(--hair)") if i < len(steps) - 1 else "") for i, (t, st) in enumerate(steps))
+    did = lambda icon, txt, sub: f'<div class="row g8" style="height:30px;padding:0 12px"><span style="color:var(--text-3);display:flex">{I(icon,14)}</span><span class="f13 w6">{txt}</span><span class="f12 t3 grow ell">{sub}</span><span style="color:var(--text-3);display:flex">{I("chevr",13)}</span></div>'
+
+    def chk(state, name, res, n):
+        g = {"ok": CK(), "warn": CK("orange", "!"), "bad": CK("red", "×")}[state]
+        rc = {"ok": "t3", "warn": "", "bad": ""}[state]
+        rs = {"warn": ' style="color:var(--ink-orange);font-weight:600"', "bad": ' style="color:var(--ink-red);font-weight:600"'}.get(state, "")
+        return f'<div class="row g8" style="height:28px">{g}<span class="f13 w6" style="flex:none">{name}</span><span class="f12 {rc} grow ell"{rs}>{res}</span>{ev(n)}</div>'
+
+    def fl(name, d, prot=False):
+        ic, c = ("lock", "color:var(--ink-orange);font-weight:600") if prot else ("file", "")
+        return f'<div class="row g8" style="height:28px"><span style="color:{"var(--ink-orange)" if prot else "var(--text-3)"};display:flex">{I(ic,13,2.2 if prot else None)}</span><span class="mono f12 ell" style="min-width:0;{c}">{name}</span><span class="grow"></span><span class="mono f12 t3" style="flex:none">{d}</span></div>'
+
+    def say(t, *chips, warn=False):
+        u = ";text-decoration:underline dotted color-mix(in srgb,var(--orange) 70%,transparent);text-underline-offset:4px" if warn else ""
+        return f'<div class="row g8" style="align-items:baseline;flex-wrap:wrap;row-gap:4px"><span class="f13" style="line-height:1.6{u}">{t}</span>{"".join(chips)}</div>'
+
+    card = f'''<div class="card" style="flex:none;padding:0;border-radius:20px;overflow:hidden;box-shadow:0 0 0 2px color-mix(in srgb,var(--orange) 50%,transparent),0 14px 30px -18px color-mix(in srgb,var(--orange) 55%,transparent)">
+      <div class="row g10" style="padding:14px 18px 10px">
+        <span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("shield",15)}</span>
+        <div class="col grow" style="gap:1px;min-width:0"><span class="f15 w7">第 2 轮的结果</span><span class="f12 t3 ell">提交 <span class="mono" style="color:var(--text-2)">a3f9c21</span> · 在新开的验证环境里检查 · 用时 6 分钟</span></div>
+        {verdict("human", True)}{lvl("L2")}
+      </div>
+      <div class="row g8" style="margin:0 18px;padding:9px 12px;border-radius:11px;background:color-mix(in srgb,var(--orange) 11%,transparent)">
+        <span style="display:flex;color:var(--ink-orange)">{I("lock",14,2.4)}</span><span class="f13 w6" style="color:var(--ink-orange)">改了受保护的文件 group-list.test.tsx</span><span class="f12 t2 grow ell">原有测试被改过，系统没法替你判通过，等级也定为 L2</span></div>
+      <div class="row g16" style="padding:10px 18px 4px;align-items:flex-start">
+        <div class="col" style="flex:1.15;min-width:0">
+          <span class="mini" style="margin:0 0 2px">检查 · 7 项</span>
+          {chk("ok", "复现检查 · 改之前", "失败，原因对得上", 1)}
+          {chk("ok", "复现检查 · 改之后", "通过", 2)}
+          {chk("ok", "撤掉改动再跑", "又失败了，改动有效", 3)}
+          {chk("warn", "原有测试", "214 项过，1 项被这次改过", 4)}
+          {chk("ok", "构建", "通过", 5)}
+          {chk("ok", "代码规范", "通过", 6)}
+          {chk("ok", "团队加的检查", "2 项都通过", 7)}
+        </div>
+        <div class="col" style="flex:1;min-width:0;padding-left:16px;border-left:1px solid var(--hair)">
+          <span class="mini" style="margin:0 0 2px">改了哪些文件 · 审批中心前端</span>
+          {fl("group-list.tsx", "+18 −6")}
+          {fl("use-group-list.ts", "+9 −2")}
+          {fl("group-list.test.tsx", "+2 −2", True)}
+          <div class="f12 t3" style="margin-top:6px;line-height:1.55">3 个文件 · +29 −10 · 在这个任务的分支上，还没合入</div>
+        </div>
+      </div>
+      <div class="col g6" style="margin:8px 18px 0;padding:10px 14px 12px;border-radius:14px;background:color-mix(in srgb,var(--purple) 7%,transparent)">
+        <div class="row g6"><span class="row g6 f13 w7" style="color:var(--ink-purple)">{I("spark",13)}AI 的说明</span><span class="f12 t3">系统核对过每句话引用的证据，对不上的标「未核实」</span></div>
+        {say("根因：切换分组时，上一个分组的列表晚回来，把新分组的列表盖掉了。", ev(1))}
+        {say("改法：列表请求带上分组编号，回来时已经不是当前分组就丢掉。", ev(2), ev(3))}
+        {say("原有测试固定等 500 毫秒，偶尔会失败，顺手改成等列表出现。", unver("没有引用证据"), warn=True)}
+        {say("撤回、考勤那边的分组列表没有同样的问题。", unver("引用的证据不是这次提交的"), warn=True)}
+      </div>
+      <div class="row g6 f12 t3" style="padding:10px 18px 0 22px">{I("eye",13)}二次审查提醒：测试换了等待方式，可能把偶发的卡顿藏起来 · 只提醒，不改判定</div>
+      <div class="row g8" style="padding:10px 18px 14px">
+        <span class="row g6 f12 t3 grow">{I("lock",12)}带锁的是受保护的文件</span>
+        <button class="cc-btn cc-btn-sm cc-btn-sec">{I("code",13)}看改动</button><button class="cc-btn cc-btn-sm cc-btn-sec">{I("undo",13)}打回让 AI 再改</button><button class="cc-btn cc-btn-sm cc-btn-pri">{I("review",13)}去审核</button>
+      </div>
+    </div>'''
+
+    main = f'''<main class="glass pn grow" style="min-width:0">
+  <div class="row g10" style="padding:14px 22px 12px">
+    <span class="ic-box" style="width:32px;height:32px;border-radius:10px;background:var(--btn-warn-bg)">{I("review",16)}</span>
+    <div class="col grow" style="gap:1px;min-width:0"><span class="row g8"><span class="f16 w7 ell">TK-20871 第 2 轮 · 点击分组后界面卡住</span><span class="tag tg-o" style="height:20px">在问你</span></span><span class="f12 t3 ell"><span class="t2 w6">负责人 林某</span> · AI 同事代办 · 这一轮做完了，系统判定要你来看 · 已跑 31 分钟</span></div>
+    <button class="cc-btn cc-btn-sm cc-btn-sec">{I("eye",13)}看画面</button>
+  </div>
+  <div class="row g10" style="padding:4px 22px 14px;border-bottom:1px solid var(--hair)">{rail}</div>
+  <div class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 40px);mask-image:linear-gradient(180deg,transparent 0,#000 40px)">
+    <div class="col" style="padding:4px 0;border-radius:14px;background:var(--fill)">{did("code", "改了 3 个文件", "+29 −10 · 提交 a3f9c21")}{did("terminal", "自己测了一遍", "复现检查、原有测试都通过")}</div>
+    {ai_line("AI 同事 · 14:46 · 改好了，申请系统检查")}
+    {sys_line("系统 · 14:52 · 在另一台新开的电脑上检查，结果由系统给出，不由 AI 自己说")}
+    {card}
+  </div>
+  <div style="padding:6px 40px 18px">
+    <div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">问问这一轮的改动，或者说要怎么再改…</span>{I("mic",17,style="color:var(--text-3)")}{I("paperclip",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div>
+  </div>
+</main>'''
+
+    def nxt(n, t, sub, on=False):
+        dot = f'<span class="ck" style="width:20px;height:20px;font-size:11px;background:{"var(--btn-warn-bg)" if on else "var(--fill)"};color:{"#fff" if on else "var(--text-3)"}">{n}</span>'
+        return f'<div class="row g10" style="padding:6px 0;align-items:flex-start">{dot}<div class="col grow" style="gap:1px"><span class="f13 {"w7" if on else "w6 t2"}">{t}</span><span class="f12 t3">{sub}</span></div></div>'
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">来源</span><span class="f12 lnk" style="font-weight:500">看工单 ›</span></div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#4FD6E6,#16A3C0);font-size:10px;font-weight:800">TITA</span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6 ell">TK-20871 点击分组后界面卡住</span><span class="f12 t3 ell">Bug · 王某 提 · 审批中心</span></div></div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">复现检查</span><span class="f12 lnk" style="font-weight:500">看内容 ›</span></div>
+  <div class="f13 t2" style="line-height:1.55">期望症状：切到第二个分组后，列表还是第一个分组的人。</div>
+  <div class="kv2" style="margin-top:4px"><span class="t2">谁写的</span><span class="f12 t3">另一个看不到改动的 AI</span></div>
+  <div class="kv2"><span class="t2">谁确认的</span><span class="f12 t3">林某 · 14:20</span></div>
+  <div class="f12 t3" style="margin-top:4px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">改动碰到它，这份检查就作废，要重新写、重新确认。</div></div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">接下来</div>
+  {nxt(1, "你来审核", "L2 · 逐个文件看过才能通过", True)}
+  {nxt(2, "合入", "审核通过后合进测试分支")}
+  {nxt(3, "发测试", "按项目的发布流程")}
+  {nxt(4, "复测", "复测通过，单子才算修好")}</div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">这个任务的电脑</div>
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#8E9AAF,#5B6478)">{I("monitor",16)}</span><div class="col grow" style="gap:1px"><span class="f13 w6">开着 · 空闲 4 分钟</span><span class="f12 t3">满 10 分钟自动休眠，改动都在</span></div></div></div>''')
+    return ai_left("TK-20871 第 2 轮", tasks=RESULT_TASKS) + main + right
+
+
+def p_airesults():
+    """AI 同事 · 主对话里的结果卡：三种判定收成一张小卡（通过 / 需人判断 / 不通过）；AI 说已通过而检查没过时，判定照系统的写。"""
+    def mini_ck(state, t, n=None):
+        g = {"ok": CK(), "warn": CK("orange", "!"), "bad": CK("red", "×")}[state]
+        c = {"ok": "var(--text-2)", "warn": "var(--ink-orange)", "bad": "var(--ink-red)"}[state]
+        w = "" if state == "ok" else ";font-weight:600"
+        return f'<span class="row g6 f12" style="color:{c}{w};flex:none">{g}{t}{(" " + ev(n)) if n else ""}</span>'
+
+    def rcard(src, title, kind, lv, checks, why, foot, btns, ring):
+        return f'''<div class="card" style="flex:none;padding:12px 16px;border-radius:18px;box-shadow:0 0 0 {"2px" if ring != "var(--stroke)" else "1px"} color-mix(in srgb,{ring} 45%,transparent)">
+        <div class="row g8"><span class="sc10 sc-j">{src}</span><span class="f14 w7 grow ell">{title}</span>{verdict(kind)}{lvl(lv)}</div>
+        <div class="row g12" style="margin-top:10px;flex-wrap:wrap;row-gap:6px">{"".join(checks)}</div>
+        <div class="row g8" style="margin-top:10px;padding:8px 12px;border-radius:11px;background:color-mix(in srgb,var(--purple) 7%,transparent);align-items:baseline"><span class="row g6 f12 w7" style="color:var(--ink-purple);flex:none">{I("spark",12)}AI 的说明</span>{why}</div>
+        <div class="row g8" style="margin-top:10px">{foot}<span class="grow"></span>{btns}</div>
+      </div>'''
+
+    sec = lambda ic, t: f'<button class="cc-btn cc-btn-sm cc-btn-sec">{I(ic,13)}{t}</button>'
+    pri = lambda ic, t: f'<button class="cc-btn cc-btn-sm cc-btn-pri">{I(ic,13)}{t}</button>'
+    who = lambda t: f'<span class="f12 t3"><span class="t2 w6">负责人 林某</span> · AI 同事代办 · {t}</span>'
+
+    c_pass = rcard("Tita", "修 TK-20855 · 进度条切换周期不刷新 · 第 1 轮", "pass", "L1",
+                   [mini_ck("ok", "复现：改前失败，改后通过"), mini_ck("ok", "撤掉改动又失败"), mini_ck("ok", "原有测试 214 项"), mini_ck("ok", "构建"), mini_ck("ok", "代码规范")],
+                   f'<span class="f13 grow" style="line-height:1.55">切换周期后没有重新取进度，改成切换时重新取。</span>{ev(1)}{ev(2)}',
+                   who("改了 2 个文件 +24 −6 · 13:58"), sec("list", "看结果") + pri("review", "去审核"), "var(--green)")
+    c_human = rcard("Tita", "TK-20871 第 2 轮 · 点击分组后界面卡住", "human", "L2",
+                    [mini_ck("ok", "复现：改前失败，改后通过"), mini_ck("ok", "撤掉改动又失败"), mini_ck("warn", "改了受保护的测试文件", 4), mini_ck("ok", "构建")],
+                    f'<span class="f13 grow ell" style="line-height:1.55">分组列表晚回来盖掉了新分组，改成回来时核对分组。</span>{ev(1)}{unver("2 句")}',
+                    who("改了 3 个文件 +29 −10 · 14:52"), sec("list", "看结果") + pri("review", "去审核"), "var(--orange)")
+    c_fail = rcard("Jira", "修 TK-20833 · 导出按钮点了没反应 · 第 1 轮", "fail", "L1",
+                   [mini_ck("ok", "复现：改前失败"), mini_ck("bad", "改后还是失败", 2), mini_ck("bad", "原有测试 2 项没过", 4), mini_ck("ok", "构建")],
+                   f'<span class="f13" style="line-height:1.55;text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--red) 60%,transparent);color:var(--text-2)">改好了，检查都通过了。</span><span class="row g4 f11 w7" style="flex:none;padding:1px 7px;border-radius:6px;color:var(--ink-red);background:color-mix(in srgb,var(--red) 12%,transparent)">{I("x",11,2.8)}和检查结果对不上</span><span class="grow"></span>',
+                   f'<span class="row g6 f12" style="color:var(--ink-teal);font-weight:600">{I("loader",12,2.4)}照没过的检查自动再改 · 第 1 / 2 次</span>', sec("list", "看没过的检查") + sec("user", "停下交给我"), "var(--red)")
+
+    main = f'''<main class="glass pn grow" style="min-width:0">
+  <div class="row g10" style="padding:14px 22px;border-bottom:1px solid var(--hair)">
+    <span class="orb" style="width:30px;height:30px">{I("spark",15,style="color:#fff")}</span>
+    <div class="col" style="gap:1px"><span class="f16 w7">主对话</span><span class="f12 t3">林某的 AI 同事 · 记得你说过的事，按你的权限办事</span></div><span class="grow"></span>
+    <span class="cc-pill">{I("monitor",13)}手机上可继续</span>
+  </div>
+  <div class="col g12 grow" style="padding:10px 40px 8px;min-height:0;justify-content:flex-end;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 28px);mask-image:linear-gradient(180deg,transparent 0,#000 28px)">
+    <div class="me">TK-20855、TK-20833 也交给你修，修好叫我。</div>
+    <div class="col g8">{sys_line("系统 · 13:58 · 修 TK-20855 做完了一轮")}{c_pass}</div>
+    <div class="col g8">{sys_line("系统 · 14:52 · TK-20871 第 2 轮做完了")}{c_human}</div>
+    <div class="col g8">{sys_line("系统 · 15:07 · 修 TK-20833 做完了一轮")}{c_fail}</div>
+  </div>
+  <div style="padding:6px 40px 18px">
+    <div class="gbord row g10" style="height:54px;padding:0 7px 0 18px"><span class="f14 t3 grow">跟 AI 同事说：查单、改代码、发测试…</span>{I("mic",17,style="color:var(--text-3)")}{I("paperclip",17,style="color:var(--text-3)")}<span class="snd ai" style="width:40px;height:40px;border-radius:13px">{I("arrowup",17,2.4)}</span></div>
+  </div>
+</main>'''
+
+    def dec(icon, bg, title, sub, btn, sec_=False):
+        return f'<div class="row g10" style="padding:8px 0"><span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:{bg}">{I(icon,15)}</span><div class="col grow" style="min-width:0;gap:1px"><span class="f13 w6 ell">{title}</span><span class="f12 t3 ell">{sub}</span></div><span class="go{" sec" if sec_ else ""}">{btn}</span></div>'
+    hr = '<div style="border-top:1px solid var(--hair)"></div>'
+    legend = lambda kind, t: f'<div class="col g4" style="padding:7px 0">{verdict(kind)}<span class="f12 t3" style="line-height:1.5">{t}</span></div>'
+    right = aside(
+        f'''<div class="card" style="padding:12px 14px"><div class="mini row g6">等你决定<span class="tag tg-b" style="height:18px;font-size:10.5px">3</span></div>
+  {dec("review","var(--btn-pri-bg)","审核 TK-20855","系统判定通过 · L1","去审核")}{hr}
+  {dec("review","var(--btn-warn-bg)","审核 TK-20871","需人判断 · L2 · 逐个文件看","去审核")}{hr}
+  {dec("help","var(--btn-warn-bg)","R-112 在问你","导出要不要带附件？","回答",True)}</div>''',
+        f'''<div class="card" style="padding:12px 14px"><div class="mini">判定怎么来的</div>
+  {legend("pass", "复现由失败变通过、撤掉改动又失败、其余检查都过、没碰受保护的文件")}
+  {legend("human", "有一项没法自动判断，或者改了测试、检查配置这类受保护的文件")}
+  {legend("fail", "有必需的检查没过。AI 怎么说都不改这个结果")}
+  <div class="f12 t3" style="margin-top:4px;padding-top:8px;border-top:1px solid var(--hair);line-height:1.55">只有系统能写判定；有新提交就重新检查。</div></div>''')
+    return ai_left("主对话", tasks=RESULT_TASKS) + main + right
 
 
 # =====================================================================
@@ -3845,6 +4051,8 @@ PAGES = {
     "ai-task": ("AI 同事 · 任务详情", "ai", p_aitask()),
     "ai-topic": ("AI 同事 · 话题", "ai", p_aitopic()),
     "ai-stop": ("AI 同事 · 任务已停止", "ai", p_aistop()),
+    "ai-result": ("AI 同事 · 改代码结果卡", "ai", p_airesult()),
+    "ai-results": ("AI 同事 · 主对话里的结果卡", "ai", p_airesults()),
     "ai-cards": ("AI 同事 · 确认卡", "ai", p_aicards()),
     "newticket": ("手动新建工单", "chat", p_newticket()),
     "code": ("代码改动", "chat", p_code()),

@@ -260,9 +260,10 @@ describe('AI 同事的任务', () => {
     expect(d.session.task!.stopped_at).toBeTruthy();
     release();
     await say(taskSession, { calls: [], say: 'going on' });
+    // 回复先落库、回合后结束：等回合结束再看状态
     d = await until('picked up again', async () => {
       const x = await read(taskSession);
-      return x.items.some((i) => i.kind === 'assistant' && i.text === 'going on') && x;
+      return !x.turn && x.items.some((i) => i.kind === 'assistant' && i.text === 'going on') && x;
     });
     expect(d.session.task?.state).toBe('asking');
   });
