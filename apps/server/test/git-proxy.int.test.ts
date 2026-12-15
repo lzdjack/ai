@@ -109,7 +109,12 @@ beforeAll(async () => {
   });
   base = await server.listen({ port: 0, host: '127.0.0.1' });
   // deliveries are checked against the platform here
-  sys = startSysLoop(db, { reapIntervalMs: 60_000, streamIntervalMs: 50, sources });
+  sys = startSysLoop(db, {
+    reapIntervalMs: 60_000,
+    streamIntervalMs: 50,
+    sources,
+    checker: createDb(t.checkerUrl, { max: 2 }),
+  });
   owner = signAccessToken(settings, A.userId);
   git = await startGitHttp();
   git.createRepo('demo/web');

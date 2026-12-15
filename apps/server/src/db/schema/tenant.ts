@@ -43,6 +43,8 @@ export interface TenantTableMeta {
   appendOnly: boolean;
   /** the runtime account only reads it; every write goes through a SECURITY DEFINER function */
   readOnly: boolean;
+  /** the runtime account only reads it; only the check runner's account adds rows (06 §16.12) */
+  checkerWrites: boolean;
   /**
    * rows belong to one user as well (e.g. notifications): visible only to that user. With
    * ownerNullable a null owner means "everyone allowed in the workspace / project".
@@ -91,6 +93,7 @@ export interface TenantOptions {
   definerAccess?: boolean;
   appendOnly?: boolean;
   readOnly?: boolean;
+  checkerWrites?: boolean;
   ownerColumn?: string;
   ownerNullable?: boolean;
   visibleColumn?: string;
@@ -117,6 +120,7 @@ export function registerTenantTable(
     definerAccess: o.definerAccess ?? false,
     appendOnly: o.appendOnly ?? false,
     readOnly: o.readOnly ?? false,
+    checkerWrites: o.checkerWrites ?? false,
     ownerColumn: o.ownerColumn,
     ownerNullable: o.ownerNullable,
     visibleColumn: o.visibleColumn,

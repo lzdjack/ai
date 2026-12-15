@@ -2,6 +2,7 @@
 -- Re-applied after every migration run; must stay idempotent.
 grant select, insert, update, delete on all tables in schema public to cc_app;
 grant usage, select on all sequences in schema public to cc_app;
+grant usage on schema public to cc_checker;
 
 -- acceptance_checks (workspace)
 alter table acceptance_checks enable row level security;
@@ -453,7 +454,7 @@ create trigger cc_append_only before update or delete on events for each row exe
 drop trigger if exists cc_visible_to_creator on events;
 drop trigger if exists cc_audit_probe on events;
 
--- evidence_items (workspace, append-only)
+-- evidence_items (workspace, append-only, checker writes)
 alter table evidence_items enable row level security;
 alter table evidence_items force row level security;
 drop policy if exists cc_tenant on evidence_items;
@@ -462,6 +463,8 @@ drop policy if exists cc_definer on evidence_items;
 drop trigger if exists cc_append_only on evidence_items;
 revoke update, delete, truncate on evidence_items from cc_app;
 create trigger cc_append_only before update or delete on evidence_items for each row execute function cc_reject_change();
+revoke insert, update, delete, truncate on evidence_items from cc_app;
+grant select, insert on evidence_items to cc_checker;
 drop trigger if exists cc_visible_to_creator on evidence_items;
 drop trigger if exists cc_audit_probe on evidence_items;
 
@@ -488,7 +491,7 @@ drop trigger if exists cc_visible_to_creator on flow_instances;
 drop trigger if exists cc_audit_probe on flow_instances;
 create trigger cc_audit_probe after insert or update or delete on flow_instances for each row execute function cc_audit_probe('workspace_id');
 
--- gate_verdicts (workspace, append-only)
+-- gate_verdicts (workspace, append-only, checker writes)
 alter table gate_verdicts enable row level security;
 alter table gate_verdicts force row level security;
 drop policy if exists cc_tenant on gate_verdicts;
@@ -497,6 +500,8 @@ drop policy if exists cc_definer on gate_verdicts;
 drop trigger if exists cc_append_only on gate_verdicts;
 revoke update, delete, truncate on gate_verdicts from cc_app;
 create trigger cc_append_only before update or delete on gate_verdicts for each row execute function cc_reject_change();
+revoke insert, update, delete, truncate on gate_verdicts from cc_app;
+grant select, insert on gate_verdicts to cc_checker;
 drop trigger if exists cc_visible_to_creator on gate_verdicts;
 drop trigger if exists cc_audit_probe on gate_verdicts;
 

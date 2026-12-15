@@ -11,6 +11,7 @@ services:
       POSTGRES_DB: ${CC_PG_DATABASE:?}
       CC_MIGRATOR_PASSWORD: ${CC_PG_MIGRATOR_PASSWORD:?}
       CC_APP_PASSWORD: ${CC_PG_APP_PASSWORD:?}
+      CC_CHECKER_PASSWORD: ${CC_PG_CHECKER_PASSWORD:?}
     ports:
       - '127.0.0.1:${CC_PG_PORT:?}:5432'
     volumes:

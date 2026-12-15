@@ -18,6 +18,8 @@ export const ConfigSchema = Type.Object({
   CC_PG_SUPERUSER_PASSWORD: Secret,
   CC_PG_MIGRATOR_PASSWORD: Secret,
   CC_PG_APP_PASSWORD: Secret,
+  // 检查运行器的账号（06 §16.12）：只有它能写证据和判定
+  CC_PG_CHECKER_PASSWORD: Secret,
   // 发信（06 §10.1）：默认发到本机的测试邮箱 mailpit，不会真的寄出去。接真实的发信服务时填服务器地址、
   // 端口、账号、密码（有的叫授权码、API 密钥）和发件人；发件人的域名要先在那家服务里验证过
   CC_SMTP_HOST: Type.String({ minLength: 1, default: '127.0.0.1' }),
@@ -296,6 +298,7 @@ export const GENERATED_SECRETS = [
   'CC_PG_SUPERUSER_PASSWORD',
   'CC_PG_MIGRATOR_PASSWORD',
   'CC_PG_APP_PASSWORD',
+  'CC_PG_CHECKER_PASSWORD',
   'CC_AUTH_SECRET',
   'CC_OTP_PEPPER',
 ] as const;
@@ -363,11 +366,12 @@ function keyFromRequired(e: { params?: unknown }): string | undefined {
   return params?.requiredProperties?.join(', ');
 }
 
-/** 应用账号（运行时，受 RLS 约束）和迁移账号的连接串 */
-export function databaseUrls(c: Config): { app: string; migrator: string } {
+/** 应用账号（运行时，受 RLS 约束）、检查运行器账号（只多出写证据和判定）和迁移账号的连接串 */
+export function databaseUrls(c: Config): { app: string; checker: string; migrator: string } {
   const base = `${c.CC_PG_HOST}:${c.CC_PG_PORT}/${c.CC_PG_DATABASE}`;
   return {
     app: `postgres://cc_app:${encodeURIComponent(c.CC_PG_APP_PASSWORD)}@${base}`,
+    checker: `postgres://cc_checker:${encodeURIComponent(c.CC_PG_CHECKER_PASSWORD)}@${base}`,
     migrator: `postgres://cc_migrator:${encodeURIComponent(c.CC_PG_MIGRATOR_PASSWORD)}@${base}`,
   };
 }

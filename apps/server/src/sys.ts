@@ -45,6 +45,11 @@ export function startSysLoop(
     collectIntervalMs?: number;
     /** needed to check deliveries against the code platforms (round_deliver) */
     sources?: SourceSettings;
+    /**
+     * the check runner's own connection (cc_checker): it alone writes evidence and verdicts (06 §16.12);
+     * the loop closes it when it stops
+     */
+    checker?: Db;
     /** another model's look at deliveries (06 §5.7 item 6); without it none is asked for */
     second?: SecondReviewSettings;
     /** health numbers and their alerts (06 §13.5); without it nothing is watched */
@@ -86,10 +91,12 @@ export function startSysLoop(
   }, o.reapIntervalMs);
   // deliveries waiting for their fact check (06 §5.7): often, they are what a reviewer waits for
   let delivering: Promise<unknown> = Promise.resolve();
+  if (o.sources && !o.checker)
+    throw new Error('deliveries are judged by the check runner: pass checker');
   const deliver = o.sources
     ? setInterval(() => {
         delivering = delivering.then(async () => {
-          await deliverRounds(db, o.sources!, owner, o.second).catch((e: unknown) =>
+          await deliverRounds(db, o.checker!, o.sources!, owner, o.second).catch((e: unknown) =>
             o.onError?.(e),
           );
           // delivery segment steps cc-sys runs: opening MRs, notifications (06 §3.3)
@@ -298,6 +305,7 @@ export function startSysLoop(
       await delivering;
       await noding;
       await looking;
+      await o.checker?.close();
     },
   };
 }

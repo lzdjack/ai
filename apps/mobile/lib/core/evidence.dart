@@ -331,6 +331,7 @@ String sectionName(String kind, L l) => switch (kind) {
   'base-build' => l.rvLogSectionBaseBuild,
   'base-repro' => l.rvLogSectionBaseRepro,
   'head-repro' => l.rvLogSectionHeadRepro,
+  'reverse-repro' => l.rvLogSectionReverseRepro,
   'head-build' => l.rvLogSectionHeadBuild,
   'head-typecheck' => l.rvLogSectionHeadTypecheck,
   'head-tests' => l.rvLogSectionHeadTests,

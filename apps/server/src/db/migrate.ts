@@ -15,6 +15,31 @@ export const SECURITY_SQL = path.join(import.meta.dirname, 'sql', 'security.sql'
 /** months of event partitions created ahead */
 const PARTITIONS_AHEAD = 3;
 
+/**
+ * The check runner's account (06 §16.12), on a cluster set up before it had one; infra/postgres/init
+ * creates it on a new one. Runs as the superuser, before migrating: security.sql grants to it.
+ */
+export async function ensureCheckerRole(superUrl: string, password: string): Promise<void> {
+  const client = new pg.Client({ connectionString: superUrl });
+  await client.connect();
+  try {
+    const pw = client.escapeLiteral(password);
+    await client.query(`do $$ begin
+  if not exists (select 1 from pg_roles where rolname = 'cc_checker') then
+    create role cc_checker login password ${pw} nosuperuser nocreatedb nocreaterole nobypassrls;
+  else
+    alter role cc_checker login password ${pw};
+  end if;
+end $$`);
+  } catch (e) {
+    // another process made it between the look and the create
+    if ((e as { code?: string }).code !== '23505' && (e as { code?: string }).code !== '42710')
+      throw e;
+  } finally {
+    await client.end();
+  }
+}
+
 export async function migrateDatabase(migratorUrl: string): Promise<void> {
   const client = new pg.Client({ connectionString: migratorUrl });
   await client.connect();

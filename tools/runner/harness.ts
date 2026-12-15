@@ -109,6 +109,8 @@ export function printBrowserVerdict(out: Out, evidenceDir: string): string | nul
     console.log(
       `  ${mark(v.repro_fails_before)} 复现测试修前失败  ${mark(v.repro_passes_after)} 修后通过`,
     );
+  if ('repro_fails_reversed' in v)
+    console.log(`  ${mark(v.repro_fails_reversed)} 撤掉修复后复现测试重新失败`);
   if ('browser_fails_before' in v) {
     console.log(`  ${mark(v.browser_fails_before)} 浏览器复现物修前停在断言上`);
     console.log(`  ${mark(v.browser_passes_after)} 浏览器复现物修后通过`);
@@ -280,6 +282,7 @@ export async function startHarness(
   const sys = startSysLoop(db, {
     reapIntervalMs: 1000,
     sources,
+    checker: createDb(databaseUrls(c).checker, { max: 2 }),
     plugins,
     ...(o.second ? { second: o.second } : {}),
     onError: (e) => console.error(e),

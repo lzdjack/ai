@@ -718,12 +718,19 @@ export const acceptanceChecks = workspaceTable(
   { audit: false },
 );
 
-/** 证据（§16.12）：不可改；只由检查运行器写（独立数据库账号随 AC6） */
+/**
+ * 证据（§16.12）：检查运行器在验证环境跑的一项检查（kind 如 base-repro、head-tests、reverse-repro），
+ * 不可改，只有检查运行器的账号能写
+ */
 export const evidenceItems = workspaceTable(
   'evidence_items',
   {
     taskId: uuid().notNull(),
     checkId: uuid(),
+    kind: text().notNull(),
+    repo: text(),
+    /** 这项检查的结果对不对：基线上的复现、反向验证要失败，其余要通过 */
+    ok: boolean().notNull(),
     commitSha: text().notNull(),
     envImageDigest: text(),
     command: text().notNull(),
@@ -736,7 +743,7 @@ export const evidenceItems = workspaceTable(
     sameWs('evidence_items_task_fk', t.workspaceId, t.taskId, aiTasks),
     sameWs('evidence_items_check_fk', t.workspaceId, t.checkId, acceptanceChecks),
   ],
-  { audit: false, appendOnly: true },
+  { audit: false, appendOnly: true, checkerWrites: true },
 );
 
 /** 判定（§16.12）：同一任务、提交、策略版本只判一次 */
@@ -760,7 +767,7 @@ export const gateVerdicts = workspaceTable(
     sameWs('gate_verdicts_task_fk', t.workspaceId, t.taskId, aiTasks),
     unique('gate_verdicts_key').on(t.taskId, t.commitSha, t.policyVersion),
   ],
-  { audit: false, appendOnly: true },
+  { audit: false, appendOnly: true, checkerWrites: true },
 );
 
 /** 草稿导出：内置审核时比对内容哈希（导出时间 = created_at） */

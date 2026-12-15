@@ -238,6 +238,7 @@ beforeAll(async () => {
     reapIntervalMs: 60_000,
     streamIntervalMs: 50,
     sources,
+    checker: createDb(t.checkerUrl, { max: 2 }),
     // no model of the server's: only workspaces that name one have their deliveries looked at again
     second: {
       model: null,
@@ -510,8 +511,16 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
           verdict: {
             repro_fails_before: true,
             repro_passes_after: true,
+            repro_fails_reversed: true,
             typecheck: true,
             tests: true,
+          },
+          results: {
+            'base-repro-demo-web': 1,
+            'head-repro-demo-web': 0,
+            'head-typecheck-demo-web': 0,
+            'head-tests-demo-web': 0,
+            'reverse-repro-demo-web': 1,
           },
           pushed: [{ repo: 'demo-web', branch, head_sha: head }],
           digests: {},
@@ -603,6 +612,52 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
       digest: expect.stringMatching(/^[0-9a-f]{64}$/),
       signature: expect.any(String),
     });
+    // the check runner judged the task's commit (06 §16.12): one piece of evidence per run, the repro
+    // failing at base and again with the fix taken out, passing at the fix
+    const judged = await su.query(
+      `select v.result, v.level, v.commit_sha, v.reasons, v.evidence_ids
+         from gate_verdicts v join ai_tasks t on t.id = v.task_id
+        where t.workflow_instance_id = $1`,
+      [created.body.flow_id],
+    );
+    expect(judged.rows).toEqual([
+      {
+        result: 'pass',
+        level: 'L0',
+        commit_sha: head,
+        reasons: [],
+        evidence_ids: expect.any(Array),
+      },
+    ]);
+    const evidence = await su.query(
+      `select kind, repo, ok, commit_sha, exit_code from evidence_items
+        where id = any($1::uuid[]) order by kind`,
+      [judged.rows[0].evidence_ids],
+    );
+    expect(evidence.rows).toEqual([
+      { kind: 'base-repro', repo: 'demo-web', ok: true, commit_sha: base, exit_code: 1 },
+      { kind: 'head-repro', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 0 },
+      { kind: 'head-tests', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 0 },
+      { kind: 'head-typecheck', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 0 },
+      { kind: 'reverse-repro', repo: 'demo-web', ok: true, commit_sha: head, exit_code: 1 },
+    ]);
+    // only the check runner's account writes them: the runtime account reads them, and nothing more
+    const app = new pg.Client({ connectionString: t.appUrl });
+    await app.connect();
+    try {
+      await app.query(`select set_config('app.current_workspace_id', $1, false)`, [A.workspaceId]);
+      expect((await app.query('select id from gate_verdicts')).rowCount).toBe(1);
+      for (const write of [
+        `insert into gate_verdicts (workspace_id, task_id, commit_sha, policy_version, result, level)
+           select workspace_id, task_id, 'x', 'p', 'pass', 'L0' from gate_verdicts`,
+        `insert into evidence_items (workspace_id, task_id, kind, ok, commit_sha, command, producer)
+           select workspace_id, task_id, 'head-tests', true, 'x', 'true', 'me' from gate_verdicts`,
+        `delete from gate_verdicts`,
+      ])
+        await expect(app.query(write)).rejects.toThrow(/permission denied/);
+    } finally {
+      await app.end();
+    }
     const notes = await call('GET', `${ws()}/notifications`);
     expect(
       (notes.body.items as { event_type: string; title: string }[]).find(
@@ -744,6 +799,19 @@ describe('手动建单与第一轮交付（P4 端到端冒烟）', () => {
     });
     const d2 = await waitStatus(touched.body.id as string, 'needs_help');
     expect((d2.rounds as { reason: string }[])[0]!.reason).toBe('gate.touched_existing_tests');
+    // a protected path: the check runner gives it to a person at the highest level (06 §16.12 第 6 步)
+    const judged = await su.query(
+      `select v.result, v.level, v.reasons from gate_verdicts v join ai_tasks t on t.id = v.task_id
+        where t.workflow_instance_id = $1`,
+      [touched.body.flow_id],
+    );
+    expect(judged.rows).toEqual([
+      {
+        result: 'needs_human',
+        level: 'L2',
+        reasons: expect.arrayContaining(['protected:touched_existing_tests']),
+      },
+    ]);
   });
 });
 

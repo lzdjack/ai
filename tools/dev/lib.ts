@@ -143,6 +143,7 @@ export function composeEnv(c: Config): NodeJS.ProcessEnv {
     'CC_PG_SUPERUSER_PASSWORD',
     'CC_PG_MIGRATOR_PASSWORD',
     'CC_PG_APP_PASSWORD',
+    'CC_PG_CHECKER_PASSWORD',
     'CC_MAILPIT_SMTP_PORT',
     'CC_MAILPIT_UI_PORT',
     'CC_APP_PORT',

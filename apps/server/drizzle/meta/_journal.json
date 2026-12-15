@@ -575,6 +575,13 @@
       "when": 1797349728368,
       "tag": "0081_silly_firebrand",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797359369679,
+      "tag": "0082_rapid_quasar",
+      "breakpoints": true
     }
   ]
 }

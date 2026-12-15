@@ -10,6 +10,7 @@ import {
   FUNCTIONS_SQL,
   MIGRATIONS_DIR,
   SECURITY_SQL,
+  ensureCheckerRole,
   migrateDatabase,
 } from '../src/db/migrate.ts';
 
@@ -20,6 +21,8 @@ const url = (user: string, password: string, db: string) =>
 export interface TestDb {
   name: string;
   appUrl: string;
+  /** the check runner's account (06 §16.12): the only one that writes evidence and verdicts */
+  checkerUrl: string;
   migratorUrl: string;
   /** superuser: only for fixtures that must bypass RLS (e.g. rows in another workspace) */
   superUrl: string;
@@ -77,6 +80,10 @@ async function ensureTemplate(admin: pg.Client, tpl: string): Promise<void> {
     } finally {
       await t.end();
     }
+    await ensureCheckerRole(
+      url('postgres', c.CC_PG_SUPERUSER_PASSWORD, building),
+      c.CC_PG_CHECKER_PASSWORD,
+    );
     await migrateDatabase(url('cc_migrator', c.CC_PG_MIGRATOR_PASSWORD, building));
     await admin.query(`alter database ${building} rename to ${tpl}`);
     // Only old ones go: another worktree with other migrations may be running its tests right now, and
@@ -108,6 +115,7 @@ export async function createTestDb(): Promise<TestDb> {
   return {
     name,
     appUrl: url('cc_app', c.CC_PG_APP_PASSWORD, name),
+    checkerUrl: url('cc_checker', c.CC_PG_CHECKER_PASSWORD, name),
     migratorUrl: url('cc_migrator', c.CC_PG_MIGRATOR_PASSWORD, name),
     superUrl: url('postgres', c.CC_PG_SUPERUSER_PASSWORD, name),
     async drop() {

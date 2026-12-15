@@ -572,6 +572,7 @@ describe('插件收到事件', () => {
       reapIntervalMs: 60_000,
       streamIntervalMs: 50,
       sources,
+      checker: createDb(t.checkerUrl, { max: 2 }),
       plugins: {
         hostUrl: `http://127.0.0.1:${(server.server.address() as AddressInfo).port}/v1/host`,
         timeoutMs: 2000,
