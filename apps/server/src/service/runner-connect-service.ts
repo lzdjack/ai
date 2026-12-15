@@ -182,7 +182,9 @@ export async function checkRunnerConnect(
   const status = await new Promise<number | Error>((resolve) => {
     const req = (u.protocol === 'https:' ? https : http).get(
       `${url}/runner/install.sh`,
-      { timeout: timeoutMs, ...(ca ? { ca } : {}) },
+      // the top of the chain is trusted as it is, as the installed executor will (often an intermediate:
+      // proxies seldom send their root)
+      { timeout: timeoutMs, ...(ca ? { ca, allowPartialTrustChain: true } : {}) },
       (res) => {
         res.resume();
         resolve(res.statusCode ?? 0);
