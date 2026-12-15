@@ -702,10 +702,16 @@ export const aiTasks = workspaceTable(
 export const acceptanceChecks = workspaceTable(
   'acceptance_checks',
   {
+    /** 写它的任务（盲写任务）；改代码的任务按工作项找它 */
     taskId: uuid().notNull(),
+    workItemId: uuid().notNull(),
     kind: text().notNull(),
     authorKind: text().notNull(),
-    stepsRef: text().notNull(),
+    /** 检查在哪：写它的任务的分支、各仓库（计划里的仓库名）的提交、测试文件（仓库名/路径） */
+    branch: text().notNull(),
+    heads: jsonb().$type<Record<string, string>>().notNull(),
+    tests: text().array().notNull(),
+    /** 改之前跑它时失败输出里要出现的一句 */
     expectedOutcome: text().notNull(),
     confirmedBy: uuid().references(() => users.id),
     version: integer().notNull().default(1),
@@ -714,6 +720,8 @@ export const acceptanceChecks = workspaceTable(
     enumCheck('acceptance_checks_kind_check', 'kind', ACCEPTANCE_CHECK_KINDS),
     enumCheck('acceptance_checks_author_kind_check', 'author_kind', ACCEPTANCE_CHECK_AUTHORS),
     sameWs('acceptance_checks_task_fk', t.workspaceId, t.taskId, aiTasks),
+    unique('acceptance_checks_task_key').on(t.taskId),
+    index('acceptance_checks_work_item_idx').on(t.workItemId),
   ],
   { audit: false },
 );

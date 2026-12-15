@@ -60,3 +60,19 @@ export interface TaskDelivery extends HumanDelivery {
    */
   diagnosis?: { category: DiagnosisCategory; attempts: string[]; next_step?: string };
 }
+
+/**
+ * The acceptance check written blind for the work item (06 §16.12 第 2 步): new test files on the
+ * branch of the task that wrote it, which saw only the code before the change. The replay lays them
+ * over the base, the fix and the fix taken back out: they must fail, pass, and fail again.
+ */
+export interface AcceptanceHandover {
+  id: string;
+  branch: string;
+  /** the commit the tests are in, per repo name of the plan */
+  heads: Record<string, string>;
+  /** repo/path of the test files */
+  tests: string[];
+  /** a line the failing run on the base must print, e.g. the assertion's expected value */
+  expected: string;
+}

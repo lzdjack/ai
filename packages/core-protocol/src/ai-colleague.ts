@@ -207,7 +207,8 @@ export const AI_ENV_KINDS = ['personal', 'task', 'verify', 'scratch', 'device'] 
 export const AI_ENV_HOLDER_KINDS = ['session', 'check', 'human_takeover'] as const;
 
 export const AI_WORK_ITEM_KINDS = ['requirement', 'bug', 'none'] as const;
-export const AI_TASK_KINDS = ['code', 'research'] as const;
+/** acceptance：工作流 AI 节点改代码之前，看不到改动、只在原代码上写验收检查的盲写任务（§16.12 第 2 步） */
+export const AI_TASK_KINDS = ['code', 'research', 'acceptance'] as const;
 /** 单一写者只看 active 的任务（§16.3 ai_tasks） */
 export const AI_TASK_STATUSES = ['active', 'done', 'failed', 'cancelled'] as const;
 /**

@@ -29,6 +29,7 @@ import {
   type RunnerHost,
   type SkillsSnapshot,
   type StepAssignment,
+  type AcceptanceHandover,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNotNull, isNull, like, sql } from 'drizzle-orm';
 import {
@@ -40,6 +41,7 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
+  acceptanceChecks,
   nodeRuns,
   projects,
   rounds,
@@ -438,6 +440,19 @@ export async function preparedBranch(tx: Tx, flowId: string, plan: Plan): Promis
   return typeof branch === 'string' && branch ? branch : null;
 }
 
+/** The ticket's acceptance check, written blind before the change (ai-node-service.ts `submitAcceptance`). */
+export async function acceptanceOf(tx: Tx, ticketId: string): Promise<AcceptanceHandover | null> {
+  const [a] = await tx
+    .select()
+    .from(acceptanceChecks)
+    .where(and(eq(acceptanceChecks.workItemId, ticketId), isNull(acceptanceChecks.deletedAt)))
+    .orderBy(desc(acceptanceChecks.createdAt))
+    .limit(1);
+  return a
+    ? { id: a.id, branch: a.branch, heads: a.heads, tests: a.tests, expected: a.expectedOutcome }
+    : null;
+}
+
 /**
  * What the task of the round's AI step handed over (ai-node-service.ts `requestCheck`): the latest
  * finished AI step, or the one this round kept from the earlier round.
@@ -531,6 +546,9 @@ async function assignment(
   ) {
     const task = await taskDeliveryOf(tx, flow.id, plan);
     if (task) config = { ...config, task_delivery: task };
+    // the acceptance check written blind for the ticket (06 §16.12 第 2 步) runs with it
+    const acceptance = task && flow.ticketId ? await acceptanceOf(tx, flow.ticketId) : null;
+    if (acceptance) config = { ...config, acceptance };
   }
   // a step run again after its workspace was dropped builds it on the branch this round's prepare
   // took: the plan names fix/<project>/M-n, prepare may have moved to -2 when that name was taken

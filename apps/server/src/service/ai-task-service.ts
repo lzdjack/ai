@@ -58,6 +58,10 @@ export interface NewTask {
    * 工作流的 AI 节点开的（ai-node-service.ts）：哪一轮的哪个节点，任务分支就是这一轮的分支（§16.12「本轮分支」）
    */
   node?: { flowId: string; nodeRunId: string; roundNo: number; branch: string };
+  /**
+   * 盲写验收检查（§16.12 第 2 步）：在自己的分支上只写检查，分支从这一轮的分支（还没改过）开；默认改代码
+   */
+  kind?: 'code' | 'acceptance';
 }
 
 type RepoRow = typeof repos.$inferSelect;
@@ -135,10 +139,12 @@ export async function createTask(
           workItemKind,
           workItemId,
           parentTaskId: parent?.id ?? null,
-          kind: 'code',
+          kind: n.kind ?? 'code',
           repos: rs.map((r) => r.id),
-          // 任务自己的分支：AI 只能推这一条（Git 代理，§16.13）
-          branch: rs.length ? (n.node?.branch ?? taskBranch(id)) : null,
+          // 任务自己的分支：AI 只能推这一条（Git 代理，§16.13）；改代码的 AI 节点任务就用这一轮的分支
+          branch: rs.length
+            ? ((n.kind !== 'acceptance' ? n.node?.branch : undefined) ?? taskBranch(id))
+            : null,
           ...(n.node
             ? {
                 workflowInstanceId: n.node.flowId,
@@ -187,7 +193,8 @@ export async function createTask(
     paths: n.paths,
     ai_notes: n.aiNotes,
     parent_task_id: parent?.id ?? null,
-    ...(n.node ? { workflow_round: n.node.roundNo } : {}),
+    ...(n.node && n.kind !== 'acceptance' ? { workflow_round: n.node.roundNo } : {}),
+    ...(n.kind === 'acceptance' ? { writes_acceptance: true as const } : {}),
     at: new Date().toISOString(),
   };
   await postAiInbox(tx, {

@@ -18,7 +18,8 @@ export type GateLevel = (typeof GATE_LEVELS)[number];
 
 /**
  * 碰了就最高只能 needs_human、判 L2 的（第 6 步）：测试和测试配置、依赖清单和锁文件、流水线配置、生成和压缩的
- * 文件、团队标记的高风险路径；上一轮因为测试被停过的也一样。多仓库和改动大只升级，不算保护路径。
+ * 文件、团队标记的高风险路径、验收检查本身（改动碰了盲写的检查文件）；上一轮因为测试被停过的也一样。多仓库和
+ * 改动大只升级，不算保护路径。
  */
 export const PROTECTED_REASONS = [
   'touched_existing_tests',
@@ -27,10 +28,11 @@ export const PROTECTED_REASONS = [
   'ci_config',
   'generated_file',
   'stopped_for_tests',
+  'acceptance_check',
 ] as const;
 
-/** 要失败才对的检查：修前的复现，和撤掉修复后的复现（反向验证） */
-const MUST_FAIL = new Set(['base-repro', 'reverse-repro']);
+/** 要失败才对的检查：修前的复现和验收检查，和撤掉修复后再跑它们（反向验证） */
+const MUST_FAIL = new Set(['base-repro', 'reverse-repro', 'base-accept', 'reverse-accept']);
 /** 一次运行的标记：什么时候（修前、修后、撤掉修复）、跑什么、哪个仓库 */
 const TAG = /^((?:base|head|reverse)-[a-z]+)-(.+)$/;
 
@@ -41,6 +43,8 @@ export interface CheckRun {
   repos: { repo: string; base_sha: string; head_sha: string }[];
   specs: RepoSpec[];
   reproTests: string[];
+  /** 盲写的验收检查（§16.12 第 2 步）；这张单没有的为空 */
+  acceptance: { id: string; tests: string[] } | null;
   /** 回放写回的：每次运行的退出码（`base-repro-app` → 1），和各项检查对不对 */
   results: Record<string, number>;
   checks: Record<string, boolean>;
@@ -99,18 +103,37 @@ export function judge(run: Pick<CheckRun, 'checks' | 'risk' | 'mismatch'>): {
     (PROTECTED_REASONS as readonly string[]).includes(r),
   );
   const level: GateLevel = protectedHit.length ? 'L2' : run.risk.level;
-  const failed = Object.entries(run.checks)
-    .filter(([, ok]) => !ok)
+  const c = run.checks;
+  // 验收检查在改之前就没失败（或失败的原因对不上）、撤掉修复后不再失败：是检查本身靠不住，交人判断，不算改错了；
+  // 改之前没失败时，改之后的结果也说明不了什么
+  const acceptanceBad = c.acceptance_fails_before === false;
+  const judgedByPeople = new Set([
+    'acceptance_fails_before',
+    'acceptance_fails_reversed',
+    ...(acceptanceBad ? ['acceptance_passes_after'] : []),
+  ]);
+  const failed = Object.entries(c)
+    .filter(([k, ok]) => !ok && !judgedByPeople.has(k))
     .map(([k]) => `failed:${k}`);
   if (failed.length) return { result: 'fail', level, reasons: failed };
-  const c = run.checks;
   const unknown = [
     ...(run.mismatch ? [run.mismatch] : []),
-    ...(c.repro_fails_before === undefined && c.browser_fails_before === undefined
+    ...(c.acceptance_fails_before === undefined ? ['no_acceptance'] : []),
+    ...(acceptanceBad ? ['acceptance_not_failing_before'] : []),
+    ...(c.acceptance_fails_reversed === false ? ['acceptance_not_failing_reversed'] : []),
+    ...(c.acceptance_fails_before !== undefined && c.acceptance_fails_reversed === undefined
+      ? ['no_reverse']
+      : []),
+    // Bug 的验收检查就是复现检查：有了它，AI 自己没写复现测试也不缺
+    ...(c.repro_fails_before === undefined &&
+    c.browser_fails_before === undefined &&
+    c.acceptance_fails_before === undefined
       ? ['no_repro']
       : []),
     // 浏览器复现撤不掉修复再跑，只有测试复现能做反向验证
-    ...(c.repro_fails_before !== undefined && c.repro_fails_reversed === undefined
+    ...(c.repro_fails_before !== undefined &&
+    c.repro_fails_reversed === undefined &&
+    c.acceptance_fails_before === undefined
       ? ['no_reverse']
       : []),
     ...protectedHit.map((r) => `protected:${r}`),
@@ -120,9 +143,15 @@ export function judge(run: Pick<CheckRun, 'checks' | 'risk' | 'mismatch'>): {
 }
 
 /** 一次运行的命令，从计划里这个仓库的设置拼出来 */
-function commandOf(kind: string, spec: RepoSpec | undefined, repro: string[]): string {
+function commandOf(
+  kind: string,
+  spec: RepoSpec | undefined,
+  repro: string[],
+  accept: string[],
+): string {
   const what = kind.slice(kind.indexOf('-') + 1);
   if (what === 'repro') return `${spec?.test_command ?? ''} ${repro.join(' ')}`.trim();
+  if (what === 'accept') return `${spec?.test_command ?? ''} ${accept.join(' ')}`.trim();
   if (what === 'tests') return spec?.test_command ?? '';
   if (what === 'typecheck') return spec?.typecheck_command ?? '';
   if (what === 'build') return spec?.build_command ?? '';
@@ -162,11 +191,16 @@ export async function recordVerdict(
         level: done.level as GateLevel,
         reasons: done.reasons as string[],
       };
-    const repro = new Map<string, string[]>();
-    for (const p of run.reproTests) {
-      const [repo, ...rest] = p.split('/');
-      repro.set(repo!, [...(repro.get(repo!) ?? []), rest.join('/')]);
-    }
+    const byRepo = (paths: string[]) => {
+      const m = new Map<string, string[]>();
+      for (const p of paths) {
+        const [repo, ...rest] = p.split('/');
+        m.set(repo!, [...(m.get(repo!) ?? []), rest.join('/')]);
+      }
+      return m;
+    };
+    const repro = byRepo(run.reproTests);
+    const accept = byRepo(run.acceptance?.tests ?? []);
     const rows = Object.entries(run.results).flatMap(([tag, code]) => {
       const [, kind, repo] = TAG.exec(tag) ?? [];
       const at = run.repos.find((r) => r.repo === repo);
@@ -175,6 +209,7 @@ export async function recordVerdict(
         {
           workspaceId,
           taskId: run.taskId,
+          checkId: kind.endsWith('-accept') ? (run.acceptance?.id ?? null) : null,
           kind,
           repo,
           ok: MUST_FAIL.has(kind) ? code !== 0 : code === 0,
@@ -183,6 +218,7 @@ export async function recordVerdict(
             kind,
             run.specs.find((s) => s.name === repo),
             repro.get(repo!) ?? [],
+            accept.get(repo!) ?? [],
           ),
           exitCode: code,
           logRef: run.logId ? `${run.logId}#${kind}-${repo}` : null,
@@ -201,6 +237,7 @@ export async function recordVerdict(
           rows.push({
             workspaceId,
             taskId: run.taskId,
+            checkId: null,
             kind,
             repo: page.repo,
             ok: run.checks[key],

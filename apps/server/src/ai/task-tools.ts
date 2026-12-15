@@ -5,7 +5,7 @@ import { arr, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
 import { aiSessions, aiTasks } from '../db/schema/index.ts';
 import { inRead } from '../service/assistant-tools.ts';
-import { requestCheck } from '../service/ai-node-service.ts';
+import { requestCheck, submitAcceptance } from '../service/ai-node-service.ts';
 import { createTask } from '../service/ai-task-service.ts';
 import { tr } from '../service/i18n.ts';
 import {
@@ -23,6 +23,7 @@ import {
   REQUEST_CHECK_TOOL,
   SPLIT_TASK_TOOL,
   START_TASK_TOOL,
+  SUBMIT_ACCEPTANCE_TOOL,
   TASK_STEP_TOOL,
 } from './task-brief.ts';
 import { defineAiTool, type AiTool, type AiToolWho } from './tools.ts';
@@ -193,10 +194,11 @@ const splitTask = (d: WorkToolDeps) =>
         const { userId, ws } = ownerOf(call);
         const made = await acting(d, call, async (tx) => {
           const [me] = await tx
-            .select({ status: aiTasks.status })
+            .select({ status: aiTasks.status, kind: aiTasks.kind })
             .from(aiTasks)
             .where(eq(aiTasks.id, s.taskId!));
-          if (me?.status !== 'active') return null;
+          // 盲写验收检查的任务只写检查，不拆
+          if (me?.status !== 'active' || me.kind === 'acceptance') return null;
           const out: string[] = [];
           for (const p of a.parts)
             out.push(
@@ -283,10 +285,52 @@ const requestCheckTool = (d: WorkToolDeps) =>
       }),
   });
 
+/** 盲写任务交出验收检查（§16.12 第 2 步）：提交号由系统按 Git 代理的记录取，交了以后才开始改代码 */
+const submitAcceptanceTool = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: SUBMIT_ACCEPTANCE_TOOL,
+    version: '1',
+    description:
+      "Only in a task that writes a ticket's acceptance check: hand in the tests you pushed to this task's branch. They are new test files and nothing else; the system runs them on the code before the change, on the change, and on the change with its code taken back out. Give the files as repo/path (e.g. web/src/__acceptance__/sort.test.ts) and a line the failing run on today's code prints, such as the assertion's expected value. If no test can check this ticket, give cannot with the reason instead. After this the task is closed.",
+    parameters: obj({
+      tests: opt(arr(str({ minLength: 3, maxLength: 400 }), { minItems: 1, maxItems: 10 })),
+      expected_failure: opt(str({ minLength: 1, maxLength: 300 })),
+      cannot: opt(str({ minLength: 1, maxLength: 2000 })),
+    }),
+    effect: 'idempotent',
+    classify: () => ON_COMPUTER,
+    describe: (a) => a.cannot ?? (a.tests ?? []).join(', '),
+    run: (a, call) =>
+      refusing(async () => {
+        const s = await sessionOf(d, call);
+        if (s?.kind !== 'task' || !s.taskId) return Refused('task.not_here');
+        const taskId = s.taskId;
+        if (!a.cannot && !(a.tests?.length && a.expected_failure))
+          return Refused('task.acceptance_incomplete');
+        const out = await acting(d, call, (tx, ctx) =>
+          submitAcceptance(
+            tx,
+            ctx,
+            taskId,
+            a.cannot
+              ? { cannot: a.cannot }
+              : { tests: a.tests!, expected_failure: a.expected_failure! },
+          ),
+        );
+        const heads = Object.entries(out.heads).map(([r, h]) => `${r} ${h.slice(0, 12)}`);
+        return {
+          text: a.cannot
+            ? 'Noted: no acceptance check for this ticket. End your turn.'
+            : `Handed in the acceptance check: ${heads.join(', ')}. End your turn.`,
+        };
+      }),
+  });
+
 export const taskTools = (d: WorkToolDeps): AiTool[] => [
   startTask(d),
   taskStep(d),
   askPerson,
   splitTask(d),
   requestCheckTool(d),
+  submitAcceptanceTool(d),
 ];

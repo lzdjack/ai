@@ -37,6 +37,13 @@ export function checkoutScript(g: TaskGit, server: string): string {
       `  if git -C ${d} ls-remote --exit-code --heads origin ${b} >/dev/null; then`,
       `    git -C ${d} fetch --quiet origin ${b}`,
       `    git -C ${d} checkout --quiet -b ${b} FETCH_HEAD`,
+      ...(g.from
+        ? [
+            `  elif git -C ${d} ls-remote --exit-code --heads origin ${q(g.from)} >/dev/null; then`,
+            `    git -C ${d} fetch --quiet origin ${q(g.from)}`,
+            `    git -C ${d} checkout --quiet -b ${b} FETCH_HEAD`,
+          ]
+        : []),
       '  else',
       `    git -C ${d} checkout --quiet -b ${b}`,
       '  fi',

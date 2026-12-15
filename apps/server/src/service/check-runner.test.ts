@@ -15,6 +15,9 @@ const held = {
   repro_fails_before: true,
   repro_passes_after: true,
   repro_fails_reversed: true,
+  acceptance_fails_before: true,
+  acceptance_passes_after: true,
+  acceptance_fails_reversed: true,
   tests: true,
 };
 
@@ -38,8 +41,9 @@ describe('检查运行器的判定（06 §16.12 第 6、7 步）', () => {
       ['M src/__generated__/api.ts', 'generated_file'],
       ['M package.json', 'dependency_change'],
       ['M src/auth/login.ts', 'high_risk_path'],
+      ['M accept/sort.test.ts', 'acceptance_check'],
     ] as const) {
-      const risk = riskOf([repo(['M src/sort.ts', file])], []);
+      const risk = riskOf([repo(['M src/sort.ts', file])], [], {}, ['web/accept/sort.test.ts']);
       expect(risk.reasons).toContain(reason);
       expect(judge({ checks: held, risk, mismatch: null })).toEqual({
         result: 'needs_human',
@@ -51,19 +55,37 @@ describe('检查运行器的判定（06 §16.12 第 6、7 步）', () => {
     expect(riskOf([repo(['M src/gitlab-ci.ts'])], []).reasons).toEqual([]);
   });
 
-  it('判断不了的交人：没有复现、没做反向验证、交付核对没过', () => {
+  it('判断不了的交人：没有验收检查、没有复现、没做反向验证、交付核对没过', () => {
     const risk = riskOf([repo(['M src/sort.ts'])], []);
-    expect(judge({ checks: { tests: true }, risk, mismatch: null }).reasons).toEqual(['no_repro']);
+    expect(judge({ checks: { tests: true }, risk, mismatch: null }).reasons).toEqual([
+      'no_acceptance',
+      'no_repro',
+    ]);
     const noReverse: Record<string, boolean> = { ...held };
-    delete noReverse.repro_fails_reversed;
+    delete noReverse.acceptance_fails_reversed;
     expect(judge({ checks: noReverse, risk, mismatch: null })).toMatchObject({
       result: 'needs_human',
       reasons: ['no_reverse'],
     });
+    // the acceptance check is the repro: the fixer's own is not needed beside it
+    const own = ['repro_fails_before', 'repro_passes_after', 'repro_fails_reversed'];
+    expect(
+      judge({
+        checks: Object.fromEntries(Object.entries(held).filter(([k]) => !own.includes(k))),
+        risk,
+        mismatch: null,
+      }).result,
+    ).toBe('pass');
     // a browser repro cannot be run with the fix taken out: it alone is no reason to ask
     expect(
       judge({
-        checks: { browser_fails_before: true, browser_passes_after: true },
+        checks: {
+          browser_fails_before: true,
+          browser_passes_after: true,
+          acceptance_fails_before: true,
+          acceptance_passes_after: true,
+          acceptance_fails_reversed: true,
+        },
         risk,
         mismatch: null,
       }).result,
@@ -71,6 +93,23 @@ describe('检查运行器的判定（06 §16.12 第 6、7 步）', () => {
     expect(judge({ checks: held, risk, mismatch: 'facts.head_mismatch:web' }).reasons).toEqual([
       'facts.head_mismatch:web',
     ]);
+  });
+
+  it('验收检查自己靠不住交人，不算改错了；改之后没过才退回', () => {
+    const risk = riskOf([repo(['M src/sort.ts'])], []);
+    expect(
+      judge({
+        checks: { ...held, acceptance_fails_before: false, acceptance_passes_after: false },
+        risk,
+        mismatch: null,
+      }),
+    ).toEqual({ result: 'needs_human', level: 'L0', reasons: ['acceptance_not_failing_before'] });
+    expect(
+      judge({ checks: { ...held, acceptance_fails_reversed: false }, risk, mismatch: null }),
+    ).toMatchObject({ result: 'needs_human', reasons: ['acceptance_not_failing_reversed'] });
+    expect(
+      judge({ checks: { ...held, acceptance_passes_after: false }, risk, mismatch: null }),
+    ).toMatchObject({ result: 'fail', reasons: ['failed:acceptance_passes_after'] });
   });
 
   it('几个仓库的判定绑定每个仓库的提交，按名字排好', () => {

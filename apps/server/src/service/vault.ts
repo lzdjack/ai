@@ -4,10 +4,12 @@
 import type { McpToolResult } from '@cloudcraft/core-protocol';
 import type { Db } from '../db/client.ts';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { aiTasks, repos, users } from '../db/schema/index.ts';
+import { aiTasks, flowInstances, repos, users } from '../db/schema/index.ts';
+import type { Plan } from '../orchestrator/advance.ts';
 import { ApiFailure } from './errors.ts';
 import { taskGitAccess } from './git-proxy.ts';
 import { inWorkspace } from './iam-service.ts';
+import { preparedBranch } from './runner-service.ts';
 import {
   assistantCatalog,
   needPlugins,
@@ -48,6 +50,11 @@ export interface TaskRepoAccess {
 
 export interface TaskGit {
   branch: string;
+  /**
+   * the branch a new task branch starts from; none: the repository's default branch. A task that
+   * writes the acceptance check blind starts from the round's branch, not changed yet (06 §16.12)
+   */
+  from?: string;
   repos: TaskRepoAccess[];
   /** who the commits are written as: the task's owner, through the AI colleague */
   author: { name: string; email: string };
@@ -138,8 +145,19 @@ export function localVault(
           .select({ name: users.displayName, email: users.email })
           .from(users)
           .where(eq(users.id, userId));
+        const [flow] =
+          task.kind === 'acceptance' && task.workflowInstanceId
+            ? await tx
+                .select({ plan: flowInstances.plan })
+                .from(flowInstances)
+                .where(eq(flowInstances.id, task.workflowInstanceId))
+            : [];
+        const from = flow
+          ? await preparedBranch(tx, task.workflowInstanceId!, flow.plan as Plan)
+          : null;
         return {
           branch: task.branch,
+          ...(from ? { from } : {}),
           repos: rows.map((r) => ({
             repo_id: r.id,
             path: r.path,
